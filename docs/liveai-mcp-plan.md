@@ -2,13 +2,15 @@
 
 ## Implementation and verification
 
-The [user guide](../README.md#proactive-assistance-in-codex) covers setup. Both observation
-and MCP start disabled. The eye panel controls each independently. LiveAI uses its existing
+The [user guide](../README.md#proactive-assistance-in-codex) covers setup. Managed turns enable the
+four presentation tools automatically. Observation and app controls start disabled.
+The eye panel controls each independently. LiveAI uses its existing
 app-server connection for chat and a separate disposable process for observation.
 
 | Component | Implementation |
 |---|---|
 | Local server | `CodexMcpHost` runs Kestrel on a random loopback port. A process environment variable carries the token. Each tool call also needs the bound thread ID and an active LiveAI turn. |
+| Presentation | The MCP host validates each output and acknowledges accepted calls. LiveAI consumes the completed call on the matching turn. Only the rich answer is restored when reopening history. |
 | Observation | `WindowsScreenCapture.CaptureIsolated`, `ObservationRun` and `CodexObserver` implement window-only capture, throttling and ephemeral decision turns. |
 | Memory | `PreferenceLearner` preserves automatic fixed rules. `memory_propose` requires an exact user quote and individual review for free-form additions. |
 | Review | `ToolInbox` validates proposals and keeps request IDs and status for the grant lifetime. `OverlayViewModel.Tools` applies approved changes. |

@@ -49,6 +49,45 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
     private sealed record Access(string Session, CodexMcpHost Host);
     private volatile Access? _access;
     private CodexMcpHost? _attached;
+    private CodexMcpHost? _outputHost;
+    private CodexPresentation? _presentation;
+    public bool EnablePresentation { get; init; }
+    public event Action<string>? Notice;
+    public event Action<string>? Progress;
+
+    private async Task<CodexMcpHost?> OutputHostAsync()
+    {
+        if (!EnablePresentation) return null;
+        if (_outputHost != null)
+        {
+            if (!_outputHost.Expiry.IsCancellationRequested) return _outputHost;
+            await _outputHost.DisposeAsync();
+            _outputHost = null;
+        }
+        var host = new CodexMcpHost(null, presentation: true);
+        try
+        {
+            await host.StartAsync();
+            return _outputHost = host;
+        }
+        catch (Exception error) when (!_shutdown.IsCancellationRequested)
+        {
+            Log.Warning($"Presentation tools unavailable ({error.GetType().Name}). Using ordinary replies.");
+            await host.DisposeAsync();
+            return null;
+        }
+    }
+
+    private async Task AttachAsync(CodexMcpHost? host)
+    {
+        if (_attached == host) return;
+        await DropServerAsync();
+        _attached = host;
+    }
+
+    private static string Instructions(string? prompt, CodexMcpHost tools) =>
+        string.Join("\n\n", new[] { prompt?.Trim(), tools.PresentationEnabled ? CodexPresentation.Instructions : null,
+            tools.ControlsEnabled ? ToolInstructions : null }.Where(s => !string.IsNullOrEmpty(s)));
 
     public void SetTools(string sessionId, CodexMcpHost? host)
     {
@@ -71,7 +110,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
         {
             ["threadId"] = threadId, ["excludeTurns"] = true, ["config"] = tools.Config()
         };
-        if (_current?.IsManaged == true) resume["developerInstructions"] = OpeningPrompt?.Trim() + "\n\n" + ToolInstructions;
+        if (_current?.IsManaged == true) resume["developerInstructions"] = Instructions(OpeningPrompt, tools);
         if (_model.Length > 0) resume["model"] = _model;
         try
         {
@@ -238,7 +277,8 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
 
     private async Task StartChatAsync(string? prompt)
     {
-        var conversation = await CreateThreadAsync(prompt, _shutdown.Token);
+        await AttachAsync(await OutputHostAsync());
+        var conversation = await CreateWithFallbackAsync(prompt, _shutdown.Token);
         Connect(conversation, []);
         ChatOpened?.Invoke(conversation.ThreadId!);
     }
@@ -269,6 +309,17 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
         ModelStateChanged?.Invoke(session, new ModelPickerState([], _model));
     }
 
+    private async Task<Conversation> CreateWithFallbackAsync(string? prompt, CancellationToken token)
+    {
+        try { return await CreateThreadAsync(prompt, token, _attached); }
+        catch (CodexAppServerException e) when (_attached != null && e.Refused && e.Message != CodexProjects.OpenFailed)
+        {
+            _attached.Report("Tools unavailable in this chat. Try a new LiveAI chat.");
+            await AttachAsync(null);
+            return await CreateThreadAsync(prompt, token);
+        }
+    }
+
     private async Task<Conversation> CreateThreadAsync(string? prompt, CancellationToken token, CodexMcpHost? tools = null)
     {
         var project = this.LiveAIProject();
@@ -278,7 +329,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
         if (tools != null)
         {
             parameters["config"] = tools.Config();
-            instructions += "\n\n" + ToolInstructions;
+            instructions = Instructions(prompt, tools);
         }
         if (projectId != null) parameters["projectId"] = projectId;
         if (_model.Length > 0) parameters["model"] = _model;
@@ -393,11 +444,10 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
         try
         {
             var tools = _access is { } grant && grant.Session == _sessionId && !grant.Host.Expiry.IsCancellationRequested
-                ? grant.Host : null;
+                ? grant.Host : conversation.IsManaged ? await OutputHostAsync() : null;
             if (_attached != tools)
             {
-                await DropServerAsync();
-                _attached = tools;
+                await AttachAsync(tools);
                 // Codex cannot resume a thread that has never received input. Recreate only
                 // this unsent draft with the selected tools before submitting its first turn.
                 if (conversation.Fresh) conversation = conversation with { ThreadId = null };
@@ -410,15 +460,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
             }
             else
             {
-                Conversation created;
-                try { created = await CreateThreadAsync(OpeningPrompt, token, tools); }
-                catch (CodexAppServerException e) when (tools != null && e.Refused)
-                {
-                    tools.Report("Tools unavailable in this chat. Try a new LiveAI chat.");
-                    _attached = null;
-                    await DropServerAsync();
-                    created = await CreateThreadAsync(OpeningPrompt, token);
-                }
+                var created = await CreateWithFallbackAsync(OpeningPrompt, token);
                 _current = created;
                 threadId = created.ThreadId!;
                 _attached?.Bind(threadId);
@@ -434,12 +476,23 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
             return new TurnResult(false, ErrorText(error));
         }
         TurnResult turn;
-        try { turn = await RunTurnAsync(threadId, request.Text, request.Pictures, token); }
-        finally { _attached?.Bind(null); }
+        try
+        {
+            turn = await RunTurnAsync(threadId, request.Text, request.Pictures, token);
+            if (turn.Sent && turn.Error == null)
+            {
+                _presentation?.Finish();
+                _reply?.Finish();
+            }
+        }
+        finally
+        {
+            _attached?.Bind(null);
+            _presentation = null;
+            _reply = null;
+        }
         if (!turn.Sent) return turn;
         if (_current is { Fresh: true }) _current = _current with { Fresh = false };
-        if (turn.Error == null) _reply?.Finish();
-        _reply = null;
         if (turn.Error == null && conversation.Title.Length == 0)
         {
             try
@@ -486,7 +539,9 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
             return new TurnResult(false, "Stopped");
         }
         SendFinished?.Invoke(true, text, "");
-        _reply = new CodexReply(LocalVoiceUpdated);
+        if (_current?.IsManaged == true && _attached?.PresentationEnabled == true)
+            _presentation = new CodexPresentation(Display, LocalVoiceUpdated, text => Progress?.Invoke(text), text => Notice?.Invoke(text));
+        else _reply = new CodexReply(LocalVoiceUpdated);
         ResponseChanged?.Invoke("Waiting for Codex…", "");
         try
         {
@@ -614,6 +669,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
         if (turnId.Length > 0) _ownTurn = (threadId, turnId);
         var replies = new Dictionary<string, string>();
         var completed = new HashSet<string>();
+        var commentary = new HashSet<string>();
         var order = new List<string>();
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(ReplyTimeout);
@@ -630,9 +686,15 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
                         turnId = eventTurn;
                         _ownTurn = (threadId, turnId);
                         break;
+                    case "item/started" when _presentation != null && data.Prop("item").Str("phase") == "commentary":
+                        commentary.Add(data.Prop("item").Str("id"));
+                        break;
+                    case "item/completed" when data.Prop("item").Str("type") == "mcpToolCall":
+                        _presentation?.Receive(data.Prop("item"));
+                        break;
                     case "item/agentMessage/delta":
                         var item = data.Str("itemId");
-                        if (completed.Contains(item)) break;
+                        if (completed.Contains(item) || commentary.Contains(item)) break;
                         if (!replies.ContainsKey(item)) order.Add(item);
                         replies[item] = replies.GetValueOrDefault(item, "") + data.Str("delta");
                         Publish(string.Join("\n\n", order.Select(id => replies[id])), streaming: true);
@@ -640,6 +702,12 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
                     case "item/completed" when data.Prop("item").Str("type") == "agentMessage":
                         var done = data.Prop("item");
                         if (!completed.Add(done.Str("id"))) break;
+                        if (_presentation != null && done.Str("phase") == "commentary")
+                        {
+                            replies.Remove(done.Str("id"));
+                            order.Remove(done.Str("id"));
+                            break;
+                        }
                         if (!replies.ContainsKey(done.Str("id"))) order.Add(done.Str("id"));
                         replies[done.Str("id")] = done.Str("text");
                         Publish(string.Join("\n\n", order.Select(id => replies[id])));
@@ -673,7 +741,9 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
             {
                 var item = entry.Prop("item");
                 lastItem = item.Str("id");
-                if (item.Str("type") == "agentMessage" && item.Str("text").Trim() is { Length: > 0 } text)
+                _presentation?.Receive(item);
+                if (item.Str("type") == "agentMessage" && (_presentation == null || item.Str("phase") != "commentary")
+                    && item.Str("text").Trim() is { Length: > 0 } text)
                     replies[lastItem] = text;
             }
             cursor = page.Str("nextCursor") is { Length: > 0 } next ? next : null;
@@ -710,7 +780,9 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
                     turn = page.FirstOrDefault(t => t.Str("id") == turnId, turn);
                 }
             }
-            var reply = useItems ? string.Join("\n\n", replies.Values) : CodexThreads.ReplyText(turn);
+            if (!useItems && _presentation != null)
+                foreach (var item in turn.Items("items")) _presentation.Receive(item);
+            var reply = useItems ? string.Join("\n\n", replies.Values) : CodexThreads.ReplyText(turn, includeProgress: _presentation == null);
             if (reply != shown)
             {
                 shown = reply;
@@ -726,8 +798,13 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
 
     private void Publish(string markdown, bool streaming = false)
     {
-        if (_reply == null || markdown.Length == 0) return;
-        var reply = _reply.Update(markdown, streaming);
+        if (markdown.Length == 0) return;
+        if (_presentation != null) _presentation.Update(markdown);
+        else if (_reply != null) Display(_reply.Update(markdown, streaming));
+    }
+
+    private void Display(ChatMessage reply)
+    {
         ResponseChanged?.Invoke("", reply.Text);
         ResponseHtmlChanged?.Invoke(reply.Html, []);
     }
@@ -760,6 +837,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
             catch (OperationCanceledException) { }
         }
         await DropServerAsync();
+        if (_outputHost != null) await _outputHost.DisposeAsync();
         _shutdown.Dispose();
     }
 }
@@ -794,7 +872,7 @@ internal static class CodexThreads
                 var text = UserText(item);
                 if (text.Length > 0) messages.Add(new ChatMessage("user", text));
             }
-            var reply = ReplyText(turn);
+            var reply = CodexPresentation.SavedDisplay(turn) ?? ReplyText(turn);
             if (reply.Length > 0) messages.Add(new ChatMessage("assistant", reply));
         }
         return messages;
@@ -804,8 +882,8 @@ internal static class CodexThreads
         string.Join("\n", item.Items("content").Where(c => c.Str("type") == "text").Select(c => c.Str("text"))).Trim();
 
     /// <summary>All of the turn's messages to the user, including progress notes.</summary>
-    public static string ReplyText(JsonElement turn) =>
-        string.Join("\n\n", turn.Items("items").Where(i => i.Str("type") == "agentMessage")
+    public static string ReplyText(JsonElement turn, bool includeProgress = true) =>
+        string.Join("\n\n", turn.Items("items").Where(i => i.Str("type") == "agentMessage" && (includeProgress || i.Str("phase") != "commentary"))
             .Select(i => i.Str("text").Trim()).Where(t => t.Length > 0));
 
     /// <summary>The turn that carries LiveAI's message: by its client ID, else a later turn with the same text.</summary>

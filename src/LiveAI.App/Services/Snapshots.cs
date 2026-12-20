@@ -28,6 +28,16 @@ public static class Snapshots
                 Save(overlay, Path.Combine(folder, $"overlay-{language}.png"));
                 if (overlay.DataContext is ViewModels.OverlayViewModel { IsCodex: true } vm)
                 {
+                    var status = vm.Status;
+                    vm.Status = "";
+                    vm.IsReplyPending = true;
+                    vm.ReplyActivity = language == "zh" ? "正在核对第二阶段的招式…" : "Checking the phase two attack pattern…";
+                    vm.ChatNotice = language == "zh" ? "横扫结束后准备闪避。" : "Get ready to dodge after the sweep.";
+                    await Settle();
+                    Save(overlay, Path.Combine(folder, $"presentation-{language}.png"));
+                    vm.ChatNotice = vm.ReplyActivity = "";
+                    vm.IsReplyPending = false;
+                    vm.Status = status;
                     vm.CompanionOpen = true;
                     await Settle();
                     Save(overlay, Path.Combine(folder, $"companion-{language}.png"));

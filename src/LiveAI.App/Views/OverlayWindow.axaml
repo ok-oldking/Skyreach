@@ -247,7 +247,7 @@
           </TextBlock>
           <ScrollViewer x:Name="Subtitle" MaxHeight="{Binding SubtitleHeight}" IsVisible="{Binding HasReplyText}"
                         HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Hidden">
-            <TextBlock x:Name="SubtitleText" Text="{Binding ReplyText}" TextWrapping="Wrap" FontSize="15"
+            <TextBlock x:Name="SubtitleText" Text="{Binding Caption}" TextWrapping="Wrap" FontSize="15"
                        LineHeight="{x:Static vm:OverlayViewModel.SubtitleLineHeight}" />
           </ScrollViewer>
         </StackPanel>
@@ -280,14 +280,14 @@
               </Grid>
               <Border Height="1" Background="#334F7298" />
               <Grid ColumnDefinitions="*,Auto">
-                <TextBlock FontWeight="SemiBold" FontSize="15" VerticalAlignment="Center" Text="{l:Tr 'Codex tools · MCP'}" />
+                <TextBlock FontWeight="SemiBold" FontSize="15" VerticalAlignment="Center" Text="{l:Tr 'App controls · MCP'}" />
                 <Button Grid.Column="1" Classes="chip" Content="{l:Tr 'Enable for this chat'}" IsVisible="{Binding !ToolsEnabled}"
                         Command="{Binding ConnectToolsCommand}" IsEnabled="{Binding CanNavigate}" />
-                <Button Grid.Column="1" Classes="chip" Content="{l:Tr 'Disconnect tools'}" IsVisible="{Binding ToolsEnabled}"
+                <Button Grid.Column="1" Classes="chip" Content="{l:Tr 'Disconnect controls'}" IsVisible="{Binding ToolsEnabled}"
                         Command="{Binding DisconnectToolsCommand}" />
               </Grid>
               <TextBlock Classes="caption" TextWrapping="Wrap"
-                         Text="{l:Tr 'This chat can read preferences and settings, and request the shared window while watching. You review changes and messages before they are applied.'}" />
+                         Text="{l:Tr 'Enable access to settings, preferences and the shared window while watching. Changes and sends require review. Managed replies work independently.'}" />
               <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8" IsVisible="{Binding ToolsEnabled}">
                 <TextBlock VerticalAlignment="Center" Text="{l:Tr 'Allow messages to'}" />
                 <ComboBox Grid.Column="1" x:Name="TargetPicker" HorizontalAlignment="Stretch" ItemsSource="{Binding ToolTargets}"
@@ -358,10 +358,6 @@
                           Classes="message">
                     <SelectableTextBlock Text="{Binding Prompt}" TextWrapping="Wrap" />
                   </Border>
-                  <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding IsReplyPending}">
-                    <Border Classes="pulse" Width="8" Height="8" CornerRadius="4" Background="{StaticResource AccentBrush}" VerticalAlignment="Center" />
-                    <TextBlock Text="{Binding ReplyActivity}" Classes="caption" />
-                  </StackPanel>
                   <c:ReplyView x:Name="Reply" Html="{Binding ReplyHtml}" Text="{Binding ReplyText}" />
                   <ItemsControl ItemsSource="{Binding Links}">
                     <ItemsControl.ItemsPanel>
@@ -401,6 +397,16 @@
               <PathIcon Data="{StaticResource IconClose}" Width="12" Height="12" />
             </Button>
           </Grid>
+          <Border Background="#194CC9F0" CornerRadius="8" Padding="10,5"
+                  IsVisible="{Binding ChatNotice, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+              <PathIcon Data="{StaticResource IconSparkle}" Width="14" Height="14" Foreground="{StaticResource AccentBrush}" />
+              <SelectableTextBlock Grid.Column="1" Text="{Binding ChatNotice}" TextWrapping="Wrap" VerticalAlignment="Center" />
+              <Button Grid.Column="2" Classes="icon" Command="{Binding DismissNoticeCommand}" ToolTip.Tip="{l:Tr 'Dismiss alert'}">
+                <PathIcon Data="{StaticResource IconClose}" Width="12" Height="12" />
+              </Button>
+            </Grid>
+          </Border>
           <Border Background="#223973CE" CornerRadius="8" Padding="10" IsVisible="{Binding HasToolRequest}">
             <StackPanel Spacing="8">
               <ScrollViewer MaxHeight="120" HorizontalScrollBarVisibility="Disabled">
@@ -415,6 +421,11 @@
           <!-- Screenshots added with the shortcut, waiting to be sent; click one to view it. -->
           <c:PictureStrip Sources="{Binding PendingPictures}" HorizontalAlignment="Left"
                           RemoveCommand="{Binding RemovePendingPictureCommand}" />
+          <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8" Margin="0,3"
+                IsVisible="{Binding ReplyActivity, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+            <Border Classes="pulse" Width="8" Height="8" CornerRadius="4" Background="{StaticResource AccentBrush}" VerticalAlignment="Center" />
+            <TextBlock Grid.Column="1" Text="{Binding ReplyActivity}" Classes="caption" TextWrapping="Wrap" MaxLines="3" TextTrimming="CharacterEllipsis" />
+          </Grid>
           <ProgressBar Height="2" MinHeight="2" Minimum="0" Maximum="1" Value="{Binding ReadingProgress}"
                        IsVisible="{Binding IsReading}" Foreground="{StaticResource AccentBrush}" Background="#1AFFFFFF" />
           <TextBlock Classes="status" Classes.error="{Binding StatusIsError}" Text="{Binding Status}" FontSize="12"

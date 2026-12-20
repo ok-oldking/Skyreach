@@ -81,6 +81,23 @@ windows can stop capture. There is no desktop fallback. Manual chat takes priori
 Only accepted hints appear in the overlay. The observer uses a separate ephemeral
 thread in the managed project, with Codex memory disabled.
 
+### Spoken and on-screen replies
+
+Managed LiveAI chats automatically offer Codex four MCP tools for presenting a reply.
+They work with app controls and observation turned off.
+
+| Tool | What you see or hear |
+| --- | --- |
+| `display_message` | The full Markdown answer, including code and tables. |
+| `speak` | A short spoken answer that can play before the full text arrives. Compact subtitles follow the spoken version during playback. |
+| `set_progress` | A temporary description of the work in progress. |
+| `notify` | A dismissible message in the overlay during this turn. |
+
+Choose a local voice in **Settings → Reading aloud** for speech. **No automatic reading**
+keeps it silent. Reopening a chat restores the latest successful display from the saved tool
+record when available. Voice, progress and alerts do not replay. Codex Desktop may show
+the shorter final summary.
+
 ### Give the current Codex chat access to LiveAI
 
 In the same eye panel, select **Enable for this chat**. On the next message sent through
@@ -98,8 +115,8 @@ Sharing a window sends its contents to Codex. Choose a window without sensitive 
   Up to 12 reviewed preferences are available in managed chats. Use **Settings →
   Prompt** to forget or undo them.
 
-**Disconnect tools**, switching chats, hiding the overlay or waiting one hour revokes
-access. LiveAI hosts MCP on a random loopback port and configures its own Codex
+**Disconnect controls**, switching chats, hiding the overlay or waiting one hour revokes
+access to controls. LiveAI hosts MCP on a random loopback port and configures its own Codex
 connection per chat. It leaves global Codex configuration alone. A conversation owned
 by Desktop may continue with ordinary chat only. Try a fresh LiveAI chat in that case.
 
@@ -182,10 +199,10 @@ stop a reply Codex Desktop is writing. In that case LiveAI stops following the o
 and adds the new message to Desktop's queue. LiveAI declines any approval request in replies it writes,
 so review approvals in Codex Desktop.
 
-**Read aloud.** With a local voice selected, LiveAI skips tables and code blocks and reads the surrounding text.
-For streamed replies, LiveAI waits for a paragraph or message to finish so it can recognize
-tables and formatting. For Desktop replies, speech can begin when Desktop saves the first message.
-Streaming voice models can start playing before the first sentence finishes synthesizing.
+**Read aloud.** When presentation tools are available, LiveAI plays the first spoken script
+once. If Codex omits it, LiveAI waits until the turn ends and reads the displayed answer,
+skipping tables and code. If the tools are unavailable, LiveAI uses the standard Codex
+reply and can start reading completed paragraphs as they arrive.
 
 **Formatted replies.** Expand the overlay to see headings, emphasis, lists, tables,
 links and code blocks. Subtitles and local speech use plain text.
@@ -204,6 +221,14 @@ dotnet run --project src/LiveAI.App
 ```
 
 ### Testing a live chat
+
+To test all four MCP outputs with synthetic text in an ephemeral Codex thread, use
+the following command. This uses the signed-in account and checks the speech script
+without playing audio.
+
+```powershell
+dotnet test tests/LiveAI.App.Tests --filter FullyQualifiedName~PresentationCheck --environment LIVEAI_TEST_PRESENTATION=1
+```
 
 With the Codex CLI on PATH and signed in, the following opt-in test creates a chat in
 the managed workspace, sends a random test label and checks the reply. It uses your

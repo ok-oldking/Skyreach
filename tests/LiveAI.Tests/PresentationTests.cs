@@ -1,0 +1,109 @@
+using System.Diagnostics;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text.Json;
+using LiveAI.Core.Chat;
+
+namespace LiveAI.Tests;
+
+public class PresentationTests
+{
+    [Fact]
+    public async Task AutomaticEndpointAcceptsOnlyOutputForTheBoundThread()
+    {
+        await using var host = new CodexMcpHost(null, presentation: true);
+        await host.StartAsync();
+        var process = new ProcessStartInfo();
+        host.ConfigureProcess(process);
+        using var client = new HttpClient(new HttpClientHandler { UseProxy = false });
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", process.Environment["LIVEAI_MCP_KEY"]);
+        async Task<JsonElement> Rpc(string method, object parameters)
+        {
+            using var response = await client.PostAsJsonAsync(host.Url, new { jsonrpc = "2.0", id = 5, method, @params = parameters });
+            return (await response.Content.ReadFromJsonAsync<JsonElement>()).Prop("result");
+        }
+        Task<JsonElement> Call(string name, object arguments, string threadId = "active") =>
+            Rpc("tools/call", new { name, arguments, _meta = new { threadId } });
+
+        var list = (await Rpc("tools/list", new { })).Items("tools").Select(t => t.Str("name")).Order();
+        Assert.Equal(["display_message", "notify", "set_progress", "speak"], list);
+        Assert.True((await Call("speak", new { text = "Early" })).Bool("isError"));
+        host.Bind("active");
+        Assert.True((await Call("notify", new { text = "Wrong" }, "other")).Bool("isError"));
+        foreach (var name in new[] { "get_status", "memory_read", "capture_screen", "list_sessions" })
+            Assert.True((await Call(name, new { })).Bool("isError"));
+        Assert.True((await Call("change_setting", new { setting = "auto_hide", value = true })).Bool("isError"));
+        Assert.True((await Call("speak", new { text = 12 })).Bool("isError"));
+        Assert.True((await Call("notify", new { text = new string('x', 241) })).Bool("isError"));
+        Assert.True((await Call("display_message", new { text = "  " })).Bool("isError"));
+        Assert.True((await Call("set_progress", new { text = "Wait", extra = true })).Bool("isError"));
+        foreach (var name in list)
+        {
+            var result = await Call(name, new { text = "你好" });
+            Assert.False(result.Bool("isError"));
+            Assert.Equal(CodexPresentation.Accepted, Assert.Single(result.Items("content")).Str("text"));
+        }
+        host.Bind(null);
+        Assert.True((await Call("display_message", new { text = "Late" })).Bool("isError"));
+    }
+
+    internal static JsonElement Output(string id, string tool, string text, string server = "liveai", string status = "completed") =>
+        JsonSerializer.SerializeToElement(new
+        {
+            id, type = "mcpToolCall", server, status, tool, arguments = new { text },
+            result = new { content = new[] { new { type = "text", text = CodexPresentation.Accepted } } }
+        });
+
+    [Fact]
+    public void HistoryRestoresTheLastSuccessfulDisplayOnly()
+    {
+        var turn = JsonSerializer.SerializeToElement(new { items = new object[]
+        {
+            Output("a", "set_progress", "Working"),
+            Output("b", "notify", "Alert"),
+            Output("c", "speak", "Short"),
+            Output("d", "display_message", "Earlier"),
+            Output("e", "display_message", "**Result**"),
+            Output("f", "display_message", "Error", status: "failed"),
+            Output("g", "display_message", "Unrelated", server: "other"),
+            new { type = "agentMessage", text = "Saved summary" }
+        } });
+        Assert.Equal("**Result**", Assert.Single(CodexThreads.History([turn])).Text);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void MissingSpeechUsesTheDisplayedAnswerOnceAndSkipsCode(bool explicitDisplay)
+    {
+        var voice = new List<string>();
+        var screen = new List<string>();
+        var output = new CodexPresentation(m => screen.Add(m.Text), (text, final) =>
+        {
+            if (final) voice.Add(text);
+        }, _ => { }, _ => { });
+        const string markdown = "Ready.\n\n```\nprivate code\n```";
+        if (explicitDisplay) output.Receive(Output("x", "display_message", markdown));
+        output.Update(explicitDisplay ? "Summary" : markdown);
+        Assert.Empty(voice);
+        output.Finish();
+        Assert.Contains("private code", Assert.Single(screen));
+        Assert.Equal(["Ready."], voice);
+    }
+
+    [Fact]
+    public void SpeechCanArriveBeforeDisplayAndIsNeverRepeated()
+    {
+        var voice = new List<string>();
+        var output = new CodexPresentation(_ => { }, (text, _) => voice.Add(text), _ => { }, _ => { });
+        output.Update("Working.");
+        output.Receive(Output("1", "speak", "Act now."));
+        Assert.Equal(["Act now."], voice);
+        output.Receive(Output("1", "speak", "Act now."));
+        output.Receive(Output("2", "speak", "Again."));
+        output.Receive(Output("3", "display_message", "The full details."));
+        output.Update("Summary");
+        output.Finish();
+        Assert.Equal(["Act now."], voice);
+    }
+}

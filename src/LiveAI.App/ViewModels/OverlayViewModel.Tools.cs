@@ -33,7 +33,7 @@ public sealed partial class OverlayViewModel
             return;
         }
         var host = _host.CreateTools((name, args, token) =>
-            Dispatcher.UIThread.InvokeAsync(() => ToolAsync(session.Id, name, args, token)));
+            Dispatcher.UIThread.InvokeAsync(() => ToolAsync(session.Id, name, args, token)), session.IsManaged);
         _toolsBackend = backend;
         ToolsEnabled = true;
         try

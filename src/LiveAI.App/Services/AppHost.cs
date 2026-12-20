@@ -61,7 +61,7 @@ public sealed class AppHost : IAsyncDisposable
     /// <summary>Codex reopens the chat that was open when LiveAI last closed.</summary>
     private CodexAppServerBackend CreateCodex()
     {
-        var codex = new CodexAppServerBackend(Platform.Desktop.FindBundledCodex) { RestoreChat = Settings.CodexChat };
+        var codex = new CodexAppServerBackend(Platform.Desktop.FindBundledCodex) { RestoreChat = Settings.CodexChat, EnablePresentation = true };
         codex.ChatOpened += threadId => { if (Settings.CodexChat != threadId) Store.Update(s => s.CodexChat = threadId); };
         return codex;
     }
@@ -84,10 +84,10 @@ public sealed class AppHost : IAsyncDisposable
     public CodexMcpHost? Tools { get; private set; }
     public event Action? Closing;
 
-    public CodexMcpHost CreateTools(Func<string, System.Text.Json.JsonElement, CancellationToken, Task<ToolResult>> callback)
+    public CodexMcpHost CreateTools(Func<string, System.Text.Json.JsonElement, CancellationToken, Task<ToolResult>> callback, bool presentation)
     {
         if (_closing || Tools != null) throw new InvalidOperationException();
-        return Tools = new CodexMcpHost(callback);
+        return Tools = new CodexMcpHost(callback, presentation);
     }
 
     public async Task ReleaseToolsAsync()

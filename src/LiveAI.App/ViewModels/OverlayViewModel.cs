@@ -113,11 +113,18 @@ public sealed partial class OverlayViewModel : ObservableObject
     [ObservableProperty] private IReadOnlyList<string> _promptPictures = [];
     /// <summary>The screenshots added with the shortcut and not sent yet, as data URLs.</summary>
     [ObservableProperty] private IReadOnlyList<string> _pendingPictures = [];
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasReplyText))] private string _replyText = "";
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(Caption), nameof(HasReplyText))] private string _replyText = "";
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(Caption), nameof(HasReplyText))] private string _spokenText = "";
+    [ObservableProperty] private string _chatNotice = "";
+    public string Caption => IsReading && SpokenText.Length > 0 ? SpokenText : ReplyText;
+
+    [RelayCommand]
+    private void DismissNotice() => ChatNotice = "";
+
     [ObservableProperty] private string _replyHtml = "";
     [ObservableProperty] private string _replyActivity = "";
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsBusy), nameof(ShowStop))] private bool _isReplyPending;
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsBusy), nameof(ShowStop))] private bool _isReading;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsBusy), nameof(ShowStop), nameof(Caption), nameof(HasReplyText))] private bool _isReading;
     [ObservableProperty] private double _readingProgress;
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsListening), nameof(IsDictating), nameof(ShowStop), nameof(ComposerHint), nameof(ShowComposer))]
@@ -161,7 +168,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     public bool HasConversation => Prompt.Length > 0 || ReplyText.Length > 0 || History.Count > 0;
     /// <summary>The latest prompt shows as a bubble above its reply, like the earlier ones.</summary>
     public bool ShowPromptBubble => Prompt.Length > 0;
-    public bool HasReplyText => ReplyText.Length > 0;
+    public bool HasReplyText => Caption.Length > 0;
     public string ConnectionLabel => IsConnected ? T("Connected") : T("Not connected");
 
     public string ComposerHint => Dictation switch
@@ -284,6 +291,18 @@ public sealed partial class OverlayViewModel : ObservableObject
             if (!success && ComposerText.Length == 0) ComposerText = text;
             OnSendFinished(success, message);
         });
+        if (chat is CodexAppServerBackend codex)
+        {
+            codex.Progress += text => Post(() =>
+            {
+                if (_stopping || !IsReplyPending) return;
+                ReplyActivity = text;
+            });
+            codex.Notice += text => Post(() =>
+            {
+                if (!_stopping && IsReplyPending) ChatNotice = text;
+            });
+        }
         chat.ResponseChanged += (activity, text) => Post(() =>
         {
             if (_stopping) return;
@@ -292,7 +311,9 @@ public sealed partial class OverlayViewModel : ObservableObject
         });
         chat.LocalVoiceUpdated += (text, final) => Post(() =>
         {
-            if (_readLocalReply) _host.Voice.Update(text, final);
+            if (!_readLocalReply || _stopping) return;
+            SpokenText = text;
+            _host.Voice.Update(text, final);
         });
         chat.ResponseHtmlChanged += (html, links) => Post(() =>
         {
@@ -432,6 +453,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         History.Clear();
         Prompt = "";
         PromptPictures = [];
+        ChatNotice = SpokenText = "";
         ReplyText = "";
         ReplyHtml = "";
         ReplyActivity = "";
@@ -895,12 +917,13 @@ public sealed partial class OverlayViewModel : ObservableObject
         if (ConversationTitle == T("New conversation")) ConversationTitle = request.Text.ReplaceLineEndings(" ");
         Prompt = request.Text;
         PromptPictures = request.Pictures.Select(DataUrl).ToList();
+        ChatNotice = SpokenText = "";
         ReplyText = "";
         ReplyHtml = "";
         ReplyActivity = T("Sending…");
         Links.Clear();
         IsReplyPending = true;
-        SetStatus(T("Sending…"));
+        SetStatus("");
         // Checking the audio.cpp installation walks the filesystem. Do it once per reply.
         _readLocalReply = _host.UsesLocalVoice;
         _host.Chat.RequestSend(request);
@@ -910,7 +933,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     {
         if (success)
         {
-            SetStatus(T("Waiting for the reply…"));
+            ReplyActivity = T("Waiting for the reply…");
             return;
         }
         IsReplyPending = false;
@@ -968,8 +991,9 @@ public sealed partial class OverlayViewModel : ObservableObject
     {
         if (_stopping) return;
         _stopping = true;
+        ChatNotice = "";
         ReplyActivity = T("Stopping the previous reply…");
-        SetStatus(ReplyActivity);
+        SetStatus("");
         _host.Chat.RequestStopReply();
     }
 

@@ -143,6 +143,129 @@ public class CodexAppServerTests
         Assert.Contains(draft ? "connected" : "unavailable", status);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task DraftEnablesOnlyPresentationAndNeverQueuesTwiceOnFallback(bool refused)
+    {
+        var turns = new List<object>();
+        var server = new Server((method, data) =>
+        {
+            switch (method)
+            {
+                case "thread/start" when refused && data.Prop("config").TryGetProperty("mcp_servers", out _):
+                    throw new CodexAppServerException("No MCP", refused: true);
+                case "thread/read": return new { thread = new { id = "t", turns } };
+                case "thread/queue/add":
+                    var client = data.Str("clientUserMessageId");
+                    var turn = Turn("completed", "Hi", client, "Summary.");
+                    if (!refused)
+                    {
+                        var items = Json(turn).Items("items").ToList();
+                        items.Insert(1, PresentationTests.Output("s", "speak", "Spoken."));
+                        items.Insert(2, PresentationTests.Output("d", "display_message", "Detailed."));
+                        turn = new { id = client, status = "completed", items };
+                    }
+                    turns.Add(turn);
+                    return Queued(client, data);
+                default: return null;
+            }
+        });
+        await using var chat = new CodexAppServerBackend(_ => Task.FromResult<ICodexAppServer>(server))
+            { EnablePresentation = true, OpeningPrompt = "Custom prompt" };
+        var opened = new TaskCompletionSource<ChatSession>(TaskCreationOptions.RunContinuationsAsynchronously);
+        chat.SessionChanged += session => { if (session != null) opened.TrySetResult(session); };
+        var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var speech = new List<string>();
+        var reply = "";
+        chat.LocalVoiceUpdated += (text, final) => { if (final) speech.Add(text); };
+        chat.ResponseChanged += (_, text) => reply = text;
+        chat.ResponseFinished += (ok, _) => done.TrySetResult(ok);
+        chat.Start();
+        var draft = await opened.Task.WaitAsync(Timeout);
+        chat.RequestSend(new(draft.Id, "Hi", []));
+        Assert.True(await done.Task.WaitAsync(Timeout));
+        var starts = server.Calls.Where(c => c.Method == "thread/start").Select(c => c.Params).ToList();
+        Assert.Equal(refused ? 2 : 1, starts.Count);
+        var instructions = starts[0].Str("developerInstructions");
+        Assert.Contains("Custom prompt", instructions);
+        Assert.Contains("display_message", instructions);
+        Assert.DoesNotContain("memory_propose", instructions);
+        if (refused) Assert.Equal("Custom prompt", starts[1].Str("developerInstructions"));
+        Assert.Single(server.Calls, c => c.Method == "thread/queue/add");
+        Assert.Equal(refused ? "Summary." : "Detailed.", reply);
+        Assert.Equal(refused ? "Summary." : "Spoken.", Assert.Single(speech));
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public async Task OnlyManagedTurnsAttachAutomaticOutputAndOrdinaryChatSurvivesRefusal(bool managed, bool refused)
+    {
+        Server? server = null;
+        server = new Server((method, data) =>
+        {
+            switch (method)
+            {
+                case "thread/read": return new { thread = new { id = "t1", cwd = managed ? LocalProjects.CodexFolder : Folder } };
+                case "thread/resume" when refused && data.Prop("config").TryGetProperty("mcp_servers", out _):
+                    throw new CodexAppServerException("Unsupported", refused: true);
+                case "thread/turns/list": return new { data = Array.Empty<object>() };
+                case "thread/loaded/list": return new { data = new[] { "t1" } };
+                case "thread/queue/add": return Queued(data.Str("clientUserMessageId"), data);
+                case "thread/queue/list": return new { data = new[] { new { id = "q1" } } };
+                case "thread/queue/start":
+                    void Item(object item, string turnId = "mine") =>
+                        server!.Notify("item/completed", new { threadId = "t1", turnId, item });
+                    if (managed && !refused)
+                    {
+                        Item(PresentationTests.Output("other", "speak", "Wrong turn"), "old");
+                        Item(PresentationTests.Output("p", "set_progress", "Checking"));
+                        Item(PresentationTests.Output("a", "notify", "Attention"));
+                        Item(PresentationTests.Output("s", "speak", "Short."));
+                        Item(PresentationTests.Output("d", "display_message", "**Full answer**"));
+                    }
+                    Item(new { type = "agentMessage", id = "f", text = "Plain reply." });
+                    server!.Notify("turn/completed", new { threadId = "t1", turn = new { id = "mine", status = "completed" } });
+                    return new { turn = new { id = "mine" } };
+                default: return null;
+            }
+        });
+        await using var chat = new CodexAppServerBackend(_ => Task.FromResult<ICodexAppServer>(server))
+            { EnablePresentation = true, RestoreChat = "t1" };
+        var opened = new TaskCompletionSource<ChatSession>(TaskCreationOptions.RunContinuationsAsynchronously);
+        chat.SessionChanged += session => { if (session != null) opened.TrySetResult(session); };
+        chat.Start();
+        var session = await opened.Task.WaitAsync(Timeout);
+        var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var speech = new List<string>();
+        var progress = new List<string>();
+        var notices = new List<string>();
+        var display = "";
+        chat.ResponseHtmlChanged += (html, _) => display = html;
+        chat.LocalVoiceUpdated += (text, final) => { if (final) speech.Add(text); };
+        chat.Progress += progress.Add;
+        chat.Notice += notices.Add;
+        chat.ResponseFinished += (ok, _) => done.TrySetResult(ok);
+        chat.RequestSend(new(session.Id, "Test", []));
+        Assert.True(await done.Task.WaitAsync(Timeout));
+        Assert.Single(server.Calls, c => c.Method == "thread/queue/add");
+        var configured = server.Calls.Where(c => c.Params.Prop("config").Prop("mcp_servers").ValueKind == JsonValueKind.Object);
+        if (managed)
+        {
+            var setup = Assert.Single(configured).Params;
+            Assert.Contains("display_message", setup.Str("developerInstructions"));
+            Assert.Equal(4, setup.Prop("config").Prop("mcp_servers").Prop("liveai").Items("enabled_tools").Count());
+        }
+        else Assert.Empty(configured);
+        var output = managed && !refused;
+        Assert.Contains(output ? "<strong>Full answer</strong>" : "Plain reply.", display);
+        Assert.Equal(output ? "Short." : "Plain reply.", Assert.Single(speech));
+        Assert.Equal(output ? new[] { "Checking" } : [], progress);
+        Assert.Equal(output ? new[] { "Attention" } : [], notices);
+    }
+
     [Fact]
     public async Task CodexDesktopRunsAQueuedMessage()
     {

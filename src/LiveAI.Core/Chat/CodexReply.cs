@@ -44,22 +44,27 @@ internal sealed class CodexReply(Action<string, bool>? voice)
         var speech = _published;
         if (!_markdown.AsSpan(0, end).SequenceEqual(_publishedMarkdown))
         {
-            try
-            {
-                var markdown = _markdown[..end];
-                var document = Parse(markdown);
-                foreach (var block in document.Descendants<Block>().Where(b => b is Table or CodeBlock).ToList())
-                    block.Parent!.Remove(block);
-                speech = PlainText(document);
-                _publishedMarkdown = markdown;
-            }
-            catch (Exception error)
-            {
-                Log.Warning($"Cannot prepare a Codex reply for speech ({error.GetType().Name}).");
-            }
+            _publishedMarkdown = _markdown[..end];
+            speech = ForSpeech(_publishedMarkdown) ?? speech;
         }
         if (final || speech != _published) voice(speech, final);
         _published = speech;
+    }
+
+    internal static string? ForSpeech(string markdown)
+    {
+        try
+        {
+            var document = Parse(markdown);
+            foreach (var block in document.Descendants<Block>().Where(b => b is Table or CodeBlock).ToList())
+                block.Parent!.Remove(block);
+            return PlainText(document);
+        }
+        catch (Exception error)
+        {
+            Log.Warning($"Cannot prepare a Codex reply for speech ({error.GetType().Name}).");
+            return null;
+        }
     }
 
     public static ChatMessage Format(ChatMessage message)

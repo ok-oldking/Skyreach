@@ -11,8 +11,8 @@ namespace LiveAI.Core.Chat;
 
 public sealed record ToolResult(string Text, bool Error = false, byte[]? Image = null);
 
-/// <summary>Stateless Streamable HTTP, one capability per explicit LiveAI connection.</summary>
-public sealed class CodexMcpHost(Func<string, JsonElement, CancellationToken, Task<ToolResult>> call) : IAsyncDisposable
+/// <summary>Stateless Streamable HTTP, one bearer token per LiveAI connection.</summary>
+public sealed class CodexMcpHost(Func<string, JsonElement, CancellationToken, Task<ToolResult>>? call, bool presentation = false) : IAsyncDisposable
 {
     private const string TokenVariable = "LIVEAI_MCP_KEY";
     private readonly string _key = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
@@ -26,29 +26,47 @@ public sealed class CodexMcpHost(Func<string, JsonElement, CancellationToken, Ta
     internal void ConfigureProcess(ProcessStartInfo launch) => launch.Environment[TokenVariable] = _key;
     internal void Bind(string? thread) => _thread = thread;
 
-    // Mutations are proposals. The host requires a separate UI action to apply them.
-    private static readonly Dictionary<string, (string Description, Dictionary<string, object> Args)> Tools = new()
+    internal bool PresentationEnabled => presentation;
+    internal bool ControlsEnabled => call != null;
+
+    private sealed record Tool(string Description, Dictionary<string, object> Args);
+    private readonly Dictionary<string, Tool> _tools = BuildTools(call != null, presentation);
+
+    private static Dictionary<string, Tool> BuildTools(bool controls, bool output)
     {
-        ["get_status"] = ("Read LiveAI observation state and editable settings.", new()),
-        ["memory_read"] = ("Read the preferences enabled in this LiveAI chat.", new()),
-        ["capture_screen"] = ("Read the window the user is currently sharing with LiveAI. Never starts capture.", new()),
-        ["memory_propose"] = ("Propose a lasting preference explicitly requested in the latest user message. Requires user review. Supply an exact quote from that message as evidence.", new()
+        var tools = controls ? ControlTools() : new Dictionary<string, Tool>();
+        if (output)
+            foreach (var (name, spec) in CodexPresentation.Tools)
+                tools.Add(name, new Tool(spec.Description, new()
+                {
+                    ["text"] = new { type = "string", minLength = 1, maxLength = spec.Limit }
+                }));
+        return tools;
+    }
+
+    // Mutations are proposals. The host requires a separate UI action to apply them.
+    private static Dictionary<string, Tool> ControlTools() => new()
+    {
+        ["get_status"] = new("Read LiveAI observation state and editable settings.", new()),
+        ["memory_read"] = new("Read the preferences enabled in this LiveAI chat.", new()),
+        ["capture_screen"] = new("Read the window the user is currently sharing with LiveAI. Never starts capture.", new()),
+        ["memory_propose"] = new("Propose a lasting preference explicitly requested in the latest user message. Requires user review. Supply an exact quote from that message as evidence.", new()
         {
             ["topic"] = new { type = "string", @enum = new[] { "general", "coding", "gaming", "comparison", "research" } },
             ["preference"] = new { type = "string", maxLength = 180 },
             ["evidence"] = new { type = "string", maxLength = 240 }
         }),
-        ["change_setting"] = ("Propose an auto_hide boolean or pet_idle_seconds (1-3600) change for user review.", new()
+        ["change_setting"] = new("Propose an auto_hide boolean or pet_idle_seconds (1-3600) change for user review.", new()
         {
             ["setting"] = new { type = "string", @enum = new[] { "auto_hide", "pet_idle_seconds" } },
             ["value"] = new { type = new[] { "boolean", "integer" } }
         }),
-        ["list_sessions"] = ("List the destination chat explicitly selected by the user in LiveAI.", new()),
-        ["send_to_session"] = ("Request a message to the selected session. Requires user review. Never relay recursively.", new()
+        ["list_sessions"] = new("List the destination chat explicitly selected by the user in LiveAI.", new()),
+        ["send_to_session"] = new("Request a message to the selected session. Requires user review. Never relay recursively.", new()
         {
             ["session"] = new { type = "string" }, ["message"] = new { type = "string", maxLength = 2000 }
         }),
-        ["request_status"] = ("Check the status of a previous request.", new() { ["id"] = new { type = "string" } })
+        ["request_status"] = new("Check the status of a previous request.", new() { ["id"] = new { type = "string" } })
     };
 
     internal Dictionary<string, object> Config()
@@ -59,8 +77,8 @@ public sealed class CodexMcpHost(Func<string, JsonElement, CancellationToken, Ta
             liveai = new
             {
                 url = Url, bearer_token_env_var = TokenVariable,
-                enabled_tools = Tools.Keys.ToArray(),
-                tools = Tools.Keys.ToDictionary(name => name, _ => new { approval_mode = "approve" }),
+                enabled_tools = _tools.Keys.ToArray(),
+                tools = _tools.Keys.ToDictionary(name => name, _ => new { approval_mode = "approve" }),
                 tool_timeout_sec = 10
             }
         };
@@ -74,7 +92,7 @@ public sealed class CodexMcpHost(Func<string, JsonElement, CancellationToken, Ta
         builder.WebHost.UseKestrelCore().ConfigureKestrel(options =>
         {
             options.Listen(IPAddress.Loopback, 0);
-            options.Limits.MaxRequestBodySize = 32768;
+            options.Limits.MaxRequestBodySize = 131072;
             options.Limits.MaxConcurrentConnections = 12;
             options.Limits.RequestHeadersTimeout = TimeSpan.FromSeconds(5);
         });
@@ -112,7 +130,7 @@ public sealed class CodexMcpHost(Func<string, JsonElement, CancellationToken, Ta
                     capabilities = new { tools = new { } }, serverInfo = new { name = "liveai", version = "1.0" }
                 },
                 "ping" => new { },
-                "tools/list" => new { tools = Tools.Select(t => new
+                "tools/list" => new { tools = _tools.Select(t => new
                 {
                     name = t.Key, description = t.Value.Description,
                     inputSchema = new { type = "object", properties = t.Value.Args, required = t.Value.Args.Keys, additionalProperties = false }
@@ -137,10 +155,20 @@ public sealed class CodexMcpHost(Func<string, JsonElement, CancellationToken, Ta
         var args = parameters.Prop("arguments");
         ToolResult answer = new("Tool unavailable or invalid arguments.", true);
         if (!string.IsNullOrEmpty(thread) && parameters.Prop("_meta").Str("threadId") == thread &&
-            Tools.TryGetValue(name, out var spec) && args.ValueKind == JsonValueKind.Object &&
+            _tools.TryGetValue(name, out var spec) && args.ValueKind == JsonValueKind.Object &&
             args.EnumerateObject().Count() == spec.Args.Count && spec.Args.Keys.All(k => args.TryGetProperty(k, out _)))
         {
-            try { answer = await call(name, args, token); }
+            try
+            {
+                if (presentation && CodexPresentation.Tools.ContainsKey(name))
+                {
+                    // Codex returns this receipt in the turn's completed MCP item. The
+                    // consumer handles it only after the thread and turn both match.
+                    if (CodexPresentation.Text(name, args) != null)
+                        answer = new(CodexPresentation.Accepted);
+                }
+                else if (call != null) answer = await call(name, args, token);
+            }
             catch (Exception) when (!token.IsCancellationRequested) { answer = new("LiveAI could not complete this request.", true); }
         }
         if (thread != _thread) answer = new("Chat changed.", true);
