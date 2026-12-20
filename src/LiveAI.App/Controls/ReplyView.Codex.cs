@@ -31,7 +31,7 @@ public sealed partial class ReplyView
             var color = kind == "changes" && value.StartsWith('+') ? "#73D49F"
                 : kind == "changes" && value.StartsWith('-') ? "#FF8585"
                 : row.Children.Count == 0 ? "#F5F5F5" : "#ABACAF";
-            row.Children.Add(new TextBlock { Text = value, FontSize = 13, Foreground = Brush.Parse(color) });
+            row.Children.Add(new SelectableTextBlock { Text = value, FontSize = 13, Foreground = Brush.Parse(color) });
         }
         return Frame(row);
     }
@@ -40,7 +40,7 @@ public sealed partial class ReplyView
     {
         var code = new SelectableTextBlock
         {
-            FontFamily = CodexMono, FontSize = 12, LineHeight = 19, TextWrapping = TextWrapping.NoWrap,
+            Tag = "pre", FontFamily = CodexMono, FontSize = 12, LineHeight = 19, TextWrapping = TextWrapping.NoWrap,
             Margin = new Thickness(0, 6, 0, 0)
         };
         // Keep the clipboard payload independent of wrapping and syntax highlighting.

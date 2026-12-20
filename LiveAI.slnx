@@ -5,6 +5,7 @@
     <Project Path="src/LiveAI.Platform.Windows/LiveAI.Platform.Windows.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/LiveAI.App.Tests/LiveAI.App.Tests.csproj" />
     <Project Path="tests/LiveAI.Tests/LiveAI.Tests.csproj" />
   </Folder>
 </Solution>

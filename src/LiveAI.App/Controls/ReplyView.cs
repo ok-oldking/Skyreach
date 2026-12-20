@@ -77,6 +77,7 @@ public sealed partial class ReplyView : StackPanel
         Children.Clear();
         if (html.Length > 0) RenderBlocks(Parse(html).Children, Children);
         else RenderPlainText(Text ?? "");
+        this.FindAncestorOfType<ChatTranscript>()?.RefreshSelection();
     }
 
     private void RenderPlainText(string text)
@@ -191,6 +192,7 @@ public sealed partial class ReplyView : StackPanel
             {
                 var size = node.Tag switch { "h1" => 21.0, "h2" => 19.0, "h3" => 17.0, _ => 15.5 };
                 var heading = Paragraph(CollectInlines(node.Children, InlineStyle.Normal with { Bold = true }));
+                heading.Tag = node.Tag;
                 heading.FontSize = IsCodex ? node.Tag switch { "h1" => 20, "h2" or "h3" => 17.33, _ => 15 } : size;
                 if (IsCodex) heading.LineHeight = 25;
                 heading.Margin = new Thickness(0, 4, 0, 0);
@@ -202,7 +204,7 @@ public sealed partial class ReplyView : StackPanel
                 return CodeBlock(node);
             case "blockquote":
             {
-                var inner = new StackPanel { Spacing = 6 };
+                var inner = new StackPanel { Tag = "blockquote", Spacing = 6 };
                 RenderBlocks(node.Children, inner.Children);
                 foreach (var child in inner.Children.OfType<TextBlock>()) child.Foreground = QuoteBrush;
                 return new Border
@@ -253,7 +255,7 @@ public sealed partial class ReplyView : StackPanel
         if (IsCodex) return CodexCode(node, language, source);
         var code = new SelectableTextBlock
         {
-            Text = source,
+            Tag = "pre", Text = source,
             FontFamily = Monospace,
             FontSize = 13,
             TextWrapping = TextWrapping.NoWrap,
@@ -314,13 +316,14 @@ public sealed partial class ReplyView : StackPanel
     {
         var ordered = node.Tag == "ol";
         var number = int.TryParse(node.Attributes.GetValueOrDefault("start"), out var start) ? start : 1;
-        var panel = new StackPanel { Spacing = IsCodex ? 1 : 4 };
+        var panel = new StackPanel { Tag = node.Tag, Spacing = IsCodex ? 1 : 4 };
         foreach (var item in node.Children)
         {
             if (item.IsText && string.IsNullOrWhiteSpace(item.Text)) continue;
-            var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("22,*") };
-            var marker = new TextBlock
+            var grid = new Grid { Tag = "li", ColumnDefinitions = new ColumnDefinitions("22,*") };
+            var marker = new SelectableTextBlock
             {
+                Tag = "marker",
                 Text = ordered ? $"{number++}." : "•",
                 Foreground = IsCodex ? Brushes.White : AccentBrush,
                 HorizontalAlignment = IsCodex ? HorizontalAlignment.Center : HorizontalAlignment.Left,
@@ -349,7 +352,7 @@ public sealed partial class ReplyView : StackPanel
         // A table holding nothing but pictures is an image gallery: show it as a row of thumbnails.
         if (Contains(node, "img") && TextOf(node).Length == 0) return Gallery(node);
         var columns = rows.Count == 0 ? 0 : rows.Max(r => r.Children.Count(c => c.Tag is "td" or "th"));
-        var grid = new Grid();
+        var grid = new Grid { Tag = "table" };
         var fit = IsCodex && columns <= 4;
         for (var c = 0; c < columns; c++) grid.ColumnDefinitions.Add(new ColumnDefinition(fit ? GridLength.Star : GridLength.Auto));
         for (var r = 0; r < rows.Count; r++)
@@ -377,6 +380,7 @@ public sealed partial class ReplyView : StackPanel
                     aligned.TextAlignment = cell.Attributes["align"] == "right" ? TextAlignment.Right : TextAlignment.Center;
                 var border = new Border
                 {
+                    Tag = cell.Tag,
                     BorderBrush = IsCodex ? CodexRule : RuleBrush,
                     BorderThickness = new Thickness(0, 0, 0, 1),
                     Padding = IsCodex ? new Thickness(0, header ? 6 : 10, 12, header ? 6 : 10) : new Thickness(0, 5, 18, 5),
@@ -546,9 +550,9 @@ public sealed partial class ReplyView : StackPanel
         {
             if (child.IsText) continue;
             if (child.Attributes.ContainsKey("data-live-gpt-chart-title"))
-                panel.Children.Add(new TextBlock { Text = TextOf(child), FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap });
+                panel.Children.Add(new SelectableTextBlock { Text = TextOf(child), FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap });
             else if (child.Attributes.ContainsKey("data-live-gpt-chart-caption"))
-                panel.Children.Add(new TextBlock { Text = TextOf(child), Foreground = QuoteBrush, FontSize = 12, TextWrapping = TextWrapping.Wrap });
+                panel.Children.Add(new SelectableTextBlock { Text = TextOf(child), Foreground = QuoteBrush, FontSize = 12, TextWrapping = TextWrapping.Wrap });
             else if (child.Attributes.ContainsKey("data-live-gpt-bar-item"))
             {
                 var label = child.Children.FirstOrDefault(c => c.Attributes.ContainsKey("data-live-gpt-bar-label"));
@@ -558,8 +562,8 @@ public sealed partial class ReplyView : StackPanel
                     ? Math.Clamp(p, 0, 100) : 0;
 
                 var heading = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
-                heading.Children.Add(new TextBlock { Text = label is null ? "" : TextOf(label), TextWrapping = TextWrapping.Wrap });
-                var number = new TextBlock { Text = value is null ? "" : TextOf(value), Foreground = QuoteBrush, Margin = new Thickness(12, 0, 0, 0) };
+                heading.Children.Add(new SelectableTextBlock { Text = label is null ? "" : TextOf(label), TextWrapping = TextWrapping.Wrap });
+                var number = new SelectableTextBlock { Text = value is null ? "" : TextOf(value), Foreground = QuoteBrush, Margin = new Thickness(12, 0, 0, 0) };
                 Grid.SetColumn(number, 1);
                 heading.Children.Add(number);
 
@@ -590,7 +594,7 @@ public sealed partial class ReplyView : StackPanel
     }
 
     /// <summary>The text of a link, carrying the web address it opens.</summary>
-    private sealed class LinkRun(string text, string url) : Run(text)
+    internal sealed class LinkRun(string text, string url) : Run(text)
     {
         public string Url { get; } = url;
     }
@@ -679,12 +683,13 @@ public sealed partial class ReplyView : StackPanel
         block.Inlines.AddRange(inlines);
         if (inlines.Any(i => i is LinkRun))
         {
-            // A SelectableTextBlock takes the pointer for selecting, so links are found by hit
-            // testing: a click that selected nothing, on a link's text, opens it.
             block.PointerMoved += (_, e) => block.Cursor = LinkAt(block, e.GetPosition(block)) is null ? null : HandCursor;
             block.PointerExited += (_, _) => block.Cursor = null;
+            // The transcript captures mouse drags. Preserve direct link taps for
+            // touch and pen input, which still use the native block gestures.
             block.AddHandler(PointerReleasedEvent, (_, e) =>
             {
+                if (e.Pointer.Type == PointerType.Mouse && block.FindAncestorOfType<ChatTranscript>() != null) return;
                 if (e.InitialPressMouseButton != MouseButton.Left || block.SelectionStart != block.SelectionEnd) return;
                 if (LinkAt(block, e.GetPosition(block)) is not { } link) return;
                 block.FindAncestorOfType<ReplyView>()?.RaiseEvent(new LinkClickedEventArgs(LinkClickedEvent, link.Url));
@@ -696,7 +701,7 @@ public sealed partial class ReplyView : StackPanel
 
     private static readonly Cursor HandCursor = new(StandardCursorType.Hand);
 
-    private static LinkRun? LinkAt(SelectableTextBlock block, Point point)
+    internal static LinkRun? LinkAt(SelectableTextBlock block, Point point)
     {
         if (block.Inlines is not { } inlines) return null;
         var hit = block.TextLayout.HitTestPoint(point - new Point(block.Padding.Left, block.Padding.Top));
@@ -707,17 +712,19 @@ public sealed partial class ReplyView : StackPanel
         var start = 0;
         foreach (var inline in inlines)
         {
-            var length = inline switch
-            {
-                Run run => run.Text?.Length ?? 0,
-                LineBreak => Environment.NewLine.Length,
-                _ => 1,
-            };
+            var length = InlineLength(inline);
             if (index >= start && index < start + length) return inline as LinkRun;
             start += length;
         }
         return null;
     }
+
+    internal static int InlineLength(Inline inline) => inline switch
+    {
+        Run run => run.Text?.Length ?? 0,
+        LineBreak => Environment.NewLine.Length,
+        _ => 1,
+    };
 
     private static void AppendText(Node node, StringBuilder text)
     {

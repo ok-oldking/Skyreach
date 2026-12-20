@@ -54,7 +54,11 @@ public partial class OverlayWindow : Window
         DataContext = vm;
         vm.OwnWindows = OwnHandles;
         vm.RevealRequested += Reveal;
-        vm.HistoryChanged += () => Dispatcher.UIThread.Post(() => ReplyScroller.ScrollToEnd(), DispatcherPriority.Background);
+        vm.HistoryChanged += () => Dispatcher.UIThread.Post(() =>
+        {
+            Transcript.ClearSelection();
+            ReplyScroller.ScrollToEnd();
+        }, DispatcherPriority.Background);
         vm.AutoHideRequested += ScheduleAutoHide;
         AddHandler(Controls.ReplyView.LinkClickedEvent, (_, e) => _host.Platform.Desktop.OpenUrl(e.Url));
         AddHandler(Controls.ChatPictures.ViewRequestedEvent, (_, e) => ImageViewerWindow.Open(this, e.Pictures, e.Index));
@@ -65,6 +69,7 @@ public partial class OverlayWindow : Window
         {
             if (e.PropertyName is nameof(OverlayViewModel.ModelState) or nameof(OverlayViewModel.ModelLoadError)) BuildModelMenu();
             else if (e.PropertyName == nameof(OverlayViewModel.ComposerHint)) UpdateKeycaps();
+            else if (e.PropertyName == nameof(OverlayViewModel.IsReplyPending) && vm.IsReplyPending) Transcript.ClearSelection();
             else if (e.PropertyName == nameof(OverlayViewModel.ReplyText)) { ScrollReplyToEnd(); FollowVoice(); }
             else if (e.PropertyName is nameof(OverlayViewModel.ReadingProgress) or nameof(OverlayViewModel.IsReading))
                 FollowVoice();
@@ -80,6 +85,7 @@ public partial class OverlayWindow : Window
         };
         Pet.PointerPressed += BeginDrag;
         Pet.PointerReleased += (_, _) => Pet.DragAnimation = null;
+        Input.GotFocus += (_, _) => Transcript.ClearSelection();
         Input.KeyDown += OnInputKeyDown;
         // The window is not resizable by the system (that would stop it sizing to its content),
         // so the grips resize it themselves: the right edge sets the width, the top edge the
@@ -402,7 +408,10 @@ public partial class OverlayWindow : Window
     private void ScrollReplyToEnd()
     {
         if (!_vm.IsReplyPending) return;
-        Dispatcher.UIThread.Post(() => ReplyScroller.ScrollToEnd(), DispatcherPriority.Background);
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!Transcript.IsSelecting) ReplyScroller.ScrollToEnd();
+        }, DispatcherPriority.Background);
     }
 
     private void UpdateKeycaps()
