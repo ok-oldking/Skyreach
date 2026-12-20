@@ -336,7 +336,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         chat.LocalVoiceUpdated += (text, final) => Post(() =>
         {
             if (!_readLocalReply || _stopping) return;
-            SpokenText = text;
+            SpokenText = text.TrimEnd().Replace("\n\n", " ");
             _host.Voice.Update(text, final);
         });
         chat.ResponseHtmlChanged += (html, links) => Post(() =>

@@ -122,7 +122,8 @@ public class LocalVoiceTests
         public void Write(ReadOnlySpan<float> samples) { Samples.AddRange(samples); FirstChunk.TrySetResult(); }
         public Task DrainAsync(CancellationToken cancellationToken) => Task.CompletedTask;
         public void Abort() => Aborted.TrySetResult();
-        public void Dispose() { }
+        public readonly TaskCompletionSource Disposed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public void Dispose() => Disposed.TrySetResult();
     }
 
     [Fact]
@@ -220,6 +221,71 @@ public class LocalVoiceTests
         Assert.True(await done.Task.WaitAsync(Timeout));
         Assert.Empty(synth.Sentences);
         Assert.Equal(0, output.Opens);
+    }
+
+    [Fact]
+    public async Task McpPhrasesPlayBeforeTheNextCallAndShareTheSameStream()
+    {
+        var synth = new Synthesizer();
+        var output = new Output();
+        using var voice = new LocalVoice(synth, output);
+        var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        voice.Completed += (ok, _) => done.TrySetResult(ok);
+        var reply = new CodexPresentation(_ => { }, voice.Update, _ => { }, _ => { });
+        reply.Receive(PresentationTests.Output("a", "speak", "Go left"));
+        await output.FirstChunk.Task.WaitAsync(Timeout);
+        Assert.Equal(["Go left"], synth.Sentences);
+        Assert.False(done.Task.IsCompleted);
+        reply.Receive(PresentationTests.Output("b", "speak", "前方有桥。"));
+        reply.Receive(PresentationTests.Output("b", "speak", "前方有桥。"));
+        reply.Receive(PresentationTests.Output("c", "speak", "Gate 3."));
+        reply.Receive(PresentationTests.Output("d", "display_message", "Do not speak this."));
+        synth.Continue.SetResult();
+        reply.Finish();
+        Assert.True(await done.Task.WaitAsync(Timeout));
+        Assert.Equal(["Go left", "前方有桥。", "Gate 3."], synth.Sentences);
+        Assert.Equal(1, output.Opens);
+        Assert.Equal([0.1f, 0.2f, 0.1f, 0.2f, 0.1f, 0.2f], output.Samples);
+    }
+
+    private sealed class BlockingReader : ISpeechSynthesizer
+    {
+        public int SampleRate => 24000;
+        public string Device => "Test";
+        public (bool Ok, string Message) Status() => (true, "");
+        public Task EnsureStartedAsync(CancellationToken ct) => Task.CompletedTask;
+        public readonly TaskCompletionSource Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public readonly TaskCompletionSource Blocked = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async IAsyncEnumerable<float[]> SynthesizeAsync(string text, [EnumeratorCancellation] CancellationToken ct)
+        {
+            if (text == "Second.")
+            {
+                Blocked.TrySetResult();
+                // Simulate an in-flight native call that cannot honor cancellation.
+                await Release.Task;
+            }
+            yield return [0.1f];
+        }
+    }
+
+    [Fact]
+    public async Task StopDropsBufferedSpeechEvenWhileTheEngineIsBusy()
+    {
+        var synth = new BlockingReader();
+        var output = new Output();
+        using var voice = new LocalVoice(synth, output);
+        voice.Update("First. Second. Third.", final: false);
+        await synth.Blocked.Task.WaitAsync(Timeout);
+        try
+        {
+            voice.Stop();
+            await output.Aborted.Task.WaitAsync(Timeout);
+            Assert.False(voice.IsPlaying);
+        }
+        finally { synth.Release.SetResult(); }
+        await output.Disposed.Task.WaitAsync(Timeout);
+        Assert.Equal([0.1f], output.Samples);
     }
 
     [Fact]

@@ -43,17 +43,19 @@ public class PresentationCheck
             var result = await server.CallAsync("turn/start", new
             {
                 threadId, effort = "low", input = new[] { new { type = "text", text = """
-                    Synthetic LiveAI test. Call each liveai tool once with these exact text values in order.
+                    Synthetic LiveAI test. Call the liveai tools in this order, with these exact text values. Use speak twice.
                     set_progress: Checking sample
                     notify: Test alert
                     speak: Sample ready.
+                    speak: Check the result.
                     display_message: **Sample result**
                     Then give the plain final response 'Test complete'. Do nothing else.
                     """ } }
             }, token);
             var turnId = result.Prop("turn").Str("id");
             var output = new List<string>();
-            var reply = new CodexPresentation(m => output.Add(m.Html), (text, _) => output.Add(text), output.Add, output.Add);
+            var speech = new List<(string Text, bool Final)>();
+            var reply = new CodexPresentation(m => output.Add(m.Html), (text, final) => speech.Add((text.TrimEnd(), final)), output.Add, output.Add);
             await foreach (var (method, data) in events.Reader.ReadAllAsync(token))
             {
                 if (data.Str("threadId") != threadId) continue;
@@ -69,12 +71,13 @@ public class PresentationCheck
                     break;
                 }
             }
+            Assert.Equal([("Sample ready.", false), ("Sample ready.\n\nCheck the result.", false)], speech);
             reply.Finish();
+            Assert.Equal(("Sample ready.\n\nCheck the result.", true), speech[2]);
             Assert.Contains("Checking sample", output);
             Assert.Contains("Test alert", output);
-            Assert.Contains("Sample ready.", output);
             Assert.Contains(output, s => s.Contains("<strong>Sample result</strong>"));
-            Assert.True(output.Count == 4, string.Join(" | ", output));
+            Assert.True(output.Count == 3, string.Join(" | ", output));
         }
         finally { folder.Delete(true); }
     }

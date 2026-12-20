@@ -92,18 +92,38 @@ public class PresentationTests
     }
 
     [Fact]
-    public void SpeechCanArriveBeforeDisplayAndIsNeverRepeated()
+    public void SpeechStreamsBeforeDisplayAndClosesOnceWithoutReadingTheSummary()
     {
-        var voice = new List<string>();
-        var output = new CodexPresentation(_ => { }, (text, _) => voice.Add(text), _ => { }, _ => { });
+        var voice = new List<(string Text, bool Final)>();
+        var output = new CodexPresentation(_ => { }, (text, final) => voice.Add((text.TrimEnd(), final)), _ => { }, _ => { });
         output.Update("Working.");
         output.Receive(Output("1", "speak", "Act now."));
-        Assert.Equal(["Act now."], voice);
+        Assert.Equal(("Act now.", false), Assert.Single(voice));
         output.Receive(Output("1", "speak", "Act now."));
-        output.Receive(Output("2", "speak", "Again."));
-        output.Receive(Output("3", "display_message", "The full details."));
+        output.Receive(Output("2", "speak", "Act now."));
+        output.Receive(Output("3", "speak", "Unaccepted", status: "failed"));
+        output.Receive(Output("4", "speak", "Unrelated", server: "other"));
+        output.Receive(Output("5", "speak", "Act now. Turn right."));
+        output.Receive(Output("6", "display_message", "The full details."));
         output.Update("Summary");
+        Assert.Equal(2, voice.Count);
+        Assert.Equal(("Act now.\n\nTurn right.", false), voice[1]);
         output.Finish();
-        Assert.Equal(["Act now."], voice);
+        output.Receive(Output("7", "speak", "Too late."));
+        output.Finish();
+        Assert.Equal(3, voice.Count);
+        Assert.Equal(("Act now.\n\nTurn right.", true), voice[2]);
+    }
+
+    [Fact]
+    public void SpeechOnlyUsesTheCombinedScriptAndKeepsTheTurnBudget()
+    {
+        var screen = new List<string>();
+        var output = new CodexPresentation(m => screen.Add(m.Text), null, _ => { }, _ => { });
+        output.Receive(Output("a", "speak", "向左转。"));
+        output.Receive(Output("b", "speak", "向左转。然后直走！"));
+        output.Receive(Output("c", "speak", new string('x', 800)));
+        output.Finish();
+        Assert.Equal("向左转。\n\n然后直走！", Assert.Single(screen));
     }
 }

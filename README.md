@@ -102,7 +102,7 @@ They work with app controls and observation turned off.
 | Tool | What you see or hear |
 | --- | --- |
 | `display_message` | The full Markdown answer, including code and tables. |
-| `speak` | A short spoken answer that can play before the full text arrives. Compact subtitles follow the spoken version during playback. |
+| `speak` | Short phrases played in order by the selected local voice. Compact subtitles follow the spoken version during playback. |
 | `set_progress` | A temporary description of the work in progress. |
 | `notify` | A dismissible message in the overlay during this turn. |
 
@@ -212,10 +212,17 @@ stop a reply Codex Desktop is writing. In that case LiveAI stops following the o
 and adds the new message to Desktop's queue. LiveAI declines any approval request in replies it writes,
 so review approvals in Codex Desktop.
 
-**Read aloud.** When presentation tools are available, LiveAI plays the first spoken script
-once. If Codex omits it, LiveAI waits until the turn ends and reads the displayed answer,
-skipping tables and code. If the tools are unavailable, LiveAI uses the standard Codex
-reply and can start reading completed paragraphs as they arrive.
+**Read aloud.** In managed chats, Codex can send a short first phrase through
+`speak` while it prepares the rest of the answer. LiveAI starts local synthesis
+as each call completes and queues later phrases on the same playback stream.
+It skips repeated sentences from earlier calls and limits speech to 800 characters
+per turn. Windows voices and Kokoro synthesize a sentence at a time. Supported
+audio.cpp models can stream audio within a sentence. Press **Stop** or start
+talking to discard queued speech and interrupt playback.
+
+If Codex omits `speak`, LiveAI reads the displayed answer at the end of the turn,
+skipping tables and code. If the tools are unavailable, LiveAI can start reading
+completed paragraphs of the standard Codex reply as they arrive.
 
 **Formatted replies.** Expand the overlay to see headings, emphasis, lists, tables,
 links and code blocks. Subtitles and local speech use plain text.
@@ -236,8 +243,8 @@ dotnet run --project src/LiveAI.App
 ### Testing a live chat
 
 To test all four MCP outputs with synthetic text in an ephemeral Codex thread, use
-the following command. This uses the signed-in account and checks the speech script
-without playing audio.
+the following command. This uses the signed-in account and checks two successive
+spoken phrases before the turn ends without playing audio.
 
 ```powershell
 dotnet test tests/LiveAI.App.Tests --filter FullyQualifiedName~PresentationCheck --environment LIVEAI_TEST_PRESENTATION=1

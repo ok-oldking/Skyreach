@@ -163,7 +163,8 @@ public class CodexAppServerTests
                     {
                         var items = Json(turn).Items("items").ToList();
                         items.Insert(1, PresentationTests.Output("s", "speak", "Spoken."));
-                        items.Insert(2, PresentationTests.Output("d", "display_message", "Detailed."));
+                        items.Insert(2, PresentationTests.Output("s2", "speak", "Next."));
+                        items.Insert(3, PresentationTests.Output("d", "display_message", "Detailed."));
                         turn = new { id = client, status = "completed", items };
                     }
                     turns.Add(turn);
@@ -194,7 +195,7 @@ public class CodexAppServerTests
         if (refused) Assert.Equal("Custom prompt", starts[1].Str("developerInstructions"));
         Assert.Single(server.Calls, c => c.Method == "thread/queue/add");
         Assert.Equal(refused ? "Summary." : "Detailed.", reply);
-        Assert.Equal(refused ? "Summary." : "Spoken.", Assert.Single(speech));
+        Assert.Equal(refused ? "Summary." : "Spoken.\n\nNext.", Assert.Single(speech));
     }
 
     [Theory]
@@ -224,6 +225,8 @@ public class CodexAppServerTests
                         Item(PresentationTests.Output("p", "set_progress", "Checking"));
                         Item(PresentationTests.Output("a", "notify", "Attention"));
                         Item(PresentationTests.Output("s", "speak", "Short."));
+                        Item(PresentationTests.Output("s2", "speak", "Next."));
+                        Item(PresentationTests.Output("s2", "speak", "Next."));
                         Item(PresentationTests.Output("d", "display_message", "**Full answer**"));
                     }
                     Item(new { type = "agentMessage", id = "f", text = "Plain reply." });
@@ -244,7 +247,8 @@ public class CodexAppServerTests
         var notices = new List<string>();
         var display = "";
         chat.ResponseHtmlChanged += (html, _) => display = html;
-        chat.LocalVoiceUpdated += (text, final) => { if (final) speech.Add(text); };
+        var partialSpeech = new List<string>();
+        chat.LocalVoiceUpdated += (text, final) => (final ? speech : partialSpeech).Add(text.TrimEnd());
         chat.Progress += progress.Add;
         chat.Notice += notices.Add;
         chat.ResponseFinished += (ok, _) => done.TrySetResult(ok);
@@ -261,7 +265,8 @@ public class CodexAppServerTests
         else Assert.Empty(configured);
         var output = managed && !refused;
         Assert.Contains(output ? "<strong>Full answer</strong>" : "Plain reply.", display);
-        Assert.Equal(output ? "Short." : "Plain reply.", Assert.Single(speech));
+        if (output) Assert.Equal(["Short.", "Short.\n\nNext."], partialSpeech);
+        Assert.Equal(output ? "Short.\n\nNext." : "Plain reply.", Assert.Single(speech));
         Assert.Equal(output ? new[] { "Checking" } : [], progress);
         Assert.Equal(output ? new[] { "Attention" } : [], notices);
     }

@@ -117,7 +117,8 @@ public sealed class LocalVoice : IDisposable
     /// <summary>The reply so far. Shorter temporary snapshots are ignored; final closes the queue.</summary>
     public void Update(string text, bool final)
     {
-        text = text.Trim();
+        // A trailing blank line commits a complete phrase, even without punctuation.
+        text = text.TrimStart();
         lock (_gate)
         {
             if (_server is null) return;
@@ -161,7 +162,8 @@ public sealed class LocalVoice : IDisposable
 
         public void Stop()
         {
-            _cancel.Cancel();
+            // Signal synchronously, but keep device shutdown off the UI thread.
+            _ = _cancel.CancelAsync();
             Close();
         }
 
@@ -175,7 +177,7 @@ public sealed class LocalVoice : IDisposable
             var unchangedSentences = !final && text.StartsWith(_longest, StringComparison.Ordinal)
                 && text.AsSpan(Math.Max(0, _longest.Length - 1)).IndexOfAny(".!?。！？\n") < 0;
             _longest = text;
-            _fullText = text;
+            _fullText = text.TrimEnd();
             if (unchangedSentences) return;
             var (sentences, consumed) = SpeechText.CompletedSentences(text, final);
             // Count occurrences across revisions instead of re-queuing whenever an earlier
@@ -209,6 +211,19 @@ public sealed class LocalVoice : IDisposable
             var ct = _cancel.Token;
             var reader = _sentences.Reader;
             IAudioStream? stream = null;
+            CancellationTokenRegistration abort = default;
+            var audioGate = new Lock();
+            bool aborted = false;
+            void AbortPlayback()
+            {
+                lock (audioGate)
+                {
+                    if (aborted) return;
+                    aborted = true;
+                    stream?.Abort();
+                }
+            }
+
             // Seconds of audio written and characters they cover, to report progress by playback.
             var marks = new List<(double Seconds, int Characters)>();
             double writtenSeconds = 0;
@@ -228,15 +243,18 @@ public sealed class LocalVoice : IDisposable
                         if (stream is null)
                         {
                             stream = _owner._output.Open(_server.SampleRate);
-                            _owner.Started?.Invoke($"Playing with {_server.Device}…");
+                            // A local engine may be inside a blocking synthesis call for
+                            // the next phrase when the user interrupts buffered speech.
                             var playing = stream;
+                            abort = ct.Register(AbortPlayback);
+                            ct.ThrowIfCancellationRequested();
+                            _owner.Started?.Invoke($"Playing with {_server.Device}…");
                             progressLoop = Task.Run(async () =>
                             {
-                                while (!progressStop.IsCancellationRequested)
+                                using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(120));
+                                while (await timer.WaitForNextTickAsync(progressStop.Token))
                                 {
-                                    await Task.Delay(120, CancellationToken.None);
-                                    // Never report progress after the session has stopped.
-                                    if (progressStop.IsCancellationRequested) break;
+                                    if (ct.IsCancellationRequested) break;
                                     int characters;
                                     lock (marks)
                                     {
@@ -247,33 +265,43 @@ public sealed class LocalVoice : IDisposable
                                 }
                             }, CancellationToken.None);
                         }
-                        stream.Write(chunk);
+                        lock (audioGate)
+                        {
+                            ct.ThrowIfCancellationRequested();
+                            stream.Write(chunk);
+                        }
                         writtenSeconds += chunk.Length / (double)stream.SampleRate;
                     }
                     _spokenCharacters += sentence.Length;
                     lock (marks) marks.Add((writtenSeconds, _spokenCharacters));
                 }
+                ct.ThrowIfCancellationRequested();
                 if (stream is not null) await stream.DrainAsync(ct);
                 result = (true, "Local voice finished");
             }
             catch (OperationCanceledException)
             {
-                stream?.Abort();
+                AbortPlayback();
                 result = (false, "Playback stopped");
             }
             catch (Exception error) when (error is InvalidOperationException or TimeoutException or IOException
                                               or HttpRequestException or GpuFailureException or InvalidDataException)
             {
                 Log.Error("Local voice failed", error);
-                stream?.Abort();
+                AbortPlayback();
                 result = (false, $"Local voice failed: {error.Message}");
             }
             finally
             {
                 // Stop the progress loop before reporting the end, so no late progress update
                 // arrives after Completed and marks the reply as still being read.
+                abort.Dispose();
                 progressStop.Cancel();
-                if (progressLoop is not null) await progressLoop;
+                if (progressLoop is not null)
+                {
+                    try { await progressLoop; }
+                    catch (OperationCanceledException) when (progressStop.IsCancellationRequested) { }
+                }
                 stream?.Dispose();
             }
             if (result.Success) _owner.Progress?.Invoke(_fullText, 1);
