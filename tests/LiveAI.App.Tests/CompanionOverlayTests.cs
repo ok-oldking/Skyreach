@@ -49,7 +49,7 @@ public class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) : IClass
                 store.Settings.Language = "en";
                 store.Settings.Prompt = "Synthetic integration test. Follow the observation goal.";
                 store.Settings.CheckUpdates = false;
-                store.Settings.PlayingBackend = "web";
+                store.Settings.PlayingBackend = "none";
                 var fixture = new Synthetic();
                 await using var host = new AppHost(WindowsDesktop.CreateServices() with { Capture = fixture }, store);
                 var vm = new OverlayViewModel(host)

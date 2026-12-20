@@ -22,7 +22,7 @@ internal static class Program
         // Delete the *.old files of a previous update before anything is loaded from this folder.
         LiveAI.Core.Updates.AppUpdateService.CleanupAfterUpdate(AppContext.BaseDirectory);
 
-        // One LiveAI at a time: two would fight over the browser profile and the shortcuts.
+        // One LiveAI at a time: two would fight over the global shortcuts.
         using var instance = new Mutex(initiallyOwned: true, @"Local\LiveAI.SingleInstance." + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(LiveAI.Core.AppPaths.ConfigDirectory.ToLowerInvariant())))[..16], out var first);
         if (!first) return 0;
 

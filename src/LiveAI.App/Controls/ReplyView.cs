@@ -17,7 +17,7 @@ using Avalonia.VisualTree;
 namespace LiveAI.App.Controls;
 
 /// <summary>
-/// Renders the reply as native controls. The browser and desktop backends supply
+/// Renders the reply as native controls. Agent backends supply
 /// a small, safe subset (paragraphs, headings, lists, code, quotes, tables, links), so a
 /// tolerant tag reader is enough; anything else is shown as its text.
 /// </summary>

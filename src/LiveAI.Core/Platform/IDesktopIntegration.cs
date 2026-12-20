@@ -29,9 +29,6 @@ public interface IDesktopIntegration
     /// <summary>Open the file's folder with the file selected.</summary>
     void RevealFile(string path);
 
-    /// <summary>Installed Chromium browsers (Chrome first, then Edge).</summary>
-    IReadOnlyList<InstalledBrowser> FindBrowsers();
-
     /// <summary>The app-server executable bundled with Codex Desktop, when installed.</summary>
     string? FindBundledCodex();
 
@@ -43,6 +40,3 @@ public interface IDesktopIntegration
     /// </summary>
     void EndWithApp(System.Diagnostics.Process process);
 }
-
-/// <param name="Channel">The Playwright channel ("chrome" or "msedge").</param>
-public sealed record InstalledBrowser(string Name, string Channel, string Executable, string UserDataDirectory);

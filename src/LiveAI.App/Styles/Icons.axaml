@@ -21,7 +21,6 @@
   <StreamGeometry x:Key="IconChat">M5 3h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-5 4V5a2 2 0 0 1 1-2z</StreamGeometry>
   <StreamGeometry x:Key="IconKeyboard">M3 6h18a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1z M5 9v2h2V9z M9 9v2h2V9z M13 9v2h2V9z M17 9v2h2V9z M7 14v2h10v-2z</StreamGeometry>
   <StreamGeometry x:Key="IconPaw">M12 11c-3 0-6 3.4-6 6.4A2.4 2.4 0 0 0 8.4 20c1.4 0 2.2-.8 3.6-.8s2.2.8 3.6.8a2.4 2.4 0 0 0 2.4-2.6c0-3-3-6.4-6-6.4z M5.5 7.5a2 2.2 0 1 0 0 4.4 2 2.2 0 0 0 0-4.4z M18.5 7.5a2 2.2 0 1 0 0 4.4 2 2.2 0 0 0 0-4.4z M9.3 3a2 2.3 0 1 0 0 4.6 2 2.3 0 0 0 0-4.6z M14.7 3a2 2.3 0 1 0 0 4.6 2 2.3 0 0 0 0-4.6z</StreamGeometry>
-  <StreamGeometry x:Key="IconBrowser">M3 4h18a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z M4 9v9h16V9z</StreamGeometry>
   <StreamGeometry x:Key="IconExpand">M4 4h6v2H6v4H4z M14 4h6v6h-2V6h-4z M4 14h2v4h4v2H4z M18 14h2v6h-6v-2h4z</StreamGeometry>
   <StreamGeometry x:Key="IconCollapse">M8 4h2v6H4V8h4z M14 4h2v4h4v2h-6z M4 14h6v6H8v-4H4z M14 14h6v2h-4v4h-2z</StreamGeometry>
   <StreamGeometry x:Key="IconCopy">M8 2h11a2 2 0 0 1 2 2v12h-2V4H8z M5 6h10a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z</StreamGeometry>

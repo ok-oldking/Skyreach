@@ -17,13 +17,16 @@ public class SettingsTests : IDisposable
         var path = Path.Combine(_folder, "config.json");
         File.WriteAllText(path, """
             {"hotkey_hold": "F8", "capture_cursor": false, "subtitle_rows": 6,
+             "default_provider": "chatgpt", "codex_chat": "old", "recording_backend": "web", "playing_backend": "web",
              "chat_models": {"chatgpt": {"model_id": "gpt-5", "thinking_id": "high"}},
              "audiocpp_seed": "42", "some_old_key": 1}
             """);
         var settings = new SettingsStore(path).Settings;
         Assert.Equal("F8", settings.HotkeyHold);
         Assert.False(settings.CaptureCursor);
-        Assert.Equal("high", settings.ChatModels["chatgpt"].ThinkingId);
+        Assert.Equal(CodexAppServerBackend.Id, settings.DefaultProvider);
+        Assert.Empty(settings.CodexChat);
+        Assert.Equal("none", settings.PlayingBackend);
         Assert.Equal(42, settings.AudiocppSeed);
     }
 
@@ -80,68 +83,4 @@ public class LocalizationTests
         }
         finally { Localizer.Instance.SetLanguage("en"); }
     }
-}
-
-public class ChatHelperTests
-{
-    [Theory]
-    [InlineData("https://chatgpt.com/c/123", "chatgpt")]
-    [InlineData("https://gemini.google.com/app", null)]
-    [InlineData("http://chatgpt.com/", null)]
-    [InlineData("https://example.com/chatgpt.com", null)]
-    public void RecognizesChatSites(string url, string? expected) => Assert.Equal(expected, ChatProviders.IdForUrl(url));
-
-    [Theory]
-    [InlineData("ThinkingThinking", "Thinking")]
-    [InlineData("Thinking Thinking", "Thinking")]
-    [InlineData("Searching the webSearching the webSearching the web", "Searching the web")]
-    [InlineData("Thinking", "Thinking")]
-    [InlineData("aa", "aa")]
-    public void CollapsesLabelsRepeatedByAnimations(string label, string expected) =>
-        Assert.Equal(expected, ChatGptProvider.CollapseRepeatedLabel(label));
-
-    [Fact]
-    public void EstimatesReadingTimeForEnglishAndChinese()
-    {
-        Assert.Equal(2.0, ChatBrowser.EstimatedReadingSeconds("Hi"));
-        var english = ChatBrowser.EstimatedReadingSeconds(string.Join(' ', Enumerable.Repeat("word", 60)));
-        Assert.InRange(english, 25, 40);
-        var chinese = ChatBrowser.EstimatedReadingSeconds(new string('字', 70));
-        Assert.InRange(chinese, 15, 25);
-    }
-}
-
-public class BrowserProfileImportTests : IDisposable
-{
-    private readonly string _folder = Directory.CreateTempSubdirectory("liveai-profile-").FullName;
-
-    public void Dispose() => Directory.Delete(_folder, recursive: true);
-
-    [Fact]
-    public void CopiesSignInsButNotCachesOrLocks()
-    {
-        var legacy = Path.Combine(_folder, "legacy");
-        Directory.CreateDirectory(Path.Combine(legacy, "Default", "Network"));
-        Directory.CreateDirectory(Path.Combine(legacy, "Default", "Cache"));
-        File.WriteAllText(Path.Combine(legacy, "Local State"), "{}");
-        File.WriteAllText(Path.Combine(legacy, "Default", "Network", "Cookies"), "cookies");
-        File.WriteAllText(Path.Combine(legacy, "Default", "Cache", "data_0"), "cache");
-        File.WriteAllText(Path.Combine(legacy, "SingletonLock"), "");
-        var target = Path.Combine(_folder, "new");
-
-        Assert.True(BrowserProfileImport.ImportIfNew(legacy, target));
-        Assert.True(File.Exists(Path.Combine(target, "Local State")));
-        Assert.Equal("cookies", File.ReadAllText(Path.Combine(target, "Default", "Network", "Cookies")));
-        Assert.False(Directory.Exists(Path.Combine(target, "Default", "Cache")));
-        Assert.False(File.Exists(Path.Combine(target, "SingletonLock")));
-
-        // A profile LiveAI has already used is never overwritten.
-        File.WriteAllText(Path.Combine(target, "Default", "Network", "Cookies"), "mine");
-        Assert.False(BrowserProfileImport.ImportIfNew(legacy, target));
-        Assert.Equal("mine", File.ReadAllText(Path.Combine(target, "Default", "Network", "Cookies")));
-    }
-
-    [Fact]
-    public void SkipsWhenThereIsNothingToImport() =>
-        Assert.False(BrowserProfileImport.ImportIfNew(Path.Combine(_folder, "missing"), Path.Combine(_folder, "new")));
 }

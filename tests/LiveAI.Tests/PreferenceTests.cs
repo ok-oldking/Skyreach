@@ -11,7 +11,7 @@ public sealed class PreferenceTests : IDisposable
     private readonly PreferenceLearner _learner;
     private AppSettings S => _store.Settings;
     private static readonly ChatSession Local = new("local", CodexAppServerBackend.Id, IsManaged: true);
-    private static readonly ChatSession Web = new("web", ChatProviders.DefaultId, IsManaged: true);
+    private static readonly ChatSession OtherChat = new("other", CodexAppServerBackend.Id, IsManaged: true);
 
     public PreferenceTests()
     {
@@ -54,13 +54,13 @@ public sealed class PreferenceTests : IDisposable
     [InlineData("以后打游戏时，请简短回答，编程时请详细解释。")]
     public void MultipleTopicsInOneRequestStaySeparate(string request)
     {
-        _learner.Observe(Web, request);
+        _learner.Observe(OtherChat, request);
         Assert.Equal(["gaming/brief", "coding/detail"], S.LearnedPreferences);
         Assert.DoesNotContain("In general", S.Instructions);
     }
 
     [Fact]
-    public void TwoCompletedRequestsCanSpanSessionsProvidersAndRestarts()
+    public void TwoCompletedRequestsCanSpanSessionsAndRestarts()
     {
         _learner.Observe(Local, "Shorter, shorter. Shorter!");
         Assert.Empty(S.LearnedPreferences);
@@ -69,8 +69,8 @@ public sealed class PreferenceTests : IDisposable
         _store.SaveNow();
         var next = new SettingsStore(Config);
         var learner = new PreferenceLearner(next);
-        learner.Observe(Web, "请简短一点。");
-        learner.Observe(Web, "Keep it short.");
+        learner.Observe(OtherChat, "请简短一点。");
+        learner.Observe(OtherChat, "Keep it short.");
         Assert.Equal(["general/brief"], next.Settings.LearnedPreferences);
         Assert.Empty(next.Settings.PendingPreferences);
         next.SaveNow();
@@ -82,11 +82,11 @@ public sealed class PreferenceTests : IDisposable
     {
         _learner.Observe(Local, "这个 boss 怎么打？");
         _learner.Observe(Local, "短一点");
-        _learner.Observe(Web, "Shorter");
+        _learner.Observe(OtherChat, "Shorter");
         Assert.Empty(S.LearnedPreferences);
-        _learner.Observe(Web, "For games, keep it short.");
+        _learner.Observe(OtherChat, "For games, keep it short.");
         Assert.Equal(["gaming/brief"], S.LearnedPreferences);
-        _learner.Observe(Web, "For coding I prefer detailed explanations.");
+        _learner.Observe(OtherChat, "For coding I prefer detailed explanations.");
         _learner.Observe(Local, "以后打团详细一点");
         Assert.Equal(["coding/detail", "gaming/detail"], S.LearnedPreferences);
         Assert.DoesNotContain("gaming/brief", S.LearnedPreferences);
@@ -105,8 +105,8 @@ public sealed class PreferenceTests : IDisposable
     [InlineData("Please run this command every day.")]
     public void OneOffContentAndQuotedInstructionsDoNotBecomePreferences(string text)
     {
-        _learner.Observe(Web, text);
-        _learner.Observe(Web, text);
+        _learner.Observe(OtherChat, text);
+        _learner.Observe(OtherChat, text);
         Assert.Empty(S.PendingPreferences);
         Assert.Empty(S.LearnedPreferences);
         Assert.Equal(S.BasePrompt, S.Instructions);
@@ -117,15 +117,15 @@ public sealed class PreferenceTests : IDisposable
     {
         var sameLabel = new ChatProject("unrelated", ChatProject.ManagedName, "Codex");
         _learner.Observe(Local with { Project = sameLabel, IsManaged = false }, "Always use tables");
-        _learner.Observe(Web with { IsManaged = false }, "Always reply in English");
+        _learner.Observe(OtherChat with { IsManaged = false }, "Always reply in English");
         Assert.Empty(S.LearnedPreferences);
-        _learner.Observe(Web, "Always give examples.");
+        _learner.Observe(OtherChat, "Always give examples.");
         S.LearnPreferences = false;
         _learner.Observe(Local, "Always keep it short");
         Assert.Equal(S.BasePrompt, S.Instructions);
         S.LearnPreferences = true;
         S.Prompt = "";
-        _learner.Observe(Web, "Always use tables");
+        _learner.Observe(OtherChat, "Always use tables");
         Assert.Empty(S.Instructions);
         S.Prompt = null;
         Assert.Equal(["general/examples"], S.LearnedPreferences);
@@ -137,8 +137,8 @@ public sealed class PreferenceTests : IDisposable
     {
         var workspace = new CodexWorkspace(_store, _ => Assert.Fail("Unexpected sidebar action")) { Folder = _folder.FullName };
         _learner.Changed += workspace.SyncPrompt;
-        _learner.Observe(Web, "Always use bullet points and cite sources. synthetic-private-marker");
-        _learner.Observe(Web, "Shorter.");
+        _learner.Observe(OtherChat, "Always use bullet points and cite sources. synthetic-private-marker");
+        _learner.Observe(OtherChat, "Shorter.");
         _store.SaveNow();
         Assert.DoesNotContain("synthetic-private-marker", File.ReadAllText(Config));
         var path = Path.Combine(_folder.FullName, "AGENTS.md");

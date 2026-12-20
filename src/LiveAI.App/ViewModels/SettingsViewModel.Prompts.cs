@@ -72,19 +72,12 @@ public sealed partial class SettingsViewModel
     private void SyncPrompt()
     {
         _host.Store.SaveNow();
-        _host.RefreshChatSettings(syncNow: true);
+        _host.RefreshChatSettings();
         UpdatePromptStatus();
     }
 
-    private void OnWebPromptStatusChanged() => Avalonia.Threading.Dispatcher.UIThread.Post(UpdatePromptStatus);
-
     private void UpdatePromptStatus()
     {
-        if (_host.Chat is Core.Chat.ChatBrowser browser)
-        {
-            PromptStatus = T(browser.ProjectSyncStatus);
-            return;
-        }
         PromptStatus = _host.PromptSyncFailed
             ? T("Could not sync the prompt. Check the LiveAI project’s AGENTS.md file.")
             : T("Synced to the local LiveAI project.");

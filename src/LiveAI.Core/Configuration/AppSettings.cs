@@ -5,12 +5,6 @@ using LiveAI.Core.Localization;
 
 namespace LiveAI.Core.Configuration;
 
-public sealed class ModelChoice
-{
-    public string ModelId { get; set; } = "";
-    public string ThinkingId { get; set; } = "";
-}
-
 /// <summary>
 /// User settings. Keys match the Python app's config.json so its settings import unchanged.
 /// </summary>
@@ -39,12 +33,10 @@ public sealed class AppSettings
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public JsonElement? LegacyPrompts { get; set; }
 
-    public Dictionary<string, ModelChoice> ChatModels { get; set; } = new();
-    public string DefaultProvider { get; set; } = "chatgpt";
+    public string DefaultProvider { get; set; } = Chat.CodexAppServerBackend.Id;
     /// <summary>The Codex chat (thread ID) open when LiveAI last closed; reopened at launch.</summary>
     public string CodexChat { get; set; } = "";
 
-    public bool BrowserHeadless { get; set; }
     public bool SetupCompleted { get; set; }
 
     public List<int> WindowGeometry { get; set; } = new();
@@ -59,15 +51,13 @@ public sealed class AppSettings
     public string PetIdleMode { get; set; } = "always";
     public int PetIdleSeconds { get; set; } = 10;
 
-    /// <summary>"sherpa" (recognized on this PC by the shipped sherpa-onnx models) or "web" (the chat site's dictation).</summary>
-    public string RecordingBackend { get; set; } = "sherpa";
-    /// <summary>Use the installed Windows voices by default, falling back to the site's Read aloud.</summary>
+    /// <summary>Use an installed Windows voice by default. Stay silent when unavailable.</summary>
     public string PlayingBackend { get; set; } = "windows";
     public string WindowsVoiceId { get; set; } = "";
     public int KokoroSpeaker { get; set; }
 
     public string EffectivePlayingBackend(bool hasWindowsVoices) =>
-        PlayingBackend == "windows" && !hasWindowsVoices ? "web" : PlayingBackend;
+        PlayingBackend == "windows" && !hasWindowsVoices ? "none" : PlayingBackend;
 
     /// <summary>A key of <see cref="Voice.SpeechModels.All"/>; downloaded in Settings.</summary>
     public string SttModel { get; set; } = Voice.SpeechModels.XAsr;
@@ -102,25 +92,23 @@ public sealed class AppSettings
         MirrorCdk = (MirrorCdk ?? "").Trim();
         if (AudiocppGpuIndex < 0) AudiocppGpuIndex = 0;
         if (AudiocppSeed is < -1 or > int.MaxValue) AudiocppSeed = -1;
-        if (RecordingBackend is not ("web" or "sherpa")) RecordingBackend = d.RecordingBackend;
         SttModel = Voice.SpeechModels.Migrate(SttModel ?? "");
         if (Voice.SpeechModelSource.All.All(s => s.Key != SttDownloadSource)) SttDownloadSource = "";
         SttInputDevice ??= "";
-        if (PlayingBackend is not ("windows" or "sherpa" or "web" or "audiocpp")) PlayingBackend = d.PlayingBackend;
+        if (PlayingBackend == "web") PlayingBackend = "none";
+        if (PlayingBackend is not ("windows" or "sherpa" or "none" or "audiocpp")) PlayingBackend = d.PlayingBackend;
         WindowsVoiceId ??= "";
         if (KokoroSpeaker < 0 || KokoroSpeaker >= Voice.KokoroSpeech.SpeakerCount) KokoroSpeaker = 0;
-        // "codex-desktop" was the Codex Desktop window integration, replaced by the app server.
-        if (DefaultProvider == "codex-desktop") DefaultProvider = Chat.CodexAppServerBackend.Id;
-        if (DefaultProvider is not (Chat.ChatProviders.DefaultId or Chat.CodexAppServerBackend.Id)) DefaultProvider = d.DefaultProvider;
+        // A stored Codex thread was inactive if the user last chose a different provider.
+        // Start those upgrades in a managed draft. The previous thread stays in Recent chats.
+        if (DefaultProvider is not (Chat.CodexAppServerBackend.Id or "codex-desktop")) CodexChat = "";
+        DefaultProvider = Chat.CodexAppServerBackend.Id;
         CodexChat ??= "";
         ReviewedPreferences = (ReviewedPreferences ?? []).Where(p => p is { Valid: true }).Distinct().Take(12).ToArray();
         LearnedPreferences = PreferenceLearner.Normalize(LearnedPreferences);
         PendingPreferences = PreferenceLearner.Normalize(PendingPreferences);
         if (WindowGeometry.Count is not (0 or 4)) WindowGeometry = new();
         HotkeyHold ??= ""; HotkeyHoldWithoutScreenshot ??= ""; HotkeyAddScreenshot ??= "";
-        ChatModels ??= new();
-        ChatModels.Remove("gemini");
-        ChatModels.Remove("claude-code");
         if (Unknown?.TryGetValue("prompts", out var previous) == true && previous.ValueKind == JsonValueKind.Object)
         {
             Prompt ??= ChatPrompt.Migrate(previous, Localizer.Resolve(Language));

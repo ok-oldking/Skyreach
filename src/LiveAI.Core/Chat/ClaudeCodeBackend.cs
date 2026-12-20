@@ -56,7 +56,6 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelPicker
 
     public string DisplayName(string providerId) => "Claude Code";
     public Capability Capabilities(string providerId) => Capability.ImageUpload;
-    public void Show() { } // Never activate Desktop.
     public void Start()
     {
         _worker ??= Task.Run(RunAsync);
@@ -150,7 +149,9 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelPicker
         return Task.CompletedTask;
     });
 
-    public void RequestRecentChats(string sessionId, ChatProject? project = null) => Enqueue(() =>
+    public void RequestRecentChats(string sessionId) => RequestRecentChats(sessionId, null);
+
+    public void RequestRecentChats(string sessionId, ChatProject? project) => Enqueue(() =>
     {
         try
         {

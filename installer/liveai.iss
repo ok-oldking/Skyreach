@@ -30,7 +30,7 @@ AppPublisherURL=https://github.com/ok-oldking/LiveAI
 AppSupportURL=https://github.com/ok-oldking/LiveAI/issues
 AppUpdatesURL=https://github.com/ok-oldking/LiveAI/releases
 VersionInfoVersion={#AppNumericVersion}
-; LiveAI keeps its settings, logs and browser profile in %APPDATA%\LiveAI, so a per-user install needs
+; LiveAI keeps its settings, logs and managed workspace in %APPDATA%\LiveAI, so a per-user install needs
 ; no administrator rights and the in-app updater can replace the program files itself.
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog

@@ -1,6 +1,6 @@
 # LiveAI
 
-Ask ChatGPT Web or Codex about what is on your screen without leaving your game.
+Ask Codex a question, share your screen or get help without leaving your game.
 Hold a key, speak and release. LiveAI sends your words with an optional screenshot, shows the
 reply in a small overlay and can read it aloud.
 
@@ -35,8 +35,8 @@ remains available while selected.
 
 In **Settings → Reading aloud**, new profiles use **Windows native** when Windows
 provides a speech voice. Pick an installed voice by language and click **Test the voice**.
-If Windows speech is unavailable, LiveAI uses the chat site's reader or leaves automatic
-reading off for Codex. Existing reader selections are preserved.
+If Windows speech is unavailable or the old website reader was selected, automatic
+reading stays off until you choose a local voice.
 
 For replies that mix Mandarin and English, choose **sherpa-onnx · Kokoro INT8** and
 click **Download** once (168 MiB). It runs offline on the CPU. Pick a voice by name,
@@ -49,24 +49,21 @@ Choose ModelScope, Hugging Face or hf-mirror in either place. The default is Mod
 for Simplified Chinese and Hugging Face otherwise. If a source lacks a file or fails
 verification, LiveAI tries the other sources and checks each file's SHA-256 before installation.
 
-On first start, open **Settings → Chat and browser** and sign in to ChatGPT Web or select
-**Codex**. LiveAI imports settings and the browser profile from the Python app
-(`%APPDATA%\Live GPT\config.json`) on first start. Close Live GPT first to release its browser profile.
+### Connect and choose a conversation
 
-### Choose a conversation and project
+Sign in to Codex Desktop or the Codex CLI. If LiveAI is already running, choose
+**Settings → Chat → Reconnect**. Codex is the only supported agent.
 
-Click the conversation name in the overlay to open **Recent chats**. Hover over a shortened
-title to see the full name. Use **New chat** to start a separate conversation.
+LiveAI reopens the Codex conversation you last used in LiveAI. If there is no saved
+conversation or it is unavailable, LiveAI opens an empty draft in **LiveAI (Auto-managed)**.
+Click the conversation title for **Recent chats** across workspaces. Each entry shows its
+workspace. **New chat** always starts in LiveAI’s managed project, even after you open
+a conversation from another folder.
 
-- **Project** lets you search by name. Switching projects opens the latest chat or an
-  empty draft if there are no chats. This doesn't send an opening prompt. LiveAI uses
-  the latest activity time when available and otherwise follows the order in the
-  project's chat list. The selection also filters **Recent chats**.
-  Choose **None** under **Project** to clear the filter and open a blank draft.
-  The previous conversation stays in **Recent chats**.
-- **Codex** lists local projects and folders with saved chats. Hover over a folder to see its path.
-- **ChatGPT Web** lists sidebar projects. If a project has no visible chat links, LiveAI
-  checks its page in a temporary background tab.
+When upgrading from ChatGPT Web, LiveAI keeps your prompt and learned preferences
+and starts with a blank Codex draft. Existing Web conversations remain in ChatGPT.
+LiveAI leaves browser profiles untouched. To use voice input, download a local speech
+model in **Settings → Recording**.
 
 ### Proactive assistance in Codex
 
@@ -98,7 +95,7 @@ Sharing a window sends its contents to Codex. Choose a window without sensitive 
   that message. Its reply stays there.
 - In a managed chat, Codex can propose an additional preference based on your latest
   message. Check the quoted evidence and the suggested wording before approving it.
-  Up to 12 reviewed preferences are shared across managed projects. Use **Settings →
+  Up to 12 reviewed preferences are available in managed chats. Use **Settings →
   Prompt** to forget or undo them.
 
 **Disconnect tools**, switching chats, hiding the overlay or waiting one hour revokes
@@ -108,8 +105,7 @@ by Desktop may continue with ordinary chat only. Try a fresh LiveAI chat in that
 
 ### Edit the prompt
 
-**Settings → Prompt** contains one editable prompt shared across providers and interface
-languages. The general-purpose default handles dictation silently, gives quick directions
+**Settings → Prompt** contains one editable prompt shared across interface languages. The general-purpose default handles dictation silently, gives quick directions
 during gameplay and allows detailed answers for writing, programming and research.
 Edits save automatically. **Sync now** applies them immediately. **Restore default** uses
 the current interface language. Clearing the text disables instructions and learning.
@@ -119,7 +115,7 @@ the current interface language. Clearing the text disables instructions and lear
 **Learn preferences** is on by default. LiveAI checks short English and Chinese requests
 after successful replies in the overlay’s managed chats. For example, “From now on, keep
 coding answers short” takes effect after one reply. Two requests for the same style also
-count, even across restarts or providers. LiveAI skips one-off requests marked “this time”,
+count, even across restarts. LiveAI skips one-off requests marked “this time”,
 interrupted exchanges and imported history.
 
 The learner uses local rules for length, formatting, examples, sources, units and answer
@@ -129,23 +125,15 @@ these IDs. Reviewed additions store the wording you approved. Check **Settings �
 the rules, forget one, clear them or undo the last change. Turning learning off keeps the
 saved preferences but stops applying them.
 
-Both providers receive the same base prompt and relevant preference rules in a separate
-section of their project instructions. Codex syncs its managed folder and uses the latest
-instructions when LiveAI starts or resumes a managed thread. ChatGPT Web syncs while active
-or when next opened. A chat already open in another client may need a new conversation
-to pick up changes. Session controls are enabled separately in the eye panel.
+LiveAI syncs your prompt and preferences to the managed workspace and uses the latest
+instructions when it starts or resumes a managed Codex thread. A chat already open
+in another client may need a new conversation to pick up changes.
 
 ### Prompt migration and sync
 
 When upgrading, LiveAI imports the selected prompt for the current language. It keeps the old
 library in `legacy_prompts` in `config.json` for recovery. The active setting is `prompt`.
 A custom prompt stays the same when you change the interface language.
-
-**ChatGPT Web** opens a new chat in **LiveAI (Auto-managed)** after sign-in. LiveAI creates
-the project if needed and saves the prompt under **Project settings → Instructions**.
-While using ChatGPT Web, edits sync in a background tab and clearing the prompt clears
-the project instructions. The first message is your question. Other projects and standalone
-chats keep their own instructions. The ChatGPT project and the local Codex project are separate.
 
 If the game runs as administrator, Windows hides its key presses from normal apps; run LiveAI
 as administrator too (LiveAI warns when this happens).
@@ -177,10 +165,7 @@ On Windows, LiveAI finds the installed Codex Desktop package and runs its bundle
 `codex app-server`. Desktop can stay closed. No separate CLI installation or PATH
 change is needed. If the bundled executable is unavailable, LiveAI looks for
 `codex.exe` or `codex.cmd` on PATH.
-Sign in to Codex first. LiveAI uses that login directly. Creating projects and applying
-prompts requires no browser or separate ChatGPT sign-in.
-
-1. In **Settings → Chat and browser**, set **Chat provider** to **Codex**. The page becomes **Chat**.
+1. Sign in to Codex. If needed, choose **Settings → Chat → Reconnect**.
 2. Choose **New chat** in the overlay, or click the conversation name
    to reopen a chat. LiveAI loads the last 10 turns of a chat.
 3. Type a prompt or hold a talk shortcut. Speech is always recognized on this PC.
@@ -210,7 +195,7 @@ The queue API is experimental in the Codex CLI, so a Codex update may change it.
 
 ## Building
 
-Requires the .NET 10 SDK. Browser mode uses Chrome or Edge.
+Requires the .NET 10 SDK.
 
 ```powershell
 dotnet build LiveAI.slnx
@@ -220,19 +205,19 @@ dotnet run --project src/LiveAI.App
 
 ### Testing a live chat
 
-Close LiveAI first so its signed-in browser profile is available. The opt-in test syncs
-your configured prompt to the managed ChatGPT project and checks that ChatGPT echoes
-a random test label. It leaves one test conversation in the project.
+With the Codex CLI on PATH and signed in, the following opt-in test creates a chat in
+the managed workspace, sends a random test label and checks the reply. It uses your
+Codex account and leaves a test conversation in the project.
 
 ```powershell
-dotnet test tests/LiveAI.Tests --filter FullyQualifiedName~LiveChatCheck --environment LIVEAI_LIVE_CHAT=chatgpt
+dotnet test tests/LiveAI.Tests --filter FullyQualifiedName~CodexAppServerCheck.StartsARealCodexChat --environment LIVEAI_CODEX_LOCAL_PROJECT=1
 ```
 
 ### Working on the UI
 
 | Option | Effect |
 | --- | --- |
-| `--demo` | Fill the overlay with a sample conversation; no browser and no shortcuts |
+| `--demo` | Fill the overlay with a sample conversation; no agent connection or shortcuts |
 | `--snapshot <folder>` | Render the overlay and every settings page (English and Chinese) to PNG, off-screen, then exit (`--keep` stays open) |
 | `--config-dir <folder>` | Use a separate settings folder |
 | `--minimized` | Start in the tray (used by Start with Windows) |
@@ -278,7 +263,7 @@ that fetching it piece by piece saves nothing, or when anything about the packag
 Every fetched file is checked against its hash from the package's own file list.
 
 Files are swapped while the app runs — each one is moved aside to `*.old` and deleted on the next
-start — and a failure anywhere undoes the whole update. Settings, logs and the browser profile live in
+start — and a failure anywhere undoes the whole update. Settings, logs and the managed workspace live in
 `%APPDATA%\LiveAI` and are never touched.
 
 With a Mirror酱 CDK entered in the same place, updates come from [Mirror酱](https://mirrorchyan.com)
@@ -305,7 +290,7 @@ download that release from GitHub, so the mirror upgrade requires both opt-ins.
 ```
 src/
   LiveAI.Core               net10.0, no OS-specific code
-    Chat/                   IChatBackend, ChatGPT Web and Codex backends
+    Chat/                   Agent interfaces, Codex app server and MCP tools
     Updates/                In-app update: GitHub and Mirror酱 sources, range reads, applying
     Voice/                  sherpa-onnx recognition and synthesis, audio.cpp server, streaming LocalVoice
     Configuration/          AppSettings (same snake_case keys as the Python config.json)
@@ -318,14 +303,13 @@ tests/LiveAI.Tests          xunit tests for Core
 assets/pets                 Bundled pets, copied next to the executable
 ```
 
-**Chat backends.** The overlay sends a `ChatRequest` to the active `IChatBackend`.
-History, model selection and web composer features are optional interfaces.
-`CodexAppServerBackend` talks JSON-RPC to `codex app-server` over stdio and runs its
-calls on one worker loop. The Claude Code and Gemini integrations need work and are
-disabled. Configurations that selected either provider fall back to ChatGPT Web.
+**Agent backends.** The overlay uses `ILocalChatBackend` for chat, history, prompt and
+voice events. Model selection is optional through `IModelPicker`. Codex is the only
+enabled agent. The experimental Claude Code implementation still needs work.
 
-**Threads.** `ChatBrowser` runs every page operation on one worker loop and reports back through
-events; the view models post them to the UI thread. Hotkeys are polled on their own thread.
+**Threads.** `CodexAppServerBackend` sends JSON-RPC requests to `codex app-server`
+over stdio on one worker loop. View models post its events to the UI thread. Hotkeys
+are polled on their own thread.
 
 **Platform layer.** Everything OS-specific sits behind interfaces in
 `LiveAI.Core/Platform`, bundled as `PlatformServices`:
@@ -337,7 +321,7 @@ events; the view models post them to the UI thread. Hotkeys are polled on their 
 | `IAudioOutput` | WASAPI through NAudio |
 | `ISystemVoice` | Windows.Media.SpeechSynthesis |
 | `IMicrophone` | Local microphone input for sherpa-onnx |
-| `IDesktopIntegration` | Focus restore, capture exclusion, elevation check, Chrome/Edge discovery, Run key |
+| `IDesktopIntegration` | Focus restore, capture exclusion, elevation check, Codex discovery, Run key |
 
 ### Adding macOS or Linux
 

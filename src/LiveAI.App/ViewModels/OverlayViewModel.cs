@@ -33,14 +33,10 @@ public sealed partial class OverlayViewModel : ObservableObject
     private bool _dictationHeld;
     private bool _sendOnFinish;
     private bool _includeScreenshot;
-    private bool _dictationScreenshotAttached;
     private DateTime _pressedAt;
     private CancellationTokenSource? _startCancel;
-    // With local recording the screenshot taken at the press waits here until the text is sent.
+    // The screenshot taken at the press waits here until the text is sent.
     private byte[]? _dictationScreenshot;
-    // The screenshot taken at the press, kept to show with the prompt once it is sent.
-    private byte[]? _dictationPicture;
-    private bool _localDictation;
     private bool _readLocalReply;
     // Backends serialize turns. Ignore the interrupted turn's remaining events until
     // its send fails or its response finishes, then submit the replacement.
@@ -72,27 +68,6 @@ public sealed partial class OverlayViewModel : ObservableObject
         ConversationTitle = T("New conversation");
         ModelLabel = T("Model");
         WireChat(host.Chat);
-        host.ChatChanged += chat =>
-        {
-            if (IsDictating)
-            {
-                if (_startCancel != null) _startCancel.Cancel();
-                else if (_localDictation && _dictationTabId != null) CancelListening(_dictationTabId);
-                ResetDictation();
-            }
-            IsConnected = false;
-            _loadedProjects = [];
-            _loadedProjectsProvider = null;
-            _projectsRequest = null;
-            PendingProject = null;
-            _chosenProject = null;
-            SelectedProject = null;
-            OnChatSessionChanged(null);
-            OnPropertyChanged(nameof(IsLocalChat));
-            OnPropertyChanged(nameof(HasModelPicker));
-            WireChat(chat);
-            SetStatus(T(ConnectingStatus));
-        };
         WireVoice();
         host.Closing += StopWatching;
         host.Platform.Hotkeys.Pressed += action => Dispatcher.UIThread.Post(() => OnHotkeyPressed(action));
@@ -110,17 +85,10 @@ public sealed partial class OverlayViewModel : ObservableObject
         });
     }
 
-    /// <summary>Local agent chats allow one reply at a time and no automatic screenshots for typed messages.</summary>
-    public bool IsLocalChat => _host.Chat is ILocalChatBackend;
+    public bool IsCodex => _host.Chat is CodexAppServerBackend;
     public bool HasModelPicker => _host.Chat is IModelPicker && Session != null;
-    public bool CanNavigate => PendingProject == null && !IsDictating && !(IsLocalChat && IsReplyPending);
-    private string ConnectingStatus => _host.Chat switch
-    {
-        CodexAppServerBackend => "Connecting to Codex…",
-        _ => "Connecting to the browser…"
-    };
-    private IChatDictation? RemoteDictation => _host.Chat as IChatDictation;
-    private IWebChatFeatures? Web => _host.Chat as IWebChatFeatures;
+    public bool CanNavigate => !IsDictating && !IsReplyPending;
+    private const string ConnectingStatus = "Connecting to Codex…";
     private AppSettings Settings => _host.Settings;
 
     // ------------------------------------------------------------------
@@ -139,7 +107,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     [ObservableProperty] private string _status = "";
     [ObservableProperty] private bool _statusIsError;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(ConnectionLabel))] private bool _isConnected;
-    [ObservableProperty] private string _browserStatus = "";
+    [ObservableProperty] private string _connectionStatus = "";
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasConversation), nameof(ShowPromptBubble))] private string _prompt = "";
     /// <summary>The screenshots sent with <see cref="Prompt"/>, as data URLs.</summary>
     [ObservableProperty] private IReadOnlyList<string> _promptPictures = [];
@@ -156,13 +124,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     private DictationPhase _dictation;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasAttachments), nameof(AttachmentLabel))] private int _attachedCount;
     [ObservableProperty] private string _modelLabel = "";
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ProjectLabel))] private ChatProject? _selectedProject;
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ProjectLabel), nameof(CanNavigate))]
-    [NotifyCanExecuteChangedFor(nameof(SendCommand))]
-    private ChatProject? _pendingProject;
     [ObservableProperty] private string _conversationTitle = "";
-    public string ProjectLabel => T("Project - {0}", (PendingProject ?? SelectedProject)?.Name ?? T("None"));
     [ObservableProperty] private ModelPickerState _modelState = ModelPickerState.Empty;
     [ObservableProperty] private string _modelLoadError = "";
     [ObservableProperty] private bool _isLocked;
@@ -235,10 +197,9 @@ public sealed partial class OverlayViewModel : ObservableObject
 
     private void RefreshLocalizedText()
     {
-        OnPropertyChanged(nameof(ProjectLabel));
         if (Session?.Title == null) ConversationTitle = Retranslate(ConversationTitle);
         Status = Retranslate(Status);
-        BrowserStatus = Retranslate(BrowserStatus);
+        ConnectionStatus = Retranslate(ConnectionStatus);
         ReplyActivity = Retranslate(ReplyActivity);
         RefreshCaptureSources();
         OnPropertyChanged(nameof(ComposerHint));
@@ -290,50 +251,29 @@ public sealed partial class OverlayViewModel : ObservableObject
     // ------------------------------------------------------------------
     // Chat events
 
-    private void WireChat(IChatBackend chat)
+    private void WireChat(ILocalChatBackend chat)
     {
-        void Post(Action action) => Dispatcher.UIThread.Post(() =>
-        {
-            if (ReferenceEquals(_host.Chat, chat)) action();
-        });
+        static void Post(Action action) => Dispatcher.UIThread.Post(action);
         chat.StatusChanged += message => Post(() =>
         {
-            BrowserStatus = T(message);
+            ConnectionStatus = T(message);
             if (!IsBusy && !IsDictating && (Status.Length == 0 || !StatusIsError)) SetStatus(T(message));
         });
         chat.ConnectionChanged += connected => Post(() => IsConnected = connected);
         chat.SessionChanged += session => Post(() => OnChatSessionChanged(session));
-        if (chat is IChatHistory history)
+        chat.RecentChatsLoaded += (id, chats, error) => Post(() =>
         {
-            history.RecentChatsLoaded += (id, chats, error) => Post(() =>
-            {
-                if (id != Session?.Id) return;
-                if (chats.FirstOrDefault(c => c.IsCurrent && !c.StartsChat) is { } current)
-                    ConversationTitle = current.Title;
-                UpdateToolTargets(chats);
-                RecentChatsLoaded?.Invoke(chats.Where(c => !c.StartsChat).ToList(), error);
-            });
-            history.ProjectsLoaded += (id, projects, error) => Post(() =>
-            {
-                if (_projectsRequest == id) _projectsRequest = null;
-                if (id != Session?.Id) return;
-                if (error.Length == 0)
-                {
-                    _loadedProjects = projects;
-                    _loadedProjectsProvider = Session.ProviderId;
-                }
-                ProjectsLoaded?.Invoke(CachedProjects, error);
-            });
-            history.ConversationTitleChanged += (id, title) => Post(() =>
-            {
-                if (id == Session?.Id && !string.IsNullOrWhiteSpace(title)) ConversationTitle = title;
-            });
-        }
-        chat.OpeningFailed += message => Post(() =>
-        {
-            PendingProject = null;
-            ShowError(message);
+            if (id != Session?.Id) return;
+            if (chats.FirstOrDefault(c => c.IsCurrent) is { } current)
+                ConversationTitle = current.Title;
+            UpdateToolTargets(chats);
+            RecentChatsLoaded?.Invoke(chats, error);
         });
+        chat.ConversationTitleChanged += (id, title) => Post(() =>
+        {
+            if (id == Session?.Id && !string.IsNullOrWhiteSpace(title)) ConversationTitle = title;
+        });
+        chat.OpeningFailed += message => Post(() => ShowError(message));
         chat.SendFinished += (success, text, message) => Post(() =>
         {
             if (_stopping)
@@ -341,7 +281,7 @@ public sealed partial class OverlayViewModel : ObservableObject
                 if (!success) FinishInterruption();
                 return;
             }
-            if (!success && IsLocalChat && ComposerText.Length == 0) ComposerText = text;
+            if (!success && ComposerText.Length == 0) ComposerText = text;
             OnSendFinished(success, message);
         });
         chat.ResponseChanged += (activity, text) => Post(() =>
@@ -350,11 +290,10 @@ public sealed partial class OverlayViewModel : ObservableObject
             ReplyActivity = T(activity);
             if (text.Length > 0 || ReplyText.Length == 0) ReplyText = text;
         });
-        if (chat is ILocalChatBackend local)
-            local.LocalVoiceUpdated += (text, final) => Post(() =>
-            {
-                if (_readLocalReply) _host.Voice.Update(text, final);
-            });
+        chat.LocalVoiceUpdated += (text, final) => Post(() =>
+        {
+            if (_readLocalReply) _host.Voice.Update(text, final);
+        });
         chat.ResponseHtmlChanged += (html, links) => Post(() =>
         {
             if (_stopping) return;
@@ -375,12 +314,6 @@ public sealed partial class OverlayViewModel : ObservableObject
             }
             OnResponseFinished(success, message);
         });
-        if (chat is IChatDictation dictation)
-        {
-            dictation.DictationStarted += (success, message) => Post(() => OnDictationStarted(success, message));
-            dictation.DictationFinished += (success, text, message) => Post(() => OnDictationFinished(success, text, message));
-        }
-        if (chat is IWebChatFeatures web) WireWebFeatures(web);
         if (chat is not IModelPicker picker) return;
         picker.ModelStateChanged += (tabId, state) => Post(() => OnModelStateChanged(tabId, state));
         picker.ModelSelected += (success, message) => Post(() =>
@@ -389,20 +322,6 @@ public sealed partial class OverlayViewModel : ObservableObject
             if (ModelState.Models.Count == 0) ModelLoadError = message;
             ShowError(message);
         });
-    }
-
-    private void WireWebFeatures(IWebChatFeatures web)
-    {
-        void Post(Action action) => Dispatcher.UIThread.Post(() =>
-        {
-            if (ReferenceEquals(_host.Chat, web)) action();
-        });
-        web.LocalVoiceUpdated += (text, final) => Post(() => { if (!_stopping) _host.Voice.Update(text, final); });
-        web.LocalVoiceAnnouncement += message => Post(() => { if (!_stopping) _host.Voice.Announce(T(message)); });
-        web.ReadingStarted += _ => Post(() => { IsReading = true; ReadingProgress = 0; });
-        web.ReadingProgress += (_, fraction) => Post(() => { IsReading = true; ReadingProgress = fraction; });
-        web.ReadingFinished += (success, message) => Post(() => OnReadingFinished(success, message));
-        web.ClearFinished += (success, message) => Post(() => { if (!success) ShowError(message); });
     }
 
     private void WireVoice()
@@ -424,10 +343,9 @@ public sealed partial class OverlayViewModel : ObservableObject
     private void OnChatSessionChanged(ChatSession? session)
     {
         // A first question can attach a workspace to this draft while the reply is pending.
-        if (IsLocalChat && session != null && session.Id == Session?.Id)
+        if (session != null && session.Id == Session?.Id)
         {
             Session = session;
-            SelectedProject = session.Project;
             return;
         }
         StopWatching();
@@ -439,23 +357,17 @@ public sealed partial class OverlayViewModel : ObservableObject
         if (session is null)
         {
             StopPlayback(announce: false);
-            ForgetAddedScreenshots(clearInBrowser: false);
+            ForgetAddedScreenshots();
             ClearConversation();
             ModelState = ModelPickerState.Empty;
             ConversationTitle = T("New conversation");
-            ModelLabel = IsLocalChat ? T("Model") : "";
+            ModelLabel = T("Model");
             SetStatus("");
             return;
         }
         SetStatus("");
         ConversationTitle = string.IsNullOrWhiteSpace(session.Title) ? T("New conversation") : session.Title;
-        // Restoring a conversation does not opt its workspace into new chats.
-        if (PendingProject != null || _chosenProject != session.Project)
-            _chosenProject = PendingProject == session.Project ? session.Project : null;
-        SelectedProject = session.Project;
-        PendingProject = null;
-        if (IsLocalChat && _loadedProjectsProvider != session.ProviderId) RefreshProjects();
-        ModelLabel = IsLocalChat ? T("Model") : _host.Chat.DisplayName(session.ProviderId);
+        ModelLabel = T("Model");
         if (session.History is { Count: > 0 } messages)
         {
             var end = messages.Count;
@@ -478,52 +390,16 @@ public sealed partial class OverlayViewModel : ObservableObject
     }
 
     public event Action<IReadOnlyList<RecentChat>, string>? RecentChatsLoaded;
-    public event Action<IReadOnlyList<ChatProject>, string>? ProjectsLoaded;
-    private IReadOnlyList<ChatProject> _loadedProjects = [];
-    private string? _loadedProjectsProvider;
-    private string? _projectsRequest;
-    private ChatProject? _chosenProject;
-
-    /// <summary>The LiveAI project and active workspace are available even before the first history lookup.</summary>
-    public IReadOnlyList<ChatProject> CachedProjects
-    {
-        get
-        {
-            if (Session is not { } session) return [];
-            IReadOnlyList<ChatProject> saved = session.ProviderId == _loadedProjectsProvider ? _loadedProjects : [];
-            if (_host.Chat is not ILocalChatBackend local) return saved;
-            return local.WithLiveAI(session.Project == null ? saved : saved.Append(session.Project));
-        }
-    }
-
-    public void RefreshProjects()
-    {
-        if (Session is not { } session || _host.Chat is not IChatHistory history || _projectsRequest == session.Id) return;
-        _projectsRequest = session.Id;
-        history.RequestProjects(session.Id);
-    }
-
-    public void SwitchProject(ChatProject? project)
-    {
-        if (!CanNavigate) return;
-        if (project != null && project == SelectedProject) { _chosenProject = project; return; }
-        if (Session is not { } session || _host.Chat is not IChatHistory history) return;
-        // Keep sending disabled for None too, until the old conversation has been detached.
-        PendingProject = project ?? new ChatProject("", T("None"), "");
-        SetStatus(T("Loading conversation…"));
-        history.SwitchProject(session.Id, project);
-    }
-
     public void RefreshRecentChats()
     {
-        if (Session is { } session) (_host.Chat as IChatHistory)?.RequestRecentChats(session.Id, SelectedProject);
+        if (Session is { } session) _host.Chat.RequestRecentChats(session.Id);
     }
 
     public void OpenRecentChat(RecentChat chat)
     {
-        if (Session is not { } session || IsDictating) return;
+        if (Session is not { } session || !CanNavigate) return;
         _host.RefreshChatSettings();
-        (_host.Chat as IChatHistory)?.OpenRecentChat(session.Id, chat);
+        _host.Chat.OpenRecentChat(session.Id, chat);
     }
 
     private void OnModelStateChanged(string tabId, ModelPickerState state)
@@ -532,8 +408,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         ModelLoadError = "";
         ModelState = state;
         var selected = state.Selected;
-        ModelLabel = selected is null ? (IsLocalChat ?
-                (state.SelectedModelId.Length > 0 ? state.SelectedModelId : T("Model")) : _host.Chat.DisplayName(session.ProviderId))
+        ModelLabel = selected is null ? (state.SelectedModelId.Length > 0 ? state.SelectedModelId : T("Model"))
             : state.SelectedThinkingLabel.Length > 0 ? $"{selected.Label} · {state.SelectedThinkingLabel}"
             : selected.Label;
     }
@@ -541,7 +416,6 @@ public sealed partial class OverlayViewModel : ObservableObject
     public void SelectModel(string modelId, string thinkingId)
     {
         if (Session is not { } tab) return;
-        if (!IsLocalChat) _host.Store.Update(s => s.ChatModels[tab.ProviderId] = new ModelChoice { ModelId = modelId, ThinkingId = thinkingId });
         (_host.Chat as IModelPicker)?.RequestSelectModel(tab.Id, modelId, thinkingId);
     }
 
@@ -569,16 +443,10 @@ public sealed partial class OverlayViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private Task NewChatAsync()
+    private void NewChat()
     {
-        if (SelectedProject != null && _host.Chat is IChatHistory history && (!IsLocalChat || _chosenProject != null))
-        {
-            if (Session == null) { ShowError("Wait for the chat to be ready"); return Task.CompletedTask; }
-            _host.RefreshChatSettings();
-            history.OpenProjectChat(Session.Id, SelectedProject);
-            return Task.CompletedTask;
-        }
-        return _host.OpenChatAsync(Session?.ProviderId ?? Settings.DefaultProvider);
+        _host.RefreshChatSettings();
+        _host.Chat.OpenChat(_host.Chat.ProviderId);
     }
 
     /// <summary>The conversation was replaced; the window scrolls to its end.</summary>
@@ -755,28 +623,17 @@ public sealed partial class OverlayViewModel : ObservableObject
         _pressedAt = DateTime.UtcNow - initialHeld;
         if (Dictation != DictationPhase.Idle) return;
         RevealRequested?.Invoke();
-        if (PendingProject != null || Session is not { } tab)
+        if (Session is not { } tab)
         {
             _dictationHeld = false;
             ShowError("Wait for the chat to be ready");
             return;
         }
-        var local = _host.UsesLocalRecording;
-        if (!local && (RemoteDictation is null || !SelectedChatAccepts(Capability.Dictation)))
-        {
-            _dictationHeld = false;
-            ShowError("This chat site has no voice input");
-            return;
-        }
-
         _dictationTabId = tab.Id;
         _startCancel = null;
-        _dictationScreenshotAttached = false;
         _dictationScreenshot = null;
-        _dictationPicture = null;
-        _localDictation = local;
         Dictation = DictationPhase.Starting;
-        SetStatus(local ? T("Starting the microphone…") : T("Waiting for the browser to start listening…"));
+        SetStatus(T("Starting the microphone…"));
 
         byte[]? screenshot = null;
         // Screenshots added with the shortcut are sent instead of a new one.
@@ -799,37 +656,17 @@ public sealed partial class OverlayViewModel : ObservableObject
             SetStatus(T("Dictation cancelled"));
             return;
         }
-        _dictationPicture = screenshot;
-        if (local)
-        {
-            _dictationScreenshot = screenshot;
-            var cancel = new CancellationTokenSource();
-            cancel.Token.Register(() => _host.Dictation.Stop(_host.Settings.SttModel, cancel: true));
-            _startCancel = cancel;
-            _host.Dictation.Start(_host.Settings.SttModel, _host.Settings.SttInputDevice);
-            return;
-        }
-        _dictationScreenshotAttached = screenshot is not null;
-        if (screenshot is not null) ForgetAddedScreenshots(clearInBrowser: false);
-        _startCancel = Web!.RequestStartDictation(tab.Id, screenshot);
-    }
-
-    private void FinishListening(string tabId)
-    {
-        if (_localDictation) _host.Dictation.Stop(_host.Settings.SttModel, cancel: false);
-        else RemoteDictation?.RequestFinishDictation(tabId);
-    }
-
-    private void CancelListening(string tabId)
-    {
-        if (_localDictation) _host.Dictation.Stop(_host.Settings.SttModel, cancel: true);
-        else RemoteDictation?.RequestCancelDictation(tabId);
+        _dictationScreenshot = screenshot;
+        var cancel = new CancellationTokenSource();
+        cancel.Token.Register(() => _host.Dictation.Stop(_host.Settings.SttModel, cancel: true));
+        _startCancel = cancel;
+        _host.Dictation.Start(_host.Settings.SttModel, _host.Settings.SttInputDevice);
     }
 
     private void FinishDictation()
     {
         _dictationHeld = false;
-        if (_dictationTabId is not { } tabId || Dictation == DictationPhase.Idle) return;
+        if (_dictationTabId is null || Dictation == DictationPhase.Idle) return;
         if (Dictation == DictationPhase.Starting)
         {
             if (_clickDictation) return;
@@ -843,37 +680,37 @@ public sealed partial class OverlayViewModel : ObservableObject
         if (Dictation != DictationPhase.Listening) return;
         if (DateTime.UtcNow - _pressedAt < ShortHold)
         {
-            CancelDictation(tabId, T("Dictation was too short; cancelling…"));
+            CancelDictation(T("Dictation was too short; cancelling…"));
             return;
         }
         Dictation = DictationPhase.Finishing;
-        SetStatus(_localDictation ? T("Transcribing…") : T("Finishing dictation…"));
-        FinishListening(tabId);
+        SetStatus(T("Transcribing…"));
+        _host.Dictation.Stop(_host.Settings.SttModel, cancel: false);
     }
 
-    private void CancelDictation(string tabId, string message)
+    private void CancelDictation(string message)
     {
         Dictation = DictationPhase.Cancelling;
         SetStatus(message);
-        CancelListening(tabId);
+        _host.Dictation.Stop(_host.Settings.SttModel, cancel: true);
     }
 
     private void OnDictationStarted(bool success, string message)
     {
         if (success)
         {
-            if (Dictation == DictationPhase.Cancelling && _dictationTabId is { } cancelledTab)
+            if (Dictation == DictationPhase.Cancelling && _dictationTabId is not null)
             {
                 // Listening began just before the release cancelled it.
-                CancelListening(cancelledTab);
+                _host.Dictation.Stop(_host.Settings.SttModel, cancel: true);
                 return;
             }
-            if (Dictation != DictationPhase.Starting || _dictationTabId is not { } tabId) return;
+            if (Dictation != DictationPhase.Starting || _dictationTabId is null) return;
             Dictation = DictationPhase.Listening;
             _startCancel = null;
             if (!_dictationHeld && !_clickDictation)
             {
-                CancelDictation(tabId, T("Dictation was too short; cancelling…"));
+                CancelDictation(T("Dictation was too short; cancelling…"));
                 return;
             }
             SetStatus(T(message));
@@ -888,9 +725,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         var wasCancelled = Dictation == DictationPhase.Cancelling || _dictationTabId != Session?.Id;
         var restart = _dictationHeld;
         var heldFor = DateTime.UtcNow - _pressedAt;
-        var screenshotAttached = _dictationScreenshotAttached;
         var pendingScreenshot = _dictationScreenshot;
-        var attachedPicture = _dictationPicture;
         ResetDictation();
         if (!success)
         {
@@ -911,7 +746,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         }
 
         if (_sendOnFinish && !wasCancelled && !restart && effectiveLength >= MinVoiceSendCharacters)
-            _ = SendAsync(recognized, fromDictation: true, screenshotAttached, pendingScreenshot, attachedPicture);
+            _ = SendAsync(recognized, fromDictation: true, pendingScreenshot);
         else if (!restart) AutoHideRequested?.Invoke(6_000);
 
         if (restart) _ = StartDictationAsync(_sendOnFinish, _includeScreenshot, heldFor);
@@ -922,9 +757,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         Dictation = DictationPhase.Idle;
         _dictationTabId = null;
         _startCancel = null;
-        _dictationScreenshotAttached = false;
         _dictationScreenshot = null;
-        _dictationPicture = null;
     }
 
     // ------------------------------------------------------------------
@@ -936,8 +769,8 @@ public sealed partial class OverlayViewModel : ObservableObject
     private async Task AddScreenshotAsync()
     {
         RevealRequested?.Invoke();
-        if (PendingProject != null || Session is not { } tab) { ShowError("Wait for the chat to be ready"); return; }
-        if (!SelectedChatAccepts(Capability.ImageUpload)) { ShowError("This chat site does not accept screenshots"); return; }
+        if (Session is not { } tab) { ShowError("Wait for the chat to be ready"); return; }
+        if (!SelectedChatAccepts(Capability.ImageUpload)) { ShowError("This agent does not accept screenshots"); return; }
         var source = ScreenshotSource ?? CaptureSources.Skip(1).FirstOrDefault();
         if (source is null) { ShowError("Select a screenshot source first"); return; }
         byte[] screenshot;
@@ -948,7 +781,7 @@ public sealed partial class OverlayViewModel : ObservableObject
             ShowError(T("Could not capture screenshot: {0}", error.Message));
             return;
         }
-        if (PendingProject != null || Session != tab) return;
+        if (Session != tab) return;
         if (!HasAddedScreenshots(tab.Id)) { _addedScreenshotTabId = tab.Id; AttachedCount = 0; _addedPictures.Clear(); }
         AttachedCount++;
         _addedPictures.Add(screenshot);
@@ -956,7 +789,6 @@ public sealed partial class OverlayViewModel : ObservableObject
         _addedScreenshotTimer.Stop();
         _addedScreenshotTimer.Start();
         Log.Info($"Adding screenshot source={source.Key} tab={tab.Id} count={AttachedCount}");
-        Web?.RequestAddScreenshot(tab.Id, screenshot);
         // The pictures show above the message box, so no status line is needed.
         SetStatus("");
         AutoHideRequested?.Invoke(4_000);
@@ -972,14 +804,14 @@ public sealed partial class OverlayViewModel : ObservableObject
         _addedScreenshotTimer.Stop();
         if (_addedScreenshotTabId is null || AttachedCount == 0) return;
         Log.Info($"Clearing {AttachedCount} expired added screenshots");
-        ForgetAddedScreenshots(clearInBrowser: true);
+        ForgetAddedScreenshots();
         SetStatus(T("Added screenshots expired"));
     }
 
     [RelayCommand]
     private void ClearAttachments()
     {
-        ForgetAddedScreenshots(clearInBrowser: true);
+        ForgetAddedScreenshots();
         if (!StatusIsError) SetStatus("");
     }
 
@@ -989,16 +821,13 @@ public sealed partial class OverlayViewModel : ObservableObject
     {
         if (_addedScreenshotTabId is not { } tabId || index < 0 || index >= _addedPictures.Count) return;
         if (_addedPictures.Count == 1) { ClearAttachments(); return; }
-        // Added screenshots are the last attachments in the page, in the order they were added.
-        Web?.RequestRemoveAttachment(tabId, _addedPictures.Count - 1 - index);
         _addedPictures.RemoveAt(index);
         AttachedCount = _addedPictures.Count;
         PendingPictures = _addedPictures.Select(DataUrl).ToList();
     }
 
-    private void ForgetAddedScreenshots(bool clearInBrowser)
+    private void ForgetAddedScreenshots()
     {
-        if (clearInBrowser && _addedScreenshotTabId is { } tabId) Web?.RequestClearAttachments(tabId);
         _addedScreenshotTabId = null;
         AttachedCount = 0;
         _addedPictures.Clear();
@@ -1012,26 +841,23 @@ public sealed partial class OverlayViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(CanSend))]
     private async Task Send()
     {
-        await SendAsync(ComposerText, fromDictation: false, screenshotAttached: false);
+        await SendAsync(ComposerText, fromDictation: false);
         RestoreFocusRequested?.Invoke();
     }
 
-    private bool CanSend() => PendingProject == null && Session is not null && FollowUp == null
+    private bool CanSend() => Session is not null && FollowUp == null
         && !string.IsNullOrWhiteSpace(ComposerText);
 
-    private async Task SendAsync(string text, bool fromDictation, bool screenshotAttached, byte[]? takenScreenshot = null,
-        byte[]? attachedPicture = null)
+    private async Task SendAsync(string text, bool fromDictation, byte[]? takenScreenshot = null)
     {
         text = text.Trim();
-        if (PendingProject != null || Session is not { } tab) { ShowError("Wait for the chat to be ready"); return; }
+        if (Session is not { } tab) { ShowError("Wait for the chat to be ready"); return; }
         if (text.Length == 0) return;
 
         byte[]? screenshot = takenScreenshot;
-        if (screenshot is not null) screenshotAttached = true;
         var withAdded = HasAddedScreenshots(tab.Id);
-        var wantsShot = fromDictation ? _includeScreenshot && !screenshotAttached : !IsLocalChat;
-        if (wantsShot && !withAdded && ScreenshotSource is { } source && SelectedChatAccepts(Capability.ImageUpload)
-            && (!fromDictation || _includeScreenshot))
+        var wantsShot = fromDictation && _includeScreenshot && screenshot is null;
+        if (wantsShot && !withAdded && ScreenshotSource is { } source && SelectedChatAccepts(Capability.ImageUpload))
         {
             SetStatus(T("Capturing screenshot…"));
             try { screenshot = await CaptureAsync(source); }
@@ -1043,14 +869,13 @@ public sealed partial class OverlayViewModel : ObservableObject
             }
         }
 
-        if (PendingProject != null || Session != tab || FollowUp != null) return;
+        if (Session != tab || FollowUp != null) return;
         Log.Info($"Send requested tab={tab.Id} characters={text.Length} screenshot={screenshot is not null}");
         var pictures = new List<byte[]>();
         if (withAdded) pictures.AddRange(_addedPictures);
         if (screenshot is not null) pictures.Add(screenshot);
-        else if (screenshotAttached && attachedPicture is not null) pictures.Add(attachedPicture);
-        var request = new ChatRequest(tab.Id, text, pictures, UseStagedAttachments: screenshot is null);
-        ForgetAddedScreenshots(clearInBrowser: false);
+        var request = new ChatRequest(tab.Id, text, pictures);
+        ForgetAddedScreenshots();
         ComposerText = "";
         StopPlayback(announce: false);
         if (IsReplyPending)
@@ -1077,7 +902,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         IsReplyPending = true;
         SetStatus(T("Sending…"));
         // Checking the audio.cpp installation walks the filesystem. Do it once per reply.
-        _readLocalReply = IsLocalChat && _host.UsesLocalVoice;
+        _readLocalReply = _host.UsesLocalVoice;
         _host.Chat.RequestSend(request);
     }
 
@@ -1134,8 +959,6 @@ public sealed partial class OverlayViewModel : ObservableObject
                 AttachedCount = _addedPictures.Count;
                 PendingPictures = _addedPictures.Select(DataUrl).ToList();
                 _addedScreenshotTimer.Start();
-                if (!pending.UseStagedAttachments)
-                    foreach (var picture in pending.Pictures) Web?.RequestAddScreenshot(pending.SessionId, picture);
             }
         }
         if (IsReplyPending) InterruptReply();
@@ -1155,7 +978,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         _stopping = false;
         var request = FollowUp;
         FollowUp = null;
-        if (request != null && request.SessionId == Session?.Id && PendingProject == null)
+        if (request != null && request.SessionId == Session?.Id)
             StartReply(request);
         else OnResponseFinished(false, "Stopped");
     }
@@ -1165,11 +988,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         _readLocalReply = false;
         var wasReading = IsReading;
         _host.Voice.Stop();
-        if (wasReading)
-        {
-            Web?.RequestStopReading();
-            IsReading = false;
-        }
+        if (wasReading) IsReading = false;
         if (announce) SetStatus(T("Reply stopped"));
     }
 
@@ -1184,17 +1003,16 @@ public sealed partial class OverlayViewModel : ObservableObject
     [RelayCommand] private void OpenLinkItem(ReplyLink link) => OpenLink(link);
 
     /// <summary>
-    /// Fill the overlay with a sample conversation and touch nothing else (no browser, no
+    /// Fill the overlay with a sample conversation and touch nothing else (no agent, no
     /// shortcuts). Started with --demo, for working on the UI.
     /// </summary>
     public void LoadDemo()
     {
         RefreshCaptureSources();
         IsConnected = true;
-        BrowserStatus = "Demo";
-        Session = new ChatSession("demo-1", "chatgpt");
+        ConnectionStatus = "Demo";
+        Session = new ChatSession("demo-1", CodexAppServerBackend.Id);
         ConversationTitle = "Boss strategy and attack patterns";
-        SelectedProject = new ChatProject("demo", "wow forever", "ChatGPT");
         OnPropertyChanged(nameof(HasModelPicker));
         ModelLabel = "GPT-5 · Thinking";
         Prompt = "How do I beat this boss? It keeps one-shotting me in the second phase.";

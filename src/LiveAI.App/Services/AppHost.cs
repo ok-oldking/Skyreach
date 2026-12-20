@@ -22,7 +22,7 @@ public sealed class AppHost : IAsyncDisposable
         Preferences = new PreferenceLearner(store);
         Preferences.Changed += () => RefreshChatSettings();
         Localizer.Instance.SetLanguage(Settings.Language);
-        Chat = CreateBackend(Settings.DefaultProvider);
+        Chat = CreateCodex();
         RefreshChatSettings();
         Voice = new LocalVoice(null, platform.Audio);
         ApplyVoiceSettings();
@@ -33,9 +33,6 @@ public sealed class AppHost : IAsyncDisposable
 
     /// <summary>Hold-to-talk recognized on this PC.</summary>
     public LocalDictation Dictation { get; }
-
-    /// <summary>Whether speech is recognized on this PC rather than by the chat site.</summary>
-    public bool UsesLocalRecording => Chat is ILocalChatBackend || Settings.RecordingBackend == "sherpa";
 
     /// <summary>The download source: the chosen one, or ModelScope for Chinese and Hugging Face otherwise.</summary>
     public string SpeechDownloadSource => Settings.SttDownloadSource.Length > 0
@@ -49,7 +46,7 @@ public sealed class AppHost : IAsyncDisposable
     /// <summary>Load the speech model in the background so the first dictation is quick.</summary>
     public void PreloadSpeech()
     {
-        if (UsesLocalRecording) Dictation.Preload(Settings.SttModel);
+        Dictation.Preload(Settings.SttModel);
     }
 
     public PlatformServices Platform { get; }
@@ -58,17 +55,8 @@ public sealed class AppHost : IAsyncDisposable
     public PreferenceLearner Preferences { get; }
     public bool PromptSyncFailed { get; private set; }
     public AppSettings Settings => Store.Settings;
-    public IChatBackend Chat { get; private set; }
-    public event Action<IChatBackend>? ChatChanged;
-    private readonly SemaphoreSlim _switch = new(1);
+    public ILocalChatBackend Chat { get; }
     private bool _closing;
-
-    private IChatBackend CreateBackend(string providerId) => providerId switch
-    {
-        CodexAppServerBackend.Id => CreateCodex(),
-        ChatProviders.DefaultId => CreateBrowser(),
-        _ => throw new ArgumentOutOfRangeException(nameof(providerId))
-    };
 
     /// <summary>Codex reopens the chat that was open when LiveAI last closed.</summary>
     private CodexAppServerBackend CreateCodex()
@@ -78,31 +66,18 @@ public sealed class AppHost : IAsyncDisposable
         return codex;
     }
 
-    private ChatBrowser CreateBrowser()
+    public void RefreshChatSettings()
     {
-        var browser = new ChatBrowser(CreateBrowserOptions()) { UsesLocalVoice = _ => UsesLocalVoice };
-        browser.ProjectSyncChanged += () => WebPromptStatusChanged?.Invoke();
-        return browser;
-    }
-
-    public event Action? WebPromptStatusChanged;
-
-    public void RefreshChatSettings(bool syncNow = false)
-    {
-        if (Chat is ChatBrowser browser) browser.Reconfigure(CreateBrowserOptions(), syncNow);
-        if (Chat is CodexAppServerBackend codex) codex.OpeningPrompt = Settings.Instructions;
-        if (Chat is CodexAppServerBackend || Directory.Exists(Workspace.Folder))
+        Chat.OpeningPrompt = Settings.Instructions;
+        try
         {
-            try
-            {
-                Workspace.SyncPrompt();
-                PromptSyncFailed = false;
-            }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-            {
-                PromptSyncFailed = true;
-                Log.Warning($"Could not sync the Codex project prompt ({error.Message}).");
-            }
+            Workspace.SyncPrompt();
+            PromptSyncFailed = false;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            PromptSyncFailed = true;
+            Log.Warning($"Could not sync the Codex project prompt ({error.Message}).");
         }
     }
 
@@ -154,44 +129,10 @@ public sealed class AppHost : IAsyncDisposable
         if (previous != _reader && previous is IDisposable retired) _ = Task.Run(retired.Dispose);
     }
 
-    private BrowserOptions CreateBrowserOptions()
-    {
-        var browsers = Platform.Desktop.FindBrowsers();
-        var channels = browsers.Count > 0 ? browsers.Select(b => b.Channel).ToList() : ["chrome", "msedge"];
-        return new BrowserOptions(Settings.BrowserHeadless, ChatProviders.DefaultId, channels,
-            Settings.Instructions, new Dictionary<string, ModelChoice>(Settings.ChatModels),
-            // Only the real settings folder inherits Live GPT's sign-ins, not a --config-dir test folder.
-            ImportLegacyProfile: AppPaths.ConfigDirectory == AppPaths.DefaultConfigDirectory(AppPaths.AppFolderName));
-    }
-
-    public async Task OpenChatAsync(string providerId, bool switchOnly = false)
-    {
-        await _switch.WaitAsync();
-        try
-        {
-            if (_closing) return;
-            if (providerId != (Chat is ILocalChatBackend local ? local.ProviderId : ChatProviders.DefaultId))
-            {
-                var previous = Chat;
-                Chat = CreateBackend(providerId);
-                RefreshChatSettings();
-                ChatChanged?.Invoke(Chat);
-                await previous.DisposeAsync();
-                if (_closing) return;
-                Chat.Start();
-                PreloadSpeech();
-                return;
-            }
-            RefreshChatSettings();
-            if (!switchOnly) Chat.OpenChat(providerId);
-        }
-        finally { _switch.Release(); }
-    }
-
     public AudioCppSettings CreateAudioSettings() => new(Settings.AudiocppInstallation, Settings.AudiocppModelPath,
         Settings.AudiocppGpuIndex, Settings.AudiocppRefAudioPath, Settings.AudiocppPromptText, Settings.AudiocppSeed);
 
-    /// <summary>Apply settings that services read once: browser, voice and shortcuts.</summary>
+    /// <summary>Apply settings that services read once: agent, voice and shortcuts.</summary>
     public void ApplySettings()
     {
         Localizer.Instance.SetLanguage(Settings.Language);
@@ -214,14 +155,12 @@ public sealed class AppHost : IAsyncDisposable
         _closing = true;
         Closing?.Invoke();
         await ReleaseToolsAsync();
-        await _switch.WaitAsync();
         Platform.Hotkeys.Stop();
         Voice.Dispose();
         KokoroDownload.Cancel();
         (_reader as IDisposable)?.Dispose();
         _speechRecognizer.Dispose();
         Store.SaveNow();
-        try { await Chat.DisposeAsync(); }
-        finally { _switch.Release(); }
+        await Chat.DisposeAsync();
     }
 }

@@ -67,7 +67,7 @@ public sealed record UpdateProgress(string Stage, double Percent, string? Detail
 /// Applying works while LiveAI is running, because Windows lets a loaded exe or DLL be renamed: each
 /// file is moved aside to <c>*.old</c> and the new one copied in, and any failure undoes every change.
 /// The <c>*.old</c> files are listed in <c>update-cleanup.txt</c> and deleted on the next start.
-/// Settings, logs and the browser profile live under %APPDATA% and are never touched.
+/// Settings, logs and the managed workspace live under %APPDATA% and are never touched.
 /// </para>
 /// </summary>
 public sealed class AppUpdateService : IDisposable

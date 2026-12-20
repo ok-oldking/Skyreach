@@ -82,7 +82,7 @@ public sealed partial class OverlayViewModel
     {
         if (!ToolsEnabled) return;
         var previous = ToolTarget?.Target;
-        ToolTargets = chats.Where(c => !c.StartsChat && !c.IsCurrent && c.Target.Length > 0).ToArray();
+        ToolTargets = chats.Where(c => !c.IsCurrent && c.Target.Length > 0).ToArray();
         ToolTarget = ToolTargets.FirstOrDefault(c => c.Target == previous);
     }
 
@@ -120,7 +120,7 @@ public sealed partial class OverlayViewModel
             ToolRequest = request switch
             {
                 { Memory: not null } => T("Remember across managed chats? {0}", request.Value) + "\n" + T("From your message: {0}", request.Evidence!),
-                { Target: not null } => T("Send to {0}?", request.Target.Title) + "\n" + request.Value,
+                { Target: not null } => T("Send to {0}?", request.Target.DisplayTitle) + "\n" + request.Value,
                 _ => T("Change {0} to {1}?", request.Setting!, request.Value)
             };
             HasToolRequest = true;

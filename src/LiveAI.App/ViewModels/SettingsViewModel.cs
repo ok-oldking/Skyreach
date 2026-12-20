@@ -70,12 +70,6 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     public IReadOnlyList<Choice> Languages { get; } =
         [new("", T("Follow Windows")), new("en", "English"), new("zh", "简体中文")];
-    public IReadOnlyList<Choice> Sites { get; } =
-    [
-        new(Core.Chat.ChatProviders.DefaultId, "ChatGPT Web"),
-        new(Core.Chat.CodexAppServerBackend.Id, "Codex")
-    ];
-    public bool IsCodexProvider => DefaultSite?.Value == Core.Chat.CodexAppServerBackend.Id;
     public IReadOnlyList<Choice> CloseActions { get; } =
         [new("ask", T("Ask every time")), new("hide", T("Hide to tray")), new("quit", T("Quit LiveAI"))];
     public IReadOnlyList<Choice> PetIdleModes { get; } =
@@ -103,14 +97,9 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private string _hotkeyAddScreenshot = "";
     [ObservableProperty] private bool _isElevated;
 
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsCodexProvider))] private Choice? _defaultSite;
-    [ObservableProperty] private bool _browserHeadless;
-    [ObservableProperty] private string _browsersFound = "";
 
     [ObservableProperty] private bool _captureCursor;
 
-    [ObservableProperty] private bool _useLocalRecording;
-    [ObservableProperty] private bool _useWebRecording;
     [ObservableProperty] private Choice? _speechModel;
     [ObservableProperty] private Choice? _microphone;
     [ObservableProperty] private Choice? _speechSource;
@@ -125,7 +114,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     public bool UseWindowsVoice { get => _host.PlayingBackend == "windows"; set { if (value) SelectReader("windows"); } }
     public bool UseSherpaVoice { get => _host.PlayingBackend == "sherpa"; set { if (value) SelectReader("sherpa"); } }
     public bool UseAudioCpp { get => _host.PlayingBackend == "audiocpp"; set { if (value) SelectReader("audiocpp"); } }
-    public bool UseWebVoice { get => _host.PlayingBackend == "web"; set { if (value) SelectReader("web"); } }
+    public bool NoAutomaticReading { get => _host.PlayingBackend == "none"; set { if (value) SelectReader("none"); } }
     public IReadOnlyList<Choice> WindowsVoices { get; }
     [ObservableProperty] private Choice? _windowsVoice;
     public string KokoroDescription => T("Chinese and English on CPU · {0} download", KokoroSpeech.Model.SizeLabel);
@@ -163,13 +152,8 @@ public sealed partial class SettingsViewModel : ObservableObject
         HotkeyHoldWithoutScreenshot = S.HotkeyHoldWithoutScreenshot;
         HotkeyAddScreenshot = S.HotkeyAddScreenshot;
         IsElevated = _host.Platform.Desktop.IsElevated;
-        DefaultSite = Sites.FirstOrDefault(s => s.Value == S.DefaultProvider) ?? Sites[0];
-        BrowserHeadless = S.BrowserHeadless;
-        LoadBrowsers();
         LoadPrompt();
         CaptureCursor = S.CaptureCursor;
-        UseLocalRecording = IsCodexProvider || S.RecordingBackend == "sherpa";
-        UseWebRecording = !UseLocalRecording;
         LoadSpeechModels();
         LoadSpeechSource();
         _host.SpeechDownload.Changed += OnSpeechDownloadChanged;
@@ -183,7 +167,6 @@ public sealed partial class SettingsViewModel : ObservableObject
         LoadKokoroSpeakers();
         _host.KokoroDownload.Changed += OnKokoroDownloadChanged;
         _host.Voice.Completed += OnVoiceCompleted;
-        _host.WebPromptStatusChanged += OnWebPromptStatusChanged;
         _host.Preferences.Changed += RefreshPreferences;
         AudioCppFolder = S.AudiocppInstallation;
         LoadVoiceModels();
@@ -204,13 +187,6 @@ public sealed partial class SettingsViewModel : ObservableObject
         LoadUpdates();
         _loading = false;
         RefreshVoiceStatus();
-    }
-
-    private void LoadBrowsers()
-    {
-        var browsers = _host.Platform.Desktop.FindBrowsers();
-        BrowsersFound = browsers.Count == 0 ? T("No Chrome or Edge found. Install one to use LiveAI.")
-            : T("Found: {0}", string.Join(", ", browsers.Select(b => b.Name)));
     }
 
     private void LoadVoiceModels()
@@ -326,14 +302,13 @@ public sealed partial class SettingsViewModel : ObservableObject
         _host.SpeechDownload.Changed -= OnSpeechDownloadChanged;
         _host.KokoroDownload.Changed -= OnKokoroDownloadChanged;
         _host.Voice.Completed -= OnVoiceCompleted;
-        _host.WebPromptStatusChanged -= OnWebPromptStatusChanged;
         _host.Preferences.Changed -= RefreshPreferences;
         _applyTimer.Stop();
     }
 
     private void RefreshVoiceStatus()
     {
-        if (UseWebVoice) return;
+        if (NoAutomaticReading) return;
         if (UseWindowsVoice)
         {
             VoiceStatusOk = HasWindowsVoices;
@@ -401,25 +376,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     partial void OnHotkeyHoldChanged(string value) => Save(s => s.HotkeyHold = value);
     partial void OnHotkeyHoldWithoutScreenshotChanged(string value) => Save(s => s.HotkeyHoldWithoutScreenshot = value);
     partial void OnHotkeyAddScreenshotChanged(string value) => Save(s => s.HotkeyAddScreenshot = value);
-    partial void OnDefaultSiteChanged(Choice? value)
-    {
-        if (value == null) return;
-        Save(s => s.DefaultProvider = value.Value);
-        var loading = _loading;
-        _loading = true;
-        UseLocalRecording = IsCodexProvider || S.RecordingBackend == "sherpa";
-        UseWebRecording = !UseLocalRecording;
-        _loading = loading;
-        if (!loading) _ = _host.OpenChatAsync(value.Value, switchOnly: true);
-    }
-    partial void OnBrowserHeadlessChanged(bool value) => Save(s => s.BrowserHeadless = value);
     partial void OnCaptureCursorChanged(bool value) => Save(s => s.CaptureCursor = value);
-    partial void OnUseLocalRecordingChanged(bool value)
-    {
-        UseWebRecording = !value;
-        if (IsCodexProvider) { if (!value) UseLocalRecording = true; return; }
-        Save(s => s.RecordingBackend = value ? "sherpa" : "web");
-    }
     partial void OnSpeechModelChanged(Choice? value)
     {
         if (value is null) return;
@@ -441,7 +398,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         OnPropertyChanged(nameof(UseWindowsVoice));
         OnPropertyChanged(nameof(UseSherpaVoice));
         OnPropertyChanged(nameof(UseAudioCpp));
-        OnPropertyChanged(nameof(UseWebVoice));
+        OnPropertyChanged(nameof(NoAutomaticReading));
         RefreshVoiceStatus();
     }
 
@@ -500,7 +457,6 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
     }
 
-    [RelayCommand] private void ShowBrowser() => _host.Chat.Show();
     [ObservableProperty] private string _codexSidebarError = "";
 
     [RelayCommand]
@@ -516,7 +472,6 @@ public sealed partial class SettingsViewModel : ObservableObject
     }
 
     [RelayCommand] private void Reconnect() { _host.ApplySettings(); _host.Chat.RequestReconnect(); }
-    [RelayCommand] private Task OpenSiteAsync(string providerId) => _host.OpenChatAsync(providerId);
     [RelayCommand] private void OpenConfigFolder() => _host.Platform.Desktop.OpenFolder(AppPaths.ConfigDirectory);
     [RelayCommand] private void OpenLogFolder() => _host.Platform.Desktop.OpenFolder(AppPaths.LogDirectory);
 

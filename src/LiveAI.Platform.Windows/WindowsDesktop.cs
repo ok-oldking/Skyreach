@@ -86,26 +86,6 @@ public sealed class WindowsDesktop : IDesktopIntegration
     public void RevealFile(string path) =>
         Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = true });
 
-    public IReadOnlyList<InstalledBrowser> FindBrowsers()
-    {
-        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        var programFiles = new[]
-        {
-            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
-            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
-            local,
-        };
-        var browsers = new List<InstalledBrowser>();
-        void Add(string name, string channel, string relative, string userData)
-        {
-            var executable = programFiles.Select(root => Path.Combine(root, relative)).FirstOrDefault(File.Exists);
-            if (executable is not null) browsers.Add(new InstalledBrowser(name, channel, executable, Path.Combine(local, userData)));
-        }
-        Add("Google Chrome", "chrome", @"Google\Chrome\Application\chrome.exe", @"Google\Chrome\User Data");
-        Add("Microsoft Edge", "msedge", @"Microsoft\Edge\Application\msedge.exe", @"Microsoft\Edge\User Data");
-        return browsers;
-    }
-
     public string? FindBundledCodex()
     {
         // Ask Windows for the current user's registration, including installs on other drives.

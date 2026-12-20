@@ -45,7 +45,7 @@ public sealed class ToolInbox
                 break;
             case "send_to_session":
                 var text = Field(args, "message");
-                if (target == null || target.IsCurrent || target.StartsChat || target.Target.Length == 0 ||
+                if (target == null || target.IsCurrent || target.Target.Length == 0 ||
                     target.Target != Field(args, "session") || text.Length is 0 or > 2000)
                     return new("Choose a destination in LiveAI first.", true);
                 proposal = new(id, name, text, Target: target);

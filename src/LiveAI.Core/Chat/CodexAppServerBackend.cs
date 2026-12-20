@@ -117,7 +117,6 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
     public event Action<string, string>? ResponseChanged;
     public event Action<string, IReadOnlyList<ReplyLink>>? ResponseHtmlChanged;
     public event Action<bool, string>? ResponseFinished;
-    public event Action<string, IReadOnlyList<ChatProject>, string>? ProjectsLoaded;
     public event Action<string, string>? ConversationTitleChanged;
     public event Action<string, IReadOnlyList<RecentChat>, string>? RecentChatsLoaded;
     public event Action<string, ModelPickerState>? ModelStateChanged;
@@ -131,8 +130,6 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
         _worker ??= Task.Run(RunAsync);
         RequestReconnect();
     }
-
-    public void Show() { }
 
     private static string ErrorText(Exception error)
     {
@@ -197,7 +194,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
         SessionChanged?.Invoke(null);
     }
 
-    /// <summary>Reconnects to the open chat; at start, to <see cref="RestoreChat"/>. Falls back to the latest chat.</summary>
+    /// <summary>Reconnects to the open chat; at start, to <see cref="RestoreChat"/>. Fallback is limited to the managed workspace.</summary>
     public void RequestReconnect() => Enqueue(ReconnectAsync);
 
     private async Task ReconnectAsync()
@@ -206,6 +203,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
         ClearSession();
         ConnectionChanged?.Invoke(false);
         await DropServerAsync();
+        await PreparePromptProjectAsync();
         if (reopen is { ThreadId: null })
         {
             await ServerAsync();
@@ -222,12 +220,11 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
             }
             catch (CodexAppServerException error) when (error.Refused)
             {
-                Log.Info("Could not reopen the last Codex chat; opening the latest one.");
+                Log.Info("Could not reopen the last Codex chat; opening a blank LiveAI draft.");
             }
         }
-        var latest = (await ListThreadsAsync(null, 1)).FirstOrDefault();
-        if (latest.ValueKind == JsonValueKind.Object) await OpenThreadAsync(latest.Str("id"));
-        else Connect(new Conversation(null, "", null), []);
+        await ServerAsync();
+        Connect(new Conversation(null, "", this.LiveAIProject()), []);
     }
 
     public void OpenChat(string providerId)
@@ -236,29 +233,8 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
         Enqueue(() => StartChatAsync(prompt));
     }
 
-    public void OpenProjectChat(string sessionId, ChatProject project)
-    {
-        var prompt = OpeningPrompt;
-        Enqueue(() => sessionId == _sessionId ? StartChatAsync(prompt) : Task.CompletedTask);
-    }
-
     public void OpenRecentChat(string sessionId, RecentChat chat) => Enqueue(() =>
         sessionId == _sessionId ? OpenThreadAsync(chat.Target) : Task.CompletedTask);
-
-    /// <summary>Opens the project's latest chat, or an empty draft. Nothing is sent.</summary>
-    public void SwitchProject(string sessionId, ChatProject? project) => Enqueue(async () =>
-    {
-        if (sessionId != _sessionId) return;
-        if (project == null)
-        {
-            Connect(new Conversation(null, "", null), []);
-            return;
-        }
-        LocalProjects.EnsureWorkspace(project);
-        var latest = (await ListThreadsAsync(project, 1)).FirstOrDefault();
-        if (latest.ValueKind == JsonValueKind.Object) await OpenThreadAsync(latest.Str("id"));
-        else Connect(new Conversation(null, "", project), []);
-    });
 
     private async Task StartChatAsync(string? prompt)
     {
@@ -313,12 +289,6 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
         return new Conversation(id, "", project, Fresh: true);
     }
 
-    private async Task<List<JsonElement>> ListThreadsAsync(ChatProject? project, int limit)
-    {
-        object parameters = project == null ? new { limit } : new { limit, cwd = project.Id };
-        return (await CallAsync("thread/list", parameters)).Items("data").ToList();
-    }
-
     // History
 
     // Register the workspace during preload without starting or moving a thread.
@@ -336,26 +306,11 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
         }
     }
 
-    public void RequestProjects(string sessionId) => Enqueue(async () =>
+    public void RequestRecentChats(string sessionId) => Enqueue(async () =>
     {
         try
         {
-            if (sessionId == _sessionId) await PreparePromptProjectAsync();
-            // Only folder metadata is needed. Avoid rescanning saved conversations for repairs.
-            var threads = (await CallAsync("thread/list", new { limit = 200, useStateDbOnly = true })).Items("data");
-            ProjectsLoaded?.Invoke(sessionId, this.WithLiveAI(threads.Select(CodexThreads.Project).OfType<ChatProject>()), "");
-        }
-        catch (Exception error) when (!_shutdown.IsCancellationRequested)
-        {
-            ProjectsLoaded?.Invoke(sessionId, [], ErrorText(error));
-        }
-    });
-
-    public void RequestRecentChats(string sessionId, ChatProject? project = null) => Enqueue(async () =>
-    {
-        try
-        {
-            var threads = await ListThreadsAsync(project, 50);
+            var threads = (await CallAsync("thread/list", new { limit = 50 })).Items("data");
             var chats = threads.Select(thread =>
             {
                 var scope = CodexThreads.Project(thread);

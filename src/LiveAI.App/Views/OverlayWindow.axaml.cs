@@ -83,9 +83,10 @@ public partial class OverlayWindow : Window
         // Preserve room for the selector labels when the overlay is narrow.
         Header.SizeChanged += (_, e) =>
         {
-            var wide = e.NewSize.Width >= 490;
-            NewChatLabel.IsVisible = ProjectIcon.IsVisible = ModelIcon.IsVisible = wide;
-            ProjectButton.Padding = ModelButton.Padding = new Thickness(wide ? 10 : 5, 0);
+            var wide = e.NewSize.Width >= 570;
+            NewChatLabel.IsVisible = ModelIcon.IsVisible = wide;
+            ModelButton.MaxWidth = wide ? 160 : 94;
+            ModelButton.Padding = new Thickness(wide ? 10 : 5, 0);
         };
         Pet.PointerPressed += BeginDrag;
         Pet.PointerReleased += (_, _) => Pet.DragAnimation = null;
@@ -98,7 +99,6 @@ public partial class OverlayWindow : Window
         WireResizeGrip(TopGrip, horizontal: false, vertical: true);
         WireResizeGrip(CornerGrip, horizontal: true, vertical: true);
         SourcePicker.DropDownOpened += (_, _) => _vm.RefreshCaptureSources();
-        WirePickers();
         ModelButton.Flyout = ModelMenu;
         ModelMenu.ItemsSource = _modelItems;
         RecentButton.Flyout = RecentMenu;
@@ -109,7 +109,7 @@ public partial class OverlayWindow : Window
             _vm.RefreshRecentChats();
         };
         vm.RecentChatsLoaded += BuildRecentMenu;
-        ModelMenu.Opening += (_, _) => { if (_vm.IsLocalChat || _vm.ModelState.Models.Count == 0) _vm.RefreshModelOptions(); };
+        ModelMenu.Opening += (_, _) => _vm.RefreshModelOptions();
         PositionChanged += (_, _) => _geometryTimer.Start();
         Resized += (_, _) =>
         {
@@ -239,7 +239,7 @@ public partial class OverlayWindow : Window
 
         if (_vm.IsExpanded)
         {
-            if (switchedAway && !_projectMenu.IsOpen)
+            if (switchedAway)
             {
                 Log.Info("Another window became active; leaving the full view");
                 SetView(expanded: false, content: attention);
@@ -264,7 +264,7 @@ public partial class OverlayWindow : Window
 
     /// <summary>Keep the full view while a menu is open or a message is being written.</summary>
     private bool KeepFullView() =>
-        GoalInput.IsFocused || TargetPicker.IsDropDownOpen || ModelMenu.IsOpen || RecentMenu.IsOpen || _projectMenu.IsOpen || SourcePicker.IsDropDownOpen || ImageViewerWindow.IsOpen
+        GoalInput.IsFocused || TargetPicker.IsDropDownOpen || ModelMenu.IsOpen || RecentMenu.IsOpen || SourcePicker.IsDropDownOpen || ImageViewerWindow.IsOpen
         || _vm.ComposerText.Trim().Length > 0;
 
     private void SetView(bool expanded, bool content)
@@ -439,25 +439,16 @@ public partial class OverlayWindow : Window
             return;
         }
         _recentItems.Add(new MenuItem { Header = T("Recent chats"), IsEnabled = false });
-        var projects = new Dictionary<string, MenuItem>();
         foreach (var chat in chats)
         {
             var label = new StackPanel { MaxWidth = 310, Spacing = 2 };
             label.Children.Add(new TextBlock { Text = chat.Title, TextTrimming = Avalonia.Media.TextTrimming.CharacterEllipsis });
             var item = new MenuItem { Header = label, ToggleType = MenuItemToggleType.Radio, IsChecked = chat.IsCurrent };
-            ToolTip.SetTip(item, chat.Title);
+            ToolTip.SetTip(item, chat.Scope == null ? chat.Title : $"{chat.Title}\n{chat.Scope.Id}");
             item.Click += (_, _) => _vm.OpenRecentChat(chat);
-            if (_vm.SelectedProject != null || string.IsNullOrEmpty(chat.Project)) _recentItems.Add(item);
-            else
-            {
-                if (!projects.TryGetValue(chat.Project, out var parent))
-                {
-                    parent = new MenuItem { Header = chat.Project };
-                    projects.Add(chat.Project, parent);
-                    _recentItems.Add(parent);
-                }
-                parent.Items.Add(item);
-            }
+            if (!string.IsNullOrEmpty(chat.Project))
+                label.Children.Add(new TextBlock { Text = chat.Project, FontSize = 11, Opacity = 0.7, TextTrimming = Avalonia.Media.TextTrimming.CharacterEllipsis });
+            _recentItems.Add(item);
         }
     }
 

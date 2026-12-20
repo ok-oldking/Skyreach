@@ -98,7 +98,6 @@ public partial class App : Application
         }
         Add("Show LiveAI", ShowOverlay);
         Add("Settings", () => OpenSettings());
-        Add("Show chat window", () => _host?.Chat.Show());
         menu.Items.Add(new NativeMenuItemSeparator());
         Add("Exit", Exit);
         _tray.Menu = menu;
@@ -164,7 +163,7 @@ public partial class App : Application
         try
         {
             if (_host is not null)
-                // Never hang on exit because the browser does not answer.
+                // Never hang on exit when a service does not answer.
                 await Task.WhenAny(_host.DisposeAsync().AsTask(), Task.Delay(5_000));
         }
         catch (Exception error) { Log.Error("Shutdown failed", error); }

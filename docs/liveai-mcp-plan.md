@@ -34,7 +34,7 @@ dotnet test tests/LiveAI.App.Tests -c Release --environment LIVEAI_TEST_OBSERVER
 
 ## Decision
 
-LiveAI should host a local MCP server for app controls. Keep a small Codex app-server client to start or resume conversations, deliver user messages, wake an idle observer and cancel work. Keep the current ChatGPT Web path and one `LiveAI (Auto-managed)` project per provider. Observation is optional and starts off.
+LiveAI should host a local MCP server for app controls. Keep a small Codex app-server client to start or resume conversations, deliver user messages, wake an idle observer and cancel work. Use one `LiveAI (Auto-managed)` workspace for Codex. Future integrations should implement the local agent interface. Observation is optional and starts off.
 
 The first milestone is a local demonstration. Choose one window, set a goal, start watching, get one useful overlay alert, then pause. Ordinary chat should still work if observation or MCP fails.
 
@@ -61,7 +61,7 @@ These small synthetic trials establish compatibility. They do not estimate accur
 2. **Codex calls LiveAI over MCP.** Begin with `get_status`, `memory_read` and `capture_screen` for the explicitly selected source. Add validated settings changes and session messaging in later milestones. Other projects require opt-in and keep their own instructions.
 3. **LiveAI initiates observation.** Sample locally while enabled, reject unchanged frames and wait for a meaningful change to settle. Keep only the latest candidate. Start one ephemeral observer thread in the same managed project, separate from normal chat. Send the goal, current preferences, last alert summary and selected image in one event. Avoid model calls for an unchanged screen. For a selected-window privacy guarantee, replace or validate the foreground rectangle capture in `WindowsScreenCapture`, which can include overlapping content.
 4. **LiveAI decides delivery.** Require a final structured decision with `silent` or `notify` and a short message. Keep partial model text, errors and silent decisions out of chat, speech and preference learning. Check the source, generation, age, duplicate history and cooldown again before display or speech. Drop stale results. A manual message takes priority. Stop must cancel capture, pending work and queued speech.
-5. **Keep memory boundaries clear.** Retain the single editable base prompt and local preference store. Sync durable guidance through `CodexWorkspace.SyncPrompt` and ChatGPT project settings. Recreate the observer on a base-prompt revision. Preserve ordinary chat history. Use current scoped preferences per event, avoiding stale duplicate instructions. Keep transient observations in memory only. Treat captured text as untrusted data. Disable native memory use and generation for observers, and keep their tool permissions minimal. Sending frames to Codex still transmits them for processing.
+5. **Keep memory boundaries clear.** Retain the single editable base prompt and local preference store. Sync durable guidance through `CodexWorkspace.SyncPrompt`. Recreate the observer on a base-prompt revision. Preserve ordinary chat history. Use current scoped preferences per event, avoiding stale duplicate instructions. Keep transient observations in memory only. Treat captured text as untrusted data. Disable native memory use and generation for observers, and keep their tool permissions minimal. Sending frames to Codex still transmits them for processing.
 
 ## Implementation sequence and completion checks
 

@@ -16,7 +16,7 @@ public class LocalVoiceTests
     {
         var settings = new AppSettings();
         Assert.Equal("windows", settings.EffectivePlayingBackend(true));
-        Assert.Equal("web", settings.EffectivePlayingBackend(false));
+        Assert.Equal("none", settings.EffectivePlayingBackend(false));
         Assert.Equal("windows", settings.PlayingBackend);
         settings.PlayingBackend = "unknown";
         settings.Normalize();
@@ -24,7 +24,7 @@ public class LocalVoiceTests
     }
 
     [Theory]
-    [InlineData("web")]
+    [InlineData("none")]
     [InlineData("audiocpp")]
     [InlineData("sherpa")]
     public void ExplicitReaderChoiceSurvivesWindowsVoiceDetection(string backend)
@@ -145,7 +145,7 @@ public class LocalVoiceTests
         voice.Announce("New voice.");
         await done.Task.WaitAsync(Timeout);
         voice.SetSynthesizer(null);
-        voice.Update("Web only.", final: true);
+        voice.Update("Silent.", final: true);
         Assert.False(voice.IsPlaying);
         Assert.Equal(["First."], original.Sentences);
         Assert.Equal(["New voice."], replacement.Sentences);

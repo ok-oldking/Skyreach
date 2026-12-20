@@ -64,7 +64,7 @@
         </Button>
       </Grid>
       <TextBlock TextWrapping="Wrap" FontSize="13" Foreground="{StaticResource MutedTextBrush}"
-                 Text="{l:Tr 'Hidden, LiveAI keeps running in the tray and its shortcuts still work. Quitting closes it and its browser.'}" />
+                 Text="{l:Tr 'Hiding LiveAI keeps shortcuts active. Quitting stops LiveAI and its shortcuts.'}" />
       <CheckBox x:Name="Remember" Content="{l:Tr 'Don’t ask again'}" FontSize="13" />
       <TextBlock FontSize="12" TextWrapping="Wrap" Foreground="{StaticResource FaintTextBrush}"
                  Text="{l:Tr 'You can change this later in Settings, under General.'}" />

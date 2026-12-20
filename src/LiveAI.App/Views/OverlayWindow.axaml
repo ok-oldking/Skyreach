@@ -45,51 +45,6 @@
       <Setter Property="CornerRadius" Value="12" />
       <Setter Property="Padding" Value="4,6" />
     </Style>
-    <Style Selector="FlyoutPresenter.projects">
-      <Setter Property="Background" Value="{StaticResource MenuFlyoutPresenterBackground}" />
-      <Setter Property="BorderBrush" Value="{StaticResource MenuFlyoutPresenterBorderBrush}" />
-      <Setter Property="BorderThickness" Value="1" />
-      <Setter Property="CornerRadius" Value="12" />
-      <Setter Property="Padding" Value="7" />
-      <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
-    </Style>
-    <Style Selector="FlyoutPresenter.projects.codex">
-      <Setter Property="Background" Value="#232426" />
-      <Setter Property="BorderBrush" Value="#414244" />
-      <Setter Property="FontFamily" Value="Segoe UI" />
-    </Style>
-    <Style Selector="FlyoutPresenter.projects TextBox">
-      <Setter Property="CornerRadius" Value="8" />
-      <Setter Property="BorderThickness" Value="1" />
-      <Setter Property="BorderBrush" Value="#25FFFFFF" />
-      <Setter Property="Background" Value="#33000000" />
-      <Setter Property="Padding" Value="10,5" />
-      <Setter Property="VerticalContentAlignment" Value="Center" />
-    </Style>
-    <Style Selector="FlyoutPresenter.projects TextBox:focus /template/ Border#PART_BorderElement">
-      <Setter Property="BorderBrush" Value="{StaticResource AccentDeepBrush}" />
-      <Setter Property="Background" Value="#33000000" />
-    </Style>
-    <Style Selector="FlyoutPresenter.projects ListBoxItem">
-      <Setter Property="Padding" Value="10,0" />
-      <Setter Property="MinHeight" Value="34" />
-      <Setter Property="CornerRadius" Value="8" />
-      <Setter Property="VerticalContentAlignment" Value="Center" />
-      <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
-    </Style>
-    <Style Selector="FlyoutPresenter.projects ListBoxItem PathIcon">
-      <Setter Property="Foreground" Value="#A0FFFFFF" />
-    </Style>
-    <Style Selector="FlyoutPresenter.projects ListBoxItem.current PathIcon">
-      <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
-    </Style>
-    <Style Selector="FlyoutPresenter.projects ListBoxItem.current">
-      <Setter Property="Background" Value="#204CC9F0" />
-    </Style>
-    <Style Selector="FlyoutPresenter.projects ListBoxItem:pointerover /template/ ContentPresenter,
-                     FlyoutPresenter.projects ListBoxItem:selected /template/ ContentPresenter">
-      <Setter Property="Background" Value="#18FFFFFF" />
-    </Style>
     <Style Selector="MenuItem">
       <Setter Property="CornerRadius" Value="8" />
       <Setter Property="FontSize" Value="13" />
@@ -220,15 +175,13 @@
                  PetPath="{Binding PetPath}" State="{Binding PetState}"
                  IdleMode="{Binding PetIdleMode}" IdleSeconds="{Binding PetIdleSeconds}" />
 
-    <Border x:Name="Panel" Classes.codex="{Binding IsLocalChat}" Grid.Column="1" Margin="0,8,0,0" IsVisible="{Binding IsContentVisible}">
+    <Border x:Name="Panel" Classes.codex="{Binding IsCodex}" Grid.Column="1" Margin="0,8,0,0" IsVisible="{Binding IsContentVisible}">
       <Grid RowDefinitions="Auto,Auto,Auto,Auto" Margin="12,8,12,12" ClipToBounds="True">
 
-        <!-- Keep the active title separate from the destination for new conversations. -->
-        <Grid x:Name="Header" Grid.Row="0" RowDefinitions="34,Auto" RowSpacing="6" Background="Transparent"
-              IsVisible="{Binding IsExpanded}">
-          <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="6">
+        <Grid x:Name="Header" Grid.Row="0" Height="34" Background="Transparent"
+              IsVisible="{Binding IsExpanded}" ColumnDefinitions="Auto,*,Auto,Auto,Auto" ColumnSpacing="6">
             <Ellipse Classes="connection" Classes.connected="{Binding IsConnected}" Width="8" Height="8" Margin="4,0,0,0"
-                     ToolTip.Tip="{Binding BrowserStatus}" />
+                     ToolTip.Tip="{Binding ConnectionStatus}" />
             <Button Grid.Column="1" x:Name="RecentButton" Classes="chip" Background="Transparent"
                     HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="5,0"
                     ToolTip.Tip="{Binding ConversationTitle}" AutomationProperties.Name="{l:Tr 'Recent chats'}"
@@ -240,7 +193,16 @@
                 <PathIcon Grid.Column="2" Data="{StaticResource IconChevronDown}" Width="11" Height="11" />
               </Grid>
             </Button>
-            <Button Grid.Column="2" Classes="chip" Command="{Binding NewChatCommand}" IsEnabled="{Binding CanNavigate}"
+            <Button Grid.Column="2" x:Name="ModelButton" MaxWidth="160" Classes="chip" IsEnabled="{Binding CanNavigate}"
+                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="10,0"
+                    ToolTip.Tip="{Binding ModelLabel}" AutomationProperties.Name="{l:Tr 'Model'}">
+              <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
+                <PathIcon x:Name="ModelIcon" Data="{StaticResource IconSparkle}" Width="12" Height="12" Foreground="{StaticResource AccentBrush}" />
+                <TextBlock Grid.Column="1" Text="{Binding ModelLabel}" TextTrimming="CharacterEllipsis" MaxLines="1" VerticalAlignment="Center" />
+                <PathIcon Grid.Column="2" Data="{StaticResource IconChevronDown}" Width="10" Height="10" Foreground="{StaticResource MutedTextBrush}" />
+              </Grid>
+            </Button>
+            <Button Grid.Column="3" Classes="chip" Command="{Binding NewChatCommand}" IsEnabled="{Binding CanNavigate}"
                     AutomationProperties.Name="{l:Tr 'New chat'}" ToolTip.Tip="{l:Tr 'Start a new chat'}"
                     Background="#224CC9F0" Foreground="{StaticResource AccentBrush}">
               <StackPanel Orientation="Horizontal" Spacing="6">
@@ -248,8 +210,8 @@
                 <TextBlock x:Name="NewChatLabel" Text="{l:Tr 'New chat'}" />
               </StackPanel>
             </Button>
-            <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
-              <ToggleButton Classes="icon" IsVisible="{Binding IsLocalChat}" IsChecked="{Binding CompanionOpen}"
+            <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+              <ToggleButton Classes="icon" IsVisible="{Binding IsCodex}" IsChecked="{Binding CompanionOpen}"
                             ToolTip.Tip="{l:Tr 'Proactive assistance and Codex tools'}">
                 <PathIcon Data="{StaticResource IconEye}" />
               </ToggleButton>
@@ -269,27 +231,6 @@
                 <PathIcon Data="{StaticResource IconClose}" />
               </Button>
             </StackPanel>
-          </Grid>
-          <Grid Grid.Row="1" ColumnDefinitions="1.32*,1*" ColumnSpacing="6" Margin="0,0,0,4">
-            <Button Grid.Column="0" x:Name="ProjectButton" Classes="chip" IsEnabled="{Binding CanNavigate}"
-                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="10,0"
-                    ToolTip.Tip="{Binding ProjectLabel}" AutomationProperties.Name="{l:Tr 'Project'}">
-              <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
-                <PathIcon x:Name="ProjectIcon" Data="{StaticResource IconFolder}" Width="12" Height="12" Foreground="{StaticResource AccentBrush}" />
-                <TextBlock Grid.Column="1" Text="{Binding ProjectLabel}" TextTrimming="CharacterEllipsis" MaxLines="1" VerticalAlignment="Center" />
-                <PathIcon Grid.Column="2" Data="{StaticResource IconChevronDown}" Width="10" Height="10" Foreground="{StaticResource MutedTextBrush}" />
-              </Grid>
-            </Button>
-            <Button Grid.Column="1" x:Name="ModelButton" Classes="chip" IsEnabled="{Binding CanNavigate}"
-                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="10,0"
-                    ToolTip.Tip="{Binding ModelLabel}" AutomationProperties.Name="{l:Tr 'Model'}">
-              <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
-                <PathIcon x:Name="ModelIcon" Data="{StaticResource IconSparkle}" Width="12" Height="12" Foreground="{StaticResource AccentBrush}" />
-                <TextBlock Grid.Column="1" Text="{Binding ModelLabel}" TextTrimming="CharacterEllipsis" MaxLines="1" VerticalAlignment="Center" />
-                <PathIcon Grid.Column="2" Data="{StaticResource IconChevronDown}" Width="10" Height="10" Foreground="{StaticResource MutedTextBrush}" />
-              </Grid>
-            </Button>
-          </Grid>
         </Grid>
         <!-- Small view: a few subtitle rows of the reply, following the voice. -->
         <StackPanel Grid.Row="1" Margin="4,2,4,0" Spacing="2" IsVisible="{Binding IsSmallView}">
@@ -353,7 +294,7 @@
                           SelectedItem="{Binding ToolTarget}" PlaceholderText="{l:Tr 'No destination'}">
                   <ComboBox.ItemTemplate>
                     <DataTemplate x:DataType="chat:RecentChat">
-                      <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" MaxWidth="260" />
+                      <TextBlock Text="{Binding DisplayTitle}" TextTrimming="CharacterEllipsis" MaxWidth="260" />
                     </DataTemplate>
                   </ComboBox.ItemTemplate>
                 </ComboBox>
