@@ -68,6 +68,44 @@ title to see the full name. Use **New chat** to start a separate conversation.
 - **ChatGPT Web** lists sidebar projects. If a project has no visible chat links, LiveAI
   checks its page in a temporary background tab.
 
+### Proactive assistance in Codex
+
+Click the **eye** in the overlay header. Select a **window** in the screenshot picker,
+enter a goal such as “Tell me when the download finishes”, choose a check limit and
+click **Start watching**. The green indicator shows the selected window. **Pause**
+suspends capture and keeps the remaining budget. **Stop watching** ends the session.
+Select **Speak alerts** to use a configured local voice.
+
+Observation starts off. LiveAI compares window images locally and sends a settled first
+view and significant changes to Codex. Each check uses your Codex account. The default
+limit is 12 checks, with at least 15 seconds between them. A run expires after an hour.
+Hints can take several seconds. Hidden, minimized, protected and some accelerated
+windows can stop capture. There is no desktop fallback. Manual chat takes priority.
+Only accepted hints appear in the overlay. The observer uses a separate ephemeral
+thread in the managed project, with Codex memory disabled.
+
+### Give the current Codex chat access to LiveAI
+
+In the same eye panel, select **Enable for this chat**. On the next message sent through
+LiveAI, the chat can read basic settings and, in managed chats, enabled preferences.
+During observation it can request the selected window within the same check budget.
+Sharing a window sends its contents to Codex. Choose a window without sensitive information.
+
+- Ask to change auto-hide or the pet idle timeout. Review the proposal, then approve
+  or decline it. The panel offers **Undo setting change** after approval.
+- Choose **Allow messages to** to expose one other chat from the recent list. Check
+  the destination and text before approving a send. The receiving session may act on
+  that message. Its reply stays there.
+- In a managed chat, Codex can propose an additional preference based on your latest
+  message. Check the quoted evidence and the suggested wording before approving it.
+  Up to 12 reviewed preferences are shared across managed projects. Use **Settings →
+  Prompt** to forget or undo them.
+
+**Disconnect tools**, switching chats, hiding the overlay or waiting one hour revokes
+access. LiveAI hosts MCP on a random loopback port and configures its own Codex
+connection per chat. It leaves global Codex configuration alone. A conversation owned
+by Desktop may continue with ordinary chat only. Try a fresh LiveAI chat in that case.
+
 ### Edit the prompt
 
 **Settings → Prompt** contains one editable prompt shared across providers and interface
@@ -86,8 +124,8 @@ interrupted exchanges and imported history.
 
 The learner uses local rules for length, formatting, examples, sources, units and answer
 language. It can distinguish gaming, programming, research and comparisons. It stores up to
-12 learned and 12 pending preference IDs in settings. It never saves message text or screenshots
-as preferences or sends a separate learning request. Check **Settings → Prompt** to review
+12 learned and 12 pending preference IDs in settings. Automatic learning saves only
+these IDs. Reviewed additions store the wording you approved. Check **Settings → Prompt** to review
 the rules, forget one, clear them or undo the last change. Turning learning off keeps the
 saved preferences but stops applying them.
 
@@ -95,7 +133,7 @@ Both providers receive the same base prompt and relevant preference rules in a s
 section of their project instructions. Codex syncs its managed folder and uses the latest
 instructions when LiveAI starts or resumes a managed thread. ChatGPT Web syncs while active
 or when next opened. A chat already open in another client may need a new conversation
-to pick up changes. The prompt does not add controls for managing other Codex sessions.
+to pick up changes. Session controls are enabled separately in the eye panel.
 
 ### Prompt migration and sync
 

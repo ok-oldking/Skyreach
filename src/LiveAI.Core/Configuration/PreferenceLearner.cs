@@ -4,7 +4,15 @@ using LiveAI.Core.Localization;
 
 namespace LiveAI.Core.Configuration;
 
-/// <summary>Only fixed preference IDs are retained. Never copy a conversation into project instructions.</summary>
+public sealed record ReviewedPreference(string Topic, string Text)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool Valid => Topic is "general" or "gaming" or "coding" or "research" or "comparison"
+        && !string.IsNullOrWhiteSpace(Text) && Text.Length <= 180 && !Text.Any(char.IsControl);
+    public override string ToString() => $"[{Topic}] {Text}";
+}
+
+/// <summary>Automatic learning retains only fixed IDs. Free-form additions require individual review.</summary>
 public sealed class PreferenceLearner(SettingsStore store)
 {
     private sealed record Rule(string Id, string Group, string English, string Chinese, string Pattern)
@@ -57,7 +65,7 @@ public sealed class PreferenceLearner(SettingsStore store)
 
     private string? _lastSession;
     private string? _lastTopic;
-    private (string[] Learned, string[] Pending)? _previous;
+    private (string[] Learned, string[] Pending, ReviewedPreference[] Reviewed)? _previous;
     public bool CanUndo => _previous != null;
     public event Action? Changed;
 
@@ -116,28 +124,40 @@ public sealed class PreferenceLearner(SettingsStore store)
     public void Forget(string key) => Save(store.Settings.LearnedPreferences.Where(k => k != key).ToArray(),
         store.Settings.PendingPreferences.Where(k => Slot(k) != Slot(key)).ToArray());
 
+    public void Accept(ReviewedPreference item)
+    {
+        var settings = store.Settings;
+        if (!item.Valid || !settings.LearnPreferences || string.IsNullOrWhiteSpace(settings.BasePrompt)) return;
+        Save(settings.LearnedPreferences, settings.PendingPreferences,
+            reviewed: settings.ReviewedPreferences.Prepend(item).Distinct().Take(12).ToArray());
+    }
+
+    public void Forget(ReviewedPreference item) => Save(store.Settings.LearnedPreferences,
+        store.Settings.PendingPreferences, reviewed: store.Settings.ReviewedPreferences.Where(p => p != item).ToArray());
+
     public void Clear()
     {
         _lastTopic = null;
-        Save([], []);
+        Save([], [], reviewed: []);
     }
 
     public void Undo()
     {
         if (_previous is not { } previous) return;
         _previous = null;
-        Save(previous.Learned, previous.Pending, undo: true);
+        Save(previous.Learned, previous.Pending, undo: true, reviewed: previous.Reviewed);
     }
 
-    private void Save(string[] learned, string[] pending, bool undo = false)
+    private void Save(string[] learned, string[] pending, bool undo = false, ReviewedPreference[]? reviewed = null)
     {
         var settings = store.Settings;
-        if (!undo && (!learned.SequenceEqual(settings.LearnedPreferences) || learned.Length + pending.Length == 0))
-            _previous = (settings.LearnedPreferences, settings.PendingPreferences);
+        if (!undo && (reviewed != null || !learned.SequenceEqual(settings.LearnedPreferences) || learned.Length + pending.Length == 0))
+            _previous = (settings.LearnedPreferences, settings.PendingPreferences, settings.ReviewedPreferences);
         store.Update(s =>
         {
             s.LearnedPreferences = learned;
             s.PendingPreferences = pending;
+            if (reviewed != null) s.ReviewedPreferences = reviewed;
         });
         Changed?.Invoke();
     }
@@ -166,11 +186,12 @@ public sealed class PreferenceLearner(SettingsStore store)
         var prompt = settings.BasePrompt;
         if (!settings.LearnPreferences || string.IsNullOrWhiteSpace(prompt)) return prompt;
         var keys = Normalize(settings.LearnedPreferences);
-        if (keys.Length == 0) return prompt;
+        if (keys.Length == 0 && settings.ReviewedPreferences.Length == 0) return prompt;
         var language = Localizer.Resolve(settings.Language);
         var heading = language == "zh"
             ? "学到的偏好（仅在相关时使用，具体场景优先，服从本次要求和上面的指令）"
             : "Learned preferences (use only when relevant, prefer specific guidance and defer to the current request and instructions above)";
-        return prompt.TrimEnd() + "\n\n" + heading + "\n" + string.Join("\n", keys.Select(k => "- " + Describe(k, language)));
+        return prompt.TrimEnd() + "\n\n" + heading + "\n" + string.Join("\n", keys.Select(k => "- " + Describe(k, language))
+            .Concat(settings.ReviewedPreferences.Select(p => "- " + p)));
     }
 }

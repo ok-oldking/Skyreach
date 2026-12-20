@@ -5,7 +5,7 @@ using SkiaSharp;
 namespace LiveAI.Platform.Windows;
 
 /// <summary>GDI capture of displays and windows, encoded as lossless WebP for upload.</summary>
-public sealed class WindowsScreenCapture : IScreenCapture
+public sealed class WindowsScreenCapture : IScreenCapture, IWindowCapture
 {
     private const int MaxEdge = 1920;
     private static readonly HashSet<string> ShellClasses = ["Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"];
@@ -56,7 +56,7 @@ public sealed class WindowsScreenCapture : IScreenCapture
         var executable = Path.GetFileName(path);
         // The executable and class identify the window across restarts; titles often change.
         var key = $"window:{executable.ToLowerInvariant()}|{className}";
-        return new CaptureSource(key, CaptureKind.Window, title, hwnd, $"{executable} · {rect.Width}×{rect.Height}");
+        return new CaptureSource(key, CaptureKind.Window, title, hwnd, $"{executable} · {rect.Width}×{rect.Height}") { ProcessId = pid };
     }
 
     private static List<(nint Handle, Native.RECT Rect)> Displays()
@@ -93,6 +93,47 @@ public sealed class WindowsScreenCapture : IScreenCapture
             includeCursor ? (rect.Left, rect.Top) : null);
     }
 
+    [DllImport("user32.dll")] private static extern nint OpenInputDesktop(uint flags, bool inherit, uint access);
+    [DllImport("user32.dll")] private static extern bool CloseDesktop(nint desktop);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern bool GetUserObjectInformation(nint handle, int index, System.Text.StringBuilder name, int size, out int needed);
+
+    public bool Available(CaptureSource source)
+    {
+        if (source.Kind != CaptureKind.Window || source.Handle == 0 || source.ProcessId == 0 ||
+            !Native.IsWindowVisible(source.Handle) || Native.IsIconic(source.Handle)) return false;
+        Native.GetWindowThreadProcessId(source.Handle, out var pid);
+        if (pid != source.ProcessId || !source.Key.EndsWith("|" + Native.ClassName(source.Handle), StringComparison.Ordinal)) return false;
+        if (Native.DwmGetWindowAttribute(source.Handle, Native.DWMWA_CLOAKED, out var cloaked, 4) != 0 || cloaked != 0) return false;
+        var desktop = OpenInputDesktop(0, false, 1);
+        if (desktop == 0) return false;
+        try
+        {
+            var name = new System.Text.StringBuilder(128);
+            return GetUserObjectInformation(desktop, 2, name, 256, out _) &&
+                   name.ToString().Equals("Default", StringComparison.OrdinalIgnoreCase);
+        }
+        finally { CloseDesktop(desktop); }
+    }
+
+    public WindowFrame CaptureIsolated(CaptureSource source)
+    {
+        if (!Available(source) || !Native.GetWindowRect(source.Handle, out var rect) ||
+            (long)rect.Width * rect.Height > 34_000_000)
+            throw new InvalidOperationException("Window unavailable");
+        using var bitmap = CaptureBitmap(source.Handle, 0, 0, rect.Width, rect.Height, true, null, isolated: true);
+        if (!Available(source)) throw new InvalidOperationException("Window changed");
+        using var sample = bitmap.Resize(new SKImageInfo(32, 18, SKColorType.Bgra8888, SKAlphaType.Opaque), new SKSamplingOptions(SKCubicResampler.Mitchell));
+        // Protected and hardware-accelerated windows can report success with an empty surface.
+        // Fail closed instead of uploading a black image or reading the desktop.
+        var pixels = sample.Bytes;
+        if (!pixels.Where((_, i) => i % 4 != 3).Any(channel => channel != 0))
+            throw new InvalidOperationException("The window returned a blank frame");
+        using var scaled = Scale(bitmap);
+        using var png = scaled.Encode(SKEncodedImageFormat.Png, 100);
+        return new WindowFrame(png.ToArray(), pixels);
+    }
+
     private static SKBitmap CaptureWindow(CaptureSource source, bool includeCursor)
     {
         if (!Native.IsWindow(source.Handle) || !Native.GetWindowRect(source.Handle, out var rect))
@@ -106,7 +147,7 @@ public sealed class WindowsScreenCapture : IScreenCapture
             includeCursor ? (rect.Left, rect.Top) : null);
     }
 
-    private static unsafe SKBitmap CaptureBitmap(nint hwnd, int left, int top, int width, int height, bool renderFull, (int X, int Y)? cursorOrigin)
+    private static unsafe SKBitmap CaptureBitmap(nint hwnd, int left, int top, int width, int height, bool renderFull, (int X, int Y)? cursorOrigin, bool isolated = false)
     {
         if (width <= 0 || height <= 0) throw new InvalidOperationException($"Invalid capture size: {width}×{height}");
         var sourceDc = hwnd != 0 ? Native.GetWindowDC(hwnd) : Native.GetDC(0);
@@ -117,7 +158,7 @@ public sealed class WindowsScreenCapture : IScreenCapture
         try
         {
             var captured = renderFull && Native.PrintWindow(hwnd, memoryDc, Native.PW_RENDERFULLCONTENT);
-            if (!captured) captured = Native.BitBlt(memoryDc, 0, 0, width, height, sourceDc, left, top, Native.SRCCOPY | Native.CAPTUREBLT);
+            if (!captured && !isolated) captured = Native.BitBlt(memoryDc, 0, 0, width, height, sourceDc, left, top, Native.SRCCOPY | Native.CAPTUREBLT);
             if (!captured) throw new InvalidOperationException("The screen could not be captured");
             if (cursorOrigin is { } origin) DrawCursor(memoryDc, origin.X, origin.Y);
 

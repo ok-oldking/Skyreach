@@ -106,6 +106,22 @@ public sealed class AppHost : IAsyncDisposable
         }
     }
 
+    public CodexMcpHost? Tools { get; private set; }
+    public event Action? Closing;
+
+    public CodexMcpHost CreateTools(Func<string, System.Text.Json.JsonElement, CancellationToken, Task<ToolResult>> callback)
+    {
+        if (_closing || Tools != null) throw new InvalidOperationException();
+        return Tools = new CodexMcpHost(callback);
+    }
+
+    public async Task ReleaseToolsAsync()
+    {
+        var tools = Tools;
+        Tools = null;
+        if (tools != null) await tools.DisposeAsync();
+    }
+
     public LocalVoice Voice { get; }
 
     private ISpeechSynthesizer? _reader;
@@ -196,6 +212,8 @@ public sealed class AppHost : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         _closing = true;
+        Closing?.Invoke();
+        await ReleaseToolsAsync();
         await _switch.WaitAsync();
         Platform.Hotkeys.Stop();
         Voice.Dispose();

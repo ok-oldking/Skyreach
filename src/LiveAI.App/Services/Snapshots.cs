@@ -26,6 +26,13 @@ public static class Snapshots
                 Localizer.Instance.SetLanguage(language);
                 await Settle();
                 Save(overlay, Path.Combine(folder, $"overlay-{language}.png"));
+                if (overlay.DataContext is ViewModels.OverlayViewModel { IsLocalChat: true } vm)
+                {
+                    vm.CompanionOpen = true;
+                    await Settle();
+                    Save(overlay, Path.Combine(folder, $"companion-{language}.png"));
+                    vm.CompanionOpen = false;
+                }
                 if (language == "en")
                 {
                     var dialog = new CloseChoiceWindow { WindowStartupLocation = WindowStartupLocation.Manual, ShowActivated = false };

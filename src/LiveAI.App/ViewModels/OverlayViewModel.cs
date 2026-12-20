@@ -94,11 +94,13 @@ public sealed partial class OverlayViewModel : ObservableObject
             SetStatus(T(ConnectingStatus));
         };
         WireVoice();
+        host.Closing += StopWatching;
         host.Platform.Hotkeys.Pressed += action => Dispatcher.UIThread.Post(() => OnHotkeyPressed(action));
         host.Platform.Hotkeys.Released += action => Dispatcher.UIThread.Post(() => OnHotkeyReleased(action));
         Instance.LanguageChanged += () => Dispatcher.UIThread.Post(RefreshLocalizedText);
         host.Store.Changed += () => Dispatcher.UIThread.Post(() =>
         {
+            OnPropertyChanged(nameof(CanSpeakAlerts));
             OnPropertyChanged(nameof(PetPath));
             OnPropertyChanged(nameof(PetIdleMode));
             OnPropertyChanged(nameof(PetIdleSeconds));
@@ -183,7 +185,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     // A little extra so the third row is never cut by rounding.
     public double SubtitleHeight => SubtitleRows * SubtitleLineHeight + 2;
     /// <summary>Something is going on that the small view should show without the mouse over the pet.</summary>
-    public bool NeedsAttention => IsBusy || IsDictating || StatusIsError || !IsConnected;
+    public bool NeedsAttention => Watching || HasToolRequest || IsBusy || IsDictating || StatusIsError || !IsConnected;
     public string PetPath => Settings.PetPath;
     public string PetIdleMode => Settings.PetIdleMode;
     public int PetIdleSeconds => Settings.PetIdleSeconds;
@@ -260,7 +262,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         AutoHideRequested?.Invoke(hideAfterMs);
     }
 
-    public bool CanAutoHide => !IsBusy && !IsDictating && !StatusIsError;
+    public bool CanAutoHide => !Watching && !HasToolRequest && !IsBusy && !IsDictating && !StatusIsError;
 
     private void UpdatePet()
     {
@@ -273,12 +275,14 @@ public sealed partial class OverlayViewModel : ObservableObject
 
     partial void OnIsReplyPendingChanged(bool value)
     {
+        if (value) InterruptObservation();
         OnPropertyChanged(nameof(CanNavigate));
         UpdatePet();
     }
     partial void OnIsReadingChanged(bool value) => UpdatePet();
     partial void OnDictationChanged(DictationPhase value)
     {
+        if (value != DictationPhase.Idle) InterruptObservation();
         OnPropertyChanged(nameof(CanNavigate));
         UpdatePet();
     }
@@ -306,6 +310,7 @@ public sealed partial class OverlayViewModel : ObservableObject
                 if (id != Session?.Id) return;
                 if (chats.FirstOrDefault(c => c.IsCurrent && !c.StartsChat) is { } current)
                     ConversationTitle = current.Title;
+                UpdateToolTargets(chats);
                 RecentChatsLoaded?.Invoke(chats.Where(c => !c.StartsChat).ToList(), error);
             });
             history.ProjectsLoaded += (id, projects, error) => Post(() =>
@@ -425,6 +430,9 @@ public sealed partial class OverlayViewModel : ObservableObject
             SelectedProject = session.Project;
             return;
         }
+        StopWatching();
+        DisconnectTools();
+        CompanionOpen = false;
         Session = session;
         ModelLoadError = "";
         OnPropertyChanged(nameof(HasModelPicker));
@@ -597,13 +605,15 @@ public sealed partial class OverlayViewModel : ObservableObject
             Log.Error("Could not list screenshot sources", error);
             sources = [];
         }
+        _restoringSource = true;
         CaptureSources.Clear();
         CaptureSources.Add(NoScreenshotSource());
         foreach (var source in sources) CaptureSources.Add(Localized(source));
-        _restoringSource = true;
-        SelectedCaptureSource = CaptureSources.FirstOrDefault(s => s.Key == current)
+        SelectedCaptureSource = CaptureSources.FirstOrDefault(s => s.Handle != 0 && s.Handle == _watchSource?.Handle && s.ProcessId == _watchSource.ProcessId)
+            ?? CaptureSources.FirstOrDefault(s => s.Key == current)
             ?? (current == NoScreenshotKey ? CaptureSources[0] : CaptureSources.Skip(1).FirstOrDefault() ?? CaptureSources[0]);
         _restoringSource = false;
+        if (_watchSource != null && SelectedCaptureSource.Handle != _watchSource.Handle) StopWatching();
     }
 
     private bool _restoringSource;
@@ -618,6 +628,7 @@ public sealed partial class OverlayViewModel : ObservableObject
 
     partial void OnSelectedCaptureSourceChanged(CaptureSource? value)
     {
+        if (!_restoringSource && _watchSource != null && value?.Handle != _watchSource.Handle) StopWatching();
         if (value is not null && !_restoringSource) _host.Store.Update(s => s.CaptureSource = value.Key);
     }
 
@@ -1053,6 +1064,8 @@ public sealed partial class OverlayViewModel : ObservableObject
 
     private void StartReply(ChatRequest request)
     {
+        CompanionOpen = false;
+        InterruptObservation();
         ArchiveCurrentExchange();
         if (ConversationTitle == T("New conversation")) ConversationTitle = request.Text.ReplaceLineEndings(" ");
         Prompt = request.Text;
@@ -1096,6 +1109,7 @@ public sealed partial class OverlayViewModel : ObservableObject
 
     private void OnReadingFinished(bool success, string message)
     {
+        _speakingAlert = false;
         IsReading = false;
         ReadingProgress = success ? 1 : ReadingProgress;
         if (!success && !message.StartsWith("Stopped", StringComparison.Ordinal) && message.Length > 0)

@@ -104,6 +104,45 @@ public class CodexAppServerTests
         Assert.Equal("example", CodexThreads.Project(thread)?.Name);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ToolsStartWithANewDraftAndFallBackWhenDesktopOwnsTheWriter(bool draft)
+    {
+        string? client = null;
+        var server = new Server((method, data) => method switch
+        {
+            "thread/list" => new { data = new[] { Thread([]) } },
+            "thread/read" => new { thread = Thread(client == null ? [] : [Turn("completed", "Hi", client, "Done")]) },
+            "thread/resume" => throw new CodexAppServerException("active writer", refused: true),
+            "thread/queue/add" => Queued(client = data.Str("clientUserMessageId"), data),
+            _ => null
+        });
+        var (backend, session) = await ConnectAsync(server);
+        await using var chat = backend;
+        if (draft)
+        {
+            var created = new TaskCompletionSource<ChatSession>(TaskCreationOptions.RunContinuationsAsynchronously);
+            chat.SessionChanged += s => { if (s != null) created.TrySetResult(s); };
+            chat.OpenChat(CodexAppServerBackend.Id);
+            session = await created.Task.WaitAsync(Timeout);
+        }
+        await using var host = new CodexMcpHost((_, _, _) => throw new NotSupportedException());
+        await host.StartAsync();
+        string? status = null;
+        host.Status += s => status = s;
+        chat.SetTools(session.Id, host);
+        var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        chat.ResponseFinished += (ok, _) => done.TrySetResult(ok);
+        chat.RequestSend(new(session.Id, "Hi", []));
+        Assert.True(await done.Task.WaitAsync(Timeout));
+        Assert.Single(server.Calls, c => c.Method == "thread/queue/add");
+        var configured = Assert.Single(server.Calls, c => c.Params.Prop("config").Prop("mcp_servers").ValueKind == JsonValueKind.Object);
+        Assert.Equal(draft ? "thread/start" : "thread/resume", configured.Method);
+        Assert.Equal(host.Url, configured.Params.Prop("config").Prop("mcp_servers").Prop("liveai").Str("url"));
+        Assert.Contains(draft ? "connected" : "unavailable", status);
+    }
+
     [Fact]
     public async Task CodexDesktopRunsAQueuedMessage()
     {

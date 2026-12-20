@@ -8,6 +8,7 @@
     <EmbeddedResource Include="Scripts\*.js" LogicalName="LiveAI.Scripts.%(Filename)%(Extension)" />
   </ItemGroup>
   <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="Markdig" Version="1.6.0" />
     <PackageReference Include="Microsoft.Playwright" Version="1.65.2" />
     <PackageReference Include="org.k2fsa.sherpa.onnx" Version="2.0.4" />
@@ -16,5 +17,6 @@
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="LiveAI.Tests" />
+    <InternalsVisibleTo Include="LiveAI.App.Tests" />
   </ItemGroup>
 </Project>

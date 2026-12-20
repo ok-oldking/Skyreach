@@ -57,18 +57,20 @@ internal sealed class CodexAppServer : ICodexAppServer
         return null;
     }
 
-    public static async Task<CodexAppServer> StartAsync(CancellationToken token, string? bundled = null)
+    public static async Task<CodexAppServer> StartAsync(CancellationToken token, string? bundled = null, CodexMcpHost? tools = null)
     {
         var cli = FindCli(bundled, Environment.GetEnvironmentVariable("PATH") ?? "")
             ?? throw new CodexAppServerException("Install Codex Desktop or make the Codex CLI available on PATH.");
         var utf8 = new UTF8Encoding(false);
-        var process = Process.Start(new ProcessStartInfo(cli)
+        var launch = new ProcessStartInfo(cli)
         {
             ArgumentList = { "app-server" },
             CreateNoWindow = true, UseShellExecute = false,
             RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
             StandardInputEncoding = utf8, StandardOutputEncoding = utf8, StandardErrorEncoding = utf8
-        }) ?? throw new CodexAppServerException("Could not start the Codex app server.");
+        };
+        tools?.ConfigureProcess(launch);
+        var process = Process.Start(launch) ?? throw new CodexAppServerException("Could not start the Codex app server.");
         process.ErrorDataReceived += (_, _) => { };
         process.BeginErrorReadLine();
         var server = new CodexAppServer(process);

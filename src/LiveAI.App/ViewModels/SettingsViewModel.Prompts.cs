@@ -21,7 +21,9 @@ public sealed partial class SettingsViewModel
     {
         LearnedItems = S.LearnedPreferences.Select(key => new PreferenceItem(
             PreferenceLearner.Describe(key, Instance.Language),
-            new RelayCommand(() => _host.Preferences.Forget(key)))).ToList();
+            new RelayCommand(() => _host.Preferences.Forget(key))))
+            .Concat(S.ReviewedPreferences.Select(item => new PreferenceItem(item.ToString(),
+                new RelayCommand(() => _host.Preferences.Forget(item))))).ToList();
         CanClearPreferences = LearnedItems.Count > 0 || S.PendingPreferences.Length > 0;
         CanUndoPreferenceChange = _host.Preferences.CanUndo;
         UpdatePromptStatus();

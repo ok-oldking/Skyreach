@@ -12,6 +12,7 @@ using LiveAI.App.Controls;
 
 namespace LiveAI.App.Tests;
 
+[Collection("Avalonia")]
 public sealed class ChatTranscriptTests : IClassFixture<ChatTranscriptTests.Desktop>
 {
     public sealed class Desktop : IDisposable

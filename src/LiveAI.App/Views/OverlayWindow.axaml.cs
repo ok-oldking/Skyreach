@@ -51,6 +51,10 @@ public partial class OverlayWindow : Window
     {
         _host = host;
         _vm = vm;
+        PropertyChanged += (_, e) =>
+        {
+            if (e.Property == WindowStateProperty && WindowState == WindowState.Minimized) vm.StopWatching();
+        };
         DataContext = vm;
         vm.OwnWindows = OwnHandles;
         vm.RevealRequested += Reveal;
@@ -163,6 +167,8 @@ public partial class OverlayWindow : Window
 
     public new void Hide()
     {
+        _vm.StopWatching();
+        _vm.DisconnectTools();
         _focusTimer.Stop();
         base.Hide();
     }
@@ -258,7 +264,7 @@ public partial class OverlayWindow : Window
 
     /// <summary>Keep the full view while a menu is open or a message is being written.</summary>
     private bool KeepFullView() =>
-        ModelMenu.IsOpen || RecentMenu.IsOpen || _projectMenu.IsOpen || SourcePicker.IsDropDownOpen || ImageViewerWindow.IsOpen
+        GoalInput.IsFocused || TargetPicker.IsDropDownOpen || ModelMenu.IsOpen || RecentMenu.IsOpen || _projectMenu.IsOpen || SourcePicker.IsDropDownOpen || ImageViewerWindow.IsOpen
         || _vm.ComposerText.Trim().Length > 0;
 
     private void SetView(bool expanded, bool content)

@@ -249,6 +249,10 @@
               </StackPanel>
             </Button>
             <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+              <ToggleButton Classes="icon" IsVisible="{Binding IsLocalChat}" IsChecked="{Binding CompanionOpen}"
+                            ToolTip.Tip="{l:Tr 'Proactive assistance and Codex tools'}">
+                <PathIcon Data="{StaticResource IconEye}" />
+              </ToggleButton>
               <ToggleButton Classes="icon" IsChecked="{Binding AutoHide}" ToolTip.Tip="{l:Tr 'Hide the overlay when idle'}">
                 <PathIcon Data="{StaticResource IconEyeOff}" />
               </ToggleButton>
@@ -308,7 +312,58 @@
         </StackPanel>
 
         <!-- Full view: the conversation. -->
-        <Panel x:Name="FullView" Grid.Row="1" Margin="4,6,4,0" IsVisible="{Binding IsExpanded}" Height="{Binding ReplyHeight}">
+        <Panel x:Name="FullView" Grid.Row="1" Margin="4,6,4,0" IsVisible="{Binding IsExpanded}">
+          <ScrollViewer MaxHeight="420" IsVisible="{Binding CompanionOpen}" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel Margin="4,2,10,4" Spacing="10">
+              <Grid ColumnDefinitions="*,Auto">
+                <TextBlock FontWeight="SemiBold" FontSize="16" VerticalAlignment="Center" Text="{l:Tr 'Proactive assistance'}" />
+                <ToggleButton Grid.Column="1" Classes="icon" IsChecked="{Binding CompanionOpen}" ToolTip.Tip="{l:Tr 'Back to chat'}">
+                  <PathIcon Data="{StaticResource IconClose}" Width="12" Height="12" />
+                </ToggleButton>
+              </Grid>
+              <TextBlock Classes="caption" TextWrapping="Wrap"
+                         Text="{l:Tr 'Choose a window below. LiveAI sends changed views to Codex at most once every 15 seconds, for up to one hour. Other windows and full displays are excluded.'}" />
+              <TextBox x:Name="GoalInput" MaxLength="500" Text="{Binding WatchGoal}" IsEnabled="{Binding !Watching}"
+                       PlaceholderText="{l:Tr 'What should Codex watch for?'}" />
+              <WrapPanel Orientation="Horizontal" IsVisible="{Binding !Watching}">
+                <TextBlock Text="{l:Tr 'Check limit'}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                <NumericUpDown Value="{Binding WatchBudget}" Minimum="1" Maximum="60" Increment="1" FormatString="0"
+                               Width="120" Margin="0,0,12,0" IsEnabled="{Binding !Paused}" />
+                <CheckBox IsChecked="{Binding SpeakAlerts}" IsEnabled="{Binding CanSpeakAlerts}" ToolTip.Tip="{l:Tr 'Select a local voice in Reading aloud to hear alerts.'}" Content="{l:Tr 'Speak alerts'}" Margin="0,0,12,0" />
+                <Button Classes="chip" Background="{StaticResource AccentBrush}" Foreground="{StaticResource InkBrush}" Padding="12,4" Command="{Binding StartWatchingCommand}" IsVisible="{Binding !Watching}"
+                        Content="{l:Tr 'Start watching'}" />
+              </WrapPanel>
+              <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding WatchStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                <TextBlock Text="{Binding WatchStatus}" TextWrapping="Wrap" FontSize="12" Classes="status" IsVisible="{Binding !Watching}" />
+                <Button Grid.Column="1" Classes="chip" Content="{l:Tr 'End session'}" IsVisible="{Binding Paused}" Command="{Binding StopWatchingCommand}" />
+              </Grid>
+              <Border Height="1" Background="#334F7298" />
+              <Grid ColumnDefinitions="*,Auto">
+                <TextBlock FontWeight="SemiBold" FontSize="15" VerticalAlignment="Center" Text="{l:Tr 'Codex tools · MCP'}" />
+                <Button Grid.Column="1" Classes="chip" Content="{l:Tr 'Enable for this chat'}" IsVisible="{Binding !ToolsEnabled}"
+                        Command="{Binding ConnectToolsCommand}" IsEnabled="{Binding CanNavigate}" />
+                <Button Grid.Column="1" Classes="chip" Content="{l:Tr 'Disconnect tools'}" IsVisible="{Binding ToolsEnabled}"
+                        Command="{Binding DisconnectToolsCommand}" />
+              </Grid>
+              <TextBlock Classes="caption" TextWrapping="Wrap"
+                         Text="{l:Tr 'This chat can read preferences and settings, and request the shared window while watching. You review changes and messages before they are applied.'}" />
+              <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8" IsVisible="{Binding ToolsEnabled}">
+                <TextBlock VerticalAlignment="Center" Text="{l:Tr 'Allow messages to'}" />
+                <ComboBox Grid.Column="1" x:Name="TargetPicker" HorizontalAlignment="Stretch" ItemsSource="{Binding ToolTargets}"
+                          SelectedItem="{Binding ToolTarget}" PlaceholderText="{l:Tr 'No destination'}">
+                  <ComboBox.ItemTemplate>
+                    <DataTemplate x:DataType="chat:RecentChat">
+                      <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" MaxWidth="260" />
+                    </DataTemplate>
+                  </ComboBox.ItemTemplate>
+                </ComboBox>
+                <Button Grid.Column="2" Classes="chip" Command="{Binding ClearToolTargetCommand}" Content="{l:Tr 'Clear'}" />
+              </Grid>
+              <TextBlock IsVisible="{Binding ToolsStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" Text="{Binding ToolsStatus}" TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource AccentBrush}" />
+              <Button Classes="chip" Command="{Binding UndoSettingCommand}" IsVisible="{Binding CanUndoSetting}" Content="{l:Tr 'Undo setting change'}" />
+            </StackPanel>
+          </ScrollViewer>
+          <Panel Height="{Binding ReplyHeight}" IsVisible="{Binding !CompanionOpen}">
           <StackPanel Spacing="14" IsVisible="{Binding !HasConversation}" Margin="6,14,6,16" VerticalAlignment="Center">
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="9">
               <PathIcon Data="{StaticResource IconSparkle}" Width="18" Height="18" Foreground="{StaticResource AccentBrush}" />
@@ -388,10 +443,34 @@
               </ScrollViewer>
             </Panel>
           </Grid>
+          </Panel>
         </Panel>
 
         <!-- Reading progress and status. -->
         <StackPanel Grid.Row="2" Spacing="4" Margin="6,6,6,6">
+          <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="6" IsVisible="{Binding Watching}">
+            <Ellipse Width="8" Height="8" Fill="{StaticResource SuccessBrush}" VerticalAlignment="Center" />
+            <TextBlock Grid.Column="1" Text="{Binding WatchStatus}" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+            <Button Grid.Column="2" Classes="chip" Content="{l:Tr 'Pause'}" Command="{Binding PauseWatchingCommand}" />
+            <Button Grid.Column="3" Classes="chip" Content="{l:Tr 'Stop watching'}" Command="{Binding StopWatchingCommand}" />
+          </Grid>
+          <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding WatchAlert, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+            <SelectableTextBlock Text="{Binding WatchAlert}" Foreground="{StaticResource AccentBrush}" TextWrapping="Wrap" />
+            <Button Grid.Column="1" Classes="icon" Command="{Binding DismissAlertCommand}" ToolTip.Tip="{l:Tr 'Dismiss alert'}">
+              <PathIcon Data="{StaticResource IconClose}" Width="12" Height="12" />
+            </Button>
+          </Grid>
+          <Border Background="#223973CE" CornerRadius="8" Padding="10" IsVisible="{Binding HasToolRequest}">
+            <StackPanel Spacing="8">
+              <ScrollViewer MaxHeight="120" HorizontalScrollBarVisibility="Disabled">
+                <TextBlock Text="{Binding ToolRequest}" TextWrapping="Wrap" />
+              </ScrollViewer>
+              <StackPanel Orientation="Horizontal" Spacing="8">
+                <Button Classes="chip" Content="{l:Tr 'Decline'}" Command="{Binding RejectToolCommand}" />
+                <Button Classes="chip" Content="{l:Tr 'Approve once'}" Command="{Binding ApproveToolCommand}" />
+              </StackPanel>
+            </StackPanel>
+          </Border>
           <!-- Screenshots added with the shortcut, waiting to be sent; click one to view it. -->
           <c:PictureStrip Sources="{Binding PendingPictures}" HorizontalAlignment="Left"
                           RemoveCommand="{Binding RemovePendingPictureCommand}" />

@@ -1,0 +1,92 @@
+# LiveAI and Codex integration plan
+
+## Implementation and verification
+
+The [user guide](../README.md#proactive-assistance-in-codex) covers setup. Both observation
+and MCP start disabled. The eye panel controls each independently. LiveAI uses its existing
+app-server connection for chat and a separate disposable process for observation.
+
+| Component | Implementation |
+|---|---|
+| Local server | `CodexMcpHost` runs Kestrel on a random loopback port. A process environment variable carries the token. Each tool call also needs the bound thread ID and an active LiveAI turn. |
+| Observation | `WindowsScreenCapture.CaptureIsolated`, `ObservationRun` and `CodexObserver` implement window-only capture, throttling and ephemeral decision turns. |
+| Memory | `PreferenceLearner` preserves automatic fixed rules. `memory_propose` requires an exact user quote and individual review for free-form additions. |
+| Review | `ToolInbox` validates proposals and keeps request IDs and status for the grant lifetime. `OverlayViewModel.Tools` applies approved changes. |
+| Sessions | `CodexAppServerBackend` attaches tools on new or resumed threads. A reviewed relay uses an independent connection. The target reply stays in that session. |
+
+A live disposable Codex chat successfully invoked two tools on consecutive turns,
+then replied normally after disconnect. Another fixture received an approved relay
+and returned the expected text. The temporary chats were archived. The active-writer
+fallback was tested with a simulated Desktop owner. No global Desktop MCP server was
+registered. Native capture was tested on overlapping offscreen windows. Live model
+checks used only synthetic images. Responsiveness in real gameplay, protected windows
+and physical audio output still need hands-on evaluation.
+
+To repeat the implementation checks, run these commands from the repository root.
+The last test sends a generated solid-color image through signed-in Codex.
+It cannot read the desktop.
+
+```powershell
+dotnet test tests/LiveAI.Tests -c Release --filter "FullyQualifiedName~CompanionTests|FullyQualifiedName~CodexAppServerTests|FullyQualifiedName~PreferenceTests"
+dotnet test tests/LiveAI.App.Tests -c Release --environment LIVEAI_TEST_WINDOW=1 --filter "FullyQualifiedName~IsolatedCaptureCheck|FullyQualifiedName~ToolsRequireReview|FullyQualifiedName~WatchingNever"
+dotnet test tests/LiveAI.App.Tests -c Release --environment LIVEAI_TEST_OBSERVER=1 --filter "FullyQualifiedName~SyntheticWindowNotifies"
+```
+
+## Decision
+
+LiveAI should host a local MCP server for app controls. Keep a small Codex app-server client to start or resume conversations, deliver user messages, wake an idle observer and cancel work. Keep the current ChatGPT Web path and one `LiveAI (Auto-managed)` project per provider. Observation is optional and starts off.
+
+The first milestone is a local demonstration. Choose one window, set a goal, start watching, get one useful overlay alert, then pause. Ordinary chat should still work if observation or MCP fails.
+
+## Findings from the compatibility tests
+
+Tested on Windows with Desktop's bundled Codex `0.179.0-alpha.5.1`, model `gpt-6.3-astra`, ephemeral test threads and an authenticated Python HTTP fixture. The fixture used generated red and blue PNGs, temporary project instructions, an in-memory preference and a simulated volume control. Tests used no personal screenshots, real setting writes, other conversations or changes to the user's Codex configuration. Codex memory generation and lookup were disabled for these threads.
+
+| Experiment | Result | Design implication |
+|---|---|---|
+| Connect a server through one thread's configuration | Codex negotiated MCP 2025-06-18, listed tools and returned a PNG. A second thread without the server reported an unknown server. A memory-only thread rejected capture. | Start with per-thread configuration. Verify Desktop-owned and resumed threads separately. |
+| Enforce permissions | The fixture rejected missing authorization and denied capture after revocation. Volume 35 succeeded, 101 failed and left 35 unchanged. | Enforce grants and validate arguments inside LiveAI for every call. |
+| Direct app-server call versus model call | Direct calls worked. Model calls with approval policy `never` and default tool permissions were blocked. Explicit per-tool permission in the isolated fixture allowed model calls. | Discovery alone does not prove unattended use. Preserve approval settings and surface failures. |
+| Wait for an event | A pending MCP call returned a delayed event. An empty wait timed out after two seconds. | A wait works during an active call. We did not establish a way for MCP alone to wake an idle thread. |
+| Ask the model to read memory, fetch an image and issue an alert via MCP | Two of three decisions were correct in 6.5–10.5 seconds. The first red frame returned unknown. The model used an updated preference without restarting. | Useful for on-demand tools. Extra calls add latency. Treat uncertainty as silence. |
+| Start an observation with `turn/start`, empty `input`, image and text in `toolOutput`, and an output schema | Eight of eight red/blue decisions across two runs were correct in 3.3–5.8 seconds each. This worked on a fresh thread and after prior turns ended, without another user message. | Send a single event with sufficient context. Only an accepted notification reaches the overlay or voice. |
+| Edit the managed project's `AGENTS.md` | In both runs the existing thread kept its original project code. A fresh thread loaded the changed code. | Version the base prompt. Pass current preferences and goals with each observation. |
+| Run existing offline tests | 83 Codex backend, reply, prompt and preference tests passed. | Keep those paths working throughout the migration. |
+
+These small synthetic trials establish compatibility. They do not estimate accuracy on games, private desktop content or fast-moving applications. Even the faster path took seconds. Start with coaching and troubleshooting where a delayed hint can still help.
+
+## Runtime design
+
+1. **LiveAI owns access.** Start a loopback HTTP endpoint on a random port when integration is enabled. Bind only to loopback, validate the host and origin, require a short-lived capability token and limit request size. Give each authorized session a narrow grant tied to its target window, tools and expiry. Revoke it on stop or disconnect. Keep credentials out of prompts, files and logs.
+2. **Codex calls LiveAI over MCP.** Begin with `get_status`, `memory_read` and `capture_screen` for the explicitly selected source. Add validated settings changes and session messaging in later milestones. Other projects require opt-in and keep their own instructions.
+3. **LiveAI initiates observation.** Sample locally while enabled, reject unchanged frames and wait for a meaningful change to settle. Keep only the latest candidate. Start one ephemeral observer thread in the same managed project, separate from normal chat. Send the goal, current preferences, last alert summary and selected image in one event. Avoid model calls for an unchanged screen. For a selected-window privacy guarantee, replace or validate the foreground rectangle capture in `WindowsScreenCapture`, which can include overlapping content.
+4. **LiveAI decides delivery.** Require a final structured decision with `silent` or `notify` and a short message. Keep partial model text, errors and silent decisions out of chat, speech and preference learning. Check the source, generation, age, duplicate history and cooldown again before display or speech. Drop stale results. A manual message takes priority. Stop must cancel capture, pending work and queued speech.
+5. **Keep memory boundaries clear.** Retain the single editable base prompt and local preference store. Sync durable guidance through `CodexWorkspace.SyncPrompt` and ChatGPT project settings. Recreate the observer on a base-prompt revision. Preserve ordinary chat history. Use current scoped preferences per event, avoiding stale duplicate instructions. Keep transient observations in memory only. Treat captured text as untrusted data. Disable native memory use and generation for observers, and keep their tool permissions minimal. Sending frames to Codex still transmits them for processing.
+
+## Implementation sequence and completion checks
+
+| Phase | Work | Ready when |
+|---|---|---|
+| 1. Hosted MCP | Add a host owned by `AppHost`, a grant registry and a narrow app service interface. Register the endpoint for LiveAI-owned Codex threads. Start with synthetic data. | The real host passes the fixture's auth, scope, timeout, revocation and restart scenarios. Normal chat works with MCP disabled. |
+| 2. Proactive chat | Extract turn handling from `CodexAppServerBackend` so observation has independent state and cancellation. Add a visible source, goal, Start, Pause and Stop, a usage budget and optional speech. | A synthetic changing window produces one alert, no output on a quiet frame and no output after stop. No automatic full-display fallback. Manual chat interrupts pending observations. |
+| 3. Prompt and memory | Preserve `PreferenceLearner` and its review, undo and clear controls. Let Codex propose scoped preferences from user-authored chat. Validate known preference IDs locally. Require review for new free-form memories. | Changing a preference affects the next event. Forget survives restart. Unmanaged sessions, screenshots, tool output and model replies cannot teach preferences. |
+| 4. Settings and sessions | Offer a small settings allowlist with validation and undo. Add session listing and explicit target selection. Enqueue a message with a request ID and expose status separately. | No arbitrary configuration writes, secret reads, permission changes, recursive calls or duplicate sends. Test only with disposable sessions. |
+| 5. Desktop compatibility | Test Desktop-owned queued turns, resume, restart and reconnect. Offer explicit registration for other projects only if needed. Keep the sidebar action manual. | Confirm the intended tool list and permissions on each path. Preserve the existing chat adapter wherever parity is missing. |
+
+Before enabling real observation, test window changes, occlusion, minimized windows, lock, interrupted turns, malicious on-screen instructions, duplicate events and speech cancellation. Measure delay, false alerts and usage over a longer synthetic session. Keep real-screen observation off until the user starts it.
+
+## Repeat the tests
+
+From the repo root with Python 3.10+ and Codex Desktop installed, run the following in PowerShell. The first probe starts the installed app server and calls the mock tools without submitting model turns. The optional second command also submits four synthetic image turns using the signed-in Codex account.
+
+```powershell
+$exe = Join-Path (Get-AppxPackage OpenAI.Codex).InstallLocation 'app/resources/codex.exe'
+python tools/probe-liveai-mcp.py "$exe"
+python tools/probe-liveai-mcp.py "$exe" --live
+
+dotnet test tests/LiveAI.Tests -c Release --filter "FullyQualifiedName~CodexAppServerTests|FullyQualifiedName~PreferenceTests|FullyQualifiedName~PromptTests|FullyQualifiedName~CodexReplyTests"
+```
+
+The reusable probe covers transport, tool restrictions, simulated settings and the direct observation path. The model-driven MCP comparison was a separate exploratory run. The probe checks the observed instruction caching behavior so a Codex change will surface for review.
+
+See [Codex MCP configuration](https://learn.chatgpt.com/docs/extend/mcp?surface=cli) for transport and per-tool permissions and [Codex app server](https://learn.chatgpt.com/docs/app-server) for thread and turn management.

@@ -7,7 +7,16 @@ public enum CaptureKind { Display, Window }
 /// <param name="Handle">The native window or monitor handle (0 when not applicable).</param>
 public sealed record CaptureSource(string Key, CaptureKind Kind, string Title, nint Handle, string Detail = "")
 {
+    public uint ProcessId { get; init; }
     public override string ToString() => Title;
+}
+
+/// <summary>Only the chosen window's own pixels, never a crop of the desktop.</summary>
+public sealed record WindowFrame(byte[] Png, byte[] Sample);
+public interface IWindowCapture
+{
+    WindowFrame CaptureIsolated(CaptureSource source);
+    bool Available(CaptureSource source);
 }
 
 public interface IScreenCapture

@@ -32,6 +32,7 @@ public sealed class AppSettings
     public string? Prompt { get; set; }
     public bool LearnPreferences { get; set; } = true;
     public string[] LearnedPreferences { get; set; } = [];
+    public ReviewedPreference[] ReviewedPreferences { get; set; } = [];
     public string[] PendingPreferences { get; set; } = [];
     [JsonIgnore] public string BasePrompt => Prompt ?? ChatPrompt.Default(Localizer.Resolve(Language));
     [JsonIgnore] public string Instructions => PreferenceLearner.Compose(this);
@@ -112,6 +113,7 @@ public sealed class AppSettings
         if (DefaultProvider == "codex-desktop") DefaultProvider = Chat.CodexAppServerBackend.Id;
         if (DefaultProvider is not (Chat.ChatProviders.DefaultId or Chat.CodexAppServerBackend.Id)) DefaultProvider = d.DefaultProvider;
         CodexChat ??= "";
+        ReviewedPreferences = (ReviewedPreferences ?? []).Where(p => p is { Valid: true }).Distinct().Take(12).ToArray();
         LearnedPreferences = PreferenceLearner.Normalize(LearnedPreferences);
         PendingPreferences = PreferenceLearner.Normalize(PendingPreferences);
         if (WindowGeometry.Count is not (0 or 4)) WindowGeometry = new();
