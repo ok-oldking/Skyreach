@@ -36,7 +36,10 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
     private string _model = "";
 
     /// <summary>A saved chat, or a draft that becomes one when the first message is sent.</summary>
-    private sealed record Conversation(string? ThreadId, string Title, ChatProject? Project, string Instructions = "");
+    private sealed record Conversation(string? ThreadId, string Title, ChatProject? Project)
+    {
+        public bool IsManaged => Project != null && LocalProjects.IsCodexFolder(Project.Id);
+    }
 
     public CodexAppServerBackend(Func<string?>? findBundledCodex = null)
         : this(async token => await CodexAppServer.StartAsync(token, findBundledCodex?.Invoke())) { }
@@ -229,7 +232,8 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
         var label = conversation.Project is { } project ? $"Codex · {project.Name}" : "Codex";
         ConnectionChanged?.Invoke(true);
         StatusChanged?.Invoke(label);
-        SessionChanged?.Invoke(new ChatSession(session, Id, history, label, conversation.Title, conversation.Project));
+        SessionChanged?.Invoke(new ChatSession(session, Id, history, label, conversation.Title, conversation.Project,
+            IsManaged: conversation.IsManaged));
         ModelStateChanged?.Invoke(session, new ModelPickerState([], _model));
     }
 
@@ -245,7 +249,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
         var thread = (await CallAsync("thread/start", parameters, token)).Prop("thread");
         if (thread.Str("id") is not { Length: > 0 } id || (projectId != null && thread.Str("projectId") != projectId))
             throw new CodexAppServerException(CodexProjects.OpenFailed, refused: true);
-        return new Conversation(id, "", project, instructions);
+        return new Conversation(id, "", project);
     }
 
     private async Task<List<JsonElement>> ListThreadsAsync(ChatProject? project, int limit)
@@ -379,7 +383,8 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
                 _current = created;
                 threadId = created.ThreadId!;
                 if (conversation.Project != created.Project)
-                    SessionChanged?.Invoke(new ChatSession(request.SessionId, Id, [], $"Codex · {created.Project!.Name}", Project: created.Project));
+                    SessionChanged?.Invoke(new ChatSession(request.SessionId, Id, [], $"Codex · {created.Project!.Name}",
+                        Project: created.Project, IsManaged: created.IsManaged));
                 ChatOpened?.Invoke(threadId);
             }
         }
@@ -546,7 +551,9 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
         var resume = new Dictionary<string, object> { ["threadId"] = threadId, ["excludeTurns"] = true };
         if (_model.Length > 0) resume["model"] = _model;
         resume["config"] = CodexProjects.MemoryConfig;
-        if (_current?.Instructions is { Length: > 0 } instructions) resume["developerInstructions"] = instructions;
+        // A preference may have changed since the last turn, including in a restored managed chat.
+        if (_current?.IsManaged == true && OpeningPrompt is { } prompt)
+            resume["developerInstructions"] = prompt.Trim();
         await CallAsync("thread/resume", resume, token);
         JsonElement started;
         try { started = await CallAsync("thread/queue/start", new { threadId, queuedSubmissionId = submission }, token); }

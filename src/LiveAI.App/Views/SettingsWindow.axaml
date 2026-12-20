@@ -270,7 +270,7 @@
               <StackPanel Spacing="12">
                 <TextBlock Classes="cardTitle" Text="{l:Tr 'Prompt text'}" />
                 <TextBox AutomationProperties.Name="{l:Tr 'Prompt text'}" Text="{Binding PromptText}"
-                         AcceptsReturn="True" TextWrapping="Wrap" Height="220"
+                         AcceptsReturn="True" TextWrapping="Wrap" Height="175"
                          VerticalContentAlignment="Top" ScrollViewer.VerticalScrollBarVisibility="Auto" />
                 <WrapPanel Orientation="Horizontal">
                   <Button Command="{Binding SyncPromptCommand}" Content="{l:Tr 'Sync now'}" Margin="0,0,8,6" />
@@ -281,6 +281,35 @@
                            Text="{l:Tr 'New chats in the LiveAI project use this prompt, including chats started in Codex Desktop.'}" />
                 <TextBlock Classes="caption" TextWrapping="Wrap" IsVisible="{Binding !IsCodexProvider}"
                            Text="{l:Tr 'LiveAI saves this prompt in the ChatGPT project settings for LiveAI (Auto-managed). Other projects keep their own instructions.'}" />
+              </StackPanel>
+            </Border>
+            <Border Classes="card">
+              <StackPanel Spacing="8">
+                <Grid ColumnDefinitions="*,Auto">
+                  <StackPanel Spacing="4">
+                    <TextBlock Classes="cardTitle" Text="{l:Tr 'Learn preferences'}" />
+                    <TextBlock Classes="caption" TextWrapping="Wrap"
+                               Text="{l:Tr 'LiveAI learns from repeated requests or lasting preferences you state in managed chats. Turning this off pauses learning and stops applying preferences.'}" />
+                  </StackPanel>
+                  <ToggleSwitch Grid.Column="1" IsChecked="{Binding LearnPreferences}" OnContent="" OffContent=""
+                                VerticalAlignment="Center" AutomationProperties.Name="{l:Tr 'Learn preferences'}" />
+                </Grid>
+                <TextBlock Classes="caption" TextWrapping="Wrap" IsVisible="{Binding !LearnedItems.Count}"
+                           Text="{l:Tr 'No preferences learned yet. Try saying “From now on, keep coding answers short.”'}" />
+                <ItemsControl ItemsSource="{Binding LearnedItems}" IsVisible="{Binding !!LearnedItems.Count}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:PreferenceItem">
+                      <Grid ColumnDefinitions="*,Auto" Margin="0,3">
+                        <TextBlock Text="{Binding Text}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,12,0" />
+                        <Button Grid.Column="1" Command="{Binding Forget}" Content="{l:Tr 'Forget'}" />
+                      </Grid>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <WrapPanel Orientation="Horizontal">
+                  <Button Command="{Binding ClearPreferencesCommand}" Content="{l:Tr 'Clear preferences'}" IsVisible="{Binding CanClearPreferences}" Margin="0,0,8,0" />
+                  <Button Command="{Binding UndoPreferenceChangeCommand}" Content="{l:Tr 'Undo last change'}" IsVisible="{Binding CanUndoPreferenceChange}" />
+                </WrapPanel>
               </StackPanel>
             </Border>
           </StackPanel>

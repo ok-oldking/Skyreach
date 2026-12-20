@@ -30,7 +30,11 @@ public sealed class AppSettings
 
     /// <summary>Null follows the localized default. Empty explicitly disables instructions.</summary>
     public string? Prompt { get; set; }
-    [JsonIgnore] public string Instructions => Prompt ?? ChatPrompt.Default(Localizer.Resolve(Language));
+    public bool LearnPreferences { get; set; } = true;
+    public string[] LearnedPreferences { get; set; } = [];
+    public string[] PendingPreferences { get; set; } = [];
+    [JsonIgnore] public string BasePrompt => Prompt ?? ChatPrompt.Default(Localizer.Resolve(Language));
+    [JsonIgnore] public string Instructions => PreferenceLearner.Compose(this);
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public JsonElement? LegacyPrompts { get; set; }
 
@@ -108,6 +112,8 @@ public sealed class AppSettings
         if (DefaultProvider == "codex-desktop") DefaultProvider = Chat.CodexAppServerBackend.Id;
         if (DefaultProvider is not (Chat.ChatProviders.DefaultId or Chat.CodexAppServerBackend.Id)) DefaultProvider = d.DefaultProvider;
         CodexChat ??= "";
+        LearnedPreferences = PreferenceLearner.Normalize(LearnedPreferences);
+        PendingPreferences = PreferenceLearner.Normalize(PendingPreferences);
         if (WindowGeometry.Count is not (0 or 4)) WindowGeometry = new();
         HotkeyHold ??= ""; HotkeyHoldWithoutScreenshot ??= ""; HotkeyAddScreenshot ??= "";
         ChatModels ??= new();

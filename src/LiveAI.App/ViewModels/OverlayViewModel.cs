@@ -1084,6 +1084,9 @@ public sealed partial class OverlayViewModel : ObservableObject
 
     private void OnResponseFinished(bool success, string message)
     {
+        // Only learn from an exchange sent through this overlay, never from restored history.
+        if (success && IsReplyPending && Session is { IsManaged: true } session)
+            _host.Preferences.Observe(session, Prompt);
         IsReplyPending = false;
         ReplyActivity = "";
         if (!success && message != "Stopped") { ShowError(message, 8_000); return; }

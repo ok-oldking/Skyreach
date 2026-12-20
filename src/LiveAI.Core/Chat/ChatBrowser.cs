@@ -433,7 +433,8 @@ public sealed partial class ChatBrowser : IChatBackend, IChatHistory, IModelPick
             }
 
             _session = new ChatSession(Guid.NewGuid().ToString("N"), provider.Id,
-                history is null ? null : _promptHistory.VisibleHistory(recentKey!, history), Title: title, Project: project);
+                history is null ? null : _promptHistory.VisibleHistory(recentKey!, history), Title: title, Project: project,
+                IsManaged: project != null && project.Id == _managedProject?.Id);
             SessionChanged?.Invoke(_session);
             ModelStateChanged?.Invoke(_session.Id, models);
             SetStatus(_headlessActive ? "Connected (hidden browser)" : "Connected");

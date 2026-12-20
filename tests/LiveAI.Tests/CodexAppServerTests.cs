@@ -278,9 +278,10 @@ public class CodexAppServerTests
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task RunsTheMessageWhenNoAppPicksItUp(bool alreadyLoaded)
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public async Task RunsTheMessageWhenNoAppPicksItUp(bool alreadyLoaded, bool managed)
     {
         Server? server = null;
         server = new Server((method, data) =>
@@ -288,7 +289,7 @@ public class CodexAppServerTests
             switch (method)
             {
                 case "thread/list": return new { data = new[] { Thread([]) } };
-                case "thread/read": return new { thread = Thread([]) };
+                case "thread/read": return new { thread = new { id = "t1", cwd = managed ? LocalProjects.CodexFolder : Folder } };
                 case "thread/loaded/list": return new { data = alreadyLoaded ? new[] { "t1" } : Array.Empty<string>() };
                 case "thread/turns/list": return new { data = Array.Empty<object>() };
                 case "thread/queue/add": return Queued(data.Str("clientUserMessageId"), data);
@@ -307,6 +308,8 @@ public class CodexAppServerTests
             }
         });
         var (chat, session) = await ConnectAsync(server);
+        Assert.Equal(managed, session.IsManaged);
+        chat.OpeningPrompt = "Updated instructions";
         var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var reply = "";
         chat.ResponseChanged += (_, text) => reply = text;
@@ -317,7 +320,8 @@ public class CodexAppServerTests
         Assert.Equal("Hello", reply);
         var resume = Assert.Single(server.Calls, c => c.Method == "thread/resume").Params;
         AssertLocalMemory(resume);
-        Assert.False(resume.TryGetProperty("developerInstructions", out _));
+        if (managed) Assert.Equal("Updated instructions", resume.Str("developerInstructions"));
+        else Assert.False(resume.TryGetProperty("developerInstructions", out _));
         var polls = server.Calls.Count(c => c.Method == "thread/turns/list" && c.Params.Str("itemsView") == "notLoaded");
         if (alreadyLoaded) Assert.Equal(2, polls); // Baseline and first queue check, no pickup delay.
         else Assert.True(polls > 2);
@@ -601,7 +605,7 @@ public class CodexAppServerTests
         Assert.False(server.Called("project/create"));
         var start = Assert.Single(server.Calls, c => c.Method == "thread/start").Params;
         Assert.Equal("desktop", start.Str("projectId"));
-        Assert.Contains("不要复述错词", start.Str("developerInstructions"));
+        Assert.Contains("不复述听错的词", start.Str("developerInstructions"));
     }
 
     [Fact]
@@ -628,6 +632,7 @@ public class CodexAppServerTests
         chat.OpenProjectChat(initial.Id, list[1]);
         var first = await changes.Reader.ReadAsync().AsTask().WaitAsync(Timeout);
         Assert.Equal(list[0], first.Project);
+        Assert.True(first.IsManaged);
         Assert.True(Directory.Exists(first.Project!.Id));
         chat.OpeningPrompt = "Give two hints.";
         chat.OpenChat(chat.ProviderId);
@@ -779,6 +784,7 @@ public class CodexAppServerTests
         Assert.Null(await changes.Reader.ReadAsync().AsTask().WaitAsync(Timeout));
         var next = await changes.Reader.ReadAsync().AsTask().WaitAsync(Timeout);
         Assert.Equal(project, next!.Project);
+        Assert.True(next.IsManaged);
         Assert.Equal(hasHistory ? new[] { "New question", "New answer" } : [], next.History!.Select(m => m.Text));
         Assert.False(server.Called("thread/queue/add"));
     }

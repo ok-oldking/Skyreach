@@ -19,6 +19,8 @@ public sealed class AppHost : IAsyncDisposable
         Platform = platform;
         Store = store;
         Workspace = new CodexWorkspace(store, platform.Desktop.OpenUrl);
+        Preferences = new PreferenceLearner(store);
+        Preferences.Changed += () => RefreshChatSettings();
         Localizer.Instance.SetLanguage(Settings.Language);
         Chat = CreateBackend(Settings.DefaultProvider);
         RefreshChatSettings();
@@ -53,6 +55,7 @@ public sealed class AppHost : IAsyncDisposable
     public PlatformServices Platform { get; }
     public SettingsStore Store { get; }
     public CodexWorkspace Workspace { get; }
+    public PreferenceLearner Preferences { get; }
     public bool PromptSyncFailed { get; private set; }
     public AppSettings Settings => Store.Settings;
     public IChatBackend Chat { get; private set; }

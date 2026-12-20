@@ -69,7 +69,7 @@ public sealed record ChatProject(string Id, string Name, string Source)
 
 /// <summary>A fresh session identifier prevents queued work reaching a different conversation.</summary>
 public sealed record ChatSession(string Id, string ProviderId, IReadOnlyList<ChatMessage>? History = null, string? Label = null,
-    string? Title = null, ChatProject? Project = null);
+    string? Title = null, ChatProject? Project = null, bool IsManaged = false);
 
 /// <summary>The target is a site URL or a transient desktop accessibility identifier.</summary>
 public sealed record RecentChat(string Title, string Target,

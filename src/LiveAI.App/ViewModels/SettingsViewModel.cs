@@ -184,6 +184,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         _host.KokoroDownload.Changed += OnKokoroDownloadChanged;
         _host.Voice.Completed += OnVoiceCompleted;
         _host.WebPromptStatusChanged += OnWebPromptStatusChanged;
+        _host.Preferences.Changed += RefreshPreferences;
         AudioCppFolder = S.AudiocppInstallation;
         LoadVoiceModels();
         Gpus.Clear();
@@ -326,6 +327,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         _host.KokoroDownload.Changed -= OnKokoroDownloadChanged;
         _host.Voice.Completed -= OnVoiceCompleted;
         _host.WebPromptStatusChanged -= OnWebPromptStatusChanged;
+        _host.Preferences.Changed -= RefreshPreferences;
         _applyTimer.Stop();
     }
 

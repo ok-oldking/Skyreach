@@ -175,6 +175,14 @@ public static class ChineseCatalog
             "LiveAI 项目中的新对话会使用此提示词，包括在 Codex 桌面版中创建的对话。",
         ["Saving…"] = "正在保存…",
         ["Sync now"] = "立即同步",
+        ["Learn preferences"] = "自动学习偏好",
+        ["LiveAI learns from repeated requests or lasting preferences you state in managed chats. Turning this off pauses learning and stops applying preferences."] =
+            "在自动管理的项目中，LiveAI 会记住你反复提出的要求和明确表达的长期偏好。关闭后将暂停学习和应用偏好。",
+        ["No preferences learned yet. Try saying “From now on, keep coding answers short.”"] =
+            "还没有学到偏好。试着说“以后编程问题请简短回答”。",
+        ["Forget"] = "忘记",
+        ["Clear preferences"] = "清除偏好",
+        ["Undo last change"] = "撤销上次更改",
         ["Restore default"] = "恢复默认",
         ["Add to Codex sidebar"] = "添加到 Codex 侧边栏",
         ["Could not sync the prompt. Check the LiveAI project’s AGENTS.md file."] = "同步失败，请检查 LiveAI 项目中的 AGENTS.md 文件。",

@@ -71,9 +71,33 @@ title to see the full name. Use **New chat** to start a separate conversation.
 ### Edit the prompt
 
 **Settings → Prompt** contains one editable prompt shared across providers and interface
-languages. The default asks the assistant to interpret dictation silently and summarize visual
-content for listeners. Edits save automatically. **Sync now** applies them immediately,
-**Restore default** uses the current interface language, and clearing the text turns instructions off.
+languages. The general-purpose default handles dictation silently, gives quick directions
+during gameplay and allows detailed answers for writing, programming and research.
+Edits save automatically. **Sync now** applies them immediately. **Restore default** uses
+the current interface language. Clearing the text disables instructions and learning.
+
+### Learned preferences
+
+**Learn preferences** is on by default. LiveAI checks short English and Chinese requests
+after successful replies in the overlay’s managed chats. For example, “From now on, keep
+coding answers short” takes effect after one reply. Two requests for the same style also
+count, even across restarts or providers. LiveAI skips one-off requests marked “this time”,
+interrupted exchanges and imported history.
+
+The learner uses local rules for length, formatting, examples, sources, units and answer
+language. It can distinguish gaming, programming, research and comparisons. It stores up to
+12 learned and 12 pending preference IDs in settings. It never saves message text or screenshots
+as preferences or sends a separate learning request. Check **Settings → Prompt** to review
+the rules, forget one, clear them or undo the last change. Turning learning off keeps the
+saved preferences but stops applying them.
+
+Both providers receive the same base prompt and relevant preference rules in a separate
+section of their project instructions. Codex syncs its managed folder and uses the latest
+instructions when LiveAI starts or resumes a managed thread. ChatGPT Web syncs while active
+or when next opened. A chat already open in another client may need a new conversation
+to pick up changes. The prompt does not add controls for managing other Codex sessions.
+
+### Prompt migration and sync
 
 When upgrading, LiveAI imports the selected prompt for the current language. It keeps the old
 library in `legacy_prompts` in `config.json` for recovery. The active setting is `prompt`.

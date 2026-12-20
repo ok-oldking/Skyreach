@@ -7,17 +7,13 @@ namespace LiveAI.Tests;
 public class PromptTests
 {
     [Theory]
-    [InlineData("en", "silently infer", "ask one short question", "Charts, images", "listening alone")]
-    [InlineData("zh", "不要复述错词", "请简短地问一句", "图表、图片", "只听语音")]
-    public void DefaultUsesContextWithoutAnnouncingDictationCorrections(string language, string dictation,
-        string oldClarification, string visuals, string listening)
+    [InlineData("en", "silently infer", "progress updates", "parentheses", "gameplay", "writing", "read-only")]
+    [InlineData("zh", "不复述听错的词", "进度更新", "括号", "游戏", "写作", "查进度只读")]
+    public void DefaultAdaptsToTheTaskAndHandlesDictationSilently(string language, params string[] expected)
     {
         var settings = new AppSettings { Language = language };
-        Assert.Contains(dictation, settings.Instructions);
-        Assert.DoesNotContain(oldClarification, settings.Instructions);
-        Assert.Contains(visuals, settings.Instructions);
-        Assert.Contains(listening, settings.Instructions);
-        Assert.DoesNotMatch(@"(?i)\b(?:games?|gaming)\b|游戏", settings.Instructions);
+        Assert.All(expected, phrase => Assert.Contains(phrase, settings.Instructions));
+        Assert.Equal(settings.BasePrompt, settings.Instructions);
     }
 
     [Theory]
@@ -234,6 +230,7 @@ public class PromptTests
         Assert.Equal(provider.HomeUrl, page.Url);
         await chat.TryFinishOpeningAsync();
         var project = Assert.IsType<ChatProject>(session?.Project);
+        Assert.True(session.IsManaged);
         Assert.Equal("LiveAI (Auto-managed)", project.Name);
         Assert.Equal("https://chatgpt.com/g/g-p-id/project", page.Url);
         Assert.Equal("First line\n下一行", await page.EvaluateAsync<string>("localStorage.saved"));
@@ -398,6 +395,7 @@ public class PromptTests
         await chat.TryFinishOpeningAsync();
         Assert.Equal(project.Id, page.Url);
         Assert.Equal(project, session?.Project);
+        Assert.False(session!.IsManaged);
     }
 
     [SkippableFact]
