@@ -1,6 +1,7 @@
 using LiveAI.Core;
 using LiveAI.Core.Chat;
 using LiveAI.Core.Configuration;
+using LiveAI.Core.Diagnostics;
 using LiveAI.Core.Localization;
 using LiveAI.Core.Platform;
 using LiveAI.Core.Voice;
@@ -17,6 +18,7 @@ public sealed class AppHost : IAsyncDisposable
     {
         Platform = platform;
         Store = store;
+        Workspace = new CodexWorkspace(store, platform.Desktop.OpenUrl);
         Localizer.Instance.SetLanguage(Settings.Language);
         Chat = CreateBackend(Settings.DefaultProvider);
         RefreshChatSettings();
@@ -50,6 +52,8 @@ public sealed class AppHost : IAsyncDisposable
 
     public PlatformServices Platform { get; }
     public SettingsStore Store { get; }
+    public CodexWorkspace Workspace { get; }
+    public bool PromptSyncFailed { get; private set; }
     public AppSettings Settings => Store.Settings;
     public IChatBackend Chat { get; private set; }
     public event Action<IChatBackend>? ChatChanged;
@@ -59,9 +63,8 @@ public sealed class AppHost : IAsyncDisposable
     private IChatBackend CreateBackend(string providerId) => providerId switch
     {
         CodexAppServerBackend.Id => CreateCodex(),
-        ClaudeCodeBackend.Id => CreateClaudeCode(),
-        _ => new ChatBrowser(CreateBrowserOptions() with { DefaultProviderId = providerId })
-            { UsesLocalVoice = _ => UsesLocalVoice }
+        ChatProviders.DefaultId => CreateBrowser(),
+        _ => throw new ArgumentOutOfRangeException(nameof(providerId))
     };
 
     /// <summary>Codex reopens the chat that was open when LiveAI last closed.</summary>
@@ -72,24 +75,32 @@ public sealed class AppHost : IAsyncDisposable
         return codex;
     }
 
-    private ClaudeCodeBackend CreateClaudeCode()
+    private ChatBrowser CreateBrowser()
     {
-        var claude = new ClaudeCodeBackend { RestoreChat = Settings.ClaudeCodeChat };
-        claude.ChatOpened += id => { if (Settings.ClaudeCodeChat != id) Store.Update(s => s.ClaudeCodeChat = id); };
-        return claude;
+        var browser = new ChatBrowser(CreateBrowserOptions()) { UsesLocalVoice = _ => UsesLocalVoice };
+        browser.ProjectSyncChanged += () => WebPromptStatusChanged?.Invoke();
+        return browser;
     }
 
-    // Only websites share a backend.
-    private static string BackendKind(string providerId) =>
-        providerId is CodexAppServerBackend.Id or ClaudeCodeBackend.Id ? providerId : "browser";
+    public event Action? WebPromptStatusChanged;
 
-    private static string BackendKind(IChatBackend chat) =>
-        chat is ILocalChatBackend local ? local.ProviderId : "browser";
-
-    public void RefreshChatSettings()
+    public void RefreshChatSettings(bool syncNow = false)
     {
-        if (Chat is ChatBrowser browser) browser.Reconfigure(CreateBrowserOptions());
-        if (Chat is ILocalChatBackend app) app.OpeningPrompt = Settings.Prompts[Localizer.Instance.Language].Selected;
+        if (Chat is ChatBrowser browser) browser.Reconfigure(CreateBrowserOptions(), syncNow);
+        if (Chat is CodexAppServerBackend codex) codex.OpeningPrompt = Settings.Instructions;
+        if (Chat is CodexAppServerBackend || Directory.Exists(Workspace.Folder))
+        {
+            try
+            {
+                Workspace.SyncPrompt();
+                PromptSyncFailed = false;
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                PromptSyncFailed = true;
+                Log.Warning($"Could not sync the Codex project prompt ({error.Message}).");
+            }
+        }
     }
 
     public LocalVoice Voice { get; }
@@ -127,13 +138,11 @@ public sealed class AppHost : IAsyncDisposable
     private BrowserOptions CreateBrowserOptions()
     {
         var browsers = Platform.Desktop.FindBrowsers();
-        var prompt = Settings.Prompts[Localizer.Instance.Language].Selected;
         var channels = browsers.Count > 0 ? browsers.Select(b => b.Channel).ToList() : ["chrome", "msedge"];
-        return new BrowserOptions(Settings.BrowserHeadless, Settings.DefaultProvider, channels,
-            prompt.Text, new Dictionary<string, ModelChoice>(Settings.ChatModels),
+        return new BrowserOptions(Settings.BrowserHeadless, ChatProviders.DefaultId, channels,
+            Settings.Instructions, new Dictionary<string, ModelChoice>(Settings.ChatModels),
             // Only the real settings folder inherits Live GPT's sign-ins, not a --config-dir test folder.
-            ImportLegacyProfile: AppPaths.ConfigDirectory == AppPaths.DefaultConfigDirectory(AppPaths.AppFolderName),
-            OpeningPromptName: prompt.Name);
+            ImportLegacyProfile: AppPaths.ConfigDirectory == AppPaths.DefaultConfigDirectory(AppPaths.AppFolderName));
     }
 
     public async Task OpenChatAsync(string providerId, bool switchOnly = false)
@@ -142,7 +151,7 @@ public sealed class AppHost : IAsyncDisposable
         try
         {
             if (_closing) return;
-            if (BackendKind(providerId) != BackendKind(Chat))
+            if (providerId != (Chat is ILocalChatBackend local ? local.ProviderId : ChatProviders.DefaultId))
             {
                 var previous = Chat;
                 Chat = CreateBackend(providerId);

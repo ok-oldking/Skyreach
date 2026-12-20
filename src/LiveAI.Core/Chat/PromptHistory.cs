@@ -30,13 +30,9 @@ internal sealed class PromptHistory
         }
     }
 
-    // Browsers wrap lines and insert non-breaking spaces. Names and preset IDs can
-    // change independently of the instructions actually submitted to the site.
+    // Browsers wrap lines and insert non-breaking spaces.
     private static string Fingerprint(string text) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Regex.Replace(text.Trim(), @"\s+", " "))));
-
-    public string[] Names(string key) => _sent.TryGetValue(key, out var prompts)
-        ? prompts.Values.Distinct().ToArray() : [];
 
     public bool Contains(string key, string text) =>
         _sent.TryGetValue(key, out var prompts) && prompts.ContainsKey(Fingerprint(text));
@@ -47,12 +43,12 @@ internal sealed class PromptHistory
         return messages.Any(m => m.IsUser && Fingerprint(m.Text) == hash);
     }
 
-    public void Remember(string key, string text, string name)
+    public void Remember(string key, string text)
     {
         if (!_sent.TryGetValue(key, out var prompts)) _sent[key] = prompts = new();
         var hash = Fingerprint(text);
-        if (prompts.TryGetValue(hash, out var previous) && previous == name) return;
-        prompts[hash] = name;
+        // Keep the old dictionary format so existing fingerprints still hide setup exchanges.
+        if (!prompts.TryAdd(hash, "")) return;
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(_path)!);

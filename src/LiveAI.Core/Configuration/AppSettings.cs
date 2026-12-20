@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using LiveAI.Core.Diagnostics;
+using LiveAI.Core.Localization;
 
 namespace LiveAI.Core.Configuration;
 
@@ -27,16 +28,16 @@ public sealed class AppSettings
     public string CaptureSource { get; set; } = "";
     public bool CaptureCursor { get; set; } = true;
 
-    public Dictionary<string, ChatPrompts> Prompts { get; set; } = new()
-    {
-        ["en"] = ChatPrompts.Create("en"),
-        ["zh"] = ChatPrompts.Create("zh"),
-    };
+    /// <summary>Null follows the localized default. Empty explicitly disables instructions.</summary>
+    public string? Prompt { get; set; }
+    [JsonIgnore] public string Instructions => Prompt ?? ChatPrompt.Default(Localizer.Resolve(Language));
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public JsonElement? LegacyPrompts { get; set; }
+
     public Dictionary<string, ModelChoice> ChatModels { get; set; } = new();
     public string DefaultProvider { get; set; } = "chatgpt";
     /// <summary>The Codex chat (thread ID) open when LiveAI last closed; reopened at launch.</summary>
     public string CodexChat { get; set; } = "";
-    public string ClaudeCodeChat { get; set; } = "";
 
     public bool BrowserHeadless { get; set; }
     public bool SetupCompleted { get; set; }
@@ -105,18 +106,17 @@ public sealed class AppSettings
         if (KokoroSpeaker < 0 || KokoroSpeaker >= Voice.KokoroSpeech.SpeakerCount) KokoroSpeaker = 0;
         // "codex-desktop" was the Codex Desktop window integration, replaced by the app server.
         if (DefaultProvider == "codex-desktop") DefaultProvider = Chat.CodexAppServerBackend.Id;
-        if (DefaultProvider is not ("chatgpt" or "gemini" or Chat.CodexAppServerBackend.Id or Chat.ClaudeCodeBackend.Id)) DefaultProvider = d.DefaultProvider;
+        if (DefaultProvider is not (Chat.ChatProviders.DefaultId or Chat.CodexAppServerBackend.Id)) DefaultProvider = d.DefaultProvider;
         CodexChat ??= "";
-        ClaudeCodeChat ??= "";
         if (WindowGeometry.Count is not (0 or 4)) WindowGeometry = new();
         HotkeyHold ??= ""; HotkeyHoldWithoutScreenshot ??= ""; HotkeyAddScreenshot ??= "";
         ChatModels ??= new();
-        Prompts ??= new();
-        foreach (var (language, defaults) in d.Prompts)
+        ChatModels.Remove("gemini");
+        ChatModels.Remove("claude-code");
+        if (Unknown?.TryGetValue("prompts", out var previous) == true && previous.ValueKind == JsonValueKind.Object)
         {
-            if (!Prompts.TryGetValue(language, out var prompts) || prompts is null)
-                Prompts[language] = defaults;
-            else prompts.Normalize(language);
+            Prompt ??= ChatPrompt.Migrate(previous, Localizer.Resolve(Language));
+            LegacyPrompts ??= previous;
         }
         Unknown = null;
     }

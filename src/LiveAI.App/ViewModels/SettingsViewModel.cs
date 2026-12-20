@@ -56,9 +56,14 @@ public sealed partial class SettingsViewModel : ObservableObject
         _host = host;
         WindowsVoices = host.Platform.SystemVoices.Select(v => new Choice(v.Id, $"{v.Device} · {v.Language}")).ToList();
         _applyTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(600) };
-        _applyTimer.Tick += (_, _) => { _applyTimer.Stop(); _host.ApplySettings(); RefreshVoiceStatus(); };
+        _applyTimer.Tick += (_, _) =>
+        {
+            _applyTimer.Stop();
+            _host.ApplySettings();
+            RefreshVoiceStatus();
+            UpdatePromptStatus();
+        };
         Load();
-        _host.Store.Changed += SyncPromptSelection;
     }
 
     private AppSettings S => _host.Settings;
@@ -67,11 +72,9 @@ public sealed partial class SettingsViewModel : ObservableObject
         [new("", T("Follow Windows")), new("en", "English"), new("zh", "简体中文")];
     public IReadOnlyList<Choice> Sites { get; } =
     [
-        new("chatgpt", "ChatGPT"), new("gemini", "Gemini"),
-        new(Core.Chat.CodexAppServerBackend.Id, "Codex"), new(Core.Chat.ClaudeCodeBackend.Id, "Claude Code")
+        new(Core.Chat.ChatProviders.DefaultId, "ChatGPT Web"),
+        new(Core.Chat.CodexAppServerBackend.Id, "Codex")
     ];
-    public bool IsLocalProvider => IsCodexProvider || IsClaudeProvider;
-    public bool IsClaudeProvider => DefaultSite?.Value == Core.Chat.ClaudeCodeBackend.Id;
     public bool IsCodexProvider => DefaultSite?.Value == Core.Chat.CodexAppServerBackend.Id;
     public IReadOnlyList<Choice> CloseActions { get; } =
         [new("ask", T("Ask every time")), new("hide", T("Hide to tray")), new("quit", T("Quit LiveAI"))];
@@ -100,7 +103,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private string _hotkeyAddScreenshot = "";
     [ObservableProperty] private bool _isElevated;
 
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsCodexProvider), nameof(IsClaudeProvider), nameof(IsLocalProvider))] private Choice? _defaultSite;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsCodexProvider))] private Choice? _defaultSite;
     [ObservableProperty] private bool _browserHeadless;
     [ObservableProperty] private string _browsersFound = "";
 
@@ -163,9 +166,9 @@ public sealed partial class SettingsViewModel : ObservableObject
         DefaultSite = Sites.FirstOrDefault(s => s.Value == S.DefaultProvider) ?? Sites[0];
         BrowserHeadless = S.BrowserHeadless;
         LoadBrowsers();
-        LoadPrompts();
+        LoadPrompt();
         CaptureCursor = S.CaptureCursor;
-        UseLocalRecording = IsLocalProvider || S.RecordingBackend == "sherpa";
+        UseLocalRecording = IsCodexProvider || S.RecordingBackend == "sherpa";
         UseWebRecording = !UseLocalRecording;
         LoadSpeechModels();
         LoadSpeechSource();
@@ -180,6 +183,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         LoadKokoroSpeakers();
         _host.KokoroDownload.Changed += OnKokoroDownloadChanged;
         _host.Voice.Completed += OnVoiceCompleted;
+        _host.WebPromptStatusChanged += OnWebPromptStatusChanged;
         AudioCppFolder = S.AudiocppInstallation;
         LoadVoiceModels();
         Gpus.Clear();
@@ -321,7 +325,8 @@ public sealed partial class SettingsViewModel : ObservableObject
         _host.SpeechDownload.Changed -= OnSpeechDownloadChanged;
         _host.KokoroDownload.Changed -= OnKokoroDownloadChanged;
         _host.Voice.Completed -= OnVoiceCompleted;
-        _host.Store.Changed -= SyncPromptSelection;
+        _host.WebPromptStatusChanged -= OnWebPromptStatusChanged;
+        _applyTimer.Stop();
     }
 
     private void RefreshVoiceStatus()
@@ -386,7 +391,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
         finally { _loading = false; }
         OnPropertyChanged(nameof(KokoroDescription));
-        LoadPrompts();
+        LoadPrompt();
     }
     partial void OnStartWithWindowsChanged(bool value) { if (!_loading) _host.Platform.Desktop.StartWithSystem = value; }
     partial void OnAutoHideChanged(bool value) => Save(s => s.AutoHide = value);
@@ -400,7 +405,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         Save(s => s.DefaultProvider = value.Value);
         var loading = _loading;
         _loading = true;
-        UseLocalRecording = IsLocalProvider || S.RecordingBackend == "sherpa";
+        UseLocalRecording = IsCodexProvider || S.RecordingBackend == "sherpa";
         UseWebRecording = !UseLocalRecording;
         _loading = loading;
         if (!loading) _ = _host.OpenChatAsync(value.Value, switchOnly: true);
@@ -410,7 +415,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     partial void OnUseLocalRecordingChanged(bool value)
     {
         UseWebRecording = !value;
-        if (IsLocalProvider) { if (!value) UseLocalRecording = true; return; }
+        if (IsCodexProvider) { if (!value) UseLocalRecording = true; return; }
         Save(s => s.RecordingBackend = value ? "sherpa" : "web");
     }
     partial void OnSpeechModelChanged(Choice? value)
@@ -494,6 +499,20 @@ public sealed partial class SettingsViewModel : ObservableObject
     }
 
     [RelayCommand] private void ShowBrowser() => _host.Chat.Show();
+    [ObservableProperty] private string _codexSidebarError = "";
+
+    [RelayCommand]
+    private void AddToCodexSidebar()
+    {
+        CodexSidebarError = "";
+        try { _host.Workspace.AddToSidebar(); }
+        catch (Exception error)
+        {
+            Log.Warning($"Could not open LiveAI in Codex Desktop ({error.GetType().Name}).");
+            CodexSidebarError = T("Could not open the LiveAI project in Codex Desktop.");
+        }
+    }
+
     [RelayCommand] private void Reconnect() { _host.ApplySettings(); _host.Chat.RequestReconnect(); }
     [RelayCommand] private Task OpenSiteAsync(string providerId) => _host.OpenChatAsync(providerId);
     [RelayCommand] private void OpenConfigFolder() => _host.Platform.Desktop.OpenFolder(AppPaths.ConfigDirectory);

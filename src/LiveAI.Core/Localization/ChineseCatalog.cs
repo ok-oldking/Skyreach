@@ -6,12 +6,8 @@ public static class ChineseCatalog
     public static readonly IReadOnlyDictionary<string, string> Strings = new Dictionary<string, string>
     {
         // Local providers
-        ["Connecting to Claude Code…"] = "正在连接 Claude Code…",
         ["Reopen the last local chat at launch."] = "启动时重新打开上次的本地对话。",
-        ["Choose a prompt and select New chat. Hold your shortcut in any game to ask a question."] = "选择提示词并点击“新对话”。在任意游戏中按住快捷键即可提问。",
-        ["Choose a local Code project and chat in the overlay. LiveAI runs Claude Code in the background with tools disabled and recognizes speech on this PC."] =
-            "在悬浮窗中选择本地 Code 项目和对话。LiveAI 在后台运行 Claude Code，禁用工具并在本机识别语音。",
-        ["Install Claude Code or Claude Desktop and sign in to Claude Code."] = "请安装 Claude Code 或 Claude 桌面版，并登录 Claude Code。",
+
         ["Claude Code is busy in this chat. Wait for the reply to finish."] = "Claude Code 正在此对话中回复，请等待回复完成。",
         ["The Claude Code project folder is unavailable."] = "无法访问 Claude Code 项目文件夹。",
         ["The Claude Code reply timed out."] = "等待 Claude Code 回复超时。",
@@ -26,8 +22,7 @@ public static class ChineseCatalog
         ["Start a new chat"] = "开始新对话",
         ["Connecting to Codex…"] = "正在连接 Codex…",
         ["Codex could not open the local project."] = "Codex 无法打开本地项目。",
-        ["New Codex chats use the selected prompt as instructions. Choose None to skip instructions."] =
-            "新建的 Codex 对话会使用所选提示词作为指令。选择“无”可跳过指令。",
+
         ["Waiting for Codex…"] = "正在等待 Codex…",
         ["Waiting for Codex Desktop…"] = "正在等待 Codex 桌面版…",
         ["Finish the current Codex reply first."] = "请等待 Codex 完成当前回复。",
@@ -38,14 +33,12 @@ public static class ChineseCatalog
             "LiveAI 会自动查找 Codex 桌面版，无需提前打开。也可以使用 PATH 中的 Codex CLI。",
         ["The chat changed. Check the conversation before retrying."] = "对话已切换，请确认当前对话后再试。",
         ["Codex could not finish the reply."] = "Codex 未能完成回复。",
-        ["Codex uses local memory and a local project named after each prompt. Sign in to Codex to get started."] =
-            "Codex 使用本地记忆，并为每个提示词创建同名的本地项目。请先登录 Codex。",
 
         // Overlay
         ["Talk without screenshot"] = "仅说话",
         ["Talk with screenshot"] = "说话并附上截图",
         ["What would you like to ask?"] = "想问点什么？",
-        ["None opens a conversation without sending an opening prompt."] = "选择“无”时，打开对话不会发送开场提示词。",
+
         ["This chat site cannot open projects"] = "此聊天网站无法打开项目",
         ["Could not load projects"] = "无法加载项目",
         ["No matching projects"] = "没有匹配的项目",
@@ -55,7 +48,6 @@ public static class ChineseCatalog
         ["None"] = "无",
         ["Project"] = "项目",
         ["Project - {0}"] = "项目 - {0}",
-        ["Prompt - {0}"] = "提示词 - {0}",
         ["Model"] = "模型",
         ["Thinking"] = "思考",
         ["Hide the overlay when idle"] = "空闲时隐藏悬浮窗",
@@ -103,14 +95,10 @@ public static class ChineseCatalog
         ["\"{0}\" runs as administrator, so LiveAI cannot see your shortcuts there. Run LiveAI as administrator too."] =
             "“{0}”以管理员身份运行，LiveAI 无法接收在其中按下的快捷键。请同样以管理员身份运行 LiveAI。",
         ["Wait for the chat to be ready"] = "请等待对话准备就绪",
-        ["Start a new chat with the selected prompt"] = "使用所选提示词开始新对话",
-        ["Choose the prompt for the next chat"] = "选择下一次新对话的开场提示词",
+
         ["Starting a new chat…"] = "正在开始新对话…",
-        ["Sending the opening prompt…"] = "正在发送开场提示词…",
-        ["Waiting for the opening reply…"] = "正在等待开场提示词的回复…",
         ["Sign in to the chat site in the browser window"] = "请在浏览器窗口中登录对话网站",
         ["Could not open the chat. Try New chat again."] = "无法打开对话，请再次点击“新对话”。",
-        ["Could not send the opening prompt. Try New chat again."] = "无法发送开场提示词，请再次点击“新对话”。",
         ["The chat tab was closed"] = "对话标签页已关闭",
         ["Connected (hidden browser)"] = "已连接（隐藏浏览器）",
         ["This chat site has no voice input"] = "此对话网站不支持语音输入",
@@ -138,7 +126,7 @@ public static class ChineseCatalog
         ["Could not load recent chats"] = "无法加载最近对话",
         ["Loading conversation…"] = "正在加载对话…",
         ["Could not load this conversation. No prompt was sent."] = "无法加载此对话，未发送提示词。",
-        ["Prompts used · {0}"] = "已使用的提示词 · {0}",
+
         ["Show the browser"] = "显示浏览器",
         ["Show LiveAI"] = "显示 LiveAI",
         ["Exit"] = "退出",
@@ -147,10 +135,10 @@ public static class ChineseCatalog
         ["LiveAI settings"] = "LiveAI 设置",
         ["General"] = "常规",
         ["Welcome to LiveAI"] = "欢迎使用 LiveAI",
-        ["LiveAI talks to ChatGPT or Gemini in a browser window for you. Open Chat and browser to sign in, then hold your shortcut in any game and ask a question."] =
-            "LiveAI 通过浏览器窗口替你和 ChatGPT 或 Gemini 对话。先在“对话与浏览器”中登录，然后在任何游戏里按住快捷键提问。",
+        ["LiveAI talks to ChatGPT in a browser window for you. Open Chat and browser to sign in, then hold your shortcut in any game and ask a question."] =
+            "LiveAI 通过浏览器窗口替你和 ChatGPT 对话。先在“对话与浏览器”中登录，然后在任何游戏里按住快捷键提问。",
         ["Language"] = "语言",
-        ["Sets the interface language and which prompt list to use."] = "设置界面语言和使用的提示词列表。",
+
         ["Follow Windows"] = "跟随 Windows",
         ["Start with Windows"] = "开机启动",
         ["Start LiveAI in the tray when you sign in."] = "登录 Windows 时在托盘中启动 LiveAI。",
@@ -173,21 +161,35 @@ public static class ChineseCatalog
         ["Chat and browser"] = "对话与浏览器",
         ["Chat site"] = "对话网站",
         ["LiveAI starts a new chat here at launch."] = "LiveAI 启动时会在此网站开始新对话。",
-        ["Prompts"] = "提示词",
-        ["LiveAI sends the selected prompt when you start a chat or reopen one that lacks it. Choose None to skip it. Each language has its own prompts."] =
-            "新建对话或重新打开尚未使用过所选提示词的对话时，LiveAI 会发送该提示词。选择“无”可跳过。每种语言都有独立的提示词列表。",
-        ["Opening prompt"] = "开场提示词",
-        ["Add prompt"] = "添加提示词",
-        ["Start with a copy of the selected prompt"] = "复制所选提示词并编辑",
-        ["My prompt {0}"] = "我的提示词 {0}",
+
         ["Name"] = "名称",
+        ["Prompt"] = "提示词",
         ["Prompt text"] = "提示词内容",
-        ["The default prompt is read-only. Choose Add prompt to make an editable copy."] = "默认提示词为只读。点击“添加提示词”可创建可编辑的副本。",
-        ["Enter both a name and prompt text to save your changes."] = "请填写名称和提示词内容以保存更改。",
+        ["Select New chat. Hold your shortcut in any game to ask a question."] = "点击“新对话”，在游戏中按住快捷键即可提问。",
+        ["Sets the interface language."] = "设置界面语言。",
+        ["This opens a blank draft in Codex Desktop. Desktop may ask you to trust the LiveAI folder."] =
+            "点击后会在 Codex 桌面版中打开一个空白对话。桌面版可能会询问是否信任 LiveAI 文件夹。",
+        ["One prompt applies across languages and providers. Changes save automatically. Leave it blank to skip instructions."] =
+            "所有语言和服务共用一个提示词。修改会自动保存，留空即可停用。",
+        ["New chats in the LiveAI project use this prompt, including chats started in Codex Desktop."] =
+            "LiveAI 项目中的新对话会使用此提示词，包括在 Codex 桌面版中创建的对话。",
+        ["Saving…"] = "正在保存…",
+        ["Sync now"] = "立即同步",
+        ["Restore default"] = "恢复默认",
+        ["Add to Codex sidebar"] = "添加到 Codex 侧边栏",
+        ["Could not sync the prompt. Check the LiveAI project’s AGENTS.md file."] = "同步失败，请检查 LiveAI 项目中的 AGENTS.md 文件。",
+        ["LiveAI saves this prompt in the ChatGPT project settings for LiveAI (Auto-managed). Other projects keep their own instructions."] =
+            "LiveAI 会将提示词保存到 ChatGPT 的 LiveAI (Auto-managed) 项目设置中，其他项目的指令保持不变。",
+        ["Waiting for ChatGPT sign-in…"] = "正在等待登录 ChatGPT…",
+        ["Syncing ChatGPT project instructions…"] = "正在同步 ChatGPT 项目指令…",
+        ["Synced to the ChatGPT project."] = "已同步到 ChatGPT 项目。",
+        ["Could not sync the LiveAI project. Check ChatGPT sign-in and project settings."] = "同步失败，请检查 ChatGPT 登录状态和项目设置。",
+        ["Synced to the local LiveAI project."] = "已同步到本地 LiveAI 项目。",
+        ["Could not open the LiveAI project in Codex Desktop."] = "无法在 Codex 桌面版中打开 LiveAI 项目。",
+
         ["Signing in"] = "登录",
         ["Open the browser, sign in once, and LiveAI remembers it."] = "打开浏览器登录一次，LiveAI 会记住登录状态。",
         ["Open ChatGPT"] = "打开 ChatGPT",
-        ["Open Gemini"] = "打开 Gemini",
         ["Reconnect"] = "重新连接",
         ["Which browser"] = "使用哪个浏览器",
         ["A separate browser window for LiveAI (recommended)"] = "LiveAI 专用浏览器窗口（推荐）",

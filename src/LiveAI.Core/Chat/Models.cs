@@ -61,6 +61,8 @@ public sealed record ResponseSnapshot(
 /// <summary>Project identities are scoped to a provider. Labels can be shared by multiple projects.</summary>
 public sealed record ChatProject(string Id, string Name, string Source)
 {
+    public const string ManagedName = "LiveAI (Auto-managed)";
+
     public bool Matches(string search) => Name.Contains(search.Trim(), StringComparison.OrdinalIgnoreCase)
         || Source.Contains(search.Trim(), StringComparison.OrdinalIgnoreCase);
 }
@@ -70,5 +72,5 @@ public sealed record ChatSession(string Id, string ProviderId, IReadOnlyList<Cha
     string? Title = null, ChatProject? Project = null);
 
 /// <summary>The target is a site URL or a transient desktop accessibility identifier.</summary>
-public sealed record RecentChat(string Title, string Target, IReadOnlyList<string> PromptNames,
+public sealed record RecentChat(string Title, string Target,
     bool IsCurrent, string? Project = null, bool StartsChat = false, ChatProject? Scope = null);

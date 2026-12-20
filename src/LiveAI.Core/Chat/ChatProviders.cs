@@ -8,8 +8,7 @@ public static class ChatProviders
     public static IReadOnlyDictionary<string, IChatProvider> CreateAll() =>
         new Dictionary<string, IChatProvider>
         {
-            ["chatgpt"] = new ChatGptProvider(),
-            ["gemini"] = new GeminiProvider(),
+            [DefaultId] = new ChatGptProvider(),
         };
 
     public static string? IdForUrl(string url)
@@ -18,7 +17,6 @@ public static class ChatProviders
         return uri.Host switch
         {
             "chatgpt.com" or "www.chatgpt.com" => "chatgpt",
-            "gemini.google.com" => "gemini",
             _ => null,
         };
     }
@@ -32,10 +30,10 @@ public static class ChatProviders
     /// <summary>Identify direct and ChatGPT project conversations independently of account routing.</summary>
     public static string? ConversationKey(string providerId, string url)
     {
-        if (IdForUrl(url) != providerId) return null;
+        if (providerId != DefaultId || IdForUrl(url) != providerId) return null;
         var uri = new Uri(url);
         if (!uri.IsDefaultPort || uri.UserInfo.Length != 0) return null;
-        var pattern = providerId == "chatgpt" ? @"^/(?:g/g-p-[a-zA-Z0-9_-]+/)?c/([a-zA-Z0-9_-]+)/?$" : @"^/(?:u/\d+/)?app/([a-zA-Z0-9_-]+)/?$";
+        const string pattern = @"^/(?:g/g-p-[a-zA-Z0-9_-]+/)?c/([a-zA-Z0-9_-]+)/?$";
         var match = System.Text.RegularExpressions.Regex.Match(uri.AbsolutePath, pattern);
         return match.Success ? providerId + "/" + match.Groups[1].Value : null;
     }

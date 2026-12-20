@@ -7,17 +7,17 @@ using Xunit.Abstractions;
 namespace LiveAI.Tests;
 
 /// <summary>
-/// Opt in with LIVEAI_LIVE_CHAT=chatgpt or gemini and run LiveChatCheck with LiveAI closed.
-/// Uses LiveAI's signed-in profile and sends two text messages to the selected site.
+/// Opt in with LIVEAI_LIVE_CHAT=chatgpt and run LiveChatCheck with LiveAI closed.
+/// Uses LiveAI's signed-in profile and sends one synthetic message in the managed project.
 /// </summary>
 [Collection("Live chat")]
 public class LiveChatCheck(ITestOutputHelper output)
 {
     [SkippableFact]
-    public async Task FollowUpUsesOpeningPrompt()
+    public async Task SendsFirstQuestionInManagedProject()
     {
         var site = Environment.GetEnvironmentVariable("LIVEAI_LIVE_CHAT");
-        Skip.IfNot(site is "chatgpt" or "gemini");
+        Skip.IfNot(site == "chatgpt");
         var previous = AppPaths.ConfigDirectory;
         AppPaths.ConfigDirectory = AppPaths.DefaultConfigDirectory(AppPaths.AppFolderName);
         void LogMessage(LogLevel level, string text) => output.WriteLine($"{level} {text.Split('\n')[0]}");
@@ -27,8 +27,7 @@ public class LiveChatCheck(ITestOutputHelper output)
             Assert.True(Directory.Exists(AppPaths.BrowserProfileDirectory), "Sign in through LiveAI first.");
             var settings = new SettingsStore(AppPaths.ConfigFile).Settings;
             var code = "LIVEAI-" + Guid.NewGuid().ToString("N")[..8].ToUpperInvariant();
-            var prompt = $"This is a LiveAI test. For this conversation only, the test label is {code}. Reply only READY now.";
-            var options = new BrowserOptions(settings.BrowserHeadless, site!, ["chrome", "msedge"], prompt, settings.ChatModels);
+            var options = new BrowserOptions(settings.BrowserHeadless, site!, ["chrome", "msedge"], settings.Instructions, settings.ChatModels);
             await using var chat = new ChatBrowser(options) { UsesLocalVoice = _ => true };
             var ready = new TaskCompletionSource<ChatSession>(TaskCreationOptions.RunContinuationsAsynchronously);
             var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -60,7 +59,8 @@ public class LiveChatCheck(ITestOutputHelper output)
             chat.Start();
             var session = await ready.Task.WaitAsync(TimeSpan.FromSeconds(90));
             Assert.Equal(site, session.ProviderId);
-            chat.RequestSend(session.Id, "Repeat just the LiveAI test label from the first message of this conversation.", null, false);
+            Assert.Equal(ChatProject.ManagedName, session.Project?.Name);
+            chat.RequestSend(session.Id, $"Reply with only this test label, exactly as written: {code}", null, false);
             var answer = await reply.Task.WaitAsync(TimeSpan.FromSeconds(120));
             Assert.Equal(code, answer.Trim());
             Assert.NotNull(model);

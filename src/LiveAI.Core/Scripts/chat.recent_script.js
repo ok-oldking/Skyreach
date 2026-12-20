@@ -10,6 +10,18 @@ site => {
     if (landing) links.unshift(...document.querySelectorAll('main a[href]'));
     const items = [];
     const seen = new Set();
+    // The current sidebar uses expandable project rows instead of landing-page anchors.
+    if (!gemini) {
+        for (const row of document.querySelectorAll('[data-app-action-sidebar-project-id]')) {
+            const id = row.getAttribute('data-app-action-sidebar-project-id');
+            const title = row.getAttribute('data-app-action-sidebar-project-label')?.trim();
+            if (!title || !/^g-p-[a-zA-Z0-9_-]+$/.test(id)) continue;
+            const url = location.origin + '/g/' + id + '/project';
+            if (seen.has(url)) continue;
+            seen.add(url);
+            items.push({title, url, isProject: true, scope: url});
+        }
+    }
     for (const link of links) {
         const isProject = !gemini && project.test(link.pathname);
         if (link.origin !== location.origin || (!isProject && !path.test(link.pathname))) continue;

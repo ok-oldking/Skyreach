@@ -456,21 +456,171 @@ public class CodexAppServerTests
         Assert.True(config.Prop("memories.generate_memories").GetBoolean());
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PreloadingAfterRestoreRegistersLiveAIWithoutChangingChats(bool failOnce)
+    {
+        object? project = null;
+        var attempts = 0;
+        object Create(JsonElement data)
+        {
+            if (++attempts == 1 && failOnce) throw new CodexAppServerException("Unavailable", refused: true);
+            project = new { id = "local", name = data.Str("name"), roots = data.Prop("roots"), metadata = data.Prop("metadata") };
+            return new { project };
+        }
+        var server = new Server((method, data) => method switch
+        {
+            "thread/list" => new { data = new[] { Thread([]) } },
+            "thread/read" => new { thread = Thread([]) },
+            "project/list" when project != null => new { data = new[] { project } },
+            "project/create" => Create(data),
+            _ => null
+        });
+        var (chat, restored) = await ConnectAsync(server);
+        await using var cleanup = chat;
+        Assert.Equal(Folder, restored.Project!.Id);
+        chat.OpeningPrompt = LiveAI.Core.Configuration.ChatPrompt.Default("zh");
+        var lists = System.Threading.Channels.Channel.CreateUnbounded<IReadOnlyList<ChatProject>>();
+        chat.ProjectsLoaded += (_, items, _) => lists.Writer.TryWrite(items);
+        var changed = false;
+        chat.SessionChanged += _ => changed = true;
+        for (var i = 0; i < 2; i++)
+        {
+            chat.RequestProjects(restored.Id);
+            var list = await lists.Reader.ReadAsync().AsTask().WaitAsync(Timeout);
+            Assert.Equal(["LiveAI (Auto-managed)", "example"], list.Select(p => p.Name));
+        }
+        Assert.NotNull(project);
+        Assert.Equal(failOnce ? 2 : 1, attempts);
+        Assert.All(server.Calls.Where(c => c.Method == "project/create"),
+            c => Assert.Equal("LiveAI (Auto-managed)", c.Params.Str("name")));
+        Assert.False(changed);
+        Assert.False(server.Called("thread/start"));
+        Assert.False(server.Called("thread/queue/add"));
+    }
+
     [Fact]
-    public async Task NewChatsUseLocalProjectsByPromptNameAndKeepTheLatestInstructions()
+    public async Task DeletedProjectKeysAreSkippedOnlyForConfirmedDeletions()
+    {
+        await using var chat = new CodexAppServerBackend();
+        var project = chat.LiveAIProject();
+        var key = "liveai-local-" + LocalProjects.Fingerprint(project.Id.ToUpperInvariant());
+        var server = new Server((method, data) =>
+        {
+            if (method != "project/create") return null;
+            var requested = data.Str("idempotencyKey");
+            if (requested == key || requested == key + "-1")
+                throw new CodexAppServerException($"idempotency key refers to deleted project: {requested}", true, -32602);
+            return null;
+        });
+        Assert.Equal("local-id", await CodexProjects.EnsureAsync(server, project, CancellationToken.None));
+        Assert.Equal([key, key + "-1", key + "-2"], server.Calls.Where(c => c.Method == "project/create")
+            .Select(c => c.Params.Str("idempotencyKey")));
+
+        var refused = new Server((method, _) => method == "project/create"
+            ? throw new CodexAppServerException("Invalid project root", true, -32602) : null);
+        await Assert.ThrowsAsync<CodexAppServerException>(() => CodexProjects.EnsureAsync(refused, project, CancellationToken.None));
+        Assert.Single(refused.Calls, c => c.Method == "project/create");
+    }
+
+    [Fact]
+    public async Task RepairsOnlyTheNameOfTheManagedProjectAndReusesItsId()
+    {
+        await using var chat = new CodexAppServerBackend();
+        var local = chat.LiveAIProject();
+        var roots = new[] { new { path = local.Id } };
+        var managed = new { id = "managed", name = "Old title", roots, metadata = new { source = "liveai" } };
+        var server = new Server((method, _) => method switch
+        {
+            "project/list" => new { data = new object[] { new { id = "personal", name = "My folder", roots }, managed } },
+            "project/update" => new { project = managed with { name = local.Name } },
+            _ => null
+        });
+        Assert.Equal("managed", await CodexProjects.EnsureAsync(server, local, CancellationToken.None));
+        var update = Assert.Single(server.Calls, c => c.Method == "project/update").Params;
+        Assert.Equal("managed", update.Str("projectId"));
+        Assert.Equal(local.Name, update.Str("name"));
+        Assert.Equal(2, update.EnumerateObject().Count());
+        Assert.False(server.Called("project/create"));
+    }
+
+    [Fact]
+    public async Task OriginalDesktopProjectIsRenamedInPlaceAndHistoryUsesTheSameLabel()
+    {
+        await using var chat = new CodexAppServerBackend();
+        var local = chat.LiveAIProject();
+        var original = new { id = "desktop", name = "LiveAI", roots = new[] { new { path = local.Id } } };
+        var server = new Server((method, data) => method switch
+        {
+            "project/list" => new { data = new[] { original } },
+            "project/update" => new { project = original with { name = data.Str("name") } },
+            _ => null
+        });
+        Assert.Equal("desktop", await CodexProjects.EnsureAsync(server, local, CancellationToken.None));
+        var update = Assert.Single(server.Calls, c => c.Method == "project/update").Params;
+        Assert.Equal("LiveAI (Auto-managed)", update.Str("name"));
+        Assert.Equal("desktop", update.Str("projectId"));
+        Assert.False(server.Called("project/create"));
+        Assert.Equal(local, CodexThreads.Project(Json(new { cwd = local.Id })));
+        Assert.Equal("LiveAI", CodexThreads.Project(Json(new { cwd = Path.Combine(Folder, "LiveAI") }))!.Name);
+    }
+
+    [Fact]
+    public async Task NewChatsPreferTheDesktopProjectForTheSameLocalPromptFolder()
+    {
+        string? folder = null;
+        const string name = "LiveAI (Auto-managed)";
+        var server = new Server((method, data) => method switch
+        {
+            "project/list" when data.Str("cursor") == "" => new
+            {
+                data = new object[]
+                {
+                    new { id = "other", name, roots = new[] { new { path = Folder } } },
+                    new { id = "cloud", name, roots = new[] { new { path = folder } },
+                        metadata = new Dictionary<string, string> { ["codex.chatGptBacking"] = "linked" } },
+                    new { id = "managed", name, roots = new[] { new { path = folder } }, metadata = new { source = "liveai" } }
+                },
+                nextCursor = "next"
+            },
+            "project/list" when data.Str("cursor") == "next" => new
+            {
+                data = new[] { new { id = "desktop", name, roots = new[] { new { path = folder } } } }
+            },
+            _ => null
+        });
+        var (chat, _) = await ConnectAsync(server);
+        await using var cleanup = chat;
+        chat.OpeningPrompt = LiveAI.Core.Configuration.ChatPrompt.Default("zh");
+        folder = chat.LiveAIProject().Id;
+        var opened = new TaskCompletionSource<ChatSession>(TaskCreationOptions.RunContinuationsAsynchronously);
+        chat.SessionChanged += session => { if (session != null) opened.TrySetResult(session); };
+        chat.OpenChat(chat.ProviderId);
+        Assert.Equal(name, (await opened.Task.WaitAsync(Timeout)).Project!.Name);
+        Assert.False(server.Called("project/create"));
+        var start = Assert.Single(server.Calls, c => c.Method == "thread/start").Params;
+        Assert.Equal("desktop", start.Str("projectId"));
+        Assert.Contains("不要复述错词", start.Str("developerInstructions"));
+    }
+
+    [Fact]
+    public async Task NewChatsReuseOneProjectAndKeepTheLatestInstructions()
     {
         var server = new Server((method, data) => method == "thread/list" && data.Prop("limit").GetInt32() > 1
             ? new { data = new[] { new { cwd = Folder }, new { cwd = Folder.ToUpperInvariant() } } } : null);
         var (chat, initial) = await ConnectAsync(server);
         await using var cleanup = chat;
-        chat.OpeningPrompt = new("custom", "Guide", "Give one hint.");
+        chat.OpeningPrompt = "Give one hint.";
         var projects = new TaskCompletionSource<IReadOnlyList<ChatProject>>(TaskCreationOptions.RunContinuationsAsynchronously);
         chat.ProjectsLoaded += (_, items, _) => projects.TrySetResult(items);
         chat.RequestProjects(initial.Id);
         var list = await projects.Task.WaitAsync(Timeout);
-        Assert.Equal(["LiveAI - Guide", "example"], list.Select(p => p.Name));
+        Assert.Equal(["LiveAI (Auto-managed)", "example"], list.Select(p => p.Name));
         Assert.Equal(chat.LiveAIProject(), list[0]);
-        Assert.All(server.Calls, call => Assert.Equal("thread/list", call.Method));
+        var prepared = Assert.Single(server.Calls, c => c.Method == "project/create").Params;
+        Assert.Equal("LiveAI (Auto-managed)", prepared.Str("name"));
+        Assert.False(server.Called("thread/start"));
         Assert.True(server.Calls.Last().Params.Prop("useStateDbOnly").GetBoolean());
 
         var changes = System.Threading.Channels.Channel.CreateUnbounded<ChatSession>();
@@ -479,20 +629,19 @@ public class CodexAppServerTests
         var first = await changes.Reader.ReadAsync().AsTask().WaitAsync(Timeout);
         Assert.Equal(list[0], first.Project);
         Assert.True(Directory.Exists(first.Project!.Id));
-        chat.OpeningPrompt = chat.OpeningPrompt with { Text = "Give two hints." };
+        chat.OpeningPrompt = "Give two hints.";
         chat.OpenChat(chat.ProviderId);
         var second = await changes.Reader.ReadAsync().AsTask().WaitAsync(Timeout);
         Assert.Equal(first.Project, second.Project);
-        chat.OpeningPrompt = LiveAI.Core.Configuration.ChatPrompts.Create("en").Selected;
+        chat.OpeningPrompt = LiveAI.Core.Configuration.ChatPrompt.Default("en");
         chat.OpenChat(chat.ProviderId);
         var third = await changes.Reader.ReadAsync().AsTask().WaitAsync(Timeout);
-        Assert.Equal("LiveAI - Default", third.Project!.Name);
-        Assert.NotEqual(first.Project, third.Project);
+        Assert.Equal("LiveAI (Auto-managed)", third.Project!.Name);
+        Assert.Equal(first.Project, third.Project);
 
         var created = server.Calls.Where(c => c.Method == "project/create").Select(c => c.Params).ToList();
-        Assert.Equal(3, created.Count);
-        Assert.Equal(created[0].Str("idempotencyKey"), created[1].Str("idempotencyKey"));
-        Assert.NotEqual(created[0].Str("idempotencyKey"), created[2].Str("idempotencyKey"));
+        Assert.Equal(4, created.Count);
+        Assert.All(created, c => Assert.Equal(prepared.Str("idempotencyKey"), c.Str("idempotencyKey")));
         Assert.Equal(first.Project.Name, created[0].Str("name"));
         Assert.Equal(first.Project.Id, Assert.Single(created[0].Items("roots")).Str("path"));
         Assert.Equal("source", Assert.Single(created[0].Prop("metadata").EnumerateObject()).Name);
@@ -516,7 +665,8 @@ public class CodexAppServerTests
         await using var cleanup = chat;
         var opened = new TaskCompletionSource<ChatSession>(TaskCreationOptions.RunContinuationsAsynchronously);
         chat.SessionChanged += session => { if (session != null) opened.TrySetResult(session); };
-        chat.OpenProjectChat(initial.Id, chat.LiveAIProject(), new("custom", "../unsafe", "Custom"));
+        chat.OpeningPrompt = "../unsafe";
+        chat.OpenProjectChat(initial.Id, chat.LiveAIProject());
         var project = (await opened.Task.WaitAsync(Timeout)).Project!;
         Assert.True(LocalProjects.IsManaged(project));
         Assert.Equal(Path.GetDirectoryName(chat.LiveAIProject().Id), Path.GetDirectoryName(project.Id));
@@ -551,11 +701,9 @@ public class CodexAppServerTests
     [InlineData("zh", "准备好了")]
     public void ProjectInstructionsOmitTheBuiltInSetupAcknowledgment(string language, string ready)
     {
-        var prompt = LiveAI.Core.Configuration.ChatPrompts.Create(language).Selected;
-        var instructions = CodexProjects.Instructions(prompt);
-        Assert.NotEmpty(instructions);
-        Assert.StartsWith(instructions, prompt.Text);
-        Assert.DoesNotContain(ready, instructions);
+        var prompt = LiveAI.Core.Configuration.ChatPrompt.Default(language);
+        Assert.NotEmpty(prompt);
+        Assert.DoesNotContain(ready, prompt);
     }
 
     [Fact]
@@ -578,7 +726,7 @@ public class CodexAppServerTests
         });
         var (chat, draft) = await ConnectAsync(server);
         await using var cleanup = chat;
-        chat.OpeningPrompt = new("a", "Coach", "Give hints.");
+        chat.OpeningPrompt = "Give hints.";
         ChatSession? started = null;
         chat.SessionChanged += s => started = s;
         var done = System.Threading.Channels.Channel.CreateUnbounded<string>();
@@ -592,7 +740,7 @@ public class CodexAppServerTests
             Assert.Equal("", await done.Reader.ReadAsync().AsTask().WaitAsync(Timeout));
         }
         Assert.Equal(draft.Id, started!.Id);
-        Assert.Equal("LiveAI - Coach", started.Project!.Name);
+        Assert.Equal("LiveAI (Auto-managed)", started.Project!.Name);
         var start = Assert.Single(server.Calls, c => c.Method == "thread/start").Params;
         Assert.Equal("local-id", start.Str("projectId"));
         Assert.Equal("Give hints.", start.Str("developerInstructions"));
@@ -622,7 +770,7 @@ public class CodexAppServerTests
         var (chat, first) = await ConnectAsync(server);
         await using var cleanup = chat;
         Assert.Equal("Old answer", first.History!.Last().Text);
-        chat.OpeningPrompt = new("default", "Default", "Reply Ready.");
+        chat.OpeningPrompt = "Reply Ready.";
         var project = chat.LiveAIProject();
         target = project.Id;
         var changes = System.Threading.Channels.Channel.CreateUnbounded<ChatSession?>();
@@ -649,7 +797,7 @@ public class CodexAppServerTests
         Assert.NotNull(first.Project);
         Assert.Equal("Old answer", first.History!.Last().Text);
         chat.RestoreChat = "t1";
-        chat.OpeningPrompt = new("coach", "Coach", "Give hints.");
+        chat.OpeningPrompt = "Give hints.";
         var changes = System.Threading.Channels.Channel.CreateUnbounded<ChatSession?>();
         chat.SessionChanged += session => changes.Writer.TryWrite(session);
         var calls = server.Calls.Count;
@@ -718,7 +866,7 @@ public class CodexAppServerTests
         Assert.Equal("Welcome", reply);
         Assert.Equal("New chat", title);
         Assert.Equal("t2", server.Calls.Single(c => c.Method == "thread/queue/add").Params.Str("threadId"));
-        Assert.Equal("LiveAI - None", Assert.Single(server.Calls, c => c.Method == "project/create").Params.Str("name"));
+        Assert.Equal("LiveAI (Auto-managed)", Assert.Single(server.Calls, c => c.Method == "project/create").Params.Str("name"));
         Assert.False(Assert.Single(server.Calls, c => c.Method == "thread/start").Params.TryGetProperty("developerInstructions", out _));
         Assert.NotEqual(Folder, Assert.Single(server.Calls, c => c.Method == "thread/start").Params.Str("cwd"));
         await chat.DisposeAsync();

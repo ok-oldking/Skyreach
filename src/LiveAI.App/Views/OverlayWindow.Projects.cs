@@ -1,4 +1,3 @@
-using System.Collections.ObjectModel;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives.PopupPositioning;
@@ -12,7 +11,6 @@ namespace LiveAI.App.Views;
 
 public partial class OverlayWindow
 {
-    private readonly MenuFlyout _promptMenu = new() { Placement = PlacementMode.BottomEdgeAlignedLeft };
     private readonly Flyout _projectMenu = new() { Placement = PlacementMode.BottomEdgeAlignedLeft, FlyoutPresenterClasses = { "projects" } };
     private readonly TextBox _search = new() { MinHeight = 32, FontSize = 13 };
     private readonly ListBox _projects = new() { MaxHeight = 306, Background = Brushes.Transparent };
@@ -24,25 +22,6 @@ public partial class OverlayWindow
 
     private void WirePickers()
     {
-        // Avalonia creates the presenter before Opening. Bind its collection up front.
-        var promptItems = new ObservableCollection<MenuItem>();
-        _promptMenu.ItemsSource = promptItems;
-        PromptButton.Flyout = _promptMenu;
-        _promptMenu.Opening += (_, _) =>
-        {
-            promptItems.Clear();
-            foreach (var prompt in _vm.PromptChoices)
-            {
-                var item = new MenuItem
-                {
-                    Header = new TextBlock { Text = prompt.Label, MaxWidth = 280, TextTrimming = TextTrimming.CharacterEllipsis },
-                    ToggleType = MenuItemToggleType.Radio, IsChecked = _vm.SelectedPrompt == prompt
-                };
-                item.Click += (_, _) => _vm.SelectedPrompt = prompt;
-                promptItems.Add(item);
-            }
-        };
-
         ProjectButton.Flyout = _projectMenu;
         _projectMenu.FlyoutPresenterClasses.Set("codex", _vm.IsLocalChat);
         _vm.PropertyChanged += (_, e) =>

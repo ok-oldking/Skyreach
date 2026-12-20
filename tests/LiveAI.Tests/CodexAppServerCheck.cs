@@ -17,7 +17,7 @@ public class CodexAppServerCheck(ITestOutputHelper output)
     {
         var threadId = Environment.GetEnvironmentVariable("LIVEAI_CODEX_APP_THREAD");
         Skip.If(string.IsNullOrWhiteSpace(threadId));
-        await CheckAsync((chat, sessionId) => chat.OpenRecentChat(sessionId, new RecentChat("", threadId, [], false)));
+        await CheckAsync((chat, sessionId) => chat.OpenRecentChat(sessionId, new RecentChat("", threadId, false)));
     }
 
     [SkippableFact]
@@ -26,7 +26,7 @@ public class CodexAppServerCheck(ITestOutputHelper output)
         Skip.If(Environment.GetEnvironmentVariable("LIVEAI_CODEX_LOCAL_PROJECT") != "1");
         await CheckAsync((chat, _) =>
         {
-            chat.OpeningPrompt = new("test", "Test", "Reply concisely.");
+            chat.OpeningPrompt = "Reply concisely.";
             chat.OpenChat(chat.ProviderId);
         });
     }

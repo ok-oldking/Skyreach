@@ -69,7 +69,6 @@ public sealed partial class OverlayViewModel : ObservableObject
         _desktopTimer.Tick += (_, _) => CheckElevatedForeground();
         _isLocked = host.Settings.WindowLocked;
         _autoHide = host.Settings.AutoHide;
-        RefreshPrompts();
         ConversationTitle = T("New conversation");
         ModelLabel = T("Model");
         WireChat(host.Chat);
@@ -104,7 +103,6 @@ public sealed partial class OverlayViewModel : ObservableObject
             OnPropertyChanged(nameof(PetIdleMode));
             OnPropertyChanged(nameof(PetIdleSeconds));
             OnPropertyChanged(nameof(ComposerHint));
-            RefreshPrompts();
             if (IsLocked != Settings.WindowLocked) IsLocked = Settings.WindowLocked;
             if (AutoHide != Settings.AutoHide) AutoHide = Settings.AutoHide;
         });
@@ -116,7 +114,6 @@ public sealed partial class OverlayViewModel : ObservableObject
     public bool CanNavigate => PendingProject == null && !IsDictating && !(IsLocalChat && IsReplyPending);
     private string ConnectingStatus => _host.Chat switch
     {
-        ClaudeCodeBackend => "Connecting to Claude Code…",
         CodexAppServerBackend => "Connecting to Codex…",
         _ => "Connecting to the browser…"
     };
@@ -157,8 +154,6 @@ public sealed partial class OverlayViewModel : ObservableObject
     private DictationPhase _dictation;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasAttachments), nameof(AttachmentLabel))] private int _attachedCount;
     [ObservableProperty] private string _modelLabel = "";
-    [ObservableProperty] private IReadOnlyList<Choice> _promptChoices = [];
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(PromptLabel))] private Choice? _selectedPrompt;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(ProjectLabel))] private ChatProject? _selectedProject;
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ProjectLabel), nameof(CanNavigate))]
@@ -166,7 +161,6 @@ public sealed partial class OverlayViewModel : ObservableObject
     private ChatProject? _pendingProject;
     [ObservableProperty] private string _conversationTitle = "";
     public string ProjectLabel => T("Project - {0}", (PendingProject ?? SelectedProject)?.Name ?? T("None"));
-    public string PromptLabel => T("Prompt - {0}", SelectedPrompt?.Label ?? T("None"));
     [ObservableProperty] private ModelPickerState _modelState = ModelPickerState.Empty;
     [ObservableProperty] private string _modelLoadError = "";
     [ObservableProperty] private bool _isLocked;
@@ -239,9 +233,7 @@ public sealed partial class OverlayViewModel : ObservableObject
 
     private void RefreshLocalizedText()
     {
-        RefreshPrompts();
         OnPropertyChanged(nameof(ProjectLabel));
-        OnPropertyChanged(nameof(PromptLabel));
         if (Session?.Title == null) ConversationTitle = Retranslate(ConversationTitle);
         Status = Retranslate(Status);
         BrowserStatus = Retranslate(BrowserStatus);
@@ -449,7 +441,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         }
         SetStatus("");
         ConversationTitle = string.IsNullOrWhiteSpace(session.Title) ? T("New conversation") : session.Title;
-        // Restoring a conversation does not opt its workspace into future prompt chats.
+        // Restoring a conversation does not opt its workspace into new chats.
         if (PendingProject != null || _chosenProject != session.Project)
             _chosenProject = PendingProject == session.Project ? session.Project : null;
         SelectedProject = session.Project;
@@ -484,7 +476,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     private string? _projectsRequest;
     private ChatProject? _chosenProject;
 
-    /// <summary>The selected prompt and active workspace are available even before the first history lookup.</summary>
+    /// <summary>The LiveAI project and active workspace are available even before the first history lookup.</summary>
     public IReadOnlyList<ChatProject> CachedProjects
     {
         get
@@ -566,31 +558,6 @@ public sealed partial class OverlayViewModel : ObservableObject
         OnPropertyChanged(nameof(HasConversation));
         OnPropertyChanged(nameof(ShowPromptBubble));
         HistoryChanged?.Invoke();
-    }
-
-    private bool _refreshingPrompts;
-
-    private void RefreshPrompts()
-    {
-        var prompts = Settings.Prompts[Instance.Language];
-        var choices = prompts.Choices.Select(p => new Choice(p.Id, p.Name)).ToList();
-        // A ComboBox can reselect the old item while its list is being replaced.
-        _refreshingPrompts = true;
-        try
-        {
-            if (!PromptChoices.SequenceEqual(choices)) PromptChoices = choices;
-            SelectedPrompt = PromptChoices.First(p => p.Value == prompts.SelectedId);
-        }
-        finally { _refreshingPrompts = false; }
-    }
-
-    partial void OnSelectedPromptChanged(Choice? value)
-    {
-        var prompts = Settings.Prompts[Instance.Language];
-        if (_refreshingPrompts || value is null || value.Value == prompts.SelectedId) return;
-        _host.Store.Update(_ => prompts.SelectedId = value.Value);
-        _host.RefreshChatSettings();
-        if (IsLocalChat) RefreshProjects();
     }
 
     [RelayCommand]

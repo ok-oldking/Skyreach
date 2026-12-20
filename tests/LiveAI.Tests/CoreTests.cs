@@ -86,7 +86,7 @@ public class ChatHelperTests
 {
     [Theory]
     [InlineData("https://chatgpt.com/c/123", "chatgpt")]
-    [InlineData("https://gemini.google.com/app", "gemini")]
+    [InlineData("https://gemini.google.com/app", null)]
     [InlineData("http://chatgpt.com/", null)]
     [InlineData("https://example.com/chatgpt.com", null)]
     public void RecognizesChatSites(string url, string? expected) => Assert.Equal(expected, ChatProviders.IdForUrl(url));

@@ -5,6 +5,7 @@ using Microsoft.Playwright;
 
 namespace LiveAI.Core.Chat;
 
+// TODO: Needs work before re-enabling. Implement and test managed project instructions first.
 /// <summary>
 /// Drives gemini.google.com: prompts, screenshots, dictation and replies.
 /// Read aloud is not automated, so replies use local voice when it is set up.

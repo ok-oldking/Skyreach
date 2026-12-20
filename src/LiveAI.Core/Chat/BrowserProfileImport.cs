@@ -3,7 +3,7 @@ using LiveAI.Core.Diagnostics;
 namespace LiveAI.Core.Chat;
 
 /// <summary>
-/// Copies the Python app's browser profile on first start so ChatGPT and Gemini stay signed in.
+/// Copies the Python app's browser profile on first start so ChatGPT stays signed in.
 /// Chrome encrypts cookies with a key kept in "Local State", so the whole user data folder is
 /// copied together; caches are left behind because Chrome rebuilds them.
 /// </summary>

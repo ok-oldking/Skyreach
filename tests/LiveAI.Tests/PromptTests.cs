@@ -7,137 +7,114 @@ namespace LiveAI.Tests;
 public class PromptTests
 {
     [Theory]
-    [InlineData("en", "dictate", "Charts, images", "listening alone")]
-    [InlineData("zh", "语音输入", "图表、图片", "只听语音")]
-    public void ExistingProfilesGetGeneralVoiceGuidanceOnlyInTheDefault(string language, string dictation,
-        string visuals, string listening)
+    [InlineData("en", "silently infer", "ask one short question", "Charts, images", "listening alone")]
+    [InlineData("zh", "不要复述错词", "请简短地问一句", "图表、图片", "只听语音")]
+    public void DefaultUsesContextWithoutAnnouncingDictationCorrections(string language, string dictation,
+        string oldClarification, string visuals, string listening)
     {
-        var settings = new AppSettings();
-        var prompts = settings.Prompts[language];
-        prompts.Items[0] = prompts.Selected with { Text = "Previous default" };
-        prompts.Add("My copy", "Previous default");
-        var custom = prompts.Selected;
-
-        settings.Normalize();
-
-        Assert.Contains(dictation, prompts.Items[0].Text);
-        Assert.Contains(visuals, prompts.Items[0].Text);
-        Assert.Contains(listening, prompts.Items[0].Text);
-        Assert.DoesNotMatch(@"(?i)\b(?:games?|gaming)\b|游戏", prompts.Items[0].Text);
-        Assert.Equal(custom, prompts.Selected);
+        var settings = new AppSettings { Language = language };
+        Assert.Contains(dictation, settings.Instructions);
+        Assert.DoesNotContain(oldClarification, settings.Instructions);
+        Assert.Contains(visuals, settings.Instructions);
+        Assert.Contains(listening, settings.Instructions);
+        Assert.DoesNotMatch(@"(?i)\b(?:games?|gaming)\b|游戏", settings.Instructions);
     }
 
-    [Fact]
-    public void EachLanguageStartsWithOnlyTheProtectedDefaultAndAllowsCustomPrompts()
-    {
-        var settings = new AppSettings();
-        Assert.NotEqual(settings.Prompts["en"].Selected.Text, settings.Prompts["zh"].Selected.Text);
-        foreach (var prompts in settings.Prompts.Values)
-        {
-            var original = Assert.Single(prompts.Items);
-            Assert.True(original.IsDefault);
-            prompts.EditSelected("Changed", "Changed");
-            prompts.DeleteSelected();
-            Assert.Equal(original, prompts.Selected);
-            prompts.Add("My prompt", original.Text);
-            prompts.EditSelected("Guide", "Start here");
-            Assert.Equal("Guide", prompts.Selected.Name);
-            Assert.Equal("Start here", prompts.Selected.Text);
-        }
-    }
-
-    [Fact]
-    public void MigrationRemovesOnlyUneditedSamplesAndFallsBackToDefault()
-    {
-        var settings = new AppSettings();
-        var en = settings.Prompts["en"];
-        var zh = settings.Prompts["zh"];
-        var hints = new ChatPrompt("hints", "Spoiler-free hints", "Be my game guide. Give one hint at a time based on my screenshots and questions. Avoid plot spoilers and puzzle solutions unless I ask for them. For now, just say “Ready”.");
-        var translate = new ChatPrompt("translate", "屏幕翻译", "请把游戏截图中的对话、菜单和任务目标翻译成简体中文。优先翻译我问到的部分，看不清的地方请说明。现在只需回复“准备好了”。");
-        en.Items.AddRange([hints, hints with { Id = "copy" }]);
-        zh.Items.Add(translate);
-        en.SelectedId = hints.Id;
-        zh.SelectedId = translate.Id;
-        settings.Normalize();
-        Assert.True(en.Selected.IsDefault);
-        Assert.True(zh.Selected.IsDefault);
-        Assert.Equal(["default", "copy"], en.Items.Select(p => p.Id));
-        Assert.Single(zh.Items);
-
-        en.Items.Add(hints with { Name = "Personal" });
-        zh.Items.Add(translate with { Text = "自己的指令" });
-        en.SelectedId = hints.Id;
-        zh.SelectedId = translate.Id;
-        settings.Normalize();
-        Assert.Equal("Personal", en.Selected.Name);
-        Assert.Equal("自己的指令", zh.Selected.Text);
-    }
-
-    [Fact]
-    public void PromptsRoundTripIndependentlyAndOldDestinationsAreDiscarded()
+    [Theory]
+    [InlineData("custom", "请用中文回答。")]
+    [InlineData("none", "")]
+    [InlineData("default", null)]
+    [InlineData("missing", null)]
+    public void MigratesOneSelectionAndKeepsTheOldLibraryForRecovery(string selection, string? expected)
     {
         var folder = Directory.CreateTempSubdirectory("liveai-prompts-");
         try
         {
             var path = Path.Combine(folder.FullName, "config.json");
             File.WriteAllText(path, """
-                {"default_provider":"gemini","chat_destination":"https://chatgpt.com/c/old","chat_window":"old"}
-                """);
+                {"language":"zh","default_provider":"gemini","chat_destination":"old","chat_window":"old",
+                 "prompts":{"zh":{"selected_id":"SELECT","items":[
+                    {"id":"default","name":"默认","text":"Previous default"},
+                    {"id":"custom","name":"Mine","text":"请用中文回答。现在只需回复“准备好了”。"}]},
+                  "en":{"selected_id":"a","items":[{"id":"a","name":"Another","text":"Keep this"}]}}}
+                """.Replace("SELECT", selection));
             var store = new SettingsStore(path);
-            var en = store.Settings.Prompts["en"];
-            en.Add("Remove me", "Temporary");
-            var deleted = en.SelectedId;
-            en.DeleteSelected();
-            en.Add("Guide", "First line\nSecond line");
-            var zh = store.Settings.Prompts["zh"];
-            zh.Add("自定义", "请用中文回答。");
+            Assert.Equal(expected, store.Settings.Prompt);
+            Assert.Equal(expected ?? ChatPrompt.Default("zh"), store.Settings.Instructions);
+            store.Settings.Prompt = "First line\nSecond line";
+            store.Settings.Language = "en";
             store.SaveNow();
-            var loaded = new SettingsStore(path).Settings;
-            Assert.Equal("gemini", loaded.DefaultProvider);
+            var loaded = new SettingsStore(path);
+            Assert.Equal("First line\nSecond line", loaded.Settings.Instructions);
+            Assert.Equal("chatgpt", loaded.Settings.DefaultProvider);
+            Assert.Contains("Keep this", loaded.Settings.LegacyPrompts!.Value.ToString());
             Assert.DoesNotContain("chat_destination", File.ReadAllText(path));
             Assert.DoesNotContain("chat_window", File.ReadAllText(path));
-            Assert.Equal(en.Selected, loaded.Prompts["en"].Selected);
-            Assert.DoesNotContain(loaded.Prompts["en"].Items, p => p.Id == deleted);
-            Assert.Equal(zh.Selected, loaded.Prompts["zh"].Selected);
-            Assert.DoesNotContain(loaded.Prompts["zh"].Items, p => p.Id == en.SelectedId);
+            loaded.Settings.Prompt = null;
+            loaded.SaveNow();
+            Assert.Equal(ChatPrompt.Default("en"), new SettingsStore(path).Settings.Instructions);
         }
         finally { folder.Delete(recursive: true); }
     }
 
     [Fact]
-    public void InvalidSelectionAndChangedDefaultRecoverWithoutLosingCustomPrompts()
+    public void OnlyExplicitSidebarRequestsOpenDesktopAcrossRestartsAndPromptEdits()
     {
-        var settings = new AppSettings();
-        var en = settings.Prompts["en"];
-        var original = en.Selected;
-        en.Items = [null!, original with { Text = "override" }, new("custom", "Mine", "Keep me"), new("empty", "Empty", " ")];
-        en.SelectedId = "empty";
-        settings.Prompts.Remove("zh");
-        settings.Normalize();
-        Assert.Equal(original, en.Selected);
-        Assert.Equal(2, en.Items.Count);
-        Assert.Equal("Keep me", en.Items[1].Text);
-        Assert.True(settings.Prompts["zh"].Selected.IsDefault);
+        var folder = Directory.CreateTempSubdirectory("liveai-prompts-");
+        try
+        {
+            var path = Path.Combine(folder.FullName, "config.json");
+            var root = Path.Combine(folder.FullName, "A B #默认", "LiveAI");
+            var file = Path.Combine(root, "AGENTS.md");
+            var links = new List<string>();
+            var store = new SettingsStore(path);
+            var first = new CodexWorkspace(store, links.Add) { Folder = root };
+            store.Settings.Prompt = "First instruction";
+            first.SyncPrompt();
+            store.SaveNow();
+            Assert.Contains("First instruction", File.ReadAllText(file));
+            var loaded = new SettingsStore(path);
+            var second = new CodexWorkspace(loaded, links.Add) { Folder = root };
+            second.SyncPrompt();
+            loaded.Settings.Prompt = "Second instruction";
+            second.SyncPrompt();
+            Assert.Empty(links);
+            Assert.Contains("Second instruction", File.ReadAllText(file));
+            Assert.DoesNotContain("First instruction", File.ReadAllText(file));
+            loaded.Settings.Prompt = "";
+            second.SyncPrompt();
+            Assert.False(File.Exists(file));
+            Assert.Empty(links);
+            second.AddToSidebar();
+            Assert.Equal("codex://new?path=" + Uri.EscapeDataString(root), Assert.Single(links));
+            second.AddToSidebar();
+            Assert.Equal(2, links.Count);
+            File.WriteAllText(file, "Personal instructions");
+            Assert.Throws<IOException>(second.SyncPrompt);
+            Assert.Equal("Personal instructions", File.ReadAllText(file));
+        }
+        finally { folder.Delete(recursive: true); }
     }
 
-    [Theory]
-    [InlineData("en", "None")]
-    [InlineData("zh", "无")]
-    public void NoneRemainsAnOffSwitchOutsideTheSavedPromptList(string language, string label)
+    [Fact]
+    public void FailedDesktopLaunchCanBeRetried()
     {
-        var settings = new AppSettings();
-        var prompts = settings.Prompts[language];
-        prompts.Items.Add(new ChatPrompt("none", label, ""));
-        settings.Normalize();
-        Assert.Equal([ChatPrompt.DefaultId, ChatPrompt.NoneId], prompts.Choices.Select(p => p.Id));
-        prompts.SelectedId = ChatPrompt.NoneId;
-        prompts.EditSelected("Edited", "Not empty");
-        prompts.DeleteSelected();
-        settings.Normalize();
-        Assert.Equal(label, prompts.Selected.Name);
-        Assert.Equal("", prompts.Selected.Text);
-        Assert.True(prompts.Selected.IsReadOnly);
-        Assert.True(Assert.Single(prompts.Items).IsDefault);
+        var folder = Directory.CreateTempSubdirectory("liveai-prompts-");
+        try
+        {
+            var store = new SettingsStore(Path.Combine(folder.FullName, "config.json"));
+            var attempts = 0;
+            var workspace = new CodexWorkspace(store, _ =>
+            {
+                if (++attempts == 1) throw new IOException();
+            }) { Folder = folder.FullName };
+            Assert.Throws<IOException>(() => workspace.AddToSidebar());
+            workspace.SyncPrompt();
+            Assert.Equal(1, attempts);
+            workspace.AddToSidebar();
+            Assert.Equal(2, attempts);
+        }
+        finally { folder.Delete(recursive: true); }
     }
 
     private static string BrowserChannel()
@@ -151,94 +128,143 @@ public class PromptTests
     private static Task<IBrowser> LaunchAsync(IPlaywright playwright) =>
         playwright.Chromium.LaunchAsync(new() { Channel = BrowserChannel(), Headless = true });
 
-    // Exercise the actual provider composers without contacting the sites or using a signed-in profile.
-    [SkippableTheory]
-    [InlineData("chatgpt", "https://chatgpt.com/c/old")]
-    [InlineData("gemini", "https://gemini.google.com/app/old")]
-    public async Task OpensFreshPageAndSendsOnePromptBeforeExposingSession(string site, string oldChat)
+    [Theory]
+    [InlineData("gemini")]
+    [InlineData("claude-code")]
+    public void UnfinishedProvidersAreUnavailableAndOldSettingsFallBackToChatGpt(string provider)
+    {
+        var settings = new AppSettings { DefaultProvider = provider, CodexChat = "saved" };
+        settings.ChatModels[provider] = new ModelChoice();
+        settings.ChatModels["chatgpt"] = new ModelChoice();
+        settings.Normalize();
+        Assert.Equal("chatgpt", settings.DefaultProvider);
+        Assert.Equal("saved", settings.CodexChat);
+        Assert.Equal("chatgpt", Assert.Single(settings.ChatModels).Key);
+        Assert.IsType<ChatGptProvider>(Assert.Single(ChatProviders.CreateAll()).Value);
+        settings.DefaultProvider = CodexAppServerBackend.Id;
+        settings.Normalize();
+        Assert.Equal(CodexAppServerBackend.Id, settings.DefaultProvider);
+    }
+
+    [SkippableFact]
+    public async Task AmbiguousWebProjectNamesStopBeforeCreatingOrEditingAnything()
     {
         Skip.IfNot(OperatingSystem.IsWindows());
         using var playwright = await Playwright.CreateAsync();
         await using var browser = await LaunchAsync(playwright);
         var page = await browser.NewPageAsync();
+        await page.RouteAsync("**/*", route => route.FulfillAsync(new()
+        {
+            ContentType = "text/html",
+            Body = """
+                <nav><a href="/g/g-p-one/project">LiveAI (Auto-managed)</a>
+                  <a href="/g/g-p-two/project">LiveAI (Auto-managed)</a></nav>
+                <button data-app-action-sidebar-project-create onclick="window.clicked=true">Create</button>
+                """
+        }));
+        await page.GotoAsync("https://chatgpt.com/");
+        await using var chat = new ChatBrowser(new BrowserOptions(false, "chatgpt", [], "Instructions",
+            new Dictionary<string, ModelChoice>()));
+        Assert.Null(await chat.SyncProjectAsync(page, null));
+        Assert.Equal("https://chatgpt.com/", page.Url);
+        Assert.False(await page.EvaluateAsync<bool>("!!window.clicked"));
+    }
+
+    [SkippableFact]
+    public async Task WebProjectCreatesOnceUpdatesAndClearsWithoutSendingOrReplacingTheActiveChat()
+    {
+        Skip.IfNot(OperatingSystem.IsWindows());
+        using var playwright = await Playwright.CreateAsync();
+        await using var context = await playwright.Chromium.LaunchPersistentContextAsync("",
+            new() { Channel = BrowserChannel(), Headless = true });
+        var page = context.Pages.Single();
         var signedIn = false;
-        await page.RouteAsync("**/*", route => route.Request.Url.EndsWith("/api/auth/session")
+        await page.Context.RouteAsync("**/*", route => route.Request.Url.EndsWith("/api/auth/session")
             ? route.FulfillAsync(new() { Json = signedIn ? new { user = true } : new { } })
             : route.FulfillAsync(new() { ContentType = "text/html", Body = """
-                <a href="https://accounts.google.com/signin">Sign in</a>
+                <nav>
+                  <button data-app-action-sidebar-project-create onclick="create.hidden=false">New project</button>
+                  <a href="/g/g-p-other/project">Other</a>
+                </nav>
+                <div role="dialog" id="create" hidden>
+                  <input name="project-name">
+                  <button type="submit" onclick="createProject()">Create</button>
+                </div>
+                <main><h1><button aria-haspopup="dialog" onclick="showSettings()">Settings</button></h1></main>
+                <div role="dialog" id="settings" hidden>
+                  <input name="project-name" id="nameField">
+                  <details><summary>Instructions</summary><textarea id="field" name="project-instructions"></textarea></details>
+                  <button type="submit" onclick="localStorage.saved=field.value; localStorage.writes++; settings.hidden=true">Save</button>
+                </div>
                 <form>
-                  <div class="ql-editor" contenteditable="true" role="textbox" id="prompt-textarea"></div>
-                  <button data-testid="send-button" aria-label="Send message" type="button">Send</button>
+                  <div contenteditable="true" role="textbox" id="prompt-textarea"></div>
+                  <button type="button" data-testid="send-button" onclick="localStorage.sent='yes'">Send</button>
                 </form>
                 <script>
-                  document.querySelector('button').onclick = () => {
-                    const message = document.createElement('user-query');
-                    message.dataset.messageAuthorRole = 'user';
-                    message.textContent = document.querySelector('div').innerText;
-                    document.body.append(message);
-                  };
+                  if (localStorage.project) {
+                    document.querySelector('nav').insertAdjacentHTML('beforeend',
+                      '<div data-app-action-sidebar-project-id="g-p-id" data-app-action-sidebar-project-label="LiveAI (Auto-managed)"></div>');
+                  }
+                  function createProject() {
+                    localStorage.creates=Number(localStorage.creates||0)+1;
+                    localStorage.writes=0;
+                    localStorage.project=create.querySelector('input').value;
+                    create.hidden=true;
+                    history.pushState({}, '', '/g/g-p-id/project');
+                  }
+                  function showSettings() {
+                    nameField.value=localStorage.project;
+                    field.value=localStorage.saved||'';
+                    settings.hidden=false;
+                  }
+                  document.onkeydown=e=>{if(e.key==='Escape') settings.hidden=true};
                 </script>
                 """ }));
-        await page.GotoAsync(oldChat);
-        var options = new BrowserOptions(false, site, [], "Opening message", new Dictionary<string, ModelChoice>());
-        var historyPath = Path.Combine(Path.GetTempPath(), $"liveai-prompts-{Guid.NewGuid():N}.json");
-        await using var chat = new ChatBrowser(options, promptHistoryPath: historyPath);
-        var provider = chat.Providers[site];
+        var options = new BrowserOptions(false, "chatgpt", [], "First line\r\n下一行", new Dictionary<string, ModelChoice>());
+        await using var chat = new ChatBrowser(options);
+        var provider = chat.Providers["chatgpt"];
         ChatSession? session = null;
         chat.SessionChanged += value => session = value;
         await chat.BeginChatAsync(page, provider);
-        Assert.Equal(provider.HomeUrl, page.Url);
-        await chat.TrySendOpeningPromptAsync();
+        await chat.TryFinishOpeningAsync();
         Assert.Null(session);
-        Assert.Equal(0, await page.Locator("user-query").CountAsync());
         signedIn = true;
-        await page.Locator("a").EvaluateAsync("a => a.remove()");
-        await page.EvaluateAsync("url => history.replaceState(null, '', url)", oldChat);
-        await chat.TrySendOpeningPromptAsync();
+        await page.EvaluateAsync("history.replaceState({}, '', '/c/old')");
+        await chat.TryFinishOpeningAsync();
         Assert.Equal(provider.HomeUrl, page.Url);
-        Assert.Null(session);
-        await page.Locator("a").EvaluateAsync("a => a.remove()");
-        await chat.TrySendOpeningPromptAsync();
-        await chat.TrySendOpeningPromptAsync();
-        Assert.Equal(site, session?.ProviderId);
-        Assert.Equal(["Opening message"], await page.Locator("user-query").AllTextContentsAsync());
-        Assert.False(await provider.IsNewChatReadyAsync(page));
-
-        var first = session;
-        chat.Reconfigure(options with { OpeningPrompt = "新的提示词" });
+        await chat.TryFinishOpeningAsync();
+        var project = Assert.IsType<ChatProject>(session?.Project);
+        Assert.Equal("LiveAI (Auto-managed)", project.Name);
+        Assert.Equal("https://chatgpt.com/g/g-p-id/project", page.Url);
+        Assert.Equal("First line\n下一行", await page.EvaluateAsync<string>("localStorage.saved"));
         await chat.BeginChatAsync(page, provider);
-        Assert.Null(session);
-        await page.Locator("a").EvaluateAsync("a => a.remove()");
-        await chat.TrySendOpeningPromptAsync();
-        Assert.NotNull(session);
-        Assert.NotEqual(first, session);
-        Assert.Equal(["新的提示词"], await page.Locator("user-query").AllTextContentsAsync());
+        await chat.TryFinishOpeningAsync();
+        Assert.Equal(project, session?.Project);
+        Assert.Equal("1", await page.EvaluateAsync<string>("localStorage.creates"));
+        Assert.Equal("1", await page.EvaluateAsync<string>("localStorage.writes"));
 
-        // Some providers only assign a conversation URL after the send has completed.
-        try
+        await page.GotoAsync("https://chatgpt.com/c/active");
+        await page.Locator("#prompt-textarea").FillAsync("draft");
+        foreach (var text in new[] { "Edited instructions", "" })
         {
-            await page.EvaluateAsync("url => history.replaceState(null, '', url)", oldChat);
-            await chat.TrySendOpeningPromptAsync();
-            var saved = new PromptHistory(historyPath);
-            Assert.True(saved.Contains(site + "/old", "新的提示词"));
-            Assert.False(saved.Contains(site + "/old", "Opening message"));
+            chat.Reconfigure(options with { ProjectInstructions = text });
+            Assert.Equal(project, await chat.SyncProjectAsync(page, project, background: true));
+            Assert.Equal(text, await page.EvaluateAsync<string>("localStorage.saved"));
+            Assert.Equal("draft", await page.Locator("#prompt-textarea").InnerTextAsync());
+            Assert.Equal("https://chatgpt.com/c/active", page.Url);
+            Assert.Single(page.Context.Pages);
         }
-        finally { File.Delete(historyPath); }
-
-        chat.Reconfigure(options with { OpeningPrompt = "", OpeningPromptName = "None" });
-        await chat.BeginChatAsync(page, provider);
-        await page.Locator("a").EvaluateAsync("a => a.remove()");
-        await chat.TrySendOpeningPromptAsync();
-        Assert.NotNull(session);
-        Assert.Equal(0, await page.Locator("user-query").CountAsync());
-        await page.EvaluateAsync("url => history.replaceState(null, '', url)", oldChat);
-        await chat.TrySendOpeningPromptAsync();
-        Assert.False(File.Exists(historyPath));
+        await page.EvaluateAsync("localStorage.project='Renamed by user'");
+        chat.Reconfigure(options);
+        Assert.Null(await chat.SyncProjectAsync(page, project, background: true));
+        Assert.Contains("Could not sync", chat.ProjectSyncStatus);
+        Assert.Equal("3", await page.EvaluateAsync<string>("localStorage.writes"));
+        Assert.Null(await page.EvaluateAsync<string?>("localStorage.sent"));
     }
 
     [Theory]
     [InlineData("chatgpt", "https://chatgpt.com/c/abc?model=test", "chatgpt/abc")]
-    [InlineData("gemini", "https://gemini.google.com/u/1/app/abc/#end", "gemini/abc")]
+    [InlineData("gemini", "https://gemini.google.com/u/1/app/abc/#end", null)]
     [InlineData("chatgpt", "https://chatgpt.com/g/g-p-42-example/c/abc", "chatgpt/abc")]
     [InlineData("chatgpt", "https://chatgpt.com/g/demo/c/abc", null)]
     [InlineData("chatgpt", "https://chatgpt.com/g/demo/project", null)]
@@ -256,11 +282,11 @@ public class PromptTests
         Assert.False(PromptHistory.Matches(history, "My prompt!"));
     }
 
-    [SkippableTheory]
-    [InlineData("chatgpt", "https://chatgpt.com/c/example")]
-    [InlineData("gemini", "https://gemini.google.com/app/example")]
-    public async Task RecentChatChecksHistoryAndSavedPromptsAcrossRestarts(string site, string url)
+    [SkippableFact]
+    public async Task RecentChatHidesLegacySetupAndNeverSendsInstructions()
     {
+        const string site = "chatgpt";
+        const string url = "https://chatgpt.com/c/example";
         Skip.IfNot(OperatingSystem.IsWindows());
         using var playwright = await Playwright.CreateAsync();
         await using var browser = await LaunchAsync(playwright);
@@ -295,7 +321,7 @@ public class PromptTests
                 """ }));
         try
         {
-            var first = new BrowserOptions(false, site, [], previous, new Dictionary<string, ModelChoice>(), OpeningPromptName: "Guide");
+            var first = new BrowserOptions(false, site, [], previous, new Dictionary<string, ModelChoice>());
             async Task<ChatSession> Open(BrowserOptions options)
             {
                 await using var chat = new ChatBrowser(options, promptHistoryPath: path);
@@ -307,21 +333,20 @@ public class PromptTests
                 var recent = Assert.Single(await chat.ListRecentChatsAsync(page, provider));
                 Assert.Equal("My chat", recent.Title);
                 Assert.True(recent.IsCurrent);
-                if (options.OpeningPrompt == "") Assert.DoesNotContain(options.OpeningPromptName, recent.PromptNames);
-                else Assert.Contains(options.OpeningPromptName, recent.PromptNames);
                 return Assert.IsType<ChatSession>(session);
             }
 
-            await Open(first with { OpeningPrompt = "", OpeningPromptName = "None" });
+            new PromptHistory(path).Remember("chatgpt/example", previous);
+            await Open(first with { ProjectInstructions = "" });
             Assert.Equal(0, await page.Locator("#sent").CountAsync());
             var loaded = await Open(first);
             Assert.Equal(["My question", "My answer"], loaded.History!.Select(m => m.Text));
             Assert.Equal(0, await page.Locator("#sent").CountAsync());
             previous = "Older messages no longer rendered";
-            await Open(first with { OpeningPromptName = "Renamed" });
+            await Open(first);
             Assert.Equal(0, await page.Locator("#sent").CountAsync());
-            await Open(first with { OpeningPrompt = "Edited instructions" });
-            Assert.Equal(["Edited instructions"], await page.Locator("#sent").AllTextContentsAsync());
+            await Open(first with { ProjectInstructions = "Edited instructions" });
+            Assert.Empty(await page.Locator("#sent").AllTextContentsAsync());
             await Open(first);
             Assert.Equal(0, await page.Locator("#sent").CountAsync());
             Assert.DoesNotContain("Edited instructions", File.ReadAllText(path));
@@ -370,7 +395,7 @@ public class PromptTests
         ChatSession? session = null;
         chat.SessionChanged += value => session = value;
         await chat.BeginChatAsync(page, provider, project);
-        await chat.TrySendOpeningPromptAsync();
+        await chat.TryFinishOpeningAsync();
         Assert.Equal(project.Id, page.Url);
         Assert.Equal(project, session?.Project);
     }
@@ -417,7 +442,7 @@ public class PromptTests
         }));
         await chat.SwitchProjectAsync(page, provider, null);
         Assert.Null(session);
-        await chat.TrySendOpeningPromptAsync();
+        await chat.TryFinishOpeningAsync();
         Assert.NotNull(session);
         Assert.NotEqual(previous, session.Id);
         Assert.Null(session.Project);

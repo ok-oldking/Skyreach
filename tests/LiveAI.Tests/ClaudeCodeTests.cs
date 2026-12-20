@@ -51,7 +51,7 @@ public sealed class ClaudeCodeTests : IDisposable
     {
         var cli = Create("one", "");
         var prompts = new PromptHistory(Path.Combine(_root.FullName, "test-prompts.json"));
-        prompts.Remember(cli.Id, "test prompt", "Default");
+        prompts.Remember(cli.Id, "test prompt");
         var sessions = new ClaudeSessions(_root.FullName, [], prompts);
         void Add(object row) => File.AppendAllText(cli.File, JsonSerializer.Serialize(row) + "\n");
         Add(new { type = "user", sessionId = cli.Id, message = new { content = "actual question" } });
@@ -157,11 +157,12 @@ public sealed class ClaudeCodeTests : IDisposable
         Assert.Equal(project, draft.Project);
         Assert.True(Directory.Exists(project.Id));
         Assert.Empty(calls);
-        backend.OpeningPrompt = new("none", "None", "");
+
         const string instructions = "Give one hint at a time. For now, reply Ready.";
-        backend.OpenProjectChat(draft.Id, project, new("guide", "Game guide", instructions));
+        backend.OpeningPrompt = instructions;
+        backend.OpenProjectChat(draft.Id, project);
         var next = await opened.Reader.ReadAsync(timeout.Token);
-        Assert.Equal("liveai-Game guide", next.Project!.Name);
+        Assert.Equal("LiveAI", next.Project!.Name);
         Assert.True(Directory.Exists(next.Project.Id));
         Assert.Empty(next.History!);
         // The CLI runs on the same worker as project requests.
@@ -172,12 +173,12 @@ public sealed class ClaudeCodeTests : IDisposable
         Assert.Equal(instructions, call.Request.Text);
         Assert.Empty(call.Request.Pictures);
         Assert.Empty(speech);
-        Assert.True(backend.OpeningPrompt.IsNone);
+        Assert.Equal(instructions, backend.OpeningPrompt);
 
-        backend.OpeningPrompt = new("hints", "无剧透提示", "Give hints only.");
+        backend.OpeningPrompt = "Give hints only.";
         backend.OpenChat(backend.ProviderId);
         var hints = await opened.Reader.ReadAsync(timeout.Token);
-        Assert.Equal("liveai-无剧透提示", hints.Project!.Name);
+        Assert.Equal("LiveAI", hints.Project!.Name);
         backend.RequestProjects(hints.Id);
         Assert.Equal(hints.Project, Assert.Single(await projects.Reader.ReadAsync(timeout.Token)));
         Assert.Equal(hints.Project.Id, calls.Last().Folder);
@@ -213,7 +214,7 @@ public sealed class ClaudeCodeTests : IDisposable
         backend.ResponseChanged += (_, reply) => replies.Add(reply);
         backend.Start();
         var draft = await sessions.Reader.ReadAsync(timeout.Token);
-        backend.OpeningPrompt = new("a", "Coach", "Give hints.");
+        backend.OpeningPrompt = "Give hints.";
         if (pickProject)
         {
             backend.SwitchProject(draft.Id, backend.LiveAIProject());
@@ -224,7 +225,7 @@ public sealed class ClaudeCodeTests : IDisposable
         Assert.Equal("", await done.Task.WaitAsync(timeout.Token));
         var started = pickProject ? draft : await sessions.Reader.ReadAsync(timeout.Token);
         Assert.Equal(draft.Id, started.Id);
-        Assert.Equal("liveai-Coach", started.Project!.Name);
+        Assert.Equal("LiveAI", started.Project!.Name);
         Assert.Equal(["Give hints.", "Question?"], calls.Select(c => c.Text));
         Assert.All(calls, call => Assert.Equal(started.Project.Id, call.Cwd));
         Assert.Equal(calls[0].Id, calls[1].Id);
@@ -232,33 +233,11 @@ public sealed class ClaudeCodeTests : IDisposable
     }
 
     [Fact]
-    public async Task PromptNamesStayWithinTheManagedDirectory()
-    {
-        await using var backend = new ClaudeCodeBackend();
-        var root = Path.GetDirectoryName(backend.LiveAIProject().Id);
-        var first = backend.LiveAIProject(new("a", "../Hints", "One"));
-        var second = backend.LiveAIProject(new("b", "..:Hints", "Two"));
-        var longName = backend.LiveAIProject(new("c", new string('x', 300), "Three"));
-        Assert.NotEqual(first.Id, second.Id);
-        foreach (var project in new[] { first, second, longName })
-        {
-            Assert.True(LocalProjects.IsManaged(project));
-            Assert.Equal(root, Path.GetDirectoryName(Path.GetFullPath(project.Id)));
-            Assert.StartsWith("liveai-", project.Name);
-            Assert.True(project.Name.Length < 100);
-        }
-    }
-
-    [Fact]
     public async Task RestoresAndSwitchesByIdAndRejectsStaleOrBusySendsWithoutStartingClaude()
     {
         var one = Create("one", "one");
         var two = Create("two", "two");
-        var settings = new AppSettings { DefaultProvider = ClaudeCodeBackend.Id, ClaudeCodeChat = one.Id, CodexChat = "separate" };
-        settings.Normalize();
-        Assert.Equal(ClaudeCodeBackend.Id, settings.DefaultProvider);
-        Assert.Equal("separate", settings.CodexChat);
-        await using var backend = new ClaudeCodeBackend(Sessions, () => "unused") { RestoreChat = settings.ClaudeCodeChat };
+        await using var backend = new ClaudeCodeBackend(Sessions, () => "unused") { RestoreChat = one.Id };
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var token = timeout.Token;
         var opened = Channel.CreateUnbounded<ChatSession>();

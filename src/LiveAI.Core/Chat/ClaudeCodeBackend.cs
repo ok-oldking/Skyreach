@@ -1,9 +1,9 @@
 using System.Threading.Channels;
-using LiveAI.Core.Configuration;
 using LiveAI.Core.Diagnostics;
 
 namespace LiveAI.Core.Chat;
 
+// TODO: Needs work before re-enabling. Implement and test managed project instructions first.
 /// <summary>Claude Code print mode shares local sessions with the Code tab without driving Desktop.</summary>
 public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelPicker
 {
@@ -36,7 +36,7 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelPicker
         (_sessions, _find, _run) = (sessions, find, run ?? ClaudeCli.RunAsync);
 
     public string ProviderId => Id;
-    public ChatPrompt? OpeningPrompt { get; set; }
+    public string? OpeningPrompt { get; set; }
     public string RestoreChat { get; set; } = "";
     public event Action<string>? ChatOpened;
     public event Action<string, bool>? LocalVoiceUpdated;
@@ -155,7 +155,7 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelPicker
         try
         {
             var chats = List().Where(s => project == null || SameFolder(project, s.Project))
-                .Select(s => new RecentChat(s.Title, s.Id, _sessions.Prompts?.Names(s.Id) ?? [], s.Id == _conversation,
+                .Select(s => new RecentChat(s.Title, s.Id, s.Id == _conversation,
                     $"Claude Code · {s.Project.Name}", Scope: s.Project)).ToList();
             RecentChatsLoaded?.Invoke(sessionId, chats, chats.Count == 0 ? "No recent chats" : "");
         }
@@ -190,27 +190,28 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelPicker
     public void OpenChat(string providerId)
     {
         var prompt = OpeningPrompt;
-        Enqueue(() => NewAsync(LocalProjects.HasInstructions(prompt) ? null : _project, prompt));
+        Enqueue(() => NewAsync(!string.IsNullOrWhiteSpace(prompt) ? null : _project, prompt));
     }
-    public void OpenProjectChat(string sessionId, ChatProject project) => OpenProjectChat(sessionId, project, OpeningPrompt);
+    public void OpenProjectChat(string sessionId, ChatProject project)
+    {
+        var prompt = OpeningPrompt;
+        Enqueue(() => sessionId == _sessionId ? NewAsync(project, prompt) : Task.CompletedTask);
+    }
 
-    public void OpenProjectChat(string sessionId, ChatProject project, ChatPrompt? openingPrompt) => Enqueue(() =>
-        sessionId == _sessionId ? NewAsync(project, openingPrompt) : Task.CompletedTask);
-
-    private async Task NewAsync(ChatProject? project, ChatPrompt? openingPrompt)
+    private async Task NewAsync(ChatProject? project, string? openingPrompt)
     {
         project = this.ForNewChat(project, openingPrompt);
         Open(null, project);
         _usePromptOnSend = false;
-        if (LocalProjects.HasInstructions(openingPrompt))
+        if (!string.IsNullOrWhiteSpace(openingPrompt))
             await SendOpeningAsync(project, openingPrompt, _shutdown.Token);
     }
 
-    private async Task SendOpeningAsync(ChatProject project, ChatPrompt prompt, CancellationToken token)
+    private async Task SendOpeningAsync(ChatProject project, string prompt, CancellationToken token)
     {
         StatusChanged?.Invoke("Sending the opening prompt…");
-        await RunMessageAsync(project, new ChatRequest(_sessionId!, prompt.Text, []), token);
-        _sessions.Prompts?.Remember(_conversation!, prompt.Text, prompt.Name);
+        await RunMessageAsync(project, new ChatRequest(_sessionId!, prompt, []), token);
+        _sessions.Prompts?.Remember(_conversation!, prompt);
         StatusChanged?.Invoke($"Claude Code · {project.Name}");
     }
 
@@ -249,7 +250,7 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelPicker
                 _project = this.ForNewChat(null, prompt);
                 SessionChanged?.Invoke(new ChatSession(request.SessionId, Id, [], $"Claude Code · {_project.Name}", Project: _project));
             }
-            if (_conversation == null && LocalProjects.HasInstructions(prompt)) await SendOpeningAsync(_project, prompt, token);
+            if (_conversation == null && !string.IsNullOrWhiteSpace(prompt)) await SendOpeningAsync(_project, prompt, token);
             _usePromptOnSend = false;
             await RunMessageAsync(_project, request, token, () =>
             {

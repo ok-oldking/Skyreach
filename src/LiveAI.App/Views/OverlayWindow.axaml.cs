@@ -75,8 +75,8 @@ public partial class OverlayWindow : Window
         Header.SizeChanged += (_, e) =>
         {
             var wide = e.NewSize.Width >= 490;
-            NewChatLabel.IsVisible = PromptIcon.IsVisible = ProjectIcon.IsVisible = ModelIcon.IsVisible = wide;
-            PromptButton.Padding = ProjectButton.Padding = ModelButton.Padding = new Thickness(wide ? 10 : 5, 0);
+            NewChatLabel.IsVisible = ProjectIcon.IsVisible = ModelIcon.IsVisible = wide;
+            ProjectButton.Padding = ModelButton.Padding = new Thickness(wide ? 10 : 5, 0);
         };
         Pet.PointerPressed += BeginDrag;
         Pet.PointerReleased += (_, _) => Pet.DragAnimation = null;
@@ -252,7 +252,7 @@ public partial class OverlayWindow : Window
 
     /// <summary>Keep the full view while a menu is open or a message is being written.</summary>
     private bool KeepFullView() =>
-        ModelMenu.IsOpen || RecentMenu.IsOpen || _promptMenu.IsOpen || _projectMenu.IsOpen || SourcePicker.IsDropDownOpen || ImageViewerWindow.IsOpen
+        ModelMenu.IsOpen || RecentMenu.IsOpen || _projectMenu.IsOpen || SourcePicker.IsDropDownOpen || ImageViewerWindow.IsOpen
         || _vm.ComposerText.Trim().Length > 0;
 
     private void SetView(bool expanded, bool content)
@@ -429,12 +429,6 @@ public partial class OverlayWindow : Window
         {
             var label = new StackPanel { MaxWidth = 310, Spacing = 2 };
             label.Children.Add(new TextBlock { Text = chat.Title, TextTrimming = Avalonia.Media.TextTrimming.CharacterEllipsis });
-            if (chat.PromptNames.Count > 0)
-                label.Children.Add(new TextBlock
-                {
-                    Text = T("Prompts used · {0}", string.Join(", ", chat.PromptNames)),
-                    FontSize = 11, Opacity = 0.75, TextTrimming = Avalonia.Media.TextTrimming.CharacterEllipsis,
-                });
             var item = new MenuItem { Header = label, ToggleType = MenuItemToggleType.Radio, IsChecked = chat.IsCurrent };
             ToolTip.SetTip(item, chat.Title);
             item.Click += (_, _) => _vm.OpenRecentChat(chat);

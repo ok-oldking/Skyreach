@@ -266,17 +266,8 @@
               </Button>
             </StackPanel>
           </Grid>
-          <Grid Grid.Row="1" ColumnDefinitions="1.1*,1.32*,0.9*" ColumnSpacing="6" Margin="0,0,0,4">
-            <Button Grid.Column="0" x:Name="PromptButton" Classes="chip" IsEnabled="{Binding CanNavigate}"
-                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="10,0"
-                    ToolTip.Tip="{Binding PromptLabel}" AutomationProperties.Name="{l:Tr 'Opening prompt'}">
-              <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
-                <PathIcon x:Name="PromptIcon" Data="{StaticResource IconSliders}" Width="12" Height="12" Foreground="{StaticResource AccentBrush}" />
-                <TextBlock Grid.Column="1" Text="{Binding PromptLabel}" TextTrimming="CharacterEllipsis" MaxLines="1" VerticalAlignment="Center" />
-                <PathIcon Grid.Column="2" Data="{StaticResource IconChevronDown}" Width="10" Height="10" Foreground="{StaticResource MutedTextBrush}" />
-              </Grid>
-            </Button>
-            <Button Grid.Column="1" x:Name="ProjectButton" Classes="chip" IsEnabled="{Binding CanNavigate}"
+          <Grid Grid.Row="1" ColumnDefinitions="1.32*,1*" ColumnSpacing="6" Margin="0,0,0,4">
+            <Button Grid.Column="0" x:Name="ProjectButton" Classes="chip" IsEnabled="{Binding CanNavigate}"
                     HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="10,0"
                     ToolTip.Tip="{Binding ProjectLabel}" AutomationProperties.Name="{l:Tr 'Project'}">
               <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
@@ -285,7 +276,7 @@
                 <PathIcon Grid.Column="2" Data="{StaticResource IconChevronDown}" Width="10" Height="10" Foreground="{StaticResource MutedTextBrush}" />
               </Grid>
             </Button>
-            <Button Grid.Column="2" x:Name="ModelButton" Classes="chip" IsEnabled="{Binding CanNavigate}"
+            <Button Grid.Column="1" x:Name="ModelButton" Classes="chip" IsEnabled="{Binding CanNavigate}"
                     HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="10,0"
                     ToolTip.Tip="{Binding ModelLabel}" AutomationProperties.Name="{l:Tr 'Model'}">
               <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
