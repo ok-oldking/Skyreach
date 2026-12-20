@@ -1,6 +1,6 @@
 namespace LiveAI.Core.Platform;
 
-/// <summary>Records from a microphone for local speech recognition.</summary>
+/// <summary>Records from a microphone for voice messages or local recognition.</summary>
 public interface IMicrophone
 {
     /// <summary>Names of the active input devices. Names, not indexes: indexes change when devices come and go.</summary>

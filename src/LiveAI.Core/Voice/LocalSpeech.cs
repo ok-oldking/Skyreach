@@ -93,10 +93,9 @@ public sealed class LocalSpeechRecognizer : IDisposable
     }
 }
 
-/// <summary>
-/// Hold-to-talk on this PC: record the microphone until stopped, then recognize the speech
-/// locally. Events are raised on worker threads.
-/// </summary>
+public sealed record DictationResult(bool Success, string Message, string Text = "", byte[]? OggOpus = null);
+
+/// <summary>Capture locally and use the input mode selected at the start of each recording.</summary>
 public sealed class LocalDictation
 {
     /// <summary>A little audio after the key is released, so the last word is not cut off.</summary>
@@ -104,7 +103,8 @@ public sealed class LocalDictation
 
     private readonly IMicrophone _microphone;
     private readonly LocalSpeechRecognizer _recognizer;
-    private IMicrophoneRecording? _recording;
+    private readonly Lock _gate = new();
+    private (IMicrophoneRecording Recording, string? Model)? _active;
     private int _session;
 
     public LocalDictation(IMicrophone microphone, LocalSpeechRecognizer recognizer)
@@ -114,7 +114,7 @@ public sealed class LocalDictation
     }
 
     public event Action<bool, string>? Started;            // success, message
-    public event Action<bool, string, string>? Finished;   // success, text, message
+    public event Action<DictationResult>? Finished;
 
     public IReadOnlyList<string> InputDevices()
     {
@@ -127,63 +127,82 @@ public sealed class LocalDictation
 
     public void Unload(string modelKey) => _recognizer.Unload(modelKey);
 
-    public void Start(string modelKey, string deviceName)
+    /// <param name="modelKey">Local model key, or null for direct Codex audio.</param>
+    public void Start(string? modelKey, string deviceName)
     {
-        var session = Interlocked.Increment(ref _session);
+        int session;
+        lock (_gate) session = ++_session;
         Task.Run(() =>
         {
             try
             {
-                var model = SpeechModels.Get(modelKey);
-                if (!SpeechModels.IsInstalled(model))
-                {
-                    Started?.Invoke(false, "Download the speech model in Settings, Recording first");
-                    return;
-                }
+                if (modelKey != null && !SpeechModels.IsInstalled(SpeechModels.Get(modelKey)))
+                    throw new FileNotFoundException("Download the speech model in Settings, Recording first");
                 var recording = _microphone.Start(deviceName);
-                if (session != Volatile.Read(ref _session)) { recording.Dispose(); return; }
-                _recording = recording;
-                Log.Info($"Local microphone ready model={model.Key} device={recording.DeviceName}");
-                Started?.Invoke(true, "The microphone is listening");
+                lock (_gate)
+                {
+                    if (session != _session) { recording.Dispose(); return; }
+                    _active = (recording, modelKey);
+                    Log.Info($"Microphone ready mode={modelKey ?? "codex"} device={recording.DeviceName}");
+                    Started?.Invoke(true, "The microphone is listening");
+                }
             }
             catch (Exception error)
             {
-                Log.Error("Could not start the microphone", error);
-                Started?.Invoke(false, $"Could not start the microphone: {error.Message}");
+                lock (_gate)
+                {
+                    if (session != _session) return;
+                    Log.Error("Could not start the microphone", error);
+                    Started?.Invoke(false, error is FileNotFoundException ? error.Message : $"Could not start the microphone: {error.Message}");
+                }
             }
         });
     }
 
-    /// <summary>Stop recording; recognize what was said unless <paramref name="cancel"/>.</summary>
-    public void Stop(string modelKey, bool cancel)
+    public void Stop(bool cancel)
     {
-        Interlocked.Increment(ref _session);
-        var recording = Interlocked.Exchange(ref _recording, null);
-        if (recording is null)
+        (IMicrophoneRecording Recording, string? Model)? active;
+        lock (_gate)
         {
-            if (cancel) Finished?.Invoke(true, "", "Dictation cancelled");
+            _session++;
+            active = _active;
+            _active = null;
+        }
+        var cancelled = new DictationResult(true, "Dictation cancelled");
+        if (active is not { } capture)
+        {
+            if (cancel) Finished?.Invoke(cancelled);
             return;
         }
         Task.Run(async () =>
         {
             try
             {
-                if (!cancel) await Task.Delay(ReleaseTail);
-                var samples = recording.Stop();
-                var peak = recording.Peak;
-                recording.Dispose();
-                if (cancel) { Finished?.Invoke(true, "", "Dictation cancelled"); return; }
-                if (samples.Length == 0) { Finished?.Invoke(false, "", "The microphone captured no audio"); return; }
+                float[] samples;
+                using (capture.Recording)
+                {
+                    if (!cancel) await Task.Delay(ReleaseTail);
+                    samples = capture.Recording.Stop();
+                }
+                if (cancel) { Finished?.Invoke(cancelled); return; }
+                if (samples.Length == 0) { Finished?.Invoke(new(false, "The microphone captured no audio")); return; }
+                if (capture.Model == null)
+                {
+                    var audio = VoiceMessage.Encode(samples);
+                    Finished?.Invoke(audio == null ? new(false, "The microphone was silent")
+                        : new(true, "Voice message", OggOpus: audio));
+                    return;
+                }
                 var started = Stopwatch.StartNew();
-                var text = _recognizer.Transcribe(modelKey, samples);
-                Log.Info($"Local dictation finished model={modelKey} chars={text.Length} peak={peak:F4} " +
+                var text = _recognizer.Transcribe(capture.Model, samples);
+                Log.Info($"Local dictation finished model={capture.Model} chars={text.Length} " +
                          $"duration_s={samples.Length / 16_000.0:F1} latency_ms={started.ElapsedMilliseconds}");
-                Finished?.Invoke(true, text, peak < 0.001f ? "The microphone was silent" : "Recognized");
+                Finished?.Invoke(new(true, "Recognized", text));
             }
             catch (Exception error)
             {
-                Log.Error("Local dictation failed", error);
-                Finished?.Invoke(false, "", $"Speech recognition failed: {error.Message}");
+                Log.Error("Voice input failed", error);
+                Finished?.Invoke(new(false, $"Speech recognition failed: {error.Message}"));
             }
         });
     }

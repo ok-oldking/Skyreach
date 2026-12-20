@@ -1,7 +1,13 @@
 namespace LiveAI.Core.Chat;
 
 /// <summary>Pictures are supplied at send time in display order.</summary>
-public sealed record ChatRequest(string SessionId, string Text, IReadOnlyList<byte[]> Pictures);
+public sealed record ChatRequest(string SessionId, string Text, IReadOnlyList<byte[]> Pictures, byte[]? OggOpus = null)
+{
+    public string DisplayText => OggOpus == null ? Text : VoicePrompt(Text);
+
+    internal static string VoicePrompt(string text) =>
+        Localization.Localizer.T("Voice message") + (text.Length == 0 ? "" : "\n" + text);
+}
 
 /// <summary>One active connection. Calls return immediately. Events may arrive on a worker thread.</summary>
 public interface IChatBackend : IAsyncDisposable
@@ -24,7 +30,7 @@ public interface IChatBackend : IAsyncDisposable
     event Action<bool, string>? ResponseFinished;
 }
 
-/// <summary>A native CLI provider with folder-scoped sessions and local speech recognition.</summary>
+/// <summary>A native CLI provider with folder-scoped sessions and voice input.</summary>
 public interface ILocalChatBackend : IChatBackend, IChatHistory
 {
     string ProviderId { get; }

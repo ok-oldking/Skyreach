@@ -302,6 +302,65 @@ public class CodexAppServerTests
         await chat.DisposeAsync();
     }
 
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public async Task QueuesDirectAudioOnlyForSupportedModelsAndRemovesTemporaryFiles(bool supported, bool refuse)
+    {
+        string? client = null;
+        string? path = null;
+        byte[]? audio = null;
+        var server = new Server((method, data) =>
+        {
+            switch (method)
+            {
+                case "model/list":
+                    return new { data = new[] { new { id = "gpt-test", inputModalities = supported ? new[] { "audio" } : ["text"] } } };
+                case "thread/read":
+                    return new { thread = Thread(client == null ? [] : [Turn("completed", "", client, "Done")]) };
+                case "thread/queue/add":
+                    path = data.Items("input").Single(i => i.Str("type") == "localAudio").Str("path");
+                    audio = File.ReadAllBytes(path);
+                    if (refuse) throw new CodexAppServerException("Queue refused", refused: true);
+                    return Queued(client = data.Str("clientUserMessageId"), data);
+                default: return null;
+            }
+        });
+        var (chat, session) = await ConnectAsync(server, "t1");
+        await using var cleanup = chat;
+        var done = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        chat.SendFinished += (ok, _, error) => { if (!ok) done.TrySetResult(error); };
+        chat.ResponseFinished += (ok, message) => done.TrySetResult(ok ? "Done" : message);
+        chat.RequestSend(new(session.Id, "", [[1, 2]], [3, 4, 5]));
+        var result = await done.Task.WaitAsync(Timeout);
+        if (!supported)
+        {
+            Assert.Contains("Sherpa", result);
+            Assert.False(server.Called("thread/queue/add"));
+            return;
+        }
+        Assert.Equal(refuse ? "Queue refused" : "Done", result);
+        Assert.Equal(new byte[] { 3, 4, 5 }, audio);
+        Assert.EndsWith(".ogg", path);
+        var input = Assert.Single(server.Calls, c => c.Method == "thread/queue/add").Params.Items("input").ToList();
+        Assert.Equal(["localAudio", "localImage"], input.Select(i => i.Str("type")));
+        Assert.All(input, i => Assert.False(File.Exists(i.Str("path"))));
+    }
+
+    [Fact]
+    public void SavedAudioOnlyTurnsKeepAUserBubbleWithoutExposingAudio()
+    {
+        var turn = Json(new { items = new[] { new { type = "userMessage", content = new[] { new { type = "audio", data = "private" } } } } });
+        var user = Assert.Single(CodexThreads.History([turn]));
+        Assert.True(user.IsUser);
+        Assert.Equal(new ChatRequest("s", "", [], [1]).DisplayText, user.Text);
+        Assert.DoesNotContain("private", user.Text);
+        var audio = Json(new { id = "voice", items = turn.Prop("items") });
+        Assert.Null(CodexThreads.FindTurn([audio], "missing", "", ""));
+        Assert.Equal(audio, CodexThreads.FindTurn([audio], "missing", "", "", hasAudio: true));
+    }
+
     private static object Running(object turn)
     {
         var json = JsonSerializer.SerializeToNode(turn)!.AsObject();

@@ -31,7 +31,7 @@ public sealed class AppHost : IAsyncDisposable
 
     private readonly LocalSpeechRecognizer _speechRecognizer = new();
 
-    /// <summary>Hold-to-talk recognized on this PC.</summary>
+    /// <summary>Hold-to-talk microphone capture.</summary>
     public LocalDictation Dictation { get; }
 
     /// <summary>The download source: the chosen one, or ModelScope for Chinese and Hugging Face otherwise.</summary>
@@ -46,7 +46,7 @@ public sealed class AppHost : IAsyncDisposable
     /// <summary>Load the speech model in the background so the first dictation is quick.</summary>
     public void PreloadSpeech()
     {
-        Dictation.Preload(Settings.SttModel);
+        if (Settings.SttBackend == "sherpa") Dictation.Preload(Settings.SttModel);
     }
 
     public PlatformServices Platform { get; }
@@ -159,6 +159,7 @@ public sealed class AppHost : IAsyncDisposable
         Voice.Dispose();
         KokoroDownload.Cancel();
         (_reader as IDisposable)?.Dispose();
+        Dictation.Stop(cancel: true);
         _speechRecognizer.Dispose();
         Store.SaveNow();
         await Chat.DisposeAsync();

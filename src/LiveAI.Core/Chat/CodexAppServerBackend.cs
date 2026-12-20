@@ -436,6 +436,16 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
         lock (_gate) _turn?.Cancel();
     }
 
+    private async Task<bool> SupportsAudioAsync(CancellationToken token)
+    {
+        var selected = _model;
+        if (selected.Length == 0)
+            selected = (await CallAsync("config/read", new { }, token)).Prop("config").Str("model");
+        var models = (await CallAsync("model/list", new { }, token)).Items("data");
+        var model = models.FirstOrDefault(m => selected.Length == 0 ? m.Bool("isDefault") : m.Str("id", m.Str("model")) == selected);
+        return model.Items("inputModalities").Any(value => value.GetString() == "audio");
+    }
+
     private async Task<TurnResult> SendAsync(ChatRequest request, CancellationToken token)
     {
         if (request.SessionId != _sessionId || _current is not { } conversation)
@@ -443,6 +453,8 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
         string threadId;
         try
         {
+            if (request.OggOpus != null && !await SupportsAudioAsync(token))
+                return new TurnResult(false, "Choose a Codex model with audio input or switch to Sherpa in Settings → Recording.");
             var tools = _access is { } grant && grant.Session == _sessionId && !grant.Host.Expiry.IsCancellationRequested
                 ? grant.Host : conversation.IsManaged ? await OutputHostAsync() : null;
             if (_attached != tools)
@@ -478,7 +490,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
         TurnResult turn;
         try
         {
-            turn = await RunTurnAsync(threadId, request.Text, request.Pictures, token);
+            turn = await RunTurnAsync(threadId, request.Text, request.Pictures, token, request.OggOpus);
             if (turn.Sent && turn.Error == null)
             {
                 _presentation?.Finish();
@@ -513,17 +525,15 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
 
     /// <summary>Queues a message and follows its reply, in Codex Desktop or in LiveAI's own app server.</summary>
     private async Task<TurnResult> RunTurnAsync(string threadId, string text, IReadOnlyList<byte[]> pictures,
-        CancellationToken token)
+        CancellationToken token, byte[]? oggOpus = null)
     {
-        using var images = new CodexImageFiles();
+        using var attachments = new CodexAttachments();
         var clientId = Guid.NewGuid().ToString();
         string? submission;
         string before;
         try
         {
-            await images.WriteAsync(pictures, token);
-            var input = new List<object> { new { type = "text", text } };
-            input.AddRange(images.Files.Select(path => (object)new { type = "localImage", path }));
+            var input = await attachments.InputAsync(text, pictures, oggOpus, token);
             before = (await ReadTurnsAsync(threadId, token)).FirstOrDefault().Str("id");
             // Adding or resuming can start this submission before either RPC returns.
             while (_events.Reader.TryRead(out _)) { }
@@ -565,7 +575,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
                     // Only fetch message content for new turns. A previous prompt may have identical text.
                     var count = turns.TakeWhile(t => t.Str("id") != before).Count();
                     var recent = _legacyHistory ? turns : await ReadTurnsAsync(threadId, token, "summary", limit: count);
-                    if (CodexThreads.FindTurn(recent, clientId, text, before) is { } found)
+                    if (CodexThreads.FindTurn(recent, clientId, text, before, oggOpus != null) is { } found)
                         return await FollowTurnAsync(threadId, found, token);
                     // Advance past unrelated submissions, but retry a turn whose input has not been saved.
                     if (recent.Count == count && recent.All(t => t.Items("items").Any(i => i.Str("type") == "userMessage")))
@@ -870,6 +880,8 @@ internal static class CodexThreads
             {
                 if (item.Str("type") != "userMessage") continue;
                 var text = UserText(item);
+                if (HasAudio(item))
+                    text = ChatRequest.VoicePrompt(text);
                 if (text.Length > 0) messages.Add(new ChatMessage("user", text));
             }
             var reply = CodexPresentation.SavedDisplay(turn) ?? ReplyText(turn);
@@ -877,6 +889,9 @@ internal static class CodexThreads
         }
         return messages;
     }
+
+    private static bool HasAudio(JsonElement item) =>
+        item.Items("content").Any(c => c.Str("type") is "audio" or "localAudio");
 
     public static string UserText(JsonElement item) =>
         string.Join("\n", item.Items("content").Where(c => c.Str("type") == "text").Select(c => c.Str("text"))).Trim();
@@ -887,7 +902,7 @@ internal static class CodexThreads
             .Select(i => i.Str("text").Trim()).Where(t => t.Length > 0));
 
     /// <summary>The turn that carries LiveAI's message: by its client ID, else a later turn with the same text.</summary>
-    public static JsonElement? FindTurn(IReadOnlyList<JsonElement> turns, string clientId, string text, string before)
+    public static JsonElement? FindTurn(IReadOnlyList<JsonElement> turns, string clientId, string text, string before, bool hasAudio = false)
     {
         foreach (var turn in turns)
             if (turn.Items("items").Any(i => i.Str("type") == "userMessage" && i.Str("clientId") == clientId))
@@ -895,7 +910,7 @@ internal static class CodexThreads
         var expected = text.ReplaceLineEndings("\n").Trim();
         foreach (var turn in turns.TakeWhile(t => t.Str("id") != before))
             if (turn.Items("items").Any(item => item.Str("type") == "userMessage" && item.Str("clientId").Length == 0 &&
-                    UserText(item).ReplaceLineEndings("\n") == expected))
+                    HasAudio(item) == hasAudio && UserText(item).ReplaceLineEndings("\n") == expected))
                 return turn;
         return null;
     }

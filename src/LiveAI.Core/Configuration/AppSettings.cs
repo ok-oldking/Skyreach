@@ -59,6 +59,8 @@ public sealed class AppSettings
     public string EffectivePlayingBackend(bool hasWindowsVoices) =>
         PlayingBackend == "windows" && !hasWindowsVoices ? "none" : PlayingBackend;
 
+    /// <summary>Send Ogg Opus directly to Codex, or transcribe locally with sherpa-onnx.</summary>
+    public string SttBackend { get; set; } = "codex";
     /// <summary>A key of <see cref="Voice.SpeechModels.All"/>; downloaded in Settings.</summary>
     public string SttModel { get; set; } = Voice.SpeechModels.XAsr;
     /// <summary>Where speech models download from; empty picks by language (ModelScope for Chinese).</summary>
@@ -92,6 +94,7 @@ public sealed class AppSettings
         MirrorCdk = (MirrorCdk ?? "").Trim();
         if (AudiocppGpuIndex < 0) AudiocppGpuIndex = 0;
         if (AudiocppSeed is < -1 or > int.MaxValue) AudiocppSeed = -1;
+        if (SttBackend is not ("codex" or "sherpa")) SttBackend = d.SttBackend;
         SttModel = Voice.SpeechModels.Migrate(SttModel ?? "");
         if (Voice.SpeechModelSource.All.All(s => s.Key != SttDownloadSource)) SttDownloadSource = "";
         SttInputDevice ??= "";

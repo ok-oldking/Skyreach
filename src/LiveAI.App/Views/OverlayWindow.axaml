@@ -419,6 +419,14 @@
             </StackPanel>
           </Border>
           <!-- Screenshots added with the shortcut, waiting to be sent; click one to view it. -->
+          <Button Classes="chip" HorizontalAlignment="Left" IsVisible="{Binding HasRecording}"
+                  Command="{Binding RemoveRecordingCommand}" ToolTip.Tip="{l:Tr 'Remove recording'}">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <PathIcon Data="{StaticResource IconMic}" Width="12" Height="12" />
+              <TextBlock Text="{l:Tr 'Voice message'}" />
+              <PathIcon Data="{StaticResource IconClose}" Width="9" Height="9" />
+            </StackPanel>
+          </Button>
           <c:PictureStrip Sources="{Binding PendingPictures}" HorizontalAlignment="Left"
                           RemoveCommand="{Binding RemovePendingPictureCommand}" />
           <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8" Margin="0,3"

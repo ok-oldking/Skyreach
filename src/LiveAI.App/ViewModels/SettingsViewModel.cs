@@ -100,6 +100,8 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     [ObservableProperty] private bool _captureCursor;
 
+    public bool UseDirectAudio { get => S.SttBackend == "codex"; set { if (value) SelectInput("codex"); } }
+    public bool UseSherpaInput { get => S.SttBackend == "sherpa"; set { if (value) SelectInput("sherpa"); } }
     [ObservableProperty] private Choice? _speechModel;
     [ObservableProperty] private Choice? _microphone;
     [ObservableProperty] private Choice? _speechSource;
@@ -389,6 +391,14 @@ public sealed partial class SettingsViewModel : ObservableObject
         if (value is not null && value.Value != _host.SpeechDownloadSource) Save(s => s.SttDownloadSource = value.Value);
     }
     partial void OnMicrophoneChanged(Choice? value) { if (value is not null) Save(s => s.SttInputDevice = value.Value); }
+    private void SelectInput(string backend)
+    {
+        if (_loading || backend == S.SttBackend) return;
+        Save(s => s.SttBackend = backend);
+        OnPropertyChanged(nameof(UseDirectAudio));
+        OnPropertyChanged(nameof(UseSherpaInput));
+    }
+
     private void SelectReader(string backend)
     {
         if (_loading || backend == _host.PlayingBackend) return;

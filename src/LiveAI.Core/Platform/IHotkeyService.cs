@@ -4,7 +4,7 @@ public enum HotkeyAction
 {
     /// <summary>Hold to dictate; release sends with a screenshot.</summary>
     HoldWithScreenshot,
-    /// <summary>Hold to dictate; release sends text only.</summary>
+    /// <summary>Hold to dictate; release sends without a screenshot.</summary>
     HoldWithoutScreenshot,
     /// <summary>Press to attach a screenshot to the next prompt.</summary>
     AddScreenshot,

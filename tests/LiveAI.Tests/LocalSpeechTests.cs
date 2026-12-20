@@ -1,3 +1,6 @@
+using Concentus;
+using Concentus.Oggfile;
+using LiveAI.Core.Platform;
 using LiveAI.Core.Configuration;
 using LiveAI.Core.Voice;
 
@@ -6,6 +9,97 @@ namespace LiveAI.Tests;
 public class LocalSpeechTests
 {
     private static readonly string Cache = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", ".cache"));
+
+    [Fact]
+    public void DirectAudioIsDefaultAndSherpaChoiceSurvivesReload()
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(path, "{}");
+            var store = new SettingsStore(path);
+            Assert.Equal("codex", store.Settings.SttBackend);
+            store.Settings.SttBackend = "sherpa";
+            store.SaveNow();
+            Assert.Equal("sherpa", new SettingsStore(path).Settings.SttBackend);
+        }
+        finally { File.Delete(path); }
+    }
+
+    private sealed class Microphone(float[] samples) : IMicrophone, IMicrophoneRecording
+    {
+        public string DeviceName => "Synthetic";
+        public float Peak => 0.5f;
+        public bool Disposed { get; private set; }
+        public IReadOnlyList<string> InputDevices() => [DeviceName];
+        public IMicrophoneRecording Start(string deviceName) => this;
+        public float[] Stop() => samples;
+        public void Dispose() => Disposed = true;
+    }
+
+    private static async Task<DictationResult> RecordAsync(float[] samples, bool cancel = false, string? model = null)
+    {
+        var microphone = new Microphone(samples);
+        using var recognizer = new LocalSpeechRecognizer();
+        var input = new LocalDictation(microphone, recognizer);
+        var started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finished = new TaskCompletionSource<DictationResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        input.Started += (ok, _) => started.SetResult(ok);
+        input.Finished += result => finished.SetResult(result);
+        input.Start(model, microphone.DeviceName);
+        Assert.True(await started.Task.WaitAsync(TimeSpan.FromSeconds(5)));
+        input.Stop(cancel);
+        var result = await finished.Task.WaitAsync(TimeSpan.FromSeconds(15));
+        Assert.True(microphone.Disposed);
+        return result;
+    }
+
+    [Fact]
+    public async Task DirectVoiceEncodesPlayableOggOpusAndTrimsOnlyQuietEdges()
+    {
+        var samples = new float[64_000];
+        for (var i = 16_000; i < 48_000; i++)
+            if (i < 28_000 || i >= 36_000) samples[i] = 0.5f * MathF.Sin(i * 0.12f);
+        var result = await RecordAsync(samples);
+        Assert.True(result.Success, result.Message);
+        Assert.Empty(result.Text);
+        var bytes = Assert.IsType<byte[]>(result.OggOpus);
+        Assert.True(bytes.AsSpan().StartsWith("OggS"u8));
+        Assert.True(bytes.AsSpan().IndexOf("OpusHead"u8) > 0);
+        Assert.InRange(bytes.Length, 500, 20_000);
+        using var decoder = OpusCodecFactory.CreateDecoder(16_000, 1);
+        var stream = new OpusOggReadStream(decoder, new MemoryStream(bytes));
+        var decoded = new List<short>();
+        while (stream.HasNextPacket && stream.DecodeNextPacket() is { } packet) decoded.AddRange(packet);
+        Assert.True(string.IsNullOrEmpty(stream.LastError), stream.LastError);
+        stream.Close();
+        Assert.InRange(decoded.Count, 36_000, 38_000);
+        Assert.Contains(decoded.Take(10_000), s => s > 1000);
+        Assert.Contains(decoded.TakeLast(10_000), s => s > 1000);
+    }
+
+    [Fact]
+    public async Task SilenceAndCancellationProduceNoAttachment()
+    {
+        var silence = await RecordAsync(new float[16_000]);
+        Assert.False(silence.Success);
+        Assert.Null(silence.OggOpus);
+        var cancelled = await RecordAsync([0.5f, 0.4f], cancel: true);
+        Assert.Null(cancelled.OggOpus);
+        Assert.Empty(cancelled.Text);
+    }
+
+    [SkippableFact]
+    public async Task SherpaModeProducesTextOnly()
+    {
+        var sample = Path.Combine(Cache, "speech-samples", "en.wav");
+        SpeechModels.Root = Path.Combine(Cache, "models");
+        Skip.If(!File.Exists(sample) || !SpeechModels.IsInstalled(SpeechModels.Get(SpeechModels.XAsr)));
+        var result = await RecordAsync(ReadWav(sample), model: SpeechModels.XAsr);
+        Assert.True(result.Success, result.Message);
+        Assert.NotEmpty(result.Text);
+        Assert.Null(result.OggOpus);
+    }
 
     [Fact]
     public void EveryModelListsCheckedFilesAndAHuggingFaceRepo()

@@ -19,8 +19,22 @@ While a reply is in progress, type a follow-up to switch **Stop** to **Send**.
 Press **Enter** or click **Send** to interrupt the reply and send the new message in the
 same chat. The partial reply stays in the overlay. Clear the text to bring **Stop** back.
 
-In **Settings → Recording**, choose a model and click **Download** once. A check mark
-means the model is installed. You only need one.
+### Voice input
+
+**Direct audio to Codex** is the default in **Settings → Recording**. LiveAI trims quiet
+edges and sends the recording to the model as an Ogg Opus attachment (16 kHz mono,
+24 kbps target). Use a Codex model that supports audio. The model answers the spoken
+request in the same turn. The overlay labels it **Voice message**. Codex can keep
+the audio in chat history. LiveAI removes its temporary attachment after the turn.
+
+Hold a shortcut to send on release. To prepare a draft, click the microphone to
+start and click again to stop. Add text or screenshots and press **Send**, or
+remove the recording by clicking its **×**.
+
+To keep microphone audio on this PC, select **Local transcription with Sherpa-ONNX**.
+Choose a speech model and click **Download** once. A check mark means the model
+is installed. LiveAI sends the transcript and any selected screenshots to Codex.
+Switching to Sherpa discards any unsent audio draft.
 
 | Dictation | Model | Download |
 | --- | --- | ---: |
@@ -62,8 +76,7 @@ a conversation from another folder.
 
 When upgrading from ChatGPT Web, LiveAI keeps your prompt and learned preferences
 and starts with a blank Codex draft. Existing Web conversations remain in ChatGPT.
-LiveAI leaves browser profiles untouched. To use voice input, download a local speech
-model in **Settings → Recording**.
+LiveAI leaves browser profiles untouched.
 
 ### Proactive assistance in Codex
 
@@ -185,7 +198,7 @@ change is needed. If the bundled executable is unavailable, LiveAI looks for
 1. Sign in to Codex. If needed, choose **Settings → Chat → Reconnect**.
 2. Choose **New chat** in the overlay, or click the conversation name
    to reopen a chat. LiveAI loads the last 10 turns of a chat.
-3. Type a prompt or hold a talk shortcut. Speech is always recognized on this PC.
+3. Type a prompt or hold a talk shortcut. Check **Settings → Recording** to choose how speech is sent.
    Add screenshots with the camera button or **Right Shift**; typed prompts capture nothing automatically.
 4. **Model** in the overlay applies to new chats and to messages LiveAI answers itself.
 
@@ -317,7 +330,7 @@ src/
   LiveAI.Core               net10.0, no OS-specific code
     Chat/                   Agent interfaces, Codex app server and MCP tools
     Updates/                In-app update: GitHub and Mirror酱 sources, range reads, applying
-    Voice/                  sherpa-onnx recognition and synthesis, audio.cpp server, streaming LocalVoice
+    Voice/                  Ogg Opus encoding, sherpa-onnx recognition and synthesis, audio.cpp server, streaming LocalVoice
     Configuration/          AppSettings (same snake_case keys as the Python config.json)
     Localization/           English source strings, Simplified Chinese catalog
     Pets/                   Codex-format pets (pet.json + 1536-px sprite sheet)
@@ -345,7 +358,7 @@ are polled on their own thread.
 | `IScreenCapture` | GDI `BitBlt` / `PrintWindow` with the cursor drawn in, scaled to 1920 px, lossless WebP via SkiaSharp |
 | `IAudioOutput` | WASAPI through NAudio |
 | `ISystemVoice` | Windows.Media.SpeechSynthesis |
-| `IMicrophone` | Local microphone input for sherpa-onnx |
+| `IMicrophone` | 16 kHz mono capture for direct audio or local transcription |
 | `IDesktopIntegration` | Focus restore, capture exclusion, elevation check, Codex discovery, Run key |
 
 ### Adding macOS or Linux

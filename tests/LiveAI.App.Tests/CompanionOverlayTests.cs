@@ -36,6 +36,29 @@ public class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) : IClass
         public IReadOnlyList<CaptureSource> ListSources(IReadOnlySet<nint> excluded) => [Window];
     }
 
+    private sealed class Hotkeys : IHotkeyService
+    {
+        public event Action<HotkeyAction>? Pressed;
+        public event Action<HotkeyAction>? Released;
+        public void Press() => Pressed?.Invoke(HotkeyAction.HoldWithoutScreenshot);
+        public void Release() => Released?.Invoke(HotkeyAction.HoldWithoutScreenshot);
+        public void Start() { }
+        public void Stop() { }
+        public void SetBindings(IReadOnlyDictionary<HotkeyAction, string> bindings) { }
+        public bool IsValidKey(string keyName) => true;
+        public void Dispose() { }
+    }
+
+    private sealed class SyntheticMicrophone : IMicrophone, IMicrophoneRecording
+    {
+        public string DeviceName => "Synthetic";
+        public float Peak => 0.25f;
+        public IReadOnlyList<string> InputDevices() => [DeviceName];
+        public IMicrophoneRecording Start(string deviceName) => this;
+        public float[] Stop() => Enumerable.Range(0, 16_000).Select(i => 0.25f * MathF.Sin(0.15f * i)).ToArray();
+        public void Dispose() { }
+    }
+
     private Task Run(Func<AppHost, OverlayViewModel, Synthetic, Task> test) =>
         desktop.Session.Dispatch(async () =>
         {
@@ -51,7 +74,7 @@ public class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) : IClass
                 store.Settings.CheckUpdates = false;
                 store.Settings.PlayingBackend = "none";
                 var fixture = new Synthetic();
-                await using var host = new AppHost(WindowsDesktop.CreateServices() with { Capture = fixture }, store);
+                await using var host = new AppHost(WindowsDesktop.CreateServices() with { Capture = fixture, Microphone = new SyntheticMicrophone(), Hotkeys = new Hotkeys() }, store);
                 var vm = new OverlayViewModel(host)
                 {
                     Session = new ChatSession("s", CodexAppServerBackend.Id, IsManaged: true),
@@ -67,6 +90,66 @@ public class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) : IClass
             }
             return true;
         }, CancellationToken.None);
+
+    [Fact]
+    public Task HoldSendsAudioOnReleaseAndPreservesTypedDraft() => Run(async (host, vm, _) =>
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        var keys = Assert.IsType<Hotkeys>(host.Platform.Hotkeys);
+        vm.ComposerText = "Unsent draft";
+        keys.Press();
+        while (!vm.IsListening) await Task.Delay(10, timeout.Token);
+        await Task.Delay(550);
+        Assert.False(vm.IsReplyPending);
+        keys.Release();
+        while (!vm.IsReplyPending) await Task.Delay(10, timeout.Token);
+        Assert.Equal("Voice message", vm.Prompt);
+        Assert.Empty(vm.PromptPictures);
+        Assert.Equal("Unsent draft", vm.ComposerText);
+    });
+
+    [Fact]
+    public Task RecordingCanBeRemovedSentOrDiscardedBySwitchingToSherpa() => Run(async (host, vm, _) =>
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        async Task Record()
+        {
+            vm.ToggleDictationCommand.Execute(null);
+            while (!vm.IsListening) await Task.Delay(10, timeout.Token);
+            vm.ToggleDictationCommand.Execute(null);
+            var keys = Assert.IsType<Hotkeys>(host.Platform.Hotkeys);
+            keys.Press();
+            keys.Release();
+            while (vm.IsDictating) await Task.Delay(10, timeout.Token);
+            Assert.True(vm.HasRecording, vm.Status);
+            Assert.True(vm.PendingAudio.AsSpan().StartsWith("OggS"u8));
+            Assert.False(vm.IsReplyPending);
+            Assert.True(vm.SendCommand.CanExecute(null));
+        }
+
+        await Record();
+        vm.RemoveRecordingCommand.Execute(null);
+        Assert.False(vm.SendCommand.CanExecute(null));
+        await Record();
+        var settings = new SettingsViewModel(host);
+        try
+        {
+            Assert.True(settings.UseDirectAudio);
+            settings.UseSherpaInput = true;
+            Assert.Equal("sherpa", host.Settings.SttBackend);
+            while (vm.HasRecording) await Task.Delay(10, timeout.Token);
+            settings.UseDirectAudio = true;
+            Assert.Equal("codex", host.Settings.SttBackend);
+        }
+        finally { settings.Detach(); }
+
+        await Record();
+        // The backend worker is deliberately not started in this offline fixture.
+        await vm.SendCommand.ExecuteAsync(null);
+        Assert.True(vm.IsReplyPending);
+        Assert.Equal("Voice message", vm.Prompt);
+        Assert.False(vm.HasRecording);
+    });
 
     [Fact]
     public Task ToolsRequireReviewAndSharedWindow() => Run(async (host, vm, fixture) =>

@@ -296,9 +296,26 @@
             <TextBlock Classes="pageTitle" Text="{l:Tr 'Recording'}" />
             <Border Classes="card">
               <StackPanel Spacing="6">
+                <TextBlock Classes="cardTitle" Text="{l:Tr 'Voice input'}" />
+                <RadioButton GroupName="recording" IsChecked="{Binding UseDirectAudio}"
+                             Content="{l:Tr 'Direct audio to Codex (default)'}" />
+                <TextBlock Classes="caption" TextWrapping="Wrap" Margin="28,0,0,6"
+                           Text="{l:Tr 'Sends your recording to the model as Ogg Opus. Requires a Codex model with audio input.'}" />
+                <RadioButton GroupName="recording" IsChecked="{Binding UseSherpaInput}"
+                             Content="{l:Tr 'Local transcription with Sherpa-ONNX'}" />
+                <TextBlock Classes="caption" TextWrapping="Wrap" Margin="28,0,0,6"
+                           Text="{l:Tr 'Transcribes on this PC and sends the text to Codex. Requires a downloaded speech model.'}" />
+                <Grid ColumnDefinitions="140,*">
+                  <TextBlock Classes="label" Text="{l:Tr 'Microphone'}" />
+                  <ComboBox AutomationProperties.Name="{l:Tr 'Microphone'}" Grid.Column="1" Margin="0,4" HorizontalAlignment="Stretch"
+                            ItemsSource="{Binding Microphones}" SelectedItem="{Binding Microphone}" />
+                </Grid>
+              </StackPanel>
+            </Border>
+            <Border Classes="card" IsVisible="{Binding UseSherpaInput}">
+              <StackPanel Spacing="6">
                 <TextBlock Classes="cardTitle" Text="{l:Tr 'Recognize speech on this PC'}" />
-                <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Fast and private: a speech model is downloaded once, then everything runs offline.'}" />
-                <Grid ColumnDefinitions="140,*" RowDefinitions="Auto,Auto,Auto,Auto" Margin="0,0,0,4">
+                <Grid ColumnDefinitions="140,*" RowDefinitions="Auto,Auto,Auto" Margin="0,0,0,4">
                   <TextBlock Grid.Row="0" Classes="label" Text="{l:Tr 'Speech model'}" />
                   <ComboBox AutomationProperties.Name="{l:Tr 'Speech model'}" Grid.Row="0" Grid.Column="1" Margin="0,4" HorizontalAlignment="Stretch"
                             ItemsSource="{Binding SpeechModelChoices}" SelectedItem="{Binding SpeechModel}" />
@@ -318,9 +335,6 @@
                   <TextBlock Grid.Row="2" Classes="label" Text="{l:Tr 'Download from'}" />
                   <ComboBox AutomationProperties.Name="{l:Tr 'Download from'}" Grid.Row="2" Grid.Column="1" Margin="0,4" HorizontalAlignment="Stretch"
                             ItemsSource="{Binding SpeechSources}" SelectedItem="{Binding SpeechSource}" />
-                  <TextBlock Grid.Row="3" Classes="label" Text="{l:Tr 'Microphone'}" />
-                  <ComboBox AutomationProperties.Name="{l:Tr 'Microphone'}" Grid.Row="3" Grid.Column="1" Margin="0,4" HorizontalAlignment="Stretch"
-                            ItemsSource="{Binding Microphones}" SelectedItem="{Binding Microphone}" />
                 </Grid>
               </StackPanel>
             </Border>

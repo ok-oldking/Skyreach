@@ -90,10 +90,12 @@ rejected queued submissions. Both transcripts matched the spoken words. The dire
 attachment took 5.4 seconds and the MCP request took 8.6 seconds in this single
 comparison. Both test chats were archived. These are end-to-end sample timings.
 
-For push-to-talk, prefer attaching the recording to the queued message when the
-selected model advertises audio. That avoids a second model step to request the
-recording. Sending a clip shares the original audio with the service. LiveAI still
-uses local dictation and sends text. The experiment does not change that setting.
+LiveAI now uses direct audio by default. It trims quiet edges and attaches a
+16 kHz mono Ogg Opus recording to the queue as a localAudio item. The selected
+model must advertise audio input. Codex sends audio to the service and can save
+it in the conversation. The LiveAI MCP server offers no microphone access.
+Settings → Recording also offers Sherpa-ONNX for local transcription. In that
+mode only the text and optional screenshots go to Codex.
 
 ## Repeat the tests
 

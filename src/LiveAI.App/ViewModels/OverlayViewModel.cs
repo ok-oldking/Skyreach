@@ -7,6 +7,7 @@ using LiveAI.Core.Chat;
 using LiveAI.Core.Configuration;
 using LiveAI.Core.Diagnostics;
 using LiveAI.Core.Platform;
+using LiveAI.Core.Voice;
 using static LiveAI.Core.Localization.Localizer;
 
 namespace LiveAI.App.ViewModels;
@@ -31,11 +32,21 @@ public sealed partial class OverlayViewModel : ObservableObject
     // Dictation
     private string? _dictationTabId;
     private bool _dictationHeld;
+    private bool _directAudio;
+    private ChatRequest? _sendingVoice;
+    [ObservableProperty] [NotifyCanExecuteChangedFor(nameof(SendCommand))]
+    [NotifyPropertyChangedFor(nameof(HasRecording), nameof(ShowStop))]
+    private byte[]? _pendingAudio;
+    public bool HasRecording => PendingAudio != null;
+
+    [RelayCommand]
+    private void RemoveRecording() => PendingAudio = null;
+
     private bool _sendOnFinish;
     private bool _includeScreenshot;
     private DateTime _pressedAt;
-    private CancellationTokenSource? _startCancel;
-    // The screenshot taken at the press waits here until the text is sent.
+    private bool _startingMicrophone;
+    // The screenshot taken at the press waits here until the message is sent.
     private byte[]? _dictationScreenshot;
     private bool _readLocalReply;
     // Backends serialize turns. Ignore the interrupted turn's remaining events until
@@ -69,12 +80,18 @@ public sealed partial class OverlayViewModel : ObservableObject
         ModelLabel = T("Model");
         WireChat(host.Chat);
         WireVoice();
-        host.Closing += StopWatching;
+        host.Closing += () =>
+        {
+            StopWatching();
+            ResetDictation();
+            PendingAudio = null;
+        };
         host.Platform.Hotkeys.Pressed += action => Dispatcher.UIThread.Post(() => OnHotkeyPressed(action));
         host.Platform.Hotkeys.Released += action => Dispatcher.UIThread.Post(() => OnHotkeyReleased(action));
         Instance.LanguageChanged += () => Dispatcher.UIThread.Post(RefreshLocalizedText);
         host.Store.Changed += () => Dispatcher.UIThread.Post(() =>
         {
+            if (Settings.SttBackend != "codex") PendingAudio = null;
             OnPropertyChanged(nameof(CanSpeakAlerts));
             OnPropertyChanged(nameof(PetPath));
             OnPropertyChanged(nameof(PetIdleMode));
@@ -126,7 +143,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsBusy), nameof(ShowStop))] private bool _isReplyPending;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsBusy), nameof(ShowStop), nameof(Caption), nameof(HasReplyText))] private bool _isReading;
     [ObservableProperty] private double _readingProgress;
-    [ObservableProperty]
+    [ObservableProperty] [NotifyCanExecuteChangedFor(nameof(SendCommand))]
     [NotifyPropertyChangedFor(nameof(IsListening), nameof(IsDictating), nameof(ShowStop), nameof(ComposerHint), nameof(ShowComposer))]
     private DictationPhase _dictation;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasAttachments), nameof(AttachmentLabel))] private int _attachedCount;
@@ -160,7 +177,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     public int PetIdleSeconds => Settings.PetIdleSeconds;
 
     public bool IsBusy => IsReplyPending || IsReading;
-    public bool ShowStop => IsBusy && !IsDictating && string.IsNullOrWhiteSpace(ComposerText);
+    public bool ShowStop => IsBusy && !IsDictating && !HasRecording && string.IsNullOrWhiteSpace(ComposerText);
     public bool IsListening => Dictation == DictationPhase.Listening;
     public bool IsDictating => Dictation != DictationPhase.Idle;
     public bool HasAttachments => AttachedCount > 0;
@@ -174,7 +191,10 @@ public sealed partial class OverlayViewModel : ObservableObject
     public string ComposerHint => Dictation switch
     {
         DictationPhase.Starting => T("Starting the microphone…"),
+        DictationPhase.Listening when !_sendOnFinish => T("Recording… click to stop"),
+        DictationPhase.Listening when _directAudio => T("Recording… release to send audio"),
         DictationPhase.Listening => T("Listening… release to send"),
+        DictationPhase.Finishing when _directAudio => T("Preparing audio…"),
         DictationPhase.Finishing => T("Transcribing…"),
         DictationPhase.Cancelling => T("Cancelling…"),
         _ => T("Ask anything · hold {0} to talk", Settings.HotkeyHoldWithoutScreenshot),
@@ -283,11 +303,15 @@ public sealed partial class OverlayViewModel : ObservableObject
         chat.OpeningFailed += message => Post(() => ShowError(message));
         chat.SendFinished += (success, text, message) => Post(() =>
         {
+            var voice = _sendingVoice;
+            _sendingVoice = null;
             if (_stopping)
             {
                 if (!success) FinishInterruption();
                 return;
             }
+            if (!success && voice != null && voice.SessionId == Session?.Id && Settings.SttBackend == "codex")
+                PendingAudio ??= voice.OggOpus;
             if (!success && ComposerText.Length == 0) ComposerText = text;
             OnSendFinished(success, message);
         });
@@ -349,7 +373,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     {
         static void Post(Action action) => Dispatcher.UIThread.Post(action);
         _host.Dictation.Started += (success, message) => Post(() => OnDictationStarted(success, message));
-        _host.Dictation.Finished += (success, text, message) => Post(() => OnDictationFinished(success, text, message));
+        _host.Dictation.Finished += result => Post(() => OnDictationFinished(result));
         _host.Voice.Started += _ => Post(() =>
         {
             if (!_host.Voice.IsPlaying) return;
@@ -450,6 +474,8 @@ public sealed partial class OverlayViewModel : ObservableObject
     {
         _stopping = false;
         FollowUp = null;
+        PendingAudio = null;
+        _sendingVoice = null;
         History.Clear();
         Prompt = "";
         PromptPictures = [];
@@ -568,6 +594,8 @@ public sealed partial class OverlayViewModel : ObservableObject
 
     private void OnHotkeyPressed(HotkeyAction action)
     {
+        // A click recording stays a draft even if the talk shortcut is pressed.
+        if (IsDictating && !_sendOnFinish && action != HotkeyAction.AddScreenshot) return;
         switch (action)
         {
             case HotkeyAction.HoldWithScreenshot: _ = StartDictationAsync(sendOnFinish: true, includeScreenshot: true); break;
@@ -578,7 +606,7 @@ public sealed partial class OverlayViewModel : ObservableObject
 
     private void OnHotkeyReleased(HotkeyAction action)
     {
-        if (action is HotkeyAction.HoldWithScreenshot or HotkeyAction.HoldWithoutScreenshot) FinishDictation();
+        if (_sendOnFinish && action is (HotkeyAction.HoldWithScreenshot or HotkeyAction.HoldWithoutScreenshot)) FinishDictation();
     }
 
     private void CheckElevatedForeground()
@@ -614,7 +642,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     // ------------------------------------------------------------------
     // Dictation (hold to talk)
 
-    /// <summary>The microphone button: click to start, click again to send.</summary>
+    /// <summary>Click twice to record a draft, then send it from the composer.</summary>
     [RelayCommand]
     private void ToggleDictation()
     {
@@ -622,17 +650,10 @@ public sealed partial class OverlayViewModel : ObservableObject
         {
             // A click has no hold, so the short-press cancel does not apply.
             _ = StartDictationAsync(sendOnFinish: false, includeScreenshot: false, initialHeld: TimeSpan.FromSeconds(1));
-            _dictationHeld = false;
-            _clickDictation = true;
         }
         else
-        {
-            _clickDictation = false;
             FinishDictation();
-        }
     }
-
-    private bool _clickDictation;
 
     private async Task StartDictationAsync(bool sendOnFinish, bool includeScreenshot, TimeSpan initialHeld = default)
     {
@@ -640,8 +661,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         _sendOnFinish = sendOnFinish;
         _includeScreenshot = includeScreenshot;
         if (includeScreenshot) SelectWholeScreenIfNone();
-        _dictationHeld = true;
-        _clickDictation = false;
+        _dictationHeld = sendOnFinish;
         _pressedAt = DateTime.UtcNow - initialHeld;
         if (Dictation != DictationPhase.Idle) return;
         RevealRequested?.Invoke();
@@ -651,8 +671,15 @@ public sealed partial class OverlayViewModel : ObservableObject
             ShowError("Wait for the chat to be ready");
             return;
         }
+        if (HasRecording)
+        {
+            _dictationHeld = false;
+            ShowError("Send or remove the current recording first.");
+            return;
+        }
+        _directAudio = Settings.SttBackend == "codex";
         _dictationTabId = tab.Id;
-        _startCancel = null;
+        _startingMicrophone = false;
         _dictationScreenshot = null;
         Dictation = DictationPhase.Starting;
         SetStatus(T("Starting the microphone…"));
@@ -670,7 +697,7 @@ public sealed partial class OverlayViewModel : ObservableObject
             }
         }
         if (Dictation != DictationPhase.Starting || _dictationTabId != tab.Id) return;
-        if (!_dictationHeld && !_clickDictation)
+        if (!_dictationHeld && _sendOnFinish)
         {
             // Released while the screenshot was being taken.
             Dictation = DictationPhase.Idle;
@@ -679,10 +706,8 @@ public sealed partial class OverlayViewModel : ObservableObject
             return;
         }
         _dictationScreenshot = screenshot;
-        var cancel = new CancellationTokenSource();
-        cancel.Token.Register(() => _host.Dictation.Stop(_host.Settings.SttModel, cancel: true));
-        _startCancel = cancel;
-        _host.Dictation.Start(_host.Settings.SttModel, _host.Settings.SttInputDevice);
+        _startingMicrophone = true;
+        _host.Dictation.Start(_directAudio ? null : Settings.SttModel, Settings.SttInputDevice);
     }
 
     private void FinishDictation()
@@ -691,12 +716,9 @@ public sealed partial class OverlayViewModel : ObservableObject
         if (_dictationTabId is null || Dictation == DictationPhase.Idle) return;
         if (Dictation == DictationPhase.Starting)
         {
-            if (_clickDictation) return;
-            // Without a token the screenshot is still being taken; StartDictationAsync
-            // sees the release and resets itself.
-            if (_startCancel is not { } cancel) return;
-            Dictation = DictationPhase.Cancelling;
-            cancel.Cancel();
+            // During screenshot capture StartDictationAsync handles early release.
+            if (!_startingMicrophone) return;
+            CancelDictation(T("Dictation cancelled"));
             return;
         }
         if (Dictation != DictationPhase.Listening) return;
@@ -706,31 +728,25 @@ public sealed partial class OverlayViewModel : ObservableObject
             return;
         }
         Dictation = DictationPhase.Finishing;
-        SetStatus(T("Transcribing…"));
-        _host.Dictation.Stop(_host.Settings.SttModel, cancel: false);
+        SetStatus(ComposerHint);
+        _host.Dictation.Stop(cancel: false);
     }
 
     private void CancelDictation(string message)
     {
         Dictation = DictationPhase.Cancelling;
         SetStatus(message);
-        _host.Dictation.Stop(_host.Settings.SttModel, cancel: true);
+        _host.Dictation.Stop(cancel: true);
     }
 
     private void OnDictationStarted(bool success, string message)
     {
+        if (Dictation != DictationPhase.Starting || _dictationTabId is null) return;
         if (success)
         {
-            if (Dictation == DictationPhase.Cancelling && _dictationTabId is not null)
-            {
-                // Listening began just before the release cancelled it.
-                _host.Dictation.Stop(_host.Settings.SttModel, cancel: true);
-                return;
-            }
-            if (Dictation != DictationPhase.Starting || _dictationTabId is null) return;
             Dictation = DictationPhase.Listening;
-            _startCancel = null;
-            if (!_dictationHeld && !_clickDictation)
+            _startingMicrophone = false;
+            if (!_dictationHeld && _sendOnFinish)
             {
                 CancelDictation(T("Dictation was too short; cancelling…"));
                 return;
@@ -742,8 +758,10 @@ public sealed partial class OverlayViewModel : ObservableObject
         ShowError(message);
     }
 
-    private void OnDictationFinished(bool success, string text, string message)
+    private void OnDictationFinished(DictationResult result)
     {
+        if (_dictationTabId == null) return;
+        var (success, message, text, audio) = result;
         var wasCancelled = Dictation == DictationPhase.Cancelling || _dictationTabId != Session?.Id;
         var restart = _dictationHeld;
         var heldFor = DateTime.UtcNow - _pressedAt;
@@ -753,6 +771,23 @@ public sealed partial class OverlayViewModel : ObservableObject
         {
             _dictationHeld = false;
             ShowError(message);
+            return;
+        }
+
+        if (restart)
+        {
+            _ = StartDictationAsync(_sendOnFinish, _includeScreenshot, heldFor);
+            return;
+        }
+        if (audio != null)
+        {
+            if (wasCancelled || Settings.SttBackend != "codex") SetStatus(T("Dictation cancelled"));
+            else if (_sendOnFinish) _ = SendAsync("", fromDictation: true, pendingScreenshot, audio);
+            else
+            {
+                SetStatus("");
+                PendingAudio = audio;
+            }
             return;
         }
 
@@ -767,18 +802,16 @@ public sealed partial class OverlayViewModel : ObservableObject
             SetStatus(recognized.Length > 0 ? T(message) : T("Nothing was heard"));
         }
 
-        if (_sendOnFinish && !wasCancelled && !restart && effectiveLength >= MinVoiceSendCharacters)
+        if (_sendOnFinish && !wasCancelled && effectiveLength >= MinVoiceSendCharacters)
             _ = SendAsync(recognized, fromDictation: true, pendingScreenshot);
-        else if (!restart) AutoHideRequested?.Invoke(6_000);
-
-        if (restart) _ = StartDictationAsync(_sendOnFinish, _includeScreenshot, heldFor);
+        else AutoHideRequested?.Invoke(6_000);
     }
 
     private void ResetDictation()
     {
         Dictation = DictationPhase.Idle;
         _dictationTabId = null;
-        _startCancel = null;
+        _startingMicrophone = false;
         _dictationScreenshot = null;
     }
 
@@ -863,18 +896,18 @@ public sealed partial class OverlayViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(CanSend))]
     private async Task Send()
     {
-        await SendAsync(ComposerText, fromDictation: false);
+        await SendAsync(ComposerText, fromDictation: false, audio: PendingAudio);
         RestoreFocusRequested?.Invoke();
     }
 
-    private bool CanSend() => Session is not null && FollowUp == null
-        && !string.IsNullOrWhiteSpace(ComposerText);
+    private bool CanSend() => Session is not null && FollowUp == null && !IsDictating
+        && (HasRecording || !string.IsNullOrWhiteSpace(ComposerText));
 
-    private async Task SendAsync(string text, bool fromDictation, byte[]? takenScreenshot = null)
+    private async Task SendAsync(string text, bool fromDictation, byte[]? takenScreenshot = null, byte[]? audio = null)
     {
         text = text.Trim();
         if (Session is not { } tab) { ShowError("Wait for the chat to be ready"); return; }
-        if (text.Length == 0) return;
+        if (text.Length == 0 && audio == null) return;
 
         byte[]? screenshot = takenScreenshot;
         var withAdded = HasAddedScreenshots(tab.Id);
@@ -896,9 +929,11 @@ public sealed partial class OverlayViewModel : ObservableObject
         var pictures = new List<byte[]>();
         if (withAdded) pictures.AddRange(_addedPictures);
         if (screenshot is not null) pictures.Add(screenshot);
-        var request = new ChatRequest(tab.Id, text, pictures);
+        if (audio != null && Settings.SttBackend != "codex") return;
+        var request = new ChatRequest(tab.Id, text, pictures, audio);
         ForgetAddedScreenshots();
-        ComposerText = "";
+        if (!fromDictation) PendingAudio = null;
+        if (!fromDictation || audio == null) ComposerText = "";
         StopPlayback(announce: false);
         if (IsReplyPending)
         {
@@ -914,8 +949,8 @@ public sealed partial class OverlayViewModel : ObservableObject
         CompanionOpen = false;
         InterruptObservation();
         ArchiveCurrentExchange();
-        if (ConversationTitle == T("New conversation")) ConversationTitle = request.Text.ReplaceLineEndings(" ");
-        Prompt = request.Text;
+        if (ConversationTitle == T("New conversation")) ConversationTitle = request.DisplayText.ReplaceLineEndings(" ");
+        Prompt = request.DisplayText;
         PromptPictures = request.Pictures.Select(DataUrl).ToList();
         ChatNotice = SpokenText = "";
         ReplyText = "";
@@ -926,6 +961,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         SetStatus("");
         // Checking the audio.cpp installation walks the filesystem. Do it once per reply.
         _readLocalReply = _host.UsesLocalVoice;
+        _sendingVoice = request.OggOpus == null ? null : request;
         _host.Chat.RequestSend(request);
     }
 
@@ -974,7 +1010,8 @@ public sealed partial class OverlayViewModel : ObservableObject
         if (FollowUp is { } pending)
         {
             FollowUp = null;
-            ComposerText = pending.Text;
+            if (Settings.SttBackend == "codex") PendingAudio ??= pending.OggOpus;
+            if (pending.Text.Length > 0) ComposerText = pending.Text;
             if (pending.Pictures.Count > 0 && !HasAddedScreenshots(pending.SessionId))
             {
                 _addedScreenshotTabId = pending.SessionId;
@@ -1002,7 +1039,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         _stopping = false;
         var request = FollowUp;
         FollowUp = null;
-        if (request != null && request.SessionId == Session?.Id)
+        if (request != null && request.SessionId == Session?.Id && (request.OggOpus == null || Settings.SttBackend == "codex"))
             StartReply(request);
         else OnResponseFinished(false, "Stopped");
     }
