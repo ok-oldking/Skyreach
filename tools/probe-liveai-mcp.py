@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import queue
+import re
 import secrets
 import struct
 import subprocess
@@ -254,19 +255,108 @@ def probe(host, folder, rpc, receive, live):
     observe(start([]), changed, "BLUE", "ORANGE")
 
 
+class AudioFixture(Fixture):
+    tools = {"get_recording": "Return the synthetic spoken message as a WAV clip."}
+
+    def call(self, name, args):
+        if name != "get_recording" or args or not self.server.active:
+            return {"isError": True, "content": [{"type": "text", "text": "Unavailable"}]}
+        return {"content": [{"type": "audio", "mimeType": "audio/wav", "data": self.server.wav}]}
+
+
+def probe_audio(host, folder, rpc, receive):
+    # The expected words stay out of the Codex prompt, tool metadata and file name.
+    color = secrets.choice(["purple", "orange", "silver", "yellow"])
+    object_name = secrets.choice(["bicycle", "tractor", "ladder", "suitcase"])
+    place = secrets.choice(["fountain", "library", "castle", "garden"])
+    phrase = f"The {color} {object_name} is beside the {place}."
+    path = Path(folder, "clip.wav")
+    synthesize = """
+        $ErrorActionPreference = 'Stop'
+        Add-Type -AssemblyName System.Speech
+        $voice = New-Object System.Speech.Synthesis.SpeechSynthesizer
+        try {
+            $voice.SelectVoiceByHints('NotSet', 'NotSet', 0, [cultureinfo]'en-US')
+            $format = New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(16000, 'Sixteen', 'Mono')
+            $voice.SetOutputToWaveFile($env:LIVEAI_WAV, $format)
+            $voice.Speak($env:LIVEAI_PHRASE)
+        } finally { $voice.Dispose() }
+    """
+    subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", synthesize], check=True,
+                   env={**os.environ, "LIVEAI_WAV": str(path), "LIVEAI_PHRASE": phrase})
+    clip = path.read_bytes()
+    path.unlink()  # The MCP round has no file to read from disk.
+    host.wav = base64.b64encode(clip).decode("ascii")
+    models = rpc("model/list")["data"]
+    model = next((m["id"] for m in models if "audio" in m.get("inputModalities", [])), None)
+    if not model:
+        raise RuntimeError("No available Codex model advertises audio input")
+    print(f"Testing {model} with {len(clip)} bytes of synthetic speech")
+    defaults = rpc("config/read")["config"].get("mcp_servers", {})
+    for mode in ["MCP", "localAudio"]:
+        servers = {name: {"enabled": False} for name in defaults}
+        config = {"features.apps": False, "features.shell_tool": False, "web_search": "disabled",
+                  "memories.use_memories": False, "memories.generate_memories": False, "mcp_servers": servers}
+        prompt = "Transcribe the audio verbatim. Return only the words spoken. If unavailable, return NO_AUDIO."
+        if mode == "MCP":
+            servers["liveai_probe"] = {
+                "url": f"http://127.0.0.1:{host.server_port}/mcp", "bearer_token_env_var": "LIVEAI_PROBE_KEY",
+                "enabled_tools": ["get_recording"], "tools": {"get_recording": {"approval_mode": "approve"}},
+            }
+            prompt = "First call get_recording once. " + prompt
+        thread = rpc("thread/start", cwd=folder, ephemeral=True, model=model, sandbox="read-only",
+                     approvalPolicy="never", config=config,
+                     developerInstructions="Use only the provided audio. No commands or other tools.")["thread"]
+        assert thread["ephemeral"]
+        inputs = [{"type": "text", "text": prompt}]
+        if mode == "localAudio":
+            path.write_bytes(clip)
+            inputs.append({"type": "localAudio", "path": str(path)})
+        started = time.monotonic()
+        turn = rpc("turn/start", threadId=thread["id"], input=inputs, effort="low")["turn"]
+        transcript, received = "", False
+        while True:
+            msg = receive(started + 90)
+            p = msg.get("params", {})
+            if p.get("threadId") != thread["id"]:
+                continue
+            if msg.get("method") == "item/completed" and p.get("turnId") == turn["id"]:
+                item = p["item"]
+                if item["type"] == "mcpToolCall":
+                    assert mode == "MCP" and item["server"] == "liveai_probe" and item["tool"] == "get_recording"
+                    assert item["status"] == "completed"
+                    block, = item["result"]["content"]
+                    assert block["type"] == "audio" and base64.b64decode(block["data"]) == clip
+                    received = True
+                if item["type"] == "agentMessage" and item.get("phase") != "commentary":
+                    transcript = item["text"]
+            if msg.get("method") == "turn/completed" and p["turn"]["id"] == turn["id"]:
+                assert p["turn"]["status"] == "completed", p["turn"]["status"]
+                break
+        assert received == (mode == "MCP")
+        assert re.findall("[a-z]+", transcript.lower()) == re.findall("[a-z]+", phrase.lower()), (phrase, transcript[:180])
+        print(f"PASS  {mode} {time.monotonic() - started:.1f}s  {transcript}")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exe", type=Path, help="Path to the Codex executable bundled with Desktop")
-    parser.add_argument("--live", action="store_true", help="Also send four synthetic model turns using signed-in Codex")
+    checks = parser.add_mutually_exclusive_group()
+    checks.add_argument("--audio", action="store_true", help="Test synthetic speech via MCP and localAudio in two live Windows turns")
+    checks.add_argument("--live", action="store_true", help="Also send four synthetic model turns using signed-in Codex")
     args = parser.parse_args()
     if not __debug__:
         parser.error("Assertions are required. Run without Python optimization.")
-    with tempfile.TemporaryDirectory(prefix="LiveAI-probe-") as root, ThreadingHTTPServer(("127.0.0.1", 0), Fixture) as server:
+    handler = AudioFixture if args.audio else Fixture
+    with tempfile.TemporaryDirectory(prefix="LiveAI-probe-") as root, ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
         server.active, server.token, server.word = True, secrets.token_urlsafe(), "PINE"
         server.events = queue.Queue()
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
             with app_server(args.exe.resolve(strict=True), root, server.token) as client:
-                probe(server, root, *client, args.live)
+                if args.audio:
+                    probe_audio(server, root, *client)
+                else:
+                    probe(server, root, *client, args.live)
         finally:
             server.shutdown()

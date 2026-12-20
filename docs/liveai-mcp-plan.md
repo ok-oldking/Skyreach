@@ -77,14 +77,35 @@ These small synthetic trials establish compatibility. They do not estimate accur
 
 Before enabling real observation, test window changes, occlusion, minimized windows, lock, interrupted turns, malicious on-screen instructions, duplicate events and speech cancellation. Measure delay, false alerts and usage over a longer synthetic session. Keep real-screen observation off until the user starts it.
 
+## Audio input experiment
+
+The bundled Windows Codex app server (0.179.0-alpha.5.1) reported audio input for
+`gpt-6.3-astra`. The model transcribed a 16 kHz mono PCM WAV supplied by an MCP
+tool and the same clip as a `localAudio` attachment. The tool returned an MCP
+`audio` block with `mimeType` set to `audio/wav` and base64 data. The expected
+words were absent from the prompt and tool metadata.
+
+A separate queue test used two disposable saved chats because ephemeral threads
+rejected queued submissions. Both transcripts matched the spoken words. The direct
+attachment took 5.4 seconds and the MCP request took 8.6 seconds in this single
+comparison. Both test chats were archived. These are end-to-end sample timings.
+
+For push-to-talk, prefer attaching the recording to the queued message when the
+selected model advertises audio. That avoids a second model step to request the
+recording. Sending a clip shares the original audio with the service. LiveAI still
+uses local dictation and sends text. The experiment does not change that setting.
+
 ## Repeat the tests
 
 From the repo root with Python 3.10+ and Codex Desktop installed, run the following in PowerShell. The first probe starts the installed app server and calls the mock tools without submitting model turns. The optional second command also submits four synthetic image turns using the signed-in Codex account.
+The optional `--audio` probe uses an installed English Windows voice to generate a
+random phrase, then submits two ephemeral model turns. It never opens the microphone.
 
 ```powershell
 $exe = Join-Path (Get-AppxPackage OpenAI.Codex).InstallLocation 'app/resources/codex.exe'
 python tools/probe-liveai-mcp.py "$exe"
 python tools/probe-liveai-mcp.py "$exe" --live
+python tools/probe-liveai-mcp.py "$exe" --audio
 
 dotnet test tests/LiveAI.Tests -c Release --filter "FullyQualifiedName~CodexAppServerTests|FullyQualifiedName~PreferenceTests|FullyQualifiedName~PromptTests|FullyQualifiedName~CodexReplyTests"
 ```
