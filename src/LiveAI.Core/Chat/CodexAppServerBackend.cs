@@ -52,7 +52,6 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
     private CodexMcpHost? _attached;
     private CodexMcpHost? _outputHost;
     private CodexPresentation? _presentation;
-    private string _desktopReply = "";
     // The native final answer can differ from both display_message and the speak script.
     public event Action<CodexReadTarget>? DesktopReplyReady;
     public bool EnablePresentation { get; init; }
@@ -492,7 +491,6 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
             return new TurnResult(false, ErrorText(error));
         }
         TurnResult turn;
-        _desktopReply = "";
         try
         {
             turn = await RunTurnAsync(threadId, request.Text, request.Pictures, token, request.OggOpus);
@@ -526,13 +524,14 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
         if (turn.Error == null && DesktopReplyReady is { } ready)
         {
             // Match the visible native answer, including link labels. Only local voices use the speech script.
-            var target = CodexReply.Format(new ChatMessage("assistant", _desktopReply)).Text;
+            var target = CodexReply.Format(new ChatMessage("assistant", turn.DesktopReply)).Text;
             ready(new CodexReadTarget(threadId, _current?.Title ?? "", target, _current?.Project?.Name));
         }
         return turn;
     }
 
-    private sealed record TurnResult(bool Sent, string? Error);
+    // Desktop attaches Read Aloud to the last answer, while the overlay can also show progress.
+    private sealed record TurnResult(bool Sent, string? Error, string DesktopReply = "");
 
     /// <summary>Queues a message and follows its reply, in Codex Desktop or in LiveAI's own app server.</summary>
     private async Task<TurnResult> RunTurnAsync(string threadId, string text, IReadOnlyList<byte[]> pictures,
@@ -707,7 +706,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
                         turnId = eventTurn;
                         _ownTurn = (threadId, turnId);
                         break;
-                    case "item/started" when _presentation != null && data.Prop("item").Str("phase") == "commentary":
+                    case "item/started" when data.Prop("item").Str("phase") == "commentary":
                         commentary.Add(data.Prop("item").Str("id"));
                         break;
                     case "item/completed" when data.Prop("item").Str("type") == "mcpToolCall":
@@ -715,7 +714,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
                         break;
                     case "item/agentMessage/delta":
                         var item = data.Str("itemId");
-                        if (completed.Contains(item) || commentary.Contains(item)) break;
+                        if (completed.Contains(item) || (_presentation != null && commentary.Contains(item))) break;
                         if (!replies.ContainsKey(item)) order.Add(item);
                         replies[item] = replies.GetValueOrDefault(item, "") + data.Str("delta");
                         Publish(string.Join("\n\n", order.Select(id => replies[id])), streaming: true);
@@ -723,7 +722,8 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
                     case "item/completed" when data.Prop("item").Str("type") == "agentMessage":
                         var done = data.Prop("item");
                         if (!completed.Add(done.Str("id"))) break;
-                        if (_presentation != null && done.Str("phase") == "commentary")
+                        if (done.Str("phase") == "commentary") commentary.Add(done.Str("id"));
+                        if (_presentation != null && commentary.Contains(done.Str("id")))
                         {
                             replies.Remove(done.Str("id"));
                             order.Remove(done.Str("id"));
@@ -735,7 +735,8 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
                         break;
                     case "turn/completed":
                         _ownTurn = null;
-                        return new TurnResult(true, CodexThreads.TurnError(data.Prop("turn")));
+                        var answer = order.LastOrDefault(id => !commentary.Contains(id) && !string.IsNullOrWhiteSpace(replies[id]));
+                        return new TurnResult(true, CodexThreads.TurnError(data.Prop("turn")), answer == null ? "" : replies[answer]);
                 }
             }
         }
@@ -752,7 +753,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
 
     // Summaries omit commentary. Read persisted items once, then ask only for additions.
     private async Task<string> AppendRepliesAsync(string threadId, string turnId, string lastItem,
-        Dictionary<string, string> replies, CancellationToken token)
+        Dictionary<string, JsonElement> replies, CancellationToken token)
     {
         object? cursor = lastItem.Length == 0 ? null : new { type = "item", itemId = lastItem };
         do
@@ -763,9 +764,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
                 var item = entry.Prop("item");
                 lastItem = item.Str("id");
                 _presentation?.Receive(item);
-                if (item.Str("type") == "agentMessage" && (_presentation == null || item.Str("phase") != "commentary")
-                    && item.Str("text").Trim() is { Length: > 0 } text)
-                    replies[lastItem] = text;
+                if (item.Str("type") == "agentMessage") replies[lastItem] = item;
             }
             cursor = page.Str("nextCursor") is { Length: > 0 } next ? next : null;
         } while (cursor != null);
@@ -775,7 +774,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
     private async Task<TurnResult> FollowTurnAsync(string threadId, JsonElement turn, CancellationToken token)
     {
         var turnId = turn.Str("id");
-        var replies = new Dictionary<string, string>();
+        var replies = new Dictionary<string, JsonElement>();
         // Skip the prompt and its images, already received in the summary.
         var lastItem = turn.Items("items").FirstOrDefault(i => i.Str("type") == "userMessage").Str("id");
         var useItems = !_legacyHistory;
@@ -803,13 +802,18 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
             }
             if (!useItems && _presentation != null)
                 foreach (var item in turn.Items("items")) _presentation.Receive(item);
-            var reply = useItems ? string.Join("\n\n", replies.Values) : CodexThreads.ReplyText(turn, includeProgress: _presentation == null);
+            var messages = useItems ? replies.Values : turn.Items("items");
+            var reply = string.Join("\n\n", CodexThreads.ReplyParts(messages, includeProgress: _presentation == null));
             if (reply != shown)
             {
                 shown = reply;
                 Publish(reply);
             }
-            if (!CodexThreads.IsRunning(turn)) return new TurnResult(true, CodexThreads.TurnError(turn));
+            if (!CodexThreads.IsRunning(turn))
+            {
+                var answer = CodexThreads.ReplyParts(messages, includeProgress: false).LastOrDefault();
+                return new TurnResult(true, CodexThreads.TurnError(turn), answer ?? "");
+            }
             if (DateTime.UtcNow >= deadline) return new TurnResult(true, "The Codex reply timed out.");
             await Task.Delay(useItems ? PollInterval : PollInterval * 2, token);
             var recent = await ReadTurnsAsync(threadId, token, useItems ? "notLoaded" : "full", throughId: turnId);
@@ -819,7 +823,6 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
 
     private void Publish(string markdown, bool streaming = false)
     {
-        _desktopReply = markdown;
         if (markdown.Length == 0) return;
         if (_presentation != null) _presentation.Update(markdown);
         else if (_reply != null) Display(_reply.Update(markdown, streaming));
@@ -910,8 +913,11 @@ internal static class CodexThreads
 
     /// <summary>All of the turn's messages to the user, including progress notes.</summary>
     public static string ReplyText(JsonElement turn, bool includeProgress = true) =>
-        string.Join("\n\n", turn.Items("items").Where(i => i.Str("type") == "agentMessage" && (includeProgress || i.Str("phase") != "commentary"))
-            .Select(i => i.Str("text").Trim()).Where(t => t.Length > 0));
+        string.Join("\n\n", ReplyParts(turn.Items("items"), includeProgress));
+
+    public static IEnumerable<string> ReplyParts(IEnumerable<JsonElement> items, bool includeProgress) =>
+        items.Where(i => i.Str("type") == "agentMessage" && (includeProgress || i.Str("phase") != "commentary"))
+            .Select(i => i.Str("text").Trim()).Where(t => t.Length > 0);
 
     /// <summary>The turn that carries LiveAI's message: by its client ID, else a later turn with the same text.</summary>
     public static JsonElement? FindTurn(IReadOnlyList<JsonElement> turns, string clientId, string text, string before, bool hasAudio = false)

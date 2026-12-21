@@ -417,6 +417,56 @@ public class CodexAppServerTests
     private static object Queued(string clientId, JsonElement data) =>
         new { queuedSubmission = new { id = "q1", clientUserMessageId = clientId, input = data.Prop("input") } };
 
+    [Theory]
+    [InlineData("stream")]
+    [InlineData("pages")]
+    [InlineData("history")]
+    public async Task ReadAloudMatchesOnlyTheFinalMessageEvenWhenChatDisplaysProgress(string source)
+    {
+        var progress = new { id = "a", type = "agentMessage", phase = "commentary", text = "Checking." };
+        var answer = new { id = "b", type = "agentMessage", phase = "final_answer", text = "**Done.** [Guide](https://example.org)" };
+        object[] turns = [];
+        Server? server = null;
+        server = new Server((method, data) =>
+        {
+            switch (method)
+            {
+                case "thread/read": return new { thread = Thread(turns) };
+                case "thread/turns/list" when source != "history": return new { data = turns };
+                case "thread/queue/add":
+                    var clientId = data.Str("clientUserMessageId");
+                    if (source != "stream")
+                    {
+                        var user = Json(Turn("completed", "Hi", clientId)).Items("items").First();
+                        turns = [new { id = "turn", status = "completed", items = new object[] { user, progress, answer } }];
+                    }
+                    return Queued(clientId, data);
+                case "thread/items/list": return new { data = new[] { progress, answer }.Select(item => new { item }) };
+                case "thread/queue/list": return new { data = new[] { new { id = "q1" } } };
+                case "thread/queue/start":
+                    server!.Notify("item/started", new { threadId = "t1", turnId = "turn", item = progress });
+                    server.Notify("item/completed", new { threadId = "t1", turnId = "turn", item = progress });
+                    server.Notify("item/completed", new { threadId = "t1", turnId = "turn", item = answer });
+                    server.Notify("turn/completed", new { threadId = "t1", turn = new { id = "turn", status = "completed" } });
+                    return new { turn = new { id = "turn" } };
+                default: return null;
+            }
+        });
+        var (chat, session) = await ConnectAsync(server, "t1");
+        await using var cleanup = chat;
+        var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var desktop = new List<CodexReadTarget>();
+        var visible = "";
+        chat.DesktopReplyReady += desktop.Add;
+        chat.ResponseChanged += (_, text) => visible = text;
+        chat.ResponseFinished += (ok, _) => done.TrySetResult(ok);
+        chat.RequestSend(new(session.Id, "Hi", []));
+        Assert.True(await done.Task.WaitAsync(Timeout));
+        Assert.Contains("Checking.", visible);
+        Assert.Contains("Done. Guide", visible);
+        Assert.Equal("Done. Guide", Assert.Single(desktop).Reply);
+    }
+
     [Fact]
     public async Task PollsTurnStatusAndStreamsOnlyNewDesktopItems()
     {
