@@ -23,6 +23,7 @@ public class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) : IClass
     {
         public readonly CaptureSource Window = new("test", CaptureKind.Window, "Synthetic", 1);
         public CaptureSource? Foreground;
+        public CaptureSource? Screen;
         public int Count;
         public bool Available(CaptureSource source) => source == Window;
         public WindowFrame CaptureIsolated(CaptureSource source)
@@ -43,7 +44,7 @@ public class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) : IClass
         }
 
         public CaptureSource? ForegroundSource(IReadOnlySet<nint> excluded) => Foreground;
-        public IReadOnlyList<CaptureSource> ListSources(IReadOnlySet<nint> excluded) => [Window];
+        public IReadOnlyList<CaptureSource> ListSources(IReadOnlySet<nint> excluded) => Screen == null ? [Window] : [Screen, Window];
     }
 
     private sealed class Hotkeys : IHotkeyService
@@ -665,6 +666,25 @@ public class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) : IClass
         await Until(() => vm.Prompt.Length > 0);
         Assert.Empty(vm.PromptPictures);
         Assert.Null(fixture.Shot);
+    });
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public Task TheScreenshotShortcutTakesTheWholeScreenWhenNoneIsSelected(bool none) => Run(async (host, vm, fixture) =>
+    {
+        fixture.Screen = new CaptureSource("display:1", CaptureKind.Display, "Whole screen", 2);
+        vm.RefreshCaptureSources();
+        vm.SelectedCaptureSource = vm.CaptureSources.First(s => none ? s.Key == "none" : s == fixture.Window);
+        var chosen = vm.SelectedCaptureSource;
+        ((Hotkeys)host.Platform.Hotkeys).Tap(HotkeyAction.HoldWithScreenshot);
+        await Until(() => fixture.Shot != null);
+        Assert.Equal(none ? "display:1" : fixture.Window.Key, fixture.Shot!.Key);
+        // Free mic uses the same picker, so one message does not change it.
+        Assert.Equal(chosen, vm.SelectedCaptureSource);
+        Assert.Equal(chosen!.Key, host.Settings.CaptureSource);
+        await Until(() => vm.IsListening);
+        host.Dictation.Stop(cancel: true);
     });
 
     [Fact]

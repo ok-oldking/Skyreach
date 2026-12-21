@@ -700,14 +700,14 @@ public sealed partial class OverlayViewModel : ObservableObject
     public Func<IReadOnlySet<nint>> OwnWindows { get; set; } = () => new HashSet<nint>();
 
     /// <summary>
-    /// The screenshot shortcut always sends a screenshot: with "No screenshot" picked (or nothing),
-    /// it switches the picker to the whole screen.
+    /// The screenshot shortcut always sends a screenshot: with "No screenshot" picked (or nothing), it takes the
+    /// whole screen. The picker stays as it is, because free mic uses it too.
     /// </summary>
-    private void SelectWholeScreenIfNone()
+    private CaptureSource? ShortcutSource()
     {
-        if (ScreenshotSource is not null) return;
+        if (ScreenshotSource is { } chosen) return chosen;
         if (CaptureSources.Count <= 1) RefreshCaptureSources();
-        if (CaptureSources.FirstOrDefault(s => s.Kind == CaptureKind.Display) is { } screen) SelectedCaptureSource = screen;
+        return CaptureSources.FirstOrDefault(s => s is { Kind: CaptureKind.Display, Key: not NoScreenshotKey });
     }
 
     private CaptureSource? ScreenshotSource =>
@@ -810,7 +810,6 @@ public sealed partial class OverlayViewModel : ObservableObject
         StopPlayback(announce: false);
         _sendOnFinish = sendOnFinish;
         _includeScreenshot = includeScreenshot;
-        if (includeScreenshot) SelectWholeScreenIfNone();
         _dictationHeld = sendOnFinish;
         _pressedAt = DateTime.UtcNow - initialHeld;
         if (Dictation != DictationPhase.Idle) return;
@@ -836,8 +835,8 @@ public sealed partial class OverlayViewModel : ObservableObject
 
         byte[]? screenshot = null;
         // Screenshots added with the shortcut are sent instead of a new one.
-        if (includeScreenshot && !HasAddedScreenshots(tab.Id) && ScreenshotSource is { } source
-            && SelectedChatAccepts(Capability.ImageUpload))
+        if (includeScreenshot && !HasAddedScreenshots(tab.Id) && SelectedChatAccepts(Capability.ImageUpload)
+            && ShortcutSource() is { } source)
         {
             try { screenshot = await CaptureAsync(source); }
             catch (Exception error)
@@ -1065,7 +1064,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         // An empty picture means that this message must not take one.
         if (screenshot is { Length: 0 }) screenshot = null;
         var wantsShot = fromDictation && _includeScreenshot && takenScreenshot is null;
-        if (wantsShot && !withAdded && ScreenshotSource is { } source && SelectedChatAccepts(Capability.ImageUpload))
+        if (wantsShot && !withAdded && SelectedChatAccepts(Capability.ImageUpload) && ShortcutSource() is { } source)
         {
             SetStatus(T("Capturing screenshot…"));
             try { screenshot = await CaptureAsync(source); }

@@ -11,7 +11,7 @@ and is organised so macOS and Linux can be added without touching the chat logic
 
 | Shortcut (default) | What it does |
 | --- | --- |
-| Hold **Right Alt** | Talk; on release your words are sent with a screenshot |
+| Hold **Right Alt** | Talk; on release your words are sent with a screenshot, of the whole screen if **No screenshot** is selected |
 | Hold **Right Ctrl** | Talk; only your words are sent |
 | Tap **Right Shift** | Add a screenshot to the next message (expires after a minute) |
 | Press **Pause** | Turn proactive mode on or off |
