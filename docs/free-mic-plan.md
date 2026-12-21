@@ -16,8 +16,6 @@ when you started the second question. The partial first answer stays visible.
 - LiveAI never answers or interrupts itself.
 - A video, game or voice chat playing through the speakers never sends a
   message or stops a reply.
-- With **Only my voice** on, other people in the room are ignored as far as
-  speaker verification allows.
 - A rejected sound never cancels a reply that is still being written.
 - Filtering runs locally. Only accepted utterances go to Codex. The copy of the
   PC's audio output stays in memory and is never saved, logged or sent.
@@ -27,13 +25,12 @@ when you started the second question. The partial first answer stays visible.
 | Stage | Evidence | Action |
 |---|---|---|
 | Possible speech | The voice detector reports about 200 ms of speech after echo cancellation. | Assign an utterance ID. Snapshot the chat, input mode and selected source. Start the screenshot and lower LiveAI's volume. Suspend proactive checks. |
-| Confirmed as the user | Speech continues, does not follow the PC's output and passes the voice check if it is on. | Stop playback with `StopPlayback`. Keep the reply being written. |
+| Confirmed speech | Speech continues for about 400 ms and does not follow the PC's output. | Stop playback with `StopPlayback`. Keep the reply being written. |
 | Accepted utterance | Speech ended and the whole recording passes the filters below. | Interrupt pending generation once with `InterruptReply`, then send. |
-| Rejected | Any check fails. | Delete the audio and image. Restore the volume if playback was not stopped. Resume proactive checks. Show a short reason, such as “Ignored: not your voice”. |
+| Rejected | Any check fails. | Delete the audio and image. Restore the volume if playback was not stopped. Resume proactive checks. Show a short reason, such as “Ignored: speaker audio”. |
 
-Speech too short for a reliable voice check is not confirmed early. Decide when
-it ends. While other audio is playing, drop it if the result is uncertain. The
-talk keys and the Stop button always work.
+Decide on shorter speech, such as “stop”, when it ends. The talk keys and the
+Stop button always work.
 
 ### Filters
 
@@ -41,10 +38,9 @@ talk keys and the Stop button always work.
 |---|---|
 | Clicks, coughs and noise | Silero voice detector and a minimum speech length. |
 | LiveAI, videos, games and teammates on the speakers | Echo cancellation with the PC's output as reference, then a similarity check between the remaining sound and that output. |
-| Other people, or a TV or phone | **Only my voice**: compare with a voice profile. No reference audio exists for these sounds. |
 | LiveAI's words that remain after cancellation | Compare the local transcript with what LiveAI just said. Do not reject short overlaps such as “yes”. |
 | Empty results and filler | Check the local transcript. |
-| Speech meant for someone else | A Codex tool, `ignore_utterance`, that ends the turn without a spoken or displayed answer. |
+| Other people, a TV or phone, or speech meant for someone else | No local filter. A Codex tool, `ignore_utterance`, that ends the turn without a spoken or displayed answer. |
 
 The two transcript checks need an installed local speech model. Recommend one,
 but do not require it. Direct audio still works without it.
@@ -52,6 +48,27 @@ but do not require it. Direct audio still works without it.
 `ignore_utterance` is a last resort. The utterance has already used a Codex
 turn and interrupted any earlier reply. It is available only in managed chats,
 which have the LiveAI tools. Codex should answer when it is unsure.
+
+## Test results, 21 December 2026
+
+Measured with throwaway code on one PC: Razer Seiren V3 Mini microphone, monitor
+speakers at 41% volume, synthetic voices. A second set of speakers played the
+“user”. A real voice, a real video and a long run are still to be tested.
+
+| Test | Normal mode | Communications mode | Raw mode + WebRTC |
+|---|---|---|---|
+| Windows effects | Noise suppression, no echo cancellation | Echo cancellation, noise suppression, automatic gain | None |
+| Video only, two volumes | Transcribed almost all of it | No speech detected | No speech detected |
+| “User” over the video through the air: utterances found, of 7 | Merged with the video | 7, with some wrong words | 4, mostly wrong |
+| “User” mixed into the recorded echo at −30 and −40 dB, after 6 s of video | Not tested | Cannot be tested this way | 7, 0 to 11% wrong characters |
+
+- Each app stream chooses its own mode. Windows sound settings stay unchanged.
+- WebRTC needs a moment to adapt. Speech that started together with the video
+  lost its first words. It used about 1% of one CPU core.
+- Speaker recognition was tested and dropped to keep the feature simple. It was
+  weak on short commands, and the match fell sharply over a playing video.
+- Windows only cancelled the default output. Sound sent to a second output came
+  through as speech.
 
 ## Implementation order
 
@@ -71,8 +88,9 @@ which have the LiveAI tools. Codex should answer when it is unsure.
 Do this before wiring automatic sends. The result decides how Free Mic behaves
 on speakers.
 
-- Compare Windows echo cancellation with WebRTC's. Windows support depends on
-  the device and driver. WebRTC works from the loopback copy but adds a native
+- Capture the microphone in Windows communications mode, which did best through
+  the air. Read its active effects through `IAudioEffectsManager`. If echo
+  cancellation is missing or off, use raw mode with WebRTC. That adds a native
   library, so check its license, size and packaging.
 - Play a talking video and a long LiveAI reply at normal and high volume. Test
   each with the user silent and with the user talking over it.
@@ -87,7 +105,7 @@ on speakers.
 Known limits: loopback may miss protected or exclusive-mode audio, and very
 loud speakers can drown out the user.
 
-### 3. Detect speech and check the voice
+### 3. Detect speech
 
 - Feed the cleaned 16 kHz mono audio to Sherpa-ONNX's local voice activity
   detector. Try Silero VAD first.
@@ -96,13 +114,8 @@ loud speakers can drown out the user.
   questions, natural pauses, clicks and game audio.
 - Start with a 60-second buffer per turn. If it fills, preserve the recording
   for review and pause instead of automatically sending a truncated question.
-- Add **Only my voice** with Sherpa-ONNX speaker embeddings. Record 10 to 20
-  seconds once. Store only the resulting voice profile, locally, and let the
-  user replace or delete it. Offer adjustable strictness.
-- Compare embedding models on Mandarin and English, short phrases, and speech
-  mixed with remaining echo.
-- Verify the license of each model, pin its file and checksum, and use the
-  existing [speech model download flow](../src/LiveAI.Core/Voice/SpeechModels.cs).
+- Verify the detector's license, pin its file and checksum, and use the existing
+  [speech model download flow](../src/LiveAI.Core/Voice/SpeechModels.cs).
 
 ### 4. Connect each utterance to one chat turn
 
@@ -167,8 +180,7 @@ Desktop reader, so leave its volume unchanged until speech is confirmed.
      playback, talking video and game noise with the user silent.
    - Verify that speaking over a reply or a video sends the complete question
      and correct image.
-   - With **Only my voice** on, record how often another speaker is accepted
-     and how often the user is rejected, including short phrases.
+   - Repeat the talk-over test with a real voice and a real video.
    - Verify that the fallback pauses and resumes when cancellation fails.
 
 ## Later
