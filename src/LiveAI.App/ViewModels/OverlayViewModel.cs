@@ -386,7 +386,7 @@ public sealed partial class OverlayViewModel : ObservableObject
                 PendingAudio ??= voice.OggOpus;
             if (!success && ComposerText.Length == 0) ComposerText = text;
             OnSendFinished(success, message);
-            _ = SendFreeTurnsAsync();
+            SendWaiting();
         });
         if (chat is CodexAppServerBackend codex)
         {
@@ -617,6 +617,8 @@ public sealed partial class OverlayViewModel : ObservableObject
     private void ClearConversation()
     {
         _stopping = _awaitingSend = _ignored = false;
+        _afterReply.Clear();
+        _steeredFrom = null;
         FollowUp = null;
         PendingAudio = null;
         _sendingVoice = null;
@@ -1086,6 +1088,11 @@ public sealed partial class OverlayViewModel : ObservableObject
         if (!fromDictation) PendingAudio = null;
         if (!fromDictation || audio == null) ComposerText = "";
         StopPlayback(announce: false);
+        if (IsReplyPending && fromDictation && !_stopping && _host.Chat is CodexAppServerBackend codex)
+        {
+            await SteerAsync(codex, request);
+            return;
+        }
         if (IsReplyPending)
         {
             FollowUp = request;
@@ -1101,6 +1108,22 @@ public sealed partial class OverlayViewModel : ObservableObject
         ProactiveChoices = [];
         _asking = false;
         InterruptObservation();
+        _steeredFrom = null;
+        ShowQuestion(request);
+        ReplyActivity = T("Sending…");
+        IsReplyPending = true;
+        _awaitingSend = true;
+        _sendingVoice = request.OggOpus == null ? null : request;
+        _host.Chat.RequestSend(request);
+        CaptionQuestion(request);
+    }
+
+    /// <summary>Quitting now would cut off the task Codex is working on for the user.</summary>
+    public bool QuittingStopsTask => IsReplyPending && _host.Chat is CodexAppServerBackend { OwnsRunningTask: true };
+
+    /// <summary>Show a new question with an empty answer, and get the voice ready.</summary>
+    private void ShowQuestion(ChatRequest request)
+    {
         ArchiveCurrentExchange();
         LocalCaption = null;
         if (ConversationTitle == T("New conversation")) ConversationTitle = request.DisplayText.ReplaceLineEndings(" ");
@@ -1114,20 +1137,57 @@ public sealed partial class OverlayViewModel : ObservableObject
         ChatNotice = SpokenText = "";
         ReplyText = "";
         ReplyHtml = "";
-        ReplyActivity = T("Sending…");
         Links.Clear();
-        IsReplyPending = true;
-        _awaitingSend = true;
         _ignored = false;
         SetStatus("");
         // Checking the audio.cpp installation walks the filesystem. Do it once per reply.
         _readCodexReply = _host.PlayingBackend == "codex";
         _readLocalReply = !_readCodexReply && _host.UsesLocalVoice;
         if (_readCodexReply) _host.Voice.PrepareCodexReply();
-        _sendingVoice = request.OggOpus == null ? null : request;
-        _host.Chat.RequestSend(request);
+    }
+
+    private void CaptionQuestion(ChatRequest request)
+    {
         if (request.OggOpus is { } audio)
             _ = CaptionAsync(new VoiceCaption(audio, request.Text), History.Count, Prompt, CaptionToken);
+    }
+
+    // Spoken messages that could not join the running task. They are sent after it instead of stopping it.
+    private readonly Queue<ChatRequest> _afterReply = new();
+    private sealed record Exchange(int HistoryCount, string Prompt, IReadOnlyList<string> Pictures, string Text, string Html);
+    // What was on the screen before the last added message, in case Codex ignores that message.
+    private Exchange? _steeredFrom;
+
+    /// <summary>Speaking adds to the task Codex is working on. Only Stop and a typed message end it.</summary>
+    private async Task SteerAsync(CodexAppServerBackend codex, ChatRequest request)
+    {
+        _awaitingSend = true;
+        bool added;
+        try { added = await codex.SteerAsync(request); }
+        finally { _awaitingSend = false; }
+        if (request.SessionId != Session?.Id) return;
+        if (_stopping && !added) KeepAsDraft(request);
+        else if (added && !_stopping)
+        {
+            _steeredFrom = new Exchange(History.Count, DisplayPrompt, PromptPictures, ReplyText, ReplyHtml);
+            ShowQuestion(request);
+            if (IsReplyPending) ReplyActivity = T("Added to the current task…");
+            CaptionQuestion(request);
+        }
+        else if (!added && IsReplyPending)
+        {
+            _afterReply.Enqueue(request);
+            ChatNotice = T("Codex gets your message after this reply.");
+        }
+        else if (!added) StartReply(request);
+        _ = SendFreeTurnsAsync();
+    }
+
+    /// <summary>Send what waited for the reply, one message at a time.</summary>
+    private void SendWaiting()
+    {
+        if (!IsReplyPending && !_stopping && _afterReply.TryDequeue(out var next) && next.SessionId == Session?.Id) StartReply(next);
+        else _ = SendFreeTurnsAsync();
     }
 
     private void OnSendFinished(bool success, string message)
@@ -1157,7 +1217,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         var asked = _asking;
         _asking = false;
         // Other utterances may have waited for this reply. Send them after it is settled here.
-        Dispatcher.UIThread.Post(() => _ = SendFreeTurnsAsync());
+        Dispatcher.UIThread.Post(SendWaiting);
         if (ignored) { FinishIgnored(); return; }
         if (!success && message != "Stopped") { ShowError(message, 8_000); return; }
         // The tools can be unavailable in this chat. The user still wanted proactive mode on.
@@ -1196,18 +1256,23 @@ public sealed partial class OverlayViewModel : ObservableObject
         if (FollowUp is { } pending)
         {
             FollowUp = null;
-            if (Settings.SttBackend == "codex") PendingAudio ??= pending.OggOpus;
-            if (pending.Text.Length > 0) ComposerText = pending.Text;
-            if (pending.Pictures.Count > 0 && !HasAddedScreenshots(pending.SessionId))
-            {
-                _addedScreenshotTabId = pending.SessionId;
-                _addedPictures.AddRange(pending.Pictures);
-                AttachedCount = _addedPictures.Count;
-                PendingPictures = _addedPictures.Select(DataUrl).ToList();
-                _addedScreenshotTimer.Start();
-            }
+            KeepAsDraft(pending);
         }
+        else if (_afterReply.TryPeek(out var waiting)) KeepAsDraft(waiting);
+        _afterReply.Clear();
         if (IsReplyPending) InterruptReply();
+    }
+
+    private void KeepAsDraft(ChatRequest pending)
+    {
+        if (Settings.SttBackend == "codex") PendingAudio ??= pending.OggOpus;
+        if (pending.Text.Length > 0) ComposerText = pending.Text;
+        if (pending.Pictures.Count == 0 || HasAddedScreenshots(pending.SessionId)) return;
+        _addedScreenshotTabId = pending.SessionId;
+        _addedPictures.AddRange(pending.Pictures);
+        AttachedCount = _addedPictures.Count;
+        PendingPictures = _addedPictures.Select(DataUrl).ToList();
+        _addedScreenshotTimer.Start();
     }
 
     private void InterruptReply()

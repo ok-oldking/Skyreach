@@ -616,7 +616,7 @@ public class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) : IClass
     }
 
     [Fact]
-    public Task FreeMicReplacesAReplyOnlyAfterTheUtteranceIsAccepted() => Run(async (host, vm, fixture) =>
+    public Task SpeechWaitsForAReplyThatCannotTakeItInsteadOfStoppingIt() => Run(async (host, vm, fixture) =>
     {
         var microphone = await StartFreeMicAsync(host, vm);
         vm.ReplyText = "Partial";
@@ -637,14 +637,19 @@ public class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) : IClass
         microphone.Pause(0.2);
         await Until(() => vm.FreeMicHearing);
         Assert.Null(vm.FollowUp);
-        ChatRequest? sent = null;
-        vm.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(vm.FollowUp)) sent ??= vm.FollowUp; };
         vm.ComposerText = "My draft";
         microphone.Pause();
-        await Until(() => sent != null);
-        Assert.True(sent!.FreeMic);
-        Assert.NotNull(sent.OggOpus);
-        Assert.Equal([1, 2, 3], Assert.Single(sent.Pictures));
+        // No task runs in this process, so the message cannot join one.
+        await Until(() => vm.ChatNotice.Length > 0);
+        Assert.Null(vm.FollowUp);
+        Assert.True(vm.IsReplyPending);
+        Assert.False(vm.QuittingStopsTask);
+        Assert.Equal("Partial", vm.ReplyText);
+        Assert.Equal("", vm.Prompt);
+        vm.OnResponseFinished(true, "");
+        await Until(() => vm.Prompt.Length > 0);
+        Assert.Single(vm.PromptPictures);
+        Assert.Contains(vm.History, m => m.Text == "Partial");
         Assert.Equal("My draft", vm.ComposerText);
         Assert.Equal(1, host.Platform.Audio.Volume);
     });

@@ -99,21 +99,35 @@ public partial class App : Application
         Add("Show LiveAI", ShowOverlay);
         Add("Settings", () => OpenSettings());
         menu.Items.Add(new NativeMenuItemSeparator());
-        Add("Exit", Exit);
+        Add("Exit", () => _ = CloseAsync("quit"));
         _tray.Menu = menu;
     }
 
     /// <summary>The overlay's close button hides to the tray or quits, as chosen once or in Settings.</summary>
-    private async void OnCloseRequested()
+    private void OnCloseRequested()
     {
-        if (_host is null || _overlay is null) return;
-        var action = _host.Settings.CloseAction;
-        if (action == "ask")
+        if (_host is not null) _ = CloseAsync(_host.Settings.CloseAction);
+    }
+
+    private bool _choosingClose;
+
+    private async Task CloseAsync(string action)
+    {
+        if (_host is null || _overlay is null || _exiting || _choosingClose) return;
+        var working = action != "hide" && _overlay.DataContext is OverlayViewModel { QuittingStopsTask: true };
+        if (action == "ask" || working)
         {
-            var choice = await new Views.CloseChoiceWindow().ShowDialog<Views.CloseChoice?>(_overlay);
-            if (choice is null) return;
-            action = choice.Action;
-            if (choice.Remember) _host.Store.Update(s => s.CloseAction = action);
+            // The tray can ask to quit while the overlay is hidden, and a dialog needs a visible owner.
+            _overlay.Reveal();
+            _choosingClose = true;
+            try
+            {
+                var choice = await new Views.CloseChoiceWindow(working).ShowDialog<Views.CloseChoice?>(_overlay);
+                if (choice is null) return;
+                action = choice.Action;
+                if (choice.Remember) _host.Store.Update(s => s.CloseAction = action);
+            }
+            finally { _choosingClose = false; }
         }
         if (action == "quit") Exit();
         else _overlay.Hide();

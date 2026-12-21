@@ -725,6 +725,94 @@ public class CodexAppServerTests
         await chat.DisposeAsync();
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ASpokenMessageJoinsTheRunningTask(bool accepted)
+    {
+        Server? server = null;
+        void Say(string item, string text) => server!.Notify("item/agentMessage/delta", new { threadId = "t1", turnId = "turn1", itemId = item, delta = text });
+        server = new Server((method, data) =>
+        {
+            switch (method)
+            {
+                case "thread/list": return new { data = new[] { Thread([]) } };
+                case "thread/read": return new { thread = Thread([]) };
+                case "thread/turns/list": return new { data = Array.Empty<object>() };
+                case "thread/loaded/list": return new { data = new[] { "t1" } };
+                case "thread/queue/add": return Queued(data.Str("clientUserMessageId"), data);
+                case "thread/queue/list": return new { data = new[] { new { id = "q1" } } };
+                case "thread/queue/start":
+                    Say("a", "Working.");
+                    return new { turn = new { id = "turn1" } };
+                case "turn/steer":
+                    Assert.Equal(("t1", "turn1"), (data.Str("threadId"), data.Str("expectedTurnId")));
+                    Assert.True(File.Exists(data.Items("input").Last().Str("path")));
+                    return accepted ? new { turnId = "turn1" } : throw new CodexAppServerException("no active turn", refused: true);
+                default: return null;
+            }
+        });
+        var (chat, session) = await ConnectAsync(server, "t1");
+        await using var cleanup = chat;
+        var working = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var replies = new List<string>();
+        chat.ResponseChanged += (_, text) =>
+        {
+            if (text.Length > 0) replies.Add(text);
+            if (text == "Working.") working.TrySetResult();
+        };
+        chat.ResponseFinished += (ok, _) => done.TrySetResult(ok);
+        var spoken = new ChatRequest(session.Id, "Use the blue one", [[1, 2, 3]]);
+        Assert.False(await chat.SteerAsync(spoken));
+        chat.RequestSend(new ChatRequest(session.Id, "First question", []));
+        await working.Task.WaitAsync(Timeout);
+        Assert.True(chat.OwnsRunningTask);
+        Assert.Equal(accepted, await chat.SteerAsync(spoken));
+        // The rest of the message from before belongs to the first answer.
+        Say("a", " Still.");
+        Say("b", "Blue it is.");
+        server.Notify("turn/completed", new { threadId = "t1", turn = new { id = "turn1", status = "completed" } });
+        Assert.True(await done.Task.WaitAsync(Timeout));
+        Assert.Equal(accepted ? "Blue it is." : "Working. Still.\nBlue it is.", replies[^1]);
+        Assert.False(server.Called("turn/interrupt"));
+        Assert.False(chat.OwnsRunningTask);
+        var picture = server.Calls.Single(c => c.Method == "turn/steer").Params.Items("input").Last().Str("path");
+        for (var i = 0; i < 100 && File.Exists(picture); i++) await Task.Delay(20);
+        Assert.False(File.Exists(picture));
+    }
+
+    [Fact]
+    public async Task SaysWhenCodexDesktopPausedTheQueueAfterAnInterruptedTask()
+    {
+        string? clientId = null;
+        var resumed = false;
+        var old = Turn("interrupted", "Old", "old", "Partial");
+        await using var server = new Server((method, data) => method switch
+        {
+            "thread/list" => new { data = new[] { Thread([old]) } },
+            "thread/read" => new { thread = Thread([old]) },
+            "thread/turns/list" => new { data = Volatile.Read(ref resumed) ? new[] { Turn("completed", "Hi", clientId, "Done"), old } : [old] },
+            "thread/queue/add" => Queued(clientId = data.Str("clientUserMessageId"), data),
+            "thread/queue/list" => new { data = new[] { new { id = "q1" } } },
+            "thread/resume" => throw new CodexAppServerException("thread t1 already has an active writer", refused: true),
+            _ => null
+        });
+        var (chat, session) = await ConnectAsync(server, "t1");
+        await using var cleanup = chat;
+        var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var activity = new List<string>();
+        chat.ResponseChanged += (state, _) =>
+        {
+            if (state.Length > 0) activity.Add(state);
+            if (state == CodexAppServerBackend.DesktopPaused) Volatile.Write(ref resumed, true);
+        };
+        chat.ResponseFinished += (ok, _) => done.TrySetResult(ok);
+        chat.RequestSend(new ChatRequest(session.Id, "Hi", []));
+        Assert.True(await done.Task.WaitAsync(Timeout));
+        Assert.Equal([CodexAppServerBackend.DesktopPaused, "Waiting for the reply…"], activity.SkipWhile(a => a != CodexAppServerBackend.DesktopPaused));
+    }
+
     [Fact]
     public async Task KeepsWaitingWhenCodexDesktopOwnsTheChat()
     {

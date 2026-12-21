@@ -49,6 +49,9 @@ public sealed class CodexPresentation(Action<ChatMessage> display, Action<string
         When either is clear, call ignore_utterance before anything else, then end the
         turn without other tools. If it is refused, or you are unsure, answer normally.
         Short replies that fit the chat, and questions with a misheard word that you can still understand, are meant for you.
+
+        A message can arrive while you are working. Take it into account and carry on with the task, unless it changes or
+        stops the task. Answer a question in it with the same tools. After ignore_utterance, carry on as if it was not said.
         """;
 
     internal const string Accepted = "LiveAI accepted this output.";
@@ -94,11 +97,11 @@ public sealed class CodexPresentation(Action<ChatMessage> display, Action<string
         return Text(item.Str("tool"), item.Prop("arguments"));
     }
 
-    private static string? Saved(JsonElement turn, string tool) =>
-        turn.Items("items").Where(i => i.Str("tool") == tool).Select(Read).LastOrDefault(t => t != null);
+    private static string? Saved(IEnumerable<JsonElement> items, string tool) =>
+        items.Where(i => i.Str("tool") == tool).Select(Read).LastOrDefault(t => t != null);
 
-    public static string? SavedDisplay(JsonElement turn) => Saved(turn, "display_message");
-    public static string? SavedTranscript(JsonElement turn) => Saved(turn, "show_transcript");
+    public static string? SavedDisplay(JsonElement turn) => Saved(turn.Items("items"), "display_message");
+    public static string? SavedTranscript(IEnumerable<JsonElement> items) => Saved(items, "show_transcript");
 
     private readonly HashSet<string> _seen = [];
     private string? _display;

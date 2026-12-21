@@ -1,6 +1,7 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using LiveAI.App.Services;
+using LiveAI.Core.Chat;
 using LiveAI.Core.Diagnostics;
 using LiveAI.Core.Updates;
 using static LiveAI.Core.Localization.Localizer;
@@ -150,10 +151,17 @@ public sealed partial class SettingsViewModel
     }
 
     private bool CanRestart() => UpdateReady;
+    private bool _restartWarned;
 
     [RelayCommand(CanExecute = nameof(CanRestart))]
     private void RestartForUpdate()
     {
+        if (!_restartWarned && _host.Chat is CodexAppServerBackend { OwnsRunningTask: true })
+        {
+            _restartWarned = true;
+            UpdateStatus = T("Codex is still working, and restarting stops its task. Click again to restart anyway.");
+            return;
+        }
         _host.Store.SaveNow();
         AppRestart.Restart();
     }

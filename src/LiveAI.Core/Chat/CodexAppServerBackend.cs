@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Threading.Channels;
 using LiveAI.Core.Diagnostics;
@@ -437,7 +438,12 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
                 }
                 finally
                 {
-                    lock (_gate) _turn = null;
+                    lock (_gate)
+                    {
+                        _turn = null;
+                        foreach (var files in _steerFiles) files.Dispose();
+                        _steerFiles.Clear();
+                    }
                     turn.Dispose();
                 }
                 // A completion handler may immediately submit a follow-up.
@@ -450,6 +456,69 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
     public void RequestStopReply()
     {
         lock (_gate) _turn?.Cancel();
+    }
+
+    /// <summary>LiveAI's own app server runs a task now, so it ends when LiveAI does.</summary>
+    public bool OwnsRunningTask => _ownTurn != null;
+
+    // Codex reads attachments when it takes the message, which can be long after the call returns.
+    private readonly List<CodexAttachments> _steerFiles = [];
+    private readonly ConcurrentQueue<ChatRequest> _steered = new();
+    private const string SteeredEvent = "liveai/steered";
+    internal static TimeSpan SteerWait = TimeSpan.FromSeconds(3);
+
+    /// <summary>
+    /// Add a message to the task that is running instead of stopping it. False when that is not possible:
+    /// the task just ended, Codex Desktop runs it, or Codex refuses.
+    /// </summary>
+    public async Task<bool> SteerAsync(ChatRequest request)
+    {
+        CancellationTokenSource? turn;
+        lock (_gate) turn = _turn;
+        var files = new CodexAttachments();
+        var kept = false;
+        try
+        {
+            // The message before this one may have been queued only now.
+            var giveUp = DateTime.UtcNow + SteerWait;
+            OwnTurn? own;
+            while ((own = _ownTurn) == null)
+            {
+                lock (_gate) if (turn == null || _turn != turn) return false;
+                if (DateTime.UtcNow >= giveUp) return false;
+                await Task.Delay(50, _shutdown.Token);
+            }
+            if (request.SessionId != _sessionId || request.OggOpus != null && !await SupportsAudioAsync(_shutdown.Token)) return false;
+            var input = await files.InputAsync(request.Text, request.Pictures, request.OggOpus, _shutdown.Token);
+            lock (_gate)
+            {
+                if (_turn != turn) return false;
+                _steerFiles.Add(files);
+                kept = true;
+            }
+            var couldIgnore = _attached?.CanIgnore == true;
+            if (_attached is { } host) host.CanIgnore = request.FreeMic;
+            try
+            {
+                await CallAsync("turn/steer", new
+                {
+                    threadId = own.ThreadId, expectedTurnId = own.TurnId, clientUserMessageId = Guid.NewGuid().ToString(), input
+                });
+            }
+            catch (CodexAppServerException error)
+            {
+                if (_attached is { } unchanged) unchanged.CanIgnore = couldIgnore;
+                Log.Warning($"Codex did not add the message to the running task (refused={error.Refused}).");
+                return false;
+            }
+            // Handled in order with the output, so text from before does not appear as the new answer.
+            _steered.Enqueue(request);
+            _events.Writer.TryWrite((SteeredEvent, JsonSerializer.SerializeToElement(new { threadId = own.ThreadId, turnId = own.TurnId })));
+            Log.Info("Added a message to the running Codex task");
+            return true;
+        }
+        catch (OperationCanceledException) { return false; }
+        finally { if (!kept) files.Dispose(); }
     }
 
     private async Task<bool> SupportsAudioAsync(CancellationToken token)
@@ -565,6 +634,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
             before = (await ReadTurnsAsync(threadId, token)).FirstOrDefault().Str("id");
             // Adding or resuming can start this submission before either RPC returns.
             while (_events.Reader.TryRead(out _)) { }
+            _steered.Clear();
             var queued = await CallAsync("thread/queue/add", new { threadId, clientUserMessageId = clientId, input }, token);
             submission = queued.Prop("queuedSubmission").Str("id");
         }
@@ -577,17 +647,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
             return new TurnResult(false, "Stopped");
         }
         SendFinished?.Invoke(true, text, "");
-        _canSpeakEarly = true;
-        if (_current?.IsManaged == true && _attached?.PresentationEnabled == true)
-        {
-            var session = _sessionId;
-            _presentation = new CodexPresentation(Display, LocalVoiceUpdated, value => Progress?.Invoke(value),
-                value => Notice?.Invoke(value), oggOpus == null || session == null ? null
-                    : transcript => VoicePromptUpdated?.Invoke(session, ChatRequest.VoicePrompt(text, transcript)),
-                line => { _canSpeakEarly = false; SpeechLineReady?.Invoke(line, true); },
-                (tool, value) => ProactiveRequested?.Invoke(tool, value), () => UtteranceIgnored?.Invoke());
-        }
-        else _reply = new CodexReply(LocalVoiceUpdated);
+        ExpectReply(text, oggOpus != null);
         ResponseChanged?.Invoke("Waiting for the reply…", "");
         try
         {
@@ -600,6 +660,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
             }
             catch (CodexAppServerException error) when (error.Refused) { /* Keep the Desktop pickup window. */ }
             var openElsewhere = false;
+            var paused = false;
             var giveUp = DateTime.UtcNow + ReplyTimeout;
             while (true)
             {
@@ -612,7 +673,10 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
                     var count = turns.TakeWhile(t => t.Str("id") != before).Count();
                     var recent = _legacyHistory ? turns : await ReadTurnsAsync(threadId, token, "summary", limit: count);
                     if (CodexThreads.FindTurn(recent, clientId, text, before, oggOpus != null) is { } found)
+                    {
+                        if (paused) ResponseChanged?.Invoke("Waiting for the reply…", "");
                         return await FollowTurnAsync(threadId, found, token);
+                    }
                     // Advance past unrelated submissions, but retry a turn whose input has not been saved.
                     if (recent.Count == count && recent.All(t => t.Items("items").Any(i => i.Str("type") == "userMessage")))
                         before = recent[0].Str("id");
@@ -629,7 +693,10 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
                     {
                         // Codex Desktop has the chat open and runs the queue itself, sometimes after a while.
                         openElsewhere = true;
-                        ResponseChanged?.Invoke("Waiting for the reply…", "");
+                        // After an interrupted task it does not run the queue until the user allows it.
+                        paused = latest.Str("status") == "interrupted";
+                        if (paused) Log.Warning("Codex Desktop holds the queue after an interrupted task.");
+                        ResponseChanged?.Invoke(paused ? DesktopPaused : "Waiting for the reply…", "");
                     }
                 }
                 await Task.Delay(_legacyHistory ? PollInterval * 2 : PollInterval, token);
@@ -644,6 +711,22 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
         {
             return new TurnResult(true, ErrorText(error));
         }
+    }
+
+    /// <summary>Start with an empty answer to a new message.</summary>
+    private void ExpectReply(string text, bool spoken)
+    {
+        _canSpeakEarly = true;
+        if (_current?.IsManaged == true && _attached?.PresentationEnabled == true)
+        {
+            var session = _sessionId;
+            _presentation = new CodexPresentation(Display, LocalVoiceUpdated, value => Progress?.Invoke(value),
+                value => Notice?.Invoke(value), !spoken || session == null ? null
+                    : transcript => VoicePromptUpdated?.Invoke(session, ChatRequest.VoicePrompt(text, transcript)),
+                line => { _canSpeakEarly = false; SpeechLineReady?.Invoke(line, true); },
+                (tool, value) => ProactiveRequested?.Invoke(tool, value), () => UtteranceIgnored?.Invoke());
+        }
+        else _reply = new CodexReply(LocalVoiceUpdated);
     }
 
     /// <summary>Newest first. Poll just the turn IDs and status, even in chats with large screenshots.</summary>
@@ -710,9 +793,14 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
         return await StreamTurnAsync(threadId, started.Prop("turn").Str("id"), token);
     }
 
+    internal const string DesktopPaused = "Codex Desktop paused this chat. Click Resume there to send your message.";
+
     private async Task<TurnResult> StreamTurnAsync(string threadId, string turnId, CancellationToken token)
     {
-        if (turnId.Length > 0) _ownTurn = (threadId, turnId);
+        if (turnId.Length > 0) _ownTurn = new(threadId, turnId);
+        // Items from before a message was added to the task belong to the answer before it.
+        var started = new HashSet<string>();
+        var earlier = new HashSet<string>();
         var replies = new Dictionary<string, string>();
         var completed = new HashSet<string>();
         var commentary = new HashSet<string>();
@@ -727,11 +815,21 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
                 if (data.Str("threadId") != threadId) continue;
                 var eventTurn = data.Str("turnId", data.Prop("turn").Str("id"));
                 if (turnId.Length > 0 && eventTurn.Length > 0 && eventTurn != turnId) continue;
+                if (data.Str("itemId", data.Prop("item").Str("id")) is { Length: > 0 } itemId)
+                {
+                    if (earlier.Contains(itemId)) continue;
+                    started.Add(itemId);
+                }
                 switch (method)
                 {
                     case "turn/started":
                         turnId = eventTurn;
-                        _ownTurn = (threadId, turnId);
+                        _ownTurn = new(threadId, turnId);
+                        break;
+                    case SteeredEvent when _steered.TryDequeue(out var steered):
+                        earlier.UnionWith(started);
+                        order.Clear();
+                        ExpectReply(steered.Text, steered.OggOpus != null);
                         break;
                     case "item/started" when data.Prop("item").Str("phase") == "commentary":
                         commentary.Add(data.Prop("item").Str("id"));
@@ -784,7 +882,8 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
         return new TurnResult(true, Unavailable);
     }
 
-    private (string ThreadId, string TurnId)? _ownTurn;
+    private sealed record OwnTurn(string ThreadId, string TurnId);
+    private volatile OwnTurn? _ownTurn;
     private CodexReply? _reply;
 
     // Summaries omit commentary. Read persisted items once, then ask only for additions.
@@ -944,13 +1043,16 @@ internal static class CodexThreads
         var messages = new List<ChatMessage>();
         foreach (var turn in turns)
         {
-            foreach (var item in turn.Items("items"))
+            var items = turn.Items("items").ToList();
+            for (var i = 0; i < items.Count; i++)
             {
+                var item = items[i];
                 if (item.Str("type") != "userMessage") continue;
                 var text = UserText(item);
                 if (HasAudio(item))
                 {
-                    var transcript = CodexPresentation.SavedTranscript(turn);
+                    // Each message added to a running task has its own transcript.
+                    var transcript = CodexPresentation.SavedTranscript(items.Skip(i + 1).TakeWhile(x => x.Str("type") != "userMessage"));
                     var audio = item.Items("content").FirstOrDefault(c => c.Str("type") == "audio");
                     messages.Add(new ChatMessage("user", ChatRequest.VoicePrompt(text, transcript))
                     {

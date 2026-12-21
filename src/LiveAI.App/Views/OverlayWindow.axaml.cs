@@ -170,6 +170,16 @@ public partial class OverlayWindow : Window
         base.OnClosing(e);
     }
 
+    private bool _closed;
+
+    protected override void OnClosed(EventArgs e)
+    {
+        _closed = true;
+        _autoHideTimer.Stop();
+        _focusTimer.Stop();
+        base.OnClosed(e);
+    }
+
     public new void Hide()
     {
         _vm.StopWatching();
@@ -180,6 +190,8 @@ public partial class OverlayWindow : Window
 
     public void Reveal()
     {
+        // A reply that ends while LiveAI quits still reports its result.
+        if (_closed) return;
         _autoHideTimer.Stop();
         if (!IsVisible)
         {

@@ -24,6 +24,8 @@ Built, with these differences from the plan below:
 - The buffer before speech is 500 ms, because the detector reacts late.
 - A message ends after 1.5 s of silence instead of 800 ms, so a pause to think does
   not cut it.
+- An accepted utterance joins the running task with `turn/steer` instead of
+  interrupting it. If that is not possible, it is sent after the reply.
 - Free Mic is on by default and its state is saved, instead of off at every launch.
 - It does not turn off after 10 minutes. The microphone closes after 10 minutes
   without speech or input, and while the overlay is hidden or minimized, and

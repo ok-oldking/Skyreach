@@ -129,7 +129,12 @@ Just speak: there is no key to hold. Each time you pause for about a second and 
 with a screenshot from the source selected in the overlay, taken when you started speaking. Free mic is on by
 default. Press **Scroll Lock**, or click the **sound wave** beside the microphone button, to turn it off or on.
 LiveAI remembers your choice. **No screenshot** is respected. Speak while a reply is read aloud to stop it. What you say
-then replaces a reply that is still being written.
+then joins the task Codex is working on, without stopping it. If the task cannot take it, because Codex Desktop runs
+it, your message is sent after the reply. Only **Stop** and a typed message end a task.
+
+Quitting LiveAI stops a task that it runs, so LiveAI asks first. Hide it to let the task finish. If a task was
+interrupted while the chat is open in Codex Desktop, Desktop pauses the chat, and LiveAI tells you to click
+**Resume** there.
 
 Windows removes the sound of your default speakers from the microphone, so videos, games and LiveAI's own voice do
 not count as you speaking. If your microphone does not support this, free mic waits while anything plays. Select

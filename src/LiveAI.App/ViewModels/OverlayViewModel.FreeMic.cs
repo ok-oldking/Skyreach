@@ -12,7 +12,7 @@ namespace LiveAI.App.ViewModels;
 /// <summary>
 /// Free mic: the microphone stays open and each utterance is sent with a screenshot taken when it began.
 /// Sound that turns out not to be speech for LiveAI must cost nothing, so a reply is only interrupted step by step:
-/// possible speech lowers the voice, confirmed speech stops it, and an accepted utterance replaces the reply.
+/// possible speech lowers the voice, confirmed speech stops it, and an accepted utterance joins the task Codex works on.
 /// </summary>
 public sealed partial class OverlayViewModel
 {
@@ -296,7 +296,7 @@ public sealed partial class OverlayViewModel
                 }
                 if (_freeTurns.FirstOrDefault() != turn) continue;
                 // This runs again when the earlier message or hold-to-talk is done.
-                if (FollowUp != null || _stopping || _awaitingSend || IsDictating) return;
+                if (FollowUp != null || _stopping || _awaitingSend || IsDictating || _afterReply.Count > 0) return;
                 _freeTurns.Remove(turn);
                 if (turn.Session == Session?.Id) await SendKeepingDraftAsync(said.Text, screenshot, said.OggOpus, freeMic: true);
             }
@@ -312,6 +312,21 @@ public sealed partial class OverlayViewModel
     {
         if (!IsReplyPending || _stopping) return;
         Log.Info("Codex ignored a free mic message.");
+        if (_steeredFrom is { } before)
+        {
+            // Codex carries on with its task. Show that again.
+            _steeredFrom = null;
+            while (History.Count > before.HistoryCount) History.RemoveAt(History.Count - 1);
+            LocalCaption = null;
+            _typedWithAudio = null;
+            Prompt = before.Prompt;
+            PromptPictures = before.Pictures;
+            ReplyText = before.Text;
+            ReplyHtml = before.Html;
+            OnPropertyChanged(nameof(ShowPromptBubble));
+            if (FreeMicOn) OnUtteranceRejected(0, "not for LiveAI or unclear");
+            return;
+        }
         _ignored = true;
         StopPlayback(announce: false);
         ReplyText = ReplyHtml = ReplyActivity = "";

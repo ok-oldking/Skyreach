@@ -55,6 +55,12 @@ public static class Snapshots
                     await Settle();
                     Save(dialog, Path.Combine(folder, "close-dialog-en.png"));
                     dialog.Close();
+                    var warning = new CloseChoiceWindow(working: true) { WindowStartupLocation = WindowStartupLocation.Manual, ShowActivated = false };
+                    warning.Position = new PixelPoint(-30000, -30000);
+                    warning.Show();
+                    await Settle();
+                    Save(warning, Path.Combine(folder, "close-working-en.png"));
+                    warning.Close();
                 }
                 var settings = openSettings();
                 settings.Position = new PixelPoint(-30000, -30000);
