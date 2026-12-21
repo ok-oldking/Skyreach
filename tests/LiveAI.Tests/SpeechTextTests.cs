@@ -5,6 +5,16 @@ namespace LiveAI.Tests;
 /// <summary>Cases carried over from the Python app's test_app.py and test_audiocpp.py.</summary>
 public class SpeechTextTests
 {
+    [Theory]
+    [InlineData("坦克 D P S 和 D P S 的 D P S 对比一下差了多少？嗯， W C L 上。", "坦克 DPS 和 DPS 的 DPS 对比一下差了多少？嗯， WCL 上。")]
+    [InlineData("用A I写代码", "用AI写代码")]
+    [InlineData("the U S A and G P T 4", "the USA and GPT 4")]
+    [InlineData("How much vitamin C I take", "How much vitamin C I take")]
+    [InlineData("Plan B I'm sure", "Plan B I'm sure")]
+    [InlineData("Is A Big deal, X Ray", "Is A Big deal, X Ray")]
+    public void SpelledAbbreviationsAreJoined(string heard, string expected) =>
+        Assert.Equal(expected, SpeechText.JoinSpelledLetters(heard));
+
     [Fact]
     public void WaitsForACompleteSentence()
     {

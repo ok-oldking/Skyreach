@@ -31,7 +31,7 @@ public sealed class LocalSpeechRecognizer : IDisposable
             using var stream = recognizer.CreateStream();
             stream.AcceptWaveform(16_000, samples);
             recognizer.Decode(stream);
-            return stream.Result.Text.Trim();
+            return SpeechText.JoinSpelledLetters(stream.Result.Text.Trim());
         });
     }
 

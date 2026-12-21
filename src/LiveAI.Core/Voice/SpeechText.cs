@@ -6,6 +6,14 @@ namespace LiveAI.Core.Voice;
 /// <summary>Splits a growing reply into finished sentences and cleans text for TTS models.</summary>
 public static partial class SpeechText
 {
+    // The word "I" before an ordinary word is not part of an abbreviation: "vitamin C I take".
+    [GeneratedRegex(@"(?<![A-Za-z0-9'’])[A-Z](?: +(?!I +[a-z])[A-Z](?![A-Za-z0-9'’]))+")]
+    private static partial Regex SpelledLetters();
+
+    /// <summary>Recognizers write an abbreviation letter by letter. "D P S" becomes "DPS".</summary>
+    public static string JoinSpelledLetters(string text) =>
+        SpelledLetters().Replace(text, match => match.Value.Replace(" ", ""));
+
     [GeneratedRegex(@"[.!?。！？]+[""'”’）)\]]*|\n[ \t]*\n")]
     private static partial Regex SentenceEnd();
 
