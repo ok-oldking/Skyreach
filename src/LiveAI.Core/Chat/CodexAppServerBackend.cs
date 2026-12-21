@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Threading.Channels;
 using LiveAI.Core.Diagnostics;
+using LiveAI.Core.Voice;
 
 namespace LiveAI.Core.Chat;
 
@@ -53,7 +54,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
     private CodexPresentation? _presentation;
     private string _desktopReply = "";
     // The native final answer can differ from both display_message and the speak script.
-    public event Action<string, string>? DesktopReplyReady;
+    public event Action<CodexReadTarget>? DesktopReplyReady;
     public bool EnablePresentation { get; init; }
     public event Action<string>? Notice;
     public event Action<string>? Progress;
@@ -526,7 +527,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
         {
             // Match the visible native answer, including link labels. Only local voices use the speech script.
             var target = CodexReply.Format(new ChatMessage("assistant", _desktopReply)).Text;
-            ready(_current?.Title ?? "", target);
+            ready(new CodexReadTarget(threadId, _current?.Title ?? "", target, _current?.Project?.Name));
         }
         return turn;
     }

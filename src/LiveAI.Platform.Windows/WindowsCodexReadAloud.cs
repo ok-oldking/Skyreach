@@ -6,48 +6,99 @@ using LiveAI.Core.Voice;
 
 namespace LiveAI.Platform.Windows;
 
-/// <summary>Read only the matching completed reply in an already open Desktop chat.</summary>
+/// <summary>Locate or open the requested Codex thread and read only its matching completed reply.</summary>
 public sealed class WindowsCodexReadAloud : ICodexReadAloud
 {
     private const string Play = "Read aloud";
     private const string Stop = "Stop reading aloud";
     private const string Loading = "Loading audio…";
 
-    public string? Read(string title, string reply, Action started, CancellationToken cancel)
+    public string? Read(CodexReadTarget target, Action started, CancellationToken cancel)
     {
-        // MSAA returns physical pixels. A thread inheriting system DPI would get
-        // different UIA bounds on a scaled display.
-        var previousDpi = SetThreadDpiAwarenessContext(-4); // PER_MONITOR_AWARE_V2
+        // MSAA returns physical pixels. Match UIA bounds at the same scale.
+        var previousDpi = SetThreadDpiAwarenessContext(-4);
         try
         {
-            var window = FindWindow();
-            // Chromium freezes the accessibility tree while minimized. Even a matching
-            // button can be left over from a previous turn with the same answer.
-            if (window == 0 || !IsWindowEnabled(window)) return "Open this chat in Codex Desktop to use Read Aloud.";
-            if (Native.IsIconic(window)) return "Restore the Codex Desktop window to use Read Aloud.";
             var automation = new CUIAutomation8();
-            var root = automation.ElementFromHandle(window);
             var document = automation.CreatePropertyCondition(UIA_PropertyIds.UIA_ControlTypePropertyId,
                 UIA_ControlTypeIds.UIA_DocumentControlTypeId);
-            for (var attempt = 0; attempt < 4; attempt++)
+            var timer = Stopwatch.StartNew();
+            var opened = false;
+            var foundChat = false;
+            nint previous = 0;
+            var restored = false;
+            do
             {
                 cancel.ThrowIfCancellationRequested();
-                var doc = root.FindFirst(TreeScope.TreeScope_Descendants, document);
-                if (doc != null && doc.CurrentName != title) return "Open this chat in Codex Desktop to use Read Aloud.";
-                if (doc != null && FindButton(automation, doc, reply) is { } button)
+                var windows = DesktopWindows();
+                if (previous != 0) ReturnFocus(windows, ref previous);
+                foreach (var window in windows)
                 {
-                    var action = FindAction(window, button, cancel);
-                    if (action == null || Native.IsIconic(window) || !IsWindowEnabled(window)
-                        || doc.CurrentName != title || button.CurrentName != Play || action[0] != Play)
-                        return "Codex could not find the Read Aloud button for this reply.";
                     cancel.ThrowIfCancellationRequested();
+                    if (!IsWindowEnabled(window) || Native.IsIconic(window)) continue;
+                    IAccessible? action;
+                    try
+                    {
+                        var root = automation.ElementFromHandle(window);
+                        var doc = root.FindFirst(TreeScope.TreeScope_Descendants, document);
+                        if (doc == null || doc.CurrentName != target.Title) continue;
+                        foundChat = true;
+                        var button = FindButton(automation, doc, target.Reply);
+                        if (button == null) continue;
+                        action = FindAction(window, button, cancel);
+                        if (action == null || Native.IsIconic(window) || !IsWindowEnabled(window)
+                            || doc.CurrentName != target.Title || button.CurrentName != Play || action[0] != Play)
+                            continue;
+                    }
+                    catch (COMException)
+                    {
+                        // The accessibility tree can be replaced while a chat loads.
+                        continue;
+                    }
+                    cancel.ThrowIfCancellationRequested();
+                    // Do not retry after invoking the button, even if monitoring fails.
                     action.DoDefaultAction(0);
                     return Follow(action, started, cancel);
                 }
-                // Desktop can render the action row just after app-server reports completion.
-                if (attempt < 3) cancel.WaitHandle.WaitOne(150);
-            }
-            return "Codex could not find the Read Aloud button for this reply.";
+
+                if (!foundChat && !opened)
+                {
+                    cancel.ThrowIfCancellationRequested();
+                    // A deep link sent to a minimized Desktop can take focus. Restore it
+                    // without activation first so its accessibility tree can refresh.
+                    previous = Native.GetForegroundWindow();
+                    if (windows.Contains(previous)) previous = 0;
+                    if (!restored && windows.Count == 1 && Native.IsIconic(windows[0]))
+                    {
+                        restored = true;
+                        var minimized = windows[0];
+                        ShowWindowAsync(minimized, ShowNoActivate);
+                        for (var i = 0; i < 50 && Native.IsIconic(minimized); i++)
+                            if (cancel.WaitHandle.WaitOne(10)) break;
+                        if (!Native.IsIconic(minimized)) SendBehindOtherWindows(minimized);
+                        if (previous != 0) ReturnFocus(windows, ref previous);
+                        cancel.WaitHandle.WaitOne(100);
+                        continue;
+                    }
+                    if (TrySelectChat(automation, windows, target, cancel))
+                        Log.Info("Selected the reply thread in the Codex sidebar for Read Aloud.");
+                    else
+                    {
+                        cancel.ThrowIfCancellationRequested();
+                        if (!Guid.TryParseExact(target.ThreadId, "D", out var id) || id == Guid.Empty ||
+                            ShellExecuteW(0, "open", $"codex://threads/{id:D}", null, null, ShowNoActivate) <= 32)
+                            return "Could not open this chat in Codex Desktop.";
+                        Log.Info("Opening the reply thread by ID in Codex Desktop for Read Aloud.");
+                    }
+                    opened = true;
+                }
+                // Check for a focus change while Desktop handles the URL, without
+                // querying the full accessibility tree on every tick.
+                for (var i = 0; i < 10 && !cancel.WaitHandle.WaitOne(20); i++)
+                    if (previous != 0 && windows.Count != 0) ReturnFocus(windows, ref previous);
+            } while (timer.Elapsed < TimeSpan.FromSeconds(opened ? 15 : 3));
+            return foundChat ? "Codex could not find the Read Aloud button for this reply."
+                : "Could not open this chat in Codex Desktop.";
         }
         catch (Exception error) when (error is COMException or InvalidCastException or ArgumentException
                                       or InvalidOperationException or System.ComponentModel.Win32Exception)
@@ -61,36 +112,90 @@ public sealed class WindowsCodexReadAloud : ICodexReadAloud
         }
     }
 
-    private static nint FindWindow()
+    // Selecting an already listed chat avoids the focus change that a protocol URL can cause.
+    // Ignore similarly named buttons in the transcript or other projects.
+    private static bool TrySelectChat(IUIAutomation automation, List<nint> windows, CodexReadTarget target,
+        CancellationToken cancel)
     {
-        foreach (var name in new[] { "ChatGPT", "Codex" })
+        if (string.IsNullOrWhiteSpace(target.Project)) return false;
+        IUIAutomationCondition Named(string role, string name) => automation.CreateAndCondition(
+            automation.CreatePropertyCondition(UIA_PropertyIds.UIA_AriaRolePropertyId, role),
+            automation.CreatePropertyCondition(UIA_PropertyIds.UIA_NamePropertyId, name));
+        var project = Named("list", $"Chats in {target.Project}");
+        var chat = Named("button", target.Title);
+        foreach (var window in windows)
         {
-            nint window = 0;
-            foreach (var process in Process.GetProcessesByName(name))
+            if (Native.IsIconic(window) || !IsWindowEnabled(window)) continue;
+            try
             {
-                using (process)
-                {
-                    if (window == 0 && process.MainWindowTitle is "ChatGPT" or "Codex")
-                        window = process.MainWindowHandle;
-                }
+                var root = automation.ElementFromHandle(window);
+                var lists = root.FindAll(TreeScope.TreeScope_Descendants, project);
+                if (lists.Length != 1) continue;
+                var buttons = lists.GetElement(0).FindAll(TreeScope.TreeScope_Descendants, chat);
+                if (buttons.Length != 1) continue;
+                var button = buttons.GetElement(0);
+                var action = FindAction(window, button, cancel, target.Title);
+                if (action == null || action[0] != target.Title || button.CurrentName != target.Title) continue;
+                cancel.ThrowIfCancellationRequested();
+                action.DoDefaultAction(0);
+                return true;
             }
-            if (window != 0) return window;
+            catch (COMException) { } // A collapsed or re-rendered sidebar no longer exposes the button.
         }
-        return 0;
+        return false;
+    }
+
+    private static void ReturnFocus(List<nint> windows, ref nint previous)
+    {
+        // Only undo a protocol activation of Desktop, never a switch to a third application.
+        var foreground = Native.GetForegroundWindow();
+        if (foreground == previous || foreground == 0) return;
+        if (windows.Contains(foreground) && Native.IsWindow(previous) && !Native.IsIconic(previous))
+        {
+            SendBehindOtherWindows(foreground);
+            Native.SetForegroundWindow(previous);
+        }
+        previous = 0;
+    }
+
+    private static void SendBehindOtherWindows(nint window) =>
+        SetWindowPos(window, 1, 0, 0, 0, 0, 0x13); // HWND_BOTTOM, NOSIZE | NOMOVE | NOACTIVATE
+
+    private static List<nint> DesktopWindows()
+    {
+        var windows = new List<nint>();
+        Native.EnumWindows((window, _) =>
+        {
+            if (!Native.IsWindowVisible(window) || Native.WindowText(window) is not ("ChatGPT" or "Codex")) return true;
+            Native.GetWindowThreadProcessId(window, out var pid);
+            try
+            {
+                using var process = Process.GetProcessById((int)pid);
+                if (process.ProcessName is "ChatGPT" or "Codex") windows.Add(window);
+            }
+            catch (ArgumentException) { } // Closed during enumeration.
+            return true;
+        }, 0);
+        return windows;
     }
 
     private static IUIAutomationElement? FindButton(IUIAutomation automation, IUIAutomationElement doc, string reply)
     {
         var cache = automation.CreateCacheRequest();
+        cache.TreeScope = TreeScope.TreeScope_Subtree;
         cache.AddProperty(UIA_PropertyIds.UIA_NamePropertyId);
         cache.AddProperty(UIA_PropertyIds.UIA_AriaRolePropertyId);
-        var items = doc.FindAllBuildCache(TreeScope.TreeScope_Descendants, automation.CreateTrueCondition(), cache);
+        var expected = Compact(reply);
+        if (expected.Length == 0) return null;
         var text = new List<string>();
         var answer = false;
+        var busy = false;
         IUIAutomationElement? match = null;
-        for (int i = 0, count = items.Length; i < count; i++)
+        Visit(doc.BuildUpdatedCache(cache));
+        return busy ? null : match;
+
+        void Visit(IUIAutomationElement element)
         {
-            var element = items.GetElement(i);
             var role = element.GetCachedPropertyValue(UIA_PropertyIds.UIA_AriaRolePropertyId) as string;
             var name = element.CachedName;
             if (role == "heading" && name is ("You said:" or "ChatGPT said:" or "Codex said:"))
@@ -98,23 +203,36 @@ public sealed class WindowsCodexReadAloud : ICodexReadAloud
                 match = null;
                 answer = name != "You said:";
                 text.Clear();
+                return;
             }
-            else if (role == "button" && name is (Stop or Loading)) return null;
-            else if (answer && role is ("description" or "listitem" or "heading")) text.Add(name);
-            else if (answer && role == "button" && name == Play)
+            if (role == "button")
             {
-                if (Compact(string.Concat(text)) == Compact(reply)) match = element;
-                answer = false;
+                if (name is Stop or Loading) busy = true;
+                if (answer && name == Play)
+                {
+                    if (Compact(string.Concat(text)) == expected) match = element;
+                    answer = false;
+                }
+                return;
             }
+            // Named list items and table cells already contain their children's text.
+            if (!string.IsNullOrEmpty(name) && role is "description" or "listitem" or "heading" or "link"
+                or "columnheader" or "rowheader" or "gridcell" or "cell")
+            {
+                if (answer) text.Add(name);
+                return;
+            }
+            var children = element.GetCachedChildren();
+            for (int i = 0, count = children?.Length ?? 0; i < count && !busy; i++)
+                Visit(children!.GetElement(i));
         }
-        return match;
 
         static string Compact(string value) => string.Concat(value.Where(c => !char.IsWhiteSpace(c)));
     }
 
     // UIA Toggle activates the window. Use the matching MSAA object for the
     // background action, checking both its physical bounds and its accessible name.
-    private static IAccessible? FindAction(nint window, IUIAutomationElement button, CancellationToken cancel)
+    private static IAccessible? FindAction(nint window, IUIAutomationElement button, CancellationToken cancel, string name = Play)
     {
         var id = button.GetRuntimeId();
         if (id.Length < 2 || !IsChild(window, id[1])) return null;
@@ -129,7 +247,7 @@ public sealed class WindowsCodexReadAloud : ICodexReadAloud
             cancel.ThrowIfCancellationRequested();
             node.Location(out int x, out int y, out int width, out int height, 0);
             if (x == bounds.left && y == bounds.top && width == bounds.right - x && height == bounds.bottom - y
-                && node[0] == Play) return node;
+                && node[0] == name) return node;
             var cx = (bounds.left + bounds.right) / 2;
             var cy = (bounds.top + bounds.bottom) / 2;
             if (width > 0 && height > 0 && (cx < x || cy < y || cx >= x + width || cy >= y + height)) continue;
@@ -172,6 +290,11 @@ public sealed class WindowsCodexReadAloud : ICodexReadAloud
         return "Codex Read Aloud timed out.";
     }
 
+    private const int ShowNoActivate = 4;
+    [DllImport("user32.dll")] private static extern bool ShowWindowAsync(nint window, int command);
+    [DllImport("user32.dll")] private static extern bool SetWindowPos(nint window, nint after, int x, int y, int width, int height, uint flags);
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern nint ShellExecuteW(nint window, string operation, string file, string? parameters, string? directory, int show);
     [DllImport("user32.dll")] private static extern nint SetThreadDpiAwarenessContext(nint value);
     [DllImport("user32.dll")] private static extern bool IsChild(nint parent, nint child);
     [DllImport("user32.dll")] private static extern bool IsWindowEnabled(nint window);

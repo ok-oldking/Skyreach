@@ -100,7 +100,7 @@ public class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) : IClass
         var revealed = false;
         vm.RevealRequested += () => revealed = true;
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        host.Voice.ReadCodexReply("LiveAI test", "");
+        host.Voice.ReadCodexReply(new("thread-1", "LiveAI test", ""));
         while (!vm.StatusIsError) await Task.Delay(10, timeout.Token);
         Assert.True(revealed);
         Assert.Equal("Codex Read Aloud needs a text reply.", vm.Status);

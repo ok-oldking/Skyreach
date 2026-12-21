@@ -1,6 +1,7 @@
 ﻿using System.Collections.Concurrent;
 using System.Text.Json;
 using LiveAI.Core.Chat;
+using LiveAI.Core.Voice;
 
 namespace LiveAI.Tests;
 
@@ -216,8 +217,8 @@ public class CodexAppServerTests
         var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var speech = new List<string>();
         var reply = "";
-        var desktop = new List<(string, string)>();
-        chat.DesktopReplyReady += (title, text) => desktop.Add((title, text));
+        var desktop = new List<CodexReadTarget>();
+        chat.DesktopReplyReady += desktop.Add;
         chat.LocalVoiceUpdated += (text, final) => { if (final) speech.Add(text); };
         chat.ResponseChanged += (_, text) => reply = text;
         chat.ResponseFinished += (ok, _) => done.TrySetResult(ok);
@@ -234,7 +235,7 @@ public class CodexAppServerTests
         if (refused) Assert.Equal("Custom prompt", starts[1].Str("developerInstructions"));
         Assert.Single(server.Calls, c => c.Method == "thread/queue/add");
         Assert.Equal(refused ? "Summary." : "Detailed.", reply);
-        Assert.Equal(("LiveAI test", "Summary."), Assert.Single(desktop));
+        Assert.Equal(new CodexReadTarget("t", "LiveAI test", "Summary.", ChatProject.ManagedName), Assert.Single(desktop));
         Assert.Equal(refused ? "Summary." : "Spoken.\n\nNext.", Assert.Single(speech));
     }
 

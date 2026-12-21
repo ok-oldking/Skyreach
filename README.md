@@ -48,9 +48,11 @@ Paraformer. Download the replacement model if it has no check mark. NeMo Conform
 remains available while selected.
 
 New profiles default to **Codex Read Aloud** in **Settings → Reading aloud**.
-Keep the same conversation open in Codex Desktop. It can be behind another window.
-LiveAI checks the chat title and completed answer before pressing Read Aloud through
-Windows accessibility. It never opens a chat or restores a minimized window for speech.
+LiveAI looks for the reply in open Codex Desktop windows. It can restore a minimized
+window and select the chat from the project sidebar. If the chat is missing there,
+it opens the thread by ID. This can switch the chat shown in Desktop. LiveAI tries
+to keep the window in the background, although Windows may briefly bring Desktop
+forward. LiveAI verifies the chat title and visible answer before pressing Read Aloud.
 Switching chats during playback stops Codex audio.
 
 Select **Codex Read Aloud** and choose a speaker by name and language, such as
@@ -61,7 +63,7 @@ sample in the LiveAI interface language without sending a chat message.
 Use **Refresh** to pick up a change made in another app.
 
 Codex Read Aloud handles replies with links and may speak the link labels.
-If Codex is minimized, another chat is open, or Read Aloud cannot play the reply,
+If LiveAI cannot match the reply or start playback,
 LiveAI shows the error in the overlay and leaves the answer visible. It never switches
 to a local reader automatically. Select **Windows native** to use a system voice.
 Existing reader choices are preserved.

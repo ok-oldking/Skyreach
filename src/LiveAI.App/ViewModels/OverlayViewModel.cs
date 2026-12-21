@@ -318,13 +318,13 @@ public sealed partial class OverlayViewModel : ObservableObject
         });
         if (chat is CodexAppServerBackend codex)
         {
-            codex.DesktopReplyReady += (title, reply) => Post(() =>
+            codex.DesktopReplyReady += target => Post(() =>
             {
                 if (!_readCodexReply || _stopping || _host.PlayingBackend != "codex") return;
                 // Keep Stop available while Desktop is fetching the audio.
                 ReadingProgress = 0;
                 IsReading = true;
-                _host.Voice.ReadCodexReply(title, reply);
+                _host.Voice.ReadCodexReply(target);
             });
             codex.Progress += text => Post(() =>
             {

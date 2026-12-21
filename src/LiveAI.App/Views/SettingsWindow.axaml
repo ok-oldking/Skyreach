@@ -349,7 +349,7 @@
                 <RadioButton GroupName="voice" IsChecked="{Binding UseCodexVoice}">
                   <StackPanel>
                     <TextBlock Text="{l:Tr 'Codex Read Aloud'}" />
-                    <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Keep this chat open in Codex Desktop. If playback is unavailable, LiveAI shows an error and stays silent.'}" />
+                    <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'LiveAI opens the chat in Codex Desktop when needed and tries to keep the window in the background. If playback fails, LiveAI shows an error.'}" />
                   </StackPanel>
                 </RadioButton>
                 <RadioButton GroupName="voice" IsVisible="{Binding HasWindowsVoices}" IsChecked="{Binding UseWindowsVoice}"
