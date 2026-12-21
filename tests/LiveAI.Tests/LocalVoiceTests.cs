@@ -262,7 +262,7 @@ public class LocalVoiceTests
         var reply = new CodexReply(voice.Update);
         const string markdown = "**Checking.**\n\nName. | Value?\n:--- | ---:\nFirst! | 3.5\n\n"
                                 + "```text\n/target Lorekeeper Lydros\n\nAnother line.\n```\n\n"
-                                + "**See [docs.](https://example.org)\nOpen file.txt.**\n\n"
+                                + "**See below [docs](https://example.org).\nOpen file.txt.**\n\n"
                                 + "| 名称。 | 数量 |\n| --- | --- |\n| 苹果。 | 3 |\n\nDone. Done. Last line";
         for (var i = 1; i <= markdown.Length; i++)
             reply.Update(markdown[..i], streaming: true);
@@ -276,7 +276,7 @@ public class LocalVoiceTests
         reply.Finish();
         synth.Continue.SetResult();
         Assert.True(await done.Task.WaitAsync(Timeout));
-        Assert.Equal(["Checking.", "See docs.", "Open file.txt.", "Done.", "Done.", "Last line"], synth.Sentences);
+        Assert.Equal(["Checking.", "See below.", "Open file.txt.", "Done.", "Done.", "Last line"], synth.Sentences);
     }
 
     [Theory]
@@ -284,7 +284,9 @@ public class LocalVoiceTests
     [InlineData("```text\n/target Lorekeeper Lydros\n```")]
     [InlineData("```\nUnfinished.\n\nStill code.")]
     [InlineData("    Indented code.")]
-    public async Task CodexTableOrCodeOnlyReplyFinishesWithoutOpeningAudio(string markdown)
+    [InlineData("[任务攻略及玩家实测](https://example.org/guide)")]
+    [InlineData("https://example.org/guide")]
+    public async Task CodexNonSpeechReplyFinishesWithoutOpeningAudio(string markdown)
     {
         var synth = new Synthesizer();
         var output = new Output();

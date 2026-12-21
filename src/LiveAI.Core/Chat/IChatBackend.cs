@@ -37,7 +37,7 @@ public interface ILocalChatBackend : IChatBackend, IChatHistory
     string? OpeningPrompt { get; set; }
     string RestoreChat { get; set; }
     event Action<string>? ChatOpened;
-    /// <summary>Cumulative speech text, excluding tables and code blocks. The final update closes playback.</summary>
+    /// <summary>Cumulative speech excluding links, tables and code blocks. The final update closes playback.</summary>
     event Action<string, bool>? LocalVoiceUpdated;
 }
 

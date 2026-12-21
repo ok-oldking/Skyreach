@@ -91,6 +91,25 @@ public class PresentationTests
         Assert.Equal(["Ready."], voice);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void BothSpeechScriptAndDisplayFallbackSkipLinks(bool explicitSpeech)
+    {
+        var voice = new List<string>();
+        var output = new CodexPresentation(_ => { }, (text, _) => voice.Add(text.TrimEnd()), _ => { }, _ => { });
+        const string link = "[任务攻略及玩家实测](https://example.org/guide)";
+        if (explicitSpeech)
+        {
+            output.Receive(Output("1", "speak", "向北走。 " + link));
+            output.Receive(Output("2", "speak", "https://example.org/guide"));
+        }
+        output.Receive(Output("3", "display_message", "向北走。\n\n" + link));
+        output.Finish();
+        Assert.Equal(explicitSpeech ? 2 : 1, voice.Count);
+        Assert.All(voice, text => Assert.Equal("向北走。", text));
+    }
+
     [Fact]
     public void SpeechStreamsBeforeDisplayAndClosesOnceWithoutReadingTheSummary()
     {

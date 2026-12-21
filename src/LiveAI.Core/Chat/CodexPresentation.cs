@@ -13,6 +13,7 @@ internal sealed class CodexPresentation(Action<ChatMessage> display, Action<stri
         Call speak as soon as the first useful sentence is ready, before writing the longer display_message.
         Speak the most important point first. For a short reply, one call is enough. For longer replies, append
         new short phrases with further speak calls in order. Never repeat earlier speech or read code or tables.
+        Keep links, URLs and citation labels in display_message only. Omit them from speech and the final summary.
         Keep the entire spoken answer under 800 characters. Give time-sensitive advice immediately.
         Use display_message for the full readable answer, including Markdown, code or tables where helpful.
         Use notify only for a time-sensitive alert the user needs during this turn. It cannot schedule future alerts.
@@ -69,7 +70,7 @@ internal sealed class CodexPresentation(Action<ChatMessage> display, Action<stri
                 notify(text);
                 break;
             case "speak":
-                AppendSpeech(text);
+                if (CodexReply.ForSpeech(text) is { Length: > 0 } speech) AppendSpeech(speech);
                 break;
             case "display_message":
                 _display = text;

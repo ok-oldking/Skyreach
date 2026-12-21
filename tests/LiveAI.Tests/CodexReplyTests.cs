@@ -5,6 +5,33 @@ namespace LiveAI.Tests;
 public sealed class CodexReplyTests
 {
     [Fact]
+    public void TrailingGuideLinkIsClickableAndOmittedFromLocalSpeech()
+    {
+        const string answer = "奖励是法伤披风，对战士用处不大。";
+        const string markdown = answer + "\n\n[任务攻略及玩家实测](https://example.org/guide)";
+        var speech = new List<string>();
+        var reply = new CodexReply((text, _) => speech.Add(text));
+        for (int i = 1; i <= markdown.Length; i++) reply.Update(markdown[..i], streaming: true);
+        var display = reply.Update(markdown, streaming: false);
+        reply.Finish();
+        Assert.Contains("任务攻略及玩家实测", display.Text);
+        Assert.Contains("<a href=\"https://example.org/guide\">任务攻略及玩家实测</a>", display.Html);
+        Assert.NotEmpty(speech);
+        Assert.All(speech, text => Assert.Equal(answer, text));
+    }
+
+    [Theory]
+    [InlineData("Go [**guide**](https://example.org/a_(b)) north.", "Go north.")]
+    [InlineData("Go north [source](https://example.org).", "Go north.")]
+    [InlineData("向北走[攻略](https://example.org)，然后右转。", "向北走，然后右转。")]
+    [InlineData("Ready. <https://example.org/path> Next.", "Ready. Next.")]
+    [InlineData("Ready. https://example.org/path Next.", "Ready. Next.")]
+    [InlineData("Ready. [guide][ref]\n\n[ref]: https://example.org", "Ready.")]
+    [InlineData("![Map](https://example.org/map.png)", "")]
+    public void StripsLinksAndKeepsSurroundingProse(string markdown, string expected) =>
+        Assert.Equal(expected, CodexReply.ForSpeech(markdown));
+
+    [Fact]
     public void SkipsQuotedTablesButKeepsPipesInProse()
     {
         var speech = new List<string>();

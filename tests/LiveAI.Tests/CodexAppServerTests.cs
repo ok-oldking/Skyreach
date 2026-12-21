@@ -312,8 +312,13 @@ public class CodexAppServerTests
         Assert.Equal(output ? new[] { "Attention" } : [], notices);
     }
 
-    [Fact]
-    public async Task CodexDesktopRunsAQueuedMessage()
+    [Theory]
+    [InlineData("Done", "Done", "Done")]
+    [InlineData("Done\n\n[Guide](https://example.org)", "Done\nGuide", "Done")]
+    [InlineData("[Guide](https://example.org)", "Guide", "")]
+    [InlineData("Hello [One](https://example.org) Goodbye", "Hello One Goodbye", "Hello Goodbye")]
+    [InlineData("https://example.org", "https://example.org", "")]
+    public async Task CodexDesktopRunsAQueuedMessage(string markdown, string display, string speech)
     {
         string? clientId = null;
         var reads = 0;
@@ -322,7 +327,7 @@ public class CodexAppServerTests
             "thread/list" => new { data = new[] { Thread([]) } },
             // While Codex Desktop runs the turn, app-server reports it as interrupted with no completion time.
             "thread/read" => new { thread = Thread(clientId == null ? [] : ++reads < 4
-                ? [Running(Turn("interrupted", "Hi", clientId, "Working"))] : [Turn("completed", "Hi", clientId, "Done")]) },
+                ? [Running(Turn("interrupted", "Hi", clientId, "Working"))] : [Turn("completed", "Hi", clientId, markdown)]) },
             "thread/queue/add" => Queued(clientId = data.Str("clientUserMessageId"), data),
             "thread/queue/list" => new { data = Array.Empty<object>() },
             _ => null
@@ -334,6 +339,9 @@ public class CodexAppServerTests
         var sent = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var reply = "";
+        string? localScript = null, desktopTarget = null;
+        chat.LocalVoiceUpdated += (text, final) => { if (final) localScript = text; };
+        chat.DesktopReplyReady += target => desktopTarget = target.Reply;
         chat.SendFinished += (success, _, _) => sent.TrySetResult(success);
         chat.ResponseChanged += (_, text) => reply = text;
         chat.ResponseFinished += (success, _) => done.TrySetResult(success);
@@ -341,7 +349,9 @@ public class CodexAppServerTests
 
         Assert.True(await sent.Task.WaitAsync(Timeout));
         Assert.True(await done.Task.WaitAsync(Timeout));
-        Assert.Equal("Done", reply);
+        Assert.Equal(display, reply.ReplaceLineEndings("\n"));
+        Assert.Equal(speech, localScript);
+        Assert.Equal(display, desktopTarget?.ReplaceLineEndings("\n"));
         Assert.False(server.Called("thread/queue/start"));
         var input = server.Calls.Single(c => c.Method == "thread/queue/add").Params.Prop("input").Items().ToList();
         Assert.Equal(["text", "localImage"], input.Select(i => i.Str("type")));

@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using LiveAI.Core.Diagnostics;
 using Markdig;
 using Markdig.Extensions.EmphasisExtras;
@@ -56,9 +57,16 @@ internal sealed class CodexReply(Action<string, bool>? voice)
         try
         {
             var document = Parse(markdown);
+            var links = document.Descendants<Inline>().Where(i => i is LinkInline or AutolinkInline).ToList();
+            foreach (var link in links) link.Remove();
             foreach (var block in document.Descendants<Block>().Where(b => b is Table or CodeBlock).ToList())
                 block.Parent!.Remove(block);
-            return PlainText(document);
+            var text = PlainText(document);
+            if (links.Count == 0) return text;
+            if (!text.Any(char.IsLetterOrDigit)) return "";
+            // Close gaps left by inline citations without losing paragraph boundaries.
+            text = Regex.Replace(text, @"[ \t]+(?=[.,!?;:，。！？；：、\r\n])", "");
+            return Regex.Replace(text, @"[ \t]{2,}", " ").Trim();
         }
         catch (Exception error)
         {
