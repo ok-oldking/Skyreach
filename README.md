@@ -58,15 +58,24 @@ remains available while selected.
 
 New profiles default to **Codex Read Aloud** in **Settings → Reading aloud** when Codex
 Desktop is installed. With only the Codex CLI, they use a Windows voice if there is one.
-Codex Desktop can be set to English, Chinese, Japanese, Korean, French, German, Italian,
-Spanish, Portuguese or Russian.
-LiveAI looks for the reply in open Codex Desktop windows. It can restore a minimized
-window and select the chat from the project sidebar. If the chat is missing there,
-it opens the thread by ID. This can switch the chat shown in Desktop. LiveAI tries
-to keep the window in the background, although Windows may briefly bring Desktop
-forward. LiveAI verifies the visible answer before pressing Read Aloud, and the chat title
-unless it opened the thread by ID.
-Switching chats during playback stops Codex audio.
+
+Codex Read Aloud speaks through a Codex voice session, using your Codex sign-in and
+no API key. LiveAI starts connecting when you send a message, so Codex Desktop can stay
+closed and its window is left alone. OpenAI marks this Codex feature as experimental. It
+was tested with Codex 0.167.1 and 0.179, and may count toward your plan's voice usage.
+The voice is an AI model that is told to read the reply word for word, so it may
+occasionally change a word. The session runs in a temporary read-only chat with your
+MCP servers turned off, and LiveAI closes it if Codex tries to start a task.
+
+If the voice session cannot start, for example because the network blocks UDP, LiveAI
+uses the Read Aloud button in Codex Desktop. This works with Desktop set to English,
+Chinese, Japanese, Korean, French, German, Italian, Spanish, Portuguese or Russian.
+LiveAI looks for the reply in open Desktop windows. It can restore a minimized window,
+select the chat from the project sidebar or open it by ID, which can switch the chat
+shown in Desktop. LiveAI tries to keep the window in the background, although Windows
+may briefly bring Desktop forward. LiveAI verifies the visible answer before pressing
+Read Aloud, and the chat title unless it opened the thread by ID. Switching chats
+during playback stops that audio.
 
 Select **Codex Read Aloud** and choose a speaker by name and language, such as
 **Wutong (Mandarin Chinese)**. The current speaker appears first, followed by
@@ -77,7 +86,7 @@ Use **Refresh** to pick up a change made in another app.
 
 Local voices skip the link label and URL. Links stay clickable in chat.
 Codex Read Aloud handles replies with links and may speak the link labels.
-If LiveAI cannot match the reply or start playback,
+If neither the voice session nor Desktop can play the reply,
 LiveAI shows the error in the overlay and leaves the answer visible. It never switches
 to a local reader automatically. Select **Windows native** to use a system voice.
 Existing reader choices are preserved.
@@ -137,7 +146,7 @@ They work with app controls and observation turned off.
 | `set_progress` | A temporary description of the work in progress. |
 | `notify` | A dismissible message in the overlay during this turn. |
 
-Codex Read Aloud reads the final Desktop answer, which may be a summary. Choose a local
+Codex Read Aloud reads Codex's final answer, which may be a summary. Choose a local
 voice to hear the `speak` phrases as they arrive. **No automatic reading** keeps it silent.
 Reopening a chat restores the latest successful display from the saved tool
 record when available. Voice, progress and alerts do not replay. Codex Desktop may show

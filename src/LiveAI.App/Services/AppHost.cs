@@ -25,6 +25,8 @@ public sealed class AppHost : IAsyncDisposable
         Chat = CreateCodex();
         RefreshChatSettings();
         Voice = new LocalVoice(null, platform.Audio);
+        if (platform.CodexReader is { } desktop)
+            _codexReader = new CodexReadAloud(platform.Desktop.FindBundledCodex, platform.Audio, desktop);
         ApplyVoiceSettings();
         Dictation = new LocalDictation(platform.Microphone, _speechRecognizer);
     }
@@ -106,6 +108,7 @@ public sealed class AppHost : IAsyncDisposable
     public LocalVoice Voice { get; }
 
     private ISpeechSynthesizer? _reader;
+    private readonly CodexReadAloud? _codexReader;
     // Looking up installed packages is slow, and only the default needs it.
     private bool? _hasCodexDesktop;
     public string PlayingBackend => Settings.EffectivePlayingBackend(Platform.SystemVoices.Count > 0,
@@ -133,7 +136,7 @@ public sealed class AppHost : IAsyncDisposable
         };
         if (_reader is KokoroSpeech kokoro) kokoro.Speaker = Settings.KokoroSpeaker;
         if (_reader is AudioCppSpeechServer server) server.Configure(CreateAudioSettings());
-        Voice.SetSynthesizer(_reader, PlayingBackend == "codex" ? Platform.CodexReader : null);
+        Voice.SetSynthesizer(_reader, PlayingBackend == "codex" ? _codexReader : null);
         // Releasing a GPU server or an in-flight native model can take a few seconds.
         if (previous != _reader && previous is IDisposable retired) _ = Task.Run(retired.Dispose);
     }
@@ -166,6 +169,7 @@ public sealed class AppHost : IAsyncDisposable
         await ReleaseToolsAsync();
         Platform.Hotkeys.Stop();
         Voice.Dispose();
+        _codexReader?.Dispose();
         KokoroDownload.Cancel();
         (_reader as IDisposable)?.Dispose();
         Dictation.Stop(cancel: true);

@@ -351,7 +351,7 @@
                 <RadioButton GroupName="voice" IsChecked="{Binding UseCodexVoice}">
                   <StackPanel>
                     <TextBlock Text="{l:Tr 'Codex Read Aloud'}" />
-                    <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'LiveAI opens the chat in Codex Desktop when needed and tries to keep the window in the background. If playback fails, LiveAI shows an error.'}" />
+                    <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Speaks through your Codex sign-in with your ChatGPT voice, without opening Codex Desktop. If that is unavailable, LiveAI uses the Read Aloud button in Codex Desktop.'}" />
                   </StackPanel>
                 </RadioButton>
                 <RadioButton GroupName="voice" IsVisible="{Binding HasWindowsVoices}" IsChecked="{Binding UseWindowsVoice}"

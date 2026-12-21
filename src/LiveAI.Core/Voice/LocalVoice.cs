@@ -25,6 +25,9 @@ public interface ICodexReadAloud
 {
     /// <summary>Wait for Desktop playback. Return an error for the overlay, or null on success.</summary>
     string? Read(CodexReadTarget target, Action started, CancellationToken cancel);
+
+    /// <summary>A reply is coming. Connect in the background so it can be read sooner.</summary>
+    void Prepare() { }
 }
 
 /// <summary>
@@ -108,7 +111,12 @@ public sealed class LocalVoice : IDisposable
     /// <summary>Stop speaking at once.</summary>
     public void Stop() => Reset();
 
-    /// <summary>Read only through Codex Desktop, even if a local voice is installed.</summary>
+    public void PrepareCodexReply()
+    {
+        lock (_gate) _desktop?.Prepare();
+    }
+
+    /// <summary>Read only through Codex, even if a local voice is installed.</summary>
     public void ReadCodexReply(CodexReadTarget target)
     {
         lock (_gate)

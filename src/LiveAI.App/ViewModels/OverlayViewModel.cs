@@ -338,7 +338,7 @@ public sealed partial class OverlayViewModel : ObservableObject
             codex.DesktopReplyReady += target => Post(() =>
             {
                 if (!_readCodexReply || _stopping || _host.PlayingBackend != "codex") return;
-                // Keep Stop available while Desktop is fetching the audio.
+                // Keep Stop available while Codex is fetching the audio.
                 ReadingProgress = 0;
                 IsReading = true;
                 _host.Voice.ReadCodexReply(target);
@@ -1029,6 +1029,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         // Checking the audio.cpp installation walks the filesystem. Do it once per reply.
         _readCodexReply = _host.PlayingBackend == "codex";
         _readLocalReply = !_readCodexReply && _host.UsesLocalVoice;
+        if (_readCodexReply) _host.Voice.PrepareCodexReply();
         _sendingVoice = request.OggOpus == null ? null : request;
         _host.Chat.RequestSend(request);
         if (request.OggOpus is { } audio)

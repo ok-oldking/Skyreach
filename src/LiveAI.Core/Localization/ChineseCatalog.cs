@@ -265,13 +265,14 @@ public static class ChineseCatalog
         ["Could not load voices. Check your Codex sign-in and refresh."] = "无法加载声音，请确认已登录 Codex 后刷新。",
         ["Could not confirm the voice change. Refresh to check the account setting."] = "无法确认声音是否已更改，请刷新查看账户设置。",
         ["Could not play this voice preview. Try again."] = "无法播放试听样本，请重试。",
-        ["LiveAI opens the chat in Codex Desktop when needed and tries to keep the window in the background. If playback fails, LiveAI shows an error."] =
-            "LiveAI 会在需要时自动在 Codex 桌面端打开该对话，并尽量让窗口留在后台。无法朗读时会显示错误。",
+        ["Speaks through your Codex sign-in with your ChatGPT voice, without opening Codex Desktop. If that is unavailable, LiveAI uses the Read Aloud button in Codex Desktop."] =
+            "通过已登录的 Codex 使用你的 ChatGPT 声音朗读，无需打开 Codex 桌面端。如果不可用，LiveAI 会改用 Codex 桌面端的朗读按钮。",
         ["Codex Read Aloud needs a text reply."] = "Codex 朗读需要文字回复。",
         ["Open this chat in Codex Desktop to use Read Aloud."] = "请在 Codex 桌面端打开当前对话以使用朗读功能。",
         ["Could not open this chat in Codex Desktop."] = "无法在 Codex 桌面端打开当前对话。",
         ["Codex could not find the Read Aloud button for this reply."] = "Codex 未找到这条回复的朗读按钮。",
         ["Codex Read Aloud could not play this reply."] = "Codex 无法朗读这条回复。",
+        ["Codex Read Aloud stopped before the end of this reply."] = "Codex 朗读在回复结束前中断。",
         ["Codex Read Aloud timed out."] = "Codex 朗读超时。",
         ["Windows native"] = "Windows 系统语音",
         ["Windows voice"] = "系统声音",

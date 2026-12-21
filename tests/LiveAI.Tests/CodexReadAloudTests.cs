@@ -1,0 +1,239 @@
+using System.Text.Json;
+using LiveAI.Core.Chat;
+using LiveAI.Core.Platform;
+using LiveAI.Core.Voice;
+
+namespace LiveAI.Tests;
+
+public class CodexReadAloudTests
+{
+    private static readonly TimeSpan Limit = TimeSpan.FromSeconds(10);
+    private static readonly CodexReadTarget Target = new("thread-1", "Title", "Turn left. Then stop.");
+
+    private sealed class Call : IAudioCall
+    {
+        public bool Disposed;
+        public string Offer => "offer";
+        public event Action<float[]>? Audio;
+        public event Action? Closed;
+        public Task ConnectAsync(string answer, CancellationToken cancel) { Assert.Equal("answer", answer); return Task.CompletedTask; }
+        public void Play(float level) => Audio?.Invoke(Enumerable.Repeat(level, 960).ToArray());
+        public void Drop() => Closed?.Invoke();
+        public void Dispose() => Disposed = true;
+    }
+
+    /// <summary>A Codex server that speaks as the test tells it to.</summary>
+    private sealed class Server(Call call, Action<Server, Call, string> speak) : ICodexAppServer
+    {
+        public readonly List<(string Method, JsonElement Data)> Calls = [];
+        public readonly TaskCompletionSource Disposed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public event Action<string, JsonElement>? Notified;
+        public void Notify(string method, object data) => Notified?.Invoke(method, JsonSerializer.SerializeToElement(data));
+
+        public Task<JsonElement> CallAsync(string method, object parameters, CancellationToken token)
+        {
+            var data = JsonSerializer.SerializeToElement(parameters);
+            lock (Calls) Calls.Add((method, data));
+            object result = method switch
+            {
+                "config/read" => new { config = new { mcp_servers = new { notes = new { command = "x" } } } },
+                "thread/start" => new { thread = new { id = "voice" } },
+                _ => new { }
+            };
+            if (method == "thread/realtime/start") Notify("thread/realtime/sdp", new { threadId = "voice", sdp = "answer" });
+            if (method == "thread/realtime/appendText") _ = Task.Run(() => speak(this, call, data.GetProperty("text").GetString()!));
+            return Task.FromResult(JsonSerializer.SerializeToElement(result));
+        }
+
+        public ValueTask DisposeAsync() { Disposed.TrySetResult(); return ValueTask.CompletedTask; }
+    }
+
+    private static void Begin(Server server, Call call)
+    {
+        server.Notify("thread/realtime/transcript/delta", new { threadId = "voice", role = "assistant", delta = "Turn left" });
+        call.Play(0.5f);
+    }
+
+    private static void SpeakAll(Server server, Call call, string text)
+    {
+        for (var i = 0; i < 100; i++) call.Play(0); // Only the end of the silence is kept.
+        call.Play(0.001f); // A soft first sound.
+        call.Play(0.5f);
+        server.Notify("thread/realtime/transcript/done", new { threadId = "voice", role = "assistant", text = " " });
+        call.Play(0.5f);
+        server.Notify("thread/realtime/transcript/done", new { threadId = "voice", role = "assistant", text = Target.Reply });
+        call.Play(0.5f);
+    }
+
+    private sealed class Output : IAudioOutput, IAudioStream
+    {
+        public readonly List<float> Written = [];
+        public bool Aborted;
+        public int SampleRate => 48000;
+        public IAudioStream Open(int sampleRate) { Assert.Equal(48000, sampleRate); return this; }
+        public void Write(ReadOnlySpan<float> samples) => Written.AddRange(samples);
+        public double BufferedSeconds => 0;
+        public double PlayedSeconds => 0;
+        public Task DrainAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+        public void Abort() => Aborted = true;
+        public void Dispose() { }
+    }
+
+    private sealed class Desktop : ICodexReadAloud
+    {
+        public int Reads;
+        public string? Read(CodexReadTarget target, Action started, CancellationToken cancel) { Reads++; started(); return null; }
+    }
+
+    private sealed class Setup
+    {
+        public readonly Output Output = new();
+        public readonly Desktop Desktop = new();
+        public readonly List<Server> Servers = [];
+        public readonly List<Call> Calls = [];
+        public readonly CodexReadAloud Reader;
+        public int Started;
+        public Setup(Action<Server, Call, string> speak, Exception? connect = null) => Reader = new CodexReadAloud(_ =>
+        {
+            var call = new Call();
+            var server = new Server(call, speak);
+            Calls.Add(call);
+            Servers.Add(server);
+            return connect == null ? Task.FromResult<ICodexAppServer>(server) : Task.FromException<ICodexAppServer>(connect);
+        }, () => Calls[^1], Output, Desktop);
+        public Task<string?> ReadAsync(CancellationToken cancel = default) =>
+            Task.Run(() => Reader.Read(Target, () => Started++, cancel)).WaitAsync(Limit);
+    }
+
+    [Fact]
+    public async Task SpeaksTheReplyInARestrictedTemporaryChatWithoutDesktop()
+    {
+        var setup = new Setup(SpeakAll);
+        Assert.Null(await setup.ReadAsync());
+
+        Assert.Equal((1, 0), (setup.Started, setup.Desktop.Reads));
+        Assert.Equal((15 + 3) * 960, setup.Output.Written.Count);
+        Assert.Equal(960, setup.Output.Written.Count(s => s == 0.001f));
+        Assert.Equal(3 * 960, setup.Output.Written.Count(s => s == 0.5f));
+        var server = Assert.Single(setup.Servers);
+        var thread = server.Calls.Single(c => c.Method == "thread/start").Data;
+        Assert.True(thread.GetProperty("ephemeral").GetBoolean());
+        Assert.Equal(("read-only", "never", 0), (thread.GetProperty("sandbox").GetString(),
+            thread.GetProperty("approvalPolicy").GetString(), thread.GetProperty("environments").GetArrayLength()));
+        Assert.False(thread.GetProperty("config").GetProperty("mcp_servers").GetProperty("notes").GetProperty("enabled").GetBoolean());
+        Assert.Contains(Target.Reply, server.Calls.Single(c => c.Method == "thread/realtime/appendText").Data.GetProperty("text").GetString());
+        await server.Disposed.Task.WaitAsync(Limit);
+        Assert.True(Assert.Single(setup.Calls).Disposed);
+    }
+
+    [Fact]
+    public async Task FallsBackToDesktopAndStopsRetryingWhenNoSessionStarts()
+    {
+        var setup = new Setup(SpeakAll, new CodexAppServerException("Not supported", refused: true));
+        Assert.Null(await setup.ReadAsync());
+        Assert.Null(await setup.ReadAsync());
+        setup.Reader.Prepare();
+        Assert.Equal((2, 1), (setup.Desktop.Reads, setup.Servers.Count));
+    }
+
+    [Fact]
+    public async Task AFailedEarlyConnectionIsNotRetriedWhenTheReplyArrives()
+    {
+        var setup = new Setup(SpeakAll, new TimeoutException());
+        setup.Reader.Prepare();
+        using var limit = new CancellationTokenSource(Limit);
+        while (setup.Servers.Count == 0) await Task.Delay(10, limit.Token);
+        await Task.Delay(200, limit.Token);
+        Assert.Null(await setup.ReadAsync());
+        Assert.Equal((1, 1), (setup.Servers.Count, setup.Desktop.Reads));
+    }
+
+    [Fact]
+    public async Task DoesNotRepeatInDesktopWhatWasAlreadyHeard()
+    {
+        var setup = new Setup((server, call, _) => { Begin(server, call); call.Drop(); });
+        Assert.Equal("Codex Read Aloud stopped before the end of this reply.", await setup.ReadAsync());
+        Assert.Equal(0, setup.Desktop.Reads);
+    }
+
+    [Fact]
+    public async Task AnAnswerInsteadOfTheReplyIsNeverPlayed()
+    {
+        var setup = new Setup((server, call, _) =>
+        {
+            call.Play(0.5f);
+            server.Notify("thread/realtime/transcript/delta", new { threadId = "voice", role = "assistant", delta = "I'll check" });
+            call.Play(0.5f);
+        });
+        Assert.Null(await setup.ReadAsync());
+        Assert.Empty(setup.Output.Written);
+        Assert.Equal((1, 1), (setup.Started, setup.Desktop.Reads));
+    }
+
+    [Theory]
+    [InlineData("Run the command.", "Got it.", true, false)]
+    [InlineData("Run the command.", "Ru", false, null)]
+    [InlineData("Run the command.", "Run the", false, true)]
+    [InlineData("## 结果\n先去桥边。", "先去桥边", false, true)]
+    [InlineData("好的。", "好的", true, true)]
+    [InlineData("7:45 is the time.", "Seven forty-five", false, true)]
+    [InlineData("Run the command.", " ", true, null)]
+    public void OnlyAClearMismatchCountsAsAnAnswer(string text, string spoken, bool complete, bool? expected) =>
+        Assert.Equal(expected, CodexSpeech.IsReading(text, spoken, complete));
+
+    [Fact]
+    public async Task AsksOnceMoreWhenTheModelStaysSilent()
+    {
+        var requests = 0;
+        var setup = new Setup((server, call, text) => { if (Interlocked.Increment(ref requests) == 2) SpeakAll(server, call, text); });
+        Assert.Null(await setup.ReadAsync());
+        Assert.Equal((2, 0), (requests, setup.Desktop.Reads));
+    }
+
+    [Fact]
+    public async Task ClosesTheSessionIfTheReplyMakesCodexStartATask()
+    {
+        var setup = new Setup((server, _, _) => server.Notify("turn/started", new { threadId = "voice" }));
+        Assert.Null(await setup.ReadAsync());
+        Assert.Equal(1, setup.Desktop.Reads);
+        await setup.Servers[0].Disposed.Task.WaitAsync(Limit);
+    }
+
+    [Fact]
+    public async Task StopSilencesTheDeviceAndEndsTheSession()
+    {
+        using var cancel = new CancellationTokenSource();
+        var setup = new Setup((server, call, _) => { Begin(server, call); for (var i = 0; i < 12; i++) call.Play(0.5f); cancel.Cancel(); });
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => setup.ReadAsync(cancel.Token));
+        Assert.True(setup.Output.Aborted);
+        Assert.Equal(0, setup.Desktop.Reads);
+        await setup.Servers[0].Disposed.Task.WaitAsync(Limit);
+    }
+
+    [Fact]
+    public async Task ReadsThroughTheSessionPreparedWhenTheMessageWasSent()
+    {
+        var setup = new Setup(SpeakAll);
+        setup.Reader.Prepare();
+        setup.Reader.Prepare();
+        Assert.Null(await setup.ReadAsync());
+        Assert.Single(setup.Servers);
+        // A session is used once, so the next reply gets its own.
+        Assert.Null(await setup.ReadAsync());
+        Assert.Equal(2, setup.Servers.Count);
+        setup.Reader.Prepare();
+        while (setup.Servers.Count < 3) await Task.Delay(10);
+        setup.Reader.Dispose();
+        await setup.Servers[2].Disposed.Task.WaitAsync(Limit);
+    }
+
+    [Fact]
+    public void LongRepliesAreSplitAtSentencesWithoutLosingText()
+    {
+        var text = string.Join(" ", Enumerable.Range(0, 200).Select(i => $"This is sentence number {i}."));
+        var passages = CodexReadAloud.Passages(text);
+        Assert.True(passages.Count > 1);
+        Assert.All(passages, p => Assert.InRange(p.Length, 1, CodexReadAloud.LongestPassage));
+        Assert.Equal(text, string.Join(" ", passages));
+    }
+}
