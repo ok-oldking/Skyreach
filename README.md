@@ -15,6 +15,7 @@ and is organised so macOS and Linux can be added without touching the chat logic
 | Hold **Right Ctrl** | Talk; only your words are sent |
 | Tap **Right Shift** | Add a screenshot to the next message (expires after a minute) |
 | Press **Pause** | Turn proactive mode on or off |
+| Press **Scroll Lock** | Turn free mic on or off |
 
 While a reply is in progress, type a follow-up to switch **Stop** to **Send**.
 Press **Enter** or click **Send** to interrupt the reply and send the new message in the
@@ -122,12 +123,37 @@ When upgrading from ChatGPT Web, LiveAI keeps your prompt and learned preference
 and starts with a blank Codex draft. Existing Web conversations remain in ChatGPT.
 LiveAI leaves browser profiles untouched.
 
+### Free mic
+
+Just speak: there is no key to hold. Each time you pause for about a second and a half, LiveAI sends what you said
+with a screenshot from the source selected in the overlay, taken when you started speaking. Free mic is on by
+default. Press **Scroll Lock**, or click the **sound wave** beside the microphone button, to turn it off or on.
+LiveAI remembers your choice. **No screenshot** is respected. Speak while a reply is read aloud to stop it. What you say
+then replaces a reply that is still being written.
+
+Windows removes the sound of your default speakers from the microphone, so videos, games and LiveAI's own voice do
+not count as you speaking. If your microphone does not support this, free mic waits while anything plays. Select
+**I use headphones** in **Settings → Recording** to keep it listening. Other people near the microphone are heard:
+LiveAI does not recognize who is speaking. In managed chats, Codex can drop speech that was clearly not meant for it
+or makes no sense.
+Every message sent this way uses a Codex turn, and it is sent as audio or text as chosen above.
+
+The first start downloads a small speech detector (Silero VAD, 0.6 MiB, from GitHub). It runs on this PC, and sound
+that is not speech never leaves it. If a dictation model is installed, LiveAI also uses it to drop filler sounds
+and its own words.
+
+The button is blue while free mic listens, solid and pulsing while it hears you, and amber while it waits. The
+status is in its tooltip. A blue dot on the pet shows that free mic is on. LiveAI closes the microphone while the
+overlay is hidden or minimized, and after ten minutes without speech, mouse, keyboard or controller input. It opens
+again when you are back. The overlay does not hide by itself while free mic listens. The talk keys keep working.
+After a minute of speech without a pause, LiveAI stops and keeps the recording as a draft for you to check.
+
 ### Proactive mode
 
 Press **Pause** while you are in a game or app. LiveAI sends Codex a screenshot of that window, and Codex
 says what it can offer with a few choices, such as warning you about something, coaching you or just
 chatting along. Click a choice, or answer by typing or by voice (“the second one”, or something else).
-LiveAI then starts watching the window. Press the key again to stop. The **eye** in the overlay header
+LiveAI then starts watching the window. Press the key again to stop. The **eye in a frame** beside the microphone button
 does the same, and **Settings → Shortcuts** changes the key. There is nothing to set up. In chats without
 LiveAI's tools, watching starts right away with general hints.
 

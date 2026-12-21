@@ -145,6 +145,19 @@ public class LocalSpeechTests
     }
 
     [Fact]
+    public void TheSpeechDetectorComesOnlyFromItsRelease()
+    {
+        Assert.Equal("https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx",
+            SpeechModelSource.Url(SpeechModelSource.GitHub, SpeechModels.Silero, "silero_vad.onnx"));
+        foreach (var source in SpeechModelSource.Order(SpeechModelSource.ModelScope))
+        {
+            Assert.Null(SpeechModelSource.Url(source, SpeechModels.Silero, "silero_vad.onnx"));
+            Assert.NotEqual(SpeechModelSource.GitHub, source);
+        }
+        Assert.Null(SpeechModelSource.Url(SpeechModelSource.GitHub, SpeechModels.Get(SpeechModels.XAsr), "tokens.txt"));
+    }
+
+    [Fact]
     public void ModelScopeIsTheDefaultForChinese()
     {
         Assert.Equal(SpeechModelSource.ModelScope, SpeechModelSource.Default("zh"));

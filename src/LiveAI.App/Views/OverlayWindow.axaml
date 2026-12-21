@@ -162,6 +162,47 @@
       <Setter Property="Background" Value="{StaticResource DangerBrush}" />
       <Setter Property="Foreground" Value="White" />
     </Style>
+    <!-- Modes that stay on. Tinted: on. Amber: on, but waiting. Solid and pulsing: hearing the user. -->
+    <Style Selector="Button.mode">
+      <Setter Property="Width" Value="34" />
+      <Setter Property="Height" Value="34" />
+      <Setter Property="CornerRadius" Value="17" />
+    </Style>
+    <Style Selector="Button.mode PathIcon">
+      <Setter Property="Width" Value="17" />
+      <Setter Property="Height" Value="17" />
+    </Style>
+    <Style Selector="Button.mode.active /template/ ContentPresenter">
+      <Setter Property="BorderThickness" Value="1" />
+    </Style>
+    <Style Selector="Button#ProactiveButton.active /template/ ContentPresenter">
+      <Setter Property="Background" Value="#332BC28F" />
+      <Setter Property="BorderBrush" Value="#992BC28F" />
+      <Setter Property="Foreground" Value="{StaticResource SuccessBrush}" />
+    </Style>
+    <Style Selector="Button#FreeMicButton.active /template/ ContentPresenter">
+      <Setter Property="Background" Value="#334CC9F0" />
+      <Setter Property="BorderBrush" Value="#994CC9F0" />
+      <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
+    </Style>
+    <Style Selector="Button.mode.active.waiting /template/ ContentPresenter">
+      <Setter Property="Background" Value="#26F0A04B" />
+      <Setter Property="BorderBrush" Value="#80F0A04B" />
+      <Setter Property="Foreground" Value="{StaticResource WarningBrush}" />
+    </Style>
+    <Style Selector="Button#FreeMicButton.active.hearing /template/ ContentPresenter">
+      <Setter Property="Background" Value="{StaticResource AccentBrush}" />
+      <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
+    </Style>
+    <Style Selector="Button.mode.hearing PathIcon">
+      <Style.Animations>
+        <Animation Duration="0:0:0.9" IterationCount="INFINITE">
+          <KeyFrame Cue="0%"><Setter Property="Opacity" Value="1" /></KeyFrame>
+          <KeyFrame Cue="50%"><Setter Property="Opacity" Value="0.45" /></KeyFrame>
+          <KeyFrame Cue="100%"><Setter Property="Opacity" Value="1" /></KeyFrame>
+        </Animation>
+      </Style.Animations>
+    </Style>
     <Style Selector="Border.pulse">
       <Style.Animations>
         <Animation Duration="0:0:1.2" IterationCount="INFINITE">
@@ -192,6 +233,10 @@
     <Ellipse Width="12" Height="12" Fill="{StaticResource SuccessBrush}" Stroke="{StaticResource InkBrush}" StrokeThickness="2"
              HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,6,0" ZIndex="2" IsHitTestVisible="False"
              IsVisible="{Binding Watching}" />
+    <!-- The microphone is open, or waits to open again. -->
+    <Ellipse Width="12" Height="12" Fill="{StaticResource AccentBrush}" Stroke="{StaticResource InkBrush}" StrokeThickness="2"
+             HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,20,0" ZIndex="2" IsHitTestVisible="False"
+             IsVisible="{Binding FreeMicOn}" />
 
     <Border x:Name="Panel" Classes.codex="{Binding IsCodex}" Classes.fit="{Binding FitsText}" Grid.Column="1" Margin="0,8,0,0" IsVisible="{Binding IsContentVisible}">
       <Grid RowDefinitions="Auto,Auto,Auto,Auto" Margin="12,8,12,12" ClipToBounds="True">
@@ -229,10 +274,6 @@
               </StackPanel>
             </Button>
             <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
-              <Button Classes="icon" Classes.on="{Binding Watching}" IsVisible="{Binding IsCodex}" Command="{Binding ToggleProactiveCommand}"
-                      ToolTip.Tip="{l:Tr 'Turn proactive mode on or off'}">
-                <PathIcon Data="{StaticResource IconEye}" />
-              </Button>
               <ToggleButton Classes="icon" IsVisible="{Binding IsCodex}" IsChecked="{Binding CompanionOpen}"
                             ToolTip.Tip="{l:Tr 'Hint notes and Codex tools'}">
                 <PathIcon Data="{StaticResource IconSparkle}" />
@@ -325,13 +366,20 @@
               <TextBlock FontSize="16" FontWeight="SemiBold" Text="{l:Tr 'What would you like to ask?'}" />
             </StackPanel>
             <Grid ColumnDefinitions="*,*,*" ColumnSpacing="8">
-              <StackPanel Grid.Column="0" Spacing="5">
+              <StackPanel Grid.Column="0" Grid.ColumnSpan="2" Spacing="5" IsVisible="{Binding SpeakFreely}">
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="7" Height="22">
+                  <PathIcon Data="{StaticResource IconFreeMic}" Width="16" Height="16" Foreground="{StaticResource AccentBrush}" />
+                  <TextBlock Text="{l:Tr 'Just speak'}" VerticalAlignment="Center" />
+                </StackPanel>
+                <TextBlock Classes="caption" Text="{l:Tr 'Pause for a moment to send'}" TextWrapping="Wrap" TextAlignment="Center" />
+              </StackPanel>
+              <StackPanel Grid.Column="0" Spacing="5" IsVisible="{Binding !SpeakFreely}">
                 <Border Classes="keycap" HorizontalAlignment="Center">
                   <TextBlock x:Name="HoldKey" FontSize="11" />
                 </Border>
                 <TextBlock Classes="caption" Text="{l:Tr 'Talk with screenshot'}" TextWrapping="Wrap" TextAlignment="Center" />
               </StackPanel>
-              <StackPanel Grid.Column="1" Spacing="5">
+              <StackPanel Grid.Column="1" Spacing="5" IsVisible="{Binding !SpeakFreely}">
                 <Border Classes="keycap" HorizontalAlignment="Center">
                   <TextBlock x:Name="PlainKey" FontSize="11" />
                 </Border>
@@ -403,6 +451,10 @@
             <Ellipse Width="8" Height="8" Fill="{StaticResource SuccessBrush}" VerticalAlignment="Center" />
             <TextBlock Grid.Column="1" Text="{Binding WatchStatus}" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
             <Button Grid.Column="2" Classes="chip" Content="{l:Tr 'Turn off'}" Command="{Binding ToggleProactiveCommand}" />
+          </Grid>
+          <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6" IsVisible="{Binding FreeMicOn}">
+            <Ellipse Width="8" Height="8" Fill="{StaticResource AccentBrush}" VerticalAlignment="Center" />
+            <TextBlock Grid.Column="1" Text="{Binding FreeMicStatus}" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
           </Grid>
           <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding ProactiveChoices.Count}">
             <ItemsControl ItemsSource="{Binding ProactiveChoices}">
@@ -521,6 +573,16 @@
               </ComboBox.ItemTemplate>
             </ComboBox>
             <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+              <Button x:Name="ProactiveButton" Classes="icon mode" Classes.active="{Binding Watching}" Classes.waiting="{Binding WatchWaiting}"
+                      IsVisible="{Binding IsCodex}" Command="{Binding ToggleProactiveCommand}"
+                      ToolTip.Tip="{Binding ProactiveTip}" AutomationProperties.Name="{l:Tr 'Proactive mode'}">
+                <PathIcon Data="{StaticResource IconWatch}" />
+              </Button>
+              <Button x:Name="FreeMicButton" Classes="icon mode" Classes.active="{Binding FreeMicOn}" Classes.waiting="{Binding FreeMicWaiting}"
+                      Classes.hearing="{Binding FreeMicHearing}" Command="{Binding ToggleFreeMicCommand}"
+                      ToolTip.Tip="{Binding FreeMicTip}" AutomationProperties.Name="{l:Tr 'Free mic'}">
+                <PathIcon Data="{StaticResource IconFreeMic}" />
+              </Button>
               <Button x:Name="Mic" Classes="icon" Classes.listening="{Binding IsListening}" Width="36" Height="36" CornerRadius="18"
                       Command="{Binding ToggleDictationCommand}" ToolTip.Tip="{l:Tr 'Dictate (click again to stop)'}">
                 <PathIcon Data="{StaticResource IconMic}" Width="16" Height="16" />

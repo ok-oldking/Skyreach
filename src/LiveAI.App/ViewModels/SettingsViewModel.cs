@@ -161,6 +161,8 @@ public sealed partial class SettingsViewModel : ObservableObject
         HotkeyHoldWithoutScreenshot = S.HotkeyHoldWithoutScreenshot;
         HotkeyAddScreenshot = S.HotkeyAddScreenshot;
         HotkeyProactive = S.HotkeyProactive;
+        HotkeyFreeMic = S.HotkeyFreeMic;
+        FreeMicHeadphones = S.FreeMicHeadphones;
         DeveloperMode = S.DeveloperMode;
         IsElevated = _host.Platform.Desktop.IsElevated;
         LoadPrompt();
@@ -389,6 +391,10 @@ public sealed partial class SettingsViewModel : ObservableObject
     partial void OnHotkeyHoldChanged(string value) => Save(s => s.HotkeyHold = value);
     partial void OnHotkeyHoldWithoutScreenshotChanged(string value) => Save(s => s.HotkeyHoldWithoutScreenshot = value);
     [ObservableProperty] private string _hotkeyProactive = "";
+    [ObservableProperty] private string _hotkeyFreeMic = "";
+    [ObservableProperty] private bool _freeMicHeadphones;
+    partial void OnHotkeyFreeMicChanged(string value) => Save(s => s.HotkeyFreeMic = value);
+    partial void OnFreeMicHeadphonesChanged(bool value) => Save(s => s.FreeMicHeadphones = value);
     [ObservableProperty] private bool _developerMode;
     partial void OnDeveloperModeChanged(bool value) => Save(s => s.DeveloperMode = value);
     partial void OnHotkeyProactiveChanged(string value) => Save(s => s.HotkeyProactive = value);

@@ -1,0 +1,333 @@
+using Avalonia.Threading;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using LiveAI.Core.Chat;
+using LiveAI.Core.Diagnostics;
+using LiveAI.Core.Platform;
+using LiveAI.Core.Voice;
+using static LiveAI.Core.Localization.Localizer;
+
+namespace LiveAI.App.ViewModels;
+
+/// <summary>
+/// Free mic: the microphone stays open and each utterance is sent with a screenshot taken when it began.
+/// Sound that turns out not to be speech for LiveAI must cost nothing, so a reply is only interrupted step by step:
+/// possible speech lowers the voice, confirmed speech stops it, and an accepted utterance replaces the reply.
+/// </summary>
+public sealed partial class OverlayViewModel
+{
+    private const float LoweredVolume = 0.25f;
+    private const int MostWaitingTurns = 5;
+    private static readonly TimeSpan OwnSpeechMemory = TimeSpan.FromSeconds(15);
+    internal TimeSpan FreeMicIdleLimit = TimeSpan.FromMinutes(10);
+
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(FreeMicTip), nameof(SpeakFreely), nameof(ComposerHint))] private bool _freeMicOn;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(FreeMicTip))] private string _freeMicStatus = "";
+    /// <summary>Free mic is on, but does not listen at the moment.</summary>
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(SpeakFreely), nameof(ComposerHint))] private bool _freeMicWaiting;
+    /// <summary>The user can talk without holding a key.</summary>
+    public bool SpeakFreely => FreeMicOn && !FreeMicWaiting;
+    /// <summary>What free mic does right now, or how to start it.</summary>
+    public string FreeMicTip => FreeMicOn ? FreeMicStatus : TipWithKey(T("Free mic: just speak, no key to hold"), Settings.HotkeyFreeMic);
+    /// <summary>Someone may be talking to LiveAI right now.</summary>
+    [ObservableProperty] private bool _freeMicHearing;
+
+    /// <summary>An utterance from its first sound until it is sent or dropped.</summary>
+    private sealed record FreeTurn(int Id, string Session, Task<byte[]?> Screenshot) { public Utterance? Said { get; set; } }
+    private readonly List<FreeTurn> _freeTurns = [];
+    // What the microphone is open with, or null while it is closed.
+    private FreeMicOptions? _freeOptions;
+    // Events are posted, so some arrive after a stop. The number tells them apart.
+    private volatile int _freeRun;
+    private bool _freePaused;
+    private bool _sendingFreeTurns;
+    private DateTime _lastFreeTurn;
+    // Nobody has used the computer or spoken for a while.
+    private bool _freeMicAway;
+    // Started with the app and not listening yet. A PC without a microphone must not show an error at every start.
+    private bool _freeMicStarting;
+    private readonly DispatcherTimer _freeMicTimer = new() { Interval = TimeSpan.FromSeconds(2) };
+    private sealed record Spoken(string Text, DateTime Time);
+    // Read on the free mic's worker thread.
+    private volatile Spoken? _ownSpeech;
+    // Codex must have received a message before the next one may interrupt it, or it would be lost.
+    private bool _awaitingSend;
+    // Codex decided that the current message was not meant for it.
+    private bool _ignored;
+
+    private bool UserIsTalking => IsDictating || FreeMicHearing;
+
+    private void WireFreeMic()
+    {
+        var mic = _host.FreeMic;
+        void Post(Action action)
+        {
+            var run = _freeRun;
+            Dispatcher.UIThread.Post(() => { if (run == _freeRun && _freeOptions != null) action(); });
+        }
+        mic.OwnSpeech = () => _ownSpeech is { } spoken && DateTime.UtcNow - spoken.Time < OwnSpeechMemory ? spoken.Text : "";
+        mic.Listening += _ => Post(() => { _freeMicStarting = false; ShowFreeMicState(); });
+        mic.Paused += paused => Post(() => { _freePaused = paused; ShowFreeMicState(); });
+        mic.Possible += id => Post(() => OnPossibleSpeech(id));
+        mic.Confirmed += _ => Post(OnConfirmedSpeech);
+        mic.Ended += _ => Post(() => { FreeMicHearing = false; ShowFreeMicState(); });
+        mic.Accepted += said => Post(() => OnUtteranceAccepted(said));
+        mic.Rejected += (id, reason) => Post(() => OnUtteranceRejected(id, reason));
+        mic.Failed += message => Post(() => StopFreeMic(message));
+        _host.DetectorDownload.Changed += () => Dispatcher.UIThread.Post(OnDetectorDownloadChanged);
+        _freeMicTimer.Tick += (_, _) => CheckFreeMicAway();
+    }
+
+    /// <summary>Close the microphone while nobody is there, and open it again when the user is back.</summary>
+    internal void CheckFreeMicAway()
+    {
+        var away = !FreeMicHearing && _freeTurns.Count == 0 && IdleTime() >= FreeMicIdleLimit && DateTime.UtcNow - _lastFreeTurn >= FreeMicIdleLimit;
+        if (away == _freeMicAway) return;
+        _freeMicAway = away;
+        Log.Info(away ? "Free mic paused: no input" : "Free mic resumed");
+        SyncFreeMic();
+    }
+
+    /// <summary>The overlay is on the screen. The microphone must not stay open with nothing to show it.</summary>
+    public bool OverlayShown
+    {
+        get => _overlayShown;
+        set
+        {
+            if (_overlayShown == value) return;
+            _overlayShown = value;
+            SyncFreeMic();
+        }
+    }
+    private bool _overlayShown = true;
+
+    /// <summary>Continue with the user's last choice when the app starts.</summary>
+    internal void StartSavedFreeMic()
+    {
+        if (!Settings.FreeMic || FreeMicOn || MissingSpeechModel) return;
+        _freeMicStarting = true;
+        StartFreeMic();
+    }
+
+    private bool MissingSpeechModel => Settings.SttBackend == "sherpa" && !SpeechModels.IsInstalled(SpeechModels.Get(Settings.SttModel));
+
+    [RelayCommand]
+    private void ToggleFreeMic()
+    {
+        if (FreeMicOn)
+        {
+            StopFreeMic();
+            _host.Store.Update(s => s.FreeMic = false);
+            AnnounceProactive(T("Free mic is off"));
+            return;
+        }
+        if (MissingSpeechModel)
+        {
+            ShowError("Download the speech model in Settings, Recording first");
+            return;
+        }
+        _freeMicStarting = false;
+        _host.Store.Update(s => s.FreeMic = true);
+        StartFreeMic();
+        AnnounceProactive(T("Free mic is on. {0} turns it off.", Settings.HotkeyFreeMic.Length > 0 ? Settings.HotkeyFreeMic : T("The free mic button")));
+    }
+
+    private void StartFreeMic()
+    {
+        FreeMicOn = true;
+        _freeMicAway = false;
+        _lastFreeTurn = DateTime.UtcNow;
+        _freeMicTimer.Start();
+        Log.Info("Free mic on");
+        if (!_host.HasSpeechDetector) _host.DownloadSpeechDetector();
+        SyncFreeMic();
+    }
+
+    /// <summary>
+    /// Close the microphone and drop what was not sent yet. A reply in progress continues.
+    /// The saved choice stays, so after an error free mic is on again at the next start.
+    /// </summary>
+    internal void StopFreeMic(string? error = null)
+    {
+        if (!FreeMicOn) return;
+        FreeMicOn = false;
+        _freeMicTimer.Stop();
+        SyncFreeMic();
+        _freeTurns.Clear();
+        Log.Info("Free mic off");
+        if (error == null) return;
+        if (_freeMicStarting) AnnounceProactive(T(error));
+        else ShowError(error, 8_000);
+    }
+
+    /// <summary>Open or close the microphone to match the mode, the chat, the settings and hold-to-talk.</summary>
+    private void SyncFreeMic(bool restart = false)
+    {
+        var options = !FreeMicOn || !OverlayShown || _freeMicAway || Session == null || IsDictating || !_host.HasSpeechDetector ? null : _host.FreeMicOptions();
+        if (options != _freeOptions || (restart && options != null))
+        {
+            // Stop first. The microphone raises no event after it, so old events carry the old number.
+            _host.FreeMic.Stop();
+            _freeRun++;
+            // What was said completely before hold-to-talk is still sent.
+            _freeTurns.RemoveAll(t => t.Said == null);
+            _freeOptions = options;
+            _freePaused = FreeMicHearing = false;
+            RestoreVolume();
+            if (options != null) _host.FreeMic.Start(options);
+        }
+        ShowFreeMicState();
+    }
+
+    partial void OnSessionChanged(ChatSession? oldValue, ChatSession? newValue)
+    {
+        if (oldValue?.Id == newValue?.Id) return;
+        _freeTurns.Clear();
+        SyncFreeMic(restart: true);
+    }
+
+    private void OnDetectorDownloadChanged()
+    {
+        if (!FreeMicOn || _host.DetectorDownload.IsRunning) return;
+        if (_host.HasSpeechDetector) SyncFreeMic();
+        else StopFreeMic(T("Could not download the speech detector: {0}", T(_host.DetectorDownload.Error)));
+    }
+
+    partial void OnFreeMicHearingChanged(bool value) => UpdatePet();
+
+    private void ShowFreeMicState()
+    {
+        FreeMicWaiting = FreeMicOn && (_freeOptions == null || _freePaused);
+        FreeMicStatus = FreeMicStatusText();
+    }
+
+    private string FreeMicStatusText() => !FreeMicOn ? ""
+        : !_host.HasSpeechDetector ? T("Free mic · downloading the speech detector…")
+        : _freeMicAway ? T("Free mic · waiting for you to come back")
+        : IsDictating || _freeOptions == null ? T("Free mic · waiting")
+        : _freePaused ? T("Free mic · paused while the speakers play")
+        : FreeMicHearing ? T("Free mic · hearing you…")
+        : _freeTurns.Count > 0 ? T("Free mic · sending…")
+        : T("Free mic · listening · {0}", ScreenshotSource?.Title ?? T("No screenshot"));
+
+    private void OnPossibleSpeech(int id)
+    {
+        if (Session is not { } session) return;
+        // The picture shows what the user sees while asking, not after the pause that ends the question.
+        var source = HasAddedScreenshots(session.Id) || !SelectedChatAccepts(Capability.ImageUpload) ? null : ScreenshotSource;
+        _freeTurns.Add(new FreeTurn(id, session.Id, source == null ? Task.FromResult<byte[]?>(null) : CaptureForFreeMicAsync(source)));
+        FreeMicHearing = true;
+        _host.Platform.Audio.Volume = LoweredVolume;
+        PauseObservation();
+        ShowFreeMicState();
+    }
+
+    /// <summary>Never falls back to another screen, because nobody is looking at the picker.</summary>
+    private async Task<byte[]?> CaptureForFreeMicAsync(CaptureSource source)
+    {
+        var own = OwnWindows();
+        if (!await Task.Run(() => _host.Platform.Capture.ListSources(own).Any(s => s.Key == source.Key)))
+            throw new InvalidOperationException(T("{0} is not available", source.Title));
+        return await CaptureAsync(source);
+    }
+
+    private void OnConfirmedSpeech()
+    {
+        // A reply that is still being written continues. The sound can still turn out to be for someone else.
+        if (_speakingAlert) ClearAlert();
+        else if (IsReading || _host.Voice.IsPlaying) StopPlayback(announce: false);
+    }
+
+    private void OnUtteranceRejected(int id, string reason)
+    {
+        _freeTurns.RemoveAll(t => t.Id == id);
+        FreeMicHearing = false;
+        RestoreVolume();
+        ShowFreeMicState();
+        if (reason.Length == 0) return;
+        var shown = FreeMicStatus = T("Free mic · ignored: {0}", T(reason));
+        DispatcherTimer.RunOnce(() => { if (FreeMicStatus == shown) ShowFreeMicState(); }, TimeSpan.FromSeconds(4));
+    }
+
+    private void OnUtteranceAccepted(Utterance said)
+    {
+        if (_freeTurns.FirstOrDefault(t => t.Id == said.Id) is not { } turn) return;
+        if (said.CutOff)
+        {
+            // Half a question is not sent, but it is not thrown away either.
+            StopFreeMic("Free mic stopped after a minute of speech. Check the message, then send it.");
+            if (said.OggOpus != null) PendingAudio ??= said.OggOpus;
+            else ComposerText = (ComposerText + " " + said.Text).Trim();
+            return;
+        }
+        turn.Said = said;
+        _lastFreeTurn = DateTime.UtcNow;
+        RestoreVolume();
+        if (_freeTurns.Count(t => t.Said != null) > MostWaitingTurns)
+        {
+            StopFreeMic("Free mic stopped because Codex cannot keep up");
+            return;
+        }
+        _ = SendFreeTurnsAsync();
+    }
+
+    private void RestoreVolume()
+    {
+        if (_freeTurns.All(t => t.Said != null)) _host.Platform.Audio.Volume = 1;
+    }
+
+    /// <summary>Send finished utterances in order, each one after Codex has the message before it.</summary>
+    private async Task SendFreeTurnsAsync()
+    {
+        if (_sendingFreeTurns) return;
+        _sendingFreeTurns = true;
+        try
+        {
+            while (_freeTurns.FirstOrDefault() is { Said: { } said } turn)
+            {
+                byte[]? screenshot;
+                try { screenshot = await turn.Screenshot; }
+                catch (Exception error)
+                {
+                    if (_freeTurns.FirstOrDefault() != turn) continue;
+                    Log.Warning($"Free mic screenshot failed ({error.GetType().Name}).");
+                    StopFreeMic(T("Free mic stopped. Could not capture screenshot: {0}", error.Message));
+                    return;
+                }
+                if (_freeTurns.FirstOrDefault() != turn) continue;
+                // This runs again when the earlier message or hold-to-talk is done.
+                if (FollowUp != null || _stopping || _awaitingSend || IsDictating) return;
+                _freeTurns.Remove(turn);
+                if (turn.Session == Session?.Id) await SendKeepingDraftAsync(said.Text, screenshot, said.OggOpus, freeMic: true);
+            }
+        }
+        finally
+        {
+            _sendingFreeTurns = false;
+            ShowFreeMicState();
+        }
+    }
+
+    private void OnUtteranceIgnored()
+    {
+        if (!IsReplyPending || _stopping) return;
+        Log.Info("Codex ignored a free mic message.");
+        _ignored = true;
+        StopPlayback(announce: false);
+        ReplyText = ReplyHtml = ReplyActivity = "";
+    }
+
+    /// <summary>Take the ignored exchange off the screen. Codex keeps it in its own history.</summary>
+    private void FinishIgnored()
+    {
+        _ignored = false;
+        Prompt = ReplyText = ReplyHtml = SpokenText = "";
+        LocalCaption = null;
+        PromptPictures = [];
+        Links.Clear();
+        SetStatus("");
+        OnPropertyChanged(nameof(HasConversation));
+        if (FreeMicOn) OnUtteranceRejected(0, "not for LiveAI or unclear");
+        AutoHideRequested?.Invoke(4_000);
+    }
+}

@@ -26,7 +26,7 @@ public class PresentationTests
             Rpc("tools/call", new { name, arguments, _meta = new { threadId } });
 
         var list = (await Rpc("tools/list", new { })).Items("tools").Select(t => t.Str("name")).Order();
-        Assert.Equal(["display_message", "notify", "offer_choices", "proactive_status", "set_progress", "show_transcript", "speak",
+        Assert.Equal(["display_message", "ignore_utterance", "notify", "offer_choices", "proactive_status", "set_progress", "show_transcript", "speak",
             "start_proactive", "stop_proactive", "update_proactive_notes"], list);
         Assert.True((await Call("speak", new { text = "Early" })).Bool("isError"));
         host.Bind("active");
@@ -42,6 +42,9 @@ public class PresentationTests
         host.ProactiveState = () => """{"on":true}""";
         Assert.Equal("""{"on":true}""", Assert.Single((await Call("proactive_status", new { })).Items("content")).Str("text"));
         Assert.True((await Call("proactive_status", new { }, "other")).Bool("isError"));
+        // Only speech from an open microphone may be dropped.
+        Assert.True((await Call("ignore_utterance", new { text = "Not for me" })).Bool("isError"));
+        host.CanIgnore = true;
         foreach (var name in list.Where(n => n != "proactive_status"))
         {
             var result = await Call(name, new { text = "你好" });

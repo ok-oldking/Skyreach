@@ -16,7 +16,7 @@ public partial class SettingsWindow : Window
         {
             if (e.Source == NavList) vm.SetReadingPageOpen(NavList.SelectedItem == ReadingPage);
         };
-        foreach (var box in new[] { HoldBox, PlainBox, AddBox }) box.RecordingChanged += vm.SetRecordingShortcut;
+        foreach (var box in new[] { HoldBox, PlainBox, AddBox, ProactiveBox, FreeMicBox }) box.RecordingChanged += vm.SetRecordingShortcut;
         BrowseAudioCpp.Click += async (_, _) =>
         {
             var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = T("Choose the audio.cpp folder") });

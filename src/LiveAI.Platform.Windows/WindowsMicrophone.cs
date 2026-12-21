@@ -4,6 +4,7 @@ using LiveAI.Core.Diagnostics;
 using LiveAI.Core.Platform;
 using NAudio.CoreAudioApi;
 using NAudio.CoreAudioApi.Interfaces;
+using NAudio.Dsp;
 using NAudio.Wave;
 
 namespace LiveAI.Platform.Windows;
@@ -24,34 +25,41 @@ public sealed class WindowsMicrophone : IMicrophone
 
     public IMicrophoneRecording Start(string deviceName)
     {
+        return new Recording(Find(deviceName));
+    }
+
+    public IMicrophoneStream Listen(string deviceName, Action<float[]> samples, Action lost) => new Stream(Find(deviceName), samples, lost);
+
+    private static MMDevice Find(string deviceName)
+    {
         using var enumerator = new MMDeviceEnumerator();
         var device = deviceName.Length > 0
             ? enumerator.EnumerateAudioEndPoints(DataFlow.Capture, DeviceState.Active).FirstOrDefault(d => d.FriendlyName == deviceName)
             : null;
-        device ??= enumerator.GetDefaultAudioEndpoint(DataFlow.Capture, Role.Console);
-        return new Recording(device);
+        return device ?? enumerator.GetDefaultAudioEndpoint(DataFlow.Capture, Role.Console);
     }
 
-    private sealed class Recording : IMicrophoneRecording
+    /// <summary>A shared-mode capture that averages the channels of the device into one.</summary>
+    private sealed class Capture : IDisposable
     {
         private readonly WasapiCapture _capture;
-        private readonly List<float> _mono = new(16_000 * 30);
-        private readonly object _lock = new();
+        private readonly Action<float[]> _samples;
         private readonly int _channels;
-        private readonly int _rate;
         private readonly Func<byte[], int, float> _sample;
         private readonly int _bytesPerSample;
         private readonly ManualResetEventSlim _stopped = new(false);
-        private float _peak;
+        private volatile bool _stopping;
 
-        public Recording(MMDevice device)
+        /// <param name="lost">The device stopped by itself.</param>
+        public Capture(MMDevice device, Action<float[]> samples, Action? lost = null)
         {
+            _samples = samples;
             DeviceName = device.FriendlyName;
             _capture = new WasapiCapture(device, useEventSync: true, audioBufferMillisecondsLength: 50);
             UseCommunicationsMode(_capture);
             var format = _capture.WaveFormat;
             _channels = Math.Max(1, format.Channels);
-            _rate = format.SampleRate;
+            Rate = format.SampleRate;
             _bytesPerSample = format.BitsPerSample / 8;
             var isFloat = format.Encoding == WaveFormatEncoding.IeeeFloat
                           || (format is WaveFormatExtensible extensible
@@ -65,7 +73,11 @@ public sealed class WindowsMicrophone : IMicrophone
                 _ => throw new NotSupportedException($"Unsupported microphone format: {format}"),
             };
             _capture.DataAvailable += OnData;
-            _capture.RecordingStopped += (_, _) => _stopped.Set();
+            _capture.RecordingStopped += (_, _) =>
+            {
+                _stopped.Set();
+                if (!_stopping) lost?.Invoke();
+            };
             _capture.StartRecording();
         }
 
@@ -106,36 +118,148 @@ public sealed class WindowsMicrophone : IMicrophone
         private static extern ref IAudioClient ClientInterface(AudioClient client);
 
         public string DeviceName { get; }
-        public float Peak => _peak;
+        public int Rate { get; }
+
+        /// <summary>Windows is removing the sound of the default speakers from this running capture. Needs Windows 11.</summary>
+        public unsafe bool CancelsEcho()
+        {
+            const int getService = 14, getAudioEffects = 5;
+            nint client = 0, manager = 0, effects = 0;
+            try
+            {
+                client = Marshal.GetIUnknownForObject(ClientInterface(Client(_capture)));
+                Marshal.ThrowExceptionForHR(Marshal.QueryInterface(client, in AudioClientId, out var audio));
+                Guid service = AudioEffectsManagerId;
+                var result = ((delegate* unmanaged<nint, Guid*, nint*, int>)(*(nint**)audio)[getService])(audio, &service, &manager);
+                Marshal.Release(audio);
+                if (result < 0 || manager == 0) return false;
+                uint count = 0;
+                if (((delegate* unmanaged<nint, nint*, uint*, int>)(*(nint**)manager)[getAudioEffects])(manager, &effects, &count) < 0) return false;
+                foreach (var effect in new ReadOnlySpan<AudioEffect>((void*)effects, (int)count))
+                    if (effect.Id == EchoCancellationId && effect.State == 1) return true;
+                return false;
+            }
+            catch (Exception error) when (error is COMException or InvalidCastException)
+            {
+                Log.Warning($"Could not read the microphone effects: {error.Message}");
+                return false;
+            }
+            finally
+            {
+                if (effects != 0) Marshal.FreeCoTaskMem(effects);
+                if (manager != 0) Marshal.Release(manager);
+                if (client != 0) Marshal.Release(client);
+            }
+        }
+
+        private readonly record struct AudioEffect(Guid Id, int CanSetState, int State);
+        private static readonly Guid AudioClientId = new("1CB9AD4C-DBFA-4C32-B178-C2F568A703B2");
+        private static readonly Guid AudioEffectsManagerId = new("4460B3AE-4B44-4527-8676-7548A8ACD260");
+        private static readonly Guid EchoCancellationId = new("6F64ADBE-8211-11E2-8C70-2C27D7F001FA");
 
         private void OnData(object? sender, WaveInEventArgs e)
         {
             var frame = _bytesPerSample * _channels;
+            var mono = new float[e.BytesRecorded / frame];
+            for (var i = 0; i < mono.Length; i++)
+            {
+                float sum = 0;
+                for (var channel = 0; channel < _channels; channel++) sum += _sample(e.Buffer, i * frame + channel * _bytesPerSample);
+                mono[i] = sum / _channels;
+            }
+            if (mono.Length > 0) _samples(mono);
+        }
+
+        /// <summary>Stop and wait for the last samples.</summary>
+        public void Stop()
+        {
+            _stopping = true;
+            if (_capture.CaptureState == CaptureState.Stopped) return;
+            _capture.StopRecording();
+            _stopped.Wait(TimeSpan.FromSeconds(2));
+        }
+
+        public void Dispose()
+        {
+            _stopping = true;
+            _capture.DataAvailable -= OnData;
+            _capture.Dispose();
+            _stopped.Dispose();
+        }
+    }
+
+    private sealed class Stream : IMicrophoneStream
+    {
+        private const int Rate = 16_000;
+        private readonly Capture _capture;
+        private readonly WdlResampler _resampler = new();
+        private readonly Action<float[]> _samples;
+
+        public Stream(MMDevice device, Action<float[]> samples, Action lost)
+        {
+            _samples = samples;
+            _resampler.SetMode(true, 2, false);
+            _resampler.SetFilterParms();
+            _resampler.SetFeedMode(true);
+            // The capture thread waits here until the rate is known.
+            lock (_resampler)
+            {
+                _capture = new Capture(device, OnSamples, lost);
+                _resampler.SetRates(_capture.Rate, Rate);
+            }
+            CancelsEcho = _capture.CancelsEcho();
+        }
+
+        public string DeviceName => _capture.DeviceName;
+        public bool CancelsEcho { get; }
+
+        private void OnSamples(float[] source)
+        {
+            float[] result;
+            lock (_resampler)
+            {
+                _resampler.ResamplePrepare(source.Length, 1, out var buffer, out var offset);
+                source.CopyTo(buffer, offset);
+                result = new float[source.Length * Rate / _capture.Rate + 16];
+                Array.Resize(ref result, _resampler.ResampleOut(result, 0, source.Length, result.Length, 1));
+            }
+            if (result.Length > 0) _samples(result);
+        }
+
+        public void Dispose()
+        {
+            _capture.Stop();
+            _capture.Dispose();
+        }
+    }
+
+    private sealed class Recording : IMicrophoneRecording
+    {
+        private readonly Capture _capture;
+        private readonly List<float> _mono = new(16_000 * 30);
+        private readonly object _lock = new();
+        private float _peak;
+
+        public Recording(MMDevice device) => _capture = new Capture(device, OnSamples);
+
+        public string DeviceName => _capture.DeviceName;
+        public float Peak => _peak;
+
+        private void OnSamples(float[] samples)
+        {
             lock (_lock)
             {
-                for (var offset = 0; offset + frame <= e.BytesRecorded; offset += frame)
-                {
-                    // Average the channels into one.
-                    float sum = 0;
-                    for (var channel = 0; channel < _channels; channel++) sum += _sample(e.Buffer, offset + channel * _bytesPerSample);
-                    var value = sum / _channels;
-                    var magnitude = Math.Abs(value);
-                    if (magnitude > _peak) _peak = magnitude;
-                    _mono.Add(value);
-                }
+                foreach (var value in samples) _peak = Math.Max(_peak, Math.Abs(value));
+                _mono.AddRange(samples);
             }
         }
 
         public float[] Stop()
         {
-            if (_capture.CaptureState != CaptureState.Stopped)
-            {
-                _capture.StopRecording();
-                _stopped.Wait(TimeSpan.FromSeconds(2));
-            }
+            _capture.Stop();
             float[] source;
             lock (_lock) source = _mono.ToArray();
-            return Resample(source, _rate, 16_000);
+            return Resample(source, _capture.Rate, 16_000);
         }
 
         /// <summary>Linear interpolation, as the Python app did; plenty for speech recognition.</summary>
@@ -156,11 +280,6 @@ public sealed class WindowsMicrophone : IMicrophone
             return result;
         }
 
-        public void Dispose()
-        {
-            _capture.DataAvailable -= OnData;
-            _capture.Dispose();
-            _stopped.Dispose();
-        }
+        public void Dispose() => _capture.Dispose();
     }
 }

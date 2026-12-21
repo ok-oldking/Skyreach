@@ -6,7 +6,7 @@ namespace LiveAI.Core.Chat;
 /// <summary>Output tools have no access to LiveAI settings, windows, or other conversations.</summary>
 public sealed class CodexPresentation(Action<ChatMessage> display, Action<string, bool>? voice,
     Action<string> progress, Action<string> notify, Action<string>? transcript = null, Action<string>? line = null,
-    Action<string, string>? proactive = null)
+    Action<string, string>? proactive = null, Action? ignored = null)
 {
     internal const string Instructions = """
         You are replying in the LiveAI overlay. Use the liveai presentation tools in the user's language.
@@ -43,6 +43,12 @@ public sealed class CodexPresentation(Action<ChatMessage> display, Action<string
         Merge new facts with the old ones and drop what is outdated. Do this
         without being asked, but only for something that will still matter later, and never store secrets or private details.
         If the user mentions a hint you did not send in this chat, call proactive_status to see it.
+
+        The user can leave the microphone on. A message can then be speech that was not meant for you, such as talk with
+        someone else, a phone call or a TV. It can also be noise that was heard as random words or fragments with no meaning.
+        When either is clear, call ignore_utterance before anything else, then end the
+        turn without other tools. If it is refused, or you are unsure, answer normally.
+        Short replies that fit the chat, and questions with a misheard word that you can still understand, are meant for you.
         """;
 
     internal const string Accepted = "LiveAI accepted this output.";
@@ -56,9 +62,11 @@ public sealed class CodexPresentation(Action<ChatMessage> display, Action<string
         [ChoicesTool] = ("Show buttons with what proactive mode could do, for the user to pick from. Text: 2 to 4 choices, one per line without numbers, each under 60 characters and in the user's words.", 500),
         ["stop_proactive"] = ("Stop proactive mode. Text: a short reason.", 200),
         [NotesTool] = ("Replace the lasting notes that guide proactive hints. Call proactive_status first and keep what still applies. Text: the complete notes as short lines, or none to clear them.", NotesLimit),
+        [IgnoreTool] = ("Drop speech that an open microphone picked up and that clearly was not meant for you or makes no sense. Text: a short reason.", 200),
         ["notify"] = ("Show a timely, dismissible in-app notice. No sound or desktop notification.", 240)
     };
 
+    public const string IgnoreTool = "ignore_utterance";
     public const string ChoicesTool = "offer_choices";
     /// <summary>The choices in an <see cref="ChoicesTool"/> call, without bullets or numbers.</summary>
     public static string[] Choices(string text) => text.Split('\n')
@@ -112,6 +120,9 @@ public sealed class CodexPresentation(Action<ChatMessage> display, Action<string
                 break;
             case "start_proactive" or "stop_proactive" or NotesTool or ChoicesTool:
                 proactive?.Invoke(item.Str("tool"), text);
+                break;
+            case IgnoreTool:
+                ignored?.Invoke();
                 break;
             case "notify":
                 notify(text);

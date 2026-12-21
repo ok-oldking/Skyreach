@@ -11,6 +11,30 @@ say “What about this door?” halfway through the answer, playback should stop
 while you speak. The second message should include the door you were looking at
 when you started the second question. The partial first answer stays visible.
 
+## Status, 21 December 2026
+
+Built, with these differences from the plan below:
+
+- **No WebRTC and no loopback capture.** Windows communications mode alone let
+  no playback through in the tests. If its echo cancellation is missing, Free
+  Mic waits while the default output plays and for 500 ms afterwards.
+- So there is no similarity check against the PC's output. The transcript check
+  against LiveAI's own words remains.
+- After 60 seconds of speech Free Mic turns off and keeps the recording as a draft.
+- The buffer before speech is 500 ms, because the detector reacts late.
+- A message ends after 1.5 s of silence instead of 800 ms, so a pause to think does
+  not cut it.
+- Free Mic is on by default and its state is saved, instead of off at every launch.
+- It does not turn off after 10 minutes. The microphone closes after 10 minutes
+  without speech or input, and while the overlay is hidden or minimized, and
+  opens again when the user is back.
+
+Through the finished pipeline on the same PC, 19.5 s of LiveAI playback caused no
+event. Real speech near the microphone was found and transcribed during playback.
+Synthetic speech from distant second speakers was often removed by Windows while
+playback ran. Still open: the 30-minute run, a real video, higher volume, and a
+complete conversation in the app.
+
 ## Requirements
 
 - LiveAI never answers or interrupts itself.

@@ -50,6 +50,7 @@ public class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) : IClass
     {
         public event Action<HotkeyAction>? Pressed;
         public event Action<HotkeyAction>? Released;
+        public void Tap(HotkeyAction action) => Pressed?.Invoke(action);
         public void Press() => Pressed?.Invoke(HotkeyAction.HoldWithoutScreenshot);
         public void Release() => Released?.Invoke(HotkeyAction.HoldWithoutScreenshot);
         public void Start() { }
@@ -59,8 +60,26 @@ public class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) : IClass
         public void Dispose() { }
     }
 
-    private sealed class SyntheticMicrophone : IMicrophone, IMicrophoneRecording
+    private sealed class LevelDetector : ISpeechDetector
     {
+        public bool IsSpeech(float[] frame) => frame.Max() > 0.1f;
+        public void Reset() { }
+        public void Dispose() { }
+    }
+
+    private sealed class SyntheticMicrophone : IMicrophone, IMicrophoneRecording, IMicrophoneStream
+    {
+        public Action<float[]>? Samples;
+        public Action? Lost;
+        public bool CancelsEcho => true;
+        public IMicrophoneStream Listen(string deviceName, Action<float[]> samples, Action lost)
+        {
+            Lost = lost;
+            Samples = samples;
+            return this;
+        }
+        public void Speak(double seconds) => Samples!(Enumerable.Range(0, (int)(seconds * 16_000)).Select(i => 0.25f * MathF.Sin(0.15f * i)).ToArray());
+        public void Pause(double seconds = 2) => Samples!(new float[(int)(seconds * 16_000)]);
         public string DeviceName => "Synthetic";
         public float Peak => 0.25f;
         public IReadOnlyList<string> InputDevices() => [DeviceName];
@@ -84,7 +103,7 @@ public class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) : IClass
                 store.Settings.CheckUpdates = false;
                 store.Settings.PlayingBackend = "none";
                 var fixture = new Synthetic();
-                await using var host = new AppHost(WindowsDesktop.CreateServices() with { Capture = fixture, Microphone = new SyntheticMicrophone(), Hotkeys = new Hotkeys() }, store);
+                await using var host = new AppHost(WindowsDesktop.CreateServices() with { Capture = fixture, Microphone = new SyntheticMicrophone(), Hotkeys = new Hotkeys(), SpeechDetector = () => new LevelDetector() }, store);
                 var vm = new OverlayViewModel(host)
                 {
                     Session = new ChatSession("s", CodexAppServerBackend.Id, IsManaged: true),
@@ -421,7 +440,7 @@ public class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) : IClass
         vm.OnHotkeyPressed(HotkeyAction.ToggleProactive);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         while (!vm.IsReplyPending) await Task.Delay(10, timeout.Token);
-        Assert.Equal(fixture.Window, fixture.Shot);
+        await Until(() => fixture.Shot == fixture.Window);
         Assert.Contains("proactive mode", vm.Prompt);
         Assert.Equal("My draft", vm.ComposerText);
         Assert.False(vm.Watching);
@@ -582,4 +601,149 @@ public class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) : IClass
             Assert.False(vm.IsReading);
         });
     }
+    private static async Task Until(Func<bool> condition)
+    {
+        for (var i = 0; i < 250 && !condition(); i++) await Task.Delay(20);
+        Assert.True(condition());
+    }
+
+    private static async Task<SyntheticMicrophone> StartFreeMicAsync(AppHost host, OverlayViewModel vm)
+    {
+        var microphone = (SyntheticMicrophone)host.Platform.Microphone;
+        ((Hotkeys)host.Platform.Hotkeys).Tap(HotkeyAction.ToggleFreeMic);
+        await Until(() => vm.FreeMicOn && microphone.Samples != null);
+        return microphone;
+    }
+
+    [Fact]
+    public Task FreeMicReplacesAReplyOnlyAfterTheUtteranceIsAccepted() => Run(async (host, vm, fixture) =>
+    {
+        var microphone = await StartFreeMicAsync(host, vm);
+        vm.ReplyText = "Partial";
+        vm.IsReplyPending = true;
+        // A cough while Codex writes.
+        microphone.Speak(0.2);
+        microphone.Pause(0.2);
+        await Until(() => vm.FreeMicHearing);
+        Assert.True(host.Platform.Audio.Volume < 1);
+        await Until(() => fixture.Shot == fixture.Window);
+        microphone.Pause();
+        await Until(() => !vm.FreeMicHearing);
+        Assert.Equal(1, host.Platform.Audio.Volume);
+        Assert.Null(vm.FollowUp);
+        Assert.True(vm.IsReplyPending);
+
+        microphone.Speak(1);
+        microphone.Pause(0.2);
+        await Until(() => vm.FreeMicHearing);
+        Assert.Null(vm.FollowUp);
+        ChatRequest? sent = null;
+        vm.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(vm.FollowUp)) sent ??= vm.FollowUp; };
+        vm.ComposerText = "My draft";
+        microphone.Pause();
+        await Until(() => sent != null);
+        Assert.True(sent!.FreeMic);
+        Assert.NotNull(sent.OggOpus);
+        Assert.Equal([1, 2, 3], Assert.Single(sent.Pictures));
+        Assert.Equal("My draft", vm.ComposerText);
+        Assert.Equal(1, host.Platform.Audio.Volume);
+    });
+
+    [Fact]
+    public Task FreeMicSendsWithoutAScreenshotWhenNoneIsSelected() => Run(async (host, vm, fixture) =>
+    {
+        vm.RefreshCaptureSources();
+        vm.SelectedCaptureSource = vm.CaptureSources.First(s => s != fixture.Window);
+        var microphone = await StartFreeMicAsync(host, vm);
+        microphone.Speak(1);
+        microphone.Pause();
+        await Until(() => vm.Prompt.Length > 0);
+        Assert.Empty(vm.PromptPictures);
+        Assert.Null(fixture.Shot);
+    });
+
+    [Fact]
+    public Task FreeMicStopsInsteadOfSharingAnotherScreen() => Run(async (host, vm, fixture) =>
+    {
+        var microphone = await StartFreeMicAsync(host, vm);
+        vm.SelectedCaptureSource = new CaptureSource("gone", CaptureKind.Window, "Closed", 2);
+        microphone.Speak(1);
+        microphone.Pause();
+        await Until(() => !vm.FreeMicOn);
+        Assert.True(vm.StatusIsError);
+        Assert.Null(fixture.Shot);
+        Assert.Equal("", vm.Prompt);
+    });
+
+    [Fact]
+    public Task FreeMicStartsAsTheUserLeftIt() => Run(async (host, vm, _) =>
+    {
+        var microphone = (SyntheticMicrophone)host.Platform.Microphone;
+        Assert.True(host.Settings.FreeMic);
+        Assert.Contains(host.Settings.HotkeyHoldWithoutScreenshot, vm.ComposerHint);
+        vm.StartSavedFreeMic();
+        await Until(() => microphone.Samples != null);
+        Assert.True(vm.SpeakFreely);
+        Assert.Equal("Ask anything · just speak", vm.ComposerHint);
+
+        var hotkeys = (Hotkeys)host.Platform.Hotkeys;
+        hotkeys.Tap(HotkeyAction.ToggleFreeMic);
+        await Until(() => !vm.FreeMicOn);
+        Assert.False(host.Settings.FreeMic);
+        Assert.Contains(host.Settings.HotkeyHoldWithoutScreenshot, vm.ComposerHint);
+        vm.StartSavedFreeMic();
+        Assert.False(vm.FreeMicOn);
+
+        // An error is not the user's choice.
+        await StartFreeMicAsync(host, vm);
+        microphone.Lost!();
+        await Until(() => !vm.FreeMicOn);
+        Assert.True(host.Settings.FreeMic);
+    });
+
+    [Fact]
+    public Task FreeMicClosesTheMicrophoneWhileNobodyIsThere() => Run(async (host, vm, _) =>
+    {
+        var microphone = await StartFreeMicAsync(host, vm);
+        foreach (var hidden in new[] { true, false })
+        {
+            void Leave(bool away)
+            {
+                if (hidden) { vm.OverlayShown = !away; return; }
+                vm.FreeMicIdleLimit = away ? TimeSpan.Zero : TimeSpan.FromMinutes(10);
+                vm.CheckFreeMicAway();
+            }
+            microphone.Samples = null;
+            Leave(true);
+            Assert.True(vm.FreeMicOn && vm.FreeMicWaiting && !vm.SpeakFreely);
+            await Task.Delay(100);
+            Assert.Null(microphone.Samples);
+            Leave(false);
+            await Until(() => microphone.Samples != null);
+            Assert.True(vm.SpeakFreely);
+        }
+    });
+
+    [Fact]
+    public Task HoldToTalkComesFirstAndFreeMicContinuesAfterIt() => Run(async (host, vm, _) =>
+    {
+        var microphone = await StartFreeMicAsync(host, vm);
+        microphone.Speak(1);
+        await Until(() => vm.FreeMicHearing);
+        microphone.Samples = null;
+        vm.ToggleDictationCommand.Execute(null);
+        Assert.False(vm.FreeMicHearing);
+        Assert.Equal(1, host.Platform.Audio.Volume);
+        await Until(() => vm.IsListening);
+        Assert.Null(microphone.Samples);
+        vm.ToggleDictationCommand.Execute(null);
+        await Until(() => microphone.Samples != null);
+        Assert.True(vm.FreeMicOn);
+        Assert.Equal("", vm.Prompt);
+
+        microphone.Lost!();
+        await Until(() => !vm.FreeMicOn);
+        Assert.True(vm.StatusIsError);
+        Assert.Equal("", vm.FreeMicStatus);
+    });
 }

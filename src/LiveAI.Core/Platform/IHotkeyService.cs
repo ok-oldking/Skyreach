@@ -10,6 +10,8 @@ public enum HotkeyAction
     AddScreenshot,
     /// <summary>Press to turn proactive mode on or off.</summary>
     ToggleProactive,
+    /// <summary>Press to turn free mic on or off.</summary>
+    ToggleFreeMic,
 }
 
 /// <summary>System-wide keys that work while a game or another app has focus.</summary>

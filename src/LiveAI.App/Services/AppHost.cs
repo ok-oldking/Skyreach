@@ -29,12 +29,25 @@ public sealed class AppHost : IAsyncDisposable
             _codexReader = new CodexReadAloud(platform.Desktop.FindBundledCodex, platform.Audio, desktop);
         ApplyVoiceSettings();
         Dictation = new LocalDictation(platform.Microphone, _speechRecognizer);
+        FreeMic = new FreeMic(platform.Microphone, platform.Audio, _speechRecognizer.Transcribe, platform.SpeechDetector);
     }
 
     private readonly LocalSpeechRecognizer _speechRecognizer = new();
 
     /// <summary>Hold-to-talk microphone capture.</summary>
     public LocalDictation Dictation { get; }
+
+    public FreeMic FreeMic { get; }
+    public SpeechModelDownload DetectorDownload { get; } = new();
+    public bool HasSpeechDetector => Platform.SpeechDetector != null || SpeechModels.IsInstalled(SpeechModels.Silero);
+    public void DownloadSpeechDetector() => DetectorDownload.Start(SpeechModels.Silero, SpeechModelSource.GitHub);
+
+    public FreeMicOptions FreeMicOptions()
+    {
+        var local = Settings.SttBackend == "sherpa";
+        var check = !local && SpeechModels.IsInstalled(SpeechModels.Get(Settings.SttModel));
+        return new(Settings.SttInputDevice, local ? Settings.SttModel : null, check ? Settings.SttModel : null, Settings.FreeMicHeadphones);
+    }
 
     internal Task<string?> CaptionAsync(VoiceCaption caption, CancellationToken cancel)
     {
@@ -163,6 +176,7 @@ public sealed class AppHost : IAsyncDisposable
         [HotkeyAction.HoldWithoutScreenshot] = Settings.HotkeyHoldWithoutScreenshot,
         [HotkeyAction.AddScreenshot] = Settings.HotkeyAddScreenshot,
         [HotkeyAction.ToggleProactive] = Settings.HotkeyProactive,
+        [HotkeyAction.ToggleFreeMic] = Settings.HotkeyFreeMic,
     };
 
     public async ValueTask DisposeAsync()
@@ -175,6 +189,8 @@ public sealed class AppHost : IAsyncDisposable
         _codexReader?.Dispose();
         KokoroDownload.Cancel();
         (_reader as IDisposable)?.Dispose();
+        DetectorDownload.Cancel();
+        FreeMic.Dispose();
         Dictation.Stop(cancel: true);
         _speechRecognizer.Dispose();
         Store.SaveNow();

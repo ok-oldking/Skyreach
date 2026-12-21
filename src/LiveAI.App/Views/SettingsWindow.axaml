@@ -200,6 +200,14 @@
                   </StackPanel>
                   <c:HotkeyBox AutomationProperties.Name="{l:Tr 'Proactive mode'}" x:Name="ProactiveBox" Grid.Column="1" KeyName="{Binding HotkeyProactive}" VerticalAlignment="Center" />
                 </Grid>
+                <Separator />
+                <Grid Classes="row" ColumnDefinitions="*,Auto">
+                  <StackPanel>
+                    <TextBlock Classes="cardTitle" Text="{l:Tr 'Free mic'}" />
+                    <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Press to turn free mic on or off. Then just speak: each time you pause, your words are sent.'}" />
+                  </StackPanel>
+                  <c:HotkeyBox AutomationProperties.Name="{l:Tr 'Free mic'}" x:Name="FreeMicBox" Grid.Column="1" KeyName="{Binding HotkeyFreeMic}" VerticalAlignment="Center" />
+                </Grid>
               </StackPanel>
             </Border>
             <Border Classes="card" IsVisible="{Binding !IsElevated}" Background="#1FF0A04B" BorderBrush="#66F0A04B">
@@ -320,6 +328,9 @@
                   <ComboBox AutomationProperties.Name="{l:Tr 'Microphone'}" Grid.Column="1" Margin="0,4" HorizontalAlignment="Stretch"
                             ItemsSource="{Binding Microphones}" SelectedItem="{Binding Microphone}" />
                 </Grid>
+                <CheckBox IsChecked="{Binding FreeMicHeadphones}" Content="{l:Tr 'I use headphones'}" />
+                <TextBlock Classes="caption" TextWrapping="Wrap" Margin="28,0,0,0"
+                           Text="{l:Tr 'If Windows cannot remove the sound of your speakers from the microphone, free mic waits while anything plays. Select this to keep it listening.'}" />
               </StackPanel>
             </Border>
             <Border Classes="card" IsVisible="{Binding UseSherpaInput}">

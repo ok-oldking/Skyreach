@@ -9,7 +9,57 @@ namespace LiveAI.Platform.Windows;
 /// <summary>Plays mono float audio through the default WASAPI device as it arrives.</summary>
 public sealed class WindowsAudioOutput : IAudioOutput
 {
-    public IAudioStream Open(int sampleRate) => new Stream(sampleRate);
+    public IAudioStream Open(int sampleRate) => new Stream(sampleRate, this);
+
+    public float Volume { get; set; } = 1;
+
+    /// <summary>Quieter sound does not reach a microphone from the speakers.</summary>
+    private const float Audible = 0.002f;
+    private AudioMeterInformation? _meter;
+    private long _meterChecked;
+
+    // Called often from one thread. The default device can change at any time, so look it up again every second.
+    public bool IsAudible
+    {
+        get
+        {
+            try
+            {
+                if (_meter == null || Environment.TickCount64 - _meterChecked > 1000)
+                {
+                    using var devices = new MMDeviceEnumerator();
+                    _meter = devices.GetDefaultAudioEndpoint(DataFlow.Render, Role.Console).AudioMeterInformation;
+                    _meterChecked = Environment.TickCount64;
+                }
+                return _meter.MasterPeakValue > Audible;
+            }
+            catch (System.Runtime.InteropServices.COMException)
+            {
+                _meter = null; // No speakers.
+                return false;
+            }
+        }
+    }
+
+    /// <summary>Follows <see cref="Volume"/> while playing, with a short ramp so a change does not click.</summary>
+    private sealed class Fader(ISampleProvider source, WindowsAudioOutput output) : ISampleProvider
+    {
+        private float _volume = output.Volume;
+        public WaveFormat WaveFormat => source.WaveFormat;
+
+        public int Read(float[] buffer, int offset, int count)
+        {
+            var read = source.Read(buffer, offset, count);
+            var target = output.Volume;
+            var step = 20f / WaveFormat.SampleRate;
+            for (var i = offset; i < offset + read; i++)
+            {
+                _volume = _volume < target ? Math.Min(target, _volume + step) : Math.Max(target, _volume - step);
+                buffer[i] *= _volume;
+            }
+            return read;
+        }
+    }
 
     public async Task PlayPreviewAsync(Uri source, CancellationToken cancel)
     {
@@ -32,7 +82,7 @@ public sealed class WindowsAudioOutput : IAudioOutput
         private long _writtenBytes;
         private bool _disposed;
 
-        public Stream(int sampleRate)
+        public Stream(int sampleRate, WindowsAudioOutput owner)
         {
             SampleRate = sampleRate;
             _buffer = new BufferedWaveProvider(WaveFormat.CreateIeeeFloatWaveFormat(sampleRate, 1))
@@ -42,7 +92,7 @@ public sealed class WindowsAudioOutput : IAudioOutput
                 ReadFully = true,
             };
             _output = new WasapiOut(AudioClientShareMode.Shared, useEventSync: true, latency: 100);
-            _output.Init(_buffer);
+            _output.Init(new Fader(_buffer.ToSampleProvider(), owner));
             _output.Play();
         }
 

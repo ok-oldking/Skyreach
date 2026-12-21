@@ -54,7 +54,10 @@ public partial class OverlayWindow : Window
         PropertyChanged += (_, e) =>
         {
             if (e.Property == WindowStateProperty && WindowState == WindowState.Minimized) vm.StopWatching();
+            if (e.Property == WindowStateProperty || e.Property == IsVisibleProperty) FollowOverlay();
         };
+        void FollowOverlay() => vm.OverlayShown = IsVisible && WindowState != WindowState.Minimized;
+        FollowOverlay();
         DataContext = vm;
         vm.OwnWindows = OwnHandles;
         vm.RevealRequested += Reveal;
@@ -85,6 +88,8 @@ public partial class OverlayWindow : Window
         {
             var wide = e.NewSize.Width >= 570;
             NewChatLabel.IsVisible = ModelIcon.IsVisible = wide;
+            // Leave room to type.
+            SourcePicker.MaxWidth = wide ? 170 : 84;
             ModelButton.MaxWidth = wide ? 160 : 94;
             ModelButton.Padding = new Thickness(wide ? 10 : 5, 0);
         };

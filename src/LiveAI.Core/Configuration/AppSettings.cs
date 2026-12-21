@@ -20,6 +20,12 @@ public sealed class AppSettings
 
     /// <summary>Turns proactive mode on and off.</summary>
     public string HotkeyProactive { get; set; } = "Pause";
+    /// <summary>The user's last choice. Free mic starts with it.</summary>
+    public bool FreeMic { get; set; } = true;
+    /// <summary>Turns free mic on and off.</summary>
+    public string HotkeyFreeMic { get; set; } = "ScrollLock";
+    /// <summary>Free mic may listen while sound plays, even when Windows cannot remove the echo.</summary>
+    public bool FreeMicHeadphones { get; set; }
     /// <summary>What the user taught LiveAI about proactive hints, kept up to date by Codex during chats.</summary>
     public string ProactiveNotes { get; set; } = "";
     /// <summary>Save what each proactive check saw and answered, with its screenshot, beside the logs.</summary>
@@ -122,7 +128,7 @@ public sealed class AppSettings
         LearnedPreferences = PreferenceLearner.Normalize(LearnedPreferences);
         PendingPreferences = PreferenceLearner.Normalize(PendingPreferences);
         if (WindowGeometry.Count is not (0 or 4)) WindowGeometry = new();
-        HotkeyHold ??= ""; HotkeyHoldWithoutScreenshot ??= ""; HotkeyAddScreenshot ??= ""; HotkeyProactive ??= "";
+        HotkeyHold ??= ""; HotkeyHoldWithoutScreenshot ??= ""; HotkeyAddScreenshot ??= ""; HotkeyProactive ??= ""; HotkeyFreeMic ??= "";
         ProactiveNotes = (ProactiveNotes ?? "").Trim();
         if (ProactiveNotes.Length > Chat.CodexPresentation.NotesLimit) ProactiveNotes = ProactiveNotes[..Chat.CodexPresentation.NotesLimit];
         if (Unknown?.TryGetValue("prompts", out var previous) == true && previous.ValueKind == JsonValueKind.Object)

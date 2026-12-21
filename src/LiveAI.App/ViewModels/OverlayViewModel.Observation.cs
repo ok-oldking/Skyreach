@@ -36,8 +36,13 @@ public sealed partial class OverlayViewModel
     private DateTime _lastHint;
 
     [ObservableProperty] private bool _companionOpen;
-    [ObservableProperty] private bool _watching;
-    [ObservableProperty] private string _watchStatus = "";
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ProactiveTip))] private bool _watching;
+    /// <summary>Proactive mode is on, but the user is away.</summary>
+    [ObservableProperty] private bool _watchWaiting;
+    /// <summary>What proactive mode does right now, or how to start it.</summary>
+    public string ProactiveTip => Watching ? WatchStatus : TipWithKey(T("Proactive mode: hints about the current window"), Settings.HotkeyProactive);
+    private static string TipWithKey(string tip, string key) => key.Length > 0 ? $"{tip} ({key})" : tip;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ProactiveTip))] private string _watchStatus = "";
     [ObservableProperty] private string _watchAlert = "";
     private sealed record Hint(string Text, DateTime Time) { public bool Dismissed { get; set; } }
     private readonly List<Hint> _hints = [];
@@ -153,10 +158,10 @@ public sealed partial class OverlayViewModel
         _asking = IsReplyPending;
     }
 
-    internal async Task SendKeepingDraftAsync(string text, byte[]? screenshot = null)
+    internal async Task SendKeepingDraftAsync(string text, byte[]? screenshot = null, byte[]? audio = null, bool freeMic = false)
     {
         var draft = ComposerText;
-        await SendAsync(text, fromDictation: true, screenshot ?? []);
+        await SendAsync(text, fromDictation: true, screenshot ?? [], audio, freeMic);
         ComposerText = draft;
     }
 
@@ -204,10 +209,15 @@ public sealed partial class OverlayViewModel
         AnnounceProactive(T("Switch to the window you want help with, then turn on proactive mode."), error: true);
     }
 
-    private void InterruptObservation()
+    private void PauseObservation()
     {
         _manualInterrupt = true;
         _check?.Cancel();
+    }
+
+    private void InterruptObservation()
+    {
+        PauseObservation();
         ClearAlert();
     }
 
@@ -241,6 +251,7 @@ public sealed partial class OverlayViewModel
         _run = null;
         _watchSource = null;
         _focus = WatchStatus = "";
+        WatchWaiting = false;
         ClearOffer();
         UpdateProactiveState();
     }
@@ -297,7 +308,7 @@ public sealed partial class OverlayViewModel
         CompanionOpen = false;
         _watch = new CancellationTokenSource(TimeSpan.FromHours(1));
         UpdateProactiveState();
-        AnnounceProactive(T("Proactive mode is on. {0} turns it off.", Settings.HotkeyProactive.Length > 0 ? Settings.HotkeyProactive : T("The eye button")));
+        AnnounceProactive(T("Proactive mode is on. {0} turns it off.", Settings.HotkeyProactive.Length > 0 ? Settings.HotkeyProactive : T("The proactive mode button")));
         // The window title can be private. The program name is enough here.
         Log.Info($"Proactive mode on program={source.Key} focus={focus.Length > 0} budget={CheckBudget}");
         if (_host.DeveloperMode) Log.Info($"Proactive focus: {focus}");
@@ -379,11 +390,12 @@ public sealed partial class OverlayViewModel
                 if (away != IdleTime() >= AwayAfter)
                 {
                     away = !away;
+                    WatchWaiting = away;
                     WatchStatus = away ? T("Proactive · waiting for you to come back") : T("Proactive · {0}", source.Title);
                     Log.Info(away ? "Proactive checks paused: no input" : "Proactive checks resumed");
                 }
                 if (away) continue;
-                if (IsBusy || IsDictating || ComposerText.Length > 0) continue;
+                if (IsBusy || UserIsTalking || ComposerText.Length > 0) continue;
                 using var check = CancellationTokenSource.CreateLinkedTokenSource(token);
                 _check = check;
                 _manualInterrupt = false;
@@ -417,14 +429,14 @@ public sealed partial class OverlayViewModel
                     }
                     check.Token.ThrowIfCancellationRequested();
                     WatchStatus = T("Proactive · {0} · checked {1}", source.Title, DateTime.Now.ToString("HH:mm:ss"));
-                    if (message == null || IsBusy || IsDictating || ComposerText.Length > 0)
+                    if (message == null || IsBusy || UserIsTalking || ComposerText.Length > 0)
                     {
                         Report(message == null ? "nothing to say" : "hint dropped: the user is busy");
                         continue;
                     }
                     var current = await ReadWindowAsync(capture, source, check.Token);
                     check.Token.ThrowIfCancellationRequested();
-                    if (instructions != Settings.Instructions || IsBusy || IsDictating || ComposerText.Length > 0)
+                    if (instructions != Settings.Instructions || IsBusy || UserIsTalking || ComposerText.Length > 0)
                     {
                         Report("hint dropped: the user is busy");
                         continue;
@@ -460,6 +472,7 @@ public sealed partial class OverlayViewModel
                 _watchSource = null;
                 _run = null;
                 _focus = WatchStatus = "";
+                WatchWaiting = false;
                 UpdateProactiveState();
                 AnnounceProactive(ending);
             }

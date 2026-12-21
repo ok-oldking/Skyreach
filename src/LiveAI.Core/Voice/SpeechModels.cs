@@ -5,7 +5,7 @@ using LiveAI.Core.Diagnostics;
 
 namespace LiveAI.Core.Voice;
 
-public enum SpeechModelKind { ZipformerTransducer, Paraformer, NemoCtc, NemoTransducer, Kokoro }
+public enum SpeechModelKind { ZipformerTransducer, Paraformer, NemoCtc, NemoTransducer, Kokoro, Detector }
 
 public sealed record SpeechModelFile(string Name, long Size, string Sha256);
 
@@ -21,7 +21,8 @@ public sealed record SpeechModel(
     string HuggingFaceRepo,
     string? ModelScopeRepo,
     IReadOnlyList<SpeechModelFile> Files,
-    string ModelScopePathPrefix = "")
+    string ModelScopePathPrefix = "",
+    string? GitHubRelease = null)
 {
     public long Size => Files.Sum(f => f.Size);
     public string SizeLabel => $"{Size / 1024d / 1024:F0} MiB";
@@ -34,6 +35,8 @@ public sealed record SpeechModelSource(string Key, string Label)
     public const string HuggingFace = "huggingface";
     public const string HuggingFaceMirror = "hf-mirror";
     public const string ModelScope = "modelscope";
+    /// <summary>Not offered as a choice. Only the speech detector is there.</summary>
+    public const string GitHub = "github";
 
     public static IReadOnlyList<SpeechModelSource> All { get; } =
     [
@@ -57,6 +60,7 @@ public sealed record SpeechModelSource(string Key, string Label)
 
     public static string? Url(string source, SpeechModel model, string file) => source switch
     {
+        _ when model.GitHubRelease is { } release => source == GitHub ? $"https://github.com/{release}/{file}" : null,
         HuggingFace => $"https://huggingface.co/{model.HuggingFaceRepo}/resolve/main/{file}",
         HuggingFaceMirror => $"https://hf-mirror.com/{model.HuggingFaceRepo}/resolve/main/{file}",
         ModelScope when model.ModelScopeRepo is { } repo => $"https://modelscope.cn/models/{repo}/resolve/master/{model.ModelScopePathPrefix}{file}",
@@ -111,6 +115,11 @@ public static class SpeechModels
                 new("tokens.txt", 11_611, "1adce7866285e6a4aac6208b120d5b8e4302b7cae5f2ae541c343097773fd988"),
             ]),
     ];
+
+    /// <summary>Tells speech from other sound for free mic. MIT license.</summary>
+    public static SpeechModel Silero { get; } = new("silero_vad", "Silero VAD", "", SpeechModelKind.Detector, "", null,
+        [new("silero_vad.onnx", 643_854, "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6")],
+        GitHubRelease: "k2-fsa/sherpa-onnx/releases/download/asr-models");
 
     /// <summary>Where models are installed; settable so tests can use their own folder.</summary>
     public static string Root { get; set; } = AppPaths.SpeechModelsDirectory;
@@ -201,7 +210,7 @@ public static class SpeechModelInstaller
         long before, IProgress<SpeechDownloadProgress>? progress, CancellationToken cancel)
     {
         Exception? last = null;
-        foreach (var source in SpeechModelSource.Order(preferredSource))
+        foreach (var source in SpeechModelSource.Order(preferredSource).Append(SpeechModelSource.GitHub))
         {
             if (SpeechModelSource.Url(source, model, file.Name) is not { } url) continue;
             try

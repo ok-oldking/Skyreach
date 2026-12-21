@@ -1,7 +1,8 @@
 namespace LiveAI.Core.Chat;
 
 /// <summary>Pictures are supplied at send time in display order.</summary>
-public sealed record ChatRequest(string SessionId, string Text, IReadOnlyList<byte[]> Pictures, byte[]? OggOpus = null)
+public sealed record ChatRequest(string SessionId, string Text, IReadOnlyList<byte[]> Pictures, byte[]? OggOpus = null,
+    bool FreeMic = false)
 {
     public string DisplayText => OggOpus == null ? Text : VoicePrompt(Text);
 

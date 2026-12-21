@@ -126,7 +126,7 @@ public sealed class HotkeyBox : Button
         >= Key.F1 and <= Key.F24 => key.ToString(),
         Key.Space => "Space", Key.Tab => "Tab", Key.Back => "Backspace", Key.Enter => "Enter",
         Key.Insert => "Insert", Key.Delete => "Delete", Key.Home => "Home", Key.End => "End",
-        Key.PageUp => "PageUp", Key.PageDown => "PageDown", Key.Pause => "Pause", Key.CapsLock => "CapsLock",
+        Key.PageUp => "PageUp", Key.PageDown => "PageDown", Key.Pause => "Pause", Key.CapsLock => "CapsLock", Key.Scroll => "ScrollLock",
         Key.Left => "Left", Key.Right => "Right", Key.Up => "Up", Key.Down => "Down",
         Key.OemTilde => "`", Key.OemMinus => "-", Key.OemPlus => "=", Key.OemOpenBrackets => "[",
         Key.OemCloseBrackets => "]", Key.OemPipe => "\\", Key.OemSemicolon => ";", Key.OemQuotes => "'",

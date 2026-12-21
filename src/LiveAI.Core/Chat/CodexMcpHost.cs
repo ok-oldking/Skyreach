@@ -28,6 +28,8 @@ public sealed class CodexMcpHost(Func<string, JsonElement, CancellationToken, Ta
 
     /// <summary>What proactive mode is doing, as JSON. Called on a server thread.</summary>
     internal Func<string?>? ProactiveState { get; set; }
+    /// <summary>The current message came from an open microphone, so Codex may drop it.</summary>
+    internal volatile bool CanIgnore;
 
     internal bool PresentationEnabled => presentation;
     internal bool ControlsEnabled => call != null;
@@ -171,7 +173,9 @@ public sealed class CodexMcpHost(Func<string, JsonElement, CancellationToken, Ta
                 {
                     // Codex returns this receipt in the turn's completed MCP item. The
                     // consumer handles it only after the thread and turn both match.
-                    if (CodexPresentation.Text(name, args) != null)
+                    if (name == CodexPresentation.IgnoreTool && !CanIgnore)
+                        answer = new("This message was meant for you. Answer it.", true);
+                    else if (CodexPresentation.Text(name, args) != null)
                         answer = new(CodexPresentation.Accepted);
                 }
                 else if (call != null) answer = await call(name, args, token);

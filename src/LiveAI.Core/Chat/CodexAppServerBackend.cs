@@ -65,6 +65,8 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
     public event Action<string>? Progress;
     /// <summary>The user asked Codex to start, stop or tune proactive mode: the tool and its text.</summary>
     public event Action<string, string>? ProactiveRequested;
+    /// <summary>Codex decided that the current free mic message was not meant for it.</summary>
+    public event Action? UtteranceIgnored;
     /// <summary>Read by Codex through the proactive_status tool, on a server thread.</summary>
     public Func<string>? ProactiveState { get; set; }
 
@@ -504,6 +506,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
         TurnResult turn;
         try
         {
+            if (_attached != null) _attached.CanIgnore = request.FreeMic;
             turn = await RunTurnAsync(threadId, request.Text, request.Pictures, token, request.OggOpus);
             if (turn.Sent && turn.Error == null)
             {
@@ -582,7 +585,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
                 value => Notice?.Invoke(value), oggOpus == null || session == null ? null
                     : transcript => VoicePromptUpdated?.Invoke(session, ChatRequest.VoicePrompt(text, transcript)),
                 line => { _canSpeakEarly = false; SpeechLineReady?.Invoke(line, true); },
-                (tool, value) => ProactiveRequested?.Invoke(tool, value));
+                (tool, value) => ProactiveRequested?.Invoke(tool, value), () => UtteranceIgnored?.Invoke());
         }
         else _reply = new CodexReply(LocalVoiceUpdated);
         ResponseChanged?.Invoke("Waiting for the reply…", "");

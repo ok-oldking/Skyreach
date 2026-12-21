@@ -88,10 +88,12 @@ public sealed partial class OverlayViewModel : ObservableObject
         ModelLabel = T("Model");
         WireChat(host.Chat);
         WireVoice();
+        WireFreeMic();
         host.Closing += () =>
         {
             CancelCaptions();
             StopWatching();
+            StopFreeMic();
             ResetDictation();
             PendingAudio = null;
         };
@@ -101,7 +103,10 @@ public sealed partial class OverlayViewModel : ObservableObject
         host.Store.Changed += () => Dispatcher.UIThread.Post(() =>
         {
             if (Settings.SttBackend != "codex") PendingAudio = null;
+            SyncFreeMic();
             OnPropertyChanged(nameof(ProactiveNotes));
+            OnPropertyChanged(nameof(ProactiveTip));
+            OnPropertyChanged(nameof(FreeMicTip));
             UpdateProactiveState();
             OnPropertyChanged(nameof(PetPath));
             OnPropertyChanged(nameof(PetIdleMode));
@@ -231,7 +236,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     // A little extra so the third row is never cut by rounding.
     public double SubtitleHeight => SubtitleRows * SubtitleLineHeight + 2;
     /// <summary>Something is going on that the small view should show without the mouse over the pet.</summary>
-    public bool NeedsAttention => WatchAlert.Length > 0 || DateTime.UtcNow < _announceUntil || HasToolRequest || IsBusy || IsDictating || StatusIsError || !IsConnected;
+    public bool NeedsAttention => WatchAlert.Length > 0 || DateTime.UtcNow < _announceUntil || HasToolRequest || IsBusy || UserIsTalking || StatusIsError || !IsConnected;
     public string PetPath => Settings.PetPath;
     public string PetIdleMode => Settings.PetIdleMode;
     public int PetIdleSeconds => Settings.PetIdleSeconds;
@@ -257,6 +262,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         DictationPhase.Finishing when _directAudio => T("Preparing audio…"),
         DictationPhase.Finishing => T("Transcribing…"),
         DictationPhase.Cancelling => T("Cancelling…"),
+        _ when SpeakFreely => T("Ask anything · just speak"),
         _ => T("Ask anything · hold {0} to talk", Settings.HotkeyHoldWithoutScreenshot),
     };
 
@@ -279,6 +285,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         _desktopTimer.Start();
         if (_host.UsesLocalVoice) _host.Voice.Preload();
         _host.PreloadSpeech();
+        StartSavedFreeMic();
         SetStatus(T(ConnectingStatus));
     }
 
@@ -292,6 +299,8 @@ public sealed partial class OverlayViewModel : ObservableObject
         OnPropertyChanged(nameof(ComposerHint));
         OnPropertyChanged(nameof(ConnectionLabel));
         OnPropertyChanged(nameof(AttachmentLabel));
+        OnPropertyChanged(nameof(ProactiveTip));
+        OnPropertyChanged(nameof(FreeMicTip));
     }
 
     private static CaptureSource NoScreenshotSource() => new(NoScreenshotKey, CaptureKind.Display, T("No screenshot"), 0);
@@ -310,12 +319,12 @@ public sealed partial class OverlayViewModel : ObservableObject
         AutoHideRequested?.Invoke(hideAfterMs);
     }
 
-    public bool CanAutoHide => !Watching && !HasToolRequest && !IsBusy && !IsDictating && !StatusIsError;
+    public bool CanAutoHide => !Watching && !SpeakFreely && !HasToolRequest && !IsBusy && !IsDictating && !StatusIsError;
 
     private void UpdatePet()
     {
         PetState = StatusIsError ? "failed"
-            : Dictation is DictationPhase.Listening or DictationPhase.Starting ? "waiting"
+            : FreeMicHearing || Dictation is DictationPhase.Listening or DictationPhase.Starting ? "waiting"
             : IsReading ? "review"
             : IsReplyPending || Dictation == DictationPhase.Finishing ? "running"
             : "idle";
@@ -333,6 +342,8 @@ public sealed partial class OverlayViewModel : ObservableObject
         if (value != DictationPhase.Idle) InterruptObservation();
         OnPropertyChanged(nameof(CanNavigate));
         UpdatePet();
+        SyncFreeMic();
+        if (value == DictationPhase.Idle) _ = SendFreeTurnsAsync();
     }
 
     // ------------------------------------------------------------------
@@ -365,6 +376,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         {
             var voice = _sendingVoice;
             _sendingVoice = null;
+            _awaitingSend = false;
             if (_stopping)
             {
                 if (!success) FinishInterruption();
@@ -374,6 +386,7 @@ public sealed partial class OverlayViewModel : ObservableObject
                 PendingAudio ??= voice.OggOpus;
             if (!success && ComposerText.Length == 0) ComposerText = text;
             OnSendFinished(success, message);
+            _ = SendFreeTurnsAsync();
         });
         if (chat is CodexAppServerBackend codex)
         {
@@ -400,9 +413,10 @@ public sealed partial class OverlayViewModel : ObservableObject
             UpdateProactiveState();
             codex.ProactiveState = () => _proactiveState;
             codex.ProactiveRequested += (tool, text) => Post(() => OnProactiveRequested(tool, text));
+            codex.UtteranceIgnored += () => Post(OnUtteranceIgnored);
             codex.Progress += text => Post(() =>
             {
-                if (_stopping || !IsReplyPending) return;
+                if (_stopping || _ignored || !IsReplyPending) return;
                 ReplyActivity = text;
             });
             codex.Notice += text => Post(() =>
@@ -412,7 +426,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         }
         chat.ResponseChanged += (activity, text) => Post(() =>
         {
-            if (_stopping) return;
+            if (_stopping || _ignored) return;
             ReplyActivity = T(activity);
             if (text.Length > 0) AwaitVoice();
             if (text.Length > 0 || ReplyText.Length == 0) ReplyText = text;
@@ -424,7 +438,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         });
         chat.ResponseHtmlChanged += (html, links) => Post(() =>
         {
-            if (_stopping) return;
+            if (_stopping || _ignored) return;
             ReplyHtml = html;
             if (!links.SequenceEqual(Links))
             {
@@ -466,6 +480,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         // A late progress update must not revive a finished reading.
         _host.Voice.Progress += (text, fraction) => Post(() =>
         {
+            _ownSpeech = new Spoken(text, DateTime.UtcNow);
             if (!IsReading) return;
             var known = !double.IsNaN(fraction);
             if (!_speakingAlert)
@@ -601,7 +616,7 @@ public sealed partial class OverlayViewModel : ObservableObject
 
     private void ClearConversation()
     {
-        _stopping = false;
+        _stopping = _awaitingSend = _ignored = false;
         FollowUp = null;
         PendingAudio = null;
         _sendingVoice = null;
@@ -658,6 +673,9 @@ public sealed partial class OverlayViewModel : ObservableObject
         SelectedCaptureSource = CaptureSources.FirstOrDefault(s => s.Key == current)
             ?? (current == NoScreenshotKey ? CaptureSources[0] : CaptureSources.Skip(1).FirstOrDefault() ?? CaptureSources[0]);
         _restoringSource = false;
+        // The next screenshots would show something the user did not choose.
+        if (FreeMicOn && SelectedCaptureSource?.Key != current) StopFreeMic("Free mic stopped because the screenshot source is gone");
+        ShowFreeMicState();
     }
 
     private bool _restoringSource;
@@ -673,6 +691,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     partial void OnSelectedCaptureSourceChanged(CaptureSource? value)
     {
         if (value is not null && !_restoringSource) _host.Store.Update(s => s.CaptureSource = value.Key);
+        if (!_restoringSource) ShowFreeMicState();
     }
 
     /// <summary>Native handles of LiveAI's own windows, set by the views.</summary>
@@ -722,13 +741,14 @@ public sealed partial class OverlayViewModel : ObservableObject
     internal void OnHotkeyPressed(HotkeyAction action)
     {
         // A click recording stays a draft even if the talk shortcut is pressed.
-        if (IsDictating && !_sendOnFinish && action is not (HotkeyAction.AddScreenshot or HotkeyAction.ToggleProactive)) return;
+        if (IsDictating && !_sendOnFinish && action is not (HotkeyAction.AddScreenshot or HotkeyAction.ToggleProactive or HotkeyAction.ToggleFreeMic)) return;
         switch (action)
         {
             case HotkeyAction.HoldWithScreenshot: _ = StartDictationAsync(sendOnFinish: true, includeScreenshot: true); break;
             case HotkeyAction.HoldWithoutScreenshot: _ = StartDictationAsync(sendOnFinish: true, includeScreenshot: false); break;
             case HotkeyAction.AddScreenshot: _ = AddScreenshotAsync(); break;
             case HotkeyAction.ToggleProactive: ToggleProactive(); break;
+            case HotkeyAction.ToggleFreeMic: ToggleFreeMic(); break;
         }
     }
 
@@ -1031,7 +1051,8 @@ public sealed partial class OverlayViewModel : ObservableObject
     private bool CanSend() => Session is not null && FollowUp == null && !IsDictating
         && (HasRecording || !string.IsNullOrWhiteSpace(ComposerText));
 
-    private async Task SendAsync(string text, bool fromDictation, byte[]? takenScreenshot = null, byte[]? audio = null)
+    private async Task SendAsync(string text, bool fromDictation, byte[]? takenScreenshot = null, byte[]? audio = null,
+        bool freeMic = false)
     {
         text = text.Trim();
         if (Session is not { } tab) { ShowError("Wait for the chat to be ready"); return; }
@@ -1060,7 +1081,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         if (withAdded) pictures.AddRange(_addedPictures);
         if (screenshot is not null) pictures.Add(screenshot);
         if (audio != null && Settings.SttBackend != "codex") return;
-        var request = new ChatRequest(tab.Id, text, pictures, audio);
+        var request = new ChatRequest(tab.Id, text, pictures, audio, freeMic);
         ForgetAddedScreenshots();
         if (!fromDictation) PendingAudio = null;
         if (!fromDictation || audio == null) ComposerText = "";
@@ -1096,6 +1117,8 @@ public sealed partial class OverlayViewModel : ObservableObject
         ReplyActivity = T("Sending…");
         Links.Clear();
         IsReplyPending = true;
+        _awaitingSend = true;
+        _ignored = false;
         SetStatus("");
         // Checking the audio.cpp installation walks the filesystem. Do it once per reply.
         _readCodexReply = _host.PlayingBackend == "codex";
@@ -1124,13 +1147,18 @@ public sealed partial class OverlayViewModel : ObservableObject
 
     internal void OnResponseFinished(bool success, string message)
     {
+        _awaitingSend = false;
+        var ignored = _ignored && success;
         // Only learn from an exchange sent through this overlay, never from restored history.
-        if (success && IsReplyPending && Session is { IsManaged: true } session)
+        if (success && !ignored && IsReplyPending && Session is { IsManaged: true } session)
             _host.Preferences.Observe(session, PreferenceEvidence);
         IsReplyPending = false;
         ReplyActivity = "";
         var asked = _asking;
         _asking = false;
+        // Other utterances may have waited for this reply. Send them after it is settled here.
+        Dispatcher.UIThread.Post(() => _ = SendFreeTurnsAsync());
+        if (ignored) { FinishIgnored(); return; }
         if (!success && message != "Stopped") { ShowError(message, 8_000); return; }
         // The tools can be unavailable in this chat. The user still wanted proactive mode on.
         FinishAsking(asked, success);
@@ -1164,6 +1192,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     {
         Log.Info("Stop requested for the current reply");
         StopPlayback(announce: true);
+        _freeTurns.RemoveAll(t => t.Said != null);
         if (FollowUp is { } pending)
         {
             FollowUp = null;
@@ -1199,6 +1228,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         if (request != null && request.SessionId == Session?.Id && (request.OggOpus == null || Settings.SttBackend == "codex"))
             StartReply(request);
         else OnResponseFinished(false, "Stopped");
+        _ = SendFreeTurnsAsync();
     }
 
     private void StopPlayback(bool announce)

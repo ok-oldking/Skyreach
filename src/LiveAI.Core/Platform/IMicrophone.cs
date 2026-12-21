@@ -8,6 +8,21 @@ public interface IMicrophone
 
     /// <summary>Start recording from the named device, or the default one when the name is empty or not found.</summary>
     IMicrophoneRecording Start(string deviceName);
+
+    /// <summary>
+    /// Listen until disposed. <paramref name="samples"/> gets 16 kHz mono audio as it arrives, on the capture
+    /// thread. <paramref name="lost"/> reports that the device stopped by itself.
+    /// </summary>
+    IMicrophoneStream Listen(string deviceName, Action<float[]> samples, Action lost) => throw new NotSupportedException();
+}
+
+public interface IMicrophoneStream : IDisposable
+{
+    /// <summary>The device actually listening.</summary>
+    string DeviceName { get; }
+
+    /// <summary>The system removes the sound of the speakers from this stream.</summary>
+    bool CancelsEcho { get; }
 }
 
 public interface IMicrophoneRecording : IDisposable

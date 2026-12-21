@@ -11,7 +11,8 @@
   <StreamGeometry x:Key="IconSliders">M3 6h9v2H3z M17 6h4v2h-4z M12 4h4v6h-4z M3 16h4v2H3z M12 16h9v2h-9z M7 14h4v6H7z</StreamGeometry>
   <StreamGeometry x:Key="IconLock">M7 10V7a5 5 0 0 1 10 0v3h1a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2z M9 10h6V7a3 3 0 0 0-6 0z</StreamGeometry>
   <StreamGeometry x:Key="IconUnlock">M7 10V7a5 5 0 0 1 9.6-2l-1.8.9A3 3 0 0 0 9 7v3h9a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2z</StreamGeometry>
-  <StreamGeometry x:Key="IconEye">M12 5C6.5 5 2.7 9.1 1.5 12c1.2 2.9 5 7 10.5 7s9.3-4.1 10.5-7C21.3 9.1 17.5 5 12 5z M12 8a4 4 0 1 1 0 8 4 4 0 0 1 0-8z</StreamGeometry>
+  <!-- A focus frame around an eye: LiveAI watches the window. -->
+  <StreamGeometry x:Key="IconWatch">M3 2h5v2H4v4H2V3a1 1 0 0 1 1-1z M16 2h5a1 1 0 0 1 1 1v5h-2V4h-4z M2 16h2v4h4v2H3a1 1 0 0 1-1-1z M20 16h2v5a1 1 0 0 1-1 1h-5v-2h4z M12 7c-3.6 0-6.1 2.7-7 5 .9 2.3 3.4 5 7 5s6.1-2.7 7-5c-.9-2.3-3.4-5-7-5z M12 9.2a2.8 2.8 0 1 1 0 5.6 2.8 2.8 0 0 1 0-5.6z</StreamGeometry>
   <StreamGeometry x:Key="IconEyeOff">F1 M3.4 2 22 20.6 20.6 22 17.3 18.7A11.6 11.6 0 0 1 12 20C6.5 20 2.7 15.9 1.5 13c.7-1.7 2.2-3.8 4.3-5.4L2 3.4z M12 4c5.5 0 9.3 4.1 10.5 7-.6 1.5-1.8 3.3-3.5 4.8l-3.2-3.2A4 4 0 0 0 11.4 8.2L8.6 5.4A11 11 0 0 1 12 4z</StreamGeometry>
   <StreamGeometry x:Key="IconSpeaker">M3 9h4l5-4v14l-5-4H3z M15.5 8.5a5 5 0 0 1 0 7l-1.4-1.4a3 3 0 0 0 0-4.2z M18.4 5.6a9 9 0 0 1 0 12.8L17 17a7 7 0 0 0 0-10z</StreamGeometry>
   <StreamGeometry x:Key="IconOpen">M14 3h7v7h-2V6.4l-8.3 8.3-1.4-1.4L17.6 5H14z M5 5h6v2H5v12h12v-6h2v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z</StreamGeometry>
@@ -28,4 +29,6 @@
   <StreamGeometry x:Key="IconGlobe">M12 2a10 10 0 1 1 0 20 10 10 0 0 1 0-20z M12 4c-.9 1.3-1.7 3.4-1.9 6h3.8c-.2-2.6-1-4.7-1.9-6z M8.1 10c.1-2 .6-3.9 1.3-5.4A8 8 0 0 0 4.1 10z M15.9 10h4a8 8 0 0 0-5.3-5.4c.7 1.5 1.2 3.4 1.3 5.4z M4.1 12a8 8 0 0 0 5.3 7.4c-.7-1.5-1.2-3.4-1.3-5.4z M10.1 12c.2 2.6 1 4.7 1.9 6 .9-1.3 1.7-3.4 1.9-6z M15.9 12c-.1 2-.6 3.9-1.3 5.4a8 8 0 0 0 5.3-5.4z</StreamGeometry>
   <StreamGeometry x:Key="IconInfo">M12 2a10 10 0 1 1 0 20 10 10 0 0 1 0-20z M11 10v7h2v-7z M11 7v2h2V7z</StreamGeometry>
   <StreamGeometry x:Key="IconRefresh">M12 4a8 8 0 0 1 7.4 5H17v2h6V5h-2v2.3A10 10 0 0 0 2 12h2a8 8 0 0 1 8-8z M20 12a8 8 0 0 1-15.4 3H7v-2H1v6h2v-2.3A10 10 0 0 0 22 12z</StreamGeometry>
+  <!-- A voice wave, unlike the microphone of push-to-talk beside it. -->
+  <StreamGeometry x:Key="IconFreeMic">F1 M2 10.5a1.25 1.25 0 0 1 2.5 0v3a1.25 1.25 0 0 1-2.5 0z M6.4 7a1.25 1.25 0 0 1 2.5 0v10a1.25 1.25 0 0 1-2.5 0z M10.75 3.5a1.25 1.25 0 0 1 2.5 0v17a1.25 1.25 0 0 1-2.5 0z M15.1 7a1.25 1.25 0 0 1 2.5 0v10a1.25 1.25 0 0 1-2.5 0z M19.5 10.5a1.25 1.25 0 0 1 2.5 0v3a1.25 1.25 0 0 1-2.5 0z</StreamGeometry>
 </ResourceDictionary>
