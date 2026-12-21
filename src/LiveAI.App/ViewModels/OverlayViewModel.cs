@@ -321,11 +321,10 @@ public sealed partial class OverlayViewModel : ObservableObject
             codex.DesktopReplyReady += (title, reply) => Post(() =>
             {
                 if (!_readCodexReply || _stopping || _host.PlayingBackend != "codex") return;
-                if (SpokenText.Length == 0 && reply.Length == 0) return;
                 // Keep Stop available while Desktop is fetching the audio.
                 ReadingProgress = 0;
                 IsReading = true;
-                _host.Voice.ReadCodexReply(title, reply, SpokenText.Length > 0 ? SpokenText : reply);
+                _host.Voice.ReadCodexReply(title, reply);
             });
             codex.Progress += text => Post(() =>
             {
@@ -1003,6 +1002,8 @@ public sealed partial class OverlayViewModel : ObservableObject
         IsReplyPending = false;
         ReplyActivity = "";
         if (!success && message != "Stopped") { ShowError(message, 8_000); return; }
+        // Desktop playback can fail before the successful chat completion reaches the UI.
+        if (success && StatusIsError) return;
         SetStatus(success ? "" : T("Reply stopped"));
         if (!IsReading) AutoHideRequested?.Invoke(8_000);
     }
@@ -1013,7 +1014,10 @@ public sealed partial class OverlayViewModel : ObservableObject
         IsReading = false;
         ReadingProgress = success ? 1 : ReadingProgress;
         if (!success && !message.StartsWith("Stopped", StringComparison.Ordinal) && message.Length > 0)
-            SetStatus(T(message), error: true);
+        {
+            ShowError(message, 8_000);
+            return;
+        }
         if (!IsReplyPending) AutoHideRequested?.Invoke(6_000);
     }
 

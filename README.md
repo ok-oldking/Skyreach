@@ -60,9 +60,9 @@ ChatGPT Voice and Read Aloud setting. **Test the voice** plays the speaker's
 sample in the LiveAI interface language without sending a chat message.
 Use **Refresh** to pick up a change made in another app.
 
-When Codex is minimized, another chat is open, or LiveAI cannot match the button,
-LiveAI uses an installed Windows voice for the spoken script. Without a Windows voice,
-that fallback is silent. Choose **Windows native** to select and preview a system voice.
+If Codex is minimized, another chat is open, or Read Aloud cannot play the reply,
+LiveAI shows the error in the overlay and leaves the answer visible. It never switches
+to a local reader automatically. Select **Windows native** to use a system voice.
 Existing reader choices are preserved.
 
 For replies that mix Mandarin and English, choose **sherpa-onnx · Kokoro INT8** and

@@ -106,7 +106,7 @@ public sealed class AppHost : IAsyncDisposable
 
     public bool UsesLocalVoice => PlayingBackend switch
     {
-        "codex" or "windows" => WindowsVoice != null,
+        "windows" => WindowsVoice != null,
         "sherpa" => SpeechModels.IsInstalled(KokoroSpeech.Model),
         "audiocpp" => AudioCppInstallation.FindServer(Settings.AudiocppInstallation) is not null && File.Exists(Settings.AudiocppModelPath),
         _ => false,
@@ -117,7 +117,7 @@ public sealed class AppHost : IAsyncDisposable
         var previous = _reader;
         _reader = PlayingBackend switch
         {
-            "codex" or "windows" => WindowsVoice,
+            "windows" => WindowsVoice,
             "sherpa" => previous as KokoroSpeech ?? new KokoroSpeech(),
             "audiocpp" => previous as AudioCppSpeechServer ?? new AudioCppSpeechServer { ServerStarted = Platform.Desktop.EndWithApp },
             _ => null,

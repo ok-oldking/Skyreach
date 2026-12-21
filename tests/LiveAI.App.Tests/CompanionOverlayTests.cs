@@ -92,6 +92,22 @@ public class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) : IClass
         }, CancellationToken.None);
 
     [Fact]
+    public Task CodexPlaybackErrorAppearsOnTheOverlayWithoutWindowsSpeech() => Run(async (host, vm, _) =>
+    {
+        host.Settings.PlayingBackend = "codex";
+        host.ApplyVoiceSettings();
+        Assert.False(host.UsesLocalVoice);
+        var revealed = false;
+        vm.RevealRequested += () => revealed = true;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        host.Voice.ReadCodexReply("LiveAI test", "");
+        while (!vm.StatusIsError) await Task.Delay(10, timeout.Token);
+        Assert.True(revealed);
+        Assert.Equal("Codex Read Aloud needs a text reply without links.", vm.Status);
+        Assert.False(vm.IsReading);
+    });
+
+    [Fact]
     public Task HoldSendsAudioOnReleaseAndPreservesTypedDraft() => Run(async (host, vm, _) =>
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));

@@ -51,7 +51,7 @@ public sealed class AppSettings
     public string PetIdleMode { get; set; } = "always";
     public int PetIdleSeconds { get; set; } = 10;
 
-    /// <summary>Read the completed reply in Codex Desktop, with Windows speech as a fallback.</summary>
+    /// <summary>Read the completed reply only in Codex Desktop.</summary>
     public string PlayingBackend { get; set; } = "codex";
     public string WindowsVoiceId { get; set; } = "";
     public int KokoroSpeaker { get; set; }

@@ -264,9 +264,14 @@ public static class ChineseCatalog
         ["Could not load voices. Check your Codex sign-in and refresh."] = "无法加载声音，请确认已登录 Codex 后刷新。",
         ["Could not confirm the voice change. Refresh to check the account setting."] = "无法确认声音是否已更改，请刷新查看账户设置。",
         ["Could not play this voice preview. Try again."] = "无法播放试听样本，请重试。",
-        ["Reads the completed reply when this chat is open in Codex Desktop. If minimized or unavailable, LiveAI uses Windows speech when installed."] =
-            "在 Codex 桌面端打开当前对话后，可朗读已完成的回复。窗口最小化或朗读不可用时，LiveAI 会使用已安装的 Windows 系统语音。",
-        ["Open this chat in Codex Desktop or install a Windows voice."] = "请在 Codex 桌面端打开当前对话，或安装 Windows 系统语音。",
+        ["Keep this chat open in Codex Desktop. If the reply contains links or playback is unavailable, LiveAI shows an error and stays silent."] =
+            "请在 Codex 桌面端保持当前对话打开。回复含有链接或无法朗读时，LiveAI 会显示错误，不会切换到其他语音。",
+        ["Codex Read Aloud needs a text reply without links."] = "Codex 朗读需要不含链接的文字回复。",
+        ["Open this chat in Codex Desktop to use Read Aloud."] = "请在 Codex 桌面端打开当前对话以使用朗读功能。",
+        ["Restore the Codex Desktop window to use Read Aloud."] = "请还原已最小化的 Codex 桌面窗口以使用朗读功能。",
+        ["Codex could not find the Read Aloud button for this reply."] = "Codex 未找到这条回复的朗读按钮。",
+        ["Codex Read Aloud could not play this reply."] = "Codex 无法朗读这条回复。",
+        ["Codex Read Aloud timed out."] = "Codex 朗读超时。",
         ["Windows native"] = "Windows 系统语音",
         ["Windows voice"] = "系统声音",
         ["Add more voices in Windows Settings → Time & language → Speech."] = "可在 Windows 设置 → 时间和语言 → 语音中添加更多声音。",

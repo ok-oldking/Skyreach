@@ -13,10 +13,8 @@ public sealed class WindowsCodexReadAloud : ICodexReadAloud
     private const string Stop = "Stop reading aloud";
     private const string Loading = "Loading audio…";
 
-    public bool TryRead(string title, string reply, Action started, CancellationToken cancel)
+    public string? Read(string title, string reply, Action started, CancellationToken cancel)
     {
-        if (string.IsNullOrWhiteSpace(title) || string.IsNullOrWhiteSpace(reply)) return false;
-        var invoked = false;
         // MSAA returns physical pixels. A thread inheriting system DPI would get
         // different UIA bounds on a scaled display.
         var previousDpi = SetThreadDpiAwarenessContext(-4); // PER_MONITOR_AWARE_V2
@@ -25,7 +23,8 @@ public sealed class WindowsCodexReadAloud : ICodexReadAloud
             var window = FindWindow();
             // Chromium freezes the accessibility tree while minimized. Even a matching
             // button can be left over from a previous turn with the same answer.
-            if (window == 0 || Native.IsIconic(window) || !IsWindowEnabled(window)) return false;
+            if (window == 0 || !IsWindowEnabled(window)) return "Open this chat in Codex Desktop to use Read Aloud.";
+            if (Native.IsIconic(window)) return "Restore the Codex Desktop window to use Read Aloud.";
             var automation = new CUIAutomation8();
             var root = automation.ElementFromHandle(window);
             var document = automation.CreatePropertyCondition(UIA_PropertyIds.UIA_ControlTypePropertyId,
@@ -34,34 +33,32 @@ public sealed class WindowsCodexReadAloud : ICodexReadAloud
             {
                 cancel.ThrowIfCancellationRequested();
                 var doc = root.FindFirst(TreeScope.TreeScope_Descendants, document);
-                if (doc != null && doc.CurrentName != title) return false;
+                if (doc != null && doc.CurrentName != title) return "Open this chat in Codex Desktop to use Read Aloud.";
                 if (doc != null && FindButton(automation, doc, reply) is { } button)
                 {
                     var action = FindAction(window, button, cancel);
                     if (action == null || Native.IsIconic(window) || !IsWindowEnabled(window)
                         || doc.CurrentName != title || button.CurrentName != Play || action[0] != Play)
-                        return false;
+                        return "Codex could not find the Read Aloud button for this reply.";
                     cancel.ThrowIfCancellationRequested();
-                    invoked = true;
                     action.DoDefaultAction(0);
                     return Follow(action, started, cancel);
                 }
                 // Desktop can render the action row just after app-server reports completion.
                 if (attempt < 3) cancel.WaitHandle.WaitOne(150);
             }
+            return "Codex could not find the Read Aloud button for this reply.";
         }
         catch (Exception error) when (error is COMException or InvalidCastException or ArgumentException
                                       or InvalidOperationException or System.ComponentModel.Win32Exception)
         {
-            // A removed control usually means the user switched chats. Never replay
-            // locally after a possible start, or try to stop a different conversation.
             Log.Warning($"Codex Read Aloud unavailable ({error.GetType().Name}).");
+            return "Codex Read Aloud could not play this reply.";
         }
         finally
         {
             if (previousDpi != 0) SetThreadDpiAwarenessContext(previousDpi);
         }
-        return invoked;
     }
 
     private static nint FindWindow()
@@ -145,7 +142,7 @@ public sealed class WindowsCodexReadAloud : ICodexReadAloud
         return null;
     }
 
-    private static bool Follow(IAccessible action, Action started, CancellationToken cancel)
+    private static string? Follow(IAccessible action, Action started, CancellationToken cancel)
     {
         var timer = Stopwatch.StartNew();
         var playing = false;
@@ -158,21 +155,21 @@ public sealed class WindowsCodexReadAloud : ICodexReadAloud
                 if (cancel.IsCancellationRequested)
                 {
                     if (action[0] == Stop) action.DoDefaultAction(0);
-                    return true;
+                    return null;
                 }
                 if (!playing) started();
                 playing = true;
             }
-            else if (playing) return true;
+            else if (playing) return null;
             else if (state == Loading) loading = true;
-            else if (state == Play && loading) return false;
-            else if (timer.ElapsedMilliseconds > 2500) return true;
+            else if ((state == Play && loading) || timer.ElapsedMilliseconds > 2500)
+                return "Codex Read Aloud could not play this reply.";
             // Loading cannot be cancelled until the button becomes Stop.
-            if (!playing && timer.Elapsed > TimeSpan.FromSeconds(30)) return true;
+            if (!playing && timer.Elapsed > TimeSpan.FromSeconds(30)) return "Codex Read Aloud timed out.";
             if (cancel.IsCancellationRequested) Thread.Sleep(70);
             else cancel.WaitHandle.WaitOne(playing ? 180 : 70);
         }
-        return true;
+        return "Codex Read Aloud timed out.";
     }
 
     [DllImport("user32.dll")] private static extern nint SetThreadDpiAwarenessContext(nint value);

@@ -21,8 +21,8 @@ public interface ISystemVoice : ISpeechSynthesizer
 
 public interface ICodexReadAloud
 {
-    /// <summary>Run on a worker until playback ends. Return false only if local fallback is safe.</summary>
-    bool TryRead(string title, string reply, Action started, CancellationToken cancel);
+    /// <summary>Wait for Desktop playback. Return an error for the overlay, or null on success.</summary>
+    string? Read(string title, string reply, Action started, CancellationToken cancel);
 }
 
 /// <summary>
@@ -106,16 +106,13 @@ public sealed class LocalVoice : IDisposable
     /// <summary>Stop speaking at once.</summary>
     public void Stop() => Reset();
 
-    // Only a completed, live turn can drive the Desktop button. Alerts, previews and
-    // error messages still go straight to the local synthesizer.
-    public void ReadCodexReply(string title, string reply, string fallback)
+    /// <summary>Read only through Codex Desktop, even if a local voice is installed.</summary>
+    public void ReadCodexReply(string title, string reply)
     {
         lock (_gate)
         {
             _session?.Stop();
-            var target = title.Length > 0 && reply.Length > 0 ? _desktop : null;
-            _session = new Session(this, _server, fallback, target, title, reply);
-            _session.Update(fallback, final: true);
+            _session = new Session(this, null, reply, _desktop, title);
         }
     }
 
@@ -166,12 +163,12 @@ public sealed class LocalVoice : IDisposable
         public bool Finished { get; private set; }
 
         public Session(LocalVoice owner, ISpeechSynthesizer? server, string text,
-            ICodexReadAloud? desktop = null, string title = "", string reply = "")
+            ICodexReadAloud? desktop = null, string? title = null)
         {
             _owner = owner;
             _server = server;
             _fullText = text;
-            _ = Task.Run(() => RunAsync(desktop, title, reply));
+            _ = title == null ? Task.Run(RunAsync) : Task.Run(() => ReadDesktop(desktop, title, text));
         }
 
         public void Enqueue(string sentence) => _sentences.Writer.TryWrite(sentence);
@@ -228,7 +225,39 @@ public sealed class LocalVoice : IDisposable
             if (final) Close();
         }
 
-        private async Task RunAsync(ICodexReadAloud? desktop, string title, string reply)
+        private void ReadDesktop(ICodexReadAloud? desktop, string title, string reply)
+        {
+            var ct = _cancel.Token;
+            void Started()
+            {
+                if (ct.IsCancellationRequested) return;
+                _owner.Started?.Invoke("Codex Read Aloud");
+                _owner.Progress?.Invoke(reply, 0);
+            }
+
+            string? error;
+            try
+            {
+                ct.ThrowIfCancellationRequested();
+                if (string.IsNullOrWhiteSpace(reply))
+                    error = "Codex Read Aloud needs a text reply without links.";
+                else if (desktop == null || string.IsNullOrWhiteSpace(title))
+                    error = "Open this chat in Codex Desktop to use Read Aloud.";
+                else
+                    error = desktop.Read(title, reply, Started, ct);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
+            catch (Exception ex) when (ex is InvalidOperationException or IOException or TimeoutException)
+            {
+                Log.Warning($"Codex Read Aloud failed ({ex.GetType().Name}).");
+                error = "Codex Read Aloud could not play this reply.";
+            }
+            if (ct.IsCancellationRequested) return;
+            if (error != null) Log.Warning(error);
+            Finish(error == null, error ?? "Codex Read Aloud");
+        }
+
+        private async Task RunAsync()
         {
             var ct = _cancel.Token;
             var reader = _sentences.Reader;
@@ -255,26 +284,7 @@ public sealed class LocalVoice : IDisposable
 
             try
             {
-                if (desktop != null)
-                {
-                    void Started()
-                    {
-                        if (ct.IsCancellationRequested) return;
-                        _owner.Started?.Invoke("Codex Read Aloud");
-                        _owner.Progress?.Invoke(reply, 0);
-                    }
-                    if (desktop.TryRead(title, reply, Started, ct))
-                    {
-                        Finish(true, "Codex Read Aloud");
-                        return;
-                    }
-                    ct.ThrowIfCancellationRequested();
-                }
-                if (_server == null)
-                {
-                    Finish(false, "Open this chat in Codex Desktop or install a Windows voice.");
-                    return;
-                }
+                if (_server == null) throw new InvalidOperationException("No local reader selected.");
                 await foreach (var sentence in reader.ReadAllAsync(ct))
                 {
                     ct.ThrowIfCancellationRequested();

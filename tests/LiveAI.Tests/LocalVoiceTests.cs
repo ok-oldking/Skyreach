@@ -117,20 +117,20 @@ public class LocalVoiceTests
     {
         public readonly List<(string, string)> Requests = [];
         public readonly TaskCompletionSource Cancelled = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public bool TryRead(string title, string reply, Action started, CancellationToken cancel)
+        public string? Read(string title, string reply, Action started, CancellationToken cancel)
         {
             Requests.Add((title, reply));
-            if (!available) return false;
+            if (!available) return "Restore the Codex Desktop window to use Read Aloud.";
             started();
             if (wait && cancel.WaitHandle.WaitOne(Timeout)) Cancelled.SetResult();
-            return true;
+            return null;
         }
     }
 
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task CodexReadsTheNativeAnswerOrFallsBackOnceToTheSpokenScript(bool available)
+    public async Task CodexReportsPlaybackResultWithoutUsingAnInstalledLocalVoice(bool available)
     {
         var reader = new DesktopReader(available);
         var synth = new Synthesizer();
@@ -138,29 +138,36 @@ public class LocalVoiceTests
         var output = new Output();
         using var voice = new LocalVoice(null, output);
         voice.SetSynthesizer(synth, reader);
-        var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        voice.Completed += (ok, _) => done.TrySetResult(ok);
-        voice.ReadCodexReply("LiveAI test", "Desktop summary.", "Spoken script.");
-        Assert.True(await done.Task.WaitAsync(Timeout));
+        var done = new TaskCompletionSource<(bool, string)>(TaskCreationOptions.RunContinuationsAsynchronously);
+        voice.Completed += (ok, message) => done.TrySetResult((ok, message));
+        voice.ReadCodexReply("LiveAI test", "Desktop summary.");
+        Assert.Equal((available, available ? "Codex Read Aloud" : "Restore the Codex Desktop window to use Read Aloud."),
+            await done.Task.WaitAsync(Timeout));
         Assert.Equal(("LiveAI test", "Desktop summary."), Assert.Single(reader.Requests));
-        Assert.Equal(available ? 0 : 1, output.Opens);
-        Assert.Equal(available ? [] : new[] { "Spoken script." }, synth.Sentences);
+        Assert.Equal(0, output.Opens);
+        Assert.Empty(synth.Sentences);
     }
 
-    [Fact]
-    public async Task MissingDesktopSummaryDoesNotInvokeAnyReadAloudButton()
+    [Theory]
+    [InlineData("LiveAI test", "", true, "Codex Read Aloud needs a text reply without links.")]
+    [InlineData("", "Hello.", true, "Open this chat in Codex Desktop to use Read Aloud.")]
+    [InlineData("LiveAI test", "Hello.", false, "Open this chat in Codex Desktop to use Read Aloud.")]
+    public async Task MissingDesktopTargetReportsErrorWithoutPlayback(string title, string reply, bool installed, string error)
     {
         var reader = new DesktopReader(true);
         var synth = new Synthesizer();
         synth.Continue.SetResult();
-        using var voice = new LocalVoice(null, new Output());
-        voice.SetSynthesizer(synth, reader);
-        var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        voice.Completed += (ok, _) => done.TrySetResult(ok);
-        voice.ReadCodexReply("LiveAI test", "", "Only speech.");
-        Assert.True(await done.Task.WaitAsync(Timeout));
+        var output = new Output();
+        using var voice = new LocalVoice(null, output);
+        voice.SetSynthesizer(synth, installed ? reader : null);
+        var done = new TaskCompletionSource<(bool, string)>(TaskCreationOptions.RunContinuationsAsynchronously);
+        voice.Completed += (ok, message) => done.TrySetResult((ok, message));
+        voice.ReadCodexReply(title, reply);
+        Assert.Equal((false, error), await done.Task.WaitAsync(Timeout));
         Assert.Empty(reader.Requests);
-        Assert.Equal("Only speech.", Assert.Single(synth.Sentences));
+        Assert.Empty(synth.Sentences);
+        Assert.Equal(0, output.Opens);
+        Assert.False(voice.IsPlaying);
     }
 
     [Fact]
@@ -171,7 +178,7 @@ public class LocalVoiceTests
         voice.SetSynthesizer(null, reader);
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         voice.Started += _ => started.TrySetResult();
-        voice.ReadCodexReply("LiveAI test", "Native reply.", "Fallback.");
+        voice.ReadCodexReply("LiveAI test", "Native reply.");
         await started.Task.WaitAsync(Timeout);
         Assert.True(voice.IsPlaying);
         voice.Stop();
