@@ -100,7 +100,8 @@ public sealed partial class OverlayViewModel : ObservableObject
         host.Store.Changed += () => Dispatcher.UIThread.Post(() =>
         {
             if (Settings.SttBackend != "codex") PendingAudio = null;
-            OnPropertyChanged(nameof(CanSpeakAlerts));
+            OnPropertyChanged(nameof(ProactiveNotes));
+            UpdateProactiveState();
             OnPropertyChanged(nameof(PetPath));
             OnPropertyChanged(nameof(PetIdleMode));
             OnPropertyChanged(nameof(PetIdleSeconds));
@@ -229,7 +230,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     // A little extra so the third row is never cut by rounding.
     public double SubtitleHeight => SubtitleRows * SubtitleLineHeight + 2;
     /// <summary>Something is going on that the small view should show without the mouse over the pet.</summary>
-    public bool NeedsAttention => Watching || HasToolRequest || IsBusy || IsDictating || StatusIsError || !IsConnected;
+    public bool NeedsAttention => WatchAlert.Length > 0 || DateTime.UtcNow < _announceUntil || HasToolRequest || IsBusy || IsDictating || StatusIsError || !IsConnected;
     public string PetPath => Settings.PetPath;
     public string PetIdleMode => Settings.PetIdleMode;
     public int PetIdleSeconds => Settings.PetIdleSeconds;
@@ -395,6 +396,9 @@ public sealed partial class OverlayViewModel : ObservableObject
                 ReadingProgress = 0;
                 IsReading = true;
             });
+            UpdateProactiveState();
+            codex.ProactiveState = () => _proactiveState;
+            codex.ProactiveRequested += (tool, text) => Post(() => OnProactiveRequested(tool, text));
             codex.Progress += text => Post(() =>
             {
                 if (_stopping || !IsReplyPending) return;
@@ -484,7 +488,8 @@ public sealed partial class OverlayViewModel : ObservableObject
             return;
         }
         CancelCaptions();
-        StopWatching();
+        // Proactive mode follows the window, not the chat, so it stays on.
+        ClearAlert();
         DisconnectTools();
         CompanionOpen = false;
         Session = session;
@@ -648,11 +653,9 @@ public sealed partial class OverlayViewModel : ObservableObject
         CaptureSources.Clear();
         CaptureSources.Add(NoScreenshotSource());
         foreach (var source in sources) CaptureSources.Add(Localized(source));
-        SelectedCaptureSource = CaptureSources.FirstOrDefault(s => s.Handle != 0 && s.Handle == _watchSource?.Handle && s.ProcessId == _watchSource.ProcessId)
-            ?? CaptureSources.FirstOrDefault(s => s.Key == current)
+        SelectedCaptureSource = CaptureSources.FirstOrDefault(s => s.Key == current)
             ?? (current == NoScreenshotKey ? CaptureSources[0] : CaptureSources.Skip(1).FirstOrDefault() ?? CaptureSources[0]);
         _restoringSource = false;
-        if (_watchSource != null && SelectedCaptureSource.Handle != _watchSource.Handle) StopWatching();
     }
 
     private bool _restoringSource;
@@ -667,7 +670,6 @@ public sealed partial class OverlayViewModel : ObservableObject
 
     partial void OnSelectedCaptureSourceChanged(CaptureSource? value)
     {
-        if (!_restoringSource && _watchSource != null && value?.Handle != _watchSource.Handle) StopWatching();
         if (value is not null && !_restoringSource) _host.Store.Update(s => s.CaptureSource = value.Key);
     }
 
@@ -715,15 +717,16 @@ public sealed partial class OverlayViewModel : ObservableObject
     // ------------------------------------------------------------------
     // Hotkeys
 
-    private void OnHotkeyPressed(HotkeyAction action)
+    internal void OnHotkeyPressed(HotkeyAction action)
     {
         // A click recording stays a draft even if the talk shortcut is pressed.
-        if (IsDictating && !_sendOnFinish && action != HotkeyAction.AddScreenshot) return;
+        if (IsDictating && !_sendOnFinish && action is not (HotkeyAction.AddScreenshot or HotkeyAction.ToggleProactive)) return;
         switch (action)
         {
             case HotkeyAction.HoldWithScreenshot: _ = StartDictationAsync(sendOnFinish: true, includeScreenshot: true); break;
             case HotkeyAction.HoldWithoutScreenshot: _ = StartDictationAsync(sendOnFinish: true, includeScreenshot: false); break;
             case HotkeyAction.AddScreenshot: _ = AddScreenshotAsync(); break;
+            case HotkeyAction.ToggleProactive: ToggleProactive(); break;
         }
     }
 
@@ -1128,12 +1131,14 @@ public sealed partial class OverlayViewModel : ObservableObject
 
     private void OnReadingFinished(bool success, string message)
     {
-        KeepSpokenText = success && !_speakingAlert && SpokenText.Length > 0;
+        var alert = _speakingAlert;
+        if (!alert) KeepSpokenText = success && SpokenText.Length > 0;
         _speakingAlert = false;
         AwaitingVoice = false;
         IsReading = false;
         ReadingProgress = success ? 1 : ReadingProgress;
-        if (!success && !message.StartsWith("Stopped", StringComparison.Ordinal) && message.Length > 0)
+        // The hint is on screen anyway.
+        if (!success && !alert && !message.StartsWith("Stopped", StringComparison.Ordinal) && message.Length > 0)
         {
             ShowError(message, 8_000);
             _playbackError = Status;

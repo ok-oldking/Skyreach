@@ -264,7 +264,7 @@ public partial class OverlayWindow : Window
 
     /// <summary>Keep the full view while a menu is open or a message is being written.</summary>
     private bool KeepFullView() =>
-        GoalInput.IsFocused || TargetPicker.IsDropDownOpen || ModelMenu.IsOpen || RecentMenu.IsOpen || SourcePicker.IsDropDownOpen || ImageViewerWindow.IsOpen
+        NotesInput.IsFocused || TargetPicker.IsDropDownOpen || ModelMenu.IsOpen || RecentMenu.IsOpen || SourcePicker.IsDropDownOpen || ImageViewerWindow.IsOpen
         || _vm.HasRecording || _vm.ComposerText.Trim().Length > 0;
 
     private void SetView(bool expanded, bool content)

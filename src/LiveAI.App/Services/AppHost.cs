@@ -160,6 +160,7 @@ public sealed class AppHost : IAsyncDisposable
         [HotkeyAction.HoldWithScreenshot] = Settings.HotkeyHold,
         [HotkeyAction.HoldWithoutScreenshot] = Settings.HotkeyHoldWithoutScreenshot,
         [HotkeyAction.AddScreenshot] = Settings.HotkeyAddScreenshot,
+        [HotkeyAction.ToggleProactive] = Settings.HotkeyProactive,
     };
 
     public async ValueTask DisposeAsync()

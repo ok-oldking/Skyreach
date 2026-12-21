@@ -26,7 +26,8 @@ public class PresentationTests
             Rpc("tools/call", new { name, arguments, _meta = new { threadId } });
 
         var list = (await Rpc("tools/list", new { })).Items("tools").Select(t => t.Str("name")).Order();
-        Assert.Equal(["display_message", "notify", "set_progress", "show_transcript", "speak"], list);
+        Assert.Equal(["display_message", "notify", "proactive_status", "set_progress", "show_transcript", "speak",
+            "start_proactive", "stop_proactive", "update_proactive_notes"], list);
         Assert.True((await Call("speak", new { text = "Early" })).Bool("isError"));
         host.Bind("active");
         Assert.True((await Call("notify", new { text = "Wrong" }, "other")).Bool("isError"));
@@ -37,7 +38,11 @@ public class PresentationTests
         Assert.True((await Call("notify", new { text = new string('x', 241) })).Bool("isError"));
         Assert.True((await Call("display_message", new { text = "  " })).Bool("isError"));
         Assert.True((await Call("set_progress", new { text = "Wait", extra = true })).Bool("isError"));
-        foreach (var name in list)
+        Assert.True((await Call("proactive_status", new { })).Bool("isError"));
+        host.ProactiveState = () => """{"on":true}""";
+        Assert.Equal("""{"on":true}""", Assert.Single((await Call("proactive_status", new { })).Items("content")).Str("text"));
+        Assert.True((await Call("proactive_status", new { }, "other")).Bool("isError"));
+        foreach (var name in list.Where(n => n != "proactive_status"))
         {
             var result = await Call(name, new { text = "你好" });
             Assert.False(result.Bool("isError"));

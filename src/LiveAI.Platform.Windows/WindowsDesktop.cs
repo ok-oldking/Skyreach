@@ -22,6 +22,8 @@ public sealed class WindowsDesktop : IDesktopIntegration
         if (window != 0 && !ownWindows.Contains(window)) _rememberedWindow = window;
     }
 
+    public nint RememberedWindow => _rememberedWindow;
+
     public void RestoreForegroundWindow()
     {
         if (_rememberedWindow != 0 && Native.IsWindow(_rememberedWindow)) Native.SetForegroundWindow(_rememberedWindow);

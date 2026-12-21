@@ -188,6 +188,10 @@
                  ZIndex="1" Cursor="Hand"
                  PetPath="{Binding PetPath}" State="{Binding PetState}"
                  IdleMode="{Binding PetIdleMode}" IdleSeconds="{Binding PetIdleSeconds}" />
+    <!-- Shows that a window is being shared while only the pet is visible. -->
+    <Ellipse Width="12" Height="12" Fill="{StaticResource SuccessBrush}" Stroke="{StaticResource InkBrush}" StrokeThickness="2"
+             HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,6,0" ZIndex="2" IsHitTestVisible="False"
+             IsVisible="{Binding Watching}" />
 
     <Border x:Name="Panel" Classes.codex="{Binding IsCodex}" Classes.fit="{Binding FitsText}" Grid.Column="1" Margin="0,8,0,0" IsVisible="{Binding IsContentVisible}">
       <Grid RowDefinitions="Auto,Auto,Auto,Auto" Margin="12,8,12,12" ClipToBounds="True">
@@ -225,9 +229,13 @@
               </StackPanel>
             </Button>
             <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
-              <ToggleButton Classes="icon" IsVisible="{Binding IsCodex}" IsChecked="{Binding CompanionOpen}"
-                            ToolTip.Tip="{l:Tr 'Proactive assistance and Codex tools'}">
+              <Button Classes="icon" Classes.on="{Binding Watching}" IsVisible="{Binding IsCodex}" Command="{Binding ToggleProactiveCommand}"
+                      ToolTip.Tip="{l:Tr 'Turn proactive mode on or off'}">
                 <PathIcon Data="{StaticResource IconEye}" />
+              </Button>
+              <ToggleButton Classes="icon" IsVisible="{Binding IsCodex}" IsChecked="{Binding CompanionOpen}"
+                            ToolTip.Tip="{l:Tr 'Hint notes and Codex tools'}">
+                <PathIcon Data="{StaticResource IconSparkle}" />
               </ToggleButton>
               <ToggleButton Classes="icon" IsChecked="{Binding AutoHide}" ToolTip.Tip="{l:Tr 'Hide the overlay when idle'}">
                 <PathIcon Data="{StaticResource IconEyeOff}" />
@@ -273,27 +281,17 @@
           <ScrollViewer MaxHeight="420" IsVisible="{Binding CompanionOpen}" HorizontalScrollBarVisibility="Disabled">
             <StackPanel Margin="4,2,10,4" Spacing="10">
               <Grid ColumnDefinitions="*,Auto">
-                <TextBlock FontWeight="SemiBold" FontSize="16" VerticalAlignment="Center" Text="{l:Tr 'Proactive assistance'}" />
+                <TextBlock FontWeight="SemiBold" FontSize="16" VerticalAlignment="Center" Text="{l:Tr 'Proactive mode'}" />
                 <ToggleButton Grid.Column="1" Classes="icon" IsChecked="{Binding CompanionOpen}" ToolTip.Tip="{l:Tr 'Back to chat'}">
                   <PathIcon Data="{StaticResource IconClose}" Width="12" Height="12" />
                 </ToggleButton>
               </Grid>
               <TextBlock Classes="caption" TextWrapping="Wrap"
-                         Text="{l:Tr 'Choose a window below. LiveAI sends changed views to Codex at most once every 15 seconds, for up to one hour. Other windows and full displays are excluded.'}" />
-              <TextBox x:Name="GoalInput" MaxLength="500" Text="{Binding WatchGoal}" IsEnabled="{Binding !Watching}"
-                       PlaceholderText="{l:Tr 'What should Codex watch for?'}" />
-              <WrapPanel Orientation="Horizontal" IsVisible="{Binding !Watching}">
-                <TextBlock Text="{l:Tr 'Check limit'}" VerticalAlignment="Center" Margin="0,0,8,0" />
-                <NumericUpDown Value="{Binding WatchBudget}" Minimum="1" Maximum="60" Increment="1" FormatString="0"
-                               Width="120" Margin="0,0,12,0" IsEnabled="{Binding !Paused}" />
-                <CheckBox IsChecked="{Binding SpeakAlerts}" IsEnabled="{Binding CanSpeakAlerts}" ToolTip.Tip="{l:Tr 'Select a local voice in Reading aloud to hear alerts.'}" Content="{l:Tr 'Speak alerts'}" Margin="0,0,12,0" />
-                <Button Classes="chip" Background="{StaticResource AccentBrush}" Foreground="{StaticResource InkBrush}" Padding="12,4" Command="{Binding StartWatchingCommand}" IsVisible="{Binding !Watching}"
-                        Content="{l:Tr 'Start watching'}" />
-              </WrapPanel>
-              <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding WatchStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
-                <TextBlock Text="{Binding WatchStatus}" TextWrapping="Wrap" FontSize="12" Classes="status" IsVisible="{Binding !Watching}" />
-                <Button Grid.Column="1" Classes="chip" Content="{l:Tr 'End session'}" IsVisible="{Binding Paused}" Command="{Binding StopWatchingCommand}" />
-              </Grid>
+                         Text="{l:Tr 'LiveAI watches the window you are in and offers short hints. Say or type what you want help with. Changed views of that window go to Codex, for up to one hour.'}" />
+              <TextBlock Text="{l:Tr 'What Codex has learned about your hints'}" />
+              <TextBox x:Name="NotesInput" MaxLength="1200" AcceptsReturn="True" TextWrapping="Wrap" MaxHeight="140"
+                       Text="{Binding ProactiveNotes, UpdateSourceTrigger=LostFocus}"
+                       PlaceholderText="{l:Tr 'Nothing yet. Tell Codex which hints help and which do not, or write it here.'}" />
               <Border Height="1" Background="#334F7298" />
               <Grid ColumnDefinitions="*,Auto">
                 <TextBlock FontWeight="SemiBold" FontSize="15" VerticalAlignment="Center" Text="{l:Tr 'App controls · MCP'}" />
@@ -401,11 +399,10 @@
 
         <!-- Reading progress and status. -->
         <StackPanel x:Name="Notices" Grid.Row="2" Spacing="4">
-          <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="6" IsVisible="{Binding Watching}">
+          <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6" IsVisible="{Binding Watching}">
             <Ellipse Width="8" Height="8" Fill="{StaticResource SuccessBrush}" VerticalAlignment="Center" />
             <TextBlock Grid.Column="1" Text="{Binding WatchStatus}" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-            <Button Grid.Column="2" Classes="chip" Content="{l:Tr 'Pause'}" Command="{Binding PauseWatchingCommand}" />
-            <Button Grid.Column="3" Classes="chip" Content="{l:Tr 'Stop watching'}" Command="{Binding StopWatchingCommand}" />
+            <Button Grid.Column="2" Classes="chip" Content="{l:Tr 'Turn off'}" Command="{Binding ToggleProactiveCommand}" />
           </Grid>
           <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding WatchAlert, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
             <SelectableTextBlock Text="{Binding WatchAlert}" Foreground="{StaticResource AccentBrush}" TextWrapping="Wrap" />

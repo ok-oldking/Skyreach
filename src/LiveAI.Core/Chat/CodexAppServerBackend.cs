@@ -63,6 +63,10 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
     public bool EnablePresentation { get; init; }
     public event Action<string>? Notice;
     public event Action<string>? Progress;
+    /// <summary>The user asked Codex to start, stop or tune proactive mode: the tool and its text.</summary>
+    public event Action<string, string>? ProactiveRequested;
+    /// <summary>Read by Codex through the proactive_status tool, on a server thread.</summary>
+    public Func<string>? ProactiveState { get; set; }
 
     private async Task<CodexMcpHost?> OutputHostAsync()
     {
@@ -92,6 +96,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
         if (_attached == host) return;
         await DropServerAsync();
         _attached = host;
+        if (host != null) host.ProactiveState = () => ProactiveState?.Invoke();
     }
 
     private static string Instructions(string? prompt, CodexMcpHost tools) =>
@@ -576,7 +581,8 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
             _presentation = new CodexPresentation(Display, LocalVoiceUpdated, value => Progress?.Invoke(value),
                 value => Notice?.Invoke(value), oggOpus == null || session == null ? null
                     : transcript => VoicePromptUpdated?.Invoke(session, ChatRequest.VoicePrompt(text, transcript)),
-                line => { _canSpeakEarly = false; SpeechLineReady?.Invoke(line, true); });
+                line => { _canSpeakEarly = false; SpeechLineReady?.Invoke(line, true); },
+                (tool, value) => ProactiveRequested?.Invoke(tool, value));
         }
         else _reply = new CodexReply(LocalVoiceUpdated);
         ResponseChanged?.Invoke("Waiting for the reply…", "");

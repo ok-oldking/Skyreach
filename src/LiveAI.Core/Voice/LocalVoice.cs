@@ -162,6 +162,23 @@ public sealed class LocalVoice : IDisposable
         }
     }
 
+    /// <summary>
+    /// Speak a proactive hint with the Codex voice. It belongs to no chat, so Codex Desktop cannot read it and a
+    /// failure must not disturb its window. False without a Codex voice.
+    /// </summary>
+    public bool ReadCodexHint(string text)
+    {
+        lock (_gate)
+        {
+            if (_desktop == null) return false;
+            _session?.Stop();
+            _session = new Session(this, null, "", _desktop, readsLines: true);
+            _session.AddLine(text, answer: true);
+            _session.EndHint();
+            return true;
+        }
+    }
+
     /// <summary>Speak a short status line, such as an error, before or instead of a reply.</summary>
     public void Announce(string message)
     {
@@ -238,6 +255,13 @@ public sealed class LocalVoice : IDisposable
             if (!_hasAnswer)
                 foreach (var passage in CodexReadAloud.Passages(target.Reply)) Enqueue(passage);
             _reply.TrySetResult(target);
+            Close();
+        }
+
+        public void EndHint()
+        {
+            _reply.TrySetException(new InvalidOperationException("A hint has no Codex reply to fall back to."));
+            _ = _reply.Task.Exception; // Only read when the voice session fails.
             Close();
         }
 

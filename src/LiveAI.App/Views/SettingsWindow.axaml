@@ -192,6 +192,14 @@
                   </StackPanel>
                   <c:HotkeyBox AutomationProperties.Name="{l:Tr 'Add a screenshot'}" x:Name="AddBox" Grid.Column="1" KeyName="{Binding HotkeyAddScreenshot}" VerticalAlignment="Center" />
                 </Grid>
+                <Separator />
+                <Grid Classes="row" ColumnDefinitions="*,Auto">
+                  <StackPanel>
+                    <TextBlock Classes="cardTitle" Text="{l:Tr 'Proactive mode'}" />
+                    <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Press to turn hints about the current window on or off.'}" />
+                  </StackPanel>
+                  <c:HotkeyBox AutomationProperties.Name="{l:Tr 'Proactive mode'}" x:Name="ProactiveBox" Grid.Column="1" KeyName="{Binding HotkeyProactive}" VerticalAlignment="Center" />
+                </Grid>
               </StackPanel>
             </Border>
             <Border Classes="card" IsVisible="{Binding !IsElevated}" Background="#1FF0A04B" BorderBrush="#66F0A04B">

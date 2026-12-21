@@ -87,7 +87,12 @@ public sealed class WindowsHotkeyService : IHotkeyService
         {
             var down = binding.IsPressed(IsDown);
             var wasDown = _down.GetValueOrDefault(action);
-            if (action == HotkeyAction.AddScreenshot)
+            if (action == HotkeyAction.ToggleProactive && !binding.IsModifier)
+            {
+                // Must work while movement keys are held in a game.
+                if (down && !wasDown) Pressed?.Invoke(action);
+            }
+            else if (action is HotkeyAction.AddScreenshot or HotkeyAction.ToggleProactive)
             {
                 if (down)
                 {
@@ -142,6 +147,9 @@ public sealed record KeyCombination(int VirtualKey, bool Control, bool Shift, bo
         ["'"] = 0xDE, [","] = 0xBC, ["."] = 0xBE, ["/"] = 0xBF,
         ["Shift"] = VK_SHIFT, ["Ctrl"] = VK_CONTROL, ["Alt"] = VK_MENU,
     };
+
+    /// <summary>A modifier on its own, which other shortcuts also use.</summary>
+    public bool IsModifier => VirtualKey is VK_SHIFT or VK_CONTROL or VK_MENU or VK_LWIN or VK_RWIN or (>= 0xA0 and <= 0xA5);
 
     public static bool TryParse(string? text, out KeyCombination combination)
     {

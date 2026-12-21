@@ -48,7 +48,7 @@
     <Setter Property="Background" Value="{StaticResource SurfaceHoverBrush}" />
     <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
   </Style>
-  <Style Selector="ToggleButton.icon:checked /template/ ContentPresenter">
+  <Style Selector="ToggleButton.icon:checked /template/ ContentPresenter, Button.icon.on /template/ ContentPresenter">
     <Setter Property="Background" Value="#334CC9F0" />
     <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
   </Style>

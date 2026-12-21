@@ -8,6 +8,8 @@ public enum HotkeyAction
     HoldWithoutScreenshot,
     /// <summary>Press to attach a screenshot to the next prompt.</summary>
     AddScreenshot,
+    /// <summary>Press to turn proactive mode on or off.</summary>
+    ToggleProactive,
 }
 
 /// <summary>System-wide keys that work while a game or another app has focus.</summary>

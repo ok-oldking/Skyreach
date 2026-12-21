@@ -18,6 +18,11 @@ public sealed class AppSettings
     public string HotkeyHoldWithoutScreenshot { get; set; } = "Right Ctrl";
     public string HotkeyAddScreenshot { get; set; } = "Right Shift";
 
+    /// <summary>Turns proactive mode on and off.</summary>
+    public string HotkeyProactive { get; set; } = "Pause";
+    /// <summary>What the user taught LiveAI about proactive hints, kept up to date by Codex during chats.</summary>
+    public string ProactiveNotes { get; set; } = "";
+
     public bool AutoHide { get; set; }
     public string CaptureSource { get; set; } = "";
     public bool CaptureCursor { get; set; } = true;
@@ -115,7 +120,9 @@ public sealed class AppSettings
         LearnedPreferences = PreferenceLearner.Normalize(LearnedPreferences);
         PendingPreferences = PreferenceLearner.Normalize(PendingPreferences);
         if (WindowGeometry.Count is not (0 or 4)) WindowGeometry = new();
-        HotkeyHold ??= ""; HotkeyHoldWithoutScreenshot ??= ""; HotkeyAddScreenshot ??= "";
+        HotkeyHold ??= ""; HotkeyHoldWithoutScreenshot ??= ""; HotkeyAddScreenshot ??= ""; HotkeyProactive ??= "";
+        ProactiveNotes = (ProactiveNotes ?? "").Trim();
+        if (ProactiveNotes.Length > Chat.CodexPresentation.NotesLimit) ProactiveNotes = ProactiveNotes[..Chat.CodexPresentation.NotesLimit];
         if (Unknown?.TryGetValue("prompts", out var previous) == true && previous.ValueKind == JsonValueKind.Object)
         {
             Prompt ??= ChatPrompt.Migrate(previous, Localizer.Resolve(Language));

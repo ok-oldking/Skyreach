@@ -26,6 +26,9 @@ public sealed class CodexMcpHost(Func<string, JsonElement, CancellationToken, Ta
     internal void ConfigureProcess(ProcessStartInfo launch) => launch.Environment[TokenVariable] = _key;
     internal void Bind(string? thread) => _thread = thread;
 
+    /// <summary>What proactive mode is doing, as JSON. Called on a server thread.</summary>
+    internal Func<string?>? ProactiveState { get; set; }
+
     internal bool PresentationEnabled => presentation;
     internal bool ControlsEnabled => call != null;
 
@@ -35,6 +38,8 @@ public sealed class CodexMcpHost(Func<string, JsonElement, CancellationToken, Ta
     private static Dictionary<string, Tool> BuildTools(bool controls, bool output)
     {
         var tools = controls ? ControlTools() : new Dictionary<string, Tool>();
+        if (output)
+            tools.Add(CodexPresentation.StatusTool, new("Read whether proactive mode is on, its focus, the lasting notes that guide it and its recent hints.", new()));
         if (output)
             foreach (var (name, spec) in CodexPresentation.Tools)
                 tools.Add(name, new Tool(spec.Description, new()
@@ -160,7 +165,9 @@ public sealed class CodexMcpHost(Func<string, JsonElement, CancellationToken, Ta
         {
             try
             {
-                if (presentation && CodexPresentation.Tools.ContainsKey(name))
+                if (presentation && name == CodexPresentation.StatusTool)
+                    answer = ProactiveState?.Invoke() is { } state ? new(state) : new("Proactive mode is unavailable.", true);
+                else if (presentation && CodexPresentation.Tools.ContainsKey(name))
                 {
                     // Codex returns this receipt in the turn's completed MCP item. The
                     // consumer handles it only after the thread and turn both match.

@@ -14,6 +14,7 @@ and is organised so macOS and Linux can be added without touching the chat logic
 | Hold **Right Alt** | Talk; on release your words are sent with a screenshot |
 | Hold **Right Ctrl** | Talk; only your words are sent |
 | Tap **Right Shift** | Add a screenshot to the next message (expires after a minute) |
+| Press **Pause** | Turn proactive mode on or off |
 
 While a reply is in progress, type a follow-up to switch **Stop** to **Send**.
 Press **Enter** or click **Send** to interrupt the reply and send the new message in the
@@ -117,26 +118,36 @@ When upgrading from ChatGPT Web, LiveAI keeps your prompt and learned preference
 and starts with a blank Codex draft. Existing Web conversations remain in ChatGPT.
 LiveAI leaves browser profiles untouched.
 
-### Proactive assistance in Codex
+### Proactive mode
 
-Click the **eye** in the overlay header. Select a **window** in the screenshot picker,
-enter a goal such as “Tell me when the download finishes”, choose a check limit and
-click **Start watching**. The green indicator shows the selected window. **Pause**
-suspends capture and keeps the remaining budget. **Stop watching** ends the session.
-Select **Speak alerts** to use a configured local voice.
+Press **Pause** while you are in a game or app and LiveAI starts watching that window and
+offering short hints. Press it again to stop. The **eye** in the overlay header does the same,
+and **Settings → Shortcuts** changes the key. There is nothing to set up.
 
-Observation starts off. LiveAI compares window images locally and sends a settled first
-view and significant changes to Codex. Each check uses your Codex account. The default
-limit is 12 checks, with at least 15 seconds between them. A run expires after an hour.
-Hints can take several seconds. Hidden, minimized, protected and some accelerated
-windows can stop capture. There is no desktop fallback. Manual chat takes priority.
-Only accepted hints appear in the overlay. The observer uses a separate ephemeral
-thread in the managed project, with Codex memory disabled.
+You can also ask in a managed chat, by typing or by voice: “Keep an eye on this and warn me
+when my health is low”, “Watch the timer instead”, “Stop watching”. Codex uses LiveAI's MCP
+tools to start, refocus or stop.
+
+Hints improve as you talk. When you say which hints help, how often you want them, or what
+you are working on, Codex updates its notes, up to 1,200 characters. Later sessions use the notes, your
+recent messages in the open chat and the hints you dismissed. To read, edit or clear the notes, open
+the **sparkle** panel in the overlay header. **Learn preferences** in Settings turns them off.
+
+Hints appear in the overlay for about 20 seconds and are read aloud by the voice you chose for replies.
+A green dot on the pet shows that a window is being watched.
+
+Watching starts off. LiveAI compares window images locally and sends a settled first view and
+significant changes to Codex, never the whole screen or other windows. Each check uses your
+Codex account. Checks are at least 15 seconds apart and slow down to one a minute while there is
+nothing to say. A session ends after 60 checks or an hour, when you hide the overlay, or when the
+window has been closed or minimized for five minutes. Protected and some accelerated windows cannot be
+captured. Your own messages take priority. The watcher uses a separate temporary thread in the
+managed project, with Codex memory disabled.
 
 ### Spoken and on-screen replies
 
-Managed LiveAI chats automatically offer Codex five MCP tools for presenting a reply.
-They work with app controls and observation turned off.
+Managed LiveAI chats automatically offer Codex MCP tools for presenting a reply and for
+[proactive mode](#proactive-mode). They work with app controls turned off.
 
 | Tool | What you see or hear |
 | --- | --- |
@@ -145,6 +156,9 @@ They work with app controls and observation turned off.
 | `speak` | Short phrases played in order by the selected voice. Compact subtitles follow the spoken version during playback. |
 | `set_progress` | A temporary description of the work in progress. |
 | `notify` | A dismissible message in the overlay during this turn. |
+| `start_proactive`, `stop_proactive` | Proactive mode turns on, changes its focus or turns off. |
+| `proactive_status` | Nothing. Codex reads whether it is on, its notes and recent hints. |
+| `update_proactive_notes` | The updated notes in the sparkle panel. |
 
 Codex's first short message, such as "I'll check the release notes", appears right away until
 the answer replaces it. Codex Read Aloud speaks that message and then the `speak` phrases as
@@ -158,9 +172,9 @@ the shorter final summary.
 
 ### Give the current Codex chat access to LiveAI
 
-In the same eye panel, select **Enable for this chat**. On the next message sent through
+In the sparkle panel, select **Enable for this chat**. On the next message sent through
 LiveAI, the chat can read basic settings and, in managed chats, enabled preferences.
-During observation it can request the selected window within the same check budget.
+During proactive mode it can request the selected window within the same check budget.
 Sharing a window sends its contents to Codex. Choose a window without sensitive information.
 
 - Ask to change auto-hide or the pet idle timeout. Review the proposal, then approve

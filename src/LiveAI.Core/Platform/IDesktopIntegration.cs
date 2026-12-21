@@ -6,6 +6,8 @@ public interface IDesktopIntegration
     /// <summary>Remember the app in front so focus can go back to it (e.g. after a click on the overlay).</summary>
     void RememberForegroundWindow(IReadOnlySet<nint> ownWindows);
     void RestoreForegroundWindow();
+    /// <summary>The app remembered by <see cref="RememberForegroundWindow"/> (0 if none).</summary>
+    nint RememberedWindow { get; }
     /// <summary>The window that has the keyboard focus now (0 if none).</summary>
     nint ForegroundWindow();
 

@@ -22,6 +22,7 @@ public class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) : IClass
     private sealed class Synthetic : IScreenCapture, IWindowCapture
     {
         public readonly CaptureSource Window = new("test", CaptureKind.Window, "Synthetic", 1);
+        public CaptureSource? Foreground;
         public int Count;
         public bool Available(CaptureSource source) => source == Window;
         public WindowFrame CaptureIsolated(CaptureSource source)
@@ -35,7 +36,7 @@ public class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) : IClass
         }
 
         public byte[] CaptureWebp(CaptureSource source, bool includeCursor) => throw new NotSupportedException();
-        public CaptureSource? ForegroundSource(IReadOnlySet<nint> excluded) => null;
+        public CaptureSource? ForegroundSource(IReadOnlySet<nint> excluded) => Foreground;
         public IReadOnlyList<CaptureSource> ListSources(IReadOnlySet<nint> excluded) => [Window];
     }
 
@@ -81,8 +82,7 @@ public class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) : IClass
                 var vm = new OverlayViewModel(host)
                 {
                     Session = new ChatSession("s", CodexAppServerBackend.Id, IsManaged: true),
-                    SelectedCaptureSource = fixture.Window,
-                    WatchGoal = "If this image is red, notify me using the single word ALERT. Otherwise stay silent."
+                    SelectedCaptureSource = fixture.Window
                 };
                 await test(host, vm, fixture);
             }
@@ -354,14 +354,12 @@ public class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) : IClass
         }
         vm.IsReplyPending = true;
         Assert.True((await Call("capture_screen", new { })).Prop("isError").GetBoolean());
-        vm.StartWatchingCommand.Execute(null);
+        vm.StartProactive("");
         Assert.True(vm.Watching);
         Assert.Equal("image", (await Call("capture_screen", new { })).Items("content").Last().Str("type"));
-        vm.PauseWatchingCommand.Execute(null);
-        Assert.True(vm.Paused);
+        vm.StopWatching();
         Assert.True((await Call("capture_screen", new { })).Prop("isError").GetBoolean());
         Assert.Equal(1, fixture.Count);
-        vm.StopWatching();
         await Call("change_setting", new { setting = "pet_idle_seconds", value = 22 });
         Assert.True(vm.HasToolRequest);
         Assert.Equal(10, host.Settings.PetIdleSeconds);
@@ -381,21 +379,102 @@ public class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) : IClass
     [Fact]
     public Task WatchingNeverFallsBackToTheDesktopAndManualInputHasPriority() => Run(async (_, vm, fixture) =>
     {
-        vm.SelectedCaptureSource = new CaptureSource("display:1", CaptureKind.Display, "Display", 2);
-        vm.StartWatchingCommand.Execute(null);
+        fixture.Foreground = new CaptureSource("display:1", CaptureKind.Display, "Display", 2);
+        vm.SelectedCaptureSource = fixture.Foreground;
+        vm.ToggleProactiveCommand.Execute(null);
         Assert.False(vm.Watching);
-        vm.SelectedCaptureSource = fixture.Window;
-        vm.StartWatchingCommand.Execute(null);
+        Assert.True(vm.StatusIsError);
+        fixture.Foreground = fixture.Window;
+        vm.ToggleProactiveCommand.Execute(null);
+        // The screenshot picker is only for messages. Changing it does not move or stop proactive mode.
+        vm.SelectedCaptureSource = null;
         vm.RefreshCaptureSources();
         Assert.True(vm.Watching);
         vm.IsReplyPending = true;
         await Task.Delay(1500);
         Assert.Equal(0, fixture.Count);
         vm.IsReplyPending = false;
-        vm.SelectedCaptureSource = null;
+        vm.ToggleProactiveCommand.Execute(null);
         Assert.False(vm.Watching);
         Assert.Empty(vm.WatchAlert);
-        Assert.False(vm.Paused);
+        Assert.Empty(vm.WatchStatus);
+    });
+
+    [Fact]
+    public Task OneKeyAndChatControlProactiveModeAndCodexKeepsNotes() => Run((host, vm, fixture) =>
+    {
+        fixture.Foreground = fixture.Window;
+        var codex = Assert.IsType<CodexAppServerBackend>(host.Chat);
+        JsonElement State() => JsonDocument.Parse(codex.ProactiveState!()).RootElement;
+        void Ask(string tool, string text) => vm.OnProactiveRequested(tool, text);
+
+        Assert.Equal("Pause", host.HotkeyBindings()[HotkeyAction.ToggleProactive]);
+        vm.OnHotkeyPressed(HotkeyAction.ToggleProactive);
+        Assert.True(State().Bool("on"));
+        Assert.False(vm.CompanionOpen);
+        vm.OnHotkeyPressed(HotkeyAction.ToggleProactive);
+        Assert.False(State().Bool("on"));
+
+        Ask("start_proactive", "Warn me about low health");
+        Assert.True(vm.Watching);
+        Assert.Equal("Warn me about low health", State().Str("focus"));
+        Ask("start_proactive", "Watch the timer");
+        Assert.Equal("Watch the timer", State().Str("focus"));
+        Ask("stop_proactive", "Done");
+        Assert.False(vm.Watching);
+        // Already off, so it must not start.
+        Ask("stop_proactive", "Done");
+        Assert.False(vm.Watching);
+
+        Ask(CodexPresentation.NotesTool, "- Only boss fights\n- No spoilers");
+        Assert.Equal("- Only boss fights\n- No spoilers", host.Settings.ProactiveNotes);
+        Assert.Equal(host.Settings.ProactiveNotes, State().Str("notes"));
+        host.Settings.LearnPreferences = false;
+        Ask(CodexPresentation.NotesTool, "Changed while learning is off");
+        Assert.Contains("No spoilers", vm.ProactiveNotes);
+        host.Settings.LearnPreferences = true;
+        Ask(CodexPresentation.NotesTool, "none");
+        Assert.Empty(vm.ProactiveNotes);
+        return Task.CompletedTask;
+    });
+
+    private sealed class HintReader : ICodexReadAloud
+    {
+        public readonly TaskCompletionSource<string> Heard = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public string? Read(CodexReadTarget target, Action started, CancellationToken cancel) => throw new NotSupportedException();
+        public string? ReadLines(System.Threading.Channels.ChannelReader<string> lines, Task<CodexReadTarget> reply, Action started,
+            Action<string, double> progress, CancellationToken cancel)
+        {
+            started();
+            var text = "";
+            while (lines.WaitToReadAsync(cancel).AsTask().GetAwaiter().GetResult())
+                while (lines.TryRead(out var line)) text += line;
+            Heard.SetResult(text);
+            return "The voice failed.";
+        }
+    }
+
+    [Fact]
+    public Task HintsUseTheCodexVoiceAndDismissedOnesAreRemembered() => Run(async (host, vm, _) =>
+    {
+        var reader = new HintReader();
+        host.Settings.PlayingBackend = "codex";
+        host.ApplyVoiceSettings();
+        host.Voice.SetSynthesizer(null, reader);
+        vm.ReplyText = "Earlier answer";
+        vm.ShowHint("Dodge left.");
+        Assert.True(vm.NeedsAttention);
+        Assert.Equal("Dodge left.", await reader.Heard.Task.WaitAsync(TimeSpan.FromSeconds(5)));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        while (host.Voice.IsPlaying || vm.IsReading) await Task.Delay(10, timeout.Token);
+        // The hint stays on screen, so a voice failure needs no error. The answer keeps its own text.
+        Assert.False(vm.StatusIsError);
+        Assert.Equal("Dodge left.", vm.WatchAlert);
+        Assert.Equal("Earlier answer", vm.ReplyText);
+        vm.DismissAlertCommand.Execute(null);
+        Assert.Empty(vm.WatchAlert);
+        var state = ((CodexAppServerBackend)host.Chat).ProactiveState!();
+        Assert.True(Assert.Single(JsonDocument.Parse(state).RootElement.Items("recent_hints")).Bool("dismissed"));
     });
 
     [SkippableFact]
@@ -404,8 +483,8 @@ public class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) : IClass
         Skip.If(Environment.GetEnvironmentVariable("LIVEAI_TEST_OBSERVER") != "1");
         await Run(async (_, vm, fixture) =>
         {
-            vm.WatchBudget = 1;
-            vm.StartWatchingCommand.Execute(null);
+            vm.CheckBudget = 1;
+            vm.StartProactive("If this image is red, notify me using the single word ALERT. Otherwise stay silent.");
             Assert.True(vm.Watching);
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
             while (vm.Watching) await Task.Delay(100, timeout.Token);

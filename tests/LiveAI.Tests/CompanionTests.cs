@@ -153,6 +153,31 @@ public class CompanionTests
         Assert.False(limited.ShouldCheck([101]));
     }
 
+    [Fact]
+    public void ChecksSlowDownWhileNothingIsWorthSayingAndSpeedUpAfterAHintOrRequest()
+    {
+        var time = new TestClock();
+        var run = new ObservationRun(60, time);
+        byte view = 0;
+        bool Check()
+        {
+            view = (byte)(view == 0 ? 200 : 0);
+            time.Now += run.Interval;
+            run.ShouldCheck([view]);
+            return run.ShouldCheck([view]);
+        }
+        for (var i = 0; i < 9; i++) Assert.True(Check());
+        Assert.Equal(TimeSpan.FromSeconds(60), run.Interval);
+        Assert.True(run.ShouldNotify("hint", [view]));
+        Assert.Equal(TimeSpan.FromSeconds(15), run.Interval);
+        for (var i = 0; i < 3; i++) Assert.True(Check());
+        Assert.Equal(TimeSpan.FromSeconds(30), run.Interval);
+        run.Refocus();
+        time.Now += TimeSpan.FromSeconds(15);
+        Assert.False(run.ShouldCheck([view]));
+        Assert.True(run.ShouldCheck([view]));
+    }
+
     private sealed class ObserverServer : ICodexAppServer
     {
         public event Action<string, JsonElement>? Notified;

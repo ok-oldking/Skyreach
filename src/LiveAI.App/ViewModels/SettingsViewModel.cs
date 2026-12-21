@@ -160,6 +160,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         HotkeyHold = S.HotkeyHold;
         HotkeyHoldWithoutScreenshot = S.HotkeyHoldWithoutScreenshot;
         HotkeyAddScreenshot = S.HotkeyAddScreenshot;
+        HotkeyProactive = S.HotkeyProactive;
         IsElevated = _host.Platform.Desktop.IsElevated;
         LoadPrompt();
         CaptureCursor = S.CaptureCursor;
@@ -386,6 +387,8 @@ public sealed partial class SettingsViewModel : ObservableObject
     partial void OnCloseActionChanged(Choice? value) { if (value is not null) Save(s => s.CloseAction = value.Value); }
     partial void OnHotkeyHoldChanged(string value) => Save(s => s.HotkeyHold = value);
     partial void OnHotkeyHoldWithoutScreenshotChanged(string value) => Save(s => s.HotkeyHoldWithoutScreenshot = value);
+    [ObservableProperty] private string _hotkeyProactive = "";
+    partial void OnHotkeyProactiveChanged(string value) => Save(s => s.HotkeyProactive = value);
     partial void OnHotkeyAddScreenshotChanged(string value) => Save(s => s.HotkeyAddScreenshot = value);
     partial void OnCaptureCursorChanged(bool value) => Save(s => s.CaptureCursor = value);
     partial void OnSpeechModelChanged(Choice? value)
