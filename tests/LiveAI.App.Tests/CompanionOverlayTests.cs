@@ -103,7 +103,7 @@ public class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) : IClass
         host.Voice.ReadCodexReply("LiveAI test", "");
         while (!vm.StatusIsError) await Task.Delay(10, timeout.Token);
         Assert.True(revealed);
-        Assert.Equal("Codex Read Aloud needs a text reply without links.", vm.Status);
+        Assert.Equal("Codex Read Aloud needs a text reply.", vm.Status);
         Assert.False(vm.IsReading);
     });
 

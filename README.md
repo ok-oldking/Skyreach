@@ -60,6 +60,7 @@ ChatGPT Voice and Read Aloud setting. **Test the voice** plays the speaker's
 sample in the LiveAI interface language without sending a chat message.
 Use **Refresh** to pick up a change made in another app.
 
+Codex Read Aloud handles replies with links and may speak the link labels.
 If Codex is minimized, another chat is open, or Read Aloud cannot play the reply,
 LiveAI shows the error in the overlay and leaves the answer visible. It never switches
 to a local reader automatically. Select **Windows native** to use a system voice.

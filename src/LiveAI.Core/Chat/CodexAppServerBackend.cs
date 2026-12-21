@@ -523,7 +523,11 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
             catch (CodexAppServerException) { Log.Warning("Could not refresh the new Codex chat title."); }
         }
         if (turn.Error == null && DesktopReplyReady is { } ready)
-            ready(_current?.Title ?? "", CodexReply.ForSpeech(_desktopReply) ?? "");
+        {
+            // Match the visible native answer, including link labels. Only local voices use the speech script.
+            var target = CodexReply.Format(new ChatMessage("assistant", _desktopReply)).Text;
+            ready(_current?.Title ?? "", target);
+        }
         return turn;
     }
 

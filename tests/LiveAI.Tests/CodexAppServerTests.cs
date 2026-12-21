@@ -195,7 +195,7 @@ public class CodexAppServerTests
                 case "thread/read": return new { thread = new { id = "t", name = "LiveAI test", turns } };
                 case "thread/queue/add":
                     var client = data.Str("clientUserMessageId");
-                    var turn = Turn("completed", "Hi", client, "Summary.");
+                    var turn = Turn("completed", "Hi", client, refused ? "Summary." : "[Summary.](https://example.org)");
                     if (!refused)
                     {
                         var items = Json(turn).Items("items").ToList();

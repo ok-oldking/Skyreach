@@ -149,7 +149,7 @@ public class LocalVoiceTests
     }
 
     [Theory]
-    [InlineData("LiveAI test", "", true, "Codex Read Aloud needs a text reply without links.")]
+    [InlineData("LiveAI test", "", true, "Codex Read Aloud needs a text reply.")]
     [InlineData("", "Hello.", true, "Open this chat in Codex Desktop to use Read Aloud.")]
     [InlineData("LiveAI test", "Hello.", false, "Open this chat in Codex Desktop to use Read Aloud.")]
     public async Task MissingDesktopTargetReportsErrorWithoutPlayback(string title, string reply, bool installed, string error)

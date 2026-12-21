@@ -240,7 +240,7 @@ public sealed class LocalVoice : IDisposable
             {
                 ct.ThrowIfCancellationRequested();
                 if (string.IsNullOrWhiteSpace(reply))
-                    error = "Codex Read Aloud needs a text reply without links.";
+                    error = "Codex Read Aloud needs a text reply.";
                 else if (desktop == null || string.IsNullOrWhiteSpace(title))
                     error = "Open this chat in Codex Desktop to use Read Aloud.";
                 else
