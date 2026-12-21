@@ -41,6 +41,10 @@ Hold a shortcut to send on release. To prepare a draft, click the microphone to
 start and click again to stop. Add text or screenshots and press **Send**, or
 remove the recording by clicking its **×**.
 
+LiveAI opens the microphone in the communications mode of Windows, as calling apps
+do. If the device supports it, Windows removes noise and the sound of your default
+speakers. This applies only while LiveAI records and changes no Windows settings.
+
 To keep microphone audio on this PC, select **Local transcription with Sherpa-ONNX**.
 Choose a speech model and click **Download** once. A check mark means the model
 is installed. LiveAI sends the transcript and any selected screenshots to Codex.

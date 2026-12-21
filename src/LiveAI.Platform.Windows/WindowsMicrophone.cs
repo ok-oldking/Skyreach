@@ -1,5 +1,9 @@
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using LiveAI.Core.Diagnostics;
 using LiveAI.Core.Platform;
 using NAudio.CoreAudioApi;
+using NAudio.CoreAudioApi.Interfaces;
 using NAudio.Wave;
 
 namespace LiveAI.Platform.Windows;
@@ -7,6 +11,7 @@ namespace LiveAI.Platform.Windows;
 /// <summary>
 /// Records over WASAPI shared mode in the device's own format and converts to 16 kHz mono at
 /// the end. (Virtual cables driven at 48 kHz can deliver silence to a stream opened at 16 kHz.)
+/// Uses the communications mode of Windows, which removes echo from the speakers if the device supports it.
 /// </summary>
 public sealed class WindowsMicrophone : IMicrophone
 {
@@ -43,6 +48,7 @@ public sealed class WindowsMicrophone : IMicrophone
         {
             DeviceName = device.FriendlyName;
             _capture = new WasapiCapture(device, useEventSync: true, audioBufferMillisecondsLength: 50);
+            UseCommunicationsMode(_capture);
             var format = _capture.WaveFormat;
             _channels = Math.Max(1, format.Channels);
             _rate = format.SampleRate;
@@ -62,6 +68,42 @@ public sealed class WindowsMicrophone : IMicrophone
             _capture.RecordingStopped += (_, _) => _stopped.Set();
             _capture.StartRecording();
         }
+
+        /// <summary>
+        /// Ask Windows for echo cancellation, noise suppression and automatic gain, as calling apps do. It applies
+        /// to this stream only and must be set before recording starts. The device decides which effects it has.
+        /// </summary>
+        private static unsafe void UseCommunicationsMode(WasapiCapture capture)
+        {
+            const int setClientProperties = 16; // IUnknown has 3 methods, IAudioClient 12 and IsOffloadCapable comes first.
+            var properties = new AudioClientProperties { cbSize = (uint)sizeof(AudioClientProperties), eCategory = AudioStreamCategory.Communications };
+            nint client = 0, client2 = 0;
+            try
+            {
+                // NAudio's IAudioClient2 leaves out the inherited methods, so its calls reach the wrong ones.
+                client = Marshal.GetIUnknownForObject(ClientInterface(Client(capture)));
+                Marshal.ThrowExceptionForHR(Marshal.QueryInterface(client, in AudioClient2Id, out client2));
+                var set = (delegate* unmanaged<nint, AudioClientProperties*, int>)(*(nint**)client2)[setClientProperties];
+                Marshal.ThrowExceptionForHR(set(client2, &properties));
+            }
+            catch (Exception error) when (error is COMException or InvalidCastException or ArgumentException)
+            {
+                Log.Warning($"The microphone does not support communications mode: {error.Message}");
+            }
+            finally
+            {
+                if (client2 != 0) Marshal.Release(client2);
+                if (client != 0) Marshal.Release(client);
+            }
+        }
+
+        private static readonly Guid AudioClient2Id = new("726778CD-F60A-4EDA-82DE-E47610CD78AA");
+
+        // NAudio does not expose the client of a capture.
+        [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "audioClient")]
+        private static extern ref AudioClient Client(WasapiCapture capture);
+        [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "audioClientInterface")]
+        private static extern ref IAudioClient ClientInterface(AudioClient client);
 
         public string DeviceName { get; }
         public float Peak => _peak;
