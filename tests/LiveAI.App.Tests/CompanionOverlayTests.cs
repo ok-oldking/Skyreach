@@ -35,7 +35,13 @@ public class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) : IClass
             return new WindowFrame(data.ToArray(), [0, 0, 255, 255]);
         }
 
-        public byte[] CaptureWebp(CaptureSource source, bool includeCursor) => throw new NotSupportedException();
+        public CaptureSource? Shot;
+        public byte[] CaptureWebp(CaptureSource source, bool includeCursor)
+        {
+            Shot = source;
+            return [1, 2, 3];
+        }
+
         public CaptureSource? ForegroundSource(IReadOnlySet<nint> excluded) => Foreground;
         public IReadOnlyList<CaptureSource> ListSources(IReadOnlySet<nint> excluded) => [Window];
     }
@@ -82,7 +88,8 @@ public class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) : IClass
                 var vm = new OverlayViewModel(host)
                 {
                     Session = new ChatSession("s", CodexAppServerBackend.Id, IsManaged: true),
-                    SelectedCaptureSource = fixture.Window
+                    SelectedCaptureSource = fixture.Window,
+                    IdleTime = () => TimeSpan.Zero
                 };
                 await test(host, vm, fixture);
             }
@@ -381,11 +388,11 @@ public class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) : IClass
     {
         fixture.Foreground = new CaptureSource("display:1", CaptureKind.Display, "Display", 2);
         vm.SelectedCaptureSource = fixture.Foreground;
-        vm.ToggleProactiveCommand.Execute(null);
+        vm.StartProactive("");
         Assert.False(vm.Watching);
         Assert.True(vm.StatusIsError);
         fixture.Foreground = fixture.Window;
-        vm.ToggleProactiveCommand.Execute(null);
+        vm.StartProactive("");
         // The screenshot picker is only for messages. Changing it does not move or stop proactive mode.
         vm.SelectedCaptureSource = null;
         vm.RefreshCaptureSources();
@@ -401,7 +408,7 @@ public class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) : IClass
     });
 
     [Fact]
-    public Task OneKeyAndChatControlProactiveModeAndCodexKeepsNotes() => Run((host, vm, fixture) =>
+    public Task OneKeyAndChatControlProactiveModeAndCodexKeepsNotes() => Run(async (host, vm, fixture) =>
     {
         fixture.Foreground = fixture.Window;
         var codex = Assert.IsType<CodexAppServerBackend>(host.Chat);
@@ -409,11 +416,48 @@ public class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) : IClass
         void Ask(string tool, string text) => vm.OnProactiveRequested(tool, text);
 
         Assert.Equal("Pause", host.HotkeyBindings()[HotkeyAction.ToggleProactive]);
+        // The key sends the window with a question. Nothing is watched until the user picks.
+        vm.ComposerText = "My draft";
         vm.OnHotkeyPressed(HotkeyAction.ToggleProactive);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        while (!vm.IsReplyPending) await Task.Delay(10, timeout.Token);
+        Assert.Equal(fixture.Window, fixture.Shot);
+        Assert.Contains("proactive mode", vm.Prompt);
+        Assert.Equal("My draft", vm.ComposerText);
+        Assert.False(vm.Watching);
+        Ask(CodexPresentation.ChoicesTool, "1. Warn me about bosses\n- Just chat along");
+        Assert.Equal(["1. Warn me about bosses", "2. Just chat along"], vm.ProactiveChoices.Select(c => c.Label));
+        vm.OnResponseFinished(true, "");
+        Assert.False(vm.Watching);
+        fixture.Shot = null;
+        // The pick is an ordinary message. The window is the one asked about, not the one in front now.
+        vm.ProactiveChoices[1].Pick.Execute(null);
+        while (!vm.IsReplyPending) await Task.Delay(10, timeout.Token);
+        Assert.Equal("Just chat along", vm.Prompt);
+        Assert.Null(fixture.Shot);
+        Assert.Empty(vm.ProactiveChoices);
+        fixture.Foreground = null;
+        vm.SelectedCaptureSource = null;
+        Ask("start_proactive", "Chat along");
         Assert.True(State().Bool("on"));
         Assert.False(vm.CompanionOpen);
+        fixture.Foreground = fixture.Window;
+        vm.OnResponseFinished(true, "");
         vm.OnHotkeyPressed(HotkeyAction.ToggleProactive);
         Assert.False(State().Bool("on"));
+
+        // A chat without the tools cannot offer choices, so the key still turns the mode on.
+        await vm.AskProactiveAsync();
+        vm.OnResponseFinished(true, "");
+        Assert.True(vm.Watching);
+        vm.StopWatching();
+        // Pressing the key again cancels the choices.
+        await vm.AskProactiveAsync();
+        Ask(CodexPresentation.ChoicesTool, "One\nTwo");
+        vm.OnResponseFinished(true, "");
+        vm.OnHotkeyPressed(HotkeyAction.ToggleProactive);
+        Assert.Empty(vm.ProactiveChoices);
+        Assert.False(vm.Watching);
 
         Ask("start_proactive", "Warn me about low health");
         Assert.True(vm.Watching);
@@ -435,7 +479,22 @@ public class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) : IClass
         host.Settings.LearnPreferences = true;
         Ask(CodexPresentation.NotesTool, "none");
         Assert.Empty(vm.ProactiveNotes);
-        return Task.CompletedTask;
+    });
+
+    [Fact]
+    public Task ChecksPauseWhileTheUserIsAway() => Run(async (_, vm, fixture) =>
+    {
+        var idle = TimeSpan.FromMinutes(3);
+        vm.IdleTime = () => idle;
+        vm.StartProactive("");
+        await Task.Delay(1500);
+        Assert.Equal(0, fixture.Count);
+        Assert.Contains("waiting", vm.WatchStatus);
+        idle = TimeSpan.Zero;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        while (fixture.Count == 0) await Task.Delay(20, timeout.Token);
+        Assert.Contains("Synthetic", vm.WatchStatus);
+        vm.StopWatching();
     });
 
     private sealed class HintReader : ICodexReadAloud

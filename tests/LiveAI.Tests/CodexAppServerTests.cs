@@ -319,7 +319,7 @@ public class CodexAppServerTests
             var setup = Assert.Single(configured).Params;
             Assert.Contains("display_message", setup.Str("developerInstructions"));
             Assert.Contains("show_transcript", setup.Str("developerInstructions"));
-            Assert.Equal(9, setup.Prop("config").Prop("mcp_servers").Prop("liveai").Items("enabled_tools").Count());
+            Assert.Equal(10, setup.Prop("config").Prop("mcp_servers").Prop("liveai").Items("enabled_tools").Count());
         }
         else Assert.Empty(configured);
         var output = managed && !refused;

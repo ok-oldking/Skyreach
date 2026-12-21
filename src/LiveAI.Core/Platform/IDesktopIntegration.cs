@@ -24,6 +24,9 @@ public interface IDesktopIntegration
     /// <summary>A window's title ("" if it has none).</summary>
     string WindowTitle(nint window);
 
+    /// <summary>How long the user has not touched the mouse, keyboard or a game controller. Never which keys.</summary>
+    TimeSpan IdleTime();
+
     /// <summary>The mouse position in screen pixels, for the pet's gaze.</summary>
     bool TryGetCursorPosition(out int x, out int y);
     void OpenUrl(string url);

@@ -128,7 +128,8 @@ public class CompanionTests
         Assert.False(run.ShouldCheck([150]));
         Assert.True(run.ShouldCheck([150]));
         Assert.False(run.ShouldNotify(null, [150]));
-        Assert.False(run.ShouldNotify("test", [200]));
+        Assert.False(run.ShouldNotify("test", [215]));
+        Assert.Equal("the window changed", run.Rejection);
         Assert.True(run.ShouldNotify("test", [150]));
         Assert.False(run.ShouldCheck([100]));
         time.Now += TimeSpan.FromSeconds(16);
@@ -176,6 +177,41 @@ public class CompanionTests
         time.Now += TimeSpan.FromSeconds(15);
         Assert.False(run.ShouldCheck([view]));
         Assert.True(run.ShouldCheck([view]));
+    }
+
+    [Fact]
+    public void SmallButImportantChangesAndMovingGamesAreChecked()
+    {
+        static byte[] View(byte level, int changedCells = 0, byte change = 0)
+        {
+            var sample = new byte[32 * 18 * 4];
+            for (var i = 0; i < sample.Length; i++) sample[i] = i % 4 == 3 ? (byte)255 : i / 4 < changedCells ? (byte)(level + change) : level;
+            return sample;
+        }
+        var time = new TestClock();
+        var run = new ObservationRun(60, time);
+        Assert.False(run.ShouldCheck(View(50)));
+        Assert.True(run.ShouldCheck(View(50)));
+        time.Now += TimeSpan.FromSeconds(16);
+        // Noise, such as a blinking cursor, is not worth a check.
+        Assert.False(run.ShouldCheck(View(50, 1, 30)));
+        Assert.False(run.ShouldCheck(View(50, 1, 30)));
+        // An emptying health bar covers a few cells.
+        Assert.False(run.ShouldCheck(View(50, 5, 60)));
+        Assert.True(run.ShouldCheck(View(50, 5, 60)));
+        // After a minute, even a small change counts. An unchanged window never does.
+        time.Now += TimeSpan.FromSeconds(61);
+        Assert.False(run.ShouldCheck(View(50, 5, 60)));
+        Assert.False(run.ShouldCheck(View(50, 5, 60)));
+        Assert.False(run.ShouldCheck(View(50, 6, 60)));
+        Assert.True(run.ShouldCheck(View(50, 6, 60)));
+        // A game that keeps moving is checked after a few looks, and its hint survives a turning camera.
+        time.Now += TimeSpan.FromSeconds(61);
+        Assert.False(run.ShouldCheck(View(100)));
+        Assert.False(run.ShouldCheck(View(140)));
+        Assert.False(run.ShouldCheck(View(100)));
+        Assert.True(run.ShouldCheck(View(140)));
+        Assert.True(run.ShouldNotify("Dodge", View(100)));
     }
 
     private sealed class ObserverServer : ICodexAppServer

@@ -76,6 +76,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     public OverlayViewModel(AppHost host)
     {
         _host = host;
+        IdleTime = host.Platform.Desktop.IdleTime;
         CaptureSources.Add(NoScreenshotSource());
         _addedScreenshotTimer = new DispatcherTimer { Interval = AddedScreenshotLifetime };
         _addedScreenshotTimer.Tick += (_, _) => ExpireAddedScreenshots();
@@ -489,6 +490,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         }
         CancelCaptions();
         // Proactive mode follows the window, not the chat, so it stays on.
+        ClearOffer();
         ClearAlert();
         DisconnectTools();
         CompanionOpen = false;
@@ -1037,7 +1039,9 @@ public sealed partial class OverlayViewModel : ObservableObject
 
         byte[]? screenshot = takenScreenshot;
         var withAdded = HasAddedScreenshots(tab.Id);
-        var wantsShot = fromDictation && _includeScreenshot && screenshot is null;
+        // An empty picture means that this message must not take one.
+        if (screenshot is { Length: 0 }) screenshot = null;
+        var wantsShot = fromDictation && _includeScreenshot && takenScreenshot is null;
         if (wantsShot && !withAdded && ScreenshotSource is { } source && SelectedChatAccepts(Capability.ImageUpload))
         {
             SetStatus(T("Capturing screenshot…"));
@@ -1073,6 +1077,8 @@ public sealed partial class OverlayViewModel : ObservableObject
     private void StartReply(ChatRequest request)
     {
         CompanionOpen = false;
+        ProactiveChoices = [];
+        _asking = false;
         InterruptObservation();
         ArchiveCurrentExchange();
         LocalCaption = null;
@@ -1111,6 +1117,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         IsReplyPending = false;
         ReplyActivity = "";
         _readLocalReply = _readCodexReply = false;
+        if (_asking) ClearOffer();
         if (_host.UsesLocalVoice) _host.Voice.Announce(T(message));
         ShowError(message, 8_000);
     }
@@ -1122,7 +1129,11 @@ public sealed partial class OverlayViewModel : ObservableObject
             _host.Preferences.Observe(session, PreferenceEvidence);
         IsReplyPending = false;
         ReplyActivity = "";
+        var asked = _asking;
+        _asking = false;
         if (!success && message != "Stopped") { ShowError(message, 8_000); return; }
+        // The tools can be unavailable in this chat. The user still wanted proactive mode on.
+        if (asked && success && !Watching) StartProactive("");
         // Desktop playback can fail before the successful chat completion reaches the UI.
         if (success && StatusIsError && Status == _playbackError) return;
         SetStatus(success ? "" : T("Reply stopped"));

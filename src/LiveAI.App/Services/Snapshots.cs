@@ -38,6 +38,10 @@ public static class Snapshots
                     vm.ChatNotice = vm.ReplyActivity = "";
                     vm.IsReplyPending = false;
                     vm.Status = status;
+                    vm.OnProactiveRequested("offer_choices", language == "zh" ? "提醒我躲开首领的大招\n指导我打得更好\n边玩边聊就好" : "Warn me before the boss's big attacks\nCoach me while I play\nJust chat along");
+                    await Settle();
+                    Save(overlay, Path.Combine(folder, $"choices-{language}.png"));
+                    vm.ClearOfferCommand.Execute(null);
                     vm.CompanionOpen = true;
                     await Settle();
                     Save(overlay, Path.Combine(folder, $"companion-{language}.png"));

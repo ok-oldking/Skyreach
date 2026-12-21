@@ -120,9 +120,12 @@ LiveAI leaves browser profiles untouched.
 
 ### Proactive mode
 
-Press **Pause** while you are in a game or app and LiveAI starts watching that window and
-offering short hints. Press it again to stop. The **eye** in the overlay header does the same,
-and **Settings → Shortcuts** changes the key. There is nothing to set up.
+Press **Pause** while you are in a game or app. LiveAI sends Codex a screenshot of that window, and Codex
+says what it can offer with a few choices, such as warning you about something, coaching you or just
+chatting along. Click a choice, or answer by typing or by voice (“the second one”, or something else).
+LiveAI then starts watching the window. Press the key again to stop. The **eye** in the overlay header
+does the same, and **Settings → Shortcuts** changes the key. There is nothing to set up. In chats without
+LiveAI's tools, watching starts right away with general hints.
 
 You can also ask in a managed chat, by typing or by voice: “Keep an eye on this and warn me
 when my health is low”, “Watch the timer instead”, “Stop watching”. Codex uses LiveAI's MCP
@@ -139,7 +142,8 @@ A green dot on the pet shows that a window is being watched.
 Watching starts off. LiveAI compares window images locally and sends a settled first view and
 significant changes to Codex, never the whole screen or other windows. Each check uses your
 Codex account. Checks are at least 15 seconds apart and slow down to one a minute while there is
-nothing to say. A session ends after 60 checks or an hour, when you hide the overlay, or when the
+nothing to say. They pause after two minutes without mouse, keyboard or controller input and resume when
+you are back. LiveAI only reads how long ago the last input was, never which keys. A session ends after 60 checks or an hour, when you hide the overlay, or when the
 window has been closed or minimized for five minutes. Protected and some accelerated windows cannot be
 captured. Your own messages take priority. The watcher uses a separate temporary thread in the
 managed project, with Codex memory disabled.
@@ -156,6 +160,7 @@ Managed LiveAI chats automatically offer Codex MCP tools for presenting a reply 
 | `speak` | Short phrases played in order by the selected voice. Compact subtitles follow the spoken version during playback. |
 | `set_progress` | A temporary description of the work in progress. |
 | `notify` | A dismissible message in the overlay during this turn. |
+| `offer_choices` | Buttons with what proactive mode could do, for you to pick from. |
 | `start_proactive`, `stop_proactive` | Proactive mode turns on, changes its focus or turns off. |
 | `proactive_status` | Nothing. Codex reads whether it is on, its notes and recent hints. |
 | `update_proactive_notes` | The updated notes in the sparkle panel. |

@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Diagnostics;
 using System.Security.Principal;
 using LiveAI.Core.Platform;
@@ -23,6 +24,29 @@ public sealed class WindowsDesktop : IDesktopIntegration
     }
 
     public nint RememberedWindow => _rememberedWindow;
+
+    [StructLayout(LayoutKind.Sequential)] private struct LastInput { public uint Size, Time; }
+    [DllImport("user32.dll")] private static extern bool GetLastInputInfo(ref LastInput info);
+    [StructLayout(LayoutKind.Sequential, Size = 16)] private struct PadState { public uint Packet; }
+    [DllImport("xinput1_4.dll")] private static extern uint XInputGetState(uint index, out PadState state);
+    private readonly uint?[] _pads = new uint?[4];
+    private long _padInput = long.MinValue;
+
+    public TimeSpan IdleTime()
+    {
+        // Windows does not count controllers as input. Their packet number changes when they are used.
+        for (uint i = 0; i < _pads.Length; i++)
+        {
+            uint? packet = null;
+            try { if (XInputGetState(i, out var state) == 0) packet = state.Packet; }
+            catch (Exception error) when (error is DllNotFoundException or EntryPointNotFoundException) { break; }
+            if (packet != null && _pads[i] != null && packet != _pads[i]) _padInput = Environment.TickCount64;
+            _pads[i] = packet;
+        }
+        var last = new LastInput { Size = 8 };
+        var idle = GetLastInputInfo(ref last) ? unchecked((uint)Environment.TickCount - last.Time) : 0;
+        return TimeSpan.FromMilliseconds(_padInput == long.MinValue ? idle : Math.Min(idle, Environment.TickCount64 - _padInput));
+    }
 
     public void RestoreForegroundWindow()
     {

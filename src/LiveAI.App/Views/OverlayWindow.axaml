@@ -404,6 +404,20 @@
             <TextBlock Grid.Column="1" Text="{Binding WatchStatus}" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
             <Button Grid.Column="2" Classes="chip" Content="{l:Tr 'Turn off'}" Command="{Binding ToggleProactiveCommand}" />
           </Grid>
+          <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding ProactiveChoices.Count}">
+            <ItemsControl ItemsSource="{Binding ProactiveChoices}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:OverlayViewModel+ProactiveChoice">
+                  <Button Classes="chip" Command="{Binding Pick}" Margin="0,2" Padding="12,6" HorizontalAlignment="Left">
+                    <TextBlock Text="{Binding Label}" TextWrapping="Wrap" />
+                  </Button>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <Button Grid.Column="1" Classes="icon" VerticalAlignment="Top" Command="{Binding ClearOfferCommand}" ToolTip.Tip="{l:Tr 'Dismiss choices'}">
+              <PathIcon Data="{StaticResource IconClose}" Width="12" Height="12" />
+            </Button>
+          </Grid>
           <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding WatchAlert, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
             <SelectableTextBlock Text="{Binding WatchAlert}" Foreground="{StaticResource AccentBrush}" TextWrapping="Wrap" />
             <Button Grid.Column="1" Classes="icon" Command="{Binding DismissAlertCommand}" ToolTip.Tip="{l:Tr 'Dismiss alert'}">
