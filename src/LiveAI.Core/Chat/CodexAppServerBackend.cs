@@ -509,24 +509,28 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
         }
         if (!turn.Sent) return turn;
         if (_current is { Fresh: true }) _current = _current with { Fresh = false };
-        if (turn.Error == null && conversation.Title.Length == 0)
+        var desktopTitle = _current?.Title ?? "";
+        if (turn.Error == null && (conversation.Title.Length == 0 || DesktopReplyReady != null))
         {
+            // Codex can name or rename a chat at any time, and Read Aloud looks it up by title.
             try
             {
-                var title = CodexThreads.Title((await CallAsync("thread/read", new { threadId, includeTurns = false })).Prop("thread"));
-                if (title.Length > 0)
+                var thread = (await CallAsync("thread/read", new { threadId, includeTurns = false })).Prop("thread");
+                var title = CodexThreads.Title(thread);
+                if (title.Length > 0) desktopTitle = CodexThreads.FullTitle(thread);
+                if (title.Length > 0 && title != _current?.Title)
                 {
-                    _current = _current with { Title = title };
+                    _current = _current! with { Title = title };
                     ConversationTitleChanged?.Invoke(request.SessionId, title);
                 }
             }
-            catch (CodexAppServerException) { Log.Warning("Could not refresh the new Codex chat title."); }
+            catch (CodexAppServerException) { Log.Warning("Could not refresh the Codex chat title."); }
         }
         if (turn.Error == null && DesktopReplyReady is { } ready)
         {
             // Match the visible native answer, including link labels. Only local voices use the speech script.
             var target = CodexReply.Format(new ChatMessage("assistant", turn.DesktopReply)).Text;
-            ready(new CodexReadTarget(threadId, _current?.Title ?? "", target, _current?.Project?.Name));
+            ready(new CodexReadTarget(threadId, desktopTitle, target, _current?.Project?.Name));
         }
         return turn;
     }
@@ -878,11 +882,12 @@ internal static class CodexThreads
 {
     public static string Title(JsonElement thread)
     {
-        var name = thread.Str("name");
-        if (name.Length > 0) return name;
-        var preview = thread.Str("preview").ReplaceLineEndings(" ").Trim();
-        return preview.Length > 60 ? preview[..57] + "…" : preview;
+        var title = FullTitle(thread);
+        return thread.Str("name").Length == 0 && title.Length > 60 ? title[..57] + "…" : title;
     }
+
+    public static string FullTitle(JsonElement thread) =>
+        thread.Str("name") is { Length: > 0 } name ? name : thread.Str("preview").ReplaceLineEndings(" ").Trim();
 
     public static ChatProject? Project(JsonElement thread)
     {

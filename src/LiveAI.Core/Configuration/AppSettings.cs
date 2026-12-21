@@ -51,13 +51,17 @@ public sealed class AppSettings
     public string PetIdleMode { get; set; } = "always";
     public int PetIdleSeconds { get; set; } = 10;
 
-    /// <summary>Read the completed reply only in Codex Desktop.</summary>
-    public string PlayingBackend { get; set; } = "codex";
+    /// <summary>Who reads replies. Empty until the user chooses: Codex Desktop when installed, else a Windows voice.</summary>
+    public string PlayingBackend { get; set; } = "";
     public string WindowsVoiceId { get; set; } = "";
     public int KokoroSpeaker { get; set; }
 
-    public string EffectivePlayingBackend(bool hasWindowsVoices) =>
-        PlayingBackend == "windows" && !hasWindowsVoices ? "none" : PlayingBackend;
+    public string EffectivePlayingBackend(bool hasWindowsVoices, bool hasCodexDesktop) => PlayingBackend switch
+    {
+        "" when hasCodexDesktop => "codex",
+        "" or "windows" => hasWindowsVoices ? "windows" : "none",
+        _ => PlayingBackend
+    };
 
     /// <summary>Send Ogg Opus directly to Codex, or transcribe locally with sherpa-onnx.</summary>
     public string SttBackend { get; set; } = "codex";

@@ -109,6 +109,28 @@ public class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) : IClass
         Assert.False(vm.IsReading);
     });
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public Task OnlyAPlaybackErrorOutlivesASuccessfulReply(bool playback) => Run(async (host, vm, _) =>
+    {
+        host.Settings.PlayingBackend = "codex";
+        host.ApplyVoiceSettings();
+        vm.IsReplyPending = true;
+        if (playback)
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            host.Voice.ReadCodexReply(new("thread-1", "LiveAI test", ""));
+            while (!vm.StatusIsError) await Task.Delay(10, timeout.Token);
+        }
+        else vm.ShowError("The microphone was silent");
+        Assert.True(vm.StatusIsError);
+        vm.OnResponseFinished(true, "");
+        Assert.Equal(playback, vm.StatusIsError);
+        Assert.Equal(playback ? "Codex Read Aloud needs a text reply." : "", vm.Status);
+        Assert.Equal(!playback, vm.CanAutoHide);
+    });
+
     [SkippableFact]
     public Task DirectVoiceCaptionsFollowTheOriginalBubbleAndYieldToServerText() => Run(async (host, vm, fixture) =>
     {

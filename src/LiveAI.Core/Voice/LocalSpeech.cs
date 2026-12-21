@@ -5,95 +5,73 @@ using SherpaOnnx;
 
 namespace LiveAI.Core.Voice;
 
-/// <summary>Turns 16 kHz mono samples into text with a downloaded sherpa-onnx model; one recognizer per model, kept loaded.</summary>
+/// <summary>Turns 16 kHz mono samples into text with a downloaded sherpa-onnx model; one recognizer per model, kept loaded.
+/// Decoding runs side by side, so captioning an old recording never holds up dictation.</summary>
 public sealed class LocalSpeechRecognizer : IDisposable
 {
-    private readonly object _lock = new();
-    private bool _disposed;
-    private readonly Dictionary<string, OfflineRecognizer> _recognizers = [];
+    private readonly LeasedCache<OfflineRecognizer> _recognizers = new();
 
     /// <summary>Load a model ahead of time, so the first dictation does not wait for it.</summary>
     public void Preload(string modelKey)
     {
         var model = SpeechModels.Get(modelKey);
         if (!SpeechModels.IsInstalled(model)) return;
-        try { Recognizer(model); }
+        try { _recognizers.Use(model.Key, () => Load(model), _ => true); }
         catch (Exception error) { Log.Error("Could not load the speech recognition model", error); }
     }
 
-    /// <summary>Release the recognizer before its model is deleted or downloaded again.</summary>
-    public void Unload(string modelKey)
-    {
-        lock (_lock)
-        {
-            if (_recognizers.Remove(modelKey, out var recognizer)) recognizer.Dispose();
-        }
-    }
+    /// <summary>Release the recognizer before its model is deleted or downloaded again. A decode in progress finishes first.</summary>
+    public void Unload(string modelKey) => _recognizers.Remove(modelKey);
 
     public string Transcribe(string modelKey, float[] samples)
     {
         var model = SpeechModels.Get(modelKey);
-        lock (_lock)
+        return _recognizers.Use(model.Key, () => Load(model), recognizer =>
         {
-            var recognizer = Recognizer(model);
             using var stream = recognizer.CreateStream();
             stream.AcceptWaveform(16_000, samples);
             recognizer.Decode(stream);
             return stream.Result.Text.Trim();
-        }
+        });
     }
 
-    private OfflineRecognizer Recognizer(SpeechModel model)
+    private static OfflineRecognizer Load(SpeechModel model)
     {
-        lock (_lock)
+        if (!SpeechModels.IsInstalled(model))
+            throw new FileNotFoundException($"The speech model {model.Label} has not been downloaded");
+        var started = Stopwatch.StartNew();
+        var folder = SpeechModels.Directory(model);
+        string File(string prefix) => Path.Combine(folder, model.ModelFile(prefix));
+        var config = new OfflineRecognizerConfig();
+        config.FeatConfig.SampleRate = 16_000;
+        config.FeatConfig.FeatureDim = 80;
+        config.ModelConfig.Tokens = File("tokens.txt");
+        config.ModelConfig.NumThreads = Math.Clamp(Environment.ProcessorCount, 1, 4);
+        config.ModelConfig.Provider = "cpu";
+        config.ModelConfig.Debug = 0;
+        switch (model.Kind)
         {
-            ObjectDisposedException.ThrowIf(_disposed, this);
-            if (_recognizers.TryGetValue(model.Key, out var cached)) return cached;
-            if (!SpeechModels.IsInstalled(model))
-                throw new FileNotFoundException($"The speech model {model.Label} has not been downloaded");
-            var started = Stopwatch.StartNew();
-            var folder = SpeechModels.Directory(model);
-            string File(string prefix) => Path.Combine(folder, model.ModelFile(prefix));
-            var config = new OfflineRecognizerConfig();
-            config.FeatConfig.SampleRate = 16_000;
-            config.FeatConfig.FeatureDim = 80;
-            config.ModelConfig.Tokens = File("tokens.txt");
-            config.ModelConfig.NumThreads = Math.Clamp(Environment.ProcessorCount, 1, 4);
-            config.ModelConfig.Provider = "cpu";
-            config.ModelConfig.Debug = 0;
-            switch (model.Kind)
-            {
-                case SpeechModelKind.Paraformer:
-                    config.ModelConfig.Paraformer.Model = File("model.");
-                    break;
-                case SpeechModelKind.NemoCtc:
-                    config.ModelConfig.NeMoCtc.Model = File("model.");
-                    break;
-                case SpeechModelKind.ZipformerTransducer:
-                case SpeechModelKind.NemoTransducer:
-                    config.ModelConfig.Transducer.Encoder = File("encoder");
-                    config.ModelConfig.Transducer.Decoder = File("decoder");
-                    config.ModelConfig.Transducer.Joiner = File("joiner");
-                    if (model.Kind == SpeechModelKind.NemoTransducer) config.ModelConfig.ModelType = "nemo_transducer";
-                    break;
-            }
-            config.DecodingMethod = "greedy_search";
-            var recognizer = new OfflineRecognizer(config);
-            _recognizers[model.Key] = recognizer;
-            Log.Info($"Loaded speech model {model.Key} in {started.ElapsedMilliseconds} ms");
-            return recognizer;
+            case SpeechModelKind.Paraformer:
+                config.ModelConfig.Paraformer.Model = File("model.");
+                break;
+            case SpeechModelKind.NemoCtc:
+                config.ModelConfig.NeMoCtc.Model = File("model.");
+                break;
+            case SpeechModelKind.ZipformerTransducer:
+            case SpeechModelKind.NemoTransducer:
+                config.ModelConfig.Transducer.Encoder = File("encoder");
+                config.ModelConfig.Transducer.Decoder = File("decoder");
+                config.ModelConfig.Transducer.Joiner = File("joiner");
+                if (model.Kind == SpeechModelKind.NemoTransducer) config.ModelConfig.ModelType = "nemo_transducer";
+                break;
         }
+        config.DecodingMethod = "greedy_search";
+        var recognizer = new OfflineRecognizer(config);
+        Log.Info($"Loaded speech model {model.Key} in {started.ElapsedMilliseconds} ms");
+        return recognizer;
     }
 
-    public void Dispose()
-    {
-        lock (_lock)
-        {
-            _disposed = true;
-            foreach (var recognizer in _recognizers.Values) recognizer.Dispose();
-            _recognizers.Clear();
-        }
-    }
+    public void Dispose() => _recognizers.Dispose();
 }
 
 public sealed record DictationResult(bool Success, string Message, string Text = "", byte[]? OggOpus = null);

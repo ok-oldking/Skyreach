@@ -53,6 +53,8 @@ public sealed partial class OverlayViewModel : ObservableObject
     private byte[]? _dictationScreenshot;
     private bool _readLocalReply;
     private bool _readCodexReply;
+    // The status shown when this reply could not be read aloud.
+    private string? _playbackError;
     // Backends serialize turns. Ignore the interrupted turn's remaining events until
     // its send fails or its response finishes, then submit the replacement.
     private bool _stopping;
@@ -254,7 +256,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         UpdatePet();
     }
 
-    private void ShowError(string message, int hideAfterMs = 5_000)
+    internal void ShowError(string message, int hideAfterMs = 5_000)
     {
         RevealRequested?.Invoke();
         SetStatus(T(message), error: true);
@@ -1015,6 +1017,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         if (ConversationTitle == T("New conversation")) ConversationTitle = request.DisplayText.ReplaceLineEndings(" ");
         Prompt = request.DisplayText;
         _typedWithAudio = request.OggOpus == null ? null : request.Text;
+        _playbackError = null;
         PromptPictures = request.Pictures.Select(DataUrl).ToList();
         ChatNotice = SpokenText = "";
         ReplyText = "";
@@ -1046,7 +1049,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         ShowError(message, 8_000);
     }
 
-    private void OnResponseFinished(bool success, string message)
+    internal void OnResponseFinished(bool success, string message)
     {
         // Only learn from an exchange sent through this overlay, never from restored history.
         if (success && IsReplyPending && Session is { IsManaged: true } session)
@@ -1055,7 +1058,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         ReplyActivity = "";
         if (!success && message != "Stopped") { ShowError(message, 8_000); return; }
         // Desktop playback can fail before the successful chat completion reaches the UI.
-        if (success && StatusIsError) return;
+        if (success && StatusIsError && Status == _playbackError) return;
         SetStatus(success ? "" : T("Reply stopped"));
         if (!IsReading) AutoHideRequested?.Invoke(8_000);
     }
@@ -1068,6 +1071,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         if (!success && !message.StartsWith("Stopped", StringComparison.Ordinal) && message.Length > 0)
         {
             ShowError(message, 8_000);
+            _playbackError = Status;
             return;
         }
         if (!IsReplyPending) AutoHideRequested?.Invoke(6_000);

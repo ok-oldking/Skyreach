@@ -14,6 +14,9 @@
     <None Include="../../assets/pets/**" LinkBase="pets" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="LiveAI.App.Tests" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\LiveAI.Core\LiveAI.Core.csproj" />
     <ProjectReference Include="..\LiveAI.Platform.Windows\LiveAI.Platform.Windows.csproj" />
   </ItemGroup>

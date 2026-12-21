@@ -31,6 +31,8 @@ public interface IDesktopIntegration
 
     /// <summary>The app-server executable bundled with Codex Desktop, when installed.</summary>
     string? FindBundledCodex();
+    /// <summary>Whether Codex Desktop, and not only the Codex CLI, is installed.</summary>
+    bool HasCodexDesktop { get; }
 
     bool StartWithSystem { get; set; }
 

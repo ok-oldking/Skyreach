@@ -12,17 +12,20 @@ public class LocalVoiceTests
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(5);
 
     [Fact]
-    public void DefaultReaderIsCodexEvenWithoutWindowsSpeech()
+    public void DefaultReaderIsCodexOnlyWhenDesktopIsInstalled()
     {
         var settings = new AppSettings();
-        Assert.Equal("codex", settings.EffectivePlayingBackend(true));
-        Assert.Equal("codex", settings.EffectivePlayingBackend(false));
+        settings.Normalize();
+        Assert.Equal("codex", settings.EffectivePlayingBackend(true, true));
+        Assert.Equal("codex", settings.EffectivePlayingBackend(false, true));
+        Assert.Equal("windows", settings.EffectivePlayingBackend(true, false));
+        Assert.Equal("none", settings.EffectivePlayingBackend(false, false));
         settings.PlayingBackend = "unknown";
         settings.Normalize();
-        Assert.Equal("codex", settings.PlayingBackend);
+        Assert.Equal("", settings.PlayingBackend);
         settings.PlayingBackend = "windows";
         settings.Normalize();
-        Assert.Equal("none", settings.EffectivePlayingBackend(false));
+        Assert.Equal("none", settings.EffectivePlayingBackend(false, true));
         Assert.Equal("windows", settings.PlayingBackend);
     }
 
@@ -35,8 +38,8 @@ public class LocalVoiceTests
     {
         var settings = new AppSettings { PlayingBackend = backend, KokoroSpeaker = KokoroSpeech.SpeakerCount };
         settings.Normalize();
-        Assert.Equal(backend, settings.EffectivePlayingBackend(true));
-        Assert.Equal(backend, settings.EffectivePlayingBackend(false));
+        Assert.Equal(backend, settings.EffectivePlayingBackend(true, false));
+        Assert.Equal(backend, settings.EffectivePlayingBackend(false, false));
         Assert.Equal(0, settings.KokoroSpeaker);
     }
 
@@ -150,10 +153,10 @@ public class LocalVoiceTests
     }
 
     [Theory]
-    [InlineData("LiveAI test", "", true, "Codex Read Aloud needs a text reply.")]
+    [InlineData("thread-1", "", true, "Codex Read Aloud needs a text reply.")]
     [InlineData("", "Hello.", true, "Open this chat in Codex Desktop to use Read Aloud.")]
-    [InlineData("LiveAI test", "Hello.", false, "Open this chat in Codex Desktop to use Read Aloud.")]
-    public async Task MissingDesktopTargetReportsErrorWithoutPlayback(string title, string reply, bool installed, string error)
+    [InlineData("thread-1", "Hello.", false, "Open this chat in Codex Desktop to use Read Aloud.")]
+    public async Task MissingDesktopTargetReportsErrorWithoutPlayback(string thread, string reply, bool installed, string error)
     {
         var reader = new DesktopReader(true);
         var synth = new Synthesizer();
@@ -163,11 +166,32 @@ public class LocalVoiceTests
         voice.SetSynthesizer(synth, installed ? reader : null);
         var done = new TaskCompletionSource<(bool, string)>(TaskCreationOptions.RunContinuationsAsynchronously);
         voice.Completed += (ok, message) => done.TrySetResult((ok, message));
-        voice.ReadCodexReply(new("thread-1", title, reply));
+        voice.ReadCodexReply(new(thread, "LiveAI test", reply));
         Assert.Equal((false, error), await done.Task.WaitAsync(Timeout));
         Assert.Empty(reader.Requests);
         Assert.Empty(synth.Sentences);
         Assert.Equal(0, output.Opens);
+        Assert.False(voice.IsPlaying);
+    }
+
+    private sealed class FailingReader : ICodexReadAloud
+    {
+        public string? Read(CodexReadTarget target, Action started, CancellationToken cancel)
+        {
+            started();
+            throw new UnauthorizedAccessException();
+        }
+    }
+
+    [Fact]
+    public async Task UnexpectedAccessibilityErrorEndsReading()
+    {
+        using var voice = new LocalVoice(null, new Output());
+        voice.SetSynthesizer(null, new FailingReader());
+        var done = new TaskCompletionSource<(bool, string)>(TaskCreationOptions.RunContinuationsAsynchronously);
+        voice.Completed += (ok, message) => done.TrySetResult((ok, message));
+        voice.ReadCodexReply(new("thread-1", "LiveAI test", "Hello."));
+        Assert.Equal((false, "Codex Read Aloud could not play this reply."), await done.Task.WaitAsync(Timeout));
         Assert.False(voice.IsPlaying);
     }
 

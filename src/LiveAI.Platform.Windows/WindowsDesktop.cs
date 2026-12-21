@@ -106,6 +106,15 @@ public sealed class WindowsDesktop : IDesktopIntegration
         return null;
     }
 
+    /// <summary>Windows shows its own prompt when no app handles a link, so check first.</summary>
+    internal static bool CanOpenCodexLinks()
+    {
+        using var key = Registry.ClassesRoot.OpenSubKey("codex");
+        return key?.GetValue("URL Protocol") != null;
+    }
+
+    public bool HasCodexDesktop => CanOpenCodexLinks() || FindBundledCodex() != null;
+
     public bool StartWithSystem
     {
         get

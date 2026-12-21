@@ -56,12 +56,16 @@ Saved SenseVoice Small selections now use X-ASR. Saved Zipformer CTC selections 
 Paraformer. Download the replacement model if it has no check mark. NeMo Conformer
 remains available while selected.
 
-New profiles default to **Codex Read Aloud** in **Settings → Reading aloud**.
+New profiles default to **Codex Read Aloud** in **Settings → Reading aloud** when Codex
+Desktop is installed. With only the Codex CLI, they use a Windows voice if there is one.
+Codex Desktop can be set to English, Chinese, Japanese, Korean, French, German, Italian,
+Spanish, Portuguese or Russian.
 LiveAI looks for the reply in open Codex Desktop windows. It can restore a minimized
 window and select the chat from the project sidebar. If the chat is missing there,
 it opens the thread by ID. This can switch the chat shown in Desktop. LiveAI tries
 to keep the window in the background, although Windows may briefly bring Desktop
-forward. LiveAI verifies the chat title and visible answer before pressing Read Aloud.
+forward. LiveAI verifies the visible answer before pressing Read Aloud, and the chat title
+unless it opened the thread by ID.
 Switching chats during playback stops Codex audio.
 
 Select **Codex Read Aloud** and choose a speaker by name and language, such as

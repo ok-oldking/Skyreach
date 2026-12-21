@@ -9,9 +9,12 @@ namespace LiveAI.Platform.Windows;
 /// <summary>Locate or open the requested Codex thread and read only its matching completed reply.</summary>
 public sealed class WindowsCodexReadAloud : ICodexReadAloud
 {
-    private const string Play = "Read aloud";
-    private const string Stop = "Stop reading aloud";
-    private const string Loading = "Loading audio…";
+    // A chat that is already open needs a moment to show the finished reply.
+    private static readonly TimeSpan OpenChatWait = TimeSpan.FromSeconds(3);
+    private static readonly TimeSpan SidebarWait = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan LinkWait = TimeSpan.FromSeconds(15);
+    // Give Desktop time to leave the previous chat before trusting the page it shows.
+    private static readonly TimeSpan NavigationTime = TimeSpan.FromSeconds(1.5);
 
     public string? Read(CodexReadTarget target, Action started, CancellationToken cancel)
     {
@@ -23,8 +26,11 @@ public sealed class WindowsCodexReadAloud : ICodexReadAloud
             var document = automation.CreatePropertyCondition(UIA_PropertyIds.UIA_ControlTypePropertyId,
                 UIA_ControlTypeIds.UIA_DocumentControlTypeId);
             var timer = Stopwatch.StartNew();
-            var opened = false;
+            // Titles can be renamed or shared by several chats. Only the thread ID is certain.
+            var selected = false;
+            var linked = false;
             var foundChat = false;
+            var wait = OpenChatWait;
             nint previous = 0;
             var restored = false;
             do
@@ -41,13 +47,16 @@ public sealed class WindowsCodexReadAloud : ICodexReadAloud
                     {
                         var root = automation.ElementFromHandle(window);
                         var doc = root.FindFirst(TreeScope.TreeScope_Descendants, document);
-                        if (doc == null || doc.CurrentName != target.Title) continue;
-                        foundChat = true;
+                        if (doc == null) continue;
+                        var title = doc.CurrentName;
+                        if (target.Title.Length > 0 && title == target.Title) foundChat = true;
+                        else if (!linked || timer.Elapsed < NavigationTime) continue;
                         var button = FindButton(automation, doc, target.Reply);
                         if (button == null) continue;
-                        action = FindAction(window, button, cancel);
+                        var name = button.CurrentName;
+                        action = FindAction(window, button, cancel, name);
                         if (action == null || Native.IsIconic(window) || !IsWindowEnabled(window)
-                            || doc.CurrentName != target.Title || button.CurrentName != Play || action[0] != Play)
+                            || doc.CurrentName != title || !CodexDesktopLabels.IsPlay(button.CurrentName) || action[0] != name)
                             continue;
                     }
                     catch (COMException)
@@ -61,7 +70,7 @@ public sealed class WindowsCodexReadAloud : ICodexReadAloud
                     return Follow(action, started, cancel);
                 }
 
-                if (!foundChat && !opened)
+                if (!linked && (timer.Elapsed >= wait || (!foundChat && !selected)))
                 {
                     cancel.ThrowIfCancellationRequested();
                     // A deep link sent to a minimized Desktop can take focus. Restore it
@@ -80,23 +89,30 @@ public sealed class WindowsCodexReadAloud : ICodexReadAloud
                         cancel.WaitHandle.WaitOne(100);
                         continue;
                     }
-                    if (TrySelectChat(automation, windows, target, cancel))
+                    if (!foundChat && !selected && TrySelectChat(automation, windows, target, cancel))
+                    {
+                        selected = true;
+                        wait = SidebarWait;
                         Log.Info("Selected the reply thread in the Codex sidebar for Read Aloud.");
+                    }
                     else
                     {
                         cancel.ThrowIfCancellationRequested();
                         if (!Guid.TryParseExact(target.ThreadId, "D", out var id) || id == Guid.Empty ||
+                            !WindowsDesktop.CanOpenCodexLinks() ||
                             ShellExecuteW(0, "open", $"codex://threads/{id:D}", null, null, ShowNoActivate) <= 32)
                             return "Could not open this chat in Codex Desktop.";
+                        linked = true;
+                        wait = LinkWait;
                         Log.Info("Opening the reply thread by ID in Codex Desktop for Read Aloud.");
                     }
-                    opened = true;
+                    timer.Restart();
                 }
                 // Check for a focus change while Desktop handles the URL, without
                 // querying the full accessibility tree on every tick.
                 for (var i = 0; i < 10 && !cancel.WaitHandle.WaitOne(20); i++)
                     if (previous != 0 && windows.Count != 0) ReturnFocus(windows, ref previous);
-            } while (timer.Elapsed < TimeSpan.FromSeconds(opened ? 15 : 3));
+            } while (!linked || timer.Elapsed < wait);
             return foundChat ? "Codex could not find the Read Aloud button for this reply."
                 : "Could not open this chat in Codex Desktop.";
         }
@@ -117,11 +133,12 @@ public sealed class WindowsCodexReadAloud : ICodexReadAloud
     private static bool TrySelectChat(IUIAutomation automation, List<nint> windows, CodexReadTarget target,
         CancellationToken cancel)
     {
-        if (string.IsNullOrWhiteSpace(target.Project)) return false;
+        if (string.IsNullOrWhiteSpace(target.Project) || string.IsNullOrWhiteSpace(target.Title)) return false;
         IUIAutomationCondition Named(string role, string name) => automation.CreateAndCondition(
             automation.CreatePropertyCondition(UIA_PropertyIds.UIA_AriaRolePropertyId, role),
             automation.CreatePropertyCondition(UIA_PropertyIds.UIA_NamePropertyId, name));
-        var project = Named("list", $"Chats in {target.Project}");
+        var project = CodexDesktopLabels.ProjectChats(target.Project).Select(name => Named("list", name))
+            .Aggregate(automation.CreateOrCondition);
         var chat = Named("button", target.Title);
         foreach (var window in windows)
         {
@@ -198,17 +215,17 @@ public sealed class WindowsCodexReadAloud : ICodexReadAloud
         {
             var role = element.GetCachedPropertyValue(UIA_PropertyIds.UIA_AriaRolePropertyId) as string;
             var name = element.CachedName;
-            if (role == "heading" && name is ("You said:" or "ChatGPT said:" or "Codex said:"))
+            if (role == "heading" && (CodexDesktopLabels.IsUserHeading(name) || CodexDesktopLabels.IsAssistantHeading(name)))
             {
                 match = null;
-                answer = name != "You said:";
+                answer = CodexDesktopLabels.IsAssistantHeading(name);
                 text.Clear();
                 return;
             }
             if (role == "button")
             {
-                if (name is Stop or Loading) busy = true;
-                if (answer && name == Play)
+                if (CodexDesktopLabels.IsStop(name) || CodexDesktopLabels.IsLoading(name)) busy = true;
+                if (answer && CodexDesktopLabels.IsPlay(name))
                 {
                     if (Compact(string.Concat(text)) == expected) match = element;
                     answer = false;
@@ -232,7 +249,7 @@ public sealed class WindowsCodexReadAloud : ICodexReadAloud
 
     // UIA Toggle activates the window. Use the matching MSAA object for the
     // background action, checking both its physical bounds and its accessible name.
-    private static IAccessible? FindAction(nint window, IUIAutomationElement button, CancellationToken cancel, string name = Play)
+    private static IAccessible? FindAction(nint window, IUIAutomationElement button, CancellationToken cancel, string name)
     {
         var id = button.GetRuntimeId();
         if (id.Length < 2 || !IsChild(window, id[1])) return null;
@@ -268,19 +285,19 @@ public sealed class WindowsCodexReadAloud : ICodexReadAloud
         while (timer.Elapsed < TimeSpan.FromMinutes(20))
         {
             var state = action[0];
-            if (state == Stop)
+            if (CodexDesktopLabels.IsStop(state))
             {
                 if (cancel.IsCancellationRequested)
                 {
-                    if (action[0] == Stop) action.DoDefaultAction(0);
+                    if (CodexDesktopLabels.IsStop(action[0])) action.DoDefaultAction(0);
                     return null;
                 }
                 if (!playing) started();
                 playing = true;
             }
             else if (playing) return null;
-            else if (state == Loading) loading = true;
-            else if ((state == Play && loading) || timer.ElapsedMilliseconds > 2500)
+            else if (CodexDesktopLabels.IsLoading(state)) loading = true;
+            else if ((CodexDesktopLabels.IsPlay(state) && loading) || timer.ElapsedMilliseconds > 2500)
                 return "Codex Read Aloud could not play this reply.";
             // Loading cannot be cancelled until the button becomes Stop.
             if (!playing && timer.Elapsed > TimeSpan.FromSeconds(30)) return "Codex Read Aloud timed out.";

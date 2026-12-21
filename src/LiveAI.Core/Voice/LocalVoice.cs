@@ -243,14 +243,15 @@ public sealed class LocalVoice : IDisposable
                 ct.ThrowIfCancellationRequested();
                 if (string.IsNullOrWhiteSpace(target.Reply))
                     error = "Codex Read Aloud needs a text reply.";
-                else if (desktop == null || string.IsNullOrWhiteSpace(target.Title))
+                else if (desktop == null || string.IsNullOrWhiteSpace(target.ThreadId))
                     error = "Open this chat in Codex Desktop to use Read Aloud.";
                 else
                     error = desktop.Read(target, Started, ct);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
-            catch (Exception ex) when (ex is InvalidOperationException or IOException or TimeoutException)
+            catch (Exception ex)
             {
+                // Accessibility calls can fail with almost any type. The overlay must still leave the reading state.
                 Log.Warning($"Codex Read Aloud failed ({ex.GetType().Name}).");
                 error = "Codex Read Aloud could not play this reply.";
             }

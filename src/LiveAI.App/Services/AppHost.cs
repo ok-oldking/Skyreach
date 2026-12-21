@@ -106,7 +106,10 @@ public sealed class AppHost : IAsyncDisposable
     public LocalVoice Voice { get; }
 
     private ISpeechSynthesizer? _reader;
-    public string PlayingBackend => Settings.EffectivePlayingBackend(Platform.SystemVoices.Count > 0);
+    // Looking up installed packages is slow, and only the default needs it.
+    private bool? _hasCodexDesktop;
+    public string PlayingBackend => Settings.EffectivePlayingBackend(Platform.SystemVoices.Count > 0,
+        Settings.PlayingBackend.Length == 0 && (_hasCodexDesktop ??= Platform.Desktop.HasCodexDesktop));
     public ISystemVoice? WindowsVoice => Platform.SystemVoices.FirstOrDefault(v => v.Id == Settings.WindowsVoiceId)
         ?? Platform.SystemVoices.FirstOrDefault();
 

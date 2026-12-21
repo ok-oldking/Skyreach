@@ -437,6 +437,47 @@ public class CodexAppServerTests
     private static object Queued(string clientId, JsonElement data) =>
         new { queuedSubmission = new { id = "q1", clientUserMessageId = clientId, input = data.Prop("input") } };
 
+    [Fact]
+    public async Task ReadAloudUsesTheCurrentTitleAfterCodexRenamesTheChat()
+    {
+        var turns = new List<object>();
+        var name = "";
+        var preview = new string('a', 100);
+        await using var server = new Server((method, data) =>
+        {
+            switch (method)
+            {
+                case "thread/read": return new { thread = new { id = "t1", name, preview, cwd = Folder, turns } };
+                case "thread/queue/add":
+                    var client = data.Str("clientUserMessageId");
+                    turns.Add(Turn("completed", "Hi", client, "Done"));
+                    return Queued(client, data);
+                default: return null;
+            }
+        });
+        var (chat, session) = await ConnectAsync(server, "t1");
+        await using var cleanup = chat;
+        var desktop = new List<string>();
+        var titles = new List<string>();
+        chat.DesktopReplyReady += target => desktop.Add(target.Title);
+        chat.ConversationTitleChanged += (_, title) => titles.Add(title);
+        async Task Ask()
+        {
+            var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            void Finished(bool ok, string _) => done.TrySetResult(ok);
+            chat.ResponseFinished += Finished;
+            chat.RequestSend(new(session.Id, "Hi", []));
+            Assert.True(await done.Task.WaitAsync(Timeout));
+            chat.ResponseFinished -= Finished;
+        }
+        await Ask();
+        name = "Boss strategy";
+        await Ask();
+        // The shortened preview is only for LiveAI's own title.
+        Assert.Equal([preview, "Boss strategy"], desktop);
+        Assert.Equal(["Boss strategy"], titles);
+    }
+
     [Theory]
     [InlineData("stream")]
     [InlineData("pages")]
