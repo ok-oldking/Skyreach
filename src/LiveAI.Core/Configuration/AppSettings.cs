@@ -51,8 +51,8 @@ public sealed class AppSettings
     public string PetIdleMode { get; set; } = "always";
     public int PetIdleSeconds { get; set; } = 10;
 
-    /// <summary>Use an installed Windows voice by default. Stay silent when unavailable.</summary>
-    public string PlayingBackend { get; set; } = "windows";
+    /// <summary>Read the completed reply in Codex Desktop, with Windows speech as a fallback.</summary>
+    public string PlayingBackend { get; set; } = "codex";
     public string WindowsVoiceId { get; set; } = "";
     public int KokoroSpeaker { get; set; }
 
@@ -99,7 +99,7 @@ public sealed class AppSettings
         if (Voice.SpeechModelSource.All.All(s => s.Key != SttDownloadSource)) SttDownloadSource = "";
         SttInputDevice ??= "";
         if (PlayingBackend == "web") PlayingBackend = "none";
-        if (PlayingBackend is not ("windows" or "sherpa" or "none" or "audiocpp")) PlayingBackend = d.PlayingBackend;
+        if (PlayingBackend is not ("codex" or "windows" or "sherpa" or "none" or "audiocpp")) PlayingBackend = d.PlayingBackend;
         WindowsVoiceId ??= "";
         if (KokoroSpeaker < 0 || KokoroSpeaker >= Voice.KokoroSpeech.SpeakerCount) KokoroSpeaker = 0;
         // A stored Codex thread was inactive if the user last chose a different provider.

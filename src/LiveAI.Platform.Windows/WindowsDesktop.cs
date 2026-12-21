@@ -14,7 +14,7 @@ public sealed class WindowsDesktop : IDesktopIntegration
 
     public static PlatformServices CreateServices() => new(
         new WindowsHotkeyService(), new WindowsScreenCapture(), new WindowsAudioOutput(), new WindowsDesktop(), new WindowsMicrophone(),
-        WindowsVoice.Installed());
+        WindowsVoice.Installed(), new WindowsCodexReadAloud());
 
     public void RememberForegroundWindow(IReadOnlySet<nint> ownWindows)
     {

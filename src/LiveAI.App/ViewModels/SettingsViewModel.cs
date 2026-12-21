@@ -5,6 +5,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using LiveAI.App.Services;
 using LiveAI.Core;
+using LiveAI.Core.Chat;
 using LiveAI.Core.Configuration;
 using LiveAI.Core.Diagnostics;
 using LiveAI.Core.Pets;
@@ -54,6 +55,8 @@ public sealed partial class SettingsViewModel : ObservableObject
     public SettingsViewModel(AppHost host)
     {
         _host = host;
+        CodexVoices = new(new CodexAccountVoices(host.Platform.Desktop.FindBundledCodex).LoadAsync,
+            host.Platform.Audio.PlayPreviewAsync);
         WindowsVoices = host.Platform.SystemVoices.Select(v => new Choice(v.Id, $"{v.Device} · {v.Language}")).ToList();
         _applyTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(600) };
         _applyTimer.Tick += (_, _) =>
@@ -113,6 +116,10 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private bool _speechModelStatusError;
 
     public bool HasWindowsVoices => _host.Platform.SystemVoices.Count > 0;
+    public bool UseCodexVoice { get => _host.PlayingBackend == "codex"; set { if (value) SelectReader("codex"); } }
+    public CodexVoicePicker CodexVoices { get; }
+    public void SetReadingPageOpen(bool open) => CodexVoices.SetActive(open && UseCodexVoice);
+    public bool ShowLocalVoiceOptions => !NoAutomaticReading && !UseCodexVoice;
     public bool UseWindowsVoice { get => _host.PlayingBackend == "windows"; set { if (value) SelectReader("windows"); } }
     public bool UseSherpaVoice { get => _host.PlayingBackend == "sherpa"; set { if (value) SelectReader("sherpa"); } }
     public bool UseAudioCpp { get => _host.PlayingBackend == "audiocpp"; set { if (value) SelectReader("audiocpp"); } }
@@ -301,6 +308,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     /// <summary>Stop listening to the download when the window closes.</summary>
     public void Detach()
     {
+        CodexVoices.SetActive(false);
         _host.SpeechDownload.Changed -= OnSpeechDownloadChanged;
         _host.KokoroDownload.Changed -= OnKokoroDownloadChanged;
         _host.Voice.Completed -= OnVoiceCompleted;
@@ -310,7 +318,7 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     private void RefreshVoiceStatus()
     {
-        if (NoAutomaticReading) return;
+        if (!ShowLocalVoiceOptions) return;
         if (UseWindowsVoice)
         {
             VoiceStatusOk = HasWindowsVoices;
@@ -370,6 +378,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
         finally { _loading = false; }
         OnPropertyChanged(nameof(KokoroDescription));
+        if (UseCodexVoice) _ = CodexVoices.RefreshAsync();
         LoadPrompt();
     }
     partial void OnStartWithWindowsChanged(bool value) { if (!_loading) _host.Platform.Desktop.StartWithSystem = value; }
@@ -405,10 +414,13 @@ public sealed partial class SettingsViewModel : ObservableObject
         _testingVoice = false;
         Save(s => s.PlayingBackend = backend);
         _host.ApplyVoiceSettings();
+        OnPropertyChanged(nameof(UseCodexVoice));
+        OnPropertyChanged(nameof(ShowLocalVoiceOptions));
         OnPropertyChanged(nameof(UseWindowsVoice));
         OnPropertyChanged(nameof(UseSherpaVoice));
         OnPropertyChanged(nameof(UseAudioCpp));
         OnPropertyChanged(nameof(NoAutomaticReading));
+        CodexVoices.SetActive(UseCodexVoice);
         RefreshVoiceStatus();
     }
 

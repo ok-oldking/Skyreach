@@ -106,7 +106,7 @@ public sealed class AppHost : IAsyncDisposable
 
     public bool UsesLocalVoice => PlayingBackend switch
     {
-        "windows" => true,
+        "codex" or "windows" => WindowsVoice != null,
         "sherpa" => SpeechModels.IsInstalled(KokoroSpeech.Model),
         "audiocpp" => AudioCppInstallation.FindServer(Settings.AudiocppInstallation) is not null && File.Exists(Settings.AudiocppModelPath),
         _ => false,
@@ -117,14 +117,14 @@ public sealed class AppHost : IAsyncDisposable
         var previous = _reader;
         _reader = PlayingBackend switch
         {
-            "windows" => WindowsVoice,
+            "codex" or "windows" => WindowsVoice,
             "sherpa" => previous as KokoroSpeech ?? new KokoroSpeech(),
             "audiocpp" => previous as AudioCppSpeechServer ?? new AudioCppSpeechServer { ServerStarted = Platform.Desktop.EndWithApp },
             _ => null,
         };
         if (_reader is KokoroSpeech kokoro) kokoro.Speaker = Settings.KokoroSpeaker;
         if (_reader is AudioCppSpeechServer server) server.Configure(CreateAudioSettings());
-        Voice.SetSynthesizer(_reader);
+        Voice.SetSynthesizer(_reader, PlayingBackend == "codex" ? Platform.CodexReader : null);
         // Releasing a GPU server or an in-flight native model can take a few seconds.
         if (previous != _reader && previous is IDisposable retired) _ = Task.Run(retired.Dispose);
     }

@@ -12,18 +12,22 @@ public class LocalVoiceTests
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(5);
 
     [Fact]
-    public void DefaultReaderUsesWindowsWhenAvailableAndFallsBackWithoutOverwritingThePreference()
+    public void DefaultReaderIsCodexEvenWithoutWindowsSpeech()
     {
         var settings = new AppSettings();
-        Assert.Equal("windows", settings.EffectivePlayingBackend(true));
-        Assert.Equal("none", settings.EffectivePlayingBackend(false));
-        Assert.Equal("windows", settings.PlayingBackend);
+        Assert.Equal("codex", settings.EffectivePlayingBackend(true));
+        Assert.Equal("codex", settings.EffectivePlayingBackend(false));
         settings.PlayingBackend = "unknown";
         settings.Normalize();
+        Assert.Equal("codex", settings.PlayingBackend);
+        settings.PlayingBackend = "windows";
+        settings.Normalize();
+        Assert.Equal("none", settings.EffectivePlayingBackend(false));
         Assert.Equal("windows", settings.PlayingBackend);
     }
 
     [Theory]
+    [InlineData("codex")]
     [InlineData("none")]
     [InlineData("audiocpp")]
     [InlineData("sherpa")]
@@ -107,6 +111,72 @@ public class LocalVoiceTests
             await Continue.Task.WaitAsync(ct);
             yield return [0.2f];
         }
+    }
+
+    private sealed class DesktopReader(bool available, bool wait = false) : ICodexReadAloud
+    {
+        public readonly List<(string, string)> Requests = [];
+        public readonly TaskCompletionSource Cancelled = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public bool TryRead(string title, string reply, Action started, CancellationToken cancel)
+        {
+            Requests.Add((title, reply));
+            if (!available) return false;
+            started();
+            if (wait && cancel.WaitHandle.WaitOne(Timeout)) Cancelled.SetResult();
+            return true;
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CodexReadsTheNativeAnswerOrFallsBackOnceToTheSpokenScript(bool available)
+    {
+        var reader = new DesktopReader(available);
+        var synth = new Synthesizer();
+        synth.Continue.SetResult();
+        var output = new Output();
+        using var voice = new LocalVoice(null, output);
+        voice.SetSynthesizer(synth, reader);
+        var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        voice.Completed += (ok, _) => done.TrySetResult(ok);
+        voice.ReadCodexReply("LiveAI test", "Desktop summary.", "Spoken script.");
+        Assert.True(await done.Task.WaitAsync(Timeout));
+        Assert.Equal(("LiveAI test", "Desktop summary."), Assert.Single(reader.Requests));
+        Assert.Equal(available ? 0 : 1, output.Opens);
+        Assert.Equal(available ? [] : new[] { "Spoken script." }, synth.Sentences);
+    }
+
+    [Fact]
+    public async Task MissingDesktopSummaryDoesNotInvokeAnyReadAloudButton()
+    {
+        var reader = new DesktopReader(true);
+        var synth = new Synthesizer();
+        synth.Continue.SetResult();
+        using var voice = new LocalVoice(null, new Output());
+        voice.SetSynthesizer(synth, reader);
+        var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        voice.Completed += (ok, _) => done.TrySetResult(ok);
+        voice.ReadCodexReply("LiveAI test", "", "Only speech.");
+        Assert.True(await done.Task.WaitAsync(Timeout));
+        Assert.Empty(reader.Requests);
+        Assert.Equal("Only speech.", Assert.Single(synth.Sentences));
+    }
+
+    [Fact]
+    public async Task StopCancelsDesktopPlaybackWithoutAnInstalledLocalVoice()
+    {
+        var reader = new DesktopReader(true, wait: true);
+        using var voice = new LocalVoice(null, new Output());
+        voice.SetSynthesizer(null, reader);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        voice.Started += _ => started.TrySetResult();
+        voice.ReadCodexReply("LiveAI test", "Native reply.", "Fallback.");
+        await started.Task.WaitAsync(Timeout);
+        Assert.True(voice.IsPlaying);
+        voice.Stop();
+        await reader.Cancelled.Task.WaitAsync(Timeout);
+        Assert.False(voice.IsPlaying);
     }
 
     private sealed class Output : IAudioOutput, IAudioStream

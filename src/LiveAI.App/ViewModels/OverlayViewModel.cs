@@ -49,6 +49,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     // The screenshot taken at the press waits here until the message is sent.
     private byte[]? _dictationScreenshot;
     private bool _readLocalReply;
+    private bool _readCodexReply;
     // Backends serialize turns. Ignore the interrupted turn's remaining events until
     // its send fails or its response finishes, then submit the replacement.
     private bool _stopping;
@@ -317,6 +318,15 @@ public sealed partial class OverlayViewModel : ObservableObject
         });
         if (chat is CodexAppServerBackend codex)
         {
+            codex.DesktopReplyReady += (title, reply) => Post(() =>
+            {
+                if (!_readCodexReply || _stopping || _host.PlayingBackend != "codex") return;
+                if (SpokenText.Length == 0 && reply.Length == 0) return;
+                // Keep Stop available while Desktop is fetching the audio.
+                ReadingProgress = 0;
+                IsReading = true;
+                _host.Voice.ReadCodexReply(title, reply, SpokenText.Length > 0 ? SpokenText : reply);
+            });
             codex.Progress += text => Post(() =>
             {
                 if (_stopping || !IsReplyPending) return;
@@ -335,9 +345,9 @@ public sealed partial class OverlayViewModel : ObservableObject
         });
         chat.LocalVoiceUpdated += (text, final) => Post(() =>
         {
-            if (!_readLocalReply || _stopping) return;
+            if ((!_readLocalReply && !_readCodexReply) || _stopping) return;
             SpokenText = text.TrimEnd().Replace("\n\n", " ");
-            _host.Voice.Update(text, final);
+            if (_readLocalReply) _host.Voice.Update(text, final);
         });
         chat.ResponseHtmlChanged += (html, links) => Post(() =>
         {
@@ -352,9 +362,9 @@ public sealed partial class OverlayViewModel : ObservableObject
         chat.ResponseFinished += (success, message) => Post(() =>
         {
             if (_stopping) { FinishInterruption(); return; }
-            if (_readLocalReply)
+            if (_readLocalReply || _readCodexReply)
             {
-                _readLocalReply = false;
+                _readLocalReply = _readCodexReply = false;
                 if (!success) StopPlayback(announce: false);
             }
             OnResponseFinished(success, message);
@@ -380,8 +390,13 @@ public sealed partial class OverlayViewModel : ObservableObject
             IsReading = true;
             ReadingProgress = 0;
         });
-        // Only Started turns reading on: a late progress update must not revive a finished reading.
-        _host.Voice.Progress += (_, fraction) => Post(() => { if (IsReading) ReadingProgress = fraction; });
+        // A late progress update must not revive a finished reading.
+        _host.Voice.Progress += (text, fraction) => Post(() =>
+        {
+            if (!IsReading) return;
+            if (_host.PlayingBackend == "codex" && !_speakingAlert) SpokenText = text;
+            ReadingProgress = fraction;
+        });
         _host.Voice.Completed += (success, message) => Post(() => OnReadingFinished(success, message));
     }
 
@@ -960,7 +975,8 @@ public sealed partial class OverlayViewModel : ObservableObject
         IsReplyPending = true;
         SetStatus("");
         // Checking the audio.cpp installation walks the filesystem. Do it once per reply.
-        _readLocalReply = _host.UsesLocalVoice;
+        _readCodexReply = _host.PlayingBackend == "codex";
+        _readLocalReply = !_readCodexReply && _host.UsesLocalVoice;
         _sendingVoice = request.OggOpus == null ? null : request;
         _host.Chat.RequestSend(request);
     }
@@ -974,7 +990,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         }
         IsReplyPending = false;
         ReplyActivity = "";
-        _readLocalReply = false;
+        _readLocalReply = _readCodexReply = false;
         if (_host.UsesLocalVoice) _host.Voice.Announce(T(message));
         ShowError(message, 8_000);
     }
@@ -1046,7 +1062,7 @@ public sealed partial class OverlayViewModel : ObservableObject
 
     private void StopPlayback(bool announce)
     {
-        _readLocalReply = false;
+        _readLocalReply = _readCodexReply = false;
         var wasReading = IsReading;
         _host.Voice.Stop();
         if (wasReading) IsReading = false;

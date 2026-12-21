@@ -19,6 +19,12 @@ public interface ISystemVoice : ISpeechSynthesizer
     string Language { get; }
 }
 
+public interface ICodexReadAloud
+{
+    /// <summary>Run on a worker until playback ends. Return false only if local fallback is safe.</summary>
+    bool TryRead(string title, string reply, Action started, CancellationToken cancel);
+}
+
 /// <summary>
 /// Reads a reply aloud while it is still being written: finished sentences are queued as they
 /// appear and audio chunks go straight to the same buffered playback stream.
@@ -26,6 +32,7 @@ public interface ISystemVoice : ISpeechSynthesizer
 public sealed class LocalVoice : IDisposable
 {
     private ISpeechSynthesizer? _server;
+    private ICodexReadAloud? _desktop;
     private readonly IAudioOutput _output;
     private readonly object _gate = new();
 
@@ -44,12 +51,13 @@ public sealed class LocalVoice : IDisposable
 
     public bool IsPlaying { get { lock (_gate) return _session is { Finished: false }; } }
 
-    public void SetSynthesizer(ISpeechSynthesizer? server)
+    public void SetSynthesizer(ISpeechSynthesizer? server, ICodexReadAloud? desktop = null)
     {
         bool stopped;
         lock (_gate)
         {
-            if (_server == server) return;
+            if (_server == server && _desktop == desktop) return;
+            _desktop = desktop;
             stopped = _session is { Finished: false };
             _session?.Stop();
             _session = null;
@@ -98,6 +106,19 @@ public sealed class LocalVoice : IDisposable
     /// <summary>Stop speaking at once.</summary>
     public void Stop() => Reset();
 
+    // Only a completed, live turn can drive the Desktop button. Alerts, previews and
+    // error messages still go straight to the local synthesizer.
+    public void ReadCodexReply(string title, string reply, string fallback)
+    {
+        lock (_gate)
+        {
+            _session?.Stop();
+            var target = title.Length > 0 && reply.Length > 0 ? _desktop : null;
+            _session = new Session(this, _server, fallback, target, title, reply);
+            _session.Update(fallback, final: true);
+        }
+    }
+
     /// <summary>Speak a short status line, such as an error, before or instead of a reply.</summary>
     public void Announce(string message)
     {
@@ -132,7 +153,7 @@ public sealed class LocalVoice : IDisposable
     private sealed class Session
     {
         private readonly LocalVoice _owner;
-        private readonly ISpeechSynthesizer _server;
+        private readonly ISpeechSynthesizer? _server;
         private readonly Channel<string> _sentences = Channel.CreateUnbounded<string>();
         private readonly CancellationTokenSource _cancel = new();
         private readonly Dictionary<string, int> _seen = new();
@@ -144,12 +165,13 @@ public sealed class LocalVoice : IDisposable
 
         public bool Finished { get; private set; }
 
-        public Session(LocalVoice owner, ISpeechSynthesizer server, string text)
+        public Session(LocalVoice owner, ISpeechSynthesizer? server, string text,
+            ICodexReadAloud? desktop = null, string title = "", string reply = "")
         {
             _owner = owner;
             _server = server;
             _fullText = text;
-            _ = Task.Run(RunAsync);
+            _ = Task.Run(() => RunAsync(desktop, title, reply));
         }
 
         public void Enqueue(string sentence) => _sentences.Writer.TryWrite(sentence);
@@ -206,7 +228,7 @@ public sealed class LocalVoice : IDisposable
             if (final) Close();
         }
 
-        private async Task RunAsync()
+        private async Task RunAsync(ICodexReadAloud? desktop, string title, string reply)
         {
             var ct = _cancel.Token;
             var reader = _sentences.Reader;
@@ -233,6 +255,26 @@ public sealed class LocalVoice : IDisposable
 
             try
             {
+                if (desktop != null)
+                {
+                    void Started()
+                    {
+                        if (ct.IsCancellationRequested) return;
+                        _owner.Started?.Invoke("Codex Read Aloud");
+                        _owner.Progress?.Invoke(reply, 0);
+                    }
+                    if (desktop.TryRead(title, reply, Started, ct))
+                    {
+                        Finish(true, "Codex Read Aloud");
+                        return;
+                    }
+                    ct.ThrowIfCancellationRequested();
+                }
+                if (_server == null)
+                {
+                    Finish(false, "Open this chat in Codex Desktop or install a Windows voice.");
+                    return;
+                }
                 await foreach (var sentence in reader.ReadAllAsync(ct))
                 {
                     ct.ThrowIfCancellationRequested();

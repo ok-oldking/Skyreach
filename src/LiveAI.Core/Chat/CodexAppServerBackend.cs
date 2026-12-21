@@ -51,6 +51,9 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
     private CodexMcpHost? _attached;
     private CodexMcpHost? _outputHost;
     private CodexPresentation? _presentation;
+    private string _desktopReply = "";
+    // The native final answer can differ from both display_message and the speak script.
+    public event Action<string, string>? DesktopReplyReady;
     public bool EnablePresentation { get; init; }
     public event Action<string>? Notice;
     public event Action<string>? Progress;
@@ -488,6 +491,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
             return new TurnResult(false, ErrorText(error));
         }
         TurnResult turn;
+        _desktopReply = "";
         try
         {
             turn = await RunTurnAsync(threadId, request.Text, request.Pictures, token, request.OggOpus);
@@ -518,6 +522,8 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
             }
             catch (CodexAppServerException) { Log.Warning("Could not refresh the new Codex chat title."); }
         }
+        if (turn.Error == null && DesktopReplyReady is { } ready)
+            ready(_current?.Title ?? "", CodexReply.ForSpeech(_desktopReply) ?? "");
         return turn;
     }
 
@@ -808,6 +814,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
 
     private void Publish(string markdown, bool streaming = false)
     {
+        _desktopReply = markdown;
         if (markdown.Length == 0) return;
         if (_presentation != null) _presentation.Update(markdown);
         else if (_reply != null) Display(_reply.Update(markdown, streaming));

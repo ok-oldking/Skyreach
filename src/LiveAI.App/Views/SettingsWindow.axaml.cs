@@ -12,6 +12,10 @@ public partial class SettingsWindow : Window
     public SettingsWindow(SettingsViewModel vm, bool firstRun) : this()
     {
         DataContext = vm;
+        NavList.SelectionChanged += (_, e) =>
+        {
+            if (e.Source == NavList) vm.SetReadingPageOpen(NavList.SelectedItem == ReadingPage);
+        };
         foreach (var box in new[] { HoldBox, PlainBox, AddBox }) box.RecordingChanged += vm.SetRecordingShortcut;
         BrowseAudioCpp.Click += async (_, _) =>
         {

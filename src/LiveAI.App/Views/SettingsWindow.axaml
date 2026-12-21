@@ -96,7 +96,7 @@
             <TextBlock Text="{l:Tr 'Recording'}" VerticalAlignment="Center" />
           </StackPanel>
         </ListBoxItem>
-        <ListBoxItem>
+        <ListBoxItem x:Name="ReadingPage">
           <StackPanel Orientation="Horizontal" Spacing="12">
             <PathIcon Data="{StaticResource IconSpeaker}" Width="16" Height="16" />
             <TextBlock Text="{l:Tr 'Reading aloud'}" VerticalAlignment="Center" />
@@ -346,6 +346,12 @@
             <Border Classes="card">
               <StackPanel Spacing="10">
                 <TextBlock Classes="cardTitle" Text="{l:Tr 'Who reads replies aloud'}" />
+                <RadioButton GroupName="voice" IsChecked="{Binding UseCodexVoice}">
+                  <StackPanel>
+                    <TextBlock Text="{l:Tr 'Codex Read Aloud'}" />
+                    <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Reads the completed reply when this chat is open in Codex Desktop. If minimized or unavailable, LiveAI uses Windows speech when installed.'}" />
+                  </StackPanel>
+                </RadioButton>
                 <RadioButton GroupName="voice" IsVisible="{Binding HasWindowsVoices}" IsChecked="{Binding UseWindowsVoice}"
                              Content="{l:Tr 'Windows native'}" />
                 <RadioButton GroupName="voice" IsChecked="{Binding UseSherpaVoice}">
@@ -367,7 +373,34 @@
                 </RadioButton>
               </StackPanel>
             </Border>
-            <Border Classes="card" IsVisible="{Binding !NoAutomaticReading}">
+            <Border Classes="card" IsVisible="{Binding UseCodexVoice}">
+              <StackPanel Spacing="10">
+                <Grid ColumnDefinitions="140,*,Auto" ColumnSpacing="8">
+                  <TextBlock Classes="label" Text="{l:Tr 'Voice'}" />
+                  <ComboBox x:Name="CodexSpeakerBox" Grid.Column="1" AutomationProperties.Name="{l:Tr 'Voice'}"
+                            IsTextSearchEnabled="True" MaxDropDownHeight="320" HorizontalAlignment="Stretch"
+                            IsEnabled="{Binding !CodexVoices.Busy}" ItemsSource="{Binding CodexVoices.Speakers}"
+                            SelectedItem="{Binding CodexVoices.Selected, Mode=TwoWay}" />
+                  <Button Grid.Column="2" Content="{l:Tr 'Refresh'}" IsEnabled="{Binding !CodexVoices.Busy}"
+                          Command="{Binding CodexVoices.RefreshCommand}" />
+                </Grid>
+                <TextBlock Classes="caption" TextWrapping="Wrap"
+                           Text="{l:Tr 'Changing this voice also changes ChatGPT Voice and Read Aloud for your account.'}" />
+                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+                  <Button x:Name="CodexPreviewButton" Command="{Binding CodexVoices.PreviewCommand}"
+                          IsEnabled="{Binding CodexVoices.CanPreview}">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                      <PathIcon Data="{StaticResource IconSpeaker}" Width="14" Height="14" />
+                      <TextBlock IsVisible="{Binding !CodexVoices.Previewing}" Text="{l:Tr 'Test the voice'}" />
+                      <TextBlock IsVisible="{Binding CodexVoices.Previewing}" Text="{l:Tr 'Stop preview'}" />
+                    </StackPanel>
+                  </Button>
+                  <TextBlock Grid.Column="1" Text="{Binding CodexVoices.Status}" VerticalAlignment="Center"
+                             TextWrapping="Wrap" Classes="caption" Classes.error="{Binding CodexVoices.Failed}" />
+                </Grid>
+              </StackPanel>
+            </Border>
+            <Border Classes="card" IsVisible="{Binding ShowLocalVoiceOptions}">
               <StackPanel Spacing="10">
                 <Grid ColumnDefinitions="140,*" IsVisible="{Binding UseWindowsVoice}">
                   <TextBlock Classes="label" Text="{l:Tr 'Windows voice'}" />

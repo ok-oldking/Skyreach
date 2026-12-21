@@ -18,4 +18,7 @@ public interface IAudioStream : IDisposable
 public interface IAudioOutput
 {
     IAudioStream Open(int sampleRate);
+
+    /// <summary>Play a short encoded voice sample supplied by the account voice list.</summary>
+    Task PlayPreviewAsync(Uri source, CancellationToken cancel) => throw new NotSupportedException();
 }

@@ -1,6 +1,8 @@
 using LiveAI.Core.Platform;
 using NAudio.CoreAudioApi;
 using NAudio.Wave;
+using Windows.Media.Core;
+using Windows.Media.Playback;
 
 namespace LiveAI.Platform.Windows;
 
@@ -8,6 +10,20 @@ namespace LiveAI.Platform.Windows;
 public sealed class WindowsAudioOutput : IAudioOutput
 {
     public IAudioStream Open(int sampleRate) => new Stream(sampleRate);
+
+    public async Task PlayPreviewAsync(Uri source, CancellationToken cancel)
+    {
+        cancel.ThrowIfCancellationRequested();
+        using var media = MediaSource.CreateFromUri(source);
+        using var player = new MediaPlayer();
+        player.CommandManager.IsEnabled = false;
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        player.MediaEnded += (_, _) => done.TrySetResult();
+        player.MediaFailed += (_, _) => done.TrySetException(new IOException("Voice preview unavailable."));
+        player.Source = media;
+        player.Play();
+        await done.Task.WaitAsync(TimeSpan.FromSeconds(30), cancel);
+    }
 
     private sealed class Stream : IAudioStream
     {

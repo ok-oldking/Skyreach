@@ -10,4 +10,5 @@ public sealed record PlatformServices(
     IAudioOutput Audio,
     IDesktopIntegration Desktop,
     IMicrophone Microphone,
-    IReadOnlyList<Voice.ISystemVoice> SystemVoices);
+    IReadOnlyList<Voice.ISystemVoice> SystemVoices,
+    Voice.ICodexReadAloud? CodexReader = null);

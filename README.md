@@ -47,10 +47,23 @@ Saved SenseVoice Small selections now use X-ASR. Saved Zipformer CTC selections 
 Paraformer. Download the replacement model if it has no check mark. NeMo Conformer
 remains available while selected.
 
-In **Settings → Reading aloud**, new profiles use **Windows native** when Windows
-provides a speech voice. Pick an installed voice by language and click **Test the voice**.
-If Windows speech is unavailable or the old website reader was selected, automatic
-reading stays off until you choose a local voice.
+New profiles default to **Codex Read Aloud** in **Settings → Reading aloud**.
+Keep the same conversation open in Codex Desktop. It can be behind another window.
+LiveAI checks the chat title and completed answer before pressing Read Aloud through
+Windows accessibility. It never opens a chat or restores a minimized window for speech.
+Switching chats during playback stops Codex audio.
+
+Select **Codex Read Aloud** and choose a speaker by name and language, such as
+**Wutong (Mandarin Chinese)**. The current speaker appears first, followed by
+voices matching LiveAI's interface language. Changing the selection updates your account's
+ChatGPT Voice and Read Aloud setting. **Test the voice** plays the speaker's
+sample in the LiveAI interface language without sending a chat message.
+Use **Refresh** to pick up a change made in another app.
+
+When Codex is minimized, another chat is open, or LiveAI cannot match the button,
+LiveAI uses an installed Windows voice for the spoken script. Without a Windows voice,
+that fallback is silent. Choose **Windows native** to select and preview a system voice.
+Existing reader choices are preserved.
 
 For replies that mix Mandarin and English, choose **sherpa-onnx · Kokoro INT8** and
 click **Download** once (168 MiB). It runs offline on the CPU. Pick a voice by name,
@@ -106,8 +119,9 @@ They work with app controls and observation turned off.
 | `set_progress` | A temporary description of the work in progress. |
 | `notify` | A dismissible message in the overlay during this turn. |
 
-Choose a local voice in **Settings → Reading aloud** for speech. **No automatic reading**
-keeps it silent. Reopening a chat restores the latest successful display from the saved tool
+Codex Read Aloud reads the final Desktop answer, which may be a summary. Choose a local
+voice to hear the `speak` phrases as they arrive. **No automatic reading** keeps it silent.
+Reopening a chat restores the latest successful display from the saved tool
 record when available. Voice, progress and alerts do not replay. Codex Desktop may show
 the shorter final summary.
 

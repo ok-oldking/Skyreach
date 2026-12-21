@@ -18,6 +18,43 @@ public class CodexAppServerTests
     private static JsonElement Json(object value) => JsonSerializer.SerializeToElement(value);
 
     [Fact]
+    public async Task AccountSpeakersUseVoiceIdsAndConfirmTheSelectionWithoutOpeningAChat()
+    {
+        var selected = "maple";
+        const string sample = "https://persistent.oaistatic.com/voice/previews/orbit.zh.m4a";
+        await using var server = new Server((method, data) =>
+        {
+            if (method == "account/voiceSettings/write")
+            {
+                selected = data.Str("voice");
+                return new { };
+            }
+            Assert.Equal("account/voiceSettings/read", method);
+            Assert.Equal("zh-CN", data.Str("spokenLanguage"));
+            return new
+            {
+                selected,
+                voices = new[]
+                {
+                    new { voice = "maple", name = "Maple", accent = "English (United States)", previewUrl = "file:///local" },
+                    new { voice = "orbit", name = "Spruce", accent = "English (United States)", previewUrl = sample },
+                    new { voice = "wutong", name = "Wutong", accent = "Mandarin Chinese", previewUrl = "https://other.example/voice/previews/a.m4a" }
+                }
+            };
+        });
+        var list = await CodexAccountVoices.ReadAsync(server, "zh", null, default);
+        Assert.Equal("maple", list.Selected);
+        Assert.Single(server.Calls);
+        Assert.Null(list.Speakers[0].Preview);
+        Assert.Equal(new Uri(sample), list.Speakers[1].Preview);
+        Assert.Null(list.Speakers[2].Preview);
+        var changed = await CodexAccountVoices.ReadAsync(server, "zh", list.Speakers[1].Id, default);
+        Assert.Equal("orbit", changed.Selected);
+        Assert.Equal(["account/voiceSettings/read", "account/voiceSettings/write", "account/voiceSettings/read"],
+            server.Calls.Select(c => c.Method));
+    }
+
+    [Fact]
     public void PrefersDesktopWithoutRequiringPathAndFallsBackWhenItIsMissing()
     {
         var folder = Directory.CreateTempSubdirectory("liveai-codex-");
@@ -155,7 +192,7 @@ public class CodexAppServerTests
             {
                 case "thread/start" when refused && data.Prop("config").TryGetProperty("mcp_servers", out _):
                     throw new CodexAppServerException("No MCP", refused: true);
-                case "thread/read": return new { thread = new { id = "t", turns } };
+                case "thread/read": return new { thread = new { id = "t", name = "LiveAI test", turns } };
                 case "thread/queue/add":
                     var client = data.Str("clientUserMessageId");
                     var turn = Turn("completed", "Hi", client, "Summary.");
@@ -179,6 +216,8 @@ public class CodexAppServerTests
         var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var speech = new List<string>();
         var reply = "";
+        var desktop = new List<(string, string)>();
+        chat.DesktopReplyReady += (title, text) => desktop.Add((title, text));
         chat.LocalVoiceUpdated += (text, final) => { if (final) speech.Add(text); };
         chat.ResponseChanged += (_, text) => reply = text;
         chat.ResponseFinished += (ok, _) => done.TrySetResult(ok);
@@ -195,6 +234,7 @@ public class CodexAppServerTests
         if (refused) Assert.Equal("Custom prompt", starts[1].Str("developerInstructions"));
         Assert.Single(server.Calls, c => c.Method == "thread/queue/add");
         Assert.Equal(refused ? "Summary." : "Detailed.", reply);
+        Assert.Equal(("LiveAI test", "Summary."), Assert.Single(desktop));
         Assert.Equal(refused ? "Summary." : "Spoken.\n\nNext.", Assert.Single(speech));
     }
 
