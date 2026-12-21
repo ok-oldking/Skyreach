@@ -54,6 +54,11 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
     private CodexPresentation? _presentation;
     // The native final answer can differ from both display_message and the speak script.
     public event Action<CodexReadTarget>? DesktopReplyReady;
+    /// <summary>
+    /// Text to speak now, before <see cref="DesktopReplyReady"/> ends the reply. True when it is part of the
+    /// answer, false for an early message such as "I'll look that up".
+    /// </summary>
+    public event Action<string, bool>? SpeechLineReady;
     public event Action<string, string>? VoicePromptUpdated;
     public bool EnablePresentation { get; init; }
     public event Action<string>? Notice;
@@ -564,12 +569,14 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
             return new TurnResult(false, "Stopped");
         }
         SendFinished?.Invoke(true, text, "");
+        _canSpeakEarly = true;
         if (_current?.IsManaged == true && _attached?.PresentationEnabled == true)
         {
             var session = _sessionId;
             _presentation = new CodexPresentation(Display, LocalVoiceUpdated, value => Progress?.Invoke(value),
                 value => Notice?.Invoke(value), oggOpus == null || session == null ? null
-                    : transcript => VoicePromptUpdated?.Invoke(session, ChatRequest.VoicePrompt(text, transcript)));
+                    : transcript => VoicePromptUpdated?.Invoke(session, ChatRequest.VoicePrompt(text, transcript)),
+                line => { _canSpeakEarly = false; SpeechLineReady?.Invoke(line, true); });
         }
         else _reply = new CodexReply(LocalVoiceUpdated);
         ResponseChanged?.Invoke("Waiting for Codex…", "");
@@ -700,6 +707,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
         var replies = new Dictionary<string, string>();
         var completed = new HashSet<string>();
         var commentary = new HashSet<string>();
+        var previews = new Dictionary<string, string>();
         var order = new List<string>();
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(ReplyTimeout);
@@ -724,7 +732,13 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
                         break;
                     case "item/agentMessage/delta":
                         var item = data.Str("itemId");
-                        if (completed.Contains(item) || (_presentation != null && commentary.Contains(item))) break;
+                        if (completed.Contains(item)) break;
+                        if (_presentation != null && commentary.Contains(item))
+                        {
+                            previews[item] = previews.GetValueOrDefault(item, "") + data.Str("delta");
+                            _presentation.Preview(previews[item]);
+                            break;
+                        }
                         if (!replies.ContainsKey(item)) order.Add(item);
                         replies[item] = replies.GetValueOrDefault(item, "") + data.Str("delta");
                         Publish(string.Join("\n\n", order.Select(id => replies[id])), streaming: true);
@@ -733,10 +747,13 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
                         var done = data.Prop("item");
                         if (!completed.Add(done.Str("id"))) break;
                         if (done.Str("phase") == "commentary") commentary.Add(done.Str("id"));
+                        if (commentary.Contains(done.Str("id"))) SpeakEarly(done.Str("text"));
+                        else _canSpeakEarly = false;
                         if (_presentation != null && commentary.Contains(done.Str("id")))
                         {
                             replies.Remove(done.Str("id"));
                             order.Remove(done.Str("id"));
+                            _presentation.Preview(done.Str("text"));
                             break;
                         }
                         if (!replies.ContainsKey(done.Str("id"))) order.Add(done.Str("id"));
@@ -789,6 +806,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
         var lastItem = turn.Items("items").FirstOrDefault(i => i.Str("type") == "userMessage").Str("id");
         var useItems = !_legacyHistory;
         var shown = "";
+        var preview = "";
         var deadline = DateTime.UtcNow + ReplyTimeout;
         while (true)
         {
@@ -819,6 +837,12 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
                 shown = reply;
                 Publish(reply);
             }
+            // A poll can bring the early message and the answer together. Then only the answer is worth hearing.
+            if (CodexThreads.ReplyParts(messages, includeProgress: false).Any()) _canSpeakEarly = false;
+            else if (CodexThreads.ReplyParts(messages, includeProgress: true).FirstOrDefault() is { } first) SpeakEarly(first);
+            if (_presentation != null && CodexThreads.ReplyParts(messages, includeProgress: true).LastOrDefault() is { } early
+                && reply.Length == 0 && early != preview)
+                _presentation.Preview(preview = early);
             if (!CodexThreads.IsRunning(turn))
             {
                 var answer = CodexThreads.ReplyParts(messages, includeProgress: false).LastOrDefault();
@@ -829,6 +853,15 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
             var recent = await ReadTurnsAsync(threadId, token, useItems ? "notLoaded" : "full", throughId: turnId);
             turn = recent.FirstOrDefault(t => t.Str("id") == turnId, turn);
         }
+    }
+
+    // Only the first message is spoken. More progress notes would delay the answer.
+    private bool _canSpeakEarly;
+    private void SpeakEarly(string markdown)
+    {
+        if (!_canSpeakEarly || CodexReply.ForSpeech(markdown) is not { Length: > 0 } speech) return;
+        _canSpeakEarly = false;
+        SpeechLineReady?.Invoke(speech, false);
     }
 
     private void Publish(string markdown, bool streaming = false)

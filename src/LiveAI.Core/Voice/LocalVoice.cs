@@ -26,6 +26,13 @@ public interface ICodexReadAloud
     /// <summary>Wait for Desktop playback. Return an error for the overlay, or null on success.</summary>
     string? Read(CodexReadTarget target, Action started, CancellationToken cancel);
 
+    /// <summary>
+    /// Read lines as they arrive, until the channel completes. <paramref name="reply"/> finishes with the turn,
+    /// for a reader that needs the whole reply.
+    /// </summary>
+    string? ReadLines(ChannelReader<string> lines, Task<CodexReadTarget> reply, Action started, CancellationToken cancel) =>
+        Read(reply.WaitAsync(cancel).GetAwaiter().GetResult(), started, cancel);
+
     /// <summary>A reply is coming. Connect in the background so it can be read sooner.</summary>
     void Prepare() { }
 }
@@ -116,13 +123,37 @@ public sealed class LocalVoice : IDisposable
         lock (_gate) _desktop?.Prepare();
     }
 
-    /// <summary>Read only through Codex, even if a local voice is installed.</summary>
-    public void ReadCodexReply(CodexReadTarget target)
+    /// <summary>Read only through Codex, even if a local voice is installed. True if lines of it were already being read.</summary>
+    public bool ReadCodexReply(CodexReadTarget target)
     {
         lock (_gate)
         {
+            if (_session is { TakesLines: true } lines)
+            {
+                lines.EndLines(target);
+                return true;
+            }
             _session?.Stop();
             _session = new Session(this, null, target.Reply, _desktop, target);
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Read a line while the reply is being written. <see cref="ReadCodexReply"/> ends the reply, and reads
+    /// the final message only when no line was part of the answer. False if reading this reply already failed.
+    /// </summary>
+    public bool ReadCodexLine(string line, bool answer)
+    {
+        lock (_gate)
+        {
+            if (_session is not { TakesLines: true })
+            {
+                _session?.Stop();
+                _session = new Session(this, null, "", _desktop, readsLines: true);
+            }
+            _session.AddLine(line, answer);
+            return !_session.Finished;
         }
     }
 
@@ -173,12 +204,37 @@ public sealed class LocalVoice : IDisposable
         public bool Finished { get; private set; }
 
         public Session(LocalVoice owner, ISpeechSynthesizer? server, string text,
-            ICodexReadAloud? desktop = null, CodexReadTarget? target = null)
+            ICodexReadAloud? desktop = null, CodexReadTarget? target = null, bool readsLines = false)
         {
             _owner = owner;
             _server = server;
             _fullText = text;
-            _ = target == null ? Task.Run(RunAsync) : Task.Run(() => ReadDesktop(desktop, target));
+            _readsLines = readsLines;
+            _ = target != null || readsLines ? Task.Run(() => ReadDesktop(desktop, target)) : Task.Run(RunAsync);
+        }
+
+        /// <summary>
+        /// The Codex voice is reading a reply that is still being written. If only an early message was lost to an
+        /// error, the answer gets a new session. A failed answer is not started again.
+        /// </summary>
+        public bool TakesLines => _readsLines && !_closed && (_hasAnswer || !Finished);
+        private readonly bool _readsLines;
+        private bool _hasAnswer;
+        private readonly TaskCompletionSource<CodexReadTarget> _reply = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public void AddLine(string line, bool answer)
+        {
+            _hasAnswer |= answer;
+            _fullText = (_fullText + " " + line).Trim();
+            Enqueue(line);
+        }
+
+        public void EndLines(CodexReadTarget target)
+        {
+            if (!_hasAnswer)
+                foreach (var passage in CodexReadAloud.Passages(target.Reply)) Enqueue(passage);
+            _reply.TrySetResult(target);
+            Close();
         }
 
         public void Enqueue(string sentence) => _sentences.Writer.TryWrite(sentence);
@@ -235,21 +291,24 @@ public sealed class LocalVoice : IDisposable
             if (final) Close();
         }
 
-        private void ReadDesktop(ICodexReadAloud? desktop, CodexReadTarget target)
+        private void ReadDesktop(ICodexReadAloud? desktop, CodexReadTarget? target)
         {
             var ct = _cancel.Token;
             void Started()
             {
                 if (ct.IsCancellationRequested) return;
                 _owner.Started?.Invoke("Codex Read Aloud");
-                _owner.Progress?.Invoke(target.Reply, 0);
+                _owner.Progress?.Invoke(target?.Reply ?? _fullText, 0);
             }
 
             string? error;
             try
             {
                 ct.ThrowIfCancellationRequested();
-                if (string.IsNullOrWhiteSpace(target.Reply))
+                if (target == null)
+                    error = desktop == null ? "Open this chat in Codex Desktop to use Read Aloud."
+                        : desktop.ReadLines(_sentences.Reader, _reply.Task, Started, ct);
+                else if (string.IsNullOrWhiteSpace(target.Reply))
                     error = "Codex Read Aloud needs a text reply.";
                 else if (desktop == null || string.IsNullOrWhiteSpace(target.ThreadId))
                     error = "Open this chat in Codex Desktop to use Read Aloud.";

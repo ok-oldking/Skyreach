@@ -1,3 +1,4 @@
+using System.Threading.Channels;
 using LiveAI.Core.Chat;
 using LiveAI.Core.Diagnostics;
 using LiveAI.Core.Platform;
@@ -101,12 +102,20 @@ public sealed class CodexReadAloud : ICodexReadAloud, IDisposable
 
     public string? Read(CodexReadTarget target, Action started, CancellationToken cancel)
     {
+        var passages = Channel.CreateUnbounded<string>();
+        foreach (var passage in Passages(target.Reply)) passages.Writer.TryWrite(passage);
+        passages.Writer.Complete();
+        return ReadLines(passages.Reader, Task.FromResult(target), started, cancel);
+    }
+
+    public string? ReadLines(ChannelReader<string> lines, Task<CodexReadTarget> reply, Action started, CancellationToken cancel)
+    {
         if (Take() is { } session)
         {
             var playing = false;
             try
             {
-                SpeakAsync(session, target.Reply, () => { playing = true; started(); }, cancel).GetAwaiter().GetResult();
+                SpeakAsync(session, lines, () => { playing = true; started(); }, cancel).GetAwaiter().GetResult();
                 return null;
             }
             catch (OperationCanceledException) when (cancel.IsCancellationRequested) { throw; }
@@ -121,12 +130,15 @@ public sealed class CodexReadAloud : ICodexReadAloud, IDisposable
             finally { session.Close(); }
         }
         cancel.ThrowIfCancellationRequested();
+        // Desktop can only read a finished reply.
+        var target = reply.WaitAsync(cancel).GetAwaiter().GetResult();
         return _fallback == null ? "Codex Read Aloud could not play this reply." : _fallback.Read(target, started, cancel);
     }
 
-    private async Task SpeakAsync(Prepared session, string reply, Action started, CancellationToken cancel)
+    private async Task SpeakAsync(Prepared session, ChannelReader<string> lines, Action started, CancellationToken cancel)
     {
         var speech = await session.Speech.WaitAsync(cancel);
+        Prepared? reopened = null;
         IAudioStream? stream = null;
         var gate = new Lock();
         var lead = new List<float>();
@@ -140,8 +152,14 @@ public sealed class CodexReadAloud : ICodexReadAloud, IDisposable
         {
             // Stop must silence the device at once, even while the service is still speaking.
             using var abort = cancel.Register(() => { lock (gate) stream?.Abort(); });
-            foreach (var passage in Passages(reply))
+            while (await NextAsync() is { } passage)
             {
+                if (!speech.IsOpen)
+                {
+                    reopened?.Close();
+                    reopened = new Prepared(_start).Start();
+                    speech = await reopened.Speech.WaitAsync(cancel);
+                }
                 await speech.SpeakAsync(passage, samples =>
                 {
                     lock (gate)
@@ -161,7 +179,23 @@ public sealed class CodexReadAloud : ICodexReadAloud, IDisposable
             }
             if (stream != null) await stream.DrainAsync(cancel);
         }
-        finally { stream?.Dispose(); }
+        finally
+        {
+            stream?.Dispose();
+            reopened?.Close();
+        }
+
+        // Codex can work for a while between lines. Do not keep the session open for that.
+        async Task<string?> NextAsync()
+        {
+            var waiting = lines.WaitToReadAsync(cancel).AsTask();
+            if (await Task.WhenAny(waiting, Task.Delay(IdleTimeout, cancel)) != waiting) speech.Dispose();
+            if (!await waiting || !lines.TryRead(out var next)) return null;
+            // Each request takes about a second to start, so read waiting lines together.
+            while (lines.TryPeek(out var more) && next.Length + more.Length < LongestPassage && lines.TryRead(out more))
+                next += "\n" + more;
+            return next;
+        }
     }
 
     /// <summary>Splits a long reply at sentence ends, so no request is too long to be read in full.</summary>

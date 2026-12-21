@@ -335,13 +335,20 @@ public sealed partial class OverlayViewModel : ObservableObject
                 if (session == Session?.Id && IsReplyPending && !_stopping && _typedWithAudio != null)
                     Prompt = prompt;
             });
+            codex.SpeechLineReady += (line, answer) => Post(() =>
+            {
+                if (!_readCodexReply || _stopping || _host.PlayingBackend != "codex") return;
+                if (!_host.Voice.ReadCodexLine(line, answer) || IsReading) return;
+                ReadingProgress = 0;
+                IsReading = true;
+            });
             codex.DesktopReplyReady += target => Post(() =>
             {
                 if (!_readCodexReply || _stopping || _host.PlayingBackend != "codex") return;
                 // Keep Stop available while Codex is fetching the audio.
+                if (_host.Voice.ReadCodexReply(target)) return;
                 ReadingProgress = 0;
                 IsReading = true;
-                _host.Voice.ReadCodexReply(target);
             });
             codex.Progress += text => Post(() =>
             {

@@ -262,6 +262,13 @@ public class CodexAppServerTests
                 case "thread/queue/start":
                     void Item(object item, string turnId = "mine") =>
                         server!.Notify("item/completed", new { threadId = "t1", turnId, item });
+                    foreach (var early in new[] { "I'll check.", "Still checking." })
+                    {
+                        var id = early;
+                        server!.Notify("item/started", new { threadId = "t1", turnId = "mine", item = new { type = "agentMessage", id, phase = "commentary", text = "" } });
+                        server.Notify("item/agentMessage/delta", new { threadId = "t1", turnId = "mine", itemId = id, delta = early });
+                        Item(new { type = "agentMessage", id, phase = "commentary", text = early });
+                    }
                     if (managed && !refused)
                     {
                         Item(PresentationTests.Output("other", "speak", "Wrong turn"), "old");
@@ -293,7 +300,10 @@ public class CodexAppServerTests
         var prompts = new List<(string, string)>();
         chat.VoicePromptUpdated += (id, prompt) => prompts.Add((id, prompt));
         var display = "";
-        chat.ResponseHtmlChanged += (html, _) => display = html;
+        var screens = new List<string>();
+        chat.ResponseHtmlChanged += (html, _) => { display = html; screens.Add(html); };
+        var lines = new List<(string, bool)>();
+        chat.SpeechLineReady += (line, answer) => lines.Add((line, answer));
         var partialSpeech = new List<string>();
         chat.LocalVoiceUpdated += (text, final) => (final ? speech : partialSpeech).Add(text.TrimEnd());
         chat.Progress += progress.Add;
@@ -316,8 +326,12 @@ public class CodexAppServerTests
         if (audio) Assert.Equal((session.Id, "My question.\nTest"), Assert.Single(prompts));
         else Assert.Empty(prompts);
         Assert.Contains(output ? "<strong>Full answer</strong>" : "Plain reply.", display);
+        Assert.Contains("I'll check.", System.Net.WebUtility.HtmlDecode(screens[0]));
+        (string, bool)[] heard = [("I'll check.", false), ("Short.", true), ("Next.", true)];
+        Assert.Equal(output ? heard : heard[..1], lines);
+        if (output) Assert.DoesNotContain("check", display);
         if (output) Assert.Equal(["Short.", "Short.\n\nNext."], partialSpeech);
-        Assert.Equal(output ? "Short.\n\nNext." : "Plain reply.", Assert.Single(speech));
+        Assert.Equal(output ? "Short.\n\nNext." : "I'll check.\nStill checking.\nPlain reply.", Assert.Single(speech).ReplaceLineEndings("\n"));
         Assert.Equal(output ? new[] { "Checking" } : [], progress);
         Assert.Equal(output ? new[] { "Attention" } : [], notices);
     }
@@ -517,6 +531,8 @@ public class CodexAppServerTests
         await using var cleanup = chat;
         var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var desktop = new List<CodexReadTarget>();
+        var lines = new List<(string, bool)>();
+        chat.SpeechLineReady += (line, answer) => lines.Add((line, answer));
         var visible = "";
         chat.DesktopReplyReady += desktop.Add;
         chat.ResponseChanged += (_, text) => visible = text;
@@ -526,6 +542,8 @@ public class CodexAppServerTests
         Assert.Contains("Checking.", visible);
         Assert.Contains("Done. Guide", visible);
         Assert.Equal("Done. Guide", Assert.Single(desktop).Reply);
+        // Saved turns arrive with the answer, too late for the early message to be useful.
+        Assert.Equal(source == "stream" ? [("Checking.", false)] : [], lines);
     }
 
     [Fact]

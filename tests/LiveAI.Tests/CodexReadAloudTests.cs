@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Threading.Channels;
 using LiveAI.Core.Chat;
 using LiveAI.Core.Platform;
 using LiveAI.Core.Voice;
@@ -225,6 +226,69 @@ public class CodexReadAloudTests
         while (setup.Servers.Count < 3) await Task.Delay(10);
         setup.Reader.Dispose();
         await setup.Servers[2].Disposed.Task.WaitAsync(Limit);
+    }
+
+    private static string Script(Server server, int index) => server.Calls.Where(c => c.Method == "thread/realtime/appendText")
+        .ElementAt(index).Data.GetProperty("text").GetString()!;
+
+    [Fact]
+    public async Task SpeaksEachLineBeforeTheReplyIsFinishedAndJoinsWaitingLines()
+    {
+        var spoken = new SemaphoreSlim(0);
+        var setup = new Setup((server, call, text) => { SpeakAll(server, call, text); spoken.Release(); });
+        var lines = Channel.CreateUnbounded<string>();
+        var reply = new TaskCompletionSource<CodexReadTarget>();
+        lines.Writer.TryWrite(Target.Reply);
+        var reading = Task.Run(() => setup.Reader.ReadLines(lines.Reader, reply.Task, () => setup.Started++, default));
+        Assert.True(await spoken.WaitAsync(Limit));
+        Assert.False(reading.IsCompleted);
+        lines.Writer.TryWrite(Target.Reply); lines.Writer.TryWrite("Second."); lines.Writer.TryWrite("Third.");
+        lines.Writer.Complete();
+        Assert.Null(await reading.WaitAsync(Limit));
+
+        var server = Assert.Single(setup.Servers);
+        Assert.Equal((1, 0), (setup.Started, setup.Desktop.Reads));
+        var requests = server.Calls.Count(c => c.Method == "thread/realtime/appendText");
+        Assert.Contains("Third.", Script(server, requests - 1));
+        Assert.InRange(requests, 2, 3);
+    }
+
+    [Fact]
+    public async Task AQuietGapClosesTheSessionAndTheNextLineOpensAnother()
+    {
+        var previous = CodexReadAloud.IdleTimeout;
+        CodexReadAloud.IdleTimeout = TimeSpan.FromMilliseconds(300);
+        try
+        {
+            var setup = new Setup(SpeakAll);
+            var lines = Channel.CreateUnbounded<string>();
+            lines.Writer.TryWrite(Target.Reply);
+            var reading = Task.Run(() => setup.Reader.ReadLines(lines.Reader, Task.FromResult(Target), () => setup.Started++, default));
+            using var limit = new CancellationTokenSource(Limit);
+            while (setup.Servers.Count == 0) await Task.Delay(10, limit.Token);
+            await setup.Servers[0].Disposed.Task.WaitAsync(Limit);
+            lines.Writer.TryWrite(Target.Reply);
+            lines.Writer.Complete();
+            Assert.Null(await reading.WaitAsync(Limit));
+            Assert.Equal((2, 1, 0), (setup.Servers.Count, setup.Started, setup.Desktop.Reads));
+            await setup.Servers[1].Disposed.Task.WaitAsync(Limit);
+        }
+        finally { CodexReadAloud.IdleTimeout = previous; }
+    }
+
+    [Fact]
+    public async Task DesktopWaitsForTheFinishedReply()
+    {
+        var setup = new Setup(SpeakAll, new TimeoutException());
+        var lines = Channel.CreateUnbounded<string>();
+        lines.Writer.TryWrite("I'll check.");
+        var reply = new TaskCompletionSource<CodexReadTarget>();
+        var reading = Task.Run(() => setup.Reader.ReadLines(lines.Reader, reply.Task, () => setup.Started++, default));
+        await Task.Delay(200);
+        Assert.Equal((false, 0), (reading.IsCompleted, setup.Desktop.Reads));
+        reply.SetResult(Target);
+        Assert.Null(await reading.WaitAsync(Limit));
+        Assert.Equal(1, setup.Desktop.Reads);
     }
 
     [Fact]

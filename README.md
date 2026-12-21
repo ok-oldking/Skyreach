@@ -142,12 +142,14 @@ They work with app controls and observation turned off.
 | --- | --- |
 | `display_message` | The full Markdown answer, including code and tables. |
 | `show_transcript` | The original spoken request in your message bubble for direct audio. |
-| `speak` | Short phrases played in order by the selected local voice. Compact subtitles follow the spoken version during playback. |
+| `speak` | Short phrases played in order by the selected voice. Compact subtitles follow the spoken version during playback. |
 | `set_progress` | A temporary description of the work in progress. |
 | `notify` | A dismissible message in the overlay during this turn. |
 
-Codex Read Aloud reads Codex's final answer, which may be a summary. Choose a local
-voice to hear the `speak` phrases as they arrive. **No automatic reading** keeps it silent.
+Codex's first short message, such as "I'll check the release notes", appears right away until
+the answer replaces it. Codex Read Aloud speaks that message and then the `speak` phrases as
+they arrive. Without `speak` phrases, it reads Codex's final answer. When Codex Desktop has
+to do the reading, it waits for the finished reply. **No automatic reading** keeps it silent.
 Reopening a chat restores the latest successful display from the saved tool
 record when available. Voice, progress and alerts do not replay. Codex Desktop may show
 the shorter final summary.

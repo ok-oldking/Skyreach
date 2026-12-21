@@ -5,7 +5,7 @@ namespace LiveAI.Core.Chat;
 
 /// <summary>Output tools have no access to LiveAI settings, windows, or other conversations.</summary>
 internal sealed class CodexPresentation(Action<ChatMessage> display, Action<string, bool>? voice,
-    Action<string> progress, Action<string> notify, Action<string>? transcript = null)
+    Action<string> progress, Action<string> notify, Action<string>? transcript = null, Action<string>? line = null)
 {
     internal const string Instructions = """
         You are replying in the LiveAI overlay. Use the liveai presentation tools in the user's language.
@@ -104,6 +104,14 @@ internal sealed class CodexPresentation(Action<ChatMessage> display, Action<stri
         // A complete MCP phrase is a paragraph, even without terminal punctuation.
         // Keep the reader open until Finish, including during gaps between calls.
         voice?.Invoke(_spoken + "\n\n", false);
+        line?.Invoke(phrase);
+    }
+
+    /// <summary>Show an early message on screen until the answer replaces it.</summary>
+    public void Preview(string markdown)
+    {
+        if (_finished || _display != null || _fallback.Length > 0 || markdown.Length == 0) return;
+        display(CodexReply.Format(new ChatMessage("assistant", markdown)));
     }
 
     public void Update(string markdown)

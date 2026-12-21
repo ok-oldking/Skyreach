@@ -1,5 +1,6 @@
 using System.Net.Sockets;
 using System.Runtime.CompilerServices;
+using System.Threading.Channels;
 using LiveAI.Core.Chat;
 using LiveAI.Core.Configuration;
 using LiveAI.Core.Platform;
@@ -193,6 +194,68 @@ public class LocalVoiceTests
         voice.ReadCodexReply(new("thread-1", "LiveAI test", "Hello."));
         Assert.Equal((false, "Codex Read Aloud could not play this reply."), await done.Task.WaitAsync(Timeout));
         Assert.False(voice.IsPlaying);
+    }
+
+    private sealed class LineReader : ICodexReadAloud
+    {
+        public readonly List<List<string>> Replies = [];
+        public readonly List<string> Targets = [];
+        public string? FailAfterFirst;
+        public string? Read(CodexReadTarget target, Action started, CancellationToken cancel) => throw new NotSupportedException();
+        public string? ReadLines(ChannelReader<string> lines, Task<CodexReadTarget> reply, Action started, CancellationToken cancel)
+        {
+            var heard = new List<string>();
+            lock (Replies) Replies.Add(heard);
+            while (lines.WaitToReadAsync(cancel).AsTask().GetAwaiter().GetResult())
+            {
+                Assert.True(lines.TryRead(out var line));
+                if (heard.Count == 0) started();
+                heard.Add(line);
+                if (FailAfterFirst is { } error) { FailAfterFirst = null; return error; }
+            }
+            Targets.Add(reply.GetAwaiter().GetResult().Reply);
+            return null;
+        }
+    }
+
+    [Fact]
+    public async Task CodexReadsLinesAsTheyArriveAndTheFinalMessageOnlyWithoutAnAnswerLine()
+    {
+        var reader = new LineReader();
+        using var voice = new LocalVoice(null, new Output());
+        voice.SetSynthesizer(null, reader);
+        var done = new SemaphoreSlim(0);
+        voice.Completed += (ok, message) => { Assert.True(ok, message); done.Release(); };
+
+        voice.ReadCodexLine("I'll check.", answer: false);
+        voice.ReadCodexLine("Turn left.", answer: true);
+        Assert.True(voice.ReadCodexReply(new("t", "", "Summary one.")));
+        Assert.True(await done.WaitAsync(Timeout));
+        // A finished session must not swallow the next reply.
+        voice.ReadCodexLine("Let me look.", answer: false);
+        Assert.True(voice.ReadCodexReply(new("t", "", "Summary two.")));
+        Assert.True(await done.WaitAsync(Timeout));
+
+        Assert.Equal([["I'll check.", "Turn left."], ["Let me look.", "Summary two."]], reader.Replies);
+        Assert.Equal(["Summary one.", "Summary two."], reader.Targets);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OnlyAFailedEarlyMessageIsFollowedByTheAnswer(bool answer)
+    {
+        var reader = new LineReader { FailAfterFirst = "Lost." };
+        using var voice = new LocalVoice(null, new Output());
+        voice.SetSynthesizer(null, reader);
+        var done = new SemaphoreSlim(0);
+        voice.Completed += (_, _) => done.Release();
+        Assert.True(voice.ReadCodexLine("First.", answer));
+        Assert.True(await done.WaitAsync(Timeout));
+        Assert.Equal(!answer, voice.ReadCodexLine("Second.", answer: true));
+        voice.ReadCodexReply(new("t", "", "Summary."));
+        if (!answer) Assert.True(await done.WaitAsync(Timeout));
+        Assert.Equal(answer ? [["First."]] : [["First."], ["Second."]], reader.Replies);
     }
 
     [Fact]
