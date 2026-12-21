@@ -940,6 +940,50 @@ public class CodexAppServerTests
         await chat.DisposeAsync();
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SaysWhenATaskInCodexDesktopMayNeedApproval(bool ownMessage)
+    {
+        var wait = CodexAppServerBackend.QuietWait;
+        CodexAppServerBackend.QuietWait = TimeSpan.FromMilliseconds(200);
+        try
+        {
+            string? clientId = null;
+            var approved = false;
+            // Either Desktop runs this message, or an earlier task there holds it back.
+            object[] Turns() => clientId == null ? [] : Volatile.Read(ref approved)
+                ? [Turn("completed", "Hi", clientId, "Done")]
+                : [ownMessage ? Turn("inProgress", "Hi", clientId) : Turn("inProgress", "Earlier", "other")];
+            await using var server = new Server((method, data) => method switch
+            {
+                "thread/list" => new { data = new[] { Thread([]) } },
+                "thread/read" => new { thread = Thread(Turns()) },
+                "thread/turns/list" => new { data = Turns() },
+                "thread/items/list" => new { data = Volatile.Read(ref approved)
+                    ? new object[] { new { item = new { type = "agentMessage", id = "a0", text = "Done" } } } : [] },
+                "thread/queue/add" => Queued(clientId = data.Str("clientUserMessageId"), data),
+                "thread/queue/list" => new { data = new[] { new { id = "q1" } } },
+                _ => null
+            });
+            var (chat, session) = await ConnectAsync(server, "t1");
+            await using var cleanup = chat;
+            var notices = new List<string>();
+            chat.Notice += text =>
+            {
+                notices.Add(text);
+                if (text.Length > 0) Volatile.Write(ref approved, true);
+            };
+            var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            chat.ResponseFinished += (ok, _) => done.TrySetResult(ok);
+            chat.RequestSend(new ChatRequest(session.Id, "Hi", []));
+            Assert.True(await done.Task.WaitAsync(Timeout));
+            // It goes away once the task continues.
+            Assert.Equal([CodexAppServerBackend.MayNeedApproval, ""], notices);
+        }
+        finally { CodexAppServerBackend.QuietWait = wait; }
+    }
+
     private static void AssertLocalMemory(JsonElement parameters)
     {
         var config = parameters.Prop("config");

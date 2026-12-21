@@ -22,6 +22,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
     internal static TimeSpan PickupWait = TimeSpan.FromSeconds(2);
     internal static TimeSpan PollInterval = TimeSpan.FromMilliseconds(350);
     internal static TimeSpan ReplyTimeout = TimeSpan.FromMinutes(20);
+    internal static TimeSpan QuietWait = TimeSpan.FromSeconds(30);
 
     private readonly Func<CancellationToken, Task<ICodexAppServer>> _connect;
     private readonly Channel<Func<Task>> _queue = Channel.CreateUnbounded<Func<Task>>(new() { SingleReader = true });
@@ -682,6 +683,8 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
             catch (CodexAppServerException error) when (error.Refused) { /* Keep the Desktop pickup window. */ }
             var openElsewhere = false;
             var paused = false;
+            _quiet = new QuietTask(value => Notice?.Invoke(value));
+            var nextLook = DateTime.MinValue;
             var giveUp = DateTime.UtcNow + ReplyTimeout;
             while (true)
             {
@@ -701,6 +704,13 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
                     // Advance past unrelated submissions, but retry a turn whose input has not been saved.
                     if (recent.Count == count && recent.All(t => t.Items("items").Any(i => i.Str("type") == "userMessage")))
                         before = recent[0].Str("id");
+                }
+                // An earlier task that waits for an approval in Codex Desktop holds this message back too.
+                if (!CodexThreads.IsRunning(latest)) _quiet.Clear();
+                else if (DateTime.UtcNow >= nextLook)
+                {
+                    nextLook = DateTime.UtcNow + QuietWait / 10;
+                    _quiet.Look(await LastItemAsync(threadId, latest, token));
                 }
                 if (!openElsewhere && !CodexThreads.IsRunning(latest) && DateTime.UtcNow >= deadline
                     && await QueuedAsync(threadId, submission, token))
@@ -732,6 +742,57 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
         {
             return new TurnResult(true, ErrorText(error));
         }
+        finally
+        {
+            _quiet?.Clear();
+            _quiet = null;
+        }
+    }
+
+    internal const string MayNeedApproval = "Codex Desktop may be waiting for your approval. Check the chat there.";
+    private QuietTask? _quiet;
+
+    // Another app's approval requests are not visible here. A task without new items is the only sign of one.
+    private sealed class QuietTask(Action<string> notice)
+    {
+        private string? _last;
+        private DateTime _since;
+        private bool _shown;
+
+        public void Look(string? item)
+        {
+            if (item == null) return;
+            if (item != _last)
+            {
+                Clear();
+                (_last, _since) = (item, DateTime.UtcNow);
+            }
+            else if (!_shown && DateTime.UtcNow - _since >= QuietWait)
+            {
+                _shown = true;
+                Log.Info("A task in Codex Desktop shows no progress. It may need an approval.");
+                notice(MayNeedApproval);
+            }
+        }
+
+        public void Clear()
+        {
+            _last = null;
+            if (_shown) notice("");
+            _shown = false;
+        }
+    }
+
+    private async Task<string?> LastItemAsync(string threadId, JsonElement turn, CancellationToken token)
+    {
+        var turnId = turn.Str("id");
+        if (_legacyHistory) return $"{turnId}/{turn.Items("items").Count()}";
+        try
+        {
+            var page = await CallAsync("thread/items/list", new { threadId, turnId, limit = 1, sortDirection = "desc" }, token);
+            return $"{turnId}/{page.Items("data").FirstOrDefault().Prop("item").Str("id")}";
+        }
+        catch (CodexAppServerException error) when (error.Refused) { return null; }
     }
 
     /// <summary>Start with an empty answer to a new message.</summary>
@@ -948,7 +1009,11 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
             while (_events.Reader.TryRead(out var notification))
                 if (notification.Method == "turn/started" && notification.Params.Str("threadId") == threadId
                     && notification.Params.Prop("turn").Str("id") == turnId)
+                {
+                    // LiveAI runs it after all, and answers approval requests itself.
+                    _quiet?.Clear();
                     return await StreamTurnAsync(threadId, turnId, token);
+                }
 
             if (useItems)
             {
@@ -981,6 +1046,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
                 var answer = CodexThreads.ReplyParts(messages, includeProgress: false).LastOrDefault();
                 return new TurnResult(true, CodexThreads.TurnError(turn), answer ?? "");
             }
+            _quiet?.Look($"{turnId}/{(useItems ? lastItem : turn.Items("items").Count())}");
             if (DateTime.UtcNow >= deadline) return new TurnResult(true, "The Codex reply timed out.");
             await Task.Delay(useItems ? PollInterval : PollInterval * 2, token);
             var recent = await ReadTurnsAsync(threadId, token, useItems ? "notLoaded" : "full", throughId: turnId);

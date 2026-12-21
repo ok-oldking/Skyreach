@@ -17,6 +17,7 @@ public static class ChineseCatalog
         ["Added to the current task…"] = "已加入当前任务…",
         ["Codex gets your message after this reply."] = "Codex 会在这次回复后收到你的消息。",
         ["Codex Desktop paused this chat. Click Resume there to send your message."] = "Codex 桌面版暂停了此对话。请在其中点击 Resume 以发送消息。",
+        ["Codex Desktop may be waiting for your approval. Check the chat there."] = "Codex 桌面版可能在等待你的批准。请查看其中的对话。",
         ["Codex is still working"] = "Codex 仍在工作",
         ["Quitting now stops its task. Hide LiveAI to let it finish."] = "现在退出会中止它的任务。隐藏 LiveAI 可让它继续完成。",
         ["Codex is still working, and restarting stops its task. Click again to restart anyway."] = "Codex 仍在工作，重启会中止它的任务。再次点击可直接重启。",

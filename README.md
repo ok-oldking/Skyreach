@@ -141,6 +141,9 @@ does not wait for you. It can make mistakes. Turn it off with **Settings → Cha
 Codex Desktop then asks you, and LiveAI refuses such commands in tasks it runs itself. A chat that is already open in
 Codex Desktop keeps its own setting until LiveAI runs a message in it.
 
+LiveAI cannot see approval requests in Codex Desktop. When a task there shows no progress for 30 seconds, LiveAI says
+that Desktop may be waiting for your approval. A slow command can cause this message too.
+
 Windows removes the sound of your default speakers from the microphone, so videos, games and LiveAI's own voice do
 not count as you speaking. If your microphone does not support this, free mic waits while anything plays. Select
 **I use headphones** in **Settings → Recording** to keep it listening. Other people near the microphone are heard:

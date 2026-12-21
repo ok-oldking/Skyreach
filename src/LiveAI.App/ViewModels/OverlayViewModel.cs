@@ -421,7 +421,7 @@ public sealed partial class OverlayViewModel : ObservableObject
             });
             codex.Notice += text => Post(() =>
             {
-                if (!_stopping && IsReplyPending) ChatNotice = text;
+                if (!_stopping && IsReplyPending) ChatNotice = T(text);
             });
         }
         chat.ResponseChanged += (activity, text) => Post(() =>
