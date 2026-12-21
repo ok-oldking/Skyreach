@@ -136,6 +136,11 @@ Quitting LiveAI stops a task that it runs, so LiveAI asks first. Hide it to let 
 interrupted while the chat is open in Codex Desktop, Desktop pauses the chat, and LiveAI tells you to click
 **Resume** there.
 
+When a command in a LiveAI chat needs approval, a Codex reviewer checks its risk and allows or refuses it, so a task
+does not wait for you. It can make mistakes. Turn it off with **Settings → Chat → Review commands automatically**:
+Codex Desktop then asks you, and LiveAI refuses such commands in tasks it runs itself. A chat that is already open in
+Codex Desktop keeps its own setting until LiveAI runs a message in it.
+
 Windows removes the sound of your default speakers from the microphone, so videos, games and LiveAI's own voice do
 not count as you speaking. If your microphone does not support this, free mic waits while anything plays. Select
 **I use headphones** in **Settings → Recording** to keep it listening. Other people near the microphone are heard:

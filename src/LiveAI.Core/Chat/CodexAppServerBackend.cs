@@ -159,6 +159,24 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
 
     public string? OpeningPrompt { get; set; }
 
+    /// <summary>
+    /// Who answers when a command in a LiveAI chat needs approval: Codex's own reviewer (true) or the user (false).
+    /// Null keeps what Codex is set to.
+    /// </summary>
+    public bool? AutoReview { get; set; }
+    private string? Reviewer => AutoReview switch { true => "auto_review", false => "user", null => null };
+
+    // Codex saves this with the chat, so it also applies when another app opens the chat later.
+    private async Task ApplyReviewerAsync(string threadId, CancellationToken token)
+    {
+        if (_current?.IsManaged != true || Reviewer is not { } reviewer) return;
+        try { await CallAsync("thread/settings/update", new { threadId, approvalsReviewer = reviewer }, token); }
+        catch (CodexAppServerException error) when (error.Refused)
+        {
+            Log.Warning($"Codex kept its own approval setting for this chat ({error.Message}).");
+        }
+    }
+
     /// <summary>The chat (thread ID) to open at start, such as the one open when LiveAI last closed.</summary>
     public string RestoreChat { get; set; } = "";
     /// <summary>A saved chat was opened or created; the thread ID to reopen next time.</summary>
@@ -349,6 +367,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
             instructions = Instructions(prompt, tools);
         }
         if (projectId != null) parameters["projectId"] = projectId;
+        if (Reviewer is { } reviewer) parameters["approvalsReviewer"] = reviewer;
         if (_model.Length > 0) parameters["model"] = _model;
         if (instructions.Length > 0) parameters["developerInstructions"] = instructions;
         var thread = (await CallAsync("thread/start", parameters, token)).Prop("thread");
@@ -567,6 +586,8 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
                         Project: created.Project, IsManaged: created.IsManaged));
                 ChatOpened?.Invoke(threadId);
             }
+            // Without tools, Codex Desktop may have the chat. Then StartHereAsync does this if LiveAI runs the message.
+            if (_attached != null) await ApplyReviewerAsync(threadId, token);
         }
         catch (Exception error) when (error is not OperationCanceledException)
         {
@@ -782,7 +803,11 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
         // A preference may have changed since the last turn, including in a restored managed chat.
         if (_current?.IsManaged == true && OpeningPrompt is { } prompt)
             resume["developerInstructions"] = prompt.Trim();
-        if (_attached == null) await CallAsync("thread/resume", resume, token);
+        if (_attached == null)
+        {
+            await CallAsync("thread/resume", resume, token);
+            await ApplyReviewerAsync(threadId, token);
+        }
         JsonElement started;
         try { started = await CallAsync("thread/queue/start", new { threadId, queuedSubmissionId = submission }, token); }
         catch (CodexAppServerException error) when (error.Refused)

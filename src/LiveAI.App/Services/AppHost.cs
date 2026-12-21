@@ -92,6 +92,7 @@ public sealed class AppHost : IAsyncDisposable
     public void RefreshChatSettings()
     {
         Chat.OpeningPrompt = Settings.Instructions;
+        if (Chat is CodexAppServerBackend codex) codex.AutoReview = Settings.AutoReview;
         try
         {
             Workspace.SyncPrompt();

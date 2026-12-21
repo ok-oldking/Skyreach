@@ -288,7 +288,7 @@ public class CodexAppServerTests
             }
         });
         await using var chat = new CodexAppServerBackend(_ => Task.FromResult<ICodexAppServer>(server))
-            { EnablePresentation = true, RestoreChat = "t1" };
+            { EnablePresentation = true, RestoreChat = "t1", AutoReview = !audio };
         var opened = new TaskCompletionSource<ChatSession>(TaskCreationOptions.RunContinuationsAsynchronously);
         chat.SessionChanged += session => { if (session != null) opened.TrySetResult(session); };
         chat.Start();
@@ -313,6 +313,10 @@ public class CodexAppServerTests
         chat.RequestSend(new(session.Id, "Test", [], audio ? [1, 2, 3] : null));
         Assert.True(await done.Task.WaitAsync(Timeout));
         Assert.Single(server.Calls, c => c.Method == "thread/queue/add");
+        // Only LiveAI's own chats get its approval setting, before the task runs.
+        var reviewers = server.Calls.TakeWhile(c => c.Method != "thread/queue/start").Where(c => c.Method == "thread/settings/update");
+        if (managed) Assert.Equal(audio ? "user" : "auto_review", Assert.Single(reviewers).Params.Str("approvalsReviewer"));
+        else Assert.DoesNotContain(server.Calls, c => c.Method == "thread/settings/update");
         var configured = server.Calls.Where(c => c.Params.Prop("config").Prop("mcp_servers").ValueKind == JsonValueKind.Object);
         if (managed)
         {

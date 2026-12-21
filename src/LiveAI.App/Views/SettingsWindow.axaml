@@ -235,6 +235,17 @@
                            IsVisible="{Binding CodexSidebarError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" Text="{Binding CodexSidebarError}" />
               </StackPanel>
             </Border>
+            <Border Classes="card">
+              <Grid ColumnDefinitions="*,Auto">
+                <StackPanel Spacing="4">
+                  <TextBlock Classes="cardTitle" Text="{l:Tr 'Review commands automatically'}" />
+                  <TextBlock Classes="caption" TextWrapping="Wrap"
+                             Text="{l:Tr 'When a command in a LiveAI chat needs approval, a Codex reviewer checks its risk and allows or refuses it. It can make mistakes. When this is off, Codex Desktop asks you, and LiveAI refuses such commands in tasks it runs itself.'}" />
+                </StackPanel>
+                <ToggleSwitch Grid.Column="1" IsChecked="{Binding AutoReview}" OnContent="" OffContent=""
+                              VerticalAlignment="Center" AutomationProperties.Name="{l:Tr 'Review commands automatically'}" />
+              </Grid>
+            </Border>
           </StackPanel>
         </ScrollViewer>
         <ScrollViewer Classes="page">

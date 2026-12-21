@@ -154,6 +154,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         _loading = true;
         Language = Languages.FirstOrDefault(l => l.Value == S.Language) ?? Languages[0];
+        AutoReview = S.AutoReview;
         StartWithWindows = _host.Platform.Desktop.StartWithSystem;
         AutoHide = S.AutoHide;
         CloseAction = CloseActions.FirstOrDefault(c => c.Value == S.CloseAction) ?? CloseActions[0];
@@ -385,6 +386,14 @@ public sealed partial class SettingsViewModel : ObservableObject
         if (UseCodexVoice) _ = CodexVoices.RefreshAsync();
         LoadPrompt();
     }
+    [ObservableProperty] private bool _autoReview;
+    partial void OnAutoReviewChanged(bool value)
+    {
+        if (_loading) return;
+        Save(s => s.AutoReview = value);
+        _host.RefreshChatSettings();
+    }
+
     partial void OnStartWithWindowsChanged(bool value) { if (!_loading) _host.Platform.Desktop.StartWithSystem = value; }
     partial void OnAutoHideChanged(bool value) => Save(s => s.AutoHide = value);
     partial void OnCloseActionChanged(Choice? value) { if (value is not null) Save(s => s.CloseAction = value.Value); }

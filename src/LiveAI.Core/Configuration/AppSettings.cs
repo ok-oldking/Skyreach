@@ -38,6 +38,8 @@ public sealed class AppSettings
     /// <summary>Null follows the localized default. Empty explicitly disables instructions.</summary>
     public string? Prompt { get; set; }
     public bool LearnPreferences { get; set; } = true;
+    /// <summary>Codex's reviewer answers approval requests in LiveAI's chats instead of the user.</summary>
+    public bool AutoReview { get; set; } = true;
     public string[] LearnedPreferences { get; set; } = [];
     public ReviewedPreference[] ReviewedPreferences { get; set; } = [];
     public string[] PendingPreferences { get; set; } = [];
