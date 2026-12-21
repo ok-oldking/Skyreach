@@ -238,12 +238,12 @@
             <Border Classes="card">
               <Grid ColumnDefinitions="*,Auto">
                 <StackPanel Spacing="4">
-                  <TextBlock Classes="cardTitle" Text="{l:Tr 'Review commands automatically'}" />
+                  <TextBlock Classes="cardTitle" Text="{l:Tr 'Commands that need approval'}" />
                   <TextBlock Classes="caption" TextWrapping="Wrap"
-                             Text="{l:Tr 'When a command in a LiveAI chat needs approval, a Codex reviewer checks its risk and allows or refuses it. It can make mistakes. When this is off, Codex Desktop asks you, and LiveAI refuses such commands in tasks it runs itself.'}" />
+                             Text="{l:Tr 'Codex’s reviewer checks the risk of each command and can make mistakes. Approve everything gives Codex full access: any command runs on this PC without a check. If you choose to be asked, LiveAI refuses such commands in tasks it runs itself. A chat with full access keeps it until you change it in Codex Desktop.'}" />
                 </StackPanel>
-                <ToggleSwitch Grid.Column="1" IsChecked="{Binding AutoReview}" OnContent="" OffContent=""
-                              VerticalAlignment="Center" AutomationProperties.Name="{l:Tr 'Review commands automatically'}" />
+                <ComboBox Grid.Column="1" Width="200" Margin="12,0,0,0" ItemsSource="{Binding ApprovalChoices}" SelectedItem="{Binding Approvals}"
+                          VerticalAlignment="Center" AutomationProperties.Name="{l:Tr 'Commands that need approval'}" />
               </Grid>
             </Border>
           </StackPanel>

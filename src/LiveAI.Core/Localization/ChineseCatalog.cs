@@ -258,8 +258,11 @@ public static class ChineseCatalog
             "LiveAI 项目中的新对话会使用此提示词，包括在 Codex 桌面版中创建的对话。",
         ["Saving…"] = "正在保存…",
         ["Sync now"] = "立即同步",
-        ["Review commands automatically"] = "自动审查命令",
-        ["When a command in a LiveAI chat needs approval, a Codex reviewer checks its risk and allows or refuses it. It can make mistakes. When this is off, Codex Desktop asks you, and LiveAI refuses such commands in tasks it runs itself."] = "LiveAI 对话中的命令需要批准时，由 Codex 审查器评估风险并允许或拒绝。审查器可能出错。关闭后，Codex 桌面版会询问你；由 LiveAI 自己运行的任务则会拒绝此类命令。",
+        ["Commands that need approval"] = "需要批准的命令",
+        ["Let Codex review them"] = "由 Codex 审查",
+        ["Approve everything"] = "全部批准",
+        ["Ask me in Codex Desktop"] = "在 Codex 桌面版中询问我",
+        ["Codex’s reviewer checks the risk of each command and can make mistakes. Approve everything gives Codex full access: any command runs on this PC without a check. If you choose to be asked, LiveAI refuses such commands in tasks it runs itself. A chat with full access keeps it until you change it in Codex Desktop."] = "Codex 审查器会评估每条命令的风险，但可能出错。“全部批准”会给予 Codex 完全访问权限：任何命令都会不经检查直接在这台电脑上运行。如果选择询问你，由 LiveAI 自己运行的任务会拒绝此类命令。已有完全访问权限的对话会保留该权限，直到你在 Codex 桌面版中更改。",
         ["Learn preferences"] = "自动学习偏好",
         ["LiveAI learns from repeated requests or lasting preferences you state in managed chats. Turning this off pauses learning and stops applying preferences."] =
             "在自动管理的项目中，LiveAI 会记住你反复提出的要求和明确表达的长期偏好。关闭后将暂停学习和应用偏好。",

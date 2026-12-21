@@ -161,17 +161,22 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
     public string? OpeningPrompt { get; set; }
 
     /// <summary>
-    /// Who answers when a command in a LiveAI chat needs approval: Codex's own reviewer (true) or the user (false).
-    /// Null keeps what Codex is set to.
+    /// What happens when a command in a LiveAI chat needs approval: "review" (Codex's own reviewer decides), "ask" (the user)
+    /// or "all" (full access, so nothing needs approval). Null keeps what Codex is set to.
+    /// A chat that has full access keeps it: "review" and "ask" only choose who answers.
     /// </summary>
-    public bool? AutoReview { get; set; }
-    private string? Reviewer => AutoReview switch { true => "auto_review", false => "user", null => null };
+    public string? Approvals { get; set; }
+    private string? Reviewer => Approvals switch { "review" => "auto_review", "ask" => "user", _ => null };
 
     // Codex saves this with the chat, so it also applies when another app opens the chat later.
-    private async Task ApplyReviewerAsync(string threadId, CancellationToken token)
+    private async Task ApplyApprovalsAsync(string threadId, CancellationToken token)
     {
-        if (_current?.IsManaged != true || Reviewer is not { } reviewer) return;
-        try { await CallAsync("thread/settings/update", new { threadId, approvalsReviewer = reviewer }, token); }
+        if (_current?.IsManaged != true) return;
+        object? change = Approvals == "all"
+            ? new { threadId, approvalPolicy = "never", sandboxPolicy = new { type = "dangerFullAccess" } }
+            : Reviewer is { } reviewer ? new { threadId, approvalsReviewer = reviewer } : null;
+        if (change == null) return;
+        try { await CallAsync("thread/settings/update", change, token); }
         catch (CodexAppServerException error) when (error.Refused)
         {
             Log.Warning($"Codex kept its own approval setting for this chat ({error.Message}).");
@@ -369,6 +374,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
         }
         if (projectId != null) parameters["projectId"] = projectId;
         if (Reviewer is { } reviewer) parameters["approvalsReviewer"] = reviewer;
+        if (Approvals == "all") (parameters["approvalPolicy"], parameters["sandbox"]) = ("never", "danger-full-access");
         if (_model.Length > 0) parameters["model"] = _model;
         if (instructions.Length > 0) parameters["developerInstructions"] = instructions;
         var thread = (await CallAsync("thread/start", parameters, token)).Prop("thread");
@@ -588,7 +594,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
                 ChatOpened?.Invoke(threadId);
             }
             // Without tools, Codex Desktop may have the chat. Then StartHereAsync does this if LiveAI runs the message.
-            if (_attached != null) await ApplyReviewerAsync(threadId, token);
+            if (_attached != null) await ApplyApprovalsAsync(threadId, token);
         }
         catch (Exception error) when (error is not OperationCanceledException)
         {
@@ -867,7 +873,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
         if (_attached == null)
         {
             await CallAsync("thread/resume", resume, token);
-            await ApplyReviewerAsync(threadId, token);
+            await ApplyApprovalsAsync(threadId, token);
         }
         JsonElement started;
         try { started = await CallAsync("thread/queue/start", new { threadId, queuedSubmissionId = submission }, token); }

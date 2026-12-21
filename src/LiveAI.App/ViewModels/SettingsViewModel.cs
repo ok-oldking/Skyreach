@@ -75,6 +75,8 @@ public sealed partial class SettingsViewModel : ObservableObject
         [new("", T("Follow Windows")), new("en", "English"), new("zh", "简体中文")];
     public IReadOnlyList<Choice> CloseActions { get; } =
         [new("ask", T("Ask every time")), new("hide", T("Hide to tray")), new("quit", T("Quit LiveAI"))];
+    public IReadOnlyList<Choice> ApprovalChoices { get; } =
+        [new("review", T("Let Codex review them")), new("all", T("Approve everything")), new("ask", T("Ask me in Codex Desktop"))];
     public IReadOnlyList<Choice> PetIdleModes { get; } =
         [new("always", T("Always animate")), new("timed", T("Animate for a while, then rest")), new("never", T("Stay still"))];
 
@@ -154,7 +156,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         _loading = true;
         Language = Languages.FirstOrDefault(l => l.Value == S.Language) ?? Languages[0];
-        AutoReview = S.AutoReview;
+        Approvals = ApprovalChoices.FirstOrDefault(c => c.Value == S.Approvals) ?? ApprovalChoices[0];
         StartWithWindows = _host.Platform.Desktop.StartWithSystem;
         AutoHide = S.AutoHide;
         CloseAction = CloseActions.FirstOrDefault(c => c.Value == S.CloseAction) ?? CloseActions[0];
@@ -386,11 +388,11 @@ public sealed partial class SettingsViewModel : ObservableObject
         if (UseCodexVoice) _ = CodexVoices.RefreshAsync();
         LoadPrompt();
     }
-    [ObservableProperty] private bool _autoReview;
-    partial void OnAutoReviewChanged(bool value)
+    [ObservableProperty] private Choice? _approvals;
+    partial void OnApprovalsChanged(Choice? value)
     {
-        if (_loading) return;
-        Save(s => s.AutoReview = value);
+        if (_loading || value is null) return;
+        Save(s => s.Approvals = value.Value);
         _host.RefreshChatSettings();
     }
 

@@ -137,8 +137,10 @@ interrupted while the chat is open in Codex Desktop, Desktop pauses the chat, an
 **Resume** there.
 
 When a command in a LiveAI chat needs approval, a Codex reviewer checks its risk and allows or refuses it, so a task
-does not wait for you. It can make mistakes. Turn it off with **Settings → Chat → Review commands automatically**:
-Codex Desktop then asks you, and LiveAI refuses such commands in tasks it runs itself. A chat that is already open in
+does not wait for you. It can make mistakes. Change it with **Settings → Chat → Commands that need approval**.
+**Ask me in Codex Desktop** makes LiveAI refuse such commands in tasks it runs itself. **Approve everything** gives
+Codex full access: any command runs on your PC without a check. A chat with full access keeps it until you change it
+in Codex Desktop. A chat that is already open in
 Codex Desktop keeps its own setting until LiveAI runs a message in it.
 
 LiveAI cannot see approval requests in Codex Desktop. When a task there shows no progress for 30 seconds, LiveAI says
