@@ -11,6 +11,7 @@ using LiveAI.Core.Platform;
 using LiveAI.Platform.Windows;
 using LiveAI.Core.Voice;
 using NAudio.Wave;
+using Avalonia.Themes.Fluent2;
 using SkiaSharp;
 
 namespace LiveAI.App.Tests;
@@ -107,6 +108,108 @@ public class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) : IClass
         Assert.True(revealed);
         Assert.Equal("Codex Read Aloud needs a text reply.", vm.Status);
         Assert.False(vm.IsReading);
+    });
+
+    private sealed class PacedReader : ICodexReadAloud
+    {
+        public Action<string, double> Progress = null!;
+        public readonly TaskCompletionSource Reading = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public string? Read(CodexReadTarget target, Action started, CancellationToken cancel) => throw new NotSupportedException();
+        public string? ReadLines(System.Threading.Channels.ChannelReader<string> lines, Task<CodexReadTarget> reply, Action started,
+            Action<string, double> progress, CancellationToken cancel)
+        {
+            Progress = progress;
+            started();
+            Reading.SetResult();
+            cancel.WaitHandle.WaitOne(TimeSpan.FromSeconds(10));
+            return null;
+        }
+    }
+
+    [Fact]
+    public Task SubtitlesRevealTheWordsBeingHeardAndThePanelFitsThem() => Run(async (host, vm, _) =>
+    {
+        host.Settings.PlayingBackend = "codex";
+        host.ApplyVoiceSettings();
+        var reader = new PacedReader();
+        host.Voice.SetSynthesizer(null, reader);
+        var styles = Avalonia.Application.Current!.Styles;
+        var existing = styles.Count;
+        styles.Add(new Fluent2Theme());
+        styles.Add(new Avalonia.Markup.Xaml.Styling.StyleInclude((Uri?)null) { Source = new Uri("avares://LiveAI/Styles/Theme.axaml") });
+        // Keep the real mouse out of the test.
+        var window = new LiveAI.App.Views.OverlayWindow(host, vm) { KeepPosition = true };
+        window.Show();
+        try
+        {
+            vm.IsExpanded = false;
+            var text = string.Join(" ", Enumerable.Range(1, 40).Select(i => $"This is spoken sentence number {i}."));
+            var subtitle = Avalonia.Controls.NameScopeExtensions.Find<Avalonia.Controls.ScrollViewer>(window, "Subtitle")!;
+            var panel = Avalonia.Controls.NameScopeExtensions.Find<Avalonia.Controls.Border>(window, "Panel")!;
+            static Task Render() => Task.Delay(200);
+            vm.Prompt = "How do I beat this boss?";
+            await Render();
+            vm.ReplyText = "I'll check.";
+            await Render();
+            Assert.InRange(panel.Bounds.Width, 60, 250);
+            Assert.InRange(panel.Bounds.Height, 30, 70);
+
+            host.Voice.ReadCodexLine(text, answer: true);
+            await reader.Reading.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            reader.Progress(text, 12.0 / text.Length);
+            await Render();
+            Assert.Equal("This is spoken", vm.Caption);
+            Assert.InRange(panel.Bounds.Width, 60, 250);
+            Assert.Equal(0, subtitle.Offset.Y);
+
+            var offsets = new List<double>();
+            foreach (var fraction in new[] { 0.3, 0.6 })
+            {
+                reader.Progress(text, fraction);
+                await Render();
+                Assert.StartsWith(vm.Caption, text);
+                offsets.Add(subtitle.Offset.Y);
+                Assert.Equal(subtitle.Extent.Height - subtitle.Viewport.Height, subtitle.Offset.Y, 1);
+            }
+            Assert.True(offsets[0] > 0 && offsets[1] > offsets[0], string.Join(", ", offsets));
+
+            // Desktop cannot report a position, so its text must not stay hidden.
+            reader.Progress("第一句。第二句。", double.NaN);
+            await Render();
+            Assert.Equal("第一句。第二句。", vm.Caption);
+            vm.IsExpanded = true;
+            await Render();
+            Assert.True(panel.Bounds.Width > 500);
+        }
+        finally
+        {
+            host.Voice.Stop();
+            window.Close();
+            while (styles.Count > existing) styles.RemoveAt(styles.Count - 1);
+        }
+    });
+
+    [Theory]
+    [InlineData("Turn left, then stop.", 0, "")]
+    [InlineData("Turn left, then stop.", 4, "Turn")]
+    [InlineData("Turn left, then stop.", 7, "Turn left,")]
+    [InlineData("Say \"yes\" now", 3, "Say")]
+    [InlineData("先去桥边，然后停下。", 3, "先去桥")]
+    [InlineData("先去桥边，然后停下。", 4, "先去桥边，")]
+    [InlineData("Done.", 99, "Done.")]
+    public void SubtitlesNeverShowPartOfAWord(string text, int heard, string expected) =>
+        Assert.Equal(expected, OverlayViewModel.SpokenPart(text, heard));
+
+    [Fact]
+    public Task StopShowsTextThatWasWaitingForTheVoice() => Run(async (host, vm, _) =>
+    {
+        vm.ReplyText = "Answer.";
+        vm.AwaitingVoice = true;
+        Assert.Equal("", vm.Caption);
+        host.Voice.Stop();
+        vm.StopCommand.Execute(null);
+        Assert.Equal("Answer.", vm.Caption);
+        await Task.CompletedTask;
     });
 
     [Theory]

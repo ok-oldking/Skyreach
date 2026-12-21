@@ -74,8 +74,8 @@ public partial class OverlayWindow : Window
             if (e.PropertyName is nameof(OverlayViewModel.ModelState) or nameof(OverlayViewModel.ModelLoadError)) BuildModelMenu();
             else if (e.PropertyName == nameof(OverlayViewModel.ComposerHint)) UpdateKeycaps();
             else if (e.PropertyName == nameof(OverlayViewModel.IsReplyPending) && vm.IsReplyPending) Transcript.ClearSelection();
-            else if (e.PropertyName == nameof(OverlayViewModel.ReplyText)) { ScrollReplyToEnd(); FollowVoice(); }
-            else if (e.PropertyName is nameof(OverlayViewModel.ReadingProgress) or nameof(OverlayViewModel.IsReading))
+            else if (e.PropertyName == nameof(OverlayViewModel.ReplyText)) ScrollReplyToEnd();
+            else if (e.PropertyName == nameof(OverlayViewModel.Caption))
                 FollowVoice();
         };
         Pet.CursorPosition = () => _host.Platform.Desktop.TryGetCursorPosition(out var x, out var y) ? (x, y) : null;
@@ -307,27 +307,15 @@ public partial class OverlayWindow : Window
         return Math.Max(200, room - 228);
     }
 
-    /// <summary>In the small view, show the rows being read aloud, or the latest rows while it streams.</summary>
+    /// <summary>In the small view, show the latest rows: the words being heard, or the reply while it streams.</summary>
     private void FollowVoice()
     {
         if (!_vm.IsSmallView) return;
         Dispatcher.UIThread.Post(() =>
         {
-            var lines = SubtitleText.TextLayout.TextLines;
-            if (lines.Count == 0) return;
-            var bottom = Math.Max(0, Subtitle.Extent.Height - Subtitle.Viewport.Height);
-            if (!_vm.IsReading) { Subtitle.Offset = new Vector(0, bottom); return; }
-            // Spread the progress over the lines by length, short lines counting a little more.
-            var weights = lines.Select(line => Math.Max(line.Length, 12)).ToList();
-            var target = _vm.ReadingProgress * weights.Sum();
-            var index = 0;
-            for (double sum = 0; index < weights.Count - 1; index++)
-            {
-                sum += weights[index];
-                if (target < sum) break;
-            }
-            var top = lines.Take(index).Sum(line => line.Height);
-            Subtitle.Offset = new Vector(0, Math.Min(top, bottom));
+            // Without a position, start at the beginning. Otherwise the text ends at the word being heard.
+            var fromStart = _vm.IsReading && _vm.SpokenText.Length > 0 && _vm.SpokenCharacters == null;
+            Subtitle.Offset = new Vector(0, fromStart ? 0 : Math.Max(0, Subtitle.Extent.Height - Subtitle.Viewport.Height));
         }, DispatcherPriority.Background);
     }
 

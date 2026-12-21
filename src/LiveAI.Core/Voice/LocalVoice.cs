@@ -28,10 +28,15 @@ public interface ICodexReadAloud
 
     /// <summary>
     /// Read lines as they arrive, until the channel completes. <paramref name="reply"/> finishes with the turn,
-    /// for a reader that needs the whole reply.
+    /// for a reader that needs the whole reply. <paramref name="progress"/> gets the text being read and how much
+    /// of it was heard. That is NaN from Desktop, which does not report its position.
     /// </summary>
-    string? ReadLines(ChannelReader<string> lines, Task<CodexReadTarget> reply, Action started, CancellationToken cancel) =>
-        Read(reply.WaitAsync(cancel).GetAwaiter().GetResult(), started, cancel);
+    string? ReadLines(ChannelReader<string> lines, Task<CodexReadTarget> reply, Action started,
+        Action<string, double> progress, CancellationToken cancel)
+    {
+        var target = reply.WaitAsync(cancel).GetAwaiter().GetResult();
+        return Read(target, () => { started(); progress(target.Reply, double.NaN); }, cancel);
+    }
 
     /// <summary>A reply is coming. Connect in the background so it can be read sooner.</summary>
     void Prepare() { }
@@ -225,7 +230,6 @@ public sealed class LocalVoice : IDisposable
         public void AddLine(string line, bool answer)
         {
             _hasAnswer |= answer;
-            _fullText = (_fullText + " " + line).Trim();
             Enqueue(line);
         }
 
@@ -298,7 +302,10 @@ public sealed class LocalVoice : IDisposable
             {
                 if (ct.IsCancellationRequested) return;
                 _owner.Started?.Invoke("Codex Read Aloud");
-                _owner.Progress?.Invoke(target?.Reply ?? _fullText, 0);
+            }
+            void Progress(string text, double fraction)
+            {
+                if (!ct.IsCancellationRequested) _owner.Progress?.Invoke(text, Math.Min(fraction, 0.99));
             }
 
             string? error;
@@ -307,13 +314,16 @@ public sealed class LocalVoice : IDisposable
                 ct.ThrowIfCancellationRequested();
                 if (target == null)
                     error = desktop == null ? "Open this chat in Codex Desktop to use Read Aloud."
-                        : desktop.ReadLines(_sentences.Reader, _reply.Task, Started, ct);
+                        : desktop.ReadLines(_sentences.Reader, _reply.Task, Started, Progress, ct);
                 else if (string.IsNullOrWhiteSpace(target.Reply))
                     error = "Codex Read Aloud needs a text reply.";
                 else if (desktop == null || string.IsNullOrWhiteSpace(target.ThreadId))
                     error = "Open this chat in Codex Desktop to use Read Aloud.";
                 else
-                    error = desktop.Read(target, Started, ct);
+                {
+                    EndLines(target);
+                    error = desktop.ReadLines(_sentences.Reader, _reply.Task, Started, Progress, ct);
+                }
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
             catch (Exception ex)
@@ -346,8 +356,10 @@ public sealed class LocalVoice : IDisposable
             }
 
             // Seconds of audio written and characters they cover, to report progress by playback.
-            var marks = new List<(double Seconds, int Characters)>();
+            var marks = new List<(double Seconds, int Characters)> { (0, 0) };
             double writtenSeconds = 0;
+            var sentenceEnd = 0;
+            var charactersPerSecond = 0.0;
             using var progressStop = new CancellationTokenSource();
             Task? progressLoop = null;
             (bool Success, string Message) result = (false, "Playback stopped");
@@ -358,6 +370,15 @@ public sealed class LocalVoice : IDisposable
                 await foreach (var sentence in reader.ReadAllAsync(ct))
                 {
                     ct.ThrowIfCancellationRequested();
+                    lock (marks)
+                    {
+                        // Whitespace between sentences is not part of them.
+                        var from = _fullText.IndexOf(sentence, Math.Min(sentenceEnd, _fullText.Length), StringComparison.Ordinal);
+                        sentenceEnd = (from < 0 ? sentenceEnd : from) + sentence.Length;
+                        // Local voices do not report words, so estimate them within each sentence.
+                        charactersPerSecond = marks[^1].Seconds > 0 ? marks[^1].Characters / marks[^1].Seconds
+                            : sentence.Any(c => c >= 0x2E80) ? 4.5 : 14;
+                    }
                     await foreach (var chunk in _server.SynthesizeAsync(sentence, ct))
                     {
                         ct.ThrowIfCancellationRequested();
@@ -373,16 +394,12 @@ public sealed class LocalVoice : IDisposable
                             _owner.Started?.Invoke($"Playing with {_server.Device}…");
                             progressLoop = Task.Run(async () =>
                             {
-                                using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(120));
+                                var characters = 0;
+                                using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(50));
                                 while (await timer.WaitForNextTickAsync(progressStop.Token))
                                 {
                                     if (ct.IsCancellationRequested) break;
-                                    int characters;
-                                    lock (marks)
-                                    {
-                                        var played = playing.PlayedSeconds;
-                                        characters = marks.LastOrDefault(m => m.Seconds <= played).Characters;
-                                    }
+                                    lock (marks) characters = Math.Max(characters, Heard(playing.PlayedSeconds));
                                     _owner.Progress?.Invoke(_fullText, Math.Min(characters / (double)Math.Max(1, _fullText.Length), 0.99));
                                 }
                             }, CancellationToken.None);
@@ -395,7 +412,7 @@ public sealed class LocalVoice : IDisposable
                         writtenSeconds += chunk.Length / (double)stream.SampleRate;
                     }
                     _spokenCharacters += sentence.Length;
-                    lock (marks) marks.Add((writtenSeconds, _spokenCharacters));
+                    lock (marks) marks.Add((writtenSeconds, sentenceEnd));
                 }
                 ct.ThrowIfCancellationRequested();
                 if (stream is not null) await stream.DrainAsync(ct);
@@ -429,6 +446,15 @@ public sealed class LocalVoice : IDisposable
             if (result.Success) _owner.Progress?.Invoke(_fullText, 1);
             Log.Info($"{result.Message} characters={_spokenCharacters}");
             Finish(result.Success, result.Message);
+
+            int Heard(double played)
+            {
+                var next = marks.FindIndex(m => m.Seconds > played);
+                if (next < 0) // This sentence is still being synthesized, so its length is unknown.
+                    return Math.Min(sentenceEnd, marks[^1].Characters + (int)((played - marks[^1].Seconds) * charactersPerSecond));
+                var (start, end) = (marks[Math.Max(0, next - 1)], marks[next]);
+                return start.Characters + (int)((end.Characters - start.Characters) * (played - start.Seconds) / (end.Seconds - start.Seconds));
+            }
         }
 
         private void Finish(bool success, string message)

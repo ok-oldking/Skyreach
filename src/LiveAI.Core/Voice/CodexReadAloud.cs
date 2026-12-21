@@ -17,6 +17,8 @@ public sealed class CodexReadAloud : ICodexReadAloud, IDisposable
     internal static TimeSpan RetryAfter = TimeSpan.FromMinutes(5);
     // The voice arrives in real time. A short lead hides uneven delivery.
     private const double LeadSeconds = 0.2;
+    // The transcript of a word arrives this long before its audio. Measured with Codex 0.179.
+    private const double WordsAhead = 0.4;
     internal static int LongestPassage = 1200;
 
     private readonly Func<CancellationToken, Task<CodexSpeech>> _start;
@@ -105,17 +107,18 @@ public sealed class CodexReadAloud : ICodexReadAloud, IDisposable
         var passages = Channel.CreateUnbounded<string>();
         foreach (var passage in Passages(target.Reply)) passages.Writer.TryWrite(passage);
         passages.Writer.Complete();
-        return ReadLines(passages.Reader, Task.FromResult(target), started, cancel);
+        return ReadLines(passages.Reader, Task.FromResult(target), started, (_, _) => { }, cancel);
     }
 
-    public string? ReadLines(ChannelReader<string> lines, Task<CodexReadTarget> reply, Action started, CancellationToken cancel)
+    public string? ReadLines(ChannelReader<string> lines, Task<CodexReadTarget> reply, Action started,
+        Action<string, double> progress, CancellationToken cancel)
     {
         if (Take() is { } session)
         {
             var playing = false;
             try
             {
-                SpeakAsync(session, lines, () => { playing = true; started(); }, cancel).GetAwaiter().GetResult();
+                SpeakAsync(session, lines, () => { playing = true; started(); }, progress, cancel).GetAwaiter().GetResult();
                 return null;
             }
             catch (OperationCanceledException) when (cancel.IsCancellationRequested) { throw; }
@@ -131,17 +134,24 @@ public sealed class CodexReadAloud : ICodexReadAloud, IDisposable
         }
         cancel.ThrowIfCancellationRequested();
         // Desktop can only read a finished reply.
-        var target = reply.WaitAsync(cancel).GetAwaiter().GetResult();
-        return _fallback == null ? "Codex Read Aloud could not play this reply." : _fallback.Read(target, started, cancel);
+        reply.WaitAsync(cancel).GetAwaiter().GetResult();
+        return _fallback == null ? "Codex Read Aloud could not play this reply." : _fallback.ReadLines(lines, reply, started, progress, cancel);
     }
 
-    private async Task SpeakAsync(Prepared session, ChannelReader<string> lines, Action started, CancellationToken cancel)
+    private async Task SpeakAsync(Prepared session, ChannelReader<string> lines, Action started,
+        Action<string, double> progress, CancellationToken cancel)
     {
         var speech = await session.Speech.WaitAsync(cancel);
         Prepared? reopened = null;
         IAudioStream? stream = null;
         var gate = new Lock();
         var lead = new List<float>();
+        // How far the text has been spoken after each moment of audio, so the subtitles follow what is heard.
+        var text = "";
+        long received = 0;
+        var marks = new Queue<(double Seconds, int Characters)>();
+        using var finished = new CancellationTokenSource();
+        var following = Task.Run(FollowAsync);
         void Flush()
         {
             if (lead.Count == 0) return;
@@ -160,6 +170,14 @@ public sealed class CodexReadAloud : ICodexReadAloud, IDisposable
                     reopened = new Prepared(_start).Start();
                     speech = await reopened.Speech.WaitAsync(cancel);
                 }
+                int start;
+                lock (gate)
+                {
+                    if (text.Length > 0) text += " ";
+                    start = text.Length;
+                    text += passage;
+                }
+                var position = new SpokenPosition(passage);
                 await speech.SpeakAsync(passage, samples =>
                 {
                     lock (gate)
@@ -170,19 +188,56 @@ public sealed class CodexReadAloud : ICodexReadAloud, IDisposable
                             stream = _output.Open(RtcAudioCall.SampleRate);
                             started();
                         }
+                        received += samples.Length;
                         lead.AddRange(samples);
                         // Rebuild the lead whenever playback has caught up, such as between passages.
                         if (stream.BufferedSeconds > 0 || lead.Count >= LeadSeconds * RtcAudioCall.SampleRate) Flush();
                     }
+                }, words =>
+                {
+                    lock (gate)
+                    {
+                        position.Advance(words);
+                        marks.Enqueue((received / (double)RtcAudioCall.SampleRate + WordsAhead, start + position.Characters));
+                    }
                 }, cancel);
-                lock (gate) Flush();
+                lock (gate)
+                {
+                    Flush();
+                    marks.Enqueue((received / (double)RtcAudioCall.SampleRate, start + passage.Length));
+                }
             }
             if (stream != null) await stream.DrainAsync(cancel);
         }
         finally
         {
+            // No progress may arrive after the reader reports the end.
+            finished.Cancel();
+            await following;
             stream?.Dispose();
             reopened?.Close();
+        }
+
+        async Task FollowAsync()
+        {
+            (string, int) shown = ("", 0);
+            var characters = 0;
+            while (!finished.IsCancellationRequested)
+            {
+                string current;
+                lock (gate)
+                {
+                    current = text;
+                    if (stream != null)
+                        while (marks.TryPeek(out var mark) && mark.Seconds <= stream.PlayedSeconds) characters = Math.Max(characters, marks.Dequeue().Characters);
+                }
+                if (stream != null && !cancel.IsCancellationRequested && shown != (current, characters))
+                {
+                    shown = (current, characters);
+                    progress(current, characters / (double)Math.Max(1, current.Length));
+                }
+                await Task.Delay(50, finished.Token).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            }
         }
 
         // Codex can work for a while between lines. Do not keep the session open for that.

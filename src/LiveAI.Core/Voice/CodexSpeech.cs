@@ -106,11 +106,14 @@ internal sealed class CodexSpeech : IDisposable
         await _call.ConnectAsync(await _answer.Task.WaitAsync(token), token);
     }
 
-    /// <summary>Speaks the text and passes on its audio as it arrives. Returns after the last sound.</summary>
-    public async Task SpeakAsync(string text, Action<float[]> audio, CancellationToken cancel)
+    /// <summary>
+    /// Speaks the text and passes on its audio as it arrives. Returns after the last sound. <paramref name="said"/>
+    /// gets the words as they are spoken, about 0.4 seconds ahead of their audio.
+    /// </summary>
+    public async Task SpeakAsync(string text, Action<float[]> audio, Action<string> said, CancellationToken cancel)
     {
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancel, _closed.Token);
-        var reading = new Reading(text, audio);
+        var reading = new Reading(text, audio, said);
         lock (_gate) _reading = reading;
         try
         {
@@ -175,7 +178,12 @@ internal sealed class CodexSpeech : IDisposable
                 _answer.TrySetResult(data.Str("sdp"));
                 break;
             case "thread/realtime/transcript/delta" when data.Str("role") == "assistant":
-                lock (_gate) _reading?.Check(data.Str("delta"));
+                lock (_gate)
+                {
+                    if (_reading == null) break;
+                    _reading.Check(data.Str("delta"));
+                    _reading.Said(data.Str("delta"));
+                }
                 break;
             case "thread/realtime/transcript/done" when data.Str("role") == "assistant":
                 // A blank transcript can arrive just as the speech begins.
@@ -229,11 +237,12 @@ internal sealed class CodexSpeech : IDisposable
             || expected.Contains(said[..Math.Min(start, said.Length)], StringComparison.Ordinal);
     }
 
-    private sealed class Reading(string text, Action<float[]> audio)
+    private sealed class Reading(string text, Action<float[]> audio, Action<string> said)
     {
         private const int LeadIn = 15; // 300 ms of 20 ms frames.
         private readonly List<float[]> _held = [];
         private string _spoken = "";
+        public Action<string> Said => said;
         public bool Heard;
         public bool? Matches;
         public string Transcript = "";

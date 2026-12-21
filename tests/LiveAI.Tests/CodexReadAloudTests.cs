@@ -74,7 +74,8 @@ public class CodexReadAloudTests
         public IAudioStream Open(int sampleRate) { Assert.Equal(48000, sampleRate); return this; }
         public void Write(ReadOnlySpan<float> samples) => Written.AddRange(samples);
         public double BufferedSeconds => 0;
-        public double PlayedSeconds => 0;
+        public double Played;
+        public double PlayedSeconds => Played;
         public Task DrainAsync(CancellationToken cancellationToken) => Task.CompletedTask;
         public void Abort() => Aborted = true;
         public void Dispose() { }
@@ -94,6 +95,8 @@ public class CodexReadAloudTests
         public readonly List<Call> Calls = [];
         public readonly CodexReadAloud Reader;
         public int Started;
+        public readonly List<(string Text, double Fraction)> Heard = [];
+        public void Progress(string text, double fraction) { lock (Heard) Heard.Add((text, fraction)); }
         public Setup(Action<Server, Call, string> speak, Exception? connect = null) => Reader = new CodexReadAloud(_ =>
         {
             var call = new Call();
@@ -239,7 +242,7 @@ public class CodexReadAloudTests
         var lines = Channel.CreateUnbounded<string>();
         var reply = new TaskCompletionSource<CodexReadTarget>();
         lines.Writer.TryWrite(Target.Reply);
-        var reading = Task.Run(() => setup.Reader.ReadLines(lines.Reader, reply.Task, () => setup.Started++, default));
+        var reading = Task.Run(() => setup.Reader.ReadLines(lines.Reader, reply.Task, () => setup.Started++, setup.Progress, default));
         Assert.True(await spoken.WaitAsync(Limit));
         Assert.False(reading.IsCompleted);
         lines.Writer.TryWrite(Target.Reply); lines.Writer.TryWrite("Second."); lines.Writer.TryWrite("Third.");
@@ -263,7 +266,7 @@ public class CodexReadAloudTests
             var setup = new Setup(SpeakAll);
             var lines = Channel.CreateUnbounded<string>();
             lines.Writer.TryWrite(Target.Reply);
-            var reading = Task.Run(() => setup.Reader.ReadLines(lines.Reader, Task.FromResult(Target), () => setup.Started++, default));
+            var reading = Task.Run(() => setup.Reader.ReadLines(lines.Reader, Task.FromResult(Target), () => setup.Started++, setup.Progress, default));
             using var limit = new CancellationTokenSource(Limit);
             while (setup.Servers.Count == 0) await Task.Delay(10, limit.Token);
             await setup.Servers[0].Disposed.Task.WaitAsync(Limit);
@@ -283,12 +286,54 @@ public class CodexReadAloudTests
         var lines = Channel.CreateUnbounded<string>();
         lines.Writer.TryWrite("I'll check.");
         var reply = new TaskCompletionSource<CodexReadTarget>();
-        var reading = Task.Run(() => setup.Reader.ReadLines(lines.Reader, reply.Task, () => setup.Started++, default));
+        var reading = Task.Run(() => setup.Reader.ReadLines(lines.Reader, reply.Task, () => setup.Started++, setup.Progress, default));
         await Task.Delay(200);
         Assert.Equal((false, 0), (reading.IsCompleted, setup.Desktop.Reads));
         reply.SetResult(Target);
         Assert.Null(await reading.WaitAsync(Limit));
         Assert.Equal(1, setup.Desktop.Reads);
+    }
+
+    [Fact]
+    public async Task ProgressFollowsTheWordsThatWereHeardNotTheOnesReceived()
+    {
+        var more = new TaskCompletionSource();
+        var setup = new Setup((server, call, _) =>
+        {
+            void Say(string words) => server.Notify("thread/realtime/transcript/delta", new { threadId = "voice", role = "assistant", delta = words });
+            Say("Turn left.");
+            for (var i = 0; i < 50; i++) call.Play(0.5f);
+            Say(" Then");
+            for (var i = 0; i < 50; i++) call.Play(0.5f);
+            more.Task.Wait(Limit);
+            server.Notify("thread/realtime/transcript/done", new { threadId = "voice", role = "assistant", text = Target.Reply });
+        });
+        var lines = Channel.CreateUnbounded<string>();
+        lines.Writer.TryWrite(Target.Reply);
+        lines.Writer.Complete();
+        var reading = Task.Run(() => setup.Reader.ReadLines(lines.Reader, Task.FromResult(Target), () => setup.Started++, setup.Progress, default));
+        using var limit = new CancellationTokenSource(Limit);
+        while (setup.Output.Written.Count < 100 * 960) await Task.Delay(10, limit.Token);
+        await Task.Delay(250);
+        lock (setup.Heard) Assert.All(setup.Heard, h => Assert.Equal((Target.Reply, 0.0), h));
+        setup.Output.Played = 1.5;
+        while (true) { lock (setup.Heard) if (setup.Heard[^1].Fraction > 0) break; await Task.Delay(10, limit.Token); }
+        lock (setup.Heard) Assert.Equal("Turn left. Then".Length / (double)Target.Reply.Length, setup.Heard[^1].Fraction, 3);
+        more.SetResult();
+        Assert.Null(await reading.WaitAsync(Limit));
+    }
+
+    [Theory]
+    [InlineData("Turn left. Then stop.", "Turn| left|.| Then", "Turn left. Then")]
+    [InlineData("先去桥边，然后停下。", "先去|桥边,|然后", "先去桥边，然后")]
+    [InlineData("At 7:45 the gate opens.", "At| seven| forty|-five| the| gate", "At 7:45 the gate")]
+    [InlineData("Use `Ctrl+C` to copy.", "Use| control| C| to", "Use `Ctrl+C` to")]
+    [InlineData("Wait for the guard.", "Hello", "")]
+    public void ThePositionSurvivesNumbersAndSymbolsSpokenAsWords(string text, string words, string expected)
+    {
+        var position = new SpokenPosition(text);
+        foreach (var word in words.Split('|')) position.Advance(word);
+        Assert.Equal(expected, text[..position.Characters]);
     }
 
     [Fact]

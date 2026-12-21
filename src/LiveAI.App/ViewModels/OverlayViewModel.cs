@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Collections.ObjectModel;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -146,7 +147,48 @@ public sealed partial class OverlayViewModel : ObservableObject
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(Caption), nameof(HasReplyText))] private string _replyText = "";
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(Caption), nameof(HasReplyText))] private string _spokenText = "";
     [ObservableProperty] private string _chatNotice = "";
-    public string Caption => IsReading && SpokenText.Length > 0 ? SpokenText : ReplyText;
+    /// <summary>
+    /// The small view's text. While a voice reads, only the words heard so far. They stay until the next reply,
+    /// so the text does not change under the reader when the voice ends.
+    /// </summary>
+    public string Caption =>
+        AwaitingVoice ? ""
+        : (!IsReading && !KeepSpokenText) || SpokenText.Length == 0 ? ReplyText
+        : IsReading && SpokenCharacters is { } heard ? SpokenPart(SpokenText, heard)
+        : SpokenText;
+
+    /// <summary>How much of <see cref="SpokenText"/> was heard, or null when the voice does not report it.</summary>
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(Caption), nameof(HasReplyText))] private int? _spokenCharacters;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(Caption), nameof(HasReplyText))] private bool _keepSpokenText;
+    /// <summary>
+    /// Text arrives a moment before its voice. Hold it back briefly, or it would appear, vanish and then be
+    /// revealed word by word. A slow or missing voice must not hide the reply for long.
+    /// </summary>
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(Caption), nameof(HasReplyText))] private bool _awaitingVoice;
+    internal static TimeSpan VoiceWait = TimeSpan.FromSeconds(3);
+    private bool _awaitedVoice;
+
+    private void AwaitVoice()
+    {
+        if (_awaitedVoice || IsReading || (!_readCodexReply && !_readLocalReply)) return;
+        _awaitedVoice = AwaitingVoice = true;
+        var reply = _replyNumber;
+        DispatcherTimer.RunOnce(() => { if (reply == _replyNumber) AwaitingVoice = false; }, VoiceWait);
+    }
+    private int _replyNumber;
+
+    /// <summary>The beginning of the text, up to the end of the word and punctuation at this position.</summary>
+    internal static string SpokenPart(string text, int characters)
+    {
+        var end = Math.Clamp(characters, 0, text.Length);
+        if (end == 0) return "";
+        // Chinese and Japanese have no spaces, so each character counts as a word.
+        while (end < text.Length && char.IsLetterOrDigit(text[end]) && text[end] < 0x2E80
+            && char.IsLetterOrDigit(text[end - 1]) && text[end - 1] < 0x2E80) end++;
+        while (end < text.Length && char.IsPunctuation(text[end])
+            && char.GetUnicodeCategory(text[end]) is not (UnicodeCategory.OpenPunctuation or UnicodeCategory.InitialQuotePunctuation)) end++;
+        return text[..end];
+    }
 
     [RelayCommand]
     private void DismissNotice() => ChatNotice = "";
@@ -157,7 +199,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsBusy), nameof(ShowStop), nameof(Caption), nameof(HasReplyText))] private bool _isReading;
     [ObservableProperty] private double _readingProgress;
     [ObservableProperty] [NotifyCanExecuteChangedFor(nameof(SendCommand))]
-    [NotifyPropertyChangedFor(nameof(IsListening), nameof(IsDictating), nameof(ShowStop), nameof(ComposerHint), nameof(ShowComposer))]
+    [NotifyPropertyChangedFor(nameof(IsListening), nameof(IsDictating), nameof(ShowStop), nameof(ComposerHint), nameof(ShowComposer), nameof(FitsText))]
     private DictationPhase _dictation;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasAttachments), nameof(AttachmentLabel))] private int _attachedCount;
     [ObservableProperty] private string _modelLabel = "";
@@ -170,15 +212,18 @@ public sealed partial class OverlayViewModel : ObservableObject
     // The overlay has three views, chosen by where the mouse is (see OverlayWindow):
     // only the pet; the small view (a few subtitle rows of the reply); the full view
     // (header, whole conversation and composer).
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsSmallView), nameof(ShowComposer))] private bool _isExpanded;
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsSmallView))] private bool _isContentVisible = true;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsSmallView), nameof(ShowComposer), nameof(FitsText))] private bool _isExpanded;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsSmallView), nameof(FitsText))] private bool _isContentVisible = true;
     [ObservableProperty] private double _replyMaxHeight = 520;
     /// <summary>The full view's conversation height chosen with the top edge; NaN fits the content.</summary>
     [ObservableProperty] private double _replyHeight = double.NaN;
 
     public bool IsSmallView => IsContentVisible && !IsExpanded;
     public bool ShowComposer => IsExpanded || IsDictating;
-    public const double SubtitleLineHeight = 22;
+    /// <summary>The small view only covers its text. The composer needs the full width.</summary>
+    public bool FitsText => IsSmallView && !ShowComposer;
+    public const double SubtitleFontSize = 20;
+    public const double SubtitleLineHeight = 30;
     /// <summary>The small view shows three rows of the reply, as many as fit beside the pet.</summary>
     public const int SubtitleRows = 3;
     // A little extra so the third row is never cut by rounding.
@@ -364,13 +409,13 @@ public sealed partial class OverlayViewModel : ObservableObject
         {
             if (_stopping) return;
             ReplyActivity = T(activity);
+            if (text.Length > 0) AwaitVoice();
             if (text.Length > 0 || ReplyText.Length == 0) ReplyText = text;
         });
         chat.LocalVoiceUpdated += (text, final) => Post(() =>
         {
-            if ((!_readLocalReply && !_readCodexReply) || _stopping) return;
-            SpokenText = text.TrimEnd().Replace("\n\n", " ");
-            if (_readLocalReply) _host.Voice.Update(text, final);
+            // The voice reports the text it is reading together with its position.
+            if (_readLocalReply && !_stopping) _host.Voice.Update(text, final);
         });
         chat.ResponseHtmlChanged += (html, links) => Post(() =>
         {
@@ -417,8 +462,15 @@ public sealed partial class OverlayViewModel : ObservableObject
         _host.Voice.Progress += (text, fraction) => Post(() =>
         {
             if (!IsReading) return;
-            if (_host.PlayingBackend == "codex" && !_speakingAlert) SpokenText = text;
-            ReadingProgress = fraction;
+            var known = !double.IsNaN(fraction);
+            if (!_speakingAlert)
+            {
+                // Keep the length, so the position still fits.
+                SpokenText = text.Replace('\n', ' ').Replace('\r', ' ');
+                SpokenCharacters = !known ? null : fraction >= 0.99 ? text.Length : (int)Math.Round(fraction * text.Length);
+                AwaitingVoice = false;
+            }
+            ReadingProgress = known ? fraction : 0;
         });
         _host.Voice.Completed += (success, message) => Post(() => OnReadingFinished(success, message));
     }
@@ -1025,6 +1077,9 @@ public sealed partial class OverlayViewModel : ObservableObject
         Prompt = request.DisplayText;
         _typedWithAudio = request.OggOpus == null ? null : request.Text;
         _playbackError = null;
+        _replyNumber++;
+        _awaitedVoice = AwaitingVoice = KeepSpokenText = false;
+        SpokenCharacters = null;
         PromptPictures = request.Pictures.Select(DataUrl).ToList();
         ChatNotice = SpokenText = "";
         ReplyText = "";
@@ -1073,7 +1128,9 @@ public sealed partial class OverlayViewModel : ObservableObject
 
     private void OnReadingFinished(bool success, string message)
     {
+        KeepSpokenText = success && !_speakingAlert && SpokenText.Length > 0;
         _speakingAlert = false;
+        AwaitingVoice = false;
         IsReading = false;
         ReadingProgress = success ? 1 : ReadingProgress;
         if (!success && !message.StartsWith("Stopped", StringComparison.Ordinal) && message.Length > 0)
@@ -1133,6 +1190,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         _readLocalReply = _readCodexReply = false;
         var wasReading = IsReading;
         _host.Voice.Stop();
+        AwaitingVoice = false;
         if (wasReading) IsReading = false;
         if (announce) SetStatus(T("Reply stopped"));
     }

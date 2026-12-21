@@ -148,8 +148,10 @@ They work with app controls and observation turned off.
 
 Codex's first short message, such as "I'll check the release notes", appears right away until
 the answer replaces it. Codex Read Aloud speaks that message and then the `speak` phrases as
-they arrive. Without `speak` phrases, it reads Codex's final answer. When Codex Desktop has
-to do the reading, it waits for the finished reply. **No automatic reading** keeps it silent.
+they arrive. Without `speak` phrases, it reads Codex's final answer. Words appear in
+the subtitles as you hear them. Local voices do not report words, so LiveAI estimates them
+within each sentence. When Codex Desktop has to do the reading, it waits for the finished
+reply and the subtitles show the text from the start without following the voice. **No automatic reading** keeps it silent.
 Reopening a chat restores the latest successful display from the saved tool
 record when available. Voice, progress and alerts do not replay. Codex Desktop may show
 the shorter final summary.

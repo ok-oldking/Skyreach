@@ -64,8 +64,6 @@ public static class ChineseCatalog
         ["Connecting to Codex…"] = "正在连接 Codex…",
         ["Codex could not open the local project."] = "Codex 无法打开本地项目。",
 
-        ["Waiting for Codex…"] = "正在等待 Codex…",
-        ["Waiting for Codex Desktop…"] = "正在等待 Codex 桌面版…",
         ["Finish the current Codex reply first."] = "请等待 Codex 完成当前回复。",
         ["Could not reach the Codex app server."] = "无法连接 Codex app server。",
         ["The Codex reply timed out."] = "等待 Codex 回复超时。",

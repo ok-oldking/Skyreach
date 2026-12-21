@@ -202,7 +202,8 @@ public class LocalVoiceTests
         public readonly List<string> Targets = [];
         public string? FailAfterFirst;
         public string? Read(CodexReadTarget target, Action started, CancellationToken cancel) => throw new NotSupportedException();
-        public string? ReadLines(ChannelReader<string> lines, Task<CodexReadTarget> reply, Action started, CancellationToken cancel)
+        public string? ReadLines(ChannelReader<string> lines, Task<CodexReadTarget> reply, Action started,
+            Action<string, double> progress, CancellationToken cancel)
         {
             var heard = new List<string>();
             lock (Replies) Replies.Add(heard);
@@ -289,6 +290,59 @@ public class LocalVoiceTests
         public void Abort() => Aborted.TrySetResult();
         public readonly TaskCompletionSource Disposed = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public void Dispose() => Disposed.TrySetResult();
+    }
+
+    private sealed class TimedOutput : IAudioOutput, IAudioStream
+    {
+        public int SampleRate { get; private set; }
+        public double Played;
+        public double BufferedSeconds => 0;
+        public double PlayedSeconds => Played;
+        public readonly TaskCompletionSource End = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public IAudioStream Open(int sampleRate) { SampleRate = sampleRate; return this; }
+        public void Write(ReadOnlySpan<float> samples) { }
+        public Task DrainAsync(CancellationToken cancellationToken) => End.Task;
+        public void Abort() { }
+        public void Dispose() { }
+    }
+
+    private sealed class TwoSecondVoice : ISpeechSynthesizer
+    {
+        public int SampleRate => 100;
+        public string Device => "test";
+        public (bool Ok, string Message) Status() => (true, "");
+        public Task EnsureStartedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+        public async IAsyncEnumerable<float[]> SynthesizeAsync(string text, [EnumeratorCancellation] CancellationToken cancellationToken)
+        {
+            await Task.Yield();
+            yield return new float[200];
+        }
+        public void Dispose() { }
+    }
+
+    [Fact]
+    public async Task LocalVoicesReportAnEstimateWithinEachSentence()
+    {
+        var output = new TimedOutput();
+        using var voice = new LocalVoice(new TwoSecondVoice(), output);
+        var position = 0.0;
+        var last = "";
+        voice.Progress += (text, fraction) => { position = fraction * text.Length; last = text; };
+        const string text = "One two three.  Four five six.";
+        voice.Update(text, final: true);
+        using var limit = new CancellationTokenSource(Timeout);
+        async Task Until(double seconds, double from, double to)
+        {
+            output.Played = seconds;
+            while (position < from) await Task.Delay(10, limit.Token);
+            await Task.Delay(120, limit.Token);
+            Assert.InRange(position, from, to);
+        }
+        await Until(1, 6, 8);
+        await Until(2, 13.9, 14.1); // The end of the first sentence.
+        await Until(3, 21, 23);
+        Assert.Equal(text, last);
+        output.End.SetResult();
     }
 
     [Fact]

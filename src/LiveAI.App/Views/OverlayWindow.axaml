@@ -94,6 +94,16 @@
       <Setter Property="Foreground" Value="#F6FAFE" />
       <Setter Property="LineHeight" Value="22" />
     </Style>
+    <Style Selector="Border#Panel.fit">
+      <Setter Property="HorizontalAlignment" Value="Left" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="StackPanel#Notices">
+      <Setter Property="Margin" Value="6" />
+    </Style>
+    <Style Selector="Border#Panel.fit StackPanel#Notices">
+      <Setter Property="Margin" Value="4,0" />
+    </Style>
     <Style Selector="Border#Panel.codex c|ReplyView">
       <Setter Property="IsCodex" Value="True" />
       <Setter Property="Spacing" Value="12" />
@@ -113,7 +123,11 @@
       <Setter Property="Fill" Value="{StaticResource SuccessBrush}" />
     </Style>
     <Style Selector="TextBlock.status">
+      <Setter Property="FontSize" Value="12" />
       <Setter Property="Foreground" Value="{StaticResource MutedTextBrush}" />
+    </Style>
+    <Style Selector="Border#Panel.fit StackPanel#Notices TextBlock.caption, Border#Panel.fit StackPanel#Notices TextBlock.status">
+      <Setter Property="FontSize" Value="17" />
     </Style>
     <Style Selector="TextBlock.status.error">
       <Setter Property="Foreground" Value="{StaticResource DangerBrush}" />
@@ -175,7 +189,7 @@
                  PetPath="{Binding PetPath}" State="{Binding PetState}"
                  IdleMode="{Binding PetIdleMode}" IdleSeconds="{Binding PetIdleSeconds}" />
 
-    <Border x:Name="Panel" Classes.codex="{Binding IsCodex}" Grid.Column="1" Margin="0,8,0,0" IsVisible="{Binding IsContentVisible}">
+    <Border x:Name="Panel" Classes.codex="{Binding IsCodex}" Classes.fit="{Binding FitsText}" Grid.Column="1" Margin="0,8,0,0" IsVisible="{Binding IsContentVisible}">
       <Grid RowDefinitions="Auto,Auto,Auto,Auto" Margin="12,8,12,12" ClipToBounds="True">
 
         <Grid x:Name="Header" Grid.Row="0" Height="34" Background="Transparent"
@@ -234,9 +248,10 @@
         </Grid>
         <!-- Small view: a few subtitle rows of the reply, following the voice. -->
         <StackPanel Grid.Row="1" Margin="4,2,4,0" Spacing="2" IsVisible="{Binding IsSmallView}">
-          <TextBlock FontSize="15" FontWeight="SemiBold" Text="{l:Tr 'Ask about what is on your screen'}"
+          <TextBlock FontSize="{x:Static vm:OverlayViewModel.SubtitleFontSize}" FontWeight="SemiBold" Text="{l:Tr 'Ask about what is on your screen'}"
                      IsVisible="{Binding !HasConversation}" />
-          <TextBlock Text="{Binding DisplayPrompt}" Foreground="{StaticResource MutedTextBrush}" FontSize="13"
+          <TextBlock Text="{Binding DisplayPrompt}" Foreground="{StaticResource MutedTextBrush}"
+                     FontSize="{x:Static vm:OverlayViewModel.SubtitleFontSize}" LineHeight="{x:Static vm:OverlayViewModel.SubtitleLineHeight}"
                      TextTrimming="CharacterEllipsis" MaxLines="2" TextWrapping="Wrap">
             <TextBlock.IsVisible>
               <MultiBinding Converter="{x:Static BoolConverters.And}">
@@ -247,7 +262,8 @@
           </TextBlock>
           <ScrollViewer x:Name="Subtitle" MaxHeight="{Binding SubtitleHeight}" IsVisible="{Binding HasReplyText}"
                         HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Hidden">
-            <TextBlock x:Name="SubtitleText" Text="{Binding Caption}" TextWrapping="Wrap" FontSize="15"
+            <TextBlock x:Name="SubtitleText" Text="{Binding Caption}" TextWrapping="Wrap" FontWeight="Medium"
+                       FontSize="{x:Static vm:OverlayViewModel.SubtitleFontSize}"
                        LineHeight="{x:Static vm:OverlayViewModel.SubtitleLineHeight}" />
           </ScrollViewer>
         </StackPanel>
@@ -384,7 +400,7 @@
         </Panel>
 
         <!-- Reading progress and status. -->
-        <StackPanel Grid.Row="2" Spacing="4" Margin="6,6,6,6">
+        <StackPanel x:Name="Notices" Grid.Row="2" Spacing="4">
           <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="6" IsVisible="{Binding Watching}">
             <Ellipse Width="8" Height="8" Fill="{StaticResource SuccessBrush}" VerticalAlignment="Center" />
             <TextBlock Grid.Column="1" Text="{Binding WatchStatus}" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
@@ -435,8 +451,16 @@
             <TextBlock Grid.Column="1" Text="{Binding ReplyActivity}" Classes="caption" TextWrapping="Wrap" MaxLines="3" TextTrimming="CharacterEllipsis" />
           </Grid>
           <ProgressBar Height="2" MinHeight="2" Minimum="0" Maximum="1" Value="{Binding ReadingProgress}"
-                       IsVisible="{Binding IsReading}" Foreground="{StaticResource AccentBrush}" Background="#1AFFFFFF" />
-          <TextBlock Classes="status" Classes.error="{Binding StatusIsError}" Text="{Binding Status}" FontSize="12"
+                       Foreground="{StaticResource AccentBrush}" Background="#1AFFFFFF">
+            <!-- In the small view the words themselves show the progress. -->
+            <ProgressBar.IsVisible>
+              <MultiBinding Converter="{x:Static BoolConverters.And}">
+                <Binding Path="IsReading" />
+                <Binding Path="IsExpanded" />
+              </MultiBinding>
+            </ProgressBar.IsVisible>
+          </ProgressBar>
+          <TextBlock Classes="status" Classes.error="{Binding StatusIsError}" Text="{Binding Status}"
                      TextTrimming="CharacterEllipsis" MaxLines="2" TextWrapping="Wrap"
                      IsVisible="{Binding Status, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
         </StackPanel>

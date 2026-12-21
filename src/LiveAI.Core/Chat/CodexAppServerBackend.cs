@@ -579,7 +579,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
                 line => { _canSpeakEarly = false; SpeechLineReady?.Invoke(line, true); });
         }
         else _reply = new CodexReply(LocalVoiceUpdated);
-        ResponseChanged?.Invoke("Waiting for Codex…", "");
+        ResponseChanged?.Invoke("Waiting for the reply…", "");
         try
         {
             // The server that created or resumed the chat can consume its own queue immediately.
@@ -620,7 +620,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
                     {
                         // Codex Desktop has the chat open and runs the queue itself, sometimes after a while.
                         openElsewhere = true;
-                        ResponseChanged?.Invoke("Waiting for Codex Desktop…", "");
+                        ResponseChanged?.Invoke("Waiting for the reply…", "");
                     }
                 }
                 await Task.Delay(_legacyHistory ? PollInterval * 2 : PollInterval, token);
