@@ -133,11 +133,14 @@ public class CompanionTests
         Assert.True(run.ShouldNotify("test", [150]));
         Assert.False(run.ShouldCheck([100]));
         time.Now += TimeSpan.FromSeconds(16);
+        // A hint could not be shown this soon after the last one, so no check is spent on it.
+        Assert.False(run.ShouldCheck([100]));
+        Assert.False(run.ShouldCheck([100]));
+        Assert.False(run.ShouldNotify("too soon", [150]));
+        time.Now += TimeSpan.FromSeconds(16);
         Assert.False(run.ShouldCheck([150]));
         Assert.False(run.ShouldCheck([100]));
         Assert.True(run.ShouldCheck([100]));
-        Assert.False(run.ShouldNotify("too soon", [100]));
-        time.Now += TimeSpan.FromSeconds(16);
         Assert.False(run.ShouldNotify("TEST", [100]));
         Assert.True(run.ShouldNotify("new", [100]));
         time.Now += TimeSpan.FromSeconds(32);
@@ -168,11 +171,12 @@ public class CompanionTests
             return run.ShouldCheck([view]);
         }
         for (var i = 0; i < 9; i++) Assert.True(Check());
-        Assert.Equal(TimeSpan.FromSeconds(60), run.Interval);
+        Assert.Equal(TimeSpan.FromSeconds(30), run.Interval);
         Assert.True(run.ShouldNotify("hint", [view]));
         Assert.Equal(TimeSpan.FromSeconds(15), run.Interval);
+        time.Now += TimeSpan.FromSeconds(10);
         for (var i = 0; i < 3; i++) Assert.True(Check());
-        Assert.Equal(TimeSpan.FromSeconds(30), run.Interval);
+        Assert.Equal(TimeSpan.FromSeconds(20), run.Interval);
         run.Refocus();
         time.Now += TimeSpan.FromSeconds(15);
         Assert.False(run.ShouldCheck([view]));

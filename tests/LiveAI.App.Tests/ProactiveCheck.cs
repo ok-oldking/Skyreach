@@ -19,7 +19,7 @@ public class ProactiveCheck(Xunit.Abstractions.ITestOutputHelper log)
         canvas.DrawText("Dungeon entrance - Boss: Fire Lord", 60, 100, font, paint);
         canvas.DrawText("Warrior Lv 42   HP 100%   Potions 4", 60, 200, font, paint);
         using var png = bitmap.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
-        var called = await say("Turn on proactive mode. What can you help me with here? Give me some choices.", png.ToArray());
+        var called = await say("Turn on proactive mode. What can you help me with here? Give me some choices first, and start once I pick.", png.ToArray());
         Assert.Contains(CodexPresentation.ChoicesTool, called);
         Assert.DoesNotContain("start_proactive", called);
         Assert.InRange(CodexPresentation.Choices(state().Choices).Length, 2, 4);
@@ -47,6 +47,39 @@ public class ProactiveCheck(Xunit.Abstractions.ITestOutputHelper log)
         Assert.Contains("stop_proactive", await Say("OK, stop watching now."));
         Assert.False(state().On);
     });
+
+    /// <summary>A strict goal once kept LiveAI silent for the whole session, so silence has to end by itself.</summary>
+    [SkippableFact]
+    public async Task ALongSilenceEndsUnlessTheUserWantsQuiet()
+    {
+        Skip.If(Environment.GetEnvironmentVariable("LIVEAI_TEST_PROACTIVE") != "1");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(80));
+        using var bitmap = new SkiaSharp.SKBitmap(1280, 720);
+        using var canvas = new SkiaSharp.SKCanvas(bitmap);
+        canvas.Clear(new SkiaSharp.SKColor(90, 70, 40));
+        using var font = new SkiaSharp.SKFont(SkiaSharp.SKTypeface.Default, 40);
+        using var paint = new SkiaSharp.SKPaint { Color = SkiaSharp.SKColors.White };
+        canvas.DrawText("Warrior Lv 48   HP 88%   Rage 40   Target: Ogre Mauler 65%", 60, 100, font, paint);
+        canvas.DrawText("Quest: Ogre threat 6/10   Battle Shout: not active", 60, 200, font, paint);
+        using var png = bitmap.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
+        var folder = Directory.CreateTempSubdirectory("liveai-silence-");
+        try
+        {
+            await using var observer = new CodexObserver(folder.FullName, new WindowsDesktop().FindBundledCodex);
+            async Task<string?> Check(string goal, int minutes, string notes = "")
+            {
+                var message = await observer.CheckAsync(new(goal, "", "", new([.. png.ToArray()], [1]), notes, MinutesSinceLastHint: minutes), timeout.Token);
+                log.WriteLine($"{minutes} min | {notes} | {message ?? "(silent)"} | {observer.LastReason}");
+                return message;
+            }
+            const string strict = "Combat safety while levelling a warrior. Warn when health drops fast, extra enemies join or a patrol comes close. Do not disturb normal fighting.";
+            await Check(strict, 0);
+            Assert.NotNull(await Check(strict, 5));
+            Assert.NotNull(await Check("Just chat with me about the game while I play.", 1));
+            Assert.Null(await Check(strict, 5, "- The user said: stay quiet unless I am about to die."));
+        }
+        finally { folder.Delete(true); }
+    }
 
     private async Task Chat(string known, Func<Func<string, byte[]?, Task<List<string>>>, Func<(bool On, string Focus, string Notes, string Choices)>, Task> test)
     {

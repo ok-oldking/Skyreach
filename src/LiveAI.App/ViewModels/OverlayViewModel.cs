@@ -1133,7 +1133,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         _asking = false;
         if (!success && message != "Stopped") { ShowError(message, 8_000); return; }
         // The tools can be unavailable in this chat. The user still wanted proactive mode on.
-        if (asked && success && !Watching) StartProactive("");
+        FinishAsking(asked, success);
         // Desktop playback can fail before the successful chat completion reaches the UI.
         if (success && StatusIsError && Status == _playbackError) return;
         SetStatus(success ? "" : T("Reply stopped"));

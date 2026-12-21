@@ -583,6 +583,14 @@
                     <Button Command="{Binding OpenLogFolderCommand}" Content="{l:Tr 'Open'}" />
                   </StackPanel>
                 </Grid>
+                <Separator />
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                  <StackPanel>
+                    <TextBlock Classes="cardTitle" Text="{l:Tr 'Developer mode'}" />
+                    <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Saves the screenshot and answer of each proactive check in the log folder, for the last 100 checks. They can show private content and stay on this computer.'}" />
+                  </StackPanel>
+                  <ToggleSwitch Grid.Column="1" AutomationProperties.Name="{l:Tr 'Developer mode'}" IsChecked="{Binding DeveloperMode}" OnContent="" OffContent="" VerticalAlignment="Center" />
+                </Grid>
                 <TextBlock Classes="caption" Classes.error="{Binding LogExportFailed}" Text="{Binding LogExportStatus}" TextWrapping="Wrap"
                            IsVisible="{Binding LogExportStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
               </StackPanel>

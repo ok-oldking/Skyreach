@@ -425,7 +425,11 @@ public class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) : IClass
         Assert.Contains("proactive mode", vm.Prompt);
         Assert.Equal("My draft", vm.ComposerText);
         Assert.False(vm.Watching);
+        // Codex has started by itself before. The user picks first.
+        Ask("start_proactive", "Stay silent");
+        Assert.False(vm.Watching);
         Ask(CodexPresentation.ChoicesTool, "1. Warn me about bosses\n- Just chat along");
+        Ask("start_proactive", "Stay silent");
         Assert.Equal(["1. Warn me about bosses", "2. Just chat along"], vm.ProactiveChoices.Select(c => c.Label));
         vm.OnResponseFinished(true, "");
         Assert.False(vm.Watching);
@@ -457,6 +461,24 @@ public class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) : IClass
         vm.OnResponseFinished(true, "");
         vm.OnHotkeyPressed(HotkeyAction.ToggleProactive);
         Assert.Empty(vm.ProactiveChoices);
+        Assert.False(vm.Watching);
+
+        // Codex forgets to start after the answer.
+        await vm.AskProactiveAsync();
+        Ask(CodexPresentation.ChoicesTool, "One\nTwo");
+        vm.OnResponseFinished(true, "");
+        vm.ProactiveChoices[1].Pick.Execute(null);
+        while (!vm.IsReplyPending) await Task.Delay(10, timeout.Token);
+        vm.OnResponseFinished(true, "");
+        Assert.Contains("Two", State().Str("focus"));
+        vm.StopWatching();
+        // "Never mind" is an answer too.
+        await vm.AskProactiveAsync();
+        Ask(CodexPresentation.ChoicesTool, "One\nTwo");
+        vm.OnResponseFinished(true, "");
+        await vm.SendKeepingDraftAsync("Never mind");
+        Ask("stop_proactive", "Not wanted");
+        vm.OnResponseFinished(true, "");
         Assert.False(vm.Watching);
 
         Ask("start_proactive", "Warn me about low health");
@@ -540,14 +562,20 @@ public class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) : IClass
     public async Task SyntheticWindowNotifiesThroughCodexAndStopsAtBudget()
     {
         Skip.If(Environment.GetEnvironmentVariable("LIVEAI_TEST_OBSERVER") != "1");
-        await Run(async (_, vm, fixture) =>
+        await Run(async (host, vm, fixture) =>
         {
+            host.Settings.DeveloperMode = true;
             vm.CheckBudget = 1;
             vm.StartProactive("If this image is red, notify me using the single word ALERT. Otherwise stay silent.");
             Assert.True(vm.Watching);
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
             while (vm.Watching) await Task.Delay(100, timeout.Token);
             Assert.Contains("ALERT", vm.WatchAlert);
+            while (Directory.GetFiles(AppPaths.LogDirectory, "*.json", SearchOption.AllDirectories).Length == 0) await Task.Delay(50, timeout.Token);
+            var saved = JsonDocument.Parse(File.ReadAllText(Assert.Single(Directory.GetFiles(AppPaths.ProactiveTraceDirectory, "*.json")))).RootElement;
+            Assert.StartsWith("hint shown", saved.Str("outcome"));
+            Assert.NotEmpty(saved.Str("reason"));
+            Assert.Single(Directory.GetFiles(AppPaths.ProactiveTraceDirectory, "*.png"));
             Assert.Equal(3, fixture.Count);
             Assert.Empty(vm.History);
             Assert.Empty(vm.ReplyText);

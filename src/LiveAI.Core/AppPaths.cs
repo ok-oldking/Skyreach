@@ -9,6 +9,7 @@ public static class AppPaths
 
     public static string ConfigFile => Path.Combine(ConfigDirectory, "config.json");
     public static string LogDirectory => Path.Combine(ConfigDirectory, "logs");
+    public static string ProactiveTraceDirectory => Path.Combine(LogDirectory, "proactive");
     public static string DownloadedPetsDirectory => Path.Combine(ConfigDirectory, "pets");
     public static string SpeechModelsDirectory => Path.Combine(ConfigDirectory, "models", "stt");
 

@@ -22,7 +22,7 @@ public sealed partial class OverlayViewModel
     private static readonly TimeSpan MissingWindowLimit = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan AwayAfter = TimeSpan.FromMinutes(2);
     private static readonly TimeSpan OfferLifetime = TimeSpan.FromMinutes(5);
-    internal int CheckBudget = 60;
+    internal int CheckBudget = ObservationRun.MaxChecks;
     internal Func<TimeSpan> IdleTime;
 
     public sealed record ProactiveChoice(string Label, IRelayCommand Pick);
@@ -30,6 +30,10 @@ public sealed partial class OverlayViewModel
     // The window the user asked about, for when they pick a choice on the overlay.
     private (CaptureSource Source, DateTime Time)? _offer;
     private bool _asking;
+    // Codex may try to start before the user has picked. Its focus is kept in case it offers no choices.
+    private string _earlyFocus = "";
+    private bool _awaitingPick;
+    private DateTime _lastHint;
 
     [ObservableProperty] private bool _companionOpen;
     [ObservableProperty] private bool _watching;
@@ -71,8 +75,13 @@ public sealed partial class OverlayViewModel
     {
         switch (tool)
         {
+            case "start_proactive" when _asking || (_awaitingPick && ProactiveChoices.Count > 0):
+                _earlyFocus = text;
+                Log.Info("Proactive start waits for the user's choice.");
+                break;
             case "start_proactive": StartProactive(text); break;
             case "stop_proactive" when Watching: ToggleProactive(); break;
+            case "stop_proactive": ClearOffer(); break;
             case CodexPresentation.ChoicesTool: OfferChoices(CodexPresentation.Choices(text)); break;
             case CodexPresentation.NotesTool when Settings.LearnPreferences:
                 ProactiveNotes = text.Equals("none", StringComparison.OrdinalIgnoreCase) ? "" : text;
@@ -140,11 +149,11 @@ public sealed partial class OverlayViewModel
         }
         if (Watching || IsReplyPending || IsDictating) return;
         Log.Info($"Proactive mode asked for choices program={source.Key}");
-        await SendKeepingDraftAsync(T("Turn on proactive mode. What can you help me with here? Give me some choices."), screenshot);
+        await SendKeepingDraftAsync(T("Turn on proactive mode. What can you help me with here? Give me some choices first, and start once I pick."), screenshot);
         _asking = IsReplyPending;
     }
 
-    private async Task SendKeepingDraftAsync(string text, byte[]? screenshot = null)
+    internal async Task SendKeepingDraftAsync(string text, byte[]? screenshot = null)
     {
         var draft = ComposerText;
         await SendAsync(text, fromDictation: true, screenshot ?? []);
@@ -155,6 +164,7 @@ public sealed partial class OverlayViewModel
     {
         if (choices.Length == 0) return;
         _asking = false;
+        _awaitingPick = true;
         ProactiveChoices = choices.Select((choice, i) => new ProactiveChoice($"{i + 1}. {choice}", new RelayCommand(() =>
         {
             ProactiveChoices = [];
@@ -163,7 +173,7 @@ public sealed partial class OverlayViewModel
         var shown = ProactiveChoices;
         _announceUntil = DateTime.UtcNow + TimeSpan.FromSeconds(30);
         RevealRequested?.Invoke();
-        DispatcherTimer.RunOnce(() => { if (ProactiveChoices == shown) ProactiveChoices = []; }, OfferLifetime);
+        DispatcherTimer.RunOnce(() => { if (ProactiveChoices == shown) ClearOffer(); }, OfferLifetime);
     }
 
     [RelayCommand]
@@ -171,8 +181,21 @@ public sealed partial class OverlayViewModel
     {
         ProactiveChoices = [];
         _offer = null;
-        _asking = false;
+        _asking = _awaitingPick = false;
+        _earlyFocus = "";
         _announceUntil = default;
+    }
+
+    /// <summary>The user pressed the key, so the mode comes on even when Codex forgets to start it.</summary>
+    private void FinishAsking(bool asked, bool success)
+    {
+        if (Watching || !success) return;
+        if (asked) StartProactive(_earlyFocus);
+        else if (_awaitingPick && ProactiveChoices.Count == 0)
+        {
+            Log.Info("Proactive mode starts from the user's own answer.");
+            StartProactive(T("The user answered: {0}", Prompt.Length <= 400 ? Prompt : Prompt[..400]));
+        }
     }
 
     private void NoWindow()
@@ -244,6 +267,8 @@ public sealed partial class OverlayViewModel
         {
             _focus = focus;
             _run?.Refocus();
+            Log.Info("Proactive focus changed.");
+            if (_host.DeveloperMode) Log.Info($"Proactive focus: {focus}");
             UpdateProactiveState();
             return;
         }
@@ -266,6 +291,7 @@ public sealed partial class OverlayViewModel
         _focus = focus;
         _watchSource = source;
         _run = new ObservationRun(CheckBudget);
+        _lastHint = DateTime.UtcNow;
         Watching = true;
         WatchStatus = T("Proactive · {0}", source.Title);
         CompanionOpen = false;
@@ -274,6 +300,7 @@ public sealed partial class OverlayViewModel
         AnnounceProactive(T("Proactive mode is on. {0} turns it off.", Settings.HotkeyProactive.Length > 0 ? Settings.HotkeyProactive : T("The eye button")));
         // The window title can be private. The program name is enough here.
         Log.Info($"Proactive mode on program={source.Key} focus={focus.Length > 0} budget={CheckBudget}");
+        if (_host.DeveloperMode) Log.Info($"Proactive focus: {focus}");
         _ = WatchLoopAsync(source, capture, _run, _watch);
     }
 
@@ -306,6 +333,7 @@ public sealed partial class OverlayViewModel
     internal void ShowHint(string message)
     {
         _hints.Add(new Hint(message, DateTime.Now));
+        _lastHint = DateTime.UtcNow;
         if (_hints.Count > 8) _hints.RemoveAt(0);
         UpdateProactiveState();
         WatchAlert = message;
@@ -367,13 +395,27 @@ public sealed partial class OverlayViewModel
                     var instructions = Settings.Instructions;
                     var input = new Observation(_focus.Length > 0 ? _focus : GeneralGoal, instructions, run.PreviousAlert, frame,
                         Settings.LearnPreferences ? Settings.ProactiveNotes : "", RecentConversation(),
-                        string.Join("\n", _hints.Select(h => (h.Dismissed ? "(dismissed) " : "") + h.Text)));
+                        string.Join("\n", _hints.Select(h => (h.Dismissed ? "(dismissed) " : "") + h.Text)),
+                        (int)(DateTime.UtcNow - _lastHint).TotalMinutes);
                     check.CancelAfter(TimeSpan.FromSeconds(25));
                     var started = DateTime.UtcNow;
-                    var message = await Task.Run(() => observer.CheckAsync(input, check.Token), check.Token);
+                    string? message = null;
+                    void Report(string outcome)
+                    {
+                        var seconds = Math.Round((DateTime.UtcNow - started).TotalSeconds, 1);
+                        Log.Info($"Proactive check {CheckBudget - run.Remaining} {outcome} seconds={seconds} left={run.Remaining}");
+                        if (!_host.DeveloperMode) return;
+                        var details = new { outcome, message, reason = observer.LastReason, seconds, input.Goal, input.Notes, input.Conversation,
+                            input.RecentHints, input.MinutesSinceLastHint };
+                        _ = Task.Run(() => ProactiveTrace.Save(frame.Png, details));
+                    }
+                    try { message = await Task.Run(() => observer.CheckAsync(input, check.Token), check.Token); }
+                    catch (Exception error)
+                    {
+                        Report(_manualInterrupt ? "stopped: the user is busy" : $"failed ({error.GetType().Name})");
+                        throw;
+                    }
                     check.Token.ThrowIfCancellationRequested();
-                    void Report(string outcome) => Log.Info($"Proactive check {CheckBudget - run.Remaining} {outcome} " +
-                        $"seconds={(DateTime.UtcNow - started).TotalSeconds:F1} left={run.Remaining}");
                     WatchStatus = T("Proactive · {0} · checked {1}", source.Title, DateTime.Now.ToString("HH:mm:ss"));
                     if (message == null || IsBusy || IsDictating || ComposerText.Length > 0)
                     {

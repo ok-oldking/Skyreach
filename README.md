@@ -141,12 +141,17 @@ A green dot on the pet shows that a window is being watched.
 
 Watching starts off. LiveAI compares window images locally and sends a settled first view and
 significant changes to Codex, never the whole screen or other windows. Each check uses your
-Codex account. Checks are at least 15 seconds apart and slow down to one a minute while there is
-nothing to say. They pause after two minutes without mouse, keyboard or controller input and resume when
-you are back. LiveAI only reads how long ago the last input was, never which keys. A session ends after 60 checks or an hour, when you hide the overlay, or when the
+Codex account. Checks are at least 15 seconds apart and slow down to one every 30 seconds while there is
+nothing to say. After about three quiet minutes Codex looks for something useful or friendly to say, unless
+you asked for quiet. They pause after two minutes without mouse, keyboard or controller input and resume when
+you are back. LiveAI only reads how long ago the last input was, never which keys. A session ends after 120 checks or an hour, when you hide the overlay, or when the
 window has been closed or minimized for five minutes. Protected and some accelerated windows cannot be
 captured. Your own messages take priority. The watcher uses a separate temporary thread in the
 managed project, with Codex memory disabled.
+
+If hints seem wrong or missing, the log shows the outcome of every check. **Settings → About → Developer mode**
+(or starting LiveAI with `--dev`) also saves each check's screenshot, question, answer and reason in
+`logs/proactive`, for the last 100 checks. They can show private content and stay on your computer.
 
 ### Spoken and on-screen replies
 
@@ -326,6 +331,7 @@ dotnet test tests/LiveAI.Tests --filter FullyQualifiedName~CodexAppServerCheck.S
 
 | Option | Effect |
 | --- | --- |
+| `--dev` | Save the screenshot and answer of each proactive check beside the logs |
 | `--demo` | Fill the overlay with a sample conversation; no agent connection or shortcuts |
 | `--snapshot <folder>` | Render the overlay and every settings page (English and Chinese) to PNG, off-screen, then exit (`--keep` stays open) |
 | `--config-dir <folder>` | Use a separate settings folder |

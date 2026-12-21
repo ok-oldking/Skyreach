@@ -64,6 +64,8 @@ public sealed class AppHost : IAsyncDisposable
     public bool PromptSyncFailed { get; private set; }
     public AppSettings Settings => Store.Settings;
     public ILocalChatBackend Chat { get; }
+    /// <summary>Started with --dev, or turned on in Settings.</summary>
+    public bool DeveloperMode => Settings.DeveloperMode || Environment.GetCommandLineArgs().Contains("--dev");
     private bool _closing;
 
     /// <summary>Codex reopens the chat that was open when LiveAI last closed.</summary>

@@ -22,6 +22,8 @@ public sealed class AppSettings
     public string HotkeyProactive { get; set; } = "Pause";
     /// <summary>What the user taught LiveAI about proactive hints, kept up to date by Codex during chats.</summary>
     public string ProactiveNotes { get; set; } = "";
+    /// <summary>Save what each proactive check saw and answered, with its screenshot, beside the logs.</summary>
+    public bool DeveloperMode { get; set; }
 
     public bool AutoHide { get; set; }
     public string CaptureSource { get; set; } = "";
