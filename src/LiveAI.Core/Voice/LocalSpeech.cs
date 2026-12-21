@@ -9,6 +9,7 @@ namespace LiveAI.Core.Voice;
 public sealed class LocalSpeechRecognizer : IDisposable
 {
     private readonly object _lock = new();
+    private bool _disposed;
     private readonly Dictionary<string, OfflineRecognizer> _recognizers = [];
 
     /// <summary>Load a model ahead of time, so the first dictation does not wait for it.</summary>
@@ -46,6 +47,7 @@ public sealed class LocalSpeechRecognizer : IDisposable
     {
         lock (_lock)
         {
+            ObjectDisposedException.ThrowIf(_disposed, this);
             if (_recognizers.TryGetValue(model.Key, out var cached)) return cached;
             if (!SpeechModels.IsInstalled(model))
                 throw new FileNotFoundException($"The speech model {model.Label} has not been downloaded");
@@ -87,6 +89,7 @@ public sealed class LocalSpeechRecognizer : IDisposable
     {
         lock (_lock)
         {
+            _disposed = true;
             foreach (var recognizer in _recognizers.Values) recognizer.Dispose();
             _recognizers.Clear();
         }

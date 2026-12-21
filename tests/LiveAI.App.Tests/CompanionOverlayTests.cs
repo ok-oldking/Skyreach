@@ -9,6 +9,8 @@ using LiveAI.Core.Chat;
 using LiveAI.Core.Configuration;
 using LiveAI.Core.Platform;
 using LiveAI.Platform.Windows;
+using LiveAI.Core.Voice;
+using NAudio.Wave;
 using SkiaSharp;
 
 namespace LiveAI.App.Tests;
@@ -105,6 +107,44 @@ public class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) : IClass
         Assert.True(revealed);
         Assert.Equal("Codex Read Aloud needs a text reply.", vm.Status);
         Assert.False(vm.IsReading);
+    });
+
+    [SkippableFact]
+    public Task DirectVoiceCaptionsFollowTheOriginalBubbleAndYieldToServerText() => Run(async (host, vm, fixture) =>
+    {
+        var cache = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../..", ".cache"));
+        var sample = Path.Combine(cache, "speech-samples", "en.wav");
+        var previous = SpeechModels.Root;
+        try
+        {
+            SpeechModels.Root = Path.Combine(cache, "models");
+            host.Settings.SttModel = SpeechModels.XAsr;
+            Skip.If(!File.Exists(sample) || !SpeechModels.IsInstalled(SpeechModels.Get(SpeechModels.XAsr)));
+            using var reader = new WaveFileReader(sample);
+            var samples = new float[reader.SampleCount];
+            Assert.Equal(samples.Length, reader.ToSampleProvider().Read(samples, 0, samples.Length));
+            var audio = Assert.IsType<byte[]>(VoiceMessage.Encode(samples));
+
+            // Submit two identical prompts before the UI can process either caption.
+            for (var i = 0; i < 2; i++)
+            {
+                vm.IsReplyPending = false;
+                vm.PendingAudio = audio;
+                vm.ComposerText = "typed";
+                await vm.SendCommand.ExecuteAsync(null);
+                Assert.Equal("Voice message\ntyped", vm.Prompt);
+            }
+
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+            while (vm.DisplayPrompt == vm.Prompt || vm.History[0].Text == vm.Prompt)
+                await Task.Delay(10, timeout.Token);
+            Assert.EndsWith("\ntyped", vm.DisplayPrompt);
+            Assert.Equal(vm.DisplayPrompt, Assert.Single(vm.History).Text);
+            Assert.Equal("Voice message\ntyped", vm.Prompt);
+            vm.Prompt = "Server transcript\ntyped";
+            Assert.Equal(vm.Prompt, vm.DisplayPrompt);
+        }
+        finally { SpeechModels.Root = previous; }
     });
 
     [Fact]

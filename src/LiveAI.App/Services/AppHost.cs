@@ -34,6 +34,12 @@ public sealed class AppHost : IAsyncDisposable
     /// <summary>Hold-to-talk microphone capture.</summary>
     public LocalDictation Dictation { get; }
 
+    internal Task<string?> CaptionAsync(VoiceCaption caption, CancellationToken cancel)
+    {
+        var model = Settings.SttModel;
+        return Task.Run(() => caption.Transcribe(_speechRecognizer, model, cancel));
+    }
+
     /// <summary>The download source: the chosen one, or ModelScope for Chinese and Hugging Face otherwise.</summary>
     public string SpeechDownloadSource => Settings.SttDownloadSource.Length > 0
         ? Settings.SttDownloadSource

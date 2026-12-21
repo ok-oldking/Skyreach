@@ -24,8 +24,16 @@ same chat. The partial reply stays in the overlay. Clear the text to bring **Sto
 **Direct audio to Codex** is the default in **Settings → Recording**. LiveAI trims quiet
 edges and sends the recording to the model as an Ogg Opus attachment (16 kHz mono,
 24 kbps target). Use a Codex model that supports audio. The model answers the spoken
-request in the same turn. The overlay labels it **Voice message**. Codex can keep
-the audio in chat history. LiveAI removes its temporary attachment after the turn.
+request in the same turn.
+
+LiveAI uses the selected Sherpa model, if installed, to caption direct audio in
+the background. This also works when you reopen a chat with embedded Ogg Opus
+recordings. The caption appears above any typed text and can contain recognition
+errors. It stays on this PC and does not change what Codex receives. If no
+transcript is available, the bubble keeps the **Voice message** label.
+
+Codex can keep the audio in chat history. LiveAI removes its temporary
+attachment after the turn.
 
 Hold a shortcut to send on release. To prepare a draft, click the microphone to
 start and click again to stop. Add text or screenshots and press **Send**, or

@@ -83,6 +83,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         WireVoice();
         host.Closing += () =>
         {
+            CancelCaptions();
             StopWatching();
             ResetDictation();
             PendingAudio = null;
@@ -126,7 +127,13 @@ public sealed partial class OverlayViewModel : ObservableObject
     [ObservableProperty] private bool _statusIsError;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(ConnectionLabel))] private bool _isConnected;
     [ObservableProperty] private string _connectionStatus = "";
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasConversation), nameof(ShowPromptBubble))] private string _prompt = "";
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasConversation), nameof(ShowPromptBubble), nameof(DisplayPrompt))]
+    private string _prompt = "";
+    // Local captions are presentation only. Preference learning and MCP approvals still use the submitted prompt.
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(DisplayPrompt))] private string? _localCaption;
+    public string DisplayPrompt => LocalCaption ?? Prompt;
+    partial void OnPromptChanged(string value) => LocalCaption = null;
+    private CancellationTokenSource? _captions;
     /// <summary>The screenshots sent with <see cref="Prompt"/>, as data URLs.</summary>
     [ObservableProperty] private IReadOnlyList<string> _promptPictures = [];
     /// <summary>The screenshots added with the shortcut and not sent yet, as data URLs.</summary>
@@ -407,6 +414,7 @@ public sealed partial class OverlayViewModel : ObservableObject
             Session = session;
             return;
         }
+        CancelCaptions();
         StopWatching();
         DisconnectTools();
         CompanionOpen = false;
@@ -445,7 +453,38 @@ public sealed partial class OverlayViewModel : ObservableObject
             foreach (var message in messages.Take(end)) History.Add(message);
             OnPropertyChanged(nameof(HasConversation));
             HistoryChanged?.Invoke();
+            _ = RestoreCaptionsAsync(messages, CaptionToken);
         }
+    }
+
+    private CancellationToken CaptionToken => (_captions ??= new()).Token;
+
+    private void CancelCaptions()
+    {
+        _captions?.Cancel();
+        _captions?.Dispose();
+        _captions = null;
+        LocalCaption = null;
+    }
+
+    private async Task RestoreCaptionsAsync(IReadOnlyList<ChatMessage> messages, CancellationToken cancel)
+    {
+        // Show recent speech first and decode at most one historical recording at a time.
+        for (var i = messages.Count - 1; i >= 0 && !cancel.IsCancellationRequested; i--)
+            if (messages[i].PendingCaption is { } caption)
+                await CaptionAsync(caption, i, messages[i].Text, cancel);
+    }
+
+    private async Task CaptionAsync(VoiceCaption caption, int index, string placeholder, CancellationToken cancel)
+    {
+        var text = await _host.CaptionAsync(caption, cancel);
+        if (cancel.IsCancellationRequested || string.IsNullOrWhiteSpace(text)) return;
+        // History is append-only within a session. The next send may already have
+        // archived this bubble. Never overwrite a transcript returned by Codex.
+        if (index == History.Count && Prompt == placeholder)
+            LocalCaption = text;
+        else if (index < History.Count && History[index] is { IsUser: true } message && message.Text == placeholder)
+            History[index] = message with { Text = text, PendingCaption = null };
     }
 
     public event Action<IReadOnlyList<RecentChat>, string>? RecentChatsLoaded;
@@ -517,7 +556,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     /// <summary>Keep the finished exchange visible above the next one.</summary>
     private void ArchiveCurrentExchange()
     {
-        if (Prompt.Length > 0) History.Add(new ChatMessage("user", Prompt, Pictures: PromptPictures));
+        if (Prompt.Length > 0) History.Add(new ChatMessage("user", DisplayPrompt, Pictures: PromptPictures));
         if (ReplyText.Length > 0 || ReplyHtml.Length > 0) History.Add(new ChatMessage("assistant", ReplyText, ReplyHtml));
         OnPropertyChanged(nameof(ShowPromptBubble));
     }
@@ -963,6 +1002,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         CompanionOpen = false;
         InterruptObservation();
         ArchiveCurrentExchange();
+        LocalCaption = null;
         if (ConversationTitle == T("New conversation")) ConversationTitle = request.DisplayText.ReplaceLineEndings(" ");
         Prompt = request.DisplayText;
         PromptPictures = request.Pictures.Select(DataUrl).ToList();
@@ -978,6 +1018,8 @@ public sealed partial class OverlayViewModel : ObservableObject
         _readLocalReply = !_readCodexReply && _host.UsesLocalVoice;
         _sendingVoice = request.OggOpus == null ? null : request;
         _host.Chat.RequestSend(request);
+        if (request.OggOpus is { } audio)
+            _ = CaptionAsync(new VoiceCaption(audio, request.Text), History.Count, Prompt, CaptionToken);
     }
 
     private void OnSendFinished(bool success, string message)

@@ -236,7 +236,7 @@
         <StackPanel Grid.Row="1" Margin="4,2,4,0" Spacing="2" IsVisible="{Binding IsSmallView}">
           <TextBlock FontSize="15" FontWeight="SemiBold" Text="{l:Tr 'Ask about what is on your screen'}"
                      IsVisible="{Binding !HasConversation}" />
-          <TextBlock Text="{Binding Prompt}" Foreground="{StaticResource MutedTextBrush}" FontSize="13"
+          <TextBlock Text="{Binding DisplayPrompt}" Foreground="{StaticResource MutedTextBrush}" FontSize="13"
                      TextTrimming="CharacterEllipsis" MaxLines="2" TextWrapping="Wrap">
             <TextBlock.IsVisible>
               <MultiBinding Converter="{x:Static BoolConverters.And}">
@@ -356,7 +356,7 @@
                   <c:PictureStrip Sources="{Binding PromptPictures}" HorizontalAlignment="Right" MaxWidth="520" />
                   <Border IsVisible="{Binding ShowPromptBubble}" HorizontalAlignment="Right" MaxWidth="520" Margin="0,0,0,2"
                           Classes="message">
-                    <SelectableTextBlock Text="{Binding Prompt}" TextWrapping="Wrap" />
+                    <SelectableTextBlock Text="{Binding DisplayPrompt}" TextWrapping="Wrap" />
                   </Border>
                   <c:ReplyView x:Name="Reply" Html="{Binding ReplyHtml}" Text="{Binding ReplyText}" />
                   <ItemsControl ItemsSource="{Binding Links}">

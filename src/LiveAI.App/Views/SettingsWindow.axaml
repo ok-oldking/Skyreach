@@ -301,6 +301,8 @@
                              Content="{l:Tr 'Direct audio to Codex (default)'}" />
                 <TextBlock Classes="caption" TextWrapping="Wrap" Margin="28,0,0,6"
                            Text="{l:Tr 'Sends your recording to the model as Ogg Opus. Requires a Codex model with audio input.'}" />
+                <TextBlock Classes="caption" TextWrapping="Wrap" Margin="28,0,0,6"
+                           Text="{l:Tr 'If the selected Sherpa model is installed, LiveAI also captions voice messages locally for display.'}" />
                 <RadioButton GroupName="recording" IsChecked="{Binding UseSherpaInput}"
                              Content="{l:Tr 'Local transcription with Sherpa-ONNX'}" />
                 <TextBlock Classes="caption" TextWrapping="Wrap" Margin="28,0,0,6"

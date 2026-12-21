@@ -1,3 +1,4 @@
+using LiveAI.Core.Chat;
 using Concentus;
 using Concentus.Oggfile;
 using LiveAI.Core.Platform;
@@ -77,6 +78,35 @@ public class LocalSpeechTests
         Assert.Contains(decoded.Take(10_000), s => s > 1000);
         Assert.Contains(decoded.TakeLast(10_000), s => s > 1000);
     }
+
+    [Fact]
+    public void HistoryCanCaptionEmbeddedOpusWithoutExposingTheRecording()
+    {
+        var samples = Enumerable.Range(0, 16_000).Select(i => 0.5f * MathF.Sin(i * 0.12f)).ToArray();
+        var audio = Assert.IsType<byte[]>(VoiceMessage.Encode(samples));
+        var url = "data:audio/ogg;base64," + Convert.ToBase64String(audio);
+        var turn = System.Text.Json.JsonSerializer.SerializeToElement(new
+        {
+            items = new[] { new { type = "userMessage", content = new object[]
+                { new { type = "audio", url }, new { type = "text", text = "typed" } } } }
+        });
+        var message = Assert.Single(CodexThreads.History([turn]));
+        Assert.Equal(ChatRequest.VoicePrompt("typed"), message.Text);
+        Assert.DoesNotContain("PendingCaption", System.Text.Json.JsonSerializer.Serialize(message));
+        var caption = Assert.IsType<VoiceCaption>(message.PendingCaption);
+        var decoded = caption.Decode(default);
+        Assert.InRange(decoded.Length, 15_680, 16_640);
+        Assert.Contains(decoded, sample => sample > 0.1f);
+        Assert.Empty(caption.Decode(new CancellationToken(canceled: true)));
+    }
+
+    [Theory]
+    [InlineData("https://example.invalid/audio.ogg")]
+    [InlineData("file:///sample.ogg")]
+    [InlineData("data:audio/ogg;base64,!?")]
+    [InlineData("data:audio/ogg;base64,AQID")]
+    public void HistoryRejectsExternalOrInvalidAudio(string url) =>
+        Assert.Null(VoiceCaption.FromHistory(url, ""));
 
     [Fact]
     public async Task SilenceAndCancellationProduceNoAttachment()

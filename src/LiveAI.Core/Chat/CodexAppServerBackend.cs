@@ -896,8 +896,14 @@ internal static class CodexThreads
                 if (item.Str("type") != "userMessage") continue;
                 var text = UserText(item);
                 if (HasAudio(item))
-                    text = ChatRequest.VoicePrompt(text);
-                if (text.Length > 0) messages.Add(new ChatMessage("user", text));
+                {
+                    var audio = item.Items("content").FirstOrDefault(c => c.Str("type") == "audio");
+                    messages.Add(new ChatMessage("user", ChatRequest.VoicePrompt(text))
+                    {
+                        PendingCaption = VoiceCaption.FromHistory(audio.Str("url"), text)
+                    });
+                }
+                else if (text.Length > 0) messages.Add(new ChatMessage("user", text));
             }
             var reply = CodexPresentation.SavedDisplay(turn) ?? ReplyText(turn);
             if (reply.Length > 0) messages.Add(new ChatMessage("assistant", reply));

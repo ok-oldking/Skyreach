@@ -31,6 +31,9 @@ public sealed record ModelPickerState(
 public sealed record ChatMessage(string Role, string Text, string Html = "", IReadOnlyList<string>? Pictures = null)
 {
     public bool IsUser => Role == "user";
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public Voice.VoiceCaption? PendingCaption { get; init; }
 }
 
 public sealed record ReplyLink(string Label, string Url);
