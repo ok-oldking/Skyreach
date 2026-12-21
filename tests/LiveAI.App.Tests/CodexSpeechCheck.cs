@@ -81,6 +81,7 @@ public class CodexSpeechCheck(ITestOutputHelper log)
         In the second phase, it summons four archers. Kill the two on the left first, because they heal the others.
         In the final phase, save your potion until its health drops below 15 percent, then use everything you have.
         """)]
+    [InlineData("mixed", "已用 Test App 打开并确认是示例的 Edge 配置。新窗口已最大化，当前是空白页。\nQQ 机器人申请还没提交。请在这个窗口打开官方申请入口，用手机扫码登录。登录后告诉我一声，我接着帮你申请。")]
     public void CodexSpeaksTheReplyExactly(string name, string text)
     {
         var folder = Environment.GetEnvironmentVariable("LIVEAI_TEST_CODEX_SPEECH");

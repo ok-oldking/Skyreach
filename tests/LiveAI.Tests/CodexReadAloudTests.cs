@@ -161,6 +161,46 @@ public class CodexReadAloudTests
     }
 
     [Fact]
+    public async Task SpeechEndsWithItsSoundWhenTheWordsTrailBehind()
+    {
+        // On a poor connection the voice finishes long before its transcript.
+        var setup = new Setup((server, call, _) =>
+        {
+            Begin(server, call);
+            for (var i = 0; i < 50; i++) call.Play(0.5f);
+            for (var i = 0; i < 130; i++) call.Play(0);
+        });
+        var lines = Channel.CreateUnbounded<string>();
+        lines.Writer.TryWrite(Target.Reply);
+        var reading = Task.Run(() => setup.Reader.ReadLines(lines.Reader, Task.FromResult(Target), () => setup.Started++, setup.Progress, default));
+        using var limit = new CancellationTokenSource(Limit);
+        while (setup.Servers.Count == 0) await Task.Delay(10, limit.Token);
+        await setup.Servers[0].Disposed.Task.WaitAsync(Limit);
+        // The late words must not be taken for the next line, so it gets its own session.
+        setup.Servers[0].Notify("thread/realtime/transcript/done", new { threadId = "voice", role = "assistant", text = Target.Reply });
+        lines.Writer.TryWrite(Target.Reply);
+        lines.Writer.Complete();
+        Assert.Null(await reading.WaitAsync(Limit));
+        Assert.Equal((2, 1, 0), (setup.Servers.Count, setup.Started, setup.Desktop.Reads));
+        Assert.Equal(2 * 51 * 960, setup.Output.Written.Count(s => s == 0.5f));
+    }
+
+    [Fact]
+    public async Task APauseAfterTooLittleSpeechIsNotTheEnd()
+    {
+        var setup = new Setup((server, call, _) =>
+        {
+            Begin(server, call);
+            for (var i = 0; i < 130; i++) call.Play(0);
+            Thread.Sleep(300);
+            call.Play(0.25f);
+            server.Notify("thread/realtime/transcript/done", new { threadId = "voice", role = "assistant", text = Target.Reply });
+        });
+        Assert.Null(await setup.ReadAsync());
+        Assert.Equal(960, setup.Output.Written.Count(s => s == 0.25f));
+    }
+
+    [Fact]
     public async Task AnAnswerInsteadOfTheReplyIsNeverPlayed()
     {
         var setup = new Setup((server, call, _) =>

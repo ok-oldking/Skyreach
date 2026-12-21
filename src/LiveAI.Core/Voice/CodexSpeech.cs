@@ -12,7 +12,10 @@ internal sealed class CodexSpeech : IDisposable
 {
     internal static TimeSpan ConnectTimeout = TimeSpan.FromSeconds(15);
     internal static TimeSpan StartTimeout = TimeSpan.FromSeconds(4); // Speech normally starts within two.
-    internal static TimeSpan SilenceTimeout = TimeSpan.FromSeconds(10);
+    // Since the last sound or word. On a poor connection the words can trail the sound by 25 seconds.
+    internal static TimeSpan SilenceTimeout = TimeSpan.FromSeconds(15);
+    // This much silent audio after enough speech is the end, even if the words are still on their way.
+    private const double SilentEndSeconds = 2.5;
     internal static TimeSpan EndQuiet = TimeSpan.FromMilliseconds(400);
     private const float Audible = 0.005f;
     // Asked to "read this aloud", the model stays silent when the reply sounds like an instruction.
@@ -134,6 +137,13 @@ internal sealed class CodexSpeech : IDisposable
                         reading.Play();
                         break;
                     }
+                    if (reading.Matches == true && reading.SilentSeconds >= SilentEndSeconds && reading.SpokenSeconds >= ShortestSpeech(text))
+                    {
+                        Log.Info($"Codex finished speaking before its transcript arrived characters={text.Length}");
+                        // The late words would be taken for the next passage, so that one gets a new session.
+                        Dispose();
+                        return;
+                    }
                     if (!reading.Heard && !repeated && quiet >= StartTimeout)
                     {
                         // The model sometimes ignores a script that sounds like an order.
@@ -141,7 +151,7 @@ internal sealed class CodexSpeech : IDisposable
                         reading.LastActivity = Environment.TickCount64;
                     }
                     else if (quiet >= (reading.Heard ? SilenceTimeout : StartTimeout))
-                        throw new TimeoutException(reading.Heard ? "Codex stopped before the end of the reply." : "Codex did not start speaking.");
+                        throw new TimeoutException(reading.Heard ? $"Codex stopped before the end of the reply, characters={text.Length} seconds={reading.SpokenSeconds:F1}." : "Codex did not start speaking.");
                 }
                 if (askAgain) await Ask();
             }
@@ -164,7 +174,10 @@ internal sealed class CodexSpeech : IDisposable
             {
                 reading.Heard = true;
                 reading.LastActivity = Environment.TickCount64;
+                reading.SpokenSeconds += samples.Length / (double)RtcAudioCall.SampleRate;
+                reading.SilentSeconds = 0;
             }
+            else reading.SilentSeconds += samples.Length / (double)RtcAudioCall.SampleRate;
             reading.Add(samples);
         }
     }
@@ -181,6 +194,7 @@ internal sealed class CodexSpeech : IDisposable
                 lock (_gate)
                 {
                     if (_reading == null) break;
+                    if (_reading.Heard) _reading.LastActivity = Environment.TickCount64;
                     _reading.Check(data.Str("delta"));
                     _reading.Said(data.Str("delta"));
                 }
@@ -237,6 +251,10 @@ internal sealed class CodexSpeech : IDisposable
             || expected.Contains(said[..Math.Min(start, said.Length)], StringComparison.Ordinal);
     }
 
+    /// <summary>Speech shorter than this cannot be the whole text. About twice as fast as Codex really speaks.</summary>
+    internal static double ShortestSpeech(string text) =>
+        text.Where(char.IsLetterOrDigit).Sum(c => c >= 0x2E80 ? 0.08 : 0.035);
+
     private sealed class Reading(string text, Action<float[]> audio, Action<string> said)
     {
         private const int LeadIn = 15; // 300 ms of 20 ms frames.
@@ -244,6 +262,8 @@ internal sealed class CodexSpeech : IDisposable
         private string _spoken = "";
         public Action<string> Said => said;
         public bool Heard;
+        public double SpokenSeconds;
+        public double SilentSeconds;
         public bool? Matches;
         public string Transcript = "";
         public long LastActivity = Environment.TickCount64;
