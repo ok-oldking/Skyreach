@@ -77,6 +77,62 @@ These small synthetic trials establish compatibility. They do not estimate accur
 
 Before enabling real observation, test window changes, occlusion, minimized windows, lock, interrupted turns, malicious on-screen instructions, duplicate events and speech cancellation. Measure delay, false alerts and usage over a longer synthetic session. Keep real-screen observation off until the user starts it.
 
+## Background window control experiment
+
+**Recommendation for a first port.** Let a chat inspect one user-selected window and propose
+an edit to a native Windows text field. Keep the mouse, keyboard and clipboard available to
+the user. Defer generic clicks. This is a design proposal. LiveAI has no new desktop tools yet.
+
+### What worked in a real session
+
+Four ephemeral Codex threads used Desktop's bundled app-server `0.179.0-alpha.5.1` and
+`gpt-6.3-astra`. Each used a temporary loopback MCP server adapted from the
+[compatibility probe](../tools/probe-liveai-mcp.py), with shell, apps, web search and
+other MCP servers disabled. The target was an offscreen Win32 window with an Edit field
+and an Apply button, covered by a second test window. Only synthetic values went to Codex.
+The experiment ran outside the LiveAI app and did not exercise its approval UI.
+
+| Task and implementation | MCP calls | Turn time | Observed result |
+|---|---:|---:|---|
+| Inspect, edit and press Apply with ok-use 1.4.0 in background mode | 3 | 14.38 s | Apply received the right value once. Windows reported a foreground event for a test window. |
+| Same task with a test-only notification to the form instead of a button click | 3 | 13.51 s | Apply received the value once. Neither test window took foreground, though the foreground window changed during the turn. |
+| Find the only field, check its old value, edit and verify with ok-use | 1 | 9.17 s | Correct value, unchanged foreground and clipboard sequence. |
+| Same field operation with a separate C# process using LiveAI's existing UI Automation library | 1 | 10.16 s | Correct value, unchanged foreground and clipboard sequence. Separate checks rejected a stale value and a mismatched process ID without editing. |
+
+Each row is one trial. The last two tasks omitted Apply. The C# call took 1.37 s including
+process startup. Keeping lookup, validation and readback together avoids extra model turns.
+The button run used `BM_CLICK` and recorded activation. The form-specific notification only
+tested the fixture's own handler. Neither establishes a reliable way to click arbitrary controls
+in the background. Browsers, games, minimized windows and elevated targets remain untested.
+
+### Proposed user flow and implementation
+
+1. In the sparkle panel, enable controls for the current chat and choose **Control a window**.
+   Pick one application window locally. Explain that field labels and shared values can go to
+   Codex. Keep this permission separate from screenshots and proactive observation.
+2. For “Change the draft title to Friday”, let Codex call `window_inspect()` for a bounded
+   list of labels, roles, supported actions and temporary field IDs. Skip sensitive controls.
+   Treat all returned text as untrusted. Keep the original field value locally for comparison.
+3. `window_set_text(field_id, value)` proposes a replacement. Show the app, field and exact
+   change in LiveAI. Reuse `ToolInbox` for review, deduplication and `request_status`. The chat
+   should end its turn after the proposal. Approval runs the edit locally and displays the
+   verified result. A pending request must never be reported as a successful edit.
+4. In `CodexMcpHost` expose the tools only for opted-in controls. In `OverlayViewModel.Tools`
+   bind each field and request to the grant, chat, selected window and inspection revision.
+   Accept proposals only during an active turn. Invalidate pending work on reselection,
+   disconnect, chat switch, overlay hide or expiry. Never let the model supply a window handle.
+5. In `LiveAI.Platform.Windows`, use the existing `Interop.UIAutomationClient` dependency
+   off the UI thread. On approval, recheck window availability, process identity, child
+   ownership, field identity and unchanged value. Refuse ambiguous, blocked, password,
+   disabled or read-only fields. Initially support only native `Edit` controls. Use
+   `SendMessageTimeout` with `WM_SETTEXT`, then read back via UI Automation. Report an
+   uncertain outcome on timeout or failed verification. Never retry with foreground input.
+
+Before release, exercise this through LiveAI's real approval flow with overlapping synthetic
+windows. Assert that declining, switching targets and changing the field before approval
+prevent the edit. Monitor foreground events throughout the operation as well as the final
+window and clipboard sequence. Test a hung target and verify that chat remains responsive.
+
 ## Audio input experiment
 
 The bundled Windows Codex app server (0.179.0-alpha.5.1) reported audio input for
