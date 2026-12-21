@@ -5,8 +5,8 @@ public sealed record ChatRequest(string SessionId, string Text, IReadOnlyList<by
 {
     public string DisplayText => OggOpus == null ? Text : VoicePrompt(Text);
 
-    internal static string VoicePrompt(string text) =>
-        Localization.Localizer.T("Voice message") + (text.Length == 0 ? "" : "\n" + text);
+    internal static string VoicePrompt(string text, string? transcript = null) =>
+        (transcript ?? Localization.Localizer.T("Voice message")) + (text.Length == 0 ? "" : "\n" + text);
 }
 
 /// <summary>One active connection. Calls return immediately. Events may arrive on a worker thread.</summary>

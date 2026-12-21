@@ -240,10 +240,11 @@ public class CodexAppServerTests
     }
 
     [Theory]
-    [InlineData(true, false)]
-    [InlineData(true, true)]
-    [InlineData(false, false)]
-    public async Task OnlyManagedTurnsAttachAutomaticOutputAndOrdinaryChatSurvivesRefusal(bool managed, bool refused)
+    [InlineData(true, false, true)]
+    [InlineData(true, false, false)]
+    [InlineData(true, true, false)]
+    [InlineData(false, false, false)]
+    public async Task OnlyManagedTurnsAttachAutomaticOutputAndOrdinaryChatSurvivesRefusal(bool managed, bool refused, bool audio)
     {
         Server? server = null;
         server = new Server((method, data) =>
@@ -251,6 +252,7 @@ public class CodexAppServerTests
             switch (method)
             {
                 case "thread/read": return new { thread = new { id = "t1", cwd = managed ? LocalProjects.CodexFolder : Folder } };
+                case "model/list": return new { data = new[] { new { id = "gpt-test", isDefault = true, inputModalities = new[] { "audio" } } } };
                 case "thread/resume" when refused && data.Prop("config").TryGetProperty("mcp_servers", out _):
                     throw new CodexAppServerException("Unsupported", refused: true);
                 case "thread/turns/list": return new { data = Array.Empty<object>() };
@@ -263,6 +265,8 @@ public class CodexAppServerTests
                     if (managed && !refused)
                     {
                         Item(PresentationTests.Output("other", "speak", "Wrong turn"), "old");
+                        Item(PresentationTests.Output("old-voice", "show_transcript", "Wrong turn"), "old");
+                        Item(PresentationTests.Output("v", "show_transcript", "My question."));
                         Item(PresentationTests.Output("p", "set_progress", "Checking"));
                         Item(PresentationTests.Output("a", "notify", "Attention"));
                         Item(PresentationTests.Output("s", "speak", "Short."));
@@ -286,14 +290,17 @@ public class CodexAppServerTests
         var speech = new List<string>();
         var progress = new List<string>();
         var notices = new List<string>();
+        var prompts = new List<(string, string)>();
+        chat.VoicePromptUpdated += (id, prompt) => prompts.Add((id, prompt));
         var display = "";
         chat.ResponseHtmlChanged += (html, _) => display = html;
         var partialSpeech = new List<string>();
         chat.LocalVoiceUpdated += (text, final) => (final ? speech : partialSpeech).Add(text.TrimEnd());
         chat.Progress += progress.Add;
         chat.Notice += notices.Add;
+        chat.SendFinished += (ok, _, error) => { if (!ok) done.TrySetException(new InvalidOperationException(error)); };
         chat.ResponseFinished += (ok, _) => done.TrySetResult(ok);
-        chat.RequestSend(new(session.Id, "Test", []));
+        chat.RequestSend(new(session.Id, "Test", [], audio ? [1, 2, 3] : null));
         Assert.True(await done.Task.WaitAsync(Timeout));
         Assert.Single(server.Calls, c => c.Method == "thread/queue/add");
         var configured = server.Calls.Where(c => c.Params.Prop("config").Prop("mcp_servers").ValueKind == JsonValueKind.Object);
@@ -301,10 +308,13 @@ public class CodexAppServerTests
         {
             var setup = Assert.Single(configured).Params;
             Assert.Contains("display_message", setup.Str("developerInstructions"));
-            Assert.Equal(4, setup.Prop("config").Prop("mcp_servers").Prop("liveai").Items("enabled_tools").Count());
+            Assert.Contains("show_transcript", setup.Str("developerInstructions"));
+            Assert.Equal(5, setup.Prop("config").Prop("mcp_servers").Prop("liveai").Items("enabled_tools").Count());
         }
         else Assert.Empty(configured);
         var output = managed && !refused;
+        if (audio) Assert.Equal((session.Id, "My question.\nTest"), Assert.Single(prompts));
+        else Assert.Empty(prompts);
         Assert.Contains(output ? "<strong>Full answer</strong>" : "Plain reply.", display);
         if (output) Assert.Equal(["Short.", "Short.\n\nNext."], partialSpeech);
         Assert.Equal(output ? "Short.\n\nNext." : "Plain reply.", Assert.Single(speech));

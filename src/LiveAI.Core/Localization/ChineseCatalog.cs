@@ -122,7 +122,7 @@ public static class ChineseCatalog
         ["Listening… release to send"] = "正在聆听… 松开即发送",
         ["Voice input"] = "语音输入",
         ["Direct audio to Codex (default)"] = "直接发送音频给 Codex（默认）",
-        ["Sends your recording to the model as Ogg Opus. Requires a Codex model with audio input."] = "将录音以 Ogg Opus 格式发送给模型。需要选择支持音频输入的 Codex 模型。",
+        ["Sends Ogg Opus to an audio-capable Codex model. Managed chats show the transcript when Codex returns it."] = "将 Ogg Opus 录音发送给支持音频输入的 Codex 模型。在 LiveAI 托管的对话中，Codex 返回的转写文字会显示在你的消息里。",
         ["If the selected Sherpa model is installed, LiveAI also captions voice messages locally for display."] = "如果已安装所选的 Sherpa 模型，LiveAI 还会在本地将语音消息转成文字，仅用于显示。",
         ["Local transcription with Sherpa-ONNX"] = "使用 Sherpa-ONNX 在本机转写",
         ["Transcribes on this PC and sends the text to Codex. Requires a downloaded speech model."] = "在本机转写语音，仅将文字发送给 Codex。需要下载语音模型。",

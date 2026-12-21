@@ -26,7 +26,7 @@ public class PresentationTests
             Rpc("tools/call", new { name, arguments, _meta = new { threadId } });
 
         var list = (await Rpc("tools/list", new { })).Items("tools").Select(t => t.Str("name")).Order();
-        Assert.Equal(["display_message", "notify", "set_progress", "speak"], list);
+        Assert.Equal(["display_message", "notify", "set_progress", "show_transcript", "speak"], list);
         Assert.True((await Call("speak", new { text = "Early" })).Bool("isError"));
         host.Bind("active");
         Assert.True((await Call("notify", new { text = "Wrong" }, "other")).Bool("isError"));
@@ -53,6 +53,35 @@ public class PresentationTests
             id, type = "mcpToolCall", server, status, tool, arguments = new { text },
             result = new { content = new[] { new { type = "text", text = CodexPresentation.Accepted } } }
         });
+
+    [Fact]
+    public void TranscriptBelongsOnlyToTheRecordedQuestionAndDoesNotEnterSpeech()
+    {
+        var transcript = new List<string>();
+        var speech = new List<string>();
+        var display = new List<string>();
+        var output = new CodexPresentation(m => display.Add(m.Text), (text, _) => speech.Add(text),
+            _ => { }, _ => { }, transcript.Add);
+        var recorded = Output("1", "show_transcript", "紫色的自行车在哪里？");
+        var failed = Output("2", "show_transcript", "Ignored", status: "failed");
+        var foreign = Output("3", "show_transcript", "Wrong", server: "other");
+        var answer = Output("4", "display_message", "在公园。");
+        foreach (var item in new[] { recorded, recorded, failed, foreign, answer }) output.Receive(item);
+        output.Finish();
+        Assert.Equal(["紫色的自行车在哪里？"], transcript);
+        Assert.Equal(["在公园。"], display);
+        Assert.Equal(["在公园。"], speech);
+
+        var typed = new { type = "text", text = "More detail" };
+        var audio = new { type = "localAudio", path = "private.ogg" };
+        JsonElement Turn(params object[] input) => JsonSerializer.SerializeToElement(new
+        {
+            items = new object[] { new { type = "userMessage", content = input }, recorded, failed, foreign, answer }
+        });
+        var history = CodexThreads.History([Turn(audio, typed), Turn(typed)]);
+        Assert.Equal(["紫色的自行车在哪里？\nMore detail", "在公园。", "More detail", "在公园。"],
+            history.Select(m => m.Text));
+    }
 
     [Fact]
     public void HistoryRestoresTheLastSuccessfulDisplayOnly()

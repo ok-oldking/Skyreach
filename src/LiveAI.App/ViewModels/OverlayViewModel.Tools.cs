@@ -114,7 +114,7 @@ public sealed partial class OverlayViewModel
             case "list_sessions":
                 return new(ToolTarget is { } t ? JsonSerializer.Serialize(new[] { new { id = t.Target, title = t.Title } }) : "[]");
         }
-        var result = _inbox.Propose(tool, arguments, ToolTarget, canLearn ? Prompt : null);
+        var result = _inbox.Propose(tool, arguments, ToolTarget, canLearn ? PreferenceEvidence : null);
         if (_inbox.Pending is { } request && !HasToolRequest)
         {
             ToolRequest = request switch

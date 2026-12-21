@@ -300,7 +300,7 @@
                 <RadioButton GroupName="recording" IsChecked="{Binding UseDirectAudio}"
                              Content="{l:Tr 'Direct audio to Codex (default)'}" />
                 <TextBlock Classes="caption" TextWrapping="Wrap" Margin="28,0,0,6"
-                           Text="{l:Tr 'Sends your recording to the model as Ogg Opus. Requires a Codex model with audio input.'}" />
+                           Text="{l:Tr 'Sends Ogg Opus to an audio-capable Codex model. Managed chats show the transcript when Codex returns it.'}" />
                 <TextBlock Classes="caption" TextWrapping="Wrap" Margin="28,0,0,6"
                            Text="{l:Tr 'If the selected Sherpa model is installed, LiveAI also captions voice messages locally for display.'}" />
                 <RadioButton GroupName="recording" IsChecked="{Binding UseSherpaInput}"

@@ -54,6 +54,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
     private CodexPresentation? _presentation;
     // The native final answer can differ from both display_message and the speak script.
     public event Action<CodexReadTarget>? DesktopReplyReady;
+    public event Action<string, string>? VoicePromptUpdated;
     public bool EnablePresentation { get; init; }
     public event Action<string>? Notice;
     public event Action<string>? Progress;
@@ -560,7 +561,12 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
         }
         SendFinished?.Invoke(true, text, "");
         if (_current?.IsManaged == true && _attached?.PresentationEnabled == true)
-            _presentation = new CodexPresentation(Display, LocalVoiceUpdated, text => Progress?.Invoke(text), text => Notice?.Invoke(text));
+        {
+            var session = _sessionId;
+            _presentation = new CodexPresentation(Display, LocalVoiceUpdated, value => Progress?.Invoke(value),
+                value => Notice?.Invoke(value), oggOpus == null || session == null ? null
+                    : transcript => VoicePromptUpdated?.Invoke(session, ChatRequest.VoicePrompt(text, transcript)));
+        }
         else _reply = new CodexReply(LocalVoiceUpdated);
         ResponseChanged?.Invoke("Waiting for Codex…", "");
         try
@@ -897,10 +903,11 @@ internal static class CodexThreads
                 var text = UserText(item);
                 if (HasAudio(item))
                 {
+                    var transcript = CodexPresentation.SavedTranscript(turn);
                     var audio = item.Items("content").FirstOrDefault(c => c.Str("type") == "audio");
-                    messages.Add(new ChatMessage("user", ChatRequest.VoicePrompt(text))
+                    messages.Add(new ChatMessage("user", ChatRequest.VoicePrompt(text, transcript))
                     {
-                        PendingCaption = VoiceCaption.FromHistory(audio.Str("url"), text)
+                        PendingCaption = transcript == null ? VoiceCaption.FromHistory(audio.Str("url"), text) : null
                     });
                 }
                 else if (text.Length > 0) messages.Add(new ChatMessage("user", text));

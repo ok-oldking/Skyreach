@@ -26,13 +26,14 @@ edges and sends the recording to the model as an Ogg Opus attachment (16 kHz mon
 24 kbps target). Use a Codex model that supports audio. The model answers the spoken
 request in the same turn.
 
+In managed chats, LiveAI displays the transcript from Codex when available.
 LiveAI uses the selected Sherpa model, if installed, to caption direct audio in
 the background. This also works when you reopen a chat with embedded Ogg Opus
 recordings. The caption appears above any typed text and can contain recognition
 errors. It stays on this PC and does not change what Codex receives. If no
 transcript is available, the bubble keeps the **Voice message** label.
 
-Codex can keep the audio in chat history. LiveAI removes its temporary
+Codex can keep the audio and transcript in chat history. LiveAI removes its temporary
 attachment after the turn.
 
 Hold a shortcut to send on release. To prepare a draft, click the microphone to
@@ -121,12 +122,13 @@ thread in the managed project, with Codex memory disabled.
 
 ### Spoken and on-screen replies
 
-Managed LiveAI chats automatically offer Codex four MCP tools for presenting a reply.
+Managed LiveAI chats automatically offer Codex five MCP tools for presenting a reply.
 They work with app controls and observation turned off.
 
 | Tool | What you see or hear |
 | --- | --- |
 | `display_message` | The full Markdown answer, including code and tables. |
+| `show_transcript` | The original spoken request in your message bubble for direct audio. |
 | `speak` | Short phrases played in order by the selected local voice. Compact subtitles follow the spoken version during playback. |
 | `set_progress` | A temporary description of the work in progress. |
 | `notify` | A dismissible message in the overlay during this turn. |
@@ -268,7 +270,7 @@ dotnet run --project src/LiveAI.App
 
 ### Testing a live chat
 
-To test all four MCP outputs with synthetic text in an ephemeral Codex thread, use
+To test the four text-reply outputs with synthetic text in an ephemeral Codex thread, use
 the following command. This uses the signed-in account and checks two successive
 spoken phrases before the turn ends without playing audio.
 

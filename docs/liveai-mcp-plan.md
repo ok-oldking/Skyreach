@@ -3,14 +3,14 @@
 ## Implementation and verification
 
 The [user guide](../README.md#proactive-assistance-in-codex) covers setup. Managed turns enable the
-four presentation tools automatically. Observation and app controls start disabled.
+five presentation tools automatically. Observation and app controls start disabled.
 The eye panel controls each independently. LiveAI uses its existing
 app-server connection for chat and a separate disposable process for observation.
 
 | Component | Implementation |
 |---|---|
 | Local server | `CodexMcpHost` runs Kestrel on a random loopback port. A process environment variable carries the token. Each tool call also needs the bound thread ID and an active LiveAI turn. |
-| Presentation | The MCP host validates each output and acknowledges accepted calls. LiveAI consumes the completed call on the matching turn. Only the rich answer is restored when reopening history. |
+| Presentation | The MCP host validates each output and acknowledges accepted calls. LiveAI consumes the completed call on the matching turn. The rich answer and any direct-audio transcript are restored when reopening history. |
 | Observation | `WindowsScreenCapture.CaptureIsolated`, `ObservationRun` and `CodexObserver` implement window-only capture, throttling and ephemeral decision turns. |
 | Memory | `PreferenceLearner` preserves automatic fixed rules. `memory_propose` requires an exact user quote and individual review for free-form additions. |
 | Review | `ToolInbox` validates proposals and keeps request IDs and status for the grant lifetime. `OverlayViewModel.Tools` applies approved changes. |
@@ -93,7 +93,9 @@ comparison. Both test chats were archived. These are end-to-end sample timings.
 LiveAI now uses direct audio by default. It trims quiet edges and attaches a
 16 kHz mono Ogg Opus recording to the queue as a localAudio item. The selected
 model must advertise audio input. Codex sends audio to the service and can save
-it in the conversation. The LiveAI MCP server offers no microphone access.
+it in the conversation. In managed chats the model can return a transcript through
+`show_transcript` before answering. LiveAI displays this text only for audio turns.
+The LiveAI MCP server offers no microphone access.
 Settings → Recording also offers Sherpa-ONNX for local transcription. In that
 mode only the text and optional screenshots go to Codex.
 

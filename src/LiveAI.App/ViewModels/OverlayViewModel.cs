@@ -34,6 +34,9 @@ public sealed partial class OverlayViewModel : ObservableObject
     private bool _dictationHeld;
     private bool _directAudio;
     private ChatRequest? _sendingVoice;
+    // A model-generated transcript can update the bubble, but cannot authorize a preference.
+    private string? _typedWithAudio;
+    private string PreferenceEvidence => _typedWithAudio ?? Prompt;
     [ObservableProperty] [NotifyCanExecuteChangedFor(nameof(SendCommand))]
     [NotifyPropertyChangedFor(nameof(HasRecording), nameof(ShowStop))]
     private byte[]? _pendingAudio;
@@ -325,6 +328,11 @@ public sealed partial class OverlayViewModel : ObservableObject
         });
         if (chat is CodexAppServerBackend codex)
         {
+            codex.VoicePromptUpdated += (session, prompt) => Post(() =>
+            {
+                if (session == Session?.Id && IsReplyPending && !_stopping && _typedWithAudio != null)
+                    Prompt = prompt;
+            });
             codex.DesktopReplyReady += target => Post(() =>
             {
                 if (!_readCodexReply || _stopping || _host.PlayingBackend != "codex") return;
@@ -529,6 +537,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         FollowUp = null;
         PendingAudio = null;
         _sendingVoice = null;
+        _typedWithAudio = null;
         History.Clear();
         Prompt = "";
         PromptPictures = [];
@@ -1005,6 +1014,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         LocalCaption = null;
         if (ConversationTitle == T("New conversation")) ConversationTitle = request.DisplayText.ReplaceLineEndings(" ");
         Prompt = request.DisplayText;
+        _typedWithAudio = request.OggOpus == null ? null : request.Text;
         PromptPictures = request.Pictures.Select(DataUrl).ToList();
         ChatNotice = SpokenText = "";
         ReplyText = "";
@@ -1040,7 +1050,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     {
         // Only learn from an exchange sent through this overlay, never from restored history.
         if (success && IsReplyPending && Session is { IsManaged: true } session)
-            _host.Preferences.Observe(session, Prompt);
+            _host.Preferences.Observe(session, PreferenceEvidence);
         IsReplyPending = false;
         ReplyActivity = "";
         if (!success && message != "Stopped") { ShowError(message, 8_000); return; }

@@ -5,10 +5,13 @@ namespace LiveAI.Core.Chat;
 
 /// <summary>Output tools have no access to LiveAI settings, windows, or other conversations.</summary>
 internal sealed class CodexPresentation(Action<ChatMessage> display, Action<string, bool>? voice,
-    Action<string> progress, Action<string> notify)
+    Action<string> progress, Action<string> notify, Action<string>? transcript = null)
 {
     internal const string Instructions = """
         You are replying in the LiveAI overlay. Use the liveai presentation tools in the user's language.
+        If the current user message includes spoken audio, first call show_transcript once with just the
+        spoken words in their original language. Do not translate, paraphrase, or include typed text.
+        Then answer the request normally. Do not repeat the transcript in the answer unless asked.
         For longer work use set_progress for brief public updates about what you are doing. Never expose private reasoning.
         Call speak as soon as the first useful sentence is ready, before writing the longer display_message.
         Speak the most important point first. For a short reply, one call is enough. For longer replies, append
@@ -25,6 +28,7 @@ internal sealed class CodexPresentation(Action<ChatMessage> display, Action<stri
     internal static readonly Dictionary<string, (string Description, int Limit)> Tools = new()
     {
         ["display_message"] = ("Show the complete answer as Markdown in the overlay. Replaces the previous display.", 16000),
+        ["show_transcript"] = ("Show a verbatim transcript of this turn's voice recording in the user's bubble. Only for audio input.", 16000),
         ["speak"] = ("Play the next short spoken phrase now. Each call appends new words in order. Send the first before display_message.", 800),
         ["set_progress"] = ("Show a brief public status update until the reply arrives.", 200),
         ["notify"] = ("Show a timely, dismissible in-app notice. No sound or desktop notification.", 240)
@@ -48,8 +52,11 @@ internal sealed class CodexPresentation(Action<ChatMessage> display, Action<stri
         return Text(item.Str("tool"), item.Prop("arguments"));
     }
 
-    public static string? SavedDisplay(JsonElement turn) =>
-        turn.Items("items").Where(i => i.Str("tool") == "display_message").Select(Read).LastOrDefault(t => t != null);
+    private static string? Saved(JsonElement turn, string tool) =>
+        turn.Items("items").Where(i => i.Str("tool") == tool).Select(Read).LastOrDefault(t => t != null);
+
+    public static string? SavedDisplay(JsonElement turn) => Saved(turn, "display_message");
+    public static string? SavedTranscript(JsonElement turn) => Saved(turn, "show_transcript");
 
     private readonly HashSet<string> _seen = [];
     private string? _display;
@@ -63,6 +70,9 @@ internal sealed class CodexPresentation(Action<ChatMessage> display, Action<stri
         if (_finished || Read(item) is not { } text || !_seen.Add(item.Str("id"))) return;
         switch (item.Str("tool"))
         {
+            case "show_transcript":
+                transcript?.Invoke(text);
+                break;
             case "set_progress" when _display == null:
                 progress(text);
                 break;
