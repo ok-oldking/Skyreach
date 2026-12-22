@@ -772,7 +772,7 @@ public class AgentTasksCheck(Xunit.Abstractions.ITestOutputHelper log)
         var folder = root.CreateSubdirectory("zx-lynx-notes").FullName;
         var find = new WindowsDesktop().FindBundledCodex;
         var quiet = CodexAppServerBackend.QuietWait;
-        if (closes) CodexAppServerBackend.QuietWait = TimeSpan.FromSeconds(8);
+        CodexAppServerBackend.QuietWait = TimeSpan.FromSeconds(closes ? 8 : 3);
         var other = new OtherCodex(find()!);
         await other.OpenAsync();
         var chat = "";
@@ -800,7 +800,11 @@ public class AgentTasksCheck(Xunit.Abstractions.ITestOutputHelper log)
                 await other.DisposeAsync();
                 Assert.Contains(AgentTasks.AppClosed, await FollowedAsync(agents, "failed", timeout.Token));
             }
-            else Assert.Contains("LYNX", await FollowedAsync(agents, "completed", timeout.Token));
+            else
+            {
+                Assert.Contains("LYNX", await FollowedAsync(agents, "completed", timeout.Token));
+                Assert.Equal("", needs); // This chat never asks, so its long step is no reason to call the user.
+            }
             await using var reader = await CodexAppServer.StartAsync(timeout.Token, find());
             Assert.Single((await reader.CallAsync("thread/turns/list", new { threadId = chat, limit = 5 }, timeout.Token)).Items("data"));
         }

@@ -5,6 +5,7 @@ using LiveAI.Core.Voice;
 
 namespace LiveAI.Tests;
 
+[Collection("Codex waits")] // Both classes shorten the same static times.
 public class CodexAppServerTests
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(6);
@@ -1223,28 +1224,44 @@ public class CodexAppServerTests
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task SaysWhenATaskInCodexDesktopMayNeedApproval(bool ownMessage)
+    [InlineData(true, "approval", CodexAppServerBackend.MayNeedApproval)]
+    [InlineData(false, "approval", CodexAppServerBackend.MayNeedApproval)]
+    [InlineData(true, "long step", CodexAppServerBackend.NoProgress)]
+    [InlineData(true, "unknown", CodexAppServerBackend.NoProgress)]
+    [InlineData(true, "answer", null)] // Research with full access, and then a long answer.
+    [InlineData(false, "answer", null)]
+    [InlineData(true, "answer of a chat that can ask", null)]
+    public async Task SaysWhenATaskInCodexDesktopMayNeedTheUser(bool ownMessage, string doing, string? expected)
     {
         var wait = CodexAppServerBackend.QuietWait;
         CodexAppServerBackend.QuietWait = TimeSpan.FromMilliseconds(200);
+        var file = Path.GetTempFileName();
+        File.WriteAllText(file, CodexActivityTests.Turn(doing == "answer" ? "never" : "on-request") + CodexActivityTests.Exec("1", CodexActivityTests.Search) + CodexActivityTests.Output("1") + doing switch
+        {
+            "approval" => CodexActivityTests.Exec("2", CodexActivityTests.Commit), "long step" => CodexActivityTests.Exec("2", "dotnet test"), _ => ""
+        });
         try
         {
             string? clientId = null;
+            var quiet = System.Diagnostics.Stopwatch.StartNew();
             var approved = false;
             // Either Desktop runs this message, or an earlier task there holds it back.
-            object[] Turns() => clientId == null ? [] : Volatile.Read(ref approved)
+            object[] Turns() => clientId == null ? [] : Volatile.Read(ref approved) || expected == null && quiet.ElapsedMilliseconds > 1000
                 ? [Turn("completed", "Hi", clientId, "Done")]
                 : [ownMessage ? Turn("inProgress", "Hi", clientId) : Turn("inProgress", "Earlier", "other")];
+            object Add(JsonElement data)
+            {
+                quiet.Restart();
+                return Queued(clientId = data.Str("clientUserMessageId"), data);
+            }
             await using var server = new Server((method, data) => method switch
             {
                 "thread/list" => new { data = new[] { Thread([]) } },
-                "thread/read" => new { thread = Thread(Turns()) },
+                "thread/read" => new { thread = new { id = "t1", name = "Example chat", cwd = Folder, path = doing == "unknown" ? null : file, turns = Turns() } },
                 "thread/turns/list" => new { data = Turns() },
                 "thread/items/list" => new { data = Volatile.Read(ref approved)
                     ? new object[] { new { item = new { type = "agentMessage", id = "a0", text = "Done" } } } : [] },
-                "thread/queue/add" => Queued(clientId = data.Str("clientUserMessageId"), data),
+                "thread/queue/add" => Add(data),
                 "thread/queue/list" => new { data = new[] { new { id = "q1" } } },
                 _ => null
             });
@@ -1261,9 +1278,13 @@ public class CodexAppServerTests
             chat.RequestSend(new ChatRequest(session.Id, "Hi", []));
             Assert.True(await done.Task.WaitAsync(Timeout));
             // It goes away once the task continues.
-            Assert.Equal([CodexAppServerBackend.MayNeedApproval, ""], notices);
+            Assert.Equal(expected == null ? [] : [expected, ""], notices);
         }
-        finally { CodexAppServerBackend.QuietWait = wait; }
+        finally
+        {
+            CodexAppServerBackend.QuietWait = wait;
+            File.Delete(file);
+        }
     }
 
     private static void AssertLocalMemory(JsonElement parameters)

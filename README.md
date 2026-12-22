@@ -158,8 +158,10 @@ Codex full access: any command runs on your PC without a check. A chat with full
 in Codex Desktop. A chat that is already open in
 Codex Desktop keeps its own setting until LiveAI runs a message in it.
 
-LiveAI cannot see approval requests in Codex Desktop. When a task there shows no progress for 30 seconds, LiveAI says
-that Desktop may be waiting for your approval. A slow command can cause this message too.
+LiveAI cannot see approval requests in Codex Desktop. When a task there shows no progress for 30 seconds, LiveAI looks at its
+open step. If that step needs an approval, LiveAI says that Desktop may be waiting for it, also while an approved command
+still runs. If it cannot tell, it says only that there is no progress. It says nothing while Codex thinks or
+writes its answer, or when the chat never asks, such as with full access.
 
 Windows removes the sound of your default speakers from the microphone, so videos, games and LiveAI's own voice do
 not count as you speaking. If your microphone does not support this, free mic waits while anything plays. Select
@@ -361,8 +363,7 @@ unless you name another folder.
   latest Codex chat that you started in that project, whether that is full access or read-only. Without one, it gets those of
   LiveAI's latest chat there, or else Codex's default. If Codex Desktop has the chat open, it
   runs the task and asks you there. LiveAI tells you when such a task may be waiting. Claude Code and Antigravity
-  say so themselves. Codex does not, so LiveAI assumes it after 30 seconds without progress, which a long command can also
-  cause. A task that LiveAI runs itself
+  say so themselves. Codex does not, so LiveAI looks for an open step after 30 seconds without progress, and a long command can look the same. A task that LiveAI runs itself
   cannot ask, so an action that needs you is refused.
 - **New Codex chats stay in the sidebar of Codex Desktop**, under their project, and you can go on there. If Desktop is open,
   it runs the new chat in the background, without switching to it. It then asks you for approvals, and only you can stop the

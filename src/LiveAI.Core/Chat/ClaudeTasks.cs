@@ -311,14 +311,14 @@ internal sealed class ClaudeFollower
         bool Over = false, string Place = "", string Sent = "");
     private static readonly Progress Nothing = new(false, false, false, false, "", "");
     private readonly Lock _gate = new();
-    private readonly string _file, _marker, _place;
+    private readonly LineReader _file;
+    private readonly string _marker, _place;
     private readonly bool _latest;
-    private long _position;
     private Progress _now = Nothing, _before = Nothing;
     private bool _delivered;
 
     private ClaudeFollower(ClaudeSession session, string marker, string place, bool latest, long position) =>
-        (_file, _marker, _place, _latest, _position) = (session.File, marker, place, latest, position);
+        (_file, _marker, _place, _latest) = (new(session.File, position), marker, place, latest);
     /// <summary>The turn that got LiveAI's message.</summary>
     public ClaudeFollower(ClaudeSession session, string marker, long position) : this(session, marker, "", false, position) { }
     /// <summary>The turn that starts with this row.</summary>
@@ -330,25 +330,7 @@ internal sealed class ClaudeFollower
     {
         lock (_gate)
         {
-            try
-            {
-                using var file = new FileStream(_file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-                file.Seek(_position, SeekOrigin.Begin);
-                var line = new MemoryStream();
-                var buffer = new byte[64 * 1024];
-                for (int read; (read = file.Read(buffer)) > 0;)
-                    for (var start = 0; start < read;)
-                    {
-                        var end = Array.IndexOf(buffer, (byte)'\n', start, read - start);
-                        line.Write(buffer, start, (end < 0 ? read : end) - start);
-                        if (end < 0) break; // The rest is not written yet, or comes with the next block.
-                        _position += line.Length + 1;
-                        Accept(Encoding.UTF8.GetString(line.GetBuffer(), 0, (int)line.Length));
-                        line.SetLength(0);
-                        start = end + 1;
-                    }
-            }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+            _file.Read(Accept);
             return _now;
         }
     }

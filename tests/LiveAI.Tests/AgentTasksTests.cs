@@ -7,6 +7,7 @@ using LiveAI.Core.Chat;
 
 namespace LiveAI.Tests;
 
+[Collection("Codex waits")]
 public sealed class AgentTasksTests : IDisposable
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(8);
@@ -271,6 +272,31 @@ public sealed class AgentTasksTests : IDisposable
         await Call(tasks, "send_task", new { project = _wow, message = "Fix it" });
         Assert.Contains("not delivered", (await ReportAsync(tasks)).Text);
         Assert.DoesNotContain(codex.Calls, c => c.Method is "thread/start" or "thread/queue/add");
+    }
+
+    /// <summary>The fake has no file of the chat, so nothing tells what the quiet turn does.</summary>
+    [Fact]
+    public async Task UncertainProgressIsNotReportedAsAnApproval()
+    {
+        var wait = CodexAppServerBackend.QuietWait;
+        CodexAppServerBackend.QuietWait = TimeSpan.FromMilliseconds(200);
+        try
+        {
+            var codex = new Codex(_wow);
+            await using var tasks = Tasks(codex);
+            var notes = new ConcurrentQueue<string>();
+            tasks.NeedsUser += (_, note) => notes.Enqueue(note);
+            await Call(tasks, "send_task", new { chat = ChatId, message = "Fix it" });
+            await UntilAsync(() => !notes.IsEmpty);
+            Assert.Equal([CodexAppServerBackend.NoProgress], notes);
+            var status = JsonSerializer.Deserialize<JsonElement>((await Call(tasks, "task_status", new { })).Text).Items("tasks").Single();
+            var turn = JsonSerializer.Deserialize<JsonElement>((await Call(tasks, "read_chat", new { chat = ChatId })).Text).Prop("latest_turn");
+            Assert.All([status, turn], t => Assert.Equal(("working, but no progress for a while", CodexAppServerBackend.NoProgress), (t.Str("state"), t.Str("note"))));
+            Assert.Equal("", turn.Str("needs_user"));
+            codex.Status = "completed";
+            await ReportAsync(tasks);
+        }
+        finally { CodexAppServerBackend.QuietWait = wait; }
     }
 
     [Fact]

@@ -28,6 +28,7 @@ public static class ChineseCatalog
         ["Another app has this chat open, so LiveAI continues in a copy."] = "另一个应用打开了这个对话，LiveAI 将在副本中继续。",
         ["Codex gets your message after this reply."] = "Codex 会在这次回复后收到你的消息。",
         ["Codex Desktop paused this chat. Click Resume there to send your message."] = "Codex 桌面版暂停了此对话。请在其中点击 Resume 以发送消息。",
+        ["Codex Desktop shows no progress for a while. It may be running a long command or waiting for you."] = "Codex 桌面版有一段时间没有进展，可能在运行耗时较长的命令，也可能在等你处理。",
         ["Codex Desktop may be waiting for your approval. Check the chat there."] = "Codex 桌面版可能在等待你的批准。请查看其中的对话。",
         ["Codex is still working"] = "Codex 仍在工作",
         ["Quitting now stops its task. Hide LiveAI to let it finish."] = "现在退出会中止它的任务。隐藏 LiveAI 可让它继续完成。",

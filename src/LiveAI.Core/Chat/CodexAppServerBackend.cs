@@ -1243,7 +1243,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, IAg
                 else if (DateTime.UtcNow >= nextLook)
                 {
                     nextLook = DateTime.UtcNow + QuietWait / 10;
-                    _quiet.Look(await LastItemAsync(threadId, latest, token));
+                    await _quiet.LookAsync(await LastItemAsync(threadId, latest, token), () => QuietReasonAsync(threadId, token));
                 }
                 if (!openElsewhere && !IsRunning(latest) && DateTime.UtcNow >= deadline
                     && await QueuedAsync(threadId, submission, token))
@@ -1284,16 +1284,36 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, IAg
 
     internal const string TimedOut = "The Codex reply timed out.";
     internal const string MayNeedApproval = "Codex Desktop may be waiting for your approval. Check the chat there.";
+    internal const string NoProgress = "Codex Desktop shows no progress for a while. It may be running a long command or waiting for you.";
     private QuietTask? _quiet;
+    private (string Thread, CodexActivity Activity)? _activity;
 
-    // Another app's approval requests are not visible here. A task without new items is the only sign of one.
+    /// <summary>What to tell the user about a turn in another app without new items, or "" while Codex just works on it.</summary>
+    private async Task<string> QuietReasonAsync(string threadId, CancellationToken token)
+    {
+        if (_activity?.Thread != threadId)
+        {
+            var path = "";
+            try { path = (await CallAsync("thread/read", new { threadId, includeTurns = false }, token)).Prop("thread").Str("path"); }
+            catch (CodexAppServerException error) when (error.Refused) { }
+            if (path.Length == 0) return NoProgress;
+            _activity = (threadId, new(path));
+        }
+        var activity = _activity.Value.Activity;
+        return await Task.Run(() => activity.Read(QuietWait), token) switch
+        {
+            CodexActivity.Wait.None => "", CodexActivity.Wait.Approval => MayNeedApproval, _ => NoProgress
+        };
+    }
+
+    // Another app's approval requests are not visible here. A task without new items can be the sign of one.
     private sealed class QuietTask(Action<string> notice)
     {
         private string? _last;
-        private DateTime _since;
-        private bool _shown;
+        private DateTime _since, _next;
+        private string _shown = "";
 
-        public void Look(string? item)
+        public async Task LookAsync(string? item, Func<Task<string>> reason)
         {
             if (item == null) return;
             if (item != _last)
@@ -1301,19 +1321,25 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, IAg
                 Clear();
                 (_last, _since) = (item, DateTime.UtcNow);
             }
-            else if (!_shown && DateTime.UtcNow - _since >= QuietWait)
+            else if (DateTime.UtcNow - _since >= QuietWait && DateTime.UtcNow >= _next)
             {
-                _shown = true;
-                Log.Info("A task in Codex Desktop shows no progress. It may need an approval.");
-                notice(MayNeedApproval);
+                _next = DateTime.UtcNow + QuietWait / 10;
+                Show(await reason());
             }
+        }
+
+        private void Show(string text)
+        {
+            if (text == _shown) return;
+            _shown = text;
+            if (text.Length > 0) Log.Info($"A task in Codex Desktop shows no progress. {(text == MayNeedApproval ? "Its open step needs an approval." : "It may be waiting for the user.")}");
+            notice(text);
         }
 
         public void Clear()
         {
             _last = null;
-            if (_shown) notice("");
-            _shown = false;
+            Show("");
         }
     }
 
@@ -1603,7 +1629,8 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, IAg
                 _deadTurn = turnId;
                 return new TurnResult(true, AgentTasks.AppClosed, CodexThreads.ReplyParts(messages, includeProgress: false).LastOrDefault() ?? "");
             }
-            _quiet?.Look($"{turnId}/{(useItems ? lastItem : turn.Items("items").Count())}");
+            if (_quiet is { } quiet)
+                await quiet.LookAsync($"{turnId}/{(useItems ? lastItem : turn.Items("items").Count())}", () => QuietReasonAsync(threadId, token));
             if (DateTime.UtcNow >= deadline) return new TurnResult(true, TimedOut, Lost: true);
             await Task.Delay(useItems ? PollInterval : PollInterval * 2, token);
             var recent = await ReadTurnsAsync(threadId, token, useItems ? "notLoaded" : "full", throughId: turnId);

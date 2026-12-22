@@ -43,7 +43,7 @@ public sealed class AgentTasks : IAgentTools, IAsyncDisposable
         public volatile string? Ended;
         public bool Reported;
         public IAgentRelay? Relay;
-        public string State => Ended ?? (Note.Length > 0 ? "may be waiting for the user" : Followed || Relay is { OwnsRunningTask: true } or { FollowsDesktop: true } ? "working" : "waiting to start");
+        public string State => Ended ?? (Note.Length > 0 ? Waiting(Note) : Followed || Relay is { OwnsRunningTask: true } or { FollowsDesktop: true } ? "working" : "waiting to start");
     }
 
     private readonly Func<CancellationToken, Task<ICodexAppServer>> _connect;
@@ -412,6 +412,9 @@ public sealed class AgentTasks : IAgentTools, IAsyncDisposable
     }
 
     private static string Ending(string? problem) => problem switch { null => "completed", "Stopped" => "stopped", _ => "failed" };
+    /// <summary>A long command looks the same as a request that LiveAI cannot see, so this is no reason to say that the user is needed.</summary>
+    private static string Waiting(string note) => note == CodexAppServerBackend.NoProgress ? "working, but no progress for a while" : "may be waiting for the user";
+    private static string? NeedsUserNow(string note) => note == CodexAppServerBackend.NoProgress ? null : Optional(note);
     private static string? Optional(string text) => text.Length > 0 ? text : null;
 
     /// <summary>LiveAI's task for this turn, whether it sent the message or only follows. Call it inside the lock.</summary>
@@ -427,8 +430,8 @@ public sealed class AgentTasks : IAgentTools, IAsyncDisposable
         var note = turn.Note.Length > 0 ? turn.Note : tracked?.Note ?? "";
         return new
         {
-            state = !turn.Running ? Ending(turn.Problem) : note.Length > 0 ? "may be waiting for the user" : "working",
-            problem = turn.Problem, needs_user = turn.Running ? Optional(note) : null, tracked_as = tracked?.Id
+            state = !turn.Running ? Ending(turn.Problem) : note.Length > 0 ? Waiting(note) : "working",
+            problem = turn.Problem, needs_user = turn.Running ? NeedsUserNow(note) : null, note = turn.Running && note == CodexAppServerBackend.NoProgress ? note : null, tracked_as = tracked?.Id
         };
     }
 
@@ -445,7 +448,7 @@ public sealed class AgentTasks : IAgentTools, IAsyncDisposable
         ToolResult Following(AgentTask task, bool already) => Answer(new
         {
             following = true, already_tracked = already, id = task.Id, app = task.App, chat = task.Title, project = task.Folder,
-            state = task.State, needs_user = Optional(task.Note), task = Cut(task.Message),
+            state = task.State, needs_user = NeedsUserNow(task.Note), note = task.Note == CodexAppServerBackend.NoProgress ? task.Note : null, task = Cut(task.Message),
             next = "LiveAI brings the result to this chat when it ends. Tell the user that you follow it and what needs them, then end your turn."
         });
 
