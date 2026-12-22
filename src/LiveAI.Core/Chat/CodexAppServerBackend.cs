@@ -277,6 +277,29 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, IAg
         }
     }
 
+    /// <summary>Codex takes a message in the middle of a turn only from the app that runs it.</summary>
+    async Task<Steered> IAgentRelay.SteerAsync(string message, CancellationToken token)
+    {
+        if (_ownTurn is not { } own) return Steered.No;
+        try
+        {
+            await CallAsync("turn/steer", new
+            {
+                threadId = own.ThreadId, expectedTurnId = own.TurnId, clientUserMessageId = Guid.NewGuid().ToString(),
+                input = new[] { new { type = "text", text = message } }
+            }, token);
+            _taskSteered = true;
+            return Steered.Yes;
+        }
+        catch (CodexAppServerException error)
+        {
+            Log.Warning($"Codex did not add a message to a task (refused={error.Refused}).");
+            return error.Refused ? Steered.No : Steered.Unsure;
+        }
+    }
+
+    private volatile bool _taskSteered;
+
     internal async Task<RelayResult> RelayAsync(string threadId, string message, string clientId, CancellationToken token)
     {
         var turn = await RunTurnAsync(threadId, message, [], token, clientId: clientId);
@@ -1123,6 +1146,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, IAg
         var replies = new Dictionary<string, string>();
         var completed = new HashSet<string>();
         var commentary = new HashSet<string>();
+        var finals = new HashSet<string>();
         var previews = new Dictionary<string, string>();
         var order = new List<string>();
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -1173,6 +1197,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, IAg
                         var done = data.Prop("item");
                         if (!completed.Add(done.Str("id"))) break;
                         if (done.Str("phase") == "commentary") commentary.Add(done.Str("id"));
+                        else if (done.Str("phase") == "final_answer") finals.Add(done.Str("id"));
                         if (commentary.Contains(done.Str("id"))) SpeakEarly(done.Str("text"));
                         else _canSpeakEarly = false;
                         if (_presentation != null && commentary.Contains(done.Str("id")))
@@ -1188,6 +1213,9 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, IAg
                         break;
                     case "turn/completed":
                         _ownTurn = null;
+                        // An answer that was ready before a message was added is a response of its own.
+                        if (_taskSteered && order.Where(finals.Contains).ToList() is { Count: > 1 } several)
+                            return new TurnResult(true, CodexThreads.TurnError(data.Prop("turn")), string.Join("\n\n", several.Select(id => replies[id])));
                         var answer = order.LastOrDefault(id => !commentary.Contains(id) && !string.IsNullOrWhiteSpace(replies[id]));
                         return new TurnResult(true, CodexThreads.TurnError(data.Prop("turn")), answer == null ? "" : replies[answer]);
                 }

@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
+using System.Threading.Channels;
 
 namespace LiveAI.Core.Chat;
 
@@ -193,20 +194,32 @@ internal static class ClaudeCli
             // Drain diagnostics separately. They can contain private paths and prompt text.
             var drain = process.StandardError.BaseStream.CopyToAsync(Stream.Null, token);
             await process.StandardInput.WriteLineAsync(Input(request).AsMemory(), token);
-            process.StandardInput.Close();
-            var stream = new ClaudeStream(id, sent, update);
+            var more = request.More;
+            var writing = Task.CompletedTask;
+            if (more == null) process.StandardInput.Close();
+            else
+            {
+                await process.StandardInput.FlushAsync(token);
+                writing = more.WriteToAsync(process.StandardInput, token);
+            }
+            var stream = new ClaudeStream(id, sent, update, joins: more != null);
             while (await process.StandardOutput.ReadLineAsync(token) is { } line)
             {
                 if (line.Length == 0) continue;
                 using var json = JsonDocument.Parse(line);
                 stream.Accept(json.RootElement);
+                // Claude Code ends once its input does. What was written before that still gets its answer.
+                if (stream.Finished) more?.Close();
             }
+            more?.Close();
+            await writing;
             await process.WaitForExitAsync(token);
             await drain;
             if (!stream.Finished || process.ExitCode != 0) throw new ClaudeError(Failed);
         }
         finally
         {
+            request.More?.Close();
             if (!process.HasExited)
             {
                 try { process.Kill(entireProcessTree: true); }
@@ -217,8 +230,34 @@ internal static class ClaudeCli
     }
 }
 
-internal sealed class ClaudeStream(string id, Action sent, Action<string> update)
+/// <summary>Further messages for a turn that LiveAI runs. It takes them until the answer is there.</summary>
+internal sealed class ClaudeInput
 {
+    private readonly Channel<string> _messages = Channel.CreateUnbounded<string>();
+    public bool TryAdd(string message) => _messages.Writer.TryWrite(message);
+    public void Close() => _messages.Writer.TryComplete();
+    internal IAsyncEnumerable<string> ReadAllAsync(CancellationToken token) => _messages.Reader.ReadAllAsync(token);
+
+    internal async Task WriteToAsync(StreamWriter input, CancellationToken token)
+    {
+        try
+        {
+            await foreach (var message in ReadAllAsync(token))
+            {
+                await input.WriteLineAsync(ClaudeCli.Input(new ChatRequest("", message, [])).AsMemory(), token);
+                await input.FlushAsync(token);
+            }
+            input.Close();
+        }
+        // The process ended, which its output tells as well.
+        catch (Exception error) when (error is IOException or OperationCanceledException or ObjectDisposedException) { }
+    }
+}
+
+/// <param name="joins">Keep every answer when there are several, because a message was added.</param>
+internal sealed class ClaudeStream(string id, Action sent, Action<string> update, bool joins = false)
+{
+    private string _answers = "";
     private readonly StringBuilder _text = new();
     private bool _sent;
     public bool Finished { get; private set; }
@@ -249,7 +288,11 @@ internal sealed class ClaudeStream(string id, Action sent, Action<string> update
                 if (!_sent || row.Str("subtype") != "success") throw new ClaudeError(ClaudeCli.Failed);
                 var final = row.Str("result");
                 if (final.Length == 0 && _text.Length == 0) throw new ClaudeError(ClaudeCli.Failed);
-                if (final.Length > 0 && !_text.Equals(final)) update(final);
+                if (joins)
+                {
+                    if (final.Length > 0) update(_answers = _answers.Length == 0 ? final : _answers + "\n\n" + final);
+                }
+                else if (final.Length > 0 && !_text.Equals(final)) update(final);
                 Finished = true;
                 break;
         }

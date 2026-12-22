@@ -45,7 +45,10 @@ public sealed class AgentTasksTests : IDisposable
         public string Source = "vscode";
         public string? Refuses;
         public bool Forgets;
-        public event Action<string, JsonElement>? Notified { add { } remove { } }
+        public bool RunsHere;
+        public event Action<string, JsonElement>? Notified;
+        public void Notify(string method, object data) => Notified?.Invoke(method, Json(data));
+        public void Say(string id, string text) => Notify("item/completed", new { threadId = ChatId, turnId = "own", item = new { type = "agentMessage", id, text, phase = "final_answer" } });
         public JsonElement? Called(string method) => Calls.Where(c => c.Method == method).Select(c => (JsonElement?)c.Params).LastOrDefault();
 
         private object Turn() => new
@@ -80,6 +83,7 @@ public sealed class AgentTasksTests : IDisposable
                 "thread/turns/list" => new { data = ClientId != null && Picked ? new[] { Turn() } : [] },
                 "thread/items/list" => throw new CodexAppServerException("no anchors", refused: true),
                 "thread/queue/list" => new { data = ClientId != null && !Picked ? new[] { new { id = "q1", clientUserMessageId = ClientId, input = new[] { new { type = "text", text = Sent } } } } : [] },
+                "thread/queue/start" when RunsHere => new { turn = new { id = "own" } },
                 "thread/queue/start" => throw new CodexAppServerException("thread has an active writer", refused: true),
                 "thread/queue/add" => Add(data),
                 _ => new { }
@@ -294,53 +298,75 @@ public sealed class AgentTasksTests : IDisposable
     }
 
     [Fact]
-    public async Task TwentyProjectsWorkTogetherAndTheNextOneWaits()
+    public async Task TwentyTasksRunTogetherAndThereIsRoomAgainAfterOneEnds()
     {
         var connections = new ConcurrentQueue<Codex>();
-        var folders = Folders(21);
+        var folders = Folders(20);
         await using var tasks = Many(connections, folders);
-        var sent = await Task.WhenAll(folders.Take(20).Select((project, i) => Call(tasks, "send_task", new { project, message = $"task {i}" })));
+        var sent = await Task.WhenAll(folders.Select((project, i) => Call(tasks, "send_task", new { project, message = $"task {i}" })));
         Assert.All(sent, answer => Assert.Contains("on its way", answer.Text));
         await UntilAsync(() => connections.Count(c => c.Sent != null) == 20);
-        Assert.Contains("20 tasks are running", (await Call(tasks, "send_task", new { project = folders[20], message = "last" })).Text);
-        await Task.Delay(100);
-        Assert.DoesNotContain(connections, c => c.Sent == "last");
+        Assert.True((await Call(tasks, "send_task", new { project = folders[0], message = "last" })).Error);
 
         var one = connections.Single(c => c.Sent == "task 7");
         (one.Answer, one.Status) = ("Result of 7", "completed");
         Assert.Contains("Result of 7", (await ReportAsync(tasks)).Text);
+        Assert.False((await Call(tasks, "send_task", new { project = folders[0], message = "last" })).Error);
         await UntilAsync(() => connections.Any(c => c.Sent == "last"));
     }
 
     [Fact]
-    public async Task AProjectWorksOnOneTaskAtATimeInTheOrderTheyWereSent()
+    public async Task TasksInOneProjectRunTogetherAndEachBringsItsResult()
     {
         var connections = new ConcurrentQueue<Codex>();
-        var other = Folders(1)[0];
-        await using var tasks = Many(connections, other);
-        Codex Of(string message) => connections.Single(c => c.Sent == message);
-        bool Started(string message) => connections.Any(c => c.Sent == message);
+        await using var tasks = Many(connections);
         var first = Id(await Call(tasks, "send_task", new { project = _wow, message = "one" }));
-        Id(await Call(tasks, "send_task", new { project = _wow, message = "two" }));
-        var cancelled = Id(await Call(tasks, "send_task", new { project = _wow, message = "three" }));
-        Id(await Call(tasks, "send_task", new { project = _wow, message = "four" }));
-        // Another project does not wait for this one.
-        Id(await Call(tasks, "send_task", new { project = other, message = "elsewhere" }));
-        await UntilAsync(() => Started("one") && Started("elsewhere"));
-        var listed = Parse(await Call(tasks, "task_status", new { })).Items("tasks").ToList();
-        Assert.Equal(["waiting in line", "waiting in line", "waiting in line"], listed.Skip(1).Take(3).Select(t => t.Str("state")));
-        Assert.All(listed.Skip(1).Take(3), t => Assert.Equal(first, t.Str("waits_for")));
-        Assert.Contains("Nothing was sent", (await Call(tasks, "stop_task", new { id = cancelled })).Text);
-        Assert.False(Started("two"));
+        // The agent decides whether they fit together, so it has to know.
+        Assert.Contains(first, (await Call(tasks, "send_task", new { project = _wow, message = "two" })).Text);
+        await UntilAsync(() => connections.Count(c => c.Sent != null) == 2);
+        foreach (var message in new[] { "two", "one" })
+        {
+            var codex = connections.Single(c => c.Sent == message);
+            (codex.Answer, codex.Status) = ($"Result of {message}", "completed");
+            var report = await ReportAsync(tasks);
+            Assert.Contains($"Result of {message}", report.Text);
+            tasks.Reported(report.Id);
+        }
+    }
 
-        // A failure does not hold up the line.
-        Of("one").Status = "failed";
-        await UntilAsync(() => Started("two"));
-        await Task.Delay(100);
-        Assert.False(Started("four"));
-        Of("two").Status = "completed";
-        await UntilAsync(() => Started("four"));
-        Assert.False(Started("three"));
+    [Fact]
+    public async Task ATaskThatLiveAIRunsTakesAMessageAndKeepsBothAnswers()
+    {
+        var codex = new Codex(_wow) { Picked = false, RunsHere = true };
+        await using var tasks = Tasks(codex);
+        var id = Id(await Call(tasks, "send_task", new { chat = ChatId, message = "Fix it" }));
+        Assert.True((await Call(tasks, "steer_task", new { id, message = "x" }, maySend: false)).Error);
+        Assert.True((await Call(tasks, "steer_task", new { id = "nope", message = "x" })).Error);
+        // It waits a moment for a task that is only starting.
+        var steered = await Call(tasks, "steer_task", new { id, message = "Keep the button" });
+        Assert.False(steered.Error, steered.Text);
+        var call = codex.Called("turn/steer")!.Value;
+        Assert.Equal(("own", "Keep the button"), (call.Str("expectedTurnId"), call.Items("input").Single().Str("text")));
+        codex.Say("a", "Fixed.");
+        codex.Say("b", "Kept the button.");
+        codex.Notify("turn/completed", new { threadId = ChatId, turn = new { id = "own", status = "completed" } });
+        var report = await ReportAsync(tasks);
+        Assert.Contains("Fixed.\\n\\nKept the button.", report.Text);
+        Assert.Contains("Added while it ran: Keep the button", report.Text);
+        Assert.Contains("already ended", (await Call(tasks, "steer_task", new { id, message = "Too late" })).Text);
+        Assert.Single(codex.Calls, c => c.Method == "turn/steer");
+    }
+
+    [Fact]
+    public async Task CodexDesktopTakesNoMessageDuringItsTurn()
+    {
+        var codex = new Codex(_wow);
+        await using var tasks = Tasks(codex);
+        var id = Id(await Call(tasks, "send_task", new { chat = ChatId, message = "Fix it" }));
+        var steered = await Call(tasks, "steer_task", new { id, message = "Keep the button" });
+        Assert.True(steered.Error);
+        Assert.Contains($"send_task with chat {ChatId}", steered.Text);
+        Assert.Null(codex.Called("turn/steer"));
     }
 
     [Fact]
@@ -363,45 +389,6 @@ public sealed class AgentTasksTests : IDisposable
         (news.Answer, news.Status) = ("Three headlines", "completed");
         Assert.Contains("Three headlines", (await ReportAsync(tasks)).Text);
         Assert.Equal(2, Parse(await Call(tasks, "task_status", new { })).Items("tasks").Count(t => t.Str("state") == "working"));
-    }
-
-    [Fact]
-    public async Task WaitingTasksSurviveARestartAndStayInLineWhileTurnedOff()
-    {
-        var file = Path.Combine(_state, "agent-tasks.json");
-        var before = new ConcurrentQueue<Codex>();
-        await using (var tasks = Many(before))
-        {
-            Id(await Call(tasks, "send_task", new { chat = ChatId, message = "one" }));
-            await UntilAsync(() => before.Any(c => c.Sent == "one"));
-            Id(await Call(tasks, "send_task", new { project = _wow, message = "two" }));
-        }
-        Assert.DoesNotContain(before, c => c.Sent == "two");
-        var codex = before.Single(c => c.Sent == "one");
-        await using var after = Tasks(codex);
-        after.Start();
-        await Task.Delay(200);
-        Assert.Equal("one", codex.Sent);
-        after.Allow(false);
-        codex.Status = "completed";
-        await ReportAsync(after);
-        await Task.Delay(200);
-        Assert.Equal("one", codex.Sent);
-        codex.Status = "inProgress";
-        after.Allow(true);
-        await UntilAsync(() => codex.Sent == "two");
-        Assert.DoesNotContain("two", File.ReadAllText(file));
-    }
-
-    [Fact]
-    public async Task ATaskWaitsForWorkThatLiveAIFollowsInTheProject()
-    {
-        var codex = Working(_wow);
-        await using var tasks = Tasks(codex);
-        await Call(tasks, "read_chat", new { chat = ChatId, follow = true });
-        Assert.Contains("waiting in line", (await Call(tasks, "send_task", new { project = _wow, message = "next" })).Text);
-        codex.Status = "completed";
-        await UntilAsync(() => codex.Sent == "next");
     }
 
     [Theory]

@@ -300,7 +300,7 @@ chat that fits decides, and a new chat uses the app that the project used last.
    sends work to one.
 2. **Send.** It writes a complete task in the language of that chat and sends it without asking. A new chat gets the
    project's main language, whatever language you speak to LiveAI. A chat that is busy
-   starts the task after its current one. If LiveAI already runs or follows work in that project, the task waits in line.
+   starts the task after its current one.
 3. **Report.** You can keep chatting. When the task ends, LiveAI brings the result to the open chat, once you are not
    talking and no reply is in progress.
 
@@ -310,19 +310,22 @@ chat. If the work has already ended, you get the result at once. What you ask in
 LiveAI to stop following, and the work goes on without it. LiveAI also goes on following after a restart. A result says
 whether the work was completed, stopped or failed, for example because its app was closed.
 
-**The line.** Each project works on one task at a time, so two tasks cannot edit the same files. LiveAI itself keeps the
-others in the order you asked for them and starts the next one when the one before it ends, whether it was completed,
-stopped or failed. Work that LiveAI follows holds the line too. Work you started yourself and did not ask LiveAI to follow does not.
-Waiting tasks are saved with their text and go on after a restart. They stay in line while the switch is off.
+**Several tasks and changes of mind.** Tasks run side by side, also in one project, and each brings its own result. Say what you
+want changed while a task runs, such as “tell it to keep the old button”, and the agent in LiveAI's chat adds that to the running
+task. It also decides whether new work joins a running task or gets a chat of its own. Two chats that change the same files at
+once can overwrite each other. The agent is told to avoid that, but nothing enforces it.
+
+- Tasks that LiveAI runs itself, tasks in Antigravity and tasks in a chat that is open in Claude take a message while they work.
+- Codex Desktop takes none from other apps. There, the message goes to the same chat and starts after the current reply.
 
 **Side chats.** LiveAI's own chat writes one reply at a time. For a question that takes a while, such as research on the
 internet, it can start a side chat in its own project and stay free for your next question. Several side chats run at the
-same time, without a line, and each brings its answer to the open chat when it is done. You find them under your recent
+same time, and each brings its answer to the open chat when it is done. You find them under your recent
 chats. A side chat does not see the open chat, your screen or LiveAI's tools, and it ends when you quit LiveAI. Codex decides when to use one. You can
 also ask for it: “Look that up on the side”.
 
-Up to 20 tasks run at once, counting side chats, up to 50 more wait, and LiveAI follows up to 20 chats. Ask how they are
-going, or ask to stop one, also one that waits. New projects go beside your other projects
+Up to 20 tasks run at once, counting side chats, and LiveAI follows up to 20 more chats. Ask how they are going, or ask to
+stop one. New projects go beside your other projects
 unless you name another folder.
 
 - Each chat keeps its own permissions, and LiveAI never approves anything for it. If Codex Desktop has the chat open, it

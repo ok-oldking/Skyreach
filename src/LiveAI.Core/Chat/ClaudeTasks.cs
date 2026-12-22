@@ -161,17 +161,18 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
             finally { turn.Release(); }
         }
 
-        private string Exe() => owner.FindExe() ?? throw new ClaudeError(ClaudeCli.Missing);
+        private string Exe() => owner.Exe();
 
         private async Task<RelayResult> WorkAsync(string id, string folder, string message, string mode, string? newTitle, CancellationToken token)
         {
             var (sent, answer) = (false, "");
             var info = ClaudeCli.WorkCommand(Exe(), folder, id, mode, newTitle);
+            var input = _input = new ClaudeInput();
             _owns = true;
             RunsHere?.Invoke();
             try
             {
-                await owner._run(info, new ChatRequest(id, message, []), id, () => sent = true, text => answer = text, token);
+                await owner._run(info, new ChatRequest(id, message, []) { More = input }, id, () => sent = true, text => answer = text, token);
                 return new(true, null, answer);
             }
             catch (OperationCanceledException) { return new(sent, "Stopped", answer); }
@@ -180,11 +181,34 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
                 Log.Warning($"Claude Code task failed ({error.GetType().Name}).");
                 return new(sent, error is ClaudeError ? error.Message : ClaudeCli.Failed, answer);
             }
-            finally { _owns = false; }
+            finally
+            {
+                input.Close();
+                _owns = false;
+            }
+        }
+
+        private volatile ClaudeInput? _input;
+        private volatile ClaudeSession? _session;
+        internal static TimeSpan DeliversWithin = TimeSpan.FromSeconds(20);
+
+        public async Task<Steered> SteerAsync(string message, CancellationToken token)
+        {
+            if (_owns) return _input?.TryAdd(message) == true ? Steered.Yes : Steered.No;
+            if (_session is not { } session || owner.Sessions.Live(session.Id) is not { Pipe.Length: > 0, Idle: false } live) return Steered.No;
+            // Its own mark tells when it is there. The task goes on under the first one.
+            var mark = Guid.NewGuid().ToString("N")[..8];
+            var reader = new ClaudeFollower(session, Marker(mark), new FileInfo(session.File).Length);
+            var delivery = owner._deliver(owner.Exe(), live.Pipe, Mark(message, mark), () => reader.Read().Arrived, _disposed.Token);
+            try { await delivery.WaitAsync(DeliversWithin, token); }
+            catch (TimeoutException) { return Steered.Unsure; }
+            catch (OperationCanceledException) { return Steered.Unsure; }
+            return reader.Read().Arrived ? Steered.Yes : await delivery == ClaudeCli.Failed ? Steered.No : Steered.Unsure;
         }
 
         private async Task<RelayResult> FollowAsync(ClaudeSession session, ClaudeFollower reader, CancellationToken token)
         {
+            _session = session;
             _follows = true;
             var giveUp = DateTime.UtcNow + AgentTasks.Patience;
             var gone = DateTime.MaxValue;
@@ -224,7 +248,7 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
     }
 
     private ClaudeSessions Sessions => sessions;
-    private string? FindExe() => find();
+    private string Exe() => find() ?? throw new ClaudeError(ClaudeCli.Missing);
 }
 
 /// <summary>

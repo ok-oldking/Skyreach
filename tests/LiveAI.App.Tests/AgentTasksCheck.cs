@@ -100,6 +100,98 @@ public class AgentTasksCheck(Xunit.Abstractions.ITestOutputHelper log)
         }
     }
 
+    /// <summary>
+    /// A message reaches a task while it works. With "chat", a real LiveAI chat has to choose that itself when the user adds a wish.
+    /// </summary>
+    [SkippableTheory]
+    [InlineData("codex")]
+    [InlineData("claude")]
+    [InlineData("chat")]
+    public async Task ARunningTaskTakesACorrection(string way)
+    {
+        Skip.If(Environment.GetEnvironmentVariable("LIVEAI_TEST_AGENTS") != "1");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(150));
+        var root = Directory.CreateTempSubdirectory("liveai-steer-");
+        // The cases can run side by side, and the agent asks when two projects have the same name.
+        var name = $"zx-{way}-ledger";
+        var folder = root.CreateSubdirectory(name).FullName;
+        File.WriteAllText(Path.Combine(folder, "README.md"), $"# {name}\n\nRecords when penguins are fed.\n");
+        File.WriteAllText(Path.Combine(folder, "feeding.txt"), "Next: 07:45\n");
+        var find = new WindowsDesktop().FindBundledCodex;
+        await using var server = await CodexAppServer.StartAsync(timeout.Token, find());
+        var ownChat = "";
+        string? projectId = null;
+        try
+        {
+            projectId = await CodexProjects.EnsureAsync(server, new ChatProject(folder, name, ""), timeout.Token);
+            await using var agents = new AgentTasks(async token => await CodexAppServer.StartAsync(token, find()), root.FullName,
+                way == "claude" ? [new ClaudeTasks(new ClaudeSessions(root.FullName, []), ClaudeCli.Find)] : []);
+            async Task<ToolResult> CallAsync(string tool, object args)
+            {
+                var result = await agents.CallAsync(tool, JsonSerializer.SerializeToElement(args), true, timeout.Token);
+                log.WriteLine($"{tool}: {result.Text}");
+                return result;
+            }
+            async Task WorkingAsync()
+            {
+                while (!agents.OwnsRunningTask) await Task.Delay(100, timeout.Token);
+                await Task.Delay(4000, timeout.Token);
+            }
+            const string work = "Run Start-Sleep -Seconds 25 in PowerShell once. Then read feeding.txt and tell me the time in it. Change no file.";
+            if (way != "chat")
+            {
+                var id = (await CallAsync("send_task", new { project = folder, app = way, message = "LiveAI integration test. " + work })).Text.Split(' ')[1];
+                await WorkingAsync();
+                Assert.False((await CallAsync("steer_task", new { id, message = "One more wish from the user: end your answer with the word KIWI." })).Error);
+            }
+            else
+            {
+                await using var chat = new CodexAppServerBackend(find) { EnablePresentation = true, OpeningPrompt = "Reply concisely.", Agents = agents };
+                var opened = new TaskCompletionSource<ChatSession>(TaskCreationOptions.RunContinuationsAsynchronously);
+                TaskCompletionSource<(bool, string)> done = new();
+                var reply = "";
+                chat.ChatOpened += id => ownChat = id;
+                chat.SessionChanged += s => { if (s != null) opened.TrySetResult(s); };
+                chat.OpeningFailed += message => opened.TrySetException(new Exception(message));
+                chat.SendFinished += (sent, _, message) => { if (!sent) done.TrySetResult((false, message)); };
+                chat.ResponseChanged += (_, text) => { if (text.Length > 0) reply = text; };
+                chat.ResponseFinished += (success, message) => done.TrySetResult((success, message));
+                chat.Start();
+                var session = await opened.Task.WaitAsync(timeout.Token);
+                async Task SayAsync(string text)
+                {
+                    done = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                    chat.RequestSend(new(session.Id, text, []));
+                    Assert.Equal((true, ""), await done.Task.WaitAsync(timeout.Token));
+                    log.WriteLine(reply);
+                }
+                await SayAsync($"LiveAI integration test. In my {name} project, start a new chat with exactly this task: " + work.Replace("25", "40"));
+                Assert.True(agents.OwnsRunningTask);
+                await SayAsync("Oh, and it should end its answer with the word KIWI.");
+            }
+            // One task, not a second one beside it.
+            Assert.Single(JsonSerializer.Deserialize<JsonElement>((await CallAsync("task_status", new { })).Text).Items("tasks"));
+            AgentReport? report;
+            while ((report = agents.NextReport()) == null) await Task.Delay(200, timeout.Token);
+            log.WriteLine(report.Text);
+            Assert.Contains("Added while it ran", report.Text);
+            var result = report.Text[report.Text.IndexOf("\"result\":", StringComparison.Ordinal)..];
+            Assert.Contains("07:45", result);
+            Assert.Contains("KIWI", result);
+        }
+        finally
+        {
+            var chats = (await server.CallAsync("thread/list", new { limit = 10, cwd = folder }, CancellationToken.None)).Items("data").Select(t => t.Str("id")).ToList();
+            foreach (var threadId in chats.Append(ownChat).Where(id => id.Length > 0))
+                try { await server.CallAsync("thread/archive", new { threadId }, CancellationToken.None); }
+                catch (CodexAppServerException error) { log.WriteLine($"Could not archive {threadId}: {error.Message}"); }
+            if (way == "claude") ForgetClaudeChats(root.Name);
+            if (projectId != null) await server.CallAsync("project/delete", new { projectId }, CancellationToken.None);
+            try { root.Delete(recursive: true); }
+            catch (IOException error) { log.WriteLine(error.Message); }
+        }
+    }
+
     /// <summary>Claude Code keeps chats in a folder named after the project's path. This test's folder has a unique name.</summary>
     private static void ForgetClaudeChats(string testFolder)
     {

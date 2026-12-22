@@ -149,22 +149,53 @@ public sealed class ClaudeTasksTests : IDisposable
     }
 
     [Fact]
-    public async Task TasksInOneProjectWaitInOrderAlsoInDifferentChats()
+    public async Task ATaskThatLiveAIRunsTakesMessagesUntilItsAnswer()
     {
         await using var tasks = Tasks();
-        await Call(tasks, "send_task", new { chat = ChatId, message = "one" });
+        var id = (await Call(tasks, "send_task", new { chat = ChatId, message = "Fix it" })).Text.Split(' ')[1];
         await Until(() => _runs.Count == 1);
-        Assert.Contains("waiting in line", (await Call(tasks, "send_task", new { project = _folder, message = "two" })).Text);
-        Assert.Contains("1 more waiting", (await Call(tasks, "send_task", new { project = _folder, message = "three" })).Text);
-        var first = _answer;
-        _answer = new();
-        first.SetResult("ok");
-        await Until(() => _runs.Count == 2);
-        await Task.Delay(100);
-        Assert.Equal(["one", "two"], _runs.Select(r => r.Request.Text));
-        _answer.SetResult("ok");
-        await Until(() => _runs.Count == 3);
-        Assert.Equal("three", _runs[2].Request.Text);
+        Assert.False((await Call(tasks, "steer_task", new { id, message = "Keep the button" })).Error);
+        var more = _runs[0].Request.More!;
+        more.Close();
+        var received = new List<string>();
+        await foreach (var message in more.ReadAllAsync(default)) received.Add(message);
+        Assert.Equal(["Keep the button"], received);
+        // Its input is closed, so nothing can be lost without a word.
+        Assert.Contains("Nothing was added", (await Call(tasks, "steer_task", new { id, message = "Too late" })).Text);
+    }
+
+    [Fact]
+    public void EveryAnswerOfASteeredTaskIsKept()
+    {
+        var answer = "";
+        var stream = new ClaudeStream(ChatId, () => { }, text => answer = text, joins: true);
+        void Result(string result) => stream.Accept(JsonSerializer.SerializeToElement(new { type = "result", subtype = "success", session_id = ChatId, result }));
+        Result("Fixed.");
+        Result("Kept the button.");
+        Assert.Equal("Fixed.\n\nKept the button.", answer);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnOpenChatTakesAMessageWhileItWorks(bool arrives)
+    {
+        Open("busy");
+        await using var tasks = Tasks();
+        var id = (await Call(tasks, "send_task", new { chat = ChatId, message = "Fix it" })).Text.Split(' ')[1];
+        await Until(() => _delivered.Count == 1);
+        Deliver();
+        _arrives = arrives;
+        var steered = await Call(tasks, "steer_task", new { id, message = "Keep the button" });
+        Assert.StartsWith("Keep the button\n\n[LiveAI task ", _delivered[1].Message);
+        Assert.Equal(!arrives, steered.Error);
+        if (!arrives) Assert.Contains("Do not send it again", steered.Text);
+        if (arrives) Deliver();
+        Says("Fixed, and the button is still there.");
+        Open("idle");
+        var report = await ReportAsync(tasks);
+        Assert.Contains("the button is still there", report.Text);
+        Assert.Equal(arrives, report.Text.Contains("Added while it ran"));
     }
 
     [Fact]

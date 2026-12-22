@@ -1,5 +1,8 @@
 namespace LiveAI.Core.Chat;
 
+/// <summary>Whether a message reached a task that is running.</summary>
+internal enum Steered { No, Yes, Unsure }
+
 /// <summary>Follows one task in another chat.</summary>
 internal interface IAgentRelay : IAsyncDisposable
 {
@@ -7,6 +10,8 @@ internal interface IAgentRelay : IAsyncDisposable
     bool OwnsRunningTask { get; }
     /// <summary>Another app runs the task and LiveAI only reads along.</summary>
     bool FollowsDesktop { get; }
+    /// <summary>Add a message to the task while it runs. No means that nothing was sent.</summary>
+    Task<Steered> SteerAsync(string message, CancellationToken token);
 }
 
 internal interface IOtherRelay : IAgentRelay

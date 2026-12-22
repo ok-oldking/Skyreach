@@ -210,6 +210,22 @@ public sealed class AntigravityTests : IDisposable
     }
 
     [Fact]
+    public async Task ARunningTaskTakesAMessage()
+    {
+        RunSidecar();
+        await using var tasks = Tasks();
+        var id = (await Call(tasks, "send_task", new { chat = ChatId, message = "Fix it" })).Text.Split(' ')[1];
+        await Until(() => Jobs == 1);
+        Status(ChatId, "RUNNING");
+        var steered = await Call(tasks, "steer_task", new { id, message = "Keep the button" });
+        Assert.False(steered.Error, steered.Text);
+        Assert.Equal(["send-message", "--as-user", ChatId, "Keep the button"], _jobs[1].Items("args").Select(a => a.GetString()!));
+        Status(ChatId, "IDLE");
+        Assert.True((await Call(tasks, "steer_task", new { id, message = "Too late" })).Error);
+        Assert.Equal(2, Jobs);
+    }
+
+    [Fact]
     public async Task ATaskIsFollowedAgainAfterARestart()
     {
         RunSidecar();

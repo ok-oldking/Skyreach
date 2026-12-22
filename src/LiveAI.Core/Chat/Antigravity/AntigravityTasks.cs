@@ -117,8 +117,25 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityBridge
                 ? await FollowAsync(chat.Id, before, stop.Token) : new(false, AgentTasks.TurnGone, "");
         }
 
+        private volatile string _chat = "";
+
+        /// <summary>Antigravity adds a message to the turn that is running.</summary>
+        public async Task<Steered> SteerAsync(string message, CancellationToken token)
+        {
+            var chat = _chat;
+            // In an idle chat it would start a new turn, which nobody follows.
+            if (chat.Length == 0 || owner.Read(s => (bool?)s.Busy(chat)) != true) return Steered.No;
+            try
+            {
+                await owner.Send(chat, message, token);
+                return Steered.Yes;
+            }
+            catch (AgentError error) { return error.Message == AntigravityBridge.Unsure ? Steered.Unsure : Steered.No; }
+        }
+
         private async Task<RelayResult> FollowAsync(string id, long before, CancellationToken token)
         {
+            _chat = id;
             _follows = true;
             var (started, gone, ended) = (DateTime.UtcNow, DateTime.MaxValue, 0);
             while (DateTime.UtcNow - started < AgentTasks.Patience)
