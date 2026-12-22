@@ -149,6 +149,25 @@ public sealed class ClaudeTasksTests : IDisposable
     }
 
     [Fact]
+    public async Task TasksInOneProjectWaitInOrderAlsoInDifferentChats()
+    {
+        await using var tasks = Tasks();
+        await Call(tasks, "send_task", new { chat = ChatId, message = "one" });
+        await Until(() => _runs.Count == 1);
+        Assert.Contains("waiting in line", (await Call(tasks, "send_task", new { project = _folder, message = "two" })).Text);
+        Assert.Contains("1 more waiting", (await Call(tasks, "send_task", new { project = _folder, message = "three" })).Text);
+        var first = _answer;
+        _answer = new();
+        first.SetResult("ok");
+        await Until(() => _runs.Count == 2);
+        await Task.Delay(100);
+        Assert.Equal(["one", "two"], _runs.Select(r => r.Request.Text));
+        _answer.SetResult("ok");
+        await Until(() => _runs.Count == 3);
+        Assert.Equal("three", _runs[2].Request.Text);
+    }
+
+    [Fact]
     public async Task AnOpenChatGetsTheMessageAndOnlyItsAnswerIsReported()
     {
         Open("busy");

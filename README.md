@@ -300,7 +300,7 @@ chat that fits decides, and a new chat uses the app that the project used last.
    sends work to one.
 2. **Send.** It writes a complete task in the language of that chat and sends it without asking. A new chat gets the
    project's main language, whatever language you speak to LiveAI. A chat that is busy
-   starts the task after its current one.
+   starts the task after its current one. If LiveAI already runs or follows work in that project, the task waits in line.
 3. **Report.** You can keep chatting. When the task ends, LiveAI brings the result to the open chat, once you are not
    talking and no reply is in progress.
 
@@ -310,7 +310,13 @@ chat. If the work has already ended, you get the result at once. What you ask in
 LiveAI to stop following, and the work goes on without it. LiveAI also goes on following after a restart. A result says
 whether the work was completed, stopped or failed, for example because its app was closed.
 
-Up to five tasks run at once, and LiveAI follows up to five more chats. Ask how they are going, or ask to stop one. New projects go beside your other projects
+**The line.** Each project works on one task at a time, so two tasks cannot edit the same files. LiveAI itself keeps the
+others in the order you asked for them and starts the next one when the one before it ends, whether it was completed,
+stopped or failed. Work that LiveAI follows holds the line too. Work you started yourself and did not ask LiveAI to follow does not.
+Waiting tasks are saved with their text and go on after a restart. They stay in line while the switch is off.
+
+Up to 20 tasks run at once in different projects, up to 50 more wait, and LiveAI follows up to 20 chats. Ask how they are
+going, or ask to stop one, also one that waits. New projects go beside your other projects
 unless you name another folder.
 
 - Each chat keeps its own permissions, and LiveAI never approves anything for it. If Codex Desktop has the chat open, it
