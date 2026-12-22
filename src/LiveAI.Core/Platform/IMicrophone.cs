@@ -11,15 +11,24 @@ public interface IMicrophone
 
     /// <summary>
     /// Listen until disposed. <paramref name="samples"/> gets 16 kHz mono audio as it arrives, on the capture
-    /// thread. <paramref name="lost"/> reports that the device stopped by itself.
+    /// thread. <paramref name="lost"/> reports that the device stopped by itself: true when it was disconnected, false for another reason.
     /// </summary>
-    IMicrophoneStream Listen(string deviceName, Action<float[]> samples, Action lost) => throw new NotSupportedException();
+    IMicrophoneStream Listen(string deviceName, Action<float[]> samples, Action<bool> lost) => throw new NotSupportedException();
+
+    /// <summary>Listen to exactly this device. Fails when it is not there, and never takes another one.</summary>
+    IMicrophoneStream Listen(MicrophoneDevice device, Action<float[]> samples, Action<bool> lost) => throw new NotSupportedException();
+
+    /// <summary>Whether this device can be used now.</summary>
+    bool IsConnected(MicrophoneDevice device) => InputDevices().Contains(device.Name);
 }
+
+/// <param name="Id">The system's ID of the device. It can change when a device is plugged in elsewhere; the name then finds it.</param>
+public sealed record MicrophoneDevice(string Id, string Name);
 
 public interface IMicrophoneStream : IDisposable
 {
     /// <summary>The device actually listening.</summary>
-    string DeviceName { get; }
+    MicrophoneDevice Device { get; }
 
     /// <summary>The system removes the sound of the speakers from this stream.</summary>
     bool CancelsEcho { get; }

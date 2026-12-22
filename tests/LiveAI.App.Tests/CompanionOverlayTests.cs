@@ -76,11 +76,26 @@ public partial class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) 
     private sealed class SyntheticMicrophone : IMicrophone, IMicrophoneRecording, IMicrophoneStream
     {
         public Action<float[]>? Samples;
+        /// <summary>The device stops by itself, but is still there.</summary>
+        public Action? Broken;
         public Action? Lost;
-        public bool CancelsEcho => true;
-        public IMicrophoneStream Listen(string deviceName, Action<float[]> samples, Action lost)
+        public volatile bool Connected = true;
+        /// <summary>How often it was opened, and by which selection.</summary>
+        public readonly System.Collections.Concurrent.ConcurrentQueue<string> Opened = [];
+        public MicrophoneDevice Device => new("id", DeviceName);
+        public bool IsConnected(MicrophoneDevice device) => Connected;
+        public IMicrophoneStream Listen(MicrophoneDevice device, Action<float[]> samples, Action<bool> lost)
         {
-            Lost = lost;
+            Assert.True(Connected);
+            Assert.Equal(Device, device);
+            return Listen("again", samples, lost);
+        }
+        public bool CancelsEcho => true;
+        public IMicrophoneStream Listen(string deviceName, Action<float[]> samples, Action<bool> lost)
+        {
+            Opened.Enqueue(deviceName);
+            Broken = () => lost(false);
+            Lost = () => { Connected = false; lost(true); };
             Samples = samples;
             return this;
         }
@@ -1108,7 +1123,7 @@ public partial class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) 
 
         // An error is not the user's choice.
         await StartFreeMicAsync(host, vm);
-        microphone.Lost!();
+        microphone.Broken!();
         await Until(() => !vm.FreeMicOn);
         Assert.True(host.Settings.FreeMic);
     });
@@ -1153,7 +1168,7 @@ public partial class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) 
         Assert.True(vm.FreeMicOn);
         Assert.Equal("", vm.Prompt);
 
-        microphone.Lost!();
+        microphone.Broken!();
         await Until(() => !vm.FreeMicOn);
         Assert.True(vm.StatusIsError);
         Assert.Equal("", vm.FreeMicStatus);

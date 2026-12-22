@@ -12,15 +12,16 @@ public class FreeMicTests
         public Action Lost = null!;
         public volatile bool Disposed;
         public volatile bool Audible;
-        public string DeviceName => "Synthetic";
+        private const string DeviceName = "Synthetic";
+        MicrophoneDevice IMicrophoneStream.Device => new("id", DeviceName);
         public bool CancelsEcho { get; init; } = true;
         public bool IsAudible => Audible;
         public IReadOnlyList<string> InputDevices() => [DeviceName];
         public IMicrophoneRecording Start(string deviceName) => throw new NotSupportedException();
         public IAudioStream Open(int sampleRate) => throw new NotSupportedException();
-        public IMicrophoneStream Listen(string deviceName, Action<float[]> samples, Action lost)
+        public IMicrophoneStream Listen(string deviceName, Action<float[]> samples, Action<bool> lost)
         {
-            Lost = lost;
+            Lost = () => lost(false);
             Samples.SetResult(samples);
             return this;
         }
@@ -329,7 +330,7 @@ public class FreeMicTests
     }
 
     [Fact]
-    public async Task ADisconnectedMicrophoneIsReported()
+    public async Task AMicrophoneThatStopsForAnotherReasonIsReported()
     {
         using var test = new Session(new Device());
         await test.StartAsync();

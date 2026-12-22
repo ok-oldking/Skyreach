@@ -28,7 +28,25 @@ public sealed class WindowsMicrophone : IMicrophone
         return new Recording(Find(deviceName));
     }
 
-    public IMicrophoneStream Listen(string deviceName, Action<float[]> samples, Action lost) => new Stream(Find(deviceName), samples, lost);
+    public IMicrophoneStream Listen(string deviceName, Action<float[]> samples, Action<bool> lost) => new Stream(Find(deviceName), samples, lost);
+
+    public IMicrophoneStream Listen(MicrophoneDevice device, Action<float[]> samples, Action<bool> lost) =>
+        new Stream(Find(device) ?? throw new IOException("The microphone was disconnected"), samples, lost);
+
+    public bool IsConnected(MicrophoneDevice device)
+    {
+        // Also while the audio service restarts.
+        try { return Find(device) != null; }
+        catch (COMException) { return false; }
+    }
+
+    /// <summary>This device or null, never another one.</summary>
+    private static MMDevice? Find(MicrophoneDevice device)
+    {
+        using var enumerator = new MMDeviceEnumerator();
+        var active = enumerator.EnumerateAudioEndPoints(DataFlow.Capture, DeviceState.Active).ToList();
+        return active.FirstOrDefault(d => d.ID == device.Id) ?? active.FirstOrDefault(d => d.FriendlyName == device.Name);
+    }
 
     private static MMDevice Find(string deviceName)
     {
@@ -50,11 +68,12 @@ public sealed class WindowsMicrophone : IMicrophone
         private readonly ManualResetEventSlim _stopped = new(false);
         private volatile bool _stopping;
 
-        /// <param name="lost">The device stopped by itself.</param>
-        public Capture(MMDevice device, Action<float[]> samples, Action? lost = null)
+        /// <param name="lost">The device stopped by itself: true when it was disconnected.</param>
+        public Capture(MMDevice device, Action<float[]> samples, Action<bool>? lost = null)
         {
             _samples = samples;
             DeviceName = device.FriendlyName;
+            DeviceId = device.ID;
             _capture = new WasapiCapture(device, useEventSync: true, audioBufferMillisecondsLength: 50);
             UseCommunicationsMode(_capture);
             var format = _capture.WaveFormat;
@@ -73,12 +92,28 @@ public sealed class WindowsMicrophone : IMicrophone
                 _ => throw new NotSupportedException($"Unsupported microphone format: {format}"),
             };
             _capture.DataAvailable += OnData;
-            _capture.RecordingStopped += (_, _) =>
+            _capture.RecordingStopped += (_, e) =>
             {
                 _stopped.Set();
-                if (!_stopping) lost?.Invoke();
+                if (_stopping || lost == null) return;
+                var gone = IsDisconnection(e.Exception, DeviceId);
+                Log.Warning($"The microphone stopped by itself disconnected={gone} error=0x{e.Exception?.HResult ?? 0:X8}");
+                lost(gone);
             };
             _capture.StartRecording();
+        }
+
+        /// <summary>Windows takes the device from its streams when it is unplugged or its settings change. Other errors are not about that.</summary>
+        private static bool IsDisconnection(Exception? error, string id)
+        {
+            const int deviceInvalidated = unchecked((int)0x88890004);
+            if (error?.HResult == deviceInvalidated) return true;
+            try
+            {
+                using var enumerator = new MMDeviceEnumerator();
+                return enumerator.GetDevice(id).State != DeviceState.Active;
+            }
+            catch (COMException) { return false; }
         }
 
         /// <summary>
@@ -118,6 +153,7 @@ public sealed class WindowsMicrophone : IMicrophone
         private static extern ref IAudioClient ClientInterface(AudioClient client);
 
         public string DeviceName { get; }
+        public string DeviceId { get; }
         public int Rate { get; }
 
         /// <summary>Windows is removing the sound of the default speakers from this running capture. Needs Windows 11.</summary>
@@ -195,7 +231,7 @@ public sealed class WindowsMicrophone : IMicrophone
         private readonly WdlResampler _resampler = new();
         private readonly Action<float[]> _samples;
 
-        public Stream(MMDevice device, Action<float[]> samples, Action lost)
+        public Stream(MMDevice device, Action<float[]> samples, Action<bool> lost)
         {
             _samples = samples;
             _resampler.SetMode(true, 2, false);
@@ -210,7 +246,7 @@ public sealed class WindowsMicrophone : IMicrophone
             CancelsEcho = _capture.CancelsEcho();
         }
 
-        public string DeviceName => _capture.DeviceName;
+        public MicrophoneDevice Device => new(_capture.DeviceId, _capture.DeviceName);
         public bool CancelsEcho { get; }
 
         private void OnSamples(float[] source)

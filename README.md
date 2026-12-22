@@ -191,6 +191,9 @@ The button is blue while free mic listens, solid and pulsing while it hears you,
 status is in its tooltip. A blue dot on the pet shows that free mic is on. LiveAI closes the microphone while the
 overlay is hidden or minimized, and after ten minutes without speech, mouse, keyboard or controller input. It opens
 again when you are back. The overlay does not hide by itself while free mic listens. The talk keys keep working.
+If the microphone is disconnected while free mic is on, free mic waits for that same microphone and continues by itself
+within seconds after it is back. The button is amber and the status names the microphone. LiveAI does not switch to another one meanwhile.
+Turn free mic off to stop waiting, or choose another microphone in **Settings → Recording**. A sentence that the disconnection cut off is not sent.
 After three minutes of speech without such a pause, LiveAI stops and keeps the recording as a draft for you to check.
 
 ### Proactive mode

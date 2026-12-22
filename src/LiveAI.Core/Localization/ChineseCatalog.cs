@@ -152,6 +152,8 @@ public static class ChineseCatalog
         ["The free mic button"] = "自由麦克风按钮",
         ["The microphone audio could not be processed in time"] = "来不及处理麦克风的声音",
         ["The microphone was disconnected"] = "麦克风已断开",
+        ["The microphone was disconnected. Free mic continues when {0} is back."] = "麦克风已断开。{0} 重新连接后，自由麦克风会自动继续。",
+        ["Free mic · disconnected, waiting for {0}"] = "自由麦克风 · 已断开，正在等待 {0}",
         ["Free mic: just speak, no key to hold"] = "自由麦克风：直接说话，无需按键",
         ["Free mic stopped after three minutes of speech. Check the message, then send it."] = "已连续说话三分钟，自由麦克风已停止。请检查消息后再发送。",
         ["Could not keep the last three minutes of speech, because another recording is waiting to be sent."] = "无法保留最近三分钟的语音，因为还有另一段录音等待发送。",

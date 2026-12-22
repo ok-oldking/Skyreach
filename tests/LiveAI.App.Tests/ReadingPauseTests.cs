@@ -177,7 +177,7 @@ public partial class CompanionOverlayTests
             await Until(() => speakers.Paused || ending == "no microphone");
             if (ending == "short hold") hotkeys.Release();
             else if (ending == "cough") microphone.Pause(1);
-            else if (ending == "microphone lost") microphone.Lost!();
+            else if (ending == "microphone lost") microphone.Broken!();
             else if (ending == "too long") microphone.Speak(181);
             else if (ending == "free mic off") hotkeys.Tap(HotkeyAction.ToggleFreeMic);
             await Until(() => !speakers.Paused && !vm.IsDictating && !vm.FreeMicHearing);

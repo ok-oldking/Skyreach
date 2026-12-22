@@ -161,9 +161,15 @@ public sealed record Utterance(int Id, string Text, byte[]? OggOpus, bool CutOff
 /// <param name="CheckModel">An installed local model that checks audio before it is sent, if there is one.</param>
 public sealed record FreeMicOptions(string Device, string? Model, string? CheckModel, bool Headphones);
 
+internal sealed class MicrophoneDisconnectedException() : IOException(Text)
+{
+    public const string Text = "The microphone was disconnected";
+}
+
 /// <summary>
 /// Keeps the microphone open and turns speech into utterances. Every event carries the ID of its utterance and
 /// arrives on a worker thread, in order. An utterance ends with <see cref="Accepted"/> or <see cref="Rejected"/>.
+/// When the device is disconnected, the same run waits for it and continues. Any other problem ends with <see cref="Failed"/>.
 /// </summary>
 public sealed class FreeMic : IDisposable
 {
@@ -175,8 +181,18 @@ public sealed class FreeMic : IDisposable
     private readonly Func<string, float[], string> _transcribe;
     private readonly Func<ISpeechDetector> _createDetector;
     private readonly Lock _gate = new();
+    /// <summary>Held while a stream is open, so there is never a second one.</summary>
+    private readonly SemaphoreSlim _open = new(1);
     private CancellationTokenSource? _run;
     private int _lastId;
+    // The device that listened last and the selection that led to it. Kept over a stop, until Forget.
+    private (string Selection, MicrophoneDevice Device)? _known;
+    // It was disconnected, and nothing else may take its place.
+    private bool _missing;
+
+    internal TimeSpan CheckEvery = TimeSpan.FromSeconds(1);
+    internal TimeSpan SoundWithin = TimeSpan.FromSeconds(5);
+    private const int MostFailures = 10;
 
     public FreeMic(IMicrophone microphone, IAudioOutput output, Func<string, float[], string> transcribe,
         Func<ISpeechDetector>? createDetector = null)
@@ -188,6 +204,8 @@ public sealed class FreeMic : IDisposable
     }
 
     public event Action<string>? Listening;               // device
+    /// <summary>The device is gone. <see cref="Listening"/> follows once it is back and delivers sound.</summary>
+    public event Action<string>? Disconnected;            // device
     /// <summary>The speakers are playing and their sound cannot be removed, so listening waits.</summary>
     public event Action<bool>? Paused;
     public event Action<int>? Possible;
@@ -214,11 +232,16 @@ public sealed class FreeMic : IDisposable
         {
             _run?.Cancel();
             _run = run = new CancellationTokenSource();
+            // Another choice in the settings is not about the missing device.
+            if (_known?.Selection != options.Device) (_known, _missing) = (null, false);
         }
         _ = Task.Run(() => RunAsync(options, run));
     }
 
-    /// <summary>Release the microphone and drop unfinished utterances without further events.</summary>
+    /// <summary>
+    /// Release the microphone and drop unfinished utterances without further events. A missing device is still
+    /// waited for after the next start. <see cref="Forget"/> ends that.
+    /// </summary>
     public void Stop()
     {
         lock (_gate)
@@ -229,6 +252,9 @@ public sealed class FreeMic : IDisposable
         }
     }
 
+    /// <summary>The user is done with free mic, so the next start opens the device of the settings.</summary>
+    public void Forget() { lock (_gate) (_known, _missing) = (null, false); }
+
     public void Dispose() => Stop();
 
     private async Task RunAsync(FreeMicOptions options, CancellationTokenSource run)
@@ -236,22 +262,85 @@ public sealed class FreeMic : IDisposable
         var cancel = run.Token;
         // An event must not follow Stop.
         void Raise(Action action) { lock (_gate) if (!cancel.IsCancellationRequested) action(); }
-        // Half a minute at the usual 50 ms per block. A stalled detector must not use more and more memory.
-        var blocks = Channel.CreateBounded<float[]>(new BoundedChannelOptions(600) { SingleReader = true });
         var finished = Channel.CreateUnbounded<(int Id, float[] Audio, bool CutOff)>();
         Task? finishing = null;
         try
         {
             using var detector = _createDetector();
-            using var stream = _microphone.Listen(options.Device,
-                block => { if (!blocks.Writer.TryWrite(block)) blocks.Writer.TryComplete(new IOException("The microphone audio could not be processed in time")); },
-                () => blocks.Writer.TryComplete(new IOException("The microphone was disconnected")));
-            if (cancel.IsCancellationRequested) return;
-            var gated = !stream.CancelsEcho && !options.Headphones;
-            Log.Info($"Free mic listening device={stream.DeviceName} cancels_echo={stream.CancelsEcho} waits_for_speakers={gated}");
-            Raise(() => Listening?.Invoke(stream.DeviceName));
             finishing = Task.Run(() => FinishAsync(finished.Reader, options, Raise, cancel), CancellationToken.None);
-            await ListenAsync(blocks.Reader, finished.Writer, detector, gated, Raise, cancel);
+            // The device to wait for, or null to open the one of the options.
+            MicrophoneDevice? device;
+            MicrophoneDevice? known;
+            lock (_gate) (device, known) = (_missing ? _known?.Device : null, _known?.Device);
+            // It can also go while free mic is closed, for example during hold-to-talk. The default device would then be another one.
+            if (device == null && known != null && !_microphone.IsConnected(known)) device = known;
+            var failures = 0;
+            if (device != null) Lose(device);
+            while (true)
+            {
+                while (device != null && !_microphone.IsConnected(device))
+                {
+                    failures = 0;
+                    await Task.Delay(CheckEvery, cancel);
+                }
+                MicrophoneDevice? opened = null;
+                try
+                {
+                    await OpenAsync(device, now => opened = now);
+                    return;
+                }
+                catch (MicrophoneDisconnectedException) when (opened != null)
+                {
+                    failures = 0;
+                    device = opened;
+                    Lose(device);
+                }
+                // A device that has just returned may need a moment.
+                catch (Exception error) when (device != null && opened == null && !cancel.IsCancellationRequested && ++failures < MostFailures)
+                {
+                    Log.Warning($"Free mic could not reopen the microphone yet ({error.GetType().Name}: {error.Message})");
+                }
+                detector.Reset();
+                await Task.Delay(CheckEvery, cancel);
+            }
+
+            // Returns only after a stop.
+            async Task OpenAsync(MicrophoneDevice? again, Action<MicrophoneDevice> listening)
+            {
+                // The stream of an earlier run closes first.
+                await _open.WaitAsync(cancel);
+                try
+                {
+                    // Half a minute at the usual 50 ms per block. A stalled detector must not use more and more memory.
+                    var blocks = Channel.CreateBounded<float[]>(new BoundedChannelOptions(600) { SingleReader = true });
+                    void Samples(float[] block) { if (!blocks.Writer.TryWrite(block)) blocks.Writer.TryComplete(new IOException("The microphone audio could not be processed in time")); }
+                    void Lost(bool gone) => blocks.Writer.TryComplete(gone ? new MicrophoneDisconnectedException() : new IOException(MicrophoneDisconnectedException.Text));
+                    using var stream = again == null ? _microphone.Listen(options.Device, Samples, Lost) : _microphone.Listen(again, Samples, Lost);
+                    if (cancel.IsCancellationRequested) return;
+                    // After a return only sound proves that it listens.
+                    if (again != null) await blocks.Reader.WaitToReadAsync(cancel).AsTask().WaitAsync(SoundWithin, cancel);
+                    var now = stream.Device;
+                    listening(now);
+                    lock (_gate)
+                        if (!cancel.IsCancellationRequested) (_known, _missing) = ((options.Device, now), false);
+                    var gated = !stream.CancelsEcho && !options.Headphones;
+                    Log.Info($"Free mic listening device={now.Name} cancels_echo={stream.CancelsEcho} waits_for_speakers={gated} returned={again != null}");
+                    Raise(() => Listening?.Invoke(now.Name));
+                    await ListenAsync(blocks.Reader, finished.Writer, detector, gated, Raise, cancel);
+                }
+                finally { _open.Release(); }
+            }
+
+            void Lose(MicrophoneDevice gone)
+            {
+                Log.Info($"Free mic waits for its microphone device={gone.Name}");
+                Raise(() =>
+                {
+                    (_known, _missing) = ((options.Device, gone), true);
+                    Level = double.NaN;
+                    Disconnected?.Invoke(gone.Name);
+                });
+            }
         }
         catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
         catch (Exception error)
@@ -277,52 +366,62 @@ public sealed class FreeMic : IDisposable
         var lastSound = 0L;
         var frame = new float[SpeechTurns.FrameSize];
         var filled = 0;
-        await foreach (var block in blocks.ReadAllAsync(cancel))
+        try
         {
-            if (gated)
+            await foreach (var block in blocks.ReadAllAsync(cancel))
             {
-                if (_output.IsAudible) lastSound = Stopwatch.GetTimestamp();
-                var wait = lastSound != 0 && Stopwatch.GetElapsedTime(lastSound) < EchoTail;
-                if (wait != paused)
+                if (gated)
                 {
-                    paused = wait;
-                    if (wait && turns.Active) raise(() => Rejected?.Invoke(id, "speaker audio"));
-                    turns.Reset();
-                    detector.Reset();
+                    if (_output.IsAudible) lastSound = Stopwatch.GetTimestamp();
+                    var wait = lastSound != 0 && Stopwatch.GetElapsedTime(lastSound) < EchoTail;
+                    if (wait != paused)
+                    {
+                        paused = wait;
+                        if (wait && turns.Active) raise(() => Rejected?.Invoke(id, "speaker audio"));
+                        turns.Reset();
+                        detector.Reset();
+                        filled = 0;
+                        raise(() => { Level = double.NaN; Paused?.Invoke(wait); });
+                    }
+                    if (paused) continue;
+                }
+                for (var offset = 0; offset < block.Length;)
+                {
+                    var count = Math.Min(block.Length - offset, frame.Length - filled);
+                    Array.Copy(block, offset, frame, filled, count);
+                    offset += count;
+                    filled += count;
+                    if (filled < frame.Length) break;
+                    gate.Add(frame);
+                    raise(() => Level = gate.Level);
+                    // The detector follows the sound over time, so it has to hear quiet frames too.
+                    var speech = detector.IsSpeech(frame) && gate.Passes(MinLevel?.Invoke() ?? LevelGate.Off, turns.Active);
+                    var (stage, audio) = turns.Add(frame, speech);
+                    frame = new float[SpeechTurns.FrameSize];
                     filled = 0;
-                    raise(() => { Level = double.NaN; Paused?.Invoke(wait); });
-                }
-                if (paused) continue;
-            }
-            for (var offset = 0; offset < block.Length;)
-            {
-                var count = Math.Min(block.Length - offset, frame.Length - filled);
-                Array.Copy(block, offset, frame, filled, count);
-                offset += count;
-                filled += count;
-                if (filled < frame.Length) break;
-                gate.Add(frame);
-                raise(() => Level = gate.Level);
-                // The detector follows the sound over time, so it has to hear quiet frames too.
-                var speech = detector.IsSpeech(frame) && gate.Passes(MinLevel?.Invoke() ?? LevelGate.Off, turns.Active);
-                var (stage, audio) = turns.Add(frame, speech);
-                frame = new float[SpeechTurns.FrameSize];
-                filled = 0;
-                switch (stage)
-                {
-                    case SpeechStage.Possible:
-                        id = Interlocked.Increment(ref _lastId);
-                        raise(() => Possible?.Invoke(id));
-                        break;
-                    case SpeechStage.Confirmed: raise(() => Confirmed?.Invoke(id)); break;
-                    case SpeechStage.TooShort: raise(() => Rejected?.Invoke(id, "")); break;
-                    case SpeechStage.TooLong:
-                    case SpeechStage.Ended:
-                        raise(() => Ended?.Invoke(id));
-                        finished.TryWrite((id, audio!, stage == SpeechStage.TooLong));
-                        break;
+                    switch (stage)
+                    {
+                        case SpeechStage.Possible:
+                            id = Interlocked.Increment(ref _lastId);
+                            raise(() => Possible?.Invoke(id));
+                            break;
+                        case SpeechStage.Confirmed: raise(() => Confirmed?.Invoke(id)); break;
+                        case SpeechStage.TooShort: raise(() => Rejected?.Invoke(id, "")); break;
+                        case SpeechStage.TooLong:
+                        case SpeechStage.Ended:
+                            raise(() => Ended?.Invoke(id));
+                            finished.TryWrite((id, audio!, stage == SpeechStage.TooLong));
+                            break;
+                    }
                 }
             }
+        }
+        catch (MicrophoneDisconnectedException)
+        {
+            // The rest of the sentence is missing.
+            if (turns.Active) raise(() => Rejected?.Invoke(id, ""));
+            if (paused) raise(() => Paused?.Invoke(false));
+            throw;
         }
     }
 

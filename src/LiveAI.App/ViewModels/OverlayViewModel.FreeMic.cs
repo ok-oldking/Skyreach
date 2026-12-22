@@ -84,7 +84,8 @@ public sealed partial class OverlayViewModel
             Dispatcher.UIThread.Post(() => { if (run == _freeRun && _freeOptions != null) action(); });
         }
         mic.OwnSpeech = () => _ownSpeech is { } spoken && DateTime.UtcNow - spoken.Time < OwnSpeechMemory ? spoken.Text : "";
-        mic.Listening += _ => Post(() => { _freeMicStarting = false; ShowFreeMicState(); });
+        mic.Listening += _ => Post(() => { _freeMicStarting = false; EndFreeMicDisconnection(); ShowFreeMicState(); });
+        mic.Disconnected += device => Post(() => OnFreeMicDisconnected(device));
         mic.Paused += paused => Post(() => { _freePaused = paused; ShowFreeMicState(); });
         mic.Possible += id => Post(() => OnPossibleSpeech(id));
         mic.Confirmed += _ => Post(OnConfirmedSpeech);
@@ -99,6 +100,30 @@ public sealed partial class OverlayViewModel
         mic.Failed += message => Post(() => StopFreeMic(message));
         _host.DetectorDownload.Changed += () => Dispatcher.UIThread.Post(OnDetectorDownloadChanged);
         _freeMicTimer.Tick += (_, _) => CheckFreeMicAway();
+    }
+
+    // The microphone that free mic waits for, and the message about it.
+    private string? _freeMicMissing;
+    private string? _freeMicMissingNotice;
+
+    private void OnFreeMicDisconnected(string device)
+    {
+        // The event also comes after each restart of the wait, for example after hold-to-talk.
+        var first = _freeMicMissing == null;
+        _freeMicMissing = device;
+        ShowFreeMicState();
+        if (!first) return;
+        ShowError(T("The microphone was disconnected. Free mic continues when {0} is back.", device), 8_000);
+        _freeMicMissingNotice = Status;
+    }
+
+    /// <summary>Take back only the message about the microphone. Another error that came later stays.</summary>
+    private void EndFreeMicDisconnection()
+    {
+        if (_freeMicMissing == null) return;
+        _freeMicMissing = null;
+        if (StatusIsError && Status == _freeMicMissingNotice) SetStatus("");
+        _freeMicMissingNotice = null;
     }
 
     /// <summary>Close the microphone while nobody is there, and open it again when the user is back.</summary>
@@ -175,7 +200,9 @@ public sealed partial class OverlayViewModel
         if (!FreeMicOn) return;
         FreeMicOn = false;
         _freeMicTimer.Stop();
+        EndFreeMicDisconnection();
         SyncFreeMic();
+        _host.FreeMic.Forget();
         foreach (var turn in _freeTurns) EndSnapshots(turn.Snapshots);
         _freeTurns.Clear();
         Log.Info("Free mic off");
@@ -226,7 +253,7 @@ public sealed partial class OverlayViewModel
 
     private void ShowFreeMicState()
     {
-        FreeMicWaiting = FreeMicOn && (_freeOptions == null || _freePaused);
+        FreeMicWaiting = FreeMicOn && (_freeOptions == null || _freePaused || _freeMicMissing != null);
         FreeMicStatus = FreeMicStatusText();
     }
 
@@ -234,6 +261,7 @@ public sealed partial class OverlayViewModel
         : !_host.HasSpeechDetector ? T("Free mic · downloading the speech detector…")
         : _freeMicAway ? T("Free mic · waiting for you to come back")
         : IsDictating || _freeOptions == null ? T("Free mic · waiting")
+        : _freeMicMissing != null ? T("Free mic · disconnected, waiting for {0}", _freeMicMissing)
         : _freePaused ? T("Free mic · paused while the speakers play")
         : FreeMicHearing ? T("Free mic · hearing you…")
         : _freeTurns.Count > 0 ? T("Free mic · sending…")

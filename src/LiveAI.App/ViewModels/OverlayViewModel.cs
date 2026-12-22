@@ -335,7 +335,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         AutoHideRequested?.Invoke(hideAfterMs);
     }
 
-    public bool CanAutoHide => !Watching && !SpeakFreely && !HasToolRequest && !IsBusy && !IsDictating && !StatusIsError;
+    public bool CanAutoHide => !Watching && !SpeakFreely && _freeMicMissing == null && !HasToolRequest && !IsBusy && !IsDictating && !StatusIsError;
 
     private void UpdatePet()
     {
