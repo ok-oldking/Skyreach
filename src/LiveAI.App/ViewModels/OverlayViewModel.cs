@@ -53,6 +53,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     // The screenshot taken at the press waits here until the message is sent.
     private byte[]? _dictationScreenshot;
     private bool _readLocalReply;
+    private bool _readEarly;
     private bool _readCodexReply;
     // The status shown when this reply could not be read aloud.
     private string? _playbackError;
@@ -395,13 +396,22 @@ public sealed partial class OverlayViewModel : ObservableObject
                 if (session == Session?.Id && IsReplyPending && !_stopping && !_ignored && _typedWithAudio != null)
                     Prompt = prompt;
             });
-            codex.SpeechLineReady += (line, answer) => Post(() =>
+            codex.SpeechLineReady += (line, answer) =>
             {
-                if (!_readCodexReply || _stopping || _host.PlayingBackend != "codex") return;
-                if (!_host.Voice.ReadCodexLine(line, answer) || IsReading) return;
-                ReadingProgress = 0;
-                IsReading = true;
-            });
+                var separate = codex.SeparatesEarlyMessages;
+                Post(() =>
+                {
+                    // A local voice gets the answer through LocalVoiceUpdated, but not the messages before it.
+                    if (_readLocalReply && separate && !_stopping && !_ignored && !answer) _host.Voice.ReadEarlyMessage(line);
+                    if (!_readCodexReply || _stopping || _host.PlayingBackend != "codex") return;
+                    // The Codex voice reads one growing text, so more than one early message would hold up the answer.
+                    if (!answer && _readEarly) return;
+                    _readEarly = true;
+                    if (!_host.Voice.ReadCodexLine(line, answer) || IsReading) return;
+                    ReadingProgress = 0;
+                    IsReading = true;
+                });
+            };
             codex.DesktopReplyReady += target => Post(() =>
             {
                 if (!_readCodexReply || _stopping || _host.PlayingBackend != "codex") return;
@@ -1136,7 +1146,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         Prompt = request.DisplayText;
         _typedWithAudio = request.OggOpus == null ? null : request.Text;
         _freeMicQuestion = request.FreeMic;
-        _droppedLast = false;
+        _droppedLast = _readEarly = false;
         _playbackError = null;
         _replyNumber++;
         _awaitedVoice = AwaitingVoice = KeepSpokenText = false;

@@ -244,6 +244,12 @@ public sealed partial class OverlayViewModel
     {
         // A reply that is still being written continues. The sound can still turn out to be for someone else.
         if (_speakingAlert) ClearAlert();
+        else if (_readLocalReply && IsReplyPending && _host.Voice.IsReadingEarlyMessage)
+        {
+            // The answer is still to come and has to be heard.
+            _host.Voice.Stop();
+            AwaitingVoice = IsReading = false;
+        }
         else if (IsReading || _host.Voice.IsPlaying) StopPlayback(announce: false);
     }
 

@@ -390,8 +390,8 @@ public class CodexAppServerTests
         else Assert.Empty(prompts);
         Assert.Contains(output ? "<strong>Full answer</strong>" : "Plain reply.", display);
         Assert.Contains("I'll check.", System.Net.WebUtility.HtmlDecode(screens[0]));
-        (string, bool)[] heard = [("I'll check.", false), ("Short.", true), ("Next.", true)];
-        Assert.Equal(output ? heard : heard[..1], lines);
+        (string, bool)[] heard = [("I'll check.", false), ("Still checking.", false), ("Short.", true), ("Next.", true)];
+        Assert.Equal(output ? heard : heard[..2], lines);
         if (output) Assert.DoesNotContain("check", display);
         if (output) Assert.Equal(["Short.", "Short.\n\nNext."], partialSpeech);
         Assert.Equal(output ? "Short.\n\nNext." : "I'll check.\nStill checking.\nPlain reply.", Assert.Single(speech).ReplaceLineEndings("\n"));

@@ -185,14 +185,39 @@ public sealed class LocalVoice : IDisposable
         lock (_gate)
         {
             if (_server is null) return;
-            if (_session is { Finished: false } session) session.Enqueue(message);
+            if (_session is { Finished: false, IsEarly: false } session) session.Enqueue(message);
             else
             {
-                _session = new Session(this, _server, message);
+                _session = new Session(this, _server, message, after: LastSpoken());
                 _session.Enqueue(message);
                 _session.Close();
             }
         }
+    }
+
+    /// <summary>
+    /// Speak a message such as "I'll look that up" while the answer is still to come. Each one ends by itself. The
+    /// next one waits for it, and replaces one that still waits.
+    /// </summary>
+    public void ReadEarlyMessage(string text)
+    {
+        lock (_gate)
+        {
+            if (_server is null || _session is { Finished: false, IsEarly: false }) return;
+            _session = new Session(this, _server, text, after: LastSpoken(), early: true);
+            foreach (var sentence in SpeechText.CompletedSentences(text, final: true).Sentences) _session.Enqueue(sentence);
+            _session.Close();
+        }
+    }
+
+    /// <summary>True while only a message from before the answer is read.</summary>
+    public bool IsReadingEarlyMessage { get { lock (_gate) return _session is { Finished: false, IsEarly: true }; } }
+
+    /// <summary>The early message to wait for. One that has not started is dropped, as something newer takes its place.</summary>
+    private Session? LastSpoken()
+    {
+        if (_session is not { Finished: false, IsEarly: true } early) return null;
+        return early.Waiting is { } before ? early.Drop(before) : early;
     }
 
     /// <summary>The reply so far. Shorter temporary snapshots are ignored; final closes the queue.</summary>
@@ -203,6 +228,11 @@ public sealed class LocalVoice : IDisposable
         lock (_gate)
         {
             if (_server is null) return;
+            if (_session is { IsEarly: true })
+            {
+                if (text.Length == 0) return;
+                _session = new Session(this, _server, text, after: LastSpoken());
+            }
             _session ??= new Session(this, _server, text);
             _session.Update(text, final);
         }
@@ -224,10 +254,24 @@ public sealed class LocalVoice : IDisposable
         private bool _closed;
 
         public bool Finished { get; private set; }
+        public bool IsEarly { get; }
+        /// <summary>The session that has to end before this one speaks. Guarded by the owner's gate.</summary>
+        public Session? Waiting { get; private set; }
+        private readonly TaskCompletionSource _ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Session Drop(Session before)
+        {
+            Waiting = null; // The one before it keeps speaking.
+            Stop();
+            return before;
+        }
 
         public Session(LocalVoice owner, ISpeechSynthesizer? server, string text,
-            ICodexReadAloud? desktop = null, CodexReadTarget? target = null, bool readsLines = false)
+            ICodexReadAloud? desktop = null, CodexReadTarget? target = null, bool readsLines = false,
+            Session? after = null, bool early = false)
         {
+            Waiting = after;
+            IsEarly = early;
             _owner = owner;
             _server = server;
             _fullText = text;
@@ -275,6 +319,7 @@ public sealed class LocalVoice : IDisposable
 
         public void Stop()
         {
+            Waiting?.Stop();
             // Signal synchronously, but keep device shutdown off the UI thread.
             _ = _cancel.CancelAsync();
             Close();
@@ -391,6 +436,14 @@ public sealed class LocalVoice : IDisposable
             try
             {
                 if (_server == null) throw new InvalidOperationException("No local reader selected.");
+                Session? before;
+                lock (_owner._gate) before = Waiting;
+                if (before != null)
+                {
+                    await before._ended.Task.WaitAsync(ct);
+                    lock (_owner._gate) Waiting = null;
+                    ct.ThrowIfCancellationRequested();
+                }
                 await foreach (var sentence in reader.ReadAllAsync(ct))
                 {
                     ct.ThrowIfCancellationRequested();
@@ -488,6 +541,7 @@ public sealed class LocalVoice : IDisposable
             // Reset has already detached this session. Its cancellation may finish
             // after the next reply starts playing.
             if (!_cancel.IsCancellationRequested) _owner.Completed?.Invoke(success, message);
+            _ended.TrySetResult();
         }
     }
 }

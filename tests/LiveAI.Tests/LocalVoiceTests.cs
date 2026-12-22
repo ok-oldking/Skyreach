@@ -117,6 +117,76 @@ public class LocalVoiceTests
         }
     }
 
+    [Fact]
+    public async Task ALocalVoiceSpeaksEachMessageBeforeTheAnswer()
+    {
+        var synth = new Synthesizer();
+        using var voice = new LocalVoice(synth, new Output());
+        var started = Channel.CreateUnbounded<bool>();
+        var ended = Channel.CreateUnbounded<bool>();
+        var shown = "";
+        voice.Started += _ => started.Writer.TryWrite(true);
+        voice.Progress += (text, _) => shown = text;
+        voice.Completed += (ok, _) => ended.Writer.TryWrite(ok);
+        async Task<bool> Next(Channel<bool> events) => await events.Reader.ReadAsync().AsTask().WaitAsync(Timeout);
+
+        voice.ReadEarlyMessage("I'll look that up.");
+        await Next(started);
+        Assert.True(voice.IsReadingEarlyMessage);
+        // Both wait for the first message. The newer one replaces the other, and then the answer replaces that.
+        voice.ReadEarlyMessage("Checking.");
+        voice.ReadEarlyMessage("Found it.");
+        Assert.Equal(["I'll look that up."], synth.Sentences);
+        synth.Continue.SetResult();
+        Assert.True(await Next(ended));
+        await Next(started);
+        Assert.True(await Next(ended));
+        Assert.Equal("Found it.", shown);
+        Assert.False(voice.IsPlaying);
+
+        // A quiet stretch leaves nothing open, and the next message still speaks.
+        voice.ReadEarlyMessage("Almost done.");
+        Assert.True(await Next(ended));
+        voice.Update("It is blue.", true);
+        Assert.True(await Next(ended));
+        voice.ReadEarlyMessage("Too late?");
+        Assert.True(await Next(ended));
+        Assert.Equal(["I'll look that up.", "Found it.", "Almost done.", "It is blue.", "Too late?"], synth.Sentences);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TheAnswerWaitsForTheMessageBeingRead(bool stopped)
+    {
+        var synth = new Synthesizer();
+        using var voice = new LocalVoice(synth, new Output());
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var ended = Channel.CreateUnbounded<bool>();
+        voice.Started += _ => started.TrySetResult();
+        voice.Completed += (ok, _) => ended.Writer.TryWrite(ok);
+        voice.ReadEarlyMessage("I'll look that up.");
+        await started.Task.WaitAsync(Timeout);
+        voice.ReadEarlyMessage("Checking.");
+        voice.Update("It is blue.\n\n", false);
+        voice.ReadEarlyMessage("Too late.");
+        voice.Update("It is blue.", true);
+        Assert.False(voice.IsReadingEarlyMessage);
+        Assert.Equal(["I'll look that up."], synth.Sentences);
+        if (stopped) voice.Stop();
+        synth.Continue.SetResult();
+        if (stopped)
+        {
+            await Task.Delay(200);
+            Assert.False(voice.IsPlaying);
+            Assert.False(ended.Reader.TryRead(out _));
+            Assert.Equal(["I'll look that up."], synth.Sentences);
+            return;
+        }
+        for (var i = 0; i < 2; i++) Assert.True(await ended.Reader.ReadAsync().AsTask().WaitAsync(Timeout));
+        Assert.Equal(["I'll look that up.", "It is blue."], synth.Sentences);
+    }
+
     private sealed class DesktopReader(bool available, bool wait = false) : ICodexReadAloud
     {
         public readonly List<CodexReadTarget> Requests = [];

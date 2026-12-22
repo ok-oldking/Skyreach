@@ -62,6 +62,8 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
     /// answer, false for an early message such as "I'll look that up".
     /// </summary>
     public event Action<string, bool>? SpeechLineReady;
+    /// <summary>False when <see cref="LocalVoiceUpdated"/> already includes the messages from before the answer.</summary>
+    public bool SeparatesEarlyMessages => _presentation != null;
     public event Action<string, string>? VoicePromptUpdated;
     public bool EnablePresentation { get; init; }
     public event Action<string>? Notice;
@@ -1082,6 +1084,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
         var useItems = !_legacyHistory;
         var shown = "";
         var preview = "";
+        var said = "";
         var deadline = DateTime.UtcNow + ReplyTimeout;
         while (true)
         {
@@ -1118,7 +1121,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
             }
             // A poll can bring the early message and the answer together. Then only the answer is worth hearing.
             if (CodexThreads.ReplyParts(messages, includeProgress: false).Any()) _canSpeakEarly = false;
-            else if (CodexThreads.ReplyParts(messages, includeProgress: true).FirstOrDefault() is { } first) SpeakEarly(first);
+            else if (CodexThreads.ReplyParts(messages, includeProgress: true).LastOrDefault() is { } latest && latest != said) SpeakEarly(said = latest);
             if (_presentation != null && CodexThreads.ReplyParts(messages, includeProgress: true).LastOrDefault() is { } early
                 && reply.Length == 0 && early != preview)
                 _presentation.Preview(preview = early);
@@ -1135,12 +1138,11 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
         }
     }
 
-    // Only the first message is spoken. More progress notes would delay the answer.
+    // Messages are spoken until the answer starts.
     private bool _canSpeakEarly;
     private void SpeakEarly(string markdown)
     {
         if (!_canSpeakEarly || CodexReply.ForSpeech(markdown) is not { Length: > 0 } speech) return;
-        _canSpeakEarly = false;
         SpeechLineReady?.Invoke(speech, false);
     }
 
