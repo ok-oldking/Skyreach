@@ -11,10 +11,14 @@ and is organised so macOS and Linux can be added without touching the chat logic
 
 | Shortcut (default) | What it does |
 | --- | --- |
-| Hold **Right Ctrl** | Talk; on release your words are sent |
-| Press **Scroll Lock** | Turn free mic on or off |
+| Hold **Right Alt** | Talk; on release your words are sent |
+| Press **Right Ctrl** | Turn free mic on or off |
 
-These are LiveAI's only two shortcuts. **Settings → Shortcuts** changes them. Everything else, such as proactive mode
+These are LiveAI's only two shortcuts. **Settings → Shortcuts** changes them, and **Restore default shortcuts** sets
+these two again. An update keeps the keys you already have, also the earlier defaults Right Ctrl and Scroll Lock. Right Ctrl
+only counts when you tap it alone: Right Ctrl+C or a click while you hold it does not turn free mic on or off. Keys you held before,
+such as movement keys, do not matter. On keyboard layouts with AltGr, Right Alt is that key: characters you type with it are not
+affected, but holding it for longer than 0.3 seconds starts a recording. Everything else, such as proactive mode
 and automatic screenshots, has a button in the overlay.
 
 While a reply is in progress, type a follow-up to switch **Stop** to **Send**.
@@ -128,7 +132,7 @@ LiveAI leaves browser profiles untouched.
 Just speak: there is no key to hold. Each time you pause for about a second and a half, LiveAI sends what you said.
 After more than 5 seconds of speech the pause may be longer, up to 3 seconds after 25 seconds. Messages go without a
 picture; see [Automatic screenshots](#automatic-screenshots). Free mic is on by
-default. Press **Scroll Lock**, or click the **sound wave** beside the microphone button, to turn it off or on.
+default. Press **Right Ctrl**, or click the **sound wave** beside the microphone button, to turn it off or on.
 LiveAI remembers your choice. A reply that is read aloud pauses while you speak, with free mic or the talk key, and
 then continues where it was. A new reply waits until you are done and the one before it has ended. When Codex Desktop
 reads the reply, it cannot pause, so speaking stops it. What you say joins the task Codex is working on, without

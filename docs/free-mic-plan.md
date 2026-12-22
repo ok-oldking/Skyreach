@@ -171,8 +171,8 @@ Desktop reader, so leave its volume unchanged until speech is confirmed.
 
 ### 5. Add controls and explain what gets sent
 
-- Add a separate overlay toggle and a global shortcut in Settings, Scroll Lock
-  by default. Follow the proactive toggle's single-press handling in
+- Add a separate overlay toggle and a global shortcut in Settings, Right Ctrl
+  by default (Scroll Lock before December 2026). Follow the proactive toggle's single-press handling in
   `WindowsHotkeyService`.
 - Start off on every launch. Switch off after 10 minutes without accepted
   speech, and say so.

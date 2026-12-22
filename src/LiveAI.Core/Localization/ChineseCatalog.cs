@@ -329,8 +329,8 @@ public static class ChineseCatalog
             "Windows 不会把管理员程序中的按键告诉普通程序。如果在游戏里快捷键没反应，请以管理员身份启动 LiveAI。",
         ["Press a key…"] = "请按键…",
         ["Not set"] = "未设置",
-        ["Shortcuts work in every app and game. Click a shortcut, then press the new key. A modifier on its own, such as Right Ctrl, works well because games rarely use it."] =
-            "快捷键在所有程序和游戏中都有效。点击某个快捷键，再按下新按键。单独的修饰键（如右 Ctrl）很合适，因为游戏很少用到。",
+        ["Shortcuts work in every app and game. Click a shortcut, then press the new key. A modifier on its own, such as Right Alt, works well because games rarely use it."] =
+            "快捷键在所有程序和游戏中都有效。点击某个快捷键，再按下新按键。单独的修饰键（如右 Alt）很合适，因为游戏很少用到。",
         ["Hold to talk"] = "按住说话",
         ["Could not capture screenshot: {0}"] = "无法截图：{0}",
         ["Hold, speak, release: your words are sent."] = "按住、说话、松开：发送语音内容。",
@@ -391,6 +391,8 @@ public static class ChineseCatalog
         ["Clear preferences"] = "清除偏好",
         ["Undo last change"] = "撤销上次更改",
         ["Restore default"] = "恢复默认",
+        ["Restore default shortcuts"] = "恢复默认快捷键",
+        ["Right Alt to talk, Right Ctrl for free mic"] = "右 Alt 说话，右 Ctrl 开关自由麦克风",
         ["Add to Codex sidebar"] = "添加到 Codex 侧边栏",
         ["Could not sync the prompt. Check the LiveAI project’s AGENTS.md file."] = "同步失败，请检查 LiveAI 项目中的 AGENTS.md 文件。",
         ["Synced to the local LiveAI project."] = "已同步到本地 LiveAI 项目。",

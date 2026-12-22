@@ -102,15 +102,21 @@ public partial class CompanionOverlayTests
         var settings = new SettingsViewModel(host);
         try
         {
-            settings.HotkeyFreeMic = "Right Ctrl";
+            settings.HotkeyFreeMic = "Right Alt";
             await UntilAsync(() => settings.HotkeyError.Length > 0);
             Assert.Contains("Hold to talk", settings.HotkeyError);
-            Assert.Equal(("ScrollLock", "ScrollLock"), (settings.HotkeyFreeMic, host.Settings.HotkeyFreeMic));
-            settings.HotkeyTalk = "scrolllock";
-            await UntilAsync(() => settings.HotkeyTalk == "Right Ctrl");
-            Assert.Equal("Right Ctrl", host.Settings.HotkeyTalk);
+            Assert.Equal(("Right Ctrl", "Right Ctrl"), (settings.HotkeyFreeMic, host.Settings.HotkeyFreeMic));
+            settings.HotkeyTalk = "right ctrl";
+            await UntilAsync(() => settings.HotkeyTalk == "Right Alt");
+            Assert.Equal("Right Alt", host.Settings.HotkeyTalk);
             settings.HotkeyFreeMic = "F9";
             Assert.Equal(("F9", ""), (host.Settings.HotkeyFreeMic, settings.HotkeyError));
+            // The reset sets both at once, also from the earlier defaults, where one key changes sides.
+            settings.HotkeyTalk = "Right Ctrl";
+            settings.HotkeyFreeMic = "ScrollLock";
+            settings.ResetHotkeysCommand.Execute(null);
+            Assert.Equal(("Right Alt", "Right Ctrl", ""), (settings.HotkeyTalk, settings.HotkeyFreeMic, settings.HotkeyError));
+            Assert.Equal(["Right Alt", "Right Ctrl"], host.HotkeyBindings().Values);
         }
         finally { settings.Detach(); }
         // They can collide in older settings.
@@ -133,6 +139,9 @@ public partial class CompanionOverlayTests
     [InlineData("Ctrl+F8", "F8", false)]
     [InlineData("Right Ctrl", "ScrollLock", false)]
     [InlineData("Left Ctrl", "Right Ctrl", false)]
+    [InlineData("Right Alt", "Right Ctrl", false)]
+    [InlineData("Right Alt", "Left Ctrl", false)]
+    [InlineData("Right Alt", "Alt", true)]
     [InlineData("", "", false)]
     public void ShortcutsCollideWhenOnePressTriggersBoth(string first, string second, bool collide) =>
         Assert.Equal(collide, new LiveAI.Platform.Windows.WindowsHotkeyService().Conflict(first, second));

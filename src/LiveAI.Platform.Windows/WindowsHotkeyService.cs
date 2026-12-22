@@ -5,8 +5,8 @@ namespace LiveAI.Platform.Windows;
 
 /// <summary>
 /// Samples key state every 25 ms with GetAsyncKeyState instead of hooking input, so games
-/// still receive every key. Hold actions fire after 300 ms; "add screenshot" fires on the
-/// release of a lone tap, so typing capitals with a Shift binding never takes screenshots.
+/// still receive every key. Hold actions fire after 300 ms. A toggle on a lone modifier such as
+/// Right Ctrl fires on the release of a tap, so Ctrl+C with that key never toggles anything.
 /// </summary>
 public sealed class WindowsHotkeyService : IHotkeyService
 {
@@ -19,6 +19,8 @@ public sealed class WindowsHotkeyService : IHotkeyService
     private readonly Dictionary<HotkeyAction, long?> _downSince = new();
     private readonly Dictionary<HotkeyAction, bool> _fired = new();
     private bool _tapSpoiled;
+    /// <summary>Keys held before the tap, such as movement keys in a game. They do not make it a shortcut.</summary>
+    private readonly HashSet<int> _heldBefore = [];
     private Thread? _thread;
     private volatile bool _running;
 
@@ -74,7 +76,7 @@ public sealed class WindowsHotkeyService : IHotkeyService
     {
         while (_running)
         {
-            try { lock (_gate) Poll(); }
+            try { lock (_gate) Poll(IsDown, Environment.TickCount64); }
             catch (Exception error) { Log.Error("Hotkey polling failed", error); }
             Thread.Sleep(PollMs);
         }
@@ -82,28 +84,34 @@ public sealed class WindowsHotkeyService : IHotkeyService
 
     private static bool IsDown(int vk) => (Native.GetAsyncKeyState(vk) & 0x8000) != 0;
 
-    private void Poll()
+    internal void Poll(Func<int, bool> isDown, long now)
     {
-        var now = Environment.TickCount64;
         foreach (var (action, binding) in _bindings)
         {
-            var down = binding.IsPressed(IsDown);
+            var tap = action is HotkeyAction.ToggleFreeMic && binding.IsModifier;
+            // A tap lasts as long as its own keys are down, also while others join. Otherwise the rest of Ctrl+Shift+T would count as a new one.
+            var down = tap ? binding.IsHeld(isDown) : binding.IsPressed(isDown);
             var wasDown = _down.GetValueOrDefault(action);
-            if (action is HotkeyAction.ToggleFreeMic && !binding.IsModifier)
+            if (action is HotkeyAction.ToggleFreeMic && !tap)
             {
                 // Must work while movement keys are held in a game.
                 if (down && !wasDown) Pressed?.Invoke(action);
             }
-            else if (action is HotkeyAction.ToggleFreeMic)
+            else if (tap)
             {
-                if (down)
+                if (down || wasDown)
                 {
-                    if (!wasDown) _tapSpoiled = false;
-                    if (!_tapSpoiled && binding.OtherKeyDown(IsDown)) _tapSpoiled = true;
-                }
-                else if (wasDown && !_tapSpoiled && !binding.OtherKeyDown(IsDown))
-                {
-                    Pressed?.Invoke(action);
+                    var others = binding.OtherKeysDown(isDown);
+                    if (!wasDown)
+                    {
+                        _tapSpoiled = false;
+                        _heldBefore.Clear();
+                        _heldBefore.UnionWith(others);
+                    }
+                    // Let go and pressed again counts as new.
+                    _heldBefore.IntersectWith(others);
+                    if (others.Count > _heldBefore.Count || down && !binding.IsPressed(isDown)) _tapSpoiled = true;
+                    if (!down && !_tapSpoiled) Pressed?.Invoke(action);
                 }
             }
             else if (down)
@@ -209,6 +217,10 @@ public sealed record KeyCombination(int VirtualKey, bool Control, bool Shift, bo
         return ctrlOk && shiftOk && altOk && winOk;
     }
 
+    /// <summary>Whether its own keys are down, whatever else is.</summary>
+    public bool IsHeld(Func<int, bool> isDown) => Required.All(isDown) && (!Control || isDown(VK_CONTROL)) && (!Shift || isDown(VK_SHIFT))
+        && (!Alt || isDown(VK_MENU)) && (!Win || isDown(VK_LWIN) || isDown(VK_RWIN));
+
     /// <summary>Whether the keys of this shortcut also press the other one.</summary>
     public bool Triggers(KeyCombination other)
     {
@@ -226,19 +238,17 @@ public sealed record KeyCombination(int VirtualKey, bool Control, bool Shift, bo
         return other.IsPressed(down.Contains);
     }
 
-    /// <summary>Any other key held with this one, which turns a tap into typing.</summary>
-    public bool OtherKeyDown(Func<int, bool> isDown)
+    /// <summary>Other keys and mouse buttons held with this one. Pressed during a tap, they make it a shortcut of another app.</summary>
+    public List<int> OtherKeysDown(Func<int, bool> isDown)
     {
         var mine = Required.ToHashSet();
         // Generic modifier codes mirror the sided ones.
         if (mine.Overlaps([0xA0, 0xA1])) mine.Add(VK_SHIFT);
         if (mine.Overlaps([0xA2, 0xA3])) mine.Add(VK_CONTROL);
         if (mine.Overlaps([0xA4, 0xA5])) { mine.Add(VK_MENU); mine.Add(VK_CONTROL); mine.Add(0xA2); }
-        for (var vk = 0x08; vk <= 0xFE; vk++)
-        {
-            if (mine.Contains(vk) || vk is 0x01 or 0x02 or 0x04 or 0x05 or 0x06) continue;
-            if (isDown(vk)) return true;
-        }
-        return false;
+        var others = new List<int>();
+        for (var vk = 0x01; vk <= 0xFE; vk++)
+            if (!mine.Contains(vk) && isDown(vk)) others.Add(vk);
+        return others;
     }
 }

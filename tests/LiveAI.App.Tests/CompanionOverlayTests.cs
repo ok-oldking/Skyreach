@@ -916,9 +916,9 @@ public partial class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) 
         Assert.Equal([HotkeyAction.HoldToTalk, HotkeyAction.ToggleFreeMic], Enum.GetValues<HotkeyAction>());
         var bindings = host.HotkeyBindings();
         Assert.Equal(2, bindings.Count);
-        Assert.Equal("Right Ctrl", bindings[HotkeyAction.HoldToTalk]);
-        Assert.Equal("ScrollLock", bindings[HotkeyAction.ToggleFreeMic]);
-        Assert.DoesNotContain(bindings.Values, key => key is "Right Alt" or "Right Shift" or "Pause");
+        Assert.Equal("Right Alt", bindings[HotkeyAction.HoldToTalk]);
+        Assert.Equal("Right Ctrl", bindings[HotkeyAction.ToggleFreeMic]);
+        Assert.DoesNotContain(bindings.Values, key => key is "Right Shift" or "Pause");
 
         var hotkeys = (Hotkeys)host.Platform.Hotkeys;
         hotkeys.Press();
@@ -980,8 +980,8 @@ public partial class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) 
             Assert.Null(window.FindControl<ComboBox>("PinPicker"));
             var toggle = window.FindControl<Avalonia.Controls.Primitives.ToggleButton>("AutoScreenshotsSwitch")!;
             Assert.True(toggle.IsChecked);
-            Assert.Equal("Right Ctrl", window.FindControl<TextBlock>("TalkKey")!.Text);
-            Assert.Equal("ScrollLock", window.FindControl<TextBlock>("FreeMicKey")!.Text);
+            Assert.Equal("Right Alt", window.FindControl<TextBlock>("TalkKey")!.Text);
+            Assert.Equal("Right Ctrl", window.FindControl<TextBlock>("FreeMicKey")!.Text);
             toggle.IsChecked = false;
             Dispatcher.UIThread.RunJobs();
             Assert.False(host.Settings.AutoScreenshots);

@@ -64,8 +64,8 @@ public class SettingsTests : IDisposable
         var path = Path.Combine(_folder, "fresh", "config.json");
         var store = new SettingsStore(path);
         Assert.True(store.Settings.AutoScreenshots);
-        Assert.Equal("Right Ctrl", store.Settings.HotkeyTalk);
-        Assert.Equal("ScrollLock", store.Settings.HotkeyFreeMic);
+        Assert.Equal("Right Alt", store.Settings.HotkeyTalk);
+        Assert.Equal("Right Ctrl", store.Settings.HotkeyFreeMic);
         store.Update(s => s.AutoScreenshots = false);
         store.SaveNow();
         Assert.False(new SettingsStore(path).Settings.AutoScreenshots);
@@ -73,6 +73,32 @@ public class SettingsTests : IDisposable
         again.Update(s => s.AutoScreenshots = true);
         again.SaveNow();
         Assert.True(new SettingsStore(path).Settings.AutoScreenshots);
+    }
+
+    [Theory]
+    // Every key in a file stays, also an earlier default.
+    [InlineData("""{"hotkey_hold_without_screenshot": "Right Ctrl", "hotkey_free_mic": "ScrollLock"}""", "Right Ctrl", "ScrollLock")]
+    [InlineData("""{"hotkey_hold_without_screenshot": "F8", "hotkey_free_mic": ""}""", "F8", "")]
+    [InlineData("""{"hotkey_hold_without_screenshot": null, "hotkey_free_mic": "F9"}""", "", "F9")]
+    // One that is missing gets a default that differs from the other.
+    [InlineData("""{"hotkey_hold": "Right Alt", "hotkey_hold_without_screenshot": "Right Ctrl"}""", "Right Ctrl", "ScrollLock")]
+    [InlineData("""{"hotkey_free_mic": "right alt"}""", "Right Ctrl", "right alt")]
+    [InlineData("""{"hotkey_hold_without_screenshot": "F8"}""", "F8", "Right Ctrl")]
+    [InlineData("{}", "Right Alt", "Right Ctrl")]
+    public void AnUpdateKeepsTheShortcutsInTheFile(string json, string talk, string freeMic)
+    {
+        var path = Path.Combine(_folder, "config.json");
+        File.WriteAllText(path, json);
+        var store = new SettingsStore(path);
+        Assert.Equal((talk, freeMic), (store.Settings.HotkeyTalk, store.Settings.HotkeyFreeMic));
+        store.Update(s => s.AutoHide = true);
+        store.SaveNow();
+        var again = new SettingsStore(path);
+        Assert.Equal((talk, freeMic), (again.Settings.HotkeyTalk, again.Settings.HotkeyFreeMic));
+        again.Update(s => s.ResetHotkeys());
+        again.SaveNow();
+        var reset = new SettingsStore(path).Settings;
+        Assert.Equal(("Right Alt", "Right Ctrl", true), (reset.HotkeyTalk, reset.HotkeyFreeMic, reset.AutoHide));
     }
 
     [Fact]

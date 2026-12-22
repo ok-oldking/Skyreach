@@ -184,7 +184,7 @@
           <StackPanel Classes="page">
             <TextBlock Classes="pageTitle" Text="{l:Tr 'Shortcuts'}" />
             <TextBlock Classes="caption" TextWrapping="Wrap"
-                       Text="{l:Tr 'Shortcuts work in every app and game. Click a shortcut, then press the new key. A modifier on its own, such as Right Ctrl, works well because games rarely use it.'}" />
+                       Text="{l:Tr 'Shortcuts work in every app and game. Click a shortcut, then press the new key. A modifier on its own, such as Right Alt, works well because games rarely use it.'}" />
             <Border Classes="card">
               <StackPanel Spacing="4">
                 <Grid Classes="row" ColumnDefinitions="*,Auto">
@@ -202,6 +202,9 @@
                   </StackPanel>
                   <c:HotkeyBox AutomationProperties.Name="{l:Tr 'Free mic'}" x:Name="FreeMicBox" Grid.Column="1" KeyName="{Binding HotkeyFreeMic}" VerticalAlignment="Center" />
                 </Grid>
+                <Separator />
+                <Button AutomationProperties.Name="{l:Tr 'Restore default shortcuts'}" Command="{Binding ResetHotkeysCommand}" Content="{l:Tr 'Restore default shortcuts'}"
+                        ToolTip.Tip="{l:Tr 'Right Alt to talk, Right Ctrl for free mic'}" HorizontalAlignment="Right" Margin="0,8,0,0" />
               </StackPanel>
             </Border>
             <TextBlock x:Name="HotkeyError" Text="{Binding HotkeyError}" TextWrapping="Wrap" Foreground="{StaticResource WarningBrush}"

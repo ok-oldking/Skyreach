@@ -72,6 +72,8 @@ public sealed class HotkeyBox : Button
         if (e.Key == Key.Escape) { SetRecording(false); return; }
         if (ModifierName(e) is { } modifier)
         {
+            // Layouts with AltGr press Left Ctrl together with this key.
+            if (modifier == "Right Alt") _modifiers.Remove("Left Ctrl");
             _modifiers.Add(modifier);
             _heldModifier = _modifiers.Count == 1 ? modifier : null;
             return;

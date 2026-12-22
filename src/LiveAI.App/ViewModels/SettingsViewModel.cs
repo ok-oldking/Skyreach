@@ -455,6 +455,16 @@ public sealed partial class SettingsViewModel : ObservableObject
         HotkeyError = "";
         Save(change);
     }
+    /// <summary>Both keys at once, so one default never meets the old key of the other.</summary>
+    [RelayCommand]
+    private void ResetHotkeys()
+    {
+        Save(s => s.ResetHotkeys());
+        _loading = true;
+        try { (HotkeyTalk, HotkeyFreeMic) = (S.HotkeyTalk, S.HotkeyFreeMic); }
+        finally { _loading = false; }
+        HotkeyError = "";
+    }
     [ObservableProperty] private string _hotkeyFreeMic = "";
     [ObservableProperty] private bool _freeMicHeadphones;
     partial void OnHotkeyFreeMicChanged(string value) => SaveHotkey(value, S.HotkeyTalk, "Hold to talk", s => s.HotkeyFreeMic = value, () => HotkeyFreeMic = S.HotkeyFreeMic);

@@ -16,11 +16,24 @@ public sealed class AppSettings
 
     /// <summary>Hold to talk, release to send. Stored under its old name, so a key the user chose stays.</summary>
     [JsonPropertyName("hotkey_hold_without_screenshot")]
-    public string HotkeyTalk { get; set; } = "Right Ctrl";
+    public string HotkeyTalk
+    {
+        get => _hotkeyTalk ?? (Is(_hotkeyFreeMic, "Right Alt", "Alt") ? "Right Ctrl" : "Right Alt");
+        set => _hotkeyTalk = value ?? "";
+    }
     /// <summary>The user's last choice. Free mic starts with it.</summary>
     public bool FreeMic { get; set; } = true;
     /// <summary>Turns free mic on and off.</summary>
-    public string HotkeyFreeMic { get; set; } = "ScrollLock";
+    public string HotkeyFreeMic
+    {
+        get => _hotkeyFreeMic ?? (Is(_hotkeyTalk, "Right Ctrl", "Ctrl") ? "ScrollLock" : "Right Ctrl");
+        set => _hotkeyFreeMic = value ?? "";
+    }
+    // Null when the file does not name a key, until Normalize. Older files name only one, and the default of the other must not collide with it.
+    private string? _hotkeyTalk, _hotkeyFreeMic;
+    private static bool Is(string? key, params string[] names) => names.Contains(key?.Trim(), StringComparer.OrdinalIgnoreCase);
+    /// <summary>Forget the chosen keys and use the defaults again.</summary>
+    public void ResetHotkeys() => _hotkeyTalk = _hotkeyFreeMic = null;
     /// <summary>Free mic may listen while sound plays, even when Windows cannot remove the echo.</summary>
     public bool FreeMicHeadphones { get; set; }
     /// <summary>Free mic ignores quieter sound, in dB. The lowest value hears everything.</summary>
@@ -140,7 +153,8 @@ public sealed class AppSettings
         LearnedPreferences = PreferenceLearner.Normalize(LearnedPreferences);
         PendingPreferences = PreferenceLearner.Normalize(PendingPreferences);
         if (WindowGeometry.Count is not (0 or 4)) WindowGeometry = new();
-        HotkeyTalk ??= ""; HotkeyFreeMic ??= "";
+        // From here on both are set, and changing one never moves the other.
+        (HotkeyTalk, HotkeyFreeMic) = (HotkeyTalk, HotkeyFreeMic);
         // Before the switch, "No screenshot" in the picker was the way to share nothing. That choice stays.
         if (Unknown?.TryGetValue("capture_source", out var source) == true && source.ValueKind == JsonValueKind.String && source.GetString() == "none")
             AutoScreenshots = false;
