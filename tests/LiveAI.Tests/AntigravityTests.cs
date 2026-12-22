@@ -20,6 +20,7 @@ public sealed class AntigravityTests : IDisposable
     {
         AntigravityTasks.Poll = TimeSpan.FromMilliseconds(20);
         AntigravityTasks.GoneAfter = TimeSpan.FromMilliseconds(200);
+        AntigravityTasks.BackgroundWithin = TimeSpan.FromMilliseconds(600);
         AntigravityBridge.TakenWithin = TimeSpan.FromMilliseconds(800);
         AntigravityBridge.StopsWithin = TimeSpan.Zero;
     }
@@ -91,6 +92,8 @@ public sealed class AntigravityTests : IDisposable
     private void Step(string id, int index, int type, int state, byte[] payload) =>
         Execute(Conversation(id), $"insert or replace into steps values ({index}, {type}, {state}, x'{Convert.ToHexString(payload)}')");
     private void Status(string id, string status) => Execute(_summaries, $"update conversation_summaries set status = 'CASCADE_RUN_STATUS_{status}' where conversation_id = '{id}'");
+
+    private void Background(bool on) => Execute(_summaries, $"update conversation_summaries set not_fully_idle = {(on ? 1 : 0)} where conversation_id = '{ChatId}'");
 
     private static byte[] Field(int number, string text) => Field(number, Encoding.UTF8.GetBytes(text));
     private static byte[] Field(int number, byte[] value)
@@ -214,6 +217,67 @@ public sealed class AntigravityTests : IDisposable
         Assert.Equal(0, Jobs);
         Status(ChatId, "IDLE");
         await Until(() => Jobs == 1);
+    }
+
+    [Fact]
+    public async Task ACommandLeftInTheBackgroundHoldsUpNeitherTheTaskNorItsReport()
+    {
+        RunSidecar();
+        Background(true);
+        await using var tasks = Tasks();
+        Assert.DoesNotContain("starts after that", (await Call(tasks, "send_task", new { chat = ChatId, message = "Start the server" })).Text);
+        await Task.Delay(200);
+        Assert.Equal(0, Jobs); // It may still lead to another answer.
+        await Until(() => Jobs == 1);
+        Step(ChatId, 11, 132, 2, []);
+        Says(12, "The server runs.");
+        Status(ChatId, "IDLE");
+        await Task.Delay(200);
+        Assert.Null(tasks.NextReport());
+        var report = await ReportAsync(tasks);
+        Assert.Contains("The server runs.", report.Text);
+        Assert.Contains("still running in the background", report.Text);
+        Assert.Contains("\"completed\"", report.Text);
+        Assert.Equal(1, Jobs);
+    }
+
+    [Fact]
+    public async Task AnAnswerThatFollowsBackgroundWorkIsTheOneReported()
+    {
+        RunSidecar();
+        await using var tasks = Tasks();
+        await Call(tasks, "send_task", new { chat = ChatId, message = "Run the tests" });
+        await Until(() => Jobs == 1);
+        Step(ChatId, 11, 132, 2, []);
+        Says(12, "I started the tests.");
+        Background(true);
+        Status(ChatId, "IDLE");
+        await Task.Delay(200);
+        Status(ChatId, "RUNNING");
+        // Longer than the wait, which starts again once the agent stops.
+        await Task.Delay(800);
+        Assert.Null(tasks.NextReport());
+        Step(ChatId, 11, 132, 3, []);
+        Says(13, "12 passed.");
+        Background(false);
+        Status(ChatId, "IDLE");
+        var report = await ReportAsync(tasks);
+        Assert.Contains("\"result\": \"12 passed.\"", report.Text);
+    }
+
+    [Fact]
+    public async Task AStepLeftMarkedAsRunningDoesNotKeepAnAnsweredTurnOpen()
+    {
+        Asks(4, "Start the server");
+        Step(ChatId, 5, 132, 2, []);
+        Says(6, "The server runs.");
+        await using var tasks = Tasks();
+        var answer = await Read(tasks);
+        Assert.Equal((false, "completed", "The server runs."), (answer.Bool("following"), answer.Str("state"), answer.Str("result")));
+        // An approval that is open still counts.
+        Step(ChatId, 5, 132, 9, []);
+        Status(ChatId, "RUNNING");
+        Assert.Equal(AntigravityTasks.Waits, (await Read(tasks, follow: false)).Prop("latest_turn").Str("needs_user"));
     }
 
     [Fact]

@@ -11,6 +11,9 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityBridge
     internal const string NoAnswer = "Antigravity ended the task without an answer.";
     internal const string Closed = "Antigravity was closed before the task finished.";
     internal static TimeSpan Poll = TimeSpan.FromSeconds(1), GoneAfter = TimeSpan.FromSeconds(20), ArrivesWithin = TimeSpan.FromSeconds(30);
+    /// <summary>How long work in the background may still lead to another answer. A server that the agent started never ends.</summary>
+    internal static TimeSpan BackgroundWithin = TimeSpan.FromMinutes(1);
+    internal const string Leftover = "[LiveAI: something that this chat started, such as a command, is still running in the background.]";
 
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _turns = new();
     private readonly Func<bool> _runs = runs ?? (() =>
@@ -47,7 +50,8 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityBridge
 
     public Task<ChatTurn?> LatestAsync(OtherChat chat, CancellationToken token) => ReadAsync<ChatTurn?>(() =>
     {
-        var busy = store.Busy(chat.Id);
+        var activity = store.Now(chat.Id);
+        var busy = activity.Working || activity.Background && DateTime.UtcNow - activity.Changed < BackgroundWithin;
         var now = store.Latest(chat.Id);
         if (now.Arrived is not { } step) return null;
         var problem = Finished(now, busy) ? Problem(now) : _runs() ? busy ? null : NoAnswer : Closed;
@@ -87,7 +91,8 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityBridge
             try
             {
                 // A message in the middle of a turn would change what the user asked for there.
-                while (owner.Read(s => (bool?)s.Busy(chat.Id)) != false) await Task.Delay(Poll, stop.Token);
+                var pause = new Pause();
+                while (!pause.Over(owner.Read(s => s.Now(chat.Id)))) await Task.Delay(Poll, stop.Token);
                 var before = owner.Read(s => (long?)s.LastStep(chat.Id)) ?? throw new AgentError("LiveAI could not read this chat.");
                 Placed?.Invoke(chat.Id, before.ToString(System.Globalization.CultureInfo.InvariantCulture));
                 await owner.Send(chat.Id, message, stop.Token);
@@ -138,14 +143,18 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityBridge
             _chat = id;
             _follows = true;
             var (started, gone, ended) = (DateTime.UtcNow, DateTime.MaxValue, 0);
+            var pause = new Pause();
             while (DateTime.UtcNow - started < AgentTasks.Patience)
             {
                 var now = owner.Read(s => s.Read(id, before));
                 Note?.Invoke(now?.WaitsForUser == true ? Waits : "");
                 if (now?.Arrived == null && DateTime.UtcNow - started > ArrivesWithin) return new(false, AntigravityBridge.Unsure, "");
                 // Between two steps a turn looks finished for a moment, so ask twice.
-                ended = now != null && owner.Read(s => (bool?)s.Busy(id)) is { } busy && Finished(now, busy) ? ended + 1 : 0;
-                if (ended >= 2) return new(true, Problem(now!), now!.Answer, now.Message);
+                var activity = owner.Read(s => s.Now(id));
+                var over = pause.Over(activity);
+                ended = now != null && activity != null && Finished(now, !over) ? ended + 1 : 0;
+                if (ended >= 2) return new(true, Problem(now!), activity!.Background && !now!.Over && now.Answer.Length > 0
+                    ? now.Answer + "\n\n" + Leftover : now!.Answer, now.Message);
                 if (owner._runs()) gone = DateTime.MaxValue;
                 else if (gone == DateTime.MaxValue) gone = DateTime.UtcNow + GoneAfter;
                 else if (DateTime.UtcNow > gone) return new(now?.Arrived != null, Closed, now?.Answer ?? "", now?.Message ?? "");
@@ -158,6 +167,19 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityBridge
         {
             _disposed.Cancel();
             return ValueTask.CompletedTask;
+        }
+    }
+
+    /// <summary>Tells when a chat has stopped working. Something left in the background holds it up only for a while.</summary>
+    private sealed class Pause
+    {
+        private DateTime? _since;
+
+        public bool Over(AntigravityStore.Activity? now)
+        {
+            if (now is not { Working: false }) { _since = null; return false; }
+            _since ??= DateTime.UtcNow;
+            return !now.Background || DateTime.UtcNow - _since >= BackgroundWithin;
         }
     }
 

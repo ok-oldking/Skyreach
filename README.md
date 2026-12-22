@@ -360,7 +360,8 @@ unless you name another folder.
   chat that is open in Claude go on, and LiveAI reports them after the next start.
 - **Antigravity.** It has to be open. LiveAI adds a small sidecar named LiveAI to it, which the switch turns on and off.
   Antigravity runs a task with the permissions you set there. In Turbo mode it runs commands without asking anyone. A new
-  chat needs a project in Antigravity for that folder. LiveAI reads the answers from Antigravity's own files, whose format
+  chat needs a project in Antigravity for that folder. If a command such as a server goes on after an answer, LiveAI waits a
+  minute for more, then goes on and says so in the result. LiveAI reads the answers from Antigravity's own files, whose format
   can change with an update.
 
 ### Edit the prompt

@@ -77,9 +77,21 @@ internal sealed class AntigravityStore(string root)
         return null;
     }
 
-    public bool Busy(string id) => Installed && SystemSqlite.Query(Summaries,
-        "select conversation_id, status, coalesce(not_fully_idle, 0) from conversation_summaries",
-        row => (Id: row.Text(0), Idle: row.Text(1) == "CASCADE_RUN_STATUS_IDLE" && row.Number(2) == 0)).Any(c => c.Id == id && !c.Idle);
+    /// <param name="Working">The agent is writing or using a tool.</param>
+    /// <param name="Background">The agent has stopped, but something it started goes on, such as a command or a subagent.</param>
+    internal sealed record Activity(bool Working, bool Background, DateTime Changed);
+
+    public Activity Now(string id)
+    {
+        if (!Installed) return new(false, false, default);
+        var row = SystemSqlite.Query(Summaries, "select conversation_id, status, coalesce(not_fully_idle, 0), last_modified_time from conversation_summaries",
+            row => (Id: row.Text(0), Idle: row.Text(1) == "CASCADE_RUN_STATUS_IDLE", Leftover: row.Number(2) != 0, Time: row.Text(3))).FirstOrDefault(c => c.Id == id);
+        if (row.Id == null) return new(false, false, default);
+        return new(!row.Idle, row.Idle && row.Leftover, DateTimeOffset.TryParse(row.Time, System.Globalization.CultureInfo.InvariantCulture, out var time)
+            && time.Year > 1 ? time.UtcDateTime : DateTime.UtcNow);
+    }
+
+    public bool Busy(string id) => Now(id).Working;
 
     /// <summary>The number of the last step, or -1.</summary>
     public long LastStep(string id) => SystemSqlite.Query(Conversation(id), "select coalesce(max(idx), -1) from steps", row => row.Number(0))[0];
@@ -100,7 +112,9 @@ internal sealed class AntigravityStore(string root)
         var end = at + 1;
         while (end < steps.Count && !Starts(steps, end)) end++;
         var turn = steps[(at + 1)..end];
-        var active = turn.Any(s => s.State is Pending or Running or Generating or Waiting or Queued);
+        // A command can go on in the background after the answer, and some stay marked as running for good.
+        var answered = turn.LastOrDefault() is { Type: Response, State: Done, Text.Length: > 0 };
+        var active = turn.Any(s => s.State == Waiting || !answered && s.State is (Pending or Running or Generating or Queued));
         return new(steps[at].Index, turn.Count > 0 && !active, turn.LastOrDefault()?.State is Cancelled or Interrupted, turn.Any(s => s.State == Waiting),
             turn.LastOrDefault(s => s is { Type: Response, Text.Length: > 0 })?.Text ?? "", steps[at].Text, end < steps.Count);
     }

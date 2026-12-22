@@ -127,6 +127,7 @@ dotnet test tests/LiveAI.App.Tests --environment "LIVEAI_TEST_SIDEBAR=<project f
 | Whoever renames a request file first has it. | A sidecar that starts late cannot send a task that LiveAI already reported as failed. |
 | `ANTIGRAVITY_PROJECT_ID` selects the project of a new conversation. | Otherwise it lands in the sidecar's own project, without the folder. |
 | A busy conversation gets the task after its turn. | A message in the middle would change what the user asked for. |
+| Work left in the background, such as a server or a subagent, holds up a task or a report for one minute at most. | The agent may still answer when it ends, but a server never ends. Some commands stay marked as running for good. |
 | Answers come from `conversations/<id>.db`, read with the SQLite of Windows. | `agentapi` returns no answers. The format is undocumented, so unknown data counts as missing. |
 | LiveAI turns the sidecar off only if it turned it on in the same run. | A test or a second LiveAI must not switch off the user's. |
 
@@ -149,7 +150,7 @@ as `send_task`. Without `follow`, `read_chat` tracks nothing.
 |---|---|---|---|
 | Codex | turn ID | it has a completion time, or no app holds the chat's file in `thread-writer-locks` for 20 seconds | nothing new came for 30 seconds (a guess) |
 | Claude Code | ID of the prompt's row in the transcript | the last answer has an end reason and the session is idle | the session's status is `waiting` |
-| Antigravity | number of the step before the message | no step is active and the conversation is idle | a step has status 9 (`WAITING` in Antigravity's program) |
+| Antigravity | number of the step before the message | the agent has answered or no step is active, and the conversation is idle | a step has status 9 (`WAITING` in Antigravity's program) |
 
 ## Background window control experiment
 
