@@ -51,6 +51,12 @@ public sealed class CodexMcpHost(Func<string, JsonElement, CancellationToken, Ta
     /// <summary>The title of the window a call is about to operate. Raised on a server thread.</summary>
     internal event Action<string>? Operating;
 
+    /// <summary>Set while the user lets this chat give work to other chats.</summary>
+    internal IAgentTools? Agents { get => _agents; set => _agents = value; }
+    private volatile IAgentTools? _agents;
+    /// <summary>The current message is the result of a task, so nothing in it may send another one.</summary>
+    internal volatile bool IsReport;
+
     /// <summary>What proactive mode is doing, as JSON. Called on a server thread.</summary>
     internal Func<string?>? ProactiveState { get; set; }
     /// <summary>The current message came from an open microphone, so Codex may drop it.</summary>
@@ -103,7 +109,8 @@ public sealed class CodexMcpHost(Func<string, JsonElement, CancellationToken, Ta
 
     internal Dictionary<string, object> Config()
     {
-        var names = _tools.Keys.Concat(Desktop != null ? DesktopTools.All.Keys : []).ToArray();
+        var names = _tools.Keys.Concat(Desktop != null ? DesktopTools.All.Keys : [])
+            .Concat(Agents != null ? AgentTools.All.Keys : []).ToArray();
         var config = CodexProjects.MemoryConfig.ToDictionary(k => k.Key, k => (object)k.Value);
         config["mcp_servers"] = new
         {
@@ -112,7 +119,7 @@ public sealed class CodexMcpHost(Func<string, JsonElement, CancellationToken, Ta
                 url = Url, bearer_token_env_var = TokenVariable,
                 enabled_tools = names,
                 tools = names.ToDictionary(name => name, _ => new { approval_mode = "approve" }),
-                tool_timeout_sec = Desktop != null ? DesktopTools.TimeoutSeconds : 10
+                tool_timeout_sec = Desktop != null ? DesktopTools.TimeoutSeconds : Agents != null ? AgentTools.TimeoutSeconds : 10
             }
         };
         return config;
@@ -157,6 +164,9 @@ public sealed class CodexMcpHost(Func<string, JsonElement, CancellationToken, Ta
             var desktop = Desktop;
             if (desktop != null && json.Str("method") == "tools/call" && DesktopTools.All.ContainsKey(args.Str("name")))
                 limit.CancelAfter(DesktopLimit + TimeSpan.FromSeconds(5));
+            var agents = Agents;
+            if (agents != null && json.Str("method") == "tools/call" && AgentTools.All.ContainsKey(args.Str("name")))
+                limit.CancelAfter(TimeSpan.FromSeconds(AgentTools.TimeoutSeconds - 3));
             object? result = json.Str("method") switch
             {
                 "initialize" => new
@@ -170,7 +180,7 @@ public sealed class CodexMcpHost(Func<string, JsonElement, CancellationToken, Ta
                 {
                     name = t.Key, description = t.Value.Description,
                     inputSchema = new { type = "object", properties = t.Value.Args, required = t.Value.Args.Keys, additionalProperties = false }
-                }).Concat<object>(desktop == null ? [] : DesktopTools.All.Select(t => new
+                }).Concat<object>(DesktopTools.All.Where(_ => desktop != null).Concat(AgentTools.All.Where(_ => agents != null)).Select(t => new
                 {
                     name = t.Key, description = t.Value.Description,
                     inputSchema = new { type = "object", properties = t.Value.Properties, required = t.Value.Required, additionalProperties = false }
@@ -209,6 +219,21 @@ public sealed class CodexMcpHost(Func<string, JsonElement, CancellationToken, Ta
             catch (Exception error) when (error is not OperationCanceledException)
             {
                 Log.Warning($"PC control failed ({name}: {error.GetType().Name}).");
+                answer = new("LiveAI could not complete this request.", true);
+            }
+        }
+        else if (bound && Agents is { } agents && AgentTools.All.ContainsKey(name))
+        {
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
+            limit.CancelAfter(TimeSpan.FromSeconds(AgentTools.TimeoutSeconds - 6));
+            try { answer = await agents.CallAsync(name, args, maySend: !IsReport, limit.Token); }
+            catch (OperationCanceledException) when (!token.IsCancellationRequested)
+            {
+                answer = new("Codex took too long to answer. Check task_status before you send a task again.", true);
+            }
+            catch (Exception error) when (error is not OperationCanceledException)
+            {
+                Log.Warning($"Agent tool failed ({name}: {error.GetType().Name}).");
                 answer = new("LiveAI could not complete this request.", true);
             }
         }

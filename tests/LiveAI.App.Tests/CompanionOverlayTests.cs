@@ -624,6 +624,34 @@ public class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) : IClass
     }
 
     [Fact]
+    public Task TheResultOfATaskWaitsForTheReplyAndKeepsTheDraft() => Run(async (host, vm, _) =>
+    {
+        var folder = Directory.CreateTempSubdirectory("liveai-report-");
+        try
+        {
+            File.WriteAllText(Path.Combine(folder.FullName, "agent-tasks.json"), JsonSerializer.Serialize(new[]
+            {
+                new AgentTasks.Saved("t1", "chat", "client", DateTime.UtcNow, false)
+            }));
+            host.Agents = new AgentTasks(_ => throw new CodexAppServerException("No Codex here"), folder.FullName);
+            host.Agents.Start();
+            await Until(() => host.Agents.NextReport() != null);
+            vm.IsReplyPending = true;
+            vm.ReplyText = "Partial";
+            vm.ComposerText = "My draft";
+            vm.DeliverReport();
+            Assert.Equal("", vm.Prompt);
+            vm.OnResponseFinished(true, "");
+            await Until(() => vm.Prompt.Length > 0);
+            Assert.DoesNotContain("liveai_report", vm.Prompt);
+            Assert.Contains(vm.History, m => m.Text == "Partial");
+            Assert.Equal("My draft", vm.ComposerText);
+            Assert.True(vm.IsReplyPending);
+        }
+        finally { folder.Delete(recursive: true); }
+    });
+
+    [Fact]
     public Task SpeechWaitsForAReplyThatCannotTakeItInsteadOfStoppingIt() => Run(async (host, vm, fixture) =>
     {
         var microphone = await StartFreeMicAsync(host, vm);

@@ -1,0 +1,80 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using LiveAI.Core.Diagnostics;
+
+namespace LiveAI.Core.Chat;
+
+/// <summary>What each project is about, written by Codex when a name alone did not tell. Outdated once the README changes.</summary>
+internal sealed class ProjectSummaries(string path)
+{
+    private sealed record Entry(string Summary, string Readme, DateTime Saved);
+    private const int ReadLimit = 4000;
+    private static readonly TimeSpan Lifetime = TimeSpan.FromDays(90);
+    private readonly Lock _gate = new();
+    private Dictionary<string, Entry>? _entries;
+
+    private Dictionary<string, Entry> Entries => _entries ??= new(SavedFile.Read<Dictionary<string, Entry>>(path) ?? [], StringComparer.OrdinalIgnoreCase);
+
+    public (string Summary, bool Outdated)? Get(string folder)
+    {
+        Entry? entry;
+        lock (_gate) if (!Entries.TryGetValue(folder, out entry)) return null;
+        return (entry.Summary, entry.Readme != Fingerprint(Readme(folder)) || DateTime.UtcNow - entry.Saved > Lifetime);
+    }
+
+    public void Save(string folder, string summary)
+    {
+        var readme = Fingerprint(Readme(folder));
+        lock (_gate)
+        {
+            Entries[folder] = new(summary, readme, DateTime.UtcNow);
+            SavedFile.Write(path, Entries);
+        }
+    }
+
+    private static string Fingerprint(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
+
+    /// <summary>The start of the project's README, or "".</summary>
+    public static string Readme(string folder)
+    {
+        try
+        {
+            var file = Directory.EnumerateFiles(folder, "README*").Where(f => Path.GetExtension(f).ToLowerInvariant() is "" or ".md" or ".txt" or ".rst")
+                .OrderBy(f => Path.GetFileName(f).Length).ThenBy(f => f, StringComparer.OrdinalIgnoreCase).FirstOrDefault();
+            if (file == null) return "";
+            using var reader = new StreamReader(file);
+            var buffer = new char[ReadLimit];
+            return new string(buffer, 0, reader.ReadBlock(buffer));
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return ""; }
+    }
+}
+
+/// <summary>Small JSON files in LiveAI's folder. A damaged or locked one counts as empty.</summary>
+internal static class SavedFile
+{
+    public static T? Read<T>(string path) where T : class
+    {
+        try { return File.Exists(path) ? JsonSerializer.Deserialize<T>(File.ReadAllText(path)) : null; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
+        {
+            Log.Warning($"Could not read {Path.GetFileName(path)} ({error.GetType().Name}).");
+            return null;
+        }
+    }
+
+    public static void Write<T>(string path, T value)
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path + ".tmp", JsonSerializer.Serialize(value));
+            File.Move(path + ".tmp", path, overwrite: true);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            Log.Warning($"Could not save {Path.GetFileName(path)} ({error.GetType().Name}).");
+        }
+    }
+}

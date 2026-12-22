@@ -282,6 +282,33 @@ it is using. **Stop** ends it, and so does turning the setting off. The setting 
 - Apps that run as administrator can only be controlled when LiveAI runs as administrator too.
 - LiveAI's own windows are off limits. A chat that Codex Desktop is running does not get these tools.
 
+### Give work to your other Codex chats
+
+Turn on **Settings → Chat → Let Codex give work to your other chats**. It is off by default. Then ask in your own words, by
+text or voice: “In the website project, fix the login page”, “Ask the bot project which tests fail” or “Create a project
+for a recipe app and set it up”. You do not need the exact name.
+
+1. **Find.** Codex compares your words with your projects, chat titles and recent activity. If that is not enough, it reads
+   the project's README and saves a short summary, which it uses from then on until the README changes. It asks you when
+   several projects fit. Projects without activity for three weeks count as inactive, and it checks with you before it
+   sends work to one.
+2. **Send.** It writes a complete task in the language of that chat and sends it without asking. A chat that is busy
+   starts the task after its current one.
+3. **Report.** You can keep chatting. When the task ends, LiveAI brings the result to the open chat, once you are not
+   talking and no reply is in progress.
+
+Up to five tasks run at once. Ask how they are going, or ask to stop one. New projects go beside your other projects
+unless you name another folder.
+
+- Each chat keeps its own permissions, and LiveAI never approves anything for it. If Codex Desktop has the chat open, it
+  runs the task and asks you there. LiveAI tells you when such a task may be waiting. A task that LiveAI runs itself
+  cannot ask, so an action that needs you is refused.
+- Codex reads the titles and recent messages of your other chats for this. A result from another chat can never send a
+  further task by itself.
+- Quitting LiveAI ends the tasks it runs itself, and it warns you first. Tasks in Codex Desktop go on, and LiveAI reports
+  them after the next start.
+- Claude Code and Antigravity are not supported yet.
+
 ### Edit the prompt
 
 **Settings → Prompt** contains one editable prompt shared across interface languages. The general-purpose default handles dictation silently, gives quick directions
@@ -405,6 +432,12 @@ Codex account and leaves a test conversation in the project.
 
 ```powershell
 dotnet test tests/LiveAI.Tests --filter FullyQualifiedName~CodexAppServerCheck.StartsARealCodexChat --environment LIVEAI_CODEX_LOCAL_PROJECT=1
+```
+
+To check tasks in other chats, run this. It creates two small projects in the temp folder and removes them afterwards:
+
+```powershell
+dotnet test tests/LiveAI.App.Tests --environment LIVEAI_TEST_AGENTS=1 --filter "FullyQualifiedName~AgentTasksCheck"
 ```
 
 ### Working on the UI

@@ -77,6 +77,27 @@ These small synthetic trials establish compatibility. They do not estimate accur
 
 Before enabling real observation, test window changes, occlusion, minimized windows, lock, interrupted turns, malicious on-screen instructions, duplicate events and speech cancellation. Measure delay, false alerts and usage over a longer synthetic session. Keep real-screen observation off until the user starts it.
 
+## Tasks in other chats
+
+**Outcome.** LiveAI's chat finds the user's other Codex chats and projects, sends them tasks and reports the results,
+described in the [user guide](../README.md#give-work-to-your-other-codex-chats). `AgentTools` describes the tools and
+`AgentTasks` carries them out.
+
+| Decision | Reason |
+|---|---|
+| Every task has its own app server without LiveAI's tools. | Tasks run at the same time as the chat, and a task cannot send further tasks. |
+| Codex Desktop gets the queue first. LiveAI runs the turn itself when Desktop does not pick it up. | An open chat stays in Desktop, where the user can approve actions. |
+| A report turn cannot call `send_task` or `create_project`. | Its text comes from another agent and must not start work. |
+| Only IDs are saved. | The text stays in Codex and is read again after a restart. |
+| LiveAI ignores a task still shown as running that ran in its own app server before a restart. | Codex keeps showing it as running. |
+| Summaries are written when a name alone did not settle the match. | Reading every project up front costs time and usage for projects that nobody asks about. |
+
+Codex's elevated Windows sandbox needs administrator rights when the proxy variables differ from the last run. The live
+check inherits those of the shell, so a task there can report that the sandbox did not start.
+
+Claude Code and Antigravity are next. An open Claude Code session takes messages through `SendMessage`, and a closed one
+through `claude -p --resume`. Antigravity needs a sidecar that the user turns on, and reading its final answer is untested.
+
 ## Background window control experiment
 
 **Outcome.** LiveAI has its own PC control, described in the [user guide](../README.md#let-codex-control-this-pc).

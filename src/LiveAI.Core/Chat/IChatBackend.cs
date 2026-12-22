@@ -4,7 +4,9 @@ namespace LiveAI.Core.Chat;
 public sealed record ChatRequest(string SessionId, string Text, IReadOnlyList<byte[]> Pictures, byte[]? OggOpus = null,
     bool FreeMic = false)
 {
-    public string DisplayText => OggOpus == null ? Text : VoicePrompt(Text);
+    /// <summary>LiveAI sends the result of a task in another chat: see <see cref="AgentReport"/>.</summary>
+    public bool Report { get; init; }
+    public string DisplayText => Report ? AgentReport.Visible(Text) : OggOpus == null ? Text : VoicePrompt(Text);
 
     internal static string VoicePrompt(string text, string? transcript = null) =>
         (transcript ?? Localization.Localizer.T("Voice message")) + (text.Length == 0 ? "" : "\n" + text);

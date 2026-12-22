@@ -156,7 +156,7 @@ public sealed partial class SettingsViewModel
     [RelayCommand(CanExecute = nameof(CanRestart))]
     private void RestartForUpdate()
     {
-        if (!_restartWarned && _host.Chat is CodexAppServerBackend { OwnsRunningTask: true })
+        if (!_restartWarned && _host.OwnsRunningTask)
         {
             _restartWarned = true;
             UpdateStatus = T("Codex is still working, and restarting stops its task. Click again to restart anyway.");

@@ -269,6 +269,15 @@ public static class ChineseCatalog
         ["Let Codex control this PC"] = "允许 Codex 控制这台电脑",
         ["Codex can see and operate every window on this PC without asking you, mostly in the background. What it reads goes to Codex. This replaces ok-use and Codex’s computer use in LiveAI’s own chats. It applies to your next message. Turn it off to stop it at once."] =
             "Codex 可以查看和操作这台电脑上的所有窗口，无需询问你，且大多在后台进行。它读取的内容会发送给 Codex。在 LiveAI 自己的对话中，这会取代 ok-use 和 Codex 自带的电脑操作功能。从下一条消息起生效，关闭后立即停止。",
+        ["Let Codex give work to your other chats"] = "允许 Codex 给你的其他对话派任务",
+        ["Ask for work in another project in your own words, such as “let the website project fix its login page”. LiveAI finds the chat, writes the task in its language, sends it without asking you and brings back the result. It can also create projects. Codex reads the titles and recent messages of your other Codex chats for this. Each chat keeps its own permissions. It applies to your next message."] =
+            "用自己的话说出另一个项目要做的事即可，例如“让网站项目修好登录页”。LiveAI 会找到对应的对话，用该对话的语言写好任务，无需询问直接发送，并把结果带回来。它也可以新建项目。为此，Codex 会读取你其他 Codex 对话的标题和最近消息。每个对话保留自己的权限设置。从下一条消息起生效。",
+        ["Sending a task to {0}…"] = "正在向 {0} 发送任务…",
+        ["{0} may need you: {1}"] = "{0} 可能需要你处理：{1}",
+        ["Could not bring back a result: {0}"] = "无法带回结果：{0}",
+        ["Task finished: {0} ({1})"] = "任务已完成：{0}（{1}）",
+        ["Task stopped: {0} ({1})"] = "任务已停止：{0}（{1}）",
+        ["Task failed: {0} ({1})"] = "任务失败：{0}（{1}）",
         ["Controlling {0}…"] = "正在操作 {0}…",
         ["Commands that need approval"] = "需要批准的命令",
         ["Let Codex review them"] = "由 Codex 审查",

@@ -37,7 +37,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     private ChatRequest? _sendingVoice;
     // A model-generated transcript can update the bubble, but cannot authorize a preference.
     private string? _typedWithAudio;
-    private string PreferenceEvidence => _typedWithAudio ?? Prompt;
+    private string PreferenceEvidence => _isReport ? "" : _typedWithAudio ?? Prompt;
     [ObservableProperty] [NotifyCanExecuteChangedFor(nameof(SendCommand))]
     [NotifyPropertyChangedFor(nameof(HasRecording), nameof(ShowStop))]
     private byte[]? _pendingAudio;
@@ -283,6 +283,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         _host.Platform.Hotkeys.SetBindings(_host.HotkeyBindings());
         _host.Platform.Hotkeys.Start();
         _host.Chat.Start();
+        _host.Agents.Start();
         _desktopTimer.Start();
         if (_host.UsesLocalVoice) _host.Voice.Preload();
         _host.PreloadSpeech();
@@ -378,6 +379,11 @@ public sealed partial class OverlayViewModel : ObservableObject
             var voice = _sendingVoice;
             _sendingVoice = null;
             _awaitingSend = false;
+            if (AgentReport.Visible(text) != text)
+            {
+                OnReportSent(success);
+                text = ""; // Not something to edit and send again.
+            }
             if (_stopping)
             {
                 if (!success) FinishInterruption();
@@ -389,6 +395,7 @@ public sealed partial class OverlayViewModel : ObservableObject
             OnSendFinished(success, message);
             SendWaiting();
         });
+        WireAgentTasks();
         if (chat is CodexAppServerBackend codex)
         {
             codex.VoicePromptUpdated += (session, prompt) => Post(() =>
@@ -1135,7 +1142,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     }
 
     /// <summary>Quitting now would cut off the task Codex is working on for the user.</summary>
-    public bool QuittingStopsTask => IsReplyPending && _host.Chat is CodexAppServerBackend { OwnsRunningTask: true };
+    public bool QuittingStopsTask => _host.Agents.OwnsRunningTask || IsReplyPending && _host.OwnsRunningTask;
 
     /// <summary>Show a new question with an empty answer, and get the voice ready.</summary>
     private void ShowQuestion(ChatRequest request)
@@ -1146,6 +1153,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         Prompt = request.DisplayText;
         _typedWithAudio = request.OggOpus == null ? null : request.Text;
         _freeMicQuestion = request.FreeMic;
+        _isReport = request.Report;
         _droppedLast = _readEarly = false;
         _playbackError = null;
         _replyNumber++;
@@ -1234,7 +1242,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         // Codex can ignore several messages with one call. Then the ones before get no reply either.
         var ignored = success && (_ignored || _droppedLast && _freeMicQuestion && ReplyText.Length == 0 && ReplyHtml.Length == 0 && SpokenText.Length == 0);
         // Only learn from an exchange sent through this overlay, never from restored history.
-        if (success && !ignored && IsReplyPending && Session is { } session)
+        if (success && !ignored && !_isReport && IsReplyPending && Session is { } session)
             _host.Preferences.Observe(session, PreferenceEvidence);
         IsReplyPending = false;
         ReplyActivity = "";

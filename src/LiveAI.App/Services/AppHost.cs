@@ -22,6 +22,7 @@ public sealed class AppHost : IAsyncDisposable
         Preferences = new PreferenceLearner(store);
         Preferences.Changed += () => RefreshChatSettings();
         Localizer.Instance.SetLanguage(Settings.Language);
+        Agents = new AgentTasks(platform.Desktop.FindBundledCodex);
         Chat = CreateCodex();
         RefreshChatSettings();
         Voice = new LocalVoice(null, platform.Audio);
@@ -77,6 +78,10 @@ public sealed class AppHost : IAsyncDisposable
     public bool PromptSyncFailed { get; private set; }
     public AppSettings Settings => Store.Settings;
     public ILocalChatBackend Chat { get; }
+    /// <summary>Tasks that LiveAI's chat gave to other chats. They go on when the setting is turned off.</summary>
+    public AgentTasks Agents { get; internal set; }
+    /// <summary>Closing LiveAI now would cut off work that Codex does in LiveAI's own app server.</summary>
+    public bool OwnsRunningTask => Agents.OwnsRunningTask || Chat is CodexAppServerBackend { OwnsRunningTask: true };
     /// <summary>Started with --dev, or turned on in Settings.</summary>
     public bool DeveloperMode => Settings.DeveloperMode || Environment.GetCommandLineArgs().Contains("--dev");
     private bool _closing;
@@ -96,6 +101,7 @@ public sealed class AppHost : IAsyncDisposable
         {
             codex.Approvals = Settings.Approvals;
             codex.Desktop = Settings.PcControl ? Platform.Control : null;
+            codex.Agents = Settings.AgentTasks ? Agents : null;
         }
         try
         {
@@ -199,6 +205,7 @@ public sealed class AppHost : IAsyncDisposable
         Dictation.Stop(cancel: true);
         _speechRecognizer.Dispose();
         Store.SaveNow();
+        await Agents.DisposeAsync();
         await Chat.DisposeAsync();
     }
 }

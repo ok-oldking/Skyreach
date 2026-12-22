@@ -1,0 +1,484 @@
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using LiveAI.Core.Diagnostics;
+
+namespace LiveAI.Core.Chat;
+
+/// <summary>
+/// Finds the user's other Codex chats, sends them tasks and waits for the results. Each task has its own app server,
+/// so it goes on while LiveAI's chat does something else. Only IDs are saved: after a restart the rest is read from Codex.
+/// </summary>
+public sealed class AgentTasks : IAgentTools, IAsyncDisposable
+{
+    private const int MostRunning = 5, ShownChats = 40;
+    internal const string ClosedEarly = "LiveAI was closed before this task finished. Its chat shows how far it got.";
+    private const string UnknownProject = "Unknown project. Use a folder from find_chats.";
+    private static readonly TimeSpan InactiveAfter = TimeSpan.FromDays(21);
+    private static readonly TimeSpan Forget = TimeSpan.FromDays(7);
+    private static readonly TimeSpan IdleAfter = TimeSpan.FromMinutes(2);
+    internal static TimeSpan Patience = TimeSpan.FromHours(12);
+
+    internal sealed record Saved(string Id, string Chat, string ClientId, DateTime Created, bool RanHere);
+
+    private sealed class AgentTask(string id, string chat, string clientId, DateTime created)
+    {
+        public readonly string Id = id, Chat = chat, ClientId = clientId;
+        public readonly DateTime Created = created;
+        public readonly CancellationTokenSource Stop = new();
+        public string Title = "", Folder = "", Message = "", Result = "";
+        public volatile bool RanHere;
+        public volatile string Note = "";
+        public string? Problem;
+        /// <summary>Null while it runs.</summary>
+        public volatile string? Ended;
+        public bool Reported;
+        public CodexAppServerBackend? Relay;
+        public string State => Ended ?? (Relay is { OwnsRunningTask: true } or { FollowsDesktop: true } ? "working" : "waiting to start");
+    }
+
+    private readonly Func<CancellationToken, Task<ICodexAppServer>> _connect;
+    private readonly string _path;
+    private readonly ProjectSummaries _summaries;
+    private readonly CancellationTokenSource _shutdown = new();
+    private readonly Lock _gate = new();
+    private readonly List<AgentTask> _tasks = [];
+    private readonly SemaphoreSlim _using = new(1);
+    private readonly Timer _idle;
+    private ICodexAppServer? _server;
+    private volatile bool _closing;
+
+    /// <summary>The title of the chat that is getting a task.</summary>
+    public event Action<string>? Sending;
+    /// <summary>A task may be waiting for the user: the chat's title and what to do.</summary>
+    public event Action<string, string>? NeedsUser;
+    /// <summary>See <see cref="NextReport"/>.</summary>
+    public event Action? ReportReady;
+
+    public AgentTasks(Func<string?> findBundledCodex)
+        : this(async token => await CodexAppServer.StartAsync(token, findBundledCodex()), AppPaths.ConfigDirectory) { }
+
+    internal AgentTasks(Func<CancellationToken, Task<ICodexAppServer>> connect, string directory)
+    {
+        _connect = connect;
+        _path = Path.Combine(directory, "agent-tasks.json");
+        _summaries = new(Path.Combine(directory, "project-summaries.json"));
+        _idle = new Timer(_ => _ = CloseIdleAsync());
+    }
+
+    /// <summary>LiveAI's own app server runs a task now, so it ends when LiveAI does.</summary>
+    public bool OwnsRunningTask { get { lock (_gate) return _tasks.Any(t => t is { Ended: null, Relay.OwnsRunningTask: true }); } }
+
+    /// <summary>Go on waiting for the tasks from before LiveAI was closed.</summary>
+    public void Start()
+    {
+        foreach (var saved in SavedFile.Read<List<Saved>>(_path) ?? [])
+        {
+            if (DateTime.UtcNow - saved.Created > Forget) continue;
+            var task = new AgentTask(saved.Id, saved.Chat, saved.ClientId, saved.Created) { RanHere = saved.RanHere };
+            lock (_gate) _tasks.Add(task);
+            _ = RunAsync(task, NewRelay(task), async (relay, token) =>
+            {
+                Describe(task, await QueryAsync("thread/read", new { threadId = task.Chat, includeTurns = false }, token));
+                return await relay.RejoinAsync(task.Chat, task.ClientId, task.RanHere, token);
+            });
+        }
+    }
+
+    public async Task<ToolResult> CallAsync(string tool, JsonElement args, bool maySend, CancellationToken token)
+    {
+        string Field(string name) => args.Str(name).Trim();
+        try
+        {
+            return tool switch
+            {
+                AgentTools.Find => await FindAsync(Field("project"), Field("search"), token),
+                AgentTools.ReadChat => await ReadChatAsync(Field("chat"), token),
+                AgentTools.ReadProject => await ReadProjectAsync(Field("project"), token),
+                AgentTools.Remember => await RememberAsync(Field("project"), Field("summary"), token),
+                AgentTools.Send or AgentTools.Create when !maySend => new("This message is a report, not a request from the user. Suggest the next task and let the user decide.", true),
+                AgentTools.Create => await CreateAsync(Field("name"), Field("parent"), token),
+                AgentTools.Send => await SendAsync(Field("chat"), Field("project"), Field("message"), token),
+                AgentTools.Status => Status(),
+                AgentTools.Stop => Stop(Field("id")),
+                _ => new("Unknown tool.", true)
+            };
+        }
+        catch (CodexAppServerException error)
+        {
+            Log.Warning($"Agent tool {tool} failed: {error.Message}");
+            return new($"Codex could not do this: {error.Message}", true);
+        }
+    }
+
+    // Finding
+
+    private Task<JsonElement> QueryAsync(string method, object parameters, CancellationToken token) =>
+        UseAsync(server => server.CallAsync(method, parameters, token), token);
+
+    private async Task<T> UseAsync<T>(Func<ICodexAppServer, Task<T>> ask, CancellationToken token)
+    {
+        await _using.WaitAsync(token);
+        try
+        {
+            for (var again = _server != null; ; again = false)
+            {
+                _server ??= await _connect(_shutdown.Token).WaitAsync(token);
+                try { return await ask(_server); }
+                catch (CodexAppServerException error) when (!error.Refused)
+                {
+                    await DropServerAsync();
+                    // It may have ended since the last question.
+                    if (!again) throw;
+                }
+            }
+        }
+        finally
+        {
+            if (!_closing) _idle.Change(IdleAfter, Timeout.InfiniteTimeSpan);
+            _using.Release();
+        }
+    }
+
+    private async Task DropServerAsync()
+    {
+        var server = _server;
+        _server = null;
+        if (server != null) await server.DisposeAsync();
+    }
+
+    private async Task CloseIdleAsync()
+    {
+        if (!await _using.WaitAsync(0)) return;
+        try { await DropServerAsync(); }
+        finally { _using.Release(); }
+    }
+
+    private static string Clean(string folder) => folder.Length == 0 ? "" : Path.TrimEndingDirectorySeparator(folder);
+    private static bool IsOwn(string folder) => LocalProjects.IsManaged(new ChatProject(folder, "", ""));
+
+    private async Task<List<JsonElement>> ThreadsAsync(string project, string search, int limit, CancellationToken token)
+    {
+        var query = new Dictionary<string, object> { ["limit"] = limit, ["sortKey"] = "updated_at" };
+        if (project.Length > 0) query["cwd"] = project;
+        if (search.Length > 0) query["searchTerm"] = search;
+        return (await QueryAsync("thread/list", query, token)).Items("data")
+            .Where(t => Clean(t.Str("cwd")) is { Length: > 0 } folder && !IsOwn(folder)).ToList();
+    }
+
+    private async Task<List<(string Id, string Name, string Folder, DateTime Active)>> ProjectsAsync(CancellationToken token)
+    {
+        try
+        {
+            return (await QueryAsync("project/list", new { limit = 200 }, token)).Items("data")
+                .SelectMany(p => p.Items("roots").Select(r => (Id: p.Str("id"), Name: p.Str("name"), Folder: Clean(r.Str("path")),
+                    Active: DateTime.UnixEpoch.AddSeconds(p.Num("recencyAt") ?? p.Num("updatedAt") ?? 0))))
+                .Where(p => p.Folder.Length > 0 && !IsOwn(p.Folder)).ToList();
+        }
+        // Older versions of Codex have chats and folders only.
+        catch (CodexAppServerException error) when (error.Refused) { return []; }
+    }
+
+    private async Task<bool> KnownAsync(string folder, CancellationToken token) =>
+        folder.Length > 0 && Path.IsPathFullyQualified(folder) && !IsOwn(folder) && Directory.Exists(folder) &&
+        (Created(folder) || (await ProjectsAsync(token)).Any(p => p.Folder.Equals(folder, StringComparison.OrdinalIgnoreCase)) || (await ThreadsAsync(folder, "", 1, token)).Count > 0);
+
+    private static readonly JsonSerializerOptions Compact = new()
+    {
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping, DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
+    };
+    private static ToolResult Answer(object value) => new(JsonSerializer.Serialize(value, Compact));
+
+    private static DateTime Updated(JsonElement thread) => DateTime.UnixEpoch.AddSeconds(thread.Num("updatedAt") ?? 0);
+    private static string Ago(DateTime time) => (DateTime.UtcNow - time) switch
+    {
+        { TotalMinutes: < 60 } t => $"{Math.Max(0, (int)t.TotalMinutes)} min ago",
+        { TotalHours: < 48 } t => $"{(int)t.TotalHours} h ago",
+        var t => $"{(int)t.TotalDays} days ago"
+    };
+
+    private static object Row(JsonElement thread) => new
+    {
+        id = thread.Str("id"), title = CodexThreads.Title(thread), project = Clean(thread.Str("cwd")), active = Ago(Updated(thread))
+    };
+
+    private async Task<ToolResult> FindAsync(string project, string search, CancellationToken token)
+    {
+        var threads = await ThreadsAsync(Clean(project), search, 100, token);
+        if (project.Length > 0 || search.Length > 0)
+            return Answer(new { chats = threads.Take(ShownChats).Select(Row), more = threads.Count > ShownChats ? true : (bool?)null });
+        var names = (await ProjectsAsync(token)).DistinctBy(p => p.Folder, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(p => p.Folder, StringComparer.OrdinalIgnoreCase);
+        var latest = threads.GroupBy(t => Clean(t.Str("cwd")), StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.Max(Updated), StringComparer.OrdinalIgnoreCase);
+        foreach (var known in names.Values)
+            if (known.Active > latest.GetValueOrDefault(known.Folder)) latest[known.Folder] = known.Active;
+        // A deleted folder cannot take a task.
+        var projects = latest.Where(p => Directory.Exists(p.Key)).OrderByDescending(p => p.Value).Select(p =>
+            {
+                var (folder, active) = p;
+                var summary = _summaries.Get(folder);
+                var name = names.GetValueOrDefault(folder).Name;
+                return new
+                {
+                    folder, name = name == Path.GetFileName(folder) ? null : name, summary = summary?.Summary,
+                    summary_outdated = summary?.Outdated == true ? true : (bool?)null,
+                    active = Ago(active), inactive = DateTime.UtcNow - active > InactiveAfter ? true : (bool?)null
+                };
+            });
+        return Answer(new { projects, latest_chats = threads.Take(ShownChats).Select(Row) });
+    }
+
+    private async Task<JsonElement?> ThreadAsync(string id, CancellationToken token)
+    {
+        if (!Guid.TryParse(id, out _)) return null;
+        try
+        {
+            var thread = (await QueryAsync("thread/read", new { threadId = id, includeTurns = false }, token)).Prop("thread");
+            return thread.Str("id") == id && Clean(thread.Str("cwd")) is { Length: > 0 } folder && !IsOwn(folder) ? thread : null;
+        }
+        catch (CodexAppServerException error) when (error.Refused) { return null; }
+    }
+
+    private static readonly ToolResult UnknownChat = new("Unknown chat. Use an id from find_chats.", true);
+
+    private async Task<List<JsonElement>> TurnsAsync(string chat, int limit, CancellationToken token)
+    {
+        try
+        {
+            return (await QueryAsync("thread/turns/list", new { threadId = chat, itemsView = "summary", limit, sortDirection = "desc" }, token)).Items("data").ToList();
+        }
+        catch (CodexAppServerException error) when (error.Refused) { return []; }
+    }
+
+    private async Task<ToolResult> ReadChatAsync(string id, CancellationToken token)
+    {
+        if (await ThreadAsync(id, token) is not { } thread) return UnknownChat;
+        static string Cut(string text) => text.Length > 1200 ? text[..1200] + "…" : text;
+        var turns = await TurnsAsync(id, 3, token);
+        return Answer(new
+        {
+            title = CodexThreads.Title(thread), project = Clean(thread.Str("cwd")), active = Ago(Updated(thread)),
+            working_now = turns.Count > 0 && CodexThreads.IsRunning(turns[0]),
+            messages = CodexThreads.History(turns.AsEnumerable().Reverse()).Select(m => new { from = m.IsUser ? "user" : "agent", text = Cut(m.Text) })
+        });
+    }
+
+    private async Task<ToolResult> ReadProjectAsync(string project, CancellationToken token)
+    {
+        var folder = Clean(project);
+        if (!await KnownAsync(folder, token)) return new(UnknownProject, true);
+        var chats = await ThreadsAsync(folder, "", 15, token);
+        return Answer(new { folder, readme = ProjectSummaries.Readme(folder), chats = chats.Select(CodexThreads.Title) });
+    }
+
+    private async Task<ToolResult> RememberAsync(string project, string summary, CancellationToken token)
+    {
+        var folder = Clean(project);
+        if (summary.Length is 0 or > AgentTools.SummaryLimit) return new($"Write a summary of at most {AgentTools.SummaryLimit} characters.", true);
+        if (!await KnownAsync(folder, token)) return new(UnknownProject, true);
+        _summaries.Save(folder, summary.ReplaceLineEndings(" "));
+        return new("Saved.");
+    }
+
+    private async Task<ToolResult> CreateAsync(string name, string parent, CancellationToken token)
+    {
+        if (name.Length is 0 or > 64 || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || name.StartsWith('.') || name.EndsWith('.')
+            || Reserved.Contains(name.Split('.')[0], StringComparer.OrdinalIgnoreCase))
+            return new("This is not a valid folder name.", true);
+        parent = Clean(parent);
+        if (parent.Length == 0)
+            parent = (await ProjectsAsync(token)).Select(p => p.Folder).Concat((await ThreadsAsync("", "", 100, token)).Select(t => Clean(t.Str("cwd"))))
+                .Distinct(StringComparer.OrdinalIgnoreCase).Where(Directory.Exists).Select(f => Path.GetDirectoryName(f) ?? "").Where(f => f.Length > 0)
+                .GroupBy(f => f, StringComparer.OrdinalIgnoreCase).OrderByDescending(g => g.Count()).FirstOrDefault()?.Key ?? "";
+        if (parent.Length == 0) return new("Ask the user where to create it.", true);
+        if (!Path.IsPathFullyQualified(parent) || parent.StartsWith(@"\\") || !Directory.Exists(parent)) return new("The parent has to be an existing folder on this PC.", true);
+        var folder = Path.Combine(Path.GetFullPath(parent), name);
+        if (await KnownAsync(folder, token)) return new($"This project already exists: {folder}", true);
+        if (File.Exists(folder) || Directory.Exists(folder) && Directory.EnumerateFileSystemEntries(folder).Any())
+            return new($"{folder} already exists and is not empty. The user can add it in Codex, or choose another name.", true);
+        try { Directory.CreateDirectory(folder); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return new($"Windows could not create {folder}.", true); }
+        await UseAsync(server => CodexProjects.EnsureAsync(server, new ChatProject(folder, name, "Codex"), token), token);
+        lock (_gate) _created.Add(folder);
+        Log.Info("Created a project folder for the user.");
+        return new($"Created {folder}. It is empty. Use send_task with this project to start its first chat.");
+    }
+
+    private static readonly string[] Reserved = ["CON", "PRN", "AUX", "NUL", .. Enumerable.Range(1, 9).SelectMany(n => new[] { $"COM{n}", $"LPT{n}" })];
+    // An older Codex has no projects, so nothing there lists a folder without chats.
+    private readonly HashSet<string> _created = new(StringComparer.OrdinalIgnoreCase);
+    private bool Created(string folder) { lock (_gate) return _created.Contains(folder); }
+
+    // Sending
+
+    private CodexAppServerBackend NewRelay(AgentTask task, CodexAppServerBackend? started = null)
+    {
+        var relay = started ?? new CodexAppServerBackend(_connect) { Patience = Patience };
+        void Note(string note)
+        {
+            if (note == task.Note) return;
+            task.Note = note;
+            if (note.Length > 0) NeedsUser?.Invoke(task.Title, note);
+        }
+        relay.Notice += Note;
+        relay.ResponseChanged += (activity, _) => Note(activity == CodexAppServerBackend.DesktopPaused ? activity : "");
+        relay.RunsHere += () => { task.RanHere = true; Save(); };
+        return task.Relay = relay;
+    }
+
+    private static void Describe(AgentTask task, JsonElement read) =>
+        (task.Title, task.Folder) = (CodexThreads.Title(read.Prop("thread")), Clean(read.Prop("thread").Str("cwd")));
+
+    private async Task<ToolResult> SendAsync(string chat, string project, string message, CancellationToken token)
+    {
+        if (chat.Length > 0 == project.Length > 0) return new("Give either chat or project.", true);
+        if (message.Length is 0 or > AgentTools.MessageLimit) return new($"Write a message of at most {AgentTools.MessageLimit} characters.", true);
+        lock (_gate)
+        {
+            var running = _tasks.Where(t => t.Ended == null).ToList();
+            if (running.FirstOrDefault(t => t.Message == message && (t.Chat == chat || t.Folder.Equals(Clean(project), StringComparison.OrdinalIgnoreCase))) is { } same)
+                return new($"This task was already sent. Its id is {same.Id}.");
+            if (running.Count >= MostRunning) return new($"{MostRunning} tasks are running. Wait for one to finish or stop one.", true);
+        }
+
+        var id = Guid.NewGuid().ToString("N")[..8];
+        var clientId = Guid.NewGuid().ToString();
+        AgentTask task;
+        CodexAppServerBackend relay;
+        var busy = false;
+        if (chat.Length > 0)
+        {
+            if (await ThreadAsync(chat, token) is not { } thread) return UnknownChat;
+            busy = (await TurnsAsync(chat, 1, token)).FirstOrDefault() is { ValueKind: JsonValueKind.Object } last && CodexThreads.IsRunning(last);
+            task = new AgentTask(id, chat, clientId, DateTime.UtcNow) { Title = CodexThreads.Title(thread), Folder = Clean(thread.Str("cwd")), Message = message };
+            relay = NewRelay(task);
+        }
+        else
+        {
+            var folder = Clean(project);
+            if (!await KnownAsync(folder, token)) return new(UnknownProject, true);
+            var projectId = (await ProjectsAsync(token)).FirstOrDefault(p => p.Folder.Equals(folder, StringComparison.OrdinalIgnoreCase)).Id;
+            // The chat belongs to the connection that creates it until it has its first message.
+            var starter = new CodexAppServerBackend(_connect) { Patience = Patience };
+            string created;
+            try { created = await starter.StartThreadAsync(folder, projectId, token); }
+            catch
+            {
+                await starter.DisposeAsync();
+                throw;
+            }
+            task = new AgentTask(id, created, clientId, DateTime.UtcNow) { Title = Path.GetFileName(folder), Folder = folder, Message = message };
+            relay = NewRelay(task, starter);
+        }
+        lock (_gate)
+        {
+            if (_closing) return new("LiveAI is closing.", true);
+            _tasks.Add(task);
+            if (_tasks.Count > 50 && _tasks.FirstOrDefault(t => t.Reported) is { } old) _tasks.Remove(old);
+        }
+        Save();
+        Log.Info($"Sending task {id} to another chat characters={message.Length} new={chat.Length == 0} busy={busy}");
+        Sending?.Invoke(task.Title);
+        _ = RunAsync(task, relay, (backend, stop) => backend.RelayAsync(task.Chat, message, clientId, stop));
+        return new($"Task {id} is on its way to \"{task.Title}\" in {task.Folder}." +
+            (busy ? " That chat is working on something else, so it starts after that." : "") +
+            " LiveAI brings the result to this chat later. Tell the user where it went and what you asked for, then end your turn.");
+    }
+
+    private async Task RunAsync(AgentTask task, CodexAppServerBackend relay, Func<CodexAppServerBackend, CancellationToken, Task<RelayResult>> work)
+    {
+        RelayResult result;
+        try { result = await Task.Run(() => work(relay, task.Stop.Token)); }
+        catch (OperationCanceledException) { result = new(false, "Stopped", ""); }
+        catch (Exception error)
+        {
+            Log.Warning($"Task {task.Id} failed ({error.GetType().Name}).");
+            result = new(false, error is CodexAppServerException ? error.Message : "LiveAI could not follow this task.", "");
+        }
+        // The saved ID lets the next start pick it up.
+        if (_closing) return;
+        if (result.Message.Length > 0) task.Message = result.Message;
+        (task.Result, task.Problem) = (result.Answer, result.Error);
+        // Codex names a new chat while it works.
+        try { Describe(task, await QueryAsync("thread/read", new { threadId = task.Chat, includeTurns = false }, _shutdown.Token)); }
+        catch (Exception error) when (error is CodexAppServerException or OperationCanceledException or ObjectDisposedException) { }
+        if (_closing) return;
+        if (!result.Sent && result.Error != "Stopped") task.Problem = "The message was not delivered. " + result.Error;
+        task.Note = "";
+        // Stopped by the user in this chat, who does not need a report about it.
+        if (task.Stop.IsCancellationRequested) task.Reported = true;
+        task.Ended = result.Error switch { null => "completed", "Stopped" => "stopped", _ => "failed" };
+        Log.Info($"Task {task.Id} {task.Ended} minutes={(DateTime.UtcNow - task.Created).TotalMinutes:F1} characters={result.Answer.Length}");
+        Save();
+        await relay.DisposeAsync();
+        if (!task.Reported) ReportReady?.Invoke();
+    }
+
+    private void Save()
+    {
+        lock (_gate)
+        {
+            if (_closing) return;
+            SavedFile.Write(_path, _tasks.Where(t => !t.Reported).Select(t => new Saved(t.Id, t.Chat, t.ClientId, t.Created, t.RanHere)).ToList());
+        }
+    }
+
+    private ToolResult Status()
+    {
+        lock (_gate)
+            return Answer(new
+            {
+                tasks = _tasks.TakeLast(10).Select(t => new
+                {
+                    id = t.Id, chat = t.Title, project = t.Folder, state = t.State, sent = Ago(t.Created), task = t.Message.Length > 200 ? t.Message[..200] + "…" : t.Message,
+                    note = t.Note.Length > 0 ? t.Note : null, problem = t.Problem
+                })
+            });
+    }
+
+    private ToolResult Stop(string id)
+    {
+        AgentTask? task;
+        lock (_gate) task = _tasks.FirstOrDefault(t => t.Id == id);
+        if (task == null) return new("Unknown task.", true);
+        if (task.Ended != null) return new($"This task already ended: {task.Ended}.");
+        if (task.Relay is { FollowsDesktop: true, OwnsRunningTask: false })
+            return new("Codex Desktop runs this task. Only the user can stop it, in that chat in Codex Desktop.", true);
+        task.Stop.Cancel();
+        return new("Stopping it.");
+    }
+
+    // Reporting
+
+    /// <summary>The oldest result that LiveAI's chat has not received. Stays until <see cref="Reported"/>.</summary>
+    public AgentReport? NextReport()
+    {
+        AgentTask? task;
+        lock (_gate) task = _tasks.FirstOrDefault(t => t is { Ended: not null, Reported: false });
+        return task == null ? null : AgentReport.Create(task.Id, task.Ended!, task.Title, task.Folder, task.Message, task.Result, task.Problem);
+    }
+
+    public void Reported(string id)
+    {
+        lock (_gate)
+            if (_tasks.FirstOrDefault(t => t.Id == id) is { } task) task.Reported = true;
+        Save();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        List<CodexAppServerBackend> relays;
+        lock (_gate)
+        {
+            if (_closing) return;
+            _closing = true;
+            relays = _tasks.Where(t => t.Ended == null).Select(t => t.Relay).OfType<CodexAppServerBackend>().ToList();
+        }
+        _shutdown.Cancel();
+        await _idle.DisposeAsync();
+        await Task.WhenAll(relays.Select(r => r.DisposeAsync().AsTask()));
+        await _using.WaitAsync();
+        await DropServerAsync();
+        _using.Release();
+    }
+}

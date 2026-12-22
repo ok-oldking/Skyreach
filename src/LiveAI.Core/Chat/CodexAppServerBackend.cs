@@ -111,6 +111,20 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
     // What the running app server was told. Codex reads a chat's tools only when it opens the chat.
     private bool _desktopOffered;
     internal bool OffersDesktop => _attached?.Desktop != null;
+
+    /// <summary>Lets LiveAI's own chats give work to the user's other chats. Applies like <see cref="Desktop"/>.</summary>
+    public IAgentTools? Agents
+    {
+        get => _agents;
+        set
+        {
+            _agents = value;
+            if (value == null && _attached is { } host) host.Agents = null;
+        }
+    }
+    private volatile IAgentTools? _agents;
+    private bool _agentsOffered;
+
     /// <summary>The title of the window Codex is about to operate.</summary>
     public event Action<string>? Operating;
     private void OnOperating(string title) => Operating?.Invoke(title);
@@ -119,16 +133,21 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
     private async Task<bool> AttachAsync(CodexMcpHost? host)
     {
         var desktop = host != null ? Desktop : null;
+        var agents = host != null ? Agents : null;
         // The setting may have been off for a moment, which took the control away from the host.
-        if (_attached == host && _desktopOffered == (desktop != null) && host?.Desktop == desktop) return false;
+        if (_attached == host && _desktopOffered == (desktop != null) && host?.Desktop == desktop
+            && _agentsOffered == (agents != null) && host?.Agents == agents) return false;
         await DropServerAsync();
         if (_attached != null) _attached.Operating -= OnOperating;
         _attached = host;
         _desktopOffered = desktop != null;
+        _agentsOffered = agents != null;
         if (host == null) return true;
         host.ProactiveState = () => ProactiveState?.Invoke();
         host.Desktop = desktop;
         if (Desktop == null) host.Desktop = null; // Taken away meanwhile.
+        host.Agents = agents;
+        if (Agents == null) host.Agents = null;
         host.Operating += OnOperating;
         return true;
     }
@@ -144,7 +163,8 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
     private static string Instructions(string? prompt, CodexMcpHost tools) =>
         string.Join("\n\n", new[] { prompt?.Trim(), tools.PresentationEnabled ? CodexPresentation.Instructions : null,
             tools.ControlsEnabled ? ToolInstructions : null,
-            tools.Desktop != null ? DesktopTools.Instructions : null }.Where(s => !string.IsNullOrEmpty(s)));
+            tools.Desktop != null ? DesktopTools.Instructions : null,
+            tools.Agents != null ? AgentTools.Instructions : null }.Where(s => !string.IsNullOrEmpty(s)));
 
     public void SetTools(string sessionId, CodexMcpHost? host)
     {
@@ -182,7 +202,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
             tools.Report("Tools unavailable in this chat. Try a new LiveAI chat.");
             await DropServerAsync();
             _attached = null;
-            _desktopOffered = false;
+            _desktopOffered = _agentsOffered = false;
         }
     }
 
@@ -197,6 +217,52 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
     }
 
     internal CodexAppServerBackend(Func<CancellationToken, Task<ICodexAppServer>> connect) => _connect = connect;
+
+    // A task in another chat, for AgentTasks. Such a backend never opens a chat of its own.
+
+    /// <summary>How long a task may take, in place of <see cref="ReplyTimeout"/>.</summary>
+    internal TimeSpan? Patience { get; init; }
+    private TimeSpan ReplyLimit => Patience ?? ReplyTimeout;
+    /// <summary>The task started in LiveAI's own app server, so it cannot outlive LiveAI.</summary>
+    internal event Action? RunsHere;
+    /// <summary>Another app runs the task and LiveAI only reads along.</summary>
+    internal bool FollowsDesktop => _following;
+    private volatile bool _following;
+
+    internal async Task<string> StartThreadAsync(string folder, string? projectId, CancellationToken token)
+    {
+        var parameters = new Dictionary<string, object> { ["cwd"] = folder };
+        if (!string.IsNullOrEmpty(projectId)) parameters["projectId"] = projectId;
+        return (await CallAsync("thread/start", parameters, token)).Prop("thread").Str("id") is { Length: > 0 } id ? id
+            : throw new CodexAppServerException(CodexProjects.OpenFailed, refused: true);
+    }
+
+    internal async Task<RelayResult> RelayAsync(string threadId, string message, string clientId, CancellationToken token)
+    {
+        var turn = await RunTurnAsync(threadId, message, [], token, clientId: clientId);
+        return new(turn.Sent, turn.Error, turn.DesktopReply);
+    }
+
+    /// <summary>Find a message sent before LiveAI was restarted and wait for its answer.</summary>
+    internal async Task<RelayResult> RejoinAsync(string threadId, string clientId, bool ranHere, CancellationToken token)
+    {
+        var recent = await ReadTurnsAsync(threadId, token, "summary", limit: 50);
+        var turn = recent.FirstOrDefault(t => t.Items("items").Any(i => i.Str("clientId") == clientId));
+        if (turn.ValueKind == JsonValueKind.Object)
+        {
+            var message = CodexThreads.UserText(turn.Items("items").First(i => i.Str("clientId") == clientId));
+            // Codex keeps showing a task as running when its app server was closed.
+            if (ranHere && CodexThreads.IsRunning(turn)) return new(true, AgentTasks.ClosedEarly, "", message);
+            var followed = await FollowTurnAsync(threadId, turn, token);
+            return new(true, followed.Error, followed.DesktopReply, message);
+        }
+        var queued = (await CallAsync("thread/queue/list", new { threadId }, token)).Items("data")
+            .FirstOrDefault(s => s.Str("clientUserMessageId") == clientId);
+        if (queued.ValueKind != JsonValueKind.Object) return new(false, "LiveAI was closed first.", "");
+        var text = string.Join("\n", queued.Items("input").Select(i => i.Str("text")));
+        var result = await WaitForTurnAsync(threadId, text, false, clientId, queued.Str("id"), recent.FirstOrDefault().Str("id"), token);
+        return new(result.Sent, result.Error, result.DesktopReply, text);
+    }
 
     public string? OpeningPrompt { get; set; }
 
@@ -561,8 +627,8 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
                 _steerFiles.Add(files);
                 kept = true;
             }
-            var couldIgnore = _attached?.CanIgnore == true;
-            if (_attached is { } host) host.CanIgnore = request.FreeMic;
+            var (couldIgnore, wasReport) = (_attached?.CanIgnore == true, _attached?.IsReport == true);
+            if (_attached is { } host) (host.CanIgnore, host.IsReport) = (request.FreeMic, false);
             try
             {
                 await CallAsync("turn/steer", new
@@ -572,7 +638,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
             }
             catch (CodexAppServerException error)
             {
-                if (_attached is { } unchanged) unchanged.CanIgnore = couldIgnore;
+                if (_attached is { } unchanged) (unchanged.CanIgnore, unchanged.IsReport) = (couldIgnore, wasReport);
                 Log.Warning($"Codex did not add the message to the running task (refused={error.Refused}).");
                 return false;
             }
@@ -639,7 +705,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
         TurnResult turn;
         try
         {
-            if (_attached != null) _attached.CanIgnore = request.FreeMic;
+            if (_attached != null) (_attached.CanIgnore, _attached.IsReport) = (request.FreeMic, request.Report);
             _onlyFreeMic = request.FreeMic;
             _ignoredSpeech = false;
             turn = await RunTurnAsync(threadId, request.Text, request.Pictures, token, request.OggOpus);
@@ -715,10 +781,10 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
 
     /// <summary>Queues a message and follows its reply, in Codex Desktop or in LiveAI's own app server.</summary>
     private async Task<TurnResult> RunTurnAsync(string threadId, string text, IReadOnlyList<byte[]> pictures,
-        CancellationToken token, byte[]? oggOpus = null)
+        CancellationToken token, byte[]? oggOpus = null, string? clientId = null)
     {
         using var attachments = new CodexAttachments();
-        var clientId = Guid.NewGuid().ToString();
+        clientId ??= Guid.NewGuid().ToString();
         string? submission;
         string before;
         try
@@ -742,6 +808,12 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
         SendFinished?.Invoke(true, text, "");
         ExpectReply(text, oggOpus != null);
         ResponseChanged?.Invoke("Waiting for the reply…", "");
+        return await WaitForTurnAsync(threadId, text, oggOpus != null, clientId, submission, before, token);
+    }
+
+    private async Task<TurnResult> WaitForTurnAsync(string threadId, string text, bool hasAudio, string clientId, string? submission,
+        string before, CancellationToken token)
+    {
         try
         {
             // The server that created or resumed the chat can consume its own queue immediately.
@@ -756,7 +828,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
             var paused = false;
             _quiet = new QuietTask(value => Notice?.Invoke(value));
             var nextLook = DateTime.MinValue;
-            var giveUp = DateTime.UtcNow + ReplyTimeout;
+            var giveUp = DateTime.UtcNow + ReplyLimit;
             while (true)
             {
                 if (DateTime.UtcNow >= giveUp) return new TurnResult(true, "The Codex reply timed out.");
@@ -767,7 +839,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
                     // Only fetch message content for new turns. A previous prompt may have identical text.
                     var count = turns.TakeWhile(t => t.Str("id") != before).Count();
                     var recent = _legacyHistory ? turns : await ReadTurnsAsync(threadId, token, "summary", limit: count);
-                    if (CodexThreads.FindTurn(recent, clientId, text, before, oggOpus != null) is { } found)
+                    if (CodexThreads.FindTurn(recent, clientId, text, before, hasAudio) is { } found)
                     {
                         if (paused) ResponseChanged?.Invoke("Waiting for the reply…", "");
                         return await FollowTurnAsync(threadId, found, token);
@@ -959,6 +1031,8 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
     private async Task<TurnResult> StreamTurnAsync(string threadId, string turnId, CancellationToken token)
     {
         if (turnId.Length > 0) _ownTurn = new(threadId, turnId);
+        _following = false;
+        RunsHere?.Invoke();
         // Items from before a message was added to the task belong to the answer before it.
         var started = new HashSet<string>();
         var earlier = new HashSet<string>();
@@ -968,7 +1042,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
         var previews = new Dictionary<string, string>();
         var order = new List<string>();
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-        timeout.CancelAfter(ReplyTimeout);
+        timeout.CancelAfter(ReplyLimit);
         try
         {
             await foreach (var (method, data) in _events.Reader.ReadAllAsync(timeout.Token))
@@ -1077,7 +1151,8 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
         var shown = "";
         var preview = "";
         var said = "";
-        var deadline = DateTime.UtcNow + ReplyTimeout;
+        var deadline = DateTime.UtcNow + ReplyLimit;
+        _following = true;
         while (true)
         {
             // A locally auto-started turn also appears in history. Its notifications carry
@@ -1184,6 +1259,9 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
     }
 }
 
+/// <summary>How a message to another chat ended. <paramref name="Message"/> is only filled in after a restart.</summary>
+internal sealed record RelayResult(bool Sent, string? Error, string Answer, string Message = "");
+
 /// <summary>Reads app-server thread JSON.</summary>
 internal static class CodexThreads
 {
@@ -1211,7 +1289,7 @@ internal static class CodexThreads
             {
                 var item = items[i];
                 if (item.Str("type") != "userMessage" || ignored.Contains(i)) continue;
-                var text = UserText(item);
+                var text = AgentReport.Visible(UserText(item));
                 if (HasAudio(item))
                 {
                     // Each message added to a running task has its own transcript.
