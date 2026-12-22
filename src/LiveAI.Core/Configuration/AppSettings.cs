@@ -40,6 +40,8 @@ public sealed class AppSettings
     public bool LearnPreferences { get; set; } = true;
     /// <summary>Commands that need approval in LiveAI's chats: "review" by Codex, "ask" the user, or "all" for full access.</summary>
     public string Approvals { get; set; } = "review";
+    /// <summary>LiveAI's chats may see and operate every window, without asking.</summary>
+    public bool PcControl { get; set; }
     public string[] LearnedPreferences { get; set; } = [];
     public ReviewedPreference[] ReviewedPreferences { get; set; } = [];
     public string[] PendingPreferences { get; set; } = [];

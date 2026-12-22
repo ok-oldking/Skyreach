@@ -6,6 +6,8 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
+using LiveAI.Core.Diagnostics;
+using LiveAI.Core.Platform;
 
 namespace LiveAI.Core.Chat;
 
@@ -24,7 +26,30 @@ public sealed class CodexMcpHost(Func<string, JsonElement, CancellationToken, Ta
     public event Action<string>? Status;
     internal void Report(string status) => Status?.Invoke(status);
     internal void ConfigureProcess(ProcessStartInfo launch) => launch.Environment[TokenVariable] = _key;
-    internal void Bind(string? thread) => _thread = thread;
+    internal void Bind(string? thread)
+    {
+        _thread = thread;
+        // A stopped task must not keep operating windows.
+        var ended = Interlocked.Exchange(ref _turn, new CancellationTokenSource());
+        ended.Cancel();
+    }
+    private CancellationTokenSource _turn = new();
+
+    /// <summary>Set while the user lets this chat control the PC. Clearing it also ends the call in progress.</summary>
+    internal IDesktopControl? Desktop
+    {
+        get => _desktop;
+        set
+        {
+            _desktop = value;
+            if (value == null) Volatile.Read(ref _turn).Cancel();
+        }
+    }
+    private volatile IDesktopControl? _desktop;
+    /// <summary>An app that hangs must not cost Codex the answer, so this ends before Codex gives up on the call.</summary>
+    internal TimeSpan DesktopLimit = TimeSpan.FromSeconds(DesktopTools.TimeoutSeconds - 8);
+    /// <summary>The title of the window a call is about to operate. Raised on a server thread.</summary>
+    internal event Action<string>? Operating;
 
     /// <summary>What proactive mode is doing, as JSON. Called on a server thread.</summary>
     internal Func<string?>? ProactiveState { get; set; }
@@ -78,15 +103,16 @@ public sealed class CodexMcpHost(Func<string, JsonElement, CancellationToken, Ta
 
     internal Dictionary<string, object> Config()
     {
+        var names = _tools.Keys.Concat(Desktop != null ? DesktopTools.All.Keys : []).ToArray();
         var config = CodexProjects.MemoryConfig.ToDictionary(k => k.Key, k => (object)k.Value);
         config["mcp_servers"] = new
         {
             liveai = new
             {
                 url = Url, bearer_token_env_var = TokenVariable,
-                enabled_tools = _tools.Keys.ToArray(),
-                tools = _tools.Keys.ToDictionary(name => name, _ => new { approval_mode = "approve" }),
-                tool_timeout_sec = 10
+                enabled_tools = names,
+                tools = names.ToDictionary(name => name, _ => new { approval_mode = "approve" }),
+                tool_timeout_sec = Desktop != null ? DesktopTools.TimeoutSeconds : 10
             }
         };
         return config;
@@ -128,6 +154,9 @@ public sealed class CodexMcpHost(Func<string, JsonElement, CancellationToken, Ta
             var id = json.Prop("id");
             if (id.ValueKind == JsonValueKind.Undefined) { response.StatusCode = 202; return; }
             var args = json.Prop("params");
+            var desktop = Desktop;
+            if (desktop != null && json.Str("method") == "tools/call" && DesktopTools.All.ContainsKey(args.Str("name")))
+                limit.CancelAfter(DesktopLimit + TimeSpan.FromSeconds(5));
             object? result = json.Str("method") switch
             {
                 "initialize" => new
@@ -141,7 +170,11 @@ public sealed class CodexMcpHost(Func<string, JsonElement, CancellationToken, Ta
                 {
                     name = t.Key, description = t.Value.Description,
                     inputSchema = new { type = "object", properties = t.Value.Args, required = t.Value.Args.Keys, additionalProperties = false }
-                }) },
+                }).Concat<object>(desktop == null ? [] : DesktopTools.All.Select(t => new
+                {
+                    name = t.Key, description = t.Value.Description,
+                    inputSchema = new { type = "object", properties = t.Value.Properties, required = t.Value.Required, additionalProperties = false }
+                })) },
                 "tools/call" => await InvokeAsync(args, limit.Token),
                 _ => null
             };
@@ -161,7 +194,25 @@ public sealed class CodexMcpHost(Func<string, JsonElement, CancellationToken, Ta
         var name = parameters.Str("name");
         var args = parameters.Prop("arguments");
         ToolResult answer = new("Tool unavailable or invalid arguments.", true);
-        if (!string.IsNullOrEmpty(thread) && parameters.Prop("_meta").Str("threadId") == thread &&
+        var bound = !string.IsNullOrEmpty(thread) && parameters.Prop("_meta").Str("threadId") == thread;
+        if (bound && Desktop is { } desktop && DesktopTools.All.ContainsKey(name))
+        {
+            var stopped = Volatile.Read(ref _turn).Token;
+            using var turn = CancellationTokenSource.CreateLinkedTokenSource(token, stopped);
+            turn.CancelAfter(DesktopLimit);
+            try { answer = await desktop.CallAsync(name, args, title => Operating?.Invoke(title), turn.Token); }
+            catch (OperationCanceledException) when (!token.IsCancellationRequested) 
+            {
+                answer = new(stopped.IsCancellationRequested ? "The user stopped this."
+                    : "The app took too long to answer. Some steps may have run. Inspect the window before you repeat any.", true);
+            }
+            catch (Exception error) when (error is not OperationCanceledException)
+            {
+                Log.Warning($"PC control failed ({name}: {error.GetType().Name}).");
+                answer = new("LiveAI could not complete this request.", true);
+            }
+        }
+        else if (!string.IsNullOrEmpty(thread) && parameters.Prop("_meta").Str("threadId") == thread &&
             _tools.TryGetValue(name, out var spec) && args.ValueKind == JsonValueKind.Object &&
             args.EnumerateObject().Count() == spec.Args.Count && spec.Args.Keys.All(k => args.TryGetProperty(k, out _)))
         {

@@ -79,9 +79,26 @@ Before enabling real observation, test window changes, occlusion, minimized wind
 
 ## Background window control experiment
 
-**Recommendation for a first port.** Let a chat inspect one user-selected window and propose
-an edit to a native Windows text field. Keep the mouse, keyboard and clipboard available to
-the user. Defer generic clicks. This is a design proposal. LiveAI has no new desktop tools yet.
+**Outcome.** LiveAI has its own PC control, described in the [user guide](../README.md#let-codex-control-this-pc).
+The user chose one switch with full permission over every window instead of the reviewed edits of one
+window that this experiment first proposed. The trials below led to these decisions:
+
+| Decision | Reason |
+|---|---|
+| `DesktopTools` describes the tools and `WindowsDesktopControl` carries them out. Both chat and controls connections offer them to managed chats. | The user should not need ok-use or Python. |
+| `TurnOffOthers` disables ok-use and Codex's computer use for the thread. | Two ways to control the PC would bypass the switch. Codex refuses a thread whose settings name a server that is not configured, so LiveAI reads the configuration first. |
+| Push buttons get `WM_COMMAND` with `BN_CLICKED`. | `BM_CLICK` can activate the window. The notification is what a button sends its parent. |
+| Fields get `EM_REPLACESEL`, then a read back. | `WM_SETTEXT` sends no change notification from a multiline field. |
+| Other apps are operated through MSAA. | The actions of UI Automation activate the window. |
+| The foreground window is locked during background steps and restored afterwards. | Some apps, such as Edge on restore, activate themselves. |
+| A completely covered Chromium window gets `sent` instead of a result. | It pauses the page. Actions arrive, but the accessibility tree stays as it was. |
+
+`DesktopControlCheck` operates WinForms, WPF and Edge test windows behind the user's window, and a real Codex chat with
+`LIVEAI_TEST_DESKTOP=1`. Games, WinUI, Qt, elevated windows and several screens with different scaling are untested.
+
+```powershell
+dotnet test tests/LiveAI.App.Tests --environment LIVEAI_TEST_WINDOW=1 --environment LIVEAI_TEST_DESKTOP=1 --filter "FullyQualifiedName~DesktopControlCheck"
+```
 
 ### What worked in a real session
 
@@ -104,34 +121,6 @@ process startup. Keeping lookup, validation and readback together avoids extra m
 The button run used `BM_CLICK` and recorded activation. The form-specific notification only
 tested the fixture's own handler. Neither establishes a reliable way to click arbitrary controls
 in the background. Browsers, games, minimized windows and elevated targets remain untested.
-
-### Proposed user flow and implementation
-
-1. In the sparkle panel, enable controls for the current chat and choose **Control a window**.
-   Pick one application window locally. Explain that field labels and shared values can go to
-   Codex. Keep this permission separate from screenshots and proactive observation.
-2. For “Change the draft title to Friday”, let Codex call `window_inspect()` for a bounded
-   list of labels, roles, supported actions and temporary field IDs. Skip sensitive controls.
-   Treat all returned text as untrusted. Keep the original field value locally for comparison.
-3. `window_set_text(field_id, value)` proposes a replacement. Show the app, field and exact
-   change in LiveAI. Reuse `ToolInbox` for review, deduplication and `request_status`. The chat
-   should end its turn after the proposal. Approval runs the edit locally and displays the
-   verified result. A pending request must never be reported as a successful edit.
-4. In `CodexMcpHost` expose the tools only for opted-in controls. In `OverlayViewModel.Tools`
-   bind each field and request to the grant, chat, selected window and inspection revision.
-   Accept proposals only during an active turn. Invalidate pending work on reselection,
-   disconnect, chat switch, overlay hide or expiry. Never let the model supply a window handle.
-5. In `LiveAI.Platform.Windows`, use the existing `Interop.UIAutomationClient` dependency
-   off the UI thread. On approval, recheck window availability, process identity, child
-   ownership, field identity and unchanged value. Refuse ambiguous, blocked, password,
-   disabled or read-only fields. Initially support only native `Edit` controls. Use
-   `SendMessageTimeout` with `WM_SETTEXT`, then read back via UI Automation. Report an
-   uncertain outcome on timeout or failed verification. Never retry with foreground input.
-
-Before release, exercise this through LiveAI's real approval flow with overlapping synthetic
-windows. Assert that declining, switching targets and changing the field before approval
-prevent the edit. Monitor foreground events throughout the operation as well as the final
-window and clipboard sequence. Test a hung target and verify that chat remains responsive.
 
 ## Audio input experiment
 

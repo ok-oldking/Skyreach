@@ -92,7 +92,11 @@ public sealed class AppHost : IAsyncDisposable
     public void RefreshChatSettings()
     {
         Chat.OpeningPrompt = Settings.Instructions;
-        if (Chat is CodexAppServerBackend codex) codex.Approvals = Settings.Approvals;
+        if (Chat is CodexAppServerBackend codex)
+        {
+            codex.Approvals = Settings.Approvals;
+            codex.Desktop = Settings.PcControl ? Platform.Control : null;
+        }
         try
         {
             Workspace.SyncPrompt();

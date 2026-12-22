@@ -238,6 +238,17 @@
             <Border Classes="card">
               <Grid ColumnDefinitions="*,Auto">
                 <StackPanel Spacing="4">
+                  <TextBlock Classes="cardTitle" Text="{l:Tr 'Let Codex control this PC'}" />
+                  <TextBlock Classes="caption" TextWrapping="Wrap"
+                             Text="{l:Tr 'Codex can see and operate every window on this PC without asking you, mostly in the background. What it reads goes to Codex. This replaces ok-use and Codex’s computer use in LiveAI’s own chats. It applies to your next message. Turn it off to stop it at once.'}" />
+                </StackPanel>
+                <ToggleSwitch Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center" OnContent="" OffContent="" IsChecked="{Binding PcControl}"
+                              AutomationProperties.Name="{l:Tr 'Let Codex control this PC'}" />
+              </Grid>
+            </Border>
+            <Border Classes="card">
+              <Grid ColumnDefinitions="*,Auto">
+                <StackPanel Spacing="4">
                   <TextBlock Classes="cardTitle" Text="{l:Tr 'Commands that need approval'}" />
                   <TextBlock Classes="caption" TextWrapping="Wrap"
                              Text="{l:Tr 'Codex’s reviewer checks the risk of each command and can make mistakes. Approve everything gives Codex full access: any command runs on this PC without a check. If you choose to be asked, LiveAI refuses such commands in tasks it runs itself. A chat with full access keeps it until you change it in Codex Desktop.'}" />

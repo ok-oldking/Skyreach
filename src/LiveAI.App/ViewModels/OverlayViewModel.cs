@@ -419,6 +419,11 @@ public sealed partial class OverlayViewModel : ObservableObject
                 if (_stopping || _ignored || !IsReplyPending) return;
                 ReplyActivity = text;
             });
+            codex.Operating += title => Post(() =>
+            {
+                if (!_stopping && !_ignored && IsReplyPending)
+                    ReplyActivity = T("Controlling {0}…", title.Length > 40 ? title[..40] + "…" : title);
+            });
             codex.Notice += text => Post(() =>
             {
                 if (!_stopping && IsReplyPending) ChatNotice = T(text);

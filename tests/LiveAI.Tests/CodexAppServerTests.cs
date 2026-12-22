@@ -239,6 +239,60 @@ public class CodexAppServerTests
         Assert.Equal(refused ? "Summary." : "Spoken.\n\nNext.", Assert.Single(speech));
     }
 
+    private sealed class NoDesktop : LiveAI.Core.Platform.IDesktopControl
+    {
+        public Task<ToolResult> CallAsync(string tool, JsonElement args, Action<string> acting, CancellationToken token) => throw new NotSupportedException();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ControllingThePcFollowsTheSettingAndReplacesOtherTools(bool managed)
+    {
+        string? client = null;
+        var server = new Server((method, data) => method switch
+        {
+            "thread/read" => new { thread = new { id = "t1", cwd = managed ? LocalProjects.CodexFolder : Folder, turns = client == null ? [] : new[] { Turn("completed", "Hi", client, "Done") } } },
+            "config/read" => new { config = new { mcp_servers = new Dictionary<string, object> { ["ok-use"] = new { command = "python" }, ["other"] = new { command = "x" } } } },
+            "thread/queue/add" => Queued(client = data.Str("clientUserMessageId"), data),
+            _ => null
+        });
+        await using var chat = new CodexAppServerBackend(_ => Task.FromResult<ICodexAppServer>(server)) { EnablePresentation = true, RestoreChat = "t1" };
+        var opened = new TaskCompletionSource<ChatSession>(TaskCreationOptions.RunContinuationsAsynchronously);
+        chat.SessionChanged += s => { if (s != null) opened.TrySetResult(s); };
+        chat.Start();
+        var session = await opened.Task.WaitAsync(Timeout);
+        async Task<JsonElement> SendAsync(bool allowed)
+        {
+            chat.Desktop = allowed ? new NoDesktop() : null;
+            var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            void Finished(bool ok, string _) => done.TrySetResult(ok);
+            chat.ResponseFinished += Finished;
+            chat.RequestSend(new(session.Id, "Hi", []));
+            Assert.True(await done.Task.WaitAsync(Timeout));
+            chat.ResponseFinished -= Finished;
+            return server.Calls.LastOrDefault(c => c.Params.Prop("config").Prop("mcp_servers").ValueKind == JsonValueKind.Object).Params;
+        }
+
+        foreach (var (allowed, toggled) in new[] { (false, false), (true, false), (true, false), (true, true), (false, false) })
+        {
+            // Off and on again without a message in between.
+            if (toggled) chat.Desktop = null;
+            var sent = await SendAsync(allowed);
+            if (managed) Assert.Equal(allowed, chat.OffersDesktop);
+            if (!managed)
+            {
+                Assert.Equal(JsonValueKind.Undefined, sent.ValueKind);
+                continue;
+            }
+            var servers = sent.Prop("config").Prop("mcp_servers");
+            Assert.Equal(allowed, servers.Prop("liveai").Items("enabled_tools").Any(t => t.GetString() == "control_window"));
+            Assert.Equal(allowed ? ["liveai", "ok-use"] : new[] { "liveai" }, servers.EnumerateObject().Select(s => s.Name).Order());
+            Assert.Equal(allowed, sent.Prop("config").Prop("plugins").ValueKind == JsonValueKind.Object);
+            Assert.Equal(allowed, sent.Str("developerInstructions").Contains("control this PC"));
+        }
+    }
+
     [Theory]
     [InlineData(true, false, true)]
     [InlineData(true, false, false)]

@@ -249,6 +249,34 @@ access to controls. LiveAI hosts MCP on a random loopback port and configures it
 connection per chat. It leaves global Codex configuration alone. A conversation owned
 by Desktop may continue with ordinary chat only. Try a fresh LiveAI chat in that case.
 
+### Let Codex control this PC
+
+Turn on **Settings → Chat → Let Codex control this PC**. Codex can then see and operate every window from LiveAI's own
+chats, without asking you each time. It is off by default. You do not need ok-use or any other tool. Try “Open Notepad
+and write a shopping list” or “What does the error in this window say?”.
+
+| Tool | What it does |
+| --- | --- |
+| `list_windows` | Lists the open windows. |
+| `inspect_window` | Reads a window's text and controls, also while it is covered. |
+| `screenshot` | Takes a picture of a window, a screen or a part of one. |
+| `control_window` | Presses buttons, fills fields, chooses items, clicks, types, scrolls and drags, with several steps in one call of up to 45 seconds. |
+| `open_app` | Opens an app, file, folder or web address. |
+
+Codex works in the background where it can, so you keep your mouse, keyboard and window. The overlay shows which window
+it is using. **Stop** ends it, and so does turning the setting off. The setting applies from your next message.
+
+- What Codex reads from your windows goes to Codex. Text in a window or web page can try to mislead it. Codex is told to
+  ask before it buys, sends or deletes something you did not ask for, but LiveAI does not enforce this.
+- In these chats LiveAI turns off ok-use and Codex's own computer use. Your Codex settings stay unchanged, and both keep
+  working elsewhere. **Commands that need approval** covers commands only, not these tools.
+- Games and some custom apps ignore background input. Codex then has to bring the window to the front for a moment.
+  It stops if you switch to another window or something covers the place it wants to click.
+- A browser or Electron app that is completely covered carries out actions but does not show the result until it can be
+  seen again.
+- Apps that run as administrator can only be controlled when LiveAI runs as administrator too.
+- LiveAI's own windows are off limits. A chat that Codex Desktop is running does not get these tools.
+
 ### Edit the prompt
 
 **Settings → Prompt** contains one editable prompt shared across interface languages. The general-purpose default handles dictation silently, gives quick directions

@@ -123,16 +123,69 @@ public sealed class WindowsScreenCapture : IScreenCapture, IWindowCapture
             throw new InvalidOperationException("Window unavailable");
         using var bitmap = CaptureBitmap(source.Handle, 0, 0, rect.Width, rect.Height, true, null, isolated: true);
         if (!Available(source)) throw new InvalidOperationException("Window changed");
-        using var sample = bitmap.Resize(new SKImageInfo(32, 18, SKColorType.Bgra8888, SKAlphaType.Opaque), new SKSamplingOptions(SKCubicResampler.Mitchell));
         // Protected and hardware-accelerated windows can report success with an empty surface.
         // Fail closed instead of uploading a black image or reading the desktop.
-        var pixels = sample.Bytes;
-        if (!pixels.Where((_, i) => i % 4 != 3).Any(channel => channel != 0))
+        var pixels = Sample(bitmap);
+        if (IsBlank(pixels))
             throw new InvalidOperationException("The window returned a blank frame");
         using var scaled = Scale(bitmap);
         using var png = scaled.Encode(SKEncodedImageFormat.Png, 100);
         return new WindowFrame(png.ToArray(), pixels);
     }
+
+    /// <summary>The factor between a window or screen and its screenshot.</summary>
+    internal static double FrameScale(int width, int height) => Math.Min(1, MaxEdge / (double)Math.Max(1, Math.Max(width, height)));
+
+    internal static Native.RECT? ScreenRect(int number) =>
+        Displays() is var displays && number >= 1 && number <= displays.Count ? displays[number - 1].Rect : null;
+
+    /// <summary>PNG of a window, or of the screen area when <paramref name="hwnd"/> is 0. The region is in screenshot pixels.</summary>
+    internal static byte[] CaptureFrame(nint hwnd, Native.RECT rect, SKRectI? region)
+    {
+        using var bitmap = hwnd == 0
+            ? WindowsDesktop.WithoutOwnWindows(() => CaptureBitmap(0, rect.Left, rect.Top, rect.Width, rect.Height, renderFull: false, (rect.Left, rect.Top)))
+            : Render(hwnd, rect);
+        using var part = region is { } area ? Crop(bitmap, area, bitmap.Width / (rect.Width * FrameScale(rect.Width, rect.Height))) : null;
+        // The whole picture must have the size that the coordinates refer to, also for an app that draws itself smaller.
+        var scale = FrameScale(rect.Width, rect.Height);
+        using var scaled = part != null ? Scale(part) : bitmap.Resize(new SKImageInfo((int)Math.Round(rect.Width * scale), (int)Math.Round(rect.Height * scale),
+            SKColorType.Bgra8888, SKAlphaType.Opaque), new SKSamplingOptions(SKCubicResampler.Mitchell));
+        using var png = scaled.Encode(SKEncodedImageFormat.Png, 100);
+        return png.ToArray();
+    }
+
+    private static SKBitmap Render(nint hwnd, Native.RECT rect)
+    {
+        // As in CaptureWindow: games and video can only be read from the screen, when they are in front.
+        if (Native.GetForegroundWindow() == hwnd)
+            return WindowsDesktop.WithoutOwnWindows(() => CaptureBitmap(0, rect.Left, rect.Top, rect.Width, rect.Height, renderFull: false, null));
+        // An app that does not know about display scaling draws itself smaller than it appears.
+        var dpi = WindowsInput.DpiFactor(hwnd);
+        var bitmap = CaptureBitmap(hwnd, 0, 0, Math.Max(1, (int)Math.Round(rect.Width * dpi)), Math.Max(1, (int)Math.Round(rect.Height * dpi)),
+            renderFull: true, null, isolated: true);
+        if (!IsBlank(Sample(bitmap))) return bitmap;
+        bitmap.Dispose();
+        throw new InvalidOperationException("This window only shows its picture while it is in front.");
+    }
+
+    private static SKBitmap Crop(SKBitmap bitmap, SKRectI area, double scale)
+    {
+        var pixels = SKRectI.Intersect(new SKRectI(0, 0, bitmap.Width, bitmap.Height), new SKRectI((int)(area.Left * scale), (int)(area.Top * scale),
+            (int)Math.Ceiling(area.Right * scale), (int)Math.Ceiling(area.Bottom * scale)));
+        if (pixels.Width < 1 || pixels.Height < 1) throw new InvalidOperationException("The region is outside the screenshot.");
+        var result = new SKBitmap(new SKImageInfo(pixels.Width, pixels.Height, SKColorType.Bgra8888, SKAlphaType.Opaque));
+        using var canvas = new SKCanvas(result);
+        canvas.DrawBitmap(bitmap, -pixels.Left, -pixels.Top);
+        return result;
+    }
+
+    private static byte[] Sample(SKBitmap bitmap)
+    {
+        using var sample = bitmap.Resize(new SKImageInfo(32, 18, SKColorType.Bgra8888, SKAlphaType.Opaque), new SKSamplingOptions(SKCubicResampler.Mitchell));
+        return sample.Bytes;
+    }
+
+    private static bool IsBlank(byte[] sample) => !sample.Where((_, i) => i % 4 != 3).Any(channel => channel != 0);
 
     private static SKBitmap CaptureWindow(CaptureSource source, bool includeCursor)
     {

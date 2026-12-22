@@ -157,6 +157,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         _loading = true;
         Language = Languages.FirstOrDefault(l => l.Value == S.Language) ?? Languages[0];
         Approvals = ApprovalChoices.FirstOrDefault(c => c.Value == S.Approvals) ?? ApprovalChoices[0];
+        PcControl = S.PcControl;
         StartWithWindows = _host.Platform.Desktop.StartWithSystem;
         AutoHide = S.AutoHide;
         CloseAction = CloseActions.FirstOrDefault(c => c.Value == S.CloseAction) ?? CloseActions[0];
@@ -393,6 +394,14 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         if (_loading || value is null) return;
         Save(s => s.Approvals = value.Value);
+        _host.RefreshChatSettings();
+    }
+
+    [ObservableProperty] private bool _pcControl;
+    partial void OnPcControlChanged(bool value)
+    {
+        if (_loading) return;
+        Save(s => s.PcControl = value);
         _host.RefreshChatSettings();
     }
 

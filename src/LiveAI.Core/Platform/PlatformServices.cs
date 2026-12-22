@@ -12,4 +12,5 @@ public sealed record PlatformServices(
     IMicrophone Microphone,
     IReadOnlyList<Voice.ISystemVoice> SystemVoices,
     Voice.ICodexReadAloud? CodexReader = null,
-    Func<Voice.ISpeechDetector>? SpeechDetector = null);
+    Func<Voice.ISpeechDetector>? SpeechDetector = null,
+    IDesktopControl? Control = null);

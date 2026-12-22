@@ -15,7 +15,7 @@ public sealed class WindowsDesktop : IDesktopIntegration
 
     public static PlatformServices CreateServices() => new(
         new WindowsHotkeyService(), new WindowsScreenCapture(), new WindowsAudioOutput(), new WindowsDesktop(), new WindowsMicrophone(),
-        WindowsVoice.Installed(), new WindowsCodexReadAloud());
+        WindowsVoice.Installed(), new WindowsCodexReadAloud(), Control: new WindowsDesktopControl());
 
     public void RememberForegroundWindow(IReadOnlySet<nint> ownWindows)
     {
@@ -78,6 +78,25 @@ public sealed class WindowsDesktop : IDesktopIntegration
             if ((before == 0) != (after == 0))
                 Native.SetWindowDisplayAffinity(window, after > 0 ? Native.WDA_EXCLUDEFROMCAPTURE : Native.WDA_NONE);
         }
+    }
+
+    /// <summary>Copy from the screen without LiveAI's own windows in the picture.</summary>
+    internal static T WithoutOwnWindows<T>(Func<T> capture)
+    {
+        var own = new List<nint>();
+        Native.EnumWindows((window, _) =>
+        {
+            Native.GetWindowThreadProcessId(window, out var process);
+            if (process == Environment.ProcessId && Native.IsWindowVisible(window)) own.Add(window);
+            return true;
+        }, 0);
+        foreach (var window in own) Exclude(window, true);
+        try
+        {
+            if (own.Count > 0) Thread.Sleep(50); // The compositor applies the exclusion on its next frame.
+            return capture();
+        }
+        finally { foreach (var window in own) Exclude(window, false); }
     }
 
     public bool IsElevated { get; } = new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator);

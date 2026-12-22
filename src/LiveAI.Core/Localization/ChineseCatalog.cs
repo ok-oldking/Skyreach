@@ -259,6 +259,10 @@ public static class ChineseCatalog
             "LiveAI 项目中的新对话会使用此提示词，包括在 Codex 桌面版中创建的对话。",
         ["Saving…"] = "正在保存…",
         ["Sync now"] = "立即同步",
+        ["Let Codex control this PC"] = "允许 Codex 控制这台电脑",
+        ["Codex can see and operate every window on this PC without asking you, mostly in the background. What it reads goes to Codex. This replaces ok-use and Codex’s computer use in LiveAI’s own chats. It applies to your next message. Turn it off to stop it at once."] =
+            "Codex 可以查看和操作这台电脑上的所有窗口，无需询问你，且大多在后台进行。它读取的内容会发送给 Codex。在 LiveAI 自己的对话中，这会取代 ok-use 和 Codex 自带的电脑操作功能。从下一条消息起生效，关闭后立即停止。",
+        ["Controlling {0}…"] = "正在操作 {0}…",
         ["Commands that need approval"] = "需要批准的命令",
         ["Let Codex review them"] = "由 Codex 审查",
         ["Approve everything"] = "全部批准",

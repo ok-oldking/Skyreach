@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Threading.Channels;
 using LiveAI.Core.Diagnostics;
+using LiveAI.Core.Platform;
 using LiveAI.Core.Voice;
 
 namespace LiveAI.Core.Chat;
@@ -95,17 +96,57 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
         }
     }
 
-    private async Task AttachAsync(CodexMcpHost? host)
+    /// <summary>
+    /// Lets LiveAI's own chats see and operate the windows of this PC, in place of ok-use and Codex's computer use.
+    /// Taking it away applies at once; granting it applies to the next message.
+    /// </summary>
+    public IDesktopControl? Desktop
     {
-        if (_attached == host) return;
+        get => _desktop;
+        set
+        {
+            _desktop = value;
+            if (value == null && _attached is { } host) host.Desktop = null;
+        }
+    }
+    private volatile IDesktopControl? _desktop;
+    // What the running app server was told. Codex reads a chat's tools only when it opens the chat.
+    private bool _desktopOffered;
+    internal bool OffersDesktop => _attached?.Desktop != null;
+    /// <summary>The title of the window Codex is about to operate.</summary>
+    public event Action<string>? Operating;
+    private void OnOperating(string title) => Operating?.Invoke(title);
+
+    /// <summary>True when the app server was closed, so that the chat gets its new tools.</summary>
+    private async Task<bool> AttachAsync(CodexMcpHost? host, bool managed)
+    {
+        var desktop = host != null && managed ? Desktop : null;
+        // The setting may have been off for a moment, which took the control away from the host.
+        if (_attached == host && _desktopOffered == (desktop != null) && host?.Desktop == desktop) return false;
         await DropServerAsync();
+        if (_attached != null) _attached.Operating -= OnOperating;
         _attached = host;
-        if (host != null) host.ProactiveState = () => ProactiveState?.Invoke();
+        _desktopOffered = desktop != null;
+        if (host == null) return true;
+        host.ProactiveState = () => ProactiveState?.Invoke();
+        host.Desktop = desktop;
+        if (Desktop == null) host.Desktop = null; // Taken away meanwhile.
+        host.Operating += OnOperating;
+        return true;
+    }
+
+    private async Task<Dictionary<string, object>> ConfigAsync(CodexMcpHost tools, CancellationToken token)
+    {
+        var config = tools.Config();
+        if (tools.Desktop != null)
+            DesktopTools.TurnOffOthers(config, (await CallAsync("config/read", new { }, token)).Prop("config"));
+        return config;
     }
 
     private static string Instructions(string? prompt, CodexMcpHost tools) =>
         string.Join("\n\n", new[] { prompt?.Trim(), tools.PresentationEnabled ? CodexPresentation.Instructions : null,
-            tools.ControlsEnabled ? ToolInstructions : null }.Where(s => !string.IsNullOrEmpty(s)));
+            tools.ControlsEnabled ? ToolInstructions : null,
+            tools.Desktop != null ? DesktopTools.Instructions : null }.Where(s => !string.IsNullOrEmpty(s)));
 
     public void SetTools(string sessionId, CodexMcpHost? host)
     {
@@ -126,7 +167,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
         if (_attached is not { } tools) return;
         var resume = new Dictionary<string, object>
         {
-            ["threadId"] = threadId, ["excludeTurns"] = true, ["config"] = tools.Config()
+            ["threadId"] = threadId, ["excludeTurns"] = true, ["config"] = await ConfigAsync(tools, token)
         };
         if (_current?.IsManaged == true) resume["developerInstructions"] = Instructions(OpeningPrompt, tools);
         if (_model.Length > 0) resume["model"] = _model;
@@ -143,6 +184,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
             tools.Report("Tools unavailable in this chat. Try a new LiveAI chat.");
             await DropServerAsync();
             _attached = null;
+            _desktopOffered = false;
         }
     }
 
@@ -318,7 +360,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
 
     private async Task StartChatAsync(string? prompt)
     {
-        await AttachAsync(await OutputHostAsync());
+        await AttachAsync(await OutputHostAsync(), managed: true);
         var conversation = await CreateWithFallbackAsync(prompt, _shutdown.Token);
         Connect(conversation, []);
         ChatOpened?.Invoke(conversation.ThreadId!);
@@ -356,7 +398,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
         catch (CodexAppServerException e) when (_attached != null && e.Refused && e.Message != CodexProjects.OpenFailed)
         {
             _attached.Report("Tools unavailable in this chat. Try a new LiveAI chat.");
-            await AttachAsync(null);
+            await AttachAsync(null, managed: false);
             return await CreateThreadAsync(prompt, token);
         }
     }
@@ -369,7 +411,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
         var parameters = new Dictionary<string, object> { ["cwd"] = project.Id, ["config"] = CodexProjects.MemoryConfig };
         if (tools != null)
         {
-            parameters["config"] = tools.Config();
+            parameters["config"] = await ConfigAsync(tools, token);
             instructions = Instructions(prompt, tools);
         }
         if (projectId != null) parameters["projectId"] = projectId;
@@ -569,9 +611,8 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
                 return new TurnResult(false, "Choose a Codex model with audio input or switch to Sherpa in Settings → Recording.");
             var tools = _access is { } grant && grant.Session == _sessionId && !grant.Host.Expiry.IsCancellationRequested
                 ? grant.Host : conversation.IsManaged ? await OutputHostAsync() : null;
-            if (_attached != tools)
+            if (await AttachAsync(tools, conversation.IsManaged))
             {
-                await AttachAsync(tools);
                 // Codex cannot resume a thread that has never received input. Recreate only
                 // this unsent draft with the selected tools before submitting its first turn.
                 if (conversation.Fresh) conversation = conversation with { ThreadId = null };
