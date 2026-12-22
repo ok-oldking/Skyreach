@@ -8,7 +8,8 @@ namespace LiveAI.Core.Chat;
 /// <summary>
 /// Finds the user's other Codex, Claude Code and Antigravity chats, sends them tasks and waits for the results. It can also follow a turn that
 /// is already running there. Each task has its own process, so it goes on while LiveAI's chat does something else. A project gets one task
-/// at a time, because two would edit the same files. The others wait here in the order they were sent. Of a task that has started, only the IDs
+/// at a time, because two would edit the same files. The others wait here in the order they were sent. Only LiveAI's own project has no line:
+/// its side chats look things up while the open chat goes on. Of a task that has started, only the IDs
 /// and the folder are saved: after a restart the rest is read from the chat.
 /// </summary>
 public sealed class AgentTasks : IAgentTools, IAsyncDisposable
@@ -141,7 +142,7 @@ public sealed class AgentTasks : IAgentTools, IAsyncDisposable
     // Waiting in line
 
     private static bool SameProject(AgentTask a, AgentTask b) =>
-        a.Folder.Length > 0 && Clean(a.Folder).Equals(Clean(b.Folder), StringComparison.OrdinalIgnoreCase);
+        a.Folder.Length > 0 && !IsOwn(a.Folder) && Clean(a.Folder).Equals(Clean(b.Folder), StringComparison.OrdinalIgnoreCase);
 
     /// <summary>What runs in the task's project now, also when LiveAI only follows it. Call it inside the lock.</summary>
     private AgentTask? Blocker(AgentTask task) => _tasks.FirstOrDefault(t => t is { Ended: null, Waiting: false } && t != task && SameProject(t, task));
@@ -174,7 +175,8 @@ public sealed class AgentTasks : IAgentTools, IAsyncDisposable
     {
         var isNew = task.Chat.Length == 0;
         // It can be gone by the time a task's turn comes.
-        if ((isNew || task.App != Codex) && !Directory.Exists(task.Folder)) return new(false, "The project's folder no longer exists.", "");
+        var isSide = isNew && IsOwn(task.Folder);
+        if (!isSide && (isNew || task.App != Codex) && !Directory.Exists(task.Folder)) return new(false, "The project's folder no longer exists.", "");
         if (task.App != Codex)
         {
             if (_others.FirstOrDefault(o => o.App == task.App) is not { } other) return new(false, "LiveAI does not support this app.", "");
@@ -190,8 +192,10 @@ public sealed class AgentTasks : IAgentTools, IAsyncDisposable
         CodexAppServerBackend? starter = null;
         if (isNew)
         {
-            var projectId = (await ProjectsAsync(token)).FirstOrDefault(p => p.Folder.Equals(task.Folder, StringComparison.OrdinalIgnoreCase)).Id;
-            (var created, starter) = await StartCodexAsync(task.Folder, projectId, task.Title, token);
+            var projectId = isSide
+                ? await UseAsync(server => CodexProjects.EnsureAsync(server, new ChatProject(task.Folder, ChatProject.ManagedName, "Codex"), token), token)
+                : (await ProjectsAsync(token)).FirstOrDefault(p => p.Folder.Equals(task.Folder, StringComparison.OrdinalIgnoreCase)).Id;
+            (var created, starter) = await StartCodexAsync(task.Folder, projectId, task.Title, token, mayHandOver: !isSide);
             // Without it in the file, the task starts again after a restart.
             if (_closing) return await DropAsync(starter);
             task.Chat = created;
@@ -585,9 +589,9 @@ public sealed class AgentTasks : IAgentTools, IAsyncDisposable
     /// An open Codex Desktop learns of a chat only when it runs it, so it gets a new chat to run. The chat then shows up in its
     /// sidebar. Without that, the connection that created the chat runs it, and Desktop lists it after its next start.
     /// </summary>
-    private async Task<(string Chat, CodexAppServerBackend Relay)> StartCodexAsync(string folder, string? projectId, string title, CancellationToken token)
+    private async Task<(string Chat, CodexAppServerBackend Relay)> StartCodexAsync(string folder, string? projectId, string title, CancellationToken token, bool mayHandOver)
     {
-        for (var handOver = DesktopTakesChats?.Invoke() == true; ; handOver = false)
+        for (var handOver = mayHandOver && DesktopTakesChats?.Invoke() == true; ; handOver = false)
         {
             var starter = new CodexAppServerBackend(_connect) { Patience = Patience, IsOpen = IsOpen };
             string chat;
@@ -642,6 +646,9 @@ public sealed class AgentTasks : IAgentTools, IAsyncDisposable
     private async Task<ToolResult> SendAsync(string app, string chat, string project, string message, CancellationToken token)
     {
         if (WrongApp(app) is { } wrong) return wrong;
+        var side = project.Equals(AgentTools.Side, StringComparison.OrdinalIgnoreCase);
+        if (side && app is not ("" or Codex)) return new("A side chat always uses Codex. Leave app out.", true);
+        if (side) (app, project) = (Codex, LocalProjects.CodexFolder);
         if (chat.Length > 0 == project.Length > 0) return new("Give either chat or project.", true);
         if (message.Length is 0 or > AgentTools.MessageLimit) return new($"Write a message of at most {AgentTools.MessageLimit} characters.", true);
         lock (_gate)
@@ -660,7 +667,7 @@ public sealed class AgentTasks : IAgentTools, IAsyncDisposable
         var found = chat.Length > 0 ? await OtherChatAsync(chat, token) : null;
         if (found != null && !Directory.Exists(found.Value.Chat.Folder)) return new("The folder of this chat no longer exists.", true);
         var other = found?.Agent;
-        if (chat.Length == 0)
+        if (chat.Length == 0 && !side)
         {
             if (!await KnownAsync(folder, token)) return new(UnknownProject, true);
             if (app.Length == 0) app = (await ChatsAsync("", folder, "", 1, token)).FirstOrDefault()?.App ?? Codex;
@@ -706,6 +713,8 @@ public sealed class AgentTasks : IAgentTools, IAsyncDisposable
             return new($"Task {id} is waiting in line for \"{task.Title}\" ({AppName(task.App)}) in {task.Folder}. {line}, so it starts after that by itself. " +
                 "Do not send it again." + Later + ", and that it waits, then end your turn.");
         Sending?.Invoke(task.Title);
+        if (side)
+            return new($"Task {id} runs in a side chat. LiveAI brings the result to this chat later. Tell the user in a few words that you are looking into it, then end your turn, so they can go on talking.");
         return new($"Task {id} is on its way to \"{task.Title}\" ({AppName(task.App)}) in {task.Folder}." +
             (busy ? " That chat is working on something else, so it starts after that." : "") + Later + ", then end your turn.");
     }

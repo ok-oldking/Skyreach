@@ -18,6 +18,9 @@ public static class AgentTools
 
     internal const int TimeoutSeconds = 30, MessageLimit = 8000, SummaryLimit = 300, LanguageLimit = 40;
 
+    /// <summary>Stands for a new chat in LiveAI's own project.</summary>
+    internal const string Side = "side";
+
     private const string Folder = "A project's folder, exactly as find_chats returned it.";
     private const string App = "codex, claude (Claude Code) or antigravity.";
     private const string Chat = "A chat's id from find_chats.";
@@ -55,11 +58,12 @@ public static class AgentTools
                 parent = new { type = "string", description = "An existing folder to create it in. Leave it out for the folder that holds most of the user's projects." }
             }, ["name"]),
             [Send] = ("Send a task to another chat, or to a new chat in a project. Give either chat or project. Returns at once. " +
-                "A project works on one task at a time. LiveAI holds the next ones and starts them in order. " +
+                "A project works on one task at a time. LiveAI holds the next ones and starts them in order. Side chats all run at the same time. " +
                 "LiveAI brings the result to this chat later.", new
             {
                 chat = new { type = "string", description = Chat },
-                project = new { type = "string", description = "Start a new chat in this project. " + Folder },
+                project = new { type = "string", description = "Start a new chat in this project. " + Folder +
+                    $" Or \"{Side}\" for a side chat of your own that looks something up while the user goes on talking with you." },
                 app = new { type = "string", description = "For a new chat: " + App + " Leave it out for the app the project used last." },
                 message = new { type = "string", minLength = 1, maxLength = MessageLimit, description = "The complete prompt for the other agent." }
             }, ["message"]),
@@ -87,6 +91,12 @@ public static class AgentTools
         use the user's language. The other agent sees only your message, not this chat or its pictures. Give the goal, the
         facts it needs, the limits the user set and how to tell that it is done. Keep names, paths and error texts exact.
         Correct speech recognition mistakes. Never add requirements, permissions or guesses that the user did not give.
+        Side chats: this chat can write only one reply at a time, so a slow answer blocks the user. When a request about no
+        project needs a search on the internet with several steps, or other research that takes more than about 20 seconds,
+        call send_task with project "side", say in a few words that you are looking into it, and end your turn. Put everything
+        the side chat needs into the message, name the language for the answer and ask for its sources. For several independent questions, send
+        one task each. They run at the same time. Answer yourself when you know the answer or one quick search settles it, and
+        for anything that needs the user's screen, this chat's pictures or your other liveai tools.
         When the user only asks how the work in another chat is going, call read_chat. When the user wants to hear when it is done
         ("check on it and tell me when it finishes"), call read_chat with follow, never send_task. That covers only the work running
         now, not what the user asks there later.

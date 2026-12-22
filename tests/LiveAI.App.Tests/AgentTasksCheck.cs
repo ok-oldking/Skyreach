@@ -33,6 +33,73 @@ public class AgentTasksCheck(Xunit.Abstractions.ITestOutputHelper log)
     public Task ClaudeCodeGetsATaskWhenTheUserNamesIt() => CheckAsync(
         "LiveAI integration test. In my penguin feeding tool, ask Claude which time is written in feeding.txt. It must not change any file.", 1, claude: true);
 
+    /// <summary>Two questions that need the internet run in side chats, and the open chat answers another one meanwhile.</summary>
+    [SkippableFact]
+    public async Task SideChatsResearchWhileTheUserChats()
+    {
+        Skip.If(Environment.GetEnvironmentVariable("LIVEAI_TEST_AGENTS") != "1");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(240));
+        var root = Directory.CreateTempSubdirectory("liveai-side-");
+        var find = new WindowsDesktop().FindBundledCodex;
+        await using var server = await CodexAppServer.StartAsync(timeout.Token, find());
+        // A managed project of its own keeps the user's chats out of this test and its cleanup.
+        var config = AppPaths.ConfigDirectory;
+        AppPaths.ConfigDirectory = root.FullName;
+        var folder = LocalProjects.CodexFolder;
+        Assert.StartsWith(root.FullName, folder);
+        try
+        {
+            await using var agents = new AgentTasks(async token => await CodexAppServer.StartAsync(token, find()), root.FullName);
+            await using var chat = new CodexAppServerBackend(find) { EnablePresentation = true, OpeningPrompt = "Reply concisely.", Agents = agents };
+            var opened = new TaskCompletionSource<ChatSession>(TaskCreationOptions.RunContinuationsAsynchronously);
+            TaskCompletionSource<(bool, string)> done = new();
+            var reply = "";
+            chat.SessionChanged += s => { if (s != null) opened.TrySetResult(s); };
+            chat.OpeningFailed += message => opened.TrySetException(new Exception(message));
+            chat.SendFinished += (sent, _, message) => { if (!sent) done.TrySetResult((false, message)); };
+            chat.ResponseChanged += (_, text) => { if (text.Length > 0) reply = text; };
+            chat.ResponseFinished += (success, message) => done.TrySetResult((success, message));
+            chat.Start();
+            var session = await opened.Task.WaitAsync(timeout.Token);
+            var time = Stopwatch.StartNew();
+            async Task SayAsync(string text)
+            {
+                done = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                chat.RequestSend(new(session.Id, text, []));
+                Assert.Equal((true, ""), await done.Task.WaitAsync(timeout.Token));
+                log.WriteLine($"{time.Elapsed.TotalSeconds:F1}s {reply}");
+            }
+            async Task<List<JsonElement>> TasksAsync() => JsonSerializer.Deserialize<JsonElement>(
+                (await agents.CallAsync("task_status", JsonSerializer.SerializeToElement(new { }), true, timeout.Token)).Text).Items("tasks").ToList();
+            await SayAsync("LiveAI integration test. Research two separate things on the internet for me, comparing several sources for each: " +
+                "how the newest stable .NET release differs from the one before, and how the newest stable Python release differs from the one before.");
+            Assert.Equal(2, (await TasksAsync()).Count);
+            await SayAsync("Meanwhile: what is 17 times 3? Answer with the number only.");
+            Assert.Contains("51", reply);
+            Assert.Equal(2, (await TasksAsync()).Count(t => t.Str("state") == "working"));
+            for (var i = 0; i < 2; i++)
+            {
+                AgentReport? report;
+                while ((report = agents.NextReport()) == null) await Task.Delay(200, timeout.Token);
+                log.WriteLine($"{time.Elapsed.TotalSeconds:F1}s {report.Text}");
+                Assert.Contains("\"state\": \"completed\"", report.Text);
+                agents.Reported(report.Id);
+            }
+        }
+        finally
+        {
+            AppPaths.ConfigDirectory = config;
+            foreach (var thread in (await server.CallAsync("thread/list", new { limit = 10, cwd = folder }, CancellationToken.None)).Items("data"))
+                try { await server.CallAsync("thread/archive", new { threadId = thread.Str("id") }, CancellationToken.None); }
+                catch (CodexAppServerException error) { log.WriteLine($"Could not archive a chat: {error.Message}"); }
+            foreach (var project in (await server.CallAsync("project/list", new { limit = 200 }, CancellationToken.None)).Items("data"))
+                if (project.Items("roots").ToArray() is [var only] && only.Str("path").Equals(folder, StringComparison.OrdinalIgnoreCase))
+                    await server.CallAsync("project/delete", new { projectId = project.Str("id") }, CancellationToken.None);
+            try { root.Delete(recursive: true); }
+            catch (IOException error) { log.WriteLine(error.Message); }
+        }
+    }
+
     /// <summary>Claude Code keeps chats in a folder named after the project's path. This test's folder has a unique name.</summary>
     private static void ForgetClaudeChats(string testFolder)
     {

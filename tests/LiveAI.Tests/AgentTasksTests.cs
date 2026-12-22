@@ -344,6 +344,28 @@ public sealed class AgentTasksTests : IDisposable
     }
 
     [Fact]
+    public async Task SideChatsRunTogetherInLiveAIsOwnProject()
+    {
+        var connections = new ConcurrentQueue<Codex>();
+        await using var tasks = Many(connections);
+        Assert.True((await Call(tasks, "send_task", new { project = "side", message = "x" }, maySend: false)).Error);
+        Assert.True((await Call(tasks, "send_task", new { project = "side", app = "claude", message = "x" })).Error);
+        foreach (var message in new[] { "weather", "news", "prices" })
+            Assert.Contains("side chat", (await Call(tasks, "send_task", new { project = "side", message })).Text);
+        await UntilAsync(() => connections.Count(c => c.Sent != null) == 3);
+        var started = connections.Select(c => c.Called("thread/start")).OfType<JsonElement>().ToList();
+        Assert.Equal(3, started.Count);
+        Assert.All(started, s => Assert.Equal(LocalProjects.CodexFolder, s.Str("cwd")));
+        // The real folder of LiveAI's project is not open to other chats.
+        Assert.True((await Call(tasks, "send_task", new { project = LocalProjects.CodexFolder, message = "x" })).Error);
+
+        var news = connections.Single(c => c.Sent == "news");
+        (news.Answer, news.Status) = ("Three headlines", "completed");
+        Assert.Contains("Three headlines", (await ReportAsync(tasks)).Text);
+        Assert.Equal(2, Parse(await Call(tasks, "task_status", new { })).Items("tasks").Count(t => t.Str("state") == "working"));
+    }
+
+    [Fact]
     public async Task WaitingTasksSurviveARestartAndStayInLineWhileTurnedOff()
     {
         var file = Path.Combine(_state, "agent-tasks.json");
