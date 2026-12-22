@@ -175,6 +175,36 @@ public sealed class WindowsDesktop : IDesktopIntegration
 
     public bool HasCodexDesktop => CanOpenCodexLinks() || FindBundledCodex() != null;
 
+    // The first version checked with this link. An older one could come to the front instead.
+    private static readonly Version WakesChats = new(26, 1215);
+
+    public bool CodexDesktopTakesChats
+    {
+        get
+        {
+            if (!CanOpenCodexLinks()) return false;
+            var takes = false;
+            foreach (var process in Process.GetProcessesByName("ChatGPT"))
+                using (process)
+                    try { takes |= TakesChats(process.MainModule?.FileName); }
+                    catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException) { } // It has just closed.
+            return takes;
+        }
+    }
+
+    /// <summary>After an update the old version can still be running, so its own path counts, not the installed package.</summary>
+    public static bool TakesChats(string? program) =>
+        program?.Split('\\').FirstOrDefault(part => part.StartsWith("OpenAI.Codex_", StringComparison.OrdinalIgnoreCase)) is { } package
+        && Version.TryParse(package.Split('_')[1], out var version) && version >= WakesChats;
+
+    public bool WakeInCodexDesktop(string threadId)
+    {
+        if (!Guid.TryParseExact(threadId, "D", out var id)) return false;
+        if (WindowsCodexReadAloud.OpenLink($"codex://threads/wake/{id:D}")) return true;
+        LiveAI.Core.Diagnostics.Log.Warning("Windows could not pass a chat on to Codex Desktop.");
+        return false;
+    }
+
     public bool StartWithSystem
     {
         get

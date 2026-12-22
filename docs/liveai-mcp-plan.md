@@ -87,6 +87,10 @@ described in the [user guide](../README.md#give-work-to-your-codex-claude-code-a
 |---|---|
 | Every task has its own app server without LiveAI's tools. | Tasks run at the same time as the chat, and a task cannot send further tasks. |
 | Codex Desktop gets the queue first. LiveAI runs the turn itself when Desktop does not pick it up. | An open chat stays in Desktop, where the user can approve actions. |
+| A new chat is named, released and handed to an open Desktop with `codex://threads/wake/<id>`. | Desktop reads the list of chats only at its start and adds those it runs. This link runs a waiting message without opening the chat or taking focus. Codex saves an empty chat only once it has a name. |
+| The link is used only while a Desktop of version 26.1215 or later runs. | It would start a closed Desktop, and an older one could come to the front. The link is not documented, so LiveAI runs the task itself when nothing happens for 10 seconds. The message waits in one queue, so it runs once. |
+| Only a new chat with the source `exec`, `appServer` or `unknown` is pinned, once, when it is created. | Desktop does not list those. `thread/start` gives `vscode` today, so this is a safeguard. Existing chats are never pinned, renamed or unarchived. |
+| The instructions rule out `codex exec` and `claude -p`. | LiveAI's chat once started a review that way, and the user could not find it. |
 | A report turn cannot call `send_task` or `create_project`. | Its text comes from another agent and must not start work. |
 | Only IDs are saved. | The text stays in Codex and is read again after a restart. |
 | LiveAI ignores a task still shown as running that ran in its own app server before a restart. | Codex keeps showing it as running. |
@@ -94,6 +98,13 @@ described in the [user guide](../README.md#give-work-to-your-codex-claude-code-a
 
 Codex's elevated Windows sandbox needs administrator rights when the proxy variables differ from the last run. The live
 check inherits those of the shell, so a task there can report that the sandbox did not start.
+
+With Codex Desktop open, this check sends a task to a new chat in a test project that Desktop shows, looks for it in the
+sidebar and goes on in the same chat:
+
+```powershell
+dotnet test tests/LiveAI.App.Tests --environment "LIVEAI_TEST_SIDEBAR=<project folder>" --filter "FullyQualifiedName~ANewChatAppears"
+```
 
 `ClaudeTasks` handles Claude Code:
 

@@ -20,6 +20,8 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, IAg
     private const string Unavailable = "Could not reach the Codex app server.";
     // Desktop gets first pickup. An active writer still prevents a local resume after this window.
     internal static TimeSpan PickupWait = TimeSpan.FromSeconds(2);
+    /// <summary>The same for a chat that Codex Desktop was asked to open first.</summary>
+    internal static TimeSpan WakeWait = TimeSpan.FromSeconds(10);
     internal static TimeSpan PollInterval = TimeSpan.FromMilliseconds(350);
     internal static TimeSpan ReplyTimeout = TimeSpan.FromMinutes(20);
     internal static TimeSpan QuietWait = TimeSpan.FromSeconds(30);
@@ -228,12 +230,51 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, IAg
     bool IAgentRelay.FollowsDesktop => _following;
     private volatile bool _following;
 
-    internal async Task<string> StartThreadAsync(string folder, string? projectId, CancellationToken token)
+    /// <summary>Asks Codex Desktop to run the message that waits in a chat. See <see cref="Platform.IDesktopIntegration.WakeInCodexDesktop"/>.</summary>
+    internal Func<string, bool>? WakeDesktop { get; init; }
+
+    /// <summary>
+    /// Start a chat for the user in one of their projects. Saved means that it also exists without this connection.
+    /// Otherwise it belongs to this connection until it has its first message.
+    /// </summary>
+    internal async Task<(string Id, bool Saved)> StartThreadAsync(string folder, string? projectId, string title, CancellationToken token)
     {
         var parameters = new Dictionary<string, object> { ["cwd"] = folder };
         if (!string.IsNullOrEmpty(projectId)) parameters["projectId"] = projectId;
-        return (await CallAsync("thread/start", parameters, token)).Prop("thread").Str("id") is { Length: > 0 } id ? id
-            : throw new CodexAppServerException(CodexProjects.OpenFailed, refused: true);
+        var started = await CallAsync("thread/start", parameters, token);
+        var thread = started.Prop("thread");
+        if (thread.Str("id") is not { Length: > 0 } threadId) throw new CodexAppServerException(CodexProjects.OpenFailed, refused: true);
+        try
+        {
+            // Codex saves an empty chat once it has a name.
+            await CallAsync("thread/name/set", new { threadId, name = title }, token);
+            // The effort from the user's settings is otherwise lost when another app opens the chat.
+            if (started.Str("reasoningEffort") is { Length: > 0 } effort) await CallAsync("thread/settings/update", new { threadId, effort }, token);
+        }
+        catch (CodexAppServerException error) when (error.Refused)
+        {
+            Log.Info($"Codex did not save the empty chat ({error.Message}).");
+            return (threadId, false);
+        }
+        // Codex Desktop lists interactive chats only. Never seen here, but the user could not find such a chat at all.
+        if (thread.Str("source") is "exec" or "appServer" or "unknown") await PinAsync(threadId, token);
+        return (threadId, true);
+    }
+
+    /// <summary>The section that Codex Desktop shows as Pinned. Its ID is the same everywhere, its name is not.</summary>
+    internal const string PinnedSection = "01984de2-8f74-7c91-a3b2-5c5e937cf318";
+
+    private async Task PinAsync(string threadId, CancellationToken token)
+    {
+        try
+        {
+            await CallAsync("thread/section/move", new { threadId, sectionId = PinnedSection }, token);
+            Log.Info("Pinned a new chat, because Codex Desktop does not list its kind.");
+        }
+        catch (CodexAppServerException error) when (error.Refused)
+        {
+            Log.Warning($"Codex Desktop may not list a new chat, and it could not be pinned ({error.Message}).");
+        }
     }
 
     internal async Task<RelayResult> RelayAsync(string threadId, string message, string clientId, CancellationToken token)
@@ -849,16 +890,17 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, IAg
         SendFinished?.Invoke(true, text, "");
         ExpectReply(text, oggOpus != null);
         ResponseChanged?.Invoke("Waiting for the reply…", "");
-        return await WaitForTurnAsync(threadId, text, oggOpus != null, clientId, submission, before, token);
+        var pickup = WakeDesktop?.Invoke(threadId) == true ? WakeWait : PickupWait;
+        return await WaitForTurnAsync(threadId, text, oggOpus != null, clientId, submission, before, token, pickup);
     }
 
     private async Task<TurnResult> WaitForTurnAsync(string threadId, string text, bool hasAudio, string clientId, string? submission,
-        string before, CancellationToken token)
+        string before, CancellationToken token, TimeSpan? pickup = null)
     {
         try
         {
             // The server that created or resumed the chat can consume its own queue immediately.
-            var deadline = DateTime.UtcNow + PickupWait;
+            var deadline = DateTime.UtcNow + (pickup ?? PickupWait);
             try
             {
                 var loaded = await CallAsync("thread/loaded/list", new { }, token);

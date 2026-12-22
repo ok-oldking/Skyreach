@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
+using Interop.UIAutomationClient;
+using LiveAI.Core;
 using LiveAI.Core.Chat;
 using LiveAI.Core.Chat.Antigravity;
 using LiveAI.Platform.Windows;
@@ -16,6 +18,11 @@ public class AgentTasksCheck(Xunit.Abstractions.ITestOutputHelper log)
     [SkippableFact]
     public Task ALooselyNamedProjectGetsATaskAndReportsBack() => CheckAsync(
         "LiveAI integration test. In my penguin feeding tool, ask which time is written in feeding.txt. It must not change any file.", 1);
+
+    /// <summary>LiveAI's chat once used codex exec for this, and Codex Desktop does not list such chats.</summary>
+    [SkippableFact]
+    public Task AFreshReviewIsSentAsATaskAndNotRunFromTheCommandLine() => CheckAsync(
+        "LiveAI integration test. 在我的企鹅喂食工具项目里，新开一个 Codex 会话独立复核一下 feeding.txt 里写的是几点。不要改任何文件。", 1);
 
     [SkippableFact]
     public Task TwoProjectsWorkWhileTheUserChats() => CheckAsync(
@@ -122,6 +129,80 @@ public class AgentTasksCheck(Xunit.Abstractions.ITestOutputHelper log)
                 catch (CodexAppServerException error) { log.WriteLine($"Could not delete the project: {error.Message}"); }
             try { root.Delete(recursive: true); }
             catch (IOException error) { log.WriteLine(error.Message); }
+        }
+    }
+
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData(@"C:\Program Files\WindowsApps\OpenAI.Codex_26.1215.8310.0_x64__2p2nqsd0c76g0\app\ChatGPT.exe", true)]
+    [InlineData(@"C:\Program Files\WindowsApps\OpenAI.Codex_27.105.1.0_x64__2p2nqsd0c76g0\app\ChatGPT.exe", true)]
+    [InlineData(@"C:\Program Files\WindowsApps\OpenAI.Codex_26.1201.1.0_x64__2p2nqsd0c76g0\app\ChatGPT.exe", false)]
+    [InlineData(@"C:\Program Files\WindowsApps\OpenAI.ChatGPT-Desktop_26.1215.1.0_x64__2p2nqsd0c76g0\app\ChatGPT.exe", false)]
+    public void OnlyACheckedVersionOfCodexDesktopTakesChats(string? program, bool takes) => Assert.Equal(takes, WindowsDesktop.TakesChats(program));
+
+    /// <summary>
+    /// Set LIVEAI_TEST_SIDEBAR to the folder of a test project that Codex Desktop shows, or of LiveAI's own project. Desktop has to be open.
+    /// A new chat from LiveAI appears in Desktop's sidebar without a restart, and goes on there. Archive it in Desktop afterwards:
+    /// Desktop holds the chat, so nothing else can.
+    /// </summary>
+    [SkippableFact]
+    public async Task ANewChatAppearsInTheSidebarOfCodexDesktop()
+    {
+        var folder = Environment.GetEnvironmentVariable("LIVEAI_TEST_SIDEBAR") ?? "";
+        Skip.If(folder.Length == 0);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(100));
+        var state = Directory.CreateTempSubdirectory("liveai-sidebar-");
+        var config = AppPaths.ConfigDirectory;
+        AppPaths.ConfigDirectory = state.FullName; // LiveAI's own project then counts as any other.
+        var desktop = new WindowsDesktop();
+        Assert.True(desktop.CodexDesktopTakesChats);
+        var word = $"SIDEBAR-{Random.Shared.Next(1000, 9999)}";
+        await using var server = await CodexAppServer.StartAsync(timeout.Token, desktop.FindBundledCodex());
+        async Task<List<JsonElement>> ListedAsync() =>
+            (await server.CallAsync("thread/list", new { limit = 20, cwd = folder }, timeout.Token)).Items("data").Where(t => CodexThreads.Title(t).Contains(word)).ToList();
+        var time = Stopwatch.StartNew();
+        try
+        {
+            await using var agents = new AgentTasks(async token => await CodexAppServer.StartAsync(token, desktop.FindBundledCodex()), state.FullName)
+            {
+                IsOpen = CodexThreads.IsOpen, DesktopTakesChats = () => desktop.CodexDesktopTakesChats, WakeDesktop = desktop.WakeInCodexDesktop
+            };
+            async Task<string> SendAsync(object args)
+            {
+                var sent = await agents.CallAsync("send_task", JsonSerializer.SerializeToElement(args), true, timeout.Token);
+                Assert.False(sent.Error, sent.Text);
+                AgentReport? report;
+                while ((report = agents.NextReport()) == null)
+                {
+                    Assert.False(agents.OwnsRunningTask, "LiveAI ran the task itself.");
+                    await Task.Delay(100, timeout.Token);
+                }
+                agents.Reported(report.Id);
+                log.WriteLine($"{time.Elapsed.TotalSeconds:F1}s {report.Text[report.Text.IndexOf('{')..]}");
+                Assert.Contains("\"state\": \"completed\"", report.Text);
+                return report.Text;
+            }
+            await SendAsync(new { project = folder, app = "codex", message = $"{word}: LiveAI integration test. Reply only with OK. Use no tools." });
+            var chat = Assert.Single(await ListedAsync());
+            log.WriteLine($"{chat.Str("id")} source={chat.Str("source")} project={chat.Str("projectId")}");
+            Assert.Equal(JsonValueKind.Null, chat.Prop("section").ValueKind);
+            var windows = Process.GetProcessesByName("ChatGPT").Select(p => p.MainWindowHandle).Where(w => w != 0).ToList();
+            var automation = new CUIAutomation8();
+            var listItem = automation.CreatePropertyCondition(UIA_PropertyIds.UIA_ControlTypePropertyId, UIA_ControlTypeIds.UIA_ListItemControlTypeId);
+            bool Shows(nint window)
+            {
+                var items = automation.ElementFromHandle(window).FindAll(TreeScope.TreeScope_Descendants, listItem);
+                return Enumerable.Range(0, items.Length).Any(i => items.GetElement(i).CurrentName.Contains(word));
+            }
+            while (!windows.Any(Shows)) await Task.Delay(500, timeout.Token);
+            log.WriteLine($"{time.Elapsed.TotalSeconds:F1}s in the sidebar");
+            Assert.Contains(word, await SendAsync(new { chat = chat.Str("id"), message = "Reply only with the word that starts with SIDEBAR in my first message." }));
+            Assert.Single(await ListedAsync());
+        }
+        finally
+        {
+            AppPaths.ConfigDirectory = config;
+            state.Delete(recursive: true);
         }
     }
 

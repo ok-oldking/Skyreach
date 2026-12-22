@@ -38,6 +38,13 @@ public interface IDesktopIntegration
     string? FindBundledCodex();
     /// <summary>Whether Codex Desktop, and not only the Codex CLI, is installed.</summary>
     bool HasCodexDesktop { get; }
+    /// <summary>Whether Codex Desktop is open in a version that can take over a chat in the background.</summary>
+    bool CodexDesktopTakesChats { get; }
+    /// <summary>
+    /// Ask the open Codex Desktop to run the message that waits in this chat. It shows the chat in its sidebar and does not
+    /// switch to it or come to the front. False if Windows could not pass this on.
+    /// </summary>
+    bool WakeInCodexDesktop(string threadId);
 
     bool StartWithSystem { get; set; }
 

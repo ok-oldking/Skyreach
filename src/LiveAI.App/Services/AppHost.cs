@@ -22,7 +22,7 @@ public sealed class AppHost : IAsyncDisposable
         Preferences = new PreferenceLearner(store);
         Preferences.Changed += () => RefreshChatSettings();
         Localizer.Instance.SetLanguage(Settings.Language);
-        Agents = new AgentTasks(platform.Desktop.FindBundledCodex);
+        Agents = new AgentTasks(platform.Desktop);
         Chat = CreateCodex();
         RefreshChatSettings();
         Voice = new LocalVoice(null, platform.Audio);

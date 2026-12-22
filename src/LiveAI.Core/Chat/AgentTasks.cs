@@ -1,6 +1,7 @@
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using LiveAI.Core.Diagnostics;
+using LiveAI.Core.Platform;
 
 namespace LiveAI.Core.Chat;
 
@@ -47,6 +48,9 @@ public sealed class AgentTasks : IAgentTools, IAsyncDisposable
     private readonly IReadOnlyList<IOtherAgent> _others;
     /// <summary>See <see cref="CodexAppServerBackend.IsOpen"/>.</summary>
     internal Func<string, bool?>? IsOpen { get; init; }
+    /// <summary>Whether Codex Desktop can take over a new chat now, and how to ask for it.</summary>
+    internal Func<bool>? DesktopTakesChats { get; init; }
+    internal Func<string, bool>? WakeDesktop { get; init; }
     private readonly string _path;
     private readonly ProjectSummaries _summaries;
     private readonly CancellationTokenSource _shutdown = new();
@@ -64,9 +68,14 @@ public sealed class AgentTasks : IAgentTools, IAsyncDisposable
     /// <summary>See <see cref="NextReport"/>.</summary>
     public event Action? ReportReady;
 
-    public AgentTasks(Func<string?> findBundledCodex)
-        : this(async token => await CodexAppServer.StartAsync(token, findBundledCodex()), AppPaths.ConfigDirectory,
-            new ClaudeTasks(ClaudeSessions.Local(), ClaudeCli.Find), Antigravity.AntigravityTasks.Local()) => IsOpen = CodexThreads.IsOpen;
+    public AgentTasks(IDesktopIntegration desktop)
+        : this(async token => await CodexAppServer.StartAsync(token, desktop.FindBundledCodex()), AppPaths.ConfigDirectory,
+            new ClaudeTasks(ClaudeSessions.Local(), ClaudeCli.Find), Antigravity.AntigravityTasks.Local())
+    {
+        IsOpen = CodexThreads.IsOpen;
+        DesktopTakesChats = () => desktop.CodexDesktopTakesChats;
+        WakeDesktop = desktop.WakeInCodexDesktop;
+    }
 
     internal AgentTasks(Func<CancellationToken, Task<ICodexAppServer>> connect, string directory, params IOtherAgent[] others)
     {
@@ -488,6 +497,32 @@ public sealed class AgentTasks : IAgentTools, IAsyncDisposable
 
     // Sending
 
+    /// <summary>
+    /// An open Codex Desktop learns of a chat only when it runs it, so it gets a new chat to run. The chat then shows up in its
+    /// sidebar. Without that, the connection that created the chat runs it, and Desktop lists it after its next start.
+    /// </summary>
+    private async Task<(string Chat, CodexAppServerBackend Relay)> StartCodexAsync(string folder, string? projectId, string title, CancellationToken token)
+    {
+        for (var handOver = DesktopTakesChats?.Invoke() == true; ; handOver = false)
+        {
+            var starter = new CodexAppServerBackend(_connect) { Patience = Patience, IsOpen = IsOpen };
+            string chat;
+            bool saved;
+            try { (chat, saved) = await starter.StartThreadAsync(folder, projectId, title, token); }
+            catch
+            {
+                await starter.DisposeAsync();
+                throw;
+            }
+            if (!handOver || !saved) return (chat, starter);
+            // Only one connection can hold a chat.
+            await starter.DisposeAsync();
+            if (await ThreadAsync(chat, token) != null)
+                return (chat, new CodexAppServerBackend(_connect) { Patience = Patience, IsOpen = IsOpen, WakeDesktop = WakeDesktop });
+            Log.Warning("Codex did not keep a new chat for Codex Desktop. LiveAI runs the task itself.");
+        }
+    }
+
     private CodexAppServerBackend NewRelay(AgentTask task, CodexAppServerBackend? started = null)
     {
         var relay = started ?? new CodexAppServerBackend(_connect) { Patience = Patience, IsOpen = IsOpen };
@@ -571,16 +606,9 @@ public sealed class AgentTasks : IAgentTools, IAsyncDisposable
         else
         {
             var projectId = (await ProjectsAsync(token)).FirstOrDefault(p => p.Folder.Equals(folder, StringComparison.OrdinalIgnoreCase)).Id;
-            // The chat belongs to the connection that creates it until it has its first message.
-            var starter = new CodexAppServerBackend(_connect) { Patience = Patience, IsOpen = IsOpen };
-            string created;
-            try { created = await starter.StartThreadAsync(folder, projectId, token); }
-            catch
-            {
-                await starter.DisposeAsync();
-                throw;
-            }
-            task = new AgentTask(Codex, id, created, clientId, DateTime.UtcNow) { Title = Path.GetFileName(folder), Folder = folder, Message = message };
+            var title = ClaudeSessions.Preview(message);
+            var (created, starter) = await StartCodexAsync(folder, projectId, title, token);
+            task = new AgentTask(Codex, id, created, clientId, DateTime.UtcNow) { Title = title, Folder = folder, Message = message };
             var relay = NewRelay(task, starter);
             run = () => _ = RunAsync(task, relay, (backend, stop) => backend.RelayAsync(task.Chat, message, clientId, stop));
         }

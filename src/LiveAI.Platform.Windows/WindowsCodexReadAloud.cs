@@ -100,7 +100,7 @@ public sealed class WindowsCodexReadAloud : ICodexReadAloud
                         cancel.ThrowIfCancellationRequested();
                         if (!Guid.TryParseExact(target.ThreadId, "D", out var id) || id == Guid.Empty ||
                             !WindowsDesktop.CanOpenCodexLinks() ||
-                            ShellExecuteW(0, "open", $"codex://threads/{id:D}", null, null, ShowNoActivate) <= 32)
+                            !OpenLink($"codex://threads/{id:D}"))
                             return "Could not open this chat in Codex Desktop.";
                         linked = true;
                         wait = LinkWait;
@@ -308,6 +308,7 @@ public sealed class WindowsCodexReadAloud : ICodexReadAloud
     }
 
     private const int ShowNoActivate = 4;
+    internal static bool OpenLink(string link) => ShellExecuteW(0, "open", link, null, null, ShowNoActivate) > 32;
     [DllImport("user32.dll")] private static extern bool ShowWindowAsync(nint window, int command);
     [DllImport("user32.dll")] private static extern bool SetWindowPos(nint window, nint after, int x, int y, int width, int height, uint flags);
     [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]

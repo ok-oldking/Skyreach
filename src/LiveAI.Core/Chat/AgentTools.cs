@@ -76,6 +76,8 @@ public static class AgentTools
         A project marked inactive has had no work for weeks and may be obsolete. Prefer an active one. Before you send a task to
         an inactive one, ask, unless the user clearly meant exactly that project.
         Prefer the existing chat about the same subject. Use project to start a new chat for a new subject.
+        Always start and continue such chats with send_task, also for a review or when the user wants a fresh chat. Never use the
+        command line for it, such as codex exec or claude -p: the user would not find that chat in the app.
         Write the message: call read_chat first and write in the language that chat uses. For a new chat, use the language of
         the project's other chats. The other agent sees only your message, not this chat or its pictures. Give the goal, the
         facts it needs, the limits the user set and how to tell that it is done. Keep names, paths and error texts exact.

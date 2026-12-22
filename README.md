@@ -316,6 +316,10 @@ unless you name another folder.
   say so themselves. Codex does not, so LiveAI assumes it after 30 seconds without progress, which a long command can also
   cause. A task that LiveAI runs itself
   cannot ask, so an action that needs you is refused.
+- **New Codex chats stay in the sidebar of Codex Desktop**, under their project, and you can go on there. If Desktop is open,
+  it runs the new chat in the background, without switching to it. It then asks you for approvals, and only you can stop the
+  task there. If Desktop is closed or older than version 26.1215, LiveAI runs the task, and Desktop shows the chat after its next start. In
+  a project that Desktop has not loaded yet, the chat is under **Recents** until then.
 - **Claude Code.** LiveAI continues a closed chat itself. If the chat is open in Claude, it gets the message there and
   LiveAI reads the answer. A chat that skips permission checks takes no such messages while it is open, and LiveAI runs
   it in auto mode when it is closed. Chats that LiveAI starts do not appear in the sidebar of Claude Desktop. Continue
