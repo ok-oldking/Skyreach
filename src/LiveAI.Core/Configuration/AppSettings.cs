@@ -43,9 +43,9 @@ public sealed class AppSettings
     /// <summary>Commands that need approval in LiveAI's chats: "review" by Codex, "ask" the user, or "all" for full access.</summary>
     public string Approvals { get; set; } = "review";
     /// <summary>LiveAI's chats may see and operate every window, without asking.</summary>
-    public bool PcControl { get; set; }
-    /// <summary>LiveAI's chats may read the user's other Codex chats and send them tasks.</summary>
-    public bool AgentTasks { get; set; }
+    public bool PcControl { get; set; } = true;
+    /// <summary>LiveAI's chats may read other Codex, Claude Code and Antigravity chats and send them tasks.</summary>
+    public bool AgentTasks { get; set; } = true;
     public string[] LearnedPreferences { get; set; } = [];
     public ReviewedPreference[] ReviewedPreferences { get; set; } = [];
     public string[] PendingPreferences { get; set; } = [];

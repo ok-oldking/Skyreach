@@ -271,8 +271,9 @@ by Desktop may continue with ordinary chat only. Try a fresh LiveAI chat in that
 
 ### Let Codex control this PC
 
-Turn on **Settings → Chat → Let Codex control this PC**. Codex can then see and operate every window from LiveAI's own
-chats, without asking you each time. It is off by default. You do not need ok-use or any other tool. Try “Open Notepad
+**Settings → Chat → Let Codex control this PC** is on by default. If you previously turned it off, it stays off.
+When enabled, Codex can see and operate every window from LiveAI's own chats without asking you each time.
+You do not need ok-use or any other tool. Try “Open Notepad
 and write a shopping list” or “What does the error in this window say?”.
 
 | Tool | What it does |
@@ -299,7 +300,8 @@ it is using. **Stop** ends it, and so does turning the setting off. The setting 
 
 ### Give work to your Codex, Claude Code and Antigravity chats
 
-Turn on **Settings → Chat → Let Codex give work to your other chats**. It is off by default. Then ask in your own words, by
+**Settings → Chat → Let Codex give work to your other chats** is on by default. If you previously turned it off, it stays off.
+With it enabled, ask in your own words, by
 text or voice: “In the website project, fix the login page”, “Ask the bot project which tests fail” or “Create a project
 for a recipe app and set it up”. You do not need the exact name. Say “Claude”, “Codex” or “Antigravity” to choose the app. Otherwise the
 chat that fits decides, and a new chat uses the app that the project used last.
