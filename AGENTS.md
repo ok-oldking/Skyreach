@@ -1,6 +1,6 @@
 # Running LiveAI
 
-The user runs a daily copy of LiveAI from `E:\Apps\LiveAI-Daily`, with the settings and logs in `%APPDATA%\LiveAI`.
+The daily shortcut starts `E:\Apps\LiveAI-Daily\app\LiveAI.exe` with the default settings and log directory.
 Do not stop, restart, replace or refresh it unless the user asks. Builds and tests in this repository do
 not need it closed. Finishing a job does not include refreshing it. See `tools/daily-copy.md`.
 
@@ -9,7 +9,21 @@ The user authorizes stopping a development LiveAI without asking, when a build o
 the path cannot be read, the process probably runs as administrator. Read it with an elevated tool such as ok-use, or
 leave the process alone. Never stop Codex Desktop or other programs.
 
-## Checking the running app
+## Investigating a problem in the user's running copy
+
+Check the running process and logs before rebuilding or restarting. Use ok-use on the Windows host for Claude Desktop
+because its private copy of `%APPDATA%\LiveAI` can be stale. Reading logs does not require stopping LiveAI.
+
+1. Check each `LiveAI.exe` path, PID, start time and any `--config-dir` with `Get-CimInstance Win32_Process`.
+   For the daily build, read `BUILD.txt` beside the executable. For other builds, check the adjacent
+   `LiveAI.dll` file's `VersionInfo.ProductVersion`. The build may include local edits or come from an older commit.
+2. Without `--config-dir`, including older Debug launches, use `%APPDATA%\LiveAI\logs\liveai-yyyyMMdd.log`.
+   With that option, use `<config-dir>\logs`. The current `tools/run-dev.ps1` uses `.cache\dev-config\logs`.
+3. Pick the local date of the incident (seven days retained). Match the `==== LiveAI ... pid <PID> ====` header
+   and timestamps to the relevant run. Multiple runs can share a file. Read only the relevant interval and
+   report the build, file and time range. If the problem predates a restart, check the earlier run.
+
+## Checking the development copy
 
 1. Stop the development copy, if one runs, as described above.
 2. Run `dotnet build src/LiveAI.App`.
