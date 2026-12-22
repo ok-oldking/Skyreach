@@ -134,6 +134,15 @@ public sealed partial class OverlayViewModel
 
     private void StartFreeMic()
     {
+        if (ScreenshotSource is { } shown && Settings.CaptureSource.Length > 0 && shown.Key != Settings.CaptureSource)
+        {
+            // The chosen window is not open, and the picker shows a screen instead. Nobody chose to share that.
+            // The saved choice stays for the next start.
+            _restoringSource = true;
+            SelectedCaptureSource = CaptureSources[0];
+            _restoringSource = false;
+            Log.Info("Free mic starts without screenshots, because the chosen source is not open");
+        }
         FreeMicOn = true;
         _freeMicAway = false;
         _lastFreeTurn = DateTime.UtcNow;
@@ -256,7 +265,7 @@ public sealed partial class OverlayViewModel
         {
             // Half a question is not sent, but it is not thrown away either.
             StopFreeMic("Free mic stopped after a minute of speech. Check the message, then send it.");
-            if (said.OggOpus != null) PendingAudio ??= said.OggOpus;
+            if (said.OggOpus != null) _ = KeepRecordingAsync(said.OggOpus);
             else ComposerText = (ComposerText + " " + said.Text).Trim();
             return;
         }
@@ -269,6 +278,22 @@ public sealed partial class OverlayViewModel
             return;
         }
         _ = SendFreeTurnsAsync();
+    }
+
+    /// <summary>Add speech to the draft, after a recording that already waits there.</summary>
+    private async Task KeepRecordingAsync(byte[] audio)
+    {
+        var session = Session?.Id;
+        while (PendingAudio is { } waiting)
+        {
+            var both = await Task.Run(() => VoiceCaption.Join(waiting, audio));
+            if (Session?.Id != session) return;
+            if (PendingAudio != waiting) continue; // Sent or removed meanwhile.
+            if (both == null) ShowError("Could not keep the last minute of speech, because another recording is waiting to be sent.", 8_000);
+            else PendingAudio = both;
+            return;
+        }
+        PendingAudio = audio;
     }
 
     private void RestoreVolume()
@@ -318,8 +343,9 @@ public sealed partial class OverlayViewModel
             _steeredFrom = null;
             while (History.Count > before.HistoryCount) History.RemoveAt(History.Count - 1);
             LocalCaption = null;
-            _typedWithAudio = null;
             Prompt = before.Prompt;
+            LocalCaption = before.Caption;
+            _typedWithAudio = before.TypedWithAudio;
             PromptPictures = before.Pictures;
             ReplyText = before.Text;
             ReplyHtml = before.Html;

@@ -12,6 +12,15 @@ public class LocalSpeechTests
     private static readonly string Cache = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", ".cache"));
 
     [Fact]
+    public void TwoWaitingRecordingsBecomeOne()
+    {
+        static byte[] Tone(int seconds) => VoiceMessage.Encode(Enumerable.Range(0, seconds * 16_000).Select(n => 0.25f * MathF.Sin(0.15f * n)).ToArray())!;
+        var both = VoiceCaption.Join(Tone(1), Tone(2))!;
+        Assert.InRange(new VoiceCaption(both, "").Decode(CancellationToken.None).Length / 16_000d, 3.3, 3.8);
+        Assert.Null(VoiceCaption.Join(Tone(1), [1, 2, 3]));
+    }
+
+    [Fact]
     public void DirectAudioIsDefaultAndSherpaChoiceSurvivesReload()
     {
         var path = Path.GetTempFileName();

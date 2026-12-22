@@ -1053,7 +1053,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         && (HasRecording || !string.IsNullOrWhiteSpace(ComposerText));
 
     private async Task SendAsync(string text, bool fromDictation, byte[]? takenScreenshot = null, byte[]? audio = null,
-        bool freeMic = false)
+        bool freeMic = false, bool keepDraft = false)
     {
         text = text.Trim();
         if (Session is not { } tab) { ShowError("Wait for the chat to be ready"); return; }
@@ -1085,7 +1085,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         var request = new ChatRequest(tab.Id, text, pictures, audio, freeMic);
         ForgetAddedScreenshots();
         if (!fromDictation) PendingAudio = null;
-        if (!fromDictation || audio == null) ComposerText = "";
+        if (!keepDraft && (!fromDictation || audio == null)) ComposerText = "";
         StopPlayback(announce: false);
         if (IsReplyPending && fromDictation && !_stopping && _host.Chat is CodexAppServerBackend codex)
         {
@@ -1106,6 +1106,8 @@ public sealed partial class OverlayViewModel : ObservableObject
         CompanionOpen = false;
         ProactiveChoices = [];
         _asking = false;
+        // Only the picked choice may start proactive mode, not another question asked instead.
+        if (request.Text != _picked) _picked = null;
         InterruptObservation();
         _steeredFrom = null;
         ShowQuestion(request);
@@ -1153,7 +1155,7 @@ public sealed partial class OverlayViewModel : ObservableObject
 
     // Spoken messages that could not join the running task. They are sent after it instead of stopping it.
     private readonly Queue<ChatRequest> _afterReply = new();
-    private sealed record Exchange(int HistoryCount, string Prompt, IReadOnlyList<string> Pictures, string Text, string Html);
+    private sealed record Exchange(int HistoryCount, string Prompt, string? Caption, string? TypedWithAudio, IReadOnlyList<string> Pictures, string Text, string Html);
     // What was on the screen before the last added message, in case Codex ignores that message.
     private Exchange? _steeredFrom;
 
@@ -1168,7 +1170,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         if (_stopping && !added) KeepAsDraft(request);
         else if (added && !_stopping)
         {
-            _steeredFrom = new Exchange(History.Count, DisplayPrompt, PromptPictures, ReplyText, ReplyHtml);
+            _steeredFrom = new Exchange(History.Count, Prompt, LocalCaption, _typedWithAudio, PromptPictures, ReplyText, ReplyHtml);
             ShowQuestion(request);
             if (IsReplyPending) ReplyActivity = T("Added to the current task…");
             CaptionQuestion(request);
@@ -1265,7 +1267,8 @@ public sealed partial class OverlayViewModel : ObservableObject
     private void KeepAsDraft(ChatRequest pending)
     {
         if (Settings.SttBackend == "codex") PendingAudio ??= pending.OggOpus;
-        if (pending.Text.Length > 0) ComposerText = pending.Text;
+        // The user may have typed something else meanwhile.
+        if (pending.Text.Length > 0 && pending.Text != ComposerText) ComposerText = (ComposerText + " " + pending.Text).Trim();
         if (pending.Pictures.Count == 0 || HasAddedScreenshots(pending.SessionId)) return;
         _addedScreenshotTabId = pending.SessionId;
         _addedPictures.AddRange(pending.Pictures);

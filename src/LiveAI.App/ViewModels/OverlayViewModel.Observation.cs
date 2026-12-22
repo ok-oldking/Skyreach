@@ -33,6 +33,8 @@ public sealed partial class OverlayViewModel
     // Codex may try to start before the user has picked. Its focus is kept in case it offers no choices.
     private string _earlyFocus = "";
     private bool _awaitingPick;
+    // The choice the user clicked, until its reply is done.
+    private string? _picked;
     private DateTime _lastHint;
 
     [ObservableProperty] private bool _companionOpen;
@@ -158,11 +160,10 @@ public sealed partial class OverlayViewModel
         _asking = IsReplyPending;
     }
 
+    /// <summary>Leaves the message box alone. The user can type in it while this is being sent.</summary>
     internal async Task SendKeepingDraftAsync(string text, byte[]? screenshot = null, byte[]? audio = null, bool freeMic = false)
     {
-        var draft = ComposerText;
-        await SendAsync(text, fromDictation: true, screenshot ?? [], audio, freeMic);
-        ComposerText = draft;
+        await SendAsync(text, fromDictation: true, screenshot ?? [], audio, freeMic, keepDraft: true);
     }
 
     private void OfferChoices(string[] choices)
@@ -173,6 +174,7 @@ public sealed partial class OverlayViewModel
         ProactiveChoices = choices.Select((choice, i) => new ProactiveChoice($"{i + 1}. {choice}", new RelayCommand(() =>
         {
             ProactiveChoices = [];
+            _picked = choice.Trim();
             _ = SendKeepingDraftAsync(choice);
         }))).ToArray();
         var shown = ProactiveChoices;
@@ -187,19 +189,23 @@ public sealed partial class OverlayViewModel
         ProactiveChoices = [];
         _offer = null;
         _asking = _awaitingPick = false;
+        _picked = null;
         _earlyFocus = "";
         _announceUntil = default;
     }
 
-    /// <summary>The user pressed the key, so the mode comes on even when Codex forgets to start it.</summary>
+    /// <summary>
+    /// The user pressed the key or clicked a choice, so the mode comes on even when Codex forgets to start it.
+    /// Codex decides whether any other message is an answer.
+    /// </summary>
     private void FinishAsking(bool asked, bool success)
     {
         if (Watching || !success) return;
         if (asked) StartProactive(_earlyFocus);
-        else if (_awaitingPick && ProactiveChoices.Count == 0)
+        else if (_picked is { } choice)
         {
-            Log.Info("Proactive mode starts from the user's own answer.");
-            StartProactive(T("The user answered: {0}", Prompt.Length <= 400 ? Prompt : Prompt[..400]));
+            Log.Info("Proactive mode starts from the user's choice.");
+            StartProactive(T("The user answered: {0}", choice.Length <= 400 ? choice : choice[..400]));
         }
     }
 

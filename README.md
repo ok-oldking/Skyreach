@@ -128,7 +128,8 @@ LiveAI leaves browser profiles untouched.
 Just speak: there is no key to hold. Each time you pause for about a second and a half, LiveAI sends what you said
 with a screenshot from the source selected in the overlay, taken when you started speaking. Free mic is on by
 default. Press **Scroll Lock**, or click the **sound wave** beside the microphone button, to turn it off or on.
-LiveAI remembers your choice. **No screenshot** is respected. Speak while a reply is read aloud to stop it. What you say
+LiveAI remembers your choice. **No screenshot** is respected. If the selected window is not open when free mic starts,
+LiveAI switches to **No screenshot** instead of sharing a screen. Speak while a reply is read aloud to stop it. What you say
 then joins the task Codex is working on, without stopping it. If the task cannot take it, because Codex Desktop runs
 it, your message is sent after the reply. Only **Stop** and a typed message end a task.
 

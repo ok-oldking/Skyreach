@@ -62,8 +62,23 @@ public sealed class WindowsDesktop : IDesktopIntegration
         Native.SetWindowLongPtr(window, Native.GWL_EXSTYLE, (nint)style);
     }
 
-    public void ExcludeFromCapture(nint window, bool enabled) =>
-        Native.SetWindowDisplayAffinity(window, enabled ? Native.WDA_EXCLUDEFROMCAPTURE : Native.WDA_NONE);
+    // Captures can overlap. The window shows up again after the last one.
+    private static readonly Dictionary<nint, int> Excluded = [];
+
+    public void ExcludeFromCapture(nint window, bool enabled) => Exclude(window, enabled);
+
+    internal static void Exclude(nint window, bool enabled)
+    {
+        lock (Excluded)
+        {
+            var before = Excluded.GetValueOrDefault(window);
+            var after = Math.Max(0, before + (enabled ? 1 : -1));
+            if (after == 0) Excluded.Remove(window);
+            else Excluded[window] = after;
+            if ((before == 0) != (after == 0))
+                Native.SetWindowDisplayAffinity(window, after > 0 ? Native.WDA_EXCLUDEFROMCAPTURE : Native.WDA_NONE);
+        }
+    }
 
     public bool IsElevated { get; } = new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator);
 

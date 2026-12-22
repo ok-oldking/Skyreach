@@ -43,6 +43,23 @@ public sealed class VoiceCaption(byte[] oggOpus, string typedText)
         }
     }
 
+    /// <summary>One recording with both, half a second apart. Null if one cannot be read or both are too long.</summary>
+    public static byte[]? Join(byte[] first, byte[] second)
+    {
+        try
+        {
+            var before = new VoiceCaption(first, "").Decode(CancellationToken.None);
+            var after = new VoiceCaption(second, "").Decode(CancellationToken.None);
+            if (before.Length == 0 || after.Length == 0 || before.Length + after.Length + Rate / 2 > Rate * MaxSeconds) return null;
+            return VoiceMessage.Encode([.. before, .. new float[Rate / 2], .. after]);
+        }
+        catch (Exception error)
+        {
+            Log.Warning($"Could not join two recordings ({error.GetType().Name}).");
+            return null;
+        }
+    }
+
     internal float[] Decode(CancellationToken cancel)
     {
         if (!oggOpus.AsSpan().StartsWith("OggS"u8) || oggOpus.AsSpan().IndexOf("OpusHead"u8) < 0) return [];

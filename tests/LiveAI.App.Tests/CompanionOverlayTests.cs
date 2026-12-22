@@ -492,6 +492,13 @@ public class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) : IClass
         vm.OnResponseFinished(true, "");
         Assert.Contains("Two", State().Str("focus"));
         vm.StopWatching();
+        // Another question instead of a choice starts nothing, unless Codex takes it as an answer.
+        await vm.AskProactiveAsync();
+        Ask(CodexPresentation.ChoicesTool, "One\nTwo");
+        vm.OnResponseFinished(true, "");
+        await vm.SendKeepingDraftAsync("What is the capital of France?");
+        vm.OnResponseFinished(true, "");
+        Assert.False(vm.Watching);
         // "Never mind" is an answer too.
         await vm.AskProactiveAsync();
         Ask(CodexPresentation.ChoicesTool, "One\nTwo");
@@ -698,6 +705,40 @@ public class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) : IClass
         Assert.True(vm.StatusIsError);
         Assert.Null(fixture.Shot);
         Assert.Equal("", vm.Prompt);
+    });
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public Task FreeMicSharesNoScreenWhenTheChosenWindowIsNotOpen(bool atStart) => Run(async (host, vm, fixture) =>
+    {
+        fixture.Screen = new CaptureSource("display:1", CaptureKind.Display, "Whole screen", 2);
+        vm.SelectedCaptureSource = null;
+        host.Store.Update(s => s.CaptureSource = "window:game.exe|Game");
+        vm.RefreshCaptureSources();
+        Assert.Equal("display:1", vm.SelectedCaptureSource!.Key);
+        if (atStart) vm.StartSavedFreeMic();
+        else vm.ToggleFreeMicCommand.Execute(null);
+        var microphone = (SyntheticMicrophone)host.Platform.Microphone;
+        await Until(() => microphone.Samples != null);
+        microphone.Speak(1);
+        microphone.Pause();
+        await Until(() => vm.Prompt.Length > 0);
+        Assert.Null(fixture.Shot);
+        Assert.Empty(vm.PromptPictures);
+        Assert.Equal("window:game.exe|Game", host.Settings.CaptureSource);
+    });
+
+    [Fact]
+    public Task TextTypedWhileASpokenMessageIsSentStays() => Run(async (_, vm, _) =>
+    {
+        vm.ComposerText = "Old draft";
+        await vm.SendKeepingDraftAsync("Spoken");
+        Assert.Equal("Old draft", vm.ComposerText);
+        vm.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(vm.Prompt)) vm.ComposerText = "Typed meanwhile"; };
+        vm.IsReplyPending = false;
+        await vm.SendKeepingDraftAsync("Spoken again");
+        Assert.Equal("Typed meanwhile", vm.ComposerText);
     });
 
     [Fact]
