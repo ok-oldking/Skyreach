@@ -9,7 +9,7 @@ namespace LiveAI.Core.Chat.Antigravity;
 /// Antigravity takes messages only from a sidecar, a small program that it starts itself. LiveAI adds one, turns it on
 /// together with its setting, and exchanges files with it. See bridge.ps1.
 /// </summary>
-internal sealed class AntigravityBridge(string config)
+internal sealed class AntigravityBridge(string config, bool owns = true)
 {
     internal const string NoAnswer = "Antigravity did not take the message. Open Antigravity and send the task again.";
     internal const string Unsure = "Antigravity did not confirm the message. Look into the chat before you send the task again.";
@@ -52,8 +52,10 @@ internal sealed class AntigravityBridge(string config)
                 Directory.CreateDirectory(Jobs);
                 if (Write(Script, Embedded()) | Write("sidecar.json", Manifest()) && Enabled(false)) await Task.Delay(StopsWithin);
             }
-            if (Enabled(on)) Log.Info($"Antigravity sidecar {(on ? "on" : "off")}");
-            _on = on;
+            var changed = Enabled(on);
+            if (changed) Log.Info($"Antigravity sidecar {(on ? "on" : "off")}");
+            // All copies of LiveAI share this switch. One with separate settings leaves it on for the others if it was on before.
+            _on = on && (_on || changed || owns);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException)
         {

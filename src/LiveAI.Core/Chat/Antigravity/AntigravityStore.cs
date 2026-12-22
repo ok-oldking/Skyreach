@@ -15,7 +15,9 @@ internal sealed class AntigravityStore(string root)
     /// <param name="Over">The next turn has started, so this one changes no more.</param>
     internal sealed record Progress(long? Arrived, bool Ended, bool Stopped, bool WaitsForUser, string Answer, string Message, bool Over = false);
 
-    public static AntigravityStore Local() => new(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gemini"));
+    /// <summary>Tests replace it to stay out of the user's Antigravity.</summary>
+    internal static string LocalFolder { get; set; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gemini");
+    public static AntigravityStore Local() => new(LocalFolder);
 
     public string Config => Path.Combine(root, "config");
     private string Data => Path.Combine(root, "antigravity");

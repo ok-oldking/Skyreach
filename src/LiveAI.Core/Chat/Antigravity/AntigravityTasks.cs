@@ -26,7 +26,7 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityBridge
     public static AntigravityTasks Local()
     {
         var store = AntigravityStore.Local();
-        return new(store, new AntigravityBridge(store.Config));
+        return new(store, new AntigravityBridge(store.Config, owns: AppPaths.ConfigDirectory == AppPaths.DefaultConfigDirectory(AppPaths.AppFolderName)));
     }
 
     public string App => AntigravityStore.App;

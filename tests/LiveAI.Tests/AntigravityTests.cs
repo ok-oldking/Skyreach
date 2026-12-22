@@ -398,6 +398,11 @@ public sealed class AntigravityTests : IDisposable
         var sidecar = Path.Combine(_config, "sidecars", "liveai");
         Assert.Contains("agentapi", File.ReadAllText(Path.Combine(sidecar, "bridge.ps1")));
         Assert.Equal("bridge.ps1", JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(Path.Combine(sidecar, "sidecar.json"))).Items("args").Last().GetString());
+        // Neither does a copy with separate settings that found it on.
+        var copy = new AntigravityBridge(_config, owns: false);
+        await copy.SwitchAsync(true);
+        await copy.SwitchAsync(false);
+        Assert.True(JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(file)).Prop("sidecars").Prop("liveai").Bool("enabled"));
         await bridge.SwitchAsync(false);
         Assert.False(JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(file)).Prop("sidecars").Prop("liveai").Bool("enabled"));
     }

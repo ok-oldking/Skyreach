@@ -11,6 +11,10 @@ internal static class TestSetup
     internal static void UseTemporaryConfigFolder()
     {
         if (!Environment.GetEnvironmentVariables().Keys.Cast<string>().Any(name => name.StartsWith("LIVEAI_TEST_", StringComparison.OrdinalIgnoreCase)))
+        {
             AppPaths.ConfigDirectory = Path.Combine(Path.GetTempPath(), "liveai-app-tests");
+            // Switching agent tasks in a test would switch the user's sidecar.
+            LiveAI.Core.Chat.Antigravity.AntigravityStore.LocalFolder = Path.Combine(AppPaths.ConfigDirectory, "no-antigravity");
+        }
     }
 }
