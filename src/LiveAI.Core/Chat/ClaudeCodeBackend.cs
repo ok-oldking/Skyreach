@@ -156,8 +156,7 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelPicker
         try
         {
             var chats = List().Where(s => project == null || SameFolder(project, s.Project))
-                .Select(s => new RecentChat(s.Title, s.Id, s.Id == _conversation,
-                    $"Claude Code · {s.Project.Name}", Scope: s.Project)).ToList();
+                .Select(s => new RecentChat(s.Title, s.Id, s.Id == _conversation)).ToList();
             RecentChatsLoaded?.Invoke(sessionId, chats, chats.Count == 0 ? "No recent chats" : "");
         }
         catch (Exception e) { RecentChatsLoaded?.Invoke(sessionId, [], ErrorText(e)); }

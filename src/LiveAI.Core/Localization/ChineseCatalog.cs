@@ -110,6 +110,7 @@ public static class ChineseCatalog
         ["Start a new chat"] = "开始新对话",
         ["Connecting to Codex…"] = "正在连接 Codex…",
         ["Codex could not open the local project."] = "Codex 无法打开本地项目。",
+        ["This chat is not in LiveAI's project."] = "此对话不在 LiveAI 的项目中。",
 
         ["Finish the current Codex reply first."] = "请等待 Codex 完成当前回复。",
         ["Could not reach the Codex app server."] = "无法连接 Codex app server。",

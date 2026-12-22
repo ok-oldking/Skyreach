@@ -349,7 +349,7 @@
                           SelectedItem="{Binding ToolTarget}" PlaceholderText="{l:Tr 'No destination'}">
                   <ComboBox.ItemTemplate>
                     <DataTemplate x:DataType="chat:RecentChat">
-                      <TextBlock Text="{Binding DisplayTitle}" TextTrimming="CharacterEllipsis" MaxWidth="260" />
+                      <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" MaxWidth="260" />
                     </DataTemplate>
                   </ComboBox.ItemTemplate>
                 </ComboBox>

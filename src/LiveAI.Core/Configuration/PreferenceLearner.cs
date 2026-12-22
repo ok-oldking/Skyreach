@@ -74,7 +74,7 @@ public sealed class PreferenceLearner(SettingsStore store)
     public void Observe(ChatSession session, string message)
     {
         var settings = store.Settings;
-        if (!settings.LearnPreferences || !session.IsManaged || string.IsNullOrWhiteSpace(settings.BasePrompt)) return;
+        if (!settings.LearnPreferences || string.IsNullOrWhiteSpace(settings.BasePrompt)) return;
 
         var text = message.Trim();
         var previous = session.Id == _lastSession ? _lastTopic : null;

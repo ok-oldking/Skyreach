@@ -124,7 +124,7 @@ public sealed class AppSettings
         WindowsVoiceId ??= "";
         if (KokoroSpeaker < 0 || KokoroSpeaker >= Voice.KokoroSpeech.SpeakerCount) KokoroSpeaker = 0;
         // A stored Codex thread was inactive if the user last chose a different provider.
-        // Start those upgrades in a managed draft. The previous thread stays in Recent chats.
+        // Start those upgrades in an empty draft.
         if (DefaultProvider is not (Chat.CodexAppServerBackend.Id or "codex-desktop")) CodexChat = "";
         DefaultProvider = Chat.CodexAppServerBackend.Id;
         CodexChat ??= "";

@@ -112,10 +112,10 @@ public sealed class AppHost : IAsyncDisposable
     public CodexMcpHost? Tools { get; private set; }
     public event Action? Closing;
 
-    public CodexMcpHost CreateTools(Func<string, System.Text.Json.JsonElement, CancellationToken, Task<ToolResult>> callback, bool presentation)
+    public CodexMcpHost CreateTools(Func<string, System.Text.Json.JsonElement, CancellationToken, Task<ToolResult>> callback)
     {
         if (_closing || Tools != null) throw new InvalidOperationException();
-        return Tools = new CodexMcpHost(callback, presentation);
+        return Tools = new CodexMcpHost(callback, presentation: true);
     }
 
     public async Task ReleaseToolsAsync()

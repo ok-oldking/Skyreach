@@ -8,7 +8,8 @@ namespace LiveAI.Tests;
 public class CodexAppServerTests
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(6);
-    private const string Folder = @"E:\projects\example";
+    private const string OtherFolder = @"E:\projects\example";
+    private static string Folder => LocalProjects.CodexFolder;
 
     static CodexAppServerTests()
     {
@@ -138,8 +139,9 @@ public class CodexAppServerTests
         Assert.Equal(["user", "assistant"], history.Select(m => m.Role));
         Assert.Equal("Looking now.\n\n**Done**", history[1].Text);
         Assert.Equal("Fix the overlay and more", CodexThreads.Title(thread));
-
-        Assert.Equal("example", CodexThreads.Project(thread)?.Name);
+        Assert.True(CodexThreads.IsManaged(thread));
+        Assert.False(CodexThreads.IsManaged(Json(new { cwd = OtherFolder })));
+        Assert.False(CodexThreads.IsManaged(Json(new { cwd = Path.Combine(OtherFolder, "LiveAI") })));
     }
 
     [Theory]
@@ -244,15 +246,13 @@ public class CodexAppServerTests
         public Task<ToolResult> CallAsync(string tool, JsonElement args, Action<string> acting, CancellationToken token) => throw new NotSupportedException();
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task ControllingThePcFollowsTheSettingAndReplacesOtherTools(bool managed)
+    [Fact]
+    public async Task ControllingThePcFollowsTheSettingAndReplacesOtherTools()
     {
         string? client = null;
         var server = new Server((method, data) => method switch
         {
-            "thread/read" => new { thread = new { id = "t1", cwd = managed ? LocalProjects.CodexFolder : Folder, turns = client == null ? [] : new[] { Turn("completed", "Hi", client, "Done") } } },
+            "thread/read" => new { thread = new { id = "t1", cwd = Folder, turns = client == null ? [] : new[] { Turn("completed", "Hi", client, "Done") } } },
             "config/read" => new { config = new { mcp_servers = new Dictionary<string, object> { ["ok-use"] = new { command = "python" }, ["other"] = new { command = "x" } } } },
             "thread/queue/add" => Queued(client = data.Str("clientUserMessageId"), data),
             _ => null
@@ -279,12 +279,7 @@ public class CodexAppServerTests
             // Off and on again without a message in between.
             if (toggled) chat.Desktop = null;
             var sent = await SendAsync(allowed);
-            if (managed) Assert.Equal(allowed, chat.OffersDesktop);
-            if (!managed)
-            {
-                Assert.Equal(JsonValueKind.Undefined, sent.ValueKind);
-                continue;
-            }
+            Assert.Equal(allowed, chat.OffersDesktop);
             var servers = sent.Prop("config").Prop("mcp_servers");
             Assert.Equal(allowed, servers.Prop("liveai").Items("enabled_tools").Any(t => t.GetString() == "control_window"));
             Assert.Equal(allowed ? ["liveai", "ok-use"] : new[] { "liveai" }, servers.EnumerateObject().Select(s => s.Name).Order());
@@ -294,18 +289,17 @@ public class CodexAppServerTests
     }
 
     [Theory]
-    [InlineData(true, false, true)]
-    [InlineData(true, false, false)]
-    [InlineData(true, true, false)]
-    [InlineData(false, false, false)]
-    public async Task OnlyManagedTurnsAttachAutomaticOutputAndOrdinaryChatSurvivesRefusal(bool managed, bool refused, bool audio)
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    public async Task TurnsAttachAutomaticOutputAndOrdinaryChatSurvivesRefusal(bool refused, bool audio)
     {
         Server? server = null;
         server = new Server((method, data) =>
         {
             switch (method)
             {
-                case "thread/read": return new { thread = new { id = "t1", cwd = managed ? LocalProjects.CodexFolder : Folder } };
+                case "thread/read": return new { thread = new { id = "t1", cwd = Folder } };
                 case "model/list": return new { data = new[] { new { id = "gpt-test", isDefault = true, inputModalities = new[] { "audio" } } } };
                 case "thread/resume" when refused && data.Prop("config").TryGetProperty("mcp_servers", out _):
                     throw new CodexAppServerException("Unsupported", refused: true);
@@ -323,7 +317,7 @@ public class CodexAppServerTests
                         server.Notify("item/agentMessage/delta", new { threadId = "t1", turnId = "mine", itemId = id, delta = early });
                         Item(new { type = "agentMessage", id, phase = "commentary", text = early });
                     }
-                    if (managed && !refused)
+                    if (!refused)
                     {
                         Item(PresentationTests.Output("other", "speak", "Wrong turn"), "old");
                         Item(PresentationTests.Output("old-voice", "show_transcript", "Wrong turn"), "old");
@@ -367,25 +361,17 @@ public class CodexAppServerTests
         chat.RequestSend(new(session.Id, "Test", [], audio ? [1, 2, 3] : null));
         Assert.True(await done.Task.WaitAsync(Timeout));
         Assert.Single(server.Calls, c => c.Method == "thread/queue/add");
-        // Only LiveAI's own chats get its approval setting, before the task runs.
+        // The approval setting applies before the task runs.
         var reviewers = server.Calls.TakeWhile(c => c.Method != "thread/queue/start").Where(c => c.Method == "thread/settings/update");
-        if (managed)
-        {
-            var change = Assert.Single(reviewers).Params;
-            Assert.Equal(audio ? ("", "never", "dangerFullAccess") : ("auto_review", "", ""),
-                (change.Str("approvalsReviewer"), change.Str("approvalPolicy"), change.Prop("sandboxPolicy").Str("type")));
-        }
-        else Assert.DoesNotContain(server.Calls, c => c.Method == "thread/settings/update");
+        var change = Assert.Single(reviewers).Params;
+        Assert.Equal(audio ? ("", "never", "dangerFullAccess") : ("auto_review", "", ""),
+            (change.Str("approvalsReviewer"), change.Str("approvalPolicy"), change.Prop("sandboxPolicy").Str("type")));
         var configured = server.Calls.Where(c => c.Params.Prop("config").Prop("mcp_servers").ValueKind == JsonValueKind.Object);
-        if (managed)
-        {
-            var setup = Assert.Single(configured).Params;
-            Assert.Contains("display_message", setup.Str("developerInstructions"));
-            Assert.Contains("show_transcript", setup.Str("developerInstructions"));
-            Assert.Equal(11, setup.Prop("config").Prop("mcp_servers").Prop("liveai").Items("enabled_tools").Count());
-        }
-        else Assert.Empty(configured);
-        var output = managed && !refused;
+        var setup = Assert.Single(configured).Params;
+        Assert.Contains("display_message", setup.Str("developerInstructions"));
+        Assert.Contains("show_transcript", setup.Str("developerInstructions"));
+        Assert.Equal(11, setup.Prop("config").Prop("mcp_servers").Prop("liveai").Items("enabled_tools").Count());
+        var output = !refused;
         if (audio) Assert.Equal((session.Id, "My question.\nTest"), Assert.Single(prompts));
         else Assert.Empty(prompts);
         Assert.Contains(output ? "<strong>Full answer</strong>" : "Plain reply.", display);
@@ -421,7 +407,7 @@ public class CodexAppServerTests
         });
         var (chat, session) = await ConnectAsync(server, "t1");
         Assert.Equal("Example chat", session.Title);
-        Assert.Equal("example", session.Project?.Name);
+        Assert.Equal(chat.LiveAIProject(), session.Project);
 
         var sent = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -737,10 +723,9 @@ public class CodexAppServerTests
     }
 
     [Theory]
-    [InlineData(true, false)]
-    [InlineData(false, false)]
-    [InlineData(true, true)]
-    public async Task RunsTheMessageWhenNoAppPicksItUp(bool alreadyLoaded, bool managed)
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RunsTheMessageWhenNoAppPicksItUp(bool alreadyLoaded)
     {
         Server? server = null;
         server = new Server((method, data) =>
@@ -748,7 +733,7 @@ public class CodexAppServerTests
             switch (method)
             {
                 case "thread/list": return new { data = new[] { Thread([]) } };
-                case "thread/read": return new { thread = new { id = "t1", cwd = managed ? LocalProjects.CodexFolder : Folder } };
+                case "thread/read": return new { thread = new { id = "t1", cwd = Folder } };
                 case "thread/loaded/list": return new { data = alreadyLoaded ? new[] { "t1" } : Array.Empty<string>() };
                 case "thread/turns/list": return new { data = Array.Empty<object>() };
                 case "thread/queue/add": return Queued(data.Str("clientUserMessageId"), data);
@@ -767,7 +752,6 @@ public class CodexAppServerTests
             }
         });
         var (chat, session) = await ConnectAsync(server, "t1");
-        Assert.Equal(managed, session.IsManaged);
         chat.OpeningPrompt = "Updated instructions";
         var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var reply = "";
@@ -779,8 +763,7 @@ public class CodexAppServerTests
         Assert.Equal("Hello", reply);
         var resume = Assert.Single(server.Calls, c => c.Method == "thread/resume").Params;
         AssertLocalMemory(resume);
-        if (managed) Assert.Equal("Updated instructions", resume.Str("developerInstructions"));
-        else Assert.False(resume.TryGetProperty("developerInstructions", out _));
+        Assert.Equal("Updated instructions", resume.Str("developerInstructions"));
         var polls = server.Calls.Count(c => c.Method == "thread/turns/list" && c.Params.Str("itemsView") == "notLoaded");
         if (alreadyLoaded) Assert.Equal(2, polls); // Baseline and first queue check, no pickup delay.
         else Assert.True(polls > 2);
@@ -1220,8 +1203,6 @@ public class CodexAppServerTests
         Assert.Equal("LiveAI (Auto-managed)", update.Str("name"));
         Assert.Equal("desktop", update.Str("projectId"));
         Assert.False(server.Called("project/create"));
-        Assert.Equal(local, CodexThreads.Project(Json(new { cwd = local.Id })));
-        Assert.Equal("LiveAI", CodexThreads.Project(Json(new { cwd = Path.Combine(Folder, "LiveAI") }))!.Name);
     }
 
     [Fact]
@@ -1235,7 +1216,7 @@ public class CodexAppServerTests
             {
                 data = new object[]
                 {
-                    new { id = "other", name, roots = new[] { new { path = Folder } } },
+                    new { id = "other", name, roots = new[] { new { path = OtherFolder } } },
                     new { id = "cloud", name, roots = new[] { new { path = folder } },
                         metadata = new Dictionary<string, string> { ["codex.chatGptBacking"] = "linked" } },
                     new { id = "managed", name, roots = new[] { new { path = folder } }, metadata = new { source = "liveai" } }
@@ -1279,7 +1260,6 @@ public class CodexAppServerTests
         chat.OpenChat(chat.ProviderId);
         var first = await changes.Reader.ReadAsync().AsTask().WaitAsync(Timeout);
         Assert.Equal(initial.Project, first.Project);
-        Assert.True(first.IsManaged);
         Assert.True(Directory.Exists(first.Project!.Id));
         chat.OpeningPrompt = "Give two hints.";
         chat.OpenChat(chat.ProviderId);
@@ -1403,11 +1383,12 @@ public class CodexAppServerTests
     }
 
     [Fact]
-    public async Task RecentChatsSpanWorkspacesButNewChatsAlwaysUseLiveAI()
+    public async Task RecentChatsOnlyListAndOpenLiveAIsOwnProject()
     {
-        var server = new Server((method, _) => method switch
+        var server = new Server((method, data) => method switch
         {
-            "thread/list" => new { data = new object[] { Thread([]), new { id = "t2", name = "Managed", cwd = LocalProjects.CodexFolder } } },
+            "thread/list" => new { data = new object[] { new { id = "t2", name = "Other", cwd = OtherFolder }, new { id = "t3", name = "Unknown" }, Thread([]) } },
+            "thread/read" when data.Str("threadId") == "t2" => new { thread = new { id = "t2", name = "Other", cwd = OtherFolder } },
             "thread/read" => new { thread = Thread([Turn("completed", "Earlier", null, "Answer")]) },
             _ => null
         });
@@ -1417,21 +1398,21 @@ public class CodexAppServerTests
         chat.RecentChatsLoaded += (_, list, _) => loaded.TrySetResult(list);
         chat.RequestRecentChats(draft.Id);
         var recent = await loaded.Task.WaitAsync(Timeout);
-        Assert.False(Assert.Single(server.Calls, c => c.Method == "thread/list").Params.TryGetProperty("cwd", out _));
-        Assert.Equal(2, recent.Count);
-        Assert.Contains("example", recent[0].DisplayTitle);
-        Assert.Contains(ChatProject.ManagedName, recent[1].DisplayTitle);
+        Assert.Equal(LocalProjects.CodexFolder, Assert.Single(server.Calls, c => c.Method == "thread/list").Params.Str("cwd"));
+        Assert.Equal(new RecentChat("Example chat", "t1", false), Assert.Single(recent));
 
         var changes = System.Threading.Channels.Channel.CreateUnbounded<ChatSession>();
         chat.SessionChanged += session => { if (session != null) changes.Writer.TryWrite(session); };
+        var refused = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        chat.OpeningFailed += error => refused.TrySetResult(error);
+        chat.OpenRecentChat(draft.Id, new RecentChat("Other", "t2", false));
+        Assert.Contains("LiveAI's project", await refused.Task.WaitAsync(Timeout));
         chat.OpenRecentChat(draft.Id, recent[0]);
         var previous = await changes.Reader.ReadAsync().AsTask().WaitAsync(Timeout);
-        Assert.False(previous.IsManaged);
         Assert.Equal("Answer", previous.History!.Last().Text);
 
         chat.OpenChat(chat.ProviderId);
         var fresh = await changes.Reader.ReadAsync().AsTask().WaitAsync(Timeout);
-        Assert.True(fresh.IsManaged);
         Assert.Empty(fresh.History!);
         var start = Assert.Single(server.Calls, c => c.Method == "thread/start").Params;
         Assert.Equal(LocalProjects.CodexFolder, start.Str("cwd"));
@@ -1445,7 +1426,6 @@ public class CodexAppServerTests
         var server = new Server((method, _) => method == "thread/list" ? new { data = new[] { Thread([]) } } : null);
         var (chat, draft) = await ConnectAsync(server, prompt: "Give hints.");
         await using var cleanup = chat;
-        Assert.True(draft.IsManaged);
         Assert.Empty(draft.History!);
         var changes = System.Threading.Channels.Channel.CreateUnbounded<ChatSession?>();
         chat.SessionChanged += session => changes.Writer.TryWrite(session);
@@ -1485,7 +1465,7 @@ public class CodexAppServerTests
             }
         });
         var (chat, session) = await ConnectAsync(server);
-        Assert.True(session.IsManaged);
+        Assert.Equal(chat.LiveAIProject(), session.Project);
 
         var sent = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1504,20 +1484,22 @@ public class CodexAppServerTests
         Assert.Equal("t2", server.Calls.Single(c => c.Method == "thread/queue/add").Params.Str("threadId"));
         Assert.Equal("LiveAI (Auto-managed)", Assert.Single(server.Calls, c => c.Method == "project/create").Params.Str("name"));
         Assert.False(Assert.Single(server.Calls, c => c.Method == "thread/start").Params.TryGetProperty("developerInstructions", out _));
-        Assert.NotEqual(Folder, Assert.Single(server.Calls, c => c.Method == "thread/start").Params.Str("cwd"));
+        Assert.Equal(Folder, Assert.Single(server.Calls, c => c.Method == "thread/start").Params.Str("cwd"));
         await chat.DisposeAsync();
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task ReopensTheLastChatAtStart(bool exists)
+    [InlineData("managed")]
+    [InlineData("elsewhere")]
+    [InlineData("missing")]
+    public async Task ReopensOnlyAManagedChatAtStart(string saved)
     {
+        var exists = saved == "managed";
         var server = new Server((method, data) => method switch
         {
             "thread/list" => new { data = new[] { Thread([]) } },
-            "thread/read" when data.Str("threadId") == "saved" => exists
-                ? new { thread = new { id = "saved", name = "Saved chat", cwd = Folder, turns = new[] { Turn("completed", "Hi", null, "Hello") } } }
+            "thread/read" when data.Str("threadId") == "saved" => saved != "missing"
+                ? new { thread = new { id = "saved", name = "Saved chat", cwd = exists ? Folder : OtherFolder, turns = new[] { Turn("completed", "Hi", null, "Hello") } } }
                 : throw new CodexAppServerException("thread not found: saved", refused: true),
             "thread/read" => new { thread = Thread([]) },
             _ => null
@@ -1531,7 +1513,7 @@ public class CodexAppServerTests
         var first = await session.Task.WaitAsync(Timeout);
 
         Assert.Equal(exists ? "Saved chat" : "", first.Title);
-        Assert.Equal(!exists, first.IsManaged);
+        Assert.Equal(chat.LiveAIProject(), first.Project);
         Assert.False(server.Called("thread/list"));
         Assert.Equal(exists ? 2 : 0, first.History?.Count);
         Assert.Equal(exists ? new[] { "saved" } : [], opened);

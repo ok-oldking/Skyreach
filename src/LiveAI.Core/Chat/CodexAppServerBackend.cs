@@ -16,7 +16,6 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
 {
     public const string Id = "codex-app";
     public string ProviderId => Id;
-    private const string Source = "Codex";
     private const string Busy = "Finish the current Codex reply first.";
     private const string Unavailable = "Could not reach the Codex app server.";
     // Desktop gets first pickup. An active writer still prevents a local resume after this window.
@@ -39,11 +38,8 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
     private Conversation? _current;
     private string _model = "";
 
-    /// <summary>A saved chat, or a draft that becomes one when the first message is sent.</summary>
-    private sealed record Conversation(string? ThreadId, string Title, ChatProject? Project, bool Fresh = false)
-    {
-        public bool IsManaged => Project != null && LocalProjects.IsCodexFolder(Project.Id);
-    }
+    /// <summary>A saved chat in the managed project, or a draft that becomes one when the first message is sent.</summary>
+    private sealed record Conversation(string? ThreadId, string Title, bool Fresh = false);
 
     public CodexAppServerBackend(Func<string?>? findBundledCodex = null)
     {
@@ -120,9 +116,9 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
     private void OnOperating(string title) => Operating?.Invoke(title);
 
     /// <summary>True when the app server was closed, so that the chat gets its new tools.</summary>
-    private async Task<bool> AttachAsync(CodexMcpHost? host, bool managed)
+    private async Task<bool> AttachAsync(CodexMcpHost? host)
     {
-        var desktop = host != null && managed ? Desktop : null;
+        var desktop = host != null ? Desktop : null;
         // The setting may have been off for a moment, which took the control away from the host.
         if (_attached == host && _desktopOffered == (desktop != null) && host?.Desktop == desktop) return false;
         await DropServerAsync();
@@ -169,9 +165,9 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
         if (_attached is not { } tools) return;
         var resume = new Dictionary<string, object>
         {
-            ["threadId"] = threadId, ["excludeTurns"] = true, ["config"] = await ConfigAsync(tools, token)
+            ["threadId"] = threadId, ["excludeTurns"] = true, ["config"] = await ConfigAsync(tools, token),
+            ["developerInstructions"] = Instructions(OpeningPrompt, tools)
         };
-        if (_current?.IsManaged == true) resume["developerInstructions"] = Instructions(OpeningPrompt, tools);
         if (_model.Length > 0) resume["model"] = _model;
         try
         {
@@ -215,7 +211,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
     // Codex saves this with the chat, so it also applies when another app opens the chat later.
     private async Task ApplyApprovalsAsync(string threadId, CancellationToken token)
     {
-        if (_current?.IsManaged != true) return;
+        if (_current == null) return; // Relaying one message to another chat.
         object? change = Approvals == "all"
             ? new { threadId, approvalPolicy = "never", sandboxPolicy = new { type = "dangerFullAccess" } }
             : Reviewer is { } reviewer ? new { threadId, approvalsReviewer = reviewer } : null;
@@ -348,7 +344,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
             }
         }
         await ServerAsync();
-        Connect(new Conversation(null, "", this.LiveAIProject()), []);
+        Connect(new Conversation(null, ""), []);
     }
 
     public void OpenChat(string providerId)
@@ -362,7 +358,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
 
     private async Task StartChatAsync(string? prompt)
     {
-        await AttachAsync(await OutputHostAsync(), managed: true);
+        await AttachAsync(await OutputHostAsync());
         var conversation = await CreateWithFallbackAsync(prompt, _shutdown.Token);
         Connect(conversation, []);
         ChatOpened?.Invoke(conversation.ThreadId!);
@@ -371,10 +367,12 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
     private async Task OpenThreadAsync(string threadId)
     {
         var thread = (await CallAsync("thread/read", new { threadId, includeTurns = false })).Prop("thread");
+        if (!CodexThreads.IsManaged(thread))
+            throw new CodexAppServerException("This chat is not in LiveAI's project.", refused: true);
         var turns = await ReadTurnsAsync(threadId, _shutdown.Token, "full", limit: 10);
         var history = _prompts.VisibleHistory(threadId, CodexThreads.History(turns.AsEnumerable().Reverse()));
         if (thread.Str("model") is { Length: > 0 } model) _model = model;
-        Connect(new Conversation(threadId, CodexThreads.Title(thread), CodexThreads.Project(thread)),
+        Connect(new Conversation(threadId, CodexThreads.Title(thread)),
             history.Select(CodexReply.Format).ToList());
         ChatOpened?.Invoke(threadId);
     }
@@ -386,11 +384,11 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
         _current = conversation;
         var session = Guid.NewGuid().ToString("N");
         _sessionId = session;
-        var label = conversation.Project is { } project ? $"Codex · {project.Name}" : "Codex";
+        var project = this.LiveAIProject();
+        var label = $"Codex · {project.Name}";
         ConnectionChanged?.Invoke(true);
         StatusChanged?.Invoke(label);
-        SessionChanged?.Invoke(new ChatSession(session, Id, history, label, conversation.Title, conversation.Project,
-            IsManaged: conversation.IsManaged));
+        SessionChanged?.Invoke(new ChatSession(session, Id, history, label, conversation.Title, project));
         ModelStateChanged?.Invoke(session, new ModelPickerState([], _model));
     }
 
@@ -400,7 +398,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
         catch (CodexAppServerException e) when (_attached != null && e.Refused && e.Message != CodexProjects.OpenFailed)
         {
             _attached.Report("Tools unavailable in this chat. Try a new LiveAI chat.");
-            await AttachAsync(null, managed: false);
+            await AttachAsync(null);
             return await CreateThreadAsync(prompt, token);
         }
     }
@@ -424,7 +422,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
         var thread = (await CallAsync("thread/start", parameters, token)).Prop("thread");
         if (thread.Str("id") is not { Length: > 0 } id || (projectId != null && thread.Str("projectId") != projectId))
             throw new CodexAppServerException(CodexProjects.OpenFailed, refused: true);
-        return new Conversation(id, "", project, Fresh: true);
+        return new Conversation(id, "", Fresh: true);
     }
 
     // History
@@ -448,13 +446,10 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
     {
         try
         {
-            var threads = (await CallAsync("thread/list", new { limit = 50 })).Items("data");
-            var chats = threads.Select(thread =>
-            {
-                var scope = CodexThreads.Project(thread);
-                return new RecentChat(CodexThreads.Title(thread), thread.Str("id"),
-                    thread.Str("id") == _current?.ThreadId, scope == null ? Source : $"{Source} · {scope.Name}", Scope: scope);
-            }).ToList();
+            // Codex filters by folder first, so chats from other folders do not use up the limit.
+            var threads = (await CallAsync("thread/list", new { limit = 50, cwd = LocalProjects.CodexFolder })).Items("data");
+            var chats = threads.Where(CodexThreads.IsManaged).Select(thread => new RecentChat(CodexThreads.Title(thread),
+                thread.Str("id"), thread.Str("id") == _current?.ThreadId)).ToList();
             RecentChatsLoaded?.Invoke(sessionId, chats, chats.Count == 0 ? "No recent chats" : "");
         }
         catch (Exception error) when (!_shutdown.IsCancellationRequested)
@@ -612,8 +607,8 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
             if (request.OggOpus != null && !await SupportsAudioAsync(token))
                 return new TurnResult(false, "Choose a Codex model with audio input or switch to Sherpa in Settings → Recording.");
             var tools = _access is { } grant && grant.Session == _sessionId && !grant.Host.Expiry.IsCancellationRequested
-                ? grant.Host : conversation.IsManaged ? await OutputHostAsync() : null;
-            if (await AttachAsync(tools, conversation.IsManaged))
+                ? grant.Host : await OutputHostAsync();
+            if (await AttachAsync(tools))
             {
                 // Codex cannot resume a thread that has never received input. Recreate only
                 // this unsent draft with the selected tools before submitting its first turn.
@@ -632,9 +627,6 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
                 threadId = created.ThreadId!;
                 _attached?.Bind(threadId);
                 _attached?.Report("LiveAI tools connected");
-                if (conversation.Project != created.Project)
-                    SessionChanged?.Invoke(new ChatSession(request.SessionId, Id, [], $"Codex · {created.Project!.Name}",
-                        Project: created.Project, IsManaged: created.IsManaged));
                 ChatOpened?.Invoke(threadId);
             }
             // Without tools, Codex Desktop may have the chat. Then StartHereAsync does this if LiveAI runs the message.
@@ -687,7 +679,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
         {
             // Match the visible native answer, including link labels. Only local voices use the speech script.
             var target = CodexReply.Format(new ChatMessage("assistant", turn.DesktopReply)).Text;
-            ready(new CodexReadTarget(threadId, desktopTitle, target, _current?.Project?.Name));
+            ready(new CodexReadTarget(threadId, desktopTitle, target, ChatProject.ManagedName));
         }
         return turn;
     }
@@ -878,7 +870,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
     private void ExpectReply(string text, bool spoken)
     {
         _canSpeakEarly = true;
-        if (_current?.IsManaged == true && _attached?.PresentationEnabled == true)
+        if (_current != null && _attached?.PresentationEnabled == true)
         {
             var session = _sessionId;
             _presentation = new CodexPresentation(Display, LocalVoiceUpdated, value => Progress?.Invoke(value),
@@ -944,8 +936,8 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
         var resume = new Dictionary<string, object> { ["threadId"] = threadId, ["excludeTurns"] = true };
         if (_model.Length > 0) resume["model"] = _model;
         resume["config"] = CodexProjects.MemoryConfig;
-        // A preference may have changed since the last turn, including in a restored managed chat.
-        if (_current?.IsManaged == true && OpeningPrompt is { } prompt)
+        // A preference may have changed since the last turn, including in a restored chat.
+        if (_current != null && OpeningPrompt is { } prompt)
             resume["developerInstructions"] = prompt.Trim();
         if (_attached == null)
         {
@@ -1204,13 +1196,8 @@ internal static class CodexThreads
     public static string FullTitle(JsonElement thread) =>
         thread.Str("name") is { Length: > 0 } name ? name : thread.Str("preview").ReplaceLineEndings(" ").Trim();
 
-    public static ChatProject? Project(JsonElement thread)
-    {
-        var cwd = thread.Str("cwd");
-        if (cwd.Length == 0) return null;
-        var name = LocalProjects.IsCodexFolder(cwd) ? ChatProject.ManagedName : Path.GetFileName(cwd.TrimEnd('\\', '/'));
-        return new ChatProject(cwd, name.Length > 0 ? name : cwd, "Codex");
-    }
+    /// <summary>LiveAI only lists and opens the chats of its own project.</summary>
+    public static bool IsManaged(JsonElement thread) => LocalProjects.IsCodexFolder(thread.Str("cwd"));
 
     public static List<ChatMessage> History(IEnumerable<JsonElement> turns)
     {

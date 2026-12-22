@@ -29,7 +29,7 @@ public class SteerCheck(Xunit.Abstractions.ITestOutputHelper log)
             var dropped = 0;
             ChatSession? session = null;
             chat.ChatOpened += id => threadId = id;
-            chat.SessionChanged += s => { if (s != null) session = s; if (s?.IsManaged == true) opened.TrySetResult(); };
+            chat.SessionChanged += s => { if (s != null) { session = s; opened.TrySetResult(); } };
             chat.SendFinished += (sent, _, message) => { if (!sent) done.TrySetResult((false, message)); };
             chat.UtteranceIgnored += () => dropped++;
             chat.ResponseFinished += (success, message) => done.TrySetResult((success, message));
@@ -74,7 +74,7 @@ public class SteerCheck(Xunit.Abstractions.ITestOutputHelper log)
             var dropped = false;
             ChatSession? session = null;
             chat.ChatOpened += id => threadId = id;
-            chat.SessionChanged += s => { if (s != null) session = s; if (s?.IsManaged == true) opened.TrySetResult(s); };
+            chat.SessionChanged += s => { if (s != null) { session = s; opened.TrySetResult(s); } };
             chat.OpeningFailed += message => opened.TrySetException(new Exception(message));
             chat.SendFinished += (sent, _, message) => { if (!sent) done.TrySetResult((false, message)); };
             chat.ResponseChanged += (_, text) => { if (text.Length > 0) reply = text; };

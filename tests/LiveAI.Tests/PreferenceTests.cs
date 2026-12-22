@@ -10,8 +10,8 @@ public sealed class PreferenceTests : IDisposable
     private readonly SettingsStore _store;
     private readonly PreferenceLearner _learner;
     private AppSettings S => _store.Settings;
-    private static readonly ChatSession Local = new("local", CodexAppServerBackend.Id, IsManaged: true);
-    private static readonly ChatSession OtherChat = new("other", CodexAppServerBackend.Id, IsManaged: true);
+    private static readonly ChatSession Local = new("local", CodexAppServerBackend.Id);
+    private static readonly ChatSession OtherChat = new("other", CodexAppServerBackend.Id);
 
     public PreferenceTests()
     {
@@ -113,12 +113,8 @@ public sealed class PreferenceTests : IDisposable
     }
 
     [Fact]
-    public void UnmanagedChatsDisabledLearningAndEmptyPromptsStayUntouched()
+    public void DisabledLearningAndEmptyPromptsStayUntouched()
     {
-        var sameLabel = new ChatProject("unrelated", ChatProject.ManagedName, "Codex");
-        _learner.Observe(Local with { Project = sameLabel, IsManaged = false }, "Always use tables");
-        _learner.Observe(OtherChat with { IsManaged = false }, "Always reply in English");
-        Assert.Empty(S.LearnedPreferences);
         _learner.Observe(OtherChat, "Always give examples.");
         S.LearnPreferences = false;
         _learner.Observe(Local, "Always keep it short");

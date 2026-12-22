@@ -33,7 +33,7 @@ public sealed partial class OverlayViewModel
             return;
         }
         var host = _host.CreateTools((name, args, token) =>
-            Dispatcher.UIThread.InvokeAsync(() => ToolAsync(session.Id, name, args, token)), session.IsManaged);
+            Dispatcher.UIThread.InvokeAsync(() => ToolAsync(session.Id, name, args, token)));
         _toolsBackend = backend;
         ToolsEnabled = true;
         try
@@ -90,7 +90,7 @@ public sealed partial class OverlayViewModel
     {
         token.ThrowIfCancellationRequested();
         if (!ToolsEnabled || session != Session?.Id || !IsReplyPending) return new("Chat inactive.", true);
-        var canLearn = Session.IsManaged && Settings.LearnPreferences && !string.IsNullOrWhiteSpace(Settings.BasePrompt);
+        var canLearn = Settings.LearnPreferences && !string.IsNullOrWhiteSpace(Settings.BasePrompt);
         switch (tool)
         {
             case "get_status":
@@ -120,7 +120,7 @@ public sealed partial class OverlayViewModel
             ToolRequest = request switch
             {
                 { Memory: not null } => T("Remember across managed chats? {0}", request.Value) + "\n" + T("From your message: {0}", request.Evidence!),
-                { Target: not null } => T("Send to {0}?", request.Target.DisplayTitle) + "\n" + request.Value,
+                { Target: not null } => T("Send to {0}?", request.Target.Title) + "\n" + request.Value,
                 _ => T("Change {0} to {1}?", request.Setting!, request.Value)
             };
             HasToolRequest = true;
@@ -146,7 +146,7 @@ public sealed partial class OverlayViewModel
         ToolRequest = "";
         inbox.Finish(request.Id, "processing");
         var success = false;
-        if (request.Memory is { } memory && Session?.IsManaged == true && Settings.LearnPreferences &&
+        if (request.Memory is { } memory && Settings.LearnPreferences &&
             !string.IsNullOrWhiteSpace(Settings.BasePrompt))
         {
             _host.Preferences.Accept(memory);

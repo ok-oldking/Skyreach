@@ -127,8 +127,8 @@ public sealed partial class OverlayViewModel
     internal async Task AskProactiveAsync()
     {
         if (_host.Chat is not CodexAppServerBackend || IsDictating) return;
-        // Other chats have no LiveAI tools, so they cannot offer choices.
-        if (Session is not { IsManaged: true })
+        // Without a chat, Codex cannot offer choices.
+        if (Session == null)
         {
             StartProactive("");
             return;

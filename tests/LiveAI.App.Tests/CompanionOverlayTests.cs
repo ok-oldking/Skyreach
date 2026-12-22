@@ -107,7 +107,7 @@ public class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) : IClass
                 await using var host = new AppHost(WindowsDesktop.CreateServices() with { Capture = fixture, Microphone = new SyntheticMicrophone(), Hotkeys = new Hotkeys(), SpeechDetector = () => new LevelDetector() }, store);
                 var vm = new OverlayViewModel(host)
                 {
-                    Session = new ChatSession("s", CodexAppServerBackend.Id, IsManaged: true),
+                    Session = new ChatSession("s", CodexAppServerBackend.Id),
                     SelectedCaptureSource = fixture.Window,
                     IdleTime = () => TimeSpan.Zero
                 };

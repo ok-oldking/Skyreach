@@ -26,7 +26,7 @@ public class ReviewCheck(Xunit.Abstractions.ITestOutputHelper log)
                 var done = new TaskCompletionSource<(bool, string)>(TaskCreationOptions.RunContinuationsAsynchronously);
                 var reply = "";
                 chat.ChatOpened += id => threadId = id;
-                chat.SessionChanged += s => { if (s?.IsManaged == true) opened.TrySetResult(s); };
+                chat.SessionChanged += s => { if (s != null) opened.TrySetResult(s); };
                 chat.OpeningFailed += message => opened.TrySetException(new Exception(message));
                 chat.SendFinished += (sent, _, message) => { if (!sent) done.TrySetResult((false, message)); };
                 chat.ResponseChanged += (_, text) => { if (text.Length > 0) reply = text; };

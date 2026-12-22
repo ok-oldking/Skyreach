@@ -446,13 +446,10 @@ public partial class OverlayWindow : Window
         _recentItems.Add(new MenuItem { Header = T("Recent chats"), IsEnabled = false });
         foreach (var chat in chats)
         {
-            var label = new StackPanel { MaxWidth = 310, Spacing = 2 };
-            label.Children.Add(new TextBlock { Text = chat.Title, TextTrimming = Avalonia.Media.TextTrimming.CharacterEllipsis });
+            var label = new TextBlock { Text = chat.Title, MaxWidth = 310, TextTrimming = Avalonia.Media.TextTrimming.CharacterEllipsis };
             var item = new MenuItem { Header = label, ToggleType = MenuItemToggleType.Radio, IsChecked = chat.IsCurrent };
-            ToolTip.SetTip(item, chat.Scope == null ? chat.Title : $"{chat.Title}\n{chat.Scope.Id}");
+            ToolTip.SetTip(item, chat.Title);
             item.Click += (_, _) => _vm.OpenRecentChat(chat);
-            if (!string.IsNullOrEmpty(chat.Project))
-                label.Children.Add(new TextBlock { Text = chat.Project, FontSize = 11, Opacity = 0.7, TextTrimming = Avalonia.Media.TextTrimming.CharacterEllipsis });
             _recentItems.Add(item);
         }
     }

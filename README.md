@@ -115,9 +115,8 @@ Sign in to Codex Desktop or the Codex CLI. If LiveAI is already running, choose
 
 LiveAI reopens the Codex conversation you last used in LiveAI. If there is no saved
 conversation or it is unavailable, LiveAI opens an empty draft in **LiveAI (Auto-managed)**.
-Click the conversation title for **Recent chats** across workspaces. Each entry shows its
-workspace. **New chat** always starts in LiveAI’s managed project, even after you open
-a conversation from another folder.
+Click the conversation title for **Recent chats**. The list only shows the chats in this
+managed project, and LiveAI only opens those. Open chats from other folders in Codex.
 
 When upgrading from ChatGPT Web, LiveAI keeps your prompt and learned preferences
 and starts with a blank Codex draft. Existing Web conversations remain in ChatGPT.
@@ -171,8 +170,7 @@ Press **Pause** while you are in a game or app. LiveAI sends Codex a screenshot 
 says what it can offer with a few choices, such as warning you about something, coaching you or just
 chatting along. Click a choice, or answer by typing or by voice (“the second one”, or something else).
 LiveAI then starts watching the window. Press the key again to stop. The **eye in a frame** beside the microphone button
-does the same, and **Settings → Shortcuts** changes the key. There is nothing to set up. In chats without
-LiveAI's tools, watching starts right away with general hints.
+does the same, and **Settings → Shortcuts** changes the key. There is nothing to set up.
 
 You can also ask in a managed chat, by typing or by voice: “Keep an eye on this and warn me
 when my health is low”, “Watch the timer instead”, “Stop watching”. Codex uses LiveAI's MCP
@@ -316,7 +314,7 @@ as administrator too (LiveAI warns when this happens).
 ### Start a LiveAI project chat
 
 Choose **New chat** in the overlay. Codex remembers its last saved chat.
-Older chats stay in their original folders and remain available from **Recent chats**.
+Chats from other folders stay in Codex and do not appear in **Recent chats**.
 
 **Codex** uses one local **LiveAI (Auto-managed)** project under `projects/codex` in
 LiveAI’s settings directory. Existing projects keep their original folder and history. To show the project in Codex Desktop, choose **Settings → Chat →

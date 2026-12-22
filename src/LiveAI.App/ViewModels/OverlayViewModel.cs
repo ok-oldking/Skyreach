@@ -1234,7 +1234,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         // Codex can ignore several messages with one call. Then the ones before get no reply either.
         var ignored = success && (_ignored || _droppedLast && _freeMicQuestion && ReplyText.Length == 0 && ReplyHtml.Length == 0 && SpokenText.Length == 0);
         // Only learn from an exchange sent through this overlay, never from restored history.
-        if (success && !ignored && IsReplyPending && Session is { IsManaged: true } session)
+        if (success && !ignored && IsReplyPending && Session is { } session)
             _host.Preferences.Observe(session, PreferenceEvidence);
         IsReplyPending = false;
         ReplyActivity = "";
