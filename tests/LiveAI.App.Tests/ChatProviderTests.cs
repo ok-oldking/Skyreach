@@ -7,6 +7,7 @@ using LiveAI.Core.Voice;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 
 namespace LiveAI.App.Tests;
 
@@ -35,11 +36,17 @@ public partial class CompanionOverlayTests
         public void RequestRecentChats(string sessionId) { }
         public void OpenRecentChat(string sessionId, RecentChat chat) { }
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        /// <summary>Like a real provider, this closes the chat before it opens another one.</summary>
+        public void Show(ChatSession session)
+        {
+            SessionChanged?.Invoke(null);
+            SessionChanged?.Invoke(session);
+        }
         public void Answer(string text) => ResponseChanged?.Invoke("", text);
         public void Stop() => ResponseFinished?.Invoke(false, "Stopped");
         public void Finish()
         {
-            SendFinished?.Invoke(true, Sent[^1].Text, "");
+            SendFinished?.Invoke(true, Sent.LastOrDefault()?.Text ?? "", "");
             ResponseChanged?.Invoke("", "Done.");
             ResponseFinished?.Invoke(true, "");
         }
@@ -90,13 +97,14 @@ public partial class CompanionOverlayTests
         public IAgentTools? Agents { get; set; }
         public ISnapshotTools? Snapshots { get; set; }
         public Func<string>? ProactiveState { get; set; }
-        public void Recover(string session, RecoveredReply state) => ReplyRecovered?.Invoke(session, state, null);
+        public void Recover(string session, RecoveredReply state, ChatMessage? question = null) => ReplyRecovered?.Invoke(session, state, question);
+        public void Ignore() => UtteranceIgnored?.Invoke();
         public void Operate(string title) => Operating?.Invoke(title);
         public void Request(string tool, string text) => ProactiveRequested?.Invoke(tool, text);
         public void Hear(string session, string text) => VoicePromptUpdated?.Invoke(session, text);
 
         public event Action? AnswerRestarted;
-        public event Action<string, RecoveredReply, string?>? ReplyRecovered;
+        public event Action<string, RecoveredReply, ChatMessage?>? ReplyRecovered;
         public event Action<string, string>? VoicePromptUpdated;
         public event Action<string>? Operating;
         public event Action<string>? Progress;
@@ -204,6 +212,77 @@ public partial class CompanionOverlayTests
         }
         finally { window.Close(); }
     }, provider: Fake(new PlainChat()));
+
+    [Fact]
+    public Task ATaskReportIsNeverShownAsAMessageFromTheUser()
+    {
+        const string heading = "任务已完成：Fix it";
+        var report = new ChatMessage(ChatMessage.ReportRole, heading);
+        var chat = new SkilledChat();
+        return Run(async (host, vm, _) =>
+        {
+            AddTheme();
+            vm.IsExpanded = true;
+            var window = new LiveAI.App.Views.OverlayWindow(host, vm) { KeepPosition = true };
+            window.Show();
+            string[] Shown(string kind)
+            {
+                Dispatcher.UIThread.RunJobs();
+                window.UpdateLayout();
+                return window.GetVisualDescendants().OfType<Border>().Where(b => b.Classes.Contains(kind) && b.IsEffectivelyVisible)
+                    .Select(b => string.Join("|", b.GetVisualDescendants().OfType<SelectableTextBlock>().Select(t => t.Text))).ToArray();
+            }
+            const string card = "LiveAI task notification|" + heading;
+            try
+            {
+                // An opened chat, with its last report still being answered.
+                chat.Show(new ChatSession("a", "plain", [report, new("assistant", "It works."), new("user", heading), new("assistant", "Fine."), report]));
+                await Until(() => vm.Session?.Id == "a");
+                Assert.Equal((heading, "", 4), (vm.Prompt, vm.ReplyText, vm.History.Count));
+                Assert.Equal([card, card], Shown("report"));
+                Assert.Equal([heading], Shown("message"));
+                chat.Recover("a", RecoveredReply.Following);
+                await Until(() => vm.IsReplyPending);
+                Assert.Equal([card, card], Shown("report"));
+                chat.Answer("Half");
+                await Until(() => vm.ReplyText == "Half");
+
+                // Speech that was not meant for LiveAI brings the notice back.
+                await vm.SendKeepingDraftAsync("Noise", freeMic: true);
+                Assert.Equal((true, "Noise"), (vm.ShowPromptBubble, vm.Prompt));
+                Assert.Equal([card, card], Shown("report"));
+                chat.Ignore();
+                await Until(() => vm.Prompt == heading);
+                Assert.Equal((true, "Half", 4), (vm.ShowPromptReport, vm.ReplyText, vm.History.Count));
+                chat.Finish();
+                await Until(() => !vm.IsReplyPending);
+
+                // The user types the same words.
+                vm.ComposerText = heading;
+                vm.SendCommand.Execute(null);
+                await Until(() => vm.History.Count == 6);
+                Assert.Equal((ChatMessage.ReportRole, "Done."), (vm.History[4].Role, vm.History[5].Text));
+                Assert.True(vm.ShowPromptBubble);
+                Assert.Equal([card, card], Shown("report"));
+                Assert.Equal([heading, heading], Shown("message"));
+                chat.Finish();
+                await Until(() => !vm.IsReplyPending);
+
+                // A report that was still waiting when LiveAI closed.
+                chat.Show(new ChatSession("b", "plain", [new("user", "Hello"), new("assistant", "Hi.")]));
+                await Until(() => vm.Session?.Id == "b");
+                Assert.Empty(Shown("report"));
+                chat.Recover("b", RecoveredReply.Following, report);
+                await Until(() => vm.ShowPromptReport);
+                Assert.Equal([card], Shown("report"));
+                Assert.Equal(["Hello"], Shown("message"));
+                chat.Show(new ChatSession("c", "plain"));
+                await Until(() => vm.Session?.Id == "c");
+                Assert.False(vm.PromptIsReport);
+            }
+            finally { window.Close(); }
+        }, provider: Fake(chat));
+    }
 
     [Fact]
     public Task AStoppedReplyCanBeContinuedOnce()

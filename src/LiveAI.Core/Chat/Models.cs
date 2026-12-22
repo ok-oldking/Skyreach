@@ -30,7 +30,14 @@ public sealed record ModelPickerState(
 /// <summary>One message in this session, with any screenshots as data URLs.</summary>
 public sealed record ChatMessage(string Role, string Text, string Html = "", IReadOnlyList<string>? Pictures = null)
 {
+    /// <summary>The role of a task report that LiveAI wrote. It opens a turn like a message from the user, but the user did not send it.</summary>
+    public const string ReportRole = "report";
+
     public bool IsUser => Role == "user";
+    public bool IsReport => Role == ReportRole;
+    public bool IsReply => !IsUser && !IsReport;
+    /// <summary>Who wrote it, for an agent that reads the conversation.</summary>
+    internal string Author => IsUser ? "user" : IsReport ? "liveai" : "agent";
 
     [System.Text.Json.Serialization.JsonIgnore]
     public Voice.VoiceCaption? PendingCaption { get; init; }

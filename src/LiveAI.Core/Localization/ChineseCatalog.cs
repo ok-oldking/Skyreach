@@ -369,6 +369,7 @@ public static class ChineseCatalog
         ["Open this chat in Claude. It may be waiting for your approval."] = "请在 Claude 中打开这个对话，它可能在等你批准。",
         ["Open this chat in Antigravity. It may be waiting for your approval."] = "请在 Antigravity 中打开这个对话，它可能在等你批准。",
         ["Could not bring back a result: {0}"] = "无法带回结果：{0}",
+        ["LiveAI task notification"] = "LiveAI 任务通知",
         ["Task finished: {0}"] = "任务已完成：{0}",
         ["Task stopped: {0}"] = "任务已停止：{0}",
         ["Task failed: {0}"] = "任务失败：{0}",

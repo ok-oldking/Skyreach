@@ -627,7 +627,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, ISt
     /// <summary>Where the message with an open reply is saved. Null turns recovery off.</summary>
     public string? RecoveryFile { get; init; }
     /// <summary>What became of the reply that was open in a chat (session ID), and the question if the history lacks it.</summary>
-    public event Action<string, RecoveredReply, string?>? ReplyRecovered;
+    public event Action<string, RecoveredReply, ChatMessage?>? ReplyRecovered;
     /// <summary>True until the first connection was tried, because a reply may still have to be recovered.</summary>
     public bool IsConnecting { get; internal set; } = true;
 
@@ -661,7 +661,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, ISt
         if (!open.Report && !open.Cut) Report(RecoveredReply.Missing);
     }
 
-    private void Report(RecoveredReply state, string? question = null)
+    private void Report(RecoveredReply state, ChatMessage? question = null)
     {
         Log.Info($"Reply from before: {state}");
         if (_sessionId is { } session) ReplyRecovered?.Invoke(session, state, question);
@@ -727,7 +727,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, ISt
                 Report(RecoveredReply.Interrupted);
                 return;
         }
-        string? question = null;
+        ChatMessage? question = null;
         var text = "";
         var spoken = false;
         if (found.Queued.ValueKind == JsonValueKind.Object)
@@ -735,7 +735,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, ISt
             var input = found.Queued.Items("input").ToList();
             text = string.Join("\n", input.Select(i => i.Str("text")).Where(t => t.Length > 0));
             spoken = input.Any(i => i.Str("type") is "audio" or "localAudio");
-            question = spoken ? ChatRequest.VoicePrompt(text) : AgentReport.Visible(text);
+            question = spoken ? new ChatMessage("user", ChatRequest.VoicePrompt(text)) : AgentReport.Message(text);
         }
         Report(RecoveredReply.Following, question);
         TurnResult result;
@@ -1783,7 +1783,8 @@ internal static class CodexThreads
             {
                 var item = items[i];
                 if (item.Str("type") != "userMessage" || ignored.Contains(i)) continue;
-                var text = AgentReport.Visible(UserText(item));
+                var message = AgentReport.Message(UserText(item));
+                var text = message.Text;
                 if (HasAudio(item))
                 {
                     // Each message added to a running task has its own transcript.
@@ -1794,7 +1795,7 @@ internal static class CodexThreads
                         PendingCaption = transcript == null ? VoiceCaption.FromHistory(audio.Str("url"), text) : null
                     });
                 }
-                else if (text.Length > 0) messages.Add(new ChatMessage("user", text));
+                else if (text.Length > 0) messages.Add(message);
             }
             var reply = CodexPresentation.SavedDisplay(turn) ?? ReplyText(turn);
             // An answer that was cut off before its text was written may already have been heard.

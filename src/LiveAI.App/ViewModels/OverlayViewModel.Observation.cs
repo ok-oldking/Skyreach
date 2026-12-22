@@ -343,8 +343,9 @@ public sealed partial class OverlayViewModel
     private string RecentConversation()
     {
         static string Short(string text) => text.Length <= 400 ? text : text[..400] + "…";
-        return string.Join("\n", History.TakeLast(4).Select(m => (m.IsUser ? "User: " : _host.ChatName + ": ") + Short(m.Text))
-            .Append(Prompt.Length > 0 ? "User: " + Short(Prompt) : "")
+        string Author(ChatMessage message) => message.IsUser ? "User: " : message.IsReport ? "LiveAI task notification: " : _host.ChatName + ": ";
+        return string.Join("\n", History.TakeLast(4).Select(m => Author(m) + Short(m.Text))
+            .Append(Prompt.Length > 0 ? (PromptIsReport ? "LiveAI task notification: " : "User: ") + Short(Prompt) : "")
             .Append(ReplyText.Length > 0 ? _host.ChatName + ": " + Short(ReplyText) : "").Where(l => l.Length > 0));
     }
 

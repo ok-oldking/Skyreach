@@ -384,6 +384,7 @@ public sealed partial class OverlayViewModel
             while (History.Count > before.HistoryCount) History.RemoveAt(History.Count - 1);
             LocalCaption = null;
             Prompt = before.Prompt;
+            PromptIsReport = before.IsReport;
             LocalCaption = before.Caption;
             _typedWithAudio = before.TypedWithAudio;
             PromptPictures = before.Pictures;
@@ -404,6 +405,7 @@ public sealed partial class OverlayViewModel
     {
         LocalCaption = null;
         Prompt = ReplyText = ReplyHtml = SpokenText = "";
+        PromptIsReport = false;
         PromptPictures = [];
         Links.Clear();
         OnPropertyChanged(nameof(HasConversation));

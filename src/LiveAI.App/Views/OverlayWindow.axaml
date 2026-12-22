@@ -94,6 +94,22 @@
       <Setter Property="Foreground" Value="#F6FAFE" />
       <Setter Property="LineHeight" Value="22" />
     </Style>
+    <!-- What LiveAI reports by itself is a card on the left, never a bubble of the user. -->
+    <Style Selector="Border.report">
+      <Setter Property="Background" Value="{StaticResource SurfaceBrush}" />
+      <Setter Property="BorderBrush" Value="{StaticResource PanelBorderBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="8" />
+      <Setter Property="Padding" Value="12,8" />
+    </Style>
+    <Style Selector="Border.report SelectableTextBlock">
+      <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
+    </Style>
+    <Style Selector="Border.report SelectableTextBlock.label">
+      <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
     <Style Selector="Border#Panel.fit">
       <Setter Property="HorizontalAlignment" Value="Left" />
       <Setter Property="VerticalAlignment" Value="Center" />
@@ -330,7 +346,7 @@
         <StackPanel Grid.Row="1" Margin="4,2,4,0" Spacing="2" IsVisible="{Binding IsSmallView}">
           <TextBlock FontSize="{x:Static vm:OverlayViewModel.SubtitleFontSize}" FontWeight="SemiBold" Text="{l:Tr 'Ask about what is on your screen'}"
                      IsVisible="{Binding !HasConversation}" />
-          <TextBlock Text="{Binding DisplayPrompt}" Foreground="{StaticResource MutedTextBrush}"
+          <TextBlock Text="{Binding SubtitlePrompt}" Foreground="{StaticResource MutedTextBrush}"
                      FontSize="{x:Static vm:OverlayViewModel.SubtitleFontSize}" LineHeight="{x:Static vm:OverlayViewModel.SubtitleLineHeight}"
                      TextTrimming="CharacterEllipsis" MaxLines="2" TextWrapping="Wrap">
             <TextBlock.IsVisible>
@@ -439,7 +455,16 @@
                               <SelectableTextBlock Text="{Binding Text}" TextWrapping="Wrap" />
                             </Border>
                           </StackPanel>
-                          <c:ReplyView IsVisible="{Binding !IsUser}" Html="{Binding Html}" Text="{Binding Text}" />
+                          <Border IsVisible="{Binding IsReport}" HorizontalAlignment="Left" MaxWidth="520" Classes="report">
+                            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                              <PathIcon Data="{StaticResource IconInfo}" Width="16" Height="16" Margin="0,1,0,0" VerticalAlignment="Top" Foreground="{StaticResource AccentBrush}" />
+                              <StackPanel Grid.Column="1" Spacing="2">
+                                <SelectableTextBlock Classes="label" Text="{l:Tr 'LiveAI task notification'}" />
+                                <SelectableTextBlock Text="{Binding Text}" TextWrapping="Wrap" />
+                              </StackPanel>
+                            </Grid>
+                          </Border>
+                          <c:ReplyView IsVisible="{Binding IsReply}" Html="{Binding Html}" Text="{Binding Text}" />
                         </Panel>
                       </DataTemplate>
                     </ItemsControl.ItemTemplate>
@@ -448,6 +473,15 @@
                   <Border IsVisible="{Binding ShowPromptBubble}" HorizontalAlignment="Right" MaxWidth="520" Margin="0,0,0,2"
                           Classes="message">
                     <SelectableTextBlock Text="{Binding DisplayPrompt}" TextWrapping="Wrap" />
+                  </Border>
+                  <Border IsVisible="{Binding ShowPromptReport}" HorizontalAlignment="Left" MaxWidth="520" Margin="0,0,0,2" Classes="report">
+                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                      <PathIcon Data="{StaticResource IconInfo}" Width="16" Height="16" Margin="0,1,0,0" VerticalAlignment="Top" Foreground="{StaticResource AccentBrush}" />
+                      <StackPanel Grid.Column="1" Spacing="2">
+                        <SelectableTextBlock Classes="label" Text="{l:Tr 'LiveAI task notification'}" />
+                        <SelectableTextBlock Text="{Binding Prompt}" TextWrapping="Wrap" />
+                      </StackPanel>
+                    </Grid>
                   </Border>
                   <c:ReplyView x:Name="Reply" Html="{Binding ReplyHtml}" Text="{Binding ReplyText}" />
                   <ItemsControl ItemsSource="{Binding Links}">

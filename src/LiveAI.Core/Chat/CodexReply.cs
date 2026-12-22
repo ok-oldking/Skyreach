@@ -77,7 +77,7 @@ internal sealed class CodexReply(Action<string, bool>? voice)
 
     public static ChatMessage Format(ChatMessage message)
     {
-        if (message.IsUser || message.Html.Length > 0 || message.Text.Length == 0) return message;
+        if (!message.IsReply || message.Html.Length > 0 || message.Text.Length == 0) return message;
         try
         {
             var document = Parse(message.Text);

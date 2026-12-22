@@ -70,7 +70,7 @@ internal sealed class PromptHistory
             var message = history[i];
             if (message.IsUser && Contains(key, message.Text))
             {
-                if (i + 1 < history.Count && !history[i + 1].IsUser) i++;
+                if (i + 1 < history.Count && history[i + 1].IsReply) i++;
             }
             else visible.Add(message);
         }

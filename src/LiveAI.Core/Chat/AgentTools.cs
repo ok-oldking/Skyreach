@@ -186,6 +186,10 @@ public sealed record AgentReport(string Id, string Text)
     /// <summary>What the user sees of a message: only the heading of a report or of a request to continue.</summary>
     public static string Visible(string text) => Heading(Heading(text, Open, Close), ContinueMessage.Open, ContinueMessage.Close);
 
+    /// <summary>A sent message as the conversation shows it. The envelope tells a report from what the user typed, whatever its heading says.</summary>
+    public static ChatMessage Message(string text) =>
+        new(Heading(text, Open, Close).Length < text.Length ? ChatMessage.ReportRole : "user", Visible(text));
+
     private static string Heading(string text, string open, string close) =>
         text.EndsWith(close, StringComparison.Ordinal) && text.IndexOf(open, StringComparison.Ordinal) is > 0 and var at ? text[..at] : text;
 }

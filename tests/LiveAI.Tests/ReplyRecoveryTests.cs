@@ -99,6 +99,7 @@ public sealed class ReplyRecoveryTests : IDisposable
     {
         public readonly CodexAppServerBackend Chat;
         public readonly ConcurrentQueue<(RecoveredReply State, string? Question)> Recovered = new();
+        public volatile ChatMessage? Question;
         public readonly ConcurrentQueue<(bool Success, string Message)> Finished = new();
         public readonly ConcurrentQueue<(bool Success, string Message)> Sent = new();
         public volatile string Reply = "";
@@ -108,7 +109,7 @@ public sealed class ReplyRecoveryTests : IDisposable
         {
             Chat = new CodexAppServerBackend(_ => Task.FromResult<ICodexAppServer>(codex)) { RestoreChat = restore, RecoveryFile = file, IsOpen = _ => open, GoneWait = TimeSpan.FromMilliseconds(200), EnablePresentation = tools };
             Chat.SessionChanged += s => { if (s != null) Session = s; };
-            Chat.ReplyRecovered += (session, state, question) => { Assert.Equal(Session!.Id, session); Recovered.Enqueue((state, question)); };
+            Chat.ReplyRecovered += (session, state, question) => { Assert.Equal(Session!.Id, session); Question = question; Recovered.Enqueue((state, question?.Text)); };
             Chat.ResponseFinished += (ok, message) => Finished.Enqueue((ok, message));
             Chat.SendFinished += (ok, _, message) => Sent.Enqueue((ok, message));
             Chat.ResponseChanged += (_, text) => Reply = text;
@@ -242,6 +243,24 @@ public sealed class ReplyRecoveryTests : IDisposable
         Assert.Equal("Answer", app.Reply);
         Assert.Equal((0, 1), (codex.Count("thread/queue/add"), codex.Count("thread/queue/start")));
         Assert.False(File.Exists(RecordFile));
+    }
+
+    [Theory]
+    [InlineData("completed", true)]
+    [InlineData("stopped", true)]
+    [InlineData("failed", true)]
+    [InlineData(null, false)] // The user typed the heading of a report.
+    public async Task AWaitingReportComesBackAsANoticeOfLiveAI(string? state, bool report)
+    {
+        Save(report: report);
+        var text = state == null ? "任务已完成：Fix it" : AgentReport.Create("c1", state, "Fix it", "", "secret task", "secret result", null).Text;
+        var codex = new Codex { Queue = [("c1", text)] };
+        await using var app = await StartAsync(codex);
+        Assert.Equal(RecoveredReply.Following, Assert.Single(app.Recovered).State);
+        Assert.Equal((report, !report), (app.Question!.IsReport, app.Question.IsUser));
+        Assert.Contains("Fix it", app.Question.Text);
+        Assert.DoesNotContain("secret", app.Question.Text);
+        Assert.DoesNotContain("liveai_report", app.Question.Text);
     }
 
     [Fact]

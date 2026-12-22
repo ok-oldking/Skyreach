@@ -144,13 +144,18 @@ public sealed partial class OverlayViewModel : ObservableObject
     [ObservableProperty] private string? _statusDetails;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(ConnectionLabel))] private bool _isConnected;
     [ObservableProperty] private string _connectionStatus = "";
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasConversation), nameof(ShowPromptBubble), nameof(DisplayPrompt))]
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasConversation), nameof(ShowPromptBubble), nameof(ShowPromptReport), nameof(DisplayPrompt), nameof(SubtitlePrompt))]
     private string _prompt = "";
+    /// <summary>LiveAI wrote the question on the screen itself, to bring back the result of a task.</summary>
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowPromptBubble), nameof(ShowPromptReport), nameof(SubtitlePrompt))]
+    private bool _promptIsReport;
     // Local captions are presentation only. Preference learning and MCP approvals still use the submitted prompt.
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(DisplayPrompt))] private string? _localCaption;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(DisplayPrompt), nameof(SubtitlePrompt))] private string? _localCaption;
     /// <summary>One line for what the reply does now. The message box already tells about a recording, so nothing is said twice.</summary>
     public string Activity => IsDictating || !IsReplyPending ? "" : IsReading && ReplyActivity == T("Waiting for the reply…") ? T("Reading aloud. The rest is still being written…") : ReplyActivity;
     public string DisplayPrompt => LocalCaption ?? Prompt;
+    /// <summary>The small view has no room for the card of a report, so its text says who wrote it.</summary>
+    public string SubtitlePrompt => PromptIsReport ? T("LiveAI task notification") + "\n" + Prompt : DisplayPrompt;
     partial void OnPromptChanged(string value) => LocalCaption = null;
     private CancellationTokenSource? _captions;
     /// <summary>The screenshots sent with <see cref="Prompt"/>, as data URLs.</summary>
@@ -260,7 +265,8 @@ public sealed partial class OverlayViewModel : ObservableObject
     public string AttachmentLabel => AttachedCount == 1 ? T("1 screenshot") : T("{0} screenshots", AttachedCount);
     public bool HasConversation => Prompt.Length > 0 || ReplyText.Length > 0 || History.Count > 0;
     /// <summary>The latest prompt shows as a bubble above its reply, like the earlier ones.</summary>
-    public bool ShowPromptBubble => Prompt.Length > 0;
+    public bool ShowPromptBubble => Prompt.Length > 0 && !PromptIsReport;
+    public bool ShowPromptReport => Prompt.Length > 0 && PromptIsReport;
     public bool HasReplyText => Caption.Length > 0;
     public string ConnectionLabel => IsConnected ? T("Connected") : T("Not connected");
 
@@ -530,16 +536,17 @@ public sealed partial class OverlayViewModel : ObservableObject
         if (session.History is { Count: > 0 } messages)
         {
             var end = messages.Count;
-            if (!messages[end - 1].IsUser)
+            if (messages[end - 1].IsReply)
             {
                 var reply = messages[--end];
                 ReplyText = reply.Text;
                 ReplyHtml = reply.Html;
             }
-            if (end > 0 && messages[end - 1].IsUser)
+            if (end > 0 && !messages[end - 1].IsReply)
             {
                 var question = messages[--end];
                 Prompt = question.Text;
+                PromptIsReport = question.IsReport;
                 PromptPictures = question.Pictures ?? [];
             }
             foreach (var message in messages.Take(end)) History.Add(message);
@@ -640,6 +647,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         _typedWithAudio = null;
         History.Clear();
         Prompt = "";
+        PromptIsReport = false;
         PromptPictures = [];
         ChatNotice = SpokenText = "";
         CanContinue = false;
@@ -666,7 +674,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     /// <summary>Keep the finished exchange visible above the next one.</summary>
     private void ArchiveCurrentExchange()
     {
-        if (Prompt.Length > 0) History.Add(new ChatMessage("user", DisplayPrompt, Pictures: PromptPictures));
+        if (Prompt.Length > 0) History.Add(new ChatMessage(PromptIsReport ? ChatMessage.ReportRole : "user", DisplayPrompt, Pictures: PromptPictures));
         if (ReplyText.Length > 0 || ReplyHtml.Length > 0) History.Add(new ChatMessage("assistant", ReplyText, ReplyHtml));
         OnPropertyChanged(nameof(ShowPromptBubble));
     }
@@ -1036,6 +1044,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         LocalCaption = null;
         if (ConversationTitle == T("New conversation")) ConversationTitle = request.DisplayText.ReplaceLineEndings(" ");
         Prompt = request.DisplayText;
+        PromptIsReport = request.Report;
         _typedWithAudio = request.OggOpus == null ? null : request.Text;
         _freeMicQuestion = request.FreeMic;
         _isReport = request.Report || request.Continues;
@@ -1074,7 +1083,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     private readonly Queue<ChatRequest> _afterReply = new();
     internal IEnumerable<ChatRequest> WaitingMessages => _afterReply;
     private sealed record Exchange(int HistoryCount, string Prompt, string? Caption, string? TypedWithAudio, IReadOnlyList<string> Pictures, string Text, string Html,
-        bool FreeMic, Exchange? Before);
+        bool FreeMic, bool IsReport, Exchange? Before);
     // What was on the screen before the last added message, in case Codex ignores that message.
     private Exchange? _steeredFrom;
     // The question on the screen came from the open microphone.
@@ -1093,7 +1102,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         if (_stopping && !added) KeepAsDraft(request);
         else if (added && !_stopping)
         {
-            _steeredFrom = new Exchange(History.Count, Prompt, LocalCaption, _typedWithAudio, PromptPictures, ReplyText, ReplyHtml, _freeMicQuestion, _steeredFrom);
+            _steeredFrom = new Exchange(History.Count, Prompt, LocalCaption, _typedWithAudio, PromptPictures, ReplyText, ReplyHtml, _freeMicQuestion, PromptIsReport, _steeredFrom);
             ShowQuestion(request);
             if (IsReplyPending) ReplyActivity = T("Added to the current task…");
             CaptionQuestion(request);

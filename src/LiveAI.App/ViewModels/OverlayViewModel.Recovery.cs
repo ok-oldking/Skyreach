@@ -14,7 +14,7 @@ public sealed partial class OverlayViewModel
     /// <summary>The user stopped the last reply here. Otherwise it was cut off when LiveAI closed.</summary>
     private bool _continueStopped, _offerContinue;
 
-    internal void OnReplyRecovered(string session, RecoveredReply state, string? question)
+    internal void OnReplyRecovered(string session, RecoveredReply state, ChatMessage? question)
     {
         if (session != Session?.Id) return;
         if (state == RecoveredReply.Following)
@@ -24,7 +24,8 @@ public sealed partial class OverlayViewModel
             {
                 ArchiveCurrentExchange();
                 LocalCaption = null;
-                Prompt = question;
+                Prompt = question.Text;
+                PromptIsReport = question.IsReport;
                 PromptPictures = [];
             }
             _typedWithAudio = null;

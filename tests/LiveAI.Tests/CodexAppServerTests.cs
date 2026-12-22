@@ -128,6 +128,30 @@ public class CodexAppServerTests
         return (chat, await opened.Task.WaitAsync(Timeout));
     }
 
+    [Theory]
+    [InlineData("completed")]
+    [InlineData("stopped")]
+    [InlineData("failed")]
+    public void SavedTaskReportsAreNotMessagesFromTheUser(string state)
+    {
+        var report = AgentReport.Create("r", state, "Fix *it*", "", "secret task", "secret result", null).Text;
+        var typed = AgentReport.Visible(report);
+        var history = CodexThreads.History(Json(new
+        {
+            turns = new[]
+            {
+                Turn("completed", report, null, "It **works**."), Turn("completed", typed, null, "Fine."),
+                Turn("completed", ChatRequest.Continue("s").Text, null, "Done.")
+            }
+        }).Items("turns")).Select(CodexReply.Format).ToList();
+        Assert.Equal([ChatMessage.ReportRole, "assistant", "user", "assistant", "user", "assistant"], history.Select(m => m.Role));
+        Assert.Equal((typed, ""), (history[0].Text, history[0].Html));
+        Assert.Contains("Fix *it*", typed);
+        Assert.Equal((typed, true, false), (history[2].Text, history[2].IsUser, history[2].IsReport));
+        Assert.Contains("<strong>works</strong>", history[1].Html);
+        Assert.All(history, m => Assert.False(m.Text.Contains("secret") || m.Text.Contains("liveai_")));
+    }
+
     [Fact]
     public void ReadsHistoryTitlesAndProjects()
     {

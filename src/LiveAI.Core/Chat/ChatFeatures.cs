@@ -19,7 +19,7 @@ public interface ISteeringChat
 public interface IRecoveringChat
 {
     /// <summary>What became of the reply that was open in a chat (session ID), and the question if the history lacks it.</summary>
-    event Action<string, RecoveredReply, string?>? ReplyRecovered;
+    event Action<string, RecoveredReply, ChatMessage?>? ReplyRecovered;
     /// <summary>The user does not want to continue the reply that was cut off.</summary>
     void ForgetInterrupted();
 }

@@ -441,7 +441,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                 app = other.App, title = chat.Title, project = chat.Folder, active = Ago(chat.Active), working_now = work != null,
                 can_steer = work?.CanSteer, can_stop = work?.CanStop, limits = work?.Limits,
                 latest_turn = Shown(id, await other.LatestAsync(chat, token)),
-                messages = history.TakeLast(6).Select(m => new { from = m.IsUser ? "user" : "agent", text = Cut(m.Text) })
+                messages = history.TakeLast(6).Select(m => new { from = m.Author, text = Cut(m.Text) })
             });
         }
         if (await ThreadAsync(id, token) is not { } thread) return UnknownChat;
@@ -452,7 +452,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             app = Codex, title = CodexThreads.Title(thread), project = Clean(thread.Str("cwd")), active = Ago(Updated(thread)),
             working_now = running != null, can_steer = running?.CanSteer, can_stop = running?.CanStop, limits = running?.Limits,
             latest_turn = Shown(id, CodexTurn(id, turns)),
-            messages = CodexThreads.History(turns.AsEnumerable().Reverse()).Select(m => new { from = m.IsUser ? "user" : "agent", text = Cut(m.Text) })
+            messages = CodexThreads.History(turns.AsEnumerable().Reverse()).Select(m => new { from = m.Author, text = Cut(m.Text) })
         });
     }
 

@@ -51,6 +51,8 @@ public static class Snapshots
                     await Settle();
                     Save(overlay, Path.Combine(folder, $"tasks-{language}.png"));
                     vm.ShowTaskList([], DateTime.UtcNow);
+                    vm.TasksOpen = false;
+                    await ShowReportsAsync(vm, language == "zh", state => Save(overlay, Path.Combine(folder, $"report-{state}{language}.png")));
                 }
                 if (language == "en")
                 {
@@ -82,6 +84,33 @@ public static class Snapshots
         }
         catch (Exception error) { Log.Error("Snapshot failed", error); }
         if (exitAfter) exit();
+    }
+
+    /// <summary>An earlier and a new task report next to a message from the user with the same words.</summary>
+    private static async Task ShowReportsAsync(ViewModels.OverlayViewModel vm, bool chinese, Action<string> save)
+    {
+        var (prompt, text, html) = (vm.Prompt, vm.ReplyText, vm.ReplyHtml);
+        var task = chinese ? "修复登录页报错（website）" : "Fix the login page (website)";
+        vm.History.Add(new ChatMessage("user", Localizer.T("Task finished: {0}", task)));
+        vm.History.Add(new ChatMessage("assistant", chinese ? "好的，我知道了。" : "Good to know."));
+        vm.History.Add(new ChatMessage(ChatMessage.ReportRole, Localizer.T("Task failed: {0}", task)));
+        vm.History.Add(new ChatMessage("assistant", chinese ? "登录页还没修好，测试没有通过。" : "The login page is not fixed yet. A test failed."));
+        vm.ReplyHtml = "";
+        vm.Prompt = Localizer.T("Task finished: {0}", task);
+        vm.PromptIsReport = true;
+        vm.ReplyText = "";
+        var expanded = vm.IsExpanded;
+        vm.IsExpanded = false;
+        await Settle();
+        save("small-");
+        vm.IsExpanded = true;
+        vm.ReplyText = chinese ? "登录页已经修好，测试全部通过。" : "The login page is fixed and all tests pass.";
+        await Settle();
+        save("");
+        vm.IsExpanded = expanded;
+        vm.History.Clear();
+        vm.PromptIsReport = false;
+        (vm.Prompt, vm.ReplyText, vm.ReplyHtml) = (prompt, text, html);
     }
 
     /// <summary>One made-up task for each kind of line.</summary>
