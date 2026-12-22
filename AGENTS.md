@@ -1,17 +1,29 @@
 # Running LiveAI
 
-The user authorizes stopping the running LiveAI app without asking, when a build or a check needs it. This covers only
-`LiveAI.exe`, never Codex Desktop or other programs. When the work is finished and its tests pass, build the Debug
-version and start it again, so the user always runs the latest code:
+The user runs a daily copy of LiveAI from `E:\Apps\LiveAI-Daily`, with the settings and logs in `%APPDATA%\LiveAI`.
+Do not stop, restart, replace or refresh it unless the user asks. Builds and tests in this repository do
+not need it closed. Finishing a job does not include refreshing it. See `tools/daily-copy.md`.
 
-1. Stop `LiveAI.exe`. It can run as administrator, and then only an elevated tool can stop it.
+The user authorizes stopping a development LiveAI without asking, when a build or a check needs it. This covers only a
+`LiveAI.exe` whose full path is inside this repository. Check the path and stop that process by its id, never by name. If
+the path cannot be read, the process probably runs as administrator. Read it with an elevated tool such as ok-use, or
+leave the process alone. Never stop Codex Desktop or other programs.
+
+## Checking the running app
+
+1. Stop the development copy, if one runs, as described above.
 2. Run `dotnet build src/LiveAI.App`.
-3. Start `src/LiveAI.App/bin/Debug/net10.0-windows10.0.19041.0/LiveAI.exe`, as administrator if it ran that way before.
-   The ok-use tools can stop and start it elevated. `tools/run-dev.ps1` waits for a key press, so do not use it here.
-4. Check that the process runs and that the log in `%APPDATA%\LiveAI\logs` shows a clean start.
+3. If `.cache/dev-config/config.json` does not exist, create it with `{ "check_updates": false }`.
+4. Start `src/LiveAI.App/bin/Debug/net10.0-windows10.0.19041.0/LiveAI.exe` with
+   `--config-dir "<repo>\.cache\dev-config"`, using the full path. Always pass this option, or the development copy uses
+   the user's own settings. Start it as administrator only if the check needs that; the ok-use tools can do so.
+   `tools/run-dev.ps1` can wait for a key press, so do not use it here.
+5. Check that the process runs and that the log in `.cache/dev-config/logs` shows a clean start.
+6. Stop the development copy when the check is done. Both copies react to global shortcuts, so while the daily copy runs,
+   do not press them unless the development copy has different ones.
 
-The Claude desktop app sees a private, outdated copy of files in `%APPDATA%\LiveAI`. Read or change the settings there
-only through a tool outside it, such as ok-use, and only while LiveAI is stopped.
+The Claude desktop app sees a private, outdated copy of files in `%APPDATA%\LiveAI`. Read or change the settings there only through
+a tool outside it, such as ok-use, and only while LiveAI is stopped.
 
 # LiveAI integration testing
 

@@ -1,7 +1,8 @@
 ﻿# Builds LiveAI (Debug) and then starts it elevated (UAC).
-# Used by the "LiveAI (Dev)" desktop shortcut:
+# To launch the development copy manually:
 #   powershell.exe -NoProfile -ExecutionPolicy Bypass -File <repo>\tools\run-dev.ps1
 # -NoStart builds without launching (for checking the script).
+# Settings and logs go to .cache\dev-config, so the daily copy (tools\daily-copy.md) can stay open.
 param([switch]$NoStart)
 
 $repo = Split-Path -Parent $PSScriptRoot
@@ -13,10 +14,13 @@ function Wait-AndExit([int]$code) {
     exit $code
 }
 
-# A running instance locks its DLLs, so the build would fail.
-if (Get-Process -Name 'LiveAI' -ErrorAction SilentlyContinue) {
-    Write-Host 'LiveAI 正在运行。请先从托盘菜单退出它，再从快捷方式启动以重新编译。' -ForegroundColor Yellow
-    Wait-AndExit 1
+# A running Debug build locks its files, so the build would fail. LiveAI running from another folder does not matter.
+if (Test-Path -LiteralPath $exe) {
+    try { [IO.File]::Open($exe, 'Open', 'ReadWrite', 'None').Dispose() }
+    catch {
+        Write-Host 'LiveAI 开发版正在运行。请先从托盘菜单退出它，再从快捷方式启动以重新编译。' -ForegroundColor Yellow
+        Wait-AndExit 1
+    }
 }
 
 Write-Host "正在编译 $repo ..." -ForegroundColor Cyan
@@ -32,4 +36,12 @@ if ($NoStart) {
     exit 0
 }
 
-Start-Process -FilePath $exe -WorkingDirectory (Split-Path -Parent $exe) -Verb RunAs
+# New settings start with the update check off, as routine work must not contact the release services.
+$config = Join-Path $repo '.cache\dev-config'
+$configFile = Join-Path $config 'config.json'
+if (-not (Test-Path -LiteralPath $configFile)) {
+    [void][IO.Directory]::CreateDirectory($config)
+    [IO.File]::WriteAllText($configFile, '{ "check_updates": false }')
+}
+
+Start-Process -FilePath $exe -ArgumentList "--config-dir `"$config`"" -WorkingDirectory (Split-Path -Parent $exe) -Verb RunAs
