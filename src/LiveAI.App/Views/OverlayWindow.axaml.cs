@@ -104,6 +104,7 @@ public partial class OverlayWindow : Window
         WireResizeGrip(TopGrip, horizontal: false, vertical: true);
         WireResizeGrip(CornerGrip, horizontal: true, vertical: true);
         SourcePicker.DropDownOpened += (_, _) => _vm.RefreshCaptureSources();
+        PinPicker.DropDownOpened += (_, _) => _vm.RefreshCaptureSources();
         ModelButton.Flyout = ModelMenu;
         ModelMenu.ItemsSource = _modelItems;
         RecentButton.Flyout = RecentMenu;

@@ -12,6 +12,8 @@ public sealed record ChatRequest(string SessionId, string Text, IReadOnlyList<by
     public static ChatRequest Continue(string sessionId) => new(sessionId, ContinueMessage.Text, []) { Continues = true };
     /// <summary>What the user had just heard when they began to speak: see <see cref="Voice.HeardSpeech"/>. Never part of their message.</summary>
     public string? Heard { get; init; }
+    /// <summary>In Auto screenshot mode, tells Codex which pictures LiveAI saved while the user spoke this. Never part of their message.</summary>
+    public string? Snapshots { get; init; }
     /// <summary>Messages that join the turn while Claude Code runs it.</summary>
     internal ClaudeInput? More { get; init; }
     /// <summary>Saves a new Claude Code chat before its first message, so that Claude Desktop can list it.</summary>

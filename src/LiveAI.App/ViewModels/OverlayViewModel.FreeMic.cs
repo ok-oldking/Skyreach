@@ -33,7 +33,13 @@ public sealed partial class OverlayViewModel
     [ObservableProperty] private bool _freeMicHearing;
 
     /// <summary>An utterance from its first sound until it is sent or dropped.</summary>
-    private sealed record FreeTurn(int Id, string Session, Task<byte[]?> Screenshot) { public Utterance? Said { get; set; } public string? Heard { get; init; } }
+    private sealed record FreeTurn(int Id, string Session, Task<byte[]?> Screenshot)
+    {
+        public Utterance? Said { get; set; }
+        public string? Heard { get; init; }
+        /// <summary>The pictures of Auto mode for this speech.</summary>
+        public int? Snapshots { get; init; }
+    }
     private readonly List<FreeTurn> _freeTurns = [];
     // What the microphone is open with, or null while it is closed.
     private FreeMicOptions? _freeOptions;
@@ -70,7 +76,12 @@ public sealed partial class OverlayViewModel
         mic.Paused += paused => Post(() => { _freePaused = paused; ShowFreeMicState(); });
         mic.Possible += id => Post(() => OnPossibleSpeech(id));
         mic.Confirmed += _ => Post(OnConfirmedSpeech);
-        mic.Ended += _ => Post(() => { FreeMicHearing = false; ShowFreeMicState(); });
+        mic.Ended += id => Post(() =>
+        {
+            EndSnapshots(_freeTurns.FirstOrDefault(t => t.Id == id)?.Snapshots);
+            FreeMicHearing = false;
+            ShowFreeMicState();
+        });
         mic.Accepted += said => Post(() => OnUtteranceAccepted(said));
         mic.Rejected += (id, reason) => Post(() => OnUtteranceRejected(id, reason));
         mic.Failed += message => Post(() => StopFreeMic(message));
@@ -139,7 +150,7 @@ public sealed partial class OverlayViewModel
             // The chosen window is not open, and the picker shows a screen instead. Nobody chose to share that.
             // The saved choice stays for the next start.
             _restoringSource = true;
-            SelectedCaptureSource = CaptureSources[0];
+            SelectedCaptureSource = NoScreenshotEntry;
             _restoringSource = false;
             Log.Info("Free mic starts without screenshots, because the chosen source is not open");
         }
@@ -162,6 +173,7 @@ public sealed partial class OverlayViewModel
         FreeMicOn = false;
         _freeMicTimer.Stop();
         SyncFreeMic();
+        foreach (var turn in _freeTurns) EndSnapshots(turn.Snapshots);
         _freeTurns.Clear();
         Log.Info("Free mic off");
         if (error == null) return;
@@ -179,6 +191,7 @@ public sealed partial class OverlayViewModel
             _host.FreeMic.Stop();
             _freeRun++;
             // What was said completely before hold-to-talk is still sent.
+            foreach (var turn in _freeTurns.Where(t => t.Said == null)) EndSnapshots(turn.Snapshots);
             _freeTurns.RemoveAll(t => t.Said == null);
             _freeOptions = options;
             _freePaused = FreeMicHearing = false;
@@ -218,7 +231,7 @@ public sealed partial class OverlayViewModel
         : _freePaused ? T("Free mic · paused while the speakers play")
         : FreeMicHearing ? T("Free mic · hearing you…")
         : _freeTurns.Count > 0 ? T("Free mic · sending…")
-        : T("Free mic · listening · {0}", ScreenshotSource?.Title ?? T("No screenshot"));
+        : T("Free mic · listening · {0}", ScreenshotSource?.Title ?? (IsAutoScreenshot ? T("Auto") : T("No screenshot")));
 
     private string? HeardNow() => _host.Voice.Heard?.Describe(DateTime.UtcNow);
 
@@ -229,7 +242,12 @@ public sealed partial class OverlayViewModel
         var heard = HeardNow();
         // The picture shows what the user sees while asking, not after the pause that ends the question.
         var source = HasAddedScreenshots(session.Id) || !SelectedChatAccepts(Capability.ImageUpload) ? null : ScreenshotSource;
-        _freeTurns.Add(new FreeTurn(id, session.Id, source == null ? Task.FromResult<byte[]?>(null) : CaptureForFreeMicAsync(source)) { Heard = heard });
+        _freeTurns.Add(new FreeTurn(id, session.Id, source == null ? Task.FromResult<byte[]?>(null) : CaptureForFreeMicAsync(source))
+        {
+            Heard = heard,
+            // Auto keeps pictures even when the chat takes no images, because its tools return them.
+            Snapshots = BeginSnapshots()
+        });
         FreeMicHearing = true;
         _host.Platform.Audio.Volume = LoweredVolume;
         PauseObservation();
@@ -260,6 +278,7 @@ public sealed partial class OverlayViewModel
 
     private void OnUtteranceRejected(int id, string reason)
     {
+        foreach (var turn in _freeTurns.Where(t => t.Id == id && t.Snapshots != null)) Snapshots.Discard(turn.Snapshots!.Value);
         _freeTurns.RemoveAll(t => t.Id == id);
         FreeMicHearing = false;
         RestoreVolume();
@@ -343,7 +362,7 @@ public sealed partial class OverlayViewModel
                 // This runs again when the earlier message or hold-to-talk is done.
                 if (FollowUp != null || _stopping || _awaitingSend || IsDictating || _afterReply.Count > 0) return;
                 _freeTurns.Remove(turn);
-                if (turn.Session == Session?.Id) await SendKeepingDraftAsync(said.Text, screenshot, said.OggOpus, freeMic: true, turn.Heard);
+                if (turn.Session == Session?.Id) await SendKeepingDraftAsync(said.Text, screenshot, said.OggOpus, freeMic: true, turn.Heard, SnapshotNote(turn.Snapshots));
             }
         }
         finally

@@ -11,7 +11,7 @@ and is organised so macOS and Linux can be added without touching the chat logic
 
 | Shortcut (default) | What it does |
 | --- | --- |
-| Hold **Right Alt** | Talk; on release your words are sent with a screenshot, of the whole screen if **No screenshot** is selected |
+| Hold **Right Alt** | Talk; on release your words are sent with a screenshot, of the whole screen if **Auto** or **No screenshot** is selected |
 | Hold **Right Ctrl** | Talk; only your words are sent |
 | Tap **Right Shift** | Add a screenshot to the next message (expires after a minute) |
 | Press **Pause** | Turn proactive mode on or off |
@@ -126,7 +126,7 @@ LiveAI leaves browser profiles untouched.
 
 Just speak: there is no key to hold. Each time you pause for about a second and a half, LiveAI sends what you said.
 After more than 5 seconds of speech the pause may be longer, up to 3 seconds after 25 seconds. The message comes
-with a screenshot from the source selected in the overlay, taken when you started speaking. Free mic is on by
+with a screenshot from the source selected in the overlay, taken when you started speaking (none in **Auto**, see below). Free mic is on by
 default. Press **Scroll Lock**, or click the **sound wave** beside the microphone button, to turn it off or on.
 LiveAI remembers your choice. **No screenshot** is respected. If the selected window is not open when free mic starts,
 LiveAI switches to **No screenshot** instead of sharing a screen. Speak while a reply is read aloud to stop it. What you say
@@ -268,6 +268,22 @@ Sharing a window sends its contents to Codex. Choose a window without sensitive 
 access to controls. LiveAI hosts MCP on a random loopback port and configures its own Codex
 connection per chat. It leaves global Codex configuration alone. A conversation owned
 by Desktop may continue with ordinary chat only. Try a fresh LiveAI chat in that case.
+
+### Auto screenshots
+
+**Auto** is the first entry of the screenshot picker and the default until you pick another source. Your choice stays.
+In Auto your messages go without a picture, and Codex decides itself whether it needs to see your screen.
+
+While you speak, with free mic or a held key, LiveAI keeps pictures for Codex: a set the moment you begin, then one
+every second until you stop. A set has the window in front at that moment, the window pinned with the pin picker next to
+the screenshot picker, if any, and each screen. So Codex sees what you meant, even after you switched windows.
+Codex finds them with `list_snapshots` and reads one with `get_snapshot`. It can also take a new picture of any open
+window or screen with `capture_window`, which shows the present, not the moment you spoke. A message that joins a running
+task also tells Codex which pictures belong to it.
+
+The pictures stay in memory only, for your latest six utterances and at most 200 MB. They are lossy, about 100 KB each,
+and taking a set costs roughly a third of one processor core each second while you speak. Speech that free mic ignores
+keeps none. **Right Alt** still attaches a picture of the whole screen. Choose **No screenshot** to share nothing.
 
 ### Let Codex control this PC
 

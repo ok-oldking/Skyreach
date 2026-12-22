@@ -78,7 +78,15 @@ public sealed partial class OverlayViewModel : ObservableObject
     {
         _host = host;
         IdleTime = host.Platform.Desktop.IdleTime;
+        CaptureSources.Add(AutoSource());
         CaptureSources.Add(NoScreenshotSource());
+        // Shown until the picker is filled. Not saved, so it stays a default.
+        _restoringSource = true;
+        SelectedCaptureSource = CaptureSources[0];
+        _restoringSource = false;
+        PinSources.Add(NoPinSource());
+        Snapshots = new SpeechSnapshots(new AutoCamera(this));
+        if (host.Chat is CodexAppServerBackend codex) codex.Snapshots = Snapshots;
         _addedScreenshotTimer = new DispatcherTimer { Interval = AddedScreenshotLifetime };
         _addedScreenshotTimer.Tick += (_, _) => ExpireAddedScreenshots();
         _desktopTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
@@ -94,6 +102,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         {
             CancelCaptions();
             StopWatching();
+            EndSnapshots(_dictationUtterance);
             StopFreeMic();
             ResetDictation();
             PendingAudio = null;
@@ -689,7 +698,10 @@ public sealed partial class OverlayViewModel : ObservableObject
 
     public void RefreshCaptureSources()
     {
-        var current = SelectedCaptureSource?.Key ?? Settings.CaptureSource;
+        var current = _pickedSource ? SelectedCaptureSource?.Key ?? Settings.CaptureSource : Settings.CaptureSource;
+        _pickedSource = true;
+        // Nothing chosen yet means Auto.
+        if (current.Length == 0) current = AutoKey;
         IReadOnlyList<CaptureSource> sources;
         try { sources = _host.Platform.Capture.ListSources(OwnWindows()); }
         catch (Exception error)
@@ -699,17 +711,25 @@ public sealed partial class OverlayViewModel : ObservableObject
         }
         _restoringSource = true;
         CaptureSources.Clear();
+        CaptureSources.Add(AutoSource());
         CaptureSources.Add(NoScreenshotSource());
         foreach (var source in sources) CaptureSources.Add(Localized(source));
-        SelectedCaptureSource = CaptureSources.FirstOrDefault(s => s.Key == current)
-            ?? (current == NoScreenshotKey ? CaptureSources[0] : CaptureSources.Skip(1).FirstOrDefault() ?? CaptureSources[0]);
+        // A chosen window that is not open falls back to a screen, as before Auto existed.
+        SelectedCaptureSource = CaptureSources.FirstOrDefault(s => s.Key == current) ?? RealSources.FirstOrDefault() ?? CaptureSources[0];
         _restoringSource = false;
+        RefreshPinSources(sources);
         // The next screenshots would show something the user did not choose.
         if (FreeMicOn && SelectedCaptureSource?.Key != current) StopFreeMic("Free mic stopped because the screenshot source is gone");
         ShowFreeMicState();
     }
 
     private bool _restoringSource;
+    // False until the picker was filled once, so the saved choice counts over the default shown before.
+    private bool _pickedSource;
+
+    /// <summary>The displays and windows in the picker, without Auto and No screenshot.</summary>
+    private IEnumerable<CaptureSource> RealSources => CaptureSources.Where(s => s.Key is not (AutoKey or NoScreenshotKey));
+    private CaptureSource NoScreenshotEntry => CaptureSources.First(s => s.Key == NoScreenshotKey);
 
     private static CaptureSource Localized(CaptureSource source) => source switch
     {
@@ -721,7 +741,12 @@ public sealed partial class OverlayViewModel : ObservableObject
 
     partial void OnSelectedCaptureSourceChanged(CaptureSource? value)
     {
-        if (value is not null && !_restoringSource) _host.Store.Update(s => s.CaptureSource = value.Key);
+        if (value is not null && !_restoringSource)
+        {
+            _pickedSource = true;
+            _host.Store.Update(s => s.CaptureSource = value.Key);
+        }
+        OnPropertyChanged(nameof(IsAutoScreenshot));
         if (!_restoringSource) ShowFreeMicState();
     }
 
@@ -729,18 +754,18 @@ public sealed partial class OverlayViewModel : ObservableObject
     public Func<IReadOnlySet<nint>> OwnWindows { get; set; } = () => new HashSet<nint>();
 
     /// <summary>
-    /// The screenshot shortcut always sends a screenshot: with "No screenshot" picked (or nothing), it takes the
+    /// The screenshot shortcut always sends a screenshot: with "No screenshot" or Auto picked (or nothing), it takes the
     /// whole screen. The picker stays as it is, because free mic uses it too.
     /// </summary>
     private CaptureSource? ShortcutSource()
     {
         if (ScreenshotSource is { } chosen) return chosen;
-        if (CaptureSources.Count <= 1) RefreshCaptureSources();
-        return CaptureSources.FirstOrDefault(s => s is { Kind: CaptureKind.Display, Key: not NoScreenshotKey });
+        if (!RealSources.Any()) RefreshCaptureSources();
+        return RealSources.FirstOrDefault(s => s.Kind == CaptureKind.Display);
     }
 
     private CaptureSource? ScreenshotSource =>
-        SelectedCaptureSource is { Key: not NoScreenshotKey } source ? source : null;
+        SelectedCaptureSource is { Key: not (NoScreenshotKey or AutoKey) } source ? source : null;
 
     private bool SelectedChatAccepts(Capability capability) =>
         Session is { } tab && _host.Chat.Capabilities(tab.ProviderId).HasFlag(capability);
@@ -861,6 +886,8 @@ public sealed partial class OverlayViewModel : ObservableObject
         _startingMicrophone = false;
         _dictationScreenshot = null;
         Dictation = DictationPhase.Starting;
+        // In Auto the pictures start with the key, which is when the user begins to speak.
+        _dictationUtterance = BeginSnapshots();
         SetStatus(T("Starting the microphone…"));
 
         byte[]? screenshot = null;
@@ -901,6 +928,7 @@ public sealed partial class OverlayViewModel : ObservableObject
             return;
         }
         if (Dictation != DictationPhase.Listening) return;
+        EndSnapshots(_dictationUtterance);
         if (DateTime.UtcNow - _pressedAt < ShortHold)
         {
             CancelDictation(T("Dictation was too short; cancelling…"));
@@ -914,6 +942,8 @@ public sealed partial class OverlayViewModel : ObservableObject
     private void CancelDictation(string message)
     {
         Dictation = DictationPhase.Cancelling;
+        if (_dictationUtterance is { } utterance) Snapshots.Discard(utterance);
+        _dictationUtterance = null;
         SetStatus(message);
         _host.Dictation.Stop(cancel: true);
     }
@@ -946,6 +976,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         var heldFor = DateTime.UtcNow - _pressedAt;
         var pendingScreenshot = _dictationScreenshot;
         var heard = _dictationHeard;
+        var snapshots = SnapshotNote(_dictationUtterance);
         ResetDictation();
         if (!success)
         {
@@ -962,7 +993,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         if (audio != null)
         {
             if (wasCancelled || Settings.SttBackend != "codex") SetStatus(T("Dictation cancelled"));
-            else if (_sendOnFinish) _ = SendAsync("", fromDictation: true, pendingScreenshot, audio, heard: heard);
+            else if (_sendOnFinish) _ = SendAsync("", fromDictation: true, pendingScreenshot, audio, heard: heard, snapshots: snapshots);
             else
             {
                 SetStatus("");
@@ -983,7 +1014,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         }
 
         if (_sendOnFinish && !wasCancelled && effectiveLength >= MinVoiceSendCharacters)
-            _ = SendAsync(recognized, fromDictation: true, pendingScreenshot, heard: heard);
+            _ = SendAsync(recognized, fromDictation: true, pendingScreenshot, heard: heard, snapshots: snapshots);
         else AutoHideRequested?.Invoke(6_000);
     }
 
@@ -997,6 +1028,8 @@ public sealed partial class OverlayViewModel : ObservableObject
         _startingMicrophone = false;
         _dictationScreenshot = null;
         _dictationHeard = null;
+        EndSnapshots(_dictationUtterance);
+        _dictationUtterance = null;
     }
 
     // ------------------------------------------------------------------
@@ -1010,7 +1043,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         RevealRequested?.Invoke();
         if (Session is not { } tab) { ShowError("Wait for the chat to be ready"); return; }
         if (!SelectedChatAccepts(Capability.ImageUpload)) { ShowError("This agent does not accept screenshots"); return; }
-        var source = ScreenshotSource ?? CaptureSources.Skip(1).FirstOrDefault();
+        var source = ScreenshotSource ?? RealSources.FirstOrDefault();
         if (source is null) { ShowError("Select a screenshot source first"); return; }
         byte[] screenshot;
         try { screenshot = (await CaptureAsync(source))!; }
@@ -1088,7 +1121,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         && (HasRecording || !string.IsNullOrWhiteSpace(ComposerText));
 
     private async Task SendAsync(string text, bool fromDictation, byte[]? takenScreenshot = null, byte[]? audio = null,
-        bool freeMic = false, bool keepDraft = false, string? heard = null)
+        bool freeMic = false, bool keepDraft = false, string? heard = null, string? snapshots = null)
     {
         text = text.Trim();
         if (Session is not { } tab) { ShowError("Wait for the chat to be ready"); return; }
@@ -1117,7 +1150,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         if (withAdded) pictures.AddRange(_addedPictures);
         if (screenshot is not null) pictures.Add(screenshot);
         if (audio != null && Settings.SttBackend != "codex") return;
-        var request = new ChatRequest(tab.Id, text, pictures, audio, freeMic) { Heard = heard };
+        var request = new ChatRequest(tab.Id, text, pictures, audio, freeMic) { Heard = heard, Snapshots = snapshots };
         ForgetAddedScreenshots();
         if (!fromDictation) PendingAudio = null;
         if (!keepDraft && (!fromDictation || audio == null)) ComposerText = "";

@@ -128,6 +128,9 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, IAg
     private volatile IAgentTools? _agents;
     private bool _agentsOffered;
 
+    /// <summary>The pictures of Auto screenshot mode. Set once, because the tools themselves answer whether Auto is on.</summary>
+    public ISnapshotTools? Snapshots { get; set; }
+
     /// <summary>The title of the window Codex is about to operate.</summary>
     public event Action<string>? Operating;
     private void OnOperating(string title) => Operating?.Invoke(title);
@@ -139,7 +142,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, IAg
         var agents = host != null ? Agents : null;
         // The setting may have been off for a moment, which took the control away from the host.
         if (_attached == host && _desktopOffered == (desktop != null) && host?.Desktop == desktop
-            && _agentsOffered == (agents != null) && host?.Agents == agents) return false;
+            && _agentsOffered == (agents != null) && host?.Agents == agents && host?.Snapshots == (host != null ? Snapshots : null)) return false;
         await DropServerAsync();
         if (_attached != null) _attached.Operating -= OnOperating;
         _attached = host;
@@ -151,6 +154,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, IAg
         if (Desktop == null) host.Desktop = null; // Taken away meanwhile.
         host.Agents = agents;
         if (Agents == null) host.Agents = null;
+        host.Snapshots = Snapshots;
         host.Operating += OnOperating;
         return true;
     }
@@ -167,7 +171,8 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, IAg
         string.Join("\n\n", new[] { prompt?.Trim(), tools.PresentationEnabled ? CodexPresentation.Instructions : null,
             tools.ControlsEnabled ? ToolInstructions : null,
             tools.Desktop != null ? DesktopTools.Instructions : null,
-            tools.Agents != null ? AgentTools.Instructions : null }.Where(s => !string.IsNullOrEmpty(s)));
+            tools.Agents != null ? AgentTools.Instructions : null,
+            tools.Snapshots != null ? SnapshotTools.Instructions : null }.Where(s => !string.IsNullOrEmpty(s)));
 
     public void SetTools(string sessionId, CodexMcpHost? host)
     {
@@ -922,7 +927,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, IAg
     private readonly ConcurrentQueue<ChatRequest> _steered = new();
     private const string SteeredEvent = "liveai/steered";
     internal static TimeSpan SteerWait = TimeSpan.FromSeconds(3);
-    internal const string HeardKey = "liveai_heard";
+    internal const string HeardKey = "liveai_heard", SnapshotsKey = "liveai_snapshots";
     // This Codex refuses messages with extra context. Versions that do not know it at all ignore it.
     private bool _refusesContext;
 
@@ -967,8 +972,11 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, IAg
                 {
                     ["threadId"] = own.ThreadId, ["expectedTurnId"] = own.TurnId, ["clientUserMessageId"] = Guid.NewGuid().ToString(), ["input"] = input
                 };
-                var heard = request.Heard is { Length: > 0 } && !_refusesContext;
-                if (heard) message["additionalContext"] = new Dictionary<string, object> { [HeardKey] = new { kind = "untrusted", name = HeardKey, value = request.Heard } };
+                var context = new Dictionary<string, object>();
+                if (request.Heard is { Length: > 0 }) context[HeardKey] = new { kind = "untrusted", name = HeardKey, value = request.Heard };
+                if (request.Snapshots is { Length: > 0 }) context[SnapshotsKey] = new { kind = "untrusted", name = SnapshotsKey, value = request.Snapshots };
+                var heard = context.Count > 0 && !_refusesContext;
+                if (heard) message["additionalContext"] = context;
                 try { await CallAsync("turn/steer", message); }
                 // Only an answer from Codex proves that it did not take the message. Anything else could send it twice.
                 catch (CodexAppServerException error) when (heard && error.Refused)

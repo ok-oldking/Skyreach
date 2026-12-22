@@ -34,7 +34,12 @@ public sealed class AppSettings
     public bool DeveloperMode { get; set; }
 
     public bool AutoHide { get; set; }
+    /// <summary>"" until the user picks one, which means "auto". Otherwise "auto", "none" or a display or window key.</summary>
     public string CaptureSource { get; set; } = "";
+    /// <summary>The window that Auto screenshots also take while the user speaks, by its capture key, or "".</summary>
+    public string AutoPinnedWindow { get; set; } = "";
+    /// <summary>Its title when it was pinned, to show while it is closed.</summary>
+    public string AutoPinnedTitle { get; set; } = "";
     public bool CaptureCursor { get; set; } = true;
 
     /// <summary>Null follows the localized default. Empty explicitly disables instructions.</summary>

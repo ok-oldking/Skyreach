@@ -11,7 +11,10 @@ using LiveAI.Core.Platform;
 
 namespace LiveAI.Core.Chat;
 
-public sealed record ToolResult(string Text, bool Error = false, byte[]? Image = null);
+public sealed record ToolResult(string Text, bool Error = false, byte[]? Image = null)
+{
+    public string ImageType { get; init; } = "image/png";
+}
 
 /// <summary>Stateless Streamable HTTP, one bearer token per LiveAI connection.</summary>
 public sealed class CodexMcpHost(Func<string, JsonElement, CancellationToken, Task<ToolResult>>? call, bool presentation = false) : IAsyncDisposable
@@ -54,6 +57,9 @@ public sealed class CodexMcpHost(Func<string, JsonElement, CancellationToken, Ta
     /// <summary>Set while the user lets this chat give work to other chats.</summary>
     internal IAgentTools? Agents { get => _agents; set => _agents = value; }
     private volatile IAgentTools? _agents;
+    /// <summary>The pictures of Auto screenshot mode. Set for LiveAI's own chat.</summary>
+    internal ISnapshotTools? Snapshots { get => _snapshots; set => _snapshots = value; }
+    private volatile ISnapshotTools? _snapshots;
     /// <summary>The current message is the result of a task, so nothing in it may send another one.</summary>
     internal volatile bool IsReport;
 
@@ -110,7 +116,7 @@ public sealed class CodexMcpHost(Func<string, JsonElement, CancellationToken, Ta
     internal Dictionary<string, object> Config()
     {
         var names = _tools.Keys.Concat(Desktop != null ? DesktopTools.All.Keys : [])
-            .Concat(Agents != null ? AgentTools.All.Keys : []).ToArray();
+            .Concat(Agents != null ? AgentTools.All.Keys : []).Concat(Snapshots != null ? SnapshotTools.All.Keys : []).ToArray();
         var config = CodexProjects.MemoryConfig.ToDictionary(k => k.Key, k => (object)k.Value);
         config["mcp_servers"] = new
         {
@@ -165,6 +171,7 @@ public sealed class CodexMcpHost(Func<string, JsonElement, CancellationToken, Ta
             if (desktop != null && json.Str("method") == "tools/call" && DesktopTools.All.ContainsKey(args.Str("name")))
                 limit.CancelAfter(DesktopLimit + TimeSpan.FromSeconds(5));
             var agents = Agents;
+            var snapshots = Snapshots;
             if (agents != null && json.Str("method") == "tools/call" && AgentTools.All.ContainsKey(args.Str("name")))
                 limit.CancelAfter(TimeSpan.FromSeconds(AgentTools.TimeoutSeconds - 3));
             object? result = json.Str("method") switch
@@ -180,7 +187,8 @@ public sealed class CodexMcpHost(Func<string, JsonElement, CancellationToken, Ta
                 {
                     name = t.Key, description = t.Value.Description,
                     inputSchema = new { type = "object", properties = t.Value.Args, required = t.Value.Args.Keys, additionalProperties = false }
-                }).Concat<object>(DesktopTools.All.Where(_ => desktop != null).Concat(AgentTools.All.Where(_ => agents != null)).Select(t => new
+                }).Concat<object>(DesktopTools.All.Where(_ => desktop != null).Concat(AgentTools.All.Where(_ => agents != null))
+                    .Concat(SnapshotTools.All.Where(_ => snapshots != null)).Select(t => new
                 {
                     name = t.Key, description = t.Value.Description,
                     inputSchema = new { type = "object", properties = t.Value.Properties, required = t.Value.Required, additionalProperties = false }
@@ -237,6 +245,15 @@ public sealed class CodexMcpHost(Func<string, JsonElement, CancellationToken, Ta
                 answer = new("LiveAI could not complete this request.", true);
             }
         }
+        else if (bound && Snapshots is { } snapshots && SnapshotTools.All.ContainsKey(name))
+        {
+            try { answer = await snapshots.CallAsync(name, args, token); }
+            catch (Exception error) when (error is not OperationCanceledException)
+            {
+                Log.Warning($"Snapshot tool failed ({name}: {error.GetType().Name}).");
+                answer = new("LiveAI could not complete this request.", true);
+            }
+        }
         else if (!string.IsNullOrEmpty(thread) && parameters.Prop("_meta").Str("threadId") == thread &&
             _tools.TryGetValue(name, out var spec) && args.ValueKind == JsonValueKind.Object &&
             args.EnumerateObject().Count() == spec.Args.Count && spec.Args.Keys.All(k => args.TryGetProperty(k, out _)))
@@ -261,7 +278,7 @@ public sealed class CodexMcpHost(Func<string, JsonElement, CancellationToken, Ta
         if (thread != _thread) answer = new("Chat changed.", true);
         var content = new List<object> { new { type = "text", text = answer.Text } };
         if (answer.Image != null)
-            content.Add(new { type = "image", mimeType = "image/png", data = Convert.ToBase64String(answer.Image) });
+            content.Add(new { type = "image", mimeType = answer.ImageType, data = Convert.ToBase64String(answer.Image) });
         return new { isError = answer.Error, content };
     }
 

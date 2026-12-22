@@ -828,7 +828,7 @@ public class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) : IClass
     public Task FreeMicSendsWithoutAScreenshotWhenNoneIsSelected() => Run(async (host, vm, fixture) =>
     {
         vm.RefreshCaptureSources();
-        vm.SelectedCaptureSource = vm.CaptureSources.First(s => s != fixture.Window);
+        vm.SelectedCaptureSource = vm.CaptureSources.First(s => s.Key == "none");
         var microphone = await StartFreeMicAsync(host, vm);
         microphone.Speak(1);
         microphone.Pause();
@@ -854,6 +854,91 @@ public class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) : IClass
         Assert.Equal(chosen!.Key, host.Settings.CaptureSource);
         await Until(() => vm.IsListening);
         host.Dictation.Stop(cancel: true);
+    });
+
+    [Theory]
+    [InlineData("", "auto")]
+    [InlineData("auto", "auto")]
+    [InlineData("none", "none")]
+    [InlineData("display:1", "display:1")]
+    [InlineData("test", "test")]
+    public Task AutoIsTheDefaultAndAChoiceStays(string saved, string shown) => Run(async (host, _, fixture) =>
+    {
+        fixture.Screen = new CaptureSource("display:1", CaptureKind.Display, "Whole screen", 2);
+        host.Store.Update(s => s.CaptureSource = saved);
+        var vm = new OverlayViewModel(host);
+        vm.RefreshCaptureSources();
+        Assert.Equal(["auto", "none", "display:1", "test"], vm.CaptureSources.Select(s => s.Key));
+        Assert.Equal(shown, vm.SelectedCaptureSource!.Key);
+        Assert.Equal(shown == "auto", vm.IsAutoScreenshot);
+        // Showing the default does not make it a choice.
+        Assert.Equal(saved, host.Settings.CaptureSource);
+        vm.RefreshCaptureSources();
+        Assert.Equal(shown, vm.SelectedCaptureSource!.Key);
+        await Task.CompletedTask;
+    });
+
+    [Fact]
+    public Task AutoFreeMicKeepsPicturesFromTheStartOfSpeechAndSendsNone() => Run(async (host, vm, fixture) =>
+    {
+        fixture.Screen = new CaptureSource("display:1", CaptureKind.Display, "Whole screen", 2);
+        fixture.Foreground = fixture.Window;
+        host.Settings.SttBackend = "codex";
+        vm.RefreshCaptureSources();
+        vm.SelectedCaptureSource = vm.CaptureSources.First(s => s.Key == "auto");
+        Assert.Equal("auto", host.Settings.CaptureSource);
+        vm.IsReplyPending = true;
+        var microphone = await StartFreeMicAsync(host, vm);
+        // Speech of about two and a half seconds, as it comes from a microphone.
+        for (var i = 0; i < 10; i++)
+        {
+            microphone.Speak(0.25);
+            await Task.Delay(250);
+        }
+        microphone.Pause();
+        await Until(() => vm.WaitingMessages.Any());
+        var message = vm.WaitingMessages.Single();
+        Assert.Empty(message.Pictures);
+        Assert.Contains("utterance 1", message.Snapshots);
+        var pictures = vm.Snapshots.Of(1);
+        var onset = pictures.Where(p => p.Set == 0).ToList();
+        Assert.Equal(["foreground", "screen"], onset.Select(p => p.View));
+        Assert.Equal("Synthetic", onset[0].Title);
+        Assert.Contains(pictures, p => p.Set >= 2);
+        // Nothing more after the speech ended.
+        var count = vm.Snapshots.Of(1).Count;
+        await Task.Delay(1500);
+        Assert.Equal(count, vm.Snapshots.Of(1).Count);
+    });
+
+    [Fact]
+    public Task AutoHoldToTalkKeepsTheWindowFromTheStartOfSpeech() => Run(async (host, vm, fixture) =>
+    {
+        fixture.Screen = new CaptureSource("display:1", CaptureKind.Display, "Whole screen", 2);
+        fixture.Foreground = fixture.Window;
+        host.Settings.SttBackend = "codex";
+        vm.RefreshCaptureSources();
+        vm.SelectedCaptureSource = vm.CaptureSources.First(s => s.Key == "auto");
+        vm.IsReplyPending = true;
+        var hotkeys = (Hotkeys)host.Platform.Hotkeys;
+        hotkeys.Press();
+        await Until(() => vm.IsListening);
+        await Task.Delay(300);
+        // The user switches to another window while speaking.
+        fixture.Foreground = new CaptureSource("other", CaptureKind.Window, "Other", 5);
+        await Task.Delay(1300);
+        hotkeys.Release();
+        await Until(() => vm.WaitingMessages.Any());
+        var message = vm.WaitingMessages.Single();
+        Assert.Empty(message.Pictures);
+        Assert.NotNull(message.Snapshots);
+        var front = vm.Snapshots.Of(1).Where(p => p.View == "foreground").ToList();
+        Assert.Equal("Synthetic", front[0].Title);
+        Assert.Equal("Other", front[^1].Title);
+        Assert.Equal(TimeSpan.FromSeconds(1), front[1].Offset);
+        var count = vm.Snapshots.Of(1).Count;
+        await Task.Delay(1500);
+        Assert.Equal(count, vm.Snapshots.Of(1).Count);
     });
 
     [Fact]
