@@ -136,6 +136,10 @@ A message that joins a task also tells Codex which of its own words you had just
 and the one you interrupted. So "let him test it" can refer to what was read aloud last. Codex gets them separately from
 your message, and only from the open chat. LiveAI does not write them to its logs.
 
+If another app such as Codex Desktop has LiveAI's chat open, LiveAI cannot add to a reply there. It then continues in a
+copy of the chat with the same history, so that you can keep talking while Codex works. The original stays as it is, and
+both are under your recent chats. If the other app is still replying, your message waits for that reply first.
+
 Quitting LiveAI stops a task that it runs, so LiveAI asks first. Hide it to let the task finish. If a task was
 interrupted while the chat is open in Codex Desktop, Desktop pauses the chat, and LiveAI tells you to click
 **Resume** there.

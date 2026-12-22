@@ -61,6 +61,53 @@ public class SteerCheck(Xunit.Abstractions.ITestOutputHelper log)
         }
     }
 
+    /// <summary>A second app server stands in for Codex Desktop and keeps the chat open.</summary>
+    [SkippableFact]
+    public async Task SpeechJoinsTheReplyWhenAnotherAppHasTheChatOpen()
+    {
+        Skip.If(Environment.GetEnvironmentVariable("LIVEAI_TEST_STEER") != "1");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(100));
+        var find = new WindowsDesktop().FindBundledCodex;
+        var ended = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var other = await CodexAppServer.StartAsync(timeout.Token, find());
+        other.Notified += (method, _) => { if (method == "turn/completed") ended.TrySetResult(); };
+        Directory.CreateDirectory(LocalProjects.CodexFolder);
+        var original = (await other.CallAsync("thread/start", new { cwd = LocalProjects.CodexFolder }, timeout.Token)).Prop("thread").Str("id");
+        var current = original;
+        try
+        {
+            await other.CallAsync("turn/start", new { threadId = original, input = new[] { new { type = "text", text = "LiveAI copy check. Remember the word HERON. Reply only OK." } } }, timeout.Token);
+            await ended.Task.WaitAsync(timeout.Token);
+            await using var chat = new CodexAppServerBackend(find) { EnablePresentation = true, OpeningPrompt = "Reply concisely.", RestoreChat = original };
+            var opened = new TaskCompletionSource<ChatSession>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var done = new TaskCompletionSource<(bool, string)>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var reply = "";
+            chat.ChatOpened += id => current = id;
+            chat.SessionChanged += s => { if (s != null) opened.TrySetResult(s); };
+            chat.SendFinished += (sent, _, message) => { if (!sent) done.TrySetResult((false, message)); };
+            chat.ResponseChanged += (_, text) => { if (text.Length > 0) reply = text; };
+            chat.ResponseFinished += (success, message) => done.TrySetResult((success, message));
+            chat.Start();
+            var session = await opened.Task.WaitAsync(timeout.Token);
+            Assert.Equal(original, current);
+            chat.RequestSend(new ChatRequest(session.Id, "Run this PowerShell command once and wait for it: Start-Sleep -Seconds 12. Then answer with the word you were asked to remember.", [], FreeMic: true));
+            while (!chat.OwnsRunningTask && !done.Task.IsCompleted) await Task.Delay(100, timeout.Token);
+            await Task.Delay(3000, timeout.Token);
+            Assert.True(await chat.SteerAsync(new ChatRequest(session.Id, "Also put the word BANANA in your final answer.", [], FreeMic: true)));
+            Assert.True(await chat.SteerAsync(new ChatRequest(session.Id, "And the word CHERRY too.", [], FreeMic: true)));
+            Assert.False(done.Task.IsCompleted);
+            var (success, error) = await done.Task.WaitAsync(timeout.Token);
+            log.WriteLine($"success={success} error={error} copied={current != original} reply={reply}");
+            Assert.True(success, error);
+            Assert.NotEqual(original, current);
+            Assert.All(new[] { "HERON", "BANANA", "CHERRY" }, word => Assert.Contains(word, reply));
+        }
+        finally
+        {
+            foreach (var id in new[] { current, original }.Distinct()) await other.CallAsync("thread/archive", new { threadId = id }, CancellationToken.None);
+        }
+    }
+
     private async Task CheckAsync(string said, bool ignored)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(110));

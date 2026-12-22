@@ -155,6 +155,7 @@ public class CodexAppServerTests
             "thread/list" => new { data = new[] { Thread([]) } },
             "thread/read" => new { thread = Thread(client == null ? [] : [Turn("completed", "Hi", client, "Done")]) },
             "thread/resume" => throw new CodexAppServerException("active writer", refused: true),
+            "thread/fork" => throw new CodexAppServerException("cannot copy", refused: true),
             "thread/queue/add" => Queued(client = data.Str("clientUserMessageId"), data),
             _ => null
         });
@@ -177,7 +178,8 @@ public class CodexAppServerTests
         chat.RequestSend(new(session.Id, "Hi", []));
         Assert.True(await done.Task.WaitAsync(Timeout));
         Assert.Single(server.Calls, c => c.Method == "thread/queue/add");
-        var configured = Assert.Single(server.Calls, c => c.Params.Prop("config").Prop("mcp_servers").ValueKind == JsonValueKind.Object);
+        var configured = Assert.Single(server.Calls, c => c.Method != "thread/fork" && c.Params.Prop("config").Prop("mcp_servers").ValueKind == JsonValueKind.Object);
+        Assert.Equal(!draft, server.Called("thread/fork"));
         Assert.Equal(draft ? "thread/start" : "thread/resume", configured.Method);
         Assert.Equal(host.Url, configured.Params.Prop("config").Prop("mcp_servers").Prop("liveai").Str("url"));
         Assert.Contains(draft ? "connected" : "unavailable", status);
@@ -983,6 +985,118 @@ public class CodexAppServerTests
         chat.RequestSend(new ChatRequest(session.Id, "Hi", []));
         Assert.True(await done.Task.WaitAsync(Timeout));
         Assert.Equal([CodexAppServerBackend.DesktopPaused, "Waiting for the reply…"], activity.SkipWhile(a => a != CodexAppServerBackend.DesktopPaused));
+    }
+
+    /// <summary>Codex Desktop has the chat open. It would run each message itself, and nothing could join its reply.</summary>
+    [Fact]
+    public async Task FollowUpsJoinTheReplyInACopyWhenCodexDesktopHasTheChat()
+    {
+        Server? server = null;
+        void Say(string item, string text) => server!.Notify("item/agentMessage/delta", new { threadId = "copy", turnId = "turn1", itemId = item, delta = text });
+        server = new Server((method, data) =>
+        {
+            switch (method)
+            {
+                case "thread/read": return new { thread = Thread([]) };
+                case "thread/turns/list": return new { data = new[] { Turn("completed", "Before", "old", "Earlier") } };
+                case "thread/loaded/list": return new { data = new[] { "copy" } };
+                case "thread/resume" when data.Str("threadId") == "t1":
+                    throw new CodexAppServerException("thread t1 already has an active writer", refused: true);
+                case "thread/fork": return new { thread = new { id = "copy", name = "Example chat", cwd = Folder } };
+                case "thread/queue/add": return Queued(data.Str("clientUserMessageId"), data);
+                case "thread/queue/list": return new { data = new[] { new { id = "q1" } } };
+                case "thread/queue/start":
+                    Say("a", "Working.");
+                    return new { turn = new { id = "turn1" } };
+                case "turn/steer": return new { turnId = "turn1" };
+                default: return null;
+            }
+        });
+        await using var chat = new CodexAppServerBackend(_ => Task.FromResult<ICodexAppServer>(server)) { EnablePresentation = true, RestoreChat = "t1" };
+        var opened = new TaskCompletionSource<ChatSession>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sessions = 0;
+        var saved = "";
+        var notices = new List<string>();
+        chat.SessionChanged += s => { if (s == null) return; sessions++; opened.TrySetResult(s); };
+        chat.ChatOpened += id => saved = id;
+        chat.Notice += notices.Add;
+        chat.ResponseFinished += (ok, _) => done.TrySetResult(ok);
+        chat.Start();
+        var session = await opened.Task.WaitAsync(Timeout);
+
+        chat.RequestSend(new(session.Id, "First", [], FreeMic: true));
+        Assert.True(await chat.SteerAsync(new(session.Id, "Second", [], FreeMic: true)));
+        Assert.True(await chat.SteerAsync(new(session.Id, "Third", [], FreeMic: true)));
+        // Both arrived while the reply was still being written.
+        Assert.False(done.Task.IsCompleted);
+        Say("b", "All three.");
+        server.Notify("turn/completed", new { threadId = "copy", turn = new { id = "turn1", status = "completed" } });
+        Assert.True(await done.Task.WaitAsync(Timeout));
+
+        var steered = server.Calls.Where(c => c.Method == "turn/steer").Select(c => c.Params).ToList();
+        Assert.Equal(["Second", "Third"], steered.Select(s => Assert.Single(s.Items("input")).Str("text")));
+        Assert.All(steered, s => Assert.Equal("copy", s.Str("threadId")));
+        Assert.Equal("copy", Assert.Single(server.Calls, c => c.Method == "thread/queue/add").Params.Str("threadId"));
+        var fork = Assert.Single(server.Calls, c => c.Method == "thread/fork").Params;
+        Assert.Equal("t1", fork.Str("threadId"));
+        Assert.Equal(JsonValueKind.Object, fork.Prop("config").Prop("mcp_servers").ValueKind);
+        // The same conversation goes on, and opens again next time.
+        Assert.Equal(("copy", 1), (saved, sessions));
+        Assert.Equal([CodexAppServerBackend.Copied], notices);
+
+        // The next message stays in the copy.
+        chat.RequestSend(new(session.Id, "Fourth", []));
+        for (var i = 0; i < 200 && server.Calls.Count(c => c.Method == "thread/queue/add") < 2; i++) await Task.Delay(20);
+        Assert.Equal("copy", server.Calls.Last(c => c.Method == "thread/queue/add").Params.Str("threadId"));
+        Assert.Single(server.Calls, c => c.Method == "thread/fork");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task WithoutACopyEachMessageStillArrivesOnceAndInOrder(bool desktopIsReplying)
+    {
+        var turns = new List<object>();
+        var gate = new object();
+        if (desktopIsReplying) turns.Add(Running(Turn("interrupted", "Typed in Desktop", "typed", "Working")));
+        var server = new Server((method, data) =>
+        {
+            lock (gate)
+                switch (method)
+                {
+                    case "thread/read": return new { thread = Thread([]) };
+                    case "thread/turns/list": return new { data = turns.ToArray() };
+                    case "thread/resume": throw new CodexAppServerException("thread t1 already has an active writer", refused: true);
+                    case "thread/fork": throw new CodexAppServerException("cannot copy", refused: true);
+                    case "thread/queue/add":
+                        var text = data.Items("input").First().Str("text");
+                        var clientId = data.Str("clientUserMessageId");
+                        if (desktopIsReplying && turns.Count == 1) turns[0] = Turn("completed", "Typed in Desktop", "typed", "Done");
+                        turns.Insert(0, Turn("completed", text, clientId, "Reply to " + text));
+                        return Queued(clientId, data);
+                    default: return null;
+                }
+        });
+        await using var chat = new CodexAppServerBackend(_ => Task.FromResult<ICodexAppServer>(server)) { EnablePresentation = true, RestoreChat = "t1" };
+        var opened = new TaskCompletionSource<ChatSession>(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource<bool> done = new();
+        chat.SessionChanged += s => { if (s != null) opened.TrySetResult(s); };
+        chat.SendFinished += (ok, _, error) => { if (!ok) done.TrySetException(new Exception(error)); };
+        chat.ResponseFinished += (ok, _) => done.TrySetResult(ok);
+        chat.Start();
+        var session = await opened.Task.WaitAsync(Timeout);
+        foreach (var text in new[] { "First", "Second" })
+        {
+            done = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            chat.RequestSend(new(session.Id, text, []));
+            Assert.True(await done.Task.WaitAsync(Timeout));
+        }
+        var added = server.Calls.Where(c => c.Method == "thread/queue/add").Select(c => c.Params).ToList();
+        Assert.Equal(["First", "Second"], added.Select(a => a.Items("input").First().Str("text")));
+        Assert.All(added, a => Assert.Equal("t1", a.Str("threadId")));
+        // While Desktop still replies, a copy would miss that reply. The second message may try one.
+        Assert.Equal(desktopIsReplying ? 1 : 2, server.Calls.Count(c => c.Method == "thread/fork"));
     }
 
     [Fact]

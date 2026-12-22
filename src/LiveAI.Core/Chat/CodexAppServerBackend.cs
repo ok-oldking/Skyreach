@@ -182,9 +182,10 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, IAg
         LiveAI. Pending requests have not been applied. Never forward a request recursively.
         """;
 
-    private async Task PrepareToolsAsync(string threadId, CancellationToken token)
+    /// <summary>Open the chat with LiveAI's tools. Returns the chat to use, which is a copy if another app has this one open.</summary>
+    private async Task<string> PrepareToolsAsync(string threadId, CancellationToken token)
     {
-        if (_attached is not { } tools) return;
+        if (_attached is not { } tools) return threadId;
         var resume = new Dictionary<string, object>
         {
             ["threadId"] = threadId, ["excludeTurns"] = true, ["config"] = await ConfigAsync(tools, token),
@@ -193,7 +194,13 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, IAg
         if (_model.Length > 0) resume["model"] = _model;
         try
         {
-            await CallAsync("thread/resume", resume, token);
+            try { await CallAsync("thread/resume", resume, token); }
+            catch (CodexAppServerException error) when (IsOpenElsewhere(error))
+            {
+                // A copy would lose the reply that the other app is still writing. The message waits for it instead.
+                if (CodexThreads.IsRunning((await ReadTurnsAsync(threadId, token)).FirstOrDefault())) throw;
+                threadId = await CopyChatAsync(resume);
+            }
             tools.Bind(threadId);
             tools.Report("LiveAI tools connected");
         }
@@ -206,6 +213,27 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, IAg
             _attached = null;
             _desktopOffered = _agentsOffered = false;
         }
+        return threadId;
+    }
+
+    private static bool IsOpenElsewhere(CodexAppServerException error) => error.Message.Contains("active writer", StringComparison.OrdinalIgnoreCase);
+
+    internal const string Copied = "Another app has this chat open, so LiveAI continues in a copy.";
+
+    /// <summary>
+    /// Go on in a copy of the open chat that LiveAI runs. The app that has the original open would run each message itself.
+    /// Then nothing the user says could join the reply, and LiveAI's tools would be missing.
+    /// </summary>
+    private async Task<string> CopyChatAsync(Dictionary<string, object> resume)
+    {
+        // Not cancelled by Stop, which would leave a copy that nobody knows.
+        var thread = (await CallAsync("thread/fork", resume)).Prop("thread");
+        if (thread.Str("id") is not { Length: > 0 } copy) throw new CodexAppServerException(CodexProjects.OpenFailed, refused: true);
+        _current = _current! with { ThreadId = copy };
+        Log.Info("Another app has the chat open. LiveAI continues in a copy of it.");
+        ChatOpened?.Invoke(copy);
+        Notice?.Invoke(Copied);
+        return copy;
     }
 
     /// <summary>One explicitly reviewed message, through a separate connection with no LiveAI tools.</summary>
@@ -710,7 +738,11 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, IAg
             while ((own = _ownTurn) == null)
             {
                 lock (_gate) if (turn == null || _turn != turn) return false;
-                if (DateTime.UtcNow >= giveUp) return false;
+                if (DateTime.UtcNow >= giveUp)
+                {
+                    Log.Info("Could not add a message to the reply, because another app runs it. The message waits.");
+                    return false;
+                }
                 await Task.Delay(50, _shutdown.Token);
             }
             if (request.SessionId != _sessionId || request.OggOpus != null && !await SupportsAudioAsync(_shutdown.Token)) return false;
@@ -788,7 +820,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, IAg
             if (conversation.ThreadId != null)
             {
                 threadId = conversation.ThreadId;
-                if (!conversation.Fresh) await PrepareToolsAsync(threadId, token);
+                if (!conversation.Fresh) threadId = await PrepareToolsAsync(threadId, token);
                 else _attached?.Bind(threadId);
             }
             else
@@ -969,7 +1001,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, IAg
                     {
                         if (await StartHereAsync(threadId, submission, token) is { } result) return result;
                     }
-                    catch (CodexAppServerException error) when (error.Message.Contains("active writer", StringComparison.OrdinalIgnoreCase))
+                    catch (CodexAppServerException error) when (IsOpenElsewhere(error))
                     {
                         // Codex Desktop has the chat open and runs the queue itself, sometimes after a while.
                         openElsewhere = true;
