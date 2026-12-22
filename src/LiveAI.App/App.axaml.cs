@@ -21,6 +21,25 @@ public partial class App : Application
     private SettingsWindow? _settings;
     private TrayIcon? _tray;
     private bool _exiting;
+    private EventWaitHandle? _refreshExit;
+    private RegisteredWaitHandle? _refreshWait;
+
+    // A tray-only instance has no main window for CloseMainWindow. Let the daily
+    // refresh finish normal shutdown (including saving settings) before swapping files.
+    private void ListenForDailyRefresh()
+    {
+        if (!OperatingSystem.IsWindows() || !File.Exists(Path.Combine(AppContext.BaseDirectory, "BUILD.txt"))) return;
+        try
+        {
+            _refreshExit = new EventWaitHandle(false, EventResetMode.AutoReset, $@"Local\LiveAI.RefreshExit.{Environment.ProcessId}");
+            _refreshWait = ThreadPool.RegisterWaitForSingleObject(_refreshExit,
+                (_, _) => Avalonia.Threading.Dispatcher.UIThread.Post(Exit), null, Timeout.Infinite, executeOnlyOnce: true);
+        }
+        catch (Exception error) when (error is UnauthorizedAccessException or IOException or WaitHandleCannotBeOpenedException)
+        {
+            Log.Warning($"Could not listen for a daily refresh ({error.Message})");
+        }
+    }
 
     /// <summary>Set by Program before start; chosen per operating system.</summary>
     public static Func<PlatformServices> PlatformFactory { get; set; } = () => throw new PlatformNotSupportedException();
@@ -56,6 +75,7 @@ public partial class App : Application
                 base.OnFrameworkInitializationCompleted();
                 return;
             }
+            ListenForDailyRefresh();
             var minimized = args.Contains("--minimized");
             if (!minimized || !store.Settings.AutoHide) _overlay.Show();
             if (args.Contains("--demo")) _overlayViewModel.LoadDemo();
@@ -170,6 +190,8 @@ public partial class App : Application
     {
         if (_exiting) return;
         _exiting = true;
+        _refreshWait?.Unregister(null);
+        _refreshExit?.Dispose();
         Log.Info("Exiting");
         if (_tray is not null) _tray.IsVisible = false;
         _settings?.Close();

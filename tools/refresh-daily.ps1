@@ -1,11 +1,12 @@
 # Builds a committed version of LiveAI and installs it as the daily copy, outside the repository.
 # Uncommitted changes are never included, and the repository's bin and obj folders are not used.
 #   powershell.exe -NoProfile -ExecutionPolicy Bypass -File <repo>\tools\refresh-daily.ps1 [-Ref <commit>]
-# LiveAI can stay open during the build, but must be closed before the copy is replaced. This script
-# never stops it. See tools\daily-copy.md. Keep this file ASCII: Windows PowerShell 5.1 misreads UTF-8 without a BOM.
+# Manual runs leave running copies alone. -RestartIfRunning is for the post-commit workflow.
+# See tools\daily-copy.md. Keep this file ASCII for Windows PowerShell 5.1.
 param(
     [string]$Ref = 'HEAD',
-    [string]$Root = 'E:\Apps\LiveAI-Daily'
+    [string]$Root = 'E:\Apps\LiveAI-Daily',
+    [switch]$RestartIfRunning
 )
 
 $ErrorActionPreference = 'Stop'
@@ -48,6 +49,15 @@ function Test-InUse([string]$path) {
     return $false
 }
 
+function Start-DailyCopy([string]$folder) {
+    $exe = Join-Path $folder 'LiveAI.exe'
+    $started = Start-Process -FilePath $exe -WorkingDirectory $folder -PassThru
+    if ($started.WaitForExit(3500)) {
+        throw "LiveAI exited during startup (exit code $($started.ExitCode))."
+    }
+    Write-Host "LiveAI started from $exe (pid $($started.Id))."
+}
+
 if (-not [IO.Path]::IsPathRooted($Root)) { throw "-Root must be a full path: $Root" }
 $Root = [IO.Path]::GetFullPath($Root).TrimEnd('\')
 $rootPrefix = "$Root\"
@@ -78,6 +88,7 @@ $output = Join-Path $work 'out'
 $retired = Join-Path $Root "retired-$stamp"
 
 $workCreated = $false
+$restart = $false
 try { $lock = [IO.File]::Open((Join-Path $Root 'refresh.lock'), 'OpenOrCreate', 'ReadWrite', 'None') }
 catch { throw "Could not lock $Root. Is another refresh running? $($_.Exception.Message)" }
 
@@ -87,7 +98,7 @@ try {
     $workCreated = $true
 
     Write-Host "Building $sha ($Ref) ..." -ForegroundColor Cyan
-    if (Test-InUse $app) {
+    if (-not $RestartIfRunning -and (Test-InUse $app)) {
         Write-Host 'The daily LiveAI is running. Exit it from the tray before the build ends.' -ForegroundColor Yellow
     }
 
@@ -113,12 +124,47 @@ try {
     # Things may have changed during the build.
     Assert-OwnCopy $app
     Assert-OwnCopy $previous
-    foreach ($copy in $app, $previous) {
-        if (Test-InUse $copy) { throw "LiveAI is running from $copy, or its files are in use. Exit it from the tray and try again. Nothing was replaced." }
+    if (Test-InUse $previous) { throw "The previous copy is in use. Nothing was replaced." }
+    if ($RestartIfRunning) {
+        $exe = Join-Path $app 'LiveAI.exe'
+        $session = [Diagnostics.Process]::GetCurrentProcess().SessionId
+        $matchesByPath = @(Get-Process -Name LiveAI -ErrorAction SilentlyContinue |
+            Where-Object { $_.SessionId -eq $session -and $_.Path -eq $exe })
+        if ($matchesByPath.Count -gt 1) { throw "Several processes are using $exe. Nothing was replaced." }
+        if ($matchesByPath.Count -eq 1) {
+            $running = $matchesByPath[0]
+            $info = Get-CimInstance Win32_Process -Filter "ProcessId=$($running.Id)"
+            if ($info.ExecutablePath -ne $exe -or !$info.CommandLine -or
+                $info.CommandLine -match '--(config-dir|demo|snapshot)\b') {
+                throw 'Cannot verify a normal daily instance. Nothing was replaced.'
+            }
+            # Retain the handle so a recycled PID cannot target another process.
+            [void]$running.Handle
+            if ($running.Path -ne $exe -or $running.HasExited) { throw 'Daily process changed. Retry.' }
+            Write-Host "Restarting $exe (pid $($running.Id)) after publishing."
+            $signal = $null
+            if ([Threading.EventWaitHandle]::TryOpenExisting("Local\LiveAI.RefreshExit.$($running.Id)", [ref]$signal)) {
+                try { [void]$signal.Set() } finally { $signal.Dispose() }
+            } elseif (!$running.CloseMainWindow() -or !$running.WaitForExit(6000)) {
+                # Only older daily builds without the exit event need this fallback.
+                if (!$running.HasExited) { $running.Kill() }
+            }
+            if (!$running.WaitForExit(10000)) { throw 'LiveAI did not exit. Nothing was replaced.' }
+            $restart = $true
+        }
     }
+    if (Test-InUse $app) { throw "Daily files in use. Check permissions or exit LiveAI and retry. Nothing was replaced." }
 
     if (Test-Path -LiteralPath $app) { [IO.Directory]::Move($app, $retired) }
     [IO.Directory]::Move($output, $app)
+    if ($restart) {
+        try { Start-DailyCopy $app }
+        catch {
+            [IO.Directory]::Move($app, $output)
+            throw
+        }
+        $restart = $false
+    }
     Write-Host "The daily LiveAI is now $sha" -ForegroundColor Green
 
     if (Test-Path -LiteralPath $retired) {
@@ -137,6 +183,11 @@ try {
             Write-Warning 'The replacement failed. The earlier copy was put back.'
         }
     } catch { Write-Warning "Could not put the earlier copy back. Rename $retired to $app. $($_.Exception.Message)" }
+
+    if ($restart -and (Test-Path -LiteralPath $app)) {
+        try { Start-DailyCopy $app }
+        catch { Write-Warning "Failed to restart the earlier copy. $($_.Exception.Message)" }
+    }
 
     # Only this run's own folder is deleted. Directory.Delete does not follow links.
     try { if ($workCreated) { Assert-NotLink $work; [IO.Directory]::Delete($work, $true) } }

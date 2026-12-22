@@ -9,7 +9,21 @@ Settings and logs stay in `%APPDATA%\LiveAI`.
 | `previous` | The copy before it |
 | `build` | Temporary files of a refresh |
 
-## Refresh
+## Refresh after agent commits
+
+Claude Code and Codex follow the project instructions to run this once after the last verified commit of a task.
+Manual Git commits do not trigger a restart.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\refresh-daily.ps1 -RestartIfRunning
+```
+
+Use the same privileges as the daily process. The script builds first, then checks the executable path in the
+current Windows session. It leaves a stopped app closed. A running daily copy saves settings and exits before
+replacement. Older copies without the shutdown signal may need to be terminated. If startup fails in the first
+3.5 seconds, the script tries to restore and start the previous build. Active conversations can be interrupted.
+
+## Manual refresh
 
 Exit the daily copy from the tray and use the **Refresh LiveAI** shortcut, or run the following from the repo.
 

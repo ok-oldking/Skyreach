@@ -1,8 +1,22 @@
 # Running LiveAI
 
 The daily shortcut starts `E:\Apps\LiveAI-Daily\app\LiveAI.exe` with the default settings and log directory.
-Do not stop, restart, replace or refresh it unless the user asks. Builds and tests in this repository do
-not need it closed. Finishing a job does not include refreshing it. See `tools/daily-copy.md`.
+Leave it running during builds and tests. See `tools/daily-copy.md`.
+
+## Refresh after committing
+
+On this Windows machine the user wants the daily copy updated automatically after an agent commits LiveAI changes.
+After verification and the final local commit of the task, run this once from the repository root, unless the user
+asks to skip it. Do not refresh for read-only work or a failed build. Keep other tasks' uncommitted changes out.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\refresh-daily.ps1 -RestartIfRunning
+```
+
+Use the Windows host (ok-use for Claude Desktop) with the same privileges as the daily instance. If it is running,
+notify the user before the restart. The script publishes committed HEAD first and restarts only the daily executable.
+If it was closed, leave it closed. Check the exit code and installed commit in `app\BUILD.txt`. After a restart,
+verify the new process path and matching log header. Report any failure separately from the Git commit.
 
 The user authorizes stopping a development LiveAI without asking, when a build or a check needs it. This covers only a
 `LiveAI.exe` whose full path is inside this repository. Check the path and stop that process by its id, never by name. If
