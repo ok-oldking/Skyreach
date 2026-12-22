@@ -19,8 +19,6 @@ public class AutoSnapshotsCheck
         public volatile CaptureSource Front = Installer;
         public bool Enabled => true;
         public CaptureSource? Foreground() => Front;
-        public CaptureSource? Pinned() => null;
-        public string? MissingPin() => null;
         public IReadOnlyList<CaptureSource> Sources() => [Screen, Installer, Notes];
 
         public Task<byte[]?[]> CaptureAsync(IReadOnlyList<CaptureSource> sources, CancellationToken token) =>

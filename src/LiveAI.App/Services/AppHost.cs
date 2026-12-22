@@ -186,10 +186,7 @@ public sealed class AppHost : IAsyncDisposable
 
     public IReadOnlyDictionary<HotkeyAction, string> HotkeyBindings() => new Dictionary<HotkeyAction, string>
     {
-        [HotkeyAction.HoldWithScreenshot] = Settings.HotkeyHold,
-        [HotkeyAction.HoldWithoutScreenshot] = Settings.HotkeyHoldWithoutScreenshot,
-        [HotkeyAction.AddScreenshot] = Settings.HotkeyAddScreenshot,
-        [HotkeyAction.ToggleProactive] = Settings.HotkeyProactive,
+        [HotkeyAction.HoldToTalk] = Settings.HotkeyTalk,
         [HotkeyAction.ToggleFreeMic] = Settings.HotkeyFreeMic,
     };
 

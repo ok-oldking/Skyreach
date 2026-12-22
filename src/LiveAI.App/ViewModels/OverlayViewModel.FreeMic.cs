@@ -10,7 +10,7 @@ using static LiveAI.Core.Localization.Localizer;
 namespace LiveAI.App.ViewModels;
 
 /// <summary>
-/// Free mic: the microphone stays open and each utterance is sent with a screenshot taken when it began.
+/// Free mic: the microphone stays open and each utterance is sent. Nothing is attached; automatic screenshots keep pictures aside.
 /// Sound that turns out not to be speech for LiveAI must cost nothing, so a reply is only interrupted step by step:
 /// possible speech lowers the voice, confirmed speech stops it, and an accepted utterance joins the task Codex works on.
 /// </summary>
@@ -33,11 +33,11 @@ public sealed partial class OverlayViewModel
     [ObservableProperty] private bool _freeMicHearing;
 
     /// <summary>An utterance from its first sound until it is sent or dropped.</summary>
-    private sealed record FreeTurn(int Id, string Session, Task<byte[]?> Screenshot)
+    private sealed record FreeTurn(int Id, string Session)
     {
         public Utterance? Said { get; set; }
         public string? Heard { get; init; }
-        /// <summary>The pictures of Auto mode for this speech.</summary>
+        /// <summary>The automatic screenshots of this speech.</summary>
         public int? Snapshots { get; init; }
     }
     private readonly List<FreeTurn> _freeTurns = [];
@@ -145,16 +145,6 @@ public sealed partial class OverlayViewModel
 
     private void StartFreeMic()
     {
-        if (ScreenshotSource is { } shown && Settings.CaptureSource.Length > 0 && shown.Key != Settings.CaptureSource)
-        {
-            // The chosen window is not open, and the picker shows a screen instead. Nobody chose to share that.
-            // The saved choice stays for the next start.
-            _restoringSource = true;
-            SelectedCaptureSource = NoScreenshotEntry;
-            _restoringSource = false;
-            ShowAutoState();
-            Log.Info("Free mic starts without screenshots, because the chosen source is not open");
-        }
         FreeMicOn = true;
         _freeMicAway = false;
         _lastFreeTurn = DateTime.UtcNow;
@@ -232,7 +222,7 @@ public sealed partial class OverlayViewModel
         : _freePaused ? T("Free mic · paused while the speakers play")
         : FreeMicHearing ? T("Free mic · hearing you…")
         : _freeTurns.Count > 0 ? T("Free mic · sending…")
-        : T("Free mic · listening · {0}", ScreenshotSource?.Title ?? (IsAutoScreenshot ? T("Auto") : T("No screenshot")));
+        : T("Free mic · listening");
 
     private string? HeardNow() => _host.Voice.Heard?.Describe(DateTime.UtcNow);
 
@@ -241,27 +231,16 @@ public sealed partial class OverlayViewModel
         if (Session is not { } session) return;
         // Taken now, because confirmed speech stops the voice.
         var heard = HeardNow();
-        // The picture shows what the user sees while asking, not after the pause that ends the question.
-        var source = HasAddedScreenshots(session.Id) || !SelectedChatAccepts(Capability.ImageUpload) ? null : ScreenshotSource;
-        _freeTurns.Add(new FreeTurn(id, session.Id, source == null ? Task.FromResult<byte[]?>(null) : CaptureForFreeMicAsync(source))
+        _freeTurns.Add(new FreeTurn(id, session.Id)
         {
             Heard = heard,
-            // Auto keeps pictures even when the chat takes no images, because its tools return them.
+            // The pictures show what the user sees while asking, not after the pause that ends the question.
             Snapshots = BeginSnapshots()
         });
         FreeMicHearing = true;
         _host.Platform.Audio.Volume = LoweredVolume;
         PauseObservation();
         ShowFreeMicState();
-    }
-
-    /// <summary>Never falls back to another screen, because nobody is looking at the picker.</summary>
-    private async Task<byte[]?> CaptureForFreeMicAsync(CaptureSource source)
-    {
-        var own = OwnWindows();
-        if (!await Task.Run(() => _host.Platform.Capture.ListSources(own).Any(s => s.Key == source.Key)))
-            throw new InvalidOperationException(T("{0} is not available", source.Title));
-        return await CaptureAsync(source);
     }
 
     private void OnConfirmedSpeech()
@@ -350,20 +329,10 @@ public sealed partial class OverlayViewModel
         {
             while (_freeTurns.FirstOrDefault() is { Said: { } said } turn)
             {
-                byte[]? screenshot;
-                try { screenshot = await turn.Screenshot; }
-                catch (Exception error)
-                {
-                    if (_freeTurns.FirstOrDefault() != turn) continue;
-                    Log.Warning($"Free mic screenshot failed ({error.GetType().Name}).");
-                    StopFreeMic(T("Free mic stopped. Could not capture screenshot: {0}", error.Message));
-                    return;
-                }
-                if (_freeTurns.FirstOrDefault() != turn) continue;
                 // This runs again when the earlier message or hold-to-talk is done.
                 if (FollowUp != null || _stopping || _awaitingSend || IsDictating || _afterReply.Count > 0) return;
                 _freeTurns.Remove(turn);
-                if (turn.Session == Session?.Id) await SendKeepingDraftAsync(said.Text, screenshot, said.OggOpus, freeMic: true, turn.Heard, SnapshotNote(turn.Snapshots));
+                if (turn.Session == Session?.Id) await SendKeepingDraftAsync(said.Text, null, said.OggOpus, freeMic: true, turn.Heard, SnapshotNote(turn.Snapshots));
             }
         }
         finally

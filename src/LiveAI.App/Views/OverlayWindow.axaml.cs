@@ -89,7 +89,6 @@ public partial class OverlayWindow : Window
             var wide = e.NewSize.Width >= 570;
             NewChatLabel.IsVisible = ModelIcon.IsVisible = wide;
             // Leave room to type.
-            SourcePicker.MaxWidth = wide ? 170 : 84;
             ModelButton.MaxWidth = wide ? 160 : 94;
             ModelButton.Padding = new Thickness(wide ? 10 : 5, 0);
         };
@@ -103,8 +102,6 @@ public partial class OverlayWindow : Window
         WireResizeGrip(ResizeGrip, horizontal: true, vertical: false);
         WireResizeGrip(TopGrip, horizontal: false, vertical: true);
         WireResizeGrip(CornerGrip, horizontal: true, vertical: true);
-        SourcePicker.DropDownOpened += (_, _) => _vm.RefreshCaptureSources();
-        PinPicker.DropDownOpened += (_, _) => _vm.RefreshPinSources();
         ModelButton.Flyout = ModelMenu;
         ModelMenu.ItemsSource = _modelItems;
         RecentButton.Flyout = RecentMenu;
@@ -282,7 +279,7 @@ public partial class OverlayWindow : Window
 
     /// <summary>Keep the full view while a menu is open or a message is being written.</summary>
     private bool KeepFullView() =>
-        NotesInput.IsFocused || TargetPicker.IsDropDownOpen || ModelMenu.IsOpen || RecentMenu.IsOpen || SourcePicker.IsDropDownOpen || PinPicker.IsDropDownOpen || ImageViewerWindow.IsOpen
+        NotesInput.IsFocused || TargetPicker.IsDropDownOpen || ModelMenu.IsOpen || RecentMenu.IsOpen || ImageViewerWindow.IsOpen
         || _vm.HasRecording || _vm.ComposerText.Trim().Length > 0;
 
     private void SetView(bool expanded, bool content)
@@ -290,9 +287,7 @@ public partial class OverlayWindow : Window
         content |= expanded;
         if (expanded == _vm.IsExpanded && content == _vm.IsContentVisible) return;
         // Hiding a picker while its list is open makes the list and the picker reopen each other without end.
-        if (!expanded)
-            foreach (var picker in new[] { SourcePicker, PinPicker, TargetPicker })
-                picker.IsDropDownOpen = false;
+        if (!expanded) TargetPicker.IsDropDownOpen = false;
         // With only the pet showing, narrow the window to it so the empty space beside it
         // does not take the clicks meant for what is underneath.
         if (!content && _vm.IsContentVisible)
@@ -430,11 +425,12 @@ public partial class OverlayWindow : Window
         }, DispatcherPriority.Background);
     }
 
+    private static string KeyLabel(string key) => key.Length > 0 ? key : T("Not set");
+
     private void UpdateKeycaps()
     {
-        HoldKey.Text = _host.Settings.HotkeyHold;
-        PlainKey.Text = _host.Settings.HotkeyHoldWithoutScreenshot;
-        AddKey.Text = _host.Settings.HotkeyAddScreenshot;
+        TalkKey.Text = KeyLabel(_host.Settings.HotkeyTalk);
+        FreeMicKey.Text = KeyLabel(_host.Settings.HotkeyFreeMic);
     }
 
     // ------------------------------------------------------------------

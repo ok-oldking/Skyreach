@@ -365,8 +365,8 @@
               <PathIcon Data="{StaticResource IconSparkle}" Width="18" Height="18" Foreground="{StaticResource AccentBrush}" />
               <TextBlock FontSize="16" FontWeight="SemiBold" Text="{l:Tr 'What would you like to ask?'}" />
             </StackPanel>
-            <Grid ColumnDefinitions="*,*,*" ColumnSpacing="8">
-              <StackPanel Grid.Column="0" Grid.ColumnSpan="2" Spacing="5" IsVisible="{Binding SpeakFreely}">
+            <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+              <StackPanel Grid.Column="0" Spacing="5" IsVisible="{Binding SpeakFreely}">
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="7" Height="22">
                   <PathIcon Data="{StaticResource IconFreeMic}" Width="16" Height="16" Foreground="{StaticResource AccentBrush}" />
                   <TextBlock Text="{l:Tr 'Just speak'}" VerticalAlignment="Center" />
@@ -375,21 +375,15 @@
               </StackPanel>
               <StackPanel Grid.Column="0" Spacing="5" IsVisible="{Binding !SpeakFreely}">
                 <Border Classes="keycap" HorizontalAlignment="Center">
-                  <TextBlock x:Name="HoldKey" FontSize="11" />
+                  <TextBlock x:Name="TalkKey" FontSize="11" />
                 </Border>
-                <TextBlock Classes="caption" Text="{l:Tr 'Talk with screenshot'}" TextWrapping="Wrap" TextAlignment="Center" />
+                <TextBlock Classes="caption" Text="{l:Tr 'Hold to talk'}" TextWrapping="Wrap" TextAlignment="Center" />
               </StackPanel>
-              <StackPanel Grid.Column="1" Spacing="5" IsVisible="{Binding !SpeakFreely}">
+              <StackPanel Grid.Column="1" Spacing="5">
                 <Border Classes="keycap" HorizontalAlignment="Center">
-                  <TextBlock x:Name="PlainKey" FontSize="11" />
+                  <TextBlock x:Name="FreeMicKey" FontSize="11" />
                 </Border>
-                <TextBlock Classes="caption" Text="{l:Tr 'Talk without screenshot'}" TextWrapping="Wrap" TextAlignment="Center" />
-              </StackPanel>
-              <StackPanel Grid.Column="2" Spacing="5">
-                <Border Classes="keycap" HorizontalAlignment="Center">
-                  <TextBlock x:Name="AddKey" FontSize="11" />
-                </Border>
-                <TextBlock Classes="caption" Text="{l:Tr 'Add a screenshot'}" TextWrapping="Wrap" TextAlignment="Center" />
+                <TextBlock Classes="caption" Text="{l:Tr 'Turn free mic on or off'}" TextWrapping="Wrap" TextAlignment="Center" />
               </StackPanel>
             </Grid>
           </StackPanel>
@@ -552,52 +546,14 @@
                 <TextBlock Text="{Binding ComposerHint}" Foreground="{StaticResource MutedTextBrush}" />
               </StackPanel>
             </Panel>
-            <Button Grid.Column="2" Classes="icon" Width="34" Height="34" CornerRadius="17"
-                    Command="{Binding AddScreenshotCommand}" ToolTip.Tip="{l:Tr 'Add a screenshot of the selected source'}">
-              <PathIcon Data="{StaticResource IconCamera}" />
-            </Button>
-            <StackPanel Grid.Column="3" Orientation="Horizontal" Margin="2,0,6,0" Spacing="2" VerticalAlignment="Center">
-            <ComboBox x:Name="SourcePicker" Classes="chip" MaxWidth="170" MinWidth="0"
-                      ItemsSource="{Binding CaptureSources}" SelectedItem="{Binding SelectedCaptureSource}"
-                      ToolTip.Tip="{l:Tr 'What to take screenshots of'}" VerticalAlignment="Center">
-              <ComboBox.SelectionBoxItemTemplate>
-                <DataTemplate x:DataType="platform:CaptureSource">
-                  <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
-                </DataTemplate>
-              </ComboBox.SelectionBoxItemTemplate>
-              <ComboBox.ItemTemplate>
-                <DataTemplate x:DataType="platform:CaptureSource">
-                  <StackPanel Spacing="0">
-                    <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" MaxWidth="320" />
-                    <TextBlock Text="{Binding Detail}" FontSize="11" Foreground="{StaticResource FaintTextBrush}"
-                               IsVisible="{Binding Detail, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-                  </StackPanel>
-                </DataTemplate>
-              </ComboBox.ItemTemplate>
-            </ComboBox>
-            <ComboBox x:Name="PinPicker" Classes="chip" MaxWidth="150" MinWidth="0" IsVisible="{Binding IsAutoScreenshot}"
-                      ItemsSource="{Binding PinSources}" SelectedItem="{Binding SelectedPin}"
-                      ToolTip.Tip="{l:Tr 'A window that Auto also takes while you speak, even when it is not in front'}"
-                      AutomationProperties.Name="{l:Tr 'Pinned window'}" VerticalAlignment="Center">
-              <ComboBox.SelectionBoxItemTemplate>
-                <DataTemplate x:DataType="platform:CaptureSource">
-                  <StackPanel Orientation="Horizontal" Spacing="4">
-                    <PathIcon Data="{StaticResource IconPin}" Width="10" Height="10" />
-                    <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
-                  </StackPanel>
-                </DataTemplate>
-              </ComboBox.SelectionBoxItemTemplate>
-              <ComboBox.ItemTemplate>
-                <DataTemplate x:DataType="platform:CaptureSource">
-                  <StackPanel Spacing="0">
-                    <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" MaxWidth="320" />
-                    <TextBlock Text="{Binding Detail}" FontSize="11" Foreground="{StaticResource FaintTextBrush}"
-                               IsVisible="{Binding Detail, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-                  </StackPanel>
-                </DataTemplate>
-              </ComboBox.ItemTemplate>
-            </ComboBox>
-            </StackPanel>
+            <ToggleButton x:Name="AutoScreenshotsSwitch" Grid.Column="3" Classes="chip" Margin="2,0,6,0" VerticalAlignment="Center"
+                          IsChecked="{Binding AutoScreenshots}" ToolTip.Tip="{Binding AutoScreenshotsTip}"
+                          AutomationProperties.Name="{l:Tr 'Auto screenshots'}">
+              <StackPanel Orientation="Horizontal" Spacing="6">
+                <PathIcon Data="{StaticResource IconCamera}" Width="12" Height="12" />
+                <TextBlock Text="{l:Tr 'Auto screenshots'}" />
+              </StackPanel>
+            </ToggleButton>
             <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
               <Button x:Name="ProactiveButton" Classes="icon mode" Classes.active="{Binding Watching}" Classes.waiting="{Binding WatchWaiting}"
                       IsVisible="{Binding IsCodex}" Command="{Binding ToggleProactiveCommand}"

@@ -2,14 +2,8 @@ namespace LiveAI.Core.Platform;
 
 public enum HotkeyAction
 {
-    /// <summary>Hold to dictate; release sends with a screenshot.</summary>
-    HoldWithScreenshot,
-    /// <summary>Hold to dictate; release sends without a screenshot.</summary>
-    HoldWithoutScreenshot,
-    /// <summary>Press to attach a screenshot to the next prompt.</summary>
-    AddScreenshot,
-    /// <summary>Press to turn proactive mode on or off.</summary>
-    ToggleProactive,
+    /// <summary>Hold to dictate; release sends.</summary>
+    HoldToTalk,
     /// <summary>Press to turn free mic on or off.</summary>
     ToggleFreeMic,
 }

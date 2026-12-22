@@ -166,39 +166,15 @@
           <StackPanel Classes="page">
             <TextBlock Classes="pageTitle" Text="{l:Tr 'Shortcuts'}" />
             <TextBlock Classes="caption" TextWrapping="Wrap"
-                       Text="{l:Tr 'Shortcuts work in every app and game. Click a shortcut, then press the new key. A modifier on its own, such as Right Alt, works well because games rarely use it.'}" />
+                       Text="{l:Tr 'Shortcuts work in every app and game. Click a shortcut, then press the new key. A modifier on its own, such as Right Ctrl, works well because games rarely use it.'}" />
             <Border Classes="card">
               <StackPanel Spacing="4">
                 <Grid Classes="row" ColumnDefinitions="*,Auto">
                   <StackPanel>
-                    <TextBlock Classes="cardTitle" Text="{l:Tr 'Talk with a screenshot'}" />
-                    <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Hold, speak, release: your words are sent with a screenshot.'}" />
+                    <TextBlock Classes="cardTitle" Text="{l:Tr 'Hold to talk'}" />
+                    <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Hold, speak, release: your words are sent.'}" />
                   </StackPanel>
-                  <c:HotkeyBox AutomationProperties.Name="{l:Tr 'Talk with a screenshot'}" x:Name="HoldBox" Grid.Column="1" KeyName="{Binding HotkeyHold}" VerticalAlignment="Center" />
-                </Grid>
-                <Separator />
-                <Grid Classes="row" ColumnDefinitions="*,Auto">
-                  <StackPanel>
-                    <TextBlock Classes="cardTitle" Text="{l:Tr 'Talk without a screenshot'}" />
-                    <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Hold, speak, release: only your words are sent.'}" />
-                  </StackPanel>
-                  <c:HotkeyBox AutomationProperties.Name="{l:Tr 'Talk without a screenshot'}" x:Name="PlainBox" Grid.Column="1" KeyName="{Binding HotkeyHoldWithoutScreenshot}" VerticalAlignment="Center" />
-                </Grid>
-                <Separator />
-                <Grid Classes="row" ColumnDefinitions="*,Auto">
-                  <StackPanel>
-                    <TextBlock Classes="cardTitle" Text="{l:Tr 'Add a screenshot'}" />
-                    <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Tap to attach a screenshot to your next message. Added screenshots expire after a minute.'}" />
-                  </StackPanel>
-                  <c:HotkeyBox AutomationProperties.Name="{l:Tr 'Add a screenshot'}" x:Name="AddBox" Grid.Column="1" KeyName="{Binding HotkeyAddScreenshot}" VerticalAlignment="Center" />
-                </Grid>
-                <Separator />
-                <Grid Classes="row" ColumnDefinitions="*,Auto">
-                  <StackPanel>
-                    <TextBlock Classes="cardTitle" Text="{l:Tr 'Proactive mode'}" />
-                    <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Press to turn hints about the current window on or off.'}" />
-                  </StackPanel>
-                  <c:HotkeyBox AutomationProperties.Name="{l:Tr 'Proactive mode'}" x:Name="ProactiveBox" Grid.Column="1" KeyName="{Binding HotkeyProactive}" VerticalAlignment="Center" />
+                  <c:HotkeyBox AutomationProperties.Name="{l:Tr 'Hold to talk'}" x:Name="TalkBox" Grid.Column="1" KeyName="{Binding HotkeyTalk}" VerticalAlignment="Center" />
                 </Grid>
                 <Separator />
                 <Grid Classes="row" ColumnDefinitions="*,Auto">
@@ -346,7 +322,7 @@
                 </Grid>
                 <Separator />
                 <TextBlock Classes="caption" TextWrapping="Wrap"
-                           Text="{l:Tr 'Choose what to capture with the screen picker next to the message box: a whole screen, one window, or no screenshot. LiveAI hides itself from its own screenshots. Images are sent losslessly, scaled to at most 1920 pixels.'}" />
+                           Text="{l:Tr 'Turn automatic screenshots on or off with the Auto screenshots switch next to the message box. While they are on, LiveAI keeps pictures of the window you are in and of each screen while you speak, and Codex looks at them only when it needs to. Nothing is attached to your messages. LiveAI hides itself from its own screenshots.'}" />
               </StackPanel>
             </Border>
           </StackPanel>

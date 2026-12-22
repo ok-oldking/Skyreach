@@ -16,18 +16,63 @@ public class SettingsTests : IDisposable
     {
         var path = Path.Combine(_folder, "config.json");
         File.WriteAllText(path, """
-            {"hotkey_hold": "F8", "capture_cursor": false, "subtitle_rows": 6,
+            {"hotkey_hold_without_screenshot": "F8", "capture_cursor": false, "subtitle_rows": 6,
              "default_provider": "chatgpt", "codex_chat": "old", "recording_backend": "web", "playing_backend": "web",
              "chat_models": {"chatgpt": {"model_id": "gpt-5", "thinking_id": "high"}},
              "audiocpp_seed": "42", "some_old_key": 1}
             """);
         var settings = new SettingsStore(path).Settings;
-        Assert.Equal("F8", settings.HotkeyHold);
+        Assert.Equal("F8", settings.HotkeyTalk);
         Assert.False(settings.CaptureCursor);
         Assert.Equal(CodexAppServerBackend.Id, settings.DefaultProvider);
         Assert.Empty(settings.CodexChat);
         Assert.Equal("none", settings.PlayingBackend);
         Assert.Equal(42, settings.AudiocppSeed);
+    }
+
+    /// <summary>A config from before the two shortcuts and the switch: the talk key stays, the others are gone.</summary>
+    [Theory]
+    [InlineData("\"none\"", false)]
+    [InlineData("\"auto\"", true)]
+    [InlineData("\"\"", true)]
+    [InlineData("\"display:1\"", true)]
+    [InlineData("\"window:game.exe|Game\"", true)]
+    [InlineData(null, true)]
+    public void AnOlderConfigKeepsTheTalkKeyAndAnExplicitNoScreenshot(string? captureSource, bool auto)
+    {
+        var path = Path.Combine(_folder, "config.json");
+        File.WriteAllText(path, $$"""
+            {"hotkey_hold": "Right Alt", "hotkey_hold_without_screenshot": "F9", "hotkey_add_screenshot": "Right Shift",
+             "hotkey_proactive": "Pause", "hotkey_free_mic": "F10"{{(captureSource == null ? "" : $", \"capture_source\": {captureSource}")}},
+             "auto_pinned_window": "window:game.exe|Game", "auto_pinned_title": "Game"}
+            """);
+        var store = new SettingsStore(path);
+        Assert.Equal("F9", store.Settings.HotkeyTalk);
+        Assert.Equal("F10", store.Settings.HotkeyFreeMic);
+        Assert.Equal(auto, store.Settings.AutoScreenshots);
+        store.Update(s => s.FreeMic = s.FreeMic);
+        store.SaveNow();
+        var saved = File.ReadAllText(path);
+        foreach (var gone in new[] { "hotkey_hold\"", "hotkey_add_screenshot", "hotkey_proactive", "capture_source", "auto_pinned" })
+            Assert.DoesNotContain(gone, saved);
+        Assert.Equal(auto, new SettingsStore(path).Settings.AutoScreenshots);
+    }
+
+    [Fact]
+    public void AutomaticScreenshotsAreOnByDefaultAndOffStaysOff()
+    {
+        var path = Path.Combine(_folder, "fresh", "config.json");
+        var store = new SettingsStore(path);
+        Assert.True(store.Settings.AutoScreenshots);
+        Assert.Equal("Right Ctrl", store.Settings.HotkeyTalk);
+        Assert.Equal("ScrollLock", store.Settings.HotkeyFreeMic);
+        store.Update(s => s.AutoScreenshots = false);
+        store.SaveNow();
+        Assert.False(new SettingsStore(path).Settings.AutoScreenshots);
+        var again = new SettingsStore(path);
+        again.Update(s => s.AutoScreenshots = true);
+        again.SaveNow();
+        Assert.True(new SettingsStore(path).Settings.AutoScreenshots);
     }
 
     [Fact]
@@ -52,10 +97,10 @@ public class SettingsTests : IDisposable
         var path = Path.Combine(_folder, "nested", "config.json");
         var store = new SettingsStore(path);
         Assert.True(store.IsFirstRun);
-        store.Update(s => s.HotkeyAddScreenshot = "Ctrl+Shift+S");
+        store.Update(s => s.HotkeyTalk = "Ctrl+Shift+S");
         store.SaveNow();
         using var json = JsonDocument.Parse(File.ReadAllText(path));
-        Assert.Equal("Ctrl+Shift+S", json.RootElement.GetProperty("hotkey_add_screenshot").GetString());
+        Assert.Equal("Ctrl+Shift+S", json.RootElement.GetProperty("hotkey_hold_without_screenshot").GetString());
         Assert.False(new SettingsStore(path).IsFirstRun);
     }
 }

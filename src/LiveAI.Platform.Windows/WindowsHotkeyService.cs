@@ -87,12 +87,12 @@ public sealed class WindowsHotkeyService : IHotkeyService
         {
             var down = binding.IsPressed(IsDown);
             var wasDown = _down.GetValueOrDefault(action);
-            if (action is HotkeyAction.ToggleProactive or HotkeyAction.ToggleFreeMic && !binding.IsModifier)
+            if (action is HotkeyAction.ToggleFreeMic && !binding.IsModifier)
             {
                 // Must work while movement keys are held in a game.
                 if (down && !wasDown) Pressed?.Invoke(action);
             }
-            else if (action is HotkeyAction.AddScreenshot or HotkeyAction.ToggleProactive or HotkeyAction.ToggleFreeMic)
+            else if (action is HotkeyAction.ToggleFreeMic)
             {
                 if (down)
                 {

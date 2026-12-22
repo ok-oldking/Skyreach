@@ -27,6 +27,7 @@ public class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) : IClass
         public readonly CaptureSource Window = new("test", CaptureKind.Window, "Synthetic", 1);
         public CaptureSource? Foreground;
         public CaptureSource? Screen;
+        public Synthetic() => Foreground = Window;
         public int Count;
         public bool Available(CaptureSource source) => source == Window;
         public WindowFrame CaptureIsolated(CaptureSource source)
@@ -55,8 +56,8 @@ public class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) : IClass
         public event Action<HotkeyAction>? Pressed;
         public event Action<HotkeyAction>? Released;
         public void Tap(HotkeyAction action) => Pressed?.Invoke(action);
-        public void Press() => Pressed?.Invoke(HotkeyAction.HoldWithoutScreenshot);
-        public void Release() => Released?.Invoke(HotkeyAction.HoldWithoutScreenshot);
+        public void Press() => Pressed?.Invoke(HotkeyAction.HoldToTalk);
+        public void Release() => Released?.Invoke(HotkeyAction.HoldToTalk);
         public void Start() { }
         public void Stop() { }
         public void SetBindings(IReadOnlyDictionary<HotkeyAction, string> bindings) { }
@@ -111,7 +112,6 @@ public class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) : IClass
                 var vm = new OverlayViewModel(host)
                 {
                     Session = new ChatSession("s", CodexAppServerBackend.Id),
-                    SelectedCaptureSource = fixture.Window,
                     IdleTime = () => TimeSpan.Zero
                 };
                 await test(host, vm, fixture);
@@ -410,15 +410,13 @@ public class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) : IClass
     public Task WatchingNeverFallsBackToTheDesktopAndManualInputHasPriority() => Run(async (_, vm, fixture) =>
     {
         fixture.Foreground = new CaptureSource("display:1", CaptureKind.Display, "Display", 2);
-        vm.SelectedCaptureSource = fixture.Foreground;
         vm.StartProactive("");
         Assert.False(vm.Watching);
         Assert.True(vm.StatusIsError);
         fixture.Foreground = fixture.Window;
         vm.StartProactive("");
-        // The screenshot picker is only for messages. Changing it does not move or stop proactive mode.
-        vm.SelectedCaptureSource = null;
-        vm.RefreshCaptureSources();
+        // Turning automatic screenshots off does not stop proactive mode, which the user turned on separately.
+        vm.AutoScreenshots = false;
         Assert.True(vm.Watching);
         vm.IsReplyPending = true;
         await Task.Delay(1500);
@@ -431,17 +429,16 @@ public class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) : IClass
     });
 
     [Fact]
-    public Task OneKeyAndChatControlProactiveModeAndCodexKeepsNotes() => Run(async (host, vm, fixture) =>
+    public Task OneButtonAndChatControlProactiveModeAndCodexKeepsNotes() => Run(async (host, vm, fixture) =>
     {
         fixture.Foreground = fixture.Window;
         var codex = Assert.IsType<CodexAppServerBackend>(host.Chat);
         JsonElement State() => JsonDocument.Parse(codex.ProactiveState!()).RootElement;
         void Ask(string tool, string text) => vm.OnProactiveRequested(tool, text);
 
-        Assert.Equal("Pause", host.HotkeyBindings()[HotkeyAction.ToggleProactive]);
-        // The key sends the window with a question. Nothing is watched until the user picks.
+        // The button sends the window with a question. Nothing is watched until the user picks.
         vm.ComposerText = "My draft";
-        vm.OnHotkeyPressed(HotkeyAction.ToggleProactive);
+        vm.ToggleProactiveCommand.Execute(null);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         while (!vm.IsReplyPending) await Task.Delay(10, timeout.Token);
         await Until(() => fixture.Shot == fixture.Window);
@@ -464,25 +461,24 @@ public class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) : IClass
         Assert.Null(fixture.Shot);
         Assert.Empty(vm.ProactiveChoices);
         fixture.Foreground = null;
-        vm.SelectedCaptureSource = null;
         Ask("start_proactive", "Chat along");
         Assert.True(State().Bool("on"));
         Assert.False(vm.CompanionOpen);
         fixture.Foreground = fixture.Window;
         vm.OnResponseFinished(true, "");
-        vm.OnHotkeyPressed(HotkeyAction.ToggleProactive);
+        vm.ToggleProactiveCommand.Execute(null);
         Assert.False(State().Bool("on"));
 
-        // A chat without the tools cannot offer choices, so the key still turns the mode on.
+        // A chat without the tools cannot offer choices, so the button still turns the mode on.
         await vm.AskProactiveAsync();
         vm.OnResponseFinished(true, "");
         Assert.True(vm.Watching);
         vm.StopWatching();
-        // Pressing the key again cancels the choices.
+        // Pressing the button again cancels the choices.
         await vm.AskProactiveAsync();
         Ask(CodexPresentation.ChoicesTool, "One\nTwo");
         vm.OnResponseFinished(true, "");
-        vm.OnHotkeyPressed(HotkeyAction.ToggleProactive);
+        vm.ToggleProactiveCommand.Execute(null);
         Assert.Empty(vm.ProactiveChoices);
         Assert.False(vm.Watching);
 
@@ -752,7 +748,6 @@ public class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) : IClass
         microphone.Pause(0.2);
         await Until(() => vm.FreeMicHearing);
         Assert.True(host.Platform.Audio.Volume < 1);
-        await Until(() => fixture.Shot == fixture.Window);
         microphone.Pause();
         await Until(() => !vm.FreeMicHearing);
         Assert.Equal(1, host.Platform.Audio.Volume);
@@ -774,7 +769,8 @@ public class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) : IClass
         Assert.Equal("", vm.Prompt);
         vm.OnResponseFinished(true, "");
         await Until(() => vm.Prompt.Length > 0);
-        Assert.Single(vm.PromptPictures);
+        // Messages carry no pictures; automatic screenshots are kept for Codex to fetch.
+        Assert.Empty(vm.PromptPictures);
         Assert.Contains(vm.History, m => m.Text == "Partial");
         Assert.Equal("My draft", vm.ComposerText);
         Assert.Equal(1, host.Platform.Audio.Volume);
@@ -828,126 +824,168 @@ public class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) : IClass
     });
 
     [Fact]
-    public Task FreeMicSendsWithoutAScreenshotWhenNoneIsSelected() => Run(async (host, vm, fixture) =>
+    public Task AutomaticScreenshotsAreOnByDefaultAndTurningThemOffStays() => Run(async (host, vm, _) =>
     {
-        vm.RefreshCaptureSources();
-        vm.SelectedCaptureSource = vm.CaptureSources.First(s => s.Key == "none");
-        var microphone = await StartFreeMicAsync(host, vm);
-        microphone.Speak(1);
-        microphone.Pause();
-        await Until(() => vm.Prompt.Length > 0);
-        Assert.Empty(vm.PromptPictures);
-        Assert.Null(fixture.Shot);
+        // A fresh settings folder: the switch is on.
+        Assert.True(host.Settings.AutoScreenshots);
+        Assert.True(vm.AutoScreenshots);
+        Assert.Contains("are on", vm.AutoScreenshotsTip);
+        vm.AutoScreenshots = false;
+        Assert.Contains("are off", vm.AutoScreenshotsTip);
+        // Saved: the next start reads it back, and another overlay shows it.
+        host.Store.SaveNow();
+        Assert.False(new SettingsStore(AppPaths.ConfigFile).Settings.AutoScreenshots);
+        Assert.False(new OverlayViewModel(host).AutoScreenshots);
+        vm.AutoScreenshots = true;
+        host.Store.SaveNow();
+        Assert.True(new SettingsStore(AppPaths.ConfigFile).Settings.AutoScreenshots);
+        await Task.CompletedTask;
     });
 
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public Task TheScreenshotShortcutTakesTheWholeScreenWhenNoneIsSelected(bool none) => Run(async (host, vm, fixture) =>
+    public Task TurnedOffSpeechTakesAndSendsNoPictures(bool freeMic) => Run(async (host, vm, fixture) =>
     {
         fixture.Screen = new CaptureSource("display:1", CaptureKind.Display, "Whole screen", 2);
-        vm.RefreshCaptureSources();
-        vm.SelectedCaptureSource = vm.CaptureSources.First(s => none ? s.Key == "none" : s == fixture.Window);
-        var chosen = vm.SelectedCaptureSource;
-        ((Hotkeys)host.Platform.Hotkeys).Tap(HotkeyAction.HoldWithScreenshot);
-        await Until(() => fixture.Shot != null);
-        Assert.Equal(none ? "display:1" : fixture.Window.Key, fixture.Shot!.Key);
-        // Free mic uses the same picker, so one message does not change it.
-        Assert.Equal(chosen, vm.SelectedCaptureSource);
-        Assert.Equal(chosen!.Key, host.Settings.CaptureSource);
+        fixture.Foreground = fixture.Window;
+        host.Settings.SttBackend = "codex";
+        vm.AutoScreenshots = false;
+        vm.IsReplyPending = true;
+        if (freeMic)
+        {
+            var microphone = await StartFreeMicAsync(host, vm);
+            for (var i = 0; i < 6; i++)
+            {
+                microphone.Speak(0.25);
+                await Task.Delay(250);
+            }
+            microphone.Pause();
+        }
+        else
+        {
+            var hotkeys = (Hotkeys)host.Platform.Hotkeys;
+            hotkeys.Press();
+            await Until(() => vm.IsListening);
+            await Task.Delay(1500);
+            hotkeys.Release();
+        }
+        await Until(() => vm.WaitingMessages.Any());
+        var message = vm.WaitingMessages.Single();
+        Assert.Empty(message.Pictures);
+        Assert.Null(message.Snapshots);
+        Assert.Empty(vm.Snapshots.Of(1));
+        Assert.Null(fixture.Shot);
+        Assert.Equal(0, fixture.Count);
+        // The agent's tools refuse too.
+        foreach (var tool in new[] { SnapshotTools.List, SnapshotTools.Capture })
+        {
+            var result = await ((ISnapshotTools)vm.Snapshots).CallAsync(tool, JsonDocument.Parse("{}").RootElement, CancellationToken.None);
+            Assert.Contains("turned automatic screenshots off", result.Text);
+            Assert.Null(result.Image);
+        }
+    });
+
+    [Fact]
+    public Task TurningThemOffWhileSpeakingStopsThePictures() => Run(async (host, vm, fixture) =>
+    {
+        fixture.Foreground = fixture.Window;
+        host.Settings.SttBackend = "codex";
+        vm.IsReplyPending = true;
+        var hotkeys = (Hotkeys)host.Platform.Hotkeys;
+        hotkeys.Press();
         await Until(() => vm.IsListening);
-        host.Dictation.Stop(cancel: true);
+        await Until(() => vm.Snapshots.Of(1).Count > 0);
+        vm.AutoScreenshots = false;
+        Assert.Empty(vm.Snapshots.Of(1));
+        await Task.Delay(1300);
+        Assert.Empty(vm.Snapshots.Of(1));
+        hotkeys.Release();
+        await Until(() => vm.WaitingMessages.Any());
+        Assert.Null(vm.WaitingMessages.Single().Snapshots);
     });
 
-    [Theory]
-    [InlineData("", "auto")]
-    [InlineData("auto", "auto")]
-    [InlineData("none", "none")]
-    [InlineData("display:1", "display:1")]
-    [InlineData("test", "test")]
-    public Task AutoIsTheDefaultAndAChoiceStays(string saved, string shown) => Run(async (host, _, fixture) =>
+    [Fact]
+    public Task OnlyTheTalkAndFreeMicShortcutsAreRegistered() => Run(async (host, vm, _) =>
     {
-        fixture.Screen = new CaptureSource("display:1", CaptureKind.Display, "Whole screen", 2);
-        host.Store.Update(s => s.CaptureSource = saved);
-        var vm = new OverlayViewModel(host);
-        vm.RefreshCaptureSources();
-        Assert.Equal(["auto", "none", "display:1", "test"], vm.CaptureSources.Select(s => s.Key));
-        Assert.Equal(shown, vm.SelectedCaptureSource!.Key);
-        Assert.Equal(shown == "auto", vm.IsAutoScreenshot);
-        // Showing the default does not make it a choice.
-        Assert.Equal(saved, host.Settings.CaptureSource);
-        vm.RefreshCaptureSources();
-        Assert.Equal(shown, vm.SelectedCaptureSource!.Key);
-        await Task.CompletedTask;
+        Assert.Equal([HotkeyAction.HoldToTalk, HotkeyAction.ToggleFreeMic], Enum.GetValues<HotkeyAction>());
+        var bindings = host.HotkeyBindings();
+        Assert.Equal(2, bindings.Count);
+        Assert.Equal("Right Ctrl", bindings[HotkeyAction.HoldToTalk]);
+        Assert.Equal("ScrollLock", bindings[HotkeyAction.ToggleFreeMic]);
+        Assert.DoesNotContain(bindings.Values, key => key is "Right Alt" or "Right Shift" or "Pause");
+
+        var hotkeys = (Hotkeys)host.Platform.Hotkeys;
+        hotkeys.Press();
+        await Until(() => vm.IsListening);
+        hotkeys.Release();
+        await Until(() => !vm.IsListening);
+        hotkeys.Tap(HotkeyAction.ToggleFreeMic);
+        await Until(() => vm.FreeMicOn);
+        hotkeys.Tap(HotkeyAction.ToggleFreeMic);
+        await Until(() => !vm.FreeMicOn);
     });
 
-    /// <summary>The real overlay: open the pin picker in Auto and choose no pinned window, as the user does.</summary>
-    [Theory]
-    [InlineData("", false)]
-    [InlineData("", true)]
-    [InlineData("test", false)]
-    [InlineData("test", true)]
-    [InlineData("window:game.exe|Game", true)]
-    public Task ThePinPickerOpensAndClearsInTheOverlay(string pinned, bool choose) => Run(async (host, vm, fixture) =>
+    [Fact]
+    public async Task AnOlderConfigRegistersOnlyTheTwoShortcuts()
     {
-        fixture.Screen = new CaptureSource("display:1", CaptureKind.Display, "Whole screen", 2);
-        if (pinned.Length > 0) host.Store.Update(s => (s.AutoPinnedWindow, s.AutoPinnedTitle) = (pinned, "Pinned before"));
+        var folder = Directory.CreateTempSubdirectory("liveai-test-");
+        try
+        {
+            var file = Path.Combine(folder.FullName, "config.json");
+            await File.WriteAllTextAsync(file, """
+                { "hotkey_hold": "Right Alt", "hotkey_hold_without_screenshot": "F8", "hotkey_add_screenshot": "Right Shift",
+                  "hotkey_proactive": "Pause", "hotkey_free_mic": "F9", "capture_source": "auto", "check_updates": false }
+                """);
+            var store = new SettingsStore(file);
+            var hotkeys = new Hotkeys();
+            await desktop.Session.Dispatch(async () =>
+            {
+                await using var host = new AppHost(WindowsDesktop.CreateServices() with { Hotkeys = hotkeys }, store);
+                var bindings = host.HotkeyBindings();
+                Assert.Equal(new Dictionary<HotkeyAction, string> { [HotkeyAction.HoldToTalk] = "F8", [HotkeyAction.ToggleFreeMic] = "F9" }, bindings);
+                Assert.True(host.Settings.AutoScreenshots);
+                return true;
+            }, CancellationToken.None);
+        }
+        finally { folder.Delete(true); }
+    }
+
+    /// <summary>The real overlay: one switch, no pickers, and only the two shortcuts on show.</summary>
+    [Fact]
+    public Task TheOverlayHasOneScreenshotSwitchAndTwoShortcuts() => Run(async (host, vm, _) =>
+    {
         if (!Application.Current!.Styles.OfType<Fluent2Theme>().Any())
         {
             Application.Current.Styles.Add(new Fluent2Theme());
             Application.Current.Styles.Add(new Avalonia.Markup.Xaml.Styling.StyleInclude(new Uri("avares://LiveAI/"))
                 { Source = new Uri("avares://LiveAI/Styles/Theme.axaml") });
         }
-        var window = new LiveAI.App.Views.OverlayWindow(host, vm);
+        host.Store.Update(s => s.FreeMic = false);
+        var window = new LiveAI.App.Views.OverlayWindow(host, vm) { KeepPosition = true };
         window.Show();
         try
         {
-            // The overlay's view timer first learns which window is in front, as it does in the app before anyone expands it.
-            for (var i = 0; i < 5; i++)
-            {
-                Dispatcher.UIThread.RunJobs();
-                await Task.Delay(50);
-            }
-            vm.RefreshCaptureSources();
-            vm.SelectedCaptureSource = vm.CaptureSources.First(s => s.Key == "auto");
-            var picker = window.FindControl<ComboBox>("PinPicker")!;
-            var opened = 0;
-            picker.DropDownOpened += (_, _) => opened++;
-            // The overlay also folds when another window of this desktop comes to the front. Then the attempt is repeated.
-            for (var attempt = 0; ; attempt++)
-            {
-                for (var i = 0; i < 50 && !picker.IsEffectivelyVisible; i++)
-                {
-                    vm.IsExpanded = true;
-                    Dispatcher.UIThread.RunJobs();
-                    await Task.Delay(20);
-                }
-                Assert.True(picker.IsEffectivelyVisible);
-                Assert.Equal(pinned.Length == 0 ? "No pinned window" : pinned == "test" ? "Synthetic" : "Pinned before", vm.SelectedPin!.Title);
-                var front = host.Platform.Desktop.ForegroundWindow();
-                opened = 0;
-                // Each opening lists the windows again. That must not open the list again, nor hide the picker.
-                picker.IsDropDownOpen = true;
-                Dispatcher.UIThread.RunJobs();
-                // Longer than the overlay's view timer, which folds the overlay when the pointer is not over it,
-                // as when the pointer moves onto the list below the picker.
-                await Task.Delay(300);
-                Dispatcher.UIThread.RunJobs();
-                if (attempt < 3 && host.Platform.Desktop.ForegroundWindow() != front) { picker.IsDropDownOpen = false; continue; }
-                break;
-            }
-            Assert.Equal(1, opened);
-            Assert.True(vm.IsExpanded);
-            Assert.True(picker.IsDropDownOpen);
-            Assert.True(picker.IsEffectivelyVisible);
-            Assert.True(vm.IsAutoScreenshot);
-            if (choose) picker.SelectedItem = vm.PinSources.First(s => s.Key == "");
-            picker.IsDropDownOpen = false;
             Dispatcher.UIThread.RunJobs();
-            Assert.Equal(choose ? "" : pinned, host.Settings.AutoPinnedWindow);
-            Assert.Equal(choose || pinned.Length == 0 ? "" : pinned, vm.SelectedPin!.Key);
-            Assert.True(vm.IsAutoScreenshot);
-            Assert.Equal("auto", host.Settings.CaptureSource);
+            await Task.Delay(100);
+            Assert.Null(window.FindControl<ComboBox>("SourcePicker"));
+            Assert.Null(window.FindControl<ComboBox>("PinPicker"));
+            var toggle = window.FindControl<Avalonia.Controls.Primitives.ToggleButton>("AutoScreenshotsSwitch")!;
+            Assert.True(toggle.IsChecked);
+            Assert.Equal("Right Ctrl", window.FindControl<TextBlock>("TalkKey")!.Text);
+            Assert.Equal("ScrollLock", window.FindControl<TextBlock>("FreeMicKey")!.Text);
+            toggle.IsChecked = false;
+            Dispatcher.UIThread.RunJobs();
+            Assert.False(host.Settings.AutoScreenshots);
+            Assert.False(vm.AutoScreenshots);
+            vm.AutoScreenshots = true;
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(toggle.IsChecked);
+            // A changed key shows at once.
+            host.Store.Update(s => s.HotkeyTalk = "F8");
+            Dispatcher.UIThread.RunJobs();
+            await Task.Delay(100);
+            Assert.Equal("F8", window.FindControl<TextBlock>("TalkKey")!.Text);
         }
         finally { window.Close(); }
     });
@@ -958,9 +996,7 @@ public class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) : IClass
         fixture.Screen = new CaptureSource("display:1", CaptureKind.Display, "Whole screen", 2);
         fixture.Foreground = fixture.Window;
         host.Settings.SttBackend = "codex";
-        vm.RefreshCaptureSources();
-        vm.SelectedCaptureSource = vm.CaptureSources.First(s => s.Key == "auto");
-        Assert.Equal("auto", host.Settings.CaptureSource);
+        Assert.True(vm.AutoScreenshots);
         vm.IsReplyPending = true;
         var microphone = await StartFreeMicAsync(host, vm);
         // Speech of about two and a half seconds, as it comes from a microphone.
@@ -991,8 +1027,7 @@ public class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) : IClass
         fixture.Screen = new CaptureSource("display:1", CaptureKind.Display, "Whole screen", 2);
         fixture.Foreground = fixture.Window;
         host.Settings.SttBackend = "codex";
-        vm.RefreshCaptureSources();
-        vm.SelectedCaptureSource = vm.CaptureSources.First(s => s.Key == "auto");
+        Assert.True(vm.AutoScreenshots);
         vm.IsReplyPending = true;
         var hotkeys = (Hotkeys)host.Platform.Hotkeys;
         hotkeys.Press();
@@ -1013,41 +1048,6 @@ public class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) : IClass
         var count = vm.Snapshots.Of(1).Count;
         await Task.Delay(1500);
         Assert.Equal(count, vm.Snapshots.Of(1).Count);
-    });
-
-    [Fact]
-    public Task FreeMicStopsInsteadOfSharingAnotherScreen() => Run(async (host, vm, fixture) =>
-    {
-        var microphone = await StartFreeMicAsync(host, vm);
-        vm.SelectedCaptureSource = new CaptureSource("gone", CaptureKind.Window, "Closed", 2);
-        microphone.Speak(1);
-        microphone.Pause();
-        await Until(() => !vm.FreeMicOn);
-        Assert.True(vm.StatusIsError);
-        Assert.Null(fixture.Shot);
-        Assert.Equal("", vm.Prompt);
-    });
-
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public Task FreeMicSharesNoScreenWhenTheChosenWindowIsNotOpen(bool atStart) => Run(async (host, vm, fixture) =>
-    {
-        fixture.Screen = new CaptureSource("display:1", CaptureKind.Display, "Whole screen", 2);
-        vm.SelectedCaptureSource = null;
-        host.Store.Update(s => s.CaptureSource = "window:game.exe|Game");
-        vm.RefreshCaptureSources();
-        Assert.Equal("display:1", vm.SelectedCaptureSource!.Key);
-        if (atStart) vm.StartSavedFreeMic();
-        else vm.ToggleFreeMicCommand.Execute(null);
-        var microphone = (SyntheticMicrophone)host.Platform.Microphone;
-        await Until(() => microphone.Samples != null);
-        microphone.Speak(1);
-        microphone.Pause();
-        await Until(() => vm.Prompt.Length > 0);
-        Assert.Null(fixture.Shot);
-        Assert.Empty(vm.PromptPictures);
-        Assert.Equal("window:game.exe|Game", host.Settings.CaptureSource);
     });
 
     [Fact]
@@ -1084,7 +1084,7 @@ public class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) : IClass
     {
         var microphone = (SyntheticMicrophone)host.Platform.Microphone;
         Assert.True(host.Settings.FreeMic);
-        Assert.Contains(host.Settings.HotkeyHoldWithoutScreenshot, vm.ComposerHint);
+        Assert.Contains(host.Settings.HotkeyTalk, vm.ComposerHint);
         vm.StartSavedFreeMic();
         await Until(() => microphone.Samples != null);
         Assert.True(vm.SpeakFreely);
@@ -1094,7 +1094,7 @@ public class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) : IClass
         hotkeys.Tap(HotkeyAction.ToggleFreeMic);
         await Until(() => !vm.FreeMicOn);
         Assert.False(host.Settings.FreeMic);
-        Assert.Contains(host.Settings.HotkeyHoldWithoutScreenshot, vm.ComposerHint);
+        Assert.Contains(host.Settings.HotkeyTalk, vm.ComposerHint);
         vm.StartSavedFreeMic();
         Assert.False(vm.FreeMicOn);
 

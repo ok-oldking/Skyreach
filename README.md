@@ -1,8 +1,8 @@
 # LiveAI
 
 Ask Codex a question, share your screen or get help without leaving your game.
-Hold a key, speak and release. LiveAI sends your words with an optional screenshot, shows the
-reply in a small overlay and can read it aloud.
+Hold a key, speak and release, or just speak with free mic. LiveAI sends your words, keeps pictures of
+your screen for Codex to look at when it needs them, shows the reply in a small overlay and can read it aloud.
 
 This is the .NET / Avalonia rewrite of the Python app (`live-gpt`). It runs on Windows today
 and is organised so macOS and Linux can be added without touching the chat logic.
@@ -11,11 +11,11 @@ and is organised so macOS and Linux can be added without touching the chat logic
 
 | Shortcut (default) | What it does |
 | --- | --- |
-| Hold **Right Alt** | Talk; on release your words are sent with a screenshot, of the whole screen if **Auto** or **No screenshot** is selected |
-| Hold **Right Ctrl** | Talk; only your words are sent |
-| Tap **Right Shift** | Add a screenshot to the next message (expires after a minute) |
-| Press **Pause** | Turn proactive mode on or off |
+| Hold **Right Ctrl** | Talk; on release your words are sent |
 | Press **Scroll Lock** | Turn free mic on or off |
+
+These are LiveAI's only two shortcuts. **Settings → Shortcuts** changes them. Everything else, such as proactive mode
+and automatic screenshots, has a button in the overlay.
 
 While a reply is in progress, type a follow-up to switch **Stop** to **Send**.
 Press **Enter** or click **Send** to interrupt the reply and send the new message in the
@@ -39,7 +39,7 @@ Codex can keep the audio and transcript in chat history. LiveAI removes its temp
 attachment after the turn.
 
 Hold a shortcut to send on release. To prepare a draft, click the microphone to
-start and click again to stop. Add text or screenshots and press **Send**, or
+start and click again to stop. Add text and press **Send**, or
 remove the recording by clicking its **×**.
 
 LiveAI opens the microphone in the communications mode of Windows, as calling apps
@@ -125,11 +125,10 @@ LiveAI leaves browser profiles untouched.
 ### Free mic
 
 Just speak: there is no key to hold. Each time you pause for about a second and a half, LiveAI sends what you said.
-After more than 5 seconds of speech the pause may be longer, up to 3 seconds after 25 seconds. The message comes
-with a screenshot from the source selected in the overlay, taken when you started speaking (none in **Auto**, see below). Free mic is on by
+After more than 5 seconds of speech the pause may be longer, up to 3 seconds after 25 seconds. Messages go without a
+picture; see [Automatic screenshots](#automatic-screenshots). Free mic is on by
 default. Press **Scroll Lock**, or click the **sound wave** beside the microphone button, to turn it off or on.
-LiveAI remembers your choice. **No screenshot** is respected. If the selected window is not open when free mic starts,
-LiveAI switches to **No screenshot** instead of sharing a screen. Speak while a reply is read aloud to stop it. What you say
+LiveAI remembers your choice. Speak while a reply is read aloud to stop it. What you say
 then joins the task Codex is working on, without stopping it. If the task cannot take it, because Codex Desktop runs
 it, your message is sent after the reply. Only **Stop** and a typed message end a task.
 
@@ -189,11 +188,10 @@ After three minutes of speech without such a pause, LiveAI stops and keeps the r
 
 ### Proactive mode
 
-Press **Pause** while you are in a game or app. LiveAI sends Codex a screenshot of that window, and Codex
+Click the **eye in a frame** beside the microphone button while you are in a game or app. LiveAI sends Codex a screenshot of that window, and Codex
 says what it can offer with a few choices, such as warning you about something, coaching you or just
 chatting along. Click a choice, or answer by typing or by voice (“the second one”, or something else).
-LiveAI then starts watching the window. Press the key again to stop. The **eye in a frame** beside the microphone button
-does the same, and **Settings → Shortcuts** changes the key. There is nothing to set up.
+LiveAI then starts watching the window. Click the button again to stop. There is nothing to set up.
 
 You can also ask in a managed chat, by typing or by voice: “Keep an eye on this and warn me
 when my health is low”, “Watch the timer instead”, “Stop watching”. Codex uses LiveAI's MCP
@@ -271,21 +269,23 @@ access to controls. LiveAI hosts MCP on a random loopback port and configures it
 connection per chat. It leaves global Codex configuration alone. A conversation owned
 by Desktop may continue with ordinary chat only. Try a fresh LiveAI chat in that case.
 
-### Auto screenshots
+### Automatic screenshots
 
-**Auto** is the first entry of the screenshot picker and the default until you pick another source. Your choice stays.
-In Auto your messages go without a picture, and Codex decides itself whether it needs to see your screen.
+The **Auto screenshots** switch (自动截图) next to the message box is on by default, and LiveAI remembers when you turn it
+off. Your messages never carry a picture, and there is nothing to choose: Codex decides itself whether it needs to see
+your screen.
 
-While you speak, with free mic or a held key, LiveAI keeps pictures for Codex: a set the moment you begin, then one
-every second until you stop. A set has the window in front at that moment, the window pinned with the pin picker next to
-the screenshot picker, if any, and each screen. So Codex sees what you meant, even after you switched windows.
-Codex finds them with `list_snapshots` and reads one with `get_snapshot`. It can also take a new picture of any open
+While the switch is on and you speak, with free mic or the talk key, LiveAI keeps pictures for Codex: a set the moment you
+begin, then one every second until you stop. A set has the window you are in at that moment and each screen. When the
+overlay itself is in front, the window you were in before it counts. So Codex sees what you meant, even after you switched
+windows. Codex finds them with `list_snapshots` and reads one with `get_snapshot`. It can also take a new picture of any open
 window or screen with `capture_window`, which shows the present, not the moment you spoke. A message that joins a running
 task also tells Codex which pictures belong to it.
 
 The pictures stay in memory only, for your latest six utterances and at most 200 MB. They are lossy, about 100 KB each,
 and taking a set costs roughly a third of one processor core each second while you speak. Speech that free mic ignores
-keeps none. **Right Alt** still attaches a picture of the whole screen. Choose **No screenshot** to share nothing.
+keeps none. Turning the switch off stops any pictures being taken, forgets those kept, and Codex's picture tools then
+refuse. Earlier versions offered a screenshot picker; if you had chosen **No screenshot** there, the switch starts off.
 
 ### Let Codex control this PC
 
@@ -457,7 +457,7 @@ change is needed. If the bundled executable is unavailable, LiveAI looks for
 2. Choose **New chat** in the overlay, or click the conversation name
    to reopen a chat. LiveAI loads the last 10 turns of a chat.
 3. Type a prompt or hold a talk shortcut. Check **Settings → Recording** to choose how speech is sent.
-   Add screenshots with the camera button or **Right Shift**; typed prompts capture nothing automatically.
+   Typed prompts take no pictures.
 4. **Model** in the overlay applies to new chats and to messages LiveAI answers itself.
 
 **Who answers.** LiveAI adds each message to the chat's Codex queue. If the chat is open in
@@ -637,7 +637,7 @@ are polled on their own thread.
 
 | Interface | Windows implementation |
 | --- | --- |
-| `IHotkeyService` | `GetAsyncKeyState` polling every 25 ms (no keyboard hook, so games keep every key); 300 ms hold delay; add-screenshot fires on a lone tap |
+| `IHotkeyService` | `GetAsyncKeyState` polling every 25 ms (no keyboard hook, so games keep every key); 300 ms hold delay; a modifier on its own toggles free mic on a lone tap |
 | `IScreenCapture` | GDI `BitBlt` / `PrintWindow` with the cursor drawn in, scaled to 1920 px, lossless WebP via SkiaSharp |
 | `IAudioOutput` | WASAPI through NAudio |
 | `ISystemVoice` | Windows.Media.SpeechSynthesis |

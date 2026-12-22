@@ -14,12 +14,9 @@ public sealed class AppSettings
     /// <summary>"" follows the system, otherwise "en" or "zh".</summary>
     public string Language { get; set; } = "";
 
-    public string HotkeyHold { get; set; } = "Right Alt";
-    public string HotkeyHoldWithoutScreenshot { get; set; } = "Right Ctrl";
-    public string HotkeyAddScreenshot { get; set; } = "Right Shift";
-
-    /// <summary>Turns proactive mode on and off.</summary>
-    public string HotkeyProactive { get; set; } = "Pause";
+    /// <summary>Hold to talk, release to send. Stored under its old name, so a key the user chose stays.</summary>
+    [JsonPropertyName("hotkey_hold_without_screenshot")]
+    public string HotkeyTalk { get; set; } = "Right Ctrl";
     /// <summary>The user's last choice. Free mic starts with it.</summary>
     public bool FreeMic { get; set; } = true;
     /// <summary>Turns free mic on and off.</summary>
@@ -34,12 +31,8 @@ public sealed class AppSettings
     public bool DeveloperMode { get; set; }
 
     public bool AutoHide { get; set; }
-    /// <summary>"" until the user picks one, which means "auto". Otherwise "auto", "none" or a display or window key.</summary>
-    public string CaptureSource { get; set; } = "";
-    /// <summary>The window that Auto screenshots also take while the user speaks, by its capture key, or "".</summary>
-    public string AutoPinnedWindow { get; set; } = "";
-    /// <summary>Its title when it was pinned, to show while it is closed.</summary>
-    public string AutoPinnedTitle { get; set; } = "";
+    /// <summary>While the user speaks, keep pictures of the screen that Codex can look at. Nothing is attached to messages.</summary>
+    public bool AutoScreenshots { get; set; } = true;
     public bool CaptureCursor { get; set; } = true;
 
     /// <summary>Null follows the localized default. Empty explicitly disables instructions.</summary>
@@ -144,7 +137,10 @@ public sealed class AppSettings
         LearnedPreferences = PreferenceLearner.Normalize(LearnedPreferences);
         PendingPreferences = PreferenceLearner.Normalize(PendingPreferences);
         if (WindowGeometry.Count is not (0 or 4)) WindowGeometry = new();
-        HotkeyHold ??= ""; HotkeyHoldWithoutScreenshot ??= ""; HotkeyAddScreenshot ??= ""; HotkeyProactive ??= ""; HotkeyFreeMic ??= "";
+        HotkeyTalk ??= ""; HotkeyFreeMic ??= "";
+        // Before the switch, "No screenshot" in the picker was the way to share nothing. That choice stays.
+        if (Unknown?.TryGetValue("capture_source", out var source) == true && source.ValueKind == JsonValueKind.String && source.GetString() == "none")
+            AutoScreenshots = false;
         ProactiveNotes = (ProactiveNotes ?? "").Trim();
         if (ProactiveNotes.Length > Chat.CodexPresentation.NotesLimit) ProactiveNotes = ProactiveNotes[..Chat.CodexPresentation.NotesLimit];
         if (Unknown?.TryGetValue("prompts", out var previous) == true && previous.ValueKind == JsonValueKind.Object)

@@ -42,7 +42,7 @@ public sealed partial class OverlayViewModel
     /// <summary>Proactive mode is on, but the user is away.</summary>
     [ObservableProperty] private bool _watchWaiting;
     /// <summary>What proactive mode does right now, or how to start it.</summary>
-    public string ProactiveTip => Watching ? WatchStatus : TipWithKey(T("Proactive mode: hints about the current window"), Settings.HotkeyProactive);
+    public string ProactiveTip => Watching ? WatchStatus : T("Proactive mode: hints about the current window");
     private static string TipWithKey(string tip, string key) => key.Length > 0 ? $"{tip} ({key})" : tip;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(ProactiveTip))] private string _watchStatus = "";
     [ObservableProperty] private string _watchAlert = "";
@@ -74,7 +74,7 @@ public sealed partial class OverlayViewModel
 
     private void UpdateProactiveState() => _proactiveState = JsonSerializer.Serialize(new
     {
-        on = Watching, window = _watchSource?.Title ?? "", focus = _focus, notes = Settings.ProactiveNotes, notes_enabled = Settings.LearnPreferences, toggle_key = Settings.HotkeyProactive,
+        on = Watching, window = _watchSource?.Title ?? "", focus = _focus, notes = Settings.ProactiveNotes, notes_enabled = Settings.LearnPreferences,
         recent_hints = _hints.Select(h => new { text = h.Text, time = h.Time.ToString("HH:mm"), dismissed = h.Dismissed })
     });
 
@@ -275,7 +275,7 @@ public sealed partial class OverlayViewModel
                 return used;
         }
         catch (Exception error) { Log.Warning($"Could not find the current window ({error.GetType().Name})."); }
-        return SelectedCaptureSource is { Kind: CaptureKind.Window } chosen ? chosen : null;
+        return null;
     }
 
     internal void StartProactive(string focus)
@@ -315,7 +315,7 @@ public sealed partial class OverlayViewModel
         CompanionOpen = false;
         _watch = new CancellationTokenSource(TimeSpan.FromHours(1));
         UpdateProactiveState();
-        AnnounceProactive(T("Proactive mode is on. {0} turns it off.", Settings.HotkeyProactive.Length > 0 ? Settings.HotkeyProactive : T("The proactive mode button")));
+        AnnounceProactive(T("Proactive mode is on. {0} turns it off.", T("The proactive mode button")));
         // The window title can be private. The program name is enough here.
         Log.Info($"Proactive mode on program={source.Key} focus={focus.Length > 0} budget={CheckBudget}");
         if (_host.DeveloperMode) Log.Info($"Proactive focus: {focus}");

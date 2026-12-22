@@ -20,15 +20,12 @@ public class SpeechSnapshotsTests
 
         public volatile bool On = true;
         public volatile CaptureSource? Front = Editor;
-        public string PinKey = "";
         public readonly Stopwatch Clock = Stopwatch.StartNew();
         public readonly List<(TimeSpan At, string[] Titles)> Sets = [];
         public int Version;
 
         public bool Enabled => On;
         public CaptureSource? Foreground() => Front;
-        public CaptureSource? Pinned() => Sources().FirstOrDefault(s => s.Key == PinKey && PinKey.Length > 0);
-        public string? MissingPin() => PinKey.Length == 0 ? null : "Closed game";
         public IReadOnlyList<CaptureSource> Sources() => [Screen, Editor, Browser, Game];
 
         public Task<byte[]?[]> CaptureAsync(IReadOnlyList<CaptureSource> sources, CancellationToken token)
@@ -73,39 +70,30 @@ public class SpeechSnapshotsTests
         Assert.Contains($"Utterance {utterance}", list);
         Assert.Contains("\"Editor\"", list);
         Assert.Contains("\"Browser\"", list);
-        Assert.Contains("pinned: no window is pinned.", list);
-        // Without a pinned window there is no such picture, and the agent is told which views exist.
-        var pinned = await snapshots.CallAsync(SnapshotTools.Get, Args(new { view = "pinned" }), default);
-        Assert.True(pinned.Error);
-        Assert.Contains("foreground, screen", pinned.Text);
+        // A view that does not exist: the agent is told which views do.
+        var missing = await snapshots.CallAsync(SnapshotTools.Get, Args(new { view = "screen2" }), default);
+        Assert.True(missing.Error);
+        Assert.Contains("foreground, screen", missing.Text);
     }
 
     [Fact]
-    public async Task APinnedWindowIsTakenAlsoWhenItIsNotInFront()
+    public async Task TurningThemOffStopsThePicturesAndForgetsThem()
     {
-        var camera = new Camera { PinKey = Camera.Game.Key };
-        var snapshots = new SpeechSnapshots(camera);
-        var utterance = snapshots.Begin();
-        snapshots.End(utterance);
-        await snapshots.Finished(utterance);
-        Assert.Equal(["foreground", "pinned", "screen"], snapshots.Of(utterance).Select(p => p.View));
-        Assert.Equal("Game v0", Text(await snapshots.CallAsync(SnapshotTools.Get, Args(new { view = "pinned" }), default)));
-
-        // Pinned but closed: the list says so.
-        camera.PinKey = "window:closed.exe|Closed";
-        var second = snapshots.Begin();
-        snapshots.End(second);
-        await snapshots.Finished(second);
-        Assert.DoesNotContain(snapshots.Of(second), p => p.View == "pinned");
-        Assert.Contains("pinned: \"Closed game\" was not open.", snapshots.List(second));
-
-        // The window in front and the pinned one are the same window: it is taken once, and both views show it.
-        camera.PinKey = Camera.Editor.Key;
-        var third = snapshots.Begin();
-        snapshots.End(third);
-        await snapshots.Finished(third);
-        Assert.Equal(["foreground", "pinned", "screen"], snapshots.Of(third).Select(p => p.View));
-        Assert.Equal(["Editor", "Whole screen"], camera.Sets[^1].Titles);
+        var camera = new Camera();
+        var snapshots = new SpeechSnapshots(camera) { Interval = TimeSpan.FromMilliseconds(50) };
+        var kept = snapshots.Begin();
+        snapshots.End(kept);
+        await snapshots.Finished(kept);
+        var running = snapshots.Begin();
+        while (snapshots.Of(running).Count == 0) await Task.Delay(5);
+        camera.On = false;
+        snapshots.Clear();
+        var sets = camera.Sets.Count;
+        await Task.Delay(300);
+        Assert.InRange(camera.Sets.Count, sets, sets + 1);
+        Assert.Empty(snapshots.Of(kept));
+        Assert.Empty(snapshots.Of(running));
+        Assert.True((await snapshots.CallAsync(SnapshotTools.List, Args(new { }), default)).Error);
     }
 
     [Fact]
@@ -176,7 +164,7 @@ public class SpeechSnapshotsTests
     }
 
     [Fact]
-    public async Task OutsideAutoTheToolsTakeNoPictures()
+    public async Task WhenTurnedOffTheToolsTakeNoPictures()
     {
         var camera = new Camera { On = false };
         var snapshots = new SpeechSnapshots(camera);
@@ -184,7 +172,7 @@ public class SpeechSnapshotsTests
         {
             var answer = await snapshots.CallAsync(tool, Args(new { window = "screen" }), default);
             Assert.True(answer.Error);
-            Assert.Contains("not Auto", answer.Text);
+            Assert.Contains("turned automatic screenshots off", answer.Text);
         }
         Assert.Empty(camera.Sets);
     }
@@ -221,7 +209,7 @@ public class SpeechSnapshotsTests
         await snapshots.Finished(utterance);
         var note = snapshots.Note(utterance);
         Assert.Contains($"utterance {utterance}", note);
-        Assert.Contains("Auto", note);
+        Assert.Contains("automatic screenshots on", note);
         Assert.Contains("list_snapshots", note);
         Assert.Contains("views: foreground, screen", note);
     }

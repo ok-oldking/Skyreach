@@ -100,9 +100,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private bool _startWithWindows;
     [ObservableProperty] private bool _autoHide;
 
-    [ObservableProperty] private string _hotkeyHold = "";
-    [ObservableProperty] private string _hotkeyHoldWithoutScreenshot = "";
-    [ObservableProperty] private string _hotkeyAddScreenshot = "";
+    [ObservableProperty] private string _hotkeyTalk = "";
     [ObservableProperty] private bool _isElevated;
 
 
@@ -166,10 +164,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         StartWithWindows = _host.Platform.Desktop.StartWithSystem;
         AutoHide = S.AutoHide;
         CloseAction = CloseActions.FirstOrDefault(c => c.Value == S.CloseAction) ?? CloseActions[0];
-        HotkeyHold = S.HotkeyHold;
-        HotkeyHoldWithoutScreenshot = S.HotkeyHoldWithoutScreenshot;
-        HotkeyAddScreenshot = S.HotkeyAddScreenshot;
-        HotkeyProactive = S.HotkeyProactive;
+        HotkeyTalk = S.HotkeyTalk;
         HotkeyFreeMic = S.HotkeyFreeMic;
         FreeMicHeadphones = S.FreeMicHeadphones;
         FreeMicMinLevel = S.FreeMicMinLevel;
@@ -431,9 +426,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     partial void OnStartWithWindowsChanged(bool value) { if (!_loading) _host.Platform.Desktop.StartWithSystem = value; }
     partial void OnAutoHideChanged(bool value) => Save(s => s.AutoHide = value);
     partial void OnCloseActionChanged(Choice? value) { if (value is not null) Save(s => s.CloseAction = value.Value); }
-    partial void OnHotkeyHoldChanged(string value) => Save(s => s.HotkeyHold = value);
-    partial void OnHotkeyHoldWithoutScreenshotChanged(string value) => Save(s => s.HotkeyHoldWithoutScreenshot = value);
-    [ObservableProperty] private string _hotkeyProactive = "";
+    partial void OnHotkeyTalkChanged(string value) => Save(s => s.HotkeyTalk = value);
     [ObservableProperty] private string _hotkeyFreeMic = "";
     [ObservableProperty] private bool _freeMicHeadphones;
     partial void OnHotkeyFreeMicChanged(string value) => Save(s => s.HotkeyFreeMic = value);
@@ -469,8 +462,6 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     [ObservableProperty] private bool _developerMode;
     partial void OnDeveloperModeChanged(bool value) => Save(s => s.DeveloperMode = value);
-    partial void OnHotkeyProactiveChanged(string value) => Save(s => s.HotkeyProactive = value);
-    partial void OnHotkeyAddScreenshotChanged(string value) => Save(s => s.HotkeyAddScreenshot = value);
     partial void OnCaptureCursorChanged(bool value) => Save(s => s.CaptureCursor = value);
     partial void OnSpeechModelChanged(Choice? value)
     {

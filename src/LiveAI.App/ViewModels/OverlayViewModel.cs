@@ -22,7 +22,6 @@ public enum DictationPhase { Idle, Starting, Listening, Finishing, Cancelling }
 public sealed partial class OverlayViewModel : ObservableObject
 {
     private const int MinVoiceSendCharacters = 2;
-    private const string NoScreenshotKey = "none";
     private static readonly TimeSpan AddedScreenshotLifetime = TimeSpan.FromSeconds(60);
     private static readonly TimeSpan ShortHold = TimeSpan.FromMilliseconds(500);
 
@@ -47,11 +46,8 @@ public sealed partial class OverlayViewModel : ObservableObject
     private void RemoveRecording() => PendingAudio = null;
 
     private bool _sendOnFinish;
-    private bool _includeScreenshot;
     private DateTime _pressedAt;
     private bool _startingMicrophone;
-    // The screenshot taken at the press waits here until the message is sent.
-    private byte[]? _dictationScreenshot;
     private bool _readLocalReply;
     private bool _readEarly;
     private bool _readCodexReply;
@@ -78,14 +74,6 @@ public sealed partial class OverlayViewModel : ObservableObject
     {
         _host = host;
         IdleTime = host.Platform.Desktop.IdleTime;
-        CaptureSources.Add(AutoSource());
-        CaptureSources.Add(NoScreenshotSource());
-        // Shown until the picker is filled. Not saved, so it stays a default.
-        _restoringSource = true;
-        SelectedCaptureSource = CaptureSources[0];
-        _restoringSource = false;
-        ShowAutoState();
-        PinSources.Add(NoPinSource());
         Snapshots = new SpeechSnapshots(new AutoCamera(this));
         if (host.Chat is CodexAppServerBackend codex) codex.Snapshots = Snapshots;
         _addedScreenshotTimer = new DispatcherTimer { Interval = AddedScreenshotLifetime };
@@ -123,6 +111,8 @@ public sealed partial class OverlayViewModel : ObservableObject
             OnPropertyChanged(nameof(PetIdleMode));
             OnPropertyChanged(nameof(PetIdleSeconds));
             OnPropertyChanged(nameof(ComposerHint));
+            OnPropertyChanged(nameof(AutoScreenshots));
+            OnPropertyChanged(nameof(AutoScreenshotsTip));
             if (IsLocked != Settings.WindowLocked) IsLocked = Settings.WindowLocked;
             if (AutoHide != Settings.AutoHide) AutoHide = Settings.AutoHide;
         });
@@ -137,13 +127,11 @@ public sealed partial class OverlayViewModel : ObservableObject
     // ------------------------------------------------------------------
     // Bindable state
 
-    public ObservableCollection<CaptureSource> CaptureSources { get; } = [];
     public ObservableCollection<ReplyLink> Links { get; } = [];
     /// <summary>Earlier messages of the open conversation, above the latest prompt and reply.</summary>
     public ObservableCollection<ChatMessage> History { get; } = [];
 
     [ObservableProperty] [NotifyCanExecuteChangedFor(nameof(SendCommand))] private ChatSession? _session;
-    [ObservableProperty] private CaptureSource? _selectedCaptureSource;
     [ObservableProperty] [NotifyCanExecuteChangedFor(nameof(SendCommand))]
     [NotifyPropertyChangedFor(nameof(ShowStop))]
     private string _composerText = "";
@@ -279,7 +267,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         DictationPhase.Finishing => T("Transcribing…"),
         DictationPhase.Cancelling => T("Cancelling…"),
         _ when SpeakFreely => T("Ask anything · just speak"),
-        _ => T("Ask anything · hold {0} to talk", Settings.HotkeyHoldWithoutScreenshot),
+        _ => T("Ask anything · hold {0} to talk", Settings.HotkeyTalk),
     };
 
     /// <summary>Show the overlay (auto-hide mode); the view decides how.</summary>
@@ -294,7 +282,6 @@ public sealed partial class OverlayViewModel : ObservableObject
 
     public void Start()
     {
-        RefreshCaptureSources();
         _host.Platform.Hotkeys.SetBindings(_host.HotkeyBindings());
         _host.Platform.Hotkeys.Start();
         _host.Chat.Start();
@@ -312,7 +299,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         Status = Retranslate(Status);
         ConnectionStatus = Retranslate(ConnectionStatus);
         ReplyActivity = Retranslate(ReplyActivity);
-        RefreshCaptureSources();
+        OnPropertyChanged(nameof(AutoScreenshotsTip));
         OnPropertyChanged(nameof(ComposerHint));
         OnPropertyChanged(nameof(ConnectionLabel));
         OnPropertyChanged(nameof(AttachmentLabel));
@@ -320,7 +307,6 @@ public sealed partial class OverlayViewModel : ObservableObject
         OnPropertyChanged(nameof(FreeMicTip));
     }
 
-    private static CaptureSource NoScreenshotSource() => new(NoScreenshotKey, CaptureKind.Display, T("No screenshot"), 0);
 
     private void SetStatus(string message, bool error = false)
     {
@@ -695,92 +681,10 @@ public sealed partial class OverlayViewModel : ObservableObject
     }
 
     // ------------------------------------------------------------------
-    // Screenshot sources
-
-    public void RefreshCaptureSources()
-    {
-        // Changing a picker's items can open its list again, which asks for another refresh.
-        if (_refreshingSources) return;
-        _refreshingSources = true;
-        try { RefreshCaptureSourcesOnce(); }
-        finally { _refreshingSources = false; }
-    }
-
-    private bool _refreshingSources;
-
-    private void RefreshCaptureSourcesOnce()
-    {
-        var current = _pickedSource ? SelectedCaptureSource?.Key ?? Settings.CaptureSource : Settings.CaptureSource;
-        _pickedSource = true;
-        // Nothing chosen yet means Auto.
-        if (current.Length == 0) current = AutoKey;
-        IReadOnlyList<CaptureSource> sources;
-        try { sources = _host.Platform.Capture.ListSources(OwnWindows()); }
-        catch (Exception error)
-        {
-            Log.Error("Could not list screenshot sources", error);
-            sources = [];
-        }
-        _restoringSource = true;
-        // Updated in place, so the selected entry stays selected and the pickers do not flicker.
-        Sync(CaptureSources, [AutoSource(), NoScreenshotSource(), .. sources.Select(Localized)]);
-        // A chosen window that is not open falls back to a screen, as before Auto existed.
-        SelectedCaptureSource = CaptureSources.FirstOrDefault(s => s.Key == current) ?? RealSources.FirstOrDefault() ?? CaptureSources[0];
-        _restoringSource = false;
-        ShowAutoState();
-        RefreshPinSources(sources);
-        // The next screenshots would show something the user did not choose.
-        if (FreeMicOn && SelectedCaptureSource?.Key != current) StopFreeMic("Free mic stopped because the screenshot source is gone");
-        ShowFreeMicState();
-    }
-
-    private bool _restoringSource;
-    // False until the picker was filled once, so the saved choice counts over the default shown before.
-    private bool _pickedSource;
-
-    /// <summary>The displays and windows in the picker, without Auto and No screenshot.</summary>
-    private IEnumerable<CaptureSource> RealSources => CaptureSources.Where(s => s.Key is not (AutoKey or NoScreenshotKey));
-    private CaptureSource NoScreenshotEntry => CaptureSources.First(s => s.Key == NoScreenshotKey);
-
-    private static CaptureSource Localized(CaptureSource source) => source switch
-    {
-        { Kind: CaptureKind.Display, Title: "Whole screen" } => source with { Title = T("Whole screen") },
-        { Kind: CaptureKind.Display } when source.Title.StartsWith("Screen ", StringComparison.Ordinal) =>
-            source with { Title = T("Screen {0}", source.Title["Screen ".Length..]) },
-        _ => source,
-    };
-
-    partial void OnSelectedCaptureSourceChanged(CaptureSource? value)
-    {
-        if (value is not null && !_restoringSource)
-        {
-            _pickedSource = true;
-            _host.Store.Update(s => s.CaptureSource = value.Key);
-        }
-        // Not while the picker is refilled: a moment without Auto would hide the pin picker while its list opens.
-        if (!_restoringSource)
-        {
-            ShowAutoState();
-            ShowFreeMicState();
-        }
-    }
+    // Screenshots
 
     /// <summary>Native handles of LiveAI's own windows, set by the views.</summary>
     public Func<IReadOnlySet<nint>> OwnWindows { get; set; } = () => new HashSet<nint>();
-
-    /// <summary>
-    /// The screenshot shortcut always sends a screenshot: with "No screenshot" or Auto picked (or nothing), it takes the
-    /// whole screen. The picker stays as it is, because free mic uses it too.
-    /// </summary>
-    private CaptureSource? ShortcutSource()
-    {
-        if (ScreenshotSource is { } chosen) return chosen;
-        if (!RealSources.Any()) RefreshCaptureSources();
-        return RealSources.FirstOrDefault(s => s.Kind == CaptureKind.Display);
-    }
-
-    private CaptureSource? ScreenshotSource =>
-        SelectedCaptureSource is { Key: not (NoScreenshotKey or AutoKey) } source ? source : null;
 
     private bool SelectedChatAccepts(Capability capability) =>
         Session is { } tab && _host.Chat.Capabilities(tab.ProviderId).HasFlag(capability);
@@ -812,20 +716,17 @@ public sealed partial class OverlayViewModel : ObservableObject
     internal void OnHotkeyPressed(HotkeyAction action)
     {
         // A click recording stays a draft even if the talk shortcut is pressed.
-        if (IsDictating && !_sendOnFinish && action is not (HotkeyAction.AddScreenshot or HotkeyAction.ToggleProactive or HotkeyAction.ToggleFreeMic)) return;
+        if (IsDictating && !_sendOnFinish && action is not HotkeyAction.ToggleFreeMic) return;
         switch (action)
         {
-            case HotkeyAction.HoldWithScreenshot: _ = StartDictationAsync(sendOnFinish: true, includeScreenshot: true); break;
-            case HotkeyAction.HoldWithoutScreenshot: _ = StartDictationAsync(sendOnFinish: true, includeScreenshot: false); break;
-            case HotkeyAction.AddScreenshot: _ = AddScreenshotAsync(); break;
-            case HotkeyAction.ToggleProactive: ToggleProactive(); break;
+            case HotkeyAction.HoldToTalk: StartDictation(sendOnFinish: true); break;
             case HotkeyAction.ToggleFreeMic: ToggleFreeMic(); break;
         }
     }
 
     private void OnHotkeyReleased(HotkeyAction action)
     {
-        if (_sendOnFinish && action is (HotkeyAction.HoldWithScreenshot or HotkeyAction.HoldWithoutScreenshot)) FinishDictation();
+        if (_sendOnFinish && action is HotkeyAction.HoldToTalk) FinishDictation();
     }
 
     private void CheckElevatedForeground()
@@ -868,18 +769,17 @@ public sealed partial class OverlayViewModel : ObservableObject
         if (Dictation == DictationPhase.Idle)
         {
             // A click has no hold, so the short-press cancel does not apply.
-            _ = StartDictationAsync(sendOnFinish: false, includeScreenshot: false, initialHeld: TimeSpan.FromSeconds(1));
+            StartDictation(sendOnFinish: false, initialHeld: TimeSpan.FromSeconds(1));
         }
         else
             FinishDictation();
     }
 
-    private async Task StartDictationAsync(bool sendOnFinish, bool includeScreenshot, TimeSpan initialHeld = default)
+    private void StartDictation(bool sendOnFinish, TimeSpan initialHeld = default)
     {
         if (Dictation == DictationPhase.Idle) _dictationHeard = HeardNow();
         StopPlayback(announce: false);
         _sendOnFinish = sendOnFinish;
-        _includeScreenshot = includeScreenshot;
         _dictationHeld = sendOnFinish;
         _pressedAt = DateTime.UtcNow - initialHeld;
         if (Dictation != DictationPhase.Idle) return;
@@ -899,34 +799,11 @@ public sealed partial class OverlayViewModel : ObservableObject
         _directAudio = Settings.SttBackend == "codex";
         _dictationTabId = tab.Id;
         _startingMicrophone = false;
-        _dictationScreenshot = null;
         Dictation = DictationPhase.Starting;
-        // In Auto the pictures start with the key, which is when the user begins to speak.
+        // With automatic screenshots on, the pictures start with the key, which is when the user begins to speak.
         _dictationUtterance = BeginSnapshots();
         SetStatus(T("Starting the microphone…"));
 
-        byte[]? screenshot = null;
-        // Screenshots added with the shortcut are sent instead of a new one.
-        if (includeScreenshot && !HasAddedScreenshots(tab.Id) && SelectedChatAccepts(Capability.ImageUpload)
-            && ShortcutSource() is { } source)
-        {
-            try { screenshot = await CaptureAsync(source); }
-            catch (Exception error)
-            {
-                Log.Error("Unable to capture the screenshot for dictation", error);
-                SetStatus(T("Could not capture screenshot: {0}", error.Message), error: true);
-            }
-        }
-        if (Dictation != DictationPhase.Starting || _dictationTabId != tab.Id) return;
-        if (!_dictationHeld && _sendOnFinish)
-        {
-            // Released while the screenshot was being taken.
-            Dictation = DictationPhase.Idle;
-            _dictationTabId = null;
-            SetStatus(T("Dictation cancelled"));
-            return;
-        }
-        _dictationScreenshot = screenshot;
         _startingMicrophone = true;
         _host.Dictation.Start(_directAudio ? null : Settings.SttModel, Settings.SttInputDevice);
     }
@@ -937,7 +814,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         if (_dictationTabId is null || Dictation == DictationPhase.Idle) return;
         if (Dictation == DictationPhase.Starting)
         {
-            // During screenshot capture StartDictationAsync handles early release.
+            // Released before the microphone was asked to start.
             if (!_startingMicrophone) return;
             CancelDictation(T("Dictation cancelled"));
             return;
@@ -989,7 +866,6 @@ public sealed partial class OverlayViewModel : ObservableObject
         var wasCancelled = Dictation == DictationPhase.Cancelling || _dictationTabId != Session?.Id;
         var restart = _dictationHeld;
         var heldFor = DateTime.UtcNow - _pressedAt;
-        var pendingScreenshot = _dictationScreenshot;
         var heard = _dictationHeard;
         var snapshots = SnapshotNote(_dictationUtterance);
         ResetDictation();
@@ -1002,13 +878,13 @@ public sealed partial class OverlayViewModel : ObservableObject
 
         if (restart)
         {
-            _ = StartDictationAsync(_sendOnFinish, _includeScreenshot, heldFor);
+            StartDictation(_sendOnFinish, heldFor);
             return;
         }
         if (audio != null)
         {
             if (wasCancelled || Settings.SttBackend != "codex") SetStatus(T("Dictation cancelled"));
-            else if (_sendOnFinish) _ = SendAsync("", fromDictation: true, pendingScreenshot, audio, heard: heard, snapshots: snapshots);
+            else if (_sendOnFinish) _ = SendAsync("", fromDictation: true, audio: audio, heard: heard, snapshots: snapshots);
             else
             {
                 SetStatus("");
@@ -1029,7 +905,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         }
 
         if (_sendOnFinish && !wasCancelled && effectiveLength >= MinVoiceSendCharacters)
-            _ = SendAsync(recognized, fromDictation: true, pendingScreenshot, heard: heard, snapshots: snapshots);
+            _ = SendAsync(recognized, fromDictation: true, heard: heard, snapshots: snapshots);
         else AutoHideRequested?.Invoke(6_000);
     }
 
@@ -1041,45 +917,13 @@ public sealed partial class OverlayViewModel : ObservableObject
         Dictation = DictationPhase.Idle;
         _dictationTabId = null;
         _startingMicrophone = false;
-        _dictationScreenshot = null;
         _dictationHeard = null;
         EndSnapshots(_dictationUtterance);
         _dictationUtterance = null;
     }
 
     // ------------------------------------------------------------------
-    // Added screenshots
-
-    [RelayCommand]
-    private Task AddScreenshot() => AddScreenshotAsync();
-
-    private async Task AddScreenshotAsync()
-    {
-        RevealRequested?.Invoke();
-        if (Session is not { } tab) { ShowError("Wait for the chat to be ready"); return; }
-        if (!SelectedChatAccepts(Capability.ImageUpload)) { ShowError("This agent does not accept screenshots"); return; }
-        var source = ScreenshotSource ?? RealSources.FirstOrDefault();
-        if (source is null) { ShowError("Select a screenshot source first"); return; }
-        byte[] screenshot;
-        try { screenshot = (await CaptureAsync(source))!; }
-        catch (Exception error)
-        {
-            Log.Error("Unable to capture screenshot to add", error);
-            ShowError(T("Could not capture screenshot: {0}", error.Message));
-            return;
-        }
-        if (Session != tab) return;
-        if (!HasAddedScreenshots(tab.Id)) { _addedScreenshotTabId = tab.Id; AttachedCount = 0; _addedPictures.Clear(); }
-        AttachedCount++;
-        _addedPictures.Add(screenshot);
-        PendingPictures = _addedPictures.Select(DataUrl).ToList();
-        _addedScreenshotTimer.Stop();
-        _addedScreenshotTimer.Start();
-        Log.Info($"Adding screenshot source={source.Key} tab={tab.Id} count={AttachedCount}");
-        // The pictures show above the message box, so no status line is needed.
-        SetStatus("");
-        AutoHideRequested?.Invoke(4_000);
-    }
+    // Waiting pictures: those of a message that could not be sent, shown above the message box until the next one.
 
     private static string DataUrl(byte[] webp) => "data:image/webp;base64," + Convert.ToBase64String(webp);
 
@@ -1146,18 +990,6 @@ public sealed partial class OverlayViewModel : ObservableObject
         var withAdded = HasAddedScreenshots(tab.Id);
         // An empty picture means that this message must not take one.
         if (screenshot is { Length: 0 }) screenshot = null;
-        var wantsShot = fromDictation && _includeScreenshot && takenScreenshot is null;
-        if (wantsShot && !withAdded && SelectedChatAccepts(Capability.ImageUpload) && ShortcutSource() is { } source)
-        {
-            SetStatus(T("Capturing screenshot…"));
-            try { screenshot = await CaptureAsync(source); }
-            catch (Exception error)
-            {
-                Log.Error("Unable to capture screenshot", error);
-                ShowError(T("Could not capture screenshot: {0}", error.Message));
-                return;
-            }
-        }
 
         if (Session != tab || FollowUp != null) return;
         Log.Info($"Send requested tab={tab.Id} characters={text.Length} screenshot={screenshot is not null}");
@@ -1424,7 +1256,6 @@ public sealed partial class OverlayViewModel : ObservableObject
     /// </summary>
     public void LoadDemo()
     {
-        RefreshCaptureSources();
         IsConnected = true;
         ConnectionStatus = "Demo";
         Session = new ChatSession("demo-1", CodexAppServerBackend.Id);
