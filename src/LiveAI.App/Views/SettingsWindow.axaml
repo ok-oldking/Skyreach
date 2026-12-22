@@ -14,6 +14,10 @@
         Background="#0A1128"
         Foreground="{StaticResource TextBrush}">
 
+  <Window.Resources>
+    <!-- The theme keeps room for a label next to each switch. None has one here. -->
+    <x:Double x:Key="ToggleSwitchThemeMinWidth">0</x:Double>
+  </Window.Resources>
   <Window.Styles>
     <Style Selector="ListBox.nav ListBoxItem">
       <Setter Property="FontSize" Value="14" />
@@ -31,8 +35,14 @@
       <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
     </Style>
     <Style Selector="ToggleSwitch">
-      <Setter Property="Margin" Value="20,0,0,0" />
+      <!-- The template ends with a gap of 12 before the label. -->
+      <Setter Property="Margin" Value="20,0,-12,0" />
       <Setter Property="MinWidth" Value="0" />
+      <Setter Property="HorizontalAlignment" Value="Right" />
+    </Style>
+    <Style Selector="ToggleSwitch /template/ ContentPresenter#PART_OnContentPresenter, ToggleSwitch /template/ ContentPresenter#PART_OffContentPresenter">
+      <Setter Property="IsVisible" Value="False" />
+      <Setter Property="Margin" Value="0" />
     </Style>
     <Style Selector="ScrollViewer.page">
       <Setter Property="Padding" Value="28,24,28,28" />
@@ -40,7 +50,6 @@
     <Style Selector="StackPanel.page">
       <Setter Property="Spacing" Value="14" />
       <Setter Property="MaxWidth" Value="720" />
-      <Setter Property="HorizontalAlignment" Value="Left" />
     </Style>
     <Style Selector="Grid.row">
       <Setter Property="Margin" Value="0,6" />
@@ -80,17 +89,11 @@
         </ListBoxItem>
         <ListBoxItem>
           <StackPanel Orientation="Horizontal" Spacing="12">
-            <PathIcon Data="{StaticResource IconChat}" Width="16" Height="16" />
+            <PathIcon Data="{StaticResource IconPencil}" Width="16" Height="16" />
             <TextBlock Text="{l:Tr 'Prompt'}" VerticalAlignment="Center" />
           </StackPanel>
         </ListBoxItem>
-        <ListBoxItem>
-          <StackPanel Orientation="Horizontal" Spacing="12">
-            <PathIcon Data="{StaticResource IconCamera}" Width="16" Height="16" />
-            <TextBlock Text="{l:Tr 'Screenshots'}" VerticalAlignment="Center" />
-          </StackPanel>
-        </ListBoxItem>
-        <ListBoxItem>
+        <ListBoxItem x:Name="RecordingPage">
           <StackPanel Orientation="Horizontal" Spacing="12">
             <PathIcon Data="{StaticResource IconMic}" Width="16" Height="16" />
             <TextBlock Text="{l:Tr 'Recording'}" VerticalAlignment="Center" />
@@ -106,6 +109,12 @@
           <StackPanel Orientation="Horizontal" Spacing="12">
             <PathIcon Data="{StaticResource IconPaw}" Width="16" Height="16" />
             <TextBlock Text="{l:Tr 'Pet'}" VerticalAlignment="Center" />
+          </StackPanel>
+        </ListBoxItem>
+        <ListBoxItem>
+          <StackPanel Orientation="Horizontal" Spacing="12">
+            <PathIcon Data="{StaticResource IconSliders}" Width="16" Height="16" />
+            <TextBlock Text="{l:Tr 'Advanced'}" VerticalAlignment="Center" />
           </StackPanel>
         </ListBoxItem>
         <ListBoxItem AutomationProperties.Name="{l:Tr 'About'}">
@@ -160,6 +169,21 @@
                 </Grid>
               </StackPanel>
             </Border>
+            <Border Classes="card">
+              <StackPanel Spacing="12">
+                <TextBlock Classes="cardTitle" Text="{l:Tr 'Screenshots'}" />
+                <Grid ColumnDefinitions="*,Auto">
+                  <StackPanel>
+                    <TextBlock Classes="cardTitle" Text="{l:Tr 'Include the mouse pointer'}" />
+                    <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Point at something and ask what it is.'}" />
+                  </StackPanel>
+                  <ToggleSwitch AutomationProperties.Name="{l:Tr 'Include the mouse pointer'}" Grid.Column="1" IsChecked="{Binding CaptureCursor}" OnContent="" OffContent="" VerticalAlignment="Center" />
+                </Grid>
+                <Separator />
+                <TextBlock Classes="caption" TextWrapping="Wrap"
+                           Text="{l:Tr 'Turn automatic screenshots on or off with the Auto screenshots switch next to the message box. While they are on, LiveAI keeps pictures of the window you are in and of each screen while you speak, and Codex looks at them only when it needs to. Nothing is attached to your messages. LiveAI hides itself from its own screenshots.'}" />
+              </StackPanel>
+            </Border>
           </StackPanel>
         </ScrollViewer>
         <ScrollViewer Classes="page">
@@ -201,16 +225,18 @@
             <TextBlock Classes="pageTitle" Text="{l:Tr 'Chat'}" />
             <Border Classes="card">
               <StackPanel Spacing="8">
-                <TextBlock Classes="cardTitle" Text="Codex" />
-                <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Sign in to Codex Desktop or the Codex CLI, then reconnect. LiveAI can use Desktop even when it is closed.'}" />
+                <Grid ColumnDefinitions="*,Auto">
+                  <TextBlock Classes="cardTitle" Text="Codex" />
+                  <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+                    <Ellipse Width="8" Height="8" VerticalAlignment="Center" Fill="{StaticResource SuccessBrush}" IsVisible="{Binding IsConnected}" />
+                    <Ellipse Width="8" Height="8" VerticalAlignment="Center" Fill="{StaticResource DangerBrush}" IsVisible="{Binding !IsConnected}" />
+                    <TextBlock Text="{Binding ConnectionText}" VerticalAlignment="Center" />
+                  </StackPanel>
+                </Grid>
+                <TextBlock Classes="caption" TextWrapping="Wrap" IsVisible="{Binding !IsConnected}" Text="{l:Tr 'Sign in to Codex Desktop or the Codex CLI, then reconnect. LiveAI can use Desktop even when it is closed.'}" />
                 <StackPanel Orientation="Horizontal" Spacing="8">
                   <Button Command="{Binding ReconnectCommand}" Content="{l:Tr 'Reconnect'}" />
-                  <Button Command="{Binding AddToCodexSidebarCommand}" Content="{l:Tr 'Add to Codex sidebar'}" />
                 </StackPanel>
-                <TextBlock Classes="caption" TextWrapping="Wrap"
-                           Text="{l:Tr 'This opens a blank draft in Codex Desktop. Desktop may ask you to trust the LiveAI folder.'}" />
-                <TextBlock Foreground="{StaticResource WarningBrush}" TextWrapping="Wrap"
-                           IsVisible="{Binding CodexSidebarError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" Text="{Binding CodexSidebarError}" />
               </StackPanel>
             </Border>
             <Border Classes="card">
@@ -312,25 +338,6 @@
         </ScrollViewer>
         <ScrollViewer Classes="page">
           <StackPanel Classes="page">
-            <TextBlock Classes="pageTitle" Text="{l:Tr 'Screenshots'}" />
-            <Border Classes="card">
-              <StackPanel Spacing="12">
-                <Grid ColumnDefinitions="*,Auto">
-                  <StackPanel>
-                    <TextBlock Classes="cardTitle" Text="{l:Tr 'Include the mouse pointer'}" />
-                    <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Point at something and ask what it is.'}" />
-                  </StackPanel>
-                  <ToggleSwitch AutomationProperties.Name="{l:Tr 'Include the mouse pointer'}" Grid.Column="1" IsChecked="{Binding CaptureCursor}" OnContent="" OffContent="" VerticalAlignment="Center" />
-                </Grid>
-                <Separator />
-                <TextBlock Classes="caption" TextWrapping="Wrap"
-                           Text="{l:Tr 'Turn automatic screenshots on or off with the Auto screenshots switch next to the message box. While they are on, LiveAI keeps pictures of the window you are in and of each screen while you speak, and Codex looks at them only when it needs to. Nothing is attached to your messages. LiveAI hides itself from its own screenshots.'}" />
-              </StackPanel>
-            </Border>
-          </StackPanel>
-        </ScrollViewer>
-        <ScrollViewer Classes="page">
-          <StackPanel Classes="page">
             <TextBlock Classes="pageTitle" Text="{l:Tr 'Recording'}" />
             <Border Classes="card">
               <StackPanel Spacing="6">
@@ -341,10 +348,14 @@
                            Text="{l:Tr 'Sends Ogg Opus to an audio-capable Codex model. Managed chats show the transcript when Codex returns it.'}" />
                 <TextBlock Classes="caption" TextWrapping="Wrap" Margin="28,0,0,6"
                            Text="{l:Tr 'If the selected Sherpa model is installed, LiveAI also captions voice messages locally for display.'}" />
-                <RadioButton GroupName="recording" IsChecked="{Binding UseSherpaInput}"
-                             Content="{l:Tr 'Local transcription with Sherpa-ONNX'}" />
-                <TextBlock Classes="caption" TextWrapping="Wrap" Margin="28,0,0,6"
-                           Text="{l:Tr 'Transcribes on this PC and sends the text to Codex. Requires a downloaded speech model.'}" />
+                <Expander x:Name="LocalInput" Header="{l:Tr 'Advanced: transcribe on this PC'}" HorizontalAlignment="Stretch" Margin="0,0,0,6">
+                  <StackPanel Spacing="6">
+                    <RadioButton GroupName="recording" IsChecked="{Binding UseSherpaInput}"
+                                 Content="{l:Tr 'Local transcription with Sherpa-ONNX'}" />
+                    <TextBlock Classes="caption" TextWrapping="Wrap" Margin="28,0,0,6"
+                               Text="{l:Tr 'Transcribes on this PC and sends the text to Codex. Requires a downloaded speech model.'}" />
+                  </StackPanel>
+                </Expander>
                 <Grid ColumnDefinitions="140,*">
                   <TextBlock Classes="label" Text="{l:Tr 'Microphone'}" />
                   <ComboBox AutomationProperties.Name="{l:Tr 'Microphone'}" Grid.Column="1" Margin="0,4" HorizontalAlignment="Stretch"
@@ -410,14 +421,6 @@
                     <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Speaks through your Codex sign-in with your ChatGPT voice, without opening Codex Desktop. If that is unavailable, LiveAI uses the Read Aloud button in Codex Desktop.'}" />
                   </StackPanel>
                 </RadioButton>
-                <RadioButton GroupName="voice" IsVisible="{Binding HasWindowsVoices}" IsChecked="{Binding UseWindowsVoice}"
-                             Content="{l:Tr 'Windows native'}" />
-                <RadioButton GroupName="voice" IsChecked="{Binding UseSherpaVoice}">
-                  <StackPanel>
-                    <TextBlock Text="sherpa-onnx · Kokoro INT8" />
-                    <TextBlock Classes="caption" Text="{Binding KokoroDescription}" />
-                  </StackPanel>
-                </RadioButton>
                 <RadioButton GroupName="voice" IsChecked="{Binding NoAutomaticReading}">
                   <StackPanel>
                     <TextBlock Text="{l:Tr 'No automatic reading'}" />
@@ -429,6 +432,18 @@
                     <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Starts speaking while the reply is still being written, and can clone a voice from a short recording.'}" />
                   </StackPanel>
                 </RadioButton>
+                <Expander x:Name="MoreVoices" Header="{l:Tr 'More offline voices'}" HorizontalAlignment="Stretch">
+                  <StackPanel Spacing="10">
+                    <RadioButton GroupName="voice" IsVisible="{Binding HasWindowsVoices}" IsChecked="{Binding UseWindowsVoice}"
+                                 Content="{l:Tr 'Windows native'}" />
+                    <RadioButton GroupName="voice" IsChecked="{Binding UseSherpaVoice}">
+                      <StackPanel>
+                        <TextBlock Text="sherpa-onnx · Kokoro INT8" />
+                        <TextBlock Classes="caption" Text="{Binding KokoroDescription}" />
+                      </StackPanel>
+                    </RadioButton>
+                  </StackPanel>
+                </Expander>
               </StackPanel>
             </Border>
             <Border Classes="card" IsVisible="{Binding UseCodexVoice}">
@@ -572,6 +587,31 @@
         </ScrollViewer>
         <ScrollViewer Classes="page">
           <StackPanel Classes="page">
+            <TextBlock Classes="pageTitle" Text="{l:Tr 'Advanced'}" />
+            <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Most people never need these.'}" />
+            <Border Classes="card">
+              <StackPanel Spacing="8">
+                <TextBlock Classes="cardTitle" Text="{l:Tr 'LiveAI in Codex Desktop'}" />
+                <TextBlock Classes="caption" TextWrapping="Wrap"
+                           Text="{l:Tr 'This opens a blank draft in Codex Desktop. Desktop may ask you to trust the LiveAI folder.'}" />
+                <TextBlock Foreground="{StaticResource WarningBrush}" TextWrapping="Wrap"
+                           IsVisible="{Binding CodexSidebarError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" Text="{Binding CodexSidebarError}" />
+                <Button Command="{Binding AddToCodexSidebarCommand}" Content="{l:Tr 'Add to Codex sidebar'}" />
+              </StackPanel>
+            </Border>
+            <Border Classes="card">
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                <StackPanel>
+                  <TextBlock Classes="cardTitle" Text="{l:Tr 'Developer mode'}" />
+                  <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Saves the screenshot and answer of each proactive check in the log folder, for the last 100 checks. They can show private content and stay on this computer.'}" />
+                </StackPanel>
+                <ToggleSwitch Grid.Column="1" AutomationProperties.Name="{l:Tr 'Developer mode'}" IsChecked="{Binding DeveloperMode}" OnContent="" OffContent="" VerticalAlignment="Center" />
+              </Grid>
+            </Border>
+          </StackPanel>
+        </ScrollViewer>
+        <ScrollViewer Classes="page">
+          <StackPanel Classes="page">
             <StackPanel Orientation="Horizontal" Spacing="16">
               <Image Source="/Assets/liveai.png" Width="64" Height="64" />
               <StackPanel VerticalAlignment="Center">
@@ -602,7 +642,7 @@
                         HorizontalAlignment="Left" IsVisible="{Binding UpdateAvailable}" />
                 <Grid ColumnDefinitions="*,Auto">
                   <TextBlock Classes="label" Text="{l:Tr 'Check for updates automatically'}" />
-                  <ToggleSwitch AutomationProperties.Name="{l:Tr 'Check for updates automatically'}" Grid.Column="1" IsChecked="{Binding CheckUpdates}" />
+                  <ToggleSwitch AutomationProperties.Name="{l:Tr 'Check for updates automatically'}" Grid.Column="1" IsChecked="{Binding CheckUpdates}" OnContent="" OffContent="" />
                 </Grid>
                 <StackPanel Spacing="4">
                   <TextBlock Classes="label" Text="{l:Tr 'Mirror酱 CDK'}" />
@@ -630,14 +670,6 @@
                             ToolTip.Tip="{l:Tr 'Pack the latest day’s logs into your Downloads folder, to attach to a bug report'}" />
                     <Button Command="{Binding OpenLogFolderCommand}" Content="{l:Tr 'Open'}" />
                   </StackPanel>
-                </Grid>
-                <Separator />
-                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
-                  <StackPanel>
-                    <TextBlock Classes="cardTitle" Text="{l:Tr 'Developer mode'}" />
-                    <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Saves the screenshot and answer of each proactive check in the log folder, for the last 100 checks. They can show private content and stay on this computer.'}" />
-                  </StackPanel>
-                  <ToggleSwitch Grid.Column="1" AutomationProperties.Name="{l:Tr 'Developer mode'}" IsChecked="{Binding DeveloperMode}" OnContent="" OffContent="" VerticalAlignment="Center" />
                 </Grid>
                 <TextBlock Classes="caption" Classes.error="{Binding LogExportFailed}" Text="{Binding LogExportStatus}" TextWrapping="Wrap"
                            IsVisible="{Binding LogExportStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />

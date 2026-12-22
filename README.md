@@ -20,6 +20,7 @@ and automatic screenshots, has a button in the overlay.
 While a reply is in progress, type a follow-up to switch **Stop** to **Send**.
 Press **Enter** or click **Send** to interrupt the reply and send the new message in the
 same chat. The partial reply stays in the overlay. Clear the text to bring **Stop** back.
+If you stop a reply, **Continue** asks for the rest of it.
 
 ### Voice input
 
@@ -202,7 +203,7 @@ tools to start, refocus or stop.
 Hints improve as you talk. When you say which hints help, how often you want them, or what
 you are working on, Codex updates its notes, up to 1,200 characters. Later sessions use the notes, your
 recent messages in the open chat and the hints you dismissed. To read, edit or clear the notes, open
-the **sparkle** panel in the overlay header. **Learn preferences** in Settings turns them off.
+**Proactive mode notes and tools** from the **More options** menu in the overlay header. **Learn preferences** in Settings turns them off.
 
 Hints appear in the overlay for about 20 seconds and are read aloud by the voice you chose for replies.
 A green dot on the pet shows that a window is being watched.
@@ -217,7 +218,7 @@ window has been closed or minimized for five minutes. Protected and some acceler
 captured. Your own messages take priority. The watcher uses a separate temporary thread in the
 managed project, with Codex memory disabled.
 
-If hints seem wrong or missing, the log shows the outcome of every check. **Settings → About → Developer mode**
+If hints seem wrong or missing, the log shows the outcome of every check. **Settings → Advanced → Developer mode**
 (or starting LiveAI with `--dev`) also saves each check's screenshot, question, answer and reason in
 `logs/proactive`, for the last 100 checks. They can show private content and stay on your computer.
 
@@ -337,6 +338,14 @@ chat that fits decides, and a new chat uses the app that the project used last.
 3. **Report.** You can keep chatting. When the task ends, LiveAI brings the result to the open chat, once you are not
    talking and no reply is in progress.
 
+**The task list.** While there are tasks, the overlay shows a line such as “Tasks · 1 running”. Click it for one entry per task, with a short
+summary in your language, its state, the app, the project and the time. An entry only offers what the app allows: open the chat in Codex or Claude
+Desktop, stop the task, or try again after a message that was certainly not delivered. It also says when a task needs you or when a correction has
+not taken effect. An amber dot on the pet means that a task needs you.
+
+**What comes next.** Ask for a follow-up in advance, such as “review it when the fix is done”. LiveAI sends it once, when the first task completes,
+and drops it if that task fails or is stopped. The list shows it and can cancel it. A result alone never starts new work.
+
 **Work you started yourself.** Ask “How is the website chat doing?” and LiveAI only reads the chat. Say “Check on it and tell
 me when it finishes” and LiveAI follows what is running there now and brings you the result once. It sends nothing to that
 chat. If the work has already ended, you get the result at once. What you ask in that chat afterwards is not followed. Tell
@@ -438,7 +447,7 @@ Choose **New chat** in the overlay. Codex remembers its last saved chat.
 Chats from other folders stay in Codex and do not appear in **Recent chats**.
 
 **Codex** uses one local **LiveAI (Auto-managed)** project under `projects/codex` in
-LiveAI’s settings directory. Existing projects keep their original folder and history. To show the project in Codex Desktop, choose **Settings → Chat →
+LiveAI’s settings directory. Existing projects keep their original folder and history. To show the project in Codex Desktop, choose **Settings → Advanced →
 Add to Codex sidebar**. This opens a blank draft and Desktop may ask you to trust the
 folder. Startup, reconnects and prompt sync leave the sidebar alone.
 

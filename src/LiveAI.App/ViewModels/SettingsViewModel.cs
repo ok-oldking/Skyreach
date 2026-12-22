@@ -189,6 +189,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         _host.KokoroDownload.Changed += OnKokoroDownloadChanged;
         _host.Voice.Completed += OnVoiceCompleted;
         _host.Preferences.Changed += RefreshPreferences;
+        _host.ConnectionChanged += OnConnectionChanged;
         AudioCppFolder = S.AudiocppInstallation;
         LoadVoiceModels();
         Gpus.Clear();
@@ -326,6 +327,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         _host.KokoroDownload.Changed -= OnKokoroDownloadChanged;
         _host.Voice.Completed -= OnVoiceCompleted;
         _host.Preferences.Changed -= RefreshPreferences;
+        _host.ConnectionChanged -= OnConnectionChanged;
         _applyTimer.Stop();
     }
 
@@ -392,6 +394,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         finally { _loading = false; }
         OnPropertyChanged(nameof(KokoroDescription));
         if (UseCodexVoice) _ = CodexVoices.RefreshAsync();
+        OnPropertyChanged(nameof(ConnectionText));
         LoadPrompt();
     }
     [ObservableProperty] private Choice? _approvals;
@@ -578,6 +581,15 @@ public sealed partial class SettingsViewModel : ObservableObject
             _host.Platform.Hotkeys.Start();
         }
     }
+
+    public bool IsConnected => _host.IsConnected;
+    public string ConnectionText => IsConnected ? T("Connected") : T("Not connected");
+
+    private void OnConnectionChanged() => Dispatcher.UIThread.Post(() =>
+    {
+        OnPropertyChanged(nameof(IsConnected));
+        OnPropertyChanged(nameof(ConnectionText));
+    });
 
     [ObservableProperty] private string _codexSidebarError = "";
 

@@ -92,6 +92,10 @@ public sealed class AppHost : IAsyncDisposable
     public string SavedChat => _provider.SavedChat(Settings);
     /// <summary>Tasks that LiveAI's chat gave to other chats. They go on when the setting is turned off.</summary>
     public AgentTasks Agents { get; internal set; }
+    /// <summary>The main chat reached its provider. Settings show it as well.</summary>
+    public bool IsConnected { get; private set; }
+    /// <summary>Comes from any thread.</summary>
+    public event Action? ConnectionChanged;
     /// <summary>Closing LiveAI now would cut off work that an agent does in a process of LiveAI.</summary>
     public bool OwnsRunningTask => Agents.OwnsRunningTask || Chat.OwnsRunningTask;
     /// <summary>Started with --dev, or turned on in Settings.</summary>
@@ -102,6 +106,11 @@ public sealed class AppHost : IAsyncDisposable
     private ILocalChatBackend CreateChat()
     {
         var chat = _provider.CreateChat(Store, Platform.Desktop);
+        chat.ConnectionChanged += connected =>
+        {
+            IsConnected = connected;
+            ConnectionChanged?.Invoke();
+        };
         chat.ChatOpened += id => { if (SavedChat != id) Store.Update(s => _provider.SaveChat(s, id)); };
         return chat;
     }

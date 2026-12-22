@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using LiveAI.App.Views;
+using LiveAI.Core.Chat;
 using LiveAI.Core.Diagnostics;
 using LiveAI.Core.Localization;
 
@@ -14,7 +15,7 @@ namespace LiveAI.App.Services;
 /// </summary>
 public static class Snapshots
 {
-    private static readonly string[] Pages = ["general", "shortcuts", "chat", "prompts", "screenshots", "recording", "reading", "pet", "about"];
+    private static readonly string[] Pages = ["general", "shortcuts", "chat", "prompts", "recording", "reading", "pet", "advanced", "about"];
 
     public static async Task RenderAsync(string folder, OverlayWindow overlay, Func<SettingsWindow> openSettings, bool exitAfter, Action exit)
     {
@@ -46,6 +47,10 @@ public static class Snapshots
                     await Settle();
                     Save(overlay, Path.Combine(folder, $"companion-{language}.png"));
                     vm.CompanionOpen = false;
+                    ShowTasks(vm, language == "zh");
+                    await Settle();
+                    Save(overlay, Path.Combine(folder, $"tasks-{language}.png"));
+                    vm.ShowTaskList([], DateTime.UtcNow);
                 }
                 if (language == "en")
                 {
@@ -69,7 +74,6 @@ public static class Snapshots
                     settings.ShowPage(page);
                     await Settle();
                     Save(settings, Path.Combine(folder, $"settings-{page}-{language}.png"));
-                    if (language == "zh" && page == "prompts") break;
                 }
                 if (exitAfter || language == "en") settings.Close();
             }
@@ -78,6 +82,22 @@ public static class Snapshots
         }
         catch (Exception error) { Log.Error("Snapshot failed", error); }
         if (exitAfter) exit();
+    }
+
+    /// <summary>One made-up task for each kind of line.</summary>
+    private static void ShowTasks(ViewModels.OverlayViewModel vm, bool chinese)
+    {
+        var now = DateTime.UtcNow;
+        AgentTaskView Sample(string id, AgentTaskStage stage, string zh, string en, int minutes, bool ended = false, string note = "", string problem = "", bool canStop = false, bool canRetry = false, params AgentTaskChange[] changes) =>
+            new(id, "codex", "Codex", "", "", "website", chinese ? zh : en, stage, note, problem, chinese ? "修复登录页报错" : "Fix the login page", now.AddMinutes(-minutes), ended ? now : null, false, canStop, canRetry, changes);
+        vm.TasksOpen = true;
+        vm.ShowTaskList([
+            Sample("1", AgentTaskStage.NeedsUser, "整理发布说明", "Write the release notes", 9, note: "Codex Desktop may be waiting for your approval. Check the chat there."),
+            Sample("2", AgentTaskStage.Working, "修复登录页报错", "Fix the login page", 12, changes: new AgentTaskChange(chinese ? "保留旧按钮" : "Keep the old button", Delivery.NotSent)),
+            Sample("3", AgentTaskStage.WaitsForTask, "审查修复", "Review the fix", 3, canStop: true),
+            Sample("4", AgentTaskStage.Failed, "统计测试数量", "Count the tests", 1, ended: true, problem: "The message was not delivered. stream disconnected before completion", canRetry: true)
+        ], now);
+        vm.TasksOpen = true;
     }
 
     private static async Task Settle()

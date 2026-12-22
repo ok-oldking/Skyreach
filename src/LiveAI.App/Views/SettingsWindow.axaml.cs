@@ -16,7 +16,7 @@ public partial class SettingsWindow : Window
         {
             if (e.Source != NavList) return;
             vm.SetReadingPageOpen(NavList.SelectedItem == ReadingPage);
-            vm.SetRecordingPageOpen(NavList.SelectedIndex == RecordingPageIndex);
+            vm.SetRecordingPageOpen(NavList.SelectedItem == RecordingPage);
         };
         foreach (var box in new[] { TalkBox, FreeMicBox }) box.RecordingChanged += vm.SetRecordingShortcut;
         BrowseAudioCpp.Click += async (_, _) =>
@@ -34,12 +34,13 @@ public partial class SettingsWindow : Window
             if (files.Count > 0 && files[0].TryGetLocalPath() is { } path) vm.ReferenceAudio = path;
         };
         Welcome.IsVisible = firstRun;
+        // What is in use has to be seen.
+        MoreVoices.IsExpanded = vm.UseWindowsVoice || vm.UseSherpaVoice;
+        LocalInput.IsExpanded = vm.UseSherpaInput;
     }
-
-    private const int RecordingPageIndex = 5;
 
     public void ShowPage(string page) => NavList.SelectedIndex = page switch
     {
-        "shortcuts" => 1, "chat" => 2, "prompts" => 3, "screenshots" => 4, "recording" => RecordingPageIndex, "reading" => 6, "pet" => 7, "about" => 8, _ => 0,
+        "shortcuts" => 1, "chat" => 2, "prompts" => 3, "recording" => 4, "reading" => 5, "pet" => 6, "advanced" => 7, "about" => 8, _ => 0,
     };
 }
