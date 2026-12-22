@@ -13,9 +13,57 @@ public class SteerCheck(Xunit.Abstractions.ITestOutputHelper log)
         return Task.WhenAll(CheckAsync("Also put the word BANANA in your final answer.", false), CheckAsync("the of seven whilst a blue then the", true));
     }
 
+    [SkippableFact]
+    public async Task IgnoredSpeechIsDeletedFromTheChat()
+    {
+        Skip.If(Environment.GetEnvironmentVariable("LIVEAI_TEST_STEER") != "1");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(100));
+        var threadId = "";
+        await using var server = await CodexAppServer.StartAsync(timeout.Token, new WindowsDesktop().FindBundledCodex());
+        async Task<string> SavedAsync() => (await server.CallAsync("thread/turns/list", new { threadId, itemsView = "full", limit = 10, sortDirection = "desc" }, timeout.Token)).GetRawText();
+        try
+        {
+            await using var chat = new CodexAppServerBackend(new WindowsDesktop().FindBundledCodex) { EnablePresentation = true, OpeningPrompt = "Reply concisely." };
+            var opened = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            TaskCompletionSource<(bool, string)> done = new();
+            var dropped = 0;
+            ChatSession? session = null;
+            chat.ChatOpened += id => threadId = id;
+            chat.SessionChanged += s => { if (s != null) session = s; if (s?.IsManaged == true) opened.TrySetResult(); };
+            chat.SendFinished += (sent, _, message) => { if (!sent) done.TrySetResult((false, message)); };
+            chat.UtteranceIgnored += () => dropped++;
+            chat.ResponseFinished += (success, message) => done.TrySetResult((success, message));
+            chat.Start();
+            await opened.Task.WaitAsync(timeout.Token);
+            async Task SayAsync(string text, bool freeMic)
+            {
+                done = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                chat.RequestSend(new ChatRequest(session!.Id, text, [], FreeMic: freeMic));
+                Assert.Equal((true, ""), await done.Task.WaitAsync(timeout.Token));
+            }
+            // Also as the very first message, which leaves an empty chat behind.
+            await SayAsync("the of seven whilst a blue then the", true);
+            Assert.Equal(1, dropped);
+            await SayAsync("LiveAI deletion check. Answer with the word APPLE.", false);
+            await SayAsync("uh nineteen of the under but lamp so", true);
+            Assert.Equal(2, dropped);
+            var saved = await SavedAsync();
+            log.WriteLine($"saved characters={saved.Length}");
+            Assert.Contains("APPLE", saved);
+            Assert.DoesNotContain("whilst a blue", saved);
+            Assert.DoesNotContain("nineteen of", saved);
+            await SayAsync("Which word did you answer with before?", false);
+            Assert.Contains("Which word", await SavedAsync());
+        }
+        finally
+        {
+            if (threadId.Length > 0) await server.CallAsync("thread/archive", new { threadId }, CancellationToken.None);
+        }
+    }
+
     private async Task CheckAsync(string said, bool ignored)
     {
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(110));
         var threadId = "";
         try
         {

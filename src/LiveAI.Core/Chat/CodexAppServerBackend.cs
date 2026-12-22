@@ -537,6 +537,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
                 Log.Warning($"Codex did not add the message to the running task (refused={error.Refused}).");
                 return false;
             }
+            if (!request.FreeMic) _onlyFreeMic = false;
             // Handled in order with the output, so text from before does not appear as the new answer.
             _steered.Enqueue(request);
             _events.Writer.TryWrite((SteeredEvent, JsonSerializer.SerializeToElement(new { threadId = own.ThreadId, turnId = own.TurnId })));
@@ -604,6 +605,8 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
         try
         {
             if (_attached != null) _attached.CanIgnore = request.FreeMic;
+            _onlyFreeMic = request.FreeMic;
+            _ignoredSpeech = false;
             turn = await RunTurnAsync(threadId, request.Text, request.Pictures, token, request.OggOpus);
             if (turn.Sent && turn.Error == null)
             {
@@ -619,6 +622,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
         }
         if (!turn.Sent) return turn;
         if (_current is { Fresh: true }) _current = _current with { Fresh = false };
+        if (turn.Error == null && _ignoredSpeech && _onlyFreeMic && await DeleteIgnoredAsync(threadId, token)) return turn;
         var desktopTitle = _current?.Title ?? "";
         if (turn.Error == null && (conversation.Title.Length == 0 || DesktopReplyReady != null))
         {
@@ -643,6 +647,32 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
             ready(new CodexReadTarget(threadId, desktopTitle, target, _current?.Project?.Name));
         }
         return turn;
+    }
+
+    // Everything in the current turn came from the open microphone, and Codex ignored some of it.
+    private volatile bool _onlyFreeMic;
+    private volatile bool _ignoredSpeech;
+
+    /// <summary>
+    /// Take speech that was not meant for Codex out of the chat, if nothing else happened in its turn.
+    /// If Codex refuses, <see cref="CodexThreads.History"/> still hides it in LiveAI.
+    /// </summary>
+    private async Task<bool> DeleteIgnoredAsync(string threadId, CancellationToken token)
+    {
+        try
+        {
+            // Everything after the turn goes too, so it has to be the last one.
+            var last = (await ReadTurnsAsync(threadId, token, "full")).FirstOrDefault();
+            if (_legacyHistory || !CodexThreads.OnlyIgnored(last)) return false;
+            await CallAsync("thread/revert", new { threadId, beforeTurnId = last.Str("id") }, token);
+            Log.Info("Deleted an ignored free mic message from the Codex chat.");
+            return true;
+        }
+        catch (CodexAppServerException error)
+        {
+            Log.Warning($"Could not delete an ignored message (refused={error.Refused}): {error.Message}");
+            return false;
+        }
     }
 
     // Desktop attaches Read Aloud to the last answer, while the overlay can also show progress.
@@ -812,7 +842,11 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
                 value => Notice?.Invoke(value), !spoken || session == null ? null
                     : transcript => VoicePromptUpdated?.Invoke(session, ChatRequest.VoicePrompt(text, transcript)),
                 line => { _canSpeakEarly = false; SpeechLineReady?.Invoke(line, true); },
-                (tool, value) => ProactiveRequested?.Invoke(tool, value), () => UtteranceIgnored?.Invoke());
+                (tool, value) => ProactiveRequested?.Invoke(tool, value), () =>
+                {
+                    _ignoredSpeech = true;
+                    UtteranceIgnored?.Invoke();
+                });
         }
         else _reply = new CodexReply(LocalVoiceUpdated);
     }
@@ -1141,10 +1175,12 @@ internal static class CodexThreads
         foreach (var turn in turns)
         {
             var items = turn.Items("items").ToList();
+            var ignored = Ignored(items);
+            if (ignored.Count > 0 && ignored.Count == items.Count(i => i.Str("type") == "userMessage")) continue;
             for (var i = 0; i < items.Count; i++)
             {
                 var item = items[i];
-                if (item.Str("type") != "userMessage") continue;
+                if (item.Str("type") != "userMessage" || ignored.Contains(i)) continue;
                 var text = UserText(item);
                 if (HasAudio(item))
                 {
@@ -1162,6 +1198,41 @@ internal static class CodexThreads
             if (reply.Length > 0) messages.Add(new ChatMessage("assistant", reply));
         }
         return messages;
+    }
+
+    /// <summary>The places of the messages that Codex dropped as not meant for it.</summary>
+    private static HashSet<int> Ignored(List<JsonElement> items)
+    {
+        var ignored = new HashSet<int>();
+        for (var i = 0; i < items.Count; i++)
+        {
+            if (!CodexPresentation.IsIgnore(items[i])) continue;
+            // The call is about the latest message. A second call can be about one that came right before it.
+            for (var at = i - 1; at >= 0; at--)
+            {
+                if (items[at].Str("type") == "userMessage" ? ignored.Add(at) : !IsQuiet(items[at])) break;
+            }
+        }
+        // One call can cover several messages. Without any reply, the rest of the speech got none either.
+        if (ignored.Count > 0 && NothingDone(items))
+            for (var i = 0; i < items.Count; i++)
+                if (items[i].Str("type") == "userMessage" && HasAudio(items[i])) ignored.Add(i);
+        return ignored;
+    }
+
+    private static bool IsQuiet(JsonElement item) => item.Str("type") == "reasoning" || item.Str("type") == "mcpToolCall"
+        && item.Str("server") == "liveai" && item.Str("tool") is CodexPresentation.IgnoreTool or "show_transcript" or "set_progress";
+
+    private static bool NothingDone(List<JsonElement> items) =>
+        items.All(i => i.Str("type") == "userMessage" || IsQuiet(i) || i.Str("type") == "agentMessage" && i.Str("text").Trim().Length == 0);
+
+    /// <summary>A finished turn that holds nothing but ignored free mic messages.</summary>
+    public static bool OnlyIgnored(JsonElement turn)
+    {
+        var items = turn.Items("items").ToList();
+        if (turn.Str("id").Length == 0 || turn.Str("status") != "completed" || Ignored(items) is not { Count: > 0 } ignored) return false;
+        return NothingDone(items) || ignored.Count == items.Count(i => i.Str("type") == "userMessage")
+            && items.All(i => i.Str("type") is "userMessage" or "agentMessage" || IsQuiet(i));
     }
 
     private static bool HasAudio(JsonElement item) =>

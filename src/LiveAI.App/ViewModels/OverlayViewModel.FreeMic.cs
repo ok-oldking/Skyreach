@@ -333,14 +333,16 @@ public sealed partial class OverlayViewModel
         }
     }
 
-    private void OnUtteranceIgnored()
+    internal void OnUtteranceIgnored()
     {
         if (!IsReplyPending || _stopping) return;
         Log.Info("Codex ignored a free mic message.");
         if (_steeredFrom is { } before)
         {
             // Codex carries on with its task. Show that again.
-            _steeredFrom = null;
+            _steeredFrom = before.Before;
+            _freeMicQuestion = before.FreeMic;
+            _droppedLast = true;
             while (History.Count > before.HistoryCount) History.RemoveAt(History.Count - 1);
             LocalCaption = null;
             Prompt = before.Prompt;
@@ -353,21 +355,29 @@ public sealed partial class OverlayViewModel
             if (FreeMicOn) OnUtteranceRejected(0, "not for LiveAI or unclear");
             return;
         }
+        if (!_freeMicQuestion) return; // A typed question stays, whatever Codex says.
         _ignored = true;
         StopPlayback(announce: false);
-        ReplyText = ReplyHtml = ReplyActivity = "";
+        HideIgnored();
+        ReplyActivity = "";
     }
 
-    /// <summary>Take the ignored exchange off the screen. Codex keeps it in its own history.</summary>
+    private void HideIgnored()
+    {
+        LocalCaption = null;
+        Prompt = ReplyText = ReplyHtml = SpokenText = "";
+        PromptPictures = [];
+        Links.Clear();
+        OnPropertyChanged(nameof(HasConversation));
+        OnPropertyChanged(nameof(ShowPromptBubble));
+    }
+
+    /// <summary>The backend also deletes it from the Codex chat where it can.</summary>
     private void FinishIgnored()
     {
         _ignored = false;
-        Prompt = ReplyText = ReplyHtml = SpokenText = "";
-        LocalCaption = null;
-        PromptPictures = [];
-        Links.Clear();
+        HideIgnored();
         SetStatus("");
-        OnPropertyChanged(nameof(HasConversation));
         if (FreeMicOn) OnUtteranceRejected(0, "not for LiveAI or unclear");
         AutoHideRequested?.Invoke(4_000);
     }

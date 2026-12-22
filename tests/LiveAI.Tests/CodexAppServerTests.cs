@@ -791,6 +791,76 @@ public class CodexAppServerTests
         Assert.False(File.Exists(picture));
     }
 
+    private static object Said(string id, string text = "") => new
+    {
+        type = "userMessage", id, content = text.Length > 0 ? new object[] { new { type = "text", text } } : [new { type = "audio", url = "x" }]
+    };
+    private static object Tool(string id, string tool, string text) => new
+    {
+        type = "mcpToolCall", id, server = "liveai", tool, status = "completed", arguments = new { text },
+        result = new { content = new[] { new { type = "text", text = CodexPresentation.Accepted } } }
+    };
+    private static readonly object Noise = Tool("i", "ignore_utterance", "Noise");
+    private static object Answer(string text) => new { type = "agentMessage", id = "a", text };
+
+    [Fact]
+    public void IgnoredSpeechIsNotShownAgain()
+    {
+        static (string Shown, bool Only) Read(params object[] items)
+        {
+            var turn = Json(new { id = "turn1", status = "completed", items });
+            return (string.Join("|", CodexThreads.History([turn]).Select(m => m.Text)), CodexThreads.OnlyIgnored(turn));
+        }
+        Assert.Equal(("", true), Read(Said("1"), Tool("t", "show_transcript", "the of seven"), Noise, Answer("Ignored.")));
+        Assert.Equal(("", true), Read(Said("1", "the of seven"), Noise));
+        // One call for two messages, or one call each.
+        Assert.Equal(("", true), Read(Said("1"), Said("2"), Noise));
+        Assert.Equal(("", true), Read(Said("1"), Said("2"), Noise, Tool("j", "ignore_utterance", "Noise"), Answer("Nothing.")));
+        // During a task only the noise goes.
+        Assert.Equal(("Do it|Done", false), Read(Said("1", "Do it"), new { type = "commandExecution", id = "c" }, Said("2"), Noise, Answer("Done")));
+        Assert.Equal(("Really|Yes", false), Read(Said("1"), Noise, Said("2", "Really"), Answer("Yes")));
+        Assert.Equal(("Hi|Hello", false), Read(Said("1", "Hi"), Answer("Hello")));
+        Assert.False(Read(Said("1"), Answer("Hello")).Only);
+    }
+
+    [Theory]
+    [InlineData(true, false, true)]
+    [InlineData(true, true, true)] // Codex refuses.
+    [InlineData(false, false, false)] // Typed.
+    public async Task IgnoredFreeMicMessagesAreDeletedFromTheChat(bool freeMic, bool refuses, bool expected)
+    {
+        var turns = new List<object>();
+        Server? server = null;
+        server = new Server((method, data) =>
+        {
+            switch (method)
+            {
+                case "thread/read": return new { thread = new { id = "t1", cwd = LocalProjects.CodexFolder } };
+                case "thread/turns/list": return new { data = turns.ToArray() };
+                case "thread/loaded/list": return new { data = new[] { "t1" } };
+                case "thread/queue/add": return Queued(data.Str("clientUserMessageId"), data);
+                case "thread/queue/list": return new { data = new[] { new { id = "q1" } } };
+                case "thread/queue/start":
+                    turns.Add(new { id = "turn1", status = "completed", items = new[] { Said("1", "the of seven"), Noise } });
+                    server!.Notify("item/completed", new { threadId = "t1", turnId = "turn1", item = Noise });
+                    server.Notify("turn/completed", new { threadId = "t1", turn = new { id = "turn1", status = "completed" } });
+                    return new { turn = new { id = "turn1" } };
+                case "thread/revert": return refuses ? throw new CodexAppServerException("not paginated", refused: true) : new { };
+                default: return null;
+            }
+        });
+        await using var chat = new CodexAppServerBackend(_ => Task.FromResult<ICodexAppServer>(server)) { EnablePresentation = true, RestoreChat = "t1" };
+        var opened = new TaskCompletionSource<ChatSession>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        chat.SessionChanged += s => { if (s != null) opened.TrySetResult(s); };
+        chat.ResponseFinished += (ok, _) => done.TrySetResult(ok);
+        chat.Start();
+        chat.RequestSend(new((await opened.Task.WaitAsync(Timeout)).Id, "the of seven", [], FreeMic: freeMic));
+        Assert.True(await done.Task.WaitAsync(Timeout));
+        Assert.Equal(expected, server.Called("thread/revert"));
+        if (expected) Assert.Equal("turn1", server.Calls.Single(c => c.Method == "thread/revert").Params.Str("beforeTurnId"));
+    }
+
     [Fact]
     public async Task SaysWhenCodexDesktopPausedTheQueueAfterAnInterruptedTask()
     {

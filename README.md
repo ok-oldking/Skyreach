@@ -151,7 +151,8 @@ Windows removes the sound of your default speakers from the microphone, so video
 not count as you speaking. If your microphone does not support this, free mic waits while anything plays. Select
 **I use headphones** in **Settings → Recording** to keep it listening. Other people near the microphone are heard:
 LiveAI does not recognize who is speaking. In managed chats, Codex can drop speech that was clearly not meant for it
-or makes no sense.
+or makes no sense. LiveAI then hides the message and deletes it from the Codex chat. If it was said during another task,
+Codex cannot delete it alone, so it is only hidden in LiveAI.
 Every message sent this way uses a Codex turn, and it is sent as audio or text as chosen above.
 
 The first start downloads a small speech detector (Silero VAD, 0.6 MiB, from GitHub). It runs on this PC, and sound

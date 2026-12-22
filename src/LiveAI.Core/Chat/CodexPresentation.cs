@@ -97,6 +97,8 @@ public sealed class CodexPresentation(Action<ChatMessage> display, Action<string
         return Text(item.Str("tool"), item.Prop("arguments"));
     }
 
+    internal static bool IsIgnore(JsonElement item) => item.Str("tool") == IgnoreTool && Read(item) != null;
+
     private static string? Saved(IEnumerable<JsonElement> items, string tool) =>
         items.Where(i => i.Str("tool") == tool).Select(Read).LastOrDefault(t => t != null);
 

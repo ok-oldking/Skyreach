@@ -392,7 +392,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         {
             codex.VoicePromptUpdated += (session, prompt) => Post(() =>
             {
-                if (session == Session?.Id && IsReplyPending && !_stopping && _typedWithAudio != null)
+                if (session == Session?.Id && IsReplyPending && !_stopping && !_ignored && _typedWithAudio != null)
                     Prompt = prompt;
             });
             codex.SpeechLineReady += (line, answer) => Post(() =>
@@ -1130,6 +1130,8 @@ public sealed partial class OverlayViewModel : ObservableObject
         if (ConversationTitle == T("New conversation")) ConversationTitle = request.DisplayText.ReplaceLineEndings(" ");
         Prompt = request.DisplayText;
         _typedWithAudio = request.OggOpus == null ? null : request.Text;
+        _freeMicQuestion = request.FreeMic;
+        _droppedLast = false;
         _playbackError = null;
         _replyNumber++;
         _awaitedVoice = AwaitingVoice = KeepSpokenText = false;
@@ -1155,9 +1157,14 @@ public sealed partial class OverlayViewModel : ObservableObject
 
     // Spoken messages that could not join the running task. They are sent after it instead of stopping it.
     private readonly Queue<ChatRequest> _afterReply = new();
-    private sealed record Exchange(int HistoryCount, string Prompt, string? Caption, string? TypedWithAudio, IReadOnlyList<string> Pictures, string Text, string Html);
+    private sealed record Exchange(int HistoryCount, string Prompt, string? Caption, string? TypedWithAudio, IReadOnlyList<string> Pictures, string Text, string Html,
+        bool FreeMic, Exchange? Before);
     // What was on the screen before the last added message, in case Codex ignores that message.
     private Exchange? _steeredFrom;
+    // The question on the screen came from the open microphone.
+    private bool _freeMicQuestion;
+    // Codex ignored a message that came after the question on the screen.
+    private bool _droppedLast;
 
     /// <summary>Speaking adds to the task Codex is working on. Only Stop and a typed message end it.</summary>
     private async Task SteerAsync(CodexAppServerBackend codex, ChatRequest request)
@@ -1170,7 +1177,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         if (_stopping && !added) KeepAsDraft(request);
         else if (added && !_stopping)
         {
-            _steeredFrom = new Exchange(History.Count, Prompt, LocalCaption, _typedWithAudio, PromptPictures, ReplyText, ReplyHtml);
+            _steeredFrom = new Exchange(History.Count, Prompt, LocalCaption, _typedWithAudio, PromptPictures, ReplyText, ReplyHtml, _freeMicQuestion, _steeredFrom);
             ShowQuestion(request);
             if (IsReplyPending) ReplyActivity = T("Added to the current task…");
             CaptionQuestion(request);
@@ -1209,7 +1216,8 @@ public sealed partial class OverlayViewModel : ObservableObject
     internal void OnResponseFinished(bool success, string message)
     {
         _awaitingSend = false;
-        var ignored = _ignored && success;
+        // Codex can ignore several messages with one call. Then the ones before get no reply either.
+        var ignored = success && (_ignored || _droppedLast && _freeMicQuestion && ReplyText.Length == 0 && ReplyHtml.Length == 0 && SpokenText.Length == 0);
         // Only learn from an exchange sent through this overlay, never from restored history.
         if (success && !ignored && IsReplyPending && Session is { IsManaged: true } session)
             _host.Preferences.Observe(session, PreferenceEvidence);

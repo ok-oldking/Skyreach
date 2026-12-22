@@ -730,6 +730,23 @@ public class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) : IClass
     });
 
     [Fact]
+    public Task AnIgnoredMessageLeavesTheScreenAtOnce() => Run(async (_, vm, _) =>
+    {
+        await vm.SendKeepingDraftAsync("the of seven", freeMic: true);
+        Assert.Equal("the of seven", vm.Prompt);
+        vm.OnUtteranceIgnored();
+        Assert.Empty(vm.Prompt);
+        vm.OnResponseFinished(true, "");
+        Assert.Empty(vm.Prompt);
+        Assert.Empty(vm.History);
+        Assert.False(vm.HasConversation);
+        // A typed question stays.
+        await vm.SendKeepingDraftAsync("What now?");
+        vm.OnUtteranceIgnored();
+        Assert.Equal("What now?", vm.Prompt);
+    });
+
+    [Fact]
     public Task TextTypedWhileASpokenMessageIsSentStays() => Run(async (_, vm, _) =>
     {
         vm.ComposerText = "Old draft";
