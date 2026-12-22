@@ -20,7 +20,7 @@ using SkiaSharp;
 namespace LiveAI.App.Tests;
 
 [Collection("Avalonia")]
-public class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) : IClassFixture<ChatTranscriptTests.Desktop>
+public partial class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) : IClassFixture<ChatTranscriptTests.Desktop>
 {
     private sealed class Synthetic : IScreenCapture, IWindowCapture
     {
@@ -88,12 +88,13 @@ public class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) : IClass
         public string DeviceName => "Synthetic";
         public float Peak => 0.25f;
         public IReadOnlyList<string> InputDevices() => [DeviceName];
-        public IMicrophoneRecording Start(string deviceName) => this;
+        public Exception? StartError;
+        public IMicrophoneRecording Start(string deviceName) => StartError == null ? this : throw StartError;
         public float[] Stop() => Enumerable.Range(0, 16_000).Select(i => 0.25f * MathF.Sin(0.15f * i)).ToArray();
         public void Dispose() { }
     }
 
-    private Task Run(Func<AppHost, OverlayViewModel, Synthetic, Task> test) =>
+    private Task Run(Func<AppHost, OverlayViewModel, Synthetic, Task> test, Func<PlatformServices, PlatformServices>? change = null) =>
         desktop.Session.Dispatch(async () =>
         {
             var previous = AppPaths.ConfigDirectory;
@@ -108,7 +109,8 @@ public class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) : IClass
                 store.Settings.CheckUpdates = false;
                 store.Settings.PlayingBackend = "none";
                 var fixture = new Synthetic();
-                await using var host = new AppHost(WindowsDesktop.CreateServices() with { Capture = fixture, Microphone = new SyntheticMicrophone(), Hotkeys = new Hotkeys(), SpeechDetector = () => new LevelDetector() }, store);
+                var services = WindowsDesktop.CreateServices() with { Capture = fixture, Microphone = new SyntheticMicrophone(), Hotkeys = new Hotkeys(), SpeechDetector = () => new LevelDetector() };
+                await using var host = new AppHost(change?.Invoke(services) ?? services, store);
                 var vm = new OverlayViewModel(host)
                 {
                     Session = new ChatSession("s", CodexAppServerBackend.Id),
@@ -692,7 +694,8 @@ public class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) : IClass
         Assert.Equal([1, 2], vm.PendingAudio);
         Assert.True(vm.FreeMicOn);
         Assert.False(vm.IsReplyPending);
-        Assert.Equal(1, host.Platform.Audio.Volume);
+        microphone.Pause();
+        await Until(() => !host.Platform.Audio.Paused);
     });
 
     private static async Task Until(Func<bool> condition)
@@ -747,10 +750,10 @@ public class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) : IClass
         microphone.Speak(0.2);
         microphone.Pause(0.2);
         await Until(() => vm.FreeMicHearing);
-        Assert.True(host.Platform.Audio.Volume < 1);
+        Assert.True(host.Platform.Audio.Paused);
         microphone.Pause();
         await Until(() => !vm.FreeMicHearing);
-        Assert.Equal(1, host.Platform.Audio.Volume);
+        Assert.False(host.Platform.Audio.Paused);
         Assert.Null(vm.FollowUp);
         Assert.True(vm.IsReplyPending);
 
@@ -773,7 +776,7 @@ public class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) : IClass
         Assert.Empty(vm.PromptPictures);
         Assert.Contains(vm.History, m => m.Text == "Partial");
         Assert.Equal("My draft", vm.ComposerText);
-        Assert.Equal(1, host.Platform.Audio.Volume);
+        Assert.False(host.Platform.Audio.Paused);
     });
 
     [Theory]
@@ -797,7 +800,7 @@ public class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) : IClass
         {
             var microphone = await StartFreeMicAsync(host, vm);
             microphone.Speak(1);
-            await Until(() => !host.Voice.IsPlaying);
+            await Until(() => host.Platform.Audio.Paused);
             microphone.Pause();
         }
         else
@@ -805,7 +808,7 @@ public class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) : IClass
             var hotkeys = (Hotkeys)host.Platform.Hotkeys;
             hotkeys.Press();
             await Until(() => vm.IsListening);
-            Assert.False(host.Voice.IsPlaying);
+            Assert.True(host.Platform.Audio.Paused);
             await Task.Delay(550);
             hotkeys.Release();
         }
@@ -1137,7 +1140,7 @@ public class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) : IClass
         microphone.Samples = null;
         vm.ToggleDictationCommand.Execute(null);
         Assert.False(vm.FreeMicHearing);
-        Assert.Equal(1, host.Platform.Audio.Volume);
+        Assert.True(host.Platform.Audio.Paused);
         await Until(() => vm.IsListening);
         Assert.Null(microphone.Samples);
         vm.ToggleDictationCommand.Execute(null);

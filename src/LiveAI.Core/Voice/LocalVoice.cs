@@ -40,6 +40,9 @@ public interface ICodexReadAloud
 
     /// <summary>A reply is coming. Connect in the background so it can be read sooner.</summary>
     void Prepare() { }
+
+    /// <summary>The user speaks. Stop a voice that <see cref="IAudioOutput.Paused"/> cannot hold back.</summary>
+    void Interrupt() { }
 }
 
 /// <summary>
@@ -53,7 +56,9 @@ public sealed class LocalVoice : IDisposable
     private readonly IAudioOutput _output;
     private readonly object _gate = new();
 
+    // The newest one. Those that have to end before it are behind Session.Waiting.
     private Session? _session;
+    private int _reply;
     private CancellationTokenSource? _preload;
 
     public event Action<string>? Started;                 // status message
@@ -150,6 +155,56 @@ public sealed class LocalVoice : IDisposable
     /// <summary>Stop speaking at once.</summary>
     public void Stop() => Reset();
 
+    /// <summary>What comes now belongs to another reply. It is read after what is left of the ones before.</summary>
+    public void NextReply()
+    {
+        lock (_gate)
+        {
+            _session?.EndEarly();
+            _reply++;
+        }
+    }
+
+    /// <summary>The newest reply. See <see cref="NextReply"/>.</summary>
+    public int Reply { get { lock (_gate) return _reply; } }
+
+    /// <summary>The reply being read now or last. An earlier one can still be read while the newest is written.</summary>
+    public int ReplyBeingRead
+    {
+        get
+        {
+            lock (_gate)
+            {
+                var session = _session;
+                while (session?.Waiting is { } before) session = before;
+                return session?.Reply ?? _reply;
+            }
+        }
+    }
+
+    /// <summary>Do not read the newest reply. What is left of the ones before stays.</summary>
+    public void DropReply()
+    {
+        lock (_gate)
+            while (_session is { } session && session.Reply == _reply) _session = session.Drop(session.Waiting);
+    }
+
+    /// <summary>The user speaks. Codex Desktop cannot pause, so it has to stop.</summary>
+    public void InterruptDesktop()
+    {
+        lock (_gate) _desktop?.Interrupt();
+    }
+
+    private bool HasEarlierReply => _session is { } session && session.Reply != _reply;
+
+    /// <summary>What a new session waits for. Within one reply, it replaces the session before it.</summary>
+    private Session? EarlierReply()
+    {
+        if (HasEarlierReply) return LastSpoken();
+        _session?.Stop();
+        return null;
+    }
+
     public void PrepareCodexReply()
     {
         lock (_gate) _desktop?.Prepare();
@@ -160,13 +215,12 @@ public sealed class LocalVoice : IDisposable
     {
         lock (_gate)
         {
-            if (_session is { TakesLines: true } lines)
+            if (!HasEarlierReply && _session is { TakesLines: true } lines)
             {
                 lines.EndLines(target);
                 return true;
             }
-            _session?.Stop();
-            _session = new Session(this, null, target.Reply, _desktop, target);
+            _session = new Session(this, null, target.Reply, _desktop, target, after: EarlierReply());
             return false;
         }
     }
@@ -179,11 +233,8 @@ public sealed class LocalVoice : IDisposable
     {
         lock (_gate)
         {
-            if (_session is not { TakesLines: true })
-            {
-                _session?.Stop();
-                _session = new Session(this, null, "", _desktop, readsLines: true);
-            }
+            if (HasEarlierReply || _session is not { TakesLines: true })
+                _session = new Session(this, null, "", _desktop, readsLines: true, after: EarlierReply());
             _session.AddLine(line, answer);
             return !_session.Finished;
         }
@@ -201,7 +252,7 @@ public sealed class LocalVoice : IDisposable
             _session?.Stop();
             _session = new Session(this, null, "", _desktop, readsLines: true) { IsReply = false };
             _session.AddLine(text, answer: true);
-            _session.EndHint();
+            _session.EndEarly();
             return true;
         }
     }
@@ -212,7 +263,7 @@ public sealed class LocalVoice : IDisposable
         lock (_gate)
         {
             if (_server is null) return;
-            if (_session is { Finished: false, IsEarly: false } session)
+            if (_session is { Finished: false, IsEarly: false, Closed: false } session)
             {
                 // This line is not part of the text, so positions after it are wrong.
                 session.IsReply = false;
@@ -235,7 +286,7 @@ public sealed class LocalVoice : IDisposable
     {
         lock (_gate)
         {
-            if (_server is null || _session is { Finished: false, IsEarly: false }) return;
+            if (_server is null || !HasEarlierReply && _session is { Finished: false, IsEarly: false }) return;
             _session = new Session(this, _server, text, after: LastSpoken(), early: true);
             foreach (var sentence in SpeechText.CompletedSentences(text, final: true).Sentences) _session.Enqueue(sentence);
             _session.Close();
@@ -245,11 +296,11 @@ public sealed class LocalVoice : IDisposable
     /// <summary>True while only a message from before the answer is read.</summary>
     public bool IsReadingEarlyMessage { get { lock (_gate) return _session is { Finished: false, IsEarly: true }; } }
 
-    /// <summary>The early message to wait for. One that has not started is dropped, as something newer takes its place.</summary>
+    /// <summary>The session to wait for. An early message that has not started is dropped, as something newer takes its place.</summary>
     private Session? LastSpoken()
     {
-        if (_session is not { Finished: false, IsEarly: true } early) return null;
-        return early.Waiting is { } before ? early.Drop(before) : early;
+        if (_session is not { Finished: false } last) return null;
+        return last is { IsEarly: true, Waiting: { } before } ? last.Drop(before) : last;
     }
 
     /// <summary>The reply so far. Shorter temporary snapshots are ignored; final closes the queue.</summary>
@@ -260,11 +311,9 @@ public sealed class LocalVoice : IDisposable
         lock (_gate)
         {
             if (_server is null) return;
-            if (_session is { IsEarly: true })
-            {
-                if (text.Length == 0) return;
+            if (!HasEarlierReply && _session is { IsEarly: true } && text.Length == 0) return;
+            if (HasEarlierReply || _session is { IsEarly: true })
                 _session = new Session(this, _server, text, after: LastSpoken());
-            }
             _session ??= new Session(this, _server, text);
             _session.Update(text, final);
         }
@@ -286,6 +335,9 @@ public sealed class LocalVoice : IDisposable
         private bool _closed;
 
         public bool Finished { get; private set; }
+        public bool Closed => _closed;
+        /// <summary>The reply that this belongs to.</summary>
+        public int Reply { get; }
         public bool IsEarly { get; }
         /// <summary>It reads the assistant's words in the open chat, not a hint or a status line. Guarded by the owner's gate.</summary>
         public bool IsReply { get; set; } = true;
@@ -294,7 +346,7 @@ public sealed class LocalVoice : IDisposable
         public Session? Waiting { get; private set; }
         private readonly TaskCompletionSource _ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public Session Drop(Session before)
+        public Session? Drop(Session? before)
         {
             Waiting = null; // The one before it keeps speaking.
             Stop();
@@ -307,6 +359,7 @@ public sealed class LocalVoice : IDisposable
         {
             Waiting = after;
             IsEarly = early;
+            Reply = owner._reply;
             _owner = owner;
             _server = server;
             _fullText = text;
@@ -321,7 +374,7 @@ public sealed class LocalVoice : IDisposable
         public bool TakesLines => _readsLines && !_closed && (_hasAnswer || !Finished);
         private readonly bool _readsLines;
         private bool _hasAnswer;
-        private readonly TaskCompletionSource<CodexReadTarget> _reply = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource<CodexReadTarget> _codexReply = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public void AddLine(string line, bool answer)
         {
@@ -333,15 +386,29 @@ public sealed class LocalVoice : IDisposable
         {
             if (!_hasAnswer)
                 foreach (var passage in CodexReadAloud.Passages(target.Reply)) Enqueue(passage);
-            _reply.TrySetResult(target);
+            _codexReply.TrySetResult(target);
             Close();
         }
 
-        public void EndHint()
+        /// <summary>Nothing more comes, and there is no finished Codex reply. What was queued is still read.</summary>
+        public void EndEarly()
         {
-            _reply.TrySetException(new InvalidOperationException("A hint has no Codex reply to fall back to."));
-            _ = _reply.Task.Exception; // Only read when the voice session fails.
+            if (_closed) return;
+            if (!_readsLines) { Update(_longest, final: true); return; }
+            _codexReply.TrySetException(new InvalidOperationException("There is no Codex reply to fall back to."));
+            _ = _codexReply.Task.Exception; // Only read when the voice session fails.
             Close();
+        }
+
+        /// <summary>Wait until the session before this one has ended.</summary>
+        private async Task WaitForTurnAsync(CancellationToken ct)
+        {
+            Session? before;
+            lock (_owner._gate) before = Waiting;
+            if (before == null) return;
+            await before._ended.Task.WaitAsync(ct);
+            lock (_owner._gate) Waiting = null;
+            ct.ThrowIfCancellationRequested();
         }
 
         public void Enqueue(string sentence) => _sentences.Writer.TryWrite(sentence);
@@ -418,9 +485,10 @@ public sealed class LocalVoice : IDisposable
             try
             {
                 ct.ThrowIfCancellationRequested();
+                WaitForTurnAsync(ct).GetAwaiter().GetResult();
                 if (target == null)
                     error = desktop == null ? "Open this chat in Codex Desktop to use Read Aloud."
-                        : desktop.ReadLines(_sentences.Reader, _reply.Task, Started, Progress, ct);
+                        : desktop.ReadLines(_sentences.Reader, _codexReply.Task, Started, Progress, ct);
                 else if (string.IsNullOrWhiteSpace(target.Reply))
                     error = "Codex Read Aloud needs a text reply.";
                 else if (desktop == null || string.IsNullOrWhiteSpace(target.ThreadId))
@@ -428,7 +496,7 @@ public sealed class LocalVoice : IDisposable
                 else
                 {
                     EndLines(target);
-                    error = desktop.ReadLines(_sentences.Reader, _reply.Task, Started, Progress, ct);
+                    error = desktop.ReadLines(_sentences.Reader, _codexReply.Task, Started, Progress, ct);
                 }
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
@@ -473,14 +541,7 @@ public sealed class LocalVoice : IDisposable
             try
             {
                 if (_server == null) throw new InvalidOperationException("No local reader selected.");
-                Session? before;
-                lock (_owner._gate) before = Waiting;
-                if (before != null)
-                {
-                    await before._ended.Task.WaitAsync(ct);
-                    lock (_owner._gate) Waiting = null;
-                    ct.ThrowIfCancellationRequested();
-                }
+                await WaitForTurnAsync(ct);
                 await foreach (var sentence in reader.ReadAllAsync(ct))
                 {
                     ct.ThrowIfCancellationRequested();

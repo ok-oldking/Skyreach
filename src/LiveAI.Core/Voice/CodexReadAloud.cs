@@ -28,6 +28,7 @@ public sealed class CodexReadAloud : ICodexReadAloud, IDisposable
     private Prepared? _prepared;
     private long _retryAt = long.MinValue;
     private bool _disposed;
+    private CancellationTokenSource? _desktop;
 
     public CodexReadAloud(Func<string?> findCodex, IAudioOutput output, ICodexReadAloud? fallback)
         : this(async token => await CodexAppServer.StartAsync(token, findCodex()), () => new RtcAudioCall(), output, fallback) { }
@@ -135,7 +136,45 @@ public sealed class CodexReadAloud : ICodexReadAloud, IDisposable
         cancel.ThrowIfCancellationRequested();
         // Desktop can only read a finished reply.
         reply.WaitAsync(cancel).GetAwaiter().GetResult();
-        return _fallback == null ? "Codex Read Aloud could not play this reply." : _fallback.ReadLines(lines, reply, started, progress, cancel);
+        return _fallback == null ? "Codex Read Aloud could not play this reply." : ReadInDesktop(_fallback, lines, reply, started, progress, cancel);
+    }
+
+    /// <summary>
+    /// Desktop plays the sound itself and can only stop. So it starts when the user does not speak, and what is left
+    /// after an interruption is not read, because starting over would repeat what was heard.
+    /// </summary>
+    private string? ReadInDesktop(ICodexReadAloud desktop, ChannelReader<string> lines, Task<CodexReadTarget> reply, Action started,
+        Action<string, double> progress, CancellationToken cancel)
+    {
+        while (true)
+        {
+            while (_output.Paused && !cancel.IsCancellationRequested) cancel.WaitHandle.WaitOne(50);
+            cancel.ThrowIfCancellationRequested();
+            using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+            lock (_gate) _desktop = stop;
+            var heard = false;
+            string? error = null;
+            try
+            {
+                // Checked again, as an interruption before the line above went unnoticed.
+                if (_output.Paused) continue;
+                error = desktop.ReadLines(lines, reply, () =>
+                {
+                    if (_output.Paused) { stop.Cancel(); return; }
+                    heard = true;
+                    started();
+                }, (text, fraction) => { if (heard) progress(text, fraction); }, stop.Token);
+            }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested && !cancel.IsCancellationRequested) { }
+            finally { lock (_gate) _desktop = null; }
+            if (!stop.IsCancellationRequested || cancel.IsCancellationRequested) return error;
+            if (heard) return "Stopped";
+        }
+    }
+
+    public void Interrupt()
+    {
+        lock (_gate) _desktop?.Cancel();
     }
 
     private async Task SpeakAsync(Prepared session, ChannelReader<string> lines, Action started,

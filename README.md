@@ -128,9 +128,11 @@ Just speak: there is no key to hold. Each time you pause for about a second and 
 After more than 5 seconds of speech the pause may be longer, up to 3 seconds after 25 seconds. Messages go without a
 picture; see [Automatic screenshots](#automatic-screenshots). Free mic is on by
 default. Press **Scroll Lock**, or click the **sound wave** beside the microphone button, to turn it off or on.
-LiveAI remembers your choice. Speak while a reply is read aloud to stop it. What you say
-then joins the task Codex is working on, without stopping it. If the task cannot take it, because Codex Desktop runs
-it, your message is sent after the reply. Only **Stop** and a typed message end a task.
+LiveAI remembers your choice. A reply that is read aloud pauses while you speak, with free mic or the talk key, and
+then continues where it was. A new reply waits until you are done and the one before it has ended. When Codex Desktop
+reads the reply, it cannot pause, so speaking stops it. What you say joins the task Codex is working on, without
+stopping it. If the task cannot take it, because Codex Desktop runs it, your message is sent after the reply. Only
+**Stop** and a typed message end a task.
 
 A message that joins a task also tells Codex which of its own words you had just heard, at most the last two sentences
 and the one you interrupted. So "let him test it" can refer to what was read aloud last. Codex gets them separately from

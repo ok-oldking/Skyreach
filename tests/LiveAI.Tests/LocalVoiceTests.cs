@@ -581,6 +581,76 @@ public class LocalVoiceTests
         Assert.Equal([0.1f], output.Samples);
     }
 
+    [Theory]
+    [InlineData("read")]
+    [InlineData("drop")]
+    [InlineData("stop")]
+    public async Task TheNextReplyWaitsForTheRestOfTheOneBefore(string then)
+    {
+        var synth = new Synthesizer();
+        var output = new Output();
+        using var voice = new LocalVoice(synth, output);
+        var ended = Channel.CreateUnbounded<int>();
+        voice.Completed += (ok, _) => { Assert.True(ok); ended.Writer.TryWrite(voice.ReplyBeingRead); };
+        voice.Update("First. Second.\n\nThird", final: false);
+        await output.FirstChunk.Task.WaitAsync(Timeout);
+        // A message joined the task, so nothing finishes the first text.
+        voice.NextReply();
+        voice.ReadEarlyMessage("Skipped.");
+        voice.Update("First. New.", final: true);
+        Assert.Equal((1, 0), (voice.Reply, voice.ReplyBeingRead));
+        if (then == "drop") voice.DropReply();
+        if (then == "stop") voice.Stop();
+        synth.Continue.SetResult();
+        if (then == "stop") await Task.Delay(200);
+        else Assert.Equal(0, await ended.Reader.ReadAsync().AsTask().WaitAsync(Timeout));
+        if (then == "read") Assert.Equal(1, await ended.Reader.ReadAsync().AsTask().WaitAsync(Timeout));
+        Assert.False(voice.IsPlaying);
+        Assert.Equal(then switch
+        {
+            "read" => ["First.", "Second.", "Third", "First.", "New."],
+            "drop" => ["First.", "Second.", "Third"],
+            _ => new[] { "First." }
+        }, synth.Sentences);
+    }
+
+    [Fact]
+    public async Task TheCodexVoiceReadsRepliesInOrder()
+    {
+        var reader = new PausedLineReader();
+        using var voice = new LocalVoice(null, new Output());
+        voice.SetSynthesizer(null, reader);
+        var done = new SemaphoreSlim(0);
+        voice.Completed += (ok, message) => { Assert.True(ok, message); done.Release(); };
+        voice.ReadCodexLine("One.", answer: true);
+        voice.NextReply();
+        voice.ReadCodexLine("Two.", answer: true);
+        Assert.True(voice.ReadCodexReply(new("t", "", "Summary two.")));
+        voice.NextReply();
+        Assert.False(voice.ReadCodexReply(new("t", "", "Three.")));
+        await Task.Delay(100);
+        Assert.InRange(reader.Lines.Count, 0, 1);
+        reader.Continue.Set();
+        for (var i = 0; i < 3; i++) Assert.True(await done.WaitAsync(Timeout));
+        Assert.Equal(["One.", "Two.", "Three."], reader.Lines);
+    }
+
+    private sealed class PausedLineReader : ICodexReadAloud
+    {
+        public readonly List<string> Lines = [];
+        public readonly ManualResetEventSlim Continue = new();
+        public string? Read(CodexReadTarget target, Action started, CancellationToken cancel) => throw new NotSupportedException();
+        public string? ReadLines(ChannelReader<string> lines, Task<CodexReadTarget> reply, Action started,
+            Action<string, double> progress, CancellationToken cancel)
+        {
+            started();
+            while (lines.WaitToReadAsync(cancel).AsTask().GetAwaiter().GetResult())
+                while (lines.TryRead(out var line)) Lines.Add(line);
+            Continue.Wait(cancel);
+            return null;
+        }
+    }
+
     [Fact]
     public async Task StopAbortsStreamingAudioAndDropsQueuedSentences()
     {

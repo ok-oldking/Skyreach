@@ -12,11 +12,10 @@ namespace LiveAI.App.ViewModels;
 /// <summary>
 /// Free mic: the microphone stays open and each utterance is sent. Nothing is attached; automatic screenshots keep pictures aside.
 /// Sound that turns out not to be speech for LiveAI must cost nothing, so a reply is only interrupted step by step:
-/// possible speech lowers the voice, confirmed speech stops it, and an accepted utterance joins the task Codex works on.
+/// possible speech pauses the voice until the user is quiet, and an accepted utterance joins the task Codex works on.
 /// </summary>
 public sealed partial class OverlayViewModel
 {
-    private const float LoweredVolume = 0.25f;
     private const int MostWaitingTurns = 5;
     private static readonly TimeSpan OwnSpeechMemory = TimeSpan.FromSeconds(15);
     internal TimeSpan FreeMicIdleLimit = TimeSpan.FromMinutes(10);
@@ -41,6 +40,8 @@ public sealed partial class OverlayViewModel
         public int? Snapshots { get; init; }
     }
     private readonly List<FreeTurn> _freeTurns = [];
+    // The utterance that FreeMicHearing is about. One before it can still be checked while the user speaks again.
+    private int _hearingId;
     // What the microphone is open with, or null while it is closed.
     private FreeMicOptions? _freeOptions;
     // Events are posted, so some arrive after a stop. The number tells them apart.
@@ -62,6 +63,14 @@ public sealed partial class OverlayViewModel
     private bool _ignored;
 
     private bool UserIsTalking => IsDictating || FreeMicHearing;
+
+    /// <summary>No reply is read while the user speaks. It continues from the same place, and a new one waits.</summary>
+    private void HoldPlayback()
+    {
+        if (_host.Platform.Audio.Paused == UserIsTalking) return;
+        _host.Platform.Audio.Paused = UserIsTalking;
+        Log.Info(UserIsTalking ? "Reading paused while the user speaks" : "Reading may continue");
+    }
 
     private void WireFreeMic()
     {
@@ -186,7 +195,6 @@ public sealed partial class OverlayViewModel
             _freeTurns.RemoveAll(t => t.Said == null);
             _freeOptions = options;
             _freePaused = FreeMicHearing = false;
-            RestoreVolume();
             if (options != null) _host.FreeMic.Start(options);
         }
         ShowFreeMicState();
@@ -207,7 +215,11 @@ public sealed partial class OverlayViewModel
         else StopFreeMic(T("Could not download the speech detector: {0}", T(_host.DetectorDownload.Error)));
     }
 
-    partial void OnFreeMicHearingChanged(bool value) => UpdatePet();
+    partial void OnFreeMicHearingChanged(bool value)
+    {
+        HoldPlayback();
+        UpdatePet();
+    }
 
     private void ShowFreeMicState()
     {
@@ -229,7 +241,7 @@ public sealed partial class OverlayViewModel
     private void OnPossibleSpeech(int id)
     {
         if (Session is not { } session) return;
-        // Taken now, because confirmed speech stops the voice.
+        // Taken now, as more may be read before this is sent.
         var heard = HeardNow();
         _freeTurns.Add(new FreeTurn(id, session.Id)
         {
@@ -237,31 +249,24 @@ public sealed partial class OverlayViewModel
             // The pictures show what the user sees while asking, not after the pause that ends the question.
             Snapshots = BeginSnapshots()
         });
+        _hearingId = id;
         FreeMicHearing = true;
-        _host.Platform.Audio.Volume = LoweredVolume;
         PauseObservation();
         ShowFreeMicState();
     }
 
     private void OnConfirmedSpeech()
     {
-        // A reply that is still being written continues. The sound can still turn out to be for someone else.
+        // A hint is about a moment that has passed. A reply only pauses.
         if (_speakingAlert) ClearAlert();
-        else if (_readLocalReply && IsReplyPending && _host.Voice.IsReadingEarlyMessage)
-        {
-            // The answer is still to come and has to be heard.
-            _host.Voice.Stop();
-            AwaitingVoice = IsReading = false;
-        }
-        else if (IsReading || _host.Voice.IsPlaying) StopPlayback(announce: false);
+        else _host.Voice.InterruptDesktop();
     }
 
-    private void OnUtteranceRejected(int id, string reason)
+    internal void OnUtteranceRejected(int id, string reason)
     {
         foreach (var turn in _freeTurns.Where(t => t.Id == id && t.Snapshots != null)) Snapshots.Discard(turn.Snapshots!.Value);
         _freeTurns.RemoveAll(t => t.Id == id);
-        FreeMicHearing = false;
-        RestoreVolume();
+        if (id == _hearingId) FreeMicHearing = false;
         ShowFreeMicState();
         if (reason.Length == 0) return;
         var shown = FreeMicStatus = T("Free mic · ignored: {0}", T(reason));
@@ -282,7 +287,6 @@ public sealed partial class OverlayViewModel
         if (said.Unchecked && said.OggOpus != null)
         {
             _freeTurns.Remove(turn);
-            RestoreVolume();
             _ = KeepRecordingAsync(said.OggOpus);
             ShowError("LiveAI could not check whether this was its own voice. Check the recording, then send it.", 8_000);
             _ = SendFreeTurnsAsync();
@@ -290,7 +294,6 @@ public sealed partial class OverlayViewModel
         }
         turn.Said = said;
         _lastFreeTurn = DateTime.UtcNow;
-        RestoreVolume();
         if (_freeTurns.Count(t => t.Said != null) > MostWaitingTurns)
         {
             StopFreeMic("Free mic stopped because Codex cannot keep up");
@@ -313,11 +316,6 @@ public sealed partial class OverlayViewModel
             return;
         }
         PendingAudio = audio;
-    }
-
-    private void RestoreVolume()
-    {
-        if (_freeTurns.All(t => t.Said != null)) _host.Platform.Audio.Volume = 1;
     }
 
     /// <summary>Send finished utterances in order, each one after Codex has the message before it.</summary>
@@ -366,7 +364,7 @@ public sealed partial class OverlayViewModel
         }
         if (!_freeMicQuestion) return; // A typed question stays, whatever Codex says.
         _ignored = true;
-        StopPlayback(announce: false);
+        DropReply();
         HideIgnored();
         ReplyActivity = "";
     }

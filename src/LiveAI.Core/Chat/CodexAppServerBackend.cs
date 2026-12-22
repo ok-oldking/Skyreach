@@ -61,6 +61,8 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, IAg
     /// answer, false for an early message such as "I'll look that up".
     /// </summary>
     public event Action<string, bool>? SpeechLineReady;
+    /// <summary>A message joined the task. The speech events after this belong to a new answer.</summary>
+    public event Action? AnswerRestarted;
     /// <summary>False when <see cref="LocalVoiceUpdated"/> already includes the messages from before the answer.</summary>
     public bool SeparatesEarlyMessages => _presentation != null;
     public event Action<string, string>? VoicePromptUpdated;
@@ -1483,6 +1485,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, IAg
                     case SteeredEvent when _steered.TryDequeue(out var steered):
                         earlier.UnionWith(started);
                         order.Clear();
+                        AnswerRestarted?.Invoke();
                         ExpectReply(steered.Text, steered.OggOpus != null);
                         break;
                     case "item/started" when data.Prop("item").Str("phase") == "commentary":

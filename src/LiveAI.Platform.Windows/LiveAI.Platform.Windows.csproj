@@ -5,6 +5,9 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="LiveAI.App.Tests" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\LiveAI.Core\LiveAI.Core.csproj" />
   </ItemGroup>
   <ItemGroup>

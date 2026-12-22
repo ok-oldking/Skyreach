@@ -342,7 +342,9 @@ public sealed partial class OverlayViewModel : ObservableObject
     partial void OnIsReadingChanged(bool value) => UpdatePet();
     partial void OnDictationChanged(DictationPhase value)
     {
+        HoldPlayback();
         if (value != DictationPhase.Idle) InterruptObservation();
+        if (value == DictationPhase.Starting) _host.Voice.InterruptDesktop();
         OnPropertyChanged(nameof(CanNavigate));
         UpdatePet();
         SyncFreeMic();
@@ -420,6 +422,7 @@ public sealed partial class OverlayViewModel : ObservableObject
                     IsReading = true;
                 });
             };
+            codex.AnswerRestarted += () => Post(NextReply);
             codex.DesktopReplyReady += target => Post(() =>
             {
                 if (!_readCodexReply || _stopping || _host.PlayingBackend != "codex") return;
@@ -475,8 +478,8 @@ public sealed partial class OverlayViewModel : ObservableObject
             if (_stopping) { FinishInterruption(); return; }
             if (_readLocalReply || _readCodexReply)
             {
+                if (!success) DropReply();
                 _readLocalReply = _readCodexReply = false;
-                if (!success) StopPlayback(announce: false);
             }
             OnResponseFinished(success, message);
         });
@@ -502,10 +505,22 @@ public sealed partial class OverlayViewModel : ObservableObject
             ReadingProgress = 0;
         });
         // A late progress update must not revive a finished reading.
-        _host.Voice.Progress += (text, fraction) => Post(() =>
+        _host.Voice.Progress += (text, fraction) =>
+        {
+            var reply = _host.Voice.ReplyBeingRead;
+            Post(() => OnReadingProgress(reply, text, fraction));
+        };
+        _host.Voice.Completed += (success, message) =>
+        {
+            var reply = _host.Voice.ReplyBeingRead;
+            Post(() => OnReadingFinished(success, message, reply));
+        };
+
+        void OnReadingProgress(int reply, string text, double fraction)
         {
             _ownSpeech = new Spoken(text, DateTime.UtcNow);
-            if (!IsReading) return;
+            // The subtitles belong to the newest reply. The rest of an earlier one is only heard.
+            if (!IsReading || reply != _host.Voice.Reply) return;
             var known = !double.IsNaN(fraction);
             if (!_speakingAlert)
             {
@@ -515,8 +530,7 @@ public sealed partial class OverlayViewModel : ObservableObject
                 AwaitingVoice = false;
             }
             ReadingProgress = known ? fraction : 0;
-        });
-        _host.Voice.Completed += (success, message) => Post(() => OnReadingFinished(success, message));
+        }
     }
 
     private void OnChatSessionChanged(ChatSession? session)
@@ -778,7 +792,6 @@ public sealed partial class OverlayViewModel : ObservableObject
     private void StartDictation(bool sendOnFinish, TimeSpan initialHeld = default)
     {
         if (Dictation == DictationPhase.Idle) _dictationHeard = HeardNow();
-        StopPlayback(announce: false);
         _sendOnFinish = sendOnFinish;
         _dictationHeld = sendOnFinish;
         _pressedAt = DateTime.UtcNow - initialHeld;
@@ -1001,7 +1014,8 @@ public sealed partial class OverlayViewModel : ObservableObject
         ForgetAddedScreenshots();
         if (!fromDictation) PendingAudio = null;
         if (!keepDraft && (!fromDictation || audio == null)) ComposerText = "";
-        StopPlayback(announce: false);
+        // Speech does not cut off a reply. What is left of it is read before the next one.
+        if (!fromDictation || (keepDraft && !freeMic)) StopPlayback(announce: false);
         if (IsReplyPending && fromDictation && !_stopping && _host.Chat is CodexAppServerBackend codex)
         {
             await SteerAsync(codex, request);
@@ -1025,6 +1039,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         if (request.Text != _picked) _picked = null;
         InterruptObservation();
         _steeredFrom = null;
+        NextReply();
         ShowQuestion(request);
         ReplyActivity = T("Sending…");
         IsReplyPending = true;
@@ -1161,9 +1176,15 @@ public sealed partial class OverlayViewModel : ObservableObject
         if (!IsReading) AutoHideRequested?.Invoke(8_000);
     }
 
-    private void OnReadingFinished(bool success, string message)
+    private void OnReadingFinished(bool success, string message, int reply)
     {
         var alert = _speakingAlert;
+        if (reply != _host.Voice.Reply && _host.Voice.IsPlaying)
+        {
+            // The next reply waited for this one and is read now.
+            if (!success && !message.StartsWith("Stopped", StringComparison.Ordinal)) ShowError(message, 8_000);
+            return;
+        }
         if (!alert) KeepSpokenText = success && SpokenText.Length > 0;
         _speakingAlert = false;
         AwaitingVoice = false;
@@ -1228,6 +1249,24 @@ public sealed partial class OverlayViewModel : ObservableObject
             StartReply(request);
         else OnResponseFinished(false, "Stopped");
         _ = SendFreeTurnsAsync();
+    }
+
+    private void NextReply()
+    {
+        _host.Voice.NextReply();
+        // They were about the reply before.
+        SpokenText = "";
+        SpokenCharacters = null;
+        KeepSpokenText = false;
+    }
+
+    /// <summary>The newest reply is not read. The rest of the ones before it still is.</summary>
+    private void DropReply()
+    {
+        _readLocalReply = _readCodexReply = false;
+        _host.Voice.DropReply();
+        AwaitingVoice = false;
+        IsReading = _host.Voice.IsPlaying;
     }
 
     private void StopPlayback(bool announce)

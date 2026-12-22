@@ -28,6 +28,7 @@ public sealed partial class OverlayViewModel
             // Preferences are only learned from what the user says now.
             _isReport = true;
             _freeMicQuestion = false;
+            NextReply();
             ExpectAnswer();
             ReplyActivity = T("Waiting for the reply…");
             IsReplyPending = true;

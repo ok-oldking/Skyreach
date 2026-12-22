@@ -1023,6 +1023,9 @@ public class CodexAppServerTests
         chat.ChatOpened += id => saved = id;
         chat.Notice += notices.Add;
         chat.ResponseFinished += (ok, _) => done.TrySetResult(ok);
+        var voice = new List<string>();
+        chat.AnswerRestarted += () => voice.Add("restarted");
+        chat.LocalVoiceUpdated += (text, _) => voice.Add(text);
         chat.Start();
         var session = await opened.Task.WaitAsync(Timeout);
 
@@ -1036,6 +1039,9 @@ public class CodexAppServerTests
         Assert.True(await done.Task.WaitAsync(Timeout));
 
         var steered = server.Calls.Where(c => c.Method == "turn/steer").Select(c => c.Params).ToList();
+        // The new answer comes after both, and nothing said before them is repeated.
+        Assert.Equal(["restarted", "restarted"], voice[..2]);
+        Assert.StartsWith("All three.", Assert.Single(voice[2..]));
         Assert.Equal(["Second", "Third"], steered.Select(s => Assert.Single(s.Items("input")).Str("text")));
         Assert.All(steered, s => Assert.Equal("copy", s.Str("threadId")));
         Assert.Equal("copy", Assert.Single(server.Calls, c => c.Method == "thread/queue/add").Params.Str("threadId"));

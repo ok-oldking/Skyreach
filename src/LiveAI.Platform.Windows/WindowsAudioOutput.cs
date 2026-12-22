@@ -11,7 +11,8 @@ public sealed class WindowsAudioOutput : IAudioOutput
 {
     public IAudioStream Open(int sampleRate) => new Stream(sampleRate, this);
 
-    public float Volume { get; set; } = 1;
+    private volatile bool _paused;
+    public bool Paused { get => _paused; set => _paused = value; }
 
     /// <summary>Quieter sound does not reach a microphone from the speakers.</summary>
     private const float Audible = 0.002f;
@@ -41,22 +42,33 @@ public sealed class WindowsAudioOutput : IAudioOutput
         }
     }
 
-    /// <summary>Follows <see cref="Volume"/> while playing, with a short ramp so a change does not click.</summary>
-    private sealed class Fader(ISampleProvider source, WindowsAudioOutput output) : ISampleProvider
+    /// <summary>Plays silence while <see cref="Paused"/>, and leaves the source where it is. Short ramps avoid clicks.</summary>
+    internal sealed class Pauser(ISampleProvider source, IAudioOutput output) : ISampleProvider
     {
-        private float _volume = output.Volume;
+        private float _volume = 1;
+        private float _last;
         public WaveFormat WaveFormat => source.WaveFormat;
 
         public int Read(float[] buffer, int offset, int count)
         {
+            if (output.Paused)
+            {
+                for (var i = offset; i < offset + count; i++)
+                {
+                    _last = Math.Abs(_last) < 1e-5f ? 0 : _last * 0.98f;
+                    buffer[i] = _last;
+                }
+                _volume = 0;
+                return count;
+            }
             var read = source.Read(buffer, offset, count);
-            var target = output.Volume;
-            var step = 20f / WaveFormat.SampleRate;
+            var step = 100f / WaveFormat.SampleRate;
             for (var i = offset; i < offset + read; i++)
             {
-                _volume = _volume < target ? Math.Min(target, _volume + step) : Math.Max(target, _volume - step);
+                _volume = Math.Min(1, _volume + step);
                 buffer[i] *= _volume;
             }
+            if (read > 0) _last = buffer[offset + read - 1];
             return read;
         }
     }
@@ -92,7 +104,7 @@ public sealed class WindowsAudioOutput : IAudioOutput
                 ReadFully = true,
             };
             _output = new WasapiOut(AudioClientShareMode.Shared, useEventSync: true, latency: 100);
-            _output.Init(new Fader(_buffer.ToSampleProvider(), owner));
+            _output.Init(new Pauser(_buffer.ToSampleProvider(), owner));
             _output.Play();
         }
 

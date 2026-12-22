@@ -19,8 +19,11 @@ public interface IAudioOutput
 {
     IAudioStream Open(int sampleRate);
 
-    /// <summary>How loud to play the streams opened here, 0 to 1. It does not change the system volume.</summary>
-    float Volume { get => 1; set { } }
+    /// <summary>
+    /// Keep every stream opened here silent, also later ones, without losing what they hold.
+    /// They continue from the same place afterwards.
+    /// </summary>
+    bool Paused { get => false; set { } }
 
     /// <summary>Any app is playing sound on the default output right now.</summary>
     bool IsAudible => false;

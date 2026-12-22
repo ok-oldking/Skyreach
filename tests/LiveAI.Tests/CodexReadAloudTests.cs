@@ -70,6 +70,8 @@ public class CodexReadAloudTests
     {
         public readonly List<float> Written = [];
         public bool Aborted;
+        public volatile bool Held;
+        public bool Paused { get => Held; set => Held = value; }
         public int SampleRate => 48000;
         public IAudioStream Open(int sampleRate) { Assert.Equal(48000, sampleRate); return this; }
         public void Write(ReadOnlySpan<float> samples) => Written.AddRange(samples);
@@ -84,7 +86,44 @@ public class CodexReadAloudTests
     private sealed class Desktop : ICodexReadAloud
     {
         public int Reads;
-        public string? Read(CodexReadTarget target, Action started, CancellationToken cancel) { Reads++; started(); return null; }
+        public Action? BeforeStart;
+        public bool WaitForStop;
+        public string? Read(CodexReadTarget target, Action started, CancellationToken cancel)
+        {
+            Reads++;
+            BeforeStart?.Invoke();
+            started();
+            if (WaitForStop) Assert.True(cancel.WaitHandle.WaitOne(Limit));
+            return null;
+        }
+    }
+
+    /// <summary>Desktop cannot pause. It waits before it starts, and stops when the user speaks later.</summary>
+    [Fact]
+    public async Task DesktopStartsAfterTheUserSpokeAndStopsWhenTheySpeakAgain()
+    {
+        var setup = new Setup(SpeakAll, connect: new IOException("No voice"));
+        setup.Output.Paused = true;
+        var first = true;
+        setup.Desktop.BeforeStart = () =>
+        {
+            if (!first) return;
+            first = false;
+            // The user begins to speak while Desktop is still opening the chat.
+            setup.Output.Paused = true;
+            setup.Reader.Interrupt();
+            _ = Task.Delay(150).ContinueWith(_ => setup.Output.Paused = false);
+        };
+        setup.Desktop.WaitForStop = true;
+        var reading = setup.ReadAsync();
+        await Task.Delay(200);
+        Assert.Equal(0, setup.Desktop.Reads);
+        setup.Output.Paused = false;
+        for (var i = 0; i < 200 && setup.Started == 0; i++) await Task.Delay(20);
+        Assert.Equal((1, 2), (setup.Started, setup.Desktop.Reads));
+        setup.Reader.Interrupt();
+        Assert.Equal("Stopped", await reading);
+        Assert.Equal(2, setup.Desktop.Reads);
     }
 
     private sealed class Setup
