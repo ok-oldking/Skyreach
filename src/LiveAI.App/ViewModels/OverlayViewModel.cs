@@ -148,6 +148,8 @@ public sealed partial class OverlayViewModel : ObservableObject
     private string _prompt = "";
     // Local captions are presentation only. Preference learning and MCP approvals still use the submitted prompt.
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(DisplayPrompt))] private string? _localCaption;
+    /// <summary>One line for what the reply does now. The message box already tells about a recording, so nothing is said twice.</summary>
+    public string Activity => IsDictating || !IsReplyPending ? "" : IsReading && ReplyActivity == T("Waiting for the reply…") ? T("Reading aloud. The rest is still being written…") : ReplyActivity;
     public string DisplayPrompt => LocalCaption ?? Prompt;
     partial void OnPromptChanged(string value) => LocalCaption = null;
     private CancellationTokenSource? _captions;
@@ -210,12 +212,12 @@ public sealed partial class OverlayViewModel : ObservableObject
     }
 
     [ObservableProperty] private string _replyHtml = "";
-    [ObservableProperty] private string _replyActivity = "";
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsBusy), nameof(ShowStop))] private bool _isReplyPending;
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsBusy), nameof(ShowStop), nameof(Caption), nameof(HasReplyText))] private bool _isReading;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(Activity))] private string _replyActivity = "";
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsBusy), nameof(ShowStop), nameof(Activity))] private bool _isReplyPending;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsBusy), nameof(ShowStop), nameof(Caption), nameof(HasReplyText), nameof(Activity))] private bool _isReading;
     [ObservableProperty] private double _readingProgress;
     [ObservableProperty] [NotifyCanExecuteChangedFor(nameof(SendCommand))]
-    [NotifyPropertyChangedFor(nameof(IsListening), nameof(IsDictating), nameof(ShowStop), nameof(ComposerHint), nameof(ShowComposer), nameof(FitsText))]
+    [NotifyPropertyChangedFor(nameof(IsListening), nameof(IsDictating), nameof(ShowStop), nameof(ComposerHint), nameof(ShowComposer), nameof(FitsText), nameof(Activity), nameof(ShowFreeMicStatus))]
     private DictationPhase _dictation;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasAttachments), nameof(AttachmentLabel))] private int _attachedCount;
     [ObservableProperty] private string _modelLabel = "";
@@ -449,7 +451,8 @@ public sealed partial class OverlayViewModel : ObservableObject
         {
             if (success) return;
             if (ModelState.Models.Count == 0) ModelLoadError = message;
-            ShowError(message);
+            if (_quietModels) _quietModels = false;
+            else ShowError(message);
         });
     }
 
@@ -595,6 +598,9 @@ public sealed partial class OverlayViewModel : ObservableObject
         ModelLoadError = "";
         ModelState = state;
         var selected = state.Selected;
+        // The name of the model only comes with the list of them.
+        if (state.Models.Count > 0 || _quietModels) _quietModels = false;
+        else LoadModelsQuietly();
         ModelLabel = selected is null ? (state.SelectedModelId.Length > 0 ? state.SelectedModelId : T("Model"))
             : state.SelectedThinkingLabel.Length > 0 ? $"{selected.Label} · {state.SelectedThinkingLabel}"
             : selected.Label;
@@ -606,8 +612,19 @@ public sealed partial class OverlayViewModel : ObservableObject
         (_host.Chat as IModelPicker)?.RequestSelectModel(tab.Id, modelId, thinkingId);
     }
 
+    // The user did not ask for the list, so an error is no news to them.
+    private bool _quietModels;
+
+    private void LoadModelsQuietly()
+    {
+        if (Session is not { } tab || _host.Chat is not IModelPicker picker) return;
+        _quietModels = true;
+        picker.RequestModelOptions(tab.Id);
+    }
+
     public void RefreshModelOptions()
     {
+        _quietModels = false;
         ModelLoadError = "";
         if (Session is { } tab) (_host.Chat as IModelPicker)?.RequestModelOptions(tab.Id);
     }
@@ -775,7 +792,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         Dictation = DictationPhase.Starting;
         // With automatic screenshots on, the pictures start with the key, which is when the user begins to speak.
         _dictationUtterance = BeginSnapshots();
-        SetStatus(T("Starting the microphone…"));
+        SetStatus("");
 
         _startingMicrophone = true;
         _host.Dictation.Start(_directAudio ? null : Settings.SttModel, Settings.SttInputDevice);
@@ -800,7 +817,7 @@ public sealed partial class OverlayViewModel : ObservableObject
             return;
         }
         Dictation = DictationPhase.Finishing;
-        SetStatus(ComposerHint);
+        SetStatus("");
         _host.Dictation.Stop(cancel: false);
     }
 
@@ -825,7 +842,7 @@ public sealed partial class OverlayViewModel : ObservableObject
                 CancelDictation(T("Dictation was too short; cancelling…"));
                 return;
             }
-            SetStatus(T(message));
+            SetStatus("");
             return;
         }
         ResetDictation();
@@ -1035,7 +1052,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         _awaitedVoice = AwaitingVoice = KeepSpokenText = false;
         SpokenCharacters = null;
         ChatNotice = SpokenText = "";
-        CanContinue = false;
+        CanContinue = _continueStopped = false;
         ReplyText = "";
         ReplyHtml = "";
         Links.Clear();
@@ -1187,7 +1204,10 @@ public sealed partial class OverlayViewModel : ObservableObject
         }
         else if (_afterReply.TryPeek(out var waiting)) KeepAsDraft(waiting);
         _afterReply.Clear();
-        if (IsReplyPending) InterruptReply();
+        if (!IsReplyPending) return;
+        // A stop can be a mistake. A report comes back by itself, and proactive mode asks again.
+        _offerContinue = !_isReport && !_asking && HasAnswer;
+        InterruptReply();
     }
 
     private void KeepAsDraft(ChatRequest pending)
@@ -1220,7 +1240,16 @@ public sealed partial class OverlayViewModel : ObservableObject
         FollowUp = null;
         if (request != null && request.SessionId == Session?.Id && (request.OggOpus == null || _host.UsesDirectAudio))
             StartReply(request);
-        else OnResponseFinished(false, "Stopped");
+        else
+        {
+            OnResponseFinished(false, "Stopped");
+            if (_offerContinue && request == null && !IsReplyPending)
+            {
+                ChatNotice = T("You stopped this reply.");
+                CanContinue = _continueStopped = true;
+            }
+        }
+        _offerContinue = false;
         _ = SendFreeTurnsAsync();
     }
 

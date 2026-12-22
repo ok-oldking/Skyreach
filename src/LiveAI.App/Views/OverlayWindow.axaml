@@ -74,7 +74,7 @@
     <Style Selector="Border#Panel.codex">
       <Setter Property="Background" Value="#171819" />
       <Setter Property="BorderBrush" Value="#414244" />
-      <Setter Property="TextElement.FontFamily" Value="Segoe UI" />
+      <Setter Property="TextElement.FontFamily" Value="Segoe UI, Microsoft YaHei UI" />
       <Setter Property="TextElement.Foreground" Value="White" />
     </Style>
     <Style Selector="Border.message">
@@ -306,19 +306,18 @@
               </StackPanel>
             </Button>
             <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
-              <ToggleButton x:Name="CompanionButton" Classes="icon" IsVisible="{Binding HasCompanion}" IsChecked="{Binding CompanionOpen}"
-                            ToolTip.Tip="{l:Tr 'Hint notes and Codex tools'}">
-                <PathIcon Data="{StaticResource IconSparkle}" />
-              </ToggleButton>
-              <ToggleButton Classes="icon" IsChecked="{Binding AutoHide}" ToolTip.Tip="{l:Tr 'Hide the overlay when idle'}">
-                <PathIcon Data="{StaticResource IconEyeOff}" />
-              </ToggleButton>
-              <ToggleButton Classes="icon" IsChecked="{Binding IsLocked}" ToolTip.Tip="{l:Tr 'Lock position'}">
-                <Panel>
-                  <PathIcon Data="{StaticResource IconLock}" IsVisible="{Binding IsLocked}" />
-                  <PathIcon Data="{StaticResource IconUnlock}" IsVisible="{Binding !IsLocked}" />
-                </Panel>
-              </ToggleButton>
+              <!-- Rarely changed, so they do not take room from the title. -->
+              <Button x:Name="MoreButton" Classes="icon" ToolTip.Tip="{l:Tr 'More options'}">
+                <PathIcon Data="{StaticResource IconSliders}" />
+                <Button.Flyout>
+                  <MenuFlyout Placement="BottomEdgeAlignedRight">
+                    <MenuItem Header="{l:Tr 'Hide the overlay when idle'}" ToggleType="CheckBox" IsChecked="{Binding AutoHide, Mode=TwoWay}" />
+                    <MenuItem Header="{l:Tr 'Lock position'}" ToggleType="CheckBox" IsChecked="{Binding IsLocked, Mode=TwoWay}" />
+                    <Separator IsVisible="{Binding HasCompanion}" />
+                    <MenuItem Header="{l:Tr 'Proactive mode notes and tools'}" ToggleType="CheckBox" IsChecked="{Binding CompanionOpen, Mode=TwoWay}" IsVisible="{Binding HasCompanion}" />
+                  </MenuFlyout>
+                </Button.Flyout>
+              </Button>
               <Button Classes="icon" Command="{Binding OpenSettingsCommand}" ToolTip.Tip="{l:Tr 'Settings'}">
                 <PathIcon Data="{StaticResource IconGear}" />
               </Button>
@@ -350,8 +349,9 @@
         </StackPanel>
 
         <!-- Full view: the conversation. -->
-        <Panel x:Name="FullView" Grid.Row="1" Margin="4,6,4,0" IsVisible="{Binding IsExpanded}">
-          <ScrollViewer MaxHeight="420" IsVisible="{Binding CompanionOpen}" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel x:Name="FullView" Grid.Row="1" Margin="4,6,4,0" Spacing="8" IsVisible="{Binding IsExpanded}">
+          <!-- Above the conversation, which stays in view. -->
+          <ScrollViewer MaxHeight="{x:Static vm:OverlayViewModel.CompanionHeight}" IsVisible="{Binding CompanionOpen}" HorizontalScrollBarVisibility="Disabled">
             <StackPanel Margin="4,2,10,4" Spacing="10">
               <Grid ColumnDefinitions="*,Auto">
                 <TextBlock FontWeight="SemiBold" FontSize="16" VerticalAlignment="Center" Text="{l:Tr 'Proactive mode'}" />
@@ -365,9 +365,10 @@
               <TextBox x:Name="NotesInput" MaxLength="1200" AcceptsReturn="True" TextWrapping="Wrap" MaxHeight="140"
                        Text="{Binding ProactiveNotes, UpdateSourceTrigger=LostFocus}"
                        PlaceholderText="{l:Tr 'Nothing yet. Tell Codex which hints help and which do not, or write it here.'}" />
-              <Border Height="1" Background="#334F7298" />
+              <Expander x:Name="ToolControls" Header="{l:Tr 'Advanced: app controls (MCP)'}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+              <StackPanel Spacing="10">
               <Grid ColumnDefinitions="*,Auto">
-                <TextBlock FontWeight="SemiBold" FontSize="15" VerticalAlignment="Center" Text="{l:Tr 'App controls · MCP'}" />
+                <TextBlock VerticalAlignment="Center" Text="{l:Tr 'App controls · MCP'}" />
                 <Button Grid.Column="1" Classes="chip" Content="{l:Tr 'Enable for this chat'}" IsVisible="{Binding !ToolsEnabled}"
                         Command="{Binding ConnectToolsCommand}" IsEnabled="{Binding CanNavigate}" />
                 <Button Grid.Column="1" Classes="chip" Content="{l:Tr 'Disconnect controls'}" IsVisible="{Binding ToolsEnabled}"
@@ -389,9 +390,11 @@
               </Grid>
               <TextBlock IsVisible="{Binding ToolsStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" Text="{Binding ToolsStatus}" TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource AccentBrush}" />
               <Button Classes="chip" Command="{Binding UndoSettingCommand}" IsVisible="{Binding CanUndoSetting}" Content="{l:Tr 'Undo setting change'}" />
+              </StackPanel>
+              </Expander>
             </StackPanel>
           </ScrollViewer>
-          <Panel Height="{Binding ReplyHeight}" IsVisible="{Binding !CompanionOpen}">
+          <Panel x:Name="Conversation" Height="{Binding ReplyHeight}">
           <StackPanel Spacing="14" IsVisible="{Binding !HasConversation}" Margin="6,14,6,16" VerticalAlignment="Center">
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="9">
               <PathIcon Data="{StaticResource IconSparkle}" Width="18" Height="18" Foreground="{StaticResource AccentBrush}" />
@@ -469,7 +472,7 @@
             </Panel>
           </Grid>
           </Panel>
-        </Panel>
+        </StackPanel>
 
         <!-- Reading progress and status. -->
         <StackPanel x:Name="Notices" Grid.Row="2" Spacing="4">
@@ -535,7 +538,7 @@
             <TextBlock Grid.Column="1" Text="{Binding WatchStatus}" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
             <Button Grid.Column="2" Classes="chip" Content="{l:Tr 'Turn off'}" Command="{Binding ToggleProactiveCommand}" />
           </Grid>
-          <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6" IsVisible="{Binding FreeMicOn}">
+          <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6" IsVisible="{Binding ShowFreeMicStatus}">
             <Ellipse Width="8" Height="8" Fill="{StaticResource AccentBrush}" VerticalAlignment="Center" />
             <TextBlock Grid.Column="1" Text="{Binding FreeMicStatus}" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
           </Grid>
@@ -582,7 +585,7 @@
               </StackPanel>
             </StackPanel>
           </Border>
-          <!-- Screenshots added with the shortcut, waiting to be sent; click one to view it. -->
+          <!-- What could not be sent yet: a recording, and the pictures of a message; click one to view it. -->
           <Button Classes="chip" HorizontalAlignment="Left" IsVisible="{Binding HasRecording}"
                   Command="{Binding RemoveRecordingCommand}" ToolTip.Tip="{l:Tr 'Remove recording'}">
             <StackPanel Orientation="Horizontal" Spacing="6">
@@ -594,9 +597,9 @@
           <c:PictureStrip Sources="{Binding PendingPictures}" HorizontalAlignment="Left"
                           RemoveCommand="{Binding RemovePendingPictureCommand}" />
           <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8" Margin="0,3"
-                IsVisible="{Binding ReplyActivity, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                IsVisible="{Binding Activity, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
             <Border Classes="pulse" Width="8" Height="8" CornerRadius="4" Background="{StaticResource AccentBrush}" VerticalAlignment="Center" />
-            <TextBlock Grid.Column="1" Text="{Binding ReplyActivity}" Classes="caption" TextWrapping="Wrap" MaxLines="3" TextTrimming="CharacterEllipsis" />
+            <TextBlock Grid.Column="1" Text="{Binding Activity}" Classes="caption" TextWrapping="Wrap" MaxLines="3" TextTrimming="CharacterEllipsis" />
           </Grid>
           <ProgressBar Height="2" MinHeight="2" Minimum="0" Maximum="1" Value="{Binding ReadingProgress}"
                        Foreground="{StaticResource AccentBrush}" Background="#1AFFFFFF">

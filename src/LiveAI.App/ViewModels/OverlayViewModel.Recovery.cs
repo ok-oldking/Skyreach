@@ -11,6 +11,9 @@ public sealed partial class OverlayViewModel
     /// <summary>The last reply was cut off, and the notice offers to continue it.</summary>
     [ObservableProperty] private bool _canContinue;
 
+    /// <summary>The user stopped the last reply here. Otherwise it was cut off when LiveAI closed.</summary>
+    private bool _continueStopped, _offerContinue;
+
     internal void OnReplyRecovered(string session, RecoveredReply state, string? question)
     {
         if (session != Session?.Id) return;
@@ -33,6 +36,7 @@ public sealed partial class OverlayViewModel
             ReplyActivity = T("Waiting for the reply…");
             IsReplyPending = true;
         }
+        _continueStopped = false;
         CanContinue = state == RecoveredReply.Interrupted;
         ChatNotice = T(state switch
         {
@@ -52,7 +56,8 @@ public sealed partial class OverlayViewModel
         if (!CanContinue || Session is not { } session || IsReplyPending || _stopping) return;
         CanContinue = false;
         StopPlayback(announce: false);
-        StartReply(ChatRequest.Continue(session.Id));
+        // The chat knows what the user stopped, so this is a message like any other.
+        StartReply(_continueStopped ? new ChatRequest(session.Id, T("Continue from where you stopped."), []) : ChatRequest.Continue(session.Id));
     }
 
     /// <summary>

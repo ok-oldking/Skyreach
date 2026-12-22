@@ -35,7 +35,7 @@ public partial class CompanionOverlayTests
         var (desktop, waiting, own, failed) = (vm.Tasks[0], vm.Tasks[1], vm.Tasks[2], vm.Tasks[3]);
         Assert.Equal("进行中 · Codex · web · 1 小时 15 分钟", desktop.State);
         // Codex Desktop runs it, so LiveAI offers no button that would not work.
-        Assert.Equal("更正尚未生效：版本改为 4.0 只有你能在 Codex 中停止它。", desktop.Detail);
+        Assert.Equal("更正尚未生效：版本改为 4.0\n只有你能在 Codex 中停止它。", desktop.Detail);
         Assert.Equal((false, false, false, true), (desktop.CanStop, desktop.CanRetry, desktop.CanDismiss, desktop.NeedsUser));
         Assert.StartsWith("等“准备发布”完成后开始", waiting.State);
         Assert.Equal((true, "取消"), (waiting.CanStop, waiting.StopLabel));

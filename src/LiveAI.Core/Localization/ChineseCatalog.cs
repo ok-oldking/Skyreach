@@ -129,6 +129,12 @@ public static class ChineseCatalog
         ["Free mic · sending…"] = "自由麦克风 · 正在发送…",
         ["Free mic · waiting"] = "自由麦克风 · 等待中",
         ["I use headphones"] = "我使用耳机",
+        ["Reading aloud. The rest is still being written…"] = "正在朗读，其余内容仍在生成…",
+        ["You stopped this reply."] = "你已停止这条回复。",
+        ["Continue from where you stopped."] = "从刚才停下的地方继续。",
+        ["More options"] = "更多选项",
+        ["Proactive mode notes and tools"] = "主动模式笔记与工具",
+        ["Advanced: app controls (MCP)"] = "高级：应用控制（MCP）",
         ["Off"] = "关闭",
         ["Minimum voice level"] = "最低音量",
         ["Your level now"] = "当前音量",
@@ -218,7 +224,7 @@ public static class ChineseCatalog
         // Overlay
         ["What would you like to ask?"] = "想问点什么？",
 
-        ["New conversation"] = "新对话",
+        ["New conversation"] = "未命名对话",
         ["None"] = "无",
         ["Model"] = "模型",
         ["Thinking"] = "思考",

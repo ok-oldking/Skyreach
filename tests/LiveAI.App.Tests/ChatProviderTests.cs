@@ -35,6 +35,8 @@ public partial class CompanionOverlayTests
         public void RequestRecentChats(string sessionId) { }
         public void OpenRecentChat(string sessionId, RecentChat chat) { }
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        public void Answer(string text) => ResponseChanged?.Invoke("", text);
+        public void Stop() => ResponseFinished?.Invoke(false, "Stopped");
         public void Finish()
         {
             SendFinished?.Invoke(true, Sent[^1].Text, "");
@@ -54,6 +56,16 @@ public partial class CompanionOverlayTests
         public event Action<string, string>? ResponseChanged;
         public event Action<string, IReadOnlyList<ReplyLink>>? ResponseHtmlChanged;
         public event Action<bool, string>? ResponseFinished;
+    }
+
+    private sealed class PickingChat : PlainChat, IModelPicker
+    {
+        public int Requests;
+        public void RequestModelOptions(string sessionId) => Requests++;
+        public void RequestSelectModel(string sessionId, string modelId, string thinkingId) { }
+        public void Show(ModelPickerState state) => ModelStateChanged?.Invoke("s", state);
+        public event Action<string, ModelPickerState>? ModelStateChanged;
+        public event Action<bool, string>? ModelSelected;
     }
 
     private sealed class SkilledChat : PlainChat, ISteeringChat, IRecoveringChat, IAudioChat, IToolChat, IProactiveChat, IApprovalChat
@@ -176,12 +188,85 @@ public partial class CompanionOverlayTests
             Dispatcher.UIThread.RunJobs();
             await Task.Delay(100);
             Assert.False(window.FindControl<Button>("ProactiveButton")!.IsVisible);
-            Assert.False(window.FindControl<ToggleButton>("CompanionButton")!.IsVisible);
+            // The menu gets its bindings when it opens.
+            var more = window.FindControl<Button>("MoreButton")!;
+            var menu = (MenuFlyout)more.Flyout!;
+            menu.ShowAt(more);
+            Dispatcher.UIThread.RunJobs();
+            var items = menu.Items.OfType<MenuItem>().ToList();
+            Assert.Equal([true, true, false], items.Select(i => i.IsVisible));
+            Assert.Equal(host.Settings.AutoHide, items[0].IsChecked);
+            items[1].IsChecked = !vm.IsLocked;
+            Assert.Equal(items[1].IsChecked, vm.IsLocked);
+            menu.Hide();
             Assert.False(window.FindControl<ToggleButton>("AutoScreenshotsSwitch")!.IsVisible);
             Assert.True(window.FindControl<Button>("FreeMicButton")!.IsVisible);
         }
         finally { window.Close(); }
     }, provider: Fake(new PlainChat()));
+
+    [Fact]
+    public Task AStoppedReplyCanBeContinuedOnce()
+    {
+        var chat = new PlainChat();
+        return Run(async (_, vm, _) =>
+        {
+            vm.ComposerText = "Explain it";
+            vm.SendCommand.Execute(null);
+            chat.Answer("The first half");
+            await Until(() => vm.ReplyText.Length > 0);
+            vm.StopCommand.Execute(null);
+            chat.Stop();
+            await Until(() => vm.CanContinue);
+            Assert.Equal("You stopped this reply.", vm.ChatNotice);
+            Assert.False(vm.IsReplyPending);
+
+            vm.ContinueReplyCommand.Execute(null);
+            vm.ContinueReplyCommand.Execute(null);
+            Assert.Equal(["Explain it", "Continue from where you stopped."], chat.Sent.Select(r => r.Text));
+            Assert.False(vm.CanContinue);
+
+            // Without any answer there is nothing to continue.
+            vm.StopCommand.Execute(null);
+            chat.Stop();
+            await Until(() => !vm.IsReplyPending);
+            Assert.False(vm.CanContinue);
+        }, provider: Fake(chat));
+    }
+
+    [Fact]
+    public Task OneLineTellsWhatTheReplyDoes() => Run((_, vm, _) =>
+    {
+        Assert.Equal("", vm.Activity);
+        vm.IsReplyPending = true;
+        vm.ReplyActivity = "Waiting for the reply…";
+        Assert.Equal("Waiting for the reply…", vm.Activity);
+        vm.IsReading = true;
+        Assert.Equal("Reading aloud. The rest is still being written…", vm.Activity);
+        // The message box shows the recording.
+        vm.Dictation = DictationPhase.Listening;
+        Assert.Equal("", vm.Activity);
+        vm.Dictation = DictationPhase.Idle;
+        (vm.IsReading, vm.IsReplyPending) = (false, false);
+        return Task.CompletedTask;
+    }, provider: Fake(new PlainChat()));
+
+    [Fact]
+    public Task TheModelNameLoadsByItselfAndAnEmptyListIsNotAskedForAgain()
+    {
+        var chat = new PickingChat();
+        return Run(async (_, vm, _) =>
+        {
+            chat.Show(new([], ""));
+            await Until(() => chat.Requests == 1);
+            chat.Show(new([], ""));
+            await Task.Delay(100);
+            Assert.Equal(1, chat.Requests);
+            chat.Show(new([new("m", "Model M")], "m"));
+            await Until(() => vm.ModelLabel == "Model M");
+            Assert.Equal(1, chat.Requests);
+        }, provider: Fake(chat));
+    }
 
     [Fact]
     public Task AnyProviderGetsTheFeaturesItImplements()

@@ -804,7 +804,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, ISt
         ConnectionChanged?.Invoke(true);
         StatusChanged?.Invoke(label);
         SessionChanged?.Invoke(new ChatSession(session, Id, history, label, conversation.Title, project));
-        ModelStateChanged?.Invoke(session, new ModelPickerState([], _model));
+        ShowModel(session);
     }
 
     private async Task<Conversation> CreateWithFallbackAsync(string? prompt, CancellationToken token)
@@ -879,20 +879,35 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, ISt
     {
         try
         {
-            var models = (await CallAsync("model/list", new { })).Items("data")
+            var listed = (await CallAsync("model/list", new { })).Items("data").ToList();
+            _models = listed
                 .Select(m => (Id: m.Str("id", m.Str("model")), Label: m.Str("displayName")))
                 .Where(m => m.Id.Length > 0)
                 .Select(m => new ModelOption(m.Id, m.Label.Length > 0 ? m.Label : m.Id)).ToList();
-            if (sessionId == _sessionId) ModelStateChanged?.Invoke(sessionId, new ModelPickerState(models, _model));
+            // Without a choice Codex uses the one from its settings, or its own default. The user should see which one that is.
+            if (_model.Length == 0)
+            {
+                _usualModel = (await CallAsync("config/read", new { })).Prop("config").Str("model");
+                if (_usualModel.Length == 0 && listed.FirstOrDefault(m => m.Bool("isDefault")) is { ValueKind: JsonValueKind.Object } usual)
+                    _usualModel = usual.Str("id", usual.Str("model"));
+            }
+            if (sessionId == _sessionId) ShowModel(sessionId);
         }
         catch (Exception error) when (!_shutdown.IsCancellationRequested) { ModelSelected?.Invoke(false, ErrorText(error)); }
     });
+
+    // Only the worker uses these.
+    private List<ModelOption> _models = [];
+    private string _usualModel = "";
+    private void ShowModel(string sessionId) =>
+        ModelStateChanged?.Invoke(sessionId, new ModelPickerState(_models, _model.Length > 0 ? _model : _usualModel));
 
     /// <summary>Applies to new chats and to messages LiveAI runs. Codex Desktop keeps the chat's own model.</summary>
     public void RequestSelectModel(string sessionId, string modelId, string thinkingId) => Enqueue(() =>
     {
         _model = modelId;
         ModelSelected?.Invoke(true, "");
+        if (sessionId == _sessionId) ShowModel(sessionId);
         return Task.CompletedTask;
     });
 

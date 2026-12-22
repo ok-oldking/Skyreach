@@ -49,5 +49,10 @@ internal static class Program
         .WithDeveloperTools()
 #endif
         .WithInterFont()
+        // Without this, Windows picks a Traditional Chinese font, with other glyphs and commas in the middle of the line.
+        .With(new Avalonia.Media.FontManagerOptions
+        {
+            FontFallbacks = [new() { FontFamily = new("Microsoft YaHei UI") }, new() { FontFamily = new("Microsoft YaHei") }]
+        })
         .LogToTrace();
 }

@@ -23,6 +23,10 @@ public partial class OverlayWindow : Window
     private (int X, int Y)? _lastCursor;
     private nint _lastForeground;
     private DateTime _attentionUntil;
+    // The mouse was over the full view, and then the view moved and not the mouse.
+    private bool _wasInside;
+    private DateTime? _leftBehindAt;
+    private DateTime _stillAt;
     private double _contentWidth;
     private bool _placed;
     /// <summary>A grip drag: where it started, and the width and conversation height then.</summary>
@@ -76,7 +80,7 @@ public partial class OverlayWindow : Window
         {
             if (e.PropertyName is nameof(OverlayViewModel.ModelState) or nameof(OverlayViewModel.ModelLoadError)) BuildModelMenu();
             else if (e.PropertyName == nameof(OverlayViewModel.ComposerHint)) UpdateKeycaps();
-            else if (e.PropertyName is nameof(OverlayViewModel.TasksOpen) or nameof(OverlayViewModel.HasTasks) && vm.IsExpanded) FitConversation();
+            else if (e.PropertyName is nameof(OverlayViewModel.TasksOpen) or nameof(OverlayViewModel.HasTasks) or nameof(OverlayViewModel.CompanionOpen) && vm.IsExpanded) FitConversation();
             else if (e.PropertyName == nameof(OverlayViewModel.IsReplyPending) && vm.IsReplyPending) Transcript.ClearSelection();
             else if (e.PropertyName == nameof(OverlayViewModel.ReplyText)) ScrollReplyToEnd();
             else if (e.PropertyName == nameof(OverlayViewModel.Caption))
@@ -261,8 +265,18 @@ public partial class OverlayWindow : Window
                 SetView(expanded: false, content: attention);
                 return;
             }
-            if (KeepFullView() || (cursor is { } c && Inflated(ScreenRect(this), 0.05).Contains(new PixelPoint(c.Item1, c.Item2))))
+            var inside = cursor is { } c && Inflated(ScreenRect(this), 0.05).Contains(new PixelPoint(c.Item1, c.Item2));
+            if (KeepFullView() || inside)
+            {
+                (_wasInside, _leftBehindAt) = (inside, null);
                 return;
+            }
+            // The panel became smaller and moved away from under the mouse, for example after New chat.
+            if (_wasInside && !moved) _leftBehindAt = _stillAt = now;
+            _wasInside = false;
+            if (!moved) _stillAt = now;
+            if (_leftBehindAt is { } since && now - since < TimeSpan.FromSeconds(20) && now - _stillAt < TimeSpan.FromSeconds(3)) return;
+            _leftBehindAt = null;
             SetView(expanded: false, content: attention);
             if (_vm.AutoHide) ScheduleAutoHide(attention ? 5_000 : 0);
             return;
@@ -280,7 +294,7 @@ public partial class OverlayWindow : Window
 
     /// <summary>Keep the full view while a menu is open or a message is being written.</summary>
     private bool KeepFullView() =>
-        NotesInput.IsFocused || TargetPicker.IsDropDownOpen || ModelMenu.IsOpen || RecentMenu.IsOpen || ImageViewerWindow.IsOpen
+        NotesInput.IsFocused || TargetPicker.IsDropDownOpen || ModelMenu.IsOpen || RecentMenu.IsOpen || MoreButton.Flyout?.IsOpen == true || ImageViewerWindow.IsOpen
         || _vm.HasRecording || _vm.ComposerText.Trim().Length > 0;
 
     private void SetView(bool expanded, bool content)
@@ -327,7 +341,7 @@ public partial class OverlayWindow : Window
         var bottom = Position.Y + Bounds.Height * DesktopScaling;
         var room = (bottom - screen.WorkingArea.Y) / DesktopScaling;
         // Header, status, composer and margins take about this much.
-        return Math.Max(200, room - 228 - _vm.TaskRoom);
+        return Math.Max(200, room - 228 - _vm.ListRoom);
     }
 
     /// <summary>In the small view, show the latest rows: the words being heard, or the reply while it streams.</summary>
@@ -370,7 +384,7 @@ public partial class OverlayWindow : Window
                 return;
             }
             _resizeStart = new ResizeDrag(this.PointToScreen(e.GetPosition(this)), Bounds.Width,
-                FullView.Bounds.Height, horizontal, vertical);
+                Conversation.Bounds.Height, horizontal, vertical);
             e.Pointer.Capture(grip);
             e.Handled = true;
         };

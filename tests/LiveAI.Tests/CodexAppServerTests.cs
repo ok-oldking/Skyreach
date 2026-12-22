@@ -435,6 +435,35 @@ public class CodexAppServerTests
     }
 
     [Theory]
+    [InlineData("", "usual")]
+    [InlineData("other", "other")]
+    public async Task ThePickerShowsTheModelCodexUsesAndTheOneChosen(string configured, string shown)
+    {
+        var server = new Server((method, _) => method switch
+        {
+            // This chat names no model of its own.
+            "thread/read" => new { thread = new { id = "t1", name = "Example chat", preview = "", cwd = Folder, turns = Array.Empty<object>() } },
+            "model/list" => new { data = new[] { new { id = "other", displayName = "Other", isDefault = false }, new { id = "usual", displayName = "Usual", isDefault = true } } },
+            "config/read" => new { config = new { model = configured } },
+            _ => null
+        });
+        var (chat, session) = await ConnectAsync(server, "t1");
+        await using var cleanup = chat;
+        var states = System.Threading.Channels.Channel.CreateUnbounded<ModelPickerState>();
+        chat.ModelStateChanged += (_, state) => states.Writer.TryWrite(state);
+        async Task<ModelPickerState> NextAsync() => await states.Reader.ReadAsync().AsTask().WaitAsync(Timeout);
+
+        chat.RequestModelOptions(session.Id);
+        var state = await NextAsync();
+        while (state.Models.Count == 0) state = await NextAsync();
+        Assert.Equal(shown, state.SelectedModelId);
+        Assert.Equal(2, state.Models.Count);
+
+        chat.RequestSelectModel(session.Id, "usual", "");
+        Assert.Equal("Usual", (await NextAsync()).Selected?.Label);
+    }
+
+    [Theory]
     [InlineData(true, false)]
     [InlineData(true, true)]
     [InlineData(false, false)]

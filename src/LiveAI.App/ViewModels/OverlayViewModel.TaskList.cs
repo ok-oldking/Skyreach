@@ -41,8 +41,9 @@ public sealed partial class OverlayViewModel
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowTasks))] private bool _taskNeedsUser;
     [ObservableProperty] private bool _canClearTasks;
     public const double TaskListHeight = 210;
-    /// <summary>What the conversation has to leave free above it.</summary>
-    internal double TaskRoom => !HasTasks ? 0 : TasksOpen ? TaskListHeight + 36 : 32;
+    public const double CompanionHeight = 260;
+    /// <summary>What the conversation has to leave free for the lists above and below it.</summary>
+    internal double ListRoom => (!HasTasks ? 0 : TasksOpen ? TaskListHeight + 36 : 32) + (CompanionOpen ? CompanionHeight + 8 : 0);
     public bool HasTasks => Tasks.Count > 0;
     /// <summary>The small view only tells about tasks when the user has to do something.</summary>
     public bool ShowTasks => HasTasks && (IsExpanded || TaskNeedsUser);
@@ -116,7 +117,7 @@ public sealed partial class OverlayViewModel
             foreach (var change in task.Changes)
                 details.Add(change.State switch
                 {
-                    Delivery.NotSent => T("Correction not in effect: {0}", change.Text) + " " + (task.CanStop ? T("You can stop this task and send it again.") : T("Only you can stop it, in {0}.", task.AppName)),
+                    Delivery.NotSent => T("Correction not in effect: {0}", change.Text) + "\n" + (task.CanStop ? T("You can stop this task and send it again.") : T("Only you can stop it, in {0}.", task.AppName)),
                     Delivery.Active => T("Correction received: {0}", change.Text),
                     Delivery.NewTurn => T("Correction sent as a new message: {0}", change.Text),
                     Delivery.Unconfirmed => T("Not certain whether the correction arrived: {0}", change.Text),
