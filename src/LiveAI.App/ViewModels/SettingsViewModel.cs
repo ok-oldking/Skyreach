@@ -66,6 +66,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             RefreshVoiceStatus();
             UpdatePromptStatus();
         };
+        _levelTimer.Tick += (_, _) => ShowMicLevel();
         Load();
     }
 
@@ -167,6 +168,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         HotkeyProactive = S.HotkeyProactive;
         HotkeyFreeMic = S.HotkeyFreeMic;
         FreeMicHeadphones = S.FreeMicHeadphones;
+        FreeMicMinLevel = S.FreeMicMinLevel;
         DeveloperMode = S.DeveloperMode;
         IsElevated = _host.Platform.Desktop.IsElevated;
         LoadPrompt();
@@ -317,6 +319,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     public void Detach()
     {
         CodexVoices.SetActive(false);
+        SetRecordingPageOpen(false);
         _host.SpeechDownload.Changed -= OnSpeechDownloadChanged;
         _host.KokoroDownload.Changed -= OnKokoroDownloadChanged;
         _host.Voice.Completed -= OnVoiceCompleted;
@@ -415,6 +418,35 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private bool _freeMicHeadphones;
     partial void OnHotkeyFreeMicChanged(string value) => Save(s => s.HotkeyFreeMic = value);
     partial void OnFreeMicHeadphonesChanged(bool value) => Save(s => s.FreeMicHeadphones = value);
+
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(FreeMicMinLevelText))] private double _freeMicMinLevel = LevelGate.Off;
+    public string FreeMicMinLevelText => FreeMicMinLevel <= LevelGate.Off ? T("Off") : $"{FreeMicMinLevel:F0} dB";
+    partial void OnFreeMicMinLevelChanged(double value)
+    {
+        Save(s => s.FreeMicMinLevel = (int)Math.Round(value));
+        ShowMicLevel();
+    }
+
+    private readonly DispatcherTimer _levelTimer = new() { Interval = TimeSpan.FromMilliseconds(80) };
+    /// <summary>How loud the microphone is now, on the scale of <see cref="FreeMicMinLevel"/>.</summary>
+    [ObservableProperty] private double _micLevel = LevelGate.Off;
+    [ObservableProperty] private bool _micLevelPasses;
+    [ObservableProperty] private bool _micLevelUnknown = true;
+
+    public void SetRecordingPageOpen(bool open)
+    {
+        _levelTimer.IsEnabled = open;
+        if (open) ShowMicLevel();
+    }
+
+    private void ShowMicLevel()
+    {
+        var level = _host.FreeMic.Level;
+        MicLevelUnknown = double.IsNaN(level);
+        MicLevel = MicLevelUnknown ? LevelGate.Off : Math.Clamp(level, LevelGate.Off, LevelGate.Highest);
+        MicLevelPasses = !MicLevelUnknown && level >= FreeMicMinLevel;
+    }
+
     [ObservableProperty] private bool _developerMode;
     partial void OnDeveloperModeChanged(bool value) => Save(s => s.DeveloperMode = value);
     partial void OnHotkeyProactiveChanged(string value) => Save(s => s.HotkeyProactive = value);

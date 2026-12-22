@@ -353,6 +353,21 @@
                 <CheckBox IsChecked="{Binding FreeMicHeadphones}" Content="{l:Tr 'I use headphones'}" />
                 <TextBlock Classes="caption" TextWrapping="Wrap" Margin="28,0,0,0"
                            Text="{l:Tr 'If Windows cannot remove the sound of your speakers from the microphone, free mic waits while anything plays. Select this to keep it listening.'}" />
+                <Grid ColumnDefinitions="140,*,64" RowDefinitions="Auto,Auto" Margin="0,8,0,0">
+                  <TextBlock Classes="label" Text="{l:Tr 'Minimum voice level'}" />
+                  <Slider Grid.Column="1" AutomationProperties.Name="{l:Tr 'Minimum voice level'}" Minimum="-60" Maximum="-10"
+                          TickFrequency="1" IsSnapToTickEnabled="True" SmallChange="1" LargeChange="5" Value="{Binding FreeMicMinLevel}" />
+                  <TextBlock Grid.Column="2" Text="{Binding FreeMicMinLevelText}" VerticalAlignment="Center" HorizontalAlignment="Right" />
+                  <TextBlock Grid.Row="1" Classes="label" Text="{l:Tr 'Your level now'}" />
+                  <ProgressBar Grid.Row="1" Grid.Column="1" AutomationProperties.Name="{l:Tr 'Your level now'}" Height="6" VerticalAlignment="Center"
+                               Minimum="-60" Maximum="-10" Value="{Binding MicLevel}" />
+                  <TextBlock Grid.Row="1" Grid.Column="2" Text="{l:Tr 'Heard'}" IsVisible="{Binding MicLevelPasses}"
+                             VerticalAlignment="Center" HorizontalAlignment="Right" />
+                </Grid>
+                <TextBlock Classes="caption" TextWrapping="Wrap" IsVisible="{Binding MicLevelUnknown}"
+                           Text="{l:Tr 'Turn on free mic to see your level.'}" />
+                <TextBlock Classes="caption" TextWrapping="Wrap"
+                           Text="{l:Tr 'Free mic ignores quieter sound, such as people farther away. Speak normally and set this a little below your level. Holding a key to talk always records.'}" />
               </StackPanel>
             </Border>
             <Border Classes="card" IsVisible="{Binding UseSherpaInput}">

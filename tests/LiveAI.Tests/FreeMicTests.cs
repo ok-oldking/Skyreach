@@ -59,9 +59,9 @@ public class FreeMicTests
         }
 
         // In uneven blocks, as a device delivers them.
-        public void Play(double seconds, bool speech)
+        public void Play(double seconds, bool speech, float volume = 0.3f)
         {
-            var samples = Enumerable.Range(0, (int)(seconds * 16_000)).Select(i => speech ? 0.3f * MathF.Sin(0.15f * i) : 0).ToArray();
+            var samples = Enumerable.Range(0, (int)(seconds * 16_000)).Select(i => speech ? volume * MathF.Sin(0.15f * i) : 0).ToArray();
             foreach (var block in samples.Chunk(seconds > 10 ? 7777 : 777)) _send(block);
         }
 
@@ -108,6 +108,51 @@ public class FreeMicTests
         test.Play(0.3, true);
         test.Play(2, false);
         await test.ExpectAsync("possible 2", "ended 2", "accepted 2");
+    }
+
+    [Fact]
+    public async Task SoundBelowTheMinimumLevelIsIgnoredUntilTheUserSpeaks()
+    {
+        using var test = new Session(new Device());
+        var minimum = -18;
+        test.Mic.MinLevel = () => minimum;
+        Assert.True(double.IsNaN(test.Mic.Level));
+        await test.StartAsync();
+        // About -21 dB, which the detector takes for speech.
+        test.Play(2, true, 0.12f);
+        test.Play(2, false);
+        // A loud click must not let quiet speech through.
+        test.Play(0.05, true);
+        test.Play(2, true, 0.12f);
+        test.Play(2, false);
+        // About -13 dB. The quieter end of the sentence still belongs to it.
+        test.Play(1, true);
+        test.Play(2, true, 0.12f);
+        test.Play(2, false);
+        await test.ExpectAsync("possible 1", "confirmed 1", "ended 1", "accepted 1");
+        test.ExpectNothing();
+
+        // A change applies without restarting the microphone.
+        minimum = LevelGate.Off;
+        test.Play(1, true, 0.12f);
+        await test.ExpectAsync("possible 2", "confirmed 2");
+        for (var i = 0; i < 100 && !(test.Mic.Level is > -23 and < -20); i++) await Task.Delay(20);
+        Assert.InRange(test.Mic.Level, -23, -20);
+        test.Mic.Stop();
+        Assert.True(double.IsNaN(test.Mic.Level));
+    }
+
+    [Theory]
+    [InlineData(-60, -60)]
+    [InlineData(-10, -10)]
+    [InlineData(-61, -50)]
+    [InlineData(0, -50)]
+    public void TheMinimumLevelStaysInRange(int saved, int used)
+    {
+        Assert.Equal(-50, new LiveAI.Core.Configuration.AppSettings().FreeMicMinLevel);
+        var settings = new LiveAI.Core.Configuration.AppSettings { FreeMicMinLevel = saved };
+        settings.Normalize();
+        Assert.Equal(used, settings.FreeMicMinLevel);
     }
 
     [Fact]

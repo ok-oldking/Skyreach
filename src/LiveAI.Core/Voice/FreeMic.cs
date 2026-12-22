@@ -118,6 +118,34 @@ public sealed class SpeechTurns
     }
 }
 
+/// <summary>Drops sound below the voice level that the user chose, such as other people farther away.</summary>
+public sealed class LevelGate
+{
+    /// <summary>The lowest choice, in dB below the loudest possible sound. It lets everything through.</summary>
+    public const int Off = -60;
+    public const int Highest = -10;
+    /// <summary>Below normal speech at a desk, and above the faint background of a quiet room.</summary>
+    public const int Default = -50;
+    // Words get quieter toward the end of a sentence.
+    private const double Trailing = 6;
+    // Speech has short gaps between syllables. Few enough frames that a click still ends before it counts as speech.
+    private readonly double[] _recent = [double.NegativeInfinity, double.NegativeInfinity, double.NegativeInfinity];
+    private int _next;
+
+    /// <summary>The loudest of the last few frames, in dB.</summary>
+    public double Level => _recent.Max();
+
+    public void Add(float[] frame)
+    {
+        var sum = 0.0;
+        foreach (var sample in frame) sum += sample * sample;
+        _recent[_next] = 10 * Math.Log10(sum / frame.Length);
+        _next = (_next + 1) % _recent.Length;
+    }
+
+    public bool Passes(int minimum, bool speaking) => minimum <= Off || Level >= (speaking ? minimum - Trailing : minimum);
+}
+
 /// <summary>Something the user said, ready to send as audio or as text.</summary>
 /// <param name="CutOff">The speech reached the limit of a minute, so its end is missing.</param>
 public sealed record Utterance(int Id, string Text, byte[]? OggOpus, bool CutOff = false);
@@ -165,6 +193,13 @@ public sealed class FreeMic : IDisposable
     /// <summary>What LiveAI has been saying aloud, to recognize its own words.</summary>
     public Func<string>? OwnSpeech { get; set; }
 
+    /// <summary>The quietest sound that counts as speech, in dB. Read for every frame, so a change applies at once.</summary>
+    public Func<int>? MinLevel { get; set; }
+
+    /// <summary>How loud the microphone is right now, in dB, or NaN while it is not listening.</summary>
+    public double Level { get => Volatile.Read(ref _level); private set => Volatile.Write(ref _level, value); }
+    private double _level = double.NaN;
+
     public void Start(FreeMicOptions options)
     {
         CancellationTokenSource run;
@@ -183,6 +218,7 @@ public sealed class FreeMic : IDisposable
         {
             _run?.Cancel();
             _run = null;
+            Level = double.NaN;
         }
     }
 
@@ -214,6 +250,7 @@ public sealed class FreeMic : IDisposable
         catch (Exception error)
         {
             Log.Error("Free mic stopped", error);
+            Raise(() => Level = double.NaN);
             Raise(() => Failed?.Invoke(error is IOException ? error.Message : $"Could not start the microphone: {error.Message}"));
         }
         finally
@@ -227,6 +264,7 @@ public sealed class FreeMic : IDisposable
         bool gated, Action<Action> raise, CancellationToken cancel)
     {
         var turns = new SpeechTurns();
+        var gate = new LevelGate();
         var id = 0;
         var paused = false;
         var lastSound = 0L;
@@ -245,7 +283,7 @@ public sealed class FreeMic : IDisposable
                     turns.Reset();
                     detector.Reset();
                     filled = 0;
-                    raise(() => Paused?.Invoke(wait));
+                    raise(() => { Level = double.NaN; Paused?.Invoke(wait); });
                 }
                 if (paused) continue;
             }
@@ -256,7 +294,11 @@ public sealed class FreeMic : IDisposable
                 offset += count;
                 filled += count;
                 if (filled < frame.Length) break;
-                var (stage, audio) = turns.Add(frame, detector.IsSpeech(frame));
+                gate.Add(frame);
+                raise(() => Level = gate.Level);
+                // The detector follows the sound over time, so it has to hear quiet frames too.
+                var speech = detector.IsSpeech(frame) && gate.Passes(MinLevel?.Invoke() ?? LevelGate.Off, turns.Active);
+                var (stage, audio) = turns.Add(frame, speech);
                 frame = new float[SpeechTurns.FrameSize];
                 filled = 0;
                 switch (stage)

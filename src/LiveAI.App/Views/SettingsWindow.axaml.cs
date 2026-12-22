@@ -14,7 +14,9 @@ public partial class SettingsWindow : Window
         DataContext = vm;
         NavList.SelectionChanged += (_, e) =>
         {
-            if (e.Source == NavList) vm.SetReadingPageOpen(NavList.SelectedItem == ReadingPage);
+            if (e.Source != NavList) return;
+            vm.SetReadingPageOpen(NavList.SelectedItem == ReadingPage);
+            vm.SetRecordingPageOpen(NavList.SelectedIndex == RecordingPageIndex);
         };
         foreach (var box in new[] { HoldBox, PlainBox, AddBox, ProactiveBox, FreeMicBox }) box.RecordingChanged += vm.SetRecordingShortcut;
         BrowseAudioCpp.Click += async (_, _) =>
@@ -34,8 +36,10 @@ public partial class SettingsWindow : Window
         Welcome.IsVisible = firstRun;
     }
 
+    private const int RecordingPageIndex = 5;
+
     public void ShowPage(string page) => NavList.SelectedIndex = page switch
     {
-        "shortcuts" => 1, "chat" => 2, "prompts" => 3, "screenshots" => 4, "recording" => 5, "reading" => 6, "pet" => 7, "about" => 8, _ => 0,
+        "shortcuts" => 1, "chat" => 2, "prompts" => 3, "screenshots" => 4, "recording" => RecordingPageIndex, "reading" => 6, "pet" => 7, "about" => 8, _ => 0,
     };
 }

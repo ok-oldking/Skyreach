@@ -148,7 +148,13 @@ that Desktop may be waiting for your approval. A slow command can cause this mes
 
 Windows removes the sound of your default speakers from the microphone, so videos, games and LiveAI's own voice do
 not count as you speaking. If your microphone does not support this, free mic waits while anything plays. Select
-**I use headphones** in **Settings → Recording** to keep it listening. Other people near the microphone are heard:
+**I use headphones** in **Settings → Recording** to keep it listening.
+
+Free mic ignores sound below **Minimum voice level** in **Settings → Recording**. The default of -50 dB only drops faint
+sound. Raise it to ignore people farther away, or move it all the way down to turn it off. While free mic listens, the bar
+below it shows how loud you are: speak normally and set the level a little below that. Hold-to-talk is not affected.
+
+Other people near the microphone can still be heard:
 LiveAI does not recognize who is speaking. In managed chats, Codex can drop speech that was clearly not meant for it
 or makes no sense. LiveAI then hides the message and deletes it from the Codex chat. If it was said during another task,
 Codex cannot delete it alone, so it is only hidden in LiveAI.

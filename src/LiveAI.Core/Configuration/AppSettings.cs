@@ -26,6 +26,8 @@ public sealed class AppSettings
     public string HotkeyFreeMic { get; set; } = "ScrollLock";
     /// <summary>Free mic may listen while sound plays, even when Windows cannot remove the echo.</summary>
     public bool FreeMicHeadphones { get; set; }
+    /// <summary>Free mic ignores quieter sound, in dB. The lowest value hears everything.</summary>
+    public int FreeMicMinLevel { get; set; } = Voice.LevelGate.Default;
     /// <summary>What the user taught LiveAI about proactive hints, kept up to date by Codex during chats.</summary>
     public string ProactiveNotes { get; set; } = "";
     /// <summary>Save what each proactive check saw and answered, with its screenshot, beside the logs.</summary>
@@ -119,6 +121,7 @@ public sealed class AppSettings
         SttModel = Voice.SpeechModels.Migrate(SttModel ?? "");
         if (Voice.SpeechModelSource.All.All(s => s.Key != SttDownloadSource)) SttDownloadSource = "";
         SttInputDevice ??= "";
+        if (FreeMicMinLevel is < Voice.LevelGate.Off or > Voice.LevelGate.Highest) FreeMicMinLevel = d.FreeMicMinLevel;
         if (PlayingBackend == "web") PlayingBackend = "none";
         if (PlayingBackend is not ("codex" or "windows" or "sherpa" or "none" or "audiocpp")) PlayingBackend = d.PlayingBackend;
         WindowsVoiceId ??= "";
