@@ -8,6 +8,7 @@ namespace LiveAI.Core.Chat.Antigravity;
 internal sealed class AntigravityTasks(AntigravityStore store, AntigravityBridge bridge, Func<bool>? runs = null) : IOtherAgent
 {
     internal const string Waits = "Open this chat in Antigravity. It may be waiting for your approval.";
+    internal const string NoAnswer = "Antigravity ended the task without an answer.";
     internal const string Closed = "Antigravity was closed before the task finished.";
     internal static TimeSpan Poll = TimeSpan.FromSeconds(1), GoneAfter = TimeSpan.FromSeconds(20), ArrivesWithin = TimeSpan.FromSeconds(30);
 
@@ -43,6 +44,20 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityBridge
         try { return store.Busy(id) || _turns.TryGetValue(id, out var turn) && turn.CurrentCount == 0; }
         catch (IOException) { return false; }
     }
+
+    public Task<ChatTurn?> LatestAsync(OtherChat chat, CancellationToken token) => ReadAsync<ChatTurn?>(() =>
+    {
+        var busy = store.Busy(chat.Id);
+        var now = store.Latest(chat.Id);
+        if (now.Arrived is not { } step) return null;
+        var problem = Finished(now, busy) ? Problem(now) : _runs() ? busy ? null : NoAnswer : Closed;
+        var running = !Finished(now, busy) && problem == null;
+        return new(Place(step), running, now.Message, now.Answer, problem, running && now.WaitsForUser ? Waits : "");
+    }, null, token);
+
+    private static string Place(long step) => (step - 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
+    private static bool Finished(AntigravityStore.Progress now, bool busy) => now.Ended && (now.Over || !busy);
+    private static string? Problem(AntigravityStore.Progress now) => now.Stopped ? "Stopped" : now.Answer.Length == 0 ? NoAnswer : null;
 
     private static Task<T> ReadAsync<T>(Func<T> read, T missing, CancellationToken token) => Task.Run(() =>
     {
@@ -95,6 +110,13 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityBridge
             return long.TryParse(place, out var before) ? await FollowAsync(chat.Id, before, stop.Token) : new(false, "LiveAI was closed first.", "");
         }
 
+        public async Task<RelayResult> FollowAsync(OtherChat chat, string place, CancellationToken token)
+        {
+            using var stop = CancellationTokenSource.CreateLinkedTokenSource(token, _disposed.Token);
+            return long.TryParse(place, out var before) && owner.Read(s => s.Read(chat.Id, before))?.Arrived != null
+                ? await FollowAsync(chat.Id, before, stop.Token) : new(false, AgentTasks.TurnGone, "");
+        }
+
         private async Task<RelayResult> FollowAsync(string id, long before, CancellationToken token)
         {
             _follows = true;
@@ -105,15 +127,14 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityBridge
                 Note?.Invoke(now?.WaitsForUser == true ? Waits : "");
                 if (now?.Arrived == null && DateTime.UtcNow - started > ArrivesWithin) return new(false, AntigravityBridge.Unsure, "");
                 // Between two steps a turn looks finished for a moment, so ask twice.
-                ended = now?.Ended == true && owner.Read(s => (bool?)s.Busy(id)) == false ? ended + 1 : 0;
-                if (ended >= 2)
-                    return new(true, now!.Stopped ? "Stopped" : now.Answer.Length == 0 ? "Antigravity ended the task without an answer." : null, now.Answer, now.Message);
+                ended = now != null && owner.Read(s => (bool?)s.Busy(id)) is { } busy && Finished(now, busy) ? ended + 1 : 0;
+                if (ended >= 2) return new(true, Problem(now!), now!.Answer, now.Message);
                 if (owner._runs()) gone = DateTime.MaxValue;
                 else if (gone == DateTime.MaxValue) gone = DateTime.UtcNow + GoneAfter;
                 else if (DateTime.UtcNow > gone) return new(now?.Arrived != null, Closed, now?.Answer ?? "", now?.Message ?? "");
                 await Task.Delay(Poll, token);
             }
-            return new(true, "The task took too long.", "");
+            return new(true, AgentTasks.TooLong, "");
         }
 
         public ValueTask DisposeAsync()

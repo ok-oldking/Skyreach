@@ -63,10 +63,12 @@ public sealed class AntigravityTests : IDisposable
     [DllImport("winsqlite3")] private static extern int sqlite3_open(byte[] path, out nint db);
     [DllImport("winsqlite3")] private static extern int sqlite3_exec(nint db, byte[] sql, nint callback, nint value, nint error);
     [DllImport("winsqlite3")] private static extern int sqlite3_close(nint db);
+    [DllImport("winsqlite3")] private static extern int sqlite3_busy_timeout(nint db, int milliseconds);
 
     private static void Execute(string path, string sql)
     {
         Assert.Equal(0, sqlite3_open(Encoding.UTF8.GetBytes(path + "\0"), out var db));
+        sqlite3_busy_timeout(db, 5000); // LiveAI may be reading.
         try { Assert.Equal(0, sqlite3_exec(db, Encoding.UTF8.GetBytes(sql + "\0"), 0, 0, 0)); }
         finally { sqlite3_close(db); }
     }
@@ -270,5 +272,76 @@ public sealed class AntigravityTests : IDisposable
         Assert.Equal("bridge.ps1", JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(Path.Combine(sidecar, "sidecar.json"))).Items("args").Last().GetString());
         await bridge.SwitchAsync(false);
         Assert.False(JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(file)).Prop("sidecars").Prop("liveai").Bool("enabled"));
+    }
+
+    // Following a turn that LiveAI did not start
+
+    private static async Task<JsonElement> Read(AgentTasks tasks, bool follow = true)
+    {
+        var result = await Call(tasks, "read_chat", new { chat = ChatId, follow });
+        Assert.False(result.Error, result.Text);
+        return JsonSerializer.Deserialize<JsonElement>(result.Text);
+    }
+    private void Asks(int index, string text) => Step(ChatId, index, 14, 3, Field(19, Field(2, text)));
+    private void Says(int index, string text) => Step(ChatId, index, 15, 3, Field(20, Field(1, text)));
+
+    [Fact]
+    public async Task FollowsTheRunningTurnWithWhatTheUserAddsToIt()
+    {
+        Asks(4, "Run the tests");
+        Step(ChatId, 5, 132, 9, []);
+        Status(ChatId, "RUNNING");
+        await using var tasks = Tasks();
+        Assert.Equal(AntigravityTasks.Waits, (await Read(tasks, follow: false)).Prop("latest_turn").Str("needs_user"));
+        var first = await Read(tasks);
+        Assert.Equal((true, "Run the tests", AntigravityTasks.Waits), (first.Bool("following"), first.Str("task"), first.Str("needs_user")));
+        Step(ChatId, 5, 132, 2, []);
+        // Typed while it works, so it belongs to the same turn.
+        Asks(6, "Also the slow ones");
+        Assert.Equal(first.Str("id"), (await Read(tasks)).Str("id"));
+        Step(ChatId, 5, 132, 3, []);
+        Says(7, "12 passed.");
+        await Task.Delay(100);
+        Assert.Null(tasks.NextReport()); // Still running.
+        // The next turn starts before LiveAI looks.
+        Asks(8, "Now deploy");
+        var report = await ReportAsync(tasks);
+        Assert.Contains("\"result\": \"12 passed.\"", report.Text);
+        tasks.Reported(report.Id);
+        var next = await Read(tasks);
+        Assert.Equal((false, "Now deploy"), (next.Bool("already_tracked"), next.Str("task")));
+        Assert.Contains("goes on", (await Call(tasks, "stop_task", new { id = next.Str("id") })).Text);
+        // Nothing was ever sent.
+        Assert.False(Directory.Exists(Path.Combine(_config, "sidecars", "liveai")));
+    }
+
+    [Theory]
+    [InlineData(3, "completed", "Done")]
+    [InlineData(6, "stopped", "Done")]
+    [InlineData(12, "stopped", "Done")]
+    public async Task AnEndedTurnIsAnsweredAtOnce(int lastState, string state, string text)
+    {
+        Asks(4, "Run the tests");
+        Says(5, text);
+        if (lastState != 3) Step(ChatId, 6, 132, lastState, []);
+        await using var tasks = Tasks();
+        var answer = await Read(tasks);
+        Assert.Equal((false, state, text), (answer.Bool("following"), answer.Str("state"), answer.Str("result")));
+        Assert.Null(tasks.NextReport());
+    }
+
+    [Fact]
+    public async Task AFollowedTurnIsFoundAgainAfterARestart()
+    {
+        Asks(4, "Run the tests");
+        Status(ChatId, "RUNNING");
+        await using (var before = Tasks()) Assert.True((await Read(before)).Bool("following"));
+        Says(5, "12 passed.");
+        Status(ChatId, "IDLE");
+        await using var after = Tasks();
+        after.Start();
+        var report = await ReportAsync(after);
+        Assert.Contains("12 passed.", report.Text);
+        Assert.Contains("\"task\": \"Run the tests\"", report.Text);
     }
 }

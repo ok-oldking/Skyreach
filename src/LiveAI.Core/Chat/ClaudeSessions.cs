@@ -12,7 +12,10 @@ internal sealed record ClaudeSession(string Id, string Title, ChatProject Projec
 }
 
 /// <summary>A chat that a Claude Code process has open.</summary>
-internal sealed record ClaudeLive(string Status, string Pipe);
+internal sealed record ClaudeLive(string Status, string Pipe)
+{
+    public bool Idle => Status is "idle" or "stopped";
+}
 
 /// <summary>Read-only view of local Claude Code transcripts. Desktop uses a different ID in its sidebar.</summary>
 internal sealed class ClaudeSessions(string config, IReadOnlyList<string> desktopRoots, PromptHistory? prompts = null)
@@ -181,7 +184,7 @@ internal sealed class ClaudeSessions(string config, IReadOnlyList<string> deskto
         }
     }
 
-    private static string VisibleText(JsonElement row)
+    internal static string VisibleText(JsonElement row)
     {
         if (row.Bool("isMeta") || row.Bool("isCompactSummary")) return "";
         var content = row.Prop("message").Prop("content");

@@ -37,7 +37,11 @@ public sealed class ClaudeTasksTests : IDisposable
 
     public void Dispose() => _root.Delete(recursive: true);
 
-    private void Write(object row) => File.AppendAllText(_file, JsonSerializer.Serialize(row) + "\n");
+    private void Write(object row)
+    {
+        // The stand-in for Claude writes on another thread.
+        lock (_runs) File.AppendAllText(_file, JsonSerializer.Serialize(row) + "\n");
+    }
     private void Says(string text, string stop = "end_turn") => Write(new
     {
         type = "assistant", uuid = Guid.NewGuid().ToString(), parentUuid = "1", sessionId = ChatId,
@@ -238,5 +242,120 @@ public sealed class ClaudeTasksTests : IDisposable
         Assert.Contains("deny", ClaudeCli.Answer(Ask("Bash"), false, "", "").Line);
         var arguments = ClaudeCli.WorkCommand("claude.exe", _folder, ChatId, "bypassPermissions", null).ArgumentList;
         Assert.Equal("auto", arguments[arguments.IndexOf("--permission-mode") + 1]);
+    }
+
+    // Following a turn that LiveAI did not start
+
+    private void Asks(string text, string uuid) => Write(new
+    {
+        type = "user", uuid, sessionId = ChatId, origin = new { kind = "human" }, message = new { role = "user", content = text }
+    });
+    private void Result(string text) => Write(new
+    {
+        type = "user", uuid = Guid.NewGuid().ToString(), sessionId = ChatId, message = new { role = "user", content = new[] { new { type = "tool_result", content = text } } }
+    });
+    private static async Task<JsonElement> Read(AgentTasks tasks, bool follow = true)
+    {
+        var result = await Call(tasks, "read_chat", new { chat = ChatId, follow });
+        Assert.False(result.Error, result.Text);
+        return JsonSerializer.Deserialize<JsonElement>(result.Text);
+    }
+
+    [Fact]
+    public async Task FollowsOnlyTheTurnThatIsRunning()
+    {
+        Says("An older answer");
+        Asks("Run the tests", "t1");
+        Says("Running them", "tool_use");
+        Open("waiting");
+        await using var tasks = Tasks();
+        var needs = new List<string>();
+        tasks.NeedsUser += (_, note) => needs.Add(note);
+        var plain = await Read(tasks, follow: false);
+        Assert.Equal(ClaudeTasks.Waits, plain.Prop("latest_turn").Str("needs_user"));
+        var first = await Read(tasks);
+        Assert.Equal((true, "Run the tests", ClaudeTasks.Waits), (first.Bool("following"), first.Str("task"), first.Str("needs_user")));
+        Assert.Equal(first.Str("id"), (await Read(tasks)).Str("id"));
+        Open("busy");
+        await Until(() => Call(tasks, "task_status", new { }).Result.Text.Contains("\"working\""));
+        Open("waiting");
+        await Until(() => needs.Count == 1); // It waits again.
+        Open("busy");
+        Result("[Request interrupted by user] is only text in a file");
+        Says("I started them and wait.");
+        // Claude goes on by itself when its background work reports back.
+        Write(new { type = "user", uuid = "n", sessionId = ChatId, origin = new { kind = "task-notification" }, message = new { role = "user", content = "<task-notification>done</task-notification>" } });
+        await Task.Delay(100);
+        Assert.Null(tasks.NextReport());
+        Says("12 passed.");
+        Asks("Now deploy", "t2");
+        Says("Deployed.");
+        var report = await ReportAsync(tasks);
+        Assert.Contains("\"result\": \"12 passed.\"", report.Text);
+        Assert.Contains("\"state\": \"completed\"", report.Text);
+        tasks.Reported(report.Id);
+        Assert.NotEqual(first.Str("id"), (await Read(tasks)).Str("id"));
+        Assert.Empty(_runs);
+        Assert.Empty(_delivered);
+    }
+
+    [Theory]
+    [InlineData("done", "completed", "")]
+    [InlineData("interrupted", "stopped", "Stopped")]
+    [InlineData("closed", "failed", ClaudeTasks.Closed)]
+    [InlineData("quiet", "failed", ClaudeTasks.NoAnswer)]
+    public async Task AnEndedTurnIsAnsweredAtOnce(string end, string state, string problem)
+    {
+        Asks("Run the tests", "t1");
+        Says("Running them", end == "done" ? "end_turn" : "tool_use");
+        if (end == "interrupted") Write(new { type = "user", uuid = "i", sessionId = ChatId, message = new { role = "user", content = new[] { new { type = "text", text = "[Request interrupted by user for tool use]" } } } });
+        if (end != "closed") Open("idle");
+        // A command for Claude Code itself is not a turn.
+        if (end == "done")
+        {
+            Asks("<command-name>/model</command-name>", "c");
+            Asks("<local-command-stdout>Set model</local-command-stdout>", "o");
+        }
+        await using var tasks = Tasks();
+        var answer = await Read(tasks);
+        Assert.Equal((false, state, problem, "Run the tests"), (answer.Bool("following"), answer.Str("state"), answer.Str("problem"), answer.Str("task")));
+        Assert.Null(tasks.NextReport());
+    }
+
+    [Fact]
+    public async Task AFollowedTurnIsFoundAgainAfterARestartAndCanBeLetGo()
+    {
+        Asks("Run the tests", "t1");
+        Open("busy");
+        await using (var before = Tasks()) Assert.True((await Read(before)).Bool("following"));
+        Says("12 passed.");
+        Asks("Now deploy", "t2");
+        await using var after = Tasks();
+        after.Start();
+        var report = await ReportAsync(after);
+        Assert.Contains("12 passed.", report.Text);
+        Assert.Contains("asked you to follow", report.Text);
+        after.Reported(report.Id);
+        var next = await Read(after);
+        Assert.Contains("goes on", (await Call(after, "stop_task", new { id = next.Str("id") })).Text);
+        Says("Deployed.");
+        Open("idle");
+        await Task.Delay(150);
+        Assert.Null(after.NextReport());
+        Assert.Empty(_runs);
+        Assert.Empty(_delivered);
+    }
+
+    [Fact]
+    public async Task ATaskThatLiveAISentToClaudeIsNotFollowedTwice()
+    {
+        Open("busy");
+        await using var tasks = Tasks();
+        var id = (await Call(tasks, "send_task", new { chat = ChatId, message = "Fix it" })).Text.Split(' ')[1];
+        await Until(() => _delivered.Count == 1);
+        Says("Answer to an earlier question");
+        Deliver();
+        var followed = await Read(tasks);
+        Assert.Equal((id, true), (followed.Str("id"), followed.Bool("already_tracked")));
     }
 }

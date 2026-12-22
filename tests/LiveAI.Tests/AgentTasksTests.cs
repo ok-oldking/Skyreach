@@ -39,14 +39,14 @@ public sealed class AgentTasksTests : IDisposable
         public readonly List<object> Projects = [new { id = "p1", name = "WoW bot", roots = new[] { new { path = folder } }, updatedAt = Days(1) }];
         public volatile string? ClientId, Sent;
         public volatile string Status = "inProgress";
-        public volatile bool Picked = true;
+        public volatile bool Picked = true, Ended;
         public string Answer = "All tests pass.";
         public event Action<string, JsonElement>? Notified { add { } remove { } }
         public JsonElement? Called(string method) => Calls.Where(c => c.Method == method).Select(c => (JsonElement?)c.Params).LastOrDefault();
 
         private object Turn() => new
         {
-            id = "turn-" + ClientId, status = Status, completedAt = Status == "completed" ? 1_800_000_000 : (long?)null,
+            id = "turn-" + ClientId, status = Status, completedAt = Ended || Status == "completed" ? 1_800_000_000 : (long?)null,
             items = new object[]
             {
                 new { type = "userMessage", id = "u", clientId = ClientId, content = new[] { new { type = "text", text = Sent } } },
@@ -91,7 +91,7 @@ public sealed class AgentTasksTests : IDisposable
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
-    private AgentTasks Tasks(Codex codex) => new(_ => Task.FromResult<ICodexAppServer>(codex), _state);
+    private AgentTasks Tasks(Codex codex, Func<string, bool?>? open = null) => new(_ => Task.FromResult<ICodexAppServer>(codex), _state) { IsOpen = open };
     private static Task<ToolResult> Call(AgentTasks tasks, string tool, object args, bool maySend = true) => tasks.CallAsync(tool, Json(args), maySend, default);
 
     private static async Task<AgentReport> ReportAsync(AgentTasks tasks)
@@ -291,5 +291,144 @@ public sealed class AgentTasksTests : IDisposable
         host.Agents = null;
         Assert.True((await Send("d")).Bool("isError"));
         Assert.DoesNotContain((await Rpc("tools/list", new { })).Items("tools"), t => t.Str("name") == "send_task");
+    }
+
+    // Following a turn that LiveAI did not start
+
+    private static JsonElement Parse(ToolResult result)
+    {
+        Assert.False(result.Error, result.Text);
+        return JsonSerializer.Deserialize<JsonElement>(result.Text);
+    }
+    private static readonly string[] Reading = ["thread/read", "thread/list", "thread/turns/list", "thread/items/list", "project/list"];
+    private static Codex Working(string folder) => new(folder) { ClientId = "from-desktop", Sent = "Fix the login page" };
+
+    [Fact]
+    public async Task ReadingAChatTracksNothingAndFollowingReportsItsTurnOnce()
+    {
+        var codex = Working(_wow);
+        await using var tasks = Tasks(codex);
+        var read = Parse(await Call(tasks, "read_chat", new { chat = ChatId }, maySend: false));
+        Assert.Equal("working", read.Prop("latest_turn").Str("state"));
+        Assert.Empty(Parse(await Call(tasks, "task_status", new { })).Items("tasks"));
+
+        Assert.True((await Call(tasks, "read_chat", new { chat = ChatId, follow = true }, maySend: false)).Error);
+        var first = Parse(await Call(tasks, "read_chat", new { chat = ChatId, follow = true }));
+        Assert.True(first.Bool("following"));
+        Assert.False(first.Bool("already_tracked"));
+        Assert.Equal("Fix the login page", first.Str("task"));
+        var again = Parse(await Call(tasks, "read_chat", new { chat = ChatId, follow = true }));
+        Assert.True(again.Bool("already_tracked"));
+        Assert.Equal(first.Str("id"), again.Str("id"));
+        var task = Assert.Single(Parse(await Call(tasks, "task_status", new { })).Items("tasks"));
+        Assert.Equal(("working", false), (task.Str("state"), task.Bool("sent_by_liveai")));
+        Assert.Equal(first.Str("id"), Parse(await Call(tasks, "read_chat", new { chat = ChatId })).Prop("latest_turn").Str("tracked_as"));
+        Assert.False(tasks.OwnsRunningTask);
+
+        codex.Status = "completed";
+        var report = await ReportAsync(tasks);
+        Assert.Contains("asked you to follow", report.Text);
+        Assert.Contains("\"state\": \"completed\"", report.Text);
+        Assert.Contains("\"result\": \"All tests pass.\"", report.Text);
+        tasks.Reported(report.Id);
+        Assert.Null(tasks.NextReport());
+        Assert.All(codex.Calls, c => Assert.Contains(c.Method, Reading));
+    }
+
+    [Theory]
+    [InlineData("completed", false, null, "completed")]
+    [InlineData("interrupted", true, null, "stopped")]
+    [InlineData("failed", true, null, "failed")]
+    [InlineData("interrupted", false, false, "failed")] // Its app was closed, and Codex never finishes the turn.
+    public async Task ATurnThatHasEndedIsAnsweredAtOnce(string status, bool ended, bool? open, string state)
+    {
+        var codex = Working(_wow);
+        (codex.Status, codex.Ended) = (status, ended);
+        await using var tasks = Tasks(codex, open == null ? null : _ => open);
+        var answer = Parse(await Call(tasks, "read_chat", new { chat = ChatId, follow = true }));
+        Assert.False(answer.Bool("following"));
+        Assert.Equal((state, "All tests pass."), (answer.Str("state"), answer.Str("result")));
+        Assert.Equal(open == false, answer.Str("problem") == AgentTasks.AppClosed);
+        Assert.Empty(Parse(await Call(tasks, "task_status", new { })).Items("tasks"));
+        Assert.Null(tasks.NextReport());
+    }
+
+    [Fact]
+    public async Task StopFollowingLeavesTheWorkAlone()
+    {
+        var codex = Working(_wow);
+        await using var tasks = Tasks(codex);
+        var id = Parse(await Call(tasks, "read_chat", new { chat = ChatId, follow = true })).Str("id");
+        Assert.Contains("goes on", (await Call(tasks, "stop_task", new { id })).Text);
+        for (var until = DateTime.UtcNow + Timeout; !(await Call(tasks, "task_status", new { })).Text.Contains("no longer followed") && DateTime.UtcNow < until;) await Task.Delay(10);
+        Assert.Contains("no longer followed", (await Call(tasks, "task_status", new { })).Text);
+        Assert.DoesNotContain("from-desktop", File.ReadAllText(Path.Combine(_state, "agent-tasks.json")));
+        var next = Parse(await Call(tasks, "read_chat", new { chat = ChatId, follow = true }));
+        Assert.NotEqual(id, next.Str("id"));
+        codex.Status = "completed";
+        Assert.Equal(next.Str("id"), (await ReportAsync(tasks)).Id);
+        Assert.All(codex.Calls, c => Assert.Contains(c.Method, Reading));
+    }
+
+    [Fact]
+    public async Task FollowingSurvivesARestart()
+    {
+        var codex = Working(_wow);
+        await using (var before = Tasks(codex)) await Call(before, "read_chat", new { chat = ChatId, follow = true });
+        Assert.DoesNotContain("login", File.ReadAllText(Path.Combine(_state, "agent-tasks.json")));
+        await using var after = Tasks(codex);
+        after.Start();
+        Assert.True(Parse(await Call(after, "read_chat", new { chat = ChatId, follow = true })).Bool("already_tracked"));
+        codex.Status = "completed";
+        var report = await ReportAsync(after);
+        Assert.Contains("asked you to follow", report.Text);
+        Assert.Contains("Fix the login page", report.Text);
+        Assert.All(codex.Calls, c => Assert.Contains(c.Method, Reading));
+    }
+
+    [Fact]
+    public async Task ATaskThatLiveAISentIsNotFollowedTwice()
+    {
+        var codex = new Codex(_wow);
+        await using var tasks = Tasks(codex);
+        var id = (await Call(tasks, "send_task", new { chat = ChatId, message = "Fix it" })).Text.Split(' ')[1];
+        while (codex.Sent == null) await Task.Delay(10);
+        var followed = Parse(await Call(tasks, "read_chat", new { chat = ChatId, follow = true }));
+        Assert.Equal((id, true), (followed.Str("id"), followed.Bool("already_tracked")));
+        // The answer is given here before the report. It must not come twice.
+        codex.Status = "completed";
+        Assert.False(Parse(await Call(tasks, "read_chat", new { chat = ChatId, follow = true })).Bool("following"));
+        await Task.Delay(1500);
+        Assert.Null(tasks.NextReport());
+    }
+
+    [Fact]
+    public async Task ATurnWhoseAppIsClosedDoesNotCountAsDone()
+    {
+        var before = CodexAppServerBackend.GoneAfter;
+        CodexAppServerBackend.GoneAfter = TimeSpan.FromMilliseconds(100);
+        try
+        {
+            var codex = Working(_wow);
+            var open = true;
+            await using var tasks = Tasks(codex, _ => open);
+            await Call(tasks, "read_chat", new { chat = ChatId, follow = true });
+            open = false;
+            var report = await ReportAsync(tasks);
+            Assert.Contains("\"state\": \"failed\"", report.Text);
+            Assert.Contains(AgentTasks.AppClosed, report.Text);
+        }
+        finally { CodexAppServerBackend.GoneAfter = before; }
+    }
+
+    [Fact]
+    public void CodexsLockTellsWhetherAnAppHasTheChatOpen()
+    {
+        Assert.Null(CodexThreads.IsLocked(Path.Combine(_state, "none"), "x"));
+        Assert.False(CodexThreads.IsLocked(_state, "x"));
+        using var file = new FileStream(Path.Combine(_state, "x.lock"), FileMode.Create, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete);
+        Assert.False(CodexThreads.IsLocked(_state, "x"));
+        file.Lock(0, long.MaxValue);
+        Assert.True(CodexThreads.IsLocked(_state, "x"));
     }
 }

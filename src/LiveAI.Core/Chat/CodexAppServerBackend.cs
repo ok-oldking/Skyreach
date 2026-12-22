@@ -242,6 +242,35 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, IAg
         return new(turn.Sent, turn.Error, turn.DesktopReply);
     }
 
+    /// <summary>Tells whether an app has the chat open. Null if that is unknown. Without it, every unfinished turn counts as running.</summary>
+    internal Func<string, bool?>? IsOpen { get; init; }
+    internal static TimeSpan GoneAfter = TimeSpan.FromSeconds(20);
+
+    /// <summary>Only read along until a turn that someone else started has ended.</summary>
+    internal async Task<RelayResult> FollowAsync(string threadId, string turnId, CancellationToken token)
+    {
+        var turn = (await ReadTurnsAsync(threadId, token, "summary", throughId: turnId)).FirstOrDefault(t => t.Str("id") == turnId);
+        return turn.ValueKind == JsonValueKind.Object ? await ReadAlongAsync(threadId, turn, CodexThreads.Asked(turn), token) : new(false, AgentTasks.TurnGone, "");
+    }
+
+    private async Task<RelayResult> ReadAlongAsync(string threadId, JsonElement turn, string message, CancellationToken token)
+    {
+        _quiet = new QuietTask(value => Notice?.Invoke(value));
+        try
+        {
+            var followed = await FollowTurnAsync(threadId, turn, token);
+            // Codex saves the message a moment after the turn starts.
+            if (message.Length == 0)
+                message = CodexThreads.Asked((await ReadTurnsAsync(threadId, token, "summary", throughId: turn.Str("id"))).FirstOrDefault(t => t.Str("id") == turn.Str("id")));
+            return new(true, followed.Error, followed.DesktopReply, message);
+        }
+        finally
+        {
+            _quiet?.Clear();
+            _quiet = null;
+        }
+    }
+
     /// <summary>Find a message sent before LiveAI was restarted and wait for its answer.</summary>
     internal async Task<RelayResult> RejoinAsync(string threadId, string clientId, bool ranHere, CancellationToken token)
     {
@@ -252,8 +281,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, IAg
             var message = CodexThreads.UserText(turn.Items("items").First(i => i.Str("clientId") == clientId));
             // Codex keeps showing a task as running when its app server was closed.
             if (ranHere && CodexThreads.IsRunning(turn)) return new(true, AgentTasks.ClosedEarly, "", message);
-            var followed = await FollowTurnAsync(threadId, turn, token);
-            return new(true, followed.Error, followed.DesktopReply, message);
+            return await ReadAlongAsync(threadId, turn, message, token);
         }
         var queued = (await CallAsync("thread/queue/list", new { threadId }, token)).Items("data")
             .FirstOrDefault(s => s.Str("clientUserMessageId") == clientId);
@@ -830,7 +858,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, IAg
             var giveUp = DateTime.UtcNow + ReplyLimit;
             while (true)
             {
-                if (DateTime.UtcNow >= giveUp) return new TurnResult(true, "The Codex reply timed out.");
+                if (DateTime.UtcNow >= giveUp) return new TurnResult(true, TimedOut);
                 var turns = await ReadTurnsAsync(threadId, token, throughId: before);
                 var latest = turns.FirstOrDefault();
                 if (latest.Str("id").Length > 0 && latest.Str("id") != before)
@@ -891,6 +919,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, IAg
         }
     }
 
+    internal const string TimedOut = "The Codex reply timed out.";
     internal const string MayNeedApproval = "Codex Desktop may be waiting for your approval. Check the chat there.";
     private QuietTask? _quiet;
 
@@ -1111,7 +1140,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, IAg
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
         {
             _ownTurn = null;
-            return new TurnResult(true, "The Codex reply timed out.");
+            return new TurnResult(true, TimedOut);
         }
         return new TurnResult(true, Unavailable);
     }
@@ -1151,6 +1180,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, IAg
         var preview = "";
         var said = "";
         var deadline = DateTime.UtcNow + ReplyLimit;
+        var gone = DateTime.MaxValue;
         _following = true;
         while (true)
         {
@@ -1196,8 +1226,13 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, IAg
                 var answer = CodexThreads.ReplyParts(messages, includeProgress: false).LastOrDefault();
                 return new TurnResult(true, CodexThreads.TurnError(turn), answer ?? "");
             }
+            // Codex never finishes a turn whose app was closed. The app may only be restarting.
+            if (IsOpen?.Invoke(threadId) != false) gone = DateTime.MaxValue;
+            else if (gone == DateTime.MaxValue) gone = DateTime.UtcNow + GoneAfter;
+            else if (DateTime.UtcNow > gone)
+                return new TurnResult(true, AgentTasks.AppClosed, CodexThreads.ReplyParts(messages, includeProgress: false).LastOrDefault() ?? "");
             _quiet?.Look($"{turnId}/{(useItems ? lastItem : turn.Items("items").Count())}");
-            if (DateTime.UtcNow >= deadline) return new TurnResult(true, "The Codex reply timed out.");
+            if (DateTime.UtcNow >= deadline) return new TurnResult(true, TimedOut);
             await Task.Delay(useItems ? PollInterval : PollInterval * 2, token);
             var recent = await ReadTurnsAsync(threadId, token, useItems ? "notLoaded" : "full", throughId: turnId);
             turn = recent.FirstOrDefault(t => t.Str("id") == turnId, turn);
@@ -1368,6 +1403,35 @@ internal static class CodexThreads
                     HasAudio(item) == hasAudio && UserText(item).ReplaceLineEndings("\n") == expected))
                 return turn;
         return null;
+    }
+
+    /// <summary>What the user asked for in this turn.</summary>
+    public static string Asked(JsonElement turn) =>
+        turn.Items("items").FirstOrDefault(i => i.Str("type") == "userMessage") is { ValueKind: JsonValueKind.Object } first ? UserText(first) : "";
+
+    /// <summary>
+    /// Whether an app has this chat open. Codex locks a file for as long as it does, and LiveAI only looks at the lock.
+    /// Null if this Codex keeps no such files.
+    /// </summary>
+    public static bool? IsOpen(string threadId)
+    {
+        var home = Environment.GetEnvironmentVariable("CODEX_HOME");
+        if (string.IsNullOrWhiteSpace(home)) home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex");
+        return IsLocked(Path.Combine(home, "thread-writer-locks"), threadId);
+    }
+
+    internal static bool? IsLocked(string folder, string threadId)
+    {
+        if (!Directory.Exists(folder)) return null;
+        try
+        {
+            using var file = new FileStream(Path.Combine(folder, threadId + ".lock"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1);
+            file.ReadByte();
+            return false;
+        }
+        catch (FileNotFoundException) { return false; }
+        catch (IOException error) when ((error.HResult & 0xFFFF) == 33) { return true; }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return null; }
     }
 
     /// <summary>

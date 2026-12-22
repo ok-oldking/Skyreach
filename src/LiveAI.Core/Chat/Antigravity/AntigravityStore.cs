@@ -8,11 +8,12 @@ internal sealed class AntigravityStore(string root)
 {
     public const string App = "antigravity";
     // Step types and states in Antigravity's database.
-    private const int UserInput = 14, Response = 15;
-    private const int Pending = 1, Running = 2, Cancelled = 6, Generating = 8, Waiting = 9, Queued = 11, Interrupted = 12;
+    private const int UserInput = 14, Response = 15, Failure = 17;
+    private const int Pending = 1, Running = 2, Done = 3, Cancelled = 6, Generating = 8, Waiting = 9, Queued = 11, Interrupted = 12;
 
     /// <param name="Arrived">The step with the message, or null.</param>
-    internal sealed record Progress(long? Arrived, bool Ended, bool Stopped, bool WaitsForUser, string Answer, string Message);
+    /// <param name="Over">The next turn has started, so this one changes no more.</param>
+    internal sealed record Progress(long? Arrived, bool Ended, bool Stopped, bool WaitsForUser, string Answer, string Message, bool Over = false);
 
     public static AntigravityStore Local() => new(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gemini"));
 
@@ -47,7 +48,8 @@ internal sealed class AntigravityStore(string root)
             .Where(c => Guid.TryParse(c.Id, out _) && !Archived(c.Id))
             .Select(c => new OtherChat(App, c.Id, ClaudeSessions.Preview(c.Title.Length > 0 ? c.Title : c.Preview),
                 ReadJson(c.Folders).Items().Select(u => Folder(u.GetString() ?? "")).FirstOrDefault(f => f.Length > 0) ?? "",
-                DateTimeOffset.TryParse(c.Time, System.Globalization.CultureInfo.InvariantCulture, out var time) ? time.UtcDateTime : DateTime.MinValue))
+                DateTimeOffset.TryParse(c.Time, System.Globalization.CultureInfo.InvariantCulture, out var time) && time.Year > 1
+                    ? time.UtcDateTime : DateTime.UtcNow)) // A new conversation has no time yet.
             .Where(c => c.Folder.Length > 0).OrderByDescending(c => c.Active).ToList();
     }
 
@@ -82,19 +84,40 @@ internal sealed class AntigravityStore(string root)
     /// <summary>The number of the last step, or -1.</summary>
     public long LastStep(string id) => SystemSqlite.Query(Conversation(id), "select coalesce(max(idx), -1) from steps", row => row.Number(0))[0];
 
+    private sealed record Step(long Index, long Type, long State, string Text);
+
+    private static List<Step> Steps(string path, long after) => SystemSqlite.Query(path,
+        "select idx, step_type, status, step_payload from steps where idx > ? order by idx", row => new Step(row.Number(0), row.Number(1), row.Number(2),
+            row.Number(1) switch { UserInput => Text(row.Bytes(3), 19, 2), Response => Text(row.Bytes(3), 20, 1), _ => "" }), after);
+
+    /// <summary>A message typed while Antigravity works joins that turn. One after its answer starts the next.</summary>
+    private static bool Starts(List<Step> steps, int at) => steps[at].Type == UserInput && (at == 0
+        || steps[at - 1] is { Type: Response, State: Done, Text.Length: > 0 } or { Type: Failure } or { State: Cancelled or Interrupted });
+
+    private static Progress Turn(List<Step> steps, int at)
+    {
+        if (at < 0) return new(null, false, false, false, "", "");
+        var end = at + 1;
+        while (end < steps.Count && !Starts(steps, end)) end++;
+        var turn = steps[(at + 1)..end];
+        var active = turn.Any(s => s.State is Pending or Running or Generating or Waiting or Queued);
+        return new(steps[at].Index, turn.Count > 0 && !active, turn.LastOrDefault()?.State is Cancelled or Interrupted, turn.Any(s => s.State == Waiting),
+            turn.LastOrDefault(s => s is { Type: Response, Text.Length: > 0 })?.Text ?? "", steps[at].Text, end < steps.Count);
+    }
+
     /// <summary>What became of the first message after a step.</summary>
     public Progress Read(string id, long after)
     {
-        var steps = SystemSqlite.Query(Conversation(id), "select idx, step_type, status, step_payload from steps where idx > ? order by idx",
-            row => (Index: row.Number(0), Type: row.Number(1), State: row.Number(2), Payload: row.Number(1) is UserInput or Response ? row.Bytes(3) : []), after);
-        var at = steps.FindIndex(s => s.Type == UserInput);
-        if (at < 0) return new(null, false, false, false, "", "");
-        // A message that the user typed later starts another turn.
-        var turn = steps.Skip(at + 1).TakeWhile(s => s.Type != UserInput).ToList();
-        var answer = turn.Where(s => s.Type == Response).Select(s => Text(s.Payload, 20, 1)).LastOrDefault(t => t.Length > 0) ?? "";
-        var active = turn.Any(s => s.State is Pending or Running or Generating or Waiting or Queued);
-        return new(steps[at].Index, turn.Count > 0 && !active, turn.LastOrDefault().State is Cancelled or Interrupted,
-            turn.Any(s => s.State == Waiting), answer, Text(steps[at].Payload, 19, 2));
+        var steps = Steps(Conversation(id), after);
+        return Turn(steps, steps.FindIndex(s => s.Type == UserInput));
+    }
+
+    public Progress Latest(string id)
+    {
+        var steps = Steps(Conversation(id), -1);
+        var at = steps.Count - 1;
+        while (at >= 0 && !Starts(steps, at)) at--;
+        return Turn(steps, at);
     }
 
     public IReadOnlyList<ChatMessage> History(string id)

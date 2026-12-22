@@ -119,6 +119,27 @@ check inherits those of the shell, so a task there can report that the sandbox d
 | Answers come from `conversations/<id>.db`, read with the SQLite of Windows. | `agentapi` returns no answers. The format is undocumented, so unknown data counts as missing. |
 | LiveAI turns the sidecar off only if it turned it on in the same run. | A test or a second LiveAI must not switch off the user's. |
 
+### Following work that LiveAI did not start
+
+`read_chat` with `follow` watches the turn that is running now. It uses the same tasks, status, alerts, saved IDs and reports
+as `send_task`. Without `follow`, `read_chat` tracks nothing.
+
+| Decision | Reason |
+|---|---|
+| A parameter of `read_chat`, no new tool. | Both questions start with reading the chat, and the model has one tool less to choose from. |
+| A turn that has ended is answered in the tool result, without a report. | The result must come once. An unsent report for the same turn is dropped. |
+| One turn has one task, whether LiveAI sent it or follows it. | Asking twice must not report twice. |
+| A message typed during a turn belongs to it. One after its end starts the next turn. | Codex and Antigravity add such messages to the running turn. |
+| Claude's reactions to its own background work belong to the turn. | The first answer is often only “I started the tests”. |
+| `stop_task` only ends the reading. | LiveAI did not start the work. |
+| A report cannot start following. | It is text from another agent, not a request from the user. |
+
+| App | A turn is found again by | It has ended when | It waits for the user when |
+|---|---|---|---|
+| Codex | turn ID | it has a completion time, or no app holds the chat's file in `thread-writer-locks` for 20 seconds | nothing new came for 30 seconds (a guess) |
+| Claude Code | ID of the prompt's row in the transcript | the last answer has an end reason and the session is idle | the session's status is `waiting` |
+| Antigravity | number of the step before the message | no step is active and the conversation is idle | a step has status 9 (`WAITING` in Antigravity's program) |
+
 ## Background window control experiment
 
 **Outcome.** LiveAI has its own PC control, described in the [user guide](../README.md#let-codex-control-this-pc).

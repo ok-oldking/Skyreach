@@ -298,11 +298,19 @@ chat that fits decides, and a new chat uses the app that the project used last.
 3. **Report.** You can keep chatting. When the task ends, LiveAI brings the result to the open chat, once you are not
    talking and no reply is in progress.
 
-Up to five tasks run at once. Ask how they are going, or ask to stop one. New projects go beside your other projects
+**Work you started yourself.** Ask “How is the website chat doing?” and LiveAI only reads the chat. Say “Check on it and tell
+me when it finishes” and LiveAI follows what is running there now and brings you the result once. It sends nothing to that
+chat. If the work has already ended, you get the result at once. What you ask in that chat afterwards is not followed. Tell
+LiveAI to stop following, and the work goes on without it. LiveAI also goes on following after a restart. A result says
+whether the work was completed, stopped or failed, for example because its app was closed.
+
+Up to five tasks run at once, and LiveAI follows up to five more chats. Ask how they are going, or ask to stop one. New projects go beside your other projects
 unless you name another folder.
 
 - Each chat keeps its own permissions, and LiveAI never approves anything for it. If Codex Desktop has the chat open, it
-  runs the task and asks you there. LiveAI tells you when such a task may be waiting. A task that LiveAI runs itself
+  runs the task and asks you there. LiveAI tells you when such a task may be waiting. Claude Code and Antigravity
+  say so themselves. Codex does not, so LiveAI assumes it after 30 seconds without progress, which a long command can also
+  cause. A task that LiveAI runs itself
   cannot ask, so an action that needs you is refused.
 - **Claude Code.** LiveAI continues a closed chat itself. If the chat is open in Claude, it gets the message there and
   LiveAI reads the answer. A chat that skips permission checks takes no such messages while it is open, and LiveAI runs

@@ -22,9 +22,20 @@ internal interface IOtherRelay : IAgentRelay
     Task<RelayResult> StartAsync(string folder, string title, string task, string message, CancellationToken token);
     /// <summary>Find a task sent before LiveAI was restarted and wait for its answer.</summary>
     Task<RelayResult> RejoinAsync(OtherChat chat, string task, string place, bool ranHere, CancellationToken token);
+    /// <summary>Only read along until a turn that someone else started has ended. Ending this leaves the turn alone.</summary>
+    Task<RelayResult> FollowAsync(OtherChat chat, string place, CancellationToken token);
 }
 
 internal sealed record OtherChat(string App, string Id, string Title, string Folder, DateTime Active);
+
+/// <summary>
+/// The latest turn of a chat: what the user asked for last, with everything typed while the agent was still working on it.
+/// </summary>
+/// <param name="Place">Finds the turn again, also after a restart.</param>
+/// <param name="Problem">Why it ended without a proper answer, or null.</param>
+/// <param name="Note">What the user may have to do in the app, or "".</param>
+/// <param name="Sent">The IDs of LiveAI's own messages in it.</param>
+internal sealed record ChatTurn(string Place, bool Running, string Message, string Answer, string? Problem = null, string Note = "", string Sent = "");
 
 /// <summary>A coding agent besides Codex whose chats are kept on this PC.</summary>
 internal interface IOtherAgent
@@ -37,6 +48,8 @@ internal interface IOtherAgent
     Task<List<OtherChat>> ChatsAsync(CancellationToken token);
     Task<IReadOnlyList<ChatMessage>> HistoryAsync(OtherChat chat, CancellationToken token);
     bool Busy(string id);
+    /// <summary>Null without any turn.</summary>
+    Task<ChatTurn?> LatestAsync(OtherChat chat, CancellationToken token);
     IOtherRelay NewRelay();
     /// <summary>The user turned tasks in other chats on or off.</summary>
     void Allow(bool allowed) { }
