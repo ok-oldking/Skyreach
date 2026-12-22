@@ -60,7 +60,7 @@ public sealed class SpeechTurns
     private const double PauseGrowsFrom = 5, PauseGrowsUntil = 25;
     // A cough must not keep LiveAI's voice low for that long.
     private static readonly int NoiseEndFrames = Frames(0.8);
-    internal static readonly int LongestFrames = Frames(60);
+    internal static readonly int LongestFrames = Frames(180);
 
     /// <summary>How much silence ends an utterance with this much speech. The silence itself does not count as speech.</summary>
     internal static double PauseAfter(double speechSeconds) =>
@@ -153,7 +153,7 @@ public sealed class LevelGate
 }
 
 /// <summary>Something the user said, ready to send as audio or as text.</summary>
-/// <param name="CutOff">The speech reached the limit of a minute, so its end is missing.</param>
+/// <param name="CutOff">The speech reached the limit of three minutes, so its end is missing.</param>
 /// <param name="Unchecked">The local check failed and this could be LiveAI's own voice, so only the user may send it.</param>
 public sealed record Utterance(int Id, string Text, byte[]? OggOpus, bool CutOff = false, bool Unchecked = false);
 

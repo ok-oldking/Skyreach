@@ -206,13 +206,18 @@ public class FreeMicTests
     }
 
     [Fact]
-    public async Task AMinuteOfSpeechIsMarkedAsCutOff()
+    public async Task ThreeMinutesOfSpeechAreMarkedAsCutOff()
     {
         using var test = new Session(new Device());
         await test.StartAsync(model: "m");
-        test.Play(59, true);
+        // A minute and a half goes on: no stop at the old one-minute limit.
+        test.Play(90, true);
+        await test.ExpectAsync("possible 1", "confirmed 1");
+        test.ExpectNothing();
+        test.Play(89, true);
+        test.ExpectNothing();
         test.Play(1.1, true);
-        await test.ExpectAsync("possible 1", "confirmed 1", "ended 1", "accepted 1 cut");
+        await test.ExpectAsync("ended 1", "accepted 1 cut");
     }
 
     [Theory]

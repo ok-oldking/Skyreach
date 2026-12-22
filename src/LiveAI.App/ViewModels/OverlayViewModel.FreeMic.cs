@@ -275,7 +275,7 @@ public sealed partial class OverlayViewModel
         if (said.CutOff)
         {
             // Half a question is not sent, but it is not thrown away either.
-            StopFreeMic("Free mic stopped after a minute of speech. Check the message, then send it.");
+            StopFreeMic("Free mic stopped after three minutes of speech. Check the message, then send it.");
             if (said.OggOpus != null) _ = KeepRecordingAsync(said.OggOpus);
             else ComposerText = (ComposerText + " " + said.Text).Trim();
             return;
@@ -309,7 +309,7 @@ public sealed partial class OverlayViewModel
             var both = await Task.Run(() => VoiceCaption.Join(waiting, audio));
             if (Session?.Id != session) return;
             if (PendingAudio != waiting) continue; // Sent or removed meanwhile.
-            if (both == null) ShowError("Could not keep the last minute of speech, because another recording is waiting to be sent.", 8_000);
+            if (both == null) ShowError("Could not keep the last three minutes of speech, because another recording is waiting to be sent.", 8_000);
             else PendingAudio = both;
             return;
         }

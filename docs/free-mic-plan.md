@@ -20,7 +20,7 @@ Built, with these differences from the plan below:
   Mic waits while the default output plays and for 500 ms afterwards.
 - So there is no similarity check against the PC's output. The transcript check
   against LiveAI's own words remains.
-- After 60 seconds of speech Free Mic turns off and keeps the recording as a draft.
+- After 180 seconds of speech Free Mic turns off and keeps the recording as a draft.
 - The buffer before speech is 500 ms, because the detector reacts late.
 - A message ends after 1.5 s of silence instead of 800 ms, so a pause to think does
   not cut it.
