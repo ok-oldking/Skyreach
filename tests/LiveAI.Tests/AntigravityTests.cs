@@ -55,7 +55,14 @@ public sealed class AntigravityTests : IDisposable
     public void Dispose()
     {
         _done.Cancel();
-        _root.Delete(recursive: true);
+        // A task that was still followed can be reading the database for a moment longer.
+        for (var i = 0; ; i++)
+            try
+            {
+                _root.Delete(recursive: true);
+                return;
+            }
+            catch (IOException) when (i < 40) { Thread.Sleep(50); }
     }
 
     private static string Link(string folder) => new Uri(folder).AbsoluteUri.Replace("file:///C:", "file:///c%3A").Replace("file:///E:", "file:///e%3A");
