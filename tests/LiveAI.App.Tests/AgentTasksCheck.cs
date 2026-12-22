@@ -365,7 +365,7 @@ public class AgentTasksCheck(Xunit.Abstractions.ITestOutputHelper log)
         }
     }
 
-    /// <summary>A new Claude Code chat, the same chat resumed, and then open in another process while it works.</summary>
+    /// <summary>A new Claude Code chat, the same chat resumed, and then open in another process while it works and while it is idle.</summary>
     [SkippableFact]
     public async Task ClaudeChatsTakeTasksWhetherOpenOrClosed()
     {
@@ -404,6 +404,9 @@ public class AgentTasksCheck(Xunit.Abstractions.ITestOutputHelper log)
             await Task.Delay(3000, timeout.Token);
             var answer = await Run(r => r.SendAsync(session!, "aaaa0002", "“测试”：把暗号倒过来写，只回复结果。The code word is still PINE.", timeout.Token));
             Assert.Contains("ENIP", answer);
+            // It stays open there without work.
+            while (claude.Busy(chat)) await Task.Delay(100, timeout.Token);
+            Assert.Contains("PINE", await Run(r => r.SendAsync(session!, "aaaa0003", "Reply only with the code word as it was first.", timeout.Token)));
         }
         finally
         {

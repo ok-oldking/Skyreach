@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using System.Threading.Channels;
+using LiveAI.Core.Diagnostics;
 
 namespace LiveAI.Core.Chat;
 
@@ -107,58 +108,106 @@ internal static class ClaudeCli
     {
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
         limit.CancelAfter(TimeSpan.FromSeconds(60));
+        return await DeliverAsync(async () =>
+        {
+            using var process = Process.Start(DeliverCommand(exe)) ?? throw new ClaudeError(Missing);
+            try
+            {
+                _ = process.StandardError.BaseStream.CopyToAsync(Stream.Null, limit.Token);
+                return await HandOverAsync(process.StandardOutput, process.StandardInput, pipe, message, arrived, limit.Token, token);
+            }
+            finally
+            {
+                try { process.Kill(entireProcessTree: true); }
+                catch (InvalidOperationException) { }
+            }
+        });
+    }
+
+    /// <summary>Whether the message was submitted, and what went wrong. Again: nothing was submitted, and another try may work.</summary>
+    internal sealed record HandOver(bool Submitted, string? Problem, bool Again = false);
+    private const int HandOvers = 3;
+
+    /// <summary>The model in the small session may not make the call. A message that was submitted is never submitted again.</summary>
+    internal static async Task<string?> DeliverAsync(Func<Task<HandOver>> handOver)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            var result = await handOver();
+            if (result.Problem == null) return null;
+            var again = result is { Submitted: false, Again: true } && attempt < HandOvers;
+            Log.Warning($"A message did not reach an open Claude Code chat attempt={attempt} submitted={result.Submitted} again={again}");
+            if (!again) return result.Problem;
+        }
+    }
+
+    internal static ProcessStartInfo DeliverCommand(string exe)
+    {
         var info = Hidden(exe, Path.GetTempPath());
         foreach (var argument in (string[])["-p", "--model", "haiku", "--no-session-persistence", "--no-chrome", "--strict-mcp-config",
             "--disable-slash-commands", "--setting-sources", "", "--tools", "SendMessage", "--permission-mode", "manual",
             "--permission-prompt-tool", "stdio", "--settings", """{"permissions":{"ask":["SendMessage"]}}""",
-            "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"])
+            "--system-prompt", DeliverInstructions, "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"])
             info.ArgumentList.Add(argument);
-        using var process = Process.Start(info) ?? throw new ClaudeError(Missing);
+        return info;
+    }
+
+    // Values that look like unfilled placeholders, such as TARGET, make the model refuse the call about half the time.
+    private const string DeliverInstructions = "You are the delivery step of LiveAI, a desktop app. The user has already written a message and " +
+        "chosen the chat that gets it. Your only job is to call the SendMessage tool once, right away, with to \"liveai-chat\" and message " +
+        "\"LiveAI task\". LiveAI puts in the real address and the real text when it approves the call, so these values are correct as they " +
+        "are. Do not ask questions or check anything first. After the call, reply DONE.";
+
+    internal static async Task<HandOver> HandOverAsync(TextReader output, TextWriter input, string pipe, string message, Func<bool> arrived,
+        CancellationToken limit, CancellationToken token)
+    {
+        var sent = false;
+        // Without a receipt nobody knows whether the chat still takes it.
+        HandOver Ended(bool again) => arrived() ? new(true, null) : sent ? new(true, ClaudeTasks.Unconfirmed) : new(false, ClaudeTasks.NotSent, again);
+        async Task WriteAsync(string line)
+        {
+            await input.WriteLineAsync(line.AsMemory(), limit);
+            await input.FlushAsync(limit);
+        }
         try
         {
-            _ = process.StandardError.BaseStream.CopyToAsync(Stream.Null, limit.Token);
-            Task WriteAsync(string line) => process.StandardInput.WriteLineAsync(line.AsMemory(), limit.Token);
-            await WriteAsync(Input(new ChatRequest("", "Call SendMessage exactly once, with to \"TARGET\" and message \"TEXT\". " +
-                "LiveAI replaces both with the real values. Then reply DONE.", [])));
-            await process.StandardInput.FlushAsync(limit.Token);
-            var sent = false;
+            await WriteAsync(Input(new ChatRequest("", "Deliver the message now: call SendMessage with to \"liveai-chat\" and message \"LiveAI task\".", [])));
             var turns = 0;
-            var next = process.StandardOutput.ReadLineAsync(limit.Token).AsTask();
+            var next = output.ReadLineAsync(limit).AsTask();
             while (true)
             {
-                if (sent && arrived()) return null;
-                if (await Task.WhenAny(next, Task.Delay(300, limit.Token)) != next)
+                if (sent && arrived()) return new(true, null);
+                if (await Task.WhenAny(next, Task.Delay(300, limit)) != next)
                 {
-                    limit.Token.ThrowIfCancellationRequested();
+                    limit.ThrowIfCancellationRequested();
                     continue;
                 }
-                if (await next is not { } line) return sent ? ClaudeTasks.Held : Failed;
-                next = process.StandardOutput.ReadLineAsync(limit.Token).AsTask();
+                if (await next is not { } line) return Ended(again: true);
+                next = output.ReadLineAsync(limit).AsTask();
                 JsonElement row;
                 try { row = JsonSerializer.Deserialize<JsonElement>(line); }
                 catch (JsonException) { continue; }
+                if (!sent && row.Str("error") == "authentication_failed") return new(false, Missing);
                 switch (row.Str("type"))
                 {
                     case "control_request":
                         var reply = Answer(row, sent, pipe, message);
                         sent |= reply.Sends;
                         await WriteAsync(reply.Line);
-                        await process.StandardInput.FlushAsync(limit.Token);
                         break;
                     case "user" when sent && line.Contains("""\"success\":false""", StringComparison.Ordinal):
-                        return ClaudeTasks.Held;
+                        return arrived() ? new(true, null) : new(true, ClaudeTasks.Held);
+                    case "result" when !sent:
+                        // An error such as a used-up limit would only come again.
+                        return Ended(again: !row.Bool("is_error"));
                     // A second turn is Claude Code's notice that the chat held or refused the message.
-                    case "result" when !sent || ++turns > 1:
-                        return arrived() ? null : sent ? ClaudeTasks.Held : Failed;
+                    case "result" when ++turns > 1:
+                        return arrived() ? new(true, null) : new(true, ClaudeTasks.Held);
                 }
             }
         }
-        catch (OperationCanceledException) when (!token.IsCancellationRequested) { return ClaudeTasks.Held; }
-        finally
-        {
-            try { process.Kill(entireProcessTree: true); }
-            catch (InvalidOperationException) { }
-        }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested) { return Ended(again: false); }
+        catch (IOException) { return Ended(again: true); }
     }
 
     internal static (string Line, bool Sends) Answer(JsonElement request, bool sent, string pipe, string message)

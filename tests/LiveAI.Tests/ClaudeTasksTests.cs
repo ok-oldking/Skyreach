@@ -35,6 +35,7 @@ public sealed class ClaudeTasksTests : IDisposable
             new { type = "user", uuid = "1", sessionId = ScriptId, cwd = _folder, entrypoint = "sdk-cli", message = new { role = "user", content = "Batch job" } }) + "\n");
     }
 
+    private string _problem = ClaudeTasks.Held;
     public void Dispose() => _root.Delete(recursive: true);
 
     private void Write(object row)
@@ -71,7 +72,7 @@ public sealed class ClaudeTasksTests : IDisposable
         (_, pipe, message, _, _) =>
         {
             _delivered.Add((pipe, message));
-            if (!_arrives) return Task.FromResult<string?>(ClaudeTasks.Held);
+            if (!_arrives) return Task.FromResult<string?>(_problem);
             Write(new { type = "queue-operation", operation = "enqueue", content = message });
             return Task.FromResult<string?>(null);
         }));
@@ -292,6 +293,58 @@ public sealed class ClaudeTasksTests : IDisposable
         Assert.Contains("deny", ClaudeCli.Answer(Ask("Bash"), false, "", "").Line);
         var arguments = ClaudeCli.WorkCommand("claude.exe", _folder, ChatId, "bypassPermissions", null).ArgumentList;
         Assert.Equal("auto", arguments[arguments.IndexOf("--permission-mode") + 1]);
+    }
+
+    private const string AsksToSend = """{"type":"control_request","request_id":"r","request":{"subtype":"can_use_tool","tool_name":"SendMessage"}}""",
+        Ends = """{"type":"result","subtype":"success","result":"I sent nothing."}""";
+
+    [Theory]
+    [InlineData(new[] { Ends }, false, false, ClaudeTasks.NotSent, true)] // The model did not make the call.
+    [InlineData(new string[0], false, false, ClaudeTasks.NotSent, true)]
+    [InlineData(new[] { """{"type":"result","is_error":true}""" }, false, false, ClaudeTasks.NotSent, false)]
+    [InlineData(new[] { """{"type":"assistant","error":"authentication_failed"}""" }, false, false, ClaudeCli.Missing, false)]
+    [InlineData(new[] { AsksToSend }, true, true, null, false)]
+    [InlineData(new[] { AsksToSend }, false, true, ClaudeTasks.Unconfirmed, false)]
+    [InlineData(new[] { AsksToSend, """{"type":"user","text":"{\"success\":false}"}""" }, false, true, ClaudeTasks.Held, false)]
+    [InlineData(new[] { AsksToSend, Ends, Ends }, false, true, ClaudeTasks.Held, false)]
+    public async Task ADeliveryTellsWhetherTheMessageWasSubmittedAndArrived(string[] output, bool arrives, bool submitted, string? problem, bool again)
+    {
+        var input = new StringWriter();
+        bool Submitted() => input.ToString().Contains("Fix it");
+        var result = await ClaudeCli.HandOverAsync(new StringReader(string.Join('\n', output)), input, "pipe", "Fix it", () => arrives && Submitted(), default, default);
+        Assert.Equal(new(submitted, problem, again), result);
+        Assert.Equal(submitted, Submitted());
+    }
+
+    [Fact]
+    public async Task OnlyAMessageThatWasNotSubmittedIsTriedAgain()
+    {
+        async Task<(string?, int)> Deliver(params ClaudeCli.HandOver[] results)
+        {
+            var tries = 0;
+            var problem = await ClaudeCli.DeliverAsync(() => Task.FromResult(results[Math.Min(tries++, results.Length - 1)]));
+            return (problem, tries);
+        }
+        var declined = new ClaudeCli.HandOver(false, ClaudeTasks.NotSent, true);
+        Assert.Equal((null, 2), await Deliver(declined, new(true, null)));
+        Assert.Equal((ClaudeTasks.NotSent, 3), await Deliver(declined));
+        Assert.Equal((ClaudeTasks.Unconfirmed, 1), await Deliver(new ClaudeCli.HandOver(true, ClaudeTasks.Unconfirmed)));
+        Assert.Equal((ClaudeTasks.Held, 2), await Deliver(declined, new(true, ClaudeTasks.Held)));
+    }
+
+    [Theory]
+    [InlineData(ClaudeTasks.NotSent, true)]
+    [InlineData(ClaudeTasks.Held, true)]
+    [InlineData(ClaudeTasks.Unconfirmed, false)]
+    public async Task AReportSaysNotDeliveredOnlyWhenThatIsCertain(string problem, bool certain)
+    {
+        Open("idle");
+        (_arrives, _problem) = (false, problem);
+        await using var tasks = Tasks();
+        await Call(tasks, "send_task", new { chat = ChatId, message = "Fix it" });
+        var report = (await ReportAsync(tasks)).Text;
+        Assert.Contains(problem, report);
+        Assert.Equal(certain, report.Contains("The message was not delivered."));
     }
 
     // Following a turn that LiveAI did not start

@@ -39,6 +39,8 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
     internal delegate Task<string?> Deliver(string exe, string pipe, string message, Func<bool> arrived, CancellationToken token);
 
     internal const string Held = "Claude Code did not pass on the message. The chat may skip permission checks, and then it takes no messages from other apps. Close it in Claude and send the task again, or paste the task there.";
+    internal const string NotSent = "LiveAI could not hand it to Claude Code. The chat got nothing, so you can send the task again.";
+    internal const string Unconfirmed = "Claude Code took the message, but it did not show up in the chat. Look into the chat before you send the task again. A chat that skips permission checks takes no messages from other apps while it is open.";
     internal const string Waits = "Open this chat in Claude. It may be waiting for your approval.";
     internal const string Closed = "The chat was closed in Claude before the task finished.";
     internal const string NoAnswer = "Claude Code ended this without a final answer.";
@@ -153,7 +155,7 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
                         var problem = await owner._deliver(Exe(), live.Pipe, Mark(message, task), () => reader.Read().Arrived, token);
                         if (reader.Read().Arrived) return await FollowAsync(session, reader, token);
                         // It was closed meanwhile, so it can be resumed.
-                        if (owner.Sessions.Live(session.Id) != null) return new(false, problem ?? Held, "");
+                        if (owner.Sessions.Live(session.Id) != null) return new(problem == Unconfirmed, problem ?? Held, "");
                     }
                     await Task.Delay(Poll, token);
                 }
@@ -203,7 +205,7 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
             try { await delivery.WaitAsync(DeliversWithin, token); }
             catch (TimeoutException) { return Steered.Unsure; }
             catch (OperationCanceledException) { return Steered.Unsure; }
-            return reader.Read().Arrived ? Steered.Yes : await delivery == ClaudeCli.Failed ? Steered.No : Steered.Unsure;
+            return reader.Read().Arrived ? Steered.Yes : await delivery is NotSent or ClaudeCli.Missing ? Steered.No : Steered.Unsure;
         }
 
         private async Task<RelayResult> FollowAsync(ClaudeSession session, ClaudeFollower reader, CancellationToken token)
