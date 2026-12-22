@@ -624,6 +624,9 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, IAg
     private readonly ConcurrentQueue<ChatRequest> _steered = new();
     private const string SteeredEvent = "liveai/steered";
     internal static TimeSpan SteerWait = TimeSpan.FromSeconds(3);
+    internal const string HeardKey = "liveai_heard";
+    // This Codex refuses messages with extra context. Versions that do not know it at all ignore it.
+    private bool _refusesContext;
 
     /// <summary>
     /// Add a message to the task that is running instead of stopping it. False when that is not possible:
@@ -658,10 +661,21 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, IAg
             if (_attached is { } host) (host.CanIgnore, host.IsReport) = (request.FreeMic, false);
             try
             {
-                await CallAsync("turn/steer", new
+                var message = new Dictionary<string, object>
                 {
-                    threadId = own.ThreadId, expectedTurnId = own.TurnId, clientUserMessageId = Guid.NewGuid().ToString(), input
-                });
+                    ["threadId"] = own.ThreadId, ["expectedTurnId"] = own.TurnId, ["clientUserMessageId"] = Guid.NewGuid().ToString(), ["input"] = input
+                };
+                var heard = request.Heard is { Length: > 0 } && !_refusesContext;
+                if (heard) message["additionalContext"] = new Dictionary<string, object> { [HeardKey] = new { kind = "untrusted", name = HeardKey, value = request.Heard } };
+                try { await CallAsync("turn/steer", message); }
+                // Only an answer from Codex proves that it did not take the message. Anything else could send it twice.
+                catch (CodexAppServerException error) when (heard && error.Refused)
+                {
+                    message.Remove("additionalContext");
+                    await CallAsync("turn/steer", message);
+                    _refusesContext = true;
+                    Log.Warning("This Codex takes no extra context with a message, so it is sent without.");
+                }
             }
             catch (CodexAppServerException error)
             {

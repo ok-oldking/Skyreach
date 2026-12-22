@@ -690,6 +690,53 @@ public class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) : IClass
         Assert.Equal(1, host.Platform.Audio.Volume);
     });
 
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public Task SpeechCarriesWhatTheUserHeardWhenTheyBeganToSpeak(bool freeMic, bool otherChat) => Run(async (host, vm, _) =>
+    {
+        host.Settings.PlayingBackend = "codex";
+        host.Settings.SttBackend = "codex";
+        host.ApplyVoiceSettings();
+        var reader = new PacedReader();
+        host.Voice.SetSynthesizer(null, reader);
+        const string text = "The first part is done. Claude has not tested the second part.";
+        host.Voice.ReadCodexLine(text, answer: true);
+        await reader.Reading.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        reader.Progress(text, 30.0 / text.Length);
+        if (otherChat) vm.Session = new ChatSession("other", CodexAppServerBackend.Id);
+        vm.IsReplyPending = true;
+        if (freeMic)
+        {
+            var microphone = await StartFreeMicAsync(host, vm);
+            microphone.Speak(1);
+            await Until(() => !host.Voice.IsPlaying);
+            microphone.Pause();
+        }
+        else
+        {
+            var hotkeys = (Hotkeys)host.Platform.Hotkeys;
+            hotkeys.Press();
+            await Until(() => vm.IsListening);
+            Assert.False(host.Voice.IsPlaying);
+            await Task.Delay(550);
+            hotkeys.Release();
+        }
+        // No task runs in this process, so the message waits here.
+        await Until(() => vm.WaitingMessages.Any());
+        var message = vm.WaitingMessages.Single();
+        Assert.Equal("", message.Text);
+        Assert.NotNull(message.OggOpus);
+        if (otherChat) { Assert.Null(message.Heard); return; }
+        Assert.Contains("The first part is done.", message.Heard);
+        Assert.Contains("\"Claude\"", message.Heard);
+        Assert.DoesNotContain("has not tested", message.Heard);
+        vm.OnResponseFinished(true, "");
+        await Until(() => vm.Prompt.Length > 0);
+        Assert.DoesNotContain("first part", vm.Prompt);
+    });
+
     [Fact]
     public Task FreeMicSendsWithoutAScreenshotWhenNoneIsSelected() => Run(async (host, vm, fixture) =>
     {

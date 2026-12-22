@@ -161,9 +161,9 @@ public sealed partial class OverlayViewModel
     }
 
     /// <summary>Leaves the message box alone. The user can type in it while this is being sent.</summary>
-    internal async Task SendKeepingDraftAsync(string text, byte[]? screenshot = null, byte[]? audio = null, bool freeMic = false)
+    internal async Task SendKeepingDraftAsync(string text, byte[]? screenshot = null, byte[]? audio = null, bool freeMic = false, string? heard = null)
     {
-        await SendAsync(text, fromDictation: true, screenshot ?? [], audio, freeMic, keepDraft: true);
+        await SendAsync(text, fromDictation: true, screenshot ?? [], audio, freeMic, keepDraft: true, heard);
     }
 
     private void OfferChoices(string[] choices)

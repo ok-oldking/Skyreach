@@ -829,6 +829,7 @@ public sealed partial class OverlayViewModel : ObservableObject
 
     private async Task StartDictationAsync(bool sendOnFinish, bool includeScreenshot, TimeSpan initialHeld = default)
     {
+        if (Dictation == DictationPhase.Idle) _dictationHeard = HeardNow();
         StopPlayback(announce: false);
         _sendOnFinish = sendOnFinish;
         _includeScreenshot = includeScreenshot;
@@ -937,6 +938,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         var restart = _dictationHeld;
         var heldFor = DateTime.UtcNow - _pressedAt;
         var pendingScreenshot = _dictationScreenshot;
+        var heard = _dictationHeard;
         ResetDictation();
         if (!success)
         {
@@ -953,7 +955,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         if (audio != null)
         {
             if (wasCancelled || Settings.SttBackend != "codex") SetStatus(T("Dictation cancelled"));
-            else if (_sendOnFinish) _ = SendAsync("", fromDictation: true, pendingScreenshot, audio);
+            else if (_sendOnFinish) _ = SendAsync("", fromDictation: true, pendingScreenshot, audio, heard: heard);
             else
             {
                 SetStatus("");
@@ -974,9 +976,12 @@ public sealed partial class OverlayViewModel : ObservableObject
         }
 
         if (_sendOnFinish && !wasCancelled && effectiveLength >= MinVoiceSendCharacters)
-            _ = SendAsync(recognized, fromDictation: true, pendingScreenshot);
+            _ = SendAsync(recognized, fromDictation: true, pendingScreenshot, heard: heard);
         else AutoHideRequested?.Invoke(6_000);
     }
+
+    // What the user had heard when they pressed the key.
+    private string? _dictationHeard;
 
     private void ResetDictation()
     {
@@ -984,6 +989,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         _dictationTabId = null;
         _startingMicrophone = false;
         _dictationScreenshot = null;
+        _dictationHeard = null;
     }
 
     // ------------------------------------------------------------------
@@ -1075,7 +1081,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         && (HasRecording || !string.IsNullOrWhiteSpace(ComposerText));
 
     private async Task SendAsync(string text, bool fromDictation, byte[]? takenScreenshot = null, byte[]? audio = null,
-        bool freeMic = false, bool keepDraft = false)
+        bool freeMic = false, bool keepDraft = false, string? heard = null)
     {
         text = text.Trim();
         if (Session is not { } tab) { ShowError("Wait for the chat to be ready"); return; }
@@ -1104,7 +1110,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         if (withAdded) pictures.AddRange(_addedPictures);
         if (screenshot is not null) pictures.Add(screenshot);
         if (audio != null && Settings.SttBackend != "codex") return;
-        var request = new ChatRequest(tab.Id, text, pictures, audio, freeMic);
+        var request = new ChatRequest(tab.Id, text, pictures, audio, freeMic) { Heard = heard };
         ForgetAddedScreenshots();
         if (!fromDictation) PendingAudio = null;
         if (!keepDraft && (!fromDictation || audio == null)) ComposerText = "";
@@ -1180,6 +1186,7 @@ public sealed partial class OverlayViewModel : ObservableObject
 
     // Spoken messages that could not join the running task. They are sent after it instead of stopping it.
     private readonly Queue<ChatRequest> _afterReply = new();
+    internal IEnumerable<ChatRequest> WaitingMessages => _afterReply;
     private sealed record Exchange(int HistoryCount, string Prompt, string? Caption, string? TypedWithAudio, IReadOnlyList<string> Pictures, string Text, string Html,
         bool FreeMic, Exchange? Before);
     // What was on the screen before the last added message, in case Codex ignores that message.

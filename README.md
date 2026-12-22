@@ -132,6 +132,10 @@ LiveAI switches to **No screenshot** instead of sharing a screen. Speak while a 
 then joins the task Codex is working on, without stopping it. If the task cannot take it, because Codex Desktop runs
 it, your message is sent after the reply. Only **Stop** and a typed message end a task.
 
+A message that joins a task also tells Codex which of its own words you had just heard, at most the last two sentences
+and the one you interrupted. So "let him test it" can refer to what was read aloud last. Codex gets them separately from
+your message, and only from the open chat. LiveAI does not write them to its logs.
+
 Quitting LiveAI stops a task that it runs, so LiveAI asks first. Hide it to let the task finish. If a task was
 interrupted while the chat is open in Codex Desktop, Desktop pauses the chat, and LiveAI tells you to click
 **Resume** there.
@@ -455,6 +459,13 @@ them afterwards:
 
 ```powershell
 dotnet test tests/LiveAI.App.Tests --environment LIVEAI_TEST_AGENTS=1 --filter "FullyQualifiedName~AgentTasksCheck"
+```
+
+To check which agent a short spoken message such as "let him test it" reaches, run this. The other agents are simulated.
+`LIVEAI_FOLLOWUP_AUDIO=1` speaks the messages with the Kokoro voice:
+
+```powershell
+dotnet test tests/LiveAI.App.Tests --environment LIVEAI_TEST_FOLLOWUP=1 --filter "FullyQualifiedName~FollowUpCheck"
 ```
 
 For Antigravity, set `LIVEAI_TEST_ANTIGRAVITY` to a folder that is a project in Antigravity, used only for tests, with

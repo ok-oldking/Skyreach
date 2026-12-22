@@ -33,7 +33,7 @@ public sealed partial class OverlayViewModel
     [ObservableProperty] private bool _freeMicHearing;
 
     /// <summary>An utterance from its first sound until it is sent or dropped.</summary>
-    private sealed record FreeTurn(int Id, string Session, Task<byte[]?> Screenshot) { public Utterance? Said { get; set; } }
+    private sealed record FreeTurn(int Id, string Session, Task<byte[]?> Screenshot) { public Utterance? Said { get; set; } public string? Heard { get; init; } }
     private readonly List<FreeTurn> _freeTurns = [];
     // What the microphone is open with, or null while it is closed.
     private FreeMicOptions? _freeOptions;
@@ -192,6 +192,7 @@ public sealed partial class OverlayViewModel
     {
         if (oldValue?.Id == newValue?.Id) return;
         _freeTurns.Clear();
+        _host.Voice.ForgetHeard();
         SyncFreeMic(restart: true);
     }
 
@@ -219,12 +220,16 @@ public sealed partial class OverlayViewModel
         : _freeTurns.Count > 0 ? T("Free mic · sending…")
         : T("Free mic · listening · {0}", ScreenshotSource?.Title ?? T("No screenshot"));
 
+    private string? HeardNow() => _host.Voice.Heard?.Describe(DateTime.UtcNow);
+
     private void OnPossibleSpeech(int id)
     {
         if (Session is not { } session) return;
+        // Taken now, because confirmed speech stops the voice.
+        var heard = HeardNow();
         // The picture shows what the user sees while asking, not after the pause that ends the question.
         var source = HasAddedScreenshots(session.Id) || !SelectedChatAccepts(Capability.ImageUpload) ? null : ScreenshotSource;
-        _freeTurns.Add(new FreeTurn(id, session.Id, source == null ? Task.FromResult<byte[]?>(null) : CaptureForFreeMicAsync(source)));
+        _freeTurns.Add(new FreeTurn(id, session.Id, source == null ? Task.FromResult<byte[]?>(null) : CaptureForFreeMicAsync(source)) { Heard = heard });
         FreeMicHearing = true;
         _host.Platform.Audio.Volume = LoweredVolume;
         PauseObservation();
@@ -329,7 +334,7 @@ public sealed partial class OverlayViewModel
                 // This runs again when the earlier message or hold-to-talk is done.
                 if (FollowUp != null || _stopping || _awaitingSend || IsDictating || _afterReply.Count > 0) return;
                 _freeTurns.Remove(turn);
-                if (turn.Session == Session?.Id) await SendKeepingDraftAsync(said.Text, screenshot, said.OggOpus, freeMic: true);
+                if (turn.Session == Session?.Id) await SendKeepingDraftAsync(said.Text, screenshot, said.OggOpus, freeMic: true, turn.Heard);
             }
         }
         finally

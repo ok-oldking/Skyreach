@@ -68,6 +68,33 @@ public sealed class LocalVoice : IDisposable
 
     public bool IsPlaying { get { lock (_gate) return _session is { Finished: false }; } }
 
+    private HeardSpeech? _heard;
+    /// <summary>What was last heard of a reply in the open chat. Stays after the voice stops. Null when that is not known.</summary>
+    public HeardSpeech? Heard { get { lock (_gate) return _heard; } }
+
+    /// <summary>Another chat is open. A voice that still reads the old one does not count for it.</summary>
+    public void ForgetHeard()
+    {
+        lock (_gate)
+        {
+            _heard = null;
+            for (var session = _session; session != null; session = session.Waiting) session.IsReply = false;
+        }
+    }
+
+    /// <param name="characters">How much of the text was heard, or null if the voice does not report it.</param>
+    private void Hear(Session session, string text, int? characters)
+    {
+        lock (_gate)
+        {
+            if (!session.IsReply || session.Stopped) return;
+            // Older words are no longer the last ones that the user heard.
+            if (characters is not { } count) _heard = null;
+            else if (count > 0 && (_heard is not { } last || last.Source != session || count > last.Characters))
+                _heard = new(session, text, Math.Min(count, text.Length), DateTime.UtcNow);
+        }
+    }
+
     public void SetSynthesizer(ISpeechSynthesizer? server, ICodexReadAloud? desktop = null)
     {
         bool stopped;
@@ -172,7 +199,7 @@ public sealed class LocalVoice : IDisposable
         {
             if (_desktop == null) return false;
             _session?.Stop();
-            _session = new Session(this, null, "", _desktop, readsLines: true);
+            _session = new Session(this, null, "", _desktop, readsLines: true) { IsReply = false };
             _session.AddLine(text, answer: true);
             _session.EndHint();
             return true;
@@ -185,10 +212,15 @@ public sealed class LocalVoice : IDisposable
         lock (_gate)
         {
             if (_server is null) return;
-            if (_session is { Finished: false, IsEarly: false } session) session.Enqueue(message);
+            if (_session is { Finished: false, IsEarly: false } session)
+            {
+                // This line is not part of the text, so positions after it are wrong.
+                session.IsReply = false;
+                session.Enqueue(message);
+            }
             else
             {
-                _session = new Session(this, _server, message, after: LastSpoken());
+                _session = new Session(this, _server, message, after: LastSpoken()) { IsReply = false };
                 _session.Enqueue(message);
                 _session.Close();
             }
@@ -255,6 +287,9 @@ public sealed class LocalVoice : IDisposable
 
         public bool Finished { get; private set; }
         public bool IsEarly { get; }
+        /// <summary>It reads the assistant's words in the open chat, not a hint or a status line. Guarded by the owner's gate.</summary>
+        public bool IsReply { get; set; } = true;
+        public bool Stopped => _cancel.IsCancellationRequested;
         /// <summary>The session that has to end before this one speaks. Guarded by the owner's gate.</summary>
         public Session? Waiting { get; private set; }
         private readonly TaskCompletionSource _ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -374,7 +409,9 @@ public sealed class LocalVoice : IDisposable
             }
             void Progress(string text, double fraction)
             {
-                if (!ct.IsCancellationRequested) _owner.Progress?.Invoke(text, Math.Min(fraction, 0.99));
+                if (ct.IsCancellationRequested) return;
+                _owner.Hear(this, text, double.IsNaN(fraction) ? null : (int)Math.Round(fraction * text.Length));
+                _owner.Progress?.Invoke(text, Math.Min(fraction, 0.99));
             }
 
             string? error;
@@ -477,6 +514,7 @@ public sealed class LocalVoice : IDisposable
                                 {
                                     if (ct.IsCancellationRequested) break;
                                     lock (marks) characters = Math.Max(characters, Heard(playing.PlayedSeconds));
+                                    _owner.Hear(this, _fullText, characters);
                                     _owner.Progress?.Invoke(_fullText, Math.Min(characters / (double)Math.Max(1, _fullText.Length), 0.99));
                                 }
                             }, CancellationToken.None);
@@ -520,7 +558,11 @@ public sealed class LocalVoice : IDisposable
                 }
                 stream?.Dispose();
             }
-            if (result.Success) _owner.Progress?.Invoke(_fullText, 1);
+            if (result.Success)
+            {
+                if (stream != null) _owner.Hear(this, _fullText, _fullText.Length);
+                _owner.Progress?.Invoke(_fullText, 1);
+            }
             Log.Info($"{result.Message} characters={_spokenCharacters}");
             Finish(result.Success, result.Message);
 
@@ -528,7 +570,8 @@ public sealed class LocalVoice : IDisposable
             {
                 var next = marks.FindIndex(m => m.Seconds > played);
                 if (next < 0) // This sentence is still being synthesized, so its length is unknown.
-                    return Math.Min(sentenceEnd, marks[^1].Characters + (int)((played - marks[^1].Seconds) * charactersPerSecond));
+                    // An estimate must not claim its end.
+                    return Math.Min(Math.Max(marks[^1].Characters, sentenceEnd - 1), marks[^1].Characters + (int)((played - marks[^1].Seconds) * charactersPerSecond));
                 var (start, end) = (marks[Math.Max(0, next - 1)], marks[next]);
                 return start.Characters + (int)((end.Characters - start.Characters) * (played - start.Seconds) / (end.Seconds - start.Seconds));
             }

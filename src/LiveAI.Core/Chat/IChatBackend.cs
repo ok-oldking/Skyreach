@@ -6,6 +6,8 @@ public sealed record ChatRequest(string SessionId, string Text, IReadOnlyList<by
 {
     /// <summary>LiveAI sends the result of a task in another chat: see <see cref="AgentReport"/>.</summary>
     public bool Report { get; init; }
+    /// <summary>What the user had just heard when they began to speak: see <see cref="Voice.HeardSpeech"/>. Never part of their message.</summary>
+    public string? Heard { get; init; }
     public string DisplayText => Report ? AgentReport.Visible(Text) : OggOpus == null ? Text : VoicePrompt(Text);
 
     internal static string VoicePrompt(string text, string? transcript = null) =>

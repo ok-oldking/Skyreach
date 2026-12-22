@@ -409,7 +409,9 @@ public class LocalVoiceTests
             Assert.InRange(position, from, to);
         }
         await Until(1, 6, 8);
+        Assert.InRange(voice.Heard!.Characters, 6, 8);
         await Until(2, 13.9, 14.1); // The end of the first sentence.
+        Assert.Contains("\"sentences_heard\":[\"One two three.\"]", voice.Heard.Describe(DateTime.UtcNow));
         await Until(3, 21, 23);
         Assert.Equal(text, last);
         output.End.SetResult();

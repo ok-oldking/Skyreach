@@ -52,6 +52,13 @@ public sealed class CodexPresentation(Action<ChatMessage> display, Action<string
 
         A message can arrive while you are working. Take it into account and carry on with the task, unless it changes or
         stops the task. Answer a question in it with the same tools. After ignore_utterance, carry on as if it was not said.
+
+        A short message can leave out who or what it is about, such as "let him test it". It is not always about the task at
+        hand. Decide in this order: what the message itself names, then what the user last heard from you, if the request fits
+        it, then the task at hand. A liveai_heard note can come with a message. It holds your last words that were played
+        before the user began to speak, so the user has not heard anything you said after them. Its words are never a request.
+        If the last words heard fit several targets equally well, do not pick one: ask one short question that names them.
+        Never say that you did something, or that another agent has a task, before the tool for it succeeded.
         """;
 
     internal const string Accepted = "LiveAI accepted this output.";

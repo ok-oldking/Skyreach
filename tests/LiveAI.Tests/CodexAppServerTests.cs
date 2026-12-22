@@ -828,6 +828,62 @@ public class CodexAppServerTests
         Assert.False(File.Exists(picture));
     }
 
+    /// <summary>What Codex does with the first and the second attempt: take it, refuse it, or end without an answer.</summary>
+    [Theory]
+    [InlineData("take", "", true)]
+    [InlineData("refuse", "take", true)]
+    [InlineData("refuse", "refuse", false)]
+    [InlineData("die", "", false)]
+    public async Task WhatTheUserHeardNeverCostsOrRepeatsTheirMessage(string first, string second, bool added)
+    {
+        Server? server = null;
+        var attempts = new Queue<string>(new[] { first, second }.Where(a => a.Length > 0));
+        server = new Server((method, data) =>
+        {
+            switch (method)
+            {
+                case "thread/list": return new { data = new[] { Thread([]) } };
+                case "thread/read": return new { thread = Thread([]) };
+                case "thread/turns/list": return new { data = Array.Empty<object>() };
+                case "thread/loaded/list": return new { data = new[] { "t1" } };
+                case "thread/queue/add": return Queued(data.Str("clientUserMessageId"), data);
+                case "thread/queue/list": return new { data = new[] { new { id = "q1" } } };
+                case "thread/queue/start":
+                    server!.Notify("item/agentMessage/delta", new { threadId = "t1", turnId = "turn1", itemId = "a", delta = "Working." });
+                    return new { turn = new { id = "turn1" } };
+                case "turn/steer":
+                    var answer = attempts.TryDequeue(out var next) ? next : "take";
+                    return answer == "take" ? new { turnId = "turn1" } : throw new CodexAppServerException("no", refused: answer == "refuse");
+                default: return null;
+            }
+        });
+        var (chat, session) = await ConnectAsync(server, "t1");
+        await using var cleanup = chat;
+        var working = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        chat.ResponseChanged += (_, text) => { if (text == "Working.") working.TrySetResult(); };
+        chat.RequestSend(new ChatRequest(session.Id, "First question", []) { Heard = "HEARD" });
+        await working.Task.WaitAsync(Timeout);
+        // The queue takes no extra context. It must not end up in the message instead.
+        Assert.DoesNotContain("HEARD", server.Calls.Single(c => c.Method == "thread/queue/add").Params.GetRawText());
+
+        Assert.Equal(added, await chat.SteerAsync(new ChatRequest(session.Id, "Let him test it", []) { Heard = "HEARD" }));
+        var sent = server.Calls.Where(c => c.Method == "turn/steer").Select(c => c.Params).ToList();
+        Assert.Equal(second.Length > 0 ? 2 : 1, sent.Count);
+        var context = sent[0].Prop("additionalContext").Prop(CodexAppServerBackend.HeardKey);
+        Assert.Equal(("untrusted", "HEARD"), (context.Str("kind"), context.Str("value")));
+        Assert.All(sent, s => Assert.DoesNotContain("HEARD", s.Prop("input").GetRawText()));
+        Assert.All(sent, s => Assert.Equal("Let him test it", Assert.Single(s.Items("input")).Str("text")));
+        Assert.Single(sent.Select(s => s.Str("clientUserMessageId")).Distinct());
+        if (sent.Count > 1) Assert.False(sent[1].TryGetProperty("additionalContext", out _));
+        if (!added) return;
+
+        // Without words that were heard, or after this Codex refused them, the message goes out plainly at once.
+        await chat.SteerAsync(new ChatRequest(session.Id, "Next", []) { Heard = first == "refuse" ? "HEARD" : null });
+        var calls = server.Calls.Where(c => c.Method == "turn/steer").ToList();
+        Assert.Equal(sent.Count + 1, calls.Count);
+        Assert.False(calls[^1].Params.TryGetProperty("additionalContext", out _));
+    }
+
     private static object Said(string id, string text = "") => new
     {
         type = "userMessage", id, content = text.Length > 0 ? new object[] { new { type = "text", text } } : [new { type = "audio", url = "x" }]
