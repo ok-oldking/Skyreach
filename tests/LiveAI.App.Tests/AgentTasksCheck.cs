@@ -1,5 +1,7 @@
 using System.Diagnostics;
+using System.Text.Json;
 using LiveAI.Core.Chat;
+using LiveAI.Core.Chat.Antigravity;
 using LiveAI.Platform.Windows;
 
 namespace LiveAI.App.Tests;
@@ -58,7 +60,7 @@ public class AgentTasksCheck(Xunit.Abstractions.ITestOutputHelper log)
                 if (await CodexProjects.EnsureAsync(server, new ChatProject(Folder(project.Name), project.Name, ""), timeout.Token) is { } id) projectIds.Add(id);
             await using var agents = new AgentTasks(async token => await CodexAppServer.StartAsync(token, find()), root.FullName,
                 // An empty list of chats keeps the user's own ones out of this test.
-                claude ? new ClaudeTasks(new ClaudeSessions(root.FullName, []), ClaudeCli.Find) : null);
+                claude ? [new ClaudeTasks(new ClaudeSessions(root.FullName, []), ClaudeCli.Find)] : []);
             await using var chat = new CodexAppServerBackend(find) { EnablePresentation = true, OpeningPrompt = "Reply concisely.", Agents = agents };
             var opened = new TaskCompletionSource<ChatSession>(TaskCreationOptions.RunContinuationsAsynchronously);
             TaskCompletionSource<(bool, string)> done = new();
@@ -174,6 +176,110 @@ public class AgentTasksCheck(Xunit.Abstractions.ITestOutputHelper log)
             ForgetClaudeChats(root.Name);
             try { root.Delete(recursive: true); }
             catch (IOException error) { log.WriteLine(error.Message); }
+        }
+    }
+
+    /// <summary>Shows LiveAI's chat only the test folder, so the user's own titles stay out of the test.</summary>
+    private sealed class OneFolder(IOtherAgent agent, string folder) : IOtherAgent
+    {
+        public string App => agent.App;
+        public string Name => agent.Name;
+        public string? CannotStart(string other) => other.Equals(folder, StringComparison.OrdinalIgnoreCase) ? agent.CannotStart(other) : "Not in this test.";
+        public async Task<List<OtherChat>> ChatsAsync(CancellationToken token) =>
+            (await agent.ChatsAsync(token)).Where(c => c.Folder.Equals(folder, StringComparison.OrdinalIgnoreCase)).ToList();
+        public Task<IReadOnlyList<ChatMessage>> HistoryAsync(OtherChat chat, CancellationToken token) => agent.HistoryAsync(chat, token);
+        public bool Busy(string id) => agent.Busy(id);
+        public IOtherRelay NewRelay() => agent.NewRelay();
+    }
+
+    /// <summary>
+    /// Set LIVEAI_TEST_ANTIGRAVITY to a folder that is a project in Antigravity, kept for tests, with the time 19:35 in heron.txt.
+    /// Antigravity has to be open. The test chats stay in it, and its sidecar is off afterwards.
+    /// </summary>
+    [SkippableTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AntigravityTakesTasksInItsTestProject(bool throughCodex)
+    {
+        var folder = Environment.GetEnvironmentVariable("LIVEAI_TEST_ANTIGRAVITY") ?? "";
+        Skip.If(folder.Length == 0);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(160));
+        var store = AntigravityStore.Local();
+        var bridge = new AntigravityBridge(store.Config);
+        var agent = new OneFolder(new AntigravityTasks(store, bridge), folder);
+        var state = Directory.CreateTempSubdirectory("liveai-agy-");
+        var time = Stopwatch.StartNew();
+        log.WriteLine($"{store.List().Count} chats in {time.ElapsedMilliseconds} ms");
+        await bridge.SwitchAsync(true);
+        try
+        {
+            var find = new WindowsDesktop().FindBundledCodex;
+            await using var agents = new AgentTasks(async token => await CodexAppServer.StartAsync(token, find()), state.FullName, agent);
+            async Task<string> ReportAsync()
+            {
+                AgentReport? report;
+                while ((report = agents.NextReport()) == null) await Task.Delay(100, timeout.Token);
+                agents.Reported(report.Id);
+                log.WriteLine($"{time.Elapsed.TotalSeconds:F1}s {report.Text[report.Text.IndexOf('{')..]}");
+                Assert.Contains("\"state\": \"completed\"", report.Text);
+                return report.Text;
+            }
+            if (throughCodex)
+            {
+                var chat = new CodexAppServerBackend(find) { EnablePresentation = true, OpeningPrompt = "Reply concisely.", Agents = agents };
+                var opened = new TaskCompletionSource<ChatSession>(TaskCreationOptions.RunContinuationsAsynchronously);
+                var done = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+                string reply = "", ownChat = "";
+                chat.ChatOpened += id => ownChat = id;
+                chat.SessionChanged += s => { if (s != null) opened.TrySetResult(s); };
+                chat.OpeningFailed += message => opened.TrySetException(new Exception(message));
+                chat.ResponseChanged += (_, text) => { if (text.Length > 0) reply = text; };
+                chat.ResponseFinished += (ok, message) => { if (ok) done.TrySetResult(reply); else done.TrySetException(new Exception(message)); };
+                chat.Start();
+                try
+                {
+                    var session = await opened.Task.WaitAsync(timeout.Token);
+                    chat.RequestSend(new(session.Id, "LiveAI integration test. In my bird notes project, have Antigravity tell me which time heron.txt says. Start a new chat there. It must not change any file.", []));
+                    log.WriteLine(await done.Task.WaitAsync(timeout.Token));
+                    Assert.Contains("19:35", await ReportAsync());
+                }
+                finally
+                {
+                    await chat.DisposeAsync(); // Codex archives no chat that is still open.
+                    await using var server = await CodexAppServer.StartAsync(CancellationToken.None, find());
+                    if (ownChat.Length > 0) await server.CallAsync("thread/archive", new { threadId = ownChat }, CancellationToken.None);
+                }
+                return;
+            }
+            async Task SendAsync(object args)
+            {
+                var sent = await agents.CallAsync(AgentTools.Send, JsonSerializer.SerializeToElement(args), true, timeout.Token);
+                log.WriteLine($"{time.Elapsed.TotalSeconds:F1}s {sent.Text}");
+                Assert.False(sent.Error);
+            }
+            await SendAsync(new { project = folder, app = "antigravity", message = "LiveAI test. Run a shell command that waits 8 seconds, then read heron.txt and reply only with its time." });
+            OtherChat? made = null;
+            while ((made = (await agent.ChatsAsync(timeout.Token)).FirstOrDefault(c => c.Title.StartsWith("LiveAI test. Run", StringComparison.Ordinal) && agent.Busy(c.Id))) == null)
+                await Task.Delay(100, timeout.Token);
+            const string tricky = "“测试”：不要使用工具，原样回复这一行：\n100% \"q\" ^&| C:\\dir\\";
+            await SendAsync(new { chat = made.Id, message = tricky });
+            Assert.Contains("19:35", await ReportAsync());
+            Assert.Contains("100%", await ReportAsync());
+
+            await SendAsync(new { chat = made.Id, message = "LiveAI test. Run a shell command that waits 8 seconds, then reply only with OWL." });
+            while (!agent.Busy(made.Id) || (await agent.HistoryAsync(made, timeout.Token)).Count(m => m.IsUser) < 3) await Task.Delay(100, timeout.Token);
+            await agents.DisposeAsync();
+            await using var restarted = new AgentTasks(_ => throw new CodexAppServerException("Not needed"), state.FullName, agent);
+            restarted.Start();
+            while (restarted.NextReport() == null) await Task.Delay(100, timeout.Token);
+            log.WriteLine($"{time.Elapsed.TotalSeconds:F1}s after a restart: {restarted.NextReport()!.Text}");
+            Assert.Contains("OWL\"", restarted.NextReport()!.Text);
+            Assert.Contains((await agent.HistoryAsync(made, timeout.Token)), m => m.IsUser && m.Text == tricky);
+        }
+        finally
+        {
+            await bridge.SwitchAsync(false);
+            state.Delete(recursive: true);
         }
     }
 }

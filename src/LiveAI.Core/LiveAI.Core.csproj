@@ -2,6 +2,8 @@
   <!-- Platform-neutral: no Windows APIs here, so a macOS/Linux head can reuse it. -->
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
+    <!-- LibraryImport generates code with pointers. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <RootNamespace>LiveAI.Core</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
@@ -14,6 +16,9 @@
     <PackageReference Include="org.k2fsa.sherpa.onnx" Version="2.0.4" />
     <!-- Unpacks a mirror's 7z incremental packages; LiveAI's own zips need no library. -->
     <PackageReference Include="SharpCompress" Version="0.50.12" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Chat\Antigravity\bridge.ps1" LogicalName="LiveAI.Antigravity.bridge.ps1" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="LiveAI.Tests" />

@@ -1,0 +1,164 @@
+using System.Text;
+using System.Text.Json;
+
+namespace LiveAI.Core.Chat.Antigravity;
+
+/// <summary>Read-only view of Antigravity's conversations. Its format is not documented, so anything unknown counts as missing.</summary>
+internal sealed class AntigravityStore(string root)
+{
+    public const string App = "antigravity";
+    // Step types and states in Antigravity's database.
+    private const int UserInput = 14, Response = 15;
+    private const int Pending = 1, Running = 2, Cancelled = 6, Generating = 8, Waiting = 9, Queued = 11, Interrupted = 12;
+
+    /// <param name="Arrived">The step with the message, or null.</param>
+    internal sealed record Progress(long? Arrived, bool Ended, bool Stopped, bool WaitsForUser, string Answer, string Message);
+
+    public static AntigravityStore Local() => new(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gemini"));
+
+    public string Config => Path.Combine(root, "config");
+    private string Data => Path.Combine(root, "antigravity");
+    private string Summaries => Path.Combine(Data, "conversation_summaries.db");
+    private string Conversation(string id) => Path.Combine(Data, "conversations", $"{Guid.Parse(id):D}.db");
+    public bool Installed => File.Exists(Summaries);
+
+    public static string Folder(string uri)
+    {
+        // Antigravity writes the drive as "c%3A".
+        if (!Uri.TryCreate(uri.Replace("%3A", ":", StringComparison.OrdinalIgnoreCase), UriKind.Absolute, out var parsed) || !parsed.IsFile) return "";
+        var path = parsed.LocalPath;
+        return Path.TrimEndingDirectorySeparator(path.Length > 1 && path[1] == ':' ? char.ToUpperInvariant(path[0]) + path[1..] : path);
+    }
+
+    private static JsonElement ReadJson(string text)
+    {
+        try { return JsonSerializer.Deserialize<JsonElement>(text); }
+        catch (JsonException) { return default; }
+    }
+
+    /// <summary>The user's conversations that belong to a folder, without those of subagents and archived ones.</summary>
+    public List<OtherChat> List()
+    {
+        if (!Installed) return [];
+        return SystemSqlite.Query(Summaries, """
+            select conversation_id, title, preview, workspace_uris, last_modified_time from conversation_summaries
+            where coalesce(parent_conversation_id, '') = '' and coalesce(killed, 0) = 0
+            """, row => (Id: row.Text(0), Title: row.Text(1), Preview: row.Text(2), Folders: row.Text(3), Time: row.Text(4)))
+            .Where(c => Guid.TryParse(c.Id, out _) && !Archived(c.Id))
+            .Select(c => new OtherChat(App, c.Id, ClaudeSessions.Preview(c.Title.Length > 0 ? c.Title : c.Preview),
+                ReadJson(c.Folders).Items().Select(u => Folder(u.GetString() ?? "")).FirstOrDefault(f => f.Length > 0) ?? "",
+                DateTimeOffset.TryParse(c.Time, System.Globalization.CultureInfo.InvariantCulture, out var time) ? time.UtcDateTime : DateTime.MinValue))
+            .Where(c => c.Folder.Length > 0).OrderByDescending(c => c.Active).ToList();
+    }
+
+    private bool Archived(string id)
+    {
+        try { return File.ReadAllText(Path.Combine(Data, "annotations", id + ".pbtxt")).Contains("archived:true", StringComparison.Ordinal); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return false; }
+    }
+
+    /// <summary>The ID of the user's project for this folder, or null.</summary>
+    public string? Project(string folder)
+    {
+        var projects = Path.Combine(Config, "projects");
+        if (!Directory.Exists(projects)) return null;
+        foreach (var file in Directory.EnumerateFiles(projects, "*.json").Order(StringComparer.Ordinal))
+        {
+            JsonElement project;
+            try { project = ReadJson(File.ReadAllText(file)); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { continue; }
+            var folders = project.Prop("projectResources").Items("resources")
+                .Select(r => Folder(r.Str("folderUri", r.Prop("gitFolder").Str("folderUri")))).ToList();
+            // A project with several folders may work in another one.
+            if (folders is [var only] && only.Equals(folder, StringComparison.OrdinalIgnoreCase) && project.Str("id").Length > 0) return project.Str("id");
+        }
+        return null;
+    }
+
+    public bool Busy(string id) => Installed && SystemSqlite.Query(Summaries,
+        "select conversation_id, status, coalesce(not_fully_idle, 0) from conversation_summaries",
+        row => (Id: row.Text(0), Idle: row.Text(1) == "CASCADE_RUN_STATUS_IDLE" && row.Number(2) == 0)).Any(c => c.Id == id && !c.Idle);
+
+    /// <summary>The number of the last step, or -1.</summary>
+    public long LastStep(string id) => SystemSqlite.Query(Conversation(id), "select coalesce(max(idx), -1) from steps", row => row.Number(0))[0];
+
+    /// <summary>What became of the first message after a step.</summary>
+    public Progress Read(string id, long after)
+    {
+        var steps = SystemSqlite.Query(Conversation(id), "select idx, step_type, status, step_payload from steps where idx > ? order by idx",
+            row => (Index: row.Number(0), Type: row.Number(1), State: row.Number(2), Payload: row.Number(1) is UserInput or Response ? row.Bytes(3) : []), after);
+        var at = steps.FindIndex(s => s.Type == UserInput);
+        if (at < 0) return new(null, false, false, false, "", "");
+        // A message that the user typed later starts another turn.
+        var turn = steps.Skip(at + 1).TakeWhile(s => s.Type != UserInput).ToList();
+        var answer = turn.Where(s => s.Type == Response).Select(s => Text(s.Payload, 20, 1)).LastOrDefault(t => t.Length > 0) ?? "";
+        var active = turn.Any(s => s.State is Pending or Running or Generating or Waiting or Queued);
+        return new(steps[at].Index, turn.Count > 0 && !active, turn.LastOrDefault().State is Cancelled or Interrupted,
+            turn.Any(s => s.State == Waiting), answer, Text(steps[at].Payload, 19, 2));
+    }
+
+    public IReadOnlyList<ChatMessage> History(string id)
+    {
+        var rows = SystemSqlite.Query(Conversation(id), "select step_type, step_payload from steps where step_type in (14, 15) order by idx desc limit 60",
+            row => row.Number(0) == UserInput ? new ChatMessage("user", Text(row.Bytes(1), 19, 2)) : new ChatMessage("assistant", Text(row.Bytes(1), 20, 1)));
+        rows.Reverse();
+        var messages = new List<ChatMessage>();
+        foreach (var message in rows.Where(m => m.Text.Length > 0))
+        {
+            // Only the last text of a turn is its answer.
+            if (!message.IsUser && messages.LastOrDefault() is { IsUser: false }) messages.RemoveAt(messages.Count - 1);
+            messages.Add(message);
+        }
+        return messages;
+    }
+
+    /// <summary>The text at a path of protobuf fields, or "".</summary>
+    internal static string Text(ReadOnlySpan<byte> data, params ReadOnlySpan<int> path)
+    {
+        foreach (var field in path)
+        {
+            if (!Field(data, field, out var inner)) return "";
+            data = inner;
+        }
+        return Encoding.UTF8.GetString(data).Trim();
+    }
+
+    private static bool Field(ReadOnlySpan<byte> data, int wanted, out ReadOnlySpan<byte> found)
+    {
+        found = default;
+        while (data.Length > 0)
+        {
+            if (!Number(ref data, out var key)) return false;
+            ulong length = 0;
+            switch (key & 7)
+            {
+                case 0: if (!Number(ref data, out _)) return false; break;
+                case 1: length = 8; break;
+                case 5: length = 4; break;
+                case 2: if (!Number(ref data, out length)) return false; break;
+                default: return false;
+            }
+            if (length > (ulong)data.Length) return false;
+            if ((key & 7) == 2 && key >> 3 == (ulong)wanted)
+            {
+                found = data[..(int)length];
+                return true;
+            }
+            data = data[(int)length..];
+        }
+        return false;
+    }
+
+    private static bool Number(ref ReadOnlySpan<byte> data, out ulong value)
+    {
+        value = 0;
+        for (var i = 0; i < data.Length && i < 10; i++)
+        {
+            value |= (ulong)(data[i] & 127) << 7 * i;
+            if (data[i] >= 128) continue;
+            data = data[(i + 1)..];
+            return true;
+        }
+        return false;
+    }
+}

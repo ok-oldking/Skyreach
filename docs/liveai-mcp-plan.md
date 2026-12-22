@@ -79,8 +79,8 @@ Before enabling real observation, test window changes, occlusion, minimized wind
 
 ## Tasks in other chats
 
-**Outcome.** LiveAI's chat finds the user's other Codex and Claude Code chats and projects, sends them tasks and reports the results,
-described in the [user guide](../README.md#give-work-to-your-other-codex-and-claude-code-chats). `AgentTools` describes the tools and
+**Outcome.** LiveAI's chat finds the user's other Codex, Claude Code and Antigravity chats and projects, sends them tasks and reports the results,
+described in the [user guide](../README.md#give-work-to-your-codex-claude-code-and-antigravity-chats). `AgentTools` describes the tools and
 `AgentTasks` carries them out.
 
 | Decision | Reason |
@@ -106,7 +106,18 @@ check inherits those of the shell, so a task there can report that the sandbox d
 | The answer counts once the turn has ended and the chat is idle. | A busy chat first finishes what it was doing. |
 | Chats that programs ran with `claude -p` are hidden unless they have a name. | They are not the user's. LiveAI names its own. |
 
-Antigravity is next. It needs a sidecar that the user turns on, and reading its final answer is untested.
+`AntigravityTasks` handles Antigravity:
+
+| Decision | Reason |
+|---|---|
+| A sidecar passes on the messages. | `agentapi` works only inside one. LiveAI never sees its access token. |
+| The sidecar is a PowerShell script that takes request files. It can start a conversation or message one. | It needs no installation and does not lock LiveAI's files during an update. |
+| It starts Antigravity's program directly instead of `agentapi.bat`. | `cmd` would change quotes, percent signs and line breaks. |
+| Whoever renames a request file first has it. | A sidecar that starts late cannot send a task that LiveAI already reported as failed. |
+| `ANTIGRAVITY_PROJECT_ID` selects the project of a new conversation. | Otherwise it lands in the sidecar's own project, without the folder. |
+| A busy conversation gets the task after its turn. | A message in the middle would change what the user asked for. |
+| Answers come from `conversations/<id>.db`, read with the SQLite of Windows. | `agentapi` returns no answers. The format is undocumented, so unknown data counts as missing. |
+| LiveAI turns the sidecar off only if it turned it on in the same run. | A test or a second LiveAI must not switch off the user's. |
 
 ## Background window control experiment
 

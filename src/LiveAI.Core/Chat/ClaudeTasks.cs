@@ -6,21 +6,21 @@ using LiveAI.Core.Diagnostics;
 
 namespace LiveAI.Core.Chat;
 
-/// <summary>Follows one task in another chat.</summary>
-internal interface IAgentRelay : IAsyncDisposable
-{
-    /// <summary>The task ends when LiveAI does.</summary>
-    bool OwnsRunningTask { get; }
-    /// <summary>Another app runs the task and LiveAI only reads along.</summary>
-    bool FollowsDesktop { get; }
-}
-
 /// <summary>
 /// The user's Claude Code chats. A closed chat is resumed in a hidden process. A chat that is open somewhere gets the
 /// message through Claude Code's own messages between sessions, and LiveAI reads the answer from its transcript.
 /// </summary>
-internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, ClaudeCodeBackend.RunClaude? run = null, ClaudeTasks.Deliver? deliver = null)
+internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, ClaudeCodeBackend.RunClaude? run = null, ClaudeTasks.Deliver? deliver = null) : IOtherAgent
 {
+    public string App => "claude";
+    public string Name => "Claude Code";
+    public string? CannotStart(string folder) => Installed ? null : ClaudeCli.Missing;
+    private OtherChat Chat(ClaudeSession session) => new(App, session.Id, session.Title, session.Project.Id, session.Modified);
+    async Task<List<OtherChat>> IOtherAgent.ChatsAsync(CancellationToken token) => (await ListAsync(token)).Select(Chat).ToList();
+    async Task<IReadOnlyList<ChatMessage>> IOtherAgent.HistoryAsync(OtherChat chat, CancellationToken token) =>
+        await GetAsync(chat.Id, token) is { } session ? await HistoryAsync(session, token) : [];
+    IOtherRelay IOtherAgent.NewRelay() => NewRelay();
+
     /// <summary>Hand a message to an open chat. Returns what went wrong, or null.</summary>
     internal delegate Task<string?> Deliver(string exe, string pipe, string message, Func<bool> arrived, CancellationToken token);
 
@@ -64,7 +64,7 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
     private static string Mark(string message, string task) =>
         $"{message}\n\n{Marker(task)} the user sent this through LiveAI. Answer here in this chat. LiveAI reads the answer here, so do not send a message back.]";
 
-    internal sealed class Relay(ClaudeTasks owner) : IAgentRelay
+    internal sealed class Relay(ClaudeTasks owner) : IOtherRelay
     {
         private volatile bool _owns, _follows;
         public bool OwnsRunningTask => _owns;
@@ -72,6 +72,23 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
         public event Action? RunsHere;
         /// <summary>The user may have to do something in Claude, or "" once that is over.</summary>
         public event Action<string>? Note;
+        public event Action<string, string>? Placed;
+
+        async Task<RelayResult> IOtherRelay.SendAsync(OtherChat chat, string task, string message, CancellationToken token) =>
+            await owner.GetAsync(chat.Id, token) is { } session ? await SendAsync(session, task, message, token) : new(false, AgentTasks.Gone, "");
+
+        async Task<RelayResult> IOtherRelay.StartAsync(string folder, string title, string task, string message, CancellationToken token)
+        {
+            var id = Guid.NewGuid().ToString();
+            Placed?.Invoke(id, "");
+            // It starts with the permissions of the project's latest chat, or the user's default.
+            var latest = (await owner.ListAsync(token)).FirstOrDefault(s => s.Project.Id.Equals(folder, StringComparison.OrdinalIgnoreCase));
+            return await StartAsync(id, folder, title, latest == null ? "" : owner.Sessions.Mode(latest, token), message, token);
+        }
+
+        async Task<RelayResult> IOtherRelay.RejoinAsync(OtherChat chat, string task, string place, bool ranHere, CancellationToken token) =>
+            await owner.GetAsync(chat.Id, token) is { } session ? await RejoinAsync(session, task, ranHere, token) : new(false, AgentTasks.Gone, "");
+
         private readonly CancellationTokenSource _disposed = new();
         private Task _running = Task.CompletedTask;
 

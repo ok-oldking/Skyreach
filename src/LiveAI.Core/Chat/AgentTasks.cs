@@ -5,7 +5,7 @@ using LiveAI.Core.Diagnostics;
 namespace LiveAI.Core.Chat;
 
 /// <summary>
-/// Finds the user's other Codex and Claude Code chats, sends them tasks and waits for the results. Each task has its own process,
+/// Finds the user's other Codex, Claude Code and Antigravity chats, sends them tasks and waits for the results. Each task has its own process,
 /// so it goes on while LiveAI's chat does something else. Only IDs are saved: after a restart the rest is read from the chat.
 /// </summary>
 public sealed class AgentTasks : IAgentTools, IAsyncDisposable
@@ -19,14 +19,13 @@ public sealed class AgentTasks : IAgentTools, IAsyncDisposable
     internal static TimeSpan Patience = TimeSpan.FromHours(12);
 
     internal sealed record Saved(string Id, string Chat, string ClientId, DateTime Created, bool RanHere, string App = Codex);
-    internal const string Codex = "codex", Claude = "claude";
-
-    private sealed record OtherChat(string App, string Id, string Title, string Folder, DateTime Active);
+    internal const string Codex = "codex", Gone = "The chat no longer exists.";
 
     private sealed class AgentTask(string app, string id, string chat, string clientId, DateTime created)
     {
         public readonly string App = app;
-        public readonly string Id = id, Chat = chat, ClientId = clientId;
+        public readonly string Id = id;
+        public volatile string Chat = chat, ClientId = clientId;
         public readonly DateTime Created = created;
         public readonly CancellationTokenSource Stop = new();
         public string Title = "", Folder = "", Message = "", Result = "";
@@ -41,7 +40,7 @@ public sealed class AgentTasks : IAgentTools, IAsyncDisposable
     }
 
     private readonly Func<CancellationToken, Task<ICodexAppServer>> _connect;
-    private readonly ClaudeTasks? _claude;
+    private readonly IReadOnlyList<IOtherAgent> _others;
     private readonly string _path;
     private readonly ProjectSummaries _summaries;
     private readonly CancellationTokenSource _shutdown = new();
@@ -61,15 +60,21 @@ public sealed class AgentTasks : IAgentTools, IAsyncDisposable
 
     public AgentTasks(Func<string?> findBundledCodex)
         : this(async token => await CodexAppServer.StartAsync(token, findBundledCodex()), AppPaths.ConfigDirectory,
-            new ClaudeTasks(ClaudeSessions.Local(), ClaudeCli.Find)) { }
+            new ClaudeTasks(ClaudeSessions.Local(), ClaudeCli.Find), Antigravity.AntigravityTasks.Local()) { }
 
-    internal AgentTasks(Func<CancellationToken, Task<ICodexAppServer>> connect, string directory, ClaudeTasks? claude = null)
+    internal AgentTasks(Func<CancellationToken, Task<ICodexAppServer>> connect, string directory, params IOtherAgent[] others)
     {
-        _claude = claude;
+        _others = others;
         _connect = connect;
         _path = Path.Combine(directory, "agent-tasks.json");
         _summaries = new(Path.Combine(directory, "project-summaries.json"));
         _idle = new Timer(_ => _ = CloseIdleAsync());
+    }
+
+    /// <summary>The user turned this on or off. Some agents need preparation.</summary>
+    public void Allow(bool allowed)
+    {
+        foreach (var other in _others) other.Allow(allowed);
     }
 
     /// <summary>LiveAI runs a task itself now, so it ends when LiveAI does.</summary>
@@ -83,14 +88,15 @@ public sealed class AgentTasks : IAgentTools, IAsyncDisposable
             if (DateTime.UtcNow - saved.Created > Forget) continue;
             var task = new AgentTask(saved.App, saved.Id, saved.Chat, saved.ClientId, saved.Created) { RanHere = saved.RanHere };
             lock (_gate) _tasks.Add(task);
-            if (saved.App == Claude)
+            if (saved.App != Codex)
             {
-                if (_claude != null) _ = RunAsync(task, ClaudeRelay(task), async (relay, token) =>
-                {
-                    if (await _claude.GetAsync(task.Chat, token) is not { } session) return new(false, "The chat no longer exists.", "");
-                    (task.Title, task.Folder) = (session.Title, session.Project.Id);
-                    return await relay.RejoinAsync(session, task.Id, task.RanHere, token);
-                });
+                if (_others.FirstOrDefault(o => o.App == saved.App) is { } other)
+                    _ = RunAsync(task, OtherRelay(task, other), async (relay, token) =>
+                    {
+                        if ((await other.ChatsAsync(token)).FirstOrDefault(c => c.Id == task.Chat) is not { } chat) return new(false, Gone, "");
+                        (task.Title, task.Folder) = (chat.Title, chat.Folder);
+                        return await relay.RejoinAsync(chat, task.Id, task.ClientId, task.RanHere, token);
+                    });
                 continue;
             }
             _ = RunAsync(task, NewRelay(task), async (relay, token) =>
@@ -198,7 +204,7 @@ public sealed class AgentTasks : IAgentTools, IAsyncDisposable
     private async Task<bool> KnownAsync(string folder, CancellationToken token) =>
         folder.Length > 0 && Path.IsPathFullyQualified(folder) && !IsOwn(folder) && Directory.Exists(folder) &&
         (Created(folder) || (await ProjectsAsync(token)).Any(p => p.Folder.Equals(folder, StringComparison.OrdinalIgnoreCase)) || (await ThreadsAsync(folder, "", 1, token)).Count > 0 ||
-            (await ClaudeChatsAsync(folder, "", token)).Count > 0);
+            (await OtherChatsAsync("", folder, "", token)).Count > 0);
 
     private static readonly JsonSerializerOptions Compact = new()
     {
@@ -216,22 +222,22 @@ public sealed class AgentTasks : IAgentTools, IAsyncDisposable
 
     private static object Row(OtherChat chat) => new { id = chat.Id, app = chat.App, title = chat.Title, project = chat.Folder, active = Ago(chat.Active) };
 
-    private async Task<List<OtherChat>> ClaudeChatsAsync(string project, string search, CancellationToken token) =>
-        _claude == null ? [] : (await _claude.ListAsync(token)).Where(s => !IsOwn(s.Project.Id)
-                && (project.Length == 0 || s.Project.Id.Equals(project, StringComparison.OrdinalIgnoreCase))
-                && (search.Length == 0 || s.Title.Contains(search, StringComparison.OrdinalIgnoreCase)))
-            .Select(s => new OtherChat(Claude, s.Id, s.Title, s.Project.Id, s.Modified)).ToList();
+    private async Task<List<OtherChat>> OtherChatsAsync(string app, string project, string search, CancellationToken token) =>
+        (await Task.WhenAll(_others.Where(o => app.Length == 0 || o.App == app).Select(o => o.ChatsAsync(token)))).SelectMany(c => c)
+            .Where(c => c.Folder.Length > 0 && !IsOwn(c.Folder) && (project.Length == 0 || c.Folder.Equals(project, StringComparison.OrdinalIgnoreCase))
+                && (search.Length == 0 || c.Title.Contains(search, StringComparison.OrdinalIgnoreCase))).ToList();
 
     private async Task<List<OtherChat>> ChatsAsync(string app, string project, string search, int limit, CancellationToken token)
     {
-        var chats = app == Codex ? [] : await ClaudeChatsAsync(project, search, token);
-        if (app != Claude)
+        var chats = app == Codex ? [] : await OtherChatsAsync(app, project, search, token);
+        if (app is "" or Codex)
             chats = [.. chats, .. (await ThreadsAsync(project, search, limit, token))
                 .Select(t => new OtherChat(Codex, t.Str("id"), CodexThreads.Title(t), Clean(t.Str("cwd")), Updated(t)))];
         return chats.OrderByDescending(c => c.Active).ToList();
     }
 
-    private static ToolResult? WrongApp(string app) => app is "" or Codex or Claude ? null : new("App has to be codex or claude. LiveAI supports no other agents yet.", true);
+    private ToolResult? WrongApp(string app) => app is "" or Codex || _others.Any(o => o.App == app) ? null
+        : new($"App has to be one of: {string.Join(", ", _others.Select(o => o.App).Prepend(Codex))}. LiveAI supports no other agents yet.", true);
 
     private async Task<ToolResult> FindAsync(string app, string project, string search, CancellationToken token)
     {
@@ -239,7 +245,7 @@ public sealed class AgentTasks : IAgentTools, IAsyncDisposable
         var threads = await ChatsAsync(app, Clean(project), search, 100, token);
         if (project.Length > 0 || search.Length > 0)
             return Answer(new { chats = threads.Take(ShownChats).Select(Row), more = threads.Count > ShownChats ? true : (bool?)null });
-        var names = (app == Claude ? [] : await ProjectsAsync(token)).DistinctBy(p => p.Folder, StringComparer.OrdinalIgnoreCase)
+        var names = (app is "" or Codex ? await ProjectsAsync(token) : []).DistinctBy(p => p.Folder, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(p => p.Folder, StringComparer.OrdinalIgnoreCase);
         var latest = threads.GroupBy(t => t.Folder, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.Max(t => t.Active), StringComparer.OrdinalIgnoreCase);
@@ -273,8 +279,12 @@ public sealed class AgentTasks : IAgentTools, IAsyncDisposable
         catch (CodexAppServerException error) when (error.Refused) { return null; }
     }
 
-    private async Task<ClaudeSession?> ClaudeChatAsync(string id, CancellationToken token) =>
-        _claude != null && await _claude.GetAsync(id, token) is { } session && !IsOwn(session.Project.Id) ? session : null;
+    private async Task<(IOtherAgent Agent, OtherChat Chat)?> OtherChatAsync(string id, CancellationToken token)
+    {
+        foreach (var other in _others)
+            if ((await other.ChatsAsync(token)).FirstOrDefault(c => c.Id == id) is { } chat && !IsOwn(chat.Folder)) return (other, chat);
+        return null;
+    }
 
     private static readonly ToolResult UnknownChat = new("Unknown chat. Use an id from find_chats.", true);
 
@@ -289,12 +299,12 @@ public sealed class AgentTasks : IAgentTools, IAsyncDisposable
 
     private async Task<ToolResult> ReadChatAsync(string id, CancellationToken token)
     {
-        if (await ClaudeChatAsync(id, token) is { } session)
+        if (await OtherChatAsync(id, token) is var (other, chat))
         {
-            var history = await _claude!.HistoryAsync(session, token);
+            var history = await other.HistoryAsync(chat, token);
             return Answer(new
             {
-                app = Claude, title = session.Title, project = session.Project.Id, active = Ago(session.Modified), working_now = _claude.Busy(id),
+                app = other.App, title = chat.Title, project = chat.Folder, active = Ago(chat.Active), working_now = other.Busy(id),
                 messages = history.TakeLast(6).Select(m => new { from = m.IsUser ? "user" : "agent", text = Cut(m.Text) })
             });
         }
@@ -374,26 +384,17 @@ public sealed class AgentTasks : IAgentTools, IAsyncDisposable
         if (note.Length > 0) NeedsUser?.Invoke(task.Title, note);
     }
 
-    private ClaudeTasks.Relay ClaudeRelay(AgentTask task)
+    private IOtherRelay OtherRelay(AgentTask task, IOtherAgent other)
     {
-        var relay = _claude!.NewRelay();
+        var relay = other.NewRelay();
         relay.Note += note => Note(task, note);
         relay.RunsHere += () => { task.RanHere = true; Save(); };
+        relay.Placed += (chat, place) => { (task.Chat, task.ClientId) = (chat, place); Save(); };
         task.Relay = relay;
         return relay;
     }
 
-    // A new chat starts with the permissions of the project's latest one, or the user's default.
-    private async Task<(AgentTask Task, bool Busy, Action Run)> ForClaudeAsync(string id, ClaudeSession? session, string folder, string message, CancellationToken token)
-    {
-        var chat = session?.Id ?? Guid.NewGuid().ToString();
-        var latest = session ?? (await _claude!.ListAsync(token)).FirstOrDefault(s => s.Project.Id.Equals(folder, StringComparison.OrdinalIgnoreCase));
-        var title = session?.Title ?? ClaudeSessions.Preview(message);
-        var task = new AgentTask(Claude, id, chat, "", DateTime.UtcNow) { Title = title, Folder = folder, Message = message };
-        var relay = ClaudeRelay(task);
-        return (task, session != null && _claude!.Busy(chat), () => _ = RunAsync(task, relay, (backend, stop) =>
-            session != null ? backend.SendAsync(session, id, message, stop) : backend.StartAsync(chat, folder, title, latest?.Mode ?? "", message, stop)));
-    }
+    private string AppName(string app) => _others.FirstOrDefault(o => o.App == app)?.Name ?? "Codex";
 
     private static void Describe(AgentTask task, JsonElement read) =>
         (task.Title, task.Folder) = (CodexThreads.Title(read.Prop("thread")), Clean(read.Prop("thread").Str("cwd")));
@@ -406,7 +407,7 @@ public sealed class AgentTasks : IAgentTools, IAsyncDisposable
         lock (_gate)
         {
             var running = _tasks.Where(t => t.Ended == null).ToList();
-            if (running.FirstOrDefault(t => t.Message == message && (t.Chat == chat || t.Folder.Equals(Clean(project), StringComparison.OrdinalIgnoreCase))) is { } same)
+            if (running.FirstOrDefault(t => t.Message == message && (t.Chat == chat && chat.Length > 0 || t.Folder.Equals(Clean(project), StringComparison.OrdinalIgnoreCase))) is { } same)
                 return new($"This task was already sent. Its id is {same.Id}.");
             if (running.Count >= MostRunning) return new($"{MostRunning} tasks are running. Wait for one to finish or stop one.", true);
         }
@@ -417,16 +418,27 @@ public sealed class AgentTasks : IAgentTools, IAsyncDisposable
         Action run;
         var busy = false;
         var folder = Clean(project);
-        var session = chat.Length > 0 ? await ClaudeChatAsync(chat, token) : null;
-        if (session != null && !Directory.Exists(session.Project.Id)) return new("The folder of this chat no longer exists.", true);
+        var found = chat.Length > 0 ? await OtherChatAsync(chat, token) : null;
+        if (found != null && !Directory.Exists(found.Value.Chat.Folder)) return new("The folder of this chat no longer exists.", true);
+        var other = found?.Agent;
         if (chat.Length == 0)
         {
             if (!await KnownAsync(folder, token)) return new(UnknownProject, true);
             if (app.Length == 0) app = (await ChatsAsync("", folder, "", 1, token)).FirstOrDefault()?.App ?? Codex;
-            if (app == Claude && _claude is not { Installed: true }) return new(ClaudeCli.Missing, true);
+            other = _others.FirstOrDefault(o => o.App == app);
+            if (other?.CannotStart(folder) is { } reason) return new(reason, true);
         }
-        if (session != null || chat.Length == 0 && app == Claude)
-            (task, busy, run) = await ForClaudeAsync(id, session, session?.Project.Id ?? folder, message, token);
+        if (other != null)
+        {
+            busy = found != null && other.Busy(chat);
+            task = new AgentTask(other.App, id, chat, "", DateTime.UtcNow)
+            {
+                Title = found?.Chat.Title ?? ClaudeSessions.Preview(message), Folder = found?.Chat.Folder ?? folder, Message = message
+            };
+            var relay = OtherRelay(task, other);
+            run = () => _ = RunAsync(task, relay, (backend, stop) =>
+                found != null ? backend.SendAsync(found.Value.Chat, id, message, stop) : backend.StartAsync(folder, task.Title, id, message, stop));
+        }
         else if (chat.Length > 0)
         {
             if (await ThreadAsync(chat, token) is not { } thread) return UnknownChat;
@@ -461,7 +473,7 @@ public sealed class AgentTasks : IAgentTools, IAsyncDisposable
         Log.Info($"Sending task {id} to another chat app={task.App} characters={message.Length} new={chat.Length == 0} busy={busy}");
         Sending?.Invoke(task.Title);
         run();
-        return new($"Task {id} is on its way to \"{task.Title}\" ({(task.App == Claude ? "Claude Code" : "Codex")}) in {task.Folder}." +
+        return new($"Task {id} is on its way to \"{task.Title}\" ({AppName(task.App)}) in {task.Folder}." +
             (busy ? " That chat is working on something else, so it starts after that." : "") +
             " LiveAI brings the result to this chat later. Tell the user where it went and what you asked for, then end your turn.");
     }
@@ -474,7 +486,7 @@ public sealed class AgentTasks : IAgentTools, IAsyncDisposable
         catch (Exception error)
         {
             Log.Warning($"Task {task.Id} failed ({error.GetType().Name}).");
-            result = new(false, error is CodexAppServerException or ClaudeError ? error.Message : "LiveAI could not follow this task.", "");
+            result = new(false, error is CodexAppServerException or ClaudeError or AgentError ? error.Message : "LiveAI could not follow this task.", "");
         }
         // The saved ID lets the next start pick it up.
         if (_closing) return;
@@ -524,7 +536,7 @@ public sealed class AgentTasks : IAgentTools, IAsyncDisposable
         if (task == null) return new("Unknown task.", true);
         if (task.Ended != null) return new($"This task already ended: {task.Ended}.");
         if (task.Relay is { FollowsDesktop: true, OwnsRunningTask: false })
-            return new($"{(task.App == Claude ? "Claude" : "Codex Desktop")} runs this task. Only the user can stop it, in that chat in {(task.App == Claude ? "Claude" : "Codex Desktop")}.", true);
+            return new($"{AppName(task.App)} runs this task. Only the user can stop it, in that chat in the app.", true);
         task.Stop.Cancel();
         return new("Stopping it.");
     }

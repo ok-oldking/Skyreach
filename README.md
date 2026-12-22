@@ -282,11 +282,11 @@ it is using. **Stop** ends it, and so does turning the setting off. The setting 
 - Apps that run as administrator can only be controlled when LiveAI runs as administrator too.
 - LiveAI's own windows are off limits. A chat that Codex Desktop is running does not get these tools.
 
-### Give work to your other Codex and Claude Code chats
+### Give work to your Codex, Claude Code and Antigravity chats
 
 Turn on **Settings → Chat → Let Codex give work to your other chats**. It is off by default. Then ask in your own words, by
 text or voice: “In the website project, fix the login page”, “Ask the bot project which tests fail” or “Create a project
-for a recipe app and set it up”. You do not need the exact name. Say “Claude” or “Codex” to choose the app. Otherwise the
+for a recipe app and set it up”. You do not need the exact name. Say “Claude”, “Codex” or “Antigravity” to choose the app. Otherwise the
 chat that fits decides, and a new chat uses the app that the project used last.
 
 1. **Find.** Codex compares your words with your projects, chat titles and recent activity. If that is not enough, it reads
@@ -310,9 +310,12 @@ unless you name another folder.
   them through LiveAI or with `claude --resume`. You need Claude Code, or Claude Desktop, signed in.
 - Codex reads the titles and recent messages of your other chats for this, also those of Claude Code. A result from another chat can never send a
   further task by itself.
-- Quitting LiveAI ends the tasks it runs itself, and it warns you first. Tasks in Codex Desktop or in a chat that is
-  open in Claude go on, and LiveAI reports them after the next start.
-- Antigravity is not supported yet.
+- Quitting LiveAI ends the tasks it runs itself, and it warns you first. Tasks in Codex Desktop, in Antigravity or in a
+  chat that is open in Claude go on, and LiveAI reports them after the next start.
+- **Antigravity.** It has to be open. LiveAI adds a small sidecar named LiveAI to it, which the switch turns on and off.
+  Antigravity runs a task with the permissions you set there. In Turbo mode it runs commands without asking anyone. A new
+  chat needs a project in Antigravity for that folder. LiveAI reads the answers from Antigravity's own files, whose format
+  can change with an update.
 
 ### Edit the prompt
 
@@ -445,6 +448,9 @@ them afterwards:
 ```powershell
 dotnet test tests/LiveAI.App.Tests --environment LIVEAI_TEST_AGENTS=1 --filter "FullyQualifiedName~AgentTasksCheck"
 ```
+
+For Antigravity, set `LIVEAI_TEST_ANTIGRAVITY` to a folder that is a project in Antigravity, used only for tests, with
+`Next: 19:35` in `heron.txt`. The test chats stay in that project. The check turns the LiveAI sidecar off at the end.
 
 ### Working on the UI
 

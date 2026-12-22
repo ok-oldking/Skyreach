@@ -102,6 +102,7 @@ public sealed class AppHost : IAsyncDisposable
             codex.Approvals = Settings.Approvals;
             codex.Desktop = Settings.PcControl ? Platform.Control : null;
             codex.Agents = Settings.AgentTasks ? Agents : null;
+            Agents.Allow(Settings.AgentTasks);
         }
         try
         {
