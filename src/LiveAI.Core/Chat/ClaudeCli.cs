@@ -59,6 +59,121 @@ internal static class ClaudeCli
         return info;
     }
 
+    /// <summary>Do a task with the chat's own tools, settings and permissions. Whatever would need approval is refused.</summary>
+    internal static ProcessStartInfo WorkCommand(string exe, string folder, string id, string mode, string? newTitle)
+    {
+        var info = Hidden(exe, folder);
+        foreach (var argument in (string[])["-p", "--no-chrome", "--input-format", "stream-json", "--output-format", "stream-json",
+            "--verbose", "--permission-prompts", "none", newTitle == null ? "--resume" : "--session-id", id])
+            info.ArgumentList.Add(argument);
+        // Nobody watches this turn, so it keeps the checks that the user turned off for turns they do watch.
+        mode = mode switch { "bypassPermissions" => "auto", "default" => "manual", _ => mode };
+        if (mode is "acceptEdits" or "auto" or "manual" or "dontAsk" or "plan")
+        {
+            info.ArgumentList.Add("--permission-mode");
+            info.ArgumentList.Add(mode);
+        }
+        if (newTitle != null)
+        {
+            info.ArgumentList.Add("--name");
+            info.ArgumentList.Add(newTitle);
+        }
+        return info;
+    }
+
+    private static ProcessStartInfo Hidden(string exe, string folder)
+    {
+        var info = new ProcessStartInfo(exe)
+        {
+            WorkingDirectory = folder, CreateNoWindow = true, UseShellExecute = false,
+            RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
+            StandardInputEncoding = Utf8, StandardOutputEncoding = Utf8, StandardErrorEncoding = Utf8
+        };
+        // Started by Claude Code, LiveAI would pass on that session's identity and sign-in.
+        if (info.Environment.ContainsKey("CLAUDECODE"))
+            foreach (var name in info.Environment.Keys.Where(k => k != "CLAUDE_CONFIG_DIR" &&
+                (k.StartsWith("CLAUDE", StringComparison.OrdinalIgnoreCase) || k.StartsWith("ANTHROPIC", StringComparison.OrdinalIgnoreCase))).ToList())
+                info.Environment.Remove(name);
+        info.Environment["DISABLE_AUTOUPDATER"] = "1";
+        return info;
+    }
+
+    /// <summary>
+    /// Only a Claude session can message another one. A small one makes the call, and LiveAI fills in the address and the
+    /// text when Claude Code asks for permission, so no model copies them.
+    /// </summary>
+    internal static async Task<string?> DeliverAsync(string exe, string pipe, string message, Func<bool> arrived, CancellationToken token)
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
+        limit.CancelAfter(TimeSpan.FromSeconds(60));
+        var info = Hidden(exe, Path.GetTempPath());
+        foreach (var argument in (string[])["-p", "--model", "haiku", "--no-session-persistence", "--no-chrome", "--strict-mcp-config",
+            "--disable-slash-commands", "--setting-sources", "", "--tools", "SendMessage", "--permission-mode", "manual",
+            "--permission-prompt-tool", "stdio", "--settings", """{"permissions":{"ask":["SendMessage"]}}""",
+            "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"])
+            info.ArgumentList.Add(argument);
+        using var process = Process.Start(info) ?? throw new ClaudeError(Missing);
+        try
+        {
+            _ = process.StandardError.BaseStream.CopyToAsync(Stream.Null, limit.Token);
+            Task WriteAsync(string line) => process.StandardInput.WriteLineAsync(line.AsMemory(), limit.Token);
+            await WriteAsync(Input(new ChatRequest("", "Call SendMessage exactly once, with to \"TARGET\" and message \"TEXT\". " +
+                "LiveAI replaces both with the real values. Then reply DONE.", [])));
+            await process.StandardInput.FlushAsync(limit.Token);
+            var sent = false;
+            var turns = 0;
+            var next = process.StandardOutput.ReadLineAsync(limit.Token).AsTask();
+            while (true)
+            {
+                if (sent && arrived()) return null;
+                if (await Task.WhenAny(next, Task.Delay(300, limit.Token)) != next)
+                {
+                    limit.Token.ThrowIfCancellationRequested();
+                    continue;
+                }
+                if (await next is not { } line) return sent ? ClaudeTasks.Held : Failed;
+                next = process.StandardOutput.ReadLineAsync(limit.Token).AsTask();
+                JsonElement row;
+                try { row = JsonSerializer.Deserialize<JsonElement>(line); }
+                catch (JsonException) { continue; }
+                switch (row.Str("type"))
+                {
+                    case "control_request":
+                        var reply = Answer(row, sent, pipe, message);
+                        sent |= reply.Sends;
+                        await WriteAsync(reply.Line);
+                        await process.StandardInput.FlushAsync(limit.Token);
+                        break;
+                    case "user" when sent && line.Contains("""\"success\":false""", StringComparison.Ordinal):
+                        return ClaudeTasks.Held;
+                    // A second turn is Claude Code's notice that the chat held or refused the message.
+                    case "result" when !sent || ++turns > 1:
+                        return arrived() ? null : sent ? ClaudeTasks.Held : Failed;
+                }
+            }
+        }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested) { return ClaudeTasks.Held; }
+        finally
+        {
+            try { process.Kill(entireProcessTree: true); }
+            catch (InvalidOperationException) { }
+        }
+    }
+
+    internal static (string Line, bool Sends) Answer(JsonElement request, bool sent, string pipe, string message)
+    {
+        var ask = request.Prop("request");
+        var sends = !sent && ask.Str("subtype") == "can_use_tool" && ask.Str("tool_name") == "SendMessage";
+        var to = pipe.StartsWith("uds:", StringComparison.Ordinal) ? pipe : "uds:" + pipe;
+        object answer = sends
+            ? new { behavior = "allow", updatedInput = new { to, message, summary = "Task from LiveAI", type = "message", recipient = to, recipient_kind = "session", content = message } }
+            : new { behavior = "deny", message = "LiveAI allows one message." };
+        return (JsonSerializer.Serialize(new
+        {
+            type = "control_response", response = new { subtype = "success", request_id = request.Str("request_id"), response = answer }
+        }), sends);
+    }
+
     internal static string Input(ChatRequest request)
     {
         var content = new List<object>();

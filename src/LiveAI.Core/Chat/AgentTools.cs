@@ -19,14 +19,16 @@ public static class AgentTools
     internal const int TimeoutSeconds = 30, MessageLimit = 8000, SummaryLimit = 300;
 
     private const string Folder = "A project's folder, exactly as find_chats returned it.";
+    private const string App = "codex or claude (Claude Code).";
     private const string Chat = "A chat's id from find_chats.";
 
     internal static readonly IReadOnlyDictionary<string, (string Description, object Properties, string[] Required)> All =
         new Dictionary<string, (string, object, string[])>
         {
-            [Find] = ("List the user's Codex projects, with a summary where one is saved, and their latest chats. " +
+            [Find] = ("List the user's Codex and Claude Code projects, with a summary where one is saved, and their latest chats. " +
                 "Call it without arguments first and match what the user means yourself.", new
             {
+                app = new { type = "string", description = "Only chats of this app: " + App },
                 project = new { type = "string", description = "Only chats of this project. " + Folder },
                 search = new { type = "string", description = "Only chats whose title contains this text, also old ones." }
             }, []),
@@ -53,6 +55,7 @@ public static class AgentTools
             {
                 chat = new { type = "string", description = Chat },
                 project = new { type = "string", description = "Start a new chat in this project. " + Folder },
+                app = new { type = "string", description = "For a new chat: " + App + " Leave it out for the app the project used last." },
                 message = new { type = "string", minLength = 1, maxLength = MessageLimit, description = "The complete prompt for the other agent." }
             }, ["message"]),
             [Status] = ("Read how the tasks you sent are going. Only when the user asks.", new { }, []),
@@ -60,9 +63,10 @@ public static class AgentTools
         };
 
     internal const string Instructions = """
-        You can give work to the user's other Codex chats and projects with the liveai tools find_chats, read_chat,
+        You can give work to the user's other Codex and Claude Code chats and projects with the liveai tools find_chats, read_chat,
         read_project, remember_project, create_project, send_task, task_status and stop_task. Use them when the user asks for work in another
-        project, chat or agent. Claude Code and Antigravity are not supported yet. Say so if the user asks for them.
+        project, chat or agent. Antigravity is not supported yet. Say so if the user asks for it.
+        If the user names Claude or Codex, use only chats of that app.
         Find the target: the user often describes a project loosely, by nickname, in another language or misheard by speech
         recognition. Call find_chats and compare names, folders, summaries, chat titles and recent activity. If that does not
         settle it, call read_project for the few likely projects that have no summary or an outdated one, then save one with

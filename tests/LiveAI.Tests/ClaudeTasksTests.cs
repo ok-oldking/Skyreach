@@ -1,0 +1,242 @@
+using System.Diagnostics;
+using System.Text.Json;
+using LiveAI.Core.Chat;
+
+namespace LiveAI.Tests;
+
+public sealed class ClaudeTasksTests : IDisposable
+{
+    private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(8);
+    private const string ChatId = "44444444-4444-4444-8444-444444444444", ScriptId = "55555555-5555-4555-8555-555555555555";
+    private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("liveai-claude-tasks-");
+    private readonly string _folder, _state, _config, _file;
+    private readonly List<(ProcessStartInfo Info, ChatRequest Request)> _runs = [];
+    private readonly List<(string Pipe, string Message)> _delivered = [];
+    private TaskCompletionSource<string> _answer = new();
+    private bool _arrives = true;
+
+    static ClaudeTasksTests()
+    {
+        ClaudeTasks.Poll = TimeSpan.FromMilliseconds(20);
+        ClaudeTasks.GoneAfter = TimeSpan.FromMilliseconds(200);
+        ClaudeTasks.ListFor = TimeSpan.Zero;
+    }
+
+    public ClaudeTasksTests()
+    {
+        _folder = _root.CreateSubdirectory("ok-wow").FullName;
+        _state = _root.CreateSubdirectory("state").FullName;
+        _config = _root.CreateSubdirectory("config").FullName;
+        var project = Directory.CreateDirectory(Path.Combine(_config, "projects", "x")).FullName;
+        Directory.CreateDirectory(Path.Combine(_config, "sessions"));
+        _file = Path.Combine(project, ChatId + ".jsonl");
+        Write(new { type = "user", uuid = "1", sessionId = ChatId, cwd = _folder, entrypoint = "claude-desktop", permissionMode = "acceptEdits", message = new { role = "user", content = "修复钓鱼脚本" } });
+        File.WriteAllText(Path.Combine(project, ScriptId + ".jsonl"), JsonSerializer.Serialize(
+            new { type = "user", uuid = "1", sessionId = ScriptId, cwd = _folder, entrypoint = "sdk-cli", message = new { role = "user", content = "Batch job" } }) + "\n");
+    }
+
+    public void Dispose() => _root.Delete(recursive: true);
+
+    private void Write(object row) => File.AppendAllText(_file, JsonSerializer.Serialize(row) + "\n");
+    private void Says(string text, string stop = "end_turn") => Write(new
+    {
+        type = "assistant", uuid = Guid.NewGuid().ToString(), parentUuid = "1", sessionId = ChatId,
+        message = new { role = "assistant", content = new[] { new { type = "text", text } }, stop_reason = stop }
+    });
+    private void Open(string status) => File.WriteAllText(Path.Combine(_config, "sessions", "1.json"), JsonSerializer.Serialize(new
+    {
+        pid = Environment.ProcessId, sessionId = ChatId, status, messagingSocketPath = @"\\.\pipe\LOCAL\cc-msg-1", startedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+    }));
+    private void Close() => File.Delete(Path.Combine(_config, "sessions", "1.json"));
+
+    private sealed class NoCodex : ICodexAppServer
+    {
+        public event Action<string, JsonElement>? Notified { add { } remove { } }
+        public Task<JsonElement> CallAsync(string method, object parameters, CancellationToken token) => method == "thread/read"
+            ? throw new CodexAppServerException("not found", refused: true) : Task.FromResult(JsonSerializer.SerializeToElement(new { data = Array.Empty<object>() }));
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    private AgentTasks Tasks() => new(_ => Task.FromResult<ICodexAppServer>(new NoCodex()), _state, new ClaudeTasks(new ClaudeSessions(_config, []), () => "claude.exe",
+        async (info, request, _, sent, update, token) =>
+        {
+            lock (_runs) _runs.Add((info, request));
+            sent();
+            update(await _answer.Task.WaitAsync(token));
+        },
+        (_, pipe, message, _, _) =>
+        {
+            _delivered.Add((pipe, message));
+            if (!_arrives) return Task.FromResult<string?>(ClaudeTasks.Held);
+            Write(new { type = "queue-operation", operation = "enqueue", content = message });
+            return Task.FromResult<string?>(null);
+        }));
+
+    private void Deliver() => Write(new
+    {
+        type = "user", uuid = "9", sessionId = ChatId, isMeta = true, origin = new { kind = "peer", body = _delivered[^1].Message },
+        message = new { role = "user", content = "Another Claude session sent a message: " + _delivered[^1].Message }
+    });
+
+    private static Task<ToolResult> Call(AgentTasks tasks, string tool, object args) => tasks.CallAsync(tool, JsonSerializer.SerializeToElement(args), true, default);
+
+    private static async Task Until(Func<bool> condition)
+    {
+        for (var until = DateTime.UtcNow + Timeout; !condition(); await Task.Delay(10))
+            if (DateTime.UtcNow > until) throw new TimeoutException();
+    }
+
+    private static async Task<AgentReport> ReportAsync(AgentTasks tasks)
+    {
+        await Until(() => tasks.NextReport() != null);
+        return tasks.NextReport()!;
+    }
+
+    [Fact]
+    public async Task FindsAndReadsClaudeChatsButNotScripts()
+    {
+        await using var tasks = Tasks();
+        Says("Which script?");
+        var found = JsonSerializer.Deserialize<JsonElement>((await Call(tasks, "find_chats", new { })).Text);
+        var chat = Assert.Single(found.Items("latest_chats"));
+        Assert.Equal((ChatId, "claude", "修复钓鱼脚本"), (chat.Str("id"), chat.Str("app"), chat.Str("title")));
+        Assert.Equal(["claude"], Assert.Single(found.Items("projects")).Items("apps").Select(a => a.GetString()));
+        Assert.Empty(JsonSerializer.Deserialize<JsonElement>((await Call(tasks, "find_chats", new { app = "codex" })).Text).Items("latest_chats"));
+        Assert.True((await Call(tasks, "find_chats", new { app = "antigravity" })).Error);
+        Assert.Contains("Which script?", (await Call(tasks, "read_chat", new { chat = ChatId })).Text);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RunsAClosedOrNewChatItself(bool newChat)
+    {
+        await using var tasks = Tasks();
+        object args = newChat ? new { project = _folder, message = "修复测试" } : new { chat = ChatId, message = "修复测试" };
+        var sent = await Call(tasks, "send_task", args);
+        Assert.Contains("Claude Code", sent.Text);
+        await Until(() => _runs.Count == 1);
+        Assert.True(tasks.OwnsRunningTask);
+        var (info, request) = _runs[0];
+        var arguments = string.Join(' ', info.ArgumentList);
+        Assert.Equal((_folder, "修复测试"), (info.WorkingDirectory, request.Text));
+        Assert.DoesNotContain("修复测试", newChat ? "" : arguments);
+        Assert.Contains("--permission-prompts none", arguments);
+        Assert.Contains(newChat ? "--session-id" : $"--resume {ChatId}", arguments);
+        if (!newChat) Assert.Contains("--permission-mode acceptEdits", arguments);
+        _answer.SetResult("All tests pass.");
+        var report = await ReportAsync(tasks);
+        Assert.Contains("All tests pass.", report.Text);
+        Assert.Contains("\"completed\"", report.Text);
+        Assert.False(tasks.OwnsRunningTask);
+    }
+
+    [Fact]
+    public async Task TwoTasksForOneChatRunAfterEachOther()
+    {
+        await using var tasks = Tasks();
+        await Call(tasks, "send_task", new { chat = ChatId, message = "one" });
+        await Until(() => _runs.Count == 1);
+        Assert.Contains("starts after that", (await Call(tasks, "send_task", new { chat = ChatId, message = "two" })).Text);
+        await Task.Delay(100);
+        Assert.Single(_runs);
+        _answer.SetResult("ok");
+        await Until(() => _runs.Count == 2);
+    }
+
+    [Fact]
+    public async Task AnOpenChatGetsTheMessageAndOnlyItsAnswerIsReported()
+    {
+        Open("busy");
+        await using var tasks = Tasks();
+        var needs = "";
+        tasks.NeedsUser += (_, note) => needs = note;
+        await Call(tasks, "send_task", new { chat = ChatId, message = "Fix “it”" });
+        await Until(() => _delivered.Count == 1);
+        Assert.StartsWith("Fix “it”\n\n[LiveAI task ", _delivered[0].Message);
+        Assert.Equal(@"\\.\pipe\LOCAL\cc-msg-1", _delivered[0].Pipe);
+        Says("Answer to an earlier question");
+        Deliver();
+        Says("I'll look", "tool_use");
+        Open("waiting");
+        await Until(() => needs == ClaudeTasks.Waits);
+        Open("busy");
+        Says("Fixed it.");
+        await Task.Delay(150);
+        Assert.Null(tasks.NextReport()); // The chat is still busy.
+        Assert.Empty(_runs);
+        Assert.False(tasks.OwnsRunningTask);
+        Open("idle");
+        var report = await ReportAsync(tasks);
+        Assert.Contains("\"result\": \"Fixed it.\"", report.Text);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AMessageThatIsHeldFailsUnlessTheChatWasClosed(bool closes)
+    {
+        Open("idle");
+        _arrives = false;
+        await using var tasks = Tasks();
+        _answer.SetResult("Done here");
+        if (closes) _ = Until(() => _delivered.Count > 0).ContinueWith(_ => Close());
+        await Call(tasks, "send_task", new { chat = ChatId, message = "Fix it" });
+        if (closes)
+        {
+            // It is either seen as closed, or reported as held a moment earlier.
+            var report = await ReportAsync(tasks);
+            Assert.True(report.Text.Contains("Done here") || report.Text.Contains("not delivered"));
+            return;
+        }
+        Assert.Contains("not delivered", (await ReportAsync(tasks)).Text);
+        Assert.Empty(_runs);
+    }
+
+    [Fact]
+    public async Task AnOpenChatIsFollowedAgainAfterARestart()
+    {
+        Open("busy");
+        await using (var before = Tasks())
+        {
+            await Call(before, "send_task", new { chat = ChatId, message = "Fix it" });
+            await Until(() => _delivered.Count == 1);
+            Deliver();
+        }
+        Says("Fixed while LiveAI was away");
+        Open("idle");
+        await using var after = Tasks();
+        after.Start();
+        var report = await ReportAsync(after);
+        Assert.Contains("Fixed while LiveAI was away", report.Text);
+        Assert.Contains("\"task\": \"Fix it\"", report.Text);
+        Assert.Single(_delivered);
+    }
+
+    [Fact]
+    public async Task AChatClosedDuringATaskIsReported()
+    {
+        Open("busy");
+        await using var tasks = Tasks();
+        await Call(tasks, "send_task", new { chat = ChatId, message = "Fix it" });
+        await Until(() => _delivered.Count == 1);
+        Deliver();
+        Says("Working", "tool_use");
+        Close();
+        Assert.Contains(ClaudeTasks.Closed, (await ReportAsync(tasks)).Text);
+    }
+
+    [Fact]
+    public void TheHelperSendsOnceWithTheExactTextAndNeverSkipsChecks()
+    {
+        JsonElement Ask(string tool) => JsonSerializer.SerializeToElement(new { type = "control_request", request_id = "r", request = new { subtype = "can_use_tool", tool_name = tool } });
+        var (line, sends) = ClaudeCli.Answer(Ask("SendMessage"), false, @"\\.\pipe\x", "修复\n“it”");
+        var response = JsonSerializer.Deserialize<JsonElement>(line).Prop("response").Prop("response");
+        Assert.True(sends);
+        Assert.Equal((@"uds:\\.\pipe\x", "修复\n“it”"), (response.Prop("updatedInput").Str("to"), response.Prop("updatedInput").Str("message")));
+        Assert.False(ClaudeCli.Answer(Ask("SendMessage"), true, "", "").Sends);
+        Assert.Contains("deny", ClaudeCli.Answer(Ask("Bash"), false, "", "").Line);
+        var arguments = ClaudeCli.WorkCommand("claude.exe", _folder, ChatId, "bypassPermissions", null).ArgumentList;
+        Assert.Equal("auto", arguments[arguments.IndexOf("--permission-mode") + 1]);
+    }
+}

@@ -3,7 +3,16 @@ using System.Text.Json;
 
 namespace LiveAI.Core.Chat;
 
-internal sealed record ClaudeSession(string Id, string Title, ChatProject Project, string File, DateTime Modified);
+internal sealed record ClaudeSession(string Id, string Title, ChatProject Project, string File, DateTime Modified)
+{
+    /// <summary>A program ran it with claude -p and gave it no name.</summary>
+    public bool Scripted { get; init; }
+    /// <summary>Claude Desktop's permission mode for it, or "".</summary>
+    public string Mode { get; init; } = "";
+}
+
+/// <summary>A chat that a Claude Code process has open.</summary>
+internal sealed record ClaudeLive(string Status, string Pipe);
 
 /// <summary>Read-only view of local Claude Code transcripts. Desktop uses a different ID in its sidebar.</summary>
 internal sealed class ClaudeSessions(string config, IReadOnlyList<string> desktopRoots, PromptHistory? prompts = null)
@@ -57,16 +66,51 @@ internal sealed class ClaudeSessions(string config, IReadOnlyList<string> deskto
         return false;
     }
 
+    public ClaudeLive? Live(string id)
+    {
+        foreach (var file in Files(Path.Combine(config, "sessions"), "*.json"))
+        {
+            var state = ReadObject(file);
+            if (state.Str("sessionId") != id || !int.TryParse(state.Str("pid"), out var pid)) continue;
+            try
+            {
+                using var process = Process.GetProcessById(pid);
+                // Windows gives the number of an ended process to another one.
+                if (process.StartTime.ToUniversalTime() > DateTime.UnixEpoch.AddMilliseconds(state.Num("startedAt") ?? 0).AddMinutes(1)) continue;
+            }
+            catch (Exception error) when (error is ArgumentException or InvalidOperationException) { continue; }
+            catch (System.ComponentModel.Win32Exception) { } // An elevated process. It runs.
+            return new(state.Str("status"), state.Str("messagingSocketPath"));
+        }
+        return null;
+    }
+
+    /// <summary>The permission mode the user last chose in this chat, or "".</summary>
+    public string Mode(ClaudeSession session, CancellationToken token)
+    {
+        if (session.Mode.Length > 0) return session.Mode;
+        var mode = "";
+        using var reader = new StreamReader(Open(session.File));
+        while (reader.ReadLine() is { } line)
+        {
+            token.ThrowIfCancellationRequested();
+            if (!line.Contains("\"permissionMode\"", StringComparison.Ordinal)) continue;
+            try { mode = JsonSerializer.Deserialize<JsonElement>(line).Str("permissionMode", mode); }
+            catch (JsonException) { }
+        }
+        return mode;
+    }
+
     public List<ClaudeSession> List(CancellationToken token)
     {
-        var desktop = new Dictionary<string, (string Cwd, string Title, bool Archived)>();
+        var desktop = new Dictionary<string, (string Cwd, string Title, bool Archived, string Mode)>();
         foreach (var folder in desktopRoots)
         foreach (var path in Files(folder, "*.json", recursive: true))
         {
             token.ThrowIfCancellationRequested();
             var info = ReadObject(path);
             if (Guid.TryParseExact(info.Str("cliSessionId"), "D", out var id))
-                desktop[id.ToString()] = (info.Str("cwd"), info.Str("title"), info.Bool("isArchived"));
+                desktop[id.ToString()] = (info.Str("cwd"), info.Str("title"), info.Bool("isArchived"), info.Str("permissionMode"));
         }
 
         var sessions = new List<ClaudeSession>();
@@ -78,8 +122,9 @@ internal sealed class ClaudeSessions(string config, IReadOnlyList<string> deskto
             token.ThrowIfCancellationRequested();
             var id = Path.GetFileNameWithoutExtension(file);
             if (!Guid.TryParseExact(id, "D", out _)) continue;
-            var (cwd, title, archived) = desktop.GetValueOrDefault(id);
+            var (cwd, title, archived, mode) = desktop.GetValueOrDefault(id);
             if (archived) continue;
+            var scripted = false;
             try
             {
                 if (string.IsNullOrWhiteSpace(cwd) || string.IsNullOrWhiteSpace(title))
@@ -88,10 +133,12 @@ internal sealed class ClaudeSessions(string config, IReadOnlyList<string> deskto
                     if (string.IsNullOrWhiteSpace(title))
                         title = Rows(file, token, tail: true).LastOrDefault(row => row.Str("type") == "custom-title"
                             && row.Str("sessionId") == id).Str("customTitle");
+                    var named = !string.IsNullOrWhiteSpace(title);
                     foreach (var row in Rows(file, token, headerOnly: true))
                     {
                         if (row.Str("sessionId") != id || row.Bool("isSidechain")) continue;
                         if (string.IsNullOrWhiteSpace(cwd)) cwd = row.Str("cwd");
+                        if (!named && row.Str("entrypoint") == "sdk-cli") scripted = true;
                         if (string.IsNullOrWhiteSpace(title) && row.Str("type") == "user")
                         {
                             var text = VisibleText(row);
@@ -105,7 +152,7 @@ internal sealed class ClaudeSessions(string config, IReadOnlyList<string> deskto
                 var name = Path.GetFileName(cwd);
                 var project = new ChatProject(cwd, name.Length == 0 ? cwd : name, "Claude Code");
                 sessions.Add(new ClaudeSession(id, string.IsNullOrWhiteSpace(title) ? id : title,
-                    project, file, File.GetLastWriteTimeUtc(file)));
+                    project, file, File.GetLastWriteTimeUtc(file)) { Scripted = scripted, Mode = mode ?? "" });
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         }

@@ -251,7 +251,7 @@
                 <StackPanel Spacing="4">
                   <TextBlock Classes="cardTitle" Text="{l:Tr 'Let Codex give work to your other chats'}" />
                   <TextBlock Classes="caption" TextWrapping="Wrap"
-                             Text="{l:Tr 'Ask for work in another project in your own words, such as “let the website project fix its login page”. LiveAI finds the chat, writes the task in its language, sends it without asking you and brings back the result. It can also create projects. Codex reads the titles and recent messages of your other Codex chats for this. Each chat keeps its own permissions. It applies to your next message.'}" />
+                             Text="{l:Tr 'Ask for work in another project in your own words, such as “let the website project fix its login page”. LiveAI finds the chat, writes the task in its language, sends it without asking you and brings back the result. It can also create projects. Codex reads the titles and recent messages of your other Codex and Claude Code chats for this. Each chat keeps its own permissions. It applies to your next message.'}" />
                 </StackPanel>
                 <ToggleSwitch Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center" OnContent="" OffContent="" IsChecked="{Binding AgentTasks}"
                               AutomationProperties.Name="{l:Tr 'Let Codex give work to your other chats'}" />

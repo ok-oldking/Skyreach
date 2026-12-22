@@ -79,8 +79,8 @@ Before enabling real observation, test window changes, occlusion, minimized wind
 
 ## Tasks in other chats
 
-**Outcome.** LiveAI's chat finds the user's other Codex chats and projects, sends them tasks and reports the results,
-described in the [user guide](../README.md#give-work-to-your-other-codex-chats). `AgentTools` describes the tools and
+**Outcome.** LiveAI's chat finds the user's other Codex and Claude Code chats and projects, sends them tasks and reports the results,
+described in the [user guide](../README.md#give-work-to-your-other-codex-and-claude-code-chats). `AgentTools` describes the tools and
 `AgentTasks` carries them out.
 
 | Decision | Reason |
@@ -95,8 +95,18 @@ described in the [user guide](../README.md#give-work-to-your-other-codex-chats).
 Codex's elevated Windows sandbox needs administrator rights when the proxy variables differ from the last run. The live
 check inherits those of the shell, so a task there can report that the sandbox did not start.
 
-Claude Code and Antigravity are next. An open Claude Code session takes messages through `SendMessage`, and a closed one
-through `claude -p --resume`. Antigravity needs a sidecar that the user turns on, and reading its final answer is untested.
+`ClaudeTasks` handles Claude Code:
+
+| Decision | Reason |
+|---|---|
+| A closed chat runs in `claude -p --resume` with its own permission mode. Whatever would ask is refused. | Nobody watches that process, so nobody could answer. |
+| An open chat gets the message through `SendMessage` from a small helper session. | A second process on the same transcript would not be seen by the open one. |
+| LiveAI fills in the address and the text when the helper asks for permission. | No model copies them, so the text arrives exactly. |
+| The message ends with a line that holds the task's ID. | LiveAI finds it in the transcript, also after a restart. It also tells the chat to answer in place, since the helper is gone by then. |
+| The answer counts once the turn has ended and the chat is idle. | A busy chat first finishes what it was doing. |
+| Chats that programs ran with `claude -p` are hidden unless they have a name. | They are not the user's. LiveAI names its own. |
+
+Antigravity is next. It needs a sidecar that the user turns on, and reading its final answer is untested.
 
 ## Background window control experiment
 

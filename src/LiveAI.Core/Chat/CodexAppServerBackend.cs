@@ -12,7 +12,7 @@ namespace LiveAI.Core.Chat;
 /// Messages go into the chat's queue, so Codex Desktop runs them when it has the chat open and
 /// shows them live. When no app picks a message up, LiveAI runs it in its own app server.
 /// </summary>
-public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
+public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, IAgentRelay
 {
     public const string Id = "codex-app";
     public string ProviderId => Id;
@@ -225,8 +225,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker
     private TimeSpan ReplyLimit => Patience ?? ReplyTimeout;
     /// <summary>The task started in LiveAI's own app server, so it cannot outlive LiveAI.</summary>
     internal event Action? RunsHere;
-    /// <summary>Another app runs the task and LiveAI only reads along.</summary>
-    internal bool FollowsDesktop => _following;
+    bool IAgentRelay.FollowsDesktop => _following;
     private volatile bool _following;
 
     internal async Task<string> StartThreadAsync(string folder, string? projectId, CancellationToken token)
