@@ -1,6 +1,7 @@
 # Running LiveAI
 
-The daily shortcut starts `E:\Apps\LiveAI-Daily\app\LiveAI.exe` with the default settings and log directory.
+The daily shortcuts run `tools/launch-daily.ps1`, which installs the last local commit if needed and starts
+`E:\Apps\LiveAI-Daily\app\LiveAI.exe` with the default settings and log directory.
 Leave it running during builds and tests. See `tools/daily-copy.md`.
 
 ## Refresh after committing

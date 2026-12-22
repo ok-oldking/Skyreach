@@ -30,7 +30,7 @@ from before this check. Exit that one from the tray once. LiveAI is never closed
 
 ## Manual refresh
 
-Exit the daily copy from the tray and use the **Refresh LiveAI** shortcut, or run the following from the repo.
+Exit the daily copy from the tray and start it again with its shortcut. To refresh without starting it, run this from the repo.
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\refresh-daily.ps1
@@ -40,11 +40,20 @@ This builds the last commit, without uncommitted changes. Add `-Ref <commit>` fo
 administrator rights. LiveAI can stay open during the build, but exit it from the tray before the build ends. If it is still
 running, the script replaces nothing and you need to run it again.
 
-## Shortcut
+## Shortcuts
 
-- Point **LiveAI** at `E:\Apps\LiveAI-Daily\app\LiveAI.exe`.
-- Set **Start in** to `E:\Apps\LiveAI-Daily\app`.
-- Enable **Advanced → Run as administrator** so hotkeys work in elevated games.
+The desktop shortcut and the taskbar pin run `tools\launch-daily.ps1`. It compares `BUILD.txt` with the last local commit,
+refreshes the daily copy if they differ, and starts it as administrator so hotkeys work in elevated games. If the refresh
+fails, it starts the installed copy. If LiveAI is already running, it changes nothing.
+
+To set up the shortcuts, run this in a normal PowerShell window. Without `-Apply` it only shows the current ones. With it,
+the script backs them up, replaces them and removes **Refresh LiveAI**. An existing pin keeps its name, because
+Windows finds it by that. A script cannot add a pin: right-click the new desktop shortcut and choose **Show more options →
+Pin to taskbar**.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\install-daily-shortcuts.ps1 -Apply
+```
 
 If **Start with Windows** is on, turn it off and on again from the daily copy, because Windows keeps the old path.
 Do not use **Install update** in the daily copy. It replaces the build with the public release.
@@ -52,7 +61,8 @@ Do not use **Install update** in the daily copy. It replaces the build with the 
 ## Go back
 
 Exit LiveAI, rename `app` to `app-bad`, then rename `previous` to `app`. Back up `%APPDATA%\LiveAI\config.json` first. An
-older version drops settings it does not know.
+older version drops settings it does not know. Then start `app\LiveAI.exe` directly as administrator, because the shortcuts
+would install the last commit again.
 
 ## Development copy
 
