@@ -11,6 +11,9 @@ using LiveAI.Core.Platform;
 using LiveAI.Platform.Windows;
 using LiveAI.Core.Voice;
 using NAudio.Wave;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Threading;
 using Avalonia.Themes.Fluent2;
 using SkiaSharp;
 
@@ -876,6 +879,77 @@ public class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) : IClass
         vm.RefreshCaptureSources();
         Assert.Equal(shown, vm.SelectedCaptureSource!.Key);
         await Task.CompletedTask;
+    });
+
+    /// <summary>The real overlay: open the pin picker in Auto and choose no pinned window, as the user does.</summary>
+    [Theory]
+    [InlineData("", false)]
+    [InlineData("", true)]
+    [InlineData("test", false)]
+    [InlineData("test", true)]
+    [InlineData("window:game.exe|Game", true)]
+    public Task ThePinPickerOpensAndClearsInTheOverlay(string pinned, bool choose) => Run(async (host, vm, fixture) =>
+    {
+        fixture.Screen = new CaptureSource("display:1", CaptureKind.Display, "Whole screen", 2);
+        if (pinned.Length > 0) host.Store.Update(s => (s.AutoPinnedWindow, s.AutoPinnedTitle) = (pinned, "Pinned before"));
+        if (!Application.Current!.Styles.OfType<Fluent2Theme>().Any())
+        {
+            Application.Current.Styles.Add(new Fluent2Theme());
+            Application.Current.Styles.Add(new Avalonia.Markup.Xaml.Styling.StyleInclude(new Uri("avares://LiveAI/"))
+                { Source = new Uri("avares://LiveAI/Styles/Theme.axaml") });
+        }
+        var window = new LiveAI.App.Views.OverlayWindow(host, vm);
+        window.Show();
+        try
+        {
+            // The overlay's view timer first learns which window is in front, as it does in the app before anyone expands it.
+            for (var i = 0; i < 5; i++)
+            {
+                Dispatcher.UIThread.RunJobs();
+                await Task.Delay(50);
+            }
+            vm.RefreshCaptureSources();
+            vm.SelectedCaptureSource = vm.CaptureSources.First(s => s.Key == "auto");
+            var picker = window.FindControl<ComboBox>("PinPicker")!;
+            var opened = 0;
+            picker.DropDownOpened += (_, _) => opened++;
+            // The overlay also folds when another window of this desktop comes to the front. Then the attempt is repeated.
+            for (var attempt = 0; ; attempt++)
+            {
+                for (var i = 0; i < 50 && !picker.IsEffectivelyVisible; i++)
+                {
+                    vm.IsExpanded = true;
+                    Dispatcher.UIThread.RunJobs();
+                    await Task.Delay(20);
+                }
+                Assert.True(picker.IsEffectivelyVisible);
+                Assert.Equal(pinned.Length == 0 ? "No pinned window" : pinned == "test" ? "Synthetic" : "Pinned before", vm.SelectedPin!.Title);
+                var front = host.Platform.Desktop.ForegroundWindow();
+                opened = 0;
+                // Each opening lists the windows again. That must not open the list again, nor hide the picker.
+                picker.IsDropDownOpen = true;
+                Dispatcher.UIThread.RunJobs();
+                // Longer than the overlay's view timer, which folds the overlay when the pointer is not over it,
+                // as when the pointer moves onto the list below the picker.
+                await Task.Delay(300);
+                Dispatcher.UIThread.RunJobs();
+                if (attempt < 3 && host.Platform.Desktop.ForegroundWindow() != front) { picker.IsDropDownOpen = false; continue; }
+                break;
+            }
+            Assert.Equal(1, opened);
+            Assert.True(vm.IsExpanded);
+            Assert.True(picker.IsDropDownOpen);
+            Assert.True(picker.IsEffectivelyVisible);
+            Assert.True(vm.IsAutoScreenshot);
+            if (choose) picker.SelectedItem = vm.PinSources.First(s => s.Key == "");
+            picker.IsDropDownOpen = false;
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(choose ? "" : pinned, host.Settings.AutoPinnedWindow);
+            Assert.Equal(choose || pinned.Length == 0 ? "" : pinned, vm.SelectedPin!.Key);
+            Assert.True(vm.IsAutoScreenshot);
+            Assert.Equal("auto", host.Settings.CaptureSource);
+        }
+        finally { window.Close(); }
     });
 
     [Fact]

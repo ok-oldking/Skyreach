@@ -24,7 +24,51 @@ public sealed partial class OverlayViewModel
     internal SpeechSnapshots Snapshots { get; }
 
     /// <summary>True while Auto is picked. Read on other threads too.</summary>
-    public bool IsAutoScreenshot => SelectedCaptureSource?.Key == AutoKey;
+    public bool IsAutoScreenshot => _isAuto;
+    private volatile bool _isAuto;
+
+    /// <summary>Follows the picker once a change is complete, never in the middle of a refresh.</summary>
+    private void ShowAutoState()
+    {
+        var auto = SelectedCaptureSource?.Key == AutoKey;
+        if (auto == _isAuto) return;
+        _isAuto = auto;
+        OnPropertyChanged(nameof(IsAutoScreenshot));
+    }
+
+    /// <summary>Make <paramref name="list"/> equal to <paramref name="wanted"/> without clearing it, so entries that stay keep their selection.</summary>
+    private static void Sync(ObservableCollection<CaptureSource> list, IReadOnlyList<CaptureSource> wanted)
+    {
+        for (var i = list.Count - 1; i >= 0; i--)
+            if (!wanted.Contains(list[i])) list.RemoveAt(i);
+        for (var i = 0; i < wanted.Count; i++)
+        {
+            var at = list.IndexOf(wanted[i]);
+            if (at == i) continue;
+            if (at >= 0) list.Move(at, i);
+            else list.Insert(i, wanted[i]);
+        }
+        while (list.Count > wanted.Count) list.RemoveAt(list.Count - 1);
+    }
+
+    /// <summary>Called when the pin picker opens. Refreshes only its own list.</summary>
+    public void RefreshPinSources()
+    {
+        if (_refreshingSources) return;
+        _refreshingSources = true;
+        try
+        {
+            IReadOnlyList<CaptureSource> sources;
+            try { sources = _host.Platform.Capture.ListSources(OwnWindows()); }
+            catch (Exception error)
+            {
+                Log.Error("Could not list windows to pin", error);
+                return;
+            }
+            RefreshPinSources(sources);
+        }
+        finally { _refreshingSources = false; }
+    }
 
     /// <summary>A window that Auto also takes while the user speaks, whether it is in front or not.</summary>
     public ObservableCollection<CaptureSource> PinSources { get; } = [];
@@ -39,20 +83,22 @@ public sealed partial class OverlayViewModel
 
     private void RefreshPinSources(IReadOnlyList<CaptureSource> sources)
     {
-        _restoringPin = true;
-        PinSources.Clear();
-        PinSources.Add(NoPinSource());
-        foreach (var window in sources.Where(s => s.Kind == CaptureKind.Window)) PinSources.Add(window);
         var pinned = Settings.AutoPinnedWindow;
-        var shown = PinSources.FirstOrDefault(s => pinned.Length > 0 && s.Key == pinned);
+        List<CaptureSource> wanted = [NoPinSource(), .. sources.Where(s => s.Kind == CaptureKind.Window)];
+        var shown = wanted.FirstOrDefault(s => pinned.Length > 0 && s.Key == pinned);
         if (shown == null && pinned.Length > 0)
         {
             // Closed for now. The pin stays, and it is taken again once the window is open.
             shown = new CaptureSource(pinned, CaptureKind.Window, Settings.AutoPinnedTitle, 0, T("Not open"));
-            PinSources.Add(shown);
+            wanted.Add(shown);
         }
-        SelectedPin = shown ?? PinSources[0];
-        _restoringPin = false;
+        _restoringPin = true;
+        try
+        {
+            Sync(PinSources, wanted);
+            if (SelectedPin != (shown ?? PinSources[0])) SelectedPin = shown ?? PinSources[0];
+        }
+        finally { _restoringPin = false; }
     }
 
     // The utterance of the hold-to-talk recording, while it lasts.

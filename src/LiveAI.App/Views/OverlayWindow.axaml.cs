@@ -104,7 +104,7 @@ public partial class OverlayWindow : Window
         WireResizeGrip(TopGrip, horizontal: false, vertical: true);
         WireResizeGrip(CornerGrip, horizontal: true, vertical: true);
         SourcePicker.DropDownOpened += (_, _) => _vm.RefreshCaptureSources();
-        PinPicker.DropDownOpened += (_, _) => _vm.RefreshCaptureSources();
+        PinPicker.DropDownOpened += (_, _) => _vm.RefreshPinSources();
         ModelButton.Flyout = ModelMenu;
         ModelMenu.ItemsSource = _modelItems;
         RecentButton.Flyout = RecentMenu;
@@ -282,13 +282,17 @@ public partial class OverlayWindow : Window
 
     /// <summary>Keep the full view while a menu is open or a message is being written.</summary>
     private bool KeepFullView() =>
-        NotesInput.IsFocused || TargetPicker.IsDropDownOpen || ModelMenu.IsOpen || RecentMenu.IsOpen || SourcePicker.IsDropDownOpen || ImageViewerWindow.IsOpen
+        NotesInput.IsFocused || TargetPicker.IsDropDownOpen || ModelMenu.IsOpen || RecentMenu.IsOpen || SourcePicker.IsDropDownOpen || PinPicker.IsDropDownOpen || ImageViewerWindow.IsOpen
         || _vm.HasRecording || _vm.ComposerText.Trim().Length > 0;
 
     private void SetView(bool expanded, bool content)
     {
         content |= expanded;
         if (expanded == _vm.IsExpanded && content == _vm.IsContentVisible) return;
+        // Hiding a picker while its list is open makes the list and the picker reopen each other without end.
+        if (!expanded)
+            foreach (var picker in new[] { SourcePicker, PinPicker, TargetPicker })
+                picker.IsDropDownOpen = false;
         // With only the pet showing, narrow the window to it so the empty space beside it
         // does not take the clicks meant for what is underneath.
         if (!content && _vm.IsContentVisible)

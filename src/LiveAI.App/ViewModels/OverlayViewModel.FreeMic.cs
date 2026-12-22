@@ -152,6 +152,7 @@ public sealed partial class OverlayViewModel
             _restoringSource = true;
             SelectedCaptureSource = NoScreenshotEntry;
             _restoringSource = false;
+            ShowAutoState();
             Log.Info("Free mic starts without screenshots, because the chosen source is not open");
         }
         FreeMicOn = true;

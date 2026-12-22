@@ -84,6 +84,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         _restoringSource = true;
         SelectedCaptureSource = CaptureSources[0];
         _restoringSource = false;
+        ShowAutoState();
         PinSources.Add(NoPinSource());
         Snapshots = new SpeechSnapshots(new AutoCamera(this));
         if (host.Chat is CodexAppServerBackend codex) codex.Snapshots = Snapshots;
@@ -698,6 +699,17 @@ public sealed partial class OverlayViewModel : ObservableObject
 
     public void RefreshCaptureSources()
     {
+        // Changing a picker's items can open its list again, which asks for another refresh.
+        if (_refreshingSources) return;
+        _refreshingSources = true;
+        try { RefreshCaptureSourcesOnce(); }
+        finally { _refreshingSources = false; }
+    }
+
+    private bool _refreshingSources;
+
+    private void RefreshCaptureSourcesOnce()
+    {
         var current = _pickedSource ? SelectedCaptureSource?.Key ?? Settings.CaptureSource : Settings.CaptureSource;
         _pickedSource = true;
         // Nothing chosen yet means Auto.
@@ -710,13 +722,12 @@ public sealed partial class OverlayViewModel : ObservableObject
             sources = [];
         }
         _restoringSource = true;
-        CaptureSources.Clear();
-        CaptureSources.Add(AutoSource());
-        CaptureSources.Add(NoScreenshotSource());
-        foreach (var source in sources) CaptureSources.Add(Localized(source));
+        // Updated in place, so the selected entry stays selected and the pickers do not flicker.
+        Sync(CaptureSources, [AutoSource(), NoScreenshotSource(), .. sources.Select(Localized)]);
         // A chosen window that is not open falls back to a screen, as before Auto existed.
         SelectedCaptureSource = CaptureSources.FirstOrDefault(s => s.Key == current) ?? RealSources.FirstOrDefault() ?? CaptureSources[0];
         _restoringSource = false;
+        ShowAutoState();
         RefreshPinSources(sources);
         // The next screenshots would show something the user did not choose.
         if (FreeMicOn && SelectedCaptureSource?.Key != current) StopFreeMic("Free mic stopped because the screenshot source is gone");
@@ -746,8 +757,12 @@ public sealed partial class OverlayViewModel : ObservableObject
             _pickedSource = true;
             _host.Store.Update(s => s.CaptureSource = value.Key);
         }
-        OnPropertyChanged(nameof(IsAutoScreenshot));
-        if (!_restoringSource) ShowFreeMicState();
+        // Not while the picker is refilled: a moment without Auto would hide the pin picker while its list opens.
+        if (!_restoringSource)
+        {
+            ShowAutoState();
+            ShowFreeMicState();
+        }
     }
 
     /// <summary>Native handles of LiveAI's own windows, set by the views.</summary>
