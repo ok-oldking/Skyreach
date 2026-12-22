@@ -94,7 +94,7 @@ described in the [user guide](../README.md#give-work-to-your-codex-claude-code-a
 | A report turn cannot call `send_task` or `create_project`. | Its text comes from another agent and must not start work. |
 | Only IDs are saved. | The text stays in Codex and is read again after a restart. |
 | LiveAI ignores a task still shown as running that ran in its own app server before a restart. | Codex keeps showing it as running. |
-| Summaries are written when a name alone did not settle the match. | Reading every project up front costs time and usage for projects that nobody asks about. |
+| Summaries are written when a name alone did not settle the match, or before the first new chat in a project, because they hold its main language. | Reading every project up front costs time and usage for projects that nobody asks about. |
 
 Codex's elevated Windows sandbox needs administrator rights when the proxy variables differ from the last run. The live
 check inherits those of the shell, so a task there can report that the sandbox did not start.

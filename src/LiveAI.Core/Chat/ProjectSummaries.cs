@@ -5,10 +5,10 @@ using LiveAI.Core.Diagnostics;
 
 namespace LiveAI.Core.Chat;
 
-/// <summary>What each project is about, written by Codex when a name alone did not tell. Outdated once the README changes.</summary>
+/// <summary>What each project is about and the language it mainly uses, written by Codex. Outdated once the README changes.</summary>
 internal sealed class ProjectSummaries(string path)
 {
-    private sealed record Entry(string Summary, string Readme, DateTime Saved);
+    private sealed record Entry(string Summary, string Readme, DateTime Saved, string? Language = null);
     private const int ReadLimit = 4000;
     private static readonly TimeSpan Lifetime = TimeSpan.FromDays(90);
     private readonly Lock _gate = new();
@@ -16,19 +16,19 @@ internal sealed class ProjectSummaries(string path)
 
     private Dictionary<string, Entry> Entries => _entries ??= new(SavedFile.Read<Dictionary<string, Entry>>(path) ?? [], StringComparer.OrdinalIgnoreCase);
 
-    public (string Summary, bool Outdated)? Get(string folder)
+    public (string Summary, string? Language, bool Outdated)? Get(string folder)
     {
         Entry? entry;
         lock (_gate) if (!Entries.TryGetValue(folder, out entry)) return null;
-        return (entry.Summary, entry.Readme != Fingerprint(Readme(folder)) || DateTime.UtcNow - entry.Saved > Lifetime);
+        return (entry.Summary, entry.Language, entry.Language == null || entry.Readme != Fingerprint(Readme(folder)) || DateTime.UtcNow - entry.Saved > Lifetime);
     }
 
-    public void Save(string folder, string summary)
+    public void Save(string folder, string summary, string language)
     {
         var readme = Fingerprint(Readme(folder));
         lock (_gate)
         {
-            Entries[folder] = new(summary, readme, DateTime.UtcNow);
+            Entries[folder] = new(summary, readme, DateTime.UtcNow, language);
             SavedFile.Write(path, Entries);
         }
     }

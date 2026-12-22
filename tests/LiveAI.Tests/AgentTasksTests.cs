@@ -135,15 +135,27 @@ public sealed class AgentTasksTests : IDisposable
         {
             Assert.Contains("Fishing bot", (await Call(tasks, "read_project", new { project = _wow })).Text);
             Assert.True((await Call(tasks, "read_project", new { project = _state })).Error);
-            Assert.False((await Call(tasks, "remember_project", new { project = _wow, summary = "魔兽世界 bot" })).Error);
+            Assert.True((await Call(tasks, "remember_project", new { project = _wow, summary = "魔兽世界 bot" })).Error);
+            Assert.False((await Call(tasks, "remember_project", new { project = _wow, summary = "魔兽世界 bot", language = "English" })).Error);
         }
         await using var later = Tasks(codex);
         async Task<JsonElement> ProjectAsync() => JsonSerializer.Deserialize<JsonElement>((await Call(later, "find_chats", new { })).Text).Items("projects").Single();
         var project = await ProjectAsync();
-        Assert.Equal("魔兽世界 bot", project.Str("summary"));
+        Assert.Equal(("魔兽世界 bot", "English"), (project.Str("summary"), project.Str("language")));
         Assert.False(project.Bool("summary_outdated"));
         File.WriteAllText(Path.Combine(_wow, "README.md"), "Now it mines");
         Assert.True((await ProjectAsync()).Bool("summary_outdated"));
+    }
+
+    [Fact]
+    public void ASummaryFromBeforeLanguagesWereSavedIsOutdated()
+    {
+        var path = Path.Combine(_root.FullName, "summaries.json");
+        var saved = new ProjectSummaries(path);
+        saved.Save(_wow, "Bot", "English");
+        Assert.Equal(("Bot", "English", false), saved.Get(_wow));
+        File.WriteAllText(path, File.ReadAllText(path).Replace("\"Language\":\"English\"", "\"Other\":1"));
+        Assert.Equal(("Bot", null, true), new ProjectSummaries(path).Get(_wow));
     }
 
     [Theory]

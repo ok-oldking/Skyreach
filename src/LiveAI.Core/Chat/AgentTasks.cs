@@ -136,7 +136,7 @@ public sealed class AgentTasks : IAgentTools, IAsyncDisposable
                 AgentTools.ReadChat when !maySend => new("This message is a report, not a request from the user. Follow a chat only when the user asks for it.", true),
                 AgentTools.ReadChat => await FollowAsync(Field("chat"), token),
                 AgentTools.ReadProject => await ReadProjectAsync(Field("project"), token),
-                AgentTools.Remember => await RememberAsync(Field("project"), Field("summary"), token),
+                AgentTools.Remember => await RememberAsync(Field("project"), Field("summary"), Field("language"), token),
                 AgentTools.Send or AgentTools.Create when !maySend => new("This message is a report, not a request from the user. Suggest the next task and let the user decide.", true),
                 AgentTools.Create => await CreateAsync(Field("name"), Field("parent"), token),
                 AgentTools.Send => await SendAsync(Field("app"), Field("chat"), Field("project"), Field("message"), token),
@@ -279,7 +279,7 @@ public sealed class AgentTasks : IAgentTools, IAsyncDisposable
                 var name = names.GetValueOrDefault(folder).Name;
                 return new
                 {
-                    folder, apps = apps[folder].Distinct(), name = name == Path.GetFileName(folder) ? null : name, summary = summary?.Summary,
+                    folder, apps = apps[folder].Distinct(), name = name == Path.GetFileName(folder) ? null : name, summary = summary?.Summary, language = summary?.Language,
                     summary_outdated = summary?.Outdated == true ? true : (bool?)null,
                     active = Ago(active), inactive = DateTime.UtcNow - active > InactiveAfter ? true : (bool?)null
                 };
@@ -457,12 +457,13 @@ public sealed class AgentTasks : IAgentTools, IAsyncDisposable
         return Answer(new { folder, readme = ProjectSummaries.Readme(folder), chats = chats.Take(20).Select(c => c.Title) });
     }
 
-    private async Task<ToolResult> RememberAsync(string project, string summary, CancellationToken token)
+    private async Task<ToolResult> RememberAsync(string project, string summary, string language, CancellationToken token)
     {
         var folder = Clean(project);
         if (summary.Length is 0 or > AgentTools.SummaryLimit) return new($"Write a summary of at most {AgentTools.SummaryLimit} characters.", true);
+        if (language.Length is 0 or > AgentTools.LanguageLimit) return new("Name the language that the project mainly uses, such as English.", true);
         if (!await KnownAsync(folder, token)) return new(UnknownProject, true);
-        _summaries.Save(folder, summary.ReplaceLineEndings(" "));
+        _summaries.Save(folder, summary.ReplaceLineEndings(" "), language.ReplaceLineEndings(" "));
         return new("Saved.");
     }
 

@@ -294,10 +294,12 @@ for a recipe app and set it up”. You do not need the exact name. Say “Claude
 chat that fits decides, and a new chat uses the app that the project used last.
 
 1. **Find.** Codex compares your words with your projects, chat titles and recent activity. If that is not enough, it reads
-   the project's README and saves a short summary, which it uses from then on until the README changes. It asks you when
+   the project's README and saves a short summary with the project's main language, which it uses from then on until the
+   README changes. It asks you when
    several projects fit. Projects without activity for three weeks count as inactive, and it checks with you before it
    sends work to one.
-2. **Send.** It writes a complete task in the language of that chat and sends it without asking. A chat that is busy
+2. **Send.** It writes a complete task in the language of that chat and sends it without asking. A new chat gets the
+   project's main language, whatever language you speak to LiveAI. A chat that is busy
    starts the task after its current one.
 3. **Report.** You can keep chatting. When the task ends, LiveAI brings the result to the open chat, once you are not
    talking and no reply is in progress.

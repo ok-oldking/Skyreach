@@ -16,7 +16,7 @@ public static class AgentTools
     public const string Find = "find_chats", ReadChat = "read_chat", ReadProject = "read_project", Remember = "remember_project",
         Create = "create_project", Send = "send_task", Status = "task_status", Stop = "stop_task";
 
-    internal const int TimeoutSeconds = 30, MessageLimit = 8000, SummaryLimit = 300;
+    internal const int TimeoutSeconds = 30, MessageLimit = 8000, SummaryLimit = 300, LanguageLimit = 40;
 
     private const string Folder = "A project's folder, exactly as find_chats returned it.";
     private const string App = "codex, claude (Claude Code) or antigravity.";
@@ -25,7 +25,7 @@ public static class AgentTools
     internal static readonly IReadOnlyDictionary<string, (string Description, object Properties, string[] Required)> All =
         new Dictionary<string, (string, object, string[])>
         {
-            [Find] = ("List the user's Codex, Claude Code and Antigravity projects, with a summary where one is saved, and their latest chats. " +
+            [Find] = ("List the user's Codex, Claude Code and Antigravity projects, with a summary and main language where they are saved, and their latest chats. " +
                 "Call it without arguments first and match what the user means yourself.", new
             {
                 app = new { type = "string", description = "Only chats of this app: " + App },
@@ -38,15 +38,17 @@ public static class AgentTools
                 follow = new { type = "boolean", description = "True only when the user wants to hear when the work that is running there now is done. " +
                     "LiveAI then brings its result to this chat later, whoever started it. If it has already ended, you get the result at once." }
             }, ["chat"]),
-            [ReadProject] = ("Read the start of a project's README and its latest chat titles, to tell what the project is.", new
+            [ReadProject] = ("Read the start of a project's README and its latest chat titles, to tell what the project is and which language it mainly uses.", new
             {
                 project = new { type = "string", description = Folder }
             }, ["project"]),
-            [Remember] = ("Save a short summary of a project, which find_chats then shows.", new
+            [Remember] = ("Save a short summary of a project and its main language, which find_chats then shows.", new
             {
                 project = new { type = "string", description = Folder },
-                summary = new { type = "string", minLength = 1, maxLength = SummaryLimit, description = "What it is, and other names the user may call it, also in the user's language." }
-            }, ["project", "summary"]),
+                summary = new { type = "string", minLength = 1, maxLength = SummaryLimit, description = "What it is, and other names the user may call it, also in the user's language." },
+                language = new { type = "string", minLength = 1, maxLength = LanguageLimit, description = "The human language that the project mainly uses, such as English. " +
+                    "Judge by its chats and README. If they differ, the chats count more. The language the user speaks to you does not count." }
+            }, ["project", "summary", "language"]),
             [Create] = ("Create a folder for a new project and add it to Codex. Only when the user asks for a new project. Then use send_task with it.", new
             {
                 name = new { type = "string", minLength = 1, maxLength = 64, description = "The folder's name. Follow the style of the user's other projects." },
@@ -78,8 +80,10 @@ public static class AgentTools
         Prefer the existing chat about the same subject. Use project to start a new chat for a new subject.
         Always start and continue such chats with send_task, also for a review or when the user wants a fresh chat. Never use the
         command line for it, such as codex exec or claude -p: the user would not find that chat in the app.
-        Write the message: call read_chat first and write in the language that chat uses. For a new chat, use the language of
-        the project's other chats. The other agent sees only your message, not this chat or its pictures. Give the goal, the
+        Write the message: call read_chat first and write in the language that chat uses. For a new chat, write in
+        the project's language as find_chats shows it, not in the language the user speaks to you. If it shows none, or the
+        summary is outdated, call read_project and save both with remember_project before send_task. Only for an empty project,
+        use the user's language. The other agent sees only your message, not this chat or its pictures. Give the goal, the
         facts it needs, the limits the user set and how to tell that it is done. Keep names, paths and error texts exact.
         Correct speech recognition mistakes. Never add requirements, permissions or guesses that the user did not give.
         When the user only asks how the work in another chat is going, call read_chat. When the user wants to hear when it is done
