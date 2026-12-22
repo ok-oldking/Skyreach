@@ -318,7 +318,8 @@ public sealed class ReplyRecoveryTests : IDisposable
         var request = ChatRequest.Continue(app.Session!.Id);
         app.Chat.RequestSend(request);
         app.Chat.RequestSend(request);
-        await Until(() => codex.Count("thread/queue/start") == 1);
+        // The call is counted before its turn exists.
+        await Until(() => codex.Count("thread/queue/start") == 1 && codex.Turns[0].ClientId != "c1");
         var client = codex.Turns[0].ClientId!;
         Assert.Contains(client, Record());
         // A stale reply must not hold up the copy of a chat that another app has open.
