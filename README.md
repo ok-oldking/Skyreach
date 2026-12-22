@@ -354,8 +354,10 @@ unless you name another folder.
   a project that Desktop has not loaded yet, the chat is under **Recents** until then.
 - **Claude Code.** LiveAI continues a closed chat itself. If the chat is open in Claude, it gets the message there and
   LiveAI reads the answer. A chat that skips permission checks takes no such messages while it is open, and LiveAI runs
-  it in auto mode when it is closed. Chats that LiveAI starts do not appear in the sidebar of Claude Desktop. Continue
-  them through LiveAI or with `claude --resume`. You need Claude Code, or Claude Desktop, signed in.
+  it in auto mode when it is closed. You need Claude Code, or Claude Desktop, signed in.
+- **New Claude Code chats appear in the sidebar of Claude Desktop**, under their project, while LiveAI works in them and
+  afterwards, and you can go on there. Claude Desktop switches to the new chat but does not come to the front. If it is closed
+  or older than version 19.39161 during the whole task, the chat is not added. Continue it through LiveAI or with `claude --resume`.
 - Codex reads the titles and recent messages of your other chats for this, also those of Claude Code. A result from another chat can never send a
   further task by itself.
 - Quitting LiveAI ends the tasks it runs itself, and it warns you first. Tasks in Codex Desktop, in Antigravity or in a

@@ -111,11 +111,19 @@ dotnet test tests/LiveAI.App.Tests --environment "LIVEAI_TEST_SIDEBAR=<project f
 | Decision | Reason |
 |---|---|
 | A closed chat runs in `claude -p --resume` with its own permission mode. Whatever would ask is refused. | Nobody watches that process, so nobody could answer. |
+| A new chat is saved with `/rename`, opened in Claude Desktop with `claude://resume?session=<id>`, and only then gets its task. | Desktop does not list chats that a program started, and it refuses to take one that is busy. `/rename` saves the chat without asking a model. The same process then does the task, so nothing else writes to the chat. |
+| That link is used only while a Desktop of version 19.39161 or later runs, once more after the task if the chat is still missing, and never for existing chats. | It would start a closed Desktop, and it brings back a chat that the user archived. |
 | An open chat gets the message through `SendMessage` from a small helper session. | A second process on the same transcript would not be seen by the open one. |
 | LiveAI fills in the address and the text when the helper asks for permission. | No model copies them, so the text arrives exactly. |
 | The message ends with a line that holds the task's ID. | LiveAI finds it in the transcript, also after a restart. It also tells the chat to answer in place, since the helper is gone by then. |
 | The answer counts once the turn has ended and the chat is idle. | A busy chat first finishes what it was doing. |
 | Chats that programs ran with `claude -p` are hidden unless they have a name. | They are not the user's. LiveAI names its own. |
+
+This check needs an open Claude Desktop, which switches to the new chat. Archive the chat there afterwards:
+
+```powershell
+dotnet test tests/LiveAI.App.Tests --environment "LIVEAI_TEST_CLAUDE_SIDEBAR=<project folder>" --filter "FullyQualifiedName~SidebarOfClaudeDesktop"
+```
 
 `AntigravityTasks` handles Antigravity:
 

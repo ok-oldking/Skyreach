@@ -45,6 +45,13 @@ public interface IDesktopIntegration
     /// switch to it or come to the front. False if Windows could not pass this on.
     /// </summary>
     bool WakeInCodexDesktop(string threadId);
+    /// <summary>Whether Claude Desktop is open in a version that can add a Claude Code chat to its sidebar in the background.</summary>
+    bool ClaudeDesktopTakesChats { get; }
+    /// <summary>
+    /// Ask the open Claude Desktop to add this Claude Code chat to its sidebar. It switches to the chat, but does not come to
+    /// the front. It refuses a chat that is busy. False if Windows could not pass this on.
+    /// </summary>
+    bool ShowInClaudeDesktop(string sessionId);
 
     bool StartWithSystem { get; set; }
 

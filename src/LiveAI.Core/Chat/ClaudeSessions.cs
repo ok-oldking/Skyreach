@@ -69,8 +69,13 @@ internal sealed class ClaudeSessions(string config, IReadOnlyList<string> deskto
         return false;
     }
 
+    /// <summary>Whether Claude Desktop knows this chat. Its sidebar shows only those, unless the user archived it.</summary>
+    public bool InDesktop(string id) => desktopRoots.Any(folder => Files(folder, $"local_{id}.json", recursive: true).Any());
+
+    /// <summary>The process that works on the chat, or else one that has it open. Claude Desktop opens its own next to LiveAI's.</summary>
     public ClaudeLive? Live(string id)
     {
+        ClaudeLive? open = null;
         foreach (var file in Files(Path.Combine(config, "sessions"), "*.json"))
         {
             var state = ReadObject(file);
@@ -83,9 +88,12 @@ internal sealed class ClaudeSessions(string config, IReadOnlyList<string> deskto
             }
             catch (Exception error) when (error is ArgumentException or InvalidOperationException) { continue; }
             catch (System.ComponentModel.Win32Exception) { } // An elevated process. It runs.
-            return new(state.Str("status"), state.Str("messagingSocketPath"));
+            var live = new ClaudeLive(state.Str("status"), state.Str("messagingSocketPath"));
+            // Claude Desktop's process has no status while it starts.
+            if (live is { Idle: false, Status.Length: > 0 }) return live;
+            open ??= live;
         }
-        return null;
+        return open;
     }
 
     /// <summary>The permission mode the user last chose in this chat, or "".</summary>
@@ -140,6 +148,9 @@ internal sealed class ClaudeSessions(string config, IReadOnlyList<string> deskto
                     foreach (var row in Rows(file, token, headerOnly: true))
                     {
                         if (row.Str("sessionId") != id || row.Bool("isSidechain")) continue;
+                        // In a long chat, the name it was started with is only at the beginning.
+                        if (!named && row.Str("type") == "custom-title" && row.Str("customTitle") is { Length: > 0 } first)
+                            (title, named) = (first, true);
                         if (string.IsNullOrWhiteSpace(cwd)) cwd = row.Str("cwd");
                         if (!named && row.Str("entrypoint") == "sdk-cli") scripted = true;
                         if (string.IsNullOrWhiteSpace(title) && row.Str("type") == "user")
@@ -188,6 +199,8 @@ internal sealed class ClaudeSessions(string config, IReadOnlyList<string> deskto
     {
         if (row.Bool("isMeta") || row.Bool("isCompactSummary")) return "";
         var content = row.Prop("message").Prop("content");
+        // LiveAI names a new chat this way before the first message.
+        if (content.ValueKind == JsonValueKind.String && content.GetString()!.StartsWith("<command-name>/rename<", StringComparison.Ordinal)) return "";
         IEnumerable<string> parts = content.ValueKind == JsonValueKind.String ? [content.GetString()!]
             : content.Items().Where(p => p.Str("type") == "text").Select(p => p.Str("text"));
         return string.Join("\n", parts.Where(p => !p.TrimStart().StartsWith("<system-reminder>", StringComparison.Ordinal))).Trim();

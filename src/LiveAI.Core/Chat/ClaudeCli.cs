@@ -233,6 +233,25 @@ internal static class ClaudeCli
         return JsonSerializer.Serialize(new { type = "user", message = new { role = "user", content } });
     }
 
+    /// <summary>
+    /// Claude Code saves a chat with its first message, and Claude Desktop takes no chat that is busy. Naming the chat saves it
+    /// without asking a model. The process then waits, so it stays the only one that writes to the chat.
+    /// </summary>
+    internal static async Task OpenAsync(TextReader output, TextWriter input, ClaudeOpening opening, CancellationToken token)
+    {
+        await input.WriteLineAsync(Input(new ChatRequest("", "/rename " + opening.Title, [])).AsMemory(), token);
+        await input.FlushAsync(token);
+        while (await output.ReadLineAsync(token) is { } line)
+        {
+            if (line.Length == 0) continue;
+            using var json = JsonDocument.Parse(line);
+            if (json.RootElement.Str("type") != "result") continue;
+            if (!json.RootElement.Bool("is_error")) await opening.Saved(token);
+            return;
+        }
+        throw new ClaudeError(Failed);
+    }
+
     internal static async Task RunAsync(ProcessStartInfo info, ChatRequest request, string id,
         Action sent, Action<string> update, CancellationToken token)
     {
@@ -242,6 +261,7 @@ internal static class ClaudeCli
         {
             // Drain diagnostics separately. They can contain private paths and prompt text.
             var drain = process.StandardError.BaseStream.CopyToAsync(Stream.Null, token);
+            if (request.Opening is { } opening) await OpenAsync(process.StandardOutput, process.StandardInput, opening, token);
             await process.StandardInput.WriteLineAsync(Input(request).AsMemory(), token);
             var more = request.More;
             var writing = Task.CompletedTask;
@@ -278,6 +298,9 @@ internal static class ClaudeCli
         }
     }
 }
+
+/// <param name="Saved">Runs once the chat is saved, before its first message.</param>
+internal sealed record ClaudeOpening(string Title, Func<CancellationToken, Task> Saved);
 
 /// <summary>Further messages for a turn that LiveAI runs. It takes them until the answer is there.</summary>
 internal sealed class ClaudeInput

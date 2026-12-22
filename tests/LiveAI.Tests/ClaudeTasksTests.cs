@@ -62,9 +62,14 @@ public sealed class ClaudeTasksTests : IDisposable
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
-    private AgentTasks Tasks() => new(_ => Task.FromResult<ICodexAppServer>(new NoCodex()), _state, new ClaudeTasks(new ClaudeSessions(_config, []), () => "claude.exe",
+    private bool _desktop, _desktopOpens;
+    private readonly List<string> _shown = [];
+    private string DesktopRoot => Path.Combine(_root.FullName, "desktop");
+
+    private AgentTasks Tasks() => new(_ => Task.FromResult<ICodexAppServer>(new NoCodex()), _state, new ClaudeTasks(new ClaudeSessions(_config, [DesktopRoot]), () => "claude.exe",
         async (info, request, _, sent, update, token) =>
         {
+            if (request.Opening is { } opening) await opening.Saved(token);
             lock (_runs) _runs.Add((info, request));
             sent();
             update(await _answer.Task.WaitAsync(token));
@@ -75,7 +80,100 @@ public sealed class ClaudeTasksTests : IDisposable
             if (!_arrives) return Task.FromResult<string?>(_problem);
             Write(new { type = "queue-operation", operation = "enqueue", content = message });
             return Task.FromResult<string?>(null);
+        })
+        {
+            DesktopTakesChats = () => _desktop,
+            ShowInDesktop = id =>
+            {
+                lock (_runs) _shown.Add($"{id} runs={_runs.Count}");
+                if (!_desktopOpens) return true;
+                var folder = Directory.CreateDirectory(Path.Combine(DesktopRoot, "account", "org")).FullName;
+                File.WriteAllText(Path.Combine(folder, $"local_{id}.json"), JsonSerializer.Serialize(new { cliSessionId = id, cwd = _folder, title = "x" }));
+                return true;
+            }
+        });
+
+    [Theory]
+    [InlineData(true, true, 1, "runs=0")]   // Before the task, so it is there while the task runs.
+    [InlineData(true, false, 2, "runs=0")]  // Desktop did not take it: the task runs, and LiveAI asks once more at the end.
+    [InlineData(false, true, 1, "runs=1")]  // Desktop was opened during the task.
+    public async Task ANewChatIsShownInClaudeDesktop(bool openAtStart, bool takes, int asked, string first)
+    {
+        ClaudeTasks.ShownWithin = TimeSpan.FromMilliseconds(200);
+        (_desktop, _desktopOpens) = (openAtStart, takes);
+        await using var tasks = Tasks();
+        await Call(tasks, "send_task", new { project = _folder, message = "修复测试" });
+        await Until(() => _runs.Count == 1);
+        _desktop = true;
+        _answer.SetResult("Done.");
+        Assert.Contains("\"completed\"", (await ReportAsync(tasks)).Text);
+        Assert.Equal(asked, _shown.Count);
+        Assert.EndsWith(first, _shown[0]);
+        Assert.Single(_runs);
+    }
+
+    [Fact]
+    public async Task AnExistingChatIsNotShownAgain()
+    {
+        (_desktop, _desktopOpens) = (true, true);
+        await using var tasks = Tasks();
+        await Call(tasks, "send_task", new { chat = ChatId, message = "修复测试" });
+        await Until(() => _runs.Count == 1);
+        _answer.SetResult("Done.");
+        await ReportAsync(tasks);
+        Assert.Empty(_shown);
+    }
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task ANewChatIsSavedBeforeItsFirstMessage(bool error, bool saved)
+    {
+        var input = new StringWriter();
+        var ran = false;
+        var output = new StringReader("{\"type\":\"system\"}\n\n" + JsonSerializer.Serialize(new { type = "result", is_error = error, result = "Session renamed" }) + "\nrest");
+        await ClaudeCli.OpenAsync(output, input, new("Fix “it”", _ => { ran = true; return Task.CompletedTask; }), default);
+        Assert.Equal(saved, ran);
+        Assert.Equal("/rename Fix “it”", JsonSerializer.Deserialize<JsonElement>(input.ToString()).Prop("message").Items("content").Single().Str("text"));
+        Assert.Equal("rest", output.ReadToEnd());
+        await Assert.ThrowsAsync<ClaudeError>(() => ClaudeCli.OpenAsync(new StringReader(""), input, new("x", _ => Task.CompletedTask), default));
+    }
+
+    [Fact]
+    public void ALongChatKeepsTheNameItWasStartedWith()
+    {
+        var id = Guid.NewGuid().ToString();
+        File.WriteAllLines(Path.Combine(Path.GetDirectoryName(_file)!, id + ".jsonl"), new object[]
+        {
+            new { type = "custom-title", customTitle = "Fix the timer", sessionId = id },
+            new { type = "user", uuid = "1", sessionId = id, cwd = _folder, entrypoint = "sdk-cli", message = new { role = "user", content = "<command-name>/rename</command-name> <command-args>Fix the timer</command-args>" } },
+            new { type = "user", uuid = "2", parentUuid = "1", sessionId = id, cwd = _folder, entrypoint = "sdk-cli", message = new { role = "user", content = "Go" } },
+            new { type = "assistant", uuid = "3", parentUuid = "2", sessionId = id, message = new { role = "assistant", content = new string('x', 20_000) } }
+        }.Select(row => JsonSerializer.Serialize(row)));
+        var chat = new ClaudeSessions(_config, []).List(default).Single(s => s.Id == id);
+        Assert.Equal(("Fix the timer", false), (chat.Title, chat.Scripted));
+        Assert.Equal("Go", ClaudeSessions.History(chat, default)[0].Text);
+    }
+
+    [Fact]
+    public void TheProcessThatWorksCountsBeforeOneThatOnlyHasTheChatOpen()
+    {
+        void Process(int number, string status) => File.WriteAllText(Path.Combine(_config, "sessions", number + ".json"), JsonSerializer.Serialize(new
+        {
+            pid = Environment.ProcessId, sessionId = ChatId, status, messagingSocketPath = "pipe" + number, startedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
         }));
+        var sessions = new ClaudeSessions(_config, []);
+        (string, string)[] orders = [("idle", "busy"), ("busy", "idle"), ("", "busy")];
+        foreach (var (one, two) in orders)
+        {
+            Process(1, one);
+            Process(2, two);
+            Assert.Equal("busy", sessions.Live(ChatId)?.Status);
+        }
+        Process(2, "idle");
+        Process(1, "idle");
+        Assert.True(sessions.Live(ChatId)?.Idle);
+    }
 
     private void Deliver() => Write(new
     {

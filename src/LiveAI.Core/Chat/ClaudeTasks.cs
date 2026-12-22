@@ -46,6 +46,20 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
     internal const string NoAnswer = "Claude Code ended this without a final answer.";
     internal static TimeSpan Poll = TimeSpan.FromSeconds(1), GoneAfter = TimeSpan.FromSeconds(20), ListFor = TimeSpan.FromSeconds(5);
 
+    /// <summary>Whether Claude Desktop can add a chat to its sidebar now, and how to ask for it.</summary>
+    internal Func<bool>? DesktopTakesChats { get; init; }
+    internal Func<string, bool>? ShowInDesktop { get; init; }
+    internal static TimeSpan ShownWithin = TimeSpan.FromSeconds(10);
+
+    /// <summary>Claude Desktop lists no chat that a program started, until it is asked to open it.</summary>
+    private async Task ShowAsync(string id, CancellationToken token)
+    {
+        if (sessions.InDesktop(id) || DesktopTakesChats?.Invoke() != true || ShowInDesktop?.Invoke(id) != true) return;
+        for (var end = DateTime.UtcNow + ShownWithin; DateTime.UtcNow < end; await Task.Delay(100, token))
+            if (sessions.InDesktop(id)) return;
+        Log.Warning("Claude Desktop did not add a new chat to its sidebar.");
+    }
+
     private readonly ClaudeCodeBackend.RunClaude _run = run ?? ClaudeCli.RunAsync;
     private readonly Deliver _deliver = deliver ?? ClaudeCli.DeliverAsync;
     // Two processes writing one transcript would lose messages.
@@ -124,7 +138,13 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
         private Task _running = Task.CompletedTask;
 
         public Task<RelayResult> StartAsync(string id, string folder, string title, string mode, string message, CancellationToken token) =>
-            TrackAsync(stop => WorkAsync(id, folder, message, mode, title, stop), token);
+            TrackAsync(async stop =>
+            {
+                var result = await WorkAsync(id, folder, message, mode, title, stop);
+                // Claude Desktop may have been closed when the task started. The chat is free now.
+                if (result.Sent && !_disposed.IsCancellationRequested) await owner.ShowAsync(id, _disposed.Token);
+                return result;
+            }, token);
 
         public Task<RelayResult> SendAsync(ClaudeSession session, string task, string message, CancellationToken token) =>
             TrackAsync(stop => InTurnAsync(session, task, message, stop), token);
@@ -170,11 +190,12 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
             var (sent, answer) = (false, "");
             var info = ClaudeCli.WorkCommand(Exe(), folder, id, mode, newTitle);
             var input = _input = new ClaudeInput();
+            var opening = newTitle != null && owner.DesktopTakesChats?.Invoke() == true ? new ClaudeOpening(newTitle, stop => owner.ShowAsync(id, stop)) : null;
             _owns = true;
             RunsHere?.Invoke();
             try
             {
-                await owner._run(info, new ChatRequest(id, message, []) { More = input }, id, () => sent = true, text => answer = text, token);
+                await owner._run(info, new ChatRequest(id, message, []) { More = input, Opening = opening }, id, () => sent = true, text => answer = text, token);
                 return new(true, null, answer);
             }
             catch (OperationCanceledException) { return new(sent, "Stopped", answer); }

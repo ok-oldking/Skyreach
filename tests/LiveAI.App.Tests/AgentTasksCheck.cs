@@ -299,6 +299,54 @@ public class AgentTasksCheck(Xunit.Abstractions.ITestOutputHelper log)
     [InlineData(@"C:\Program Files\WindowsApps\OpenAI.ChatGPT-Desktop_26.1215.1.0_x64__2p2nqsd0c76g0\app\ChatGPT.exe", false)]
     public void OnlyACheckedVersionOfCodexDesktopTakesChats(string? program, bool takes) => Assert.Equal(takes, WindowsDesktop.TakesChats(program));
 
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData(@"C:\Program Files\WindowsApps\Claude_19.39161.7.0_x64__pzs8sxrjxfjjc\app\claude.exe", true)]
+    [InlineData(@"C:\Program Files\WindowsApps\Claude_18.40000.0.0_x64__pzs8sxrjxfjjc\app\claude.exe", false)]
+    [InlineData(@"C:\Users\x\AppData\Local\Claude-Data\claude_pzs8sxrjxfjjc\claude-code\2.1.354\3c0bcad9fa80\claude.exe", false)]
+    [InlineData(@"C:\Users\x\.local\bin\claude.exe", false)]
+    public void OnlyACheckedVersionOfClaudeDesktopTakesChats(string? program, bool takes) => Assert.Equal(takes, WindowsDesktop.ClaudeTakesChats(program));
+
+    /// <summary>
+    /// Set LIVEAI_TEST_CLAUDE_SIDEBAR to the folder of a project. Claude Desktop has to be open, and switches to the new chat.
+    /// The chat is in Desktop's sidebar while LiveAI works in it and afterwards. Archive it in Desktop when done.
+    /// </summary>
+    [SkippableFact]
+    public async Task ANewChatAppearsInTheSidebarOfClaudeDesktop()
+    {
+        var folder = Environment.GetEnvironmentVariable("LIVEAI_TEST_CLAUDE_SIDEBAR") ?? "";
+        Skip.If(folder.Length == 0);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(55));
+        var desktop = new WindowsDesktop();
+        Assert.True(desktop.ClaudeDesktopTakesChats);
+        var claude = new ClaudeTasks(ClaudeSessions.Local(), ClaudeCli.Find) { DesktopTakesChats = () => desktop.ClaudeDesktopTakesChats, ShowInDesktop = desktop.ShowInClaudeDesktop };
+        var (word, id) = ($"SIDEBAR-{Random.Shared.Next(1000, 9999)}", Guid.NewGuid().ToString());
+        var windows = Process.GetProcessesByName("claude").Select(p => p.MainWindowHandle).Where(w => w != 0).ToList();
+        var automation = new CUIAutomation8();
+        var link = automation.CreatePropertyCondition(UIA_PropertyIds.UIA_ControlTypePropertyId, UIA_ControlTypeIds.UIA_HyperlinkControlTypeId);
+        bool Shows() => windows.Any(window =>
+        {
+            var items = automation.ElementFromHandle(window).FindAll(TreeScope.TreeScope_Descendants, link);
+            return Enumerable.Range(0, items.Length).Any(i => items.GetElement(i).CurrentName.Contains(word));
+        });
+        var time = Stopwatch.StartNew();
+        await using var relay = claude.NewRelay();
+        var work = relay.StartAsync(id, folder, $"{word} LiveAI test", "manual", $"{word}: LiveAI integration test. Use no tools. Write a numbered list of 200 animals, one per line.", timeout.Token);
+        while (!Shows()) await Task.Delay(200, timeout.Token);
+        var running = !work.IsCompleted;
+        log.WriteLine($"{time.Elapsed.TotalSeconds:F1}s in the sidebar, running={running} {id}");
+        var result = await work;
+        log.WriteLine($"{time.Elapsed.TotalSeconds:F1}s finished error={result.Error} characters={result.Answer.Length}");
+        Assert.Null(result.Error);
+        Assert.Contains("200", result.Answer);
+        Assert.True(running);
+        Assert.True(Shows());
+        await Task.Delay(ClaudeTasks.ListFor, timeout.Token);
+        var session = await claude.GetAsync(id, timeout.Token);
+        Assert.Contains(word, session?.Title);
+        Assert.Equal(1, (await claude.HistoryAsync(session!, timeout.Token)).Count(m => m.IsUser));
+    }
+
     /// <summary>
     /// Set LIVEAI_TEST_SIDEBAR to the folder of a test project that Codex Desktop shows, or of LiveAI's own project. Desktop has to be open.
     /// A new chat from LiveAI appears in Desktop's sidebar without a restart, and goes on there. Archive it in Desktop afterwards:

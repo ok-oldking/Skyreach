@@ -176,26 +176,37 @@ public sealed class WindowsDesktop : IDesktopIntegration
     public bool HasCodexDesktop => CanOpenCodexLinks() || FindBundledCodex() != null;
 
     // The first version checked with this link. An older one could come to the front instead.
-    private static readonly Version WakesChats = new(26, 1215);
+    private static readonly Version WakesChats = new(26, 1215), ShowsChats = new(19, 39161);
 
-    public bool CodexDesktopTakesChats
+    public bool CodexDesktopTakesChats => CanOpenCodexLinks() && Runs("ChatGPT", TakesChats);
+    public bool ClaudeDesktopTakesChats => Runs("claude", ClaudeTakesChats);
+
+    private static bool Runs(string name, Func<string?, bool> right)
     {
-        get
-        {
-            if (!CanOpenCodexLinks()) return false;
-            var takes = false;
-            foreach (var process in Process.GetProcessesByName("ChatGPT"))
-                using (process)
-                    try { takes |= TakesChats(process.MainModule?.FileName); }
-                    catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException) { } // It has just closed.
-            return takes;
-        }
+        var runs = false;
+        foreach (var process in Process.GetProcessesByName(name))
+            using (process)
+                try { runs = runs || right(process.MainModule?.FileName); }
+                catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException) { } // It has just closed.
+        return runs;
     }
 
     /// <summary>After an update the old version can still be running, so its own path counts, not the installed package.</summary>
-    public static bool TakesChats(string? program) =>
-        program?.Split('\\').FirstOrDefault(part => part.StartsWith("OpenAI.Codex_", StringComparison.OrdinalIgnoreCase)) is { } package
-        && Version.TryParse(package.Split('_')[1], out var version) && version >= WakesChats;
+    public static bool TakesChats(string? program) => IsPackage(program, "OpenAI.Codex_", WakesChats);
+    /// <summary>Claude Code itself is also called claude.exe, but does not run from the package.</summary>
+    public static bool ClaudeTakesChats(string? program) => IsPackage(program, "Claude_", ShowsChats);
+
+    private static bool IsPackage(string? program, string name, Version first) =>
+        program?.Split('\\').FirstOrDefault(part => part.StartsWith(name, StringComparison.OrdinalIgnoreCase)) is { } package
+        && Version.TryParse(package.Split('_')[1], out var version) && version >= first;
+
+    public bool ShowInClaudeDesktop(string sessionId)
+    {
+        if (!Guid.TryParseExact(sessionId, "D", out var id)) return false;
+        if (WindowsCodexReadAloud.OpenLink($"claude://resume?session={id:D}")) return true;
+        LiveAI.Core.Diagnostics.Log.Warning("Windows could not pass a chat on to Claude Desktop.");
+        return false;
+    }
 
     public bool WakeInCodexDesktop(string threadId)
     {

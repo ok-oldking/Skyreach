@@ -72,7 +72,10 @@ public sealed class AgentTasks : IAgentTools, IAsyncDisposable
 
     public AgentTasks(IDesktopIntegration desktop)
         : this(async token => await CodexAppServer.StartAsync(token, desktop.FindBundledCodex()), AppPaths.ConfigDirectory,
-            new ClaudeTasks(ClaudeSessions.Local(), ClaudeCli.Find), Antigravity.AntigravityTasks.Local())
+            new ClaudeTasks(ClaudeSessions.Local(), ClaudeCli.Find)
+            {
+                DesktopTakesChats = () => desktop.ClaudeDesktopTakesChats, ShowInDesktop = desktop.ShowInClaudeDesktop
+            }, Antigravity.AntigravityTasks.Local())
     {
         IsOpen = CodexThreads.IsOpen;
         DesktopTakesChats = () => desktop.CodexDesktopTakesChats;
