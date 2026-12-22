@@ -8,7 +8,7 @@ using LiveAI.Core.Chat;
 namespace LiveAI.Tests;
 
 [Collection("Codex waits")]
-public sealed class AgentTasksTests : IDisposable
+public sealed partial class AgentTasksTests : IDisposable
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(8);
     private const string ChatId = "11111111-1111-1111-1111-111111111111", OwnId = "22222222-2222-2222-2222-222222222222", NewId = "33333333-3333-3333-3333-333333333333";

@@ -1,7 +1,7 @@
 namespace LiveAI.Core.Chat;
 
 /// <summary>How far a message to another chat got. Only what the other agent confirmed counts, never that LiveAI wrote it somewhere.</summary>
-internal enum Delivery
+public enum Delivery
 {
     /// <summary>On its way, or written without a receipt yet.</summary>
     Sending,

@@ -9,9 +9,10 @@ namespace LiveAI.Core.Chat;
 /// Finds the user's other Codex, Claude Code and Antigravity chats, sends them tasks and waits for the results. It can also follow a turn that
 /// is already running there. Each task has its own process, so it goes on while LiveAI's chat does something else. The agent in LiveAI's chat
 /// decides what runs side by side, what waits and what is added to a running task. LiveAI only tells it what is possible and how far
-/// each message got. It never turns one choice into another. Only IDs are saved: after a restart the rest is read from the chat.
+/// each message got. It never turns one choice into another. Only IDs, titles and short summaries are saved: after a restart the rest is
+/// read from the chat. The one exception is a task that waits for another one, because its message is nowhere else yet.
 /// </summary>
-public sealed class AgentTasks : IAgentTools, IAsyncDisposable
+public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
 {
     private const int MostRunning = 20, ShownChats = 40;
     internal const string ClosedEarly = "LiveAI was closed before this task finished. Its chat shows how far it got.";
@@ -21,15 +22,17 @@ public sealed class AgentTasks : IAgentTools, IAsyncDisposable
     private static readonly TimeSpan IdleAfter = TimeSpan.FromMinutes(2);
     internal static TimeSpan Patience = TimeSpan.FromHours(12);
 
-    internal sealed record Saved(string Id, string Chat, string ClientId, DateTime Created, bool RanHere, string App = Codex, bool Followed = false);
+    internal sealed record Saved(string Id, string Chat, string ClientId, DateTime Created, bool RanHere, string App = Codex, bool Followed = false,
+        string Summary = "", string Title = "", string Folder = "", string? After = null, string? Message = null, List<SavedAddition>? Added = null);
+    internal sealed record SavedAddition(string Summary, Delivery State);
     internal const string Codex = "codex", Gone = "The chat no longer exists.", TurnGone = "This turn is no longer in the chat.",
         TooLong = "The task took too long.", AppClosed = "The app that ran this was closed before it finished.",
         BecameBusy = "The chat is working on something else.";
 
     /// <summary>What was added to a task while it ran, and how far it got.</summary>
-    private sealed class Addition(string text)
+    private sealed class Addition(string text, string summary)
     {
-        public readonly string Text = text;
+        public readonly string Text = text, Summary = summary;
         public Delivery State;
     }
 
@@ -48,6 +51,19 @@ public sealed class AgentTasks : IAgentTools, IAsyncDisposable
         /// <summary>A tool call still waits for this task and tells how it went, so a report would come twice.</summary>
         public bool Answering;
         public string Title = "", Folder = "", Message = "", Result = "";
+        /// <summary>What the user asked for, in the user's language.</summary>
+        public string Summary = "";
+        /// <summary>The task that has to be completed before this one is sent. The user asked for both in one message.</summary>
+        public volatile string? After;
+        /// <summary>It is from before the last start, and LiveAI has not found its turn again yet.</summary>
+        public bool Rejoined;
+        public DateTime? EndedAt;
+        /// <summary>When a task that waited for another one was sent.</summary>
+        public DateTime? StartedAt;
+        /// <summary>The user took it off the list.</summary>
+        public bool Dismissed;
+        /// <summary>Never empty, so that the user always knows what a line is about.</summary>
+        public string Label => FirstText(Summary, ClaudeSessions.Preview(Message), Title, Path.GetFileName(Folder), Id);
         public volatile bool RanHere;
         /// <summary>LiveAI did not send this. It only reads along, so stopping it leaves the chat alone.</summary>
         public bool Followed;
@@ -56,12 +72,19 @@ public sealed class AgentTasks : IAgentTools, IAsyncDisposable
         /// <summary>Null while it runs.</summary>
         public volatile string? Ended;
         public bool Reported;
+        /// <summary>What became of the tasks that waited for this one, for the report.</summary>
+        public string? Next;
         public IAgentRelay? Relay;
-        public string State => Ended ?? (Note.Length > 0 ? Waiting(Note) : Followed || Relay is { OwnsRunningTask: true } or { FollowsDesktop: true } ? "working" : "waiting to start");
+        public AgentTask With(IEnumerable<Addition> added)
+        {
+            Added.AddRange(added);
+            return this;
+        }
+        public string State => Ended ?? (After is { } first ? $"waiting for task {first}" : Note.Length > 0 ? Waiting(Note) : Followed || Relay is { OwnsRunningTask: true } or { FollowsDesktop: true } ? "working" : "waiting to start");
         public bool Works => Ended == null && Relay is { OwnsRunningTask: true } or { FollowsDesktop: true };
         public bool CanSteer => Works && Relay!.CanSteer;
         /// <summary>In another app only the user can stop it. While it is being handed over, nobody knows yet.</summary>
-        public bool CanStop => Ended == null && !Followed && (Relay is { OwnsRunningTask: true } || Relay is not { FollowsDesktop: true } && Delivery != Delivery.Sending);
+        public bool CanStop => Ended == null && !Followed && (After != null || Relay is { OwnsRunningTask: true } || Relay is not { FollowsDesktop: true } && Delivery != Delivery.Sending);
     }
 
     private readonly Func<CancellationToken, Task<ICodexAppServer>> _connect;
@@ -81,9 +104,9 @@ public sealed class AgentTasks : IAgentTools, IAsyncDisposable
     private ICodexAppServer? _server;
     private volatile bool _closing;
 
-    /// <summary>The title of the chat that is getting a task.</summary>
+    /// <summary>What the task that is being sent is about.</summary>
     public event Action<string>? Sending;
-    /// <summary>A task may be waiting for the user: the chat's title and what to do.</summary>
+    /// <summary>A task may be waiting for the user: what it is about and what to do.</summary>
     public event Action<string, string>? NeedsUser;
     /// <summary>See <see cref="NextReport"/>.</summary>
     public event Action? ReportReady;
@@ -109,9 +132,12 @@ public sealed class AgentTasks : IAgentTools, IAsyncDisposable
         _idle = new Timer(_ => _ = CloseIdleAsync());
     }
 
+    private volatile bool _denied;
+
     /// <summary>The user turned this on or off. Some agents need preparation.</summary>
     public void Allow(bool allowed)
     {
+        _denied = !allowed;
         foreach (var other in _others) other.Allow(allowed);
     }
 
@@ -132,10 +158,15 @@ public sealed class AgentTasks : IAgentTools, IAsyncDisposable
         var tasks = (SavedFile.Read<List<Saved>>(_path) ?? []).Where(s => DateTime.UtcNow - s.Created <= Forget)
             .Select(s => new AgentTask(s.App, s.Id, s.Chat, s.ClientId, s.Created)
             {
-                RanHere = s.RanHere, Followed = s.Followed
-            }).ToList();
+                RanHere = s.RanHere, Followed = s.Followed, Rejoined = true, Summary = s.Summary, Title = s.Title, Folder = s.Folder, After = s.After, Message = s.Message ?? "",
+                Delivery = s.After == null ? Delivery.Sending : Delivery.Queued
+            }.With((s.Added ?? []).Select(a => new Addition("", a.Summary) { State = a.State }))).ToList();
         lock (_gate) _tasks.AddRange(tasks);
-        foreach (var task in tasks)
+        // A task that waits is sent when the other one is completed. Without that one, nobody knows whether it ever was.
+        List<AgentTask> lost;
+        lock (_gate) lost = tasks.Where(t => t.After is { } first && _tasks.All(o => o.Id != first)).ToList();
+        foreach (var task in lost) DropFollowUp(task, FirstUnknown, report: true);
+        foreach (var task in tasks.Where(t => t is { After: null, Ended: null }))
         {
             if (task.App != Codex)
             {
@@ -213,9 +244,9 @@ public sealed class AgentTasks : IAgentTools, IAsyncDisposable
                 AgentTools.Remember => await RememberAsync(Field("project"), Field("summary"), Field("language"), token),
                 AgentTools.Send or AgentTools.Create when !maySend => new("This message is a report, not a request from the user. Suggest the next task and let the user decide.", true),
                 AgentTools.Create => await CreateAsync(Field("name"), Field("parent"), token),
-                AgentTools.Send => await SendAsync(Field("app"), Field("chat"), Field("project"), Field("message"), Field("when"), token),
+                AgentTools.Send => await SendAsync(Field("app"), Field("chat"), Field("project"), Field("message"), Field("when"), Field("summary"), Field("after"), token),
                 AgentTools.Steer when !maySend => new("This message is a report, not a request from the user. Suggest the change and let the user decide.", true),
-                AgentTools.Steer => await SteerAsync(Field("id"), Field("message"), token),
+                AgentTools.Steer => await SteerAsync(Field("id"), Field("message"), Field("summary"), token),
                 AgentTools.Status => Status(),
                 AgentTools.Stop => await StopAsync(Field("id"), token),
                 _ => new("Unknown tool.", true)
@@ -442,6 +473,7 @@ public sealed class AgentTasks : IAgentTools, IAsyncDisposable
     /// <summary>A long command looks the same as a request that LiveAI cannot see, so this is no reason to say that the user is needed.</summary>
     private static string Waiting(string note) => note == CodexAppServerBackend.NoProgress ? "working, but no progress for a while" : "may be waiting for the user";
     private static string? NeedsUserNow(string note) => note == CodexAppServerBackend.NoProgress ? null : Optional(note);
+    private static string FirstText(params string[] texts) => texts.FirstOrDefault(t => t.Length > 0) ?? "";
     private static string? Optional(string text) => text.Length > 0 ? text : null;
 
     /// <summary>LiveAI's task for this turn, whether it sent the message or only follows. Call it inside the lock.</summary>
@@ -488,7 +520,7 @@ public sealed class AgentTasks : IAgentTools, IAsyncDisposable
             if (turn is not { Running: true })
             {
                 // A task that LiveAI sent may be about to start.
-                if (tracked == null && _tasks.LastOrDefault(t => t is { Ended: null, Followed: false } && t.Chat == id) is { } next) return Following(next, true);
+                if (tracked == null && _tasks.LastOrDefault(t => t is { Ended: null, Followed: false, After: null } && t.Chat == id) is { } next) return Following(next, true);
                 if (turn == null) return new("Nothing has been asked in this chat yet.", true);
                 // This answer is the report.
                 if (tracked != null) tracked.Reported = true;
@@ -526,6 +558,7 @@ public sealed class AgentTasks : IAgentTools, IAsyncDisposable
             });
         }
         run();
+        Changed?.Invoke();
         Log.Info($"Task {started.Id} follows a running turn in {started.App}");
         return Following(started, false);
     }
@@ -635,7 +668,11 @@ public sealed class AgentTasks : IAgentTools, IAsyncDisposable
     {
         var relay = started ?? new CodexAppServerBackend(_connect) { Patience = Patience, IsOpen = IsOpen };
         relay.Notice += note => Note(task, note);
-        relay.ResponseChanged += (activity, _) => Note(task, activity == CodexAppServerBackend.DesktopPaused ? activity : "");
+        relay.ResponseChanged += (activity, _) =>
+        {
+            Seen(task);
+            Note(task, activity == CodexAppServerBackend.DesktopPaused ? activity : "");
+        };
         relay.RunsHere += () => { task.RanHere = true; Save(); };
         relay.Delivered += state => Delivered(task, state);
         task.Relay = relay;
@@ -645,20 +682,37 @@ public sealed class AgentTasks : IAgentTools, IAsyncDisposable
     private void Delivered(AgentTask task, Delivery state)
     {
         lock (_gate)
+        {
             if (task.Ended == null && task.Delivery != Delivery.Active) task.Delivery = state;
+            task.Rejoined = false;
+        }
+        Changed?.Invoke();
+    }
+
+    /// <summary>LiveAI has found the turn of a task from before the last start.</summary>
+    private void Seen(AgentTask task)
+    {
+        if (!task.Rejoined) return;
+        task.Rejoined = false;
+        Changed?.Invoke();
     }
 
     private void Note(AgentTask task, string note)
     {
         if (note == task.Note) return;
         task.Note = note;
-        if (note.Length > 0) NeedsUser?.Invoke(task.Title, note);
+        if (note.Length > 0) NeedsUser?.Invoke(task.Label, note);
+        Changed?.Invoke();
     }
 
     private IOtherRelay OtherRelay(AgentTask task, IOtherAgent other)
     {
         var relay = other.NewRelay();
-        relay.Note += note => Note(task, note);
+        relay.Note += note =>
+        {
+            Seen(task);
+            Note(task, note);
+        };
         relay.RunsHere += () => { task.RanHere = true; Save(); };
         relay.Placed += (chat, place) => { (task.Chat, task.ClientId) = (chat, place); Save(); };
         relay.Delivered += state => Delivered(task, state);
@@ -730,12 +784,18 @@ public sealed class AgentTasks : IAgentTools, IAsyncDisposable
         return running.Count >= MostRunning ? new($"{MostRunning} tasks are running. Wait for one to finish or stop one.", true) : null;
     }
 
-    private async Task<ToolResult> SendAsync(string app, string chat, string project, string message, string when, CancellationToken token)
+    private async Task<ToolResult> SendAsync(string app, string chat, string project, string message, string when, string summary, string after, CancellationToken token)
     {
+        summary = ClaudeSessions.Preview(summary);
         if (WrongApp(app) is { } wrong) return wrong;
         if (when is not ("" or AgentTools.Now or AgentTools.Queue)) return new($"when has to be \"{AgentTools.Now}\" or \"{AgentTools.Queue}\".", true);
         if (when == AgentTools.Queue && chat.Length == 0) return new($"Only an existing chat has something to wait for. Use when \"{AgentTools.Now}\" for a new chat.", true);
-        var now = when != AgentTools.Queue;
+        if (after.Length > 0)
+            lock (_gate)
+                if (_tasks.FirstOrDefault(t => t.Id == after) is not { } first) return new("Unknown task in after. Use an id from task_status.", true);
+                else if (first.Ended != null) return new($"Task {after} has already ended: {first.Ended}. Nothing was sent. If the user's condition is met, send this task without after.", true);
+        // What waits for another task also waits for the chat it goes to. Nobody could decide about a busy chat then.
+        var now = when != AgentTools.Queue && (after.Length == 0 || chat.Length == 0);
         var side = project.Equals(AgentTools.Side, StringComparison.OrdinalIgnoreCase);
         if (side && app is not ("" or Codex)) return new("A side chat always uses Codex. Leave app out.", true);
         if (side) (app, project) = (Codex, LocalProjects.CodexFolder);
@@ -764,7 +824,7 @@ public sealed class AgentTasks : IAgentTools, IAsyncDisposable
             busy = found != null && other.Busy(chat);
             task = new AgentTask(other.App, id, chat, "", DateTime.UtcNow)
             {
-                Title = found?.Chat.Title ?? ClaudeSessions.Preview(message), Folder = found?.Chat.Folder ?? folder, Message = message, Now = now, Answering = true
+                Title = found?.Chat.Title ?? ClaudeSessions.Preview(message), Folder = found?.Chat.Folder ?? folder, Message = message, Now = now, Answering = after.Length == 0, Summary = summary, After = Optional(after)
             };
         }
         else if (chat.Length > 0)
@@ -773,17 +833,25 @@ public sealed class AgentTasks : IAgentTools, IAsyncDisposable
             busy = (await TurnsAsync(chat, 1, token)).FirstOrDefault() is { ValueKind: JsonValueKind.Object } last && Running(chat, last);
             task = new AgentTask(Codex, id, chat, clientId, DateTime.UtcNow)
             {
-                Title = CodexThreads.Title(thread), Folder = Clean(thread.Str("cwd")), Message = message, Now = now, Answering = true
+                Title = CodexThreads.Title(thread), Folder = Clean(thread.Str("cwd")), Message = message, Now = now, Answering = after.Length == 0, Summary = summary, After = Optional(after)
             };
         }
-        else task = new AgentTask(Codex, id, "", clientId, DateTime.UtcNow) { Title = ClaudeSessions.Preview(message), Folder = folder, Message = message, Now = now, Answering = true };
+        else task = new AgentTask(Codex, id, "", clientId, DateTime.UtcNow) { Title = ClaudeSessions.Preview(message), Folder = folder, Message = message, Now = now, Answering = after.Length == 0, Summary = summary, After = Optional(after) };
         lock (_gate)
         {
             if (_closing) return new("LiveAI is closing.", true);
             // Another call may have sent something since the first look.
             if (Refused(chat, task.Folder, message) is { } refused) return refused;
-            busy |= chat.Length > 0 && _tasks.Any(t => t is { Ended: null, Followed: false } && t.Chat == chat);
+            busy |= chat.Length > 0 && _tasks.Any(t => t is { Ended: null, Followed: false, After: null } && t.Chat == chat);
+            if (after.Length > 0)
+            {
+                if (_tasks.FirstOrDefault(t => t.Id == after) is not { Ended: null })
+                    return new($"Task {after} has just ended. Nothing was sent. Look at task_status, then send this task without after if the user's condition is met.", true);
+                task.Delivery = Delivery.Queued;
+            }
             if (!busy || !now) Add(task);
+            // The change now goes this way, so it is no longer missing.
+            if (chat.Length > 0 && (!busy || !now)) foreach (var waiting in _tasks.Where(t => t.Chat == chat)) waiting.Added.RemoveAll(a => a.State == Delivery.NotSent);
         }
         if (busy && now)
         {
@@ -792,7 +860,11 @@ public sealed class AgentTasks : IAgentTools, IAsyncDisposable
         }
         Save();
         Log.Info($"Task {id} for another chat app={task.App} characters={message.Length} new={chat.Length == 0} busy={busy} when={(now ? AgentTools.Now : AgentTools.Queue)}");
-        Sending?.Invoke(task.Title);
+        Changed?.Invoke();
+        if (after.Length > 0)
+            return new($"Task {id} is saved and waits for task {after}. LiveAI sends it by itself when that one is completed, also after a restart, and not when it fails or is stopped. " +
+                "Do not send it again. stop_task cancels it. Tell the user in one sentence what follows after what, then end your turn.\n" + Details(task));
+        Sending?.Invoke(task.Label);
         _ = RunAsync(task, stop => DeliverAsync(task, stop));
         if (await SettleAsync(task, () => task.Delivery == Delivery.Active || !now && task.Delivery == Delivery.Queued, token) is { } failed)
             return failed == BecameBusy ? Busy(At(task.App, chat, other), task.Title, task.Folder)
@@ -869,7 +941,7 @@ public sealed class AgentTasks : IAgentTools, IAsyncDisposable
     internal static TimeSpan SteerWait = TimeSpan.FromSeconds(5);
 
     /// <summary>Add a message to a task while it runs. Nothing else happens to it when that does not work: the agent decides what comes next.</summary>
-    private async Task<ToolResult> SteerAsync(string id, string message, CancellationToken token)
+    private async Task<ToolResult> SteerAsync(string id, string message, string summary, CancellationToken token)
     {
         if (message.Length is 0 or > AgentTools.MessageLimit) return new($"Write a message of at most {AgentTools.MessageLimit} characters.", true);
         AgentTask? task;
@@ -881,20 +953,27 @@ public sealed class AgentTasks : IAgentTools, IAsyncDisposable
             return new($"Task {id} has not started yet, so there is nothing to steer. Nothing was added. " +
                 (task.CanStop ? "Stop it with stop_task and send the corrected task again.\n" : "Look at task_status again in a moment.\n") + Details(task), true);
 
-        var added = new Addition(message);
+        var added = new Addition(message, ClaudeSessions.Preview(summary));
         lock (_gate)
         {
             if (task.Added.FirstOrDefault(a => a.Text == message && a.State != Delivery.NotSent) is { } same)
                 return new($"This message was already added to task {id}. Its delivery is {Name(same.State)}. It was not sent again.");
             // Listed before it is sent, so nothing is forgotten when this call is cut short.
-            if (task.CanSteer) task.Added.Add(added);
-            else added.State = Delivery.NotSent;
+            if (!task.CanSteer) added.State = Delivery.NotSent;
+            // The user has to see that a change is not in effect. A new try replaces the last one.
+            if (task.Ended == null)
+            {
+                task.Added.RemoveAll(a => a.Text == message);
+                task.Added.Add(added);
+            }
         }
+        Changed?.Invoke();
         if (added.State != Delivery.NotSent)
         {
             void Report(Delivery state)
             {
                 lock (_gate) added.State = state;
+                Changed?.Invoke();
             }
             try { await task.Relay!.SteerAsync(message, Report, token); }
             catch (Exception error) when (error is OperationCanceledException or IOException or AgentError or ClaudeError or ObjectDisposedException)
@@ -909,6 +988,8 @@ public sealed class AgentTasks : IAgentTools, IAsyncDisposable
             if (added.State == Delivery.Sending) added.State = Delivery.Unconfirmed;
             state = added.State;
         }
+        Save();
+        Changed?.Invoke();
         Log.Info($"Steering task {id} app={task.App} characters={message.Length} delivery={Name(state)}");
         var chat = $"task {id} (\"{task.Title}\")";
         return state switch
@@ -958,6 +1039,7 @@ public sealed class AgentTasks : IAgentTools, IAsyncDisposable
         else if (result is { Sent: true, Unsure: true }) task.Problem = result.Error + " The message was still waiting there, so it may never have been read.";
         task.Note = "";
         bool report;
+        List<AgentTask> next;
         lock (_gate)
         {
             // What was still in the queue when it was stopped has been taken back.
@@ -966,21 +1048,28 @@ public sealed class AgentTasks : IAgentTools, IAsyncDisposable
             var ending = task.Followed && task.Stop.IsCancellationRequested ? "no longer followed" : Ending(result.Error);
             // Stopped by the user in this chat, who does not need a report about it. What ended by itself before that does need one.
             if (task.Stop.IsCancellationRequested && (task.Followed || ending != "completed" && result.Error != CodexAppServerBackend.NotStopped)) task.Reported = true;
+            (task.EndedAt, task.Rejoined) = (DateTime.UtcNow, false);
             task.Ended = ending;
             report = task is { Reported: false, Answering: false };
+            next = SettleFollowUps(task);
         }
         Log.Info($"Task {task.Id} {task.Ended} delivery={Name(task.Delivery)} minutes={(DateTime.UtcNow - task.Created).TotalMinutes:F1} characters={result.Answer.Length}");
-        Save();
+        if (Save()) StartFollowUps(next);
+        Changed?.Invoke();
         if (task.Relay is { } relay) await relay.DisposeAsync();
         if (report) ReportReady?.Invoke();
     }
 
-    private void Save()
+    /// <summary>False when LiveAI is closing. The next start then goes on from what was saved before.</summary>
+    private bool Save()
     {
         lock (_gate)
         {
-            if (_closing) return;
-            SavedFile.Write(_path, _tasks.Where(t => !t.Reported && (t.Chat.Length > 0 || t.App != Codex)).Select(t => new Saved(t.Id, t.Chat, t.ClientId, t.Created, t.RanHere, t.App, t.Followed)).ToList());
+            if (_closing) return false;
+            SavedFile.Write(_path, _tasks.Where(t => !t.Reported && (t.Chat.Length > 0 || t.App != Codex || t.After != null)).Select(t =>
+                new Saved(t.Id, t.Chat, t.ClientId, t.Created, t.RanHere, t.App, t.Followed, t.Summary, t.Title == ClaudeSessions.Preview(t.Message) ? "" : t.Title, t.Folder, t.After, t.After == null ? null : t.Message,
+                    t.Added.Count == 0 ? null : t.Added.Where(a => a.Summary.Length > 0).Select(a => new SavedAddition(a.Summary, a.State)).ToList())).ToList());
+            return true;
         }
     }
 
@@ -994,8 +1083,8 @@ public sealed class AgentTasks : IAgentTools, IAsyncDisposable
                 tasks = _tasks.Where(t => t.Ended == null || ended.Contains(t)).Select(t => new
                 {
                     id = t.Id, app = t.App, chat = t.Title, chat_id = Optional(t.Chat), project = t.Folder, state = t.State, delivery = t.Followed ? null : Name(t.Delivery),
-                    can_steer = t.CanSteer, can_stop = t.CanStop, limits = Limits(t), sent_by_liveai = !t.Followed, since = Ago(t.Created), task = Short(t.Message),
-                    added = t.Added.Count > 0 ? t.Added.Select(a => new { message = Short(a.Text), delivery = Name(a.State) }) : null,
+                    can_steer = t.CanSteer, can_stop = t.CanStop, limits = Limits(t), sent_by_liveai = !t.Followed, since = Ago(t.Created), summary = Optional(t.Summary), task = Short(t.Message),
+                    added = t.Added.Count > 0 ? t.Added.Select(a => new { message = Short(FirstText(a.Text, a.Summary)), delivery = Name(a.State) }) : null,
                     note = t.Note.Length > 0 ? t.Note : null, problem = t.Problem
                 })
             });
@@ -1008,6 +1097,7 @@ public sealed class AgentTasks : IAgentTools, IAsyncDisposable
         lock (_gate) task = _tasks.FirstOrDefault(t => t.Id == id);
         if (task == null) return new("Unknown task.", true);
         if (task.Ended != null) return new($"This task already ended: {task.Ended}.");
+        if (CancelFollowUp(task)) return new("Cancelled. Nothing was sent.");
         if (task.Followed)
         {
             task.Reported = true;
@@ -1029,7 +1119,8 @@ public sealed class AgentTasks : IAgentTools, IAsyncDisposable
             return new(task.Problem + " LiveAI no longer waits for it. Call read_chat with follow to get its result.", true);
         }
         return task.Delivery == Delivery.Unconfirmed || problem != null
-            ? new("It was just being handed over, so it is not certain that it stopped. Look into the chat with read_chat before you send anything there.", true) : new("Stopped it.");
+            ? new("It was just being handed over, so it is not certain that it stopped. Look into the chat with read_chat before you send anything there.", true)
+            : new("Stopped it." + (task.Next == null ? "" : " " + task.Next));
     }
 
     // Reporting
@@ -1038,6 +1129,7 @@ public sealed class AgentTasks : IAgentTools, IAsyncDisposable
     public AgentReport? NextReport()
     {
         AgentTask? task;
+        string? next;
         var added = "";
         lock (_gate)
         {
@@ -1049,9 +1141,10 @@ public sealed class AgentTasks : IAgentTools, IAsyncDisposable
                     Delivery.NewTurn => "\n\nSent when it had just ended, so this result does not cover it: ",
                     Delivery.NotSent => null,
                     _ => "\n\nSent while it ran, but nothing confirms that it was read: "
-                } is { } label ? label + addition.Text : "";
+                } is { } label ? label + FirstText(addition.Text, addition.Summary) : "";
+            next = task?.Next;
         }
-        return task == null ? null : AgentReport.Create(task.Id, task.Ended!, task.Title, task.Folder, task.Message + added, task.Result, task.Problem, task.Followed);
+        return task == null ? null : AgentReport.Create(task.Id, task.Ended!, task.Title, task.Folder, task.Message + added, task.Result, task.Problem, task.Followed, task.Label, next);
     }
 
     public void Reported(string id)
@@ -1059,6 +1152,7 @@ public sealed class AgentTasks : IAgentTools, IAsyncDisposable
         lock (_gate)
             if (_tasks.FirstOrDefault(t => t.Id == id) is { } task) task.Reported = true;
         Save();
+        Changed?.Invoke();
     }
 
     public async ValueTask DisposeAsync()
