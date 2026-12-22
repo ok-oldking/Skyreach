@@ -23,6 +23,8 @@ internal sealed class CodexAppServerException(string message, bool refused = fal
 /// <summary>Runs <c>codex app-server</c> over stdio. LiveAI never approves anything a turn asks for.</summary>
 internal sealed class CodexAppServer : ICodexAppServer
 {
+    /// <summary>Codex saves it as the originator of each chat that LiveAI starts.</summary>
+    internal const string ClientName = "LiveAI";
     private readonly Process _process;
     private readonly ConcurrentDictionary<long, TaskCompletionSource<JsonElement>> _pending = new();
     private readonly SemaphoreSlim _write = new(1);
@@ -80,7 +82,7 @@ internal sealed class CodexAppServer : ICodexAppServer
             deadline.CancelAfter(TimeSpan.FromSeconds(30));
             await server.CallAsync("initialize", new
             {
-                clientInfo = new { name = "LiveAI", version = typeof(CodexAppServer).Assembly.GetName().Version!.ToString() },
+                clientInfo = new { name = ClientName, version = typeof(CodexAppServer).Assembly.GetName().Version!.ToString() },
                 // The queue methods that let Codex Desktop run LiveAI's messages are experimental.
                 capabilities = new { experimentalApi = true }
             }, deadline.Token);

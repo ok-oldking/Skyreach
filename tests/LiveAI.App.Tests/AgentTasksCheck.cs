@@ -589,6 +589,79 @@ public class AgentTasksCheck(Xunit.Abstractions.ITestOutputHelper log)
         }
     }
 
+    /// <summary>
+    /// The user's chat in a project has full access or read-only. A new chat and the same chat continued work with that, also after
+    /// another connection opened it, as Codex Desktop does. Only with full access can Codex commit without asking.
+    /// </summary>
+    [SkippableTheory]
+    [InlineData("danger-full-access", "never", true)]
+    [InlineData("read-only", "on-request", true)]
+    [InlineData("danger-full-access", "never", false)]
+    [InlineData("read-only", "on-request", false)]
+    public async Task ANewCodexChatWorksWithThePermissionsOfTheUsersChat(string sandbox, string approval, bool handsOver)
+    {
+        Skip.If(Environment.GetEnvironmentVariable("LIVEAI_TEST_AGENTS") != "1");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(150));
+        var root = Directory.CreateTempSubdirectory("liveai-permissions-");
+        var folder = root.CreateSubdirectory("zx-heron-notes").FullName;
+        File.WriteAllText(Path.Combine(folder, "heron.txt"), "06:20");
+        Process.Start(new ProcessStartInfo("git", "init -q") { WorkingDirectory = folder, CreateNoWindow = true })!.WaitForExit();
+        var find = new WindowsDesktop().FindBundledCodex;
+        var other = new OtherCodex(find()!);
+        await other.OpenAsync();
+        try
+        {
+            var chat = (await other.CallAsync("thread/start", new { cwd = folder, approvalPolicy = approval, sandbox, approvalsReviewer = "user" })).Prop("thread").Str("id");
+            await other.CallAsync("turn/start", new { threadId = chat, input = new[] { new { type = "text", text = "LiveAI integration test. Reply only with OK. Use no tools." } } });
+            await using var reader = await CodexAppServer.StartAsync(timeout.Token, find());
+            while ((await reader.CallAsync("thread/turns/list", new { threadId = chat, limit = 1 }, timeout.Token)).Items("data").FirstOrDefault().Str("status") != "completed")
+                await Task.Delay(300, timeout.Token);
+            await using var agents = new AgentTasks(async token => await CodexAppServer.StartAsync(token, find()), root.FullName)
+            {
+                // Desktop itself stays out of it. LiveAI then opens the chat again on another connection.
+                IsOpen = CodexThreads.IsOpen, DesktopTakesChats = () => handsOver, WakeDesktop = _ => false
+            };
+            async Task<string> SendAsync(object args)
+            {
+                var sent = await agents.CallAsync("send_task", JsonSerializer.SerializeToElement(args), true, timeout.Token);
+                Assert.False(sent.Error, sent.Text);
+                AgentReport? report;
+                while ((report = agents.NextReport()) == null) await Task.Delay(100, timeout.Token);
+                agents.Reported(report.Id);
+                log.WriteLine(report.Text[report.Text.IndexOf('{')..]);
+                Assert.Contains("\"state\": \"completed\"", report.Text);
+                return report.Text;
+            }
+            async Task CheckAsync(string id)
+            {
+                var permissions = await CodexPermissions.ReadAsync(reader, id, timeout.Token);
+                log.WriteLine($"{id} {permissions}");
+                Assert.Equal((sandbox == "read-only" ? "readOnly" : "dangerFullAccess", approval), (permissions.Sandbox.Str("type"), permissions.Approval.GetString()));
+            }
+            const string commit = "LiveAI integration test. Run exactly this in the current folder, once: git add heron.txt; git -c user.name=test -c user.email=test@example.invalid commit -m test. " +
+                "If it is refused, do not try another way. Reply only with DONE or REFUSED.";
+            await SendAsync(new { project = folder, app = "codex", message = commit });
+            var started = (await reader.CallAsync("thread/list", new { cwd = folder, limit = 5 }, timeout.Token)).Items("data").Select(t => t.Str("id")).Single(id => id != chat);
+            await CheckAsync(started);
+            Assert.Equal(sandbox != "read-only", File.Exists(Path.Combine(folder, ".git", "refs", "heads", "main")) || File.Exists(Path.Combine(folder, ".git", "refs", "heads", "master")));
+            await SendAsync(new { chat = started, message = "Reply only with OK. Use no tools." });
+            await CheckAsync(started);
+            await other.DisposeAsync();
+            await SendAsync(new { chat, message = "Reply only with OK. Use no tools." });
+            await CheckAsync(chat);
+        }
+        finally
+        {
+            await other.DisposeAsync();
+            await using var server = await CodexAppServer.StartAsync(CancellationToken.None, find());
+            foreach (var thread in (await server.CallAsync("thread/list", new { cwd = folder, limit = 10 }, CancellationToken.None)).Items("data").ToList())
+                await server.CallAsync("thread/archive", new { threadId = thread.Str("id") }, CancellationToken.None);
+            foreach (var file in root.EnumerateFiles("*", SearchOption.AllDirectories)) file.Attributes = FileAttributes.Normal; // Git's objects are read-only.
+            try { root.Delete(recursive: true); }
+            catch (IOException error) { log.WriteLine(error.Message); }
+        }
+    }
+
     /// <summary>A turn that completes, and one that waits for an approval until its app is closed.</summary>
     [SkippableTheory]
     [InlineData(false)]

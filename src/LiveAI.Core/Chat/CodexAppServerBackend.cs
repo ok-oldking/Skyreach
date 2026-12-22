@@ -266,10 +266,12 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, IAg
     /// Start a chat for the user in one of their projects. Saved means that it also exists without this connection.
     /// Otherwise it belongs to this connection until it has its first message.
     /// </summary>
-    internal async Task<(string Id, bool Saved)> StartThreadAsync(string folder, string? projectId, string title, CancellationToken token)
+    internal async Task<(string Id, bool Saved)> StartThreadAsync(string folder, string? projectId, string title, CancellationToken token,
+        CodexPermissions? permissions = null)
     {
         var parameters = new Dictionary<string, object> { ["cwd"] = folder };
         if (!string.IsNullOrEmpty(projectId)) parameters["projectId"] = projectId;
+        permissions?.AddToStart(parameters);
         var started = await CallAsync("thread/start", parameters, token);
         var thread = started.Prop("thread");
         if (thread.Str("id") is not { Length: > 0 } threadId) throw new CodexAppServerException(CodexProjects.OpenFailed, refused: true);
@@ -277,8 +279,11 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, IAg
         {
             // Codex saves an empty chat once it has a name.
             await CallAsync("thread/name/set", new { threadId, name = title }, token);
-            // The effort from the user's settings is otherwise lost when another app opens the chat.
-            if (started.Str("reasoningEffort") is { Length: > 0 } effort) await CallAsync("thread/settings/update", new { threadId, effort }, token);
+            // The effort and the permissions are otherwise lost when another app opens the chat before its first message ran.
+            var settings = new Dictionary<string, object> { ["threadId"] = threadId };
+            if (started.Str("reasoningEffort") is { Length: > 0 } effort) settings["effort"] = effort;
+            permissions?.AddToSettings(settings);
+            if (settings.Count > 1) await CallAsync("thread/settings/update", settings, token);
         }
         catch (CodexAppServerException error) when (error.Refused)
         {

@@ -553,12 +553,14 @@ public sealed class AgentTasks : IAgentTools, IAsyncDisposable
     /// </summary>
     private async Task<(string Chat, CodexAppServerBackend Relay)> StartCodexAsync(string folder, string? projectId, string title, CancellationToken token, bool mayHandOver)
     {
+        // A side chat is LiveAI's own and works with what Codex is set to.
+        var permissions = IsOwn(folder) ? null : await PermissionsAsync(folder, token);
         for (var handOver = mayHandOver && DesktopTakesChats?.Invoke() == true; ; handOver = false)
         {
             var starter = new CodexAppServerBackend(_connect) { Patience = Patience, IsOpen = IsOpen };
             string chat;
             bool saved;
-            try { (chat, saved) = await starter.StartThreadAsync(folder, projectId, title, token); }
+            try { (chat, saved) = await starter.StartThreadAsync(folder, projectId, title, token, permissions); }
             catch
             {
                 await starter.DisposeAsync();
@@ -571,6 +573,23 @@ public sealed class AgentTasks : IAgentTools, IAsyncDisposable
                 return (chat, new CodexAppServerBackend(_connect) { Patience = Patience, IsOpen = IsOpen, WakeDesktop = WakeDesktop });
             Log.Warning("Codex did not keep a new chat for Codex Desktop. LiveAI runs the task itself.");
         }
+    }
+
+    /// <summary>
+    /// A new chat gets the permissions of the latest one that the user started in the project.
+    /// Codex would otherwise use its default, which can ask for more or allow more. Null when the project has no chats.
+    /// </summary>
+    private async Task<CodexPermissions?> PermissionsAsync(string folder, CancellationToken token)
+    {
+        var chats = (await ThreadsAsync(folder, "", 50, token)).Where(t => t.Str("parentThreadId").Length == 0).ToList();
+        // Before LiveAI copied permissions, its chats had the default ones, which nobody chose.
+        var latest = chats.Where(t => t.Str("originator") != CodexAppServer.ClientName).Concat(chats).FirstOrDefault();
+        if (latest.ValueKind != JsonValueKind.Object) return null;
+        // On its own connection, which takes the copy and the tools that Codex starts for it along when it ends.
+        await using var server = await _connect(token);
+        var permissions = await CodexPermissions.ReadAsync(server, latest.Str("id"), token);
+        Log.Info($"A new Codex chat gets the permissions of the project's latest chat {permissions}");
+        return permissions;
     }
 
     private CodexAppServerBackend NewRelay(AgentTask task, CodexAppServerBackend? started = null)

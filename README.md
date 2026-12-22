@@ -341,7 +341,9 @@ Up to 20 tasks run at once, counting side chats, and LiveAI follows up to 20 mor
 stop one. New projects go beside your other projects
 unless you name another folder.
 
-- Each chat keeps its own permissions, and LiveAI never approves anything for it. If Codex Desktop has the chat open, it
+- Each chat keeps its own permissions, and LiveAI never approves anything for it. A new Codex chat gets the permissions of the
+  latest Codex chat that you started in that project, whether that is full access or read-only. Without one, it gets those of
+  LiveAI's latest chat there, or else Codex's default. If Codex Desktop has the chat open, it
   runs the task and asks you there. LiveAI tells you when such a task may be waiting. Claude Code and Antigravity
   say so themselves. Codex does not, so LiveAI assumes it after 30 seconds without progress, which a long command can also
   cause. A task that LiveAI runs itself
