@@ -55,11 +55,16 @@ public sealed class SpeechTurns
     private static readonly int PossibleFrames = Frames(0.15);
     private static readonly int ConfirmedFrames = Frames(0.4);
     private static readonly int ShortestFrames = Frames(0.25);
-    // Long enough to think in the middle of a question.
-    private static readonly int EndFrames = Frames(1.5);
+    // Long enough to think in the middle of a question. Someone who has talked for a while thinks longer.
+    private const double ShortPause = 1.5, LongPause = 3;
+    private const double PauseGrowsFrom = 5, PauseGrowsUntil = 25;
     // A cough must not keep LiveAI's voice low for that long.
     private static readonly int NoiseEndFrames = Frames(0.8);
     internal static readonly int LongestFrames = Frames(60);
+
+    /// <summary>How much silence ends an utterance with this much speech. The silence itself does not count as speech.</summary>
+    internal static double PauseAfter(double speechSeconds) =>
+        ShortPause + (LongPause - ShortPause) * Math.Clamp((speechSeconds - PauseGrowsFrom) / (PauseGrowsUntil - PauseGrowsFrom), 0, 1);
 
     private static int Frames(double seconds) => (int)Math.Round(seconds / FrameSeconds);
 
@@ -99,8 +104,9 @@ public sealed class SpeechTurns
             return default;
         }
         if (_speech < ShortestFrames && _silence >= NoiseEndFrames) return (SpeechStage.TooShort, Take());
-        if (_silence >= EndFrames) return (SpeechStage.Ended, Take());
-        if (_frames.Count >= LongestFrames) return (SpeechStage.TooLong, Take());
+        if (_silence >= Frames(PauseAfter(_speech * FrameSeconds))) return (SpeechStage.Ended, Take());
+        // A user who is already quiet had finished, so nothing is missing.
+        if (_frames.Count >= LongestFrames) return (_silence >= Frames(ShortPause) ? SpeechStage.Ended : SpeechStage.TooLong, Take());
         if (!_confirmed && _speech >= ConfirmedFrames)
         {
             _confirmed = true;
@@ -148,7 +154,8 @@ public sealed class LevelGate
 
 /// <summary>Something the user said, ready to send as audio or as text.</summary>
 /// <param name="CutOff">The speech reached the limit of a minute, so its end is missing.</param>
-public sealed record Utterance(int Id, string Text, byte[]? OggOpus, bool CutOff = false);
+/// <param name="Unchecked">The local check failed and this could be LiveAI's own voice, so only the user may send it.</param>
+public sealed record Utterance(int Id, string Text, byte[]? OggOpus, bool CutOff = false, bool Unchecked = false);
 
 /// <param name="Model">The local model that writes the text to send, or null to send audio.</param>
 /// <param name="CheckModel">An installed local model that checks audio before it is sent, if there is one.</param>
@@ -327,18 +334,27 @@ public sealed class FreeMic : IDisposable
             try
             {
                 var started = Stopwatch.GetTimestamp();
-                var text = (options.Model ?? options.CheckModel) is { } model ? _transcribe(model, audio).Trim() : null;
+                string? text = null;
+                var failed = false;
+                try { if ((options.Model ?? options.CheckModel) is { } model) text = _transcribe(model, audio).Trim(); }
+                // The audio itself is the message. Without a check it still must not be lost.
+                catch (Exception error) when (options.Model == null)
+                {
+                    failed = true;
+                    Log.Warning($"Free mic could not check utterance {id} seconds={audio.Length / 16_000.0:F1} ({error.GetType().Name})");
+                }
+                var own = failed && !string.IsNullOrWhiteSpace(OwnSpeech?.Invoke());
                 var reason = text == null ? null : Reject(text, OwnSpeech?.Invoke() ?? "", required: options.Model != null);
                 var opus = reason == null && options.Model == null ? VoiceMessage.Encode(audio) : null;
                 if (reason == null && options.Model == null && opus == null) reason = "";
                 Log.Info($"Free mic utterance {id} seconds={audio.Length / 16_000.0:F1} characters={text?.Length} " +
-                         $"{(reason == null ? "accepted" : "ignored: " + reason)} latency_ms={Stopwatch.GetElapsedTime(started).TotalMilliseconds:F0}");
+                         $"{(reason == null ? own ? "kept as a draft" : "accepted" : "ignored: " + reason)} latency_ms={Stopwatch.GetElapsedTime(started).TotalMilliseconds:F0}");
                 if (reason != null) raise(() => Rejected?.Invoke(id, reason));
-                else raise(() => Accepted?.Invoke(new Utterance(id, options.Model != null ? text! : "", opus, cutOff)));
+                else raise(() => Accepted?.Invoke(new Utterance(id, options.Model != null ? text! : "", opus, cutOff, own)));
             }
             catch (Exception error)
             {
-                Log.Error("Free mic could not process speech", error);
+                Log.Error($"Free mic could not process utterance {id} seconds={audio.Length / 16_000.0:F1}", error);
                 raise(() => Rejected?.Invoke(id, "speech recognition failed"));
             }
         }

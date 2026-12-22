@@ -34,6 +34,7 @@ public class FreeMicTests
         public readonly Device Device;
         public readonly FreeMic Mic;
         public string Transcript = "Where is the exit?";
+        public Exception? Failure;
         private readonly Channel<string> _events = Channel.CreateUnbounded<string>();
         public Utterance? Last;
         private Action<float[]> _send = null!;
@@ -41,12 +42,12 @@ public class FreeMicTests
         public Session(Device device)
         {
             Device = device;
-            Mic = new FreeMic(device, device, (_, _) => Transcript, () => device);
+            Mic = new FreeMic(device, device, (_, _) => Failure == null ? Transcript : throw Failure, () => device);
             void Add(string text) => _events.Writer.TryWrite(text);
             Mic.Possible += id => Add($"possible {id}");
             Mic.Confirmed += id => Add($"confirmed {id}");
             Mic.Ended += id => Add($"ended {id}");
-            Mic.Accepted += said => { Last = said; Add($"accepted {said.Id}{(said.CutOff ? " cut" : "")}"); };
+            Mic.Accepted += said => { Last = said; Add($"accepted {said.Id}{(said.CutOff ? " cut" : "")}{(said.Unchecked ? " unchecked" : "")}"); };
             Mic.Rejected += (id, reason) => Add($"rejected {id} {reason}".Trim());
             Mic.Paused += paused => Add(paused ? "paused" : "resumed");
             Mic.Failed += message => Add("failed " + message);
@@ -212,6 +213,99 @@ public class FreeMicTests
         test.Play(59, true);
         test.Play(1.1, true);
         await test.ExpectAsync("possible 1", "confirmed 1", "ended 1", "accepted 1 cut");
+    }
+
+    [Theory]
+    [InlineData(0.5, 1.5)]
+    [InlineData(5, 1.5)]
+    [InlineData(10, 1.875)]
+    [InlineData(15, 2.25)]
+    [InlineData(25, 3)]
+    [InlineData(55, 3)]
+    public void ThePauseGrowsWithTheSpeechUpToALimit(double speech, double pause) => Assert.Equal(pause, SpeechTurns.PauseAfter(speech), 3);
+
+    [Theory]
+    [InlineData(1, 1.3, 1.7)]
+    [InlineData(15, 2.0, 2.5)]
+    [InlineData(30, 2.7, 3.3)]
+    public async Task ALongerTurnAllowsLongerPausesToThink(double speech, double thinking, double end)
+    {
+        using var test = new Session(new Device());
+        await test.StartAsync();
+        test.Play(speech, true);
+        test.Play(thinking, false);
+        test.Play(1, true);
+        await test.ExpectAsync("possible 1", "confirmed 1");
+        test.ExpectNothing();
+        test.Play(end, false);
+        await test.ExpectAsync("ended 1", "accepted 1");
+        // Long speech does not make LiveAI slower for the next short turn, and noise still ends early.
+        test.Play(1, true);
+        test.Play(1.7, false);
+        await test.ExpectAsync("possible 2", "confirmed 2", "ended 2", "accepted 2");
+        test.Play(0.2, true);
+        test.Play(0.9, false);
+        await test.ExpectAsync("possible 3", "rejected 3");
+    }
+
+    [Fact]
+    public async Task SpeechThatEndsJustBeforeTheMinuteIsComplete()
+    {
+        using var test = new Session(new Device());
+        await test.StartAsync();
+        test.Play(58, true);
+        test.Play(3.1, false);
+        await test.ExpectAsync("possible 1", "confirmed 1", "ended 1", "accepted 1");
+    }
+
+    [Fact]
+    public async Task AFailedCheckKeepsTheWholeRecordingAndSendsItOnce()
+    {
+        using var test = new Session(new Device()) { Failure = new System.Runtime.InteropServices.SEHException() };
+        await test.StartAsync(check: "m");
+        test.Play(47, true);
+        test.Play(3.2, false);
+        await test.ExpectAsync("possible 1", "confirmed 1", "ended 1", "accepted 1");
+        test.ExpectNothing();
+        Assert.InRange(new VoiceCaption(test.Last!.OggOpus!, "").Decode(CancellationToken.None).Length / 16_000d, 46.9, 47.6);
+
+        // It could be what LiveAI just said, so the user decides.
+        test.Mic.OwnSpeech = () => "The exit is behind the waterfall.";
+        test.Play(1, true);
+        test.Play(2, false);
+        await test.ExpectAsync("possible 2", "confirmed 2", "ended 2", "accepted 2 unchecked");
+        Assert.NotNull(test.Last!.OggOpus);
+    }
+
+    [Fact]
+    public async Task AFailedLocalTranscriptNeverSendsTheAudioInstead()
+    {
+        using var test = new Session(new Device()) { Failure = new System.Runtime.InteropServices.SEHException() };
+        await test.StartAsync(model: "m");
+        test.Play(1, true);
+        test.Play(2, false);
+        await test.ExpectAsync("possible 1", "confirmed 1", "ended 1", "rejected 1 speech recognition failed");
+        Assert.Null(test.Last);
+    }
+
+    [Fact]
+    public async Task StopDuringAFailingCheckSendsNothing()
+    {
+        using var test = new Session(new Device());
+        using var entered = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        test.Mic.OwnSpeech = () => { entered.Set(); release.Wait(5000); return ""; };
+        test.Failure = new InvalidOperationException();
+        await test.StartAsync(check: "m");
+        test.Play(1, true);
+        test.Play(2, false);
+        await test.ExpectAsync("possible 1", "confirmed 1", "ended 1");
+        Assert.True(entered.Wait(5000));
+        test.Mic.Stop();
+        release.Set();
+        await Task.Delay(200);
+        test.ExpectNothing();
+        Assert.Null(test.Last);
     }
 
     [Fact]

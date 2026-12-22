@@ -269,7 +269,7 @@ public sealed partial class OverlayViewModel
         DispatcherTimer.RunOnce(() => { if (FreeMicStatus == shown) ShowFreeMicState(); }, TimeSpan.FromSeconds(4));
     }
 
-    private void OnUtteranceAccepted(Utterance said)
+    internal void OnUtteranceAccepted(Utterance said)
     {
         if (_freeTurns.FirstOrDefault(t => t.Id == said.Id) is not { } turn) return;
         if (said.CutOff)
@@ -278,6 +278,15 @@ public sealed partial class OverlayViewModel
             StopFreeMic("Free mic stopped after a minute of speech. Check the message, then send it.");
             if (said.OggOpus != null) _ = KeepRecordingAsync(said.OggOpus);
             else ComposerText = (ComposerText + " " + said.Text).Trim();
+            return;
+        }
+        if (said.Unchecked && said.OggOpus != null)
+        {
+            _freeTurns.Remove(turn);
+            RestoreVolume();
+            _ = KeepRecordingAsync(said.OggOpus);
+            ShowError("LiveAI could not check whether this was its own voice. Check the recording, then send it.", 8_000);
+            _ = SendFreeTurnsAsync();
             return;
         }
         turn.Said = said;

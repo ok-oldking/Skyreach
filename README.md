@@ -124,7 +124,8 @@ LiveAI leaves browser profiles untouched.
 
 ### Free mic
 
-Just speak: there is no key to hold. Each time you pause for about a second and a half, LiveAI sends what you said
+Just speak: there is no key to hold. Each time you pause for about a second and a half, LiveAI sends what you said.
+After more than 5 seconds of speech the pause may be longer, up to 3 seconds after 25 seconds. The message comes
 with a screenshot from the source selected in the overlay, taken when you started speaking. Free mic is on by
 default. Press **Scroll Lock**, or click the **sound wave** beside the microphone button, to turn it off or on.
 LiveAI remembers your choice. **No screenshot** is respected. If the selected window is not open when free mic starts,
@@ -182,7 +183,7 @@ The button is blue while free mic listens, solid and pulsing while it hears you,
 status is in its tooltip. A blue dot on the pet shows that free mic is on. LiveAI closes the microphone while the
 overlay is hidden or minimized, and after ten minutes without speech, mouse, keyboard or controller input. It opens
 again when you are back. The overlay does not hide by itself while free mic listens. The talk keys keep working.
-After a minute of speech without a pause, LiveAI stops and keeps the recording as a draft for you to check.
+After a minute of speech without such a pause, LiveAI stops and keeps the recording as a draft for you to check.
 
 ### Proactive mode
 

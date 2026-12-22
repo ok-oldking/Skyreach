@@ -10,6 +10,8 @@ namespace LiveAI.Core.Voice;
 public sealed class LocalSpeechRecognizer : IDisposable
 {
     private readonly LeasedCache<OfflineRecognizer> _recognizers = new();
+    /// <summary>Tests read an installed model without using the user's settings folder.</summary>
+    internal string? ModelFolder { get; init; }
 
     /// <summary>Load a model ahead of time, so the first dictation does not wait for it.</summary>
     public void Preload(string modelKey)
@@ -27,20 +29,21 @@ public sealed class LocalSpeechRecognizer : IDisposable
     {
         var model = SpeechModels.Get(modelKey);
         return _recognizers.Use(model.Key, () => Load(model), recognizer =>
-        {
-            using var stream = recognizer.CreateStream();
-            stream.AcceptWaveform(16_000, samples);
-            recognizer.Decode(stream);
-            return SpeechText.JoinSpelledLetters(stream.Result.Text.Trim());
-        });
+            SpeechText.JoinSpelledLetters(SpeechParts.Transcribe(samples, part =>
+            {
+                using var stream = recognizer.CreateStream();
+                stream.AcceptWaveform(16_000, part);
+                recognizer.Decode(stream);
+                return stream.Result.Text;
+            })));
     }
 
-    private static OfflineRecognizer Load(SpeechModel model)
+    private OfflineRecognizer Load(SpeechModel model)
     {
-        if (!SpeechModels.IsInstalled(model))
+        if (ModelFolder == null && !SpeechModels.IsInstalled(model))
             throw new FileNotFoundException($"The speech model {model.Label} has not been downloaded");
         var started = Stopwatch.StartNew();
-        var folder = SpeechModels.Directory(model);
+        var folder = ModelFolder ?? SpeechModels.Directory(model);
         string File(string prefix) => Path.Combine(folder, model.ModelFile(prefix));
         var config = new OfflineRecognizerConfig();
         config.FeatConfig.SampleRate = 16_000;

@@ -67,6 +67,7 @@ public static class ChineseCatalog
         ["Free mic: just speak, no key to hold"] = "自由麦克风：直接说话，无需按键",
         ["Free mic stopped after a minute of speech. Check the message, then send it."] = "已连续说话一分钟，自由麦克风已停止。请检查消息后再发送。",
         ["Could not keep the last minute of speech, because another recording is waiting to be sent."] = "无法保留最近一分钟的语音，因为还有另一段录音等待发送。",
+        ["LiveAI could not check whether this was its own voice. Check the recording, then send it."] = "LiveAI 无法确认这是否是它自己的声音。请检查录音后再发送。",
         ["not for LiveAI or unclear"] = "不是对 LiveAI 说的，或听不清",
         ["speaker audio"] = "扬声器的声音",
         ["speech recognition failed"] = "语音识别失败",

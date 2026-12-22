@@ -673,6 +673,29 @@ public class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) : IClass
         return Task.CompletedTask;
     });
 
+    [Fact]
+    public Task LongSpeechIsSentOnceAndAnUncheckedRecordingWaitsForTheUser() => Run(async (host, vm, _) =>
+    {
+        host.Settings.SttBackend = "codex";
+        var microphone = await StartFreeMicAsync(host, vm);
+        microphone.Speak(47);
+        microphone.Pause(3.3);
+        await Until(() => vm.IsReplyPending);
+        Assert.Null(vm.PendingAudio);
+        Assert.Empty(vm.History);
+        vm.OnResponseFinished(true, "");
+        await Task.Delay(300);
+        Assert.False(vm.IsReplyPending);
+
+        microphone.Speak(1);
+        await Until(() => vm.FreeMicHearing);
+        vm.OnUtteranceAccepted(new Utterance(2, "", [1, 2], Unchecked: true));
+        Assert.Equal([1, 2], vm.PendingAudio);
+        Assert.True(vm.FreeMicOn);
+        Assert.False(vm.IsReplyPending);
+        Assert.Equal(1, host.Platform.Audio.Volume);
+    });
+
     private static async Task Until(Func<bool> condition)
     {
         for (var i = 0; i < 250 && !condition(); i++) await Task.Delay(20);
