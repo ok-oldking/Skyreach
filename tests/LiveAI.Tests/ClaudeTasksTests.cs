@@ -17,6 +17,9 @@ public sealed class ClaudeTasksTests : IDisposable
 
     static ClaudeTasksTests()
     {
+        AgentTasks.SettleWait = TimeSpan.FromSeconds(1);
+        ClaudeTasks.Relay.ReceiptWithin = TimeSpan.FromMilliseconds(400);
+        ClaudeTasks.Relay.TakenWithin = TimeSpan.FromMilliseconds(200);
         ClaudeTasks.Poll = TimeSpan.FromMilliseconds(20);
         ClaudeTasks.GoneAfter = TimeSpan.FromMilliseconds(200);
         ClaudeTasks.ListFor = TimeSpan.Zero;
@@ -79,6 +82,8 @@ public sealed class ClaudeTasksTests : IDisposable
             _delivered.Add((pipe, message));
             if (!_arrives) return Task.FromResult<string?>(_problem);
             Write(new { type = "queue-operation", operation = "enqueue", content = message });
+            var session = Path.Combine(_config, "sessions", "1.json");
+            File.WriteAllText(session, File.ReadAllText(session).Replace("\"idle\"", "\"busy\""));
             return Task.FromResult<string?>(null);
         })
         {
@@ -173,7 +178,13 @@ public sealed class ClaudeTasksTests : IDisposable
         }));
         await using var tasks = Tasks();
         tasks.AllowAllInClaude(allowAll);
-        await Call(tasks, "send_task", new { chat, message = "修复测试" });
+        var sent = await Call(tasks, "send_task", new { chat, message = "修复测试" });
+        Assert.Equal(status == "busy", sent.Error);
+        if (sent.Error)
+        {
+            Assert.Equal(0, _runs.Count + _delivered.Count);
+            return;
+        }
         await Until(() => _runs.Count + _delivered.Count == 1);
         Assert.Equal(runsHere, _runs.Count == 1);
         if (runsHere) Assert.Contains("--permission-mode " + (allowAll ? "bypassPermissions" : "acceptEdits"), string.Join(' ', _runs[0].Info.ArgumentList));
@@ -283,6 +294,15 @@ public sealed class ClaudeTasksTests : IDisposable
         return tasks.NextReport()!;
     }
 
+    /// <summary>A task that was not delivered is told in the answer, or in a report when that took longer.</summary>
+    private static async Task<string> FailureAsync(AgentTasks tasks, ToolResult sent)
+    {
+        if (!sent.Error) return (await ReportAsync(tasks)).Text;
+        await Task.Delay(100);
+        Assert.Null(tasks.NextReport()); // Not both.
+        return sent.Text;
+    }
+
     [Fact]
     public async Task FindsAndReadsClaudeChatsButNotScripts()
     {
@@ -328,7 +348,12 @@ public sealed class ClaudeTasksTests : IDisposable
         await using var tasks = Tasks();
         await Call(tasks, "send_task", new { chat = ChatId, message = "one" });
         await Until(() => _runs.Count == 1);
-        Assert.Contains("starts after that", (await Call(tasks, "send_task", new { chat = ChatId, message = "two" })).Text);
+        // LiveAI runs it, so the choices are to add to it, to stop it or to wait.
+        var busy = await Call(tasks, "send_task", new { chat = ChatId, message = "two", when = "now" });
+        Assert.True(busy.Error);
+        var choices = JsonSerializer.Deserialize<JsonElement>(busy.Text);
+        Assert.Equal(("not_sent", true, true), (choices.Str("delivery"), choices.Bool("can_steer"), choices.Bool("can_stop")));
+        Assert.Contains("starts after that", (await Call(tasks, "send_task", new { chat = ChatId, message = "two", when = "queue" })).Text);
         await Task.Delay(100);
         Assert.Single(_runs);
         _answer.SetResult("ok");
@@ -341,14 +366,119 @@ public sealed class ClaudeTasksTests : IDisposable
         await using var tasks = Tasks();
         var id = (await Call(tasks, "send_task", new { chat = ChatId, message = "Fix it" })).Text.Split(' ')[1];
         await Until(() => _runs.Count == 1);
-        Assert.False((await Call(tasks, "steer_task", new { id, message = "Keep the button" })).Error);
         var more = _runs[0].Request.More!;
-        more.Close();
-        var received = new List<string>();
-        await foreach (var message in more.ReadAllAsync(default)) received.Add(message);
-        Assert.Equal(["Keep the button"], received);
+        Assert.True(Task1(await Call(tasks, "task_status", new { })).Bool("can_steer"));
+
+        // Claude Code repeats a message when the turn takes it.
+        var steering = Call(tasks, "steer_task", new { id, message = "Keep the button" });
+        await using var written = more.ReadAllAsync(default).GetAsyncEnumerator();
+        async Task<ClaudeInput.Message> WrittenAsync()
+        {
+            Assert.True(await written.MoveNextAsync());
+            written.Current.Written = true;
+            return written.Current;
+        }
+        void Receipt(ClaudeInput.Message message, string state) =>
+            more.Accept(JsonSerializer.SerializeToElement(new { type = "command_lifecycle", command_uuid = message.Id, state }));
+        var message = await WrittenAsync();
+        Assert.Equal("Keep the button", message.Text);
+        more.Accept(JsonSerializer.SerializeToElement(new { type = "user", uuid = message.Id, isReplay = true }));
+        Assert.Contains("\"message_delivery\":\"active\"", (await steering).Text);
+
+        // It has the message, but the running step does not end yet.
+        steering = Call(tasks, "steer_task", new { id, message = "Use blue" });
+        message = await WrittenAsync();
+        Receipt(message, "queued");
+        var queued = await steering;
+        Assert.False(queued.Error);
+        Assert.Contains("\"message_delivery\":\"queued\"", queued.Text);
+        Receipt(message, "started");
+        Assert.Equal("active", Task1(await Call(tasks, "task_status", new { })).Items("added").Last().Str("delivery"));
+
+        // Written without a receipt is not delivered.
+        steering = Call(tasks, "steer_task", new { id, message = "Use red" });
+        await WrittenAsync();
+        var unsure = await steering;
+        Assert.True(unsure.Error);
+        Assert.Contains("\"message_delivery\":\"unconfirmed\"", unsure.Text);
+        Assert.Contains("It was not sent again", (await Call(tasks, "steer_task", new { id, message = "Use red" })).Text);
+
         // Its input is closed, so nothing can be lost without a word.
+        more.Close();
+        Assert.False(await written.MoveNextAsync());
         Assert.Contains("Nothing was added", (await Call(tasks, "steer_task", new { id, message = "Too late" })).Text);
+        _answer.SetResult("Done");
+        var report = (await ReportAsync(tasks)).Text;
+        Assert.Contains("Added while it ran: Use blue", report);
+        Assert.Contains("nothing confirms that it was read: Use red", report);
+        Assert.DoesNotContain("Too late", report);
+    }
+
+    private static JsonElement Task1(ToolResult status) => JsonSerializer.Deserialize<JsonElement>(status.Text).Items("tasks").Last();
+
+    [Fact]
+    public void OnlyAMessageThatWasNeverWrittenCountsAsNotSent()
+    {
+        var input = new ClaudeInput();
+        var states = new Dictionary<string, Delivery>();
+        foreach (var text in new[] { "written", "waiting", "taken" }) input.TryAdd(text, state => states[text] = state);
+        var messages = input.ReadAllAsync(default).GetAsyncEnumerator();
+        input.Close();
+        var all = messages;
+        for (var i = 0; i < 3; i++)
+        {
+            Assert.True(all.MoveNextAsync().AsTask().Result);
+            all.Current.Written = all.Current.Text != "waiting";
+            if (all.Current.Text == "taken") input.Accept(JsonSerializer.SerializeToElement(new { type = "command_lifecycle", command_uuid = all.Current.Id, state = "started" }));
+        }
+        input.Settle();
+        Assert.Equal((Delivery.Unconfirmed, Delivery.NotSent, Delivery.Active), (states["written"], states["waiting"], states["taken"]));
+        Assert.Null(input.TryAdd("late", _ => { }));
+    }
+
+    [Fact]
+    public async Task ABusyOpenChatGetsNothingUntilTheAgentChooses()
+    {
+        Open("busy");
+        await using var tasks = Tasks();
+        var busy = await Call(tasks, "send_task", new { chat = ChatId, message = "Use 4.0", when = "now" });
+        Assert.True(busy.Error);
+        var choices = JsonSerializer.Deserialize<JsonElement>(busy.Text);
+        Assert.Equal(("not_sent", true, false), (choices.Str("delivery"), choices.Bool("can_steer"), choices.Bool("can_stop")));
+        Assert.Contains("Claude Code", choices.Str("limits"));
+        Assert.Empty(_delivered);
+        // LiveAI keeps it, because this chat would take it into the turn that is running.
+        var queued = await Call(tasks, "send_task", new { chat = ChatId, message = "Use 4.0", when = "queue" });
+        Assert.Contains("\"delivery\":\"queued\"", queued.Text);
+        await Task.Delay(150);
+        Assert.Empty(_delivered);
+        Assert.True(Task1(await Call(tasks, "task_status", new { })).Bool("can_stop"));
+        Open("idle");
+        await Until(() => _delivered.Count == 1);
+        Assert.StartsWith("Use 4.0", _delivered[0].Message);
+    }
+
+    [Fact]
+    public async Task AMessageThatArrivesAfterTheTurnIsNotCountedAsPartOfIt()
+    {
+        Open("idle");
+        await using var tasks = Tasks();
+        var sending = Call(tasks, "send_task", new { chat = ChatId, message = "Fix it" });
+        await Until(() => _delivered.Count == 1);
+        Deliver();
+        var id = (await sending).Text.Split(' ')[1];
+        Open("busy");
+        var steering = Call(tasks, "steer_task", new { id, message = "Keep the button" });
+        await Until(() => _delivered.Count == 2);
+        Says("Fixed.");
+        Asks("Something else", "t9");
+        Deliver();
+        var steered = (await steering).Text;
+        for (var until = DateTime.UtcNow + Timeout; !steered.Contains("new_turn") && DateTime.UtcNow < until; await Task.Delay(20))
+            steered = (await Call(tasks, "task_status", new { })).Text;
+        Assert.Contains("new_turn", steered);
+        Open("idle");
+        Assert.DoesNotContain("Added while it ran", (await ReportAsync(tasks)).Text);
     }
 
     [Fact]
@@ -363,32 +493,37 @@ public sealed class ClaudeTasksTests : IDisposable
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task AnOpenChatTakesAMessageWhileItWorks(bool arrives)
+    [InlineData(true, "")]
+    [InlineData(false, ClaudeTasks.Unconfirmed)]
+    [InlineData(false, ClaudeTasks.NotSent)]
+    [InlineData(false, ClaudeTasks.Held)]
+    public async Task AnOpenChatTakesAMessageWhileItWorks(bool arrives, string problem)
     {
-        Open("busy");
+        _problem = problem;
+        Open("idle");
         await using var tasks = Tasks();
         var id = (await Call(tasks, "send_task", new { chat = ChatId, message = "Fix it" })).Text.Split(' ')[1];
         await Until(() => _delivered.Count == 1);
         Deliver();
+        Open("busy");
         _arrives = arrives;
         var steered = await Call(tasks, "steer_task", new { id, message = "Keep the button" });
         Assert.StartsWith("Keep the button\n\n[LiveAI task ", _delivered[1].Message);
         Assert.Equal(!arrives, steered.Error);
-        if (!arrives) Assert.Contains("Do not send it again", steered.Text);
+        if (!arrives) Assert.Contains(problem == ClaudeTasks.Unconfirmed ? "Do not send it again" : "Nothing was added", steered.Text);
         if (arrives) Deliver();
         Says("Fixed, and the button is still there.");
         Open("idle");
         var report = await ReportAsync(tasks);
         Assert.Contains("the button is still there", report.Text);
         Assert.Equal(arrives, report.Text.Contains("Added while it ran"));
+        Assert.Equal(!arrives && problem == ClaudeTasks.Unconfirmed, report.Text.Contains("nothing confirms that it was read"));
     }
 
     [Fact]
     public async Task AnOpenChatGetsTheMessageAndOnlyItsAnswerIsReported()
     {
-        Open("busy");
+        Open("idle");
         await using var tasks = Tasks();
         var needs = "";
         tasks.NeedsUser += (_, note) => needs = note;
@@ -397,6 +532,7 @@ public sealed class ClaudeTasksTests : IDisposable
         Assert.StartsWith("Fix “it”\n\n[LiveAI task ", _delivered[0].Message);
         Assert.Equal(@"\\.\pipe\LOCAL\cc-msg-1", _delivered[0].Pipe);
         Says("Answer to an earlier question");
+        Open("busy");
         Deliver();
         Says("I'll look", "tool_use");
         Open("waiting");
@@ -422,26 +558,27 @@ public sealed class ClaudeTasksTests : IDisposable
         await using var tasks = Tasks();
         _answer.SetResult("Done here");
         if (closes) _ = Until(() => _delivered.Count > 0).ContinueWith(_ => Close());
-        await Call(tasks, "send_task", new { chat = ChatId, message = "Fix it" });
+        var sent = await Call(tasks, "send_task", new { chat = ChatId, message = "Fix it" });
+        var outcome = await FailureAsync(tasks, sent);
         if (closes)
         {
             // It is either seen as closed, or reported as held a moment earlier.
-            var report = await ReportAsync(tasks);
-            Assert.True(report.Text.Contains("Done here") || report.Text.Contains("not delivered"));
+            Assert.True(outcome.Contains("Done here") || outcome.Contains("not delivered"));
             return;
         }
-        Assert.Contains("not delivered", (await ReportAsync(tasks)).Text);
+        Assert.Contains("not delivered", outcome);
         Assert.Empty(_runs);
     }
 
     [Fact]
     public async Task AnOpenChatIsFollowedAgainAfterARestart()
     {
-        Open("busy");
+        Open("idle");
         await using (var before = Tasks())
         {
             await Call(before, "send_task", new { chat = ChatId, message = "Fix it" });
             await Until(() => _delivered.Count == 1);
+            Open("busy");
             Deliver();
         }
         Says("Fixed while LiveAI was away");
@@ -457,10 +594,11 @@ public sealed class ClaudeTasksTests : IDisposable
     [Fact]
     public async Task AChatClosedDuringATaskIsReported()
     {
-        Open("busy");
+        Open("idle");
         await using var tasks = Tasks();
         await Call(tasks, "send_task", new { chat = ChatId, message = "Fix it" });
         await Until(() => _delivered.Count == 1);
+        Open("busy");
         Deliver();
         Says("Working", "tool_use");
         Close();
@@ -527,8 +665,8 @@ public sealed class ClaudeTasksTests : IDisposable
         Open("idle");
         (_arrives, _problem) = (false, problem);
         await using var tasks = Tasks();
-        await Call(tasks, "send_task", new { chat = ChatId, message = "Fix it" });
-        var report = (await ReportAsync(tasks)).Text;
+        var report = await FailureAsync(tasks, await Call(tasks, "send_task", new { chat = ChatId, message = "Fix it" }));
+        Assert.Contains($"\"delivery\":\"{(certain ? "not_sent" : "unconfirmed")}\"", report);
         Assert.Contains(problem, report);
         Assert.Equal(certain, report.Contains("The message was not delivered."));
     }
@@ -638,11 +776,12 @@ public sealed class ClaudeTasksTests : IDisposable
     [Fact]
     public async Task ATaskThatLiveAISentToClaudeIsNotFollowedTwice()
     {
-        Open("busy");
+        Open("idle");
         await using var tasks = Tasks();
         var id = (await Call(tasks, "send_task", new { chat = ChatId, message = "Fix it" })).Text.Split(' ')[1];
         await Until(() => _delivered.Count == 1);
         Says("Answer to an earlier question");
+        Open("busy");
         Deliver();
         var followed = await Read(tasks);
         Assert.Equal((id, true), (followed.Str("id"), followed.Bool("already_tracked")));

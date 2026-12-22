@@ -15,9 +15,13 @@ public sealed class AntigravityTests : IDisposable
     private readonly List<JsonElement> _jobs = [];
     private readonly CancellationTokenSource _done = new();
     private bool _open = true;
+    /// <summary>Antigravity accepts messages, but they never show up.</summary>
+    private volatile bool _loses;
 
     static AntigravityTests()
     {
+        AgentTasks.SettleWait = TimeSpan.FromSeconds(1);
+        AntigravityTasks.TakenWithin = TimeSpan.FromMilliseconds(400);
         AntigravityTasks.Poll = TimeSpan.FromMilliseconds(20);
         AntigravityTasks.GoneAfter = TimeSpan.FromMilliseconds(200);
         AntigravityTasks.BackgroundWithin = TimeSpan.FromMilliseconds(600);
@@ -124,7 +128,9 @@ public sealed class AntigravityTests : IDisposable
                     var id = starts ? NewId : args[2];
                     if (starts) AddChat(id, "New", "");
                     Status(id, "RUNNING");
-                    Step(id, 10, 14, 3, Field(19, Field(2, args[^1])));
+                    int before;
+                    lock (_jobs) before = _jobs.Count;
+                    if (!_loses) Step(id, 10 + before * 10, 14, 3, Field(19, Field(2, args[^1])));
                     answer = new { code = 0, output = JsonSerializer.Serialize(new { response = new { newConversation = new { conversationId = id } } }), error = "" };
                 }
                 lock (_jobs) _jobs.Add(job);
@@ -158,6 +164,15 @@ public sealed class AntigravityTests : IDisposable
     {
         await Until(() => tasks.NextReport() != null);
         return tasks.NextReport()!;
+    }
+
+    /// <summary>A task that was not delivered is told in the answer, or in a report when that took longer.</summary>
+    private static async Task<string> FailureAsync(AgentTasks tasks, ToolResult sent)
+    {
+        if (!sent.Error) return (await ReportAsync(tasks)).Text;
+        await Task.Delay(100);
+        Assert.Null(tasks.NextReport()); // Not both.
+        return sent.Text;
     }
 
     private int Jobs { get { lock (_jobs) return _jobs.Count; } }
@@ -212,11 +227,24 @@ public sealed class AntigravityTests : IDisposable
         RunSidecar();
         Status(ChatId, "RUNNING");
         await using var tasks = Tasks();
-        Assert.Contains("starts after that", (await Call(tasks, "send_task", new { chat = ChatId, message = "Fix it" })).Text);
+        var busy = await Call(tasks, "send_task", new { chat = ChatId, message = "Fix it", when = "now" });
+        Assert.True(busy.Error);
+        Assert.Contains("\"can_steer\":true", busy.Text);
+        Assert.Contains("starts after that", (await Call(tasks, "send_task", new { chat = ChatId, message = "Fix it", when = "queue" })).Text);
         await Task.Delay(150);
         Assert.Equal(0, Jobs);
         Status(ChatId, "IDLE");
         await Until(() => Jobs == 1);
+    }
+
+    [Fact]
+    public async Task ACommandLeftInTheBackgroundDoesNotHoldUpATaskThatStartsNow()
+    {
+        RunSidecar();
+        Background(true);
+        await using var tasks = Tasks();
+        Assert.Contains("\"delivery\":\"active\"", (await Call(tasks, "send_task", new { chat = ChatId, message = "Start the server", when = "now" })).Text);
+        Assert.Equal(1, Jobs);
     }
 
     [Fact]
@@ -225,8 +253,7 @@ public sealed class AntigravityTests : IDisposable
         RunSidecar();
         Background(true);
         await using var tasks = Tasks();
-        Assert.DoesNotContain("starts after that", (await Call(tasks, "send_task", new { chat = ChatId, message = "Start the server" })).Text);
-        await Task.Delay(200);
+        Assert.False((await Call(tasks, "send_task", new { chat = ChatId, message = "Start the server", when = "queue" })).Error);
         Assert.Equal(0, Jobs); // It may still lead to another answer.
         await Until(() => Jobs == 1);
         Step(ChatId, 11, 132, 2, []);
@@ -290,9 +317,24 @@ public sealed class AntigravityTests : IDisposable
         Status(ChatId, "RUNNING");
         var steered = await Call(tasks, "steer_task", new { id, message = "Keep the button" });
         Assert.False(steered.Error, steered.Text);
+        Assert.Contains("\"message_delivery\":\"active\"", steered.Text);
         Assert.Equal(["send-message", "--as-user", ChatId, "Keep the button"], _jobs[1].Items("args").Select(a => a.GetString()!));
         Status(ChatId, "IDLE");
         Assert.True((await Call(tasks, "steer_task", new { id, message = "Too late" })).Error);
+        Assert.Equal(2, Jobs);
+    }
+
+    [Fact]
+    public async Task AnAcceptedMessageThatDoesNotShowUpIsNotCalledDelivered()
+    {
+        RunSidecar();
+        await using var tasks = Tasks();
+        var id = (await Call(tasks, "send_task", new { chat = ChatId, message = "Fix it" })).Text.Split(' ')[1];
+        _loses = true;
+        var steered = await Call(tasks, "steer_task", new { id, message = "Keep the button" });
+        Assert.Contains("\"message_delivery\":\"queued\"", steered.Text);
+        Assert.Contains("has not read it yet", steered.Text);
+        await Call(tasks, "steer_task", new { id, message = "Keep the button" });
         Assert.Equal(2, Jobs);
     }
 
@@ -321,11 +363,10 @@ public sealed class AntigravityTests : IDisposable
     {
         await using var tasks = Tasks();
         // No sidecar runs. The request is taken back, so it cannot be sent later.
-        await Call(tasks, "send_task", new { chat = ChatId, message = "Fix it" });
-        var report = await ReportAsync(tasks);
-        Assert.Contains(AntigravityBridge.NoAnswer, report.Text);
+        var failure = await FailureAsync(tasks, await Call(tasks, "send_task", new { chat = ChatId, message = "Fix it" }));
+        Assert.Contains(AntigravityBridge.NoAnswer, failure);
         Assert.Empty(Directory.GetFiles(Path.Combine(_config, "sidecars", "liveai", "jobs")));
-        tasks.Reported(report.Id);
+        if (tasks.NextReport() is { } report) tasks.Reported(report.Id);
 
         RunSidecar();
         await Call(tasks, "send_task", new { chat = ChatId, message = "Again" });

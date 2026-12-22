@@ -10,7 +10,7 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityBridge
     internal const string Waits = "Open this chat in Antigravity. It may be waiting for your approval.";
     internal const string NoAnswer = "Antigravity ended the task without an answer.";
     internal const string Closed = "Antigravity was closed before the task finished.";
-    internal static TimeSpan Poll = TimeSpan.FromSeconds(1), GoneAfter = TimeSpan.FromSeconds(20), ArrivesWithin = TimeSpan.FromSeconds(30);
+    internal static TimeSpan Poll = TimeSpan.FromSeconds(1), GoneAfter = TimeSpan.FromSeconds(20), ArrivesWithin = TimeSpan.FromSeconds(30), TakenWithin = TimeSpan.FromSeconds(3);
     /// <summary>How long work in the background may still lead to another answer. A server that the agent started never ends.</summary>
     internal static TimeSpan BackgroundWithin = TimeSpan.FromMinutes(1);
     internal const string Leftover = "[LiveAI: something that this chat started, such as a command, is still running in the background.]";
@@ -48,6 +48,9 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityBridge
         catch (IOException) { return false; }
     }
 
+    /// <summary>Antigravity adds a message to the turn that is running, whoever started it.</summary>
+    public bool CanSteer(string id) => Read(s => (bool?)s.Busy(id)) == true;
+
     public Task<ChatTurn?> LatestAsync(OtherChat chat, CancellationToken token) => ReadAsync<ChatTurn?>(() =>
     {
         var activity = store.Now(chat.Id);
@@ -82,20 +85,38 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityBridge
         public event Action? RunsHere { add { } remove { } }
         public event Action<string>? Note;
         public event Action<string, string>? Placed;
+        public event Action<Delivery>? Delivered;
+        public bool CanSteer => _chat is { Length: > 0 } chat && owner.CanSteer(chat);
 
-        public async Task<RelayResult> SendAsync(OtherChat chat, string task, string message, CancellationToken token)
+        public async Task<RelayResult> SendAsync(OtherChat chat, string task, string message, bool now, CancellationToken token)
         {
             using var stop = CancellationTokenSource.CreateLinkedTokenSource(token, _disposed.Token);
             var turn = owner._turns.GetOrAdd(chat.Id, _ => new(1));
-            await turn.WaitAsync(stop.Token);
+            if (!turn.Wait(0, stop.Token))
+            {
+                if (now) return new(false, AgentTasks.BecameBusy, "");
+                Delivered?.Invoke(Delivery.Queued);
+                await turn.WaitAsync(stop.Token);
+            }
             try
             {
-                // A message in the middle of a turn would change what the user asked for there.
+                // In the middle of a turn, a message joins that turn. That is only right when the agent steers it.
                 var pause = new Pause();
-                while (!pause.Over(owner.Read(s => s.Now(chat.Id)))) await Task.Delay(Poll, stop.Token);
+                if (now)
+                {
+                    if (owner.CanSteer(chat.Id)) return new(false, AgentTasks.BecameBusy, "");
+                }
+                else
+                    while (!pause.Over(owner.Read(s => s.Now(chat.Id))))
+                    {
+                        Delivered?.Invoke(Delivery.Queued);
+                        await Task.Delay(Poll, stop.Token);
+                    }
                 var before = owner.Read(s => (long?)s.LastStep(chat.Id)) ?? throw new AgentError("LiveAI could not read this chat.");
+                Delivered?.Invoke(Delivery.Sending);
                 Placed?.Invoke(chat.Id, before.ToString(System.Globalization.CultureInfo.InvariantCulture));
-                await owner.Send(chat.Id, message, stop.Token);
+                try { await owner.Send(chat.Id, message, stop.Token); }
+                catch (AgentError error) when (error.Message == AntigravityBridge.Unsure) { return new(false, error.Message, "", Unsure: true); }
                 return await FollowAsync(chat.Id, before, stop.Token);
             }
             finally { turn.Release(); }
@@ -104,7 +125,9 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityBridge
         public async Task<RelayResult> StartAsync(string folder, string title, string task, string message, CancellationToken token)
         {
             using var stop = CancellationTokenSource.CreateLinkedTokenSource(token, _disposed.Token);
-            var id = await owner.Start(folder, title, message, stop.Token);
+            string id;
+            try { id = await owner.Start(folder, title, message, stop.Token); }
+            catch (AgentError error) when (error.Message == AntigravityBridge.Unsure) { return new(false, error.Message, "", Unsure: true); }
             Placed?.Invoke(id, "-1");
             return await FollowAsync(id, -1, stop.Token);
         }
@@ -124,22 +147,68 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityBridge
 
         private volatile string _chat = "";
 
-        /// <summary>Antigravity adds a message to the turn that is running.</summary>
-        public async Task<Steered> SteerAsync(string message, CancellationToken token)
+        private long _before;
+        internal static TimeSpan DeliversWithin = TimeSpan.FromSeconds(16);
+
+        public async Task SteerAsync(string message, Action<Delivery> report, CancellationToken token)
         {
             var chat = _chat;
             // In an idle chat it would start a new turn, which nobody follows.
-            if (chat.Length == 0 || owner.Read(s => (bool?)s.Busy(chat)) != true) return Steered.No;
-            try
+            if (chat.Length == 0 || !owner.CanSteer(chat) || owner.Read(s => (long?)s.LastStep(chat)) is not { } last)
             {
-                await owner.Send(chat, message, token);
-                return Steered.Yes;
+                report(Delivery.NotSent);
+                return;
             }
-            catch (AgentError error) { return error.Message == AntigravityBridge.Unsure ? Steered.Unsure : Steered.No; }
+            // Not stopped with the caller: the sidecar may already have the message.
+            var sending = owner.Send(chat, message, _disposed.Token);
+            try { await sending.WaitAsync(DeliversWithin, token); }
+            catch (AgentError error)
+            {
+                report(error.Message == AntigravityBridge.Unsure ? Delivery.Unconfirmed : Delivery.NotSent);
+                return;
+            }
+            catch (Exception error) when (error is TimeoutException or OperationCanceledException)
+            {
+                report(Delivery.Unconfirmed);
+                _ = LateAsync();
+                return;
+            }
+            // Antigravity accepted it. The turn has it once it is one of its steps.
+            report(Delivery.Queued);
+            if (!await WatchAsync(TakenWithin)) _ = WatchAsync(TimeSpan.MaxValue);
+
+            async Task LateAsync()
+            {
+                try { await sending; }
+                catch (AgentError error)
+                {
+                    if (error.Message != AntigravityBridge.Unsure) report(Delivery.NotSent);
+                    return;
+                }
+                catch (OperationCanceledException) { return; }
+                report(Delivery.Queued);
+                await WatchAsync(TimeSpan.MaxValue);
+            }
+
+            async Task<bool> WatchAsync(TimeSpan patience)
+            {
+                try
+                {
+                    for (var start = DateTime.UtcNow; DateTime.UtcNow - start < patience; await Task.Delay(Poll, _disposed.Token))
+                    {
+                        if (owner.Read(s => s.Read(chat, last))?.Arrived == null) continue;
+                        report(owner.Read(s => s.Read(chat, _before))?.Over == true ? Delivery.NewTurn : Delivery.Active);
+                        return true;
+                    }
+                }
+                catch (OperationCanceledException) { }
+                return false;
+            }
         }
 
         private async Task<RelayResult> FollowAsync(string id, long before, CancellationToken token)
         {
+            _before = before;
             _chat = id;
             _follows = true;
             var (started, gone, ended) = (DateTime.UtcNow, DateTime.MaxValue, 0);
@@ -148,7 +217,8 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityBridge
             {
                 var now = owner.Read(s => s.Read(id, before));
                 Note?.Invoke(now?.WaitsForUser == true ? Waits : "");
-                if (now?.Arrived == null && DateTime.UtcNow - started > ArrivesWithin) return new(false, AntigravityBridge.Unsure, "");
+                if (now?.Arrived != null) Delivered?.Invoke(Delivery.Active);
+                else if (DateTime.UtcNow - started > ArrivesWithin) return new(false, AntigravityBridge.Unsure, "", Unsure: true);
                 // Between two steps a turn looks finished for a moment, so ask twice.
                 var activity = owner.Read(s => s.Now(id));
                 var over = pause.Over(activity);
@@ -157,7 +227,7 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityBridge
                     ? now.Answer + "\n\n" + Leftover : now!.Answer, now.Message);
                 if (owner._runs()) gone = DateTime.MaxValue;
                 else if (gone == DateTime.MaxValue) gone = DateTime.UtcNow + GoneAfter;
-                else if (DateTime.UtcNow > gone) return new(now?.Arrived != null, Closed, now?.Answer ?? "", now?.Message ?? "");
+                else if (DateTime.UtcNow > gone) return new(now?.Arrived != null, Closed, now?.Answer ?? "", now?.Message ?? "", Unsure: now?.Arrived == null);
                 await Task.Delay(Poll, token);
             }
             return new(true, AgentTasks.TooLong, "");

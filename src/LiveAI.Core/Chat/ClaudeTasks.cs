@@ -110,6 +110,9 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
     public Task<IReadOnlyList<ChatMessage>> HistoryAsync(ClaudeSession session, CancellationToken token) =>
         Task.Run(() => ClaudeSessions.History(session, token), token);
     internal ClaudeLive? Open(string id) => sessions.Live(id);
+    public bool CanSteer(string id) => Takes(sessions.Live(id));
+    /// <summary>A chat without an address runs in a script, which takes no messages.</summary>
+    private static bool Takes(ClaudeLive? live) => live is { Pipe.Length: > 0, Idle: false, Status.Length: > 0 };
     public bool Busy(string id) => sessions.Busy(id) || _turns.TryGetValue(id, out var turn) && turn.CurrentCount == 0;
 
     public Relay NewRelay() => new(this);
@@ -135,9 +138,11 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
         /// <summary>The user may have to do something in Claude, or "" once that is over.</summary>
         public event Action<string>? Note;
         public event Action<string, string>? Placed;
+        public event Action<Delivery>? Delivered;
+        public bool CanSteer => _owns ? _input is { Open: true } : _session is { } session && Takes(owner.Sessions.Live(session.Id));
 
-        async Task<RelayResult> IOtherRelay.SendAsync(OtherChat chat, string task, string message, CancellationToken token) =>
-            await owner.GetAsync(chat.Id, token) is { } session ? await SendAsync(session, task, message, token) : new(false, AgentTasks.Gone, "");
+        async Task<RelayResult> IOtherRelay.SendAsync(OtherChat chat, string task, string message, bool now, CancellationToken token) =>
+            await owner.GetAsync(chat.Id, token) is { } session ? await SendAsync(session, task, message, now, token) : new(false, AgentTasks.Gone, "");
 
         async Task<RelayResult> IOtherRelay.StartAsync(string folder, string title, string task, string message, CancellationToken token)
         {
@@ -168,8 +173,8 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
                 return result;
             }, token);
 
-        public Task<RelayResult> SendAsync(ClaudeSession session, string task, string message, CancellationToken token) =>
-            TrackAsync(stop => InTurnAsync(session, task, message, stop), token);
+        public Task<RelayResult> SendAsync(ClaudeSession session, string task, string message, bool now, CancellationToken token) =>
+            TrackAsync(stop => InTurnAsync(session, task, message, now, stop), token);
 
         private async Task<RelayResult> TrackAsync(Func<CancellationToken, Task<RelayResult>> work, CancellationToken token)
         {
@@ -179,10 +184,16 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
             return await result;
         }
 
-        private async Task<RelayResult> InTurnAsync(ClaudeSession session, string task, string message, CancellationToken token)
+        private async Task<RelayResult> InTurnAsync(ClaudeSession session, string task, string message, bool now, CancellationToken token)
         {
             var turn = owner._turns.GetOrAdd(session.Id, _ => new(1));
-            await turn.WaitAsync(token);
+            var waited = !turn.Wait(0, token);
+            if (waited)
+            {
+                if (now) return new(false, AgentTasks.BecameBusy, "");
+                Delivered?.Invoke(Delivery.Queued);
+                await turn.WaitAsync(token);
+            }
             try
             {
                 // In Claude Desktop the chat would ask for approvals that the user turned off, or that nobody set for it.
@@ -190,18 +201,34 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
                 while (true)
                 {
                     // Claude Desktop reads the chat again before its next turn. Other apps would not see what is added.
-                    if (owner.Sessions.Live(session.Id) is not { } live || here && live.Desktop && (live.Idle || live.Status.Length == 0))
-                        return await WorkAsync(session.Id, session.Project.Id, message, await owner.ModeAsync(session, session.Project.Id, token), null, token);
+                    var live = owner.Sessions.Live(session.Id);
+                    var free = live == null || here && live.Desktop && (live.Idle || live.Status.Length == 0);
+                    // A busy chat would take the message into its running turn, which is only right when the agent steers it.
                     // Without an address, the chat runs in a script. It takes its next message once that has ended.
-                    if (live.Pipe.Length > 0)
+                    if (!free && (live!.Pipe.Length == 0 || !live.Idle && live.Status.Length > 0))
                     {
-                        var from = new FileInfo(session.File).Length;
-                        var reader = new ClaudeFollower(session, Marker(task), from);
-                        var problem = await owner._deliver(Exe(), live.Pipe, Mark(message, task), () => reader.Read().Arrived, token);
-                        if (reader.Read().Arrived) return await FollowAsync(session, reader, token);
-                        // It was closed meanwhile, so it can be resumed.
-                        if (owner.Sessions.Live(session.Id) != null) return new(problem == Unconfirmed, problem ?? Held, "");
+                        if (now) return new(false, AgentTasks.BecameBusy, "");
+                        Delivered?.Invoke(Delivery.Queued);
+                        waited = true;
+                        await Task.Delay(Poll, token);
+                        continue;
                     }
+                    // Between two steps a chat can look idle for a moment, so look twice.
+                    if (waited && live != null)
+                    {
+                        waited = false;
+                        await Task.Delay(Poll, token);
+                        continue;
+                    }
+                    if (free) return await WorkAsync(session.Id, session.Project.Id, message, await owner.ModeAsync(session, session.Project.Id, token), null, token);
+                    Delivered?.Invoke(Delivery.Sending);
+                    var from = new FileInfo(session.File).Length;
+                    var reader = new ClaudeFollower(session, Marker(task), from);
+                    var problem = await owner._deliver(Exe(), live!.Pipe, Mark(message, task), () => reader.Read().Arrived, token);
+                    // It was closed meanwhile, so it can be resumed. Nothing writes to its transcript any more, so what is missing there never arrived.
+                    var open = owner.Sessions.Live(session.Id) != null;
+                    if (reader.Read().Arrived) return await FollowAsync(session, reader, token);
+                    if (open) return new(problem == Unconfirmed, problem ?? Held, "", Unsure: problem == Unconfirmed);
                     await Task.Delay(Poll, token);
                 }
             }
@@ -221,7 +248,11 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
             RunsHere?.Invoke();
             try
             {
-                await owner._run(info, new ChatRequest(id, message, []) { More = input, Opening = opening }, id, () => sent = true, text => answer = text, token);
+                await owner._run(info, new ChatRequest(id, message, []) { More = input, Opening = opening }, id, () =>
+                {
+                    sent = true;
+                    Delivered?.Invoke(Delivery.Active);
+                }, text => answer = text, token);
                 return new(true, null, answer + RefusedNote(input.Refused, mode));
             }
             catch (OperationCanceledException) { return new(sent, "Stopped", answer); }
@@ -232,7 +263,7 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
             }
             finally
             {
-                input.Close();
+                input.Settle();
                 _owns = false;
             }
         }
@@ -241,23 +272,73 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
         private volatile ClaudeSession? _session;
         internal static TimeSpan DeliversWithin = TimeSpan.FromSeconds(20);
 
-        public async Task<Steered> SteerAsync(string message, CancellationToken token)
+        /// <summary>How long to wait for a receipt, and for the running turn to take a message that is queued.</summary>
+        internal static TimeSpan ReceiptWithin = TimeSpan.FromSeconds(5), TakenWithin = TimeSpan.FromSeconds(2);
+
+        public async Task SteerAsync(string message, Action<Delivery> report, CancellationToken token)
         {
-            if (_owns) return _input?.TryAdd(message) == true ? Steered.Yes : Steered.No;
-            if (_session is not { } session || owner.Sessions.Live(session.Id) is not { Pipe.Length: > 0, Idle: false } live) return Steered.No;
+            if (_owns)
+            {
+                if (_input?.TryAdd(message, report) is not { } added)
+                {
+                    report(Delivery.NotSent);
+                    return;
+                }
+                for (var start = DateTime.UtcNow; added.State is Delivery.Sending or Delivery.Queued; await Task.Delay(50, token))
+                    if (DateTime.UtcNow - start >= (added.State == Delivery.Queued ? TakenWithin : ReceiptWithin)) break;
+                // The process may have it. A receipt can still come and then counts.
+                if (added.State == Delivery.Sending) added.Set(Delivery.Unconfirmed);
+                return;
+            }
+            if (_session is not { } session || owner.Sessions.Live(session.Id) is not { } live || !Takes(live))
+            {
+                report(Delivery.NotSent);
+                return;
+            }
             // Its own mark tells when it is there. The task goes on under the first one.
             var mark = Guid.NewGuid().ToString("N")[..8];
             var reader = new ClaudeFollower(session, Marker(mark), new FileInfo(session.File).Length);
             var delivery = owner._deliver(owner.Exe(), live.Pipe, Mark(message, mark), () => reader.Read().Arrived, _disposed.Token);
             try { await delivery.WaitAsync(DeliversWithin, token); }
-            catch (TimeoutException) { return Steered.Unsure; }
-            catch (OperationCanceledException) { return Steered.Unsure; }
-            return reader.Read().Arrived ? Steered.Yes : await delivery is NotSent or ClaudeCli.Missing ? Steered.No : Steered.Unsure;
+            catch (Exception error) when (error is TimeoutException or OperationCanceledException)
+            {
+                report(Delivery.Unconfirmed);
+                _ = WatchAsync(reader, report, TimeSpan.MaxValue, _disposed.Token);
+                return;
+            }
+            if (!reader.Read().Arrived)
+            {
+                var missed = await delivery is NotSent or Held;
+                report(missed ? Delivery.NotSent : Delivery.Unconfirmed);
+                if (!missed) _ = WatchAsync(reader, report, TimeSpan.MaxValue, _disposed.Token);
+                return;
+            }
+            report(Delivery.Queued);
+            if (!await WatchAsync(reader, report, TakenWithin, _disposed.Token)) _ = WatchAsync(reader, report, TimeSpan.MaxValue, _disposed.Token);
         }
+
+        /// <summary>Wait until the chat takes a message. Whether the task's turn got it or a new one shows in the transcript.</summary>
+        private async Task<bool> WatchAsync(ClaudeFollower reader, Action<Delivery> report, TimeSpan patience, CancellationToken token)
+        {
+            try
+            {
+                for (var start = DateTime.UtcNow; DateTime.UtcNow - start < patience; await Task.Delay(Poll, token))
+                {
+                    if (!reader.Read().Taken) continue;
+                    report(_reader?.Read().Over == true ? Delivery.NewTurn : Delivery.Active);
+                    return true;
+                }
+            }
+            catch (OperationCanceledException) { }
+            return false;
+        }
+
+        private volatile ClaudeFollower? _reader;
 
         private async Task<RelayResult> FollowAsync(ClaudeSession session, ClaudeFollower reader, CancellationToken token)
         {
             _session = session;
+            _reader = reader;
             _follows = true;
             var giveUp = DateTime.UtcNow + AgentTasks.Patience;
             var gone = DateTime.MaxValue;
@@ -266,6 +347,7 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
             {
                 var live = owner.Sessions.Live(session.Id);
                 var now = reader.Read();
+                Delivered?.Invoke(now.Taken ? Delivery.Active : Delivery.Queued);
                 Note?.Invoke(live?.Status == "waiting" ? Waits : "");
                 var result = Outcome(now, live);
                 // The transcript can be a moment ahead of the status, and the other way round.
@@ -273,7 +355,7 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
                 if (result != null && (ended >= 2 || now.Interrupted || now.Over)) return result;
                 if (live is { Idle: false }) gone = DateTime.MaxValue;
                 else if (gone == DateTime.MaxValue) gone = DateTime.UtcNow + GoneAfter; // Claude may be restarting it.
-                else if (DateTime.UtcNow > gone) return new(true, live == null ? Closed : NoAnswer, now.Answer, now.Message);
+                else if (DateTime.UtcNow > gone) return new(true, live == null ? Closed : NoAnswer, now.Answer, now.Message, Unsure: !now.Taken);
                 await Task.Delay(Poll, token);
             }
             return new(true, AgentTasks.TooLong, reader.Read().Answer);
@@ -306,9 +388,11 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
 /// </summary>
 internal sealed class ClaudeFollower
 {
+    /// <param name="Arrived">The chat has the message, though it may still wait there.</param>
     /// <param name="Over">The next turn has started, so this one changes no more.</param>
+    /// <param name="Taken">A turn has the message.</param>
     internal sealed record Progress(bool Arrived, bool Ended, bool Failed, bool Interrupted, string Answer, string Message,
-        bool Over = false, string Place = "", string Sent = "");
+        bool Over = false, string Place = "", string Sent = "", bool Taken = false);
     private static readonly Progress Nothing = new(false, false, false, false, "", "");
     private readonly Lock _gate = new();
     private readonly LineReader _file;
@@ -331,7 +415,7 @@ internal sealed class ClaudeFollower
         lock (_gate)
         {
             _file.Read(Accept);
-            return _now;
+            return _now with { Taken = _delivered };
         }
     }
 

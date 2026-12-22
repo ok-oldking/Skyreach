@@ -332,8 +332,8 @@ chat that fits decides, and a new chat uses the app that the project used last.
    several projects fit. Projects without activity for three weeks count as inactive, and it checks with you before it
    sends work to one.
 2. **Send.** It writes a complete task in the language of that chat and sends it without asking. A new chat gets the
-   project's main language, whatever language you speak to LiveAI. A chat that is busy
-   starts the task after its current one.
+   project's main language, whatever language you speak to LiveAI. The agent also
+   decides whether the task starts now or waits behind the work in a busy chat, unless you say so yourself.
 3. **Report.** You can keep chatting. When the task ends, LiveAI brings the result to the open chat, once you are not
    talking and no reply is in progress.
 
@@ -345,11 +345,15 @@ whether the work was completed, stopped or failed, for example because its app w
 
 **Several tasks and changes of mind.** Tasks run side by side, also in one project, and each brings its own result. Say what you
 want changed while a task runs, such as “tell it to keep the old button”, and the agent in LiveAI's chat adds that to the running
-task. It also decides whether new work joins a running task or gets a chat of its own. Two chats that change the same files at
+task where the app allows it. It also decides whether new work joins a running task, waits behind it or gets a chat of its own. Two chats that change the same files at
 once can overwrite each other. The agent is told to avoid that, but nothing enforces it.
 
 - Tasks that LiveAI runs itself, tasks in Antigravity and tasks in a chat that is open in Claude take a message while they work.
-- Codex Desktop takes none from other apps. There, the message goes to the same chat and starts after the current reply.
+- Codex Desktop takes none from other apps during its own turn, and only you can stop that turn. LiveAI then sends nothing by itself. The
+  agent is told so and chooses: it can queue the message in the same chat, where it has no effect until the current reply ends, or start independent
+  work in another chat.
+- LiveAI tells apart whether the running work has your message, whether it still waits, whether nobody confirmed it, or whether
+  nothing was sent. It does not send an unconfirmed message again by itself.
 
 **Side chats.** LiveAI's own chat writes one reply at a time. For a question that takes a while, such as research on the
 internet, it can start a side chat in its own project and stay free for your next question. Several side chats run at the

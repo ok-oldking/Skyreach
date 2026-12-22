@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
@@ -66,7 +67,7 @@ internal static class ClaudeCli
     {
         var info = Hidden(exe, folder);
         foreach (var argument in (string[])["-p", "--no-chrome", "--input-format", "stream-json", "--output-format", "stream-json",
-            "--verbose", "--permission-prompts", "none", newTitle == null ? "--resume" : "--session-id", id])
+            "--verbose", "--replay-user-messages", "--permission-prompts", "none", newTitle == null ? "--resume" : "--session-id", id])
             info.ArgumentList.Add(argument);
         // Nobody watches this turn, so it keeps the checks that the user turned off for turns they do watch.
         mode = allowAll ? "bypassPermissions" : mode switch { "bypassPermissions" => "auto", "default" => "manual", _ => mode };
@@ -224,13 +225,15 @@ internal static class ClaudeCli
         }), sends);
     }
 
-    internal static string Input(ChatRequest request)
+    /// <param name="id">Claude Code names this ID when it queues the message and when the turn takes it.</param>
+    internal static string Input(ChatRequest request, string? id = null)
     {
         var content = new List<object>();
         foreach (var picture in request.Pictures)
             content.Add(new { type = "image", source = new { type = "base64", media_type = "image/webp", data = picture } });
         content.Add(new { type = "text", text = request.Text });
-        return JsonSerializer.Serialize(new { type = "user", message = new { role = "user", content } });
+        return id == null ? JsonSerializer.Serialize(new { type = "user", message = new { role = "user", content } })
+            : JsonSerializer.Serialize(new { type = "user", uuid = id, message = new { role = "user", content } });
     }
 
     /// <summary>
@@ -257,6 +260,7 @@ internal static class ClaudeCli
     {
         token.ThrowIfCancellationRequested();
         using var process = Process.Start(info) ?? throw new ClaudeError(Missing);
+        var writing = Task.CompletedTask;
         try
         {
             // Drain diagnostics separately. They can contain private paths and prompt text.
@@ -264,7 +268,6 @@ internal static class ClaudeCli
             if (request.Opening is { } opening) await OpenAsync(process.StandardOutput, process.StandardInput, opening, token);
             await process.StandardInput.WriteLineAsync(Input(request).AsMemory(), token);
             var more = request.More;
-            var writing = Task.CompletedTask;
             if (more == null) process.StandardInput.Close();
             else
             {
@@ -277,6 +280,7 @@ internal static class ClaudeCli
                 if (line.Length == 0) continue;
                 using var json = JsonDocument.Parse(line);
                 stream.Accept(json.RootElement);
+                more?.Accept(json.RootElement);
                 // Claude Code ends once its input does. What was written before that still gets its answer.
                 if (stream.Finished) more?.Close();
             }
@@ -296,6 +300,9 @@ internal static class ClaudeCli
                 catch (InvalidOperationException) { }
                 await process.WaitForExitAsync();
             }
+            // Only now is it certain which messages were never written.
+            await writing;
+            request.More?.Settle();
         }
     }
 }
@@ -308,10 +315,63 @@ internal sealed class ClaudeInput
 {
     /// <summary>The tools that Claude Code did not run because of permissions, once the turn has ended.</summary>
     public IReadOnlyList<string> Refused { get; set; } = [];
-    private readonly Channel<string> _messages = Channel.CreateUnbounded<string>();
-    public bool TryAdd(string message) => _messages.Writer.TryWrite(message);
-    public void Close() => _messages.Writer.TryComplete();
-    internal IAsyncEnumerable<string> ReadAllAsync(CancellationToken token) => _messages.Reader.ReadAllAsync(token);
+
+    internal sealed class Message(string text, Action<Delivery> report)
+    {
+        public readonly string Id = Guid.NewGuid().ToString(), Text = text;
+        /// <summary>The process may have it, even if nothing confirms that.</summary>
+        public volatile bool Written;
+        private readonly Lock _gate = new();
+        public Delivery State { get; private set; }
+        public void Set(Delivery state)
+        {
+            lock (_gate)
+            {
+                // A receipt is final, and a late one never takes back that the turn has the message.
+                if (State is Delivery.Active or Delivery.NotSent || State == state) return;
+                State = state;
+                report(state);
+            }
+        }
+    }
+
+    private readonly Channel<Message> _messages = Channel.CreateUnbounded<Message>();
+    private readonly ConcurrentDictionary<string, Message> _all = new();
+    private volatile bool _closed;
+    public bool Open => !_closed;
+
+    /// <summary>Null when the turn takes no more messages. Otherwise the message reports what Claude Code says about it.</summary>
+    public Message? TryAdd(string text, Action<Delivery> report)
+    {
+        var message = new Message(text, report);
+        _all[message.Id] = message;
+        if (_messages.Writer.TryWrite(message)) return message;
+        _all.TryRemove(message.Id, out _);
+        return null;
+    }
+
+    public void Close()
+    {
+        _closed = true;
+        _messages.Writer.TryComplete();
+    }
+
+    /// <summary>Claude Code tells when it has queued a message, and repeats it when the turn takes it.</summary>
+    public void Accept(JsonElement row)
+    {
+        if (row.Str("type") == "command_lifecycle" && _all.TryGetValue(row.Str("command_uuid"), out var known))
+            known.Set(row.Str("state") == "queued" ? Delivery.Queued : row.Str("state") is "started" or "completed" ? Delivery.Active : known.State);
+        else if (row.Str("type") == "user" && row.Bool("isReplay") && _all.TryGetValue(row.Str("uuid"), out var taken)) taken.Set(Delivery.Active);
+    }
+
+    /// <summary>The process has ended, so no more receipts come.</summary>
+    public void Settle()
+    {
+        Close();
+        foreach (var message in _all.Values) message.Set(message.Written ? Delivery.Unconfirmed : Delivery.NotSent);
+    }
+
+    internal IAsyncEnumerable<Message> ReadAllAsync(CancellationToken token) => _messages.Reader.ReadAllAsync(token);
 
     internal async Task WriteToAsync(StreamWriter input, CancellationToken token)
     {
@@ -319,7 +379,8 @@ internal sealed class ClaudeInput
         {
             await foreach (var message in ReadAllAsync(token))
             {
-                await input.WriteLineAsync(ClaudeCli.Input(new ChatRequest("", message, [])).AsMemory(), token);
+                message.Written = true;
+                await input.WriteLineAsync(ClaudeCli.Input(new ChatRequest("", message.Text, []), message.Id).AsMemory(), token);
                 await input.FlushAsync(token);
             }
             input.Close();

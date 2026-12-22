@@ -318,33 +318,46 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, IAg
         }
     }
 
+    /// <summary>How far the task's message got.</summary>
+    internal event Action<Delivery>? Delivered;
     /// <summary>Codex takes a message in the middle of a turn only from the app that runs it.</summary>
-    async Task<Steered> IAgentRelay.SteerAsync(string message, CancellationToken token)
+    bool IAgentRelay.CanSteer => _ownTurn != null;
+
+    async Task IAgentRelay.SteerAsync(string message, Action<Delivery> report, CancellationToken token)
     {
-        if (_ownTurn is not { } own) return Steered.No;
+        if (_ownTurn is not { } own)
+        {
+            report(Delivery.NotSent);
+            return;
+        }
         try
         {
+            // Codex refuses it when that turn has ended, so it can never start another one.
             await CallAsync("turn/steer", new
             {
                 threadId = own.ThreadId, expectedTurnId = own.TurnId, clientUserMessageId = Guid.NewGuid().ToString(),
                 input = new[] { new { type = "text", text = message } }
             }, token);
             _taskSteered = true;
-            return Steered.Yes;
+            report(Delivery.Active);
         }
-        catch (CodexAppServerException error)
+        catch (Exception error) when (error is CodexAppServerException or OperationCanceledException)
         {
-            Log.Warning($"Codex did not add a message to a task (refused={error.Refused}).");
-            return error.Refused ? Steered.No : Steered.Unsure;
+            var refused = error is CodexAppServerException { Refused: true };
+            Log.Warning($"Codex did not confirm a message to a task (refused={refused}).");
+            // It may have been taken, and then the turn has several answers.
+            if (!refused) _taskSteered = true;
+            report(refused ? Delivery.NotSent : Delivery.Unconfirmed);
         }
     }
 
     private volatile bool _taskSteered;
 
-    internal async Task<RelayResult> RelayAsync(string threadId, string message, string clientId, CancellationToken token)
+    /// <param name="now">Send nothing when the chat is busy. Otherwise the message waits in its queue.</param>
+    internal async Task<RelayResult> RelayAsync(string threadId, string message, string clientId, CancellationToken token, bool now = false)
     {
-        var turn = await RunTurnAsync(threadId, message, [], token, clientId: clientId);
-        return new(turn.Sent, turn.Error, turn.DesktopReply);
+        var turn = await RunTurnAsync(threadId, message, [], token, clientId: clientId, now: now);
+        return new(turn.Sent, turn.Error, turn.DesktopReply, Unsure: turn.Unsure);
     }
 
     /// <summary>Tells whether an app has the chat open. Null if that is unknown. Without it, every unfinished turn counts as running.</summary>
@@ -392,6 +405,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, IAg
         var queued = (await CallAsync("thread/queue/list", new { threadId }, token)).Items("data")
             .FirstOrDefault(s => s.Str("clientUserMessageId") == clientId);
         if (queued.ValueKind != JsonValueKind.Object) return new(false, "LiveAI was closed first.", "");
+        Delivered?.Invoke(Delivery.Queued);
         var text = string.Join("\n", queued.Items("input").Select(i => i.Str("text")));
         var result = await WaitForTurnAsync(threadId, text, false, clientId, queued.Str("id"), recent.FirstOrDefault().Str("id"), token);
         return new(result.Sent, result.Error, result.DesktopReply, text);
@@ -1158,29 +1172,38 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, IAg
     }
 
     // Desktop attaches Read Aloud to the last answer, while the overlay can also show progress.
-    // Lost: LiveAI did not see the end, so the turn may still run.
-    private sealed record TurnResult(bool Sent, string? Error, string DesktopReply = "", bool Lost = false);
+    // Lost: LiveAI did not see the end, so the turn may still run. Unsure: Codex may have the message.
+    private sealed record TurnResult(bool Sent, string? Error, string DesktopReply = "", bool Lost = false, bool Unsure = false);
 
     /// <summary>Queues a message and follows its reply, in Codex Desktop or in LiveAI's own app server.</summary>
     private async Task<TurnResult> RunTurnAsync(string threadId, string text, IReadOnlyList<byte[]> pictures,
-        CancellationToken token, byte[]? oggOpus = null, string? clientId = null, bool report = false)
+        CancellationToken token, byte[]? oggOpus = null, string? clientId = null, bool report = false, bool now = false)
     {
         using var attachments = new CodexAttachments();
         clientId ??= Guid.NewGuid().ToString();
         string? submission;
         string before;
         var previous = _open;
+        var adding = false;
         try
         {
             var input = await attachments.InputAsync(text, pictures, oggOpus, token);
-            before = (await ReadTurnsAsync(threadId, token)).FirstOrDefault().Str("id");
+            var latest = (await ReadTurnsAsync(threadId, token)).FirstOrDefault();
+            before = latest.Str("id");
+            // Codex keeps showing a turn as running when its app was closed. Nothing would start the message after it.
+            var closed = _current == null && IsOpen?.Invoke(threadId) == false;
+            if (closed && CodexThreads.IsRunning(latest)) _deadTurn = before;
+            if (now && !closed && (IsRunning(latest) || await HasQueueAsync(threadId, token))) return new TurnResult(false, AgentTasks.BecameBusy);
             // Adding or resuming can start this submission before either RPC returns.
             while (_events.Reader.TryRead(out _)) { }
             _steered.Clear();
             // Saved first. After a crash, the ID tells whether Codex got the message.
             if (_current != null) SetOpen(new OpenReply(threadId, clientId, Report: report));
             JsonElement queued;
-            try { queued = await CallAsync("thread/queue/add", new { threadId, clientUserMessageId = clientId, input }, token); }
+            token.ThrowIfCancellationRequested();
+            adding = true;
+            // Not cancelled by Stop: Codex could have the message by then, and it has to be taken back.
+            try { queued = await CallAsync("thread/queue/add", new { threadId, clientUserMessageId = clientId, input }); }
             catch (CodexAppServerException error) when (error.Refused)
             {
                 if (_current != null) SetOpen(previous);
@@ -1190,12 +1213,13 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, IAg
         }
         catch (Exception error) when (error is not OperationCanceledException || !token.IsCancellationRequested)
         {
-            return new TurnResult(false, ErrorText(error));
+            return new TurnResult(false, ErrorText(error), Unsure: adding && error is not CodexAppServerException { Refused: true });
         }
         catch (OperationCanceledException)
         {
-            return new TurnResult(false, "Stopped");
+            return new TurnResult(false, "Stopped", Unsure: adding);
         }
+        Delivered?.Invoke(Delivery.Queued);
         SendFinished?.Invoke(true, text, "");
         ExpectReply(text, oggOpus != null);
         ResponseChanged?.Invoke("Waiting for the reply…", "");
@@ -1270,8 +1294,8 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, IAg
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested && !_shutdown.IsCancellationRequested)
         {
-            await StopAsync(threadId, submission);
-            return new TurnResult(true, "Stopped");
+            // LiveAI's own chat stops following either way. A task must not say that it stopped something that goes on.
+            return new TurnResult(true, await StopAsync(threadId, submission) || _current != null ? "Stopped" : NotStopped);
         }
         catch (Exception error) when (error is not OperationCanceledException)
         {
@@ -1284,6 +1308,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, IAg
         }
     }
 
+    internal const string NotStopped = "LiveAI could not take this task back from Codex Desktop, which may already work on it. Only the user can stop it there.";
     internal const string TimedOut = "The Codex reply timed out.";
     internal const string MayNeedApproval = "Codex Desktop may be waiting for your approval. Check the chat there.";
     internal const string NoProgress = "Codex Desktop shows no progress for a while. It may be running a long command or waiting for you.";
@@ -1416,6 +1441,12 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, IAg
         error.Message.Contains("list_turns", StringComparison.OrdinalIgnoreCase)
         || error.Message.Contains("not materialized", StringComparison.OrdinalIgnoreCase);
 
+    private async Task<bool> HasQueueAsync(string threadId, CancellationToken token)
+    {
+        try { return (await CallAsync("thread/queue/list", new { threadId }, token)).Items("data").Any(); }
+        catch (CodexAppServerException error) when (error.Refused) { return false; }
+    }
+
     private async Task<bool> QueuedAsync(string threadId, string? submission, CancellationToken token)
     {
         var list = await CallAsync("thread/queue/list", new { threadId }, token);
@@ -1451,6 +1482,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, IAg
     {
         if (turnId.Length > 0) _ownTurn = new(threadId, turnId);
         _following = false;
+        Delivered?.Invoke(Delivery.Active);
         if (_open is { RanHere: false } open && open.Thread == threadId) SetOpen(open with { RanHere = true });
         RunsHere?.Invoke();
         // Items from before a message was added to the task belong to the answer before it.
@@ -1580,6 +1612,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, IAg
         var deadline = DateTime.UtcNow + ReplyLimit;
         var gone = DateTime.MaxValue;
         _following = true;
+        Delivered?.Invoke(Delivery.Active);
         while (true)
         {
             // A locally auto-started turn also appears in history. Its notifications carry
@@ -1662,7 +1695,8 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, IAg
         ResponseHtmlChanged?.Invoke(reply.Html, []);
     }
 
-    private async Task StopAsync(string threadId, string? submission)
+    /// <summary>False when the message had already started in another app.</summary>
+    private async Task<bool> StopAsync(string threadId, string? submission)
     {
         try
         {
@@ -1671,11 +1705,14 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, IAg
                 await CallAsync("turn/interrupt", new { threadId, turnId = own.TurnId }, limit.Token);
             else if (submission != null)
                 // Only a message that has not started can be withdrawn. Codex Desktop finishes one it started.
-                await CallAsync("thread/queue/delete", new { threadId, queuedSubmissionId = submission }, limit.Token);
+                return (await CallAsync("thread/queue/delete", new { threadId, queuedSubmissionId = submission }, limit.Token)).Prop("deleted").ValueKind != JsonValueKind.False;
+            return true;
         }
         catch (Exception error) when (error is CodexAppServerException or OperationCanceledException)
         {
             Log.Warning($"Could not stop the Codex turn ({error.GetType().Name}).");
+            // A turn of LiveAI's own server ends with that server.
+            return _ownTurn != null;
         }
         finally { _ownTurn = null; }
     }
@@ -1696,7 +1733,8 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, IAg
 }
 
 /// <summary>How a message to another chat ended. <paramref name="Message"/> is only filled in after a restart.</summary>
-internal sealed record RelayResult(bool Sent, string? Error, string Answer, string Message = "");
+/// <param name="Unsure">Nobody knows whether the message arrived, so it must not be sent again without a look.</param>
+internal sealed record RelayResult(bool Sent, string? Error, string Answer, string Message = "", bool Unsure = false);
 
 /// <summary>Reads app-server thread JSON.</summary>
 internal static class CodexThreads

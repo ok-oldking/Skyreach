@@ -18,6 +18,7 @@ public sealed class AgentTasksTests : IDisposable
 
     static AgentTasksTests()
     {
+        AgentTasks.SettleWait = TimeSpan.FromSeconds(1);
         CodexAppServerBackend.PickupWait = TimeSpan.FromMilliseconds(150);
         CodexAppServerBackend.WakeWait = TimeSpan.FromMilliseconds(400);
         CodexAppServerBackend.PollInterval = TimeSpan.FromMilliseconds(20);
@@ -49,6 +50,20 @@ public sealed class AgentTasksTests : IDisposable
         /// <summary>What the user chose in the project's chats.</summary>
         public object Permissions = new { approvalPolicy = "on-request", approvalsReviewer = "user", sandbox = new { type = "workspaceWrite" }, activePermissionProfile = new { id = ":workspace" } };
         public bool Forgets;
+        /// <summary>The connection breaks during this call, after Codex may have acted on it.</summary>
+        public string? Breaks;
+        /// <summary>Codex Desktop has already started what LiveAI wants to take back.</summary>
+        public bool Keeps;
+        /// <summary>So often the chat still looks idle.</summary>
+        public int IdleLooks;
+        /// <summary>A running turn holds further messages in the queue, as in Codex Desktop.</summary>
+        public volatile bool Queues;
+        private volatile string? _next, _nextId;
+        public void StartNext()
+        {
+            (Sent, ClientId, Status) = (_next, _nextId, "inProgress");
+            _next = _nextId = null;
+        }
         public bool RunsHere;
         public event Action<string, JsonElement>? Notified;
         public void Notify(string method, object data) => Notified?.Invoke(method, Json(data));
@@ -70,6 +85,7 @@ public sealed class AgentTasksTests : IDisposable
             var data = Json(parameters);
             Calls.Enqueue((method, data));
             if (method == Refuses) throw new CodexAppServerException("unknown method", refused: true, code: -32601);
+            if (method == Breaks) throw new CodexAppServerException("connection lost");
             var id = data.Str("threadId");
             object Thread(string thread) => new
             {
@@ -86,6 +102,8 @@ public sealed class AgentTasksTests : IDisposable
                 "thread/read" when id is ChatId or OwnId or NewId => new { thread = Thread(id) },
                 "thread/read" => throw new CodexAppServerException("not found", refused: true),
                 "thread/start" => new { thread = new { id = NewId, cwd = folder, source = Source }, reasoningEffort = "high" },
+                "thread/turns/list" when IdleLooks > 0 && IdleLooks-- > 0 => new { data = Array.Empty<object>() },
+                "thread/queue/delete" => new { deleted = !Keeps },
                 "thread/turns/list" => new { data = ClientId != null && Picked ? new[] { Turn() } : [] },
                 "thread/items/list" => throw new CodexAppServerException("no anchors", refused: true),
                 "thread/queue/list" => new { data = ClientId != null && !Picked ? new[] { new { id = "q1", clientUserMessageId = ClientId, input = new[] { new { type = "text", text = Sent } } } } : [] },
@@ -99,6 +117,11 @@ public sealed class AgentTasksTests : IDisposable
 
         private object Add(JsonElement data)
         {
+            if (Queues)
+            {
+                (_next, _nextId) = (data.Items("input").First().Str("text"), data.Str("clientUserMessageId"));
+                return new { queuedSubmission = new { id = "q2" } };
+            }
             Sent = data.Items("input").First().Str("text");
             ClientId = data.Str("clientUserMessageId");
             return new { queuedSubmission = new { id = "q1" } };
@@ -109,6 +132,9 @@ public sealed class AgentTasksTests : IDisposable
 
     private AgentTasks Tasks(Codex codex, Func<string, bool?>? open = null) => new(_ => Task.FromResult<ICodexAppServer>(codex), _state) { IsOpen = open };
     private static Task<ToolResult> Call(AgentTasks tasks, string tool, object args, bool maySend = true) => tasks.CallAsync(tool, Json(args), maySend, default);
+
+    /// <summary>A task that was not delivered is told in the answer, or in a report when that took longer.</summary>
+    private static async Task<string> FailureAsync(AgentTasks tasks, ToolResult sent) => sent.Error ? sent.Text : (await ReportAsync(tasks)).Text;
 
     private static async Task<AgentReport> ReportAsync(AgentTasks tasks)
     {
@@ -269,8 +295,7 @@ public sealed class AgentTasksTests : IDisposable
     {
         var codex = new Codex(_wow) { Refuses = refuses ? "thread/fork" : null, Permissions = new { approvalPolicy = "never" } };
         await using var tasks = Tasks(codex);
-        await Call(tasks, "send_task", new { project = _wow, message = "Fix it" });
-        Assert.Contains("not delivered", (await ReportAsync(tasks)).Text);
+        Assert.Contains("not delivered", await FailureAsync(tasks, await Call(tasks, "send_task", new { project = _wow, message = "Fix it" })));
         Assert.DoesNotContain(codex.Calls, c => c.Method is "thread/start" or "thread/queue/add");
     }
 
@@ -377,7 +402,7 @@ public sealed class AgentTasksTests : IDisposable
         var folders = Folders(20);
         await using var tasks = Many(connections, folders);
         var sent = await Task.WhenAll(folders.Select((project, i) => Call(tasks, "send_task", new { project, message = $"task {i}" })));
-        Assert.All(sent, answer => Assert.Contains("on its way", answer.Text));
+        Assert.All(sent, answer => Assert.False(answer.Error, answer.Text));
         await UntilAsync(() => connections.Count(c => c.Sent != null) == 20);
         Assert.True((await Call(tasks, "send_task", new { project = folders[0], message = "last" })).Error);
 
@@ -443,6 +468,151 @@ public sealed class AgentTasksTests : IDisposable
     }
 
     [Fact]
+    public async Task ACorrectionThatDesktopCannotTakeIsNeverQueuedUnlessTheAgentChoosesIt()
+    {
+        const string wrong = "Prepare release 3.8", right = "The release is 4.0, not 3.8. Correct the files.";
+        var codex = new Codex(_wow) { Answer = "Prepared 3.8." };
+        await using var tasks = Tasks(codex);
+        var first = await Call(tasks, "send_task", new { chat = ChatId, message = wrong, when = "now" });
+        var id = Id(first);
+        Assert.Equal(("active", false, false), Details(first));
+        Assert.Contains("Codex Desktop", first.Text);
+
+        codex.Queues = true;
+        var steered = await Call(tasks, "steer_task", new { id, message = right });
+        Assert.True(steered.Error);
+        Assert.Contains("\"message_delivery\":\"not_sent\"", steered.Text);
+        Assert.Contains("nothing was queued", steered.Text);
+        var refused = await Call(tasks, "send_task", new { chat = ChatId, message = right, when = "now" });
+        Assert.True(refused.Error);
+        var busy = Refusal(refused);
+        Assert.Equal(("not_sent", id, ChatId), (busy.Str("delivery"), busy.Str("running_task"), busy.Str("chat_id")));
+        Assert.Equal((false, false), (busy.Bool("can_steer"), busy.Bool("can_stop")));
+        Assert.DoesNotContain("steer_task with", string.Join(' ', busy.Items("choices").Select(c => c.GetString())));
+        Assert.Single(codex.Calls, c => c.Method == "thread/queue/add");
+
+        // Only this choice puts it behind the outdated work, and it does not sound as if it were in effect.
+        var queued = await Call(tasks, "send_task", new { chat = ChatId, message = right, when = "queue" });
+        Assert.Equal("queued", Details(queued).Delivery);
+        Assert.Contains("changes nothing yet", queued.Text);
+        Assert.Contains("already sent", (await Call(tasks, "send_task", new { chat = ChatId, message = right, when = "queue" })).Text);
+        Assert.Equal(2, codex.Calls.Count(c => c.Method == "thread/queue/add"));
+        Assert.Equal(["active", "queued"], Parse(await Call(tasks, "task_status", new { })).Items("tasks").Select(t => t.Str("delivery")));
+
+        codex.Status = "completed";
+        var report = await ReportAsync(tasks);
+        Assert.Contains("Prepared 3.8.", report.Text);
+        Assert.DoesNotContain("4.0", report.Text);
+        tasks.Reported(report.Id);
+        codex.Answer = "Corrected to 4.0.";
+        codex.StartNext();
+        await UntilAsync(() => Parse(Call(tasks, "task_status", new { }).Result).Items("tasks").Last().Str("delivery") == "active");
+        codex.Status = "completed";
+        Assert.Contains("Corrected to 4.0.", (await ReportAsync(tasks)).Text);
+    }
+
+    private static JsonElement Refusal(ToolResult refused) => JsonSerializer.Deserialize<JsonElement>(refused.Text);
+    private static (string Delivery, bool CanSteer, bool CanStop) Details(ToolResult sent)
+    {
+        var details = JsonSerializer.Deserialize<JsonElement>(sent.Text[sent.Text.IndexOf('{')..]);
+        return (details.Str("delivery"), details.Bool("can_steer"), details.Bool("can_stop"));
+    }
+
+    [Fact]
+    public async Task ABusyChatOfTheUserGetsNothingAndIndependentWorkRunsBesideIt()
+    {
+        var codex = Working(_wow);
+        await using var tasks = Tasks(codex);
+        var refused = await Call(tasks, "send_task", new { chat = ChatId, message = "Use 4.0", when = "now" });
+        Assert.True(refused.Error);
+        Assert.Equal("not_sent", Refusal(refused).Str("delivery"));
+        var read = Parse(await Call(tasks, "read_chat", new { chat = ChatId }));
+        Assert.Equal((true, false, false), (read.Bool("working_now"), read.Bool("can_steer"), read.Bool("can_stop")));
+        Assert.Null(codex.Called("thread/queue/add"));
+        Assert.False((await Call(tasks, "send_task", new { project = _wow, message = "Count the tests", when = "now" })).Error);
+        Assert.Equal(NewId, codex.Called("thread/queue/add")!.Value.Str("threadId"));
+    }
+
+    [Fact]
+    public async Task AChatThatBecomesBusyDuringTheHandoverGetsNothing()
+    {
+        var codex = Working(_wow);
+        codex.IdleLooks = 1;
+        await using var tasks = Tasks(codex);
+        var refused = await Call(tasks, "send_task", new { chat = ChatId, message = "Use 4.0", when = "now" });
+        Assert.True(refused.Error);
+        Assert.Equal("not_sent", Refusal(refused).Str("delivery"));
+        Assert.Null(codex.Called("thread/queue/add"));
+        await Task.Delay(100);
+        Assert.Null(tasks.NextReport()); // The answer has told it.
+    }
+
+    [Fact]
+    public async Task OnlyOneOfTwoTasksStartsNowInTheSameChat()
+    {
+        var codex = new Codex(_wow);
+        await using var tasks = Tasks(codex);
+        var sent = await Task.WhenAll(new[] { "one", "two" }.Select(message => Call(tasks, "send_task", new { chat = ChatId, message, when = "now" })));
+        Assert.Single(sent, s => s.Error);
+        Assert.Single(codex.Calls, c => c.Method == "thread/queue/add");
+    }
+
+    [Theory]
+    [InlineData(false, "unconfirmed")]
+    [InlineData(true, "not_sent")]
+    public async Task ABrokenHandoverIsNotCalledDeliveredOrUndelivered(bool refuses, string delivery)
+    {
+        var codex = new Codex(_wow) { Breaks = refuses ? null : "thread/queue/add", Refuses = refuses ? "thread/queue/add" : null };
+        await using var tasks = Tasks(codex);
+        var sent = await Call(tasks, "send_task", new { chat = ChatId, message = "Fix it", when = "now" });
+        Assert.True(sent.Error);
+        Assert.Equal(delivery, Details(sent).Delivery);
+        Assert.Equal(!refuses, sent.Text.Contains("not certain"));
+        Assert.Single(codex.Calls, c => c.Method == "thread/queue/add");
+        await Task.Delay(100);
+        Assert.Null(tasks.NextReport());
+    }
+
+    [Theory]
+    [InlineData(false, "unconfirmed")]
+    [InlineData(true, "not_sent")] // The turn ended a moment earlier.
+    public async Task ASteerWithoutAReceiptIsNeitherClaimedNorRepeated(bool refuses, string delivery)
+    {
+        var codex = new Codex(_wow) { Picked = false, RunsHere = true, Breaks = refuses ? null : "turn/steer", Refuses = refuses ? "turn/steer" : null };
+        await using var tasks = Tasks(codex);
+        var sent = await Call(tasks, "send_task", new { chat = ChatId, message = "Fix it", when = "now" });
+        Assert.Equal(("active", true, true), Details(sent));
+        var steered = await Call(tasks, "steer_task", new { id = Id(sent), message = "Keep the button" });
+        Assert.True(steered.Error);
+        Assert.Contains($"\"message_delivery\":\"{delivery}\"", steered.Text);
+        Assert.Single(codex.Calls, c => c.Method == "thread/queue/add");
+        if (refuses) return;
+        Assert.Contains("not sent again", (await Call(tasks, "steer_task", new { id = Id(sent), message = "Keep the button" })).Text);
+        Assert.Contains("not sent again", (await Call(tasks, "send_task", new { chat = ChatId, message = "Keep the button", when = "queue" })).Text);
+        Assert.Single(codex.Calls, c => c.Method == "turn/steer");
+    }
+
+    [Fact]
+    public async Task AStopThatCameTooLateIsNotCalledAStop()
+    {
+        var codex = new Codex(_wow) { Picked = false, Keeps = true };
+        await using var tasks = Tasks(codex);
+        var id = Id(await Call(tasks, "send_task", new { chat = ChatId, message = "Fix it", when = "now" }));
+        var stopped = await Call(tasks, "stop_task", new { id });
+        Assert.True(stopped.Error);
+        Assert.Contains("could not take this task back", stopped.Text);
+    }
+
+    [Fact]
+    public async Task TheAgentHasToSayWhenATaskStarts()
+    {
+        await using var tasks = Tasks(new Codex(_wow));
+        Assert.Contains("when", AgentTools.All["send_task"].Required);
+        Assert.True((await Call(tasks, "send_task", new { chat = ChatId, message = "x", when = "later" })).Error);
+        Assert.True((await Call(tasks, "send_task", new { project = _wow, message = "x", when = "queue" })).Error);
+    }
+
+    [Fact]
     public async Task SideChatsRunTogetherInLiveAIsOwnProject()
     {
         var connections = new ConcurrentQueue<Codex>();
@@ -503,7 +673,7 @@ public sealed class AgentTasksTests : IDisposable
         for (var until = DateTime.UtcNow + Timeout; !(await Call(tasks, "task_status", new { })).Text.Contains("\"stopped\"") && DateTime.UtcNow < until;) await Task.Delay(10);
         Assert.Null(tasks.NextReport());
 
-        codex.Picked = true;
+        (codex.Picked, codex.ClientId) = (true, null);
         id = (await Call(tasks, "send_task", new { chat = ChatId, message = "Another" })).Text.Split(' ')[1];
         for (var until = DateTime.UtcNow + Timeout; !(await Call(tasks, "task_status", new { })).Text.Contains("\"working\"") && DateTime.UtcNow < until;) await Task.Delay(10);
         Assert.Contains("Only the user", (await Call(tasks, "stop_task", new { id })).Text);

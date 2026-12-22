@@ -142,7 +142,12 @@ public class AgentTasksCheck(Xunit.Abstractions.ITestOutputHelper log)
             {
                 var id = (await CallAsync("send_task", new { project = folder, app = way, message = "LiveAI integration test. " + work })).Text.Split(' ')[1];
                 await WorkingAsync();
-                Assert.False((await CallAsync("steer_task", new { id, message = "One more wish from the user: end your answer with the word KIWI." })).Error);
+                var steered = await CallAsync("steer_task", new { id, message = "One more wish from the user: end your answer with the word KIWI." });
+                Assert.False(steered.Error, steered.Text);
+                // Claude Code reads it after the command that runs. Only then does it count as delivered.
+                for (var status = steered.Text; !status.Contains("delivery\":\"active\"}]"); await Task.Delay(500, timeout.Token))
+                    status = (await agents.CallAsync("task_status", JsonSerializer.SerializeToElement(new { }), true, timeout.Token)).Text;
+                log.WriteLine("The turn has it.");
             }
             else
             {
@@ -345,7 +350,7 @@ public class AgentTasksCheck(Xunit.Abstractions.ITestOutputHelper log)
             log.WriteLine($"Desktop says {session.Mode} adopted={session.Adopted} open={claude.Open(id)}");
             await using (var relay = claude.NewRelay())
             {
-                var result = await relay.SendAsync(session, "aaaa0001", Ask("again"), timeout.Token);
+                var result = await relay.SendAsync(session, "aaaa0001", Ask("again"), now: true, timeout.Token);
                 log.WriteLine($"again: {result.Error} {result.Answer}");
                 Assert.True(Directory.Exists(Path.Combine(made.FullName, "again")));
                 Assert.DoesNotContain("did not run", result.Answer);
@@ -487,7 +492,7 @@ public class AgentTasksCheck(Xunit.Abstractions.ITestOutputHelper log)
             await Task.Delay(ClaudeTasks.ListFor, timeout.Token);
             var session = await claude.GetAsync(chat, timeout.Token);
             Assert.Equal("LiveAI test chat", session?.Title);
-            Assert.Contains("PINE", await Run(r => r.SendAsync(session!, "aaaa0001", "Reply only with the code word.", timeout.Token)));
+            Assert.Contains("PINE", await Run(r => r.SendAsync(session!, "aaaa0001", "Reply only with the code word.", now: true, timeout.Token)));
 
             var info = ClaudeCli.WorkCommand(ClaudeCli.Find()!, folder, chat, "auto", null);
             open = Process.Start(info)!;
@@ -497,11 +502,11 @@ public class AgentTasksCheck(Xunit.Abstractions.ITestOutputHelper log)
             await open.StandardInput.FlushAsync();
             while (!claude.Busy(chat)) await Task.Delay(100, timeout.Token);
             await Task.Delay(3000, timeout.Token);
-            var answer = await Run(r => r.SendAsync(session!, "aaaa0002", "“测试”：把暗号倒过来写，只回复结果。The code word is still PINE.", timeout.Token));
+            var answer = await Run(r => r.SendAsync(session!, "aaaa0002", "“测试”：把暗号倒过来写，只回复结果。The code word is still PINE.", now: true, timeout.Token));
             Assert.Contains("ENIP", answer);
             // It stays open there without work.
             while (claude.Busy(chat)) await Task.Delay(100, timeout.Token);
-            Assert.Contains("PINE", await Run(r => r.SendAsync(session!, "aaaa0003", "Reply only with the code word as it was first.", timeout.Token)));
+            Assert.Contains("PINE", await Run(r => r.SendAsync(session!, "aaaa0003", "Reply only with the code word as it was first.", now: true, timeout.Token)));
         }
         finally
         {
@@ -527,6 +532,7 @@ public class AgentTasksCheck(Xunit.Abstractions.ITestOutputHelper log)
             (await agent.ChatsAsync(token)).Where(c => c.Folder.Equals(folder, StringComparison.OrdinalIgnoreCase)).ToList();
         public Task<IReadOnlyList<ChatMessage>> HistoryAsync(OtherChat chat, CancellationToken token) => agent.HistoryAsync(chat, token);
         public bool Busy(string id) => agent.Busy(id);
+        public bool CanSteer(string id) => agent.CanSteer(id);
         public IOtherRelay NewRelay() => agent.NewRelay();
         public Task<ChatTurn?> LatestAsync(OtherChat chat, CancellationToken token) => agent.LatestAsync(chat, token);
     }

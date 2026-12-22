@@ -96,6 +96,24 @@ described in the [user guide](../README.md#give-work-to-your-codex-claude-code-a
 | LiveAI ignores a task still shown as running that ran in its own app server before a restart. | Codex keeps showing it as running. |
 | Summaries are written when a name alone did not settle the match, or before the first new chat in a project, because they hold its main language. | Reading every project up front costs time and usage for projects that nobody asks about. |
 
+The agent decides where a task goes and when it starts. LiveAI reports what is possible and never turns one choice into another:
+
+| Decision | Reason |
+|---|---|
+| `send_task` requires `when`: `now` or `queue`. | A busy chat used to queue every task, also a correction that came too late to matter there. |
+| `now` sends nothing to a busy chat and returns the choices. LiveAI looks again right before the handover. | The chat can become busy meanwhile. |
+| `steer_task` never falls back to the queue. | A queued correction has no effect on the running work, and the agent has to know that. |
+| Every message has a delivery: `sending`, `queued`, `active`, `new_turn`, `unconfirmed` or `not_sent`. Only a receipt from the other agent makes it `active`. | Writing to a process or a pipe proves nothing. |
+| `send_task` waits up to 4 seconds for that. A failure in this time is the answer, and no report follows. | The user should not hear about it twice. |
+| `can_steer`, `can_stop` and `limits` describe the turn that runs now. | Codex Desktop, for example, lets other apps only add to its queue. |
+
+| Agent | Receipt for a message in a running turn |
+|---|---|
+| Codex, run by LiveAI | The answer of `turn/steer`, which names the expected turn. |
+| Claude Code, run by LiveAI | `command_lifecycle` and the repeated message (`--replay-user-messages`), both with the message's ID. |
+| Claude Code, open elsewhere | The marked message in the transcript: first in its queue, then in a turn. |
+| Antigravity | The message as a new step of the conversation. |
+
 Codex's elevated Windows sandbox needs administrator rights when the proxy variables differ from the last run. The live
 check inherits those of the shell, so a task there can report that the sandbox did not start.
 
@@ -119,6 +137,7 @@ dotnet test tests/LiveAI.App.Tests --environment "LIVEAI_TEST_SIDEBAR=<project f
 | An open chat gets the message through `SendMessage` from a small helper session. | A second process on the same transcript would not be seen by the open one. |
 | LiveAI fills in the address and the text when the helper asks for permission. | No model copies them, so the text arrives exactly. |
 | The message ends with a line that holds the task's ID. | LiveAI finds it in the transcript, also after a restart. It also tells the chat to answer in place, since the helper is gone by then. |
+| A queued task stays with LiveAI until the open chat has been idle twice in a row. | A busy chat would take it into the running turn. |
 | The answer counts once the turn has ended and the chat is idle. | A busy chat first finishes what it was doing. |
 | Chats that programs ran with `claude -p` are hidden unless they have a name. | They are not the user's. LiveAI names its own. |
 
@@ -140,8 +159,8 @@ continued chats. One of its three cases runs a task without permission checks.
 | It starts Antigravity's program directly instead of `agentapi.bat`. | `cmd` would change quotes, percent signs and line breaks. |
 | Whoever renames a request file first has it. | A sidecar that starts late cannot send a task that LiveAI already reported as failed. |
 | `ANTIGRAVITY_PROJECT_ID` selects the project of a new conversation. | Otherwise it lands in the sidecar's own project, without the folder. |
-| A busy conversation gets the task after its turn. | A message in the middle would change what the user asked for. |
-| Work left in the background, such as a server or a subagent, holds up a task or a report for one minute at most. | The agent may still answer when it ends, but a server never ends. Some commands stay marked as running for good. |
+| A queued task stays with LiveAI until the turn has ended. | A message in the middle would join that turn. |
+| Work left in the background, such as a server or a subagent, holds up a queued task or a report for one minute at most. | The agent may still answer when it ends, but a server never ends. Some commands stay marked as running for good. |
 | Answers come from `conversations/<id>.db`, read with the SQLite of Windows. | `agentapi` returns no answers. The format is undocumented, so unknown data counts as missing. |
 | LiveAI turns the sidecar off only if it turned it on in the same run. | A test or a second LiveAI must not switch off the user's. |
 

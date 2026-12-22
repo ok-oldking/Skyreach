@@ -1,7 +1,21 @@
 namespace LiveAI.Core.Chat;
 
-/// <summary>Whether a message reached a task that is running.</summary>
-internal enum Steered { No, Yes, Unsure }
+/// <summary>How far a message to another chat got. Only what the other agent confirmed counts, never that LiveAI wrote it somewhere.</summary>
+internal enum Delivery
+{
+    /// <summary>On its way, or written without a receipt yet.</summary>
+    Sending,
+    /// <summary>It waits for its turn, or for the next step of the running one. It has no effect yet.</summary>
+    Queued,
+    /// <summary>The turn that is running has it.</summary>
+    Active,
+    /// <summary>The turn had just ended, so the message started another one in the same chat.</summary>
+    NewTurn,
+    /// <summary>It was handed over without a receipt. Sending it again could do the work twice.</summary>
+    Unconfirmed,
+    /// <summary>Certainly not delivered.</summary>
+    NotSent
+}
 
 /// <summary>Follows one task in another chat.</summary>
 internal interface IAgentRelay : IAsyncDisposable
@@ -10,8 +24,13 @@ internal interface IAgentRelay : IAsyncDisposable
     bool OwnsRunningTask { get; }
     /// <summary>Another app runs the task and LiveAI only reads along.</summary>
     bool FollowsDesktop { get; }
-    /// <summary>Add a message to the task while it runs. No means that nothing was sent.</summary>
-    Task<Steered> SteerAsync(string message, CancellationToken token);
+    /// <summary>The running turn takes a message now.</summary>
+    bool CanSteer { get; }
+    /// <summary>
+    /// Add a message to the task while it runs. It reports how far the message got, and can still report after it has returned,
+    /// when a receipt comes late.
+    /// </summary>
+    Task SteerAsync(string message, Action<Delivery> report, CancellationToken token);
 }
 
 internal interface IOtherRelay : IAgentRelay
@@ -22,8 +41,11 @@ internal interface IOtherRelay : IAgentRelay
     event Action<string>? Note;
     /// <summary>The chat's ID and what finds the message in it after a restart.</summary>
     event Action<string, string>? Placed;
+    /// <summary>How far the task's own message got.</summary>
+    event Action<Delivery>? Delivered;
 
-    Task<RelayResult> SendAsync(OtherChat chat, string task, string message, CancellationToken token);
+    /// <param name="now">Send nothing when the chat is busy. Otherwise the message waits until the chat is free.</param>
+    Task<RelayResult> SendAsync(OtherChat chat, string task, string message, bool now, CancellationToken token);
     Task<RelayResult> StartAsync(string folder, string title, string task, string message, CancellationToken token);
     /// <summary>Find a task sent before LiveAI was restarted and wait for its answer.</summary>
     Task<RelayResult> RejoinAsync(OtherChat chat, string task, string place, bool ranHere, CancellationToken token);
@@ -53,6 +75,8 @@ internal interface IOtherAgent
     Task<List<OtherChat>> ChatsAsync(CancellationToken token);
     Task<IReadOnlyList<ChatMessage>> HistoryAsync(OtherChat chat, CancellationToken token);
     bool Busy(string id);
+    /// <summary>Whether the turn that runs in this chat takes a message, whoever started it.</summary>
+    bool CanSteer(string id);
     /// <summary>Null without any turn.</summary>
     Task<ChatTurn?> LatestAsync(OtherChat chat, CancellationToken token);
     IOtherRelay NewRelay();
