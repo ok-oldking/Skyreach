@@ -26,7 +26,7 @@ public static class Snapshots
                 Localizer.Instance.SetLanguage(language);
                 await Settle();
                 Save(overlay, Path.Combine(folder, $"overlay-{language}.png"));
-                if (overlay.DataContext is ViewModels.OverlayViewModel { IsCodex: true } vm)
+                if (overlay.DataContext is ViewModels.OverlayViewModel { HasProactiveMode: true } vm)
                 {
                     var status = vm.Status;
                     vm.Status = "";

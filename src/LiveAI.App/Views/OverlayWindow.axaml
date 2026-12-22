@@ -274,7 +274,7 @@
               </StackPanel>
             </Button>
             <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
-              <ToggleButton Classes="icon" IsVisible="{Binding IsCodex}" IsChecked="{Binding CompanionOpen}"
+              <ToggleButton x:Name="CompanionButton" Classes="icon" IsVisible="{Binding HasCompanion}" IsChecked="{Binding CompanionOpen}"
                             ToolTip.Tip="{l:Tr 'Hint notes and Codex tools'}">
                 <PathIcon Data="{StaticResource IconSparkle}" />
               </ToggleButton>
@@ -547,7 +547,7 @@
               </StackPanel>
             </Panel>
             <ToggleButton x:Name="AutoScreenshotsSwitch" Grid.Column="3" Classes="chip" Margin="2,0,6,0" VerticalAlignment="Center"
-                          IsChecked="{Binding AutoScreenshots}" ToolTip.Tip="{Binding AutoScreenshotsTip}"
+                          IsVisible="{Binding HasAutoScreenshots}" IsChecked="{Binding AutoScreenshots}" ToolTip.Tip="{Binding AutoScreenshotsTip}"
                           AutomationProperties.Name="{l:Tr 'Auto screenshots'}">
               <StackPanel Orientation="Horizontal" Spacing="6">
                 <PathIcon Data="{StaticResource IconCamera}" Width="12" Height="12" />
@@ -556,7 +556,7 @@
             </ToggleButton>
             <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
               <Button x:Name="ProactiveButton" Classes="icon mode" Classes.active="{Binding Watching}" Classes.waiting="{Binding WatchWaiting}"
-                      IsVisible="{Binding IsCodex}" Command="{Binding ToggleProactiveCommand}"
+                      IsVisible="{Binding HasProactiveMode}" Command="{Binding ToggleProactiveCommand}"
                       ToolTip.Tip="{Binding ProactiveTip}" AutomationProperties.Name="{l:Tr 'Proactive mode'}">
                 <PathIcon Data="{StaticResource IconWatch}" />
               </Button>

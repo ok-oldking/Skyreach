@@ -75,7 +75,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         _host = host;
         IdleTime = host.Platform.Desktop.IdleTime;
         Snapshots = new SpeechSnapshots(new AutoCamera(this));
-        if (host.Chat is CodexAppServerBackend codex) codex.Snapshots = Snapshots;
+        if (host.Chat is IToolChat tools) tools.Snapshots = Snapshots;
         _addedScreenshotTimer = new DispatcherTimer { Interval = AddedScreenshotLifetime };
         _addedScreenshotTimer.Tick += (_, _) => ExpireAddedScreenshots();
         _desktopTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
@@ -101,7 +101,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         Instance.LanguageChanged += () => Dispatcher.UIThread.Post(RefreshLocalizedText);
         host.Store.Changed += () => Dispatcher.UIThread.Post(() =>
         {
-            if (Settings.SttBackend != "codex") PendingAudio = null;
+            if (!_host.UsesDirectAudio) PendingAudio = null;
             SyncFreeMic();
             OnPropertyChanged(nameof(ProactiveNotes));
             OnPropertyChanged(nameof(ProactiveTip));
@@ -118,10 +118,8 @@ public sealed partial class OverlayViewModel : ObservableObject
         });
     }
 
-    public bool IsCodex => _host.Chat is CodexAppServerBackend;
     public bool HasModelPicker => _host.Chat is IModelPicker && Session != null;
     public bool CanNavigate => !IsDictating && !IsReplyPending;
-    private const string ConnectingStatus = "Connecting to Codex…";
     private AppSettings Settings => _host.Settings;
 
     // ------------------------------------------------------------------
@@ -200,7 +198,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     private void DismissNotice()
     {
         ChatNotice = "";
-        if (CanContinue) (_host.Chat as CodexAppServerBackend)?.ForgetInterrupted();
+        if (CanContinue) (_host.Chat as IRecoveringChat)?.ForgetInterrupted();
         CanContinue = false;
     }
 
@@ -290,7 +288,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         if (_host.UsesLocalVoice) _host.Voice.Preload();
         _host.PreloadSpeech();
         StartSavedFreeMic();
-        SetStatus(T(ConnectingStatus));
+        SetStatus(T($"Connecting to {_host.ChatName}…"));
     }
 
     private void RefreshLocalizedText()
@@ -392,65 +390,14 @@ public sealed partial class OverlayViewModel : ObservableObject
                 if (!success) FinishInterruption();
                 return;
             }
-            if (!success && voice != null && voice.SessionId == Session?.Id && Settings.SttBackend == "codex")
+            if (!success && voice != null && voice.SessionId == Session?.Id && _host.UsesDirectAudio)
                 PendingAudio ??= voice.OggOpus;
             if (!success && ComposerText.Length == 0) ComposerText = text;
             OnSendFinished(success, message);
             SendWaiting();
         });
         WireAgentTasks();
-        if (chat is CodexAppServerBackend codex)
-        {
-            codex.VoicePromptUpdated += (session, prompt) => Post(() =>
-            {
-                if (session == Session?.Id && IsReplyPending && !_stopping && !_ignored && _typedWithAudio != null)
-                    Prompt = prompt;
-            });
-            codex.SpeechLineReady += (line, answer) =>
-            {
-                var separate = codex.SeparatesEarlyMessages;
-                Post(() =>
-                {
-                    // A local voice gets the answer through LocalVoiceUpdated, but not the messages before it.
-                    if (_readLocalReply && separate && !_stopping && !_ignored && !answer) _host.Voice.ReadEarlyMessage(line);
-                    if (!_readCodexReply || _stopping || _host.PlayingBackend != "codex") return;
-                    // The Codex voice reads one growing text, so more than one early message would hold up the answer.
-                    if (!answer && _readEarly) return;
-                    _readEarly = true;
-                    if (!_host.Voice.ReadCodexLine(line, answer) || IsReading) return;
-                    ReadingProgress = 0;
-                    IsReading = true;
-                });
-            };
-            codex.AnswerRestarted += () => Post(NextReply);
-            codex.DesktopReplyReady += target => Post(() =>
-            {
-                if (!_readCodexReply || _stopping || _host.PlayingBackend != "codex") return;
-                // Keep Stop available while Codex is fetching the audio.
-                if (_host.Voice.ReadCodexReply(target)) return;
-                ReadingProgress = 0;
-                IsReading = true;
-            });
-            codex.ReplyRecovered += (session, state, question) => Post(() => OnReplyRecovered(session, state, question));
-            UpdateProactiveState();
-            codex.ProactiveState = () => _proactiveState;
-            codex.ProactiveRequested += (tool, text) => Post(() => OnProactiveRequested(tool, text));
-            codex.UtteranceIgnored += () => Post(OnUtteranceIgnored);
-            codex.Progress += text => Post(() =>
-            {
-                if (_stopping || _ignored || !IsReplyPending) return;
-                ReplyActivity = text;
-            });
-            codex.Operating += title => Post(() =>
-            {
-                if (!_stopping && !_ignored && IsReplyPending)
-                    ReplyActivity = T("Controlling {0}…", title.Length > 40 ? title[..40] + "…" : title);
-            });
-            codex.Notice += text => Post(() =>
-            {
-                if (!_stopping && IsReplyPending) ChatNotice = T(text);
-            });
-        }
+        WireFeatures(chat);
         chat.ResponseChanged += (activity, text) => Post(() =>
         {
             if (_stopping || _ignored) return;
@@ -809,7 +756,7 @@ public sealed partial class OverlayViewModel : ObservableObject
             ShowError("Send or remove the current recording first.");
             return;
         }
-        _directAudio = Settings.SttBackend == "codex";
+        _directAudio = _host.UsesDirectAudio;
         _dictationTabId = tab.Id;
         _startingMicrophone = false;
         Dictation = DictationPhase.Starting;
@@ -896,7 +843,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         }
         if (audio != null)
         {
-            if (wasCancelled || Settings.SttBackend != "codex") SetStatus(T("Dictation cancelled"));
+            if (wasCancelled || !_host.UsesDirectAudio) SetStatus(T("Dictation cancelled"));
             else if (_sendOnFinish) _ = SendAsync("", fromDictation: true, audio: audio, heard: heard, snapshots: snapshots);
             else
             {
@@ -1009,16 +956,16 @@ public sealed partial class OverlayViewModel : ObservableObject
         var pictures = new List<byte[]>();
         if (withAdded) pictures.AddRange(_addedPictures);
         if (screenshot is not null) pictures.Add(screenshot);
-        if (audio != null && Settings.SttBackend != "codex") return;
+        if (audio != null && !_host.UsesDirectAudio) return;
         var request = new ChatRequest(tab.Id, text, pictures, audio, freeMic) { Heard = heard, Snapshots = snapshots };
         ForgetAddedScreenshots();
         if (!fromDictation) PendingAudio = null;
         if (!keepDraft && (!fromDictation || audio == null)) ComposerText = "";
         // Speech does not cut off a reply. What is left of it is read before the next one.
         if (!fromDictation || (keepDraft && !freeMic)) StopPlayback(announce: false);
-        if (IsReplyPending && fromDictation && !_stopping && _host.Chat is CodexAppServerBackend codex)
+        if (IsReplyPending && fromDictation && !_stopping)
         {
-            await SteerAsync(codex, request);
+            await SteerAsync(request);
             return;
         }
         if (IsReplyPending)
@@ -1082,7 +1029,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         _ignored = false;
         SetStatus("");
         // Checking the audio.cpp installation walks the filesystem. Do it once per reply.
-        _readCodexReply = _host.PlayingBackend == "codex";
+        _readCodexReply = _host.PlayingBackend == "codex" && _host.Chat is ICodexVoiceChat;
         _readLocalReply = !_readCodexReply && _host.UsesLocalVoice;
         if (_readCodexReply) _host.Voice.PrepareCodexReply();
     }
@@ -1105,12 +1052,12 @@ public sealed partial class OverlayViewModel : ObservableObject
     // Codex ignored a message that came after the question on the screen.
     private bool _droppedLast;
 
-    /// <summary>Speaking adds to the task Codex is working on. Only Stop and a typed message end it.</summary>
-    private async Task SteerAsync(CodexAppServerBackend codex, ChatRequest request)
+    /// <summary>Speaking adds to the running task, or waits for its end. Only Stop and a typed message end it.</summary>
+    private async Task SteerAsync(ChatRequest request)
     {
         _awaitingSend = true;
-        bool added;
-        try { added = await codex.SteerAsync(request); }
+        var added = false;
+        try { if (_host.Chat is ISteeringChat steering) added = await steering.SteerAsync(request); }
         finally { _awaitingSend = false; }
         if (request.SessionId != Session?.Id) return;
         if (_stopping && !added) KeepAsDraft(request);
@@ -1124,7 +1071,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         else if (!added && IsReplyPending)
         {
             _afterReply.Enqueue(request);
-            ChatNotice = T("Codex gets your message after this reply.");
+            ChatNotice = T("{0} gets your message after this reply.", _host.ChatName);
         }
         else if (!added) StartReply(request);
         _ = SendFreeTurnsAsync();
@@ -1219,7 +1166,7 @@ public sealed partial class OverlayViewModel : ObservableObject
 
     private void KeepAsDraft(ChatRequest pending)
     {
-        if (Settings.SttBackend == "codex") PendingAudio ??= pending.OggOpus;
+        if (_host.UsesDirectAudio) PendingAudio ??= pending.OggOpus;
         // The user may have typed something else meanwhile.
         if (pending.Text.Length > 0 && pending.Text != ComposerText) ComposerText = (ComposerText + " " + pending.Text).Trim();
         if (pending.Pictures.Count == 0 || HasAddedScreenshots(pending.SessionId)) return;
@@ -1245,7 +1192,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         _stopping = false;
         var request = FollowUp;
         FollowUp = null;
-        if (request != null && request.SessionId == Session?.Id && (request.OggOpus == null || Settings.SttBackend == "codex"))
+        if (request != null && request.SessionId == Session?.Id && (request.OggOpus == null || _host.UsesDirectAudio))
             StartReply(request);
         else OnResponseFinished(false, "Stopped");
         _ = SendFreeTurnsAsync();

@@ -15,15 +15,19 @@ namespace LiveAI.App.Services;
 public sealed class AppHost : IAsyncDisposable
 {
     public AppHost(PlatformServices platform, SettingsStore store)
+        : this(platform, store, ChatProviders.Find(store.Settings.DefaultProvider) ?? ChatProviders.Default) { }
+
+    internal AppHost(PlatformServices platform, SettingsStore store, ChatProvider provider)
     {
         Platform = platform;
         Store = store;
-        Workspace = new CodexWorkspace(store, platform.Desktop.OpenUrl);
+        _provider = provider;
+        Workspace = provider.CreateWorkspace(store, platform.Desktop);
         Preferences = new PreferenceLearner(store);
         Preferences.Changed += () => RefreshChatSettings();
         Localizer.Instance.SetLanguage(Settings.Language);
         Agents = new AgentTasks(platform.Desktop);
-        Chat = CreateCodex();
+        Chat = CreateChat();
         RefreshChatSettings();
         Voice = new LocalVoice(null, platform.Audio);
         if (platform.CodexReader is { } desktop)
@@ -33,7 +37,11 @@ public sealed class AppHost : IAsyncDisposable
         FreeMic = new FreeMic(platform.Microphone, platform.Audio, _speechRecognizer.Transcribe, platform.SpeechDetector) { MinLevel = () => Settings.FreeMicMinLevel };
     }
 
+    private readonly ChatProvider _provider;
     private readonly LocalSpeechRecognizer _speechRecognizer = new();
+
+    /// <summary>Recordings go to the agent as they are. Otherwise LiveAI transcribes them and sends text.</summary>
+    public bool UsesDirectAudio => Settings.SttBackend == "codex" && Chat is IAudioChat;
 
     /// <summary>Hold-to-talk microphone capture.</summary>
     public LocalDictation Dictation { get; }
@@ -45,7 +53,7 @@ public sealed class AppHost : IAsyncDisposable
 
     public FreeMicOptions FreeMicOptions()
     {
-        var local = Settings.SttBackend == "sherpa";
+        var local = !UsesDirectAudio;
         var check = !local && SpeechModels.IsInstalled(SpeechModels.Get(Settings.SttModel));
         return new(Settings.SttInputDevice, local ? Settings.SttModel : null, check ? Settings.SttModel : null, Settings.FreeMicHeadphones);
     }
@@ -68,41 +76,44 @@ public sealed class AppHost : IAsyncDisposable
     /// <summary>Load the speech model in the background so the first dictation is quick.</summary>
     public void PreloadSpeech()
     {
-        if (Settings.SttBackend == "sherpa") Dictation.Preload(Settings.SttModel);
+        if (!UsesDirectAudio) Dictation.Preload(Settings.SttModel);
     }
 
     public PlatformServices Platform { get; }
     public SettingsStore Store { get; }
-    public CodexWorkspace Workspace { get; }
+    public IChatWorkspace Workspace { get; }
     public PreferenceLearner Preferences { get; }
     public bool PromptSyncFailed { get; private set; }
     public AppSettings Settings => Store.Settings;
+    /// <summary>LiveAI's main chat. What it can do beyond that is told by the interfaces in ChatFeatures.cs.</summary>
     public ILocalChatBackend Chat { get; }
+    public string ChatName => Chat.DisplayName(Chat.ProviderId);
+    /// <summary>The main chat that is open now, or was last.</summary>
+    public string SavedChat => _provider.SavedChat(Settings);
     /// <summary>Tasks that LiveAI's chat gave to other chats. They go on when the setting is turned off.</summary>
     public AgentTasks Agents { get; internal set; }
-    /// <summary>Closing LiveAI now would cut off work that Codex does in LiveAI's own app server.</summary>
-    public bool OwnsRunningTask => Agents.OwnsRunningTask || Chat is CodexAppServerBackend { OwnsRunningTask: true };
+    /// <summary>Closing LiveAI now would cut off work that an agent does in a process of LiveAI.</summary>
+    public bool OwnsRunningTask => Agents.OwnsRunningTask || Chat.OwnsRunningTask;
     /// <summary>Started with --dev, or turned on in Settings.</summary>
     public bool DeveloperMode => Settings.DeveloperMode || Environment.GetCommandLineArgs().Contains("--dev");
     private bool _closing;
 
-    /// <summary>Codex reopens the chat that was open when LiveAI last closed.</summary>
-    private CodexAppServerBackend CreateCodex()
+    /// <summary>The next start reopens the chat that is open when LiveAI closes.</summary>
+    private ILocalChatBackend CreateChat()
     {
-        var codex = new CodexAppServerBackend(Platform.Desktop.FindBundledCodex) { RestoreChat = Settings.CodexChat, EnablePresentation = true,
-            RecoveryFile = Path.Combine(AppPaths.ConfigDirectory, "open-reply.json") };
-        codex.ChatOpened += threadId => { if (Settings.CodexChat != threadId) Store.Update(s => s.CodexChat = threadId); };
-        return codex;
+        var chat = _provider.CreateChat(Store, Platform.Desktop);
+        chat.ChatOpened += id => { if (SavedChat != id) Store.Update(s => _provider.SaveChat(s, id)); };
+        return chat;
     }
 
     public void RefreshChatSettings()
     {
         Chat.OpeningPrompt = Settings.Instructions;
-        if (Chat is CodexAppServerBackend codex)
+        if (Chat is IApprovalChat approvals) approvals.Approvals = Settings.Approvals;
+        if (Chat is IToolChat tools)
         {
-            codex.Approvals = Settings.Approvals;
-            codex.Desktop = Settings.PcControl ? Platform.Control : null;
-            codex.Agents = Settings.AgentTasks ? Agents : null;
+            tools.Desktop = Settings.PcControl ? Platform.Control : null;
+            tools.Agents = Settings.AgentTasks ? Agents : null;
             Agents.Allow(Settings.AgentTasks);
             Agents.AllowAllInClaude(Settings.ClaudeApprovals == "all");
         }
@@ -114,7 +125,7 @@ public sealed class AppHost : IAsyncDisposable
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
             PromptSyncFailed = true;
-            Log.Warning($"Could not sync the Codex project prompt ({error.Message}).");
+            Log.Warning($"Could not sync the {ChatName} project prompt ({error.Message}).");
         }
     }
 

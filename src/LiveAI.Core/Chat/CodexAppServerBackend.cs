@@ -12,10 +12,12 @@ namespace LiveAI.Core.Chat;
 /// Messages go into the chat's queue, so Codex Desktop runs them when it has the chat open and
 /// shows them live. When no app picks a message up, LiveAI runs it in its own app server.
 /// </summary>
-public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, IAgentRelay
+public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, ISteeringChat, IRecoveringChat, IAudioChat, IEarlySpeechChat,
+    ICodexVoiceChat, IToolChat, IProactiveChat, IApprovalChat, IReviewedToolsChat, IAgentRelay
 {
     public const string Id = "codex-app";
     public string ProviderId => Id;
+    public ChatProject LiveAIProject() => new(LocalProjects.CodexFolder, ChatProject.ManagedName, DisplayName(Id));
     private const string Busy = "Finish the current Codex reply first.";
     private const string Unavailable = "Could not reach the Codex app server.";
     // Desktop gets first pickup. An active writer still prevents a local resume after this window.
@@ -27,6 +29,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, IAg
     internal static TimeSpan QuietWait = TimeSpan.FromSeconds(30);
 
     private readonly Func<CancellationToken, Task<ICodexAppServer>> _connect;
+    private readonly Func<string?> _findCodex = () => null;
     private readonly Channel<Func<Task>> _queue = Channel.CreateUnbounded<Func<Task>>(new() { SingleReader = true });
     private readonly Channel<(string Method, JsonElement Params)> _events = Channel.CreateUnbounded<(string, JsonElement)>();
     private readonly CancellationTokenSource _shutdown = new();
@@ -45,7 +48,8 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, IAg
 
     public CodexAppServerBackend(Func<string?>? findBundledCodex = null)
     {
-        _connect = async token => await CodexAppServer.StartAsync(token, findBundledCodex?.Invoke(), _attached);
+        if (findBundledCodex != null) _findCodex = findBundledCodex;
+        _connect = async token => await CodexAppServer.StartAsync(token, _findCodex(), _attached);
         IsOpen = CodexThreads.IsOpen;
     }
 
@@ -75,6 +79,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, IAg
     public event Action? UtteranceIgnored;
     /// <summary>Read by Codex through the proactive_status tool, on a server thread.</summary>
     public Func<string>? ProactiveState { get; set; }
+    public IWindowObserver CreateObserver(string folder) => new CodexObserver(folder, _findCodex);
 
     private async Task<CodexMcpHost?> OutputHostAsync()
     {
@@ -245,9 +250,9 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, IAg
     }
 
     /// <summary>One explicitly reviewed message, through a separate connection with no LiveAI tools.</summary>
-    public static async Task<bool> SendApprovedAsync(Func<string?> findCodex, string target, string message, CancellationToken token)
+    public async Task<bool> SendApprovedAsync(string target, string message, CancellationToken token)
     {
-        await using var relay = new CodexAppServerBackend(findCodex);
+        await using var relay = new CodexAppServerBackend(_findCodex);
         var info = (await relay.CallAsync("thread/read", new { threadId = target, includeTurns = false }, token)).Prop("thread");
         if (info.Str("id") != target) return false;
         var result = await relay.RunTurnAsync(target, message, [], token);

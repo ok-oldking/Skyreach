@@ -3,7 +3,7 @@ using LiveAI.Core.Diagnostics;
 
 namespace LiveAI.Core.Chat;
 
-// TODO: Needs work before re-enabling. Implement and test managed project instructions first.
+// TODO: Not in ChatProviders yet. docs/chat-providers.md lists what is missing, first of all managed project instructions.
 /// <summary>Claude Code print mode shares local sessions with the Code tab without driving Desktop.</summary>
 public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelPicker
 {
@@ -36,6 +36,10 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelPicker
         (_sessions, _find, _run) = (sessions, find, run ?? ClaudeCli.RunAsync);
 
     public string ProviderId => Id;
+    public ChatProject LiveAIProject() => new(LocalProjects.DefaultFolder, "LiveAI", DisplayName(Id));
+    public bool IsConnecting { get; private set; } = true;
+    // Print mode is a child process, so a reply never outlives LiveAI.
+    public bool OwnsRunningTask { get { lock (_gate) return _turn != null; } }
     public string? OpeningPrompt { get; set; }
     public string RestoreChat { get; set; } = "";
     public event Action<string>? ChatOpened;
@@ -89,19 +93,25 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelPicker
 
     public void RequestReconnect() => Enqueue(() =>
     {
+        try { Reconnect(); }
+        finally { IsConnecting = false; }
+        return Task.CompletedTask;
+    });
+
+    private void Reconnect()
+    {
         ConnectionChanged?.Invoke(false);
         StatusChanged?.Invoke("Connecting to Claude Code…");
         if (_find() == null) throw new ClaudeError(ClaudeCli.Missing);
         if (_sessionId != null && _conversation == null)
         {
             Open(null, _project);
-            return Task.CompletedTask;
+            return;
         }
         var sessions = List();
         var recent = sessions.FirstOrDefault(s => s.Id == (_conversation ?? RestoreChat)) ?? sessions.FirstOrDefault();
         Open(recent, recent?.Project);
-        return Task.CompletedTask;
-    });
+    }
 
     private void Open(ClaudeSession? chat, ChatProject? project)
     {

@@ -40,7 +40,7 @@ public sealed partial class OverlayViewModel
 
     private int? BeginSnapshots()
     {
-        if (!AutoScreenshots) return null;
+        if (!AutoScreenshots || !HasAutoScreenshots) return null;
         var utterance = Snapshots.Begin();
         Log.Info($"Automatic screenshots started for utterance {utterance}");
         return utterance;

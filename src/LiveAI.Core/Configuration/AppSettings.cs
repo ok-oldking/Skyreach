@@ -128,10 +128,13 @@ public sealed class AppSettings
         if (PlayingBackend is not ("codex" or "windows" or "sherpa" or "none" or "audiocpp")) PlayingBackend = d.PlayingBackend;
         WindowsVoiceId ??= "";
         if (KokoroSpeaker < 0 || KokoroSpeaker >= Voice.KokoroSpeech.SpeakerCount) KokoroSpeaker = 0;
-        // A stored Codex thread was inactive if the user last chose a different provider.
-        // Start those upgrades in an empty draft.
-        if (DefaultProvider is not (Chat.CodexAppServerBackend.Id or "codex-desktop")) CodexChat = "";
-        DefaultProvider = Chat.CodexAppServerBackend.Id;
+        if (Chat.ChatProviders.Find(DefaultProvider) == null)
+        {
+            // A stored Codex thread was inactive if the user last chose a provider that is gone.
+            // Start those upgrades in an empty draft. "codex-desktop" was Codex too.
+            if (DefaultProvider != "codex-desktop") CodexChat = "";
+            DefaultProvider = Chat.ChatProviders.Default.Id;
+        }
         CodexChat ??= "";
         ReviewedPreferences = (ReviewedPreferences ?? []).Where(p => p is { Valid: true }).Distinct().Take(12).ToArray();
         LearnedPreferences = PreferenceLearner.Normalize(LearnedPreferences);

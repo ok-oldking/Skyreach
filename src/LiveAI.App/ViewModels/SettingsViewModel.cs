@@ -560,7 +560,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     private void AddToCodexSidebar()
     {
         CodexSidebarError = "";
-        try { _host.Workspace.AddToSidebar(); }
+        try { (_host.Workspace as CodexWorkspace)?.AddToSidebar(); }
         catch (Exception error)
         {
             Log.Warning($"Could not open LiveAI in Codex Desktop ({error.GetType().Name}).");

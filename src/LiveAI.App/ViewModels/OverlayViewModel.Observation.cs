@@ -126,7 +126,7 @@ public sealed partial class OverlayViewModel
     /// <summary>Show Codex the window and let it say what it can offer. Watching starts once the user picks.</summary>
     internal async Task AskProactiveAsync()
     {
-        if (_host.Chat is not CodexAppServerBackend || IsDictating) return;
+        if (!HasProactiveMode || IsDictating) return;
         // Without a chat, Codex cannot offer choices.
         if (Session == null)
         {
@@ -144,7 +144,7 @@ public sealed partial class OverlayViewModel
             return;
         }
         _offer = (source, DateTime.UtcNow);
-        AnnounceProactive(T("Asking Codex what it can do here…"));
+        AnnounceProactive(T("Asking {0} what it can do here…", _host.ChatName));
         byte[] screenshot;
         try { screenshot = await CaptureAsync(source) ?? throw new InvalidOperationException("No picture"); }
         catch (Exception error)
@@ -280,7 +280,7 @@ public sealed partial class OverlayViewModel
 
     internal void StartProactive(string focus)
     {
-        if (_host.Chat is not CodexAppServerBackend) return;
+        if (_host.Chat is not IProactiveChat chat) return;
         if (Watching)
         {
             _focus = focus;
@@ -319,7 +319,7 @@ public sealed partial class OverlayViewModel
         // The window title can be private. The program name is enough here.
         Log.Info($"Proactive mode on program={source.Key} focus={focus.Length > 0} budget={CheckBudget}");
         if (_host.DeveloperMode) Log.Info($"Proactive focus: {focus}");
-        _ = WatchLoopAsync(source, capture, _run, _watch);
+        _ = WatchLoopAsync(chat.CreateObserver(_host.Workspace.Folder), source, capture, _run, _watch);
     }
 
     private async Task<WindowFrame> ReadWindowAsync(IWindowCapture capture, CaptureSource source, CancellationToken token)
@@ -343,9 +343,9 @@ public sealed partial class OverlayViewModel
     private string RecentConversation()
     {
         static string Short(string text) => text.Length <= 400 ? text : text[..400] + "…";
-        return string.Join("\n", History.TakeLast(4).Select(m => (m.IsUser ? "User: " : "Codex: ") + Short(m.Text))
+        return string.Join("\n", History.TakeLast(4).Select(m => (m.IsUser ? "User: " : _host.ChatName + ": ") + Short(m.Text))
             .Append(Prompt.Length > 0 ? "User: " + Short(Prompt) : "")
-            .Append(ReplyText.Length > 0 ? "Codex: " + Short(ReplyText) : "").Where(l => l.Length > 0));
+            .Append(ReplyText.Length > 0 ? _host.ChatName + ": " + Short(ReplyText) : "").Where(l => l.Length > 0));
     }
 
     internal void ShowHint(string message)
@@ -372,10 +372,9 @@ public sealed partial class OverlayViewModel
         else WatchAlert = "";
     }, HintLifetime);
 
-    private async Task WatchLoopAsync(CaptureSource source, IWindowCapture capture, ObservationRun run,
+    private async Task WatchLoopAsync(IWindowObserver observer, CaptureSource source, IWindowCapture capture, ObservationRun run,
         CancellationTokenSource lifetime)
     {
-        var observer = new CodexObserver(_host.Workspace.Folder, _host.Platform.Desktop.FindBundledCodex);
         var token = lifetime.Token;
         var ending = T("Proactive mode is off. Turn it on again to continue.");
         DateTime? missing = null;
@@ -468,7 +467,7 @@ public sealed partial class OverlayViewModel
         catch (Exception error)
         {
             Log.Warning($"Observation stopped ({error.GetType().Name}).");
-            ending = T("Proactive mode stopped. Check the window and the Codex connection.");
+            ending = T("Proactive mode stopped. Check the window and the {0} connection.", _host.ChatName);
         }
         finally
         {

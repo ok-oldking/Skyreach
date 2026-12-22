@@ -21,12 +21,12 @@ public sealed partial class OverlayViewModel
     [ObservableProperty] private RecentChat? _toolTarget;
     private ToolInbox _inbox = new();
     private Action? _undoSetting;
-    private CodexAppServerBackend? _toolsBackend;
+    private IReviewedToolsChat? _toolsBackend;
 
     [RelayCommand]
     private async Task ConnectToolsAsync()
     {
-        if (ToolsEnabled || _host.Chat is not CodexAppServerBackend backend) return;
+        if (ToolsEnabled || _host.Chat is not IReviewedToolsChat backend) return;
         if (Session is not { } session)
         {
             ToolsStatus = T("Wait for the chat to be ready");
@@ -169,13 +169,12 @@ public sealed partial class OverlayViewModel
             CanUndoSetting = true;
             success = true;
         }
-        else if (request.Target is { } target && ToolTarget?.Target == target.Target && target.Target != Settings.CodexChat)
+        else if (request.Target is { } target && ToolTarget?.Target == target.Target && target.Target != _host.SavedChat && _toolsBackend is { } backend)
         {
             try
             {
                 ToolsStatus = T("Sending to the selected chat…");
-                success = await CodexAppServerBackend.SendApprovedAsync(
-                    _host.Platform.Desktop.FindBundledCodex, target.Target, request.Value, host.Expiry);
+                success = await backend.SendApprovedAsync(target.Target, request.Value, host.Expiry);
             }
             catch (Exception e) { Log.Warning($"Session send failed ({e.GetType().Name})."); }
         }

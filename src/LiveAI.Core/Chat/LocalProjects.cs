@@ -22,10 +22,8 @@ public static class LocalProjects
     internal static bool IsCodexFolder(string path) =>
         string.Equals(Path.TrimEndingDirectorySeparator(path), CodexFolder, StringComparison.OrdinalIgnoreCase);
 
-    public static ChatProject LiveAIProject(this ILocalChatBackend backend) =>
-        backend.ProviderId == CodexAppServerBackend.Id
-            ? new(CodexFolder, ChatProject.ManagedName, backend.DisplayName(backend.ProviderId))
-            : new(Path.Combine(Root, "LiveAI"), "LiveAI", backend.DisplayName(backend.ProviderId));
+    /// <summary>LiveAI's folder for providers that need no folder of their own.</summary>
+    internal static string DefaultFolder => Path.Combine(Root, "LiveAI");
 
     internal static string? PromptForDraft(this ILocalChatBackend backend, ChatProject? project) =>
         project == null || project == backend.LiveAIProject() ? backend.OpeningPrompt : null;

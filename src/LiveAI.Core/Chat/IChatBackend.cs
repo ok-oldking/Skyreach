@@ -45,10 +45,19 @@ public interface IChatBackend : IAsyncDisposable
     event Action<bool, string>? ResponseFinished;
 }
 
-/// <summary>A native CLI provider with folder-scoped sessions and voice input.</summary>
+/// <summary>
+/// What every provider of LiveAI's main chat needs: folder-scoped sessions and text to read aloud. What only some can do
+/// is in ChatFeatures.cs.
+/// </summary>
 public interface ILocalChatBackend : IChatBackend, IChatHistory
 {
     string ProviderId { get; }
+    /// <summary>The folder of LiveAI's own chats. It never changes, or their history would be split.</summary>
+    ChatProject LiveAIProject();
+    /// <summary>True until the first connection was tried. LiveAI does not restart itself before that.</summary>
+    bool IsConnecting { get; }
+    /// <summary>The running reply ends when LiveAI does.</summary>
+    bool OwnsRunningTask { get; }
     string? OpeningPrompt { get; set; }
     string RestoreChat { get; set; }
     event Action<string>? ChatOpened;

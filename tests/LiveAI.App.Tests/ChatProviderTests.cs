@@ -1,0 +1,253 @@
+using System.Text.Json;
+using LiveAI.App.ViewModels;
+using LiveAI.Core.Chat;
+using LiveAI.Core.Configuration;
+using LiveAI.Core.Platform;
+using LiveAI.Core.Voice;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Threading;
+
+namespace LiveAI.App.Tests;
+
+/// <summary>The overlay with providers other than Codex. They exist only here.</summary>
+public partial class CompanionOverlayTests
+{
+#pragma warning disable CS0067 // Events that a fake never raises.
+    /// <summary>What every provider has, and nothing more.</summary>
+    private class PlainChat : ILocalChatBackend
+    {
+        public readonly List<ChatRequest> Sent = [];
+        public int Stops;
+        public string ProviderId => "plain";
+        public ChatProject LiveAIProject() => new(AppContext.BaseDirectory, "LiveAI", "Plain");
+        public bool IsConnecting { get; set; } = true;
+        public bool OwnsRunningTask { get; set; }
+        public string? OpeningPrompt { get; set; }
+        public string RestoreChat { get; set; } = "";
+        public string DisplayName(string providerId) => "Plain";
+        public Capability Capabilities(string providerId) => Capability.None;
+        public void Start() { }
+        public void RequestReconnect() { }
+        public void OpenChat(string providerId) => ChatOpened?.Invoke("new-chat");
+        public void RequestSend(ChatRequest request) => Sent.Add(request);
+        public void RequestStopReply() => Stops++;
+        public void RequestRecentChats(string sessionId) { }
+        public void OpenRecentChat(string sessionId, RecentChat chat) { }
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        public void Finish()
+        {
+            SendFinished?.Invoke(true, Sent[^1].Text, "");
+            ResponseChanged?.Invoke("", "Done.");
+            ResponseFinished?.Invoke(true, "");
+        }
+
+        public event Action<string>? ChatOpened;
+        public event Action<string, bool>? LocalVoiceUpdated;
+        public event Action<string, string>? ConversationTitleChanged;
+        public event Action<string, IReadOnlyList<RecentChat>, string>? RecentChatsLoaded;
+        public event Action<string>? StatusChanged;
+        public event Action<bool>? ConnectionChanged;
+        public event Action<ChatSession?>? SessionChanged;
+        public event Action<string>? OpeningFailed;
+        public event Action<bool, string, string>? SendFinished;
+        public event Action<string, string>? ResponseChanged;
+        public event Action<string, IReadOnlyList<ReplyLink>>? ResponseHtmlChanged;
+        public event Action<bool, string>? ResponseFinished;
+    }
+
+    private sealed class SkilledChat : PlainChat, ISteeringChat, IRecoveringChat, IAudioChat, IToolChat, IProactiveChat, IApprovalChat
+    {
+        public readonly List<ChatRequest> Steered = [];
+        public readonly SilentObserver Observer = new();
+        public string? ObservedFolder;
+        public bool Forgotten;
+        public Task<bool> SteerAsync(ChatRequest request)
+        {
+            Steered.Add(request);
+            return Task.FromResult(true);
+        }
+        public void ForgetInterrupted() => Forgotten = true;
+        public IWindowObserver CreateObserver(string folder)
+        {
+            ObservedFolder = folder;
+            return Observer;
+        }
+        public string? Approvals { get; set; }
+        public IDesktopControl? Desktop { get; set; }
+        public IAgentTools? Agents { get; set; }
+        public ISnapshotTools? Snapshots { get; set; }
+        public Func<string>? ProactiveState { get; set; }
+        public void Recover(string session, RecoveredReply state) => ReplyRecovered?.Invoke(session, state, null);
+        public void Operate(string title) => Operating?.Invoke(title);
+        public void Request(string tool, string text) => ProactiveRequested?.Invoke(tool, text);
+        public void Hear(string session, string text) => VoicePromptUpdated?.Invoke(session, text);
+
+        public event Action? AnswerRestarted;
+        public event Action<string, RecoveredReply, string?>? ReplyRecovered;
+        public event Action<string, string>? VoicePromptUpdated;
+        public event Action<string>? Operating;
+        public event Action<string>? Progress;
+        public event Action<string>? Notice;
+        public event Action? UtteranceIgnored;
+        public event Action<string, string>? ProactiveRequested;
+    }
+#pragma warning restore CS0067
+
+    private sealed class SilentObserver : IWindowObserver
+    {
+        public volatile bool Disposed;
+        public string LastReason => "";
+        public Task<string?> CheckAsync(Observation observation, CancellationToken token) => Task.FromResult<string?>(null);
+        public ValueTask DisposeAsync()
+        {
+            Disposed = true;
+            return ValueTask.CompletedTask;
+        }
+    }
+
+    private sealed class PlainWorkspace : IChatWorkspace
+    {
+        public int Synced;
+        public string Folder => "plain-folder";
+        public void SyncPrompt() => Synced++;
+    }
+
+    private static ChatProvider Fake(PlainChat chat, PlainWorkspace? workspace = null, Dictionary<string, string>? saved = null) => new(chat.ProviderId)
+    {
+        CreateChat = (_, _) => chat, CreateWorkspace = (_, _) => workspace ?? new PlainWorkspace(),
+        SavedChat = _ => saved?.GetValueOrDefault("chat") ?? "", SaveChat = (_, id) => (saved ?? [])["chat"] = id
+    };
+
+    [Fact]
+    public Task AProviderWithOnlyTheBasicsAnswersAndShowsNothingItCannotDo()
+    {
+        var chat = new PlainChat();
+        var workspace = new PlainWorkspace();
+        var saved = new Dictionary<string, string>();
+        return Run(async (host, vm, _) =>
+        {
+            host.Settings.SttBackend = "codex";
+            host.Settings.PlayingBackend = "codex";
+            Assert.True(workspace.Synced > 0);
+            Assert.False(vm.HasProactiveMode || vm.HasCompanion || vm.HasAutoScreenshots || vm.HasModelPicker || vm.IsCodex);
+            Assert.False(host.UsesDirectAudio);
+            Assert.NotNull(host.FreeMicOptions().Model);
+
+            // Each provider keeps its own chat. Codex's saved one stays.
+            host.Settings.CodexChat = "codex-chat";
+            vm.NewChatCommand.Execute(null);
+            Assert.Equal("new-chat", saved["chat"]);
+            Assert.Equal("codex-chat", host.Settings.CodexChat);
+
+            // These need the agent's help, so they do nothing.
+            vm.StartProactive("");
+            await vm.AskProactiveAsync();
+            vm.ConnectToolsCommand.Execute(null);
+            Assert.False(vm.Watching || vm.ToolsEnabled || vm.IsReplyPending);
+            Assert.Null(host.Tools);
+
+            vm.ComposerText = "First";
+            vm.SendCommand.Execute(null);
+            Assert.Equal("First", Assert.Single(chat.Sent).Text);
+            // The message waits for the reply and is not lost.
+            await vm.SendKeepingDraftAsync("Second", freeMic: true);
+            Assert.Equal("Plain gets your message after this reply.", vm.ChatNotice);
+            Assert.Equal("Second", Assert.Single(vm.WaitingMessages).Text);
+            Assert.Equal(0, chat.Stops);
+            chat.Finish();
+            await Until(() => chat.Sent.Count == 2);
+            Assert.Equal("Second", chat.Sent[1].Text);
+            chat.Finish();
+            await Until(() => !vm.IsReplyPending);
+            Assert.False(vm.AwaitingVoice || vm.IsReading);
+        }, provider: Fake(chat, workspace, saved));
+    }
+
+    [Fact]
+    public Task TheOverlayLeavesOutTheButtonsOfMissingFeatures() => Run(async (host, vm, _) =>
+    {
+        AddTheme();
+        host.Store.Update(s => s.FreeMic = false);
+        var window = new LiveAI.App.Views.OverlayWindow(host, vm) { KeepPosition = true };
+        window.Show();
+        try
+        {
+            Dispatcher.UIThread.RunJobs();
+            await Task.Delay(100);
+            Assert.False(window.FindControl<Button>("ProactiveButton")!.IsVisible);
+            Assert.False(window.FindControl<ToggleButton>("CompanionButton")!.IsVisible);
+            Assert.False(window.FindControl<ToggleButton>("AutoScreenshotsSwitch")!.IsVisible);
+            Assert.True(window.FindControl<Button>("FreeMicButton")!.IsVisible);
+        }
+        finally { window.Close(); }
+    }, provider: Fake(new PlainChat()));
+
+    [Fact]
+    public Task AnyProviderGetsTheFeaturesItImplements()
+    {
+        var chat = new SkilledChat();
+        return Run(async (host, vm, _) =>
+        {
+            host.Settings.SttBackend = "codex";
+            Assert.True(vm.HasProactiveMode && vm.HasAutoScreenshots && host.UsesDirectAudio);
+            Assert.False(vm.HasCompanion || vm.IsCodex);
+            Assert.Same(vm.Snapshots, chat.Snapshots);
+
+            // The permissions follow the settings, and taking one away applies at once.
+            host.Store.Update(s => (s.Approvals, s.PcControl, s.AgentTasks) = ("ask", true, true));
+            host.RefreshChatSettings();
+            Assert.Equal("ask", chat.Approvals);
+            Assert.Same(host.Platform.Control, chat.Desktop);
+            Assert.Same(host.Agents, chat.Agents);
+            host.Store.Update(s => (s.PcControl, s.AgentTasks) = (false, false));
+            host.RefreshChatSettings();
+            Assert.Null(chat.Desktop);
+            Assert.Null(chat.Agents);
+
+            await vm.SendKeepingDraftAsync("", audio: [1, 2]);
+            Assert.Equal([1, 2], Assert.Single(chat.Sent).OggOpus!);
+            chat.Hear("s", "What I said");
+            await Until(() => vm.Prompt == "What I said");
+            chat.Operate("Notepad");
+            await Until(() => vm.ReplyActivity == "Controlling Notepad…");
+            await vm.SendKeepingDraftAsync("More", freeMic: true);
+            Assert.Equal("More", Assert.Single(chat.Steered).Text);
+            Assert.Empty(vm.WaitingMessages);
+            chat.Finish();
+            await Until(() => !vm.IsReplyPending);
+
+            chat.Recover("s", RecoveredReply.Interrupted);
+            await Until(() => vm.CanContinue);
+            Assert.Contains("Continue asks Plain to check", vm.ChatNotice);
+            vm.DismissNoticeCommand.Execute(null);
+            Assert.True(chat.Forgotten);
+
+            chat.Request("start_proactive", "Warn me");
+            await Until(() => vm.Watching);
+            Assert.Equal("Warn me", JsonDocument.Parse(chat.ProactiveState!()).RootElement.GetProperty("focus").GetString());
+            Assert.Equal("plain-folder", chat.ObservedFolder);
+            vm.StopWatching();
+            await Until(() => chat.Observer.Disposed);
+        }, provider: Fake(chat));
+    }
+
+    [Fact]
+    public Task ClosingAndRefreshingRespectTheTaskOfAnyProvider()
+    {
+        var chat = new PlainChat();
+        return Run((host, vm, _) =>
+        {
+            Assert.False(vm.IsIdle);
+            chat.IsConnecting = false;
+            Assert.True(vm.IsIdle);
+            chat.OwnsRunningTask = true;
+            Assert.False(vm.IsIdle);
+            Assert.True(host.OwnsRunningTask);
+            Assert.False(vm.QuittingStopsTask);
+            vm.IsReplyPending = true;
+            Assert.True(vm.QuittingStopsTask);
+            return Task.CompletedTask;
+        }, provider: Fake(chat));
+    }
+}

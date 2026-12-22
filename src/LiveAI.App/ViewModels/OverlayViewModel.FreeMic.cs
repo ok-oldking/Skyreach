@@ -129,7 +129,7 @@ public sealed partial class OverlayViewModel
         StartFreeMic();
     }
 
-    private bool MissingSpeechModel => Settings.SttBackend == "sherpa" && !SpeechModels.IsInstalled(SpeechModels.Get(Settings.SttModel));
+    private bool MissingSpeechModel => !_host.UsesDirectAudio && !SpeechModels.IsInstalled(SpeechModels.Get(Settings.SttModel));
 
     [RelayCommand]
     private void ToggleFreeMic()
@@ -296,7 +296,7 @@ public sealed partial class OverlayViewModel
         _lastFreeTurn = DateTime.UtcNow;
         if (_freeTurns.Count(t => t.Said != null) > MostWaitingTurns)
         {
-            StopFreeMic("Free mic stopped because Codex cannot keep up");
+            StopFreeMic(T("Free mic stopped because {0} cannot keep up", _host.ChatName));
             return;
         }
         _ = SendFreeTurnsAsync();
@@ -343,7 +343,7 @@ public sealed partial class OverlayViewModel
     internal void OnUtteranceIgnored()
     {
         if (!IsReplyPending || _stopping) return;
-        Log.Info("Codex ignored a free mic message.");
+        Log.Info($"{_host.ChatName} ignored a free mic message.");
         if (_steeredFrom is { } before)
         {
             // Codex carries on with its task. Show that again.

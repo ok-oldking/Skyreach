@@ -94,7 +94,8 @@ public partial class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) 
         public void Dispose() { }
     }
 
-    private Task Run(Func<AppHost, OverlayViewModel, Synthetic, Task> test, Func<PlatformServices, PlatformServices>? change = null) =>
+    private Task Run(Func<AppHost, OverlayViewModel, Synthetic, Task> test, Func<PlatformServices, PlatformServices>? change = null,
+        ChatProvider? provider = null) =>
         desktop.Session.Dispatch(async () =>
         {
             var previous = AppPaths.ConfigDirectory;
@@ -110,10 +111,10 @@ public partial class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) 
                 store.Settings.PlayingBackend = "none";
                 var fixture = new Synthetic();
                 var services = WindowsDesktop.CreateServices() with { Capture = fixture, Microphone = new SyntheticMicrophone(), Hotkeys = new Hotkeys(), SpeechDetector = () => new LevelDetector() };
-                await using var host = new AppHost(change?.Invoke(services) ?? services, store);
+                await using var host = new AppHost(change?.Invoke(services) ?? services, store, provider ?? ChatProviders.Default);
                 var vm = new OverlayViewModel(host)
                 {
-                    Session = new ChatSession("s", CodexAppServerBackend.Id),
+                    Session = new ChatSession("s", host.Chat.ProviderId),
                     IdleTime = () => TimeSpan.Zero
                 };
                 await test(host, vm, fixture);
@@ -954,16 +955,19 @@ public partial class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) 
         finally { folder.Delete(true); }
     }
 
+    private static void AddTheme()
+    {
+        if (Application.Current!.Styles.OfType<Fluent2Theme>().Any()) return;
+        Application.Current.Styles.Add(new Fluent2Theme());
+        Application.Current.Styles.Add(new Avalonia.Markup.Xaml.Styling.StyleInclude(new Uri("avares://LiveAI/"))
+            { Source = new Uri("avares://LiveAI/Styles/Theme.axaml") });
+    }
+
     /// <summary>The real overlay: one switch, no pickers, and only the two shortcuts on show.</summary>
     [Fact]
     public Task TheOverlayHasOneScreenshotSwitchAndTwoShortcuts() => Run(async (host, vm, _) =>
     {
-        if (!Application.Current!.Styles.OfType<Fluent2Theme>().Any())
-        {
-            Application.Current.Styles.Add(new Fluent2Theme());
-            Application.Current.Styles.Add(new Avalonia.Markup.Xaml.Styling.StyleInclude(new Uri("avares://LiveAI/"))
-                { Source = new Uri("avares://LiveAI/Styles/Theme.axaml") });
-        }
+        AddTheme();
         host.Store.Update(s => s.FreeMic = false);
         var window = new LiveAI.App.Views.OverlayWindow(host, vm) { KeepPosition = true };
         window.Show();

@@ -38,9 +38,9 @@ public sealed partial class OverlayViewModel
         {
             RecoveredReply.Following => "LiveAI reconnected to this reply.",
             RecoveredReply.Finished => "This reply ended while LiveAI was closed.",
-            RecoveredReply.Interrupted => "This reply was cut off. Continue asks Codex to check what is already done, then finish the rest.",
-            _ => "Your last message did not reach Codex before LiveAI closed. Send it again if you still need it."
-        });
+            RecoveredReply.Interrupted => "This reply was cut off. Continue asks {0} to check what is already done, then finish the rest.",
+            _ => "Your last message did not reach {0} before LiveAI closed. Send it again if you still need it."
+        }, _host.ChatName);
         RevealRequested?.Invoke();
         if (state != RecoveredReply.Following) AutoHideRequested?.Invoke(15_000);
     }
@@ -61,5 +61,5 @@ public sealed partial class OverlayViewModel
     public bool IsIdle => !IsBusy && !_stopping && !_awaitingSend && !AwaitingVoice && !UserIsTalking && FollowUp == null
         && _afterReply.Count == 0 && _freeTurns.Count == 0 && _sendingReport == null && !HasToolRequest
         && !HasRecording && !HasAttachments && string.IsNullOrWhiteSpace(ComposerText)
-        && !_host.Agents.HasOpenTasks && !_host.OwnsRunningTask && _host.Chat is not CodexAppServerBackend { IsConnecting: true };
+        && !_host.Agents.HasOpenTasks && !_host.OwnsRunningTask && !_host.Chat.IsConnecting;
 }
