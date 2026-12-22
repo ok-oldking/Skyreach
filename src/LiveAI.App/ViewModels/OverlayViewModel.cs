@@ -7,6 +7,7 @@ using LiveAI.App.Services;
 using LiveAI.Core.Chat;
 using LiveAI.Core.Configuration;
 using LiveAI.Core.Diagnostics;
+using LiveAI.Core.Localization;
 using LiveAI.Core.Platform;
 using LiveAI.Core.Voice;
 using static LiveAI.Core.Localization.Localizer;
@@ -79,7 +80,11 @@ public sealed partial class OverlayViewModel : ObservableObject
         _addedScreenshotTimer = new DispatcherTimer { Interval = AddedScreenshotLifetime };
         _addedScreenshotTimer.Tick += (_, _) => ExpireAddedScreenshots();
         _desktopTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
-        _desktopTimer.Tick += (_, _) => CheckElevatedForeground();
+        _desktopTimer.Tick += (_, _) =>
+        {
+            CheckElevatedForeground();
+            TickTasks();
+        };
         _isLocked = host.Settings.WindowLocked;
         _autoHide = host.Settings.AutoHide;
         ConversationTitle = T("New conversation");
@@ -135,6 +140,8 @@ public sealed partial class OverlayViewModel : ObservableObject
     private string _composerText = "";
     [ObservableProperty] private string _status = "";
     [ObservableProperty] private bool _statusIsError;
+    /// <summary>The error in the words of the app that sent it.</summary>
+    [ObservableProperty] private string? _statusDetails;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(ConnectionLabel))] private bool _isConnected;
     [ObservableProperty] private string _connectionStatus = "";
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasConversation), nameof(ShowPromptBubble), nameof(DisplayPrompt))]
@@ -284,6 +291,9 @@ public sealed partial class OverlayViewModel : ObservableObject
         _host.Platform.Hotkeys.Start();
         _host.Chat.Start();
         _host.Agents.Start();
+        // What was left open when LiveAI closed is the first thing to know.
+        RefreshTasks();
+        TasksOpen = HasTasks;
         _desktopTimer.Start();
         if (_host.UsesLocalVoice) _host.Voice.Preload();
         _host.PreloadSpeech();
@@ -303,12 +313,13 @@ public sealed partial class OverlayViewModel : ObservableObject
         OnPropertyChanged(nameof(AttachmentLabel));
         OnPropertyChanged(nameof(ProactiveTip));
         OnPropertyChanged(nameof(FreeMicTip));
+        if (HasTasks) RefreshTasks();
     }
-
 
     private void SetStatus(string message, bool error = false)
     {
         Status = message;
+        StatusDetails = null;
         StatusIsError = error;
         UpdatePet();
     }
@@ -316,7 +327,9 @@ public sealed partial class OverlayViewModel : ObservableObject
     internal void ShowError(string message, int hideAfterMs = 5_000)
     {
         RevealRequested?.Invoke();
-        SetStatus(T(message), error: true);
+        SetStatus(UserErrors.Explain(message), error: true);
+        // The original words, for looking it up.
+        StatusDetails = Status == message || T(message) != message ? null : message;
         AutoHideRequested?.Invoke(hideAfterMs);
     }
 
@@ -1095,9 +1108,11 @@ public sealed partial class OverlayViewModel : ObservableObject
         ReplyActivity = "";
         _readLocalReply = _readCodexReply = false;
         if (_asking) ClearOffer();
-        if (_host.UsesLocalVoice) _host.Voice.Announce(T(message));
+        if (_host.UsesLocalVoice) _host.Voice.Announce(UserErrors.Explain(message));
         ShowError(message, 8_000);
     }
+
+    private bool HasAnswer => ReplyText.Length > 0 || ReplyHtml.Length > 0;
 
     internal void OnResponseFinished(bool success, string message)
     {
@@ -1114,7 +1129,18 @@ public sealed partial class OverlayViewModel : ObservableObject
         // Other utterances may have waited for this reply. Send them after it is settled here.
         Dispatcher.UIThread.Post(SendWaiting);
         if (ignored) { FinishIgnored(); return; }
-        if (!success && message != "Stopped") { ShowError(message, 8_000); return; }
+        if (!success && message != "Stopped")
+        {
+            // With an answer on the screen, the error only says that something may be missing. It must not look like the answer itself.
+            if (HasAnswer)
+            {
+                SetStatus("");
+                ChatNotice = T("The answer above may be incomplete. {0}", UserErrors.Explain(message));
+                AutoHideRequested?.Invoke(8_000);
+            }
+            else ShowError(message, 8_000);
+            return;
+        }
         // The tools can be unavailable in this chat. The user still wanted proactive mode on.
         FinishAsking(asked, success);
         // Desktop playback can fail before the successful chat completion reaches the UI.

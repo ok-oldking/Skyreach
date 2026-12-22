@@ -116,6 +116,34 @@
       <Setter Property="Background" Value="#232426" />
       <Setter Property="BorderBrush" Value="#404144" />
     </Style>
+    <Style Selector="Border.task">
+      <Setter Property="Background" Value="#14FFFFFF" />
+      <Setter Property="CornerRadius" Value="8" />
+      <Setter Property="Padding" Value="10,6,6,6" />
+      <Setter Property="Margin" Value="0,2,8,2" />
+    </Style>
+    <Style Selector="Border.task.needsUser">
+      <Setter Property="Background" Value="#1FF0A04B" />
+    </Style>
+    <Style Selector="Ellipse.task">
+      <Setter Property="Width" Value="8" />
+      <Setter Property="Height" Value="8" />
+      <Setter Property="Margin" Value="0,6,0,0" />
+      <Setter Property="VerticalAlignment" Value="Top" />
+      <Setter Property="Fill" Value="{StaticResource MutedTextBrush}" />
+    </Style>
+    <Style Selector="Ellipse.task.running">
+      <Setter Property="Fill" Value="{StaticResource AccentBrush}" />
+    </Style>
+    <Style Selector="Ellipse.task.done">
+      <Setter Property="Fill" Value="{StaticResource SuccessBrush}" />
+    </Style>
+    <Style Selector="Ellipse.task.failed">
+      <Setter Property="Fill" Value="{StaticResource DangerBrush}" />
+    </Style>
+    <Style Selector="Ellipse.task.needsUser">
+      <Setter Property="Fill" Value="{StaticResource WarningBrush}" />
+    </Style>
     <Style Selector="Ellipse.connection">
       <Setter Property="Fill" Value="{StaticResource DangerBrush}" />
     </Style>
@@ -237,6 +265,10 @@
     <Ellipse Width="12" Height="12" Fill="{StaticResource AccentBrush}" Stroke="{StaticResource InkBrush}" StrokeThickness="2"
              HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,20,0" ZIndex="2" IsHitTestVisible="False"
              IsVisible="{Binding FreeMicOn}" />
+    <!-- A task waits for the user. -->
+    <Ellipse Width="12" Height="12" Fill="{StaticResource WarningBrush}" Stroke="{StaticResource InkBrush}" StrokeThickness="2"
+             HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,34,0" ZIndex="2" IsHitTestVisible="False"
+             IsVisible="{Binding TaskNeedsUser}" />
 
     <Border x:Name="Panel" Classes.codex="{Binding IsCodex}" Classes.fit="{Binding FitsText}" Grid.Column="1" Margin="0,8,0,0" IsVisible="{Binding IsContentVisible}">
       <Grid RowDefinitions="Auto,Auto,Auto,Auto" Margin="12,8,12,12" ClipToBounds="True">
@@ -441,6 +473,63 @@
 
         <!-- Reading progress and status. -->
         <StackPanel x:Name="Notices" Grid.Row="2" Spacing="4">
+          <!-- What other chats do for the user. It stays here until it is done. -->
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6" IsVisible="{Binding ShowTasks}">
+            <ToggleButton x:Name="TasksButton" Classes="chip" IsChecked="{Binding TasksOpen}" HorizontalAlignment="Left"
+                          ToolTip.Tip="{l:Tr 'Work that other chats do for you'}">
+              <StackPanel Orientation="Horizontal" Spacing="6">
+                <Ellipse Width="8" Height="8" Fill="{StaticResource WarningBrush}" VerticalAlignment="Center" IsVisible="{Binding TaskNeedsUser}" />
+                <TextBlock Text="{Binding TaskSummary}" VerticalAlignment="Center" />
+                <PathIcon Data="{StaticResource IconChevronDown}" Width="9" Height="9" />
+              </StackPanel>
+            </ToggleButton>
+            <Button Grid.Column="1" Classes="chip" Content="{l:Tr 'Clear finished'}" Command="{Binding ClearTasksCommand}">
+              <Button.IsVisible>
+                <MultiBinding Converter="{x:Static BoolConverters.And}">
+                  <Binding Path="TasksOpen" />
+                  <Binding Path="CanClearTasks" />
+                </MultiBinding>
+              </Button.IsVisible>
+            </Button>
+          </Grid>
+          <ScrollViewer x:Name="TaskList" MaxHeight="{x:Static vm:OverlayViewModel.TaskListHeight}" HorizontalScrollBarVisibility="Disabled">
+            <ScrollViewer.IsVisible>
+              <MultiBinding Converter="{x:Static BoolConverters.And}">
+                <Binding Path="TasksOpen" />
+                <Binding Path="ShowTasks" />
+              </MultiBinding>
+            </ScrollViewer.IsVisible>
+            <ItemsControl ItemsSource="{Binding Tasks}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:TaskItem">
+                  <Border Classes="task" Classes.needsUser="{Binding NeedsUser}">
+                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                      <Ellipse Classes="task" Classes.running="{Binding IsRunning}" Classes.needsUser="{Binding NeedsUser}"
+                               Classes.done="{Binding IsDone}" Classes.failed="{Binding HasFailed}" />
+                      <StackPanel Grid.Column="1" Spacing="1">
+                        <TextBlock Text="{Binding Summary}" FontWeight="SemiBold" FontSize="13" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Classes="caption" Text="{Binding State}" TextWrapping="Wrap" />
+                        <SelectableTextBlock Text="{Binding Detail}" FontSize="12" TextWrapping="Wrap" MaxLines="5" Foreground="{StaticResource WarningBrush}"
+                                             IsVisible="{Binding Detail, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                      </StackPanel>
+                      <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Top">
+                        <Button Classes="chip" Content="{l:Tr 'Open'}" IsVisible="{Binding CanOpen}" ToolTip.Tip="{l:Tr 'Open this chat in its app'}"
+                                Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).OpenTaskCommand}" CommandParameter="{Binding}" />
+                        <Button Classes="chip" Content="{l:Tr 'Retry'}" IsVisible="{Binding CanRetry}" ToolTip.Tip="{l:Tr 'It never arrived, so it can be sent again'}"
+                                Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).RetryTaskCommand}" CommandParameter="{Binding}" />
+                        <Button Classes="chip" Content="{Binding StopLabel}" IsVisible="{Binding CanStop}"
+                                Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).StopTaskCommand}" CommandParameter="{Binding}" />
+                        <Button Classes="icon" IsVisible="{Binding CanDismiss}" ToolTip.Tip="{l:Tr 'Remove from the list'}" AutomationProperties.Name="{l:Tr 'Remove from the list'}"
+                                Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).DismissTaskCommand}" CommandParameter="{Binding}">
+                          <PathIcon Data="{StaticResource IconClose}" Width="10" Height="10" />
+                        </Button>
+                      </StackPanel>
+                    </Grid>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </ScrollViewer>
           <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6" IsVisible="{Binding Watching}">
             <Ellipse Width="8" Height="8" Fill="{StaticResource SuccessBrush}" VerticalAlignment="Center" />
             <TextBlock Grid.Column="1" Text="{Binding WatchStatus}" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
@@ -519,7 +608,7 @@
               </MultiBinding>
             </ProgressBar.IsVisible>
           </ProgressBar>
-          <TextBlock Classes="status" Classes.error="{Binding StatusIsError}" Text="{Binding Status}"
+          <TextBlock Classes="status" Classes.error="{Binding StatusIsError}" Text="{Binding Status}" ToolTip.Tip="{Binding StatusDetails}"
                      TextTrimming="CharacterEllipsis" MaxLines="2" TextWrapping="Wrap"
                      IsVisible="{Binding Status, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
         </StackPanel>

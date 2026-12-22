@@ -26,6 +26,8 @@ public sealed class WindowsHotkeyService : IHotkeyService
     public event Action<HotkeyAction>? Released;
 
     public bool IsValidKey(string keyName) => KeyCombination.TryParse(keyName, out _);
+    public bool Conflict(string first, string second) =>
+        KeyCombination.TryParse(first, out var a) && KeyCombination.TryParse(second, out var b) && (a.Triggers(b) || b.Triggers(a));
 
     public void SetBindings(IReadOnlyDictionary<HotkeyAction, string> bindings)
     {
@@ -205,6 +207,23 @@ public sealed record KeyCombination(int VirtualKey, bool Control, bool Shift, bo
         var altOk = required.Any(k => k is VK_MENU or 0xA4 or 0xA5) || isDown(VK_MENU) == Alt;
         var winOk = (isDown(VK_LWIN) || isDown(VK_RWIN)) == Win;
         return ctrlOk && shiftOk && altOk && winOk;
+    }
+
+    /// <summary>Whether the keys of this shortcut also press the other one.</summary>
+    public bool Triggers(KeyCombination other)
+    {
+        var down = Required.ToHashSet();
+        if (Control) down.Add(VK_CONTROL);
+        if (Shift) down.Add(VK_SHIFT);
+        if (Alt) down.Add(VK_MENU);
+        if (Win) down.Add(VK_LWIN);
+        // Windows reports a sided modifier under its general code as well, and the other way round for a general one.
+        foreach (var (left, right, general) in new[] { (0xA0, 0xA1, VK_SHIFT), (0xA2, 0xA3, VK_CONTROL), (0xA4, 0xA5, VK_MENU) })
+        {
+            if (down.Contains(left) || down.Contains(right)) down.Add(general);
+            else if (VirtualKey == general) down.UnionWith([left, right]);
+        }
+        return other.IsPressed(down.Contains);
     }
 
     /// <summary>Any other key held with this one, which turns a tap into typing.</summary>

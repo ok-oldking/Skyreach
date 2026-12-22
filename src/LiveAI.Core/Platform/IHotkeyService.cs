@@ -19,6 +19,8 @@ public interface IHotkeyService : IDisposable
     /// <summary>Key names such as "Right Alt", "F8" or "Ctrl+Shift+Space"; empty disables an action.</summary>
     void SetBindings(IReadOnlyDictionary<HotkeyAction, string> bindings);
     bool IsValidKey(string keyName);
+    /// <summary>Whether pressing one of these shortcuts also triggers the other one.</summary>
+    bool Conflict(string first, string second);
     void Start();
     void Stop();
 }

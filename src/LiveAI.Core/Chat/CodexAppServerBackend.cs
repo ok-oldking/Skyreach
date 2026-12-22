@@ -1782,6 +1782,8 @@ internal static class CodexThreads
                 else if (text.Length > 0) messages.Add(new ChatMessage("user", text));
             }
             var reply = CodexPresentation.SavedDisplay(turn) ?? ReplyText(turn);
+            // An answer that was cut off before its text was written may already have been heard.
+            if (reply.Length == 0) reply = CodexPresentation.SavedSpeech(turn);
             if (reply.Length > 0) messages.Add(new ChatMessage("assistant", reply));
         }
         return messages;

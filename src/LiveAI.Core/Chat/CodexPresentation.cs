@@ -110,6 +110,9 @@ public sealed class CodexPresentation(Action<ChatMessage> display, Action<string
         items.Where(i => i.Str("tool") == tool).Select(Read).LastOrDefault(t => t != null);
 
     public static string? SavedDisplay(JsonElement turn) => Saved(turn.Items("items"), "display_message");
+    /// <summary>Everything that was said aloud in this turn.</summary>
+    public static string SavedSpeech(JsonElement turn) =>
+        string.Join("\n", turn.Items("items").Where(i => i.Str("tool") == "speak").Select(Read).OfType<string>().Distinct());
     public static string? SavedTranscript(IEnumerable<JsonElement> items) => Saved(items, "show_transcript");
 
     private readonly HashSet<string> _seen = [];

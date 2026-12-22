@@ -76,6 +76,7 @@ public partial class OverlayWindow : Window
         {
             if (e.PropertyName is nameof(OverlayViewModel.ModelState) or nameof(OverlayViewModel.ModelLoadError)) BuildModelMenu();
             else if (e.PropertyName == nameof(OverlayViewModel.ComposerHint)) UpdateKeycaps();
+            else if (e.PropertyName is nameof(OverlayViewModel.TasksOpen) or nameof(OverlayViewModel.HasTasks) && vm.IsExpanded) FitConversation();
             else if (e.PropertyName == nameof(OverlayViewModel.IsReplyPending) && vm.IsReplyPending) Transcript.ClearSelection();
             else if (e.PropertyName == nameof(OverlayViewModel.ReplyText)) ScrollReplyToEnd();
             else if (e.PropertyName == nameof(OverlayViewModel.Caption))
@@ -303,15 +304,20 @@ public partial class OverlayWindow : Window
         }
         if (expanded)
         {
-            _vm.ReplyMaxHeight = FullReplyMaxHeight();
-            // A height chosen with the top edge, else fit the conversation.
-            var chosen = _host?.Settings.ExpandedReplyHeight ?? 0;
-            _vm.ReplyHeight = chosen > 0 ? Math.Min(chosen, _vm.ReplyMaxHeight) : double.NaN;
+            FitConversation();
         }
         _vm.IsContentVisible = content;
         _vm.IsExpanded = expanded;
         if (expanded) Dispatcher.UIThread.Post(() => ReplyScroller.ScrollToEnd(), DispatcherPriority.Background);
         else FollowVoice();
+    }
+
+    private void FitConversation()
+    {
+        _vm.ReplyMaxHeight = FullReplyMaxHeight();
+        // A height chosen with the top edge, else fit the conversation.
+        var chosen = _host?.Settings.ExpandedReplyHeight ?? 0;
+        _vm.ReplyHeight = chosen > 0 ? Math.Min(chosen, _vm.ReplyMaxHeight) : double.NaN;
     }
 
     /// <summary>The full view may grow up to the top of the screen.</summary>
@@ -321,7 +327,7 @@ public partial class OverlayWindow : Window
         var bottom = Position.Y + Bounds.Height * DesktopScaling;
         var room = (bottom - screen.WorkingArea.Y) / DesktopScaling;
         // Header, status, composer and margins take about this much.
-        return Math.Max(200, room - 228);
+        return Math.Max(200, room - 228 - _vm.TaskRoom);
     }
 
     /// <summary>In the small view, show the latest rows: the words being heard, or the reply while it streams.</summary>

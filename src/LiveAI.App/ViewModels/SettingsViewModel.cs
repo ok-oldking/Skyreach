@@ -8,6 +8,7 @@ using LiveAI.Core;
 using LiveAI.Core.Chat;
 using LiveAI.Core.Configuration;
 using LiveAI.Core.Diagnostics;
+using LiveAI.Core.Localization;
 using LiveAI.Core.Pets;
 using LiveAI.Core.Voice;
 using static LiveAI.Core.Localization.Localizer;
@@ -166,6 +167,8 @@ public sealed partial class SettingsViewModel : ObservableObject
         CloseAction = CloseActions.FirstOrDefault(c => c.Value == S.CloseAction) ?? CloseActions[0];
         HotkeyTalk = S.HotkeyTalk;
         HotkeyFreeMic = S.HotkeyFreeMic;
+        if (_host.Platform.Hotkeys.Conflict(HotkeyTalk, HotkeyFreeMic))
+            HotkeyError = T("“{0}” and “{1}” use the same key. Change one of them.", T("Hold to talk"), T("Free mic"));
         FreeMicHeadphones = S.FreeMicHeadphones;
         FreeMicMinLevel = S.FreeMicMinLevel;
         DeveloperMode = S.DeveloperMode;
@@ -271,7 +274,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
         else if (download.ModelKey == model.Key && download.Error.Length > 0)
         {
-            SpeechModelStatus = T(download.Error);
+            SpeechModelStatus = UserErrors.Explain(download.Error);
             SpeechModelStatusError = download.Error != "Download cancelled";
         }
         else SpeechModelStatus = SpeechModelInstalled
@@ -347,7 +350,7 @@ public sealed partial class SettingsViewModel : ObservableObject
                 VoiceStatus = DownloadStatus(KokoroSpeech.Model.Label, progress);
             }
             else VoiceStatus = KokoroInstalled ? T("Ready · {0} backend", "CPU")
-                : download.Error.Length > 0 ? T(download.Error) : T("Download Kokoro once to read replies offline.");
+                : download.Error.Length > 0 ? UserErrors.Explain(download.Error) : T("Download Kokoro once to read replies offline.");
             return;
         }
         var server = AudioCppInstallation.FindServer(AudioCppFolder);
@@ -426,10 +429,32 @@ public sealed partial class SettingsViewModel : ObservableObject
     partial void OnStartWithWindowsChanged(bool value) { if (!_loading) _host.Platform.Desktop.StartWithSystem = value; }
     partial void OnAutoHideChanged(bool value) => Save(s => s.AutoHide = value);
     partial void OnCloseActionChanged(Choice? value) { if (value is not null) Save(s => s.CloseAction = value.Value); }
-    partial void OnHotkeyTalkChanged(string value) => Save(s => s.HotkeyTalk = value);
+    partial void OnHotkeyTalkChanged(string value) => SaveHotkey(value, S.HotkeyFreeMic, "Free mic", s => s.HotkeyTalk = value, () => HotkeyTalk = S.HotkeyTalk);
+    /// <summary>Why the last shortcut was not taken, or that two of them collide already.</summary>
+    [ObservableProperty] private string _hotkeyError = "";
+
+    private void SaveHotkey(string value, string other, string otherName, Action<AppSettings> change, Action undo)
+    {
+        if (_loading) return;
+        if (_host.Platform.Hotkeys.Conflict(value, other))
+        {
+            var error = T("{0} is already used for “{1}”. One key cannot do both, so the shortcut was not changed.", value, T(otherName));
+            // The box has to take the new text before it can go back to the old one.
+            Dispatcher.UIThread.Post(() =>
+            {
+                _loading = true;
+                try { undo(); }
+                finally { _loading = false; }
+                HotkeyError = error;
+            });
+            return;
+        }
+        HotkeyError = "";
+        Save(change);
+    }
     [ObservableProperty] private string _hotkeyFreeMic = "";
     [ObservableProperty] private bool _freeMicHeadphones;
-    partial void OnHotkeyFreeMicChanged(string value) => Save(s => s.HotkeyFreeMic = value);
+    partial void OnHotkeyFreeMicChanged(string value) => SaveHotkey(value, S.HotkeyTalk, "Hold to talk", s => s.HotkeyFreeMic = value, () => HotkeyFreeMic = S.HotkeyFreeMic);
     partial void OnFreeMicHeadphonesChanged(bool value) => Save(s => s.FreeMicHeadphones = value);
 
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(FreeMicMinLevelText))] private double _freeMicMinLevel = LevelGate.Off;
@@ -589,7 +614,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         catch (Exception error)
         {
             LogExportFailed = true;
-            LogExportStatus = T("Could not export the logs: {0}", error.Message);
+            LogExportStatus = T("Could not export the logs: {0}", UserErrors.Explain(error.Message));
             Log.Error("Exporting the logs failed", error);
         }
         finally
@@ -636,6 +661,6 @@ public sealed partial class SettingsViewModel : ObservableObject
         if (!_testingVoice) return;
         _testingVoice = false;
         if (success) RefreshVoiceStatus();
-        else VoiceStatus = T(message);
+        else VoiceStatus = UserErrors.Explain(message);
     });
 }

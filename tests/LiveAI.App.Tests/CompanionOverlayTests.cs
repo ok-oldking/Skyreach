@@ -62,6 +62,7 @@ public partial class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) 
         public void Stop() { }
         public void SetBindings(IReadOnlyDictionary<HotkeyAction, string> bindings) { }
         public bool IsValidKey(string keyName) => true;
+        public bool Conflict(string first, string second) => KeyCombination.TryParse(first, out var a) && KeyCombination.TryParse(second, out var b) && (a.Triggers(b) || b.Triggers(a));
         public void Dispose() { }
     }
 

@@ -167,10 +167,36 @@ public sealed class WindowsDesktop : IDesktopIntegration
     }
 
     /// <summary>Windows shows its own prompt when no app handles a link, so check first.</summary>
-    internal static bool CanOpenCodexLinks()
+    internal static bool CanOpenCodexLinks() => CanOpenLinks("codex");
+    private static bool CanOpenLinks(string scheme)
     {
-        using var key = Registry.ClassesRoot.OpenSubKey("codex");
+        using var key = Registry.ClassesRoot.OpenSubKey(scheme);
         return key?.GetValue("URL Protocol") != null;
+    }
+
+    /// <summary>Antigravity has no link to a single chat.</summary>
+    internal static string? ChatLink(string app, string chat) => !Guid.TryParseExact(chat, "D", out var id) || id == Guid.Empty ? null : app switch
+    {
+        "codex" => $"codex://threads/{id:D}",
+        "claude" => $"claude://resume?session={id:D}",
+        _ => null
+    };
+
+    public bool CanShowChat(string app) => ChatLink(app, Guid.NewGuid().ToString()) != null && CanOpenLinks(app);
+
+    public bool ShowChat(string app, string chat)
+    {
+        if (ChatLink(app, chat) is not { } link || !CanOpenLinks(app)) return false;
+        try
+        {
+            OpenUrl(link);
+            return true;
+        }
+        catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            LiveAI.Core.Diagnostics.Log.Warning($"Windows could not open a chat ({error.GetType().Name}).");
+            return false;
+        }
     }
 
     public bool HasCodexDesktop => CanOpenCodexLinks() || FindBundledCodex() != null;

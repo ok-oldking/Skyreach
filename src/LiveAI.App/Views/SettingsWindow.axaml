@@ -186,6 +186,8 @@
                 </Grid>
               </StackPanel>
             </Border>
+            <TextBlock x:Name="HotkeyError" Text="{Binding HotkeyError}" TextWrapping="Wrap" Foreground="{StaticResource WarningBrush}"
+                       IsVisible="{Binding HotkeyError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
             <Border Classes="card" IsVisible="{Binding !IsElevated}" Background="#1FF0A04B" BorderBrush="#66F0A04B">
               <StackPanel Spacing="4">
                 <TextBlock Classes="cardTitle" Text="{l:Tr 'Games that run as administrator'}" />

@@ -3,6 +3,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using LiveAI.Core.Chat;
 using LiveAI.Core.Diagnostics;
+using LiveAI.Core.Localization;
 using LiveAI.Core.Platform;
 using LiveAI.Core.Voice;
 using static LiveAI.Core.Localization.Localizer;
@@ -177,7 +178,7 @@ public sealed partial class OverlayViewModel
         _freeTurns.Clear();
         Log.Info("Free mic off");
         if (error == null) return;
-        if (_freeMicStarting) AnnounceProactive(T(error));
+        if (_freeMicStarting) AnnounceProactive(UserErrors.Explain(error));
         else ShowError(error, 8_000);
     }
 

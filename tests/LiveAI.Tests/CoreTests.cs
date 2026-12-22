@@ -105,6 +105,7 @@ public class SettingsTests : IDisposable
     }
 }
 
+[Collection("Language")]
 public class LocalizationTests
 {
     [Fact]

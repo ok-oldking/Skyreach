@@ -1,0 +1,74 @@
+using System.Text.RegularExpressions;
+
+namespace LiveAI.Core.Localization;
+
+/// <summary>
+/// Turns an error into something the user can act on, in the language of the app. Agents and Windows send errors in English,
+/// and many of them name no next step.
+/// </summary>
+public static partial class UserErrors
+{
+    internal static readonly (Regex Pattern, string Text)[] Known =
+    [
+        (Flagged(), "The provider refused this message, because it may break its usage policy. Say it differently and send it again."),
+        (Limit(), "The usage limit is reached. Wait until it resets, or choose another model."),
+        (SignIn(), "You are not signed in. Sign in to Codex Desktop or the Codex CLI, then choose Reconnect in Settings → Chat."),
+        (TooLong(), "This chat is too long for the model. Start a new chat."),
+        (NoModel(), "This model is not available for your account. Choose another one."),
+        (Network(), "The connection was interrupted. Check your network, then send it again."),
+        (Overloaded(), "The provider is busy at the moment. Try again in a minute."),
+        (NoServer(), "Codex could not start or has stopped. Choose Reconnect in Settings → Chat. If that does not help, open Codex Desktop once."),
+        (Recognition(), "Could not turn your speech into text. Try again, or choose another speech model in Settings → Recording."),
+        (NoSpeechModel(), "Download the speech model in Settings, Recording first"),
+        (Voice(), "The local voice failed. Test it in Settings → Reading aloud, or choose another voice there."),
+        (CodexVoice(), "Codex could not read this aloud. Try again, or choose another voice in Settings → Reading aloud."),
+        (Download(), "The download failed. Check your network, or choose another source and try again."),
+        (Microphone(), "Could not start the microphone. Check that it is connected, that no other app holds it, and that Windows allows apps to use it."),
+    ];
+
+    /// <summary>What LiveAI puts before an error to say how far a message got.</summary>
+    private static readonly string[] Openings =
+    [
+        "The message was not delivered.",
+        "It is not certain whether the message was delivered. Look into the chat before anything is sent again.",
+        "Codex could not do this:",
+        "Antigravity refused the message."
+    ];
+    private const string WaitedThere = "The message was still waiting there, so it may never have been read.";
+
+    [GeneratedRegex("invalid prompt|flagged|usage policy|content policy|safety reasons|cyber_policy", RegexOptions.IgnoreCase)] private static partial Regex Flagged();
+    [GeneratedRegex("usage limit|rate.?limit|quota|insufficient_quota|too many requests|\\b429\\b", RegexOptions.IgnoreCase)] private static partial Regex Limit();
+    [GeneratedRegex("unauthori[sz]ed|not (logged|signed) in|\\b401\\b|token (has )?expired|log ?in again|sign ?in again|refresh token", RegexOptions.IgnoreCase)] private static partial Regex SignIn();
+    [GeneratedRegex("context (window|length)|maximum context|too many tokens|context_length_exceeded", RegexOptions.IgnoreCase)] private static partial Regex TooLong();
+    [GeneratedRegex("model .{0,80}(not (supported|available|found)|does not exist)|unsupported model", RegexOptions.IgnoreCase)] private static partial Regex NoModel();
+    [GeneratedRegex("stream (disconnected|closed|error)|error sending request|connection (lost|reset|refused|closed|failed)|network (error|is unreachable)|dns error|proxy", RegexOptions.IgnoreCase)] private static partial Regex Network();
+    [GeneratedRegex("overloaded|at capacity|server_error|internal server error|service unavailable|\\b50[0234]\\b", RegexOptions.IgnoreCase)] private static partial Regex Overloaded();
+    [GeneratedRegex("Codex app server", RegexOptions.IgnoreCase)] private static partial Regex NoServer();
+    [GeneratedRegex("^Speech recognition failed")] private static partial Regex Recognition();
+    [GeneratedRegex("^The speech model .* has not been downloaded")] private static partial Regex NoSpeechModel();
+    [GeneratedRegex("^(audio\\.cpp|Kokoro:|Could not load Kokoro)")] private static partial Regex Voice();
+    [GeneratedRegex("^(The Codex voice session|Codex did not open a voice chat|Codex answered the reply|The call |The voice service)")] private static partial Regex CodexVoice();
+    [GeneratedRegex("^(Could not download |The download )|failed its SHA-256 check")] private static partial Regex Download();
+    [GeneratedRegex("^Could not start the microphone:", RegexOptions.IgnoreCase)] private static partial Regex Microphone();
+
+    /// <summary>The text for the user. What nobody has translated keeps its own words, so that it can still be looked up.</summary>
+    public static string Explain(string message)
+    {
+        message = message.Trim();
+        if (message.Length == 0) return message;
+        var translated = Localizer.T(message);
+        if (translated != message || HasChinese(message)) return translated;
+        foreach (var opening in Openings)
+            if (message.StartsWith(opening, StringComparison.Ordinal))
+                return (Localizer.T(opening) + " " + Explain(message[opening.Length..])).Trim();
+        if (message.EndsWith(WaitedThere, StringComparison.Ordinal))
+            return Explain(message[..^WaitedThere.Length]) + " " + Localizer.T(WaitedThere);
+        foreach (var (pattern, text) in Known)
+            if (pattern.IsMatch(message)) return Localizer.T(text);
+        return Localizer.Instance.Language == "en" || IsOwn(message) ? message : Localizer.T("Something went wrong. Try again. The error was: {0}", message);
+    }
+
+    /// <summary>LiveAI's own sentence that waits for a translation. It is no foreign error.</summary>
+    private static bool IsOwn(string message) => message.StartsWith("LiveAI ", StringComparison.Ordinal);
+    private static bool HasChinese(string message) => message.Any(c => c is >= '\u4e00' and <= '\u9fff');
+}

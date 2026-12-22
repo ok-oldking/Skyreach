@@ -23,7 +23,8 @@ public sealed partial class OverlayViewModel
         {
             if (!_stopping && !_ignored && IsReplyPending) ReplyActivity = T("Sending a task to {0}…", Shorten(title));
         });
-        _host.Agents.NeedsUser += (title, note) => Post(() => AnnounceProactive(T("{0} may need you: {1}", Shorten(title), T(note)), error: true));
+        _host.Agents.NeedsUser += (_, _) => Post(OnTaskNeedsUser);
+        _host.Agents.Changed += () => Post(RefreshTasks);
         _host.Agents.ReportReady += () => Post(DeliverReport);
     }
 

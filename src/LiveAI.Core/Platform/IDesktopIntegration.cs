@@ -52,6 +52,10 @@ public interface IDesktopIntegration
     /// the front. It refuses a chat that is busy. False if Windows could not pass this on.
     /// </summary>
     bool ShowInClaudeDesktop(string sessionId);
+    /// <summary>Whether Windows knows how to open a single chat of this app: codex, claude or antigravity.</summary>
+    bool CanShowChat(string app);
+    /// <summary>The user wants to see this chat, so its app comes to the front. False if Windows could not pass this on.</summary>
+    bool ShowChat(string app, string chat);
 
     bool StartWithSystem { get; set; }
 
