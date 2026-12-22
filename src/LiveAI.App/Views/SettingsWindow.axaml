@@ -128,12 +128,6 @@
         <ScrollViewer Classes="page">
           <StackPanel Classes="page">
             <TextBlock Classes="pageTitle" Text="{l:Tr 'General'}" />
-            <Border x:Name="Welcome" Classes="card" Background="#1F4CC9F0" BorderBrush="#664CC9F0" IsVisible="False">
-              <StackPanel Spacing="6">
-                <TextBlock Classes="cardTitle" Text="{l:Tr 'Welcome to LiveAI'}" />
-                <TextBlock TextWrapping="Wrap" Text="{l:Tr 'Sign in to Codex, then type a question or hold your talk shortcut.'}" />
-              </StackPanel>
-            </Border>
             <Border Classes="card">
               <StackPanel Spacing="12">
                 <Grid ColumnDefinitions="*,Auto">
@@ -223,6 +217,12 @@
         <ScrollViewer Classes="page">
           <StackPanel Classes="page">
             <TextBlock Classes="pageTitle" Text="{l:Tr 'Chat'}" />
+            <Border x:Name="Welcome" Classes="card" Background="#1F4CC9F0" BorderBrush="#664CC9F0" IsVisible="False">
+              <StackPanel Spacing="6">
+                <TextBlock Classes="cardTitle" Text="{l:Tr 'Welcome to LiveAI'}" />
+                <TextBlock TextWrapping="Wrap" Text="{l:Tr 'Sign in to Codex, then type a question or hold your talk shortcut.'}" />
+              </StackPanel>
+            </Border>
             <Border Classes="card">
               <StackPanel Spacing="8">
                 <Grid ColumnDefinitions="*,Auto">
