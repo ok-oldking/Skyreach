@@ -46,6 +46,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, IAg
     public CodexAppServerBackend(Func<string?>? findBundledCodex = null)
     {
         _connect = async token => await CodexAppServer.StartAsync(token, findBundledCodex?.Invoke(), _attached);
+        IsOpen = CodexThreads.IsOpen;
     }
 
     private sealed record Access(string Session, CodexMcpHost Host);
@@ -198,7 +199,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, IAg
             catch (CodexAppServerException error) when (IsOpenElsewhere(error))
             {
                 // A copy would lose the reply that the other app is still writing. The message waits for it instead.
-                if (CodexThreads.IsRunning((await ReadTurnsAsync(threadId, token)).FirstOrDefault())) throw;
+                if (IsRunning((await ReadTurnsAsync(threadId, token)).FirstOrDefault())) throw;
                 threadId = await CopyChatAsync(resume);
             }
             tools.Bind(threadId);
@@ -337,6 +338,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, IAg
     /// <summary>Tells whether an app has the chat open. Null if that is unknown. Without it, every unfinished turn counts as running.</summary>
     internal Func<string, bool?>? IsOpen { get; init; }
     internal static TimeSpan GoneAfter = TimeSpan.FromSeconds(20);
+    internal TimeSpan? GoneWait { get; init; }
 
     /// <summary>Only read along until a turn that someone else started has ended.</summary>
     internal async Task<RelayResult> FollowAsync(string threadId, string turnId, CancellationToken token)
@@ -504,23 +506,35 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, IAg
 
     private async Task ReconnectAsync()
     {
+        try { await ReopenAsync(); }
+        finally { IsConnecting = false; }
+    }
+
+    private async Task ReopenAsync()
+    {
         var reopen = _current;
         ClearSession();
         ConnectionChanged?.Invoke(false);
         await DropServerAsync();
         await PreparePromptProjectAsync();
-        if (reopen is { ThreadId: null })
+        // Only the first time. Later this process knows better than the file.
+        if (!_readOpen && RecoveryFile != null) _open = SavedFile.Read<OpenReply>(RecoveryFile) is { Thread.Length: > 0, ClientId.Length: > 0 } saved ? saved : null;
+        _readOpen = true;
+        var open = _open;
+        if (open == null && reopen is { ThreadId: null })
         {
             await ServerAsync();
             Connect(reopen, []);
             return;
         }
-        var threadId = reopen?.ThreadId ?? (RestoreChat.Length > 0 ? RestoreChat : null);
-        if (threadId != null)
+        // The chat of the open message can be newer than the saved one, such as a copy made just before a crash.
+        foreach (var threadId in new[] { open?.Thread, reopen?.ThreadId ?? RestoreChat }.Where(id => !string.IsNullOrEmpty(id)).Distinct())
         {
             try
             {
-                await OpenThreadAsync(threadId);
+                await OpenThreadAsync(threadId!, open?.Thread == threadId ? open : null);
+                // The message was in a chat that is gone.
+                if (open != null && open.Thread != threadId) Lose(open);
                 return;
             }
             catch (CodexAppServerException error) when (error.Refused)
@@ -530,6 +544,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, IAg
         }
         await ServerAsync();
         Connect(new Conversation(null, ""), []);
+        if (open != null) Lose(open);
     }
 
     public void OpenChat(string providerId)
@@ -539,7 +554,13 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, IAg
     }
 
     public void OpenRecentChat(string sessionId, RecentChat chat) => Enqueue(() =>
-        sessionId == _sessionId ? OpenThreadAsync(chat.Target) : Task.CompletedTask);
+        sessionId == _sessionId ? LeaveForAsync(chat.Target) : Task.CompletedTask);
+
+    private async Task LeaveForAsync(string threadId)
+    {
+        await OpenThreadAsync(threadId);
+        SetOpen(null);
+    }
 
     private async Task StartChatAsync(string? prompt)
     {
@@ -547,19 +568,197 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, IAg
         var conversation = await CreateWithFallbackAsync(prompt, _shutdown.Token);
         Connect(conversation, []);
         ChatOpened?.Invoke(conversation.ThreadId!);
+        SetOpen(null);
     }
 
-    private async Task OpenThreadAsync(string threadId)
+    private async Task OpenThreadAsync(string threadId, OpenReply? open = null)
     {
         var thread = (await CallAsync("thread/read", new { threadId, includeTurns = false })).Prop("thread");
         if (!CodexThreads.IsManaged(thread))
             throw new CodexAppServerException("This chat is not in LiveAI's project.", refused: true);
+        var found = open == null ? null : await FindReplyAsync(open, _shutdown.Token);
         var turns = await ReadTurnsAsync(threadId, _shutdown.Token, "full", limit: 10);
+        if (found?.State == RecoveredReply.Finished && CodexThreads.OnlyIgnored(turns.FirstOrDefault())) found = null;
         var history = _prompts.VisibleHistory(threadId, CodexThreads.History(turns.AsEnumerable().Reverse()));
         if (thread.Str("model") is { Length: > 0 } model) _model = model;
+        // From here on, a new message has to wait for the reply that LiveAI is about to follow.
+        CancellationTokenSource? following = null;
+        if (found?.State == RecoveredReply.Following)
+            lock (_gate) _turn = following = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token);
         Connect(new Conversation(threadId, CodexThreads.Title(thread)),
             history.Select(CodexReply.Format).ToList());
         ChatOpened?.Invoke(threadId);
+        if (open != null) await RecoverAsync(open, found, following);
+    }
+
+    // Recovery: the reply that was open when LiveAI closed
+
+    /// <summary>Where the message with an open reply is saved. Null turns recovery off.</summary>
+    public string? RecoveryFile { get; init; }
+    /// <summary>What became of the reply that was open in a chat (session ID), and the question if the history lacks it.</summary>
+    public event Action<string, RecoveredReply, string?>? ReplyRecovered;
+    /// <summary>True until the first connection was tried, because a reply may still have to be recovered.</summary>
+    public bool IsConnecting { get; internal set; } = true;
+
+    // Only the worker uses these.
+    private OpenReply? _open;
+    private bool _readOpen;
+    // Codex keeps showing a reply as running when its app was closed.
+    private string _deadTurn = "";
+
+    private sealed record FoundReply(RecoveredReply State, JsonElement Turn, JsonElement Queued, string Before);
+
+    private bool IsRunning(JsonElement turn) => CodexThreads.IsRunning(turn) && turn.Str("id") != _deadTurn;
+
+    private void SetOpen(OpenReply? open)
+    {
+        if (open == _open) return;
+        _open = open;
+        if (RecoveryFile == null) return;
+        if (open != null) { SavedFile.Write(RecoveryFile, open); return; }
+        try { File.Delete(RecoveryFile); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            Log.Warning($"Could not delete {Path.GetFileName(RecoveryFile)} ({error.GetType().Name}).");
+        }
+    }
+
+    private void Lose(OpenReply open)
+    {
+        SetOpen(null);
+        // The result of a task is brought back by AgentTasks until Codex has it.
+        if (!open.Report && !open.Cut) Report(RecoveredReply.Missing);
+    }
+
+    private void Report(RecoveredReply state, string? question = null)
+    {
+        Log.Info($"Reply from before: {state}");
+        if (_sessionId is { } session) ReplyRecovered?.Invoke(session, state, question);
+    }
+
+    /// <summary>The user does not want to continue the reply that was cut off.</summary>
+    public void ForgetInterrupted() => Enqueue(() =>
+    {
+        if (_open is { Cut: true }) SetOpen(null);
+        return Task.CompletedTask;
+    });
+
+    /// <summary>Look for the open message by its ID. This only reads. Null when it needs no attention any more.</summary>
+    private async Task<FoundReply?> FindReplyAsync(OpenReply open, CancellationToken token)
+    {
+        const int depth = 50;
+        // A message can leave the queue between the two looks, so the chat is read again.
+        for (var look = 0; look < 2; look++)
+        {
+            var recent = await ReadTurnsAsync(open.Thread, token, "summary", limit: depth);
+            var turn = recent.FirstOrDefault(t => Carries(t, open.ClientId));
+            if (turn.ValueKind == JsonValueKind.Object)
+            {
+                // The chat went on without LiveAI, so the user knows about it.
+                if (turn.Str("id") != recent[0].Str("id")) return null;
+                var state = turn.Str("status") == "completed" ? RecoveredReply.Finished
+                    : CodexThreads.IsRunning(turn) && !open.RanHere && !open.Cut ? RecoveredReply.Following : RecoveredReply.Interrupted;
+                return new(state, turn, default, "");
+            }
+            if (look > 0) return recent.Count >= depth ? null : new(RecoveredReply.Missing, default, default, "");
+            JsonElement queued;
+            try
+            {
+                queued = (await CallAsync("thread/queue/list", new { threadId = open.Thread }, token)).Items("data")
+                    .FirstOrDefault(s => s.Str("clientUserMessageId") == open.ClientId);
+            }
+            catch (CodexAppServerException error) when (error.Refused) { return null; }
+            if (queued.ValueKind == JsonValueKind.Object) return new(RecoveredReply.Following, default, queued, recent.FirstOrDefault().Str("id"));
+        }
+        return null;
+    }
+
+    private static bool Carries(JsonElement turn, string clientId) => turn.Items("items").Any(i => i.Str("clientId") == clientId);
+
+    /// <summary>Show what became of the open message. Never sends anything: a queued message is already with Codex.</summary>
+    private async Task RecoverAsync(OpenReply open, FoundReply? found, CancellationTokenSource? following)
+    {
+        switch (found?.State)
+        {
+            case null:
+                SetOpen(null);
+                return;
+            case RecoveredReply.Finished:
+                SetOpen(null);
+                Report(RecoveredReply.Finished);
+                return;
+            case RecoveredReply.Missing:
+                Lose(open);
+                return;
+            case RecoveredReply.Interrupted:
+                _deadTurn = found.Turn.Str("id");
+                SetOpen(open with { Cut = true });
+                Report(RecoveredReply.Interrupted);
+                return;
+        }
+        string? question = null;
+        var text = "";
+        var spoken = false;
+        if (found.Queued.ValueKind == JsonValueKind.Object)
+        {
+            var input = found.Queued.Items("input").ToList();
+            text = string.Join("\n", input.Select(i => i.Str("text")).Where(t => t.Length > 0));
+            spoken = input.Any(i => i.Str("type") is "audio" or "localAudio");
+            question = spoken ? ChatRequest.VoicePrompt(text) : AgentReport.Visible(text);
+        }
+        Report(RecoveredReply.Following, question);
+        TurnResult result;
+        try
+        {
+            // The tools of the old process are gone. The next message gets new ones.
+            await AttachAsync(null);
+            result = await AnswerAsync(open.Thread, _sessionId!, _current!.Title.Length == 0, () =>
+            {
+                _presentation = null;
+                _reply = new CodexReply(LocalVoiceUpdated);
+                _canSpeakEarly = true;
+                return found.Queued.ValueKind == JsonValueKind.Object
+                    ? WaitForTurnAsync(open.Thread, text, spoken, open.ClientId, found.Queued.Str("id"), found.Before, following!.Token)
+                    : FollowOpenAsync(open.Thread, found.Turn, following!.Token);
+            }, following!.Token);
+        }
+        catch (OperationCanceledException) when (following!.IsCancellationRequested && !_shutdown.IsCancellationRequested)
+        {
+            result = new TurnResult(true, "Stopped");
+        }
+        finally
+        {
+            lock (_gate) if (_turn == following) _turn = null;
+            following!.Dispose();
+        }
+        ResponseFinished?.Invoke(result.Error == null, result.Error ?? "");
+        if (_open is { Cut: true }) Report(RecoveredReply.Interrupted);
+    }
+
+    private async Task<TurnResult> FollowOpenAsync(string threadId, JsonElement turn, CancellationToken token)
+    {
+        _quiet = new QuietTask(value => Notice?.Invoke(value));
+        try { return await FollowTurnAsync(threadId, turn, token); }
+        catch (OperationCanceledException) when (token.IsCancellationRequested && !_shutdown.IsCancellationRequested)
+        {
+            return new TurnResult(true, "Stopped");
+        }
+        catch (Exception error) when (error is not OperationCanceledException)
+        {
+            return new TurnResult(true, ErrorText(error), Lost: true);
+        }
+        finally
+        {
+            _quiet?.Clear();
+            _quiet = null;
+        }
+    }
+
+    /// <summary>The reply has ended, so there is nothing left to recover. Without seeing its end, the next start looks again.</summary>
+    private void Settle(string threadId, TurnResult turn)
+    {
+        if (_shutdown.IsCancellationRequested || turn.Lost || _open is not { } open || open.Thread != threadId) return;
+        SetOpen(turn.Error == AgentTasks.AppClosed ? open with { Cut = true } : null);
     }
 
     private void Connect(Conversation conversation, IReadOnlyList<ChatMessage> history)
@@ -699,6 +898,8 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, IAg
                 // A completion handler may immediately submit a follow-up.
                 if (result.Sent) ResponseFinished?.Invoke(result.Error == null, result.Error ?? "");
                 else SendFinished?.Invoke(false, request.Text, result.Error ?? "");
+                // Its app was closed, or the message meant to continue it was not sent.
+                if (_open is { Cut: true }) Report(RecoveredReply.Interrupted);
             });
         }
     }
@@ -807,6 +1008,22 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, IAg
         string threadId;
         try
         {
+            if (request.Continues)
+            {
+                if (_open is not { Cut: true } cut) return new TurnResult(false, NothingToContinue);
+                // The old app server can have finished the reply while it closed.
+                var turn = (await ReadTurnsAsync(cut.Thread, token, "summary", limit: 50)).FirstOrDefault(t => Carries(t, cut.ClientId));
+                if (turn.Str("status") == "completed")
+                {
+                    SendFinished?.Invoke(true, request.Text, "");
+                    return await AnswerAsync(cut.Thread, request.SessionId, false, () =>
+                    {
+                        _presentation = null;
+                        _reply = new CodexReply(LocalVoiceUpdated);
+                        return FollowOpenAsync(cut.Thread, turn, token);
+                    }, token);
+                }
+            }
             if (request.OggOpus != null && !await SupportsAudioAsync(token))
                 return new TurnResult(false, "Choose a Codex model with audio input or switch to Sherpa in Settings → Recording.");
             var tools = _access is { } grant && grant.Session == _sessionId && !grant.Host.Expiry.IsCancellationRequested
@@ -839,13 +1056,24 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, IAg
         {
             return new TurnResult(false, ErrorText(error));
         }
-        TurnResult turn;
-        try
+        return await AnswerAsync(threadId, request.SessionId, conversation.Title.Length == 0, () =>
         {
             if (_attached != null) (_attached.CanIgnore, _attached.IsReport) = (request.FreeMic, request.Report);
             _onlyFreeMic = request.FreeMic;
-            _ignoredSpeech = false;
-            turn = await RunTurnAsync(threadId, request.Text, request.Pictures, token, request.OggOpus);
+            return RunTurnAsync(threadId, request.Text, request.Pictures, token, request.OggOpus, report: request.Report);
+        }, token);
+    }
+
+    internal const string NothingToContinue = "There is no interrupted reply to continue.";
+
+    /// <summary>Get a reply in LiveAI's own chat through <paramref name="run"/>, then finish its display, speech and title.</summary>
+    private async Task<TurnResult> AnswerAsync(string threadId, string session, bool untitled, Func<Task<TurnResult>> run, CancellationToken token)
+    {
+        TurnResult turn;
+        try
+        {
+            _onlyFreeMic = _ignoredSpeech = false;
+            turn = await run();
             if (turn.Sent && turn.Error == null)
             {
                 _presentation?.Finish();
@@ -859,10 +1087,11 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, IAg
             _reply = null;
         }
         if (!turn.Sent) return turn;
+        Settle(threadId, turn);
         if (_current is { Fresh: true }) _current = _current with { Fresh = false };
         if (turn.Error == null && _ignoredSpeech && _onlyFreeMic && await DeleteIgnoredAsync(threadId, token)) return turn;
         var desktopTitle = _current?.Title ?? "";
-        if (turn.Error == null && (conversation.Title.Length == 0 || DesktopReplyReady != null))
+        if (turn.Error == null && (untitled || DesktopReplyReady != null))
         {
             // Codex can name or rename a chat at any time, and Read Aloud looks it up by title.
             try
@@ -873,7 +1102,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, IAg
                 if (title.Length > 0 && title != _current?.Title)
                 {
                     _current = _current! with { Title = title };
-                    ConversationTitleChanged?.Invoke(request.SessionId, title);
+                    ConversationTitleChanged?.Invoke(session, title);
                 }
             }
             catch (CodexAppServerException) { Log.Warning("Could not refresh the Codex chat title."); }
@@ -914,16 +1143,18 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, IAg
     }
 
     // Desktop attaches Read Aloud to the last answer, while the overlay can also show progress.
-    private sealed record TurnResult(bool Sent, string? Error, string DesktopReply = "");
+    // Lost: LiveAI did not see the end, so the turn may still run.
+    private sealed record TurnResult(bool Sent, string? Error, string DesktopReply = "", bool Lost = false);
 
     /// <summary>Queues a message and follows its reply, in Codex Desktop or in LiveAI's own app server.</summary>
     private async Task<TurnResult> RunTurnAsync(string threadId, string text, IReadOnlyList<byte[]> pictures,
-        CancellationToken token, byte[]? oggOpus = null, string? clientId = null)
+        CancellationToken token, byte[]? oggOpus = null, string? clientId = null, bool report = false)
     {
         using var attachments = new CodexAttachments();
         clientId ??= Guid.NewGuid().ToString();
         string? submission;
         string before;
+        var previous = _open;
         try
         {
             var input = await attachments.InputAsync(text, pictures, oggOpus, token);
@@ -931,7 +1162,15 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, IAg
             // Adding or resuming can start this submission before either RPC returns.
             while (_events.Reader.TryRead(out _)) { }
             _steered.Clear();
-            var queued = await CallAsync("thread/queue/add", new { threadId, clientUserMessageId = clientId, input }, token);
+            // Saved first. After a crash, the ID tells whether Codex got the message.
+            if (_current != null) SetOpen(new OpenReply(threadId, clientId, Report: report));
+            JsonElement queued;
+            try { queued = await CallAsync("thread/queue/add", new { threadId, clientUserMessageId = clientId, input }, token); }
+            catch (CodexAppServerException error) when (error.Refused)
+            {
+                if (_current != null) SetOpen(previous);
+                throw;
+            }
             submission = queued.Prop("queuedSubmission").Str("id");
         }
         catch (Exception error) when (error is not OperationCanceledException || !token.IsCancellationRequested)
@@ -969,7 +1208,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, IAg
             var giveUp = DateTime.UtcNow + ReplyLimit;
             while (true)
             {
-                if (DateTime.UtcNow >= giveUp) return new TurnResult(true, TimedOut);
+                if (DateTime.UtcNow >= giveUp) return new TurnResult(true, TimedOut, Lost: true);
                 var turns = await ReadTurnsAsync(threadId, token, throughId: before);
                 var latest = turns.FirstOrDefault();
                 if (latest.Str("id").Length > 0 && latest.Str("id") != before)
@@ -987,13 +1226,13 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, IAg
                         before = recent[0].Str("id");
                 }
                 // An earlier task that waits for an approval in Codex Desktop holds this message back too.
-                if (!CodexThreads.IsRunning(latest)) _quiet.Clear();
+                if (!IsRunning(latest)) _quiet.Clear();
                 else if (DateTime.UtcNow >= nextLook)
                 {
                     nextLook = DateTime.UtcNow + QuietWait / 10;
                     _quiet.Look(await LastItemAsync(threadId, latest, token));
                 }
-                if (!openElsewhere && !CodexThreads.IsRunning(latest) && DateTime.UtcNow >= deadline
+                if (!openElsewhere && !IsRunning(latest) && DateTime.UtcNow >= deadline
                     && await QueuedAsync(threadId, submission, token))
                 {
                     // No app seems to have this chat open. Run it here.
@@ -1021,7 +1260,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, IAg
         }
         catch (Exception error) when (error is not OperationCanceledException)
         {
-            return new TurnResult(true, ErrorText(error));
+            return new TurnResult(true, ErrorText(error), Lost: true);
         }
         finally
         {
@@ -1171,6 +1410,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, IAg
     {
         if (turnId.Length > 0) _ownTurn = new(threadId, turnId);
         _following = false;
+        if (_open is { RanHere: false } open && open.Thread == threadId) SetOpen(open with { RanHere = true });
         RunsHere?.Invoke();
         // Items from before a message was added to the task belong to the answer before it.
         var started = new HashSet<string>();
@@ -1256,9 +1496,9 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, IAg
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
         {
             _ownTurn = null;
-            return new TurnResult(true, TimedOut);
+            return new TurnResult(true, TimedOut, Lost: true);
         }
-        return new TurnResult(true, Unavailable);
+        return new TurnResult(true, Unavailable, Lost: true);
     }
 
     private sealed record OwnTurn(string ThreadId, string TurnId);
@@ -1344,11 +1584,14 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, IAg
             }
             // Codex never finishes a turn whose app was closed. The app may only be restarting.
             if (IsOpen?.Invoke(threadId) != false) gone = DateTime.MaxValue;
-            else if (gone == DateTime.MaxValue) gone = DateTime.UtcNow + GoneAfter;
+            else if (gone == DateTime.MaxValue) gone = DateTime.UtcNow + (GoneWait ?? GoneAfter);
             else if (DateTime.UtcNow > gone)
+            {
+                _deadTurn = turnId;
                 return new TurnResult(true, AgentTasks.AppClosed, CodexThreads.ReplyParts(messages, includeProgress: false).LastOrDefault() ?? "");
+            }
             _quiet?.Look($"{turnId}/{(useItems ? lastItem : turn.Items("items").Count())}");
-            if (DateTime.UtcNow >= deadline) return new TurnResult(true, TimedOut);
+            if (DateTime.UtcNow >= deadline) return new TurnResult(true, TimedOut, Lost: true);
             await Task.Delay(useItems ? PollInterval : PollInterval * 2, token);
             var recent = await ReadTurnsAsync(threadId, token, useItems ? "notLoaded" : "full", throughId: turnId);
             turn = recent.FirstOrDefault(t => t.Str("id") == turnId, turn);

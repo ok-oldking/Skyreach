@@ -609,6 +609,70 @@ public class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) : IClass
             Assert.False(vm.IsReading);
         });
     }
+    [Fact]
+    public Task AReplyFromBeforeTheRestartIsFollowedOrOffered() => Run(async (host, vm, _) =>
+    {
+        vm.History.Clear();
+        vm.Prompt = "Question";
+        vm.ReplyText = "Half";
+        vm.OnReplyRecovered("another chat", RecoveredReply.Interrupted, null);
+        Assert.False(vm.CanContinue);
+
+        vm.OnReplyRecovered("s", RecoveredReply.Following, null);
+        Assert.True(vm.IsReplyPending);
+        Assert.Equal(("Question", ""), (vm.Prompt, vm.ReplyText));
+        Assert.Empty(vm.History);
+        vm.ReplyText = "Whole";
+        vm.OnResponseFinished(true, "");
+        Assert.False(vm.IsReplyPending);
+
+        // A queued message is not in the history yet.
+        vm.OnReplyRecovered("s", RecoveredReply.Following, "Next question");
+        Assert.Equal("Next question", vm.Prompt);
+        Assert.Equal(["Question", "Whole"], vm.History.Select(m => m.Text));
+        vm.OnResponseFinished(false, "Stopped");
+
+        vm.OnReplyRecovered("s", RecoveredReply.Finished, null);
+        Assert.False(vm.CanContinue || vm.IsReplyPending);
+        Assert.NotEqual("", vm.ChatNotice);
+
+        vm.OnReplyRecovered("s", RecoveredReply.Interrupted, null);
+        Assert.True(vm.CanContinue);
+        Assert.False(vm.IsReplyPending);
+        vm.ContinueReplyCommand.Execute(null);
+        Assert.False(vm.CanContinue);
+        Assert.True(vm.IsReplyPending);
+        Assert.Equal("Continue the interrupted reply", vm.Prompt);
+        var shown = vm.History.Count;
+        vm.ContinueReplyCommand.Execute(null);
+        Assert.Equal(shown, vm.History.Count);
+        await Task.CompletedTask;
+    });
+
+    [Fact]
+    public Task ADailyRefreshWaitsForRepliesFollowUpsAndDrafts() => Run((host, vm, _) =>
+    {
+        var chat = (CodexAppServerBackend)host.Chat;
+        Assert.False(vm.IsIdle); // The last reply may still have to be recovered.
+        chat.IsConnecting = false;
+        Assert.True(vm.IsIdle);
+        void Busy(Action start, Action end)
+        {
+            start();
+            Assert.False(vm.IsIdle);
+            end();
+            Assert.True(vm.IsIdle);
+        }
+        Busy(() => vm.IsReplyPending = true, () => vm.IsReplyPending = false);
+        Busy(() => vm.IsReading = true, () => vm.IsReading = false);
+        Busy(() => vm.FollowUp = new ChatRequest("s", "Next", []), () => vm.FollowUp = null);
+        Busy(() => vm.FreeMicHearing = true, () => vm.FreeMicHearing = false);
+        Busy(() => vm.ComposerText = "Draft", () => vm.ComposerText = "");
+        Busy(() => vm.PendingAudio = [1], () => vm.PendingAudio = null);
+        Busy(() => vm.HasToolRequest = true, () => vm.HasToolRequest = false);
+        return Task.CompletedTask;
+    });
+
     private static async Task Until(Func<bool> condition)
     {
         for (var i = 0; i < 250 && !condition(); i++) await Task.Delay(20);

@@ -21,24 +21,28 @@ public partial class App : Application
     private SettingsWindow? _settings;
     private TrayIcon? _tray;
     private bool _exiting;
-    private EventWaitHandle? _refreshExit;
-    private RegisteredWaitHandle? _refreshWait;
+    private DailyRefresh? _refresh;
+    private Avalonia.Threading.DispatcherTimer? _refreshTimer;
 
-    // A tray-only instance has no main window for CloseMainWindow. Let the daily
-    // refresh finish normal shutdown (including saving settings) before swapping files.
+    /// <summary>Let tools/refresh-daily.ps1 replace this copy, but only while nothing is going on.</summary>
     private void ListenForDailyRefresh()
     {
         if (!OperatingSystem.IsWindows() || !File.Exists(Path.Combine(AppContext.BaseDirectory, "BUILD.txt"))) return;
-        try
-        {
-            _refreshExit = new EventWaitHandle(false, EventResetMode.AutoReset, $@"Local\LiveAI.RefreshExit.{Environment.ProcessId}");
-            _refreshWait = ThreadPool.RegisterWaitForSingleObject(_refreshExit,
-                (_, _) => Avalonia.Threading.Dispatcher.UIThread.Post(Exit), null, Timeout.Infinite, executeOnlyOnce: true);
-        }
+        try { _refresh = new DailyRefresh(Environment.ProcessId, () => _overlayViewModel?.IsIdle == true); }
         catch (Exception error) when (error is UnauthorizedAccessException or IOException or WaitHandleCannotBeOpenedException)
         {
             Log.Warning($"Could not listen for a daily refresh ({error.Message})");
+            return;
         }
+        _refreshTimer = new() { Interval = TimeSpan.FromSeconds(1) };
+        _refreshTimer.Tick += (_, _) =>
+        {
+            // Nothing can start between the check and the exit, because both run here on the UI thread.
+            if (_exiting || !_refresh.TryAccept()) return;
+            Log.Info("Closing for a daily refresh");
+            Exit();
+        };
+        _refreshTimer.Start();
     }
 
     /// <summary>Set by Program before start; chosen per operating system.</summary>
@@ -190,8 +194,7 @@ public partial class App : Application
     {
         if (_exiting) return;
         _exiting = true;
-        _refreshWait?.Unregister(null);
-        _refreshExit?.Dispose();
+        _refreshTimer?.Stop();
         Log.Info("Exiting");
         if (_tray is not null) _tray.IsVisible = false;
         _settings?.Close();

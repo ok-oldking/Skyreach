@@ -10,7 +10,7 @@ public sealed partial class OverlayViewModel
 {
     private static readonly TimeSpan ReportRetry = TimeSpan.FromSeconds(2);
     private const int ReportAttempts = 3;
-    // The question on the screen is the result of a task, not something the user said.
+    // The question on the screen is not something the user said now, such as the result of a task.
     private bool _isReport;
     private AgentReport? _sendingReport;
     private int _reportFailures;

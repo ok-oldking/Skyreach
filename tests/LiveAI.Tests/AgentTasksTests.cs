@@ -406,7 +406,9 @@ public sealed class AgentTasksTests : IDisposable
         Assert.DoesNotContain("Fix it", File.ReadAllText(file));
         if (ranHere) File.WriteAllText(file, File.ReadAllText(file).Replace("\"RanHere\":false", "\"RanHere\":true"));
         await using var after = Tasks(codex);
+        Assert.False(after.HasOpenTasks);
         after.Start();
+        Assert.True(after.HasOpenTasks);
         if (finishes) codex.Status = "completed";
         var report = await ReportAsync(after);
         Assert.Contains($"\"state\": \"{state}\"", report.Text);

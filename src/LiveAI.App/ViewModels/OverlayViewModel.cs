@@ -199,7 +199,12 @@ public sealed partial class OverlayViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void DismissNotice() => ChatNotice = "";
+    private void DismissNotice()
+    {
+        ChatNotice = "";
+        if (CanContinue) (_host.Chat as CodexAppServerBackend)?.ForgetInterrupted();
+        CanContinue = false;
+    }
 
     [ObservableProperty] private string _replyHtml = "";
     [ObservableProperty] private string _replyActivity = "";
@@ -427,6 +432,7 @@ public sealed partial class OverlayViewModel : ObservableObject
                 ReadingProgress = 0;
                 IsReading = true;
             });
+            codex.ReplyRecovered += (session, state, question) => Post(() => OnReplyRecovered(session, state, question));
             UpdateProactiveState();
             codex.ProactiveState = () => _proactiveState;
             codex.ProactiveRequested += (tool, text) => Post(() => OnProactiveRequested(tool, text));
@@ -649,6 +655,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         Prompt = "";
         PromptPictures = [];
         ChatNotice = SpokenText = "";
+        CanContinue = false;
         ReplyText = "";
         ReplyHtml = "";
         ReplyActivity = "";
@@ -1159,14 +1166,21 @@ public sealed partial class OverlayViewModel : ObservableObject
         Prompt = request.DisplayText;
         _typedWithAudio = request.OggOpus == null ? null : request.Text;
         _freeMicQuestion = request.FreeMic;
-        _isReport = request.Report;
+        _isReport = request.Report || request.Continues;
+        PromptPictures = request.Pictures.Select(DataUrl).ToList();
+        ExpectAnswer();
+    }
+
+    /// <summary>Clear the answer on the screen and get the voice ready for the next one.</summary>
+    private void ExpectAnswer()
+    {
         _droppedLast = _readEarly = false;
         _playbackError = null;
         _replyNumber++;
         _awaitedVoice = AwaitingVoice = KeepSpokenText = false;
         SpokenCharacters = null;
-        PromptPictures = request.Pictures.Select(DataUrl).ToList();
         ChatNotice = SpokenText = "";
+        CanContinue = false;
         ReplyText = "";
         ReplyHtml = "";
         Links.Clear();

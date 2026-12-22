@@ -1,16 +1,19 @@
 # Builds a committed version of LiveAI and installs it as the daily copy, outside the repository.
 # Uncommitted changes are never included, and the repository's bin and obj folders are not used.
 #   powershell.exe -NoProfile -ExecutionPolicy Bypass -File <repo>\tools\refresh-daily.ps1 [-Ref <commit>]
-# Manual runs leave running copies alone. -RestartIfRunning is for the post-commit workflow.
+# Manual runs leave running copies alone. -RestartIfRunning is for the post-commit workflow. It waits up to
+# -IdleTimeoutSeconds until LiveAI has no open reply, task or message, and otherwise replaces nothing (exit code 3).
 # See tools\daily-copy.md. Keep this file ASCII for Windows PowerShell 5.1.
 param(
     [string]$Ref = 'HEAD',
     [string]$Root = 'E:\Apps\LiveAI-Daily',
-    [switch]$RestartIfRunning
+    [switch]$RestartIfRunning,
+    [ValidateRange(0, 86400)][int]$IdleTimeoutSeconds = 300
 )
 
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot 'daily-exit.ps1')
 
 function Invoke-Native([string]$exe, [string[]]$arguments) {
     # In 5.1, redirected stderr of a native program would otherwise count as a terminating error.
@@ -141,16 +144,19 @@ try {
             # Retain the handle so a recycled PID cannot target another process.
             [void]$running.Handle
             if ($running.Path -ne $exe -or $running.HasExited) { throw 'Daily process changed. Retry.' }
-            Write-Host "Restarting $exe (pid $($running.Id)) after publishing."
-            $signal = $null
-            if ([Threading.EventWaitHandle]::TryOpenExisting("Local\LiveAI.RefreshExit.$($running.Id)", [ref]$signal)) {
-                try { [void]$signal.Set() } finally { $signal.Dispose() }
-            } elseif (!$running.CloseMainWindow() -or !$running.WaitForExit(6000)) {
-                # Only older daily builds without the exit event need this fallback.
-                if (!$running.HasExited) { $running.Kill() }
+            Write-Host "Waiting up to $IdleTimeoutSeconds s until $exe (pid $($running.Id)) is idle, then restarting it."
+            $answer = Request-DailyExit $running $IdleTimeoutSeconds
+            if ($answer -eq 'busy') {
+                Write-Host 'POSTPONED: LiveAI is still busy with a reply, task, message or draft. Nothing was replaced.' -ForegroundColor Yellow
+                exit 3
             }
-            if (!$running.WaitForExit(10000)) { throw 'LiveAI did not exit. Nothing was replaced.' }
-            $restart = $true
+            if ($answer -eq 'unsupported') {
+                Write-Host 'POSTPONED: the running LiveAI is an older build that cannot tell whether it is busy. Nothing was replaced.' -ForegroundColor Yellow
+                Write-Host 'Exit it from the tray when it is idle, then run this again.' -ForegroundColor Yellow
+                exit 3
+            }
+            # The user closed it meanwhile, so it stays closed.
+            $restart = $answer -eq 'exited'
         }
     }
     if (Test-InUse $app) { throw "Daily files in use. Check permissions or exit LiveAI and retry. Nothing was replaced." }

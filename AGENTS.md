@@ -15,7 +15,9 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\refresh-daily.ps1 
 
 Use the Windows host (ok-use for Claude Desktop) with the same privileges as the daily instance. If it is running,
 notify the user before the restart. The script publishes committed HEAD first and restarts only the daily executable.
-If it was closed, leave it closed. Check the exit code and installed commit in `app\BUILD.txt`. After a restart,
+If it was closed, leave it closed. The script waits up to 5 minutes until LiveAI is idle, so give it at least 10 minutes.
+Exit code 3 means that LiveAI was busy or too old to tell: nothing was replaced. Report that and do not force it.
+Otherwise check the exit code and installed commit in `app\BUILD.txt`. After a restart,
 verify the new process path and matching log header. Report any failure separately from the Git commit.
 
 The user authorizes stopping a development LiveAI without asking, when a build or a check needs it. This covers only a

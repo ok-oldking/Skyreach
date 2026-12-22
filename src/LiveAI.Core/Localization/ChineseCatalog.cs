@@ -13,6 +13,16 @@ public static class ChineseCatalog
         ["The Claude Code reply timed out."] = "等待 Claude Code 回复超时。",
         ["Claude Code could not finish the reply."] = "Claude Code 未能完成回复。",
 
+        // Replies that were open when LiveAI closed
+        ["Continue"] = "继续",
+        ["Continue the interrupted reply"] = "继续中断的回复",
+        ["LiveAI reconnected to this reply."] = "LiveAI 已重新接上此回复。",
+        ["This reply ended while LiveAI was closed."] = "此回复在 LiveAI 关闭期间已完成。",
+        ["This reply was cut off. Continue asks Codex to check what is already done, then finish the rest."] = "此回复已中断。点击“继续”后，Codex 会先检查已完成的内容，再完成其余部分。",
+        ["Your last message did not reach Codex before LiveAI closed. Send it again if you still need it."] = "LiveAI 关闭前，您的上一条消息未送达 Codex。如仍需要，请重新发送。",
+        ["There is no interrupted reply to continue."] = "没有可继续的中断回复。",
+        ["The app that ran this was closed before it finished."] = "运行此任务的应用在完成前已关闭。",
+
         // Free mic
         ["Added to the current task…"] = "已加入当前任务…",
         ["Another app has this chat open, so LiveAI continues in a copy."] = "另一个应用打开了这个对话，LiveAI 将在副本中继续。",

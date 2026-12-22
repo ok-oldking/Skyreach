@@ -94,6 +94,8 @@ public sealed class AgentTasks : IAgentTools, IAsyncDisposable
         foreach (var other in _others) other.Allow(allowed);
     }
 
+    /// <summary>A task still runs or its result is not in LiveAI's chat yet. Chats that LiveAI only follows do not count.</summary>
+    public bool HasOpenTasks { get { lock (_gate) return _tasks.Any(t => t is { Followed: false, Reported: false }); } }
     /// <summary>LiveAI runs a task itself now, so it ends when LiveAI does.</summary>
     public bool OwnsRunningTask { get { lock (_gate) return _tasks.Any(t => t is { Ended: null, Relay.OwnsRunningTask: true }); } }
 

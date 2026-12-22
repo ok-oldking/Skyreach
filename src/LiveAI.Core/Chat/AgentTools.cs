@@ -150,7 +150,9 @@ public sealed record AgentReport(string Id, string Text)
         WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
     };
 
-    /// <summary>What the user sees of a message: only the heading of a report.</summary>
-    public static string Visible(string text) =>
-        text.EndsWith(Close, StringComparison.Ordinal) && text.IndexOf(Open, StringComparison.Ordinal) is > 0 and var at ? text[..at] : text;
+    /// <summary>What the user sees of a message: only the heading of a report or of a request to continue.</summary>
+    public static string Visible(string text) => Heading(Heading(text, Open, Close), ContinueMessage.Open, ContinueMessage.Close);
+
+    private static string Heading(string text, string open, string close) =>
+        text.EndsWith(close, StringComparison.Ordinal) && text.IndexOf(open, StringComparison.Ordinal) is > 0 and var at ? text[..at] : text;
 }

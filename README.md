@@ -144,6 +144,12 @@ Quitting LiveAI stops a task that it runs, so LiveAI asks first. Hide it to let 
 interrupted while the chat is open in Codex Desktop, Desktop pauses the chat, and LiveAI tells you to click
 **Resume** there.
 
+After a restart, LiveAI looks for the reply that was still open. If Codex Desktop is writing it or it waits in Codex's
+queue, LiveAI follows it and reads it out. If it ended meanwhile, it is in the chat. If it was cut off, press **Continue**:
+Codex first checks what is already done, then finishes the rest. LiveAI never sends such a message again by itself. For
+this it saves the IDs of the chat and the message in `open-reply.json` in its settings folder, never the text. Messages
+that still waited in LiveAI are lost when it closes.
+
 When a command in a LiveAI chat needs approval, a Codex reviewer checks its risk and allows or refuses it, so a task
 does not wait for you. It can make mistakes. Change it with **Settings → Chat → Commands that need approval**.
 **Ask me in Codex Desktop** makes LiveAI refuse such commands in tasks it runs itself. **Approve everything** gives

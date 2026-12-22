@@ -478,10 +478,12 @@
           </Grid>
           <Border Background="#194CC9F0" CornerRadius="8" Padding="10,5"
                   IsVisible="{Binding ChatNotice, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
-            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+            <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8">
               <PathIcon Data="{StaticResource IconSparkle}" Width="14" Height="14" Foreground="{StaticResource AccentBrush}" />
               <SelectableTextBlock Grid.Column="1" Text="{Binding ChatNotice}" TextWrapping="Wrap" VerticalAlignment="Center" />
-              <Button Grid.Column="2" Classes="icon" Command="{Binding DismissNoticeCommand}" ToolTip.Tip="{l:Tr 'Dismiss alert'}">
+              <Button Grid.Column="2" Classes="chip" Content="{l:Tr 'Continue'}" Command="{Binding ContinueReplyCommand}"
+                      IsVisible="{Binding CanContinue}" VerticalAlignment="Center" />
+              <Button Grid.Column="3" Classes="icon" Command="{Binding DismissNoticeCommand}" ToolTip.Tip="{l:Tr 'Dismiss alert'}">
                 <PathIcon Data="{StaticResource IconClose}" Width="12" Height="12" />
               </Button>
             </Grid>
