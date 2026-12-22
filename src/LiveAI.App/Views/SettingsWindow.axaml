@@ -268,6 +268,17 @@
                           VerticalAlignment="Center" AutomationProperties.Name="{l:Tr 'Commands that need approval'}" />
               </Grid>
             </Border>
+            <Border Classes="card">
+              <Grid ColumnDefinitions="*,Auto">
+                <StackPanel Spacing="4">
+                  <TextBlock Classes="cardTitle" Text="{l:Tr 'Claude Code tasks that need approval'}" />
+                  <TextBlock Classes="caption" TextWrapping="Wrap"
+                             Text="{l:Tr 'Tasks that LiveAI runs in Claude Code cannot ask you. As in Claude keeps the permission mode of the chat or of your latest chat in the project, and refuses what would ask. Allow everything runs any command on this PC without a check, for new and closed chats and for idle ones that are open in Claude Desktop. It applies to the next task and does not change Claude’s own settings.'}" />
+                </StackPanel>
+                <ComboBox Grid.Column="1" Width="200" Margin="12,0,0,0" ItemsSource="{Binding ClaudeApprovalChoices}" SelectedItem="{Binding ClaudeApprovals}"
+                          VerticalAlignment="Center" AutomationProperties.Name="{l:Tr 'Claude Code tasks that need approval'}" />
+              </Grid>
+            </Border>
           </StackPanel>
         </ScrollViewer>
         <ScrollViewer Classes="page">

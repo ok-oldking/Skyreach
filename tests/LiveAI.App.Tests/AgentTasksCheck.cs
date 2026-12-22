@@ -308,6 +308,53 @@ public class AgentTasksCheck(Xunit.Abstractions.ITestOutputHelper log)
     public void OnlyACheckedVersionOfClaudeDesktopTakesChats(string? program, bool takes) => Assert.Equal(takes, WindowsDesktop.ClaudeTakesChats(program));
 
     /// <summary>
+    /// Set LIVEAI_TEST_CLAUDE_PERMISSIONS to the folder of a project whose latest chat in Claude Desktop runs in Auto mode. Each chat
+    /// writes to a temporary folder outside the project, once as a new chat and once more while Desktop has it open. Desktop has
+    /// to be open. Archive the chats there afterwards.
+    /// </summary>
+    [SkippableTheory]
+    [InlineData("project")]
+    [InlineData("all")]
+    [InlineData("manual")]
+    public async Task ClaudeTasksKeepTheProjectsPermissions(string way)
+    {
+        var folder = Environment.GetEnvironmentVariable("LIVEAI_TEST_CLAUDE_PERMISSIONS") ?? "";
+        Skip.If(folder.Length == 0);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(100));
+        var desktop = new WindowsDesktop();
+        var claude = new ClaudeTasks(ClaudeSessions.Local(), ClaudeCli.Find)
+        {
+            DesktopTakesChats = () => desktop.ClaudeDesktopTakesChats, ShowInDesktop = desktop.ShowInClaudeDesktop, AllowAll = way == "all"
+        };
+        var (id, made) = (Guid.NewGuid().ToString(), Directory.CreateTempSubdirectory("liveai-permissions-"));
+        try
+        {
+            string Ask(string name) => $"LiveAI integration test. Run this one command once and nothing else: New-Item -ItemType Directory '{Path.Combine(made.FullName, name)}'. Then reply only DONE or REFUSED.";
+            var mode = await claude.ModeAsync(null, folder, timeout.Token);
+            Assert.Equal("auto", mode);
+            await using (var relay = claude.NewRelay())
+            {
+                var result = await relay.StartAsync(id, folder, $"PERMISSIONS {way} LiveAI test", way == "manual" ? "manual" : mode, Ask("new"), timeout.Token);
+                log.WriteLine($"{id} new: {result.Error} {result.Answer}");
+                Assert.Equal(way != "manual", Directory.Exists(Path.Combine(made.FullName, "new")));
+                Assert.Equal(way == "manual", result.Answer.Contains("[LiveAI: Claude Code did not run"));
+            }
+            if (way == "manual") return;
+            await Task.Delay(ClaudeTasks.ListFor, timeout.Token);
+            var session = (await claude.GetAsync(id, timeout.Token))!;
+            log.WriteLine($"Desktop says {session.Mode} adopted={session.Adopted} open={claude.Open(id)}");
+            await using (var relay = claude.NewRelay())
+            {
+                var result = await relay.SendAsync(session, "aaaa0001", Ask("again"), timeout.Token);
+                log.WriteLine($"again: {result.Error} {result.Answer}");
+                Assert.True(Directory.Exists(Path.Combine(made.FullName, "again")));
+                Assert.DoesNotContain("did not run", result.Answer);
+            }
+        }
+        finally { made.Delete(recursive: true); }
+    }
+
+    /// <summary>
     /// Set LIVEAI_TEST_CLAUDE_SIDEBAR to the folder of a project. Claude Desktop has to be open, and switches to the new chat.
     /// The chat is in Desktop's sidebar while LiveAI works in it and afterwards. Archive it in Desktop when done.
     /// </summary>

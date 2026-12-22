@@ -62,15 +62,15 @@ internal static class ClaudeCli
     }
 
     /// <summary>Do a task with the chat's own tools, settings and permissions. Whatever would need approval is refused.</summary>
-    internal static ProcessStartInfo WorkCommand(string exe, string folder, string id, string mode, string? newTitle)
+    internal static ProcessStartInfo WorkCommand(string exe, string folder, string id, string mode, string? newTitle, bool allowAll = false)
     {
         var info = Hidden(exe, folder);
         foreach (var argument in (string[])["-p", "--no-chrome", "--input-format", "stream-json", "--output-format", "stream-json",
             "--verbose", "--permission-prompts", "none", newTitle == null ? "--resume" : "--session-id", id])
             info.ArgumentList.Add(argument);
         // Nobody watches this turn, so it keeps the checks that the user turned off for turns they do watch.
-        mode = mode switch { "bypassPermissions" => "auto", "default" => "manual", _ => mode };
-        if (mode is "acceptEdits" or "auto" or "manual" or "dontAsk" or "plan")
+        mode = allowAll ? "bypassPermissions" : mode switch { "bypassPermissions" => "auto", "default" => "manual", _ => mode };
+        if (allowAll || mode is "acceptEdits" or "auto" or "manual" or "dontAsk" or "plan")
         {
             info.ArgumentList.Add("--permission-mode");
             info.ArgumentList.Add(mode);
@@ -284,6 +284,7 @@ internal static class ClaudeCli
             await writing;
             await process.WaitForExitAsync(token);
             await drain;
+            if (more != null) more.Refused = stream.Refused;
             if (!stream.Finished || process.ExitCode != 0) throw new ClaudeError(Failed);
         }
         finally
@@ -305,6 +306,8 @@ internal sealed record ClaudeOpening(string Title, Func<CancellationToken, Task>
 /// <summary>Further messages for a turn that LiveAI runs. It takes them until the answer is there.</summary>
 internal sealed class ClaudeInput
 {
+    /// <summary>The tools that Claude Code did not run because of permissions, once the turn has ended.</summary>
+    public IReadOnlyList<string> Refused { get; set; } = [];
     private readonly Channel<string> _messages = Channel.CreateUnbounded<string>();
     public bool TryAdd(string message) => _messages.Writer.TryWrite(message);
     public void Close() => _messages.Writer.TryComplete();
@@ -333,6 +336,8 @@ internal sealed class ClaudeStream(string id, Action sent, Action<string> update
     private readonly StringBuilder _text = new();
     private bool _sent;
     public bool Finished { get; private set; }
+    private readonly Dictionary<string, string> _refused = [];
+    public IReadOnlyList<string> Refused => _refused.Values.ToList();
 
     public void Accept(JsonElement row)
     {
@@ -357,6 +362,7 @@ internal sealed class ClaudeStream(string id, Action sent, Action<string> update
                 if (_text.Length > 0) update(_text.ToString());
                 break;
             case "result":
+                foreach (var refusal in row.Items("permission_denials")) _refused[refusal.Str("tool_use_id")] = refusal.Str("tool_name");
                 if (!_sent || row.Str("subtype") != "success") throw new ClaudeError(ClaudeCli.Failed);
                 var final = row.Str("result");
                 if (final.Length == 0 && _text.Length == 0) throw new ClaudeError(ClaudeCli.Failed);

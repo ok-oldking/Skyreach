@@ -46,6 +46,29 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
     internal const string NoAnswer = "Claude Code ended this without a final answer.";
     internal static TimeSpan Poll = TimeSpan.FromSeconds(1), GoneAfter = TimeSpan.FromSeconds(20), ListFor = TimeSpan.FromSeconds(5);
 
+    /// <summary>The user chose to allow everything in the tasks that LiveAI runs in Claude Code.</summary>
+    internal bool AllowAll { get; set; }
+
+    /// <summary>
+    /// The chat's own permission mode, or else that of the latest chat in the project for which the user chose one. "" leaves it to
+    /// Claude Code's settings.
+    /// </summary>
+    internal async Task<string> ModeAsync(ClaudeSession? chat, string folder, CancellationToken token)
+    {
+        if (chat != null && sessions.Mode(chat, token) is { Length: > 0 } own) return own;
+        return (await ListAsync(token)).Where(s => s.Project.Id.Equals(folder, StringComparison.OrdinalIgnoreCase))
+            .Select(s => sessions.Mode(s, token)).FirstOrDefault(m => m.Length > 0) ?? "";
+    }
+
+    /// <summary>Nobody can approve anything in a task that LiveAI runs, so its result says what is missing and how to go on.</summary>
+    internal static string RefusedNote(IReadOnlyList<string> tools, string mode) => tools.Count == 0 ? "" :
+        $"\n\n[LiveAI: Claude Code did not run {tools.Count} action(s) because of permissions: " +
+        string.Join(", ", tools.GroupBy(t => t).Select(g => $"{g.Key} ×{g.Count()}")) + ". " +
+        (mode == "auto" ? "The chat runs in Auto mode, whose check refused them or left them to the user. " : "") +
+        "This task ran in the background, so Claude shows no button to approve them. Tell the user, and how to go on: open this chat in " +
+        "Claude Desktop, ask it to continue and approve there. Or choose Allow everything for Claude Code in LiveAI's settings under " +
+        "Chat and send the task again. Do not change that setting yourself.]";
+
     /// <summary>Whether Claude Desktop can add a chat to its sidebar now, and how to ask for it.</summary>
     internal Func<bool>? DesktopTakesChats { get; init; }
     internal Func<string, bool>? ShowInDesktop { get; init; }
@@ -86,6 +109,7 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
     public async Task<ClaudeSession?> GetAsync(string id, CancellationToken token) => (await ListAsync(token)).FirstOrDefault(s => s.Id == id);
     public Task<IReadOnlyList<ChatMessage>> HistoryAsync(ClaudeSession session, CancellationToken token) =>
         Task.Run(() => ClaudeSessions.History(session, token), token);
+    internal ClaudeLive? Open(string id) => sessions.Live(id);
     public bool Busy(string id) => sessions.Busy(id) || _turns.TryGetValue(id, out var turn) && turn.CurrentCount == 0;
 
     public Relay NewRelay() => new(this);
@@ -119,9 +143,7 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
         {
             var id = Guid.NewGuid().ToString();
             Placed?.Invoke(id, "");
-            // It starts with the permissions of the project's latest chat, or the user's default.
-            var latest = (await owner.ListAsync(token)).FirstOrDefault(s => s.Project.Id.Equals(folder, StringComparison.OrdinalIgnoreCase));
-            return await StartAsync(id, folder, title, latest == null ? "" : owner.Sessions.Mode(latest, token), message, token);
+            return await StartAsync(id, folder, title, await owner.ModeAsync(null, folder, token), message, token);
         }
 
         async Task<RelayResult> IOtherRelay.RejoinAsync(OtherChat chat, string task, string place, bool ranHere, CancellationToken token) =>
@@ -163,10 +185,13 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
             await turn.WaitAsync(token);
             try
             {
+                // In Claude Desktop the chat would ask for approvals that the user turned off, or that nobody set for it.
+                var here = owner.AllowAll || owner.Sessions.Mode(session, token).Length == 0;
                 while (true)
                 {
-                    if (owner.Sessions.Live(session.Id) is not { } live)
-                        return await WorkAsync(session.Id, session.Project.Id, message, owner.Sessions.Mode(session, token), null, token);
+                    // Claude Desktop reads the chat again before its next turn. Other apps would not see what is added.
+                    if (owner.Sessions.Live(session.Id) is not { } live || here && live.Desktop && (live.Idle || live.Status.Length == 0))
+                        return await WorkAsync(session.Id, session.Project.Id, message, await owner.ModeAsync(session, session.Project.Id, token), null, token);
                     // Without an address, the chat runs in a script. It takes its next message once that has ended.
                     if (live.Pipe.Length > 0)
                     {
@@ -188,7 +213,8 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
         private async Task<RelayResult> WorkAsync(string id, string folder, string message, string mode, string? newTitle, CancellationToken token)
         {
             var (sent, answer) = (false, "");
-            var info = ClaudeCli.WorkCommand(Exe(), folder, id, mode, newTitle);
+            var info = ClaudeCli.WorkCommand(Exe(), folder, id, mode, newTitle, owner.AllowAll);
+            Log.Info($"Claude Code task mode={(owner.AllowAll ? "all" : mode.Length == 0 ? "settings" : mode)} new={newTitle != null}");
             var input = _input = new ClaudeInput();
             var opening = newTitle != null && owner.DesktopTakesChats?.Invoke() == true ? new ClaudeOpening(newTitle, stop => owner.ShowAsync(id, stop)) : null;
             _owns = true;
@@ -196,7 +222,7 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
             try
             {
                 await owner._run(info, new ChatRequest(id, message, []) { More = input, Opening = opening }, id, () => sent = true, text => answer = text, token);
-                return new(true, null, answer);
+                return new(true, null, answer + RefusedNote(input.Refused, mode));
             }
             catch (OperationCanceledException) { return new(sent, "Stopped", answer); }
             catch (Exception error) when (error is ClaudeError or IOException or JsonException or System.ComponentModel.Win32Exception)

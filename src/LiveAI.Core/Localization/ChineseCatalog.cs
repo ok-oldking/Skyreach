@@ -298,6 +298,11 @@ public static class ChineseCatalog
         ["Approve everything"] = "全部批准",
         ["Ask me in Codex Desktop"] = "在 Codex 桌面版中询问我",
         ["Codex’s reviewer checks the risk of each command and can make mistakes. Approve everything gives Codex full access: any command runs on this PC without a check. If you choose to be asked, LiveAI refuses such commands in tasks it runs itself. A chat with full access keeps it until you change it in Codex Desktop."] = "Codex 审查器会评估每条命令的风险，但可能出错。“全部批准”会给予 Codex 完全访问权限：任何命令都会不经检查直接在这台电脑上运行。如果选择询问你，由 LiveAI 自己运行的任务会拒绝此类命令。已有完全访问权限的对话会保留该权限，直到你在 Codex 桌面版中更改。",
+        ["Claude Code tasks that need approval"] = "Claude Code 任务的权限",
+        ["As in Claude"] = "与 Claude 一致",
+        ["Allow everything"] = "全部允许",
+        ["Tasks that LiveAI runs in Claude Code cannot ask you. As in Claude keeps the permission mode of the chat or of your latest chat in the project, and refuses what would ask. Allow everything runs any command on this PC without a check, for new and closed chats and for idle ones that are open in Claude Desktop. It applies to the next task and does not change Claude’s own settings."] =
+            "LiveAI 在 Claude Code 中运行的任务无法询问你。“与 Claude 一致”沿用该对话的权限模式，或该项目中你最近一个对话的权限模式，需要询问的操作会被拒绝。“全部允许”会在这台电脑上不经检查地运行任何命令，适用于新对话、已关闭的对话，以及在 Claude 桌面版中打开但空闲的对话。从下一个任务开始生效，不会更改 Claude 自己的设置。",
         ["Learn preferences"] = "自动学习偏好",
         ["LiveAI learns from repeated requests or lasting preferences you state in managed chats. Turning this off pauses learning and stops applying preferences."] =
             "在自动管理的项目中，LiveAI 会记住你反复提出的要求和明确表达的长期偏好。关闭后将暂停学习和应用偏好。",

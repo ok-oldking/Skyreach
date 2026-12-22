@@ -46,6 +46,8 @@ public sealed class AppSettings
     public bool PcControl { get; set; } = true;
     /// <summary>LiveAI's chats may read other Codex, Claude Code and Antigravity chats and send them tasks.</summary>
     public bool AgentTasks { get; set; } = true;
+    /// <summary>Permissions of the tasks that LiveAI runs in Claude Code: "claude" as in the chat or project there, or "all" without checks.</summary>
+    public string ClaudeApprovals { get; set; } = "claude";
     public string[] LearnedPreferences { get; set; } = [];
     public ReviewedPreference[] ReviewedPreferences { get; set; } = [];
     public string[] PendingPreferences { get; set; } = [];

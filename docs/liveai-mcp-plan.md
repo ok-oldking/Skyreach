@@ -110,7 +110,10 @@ dotnet test tests/LiveAI.App.Tests --environment "LIVEAI_TEST_SIDEBAR=<project f
 
 | Decision | Reason |
 |---|---|
-| A closed chat runs in `claude -p --resume` with its own permission mode. Whatever would ask is refused. | Nobody watches that process, so nobody could answer. |
+| A closed chat runs in `claude -p --resume` with its own permission mode. Whatever would ask is refused, and the result names the tools and how to go on. | Nobody watches that process, so nobody could answer. |
+| Only a mode from Claude Desktop or a terminal counts as the user's. Otherwise the project's latest chat with such a mode decides, then Claude Code's settings. | A program had started a chat with `acceptEdits`, and LiveAI kept that in a project where the user works in Auto. Desktop calls every chat it takes over "default". |
+| LiveAI also runs a chat that Desktop has open and idle, if the user allows everything or never chose a mode for it. | Desktop would ask for approval. It reads the chat again before its next turn, so nothing is lost. A terminal does not, so such a chat gets the message there. |
+| Allow everything (`bypassPermissions`) is a setting that is off by default, and no tool can change it. | Only the user may turn off the checks. |
 | A new chat is saved with `/rename`, opened in Claude Desktop with `claude://resume?session=<id>`, and only then gets its task. | Desktop does not list chats that a program started, and it refuses to take one that is busy. `/rename` saves the chat without asking a model. The same process then does the task, so nothing else writes to the chat. |
 | That link is used only while a Desktop of version 19.39161 or later runs, once more after the task if the chat is still missing, and never for existing chats. | It would start a closed Desktop, and it brings back a chat that the user archived. |
 | An open chat gets the message through `SendMessage` from a small helper session. | A second process on the same transcript would not be seen by the open one. |
@@ -124,6 +127,9 @@ This check needs an open Claude Desktop, which switches to the new chat. Archive
 ```powershell
 dotnet test tests/LiveAI.App.Tests --environment "LIVEAI_TEST_CLAUDE_SIDEBAR=<project folder>" --filter "FullyQualifiedName~SidebarOfClaudeDesktop"
 ```
+
+`LIVEAI_TEST_CLAUDE_PERMISSIONS=<project folder>` with the filter `FullyQualifiedName~ClaudeTasksKeep` checks the permissions of new and
+continued chats. One of its three cases runs a task without permission checks.
 
 `AntigravityTasks` handles Antigravity:
 

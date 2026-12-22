@@ -104,6 +104,7 @@ public sealed class AppHost : IAsyncDisposable
             codex.Desktop = Settings.PcControl ? Platform.Control : null;
             codex.Agents = Settings.AgentTasks ? Agents : null;
             Agents.Allow(Settings.AgentTasks);
+            Agents.AllowAllInClaude(Settings.ClaudeApprovals == "all");
         }
         try
         {

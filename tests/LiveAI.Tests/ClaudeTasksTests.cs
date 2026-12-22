@@ -112,6 +112,94 @@ public sealed class ClaudeTasksTests : IDisposable
         Assert.Single(_runs);
     }
 
+    /// <summary>A chat as Claude Desktop records it. Rows with the entrypoint sdk-cli come from a program.</summary>
+    private string DesktopChat(string mode, bool adopted, params (string Entrypoint, string Mode)[] rows)
+    {
+        var id = Guid.NewGuid().ToString();
+        var folder = Directory.CreateDirectory(Path.Combine(DesktopRoot, "account", "org")).FullName;
+        if (mode.Length > 0) File.WriteAllText(Path.Combine(folder, $"local_{id}.json"),
+            JsonSerializer.Serialize(new { cliSessionId = id, cwd = _folder, title = "Chat", permissionMode = mode, fromCliTranscript = adopted }));
+        File.WriteAllLines(Path.Combine(Path.GetDirectoryName(_file)!, id + ".jsonl"), rows.Select((row, i) => JsonSerializer.Serialize(new
+        {
+            type = "user", uuid = "u" + i, sessionId = id, cwd = _folder, entrypoint = row.Entrypoint, permissionMode = row.Mode, message = new { role = "user", content = "Go" }
+        })).Prepend(JsonSerializer.Serialize(new { type = "custom-title", customTitle = "Chat", sessionId = id })));
+        return id;
+    }
+
+    [Theory]
+    [InlineData("auto", false, "claude-desktop", "default", "auto")]
+    [InlineData("default", false, "claude-desktop", "auto", "manual")]       // The user chose Manual.
+    [InlineData("default", true, "sdk-cli", "acceptEdits", "acceptEdits*")]  // Nobody chose: as in the project's latest chat.
+    [InlineData("", false, "sdk-cli", "dontAsk", "acceptEdits*")]
+    [InlineData("default", true, "claude-desktop", "default", "manual")]     // The user went on in Manual.
+    [InlineData("auto", true, "sdk-cli", "default", "auto")]                 // The user changed it in Desktop.
+    [InlineData("", false, "cli", "plan", "plan")]                          // In a terminal.
+    [InlineData("bypassPermissions", false, "claude-desktop", "bypassPermissions", "auto")]
+    public async Task AChatKeepsTheModeThatTheUserChose(string desktop, bool adopted, string entrypoint, string sent, string expected)
+    {
+        var chat = DesktopChat(desktop, adopted, (entrypoint, sent));
+        await using var tasks = Tasks();
+        await Call(tasks, "send_task", new { chat, message = "修复测试" });
+        await Until(() => _runs.Count == 1);
+        Assert.Contains("--permission-mode " + expected.TrimEnd('*'), string.Join(' ', _runs[0].Info.ArgumentList));
+        _answer.SetResult("Done.");
+    }
+
+    [Fact]
+    public async Task ANewChatIgnoresModesThatOnlyAProgramUsed()
+    {
+        File.SetLastWriteTimeUtc(_file, DateTime.UtcNow.AddMinutes(-5)); // acceptEdits, chosen in Desktop.
+        DesktopChat("default", true, ("sdk-cli", "default"));
+        await using var tasks = Tasks();
+        await Call(tasks, "send_task", new { project = _folder, message = "修复测试" });
+        await Until(() => _runs.Count == 1);
+        Assert.Contains("--permission-mode acceptEdits", string.Join(' ', _runs[0].Info.ArgumentList));
+        _answer.SetResult("Done.");
+    }
+
+    [Theory]
+    [InlineData(true, false, "idle", "claude-desktop", true)]
+    [InlineData(true, true, "idle", "claude-desktop", true)]
+    [InlineData(true, false, "idle", "cli", false)]           // A terminal would not see what is added.
+    [InlineData(true, false, "busy", "claude-desktop", false)]
+    [InlineData(false, false, "idle", "claude-desktop", false)]
+    [InlineData(false, true, "idle", "claude-desktop", true)] // Desktop would ask, though nobody set that for this chat.
+    public async Task AnIdleChatInDesktopDoesNotAskWhatTheUserAllowed(bool allowAll, bool adopted, string status, string app, bool runsHere)
+    {
+        var chat = adopted ? DesktopChat("default", true, ("sdk-cli", "default")) : ChatId;
+        File.WriteAllText(Path.Combine(_config, "sessions", "1.json"), JsonSerializer.Serialize(new
+        {
+            pid = Environment.ProcessId, sessionId = chat, status, entrypoint = app, messagingSocketPath = "pipe", startedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+        }));
+        await using var tasks = Tasks();
+        tasks.AllowAllInClaude(allowAll);
+        await Call(tasks, "send_task", new { chat, message = "修复测试" });
+        await Until(() => _runs.Count + _delivered.Count == 1);
+        Assert.Equal(runsHere, _runs.Count == 1);
+        if (runsHere) Assert.Contains("--permission-mode " + (allowAll ? "bypassPermissions" : "acceptEdits"), string.Join(' ', _runs[0].Info.ArgumentList));
+        _answer.TrySetResult("Done.");
+    }
+
+    [Fact]
+    public async Task AResultTellsWhatWasNotAllowedAndHowToGoOn()
+    {
+        var stream = new ClaudeStream(ChatId, () => { }, _ => { }, joins: true);
+        object denied = new { tool_name = "PowerShell", tool_use_id = "a" };
+        foreach (var refused in new[] { new[] { denied }, [denied, new { tool_name = "PowerShell", tool_use_id = "b" }] })
+            stream.Accept(JsonSerializer.SerializeToElement(new { type = "result", subtype = "success", session_id = ChatId, result = "Half", permission_denials = refused }));
+        Assert.Equal(["PowerShell", "PowerShell"], stream.Refused);
+        await using var tasks = Tasks();
+        await Call(tasks, "send_task", new { chat = ChatId, message = "修复测试" });
+        await Until(() => _runs.Count == 1);
+        _runs[0].Request.More!.Refused = stream.Refused;
+        _answer.SetResult("Half.");
+        var report = (await ReportAsync(tasks)).Text;
+        Assert.Contains("did not run 2 action(s)", report);
+        Assert.Contains("Claude Desktop", report);
+        Assert.Equal("", ClaudeTasks.RefusedNote([], "auto"));
+        Assert.Contains("Auto mode", ClaudeTasks.RefusedNote(["Bash"], "auto"));
+    }
+
     [Fact]
     public async Task AnExistingChatIsNotShownAgain()
     {

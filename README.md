@@ -358,6 +358,12 @@ unless you name another folder.
 - **New Claude Code chats appear in the sidebar of Claude Desktop**, under their project, while LiveAI works in them and
   afterwards, and you can go on there. Claude Desktop switches to the new chat but does not come to the front. If it is closed
   or older than version 19.39161 during the whole task, the chat is not added. Continue it through LiveAI or with `claude --resume`.
+- **Permissions in Claude Code.** A chat keeps the permission mode you chose for it in Claude. A new chat, and one that only
+  programs have used, gets the mode of your latest chat in the project. Nobody can approve anything in a task that LiveAI runs, so
+  what would ask is refused, and the result says so. To go on, open the chat in Claude Desktop, ask it to continue and approve
+  there. Or choose **Allow everything** under **Settings → Chat → Claude Code tasks that need approval**. LiveAI then runs new, closed and
+  idle chats without any check. A chat that is working or open in a terminal keeps its own mode. Claude Desktop may show **Manual**
+  for a chat that LiveAI started: that applies to what you send there yourself.
 - Codex reads the titles and recent messages of your other chats for this, also those of Claude Code. A result from another chat can never send a
   further task by itself.
 - Quitting LiveAI ends the tasks it runs itself, and it warns you first. Tasks in Codex Desktop, in Antigravity or in a

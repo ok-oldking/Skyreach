@@ -76,6 +76,8 @@ public sealed partial class SettingsViewModel : ObservableObject
         [new("", T("Follow Windows")), new("en", "English"), new("zh", "简体中文")];
     public IReadOnlyList<Choice> CloseActions { get; } =
         [new("ask", T("Ask every time")), new("hide", T("Hide to tray")), new("quit", T("Quit LiveAI"))];
+    public IReadOnlyList<Choice> ClaudeApprovalChoices { get; } =
+        [new("claude", T("As in Claude")), new("all", T("Allow everything"))];
     public IReadOnlyList<Choice> ApprovalChoices { get; } =
         [new("review", T("Let Codex review them")), new("all", T("Approve everything")), new("ask", T("Ask me in Codex Desktop"))];
     public IReadOnlyList<Choice> PetIdleModes { get; } =
@@ -157,6 +159,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         _loading = true;
         Language = Languages.FirstOrDefault(l => l.Value == S.Language) ?? Languages[0];
+        ClaudeApprovals = ClaudeApprovalChoices.FirstOrDefault(c => c.Value == S.ClaudeApprovals) ?? ClaudeApprovalChoices[0];
         Approvals = ApprovalChoices.FirstOrDefault(c => c.Value == S.Approvals) ?? ApprovalChoices[0];
         PcControl = S.PcControl;
         AgentTasks = S.AgentTasks;
@@ -402,6 +405,14 @@ public sealed partial class SettingsViewModel : ObservableObject
     }
 
     [ObservableProperty] private bool _pcControl;
+    [ObservableProperty] private Choice? _claudeApprovals;
+    partial void OnClaudeApprovalsChanged(Choice? value)
+    {
+        if (_loading || value is null) return;
+        Save(s => s.ClaudeApprovals = value.Value);
+        _host.RefreshChatSettings();
+    }
+
     partial void OnPcControlChanged(bool value)
     {
         if (_loading) return;
