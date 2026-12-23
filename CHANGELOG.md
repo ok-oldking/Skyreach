@@ -6,7 +6,7 @@ release needs a `## vX.Y.Z` heading here before it is tagged.
 ## Unreleased
 
 - Paste pictures, files, folders and long texts into the message box with Ctrl+V. They appear above the box, where you can remove them, and
-  reach both Codex and Claude Code. LiveAI tells you when something cannot be attached, and when the agent only gets it as a file, such as
+  reach Codex, Claude Code and Antigravity. LiveAI tells you when something cannot be attached, and when the agent only gets it as a file, such as
   audio, video or HEIC pictures.
 - Shift+Enter starts a new line in the message box, which grows with your text.
 - Messages you sent are easier to read: pictures, files and pasted texts have their own places, and a long message is folded.
@@ -20,6 +20,8 @@ release needs a `## vX.Y.Z` heading here before it is tagged.
   approvals, with your normal rights, and gets LiveAI's tools: PC control, automatic screenshots, watching a window and work in other
   chats. Each agent keeps its own chat and model. Claude Code takes no recordings, so voice input needs a downloaded speech model, and
   a Windows voice stands in for Codex Read Aloud.
+- LiveAI's own chat can also run on the Antigravity CLI (`agy`). Its Gemini models hear your recording directly, as Codex does, and it gets
+  the same LiveAI tools. A Windows voice stands in for Codex Read Aloud.
 - LiveAI now works only through the command line versions of Codex, Claude Code and Antigravity. It needs the Codex CLI
   0.179.0 or later. LiveAI runs the newer one of the CLI that you installed and the one inside Codex Desktop. The desktop apps
   are no longer controlled.

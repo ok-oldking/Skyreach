@@ -56,6 +56,13 @@ public sealed class CodexMcpHost(Func<string, JsonElement, CancellationToken, Ta
     }
     private volatile string? _processKey;
 
+    /// <summary>
+    /// Let a process that outlives a turn, such as "agy acp", connect and list the tools at any time. It can call them only from
+    /// <see cref="Bind"/> with this key until the next one.
+    /// </summary>
+    internal string AdmitSession() => _sessionKey = NewKey();
+    private volatile string? _sessionKey;
+
     /// <summary>Set while the user lets this chat control the PC. Clearing it also ends the call in progress.</summary>
     internal IDesktopControl? Desktop
     {
@@ -197,8 +204,8 @@ public sealed class CodexMcpHost(Func<string, JsonElement, CancellationToken, Ta
         if (request.Path != "/mcp" || request.Host.Value != $"127.0.0.1:{context.Connection.LocalPort}" ||
             request.Headers.ContainsKey("Origin")) { response.StatusCode = 403; return; }
         var authorization = request.Headers.Authorization.ToString();
-        var processKey = _processKey;
-        var fromProcess = processKey != null && authorization == "Bearer " + processKey;
+        var key = authorization.StartsWith("Bearer ", StringComparison.Ordinal) ? authorization["Bearer ".Length..] : "";
+        var fromProcess = key.Length > 0 && (key == _processKey || key == _sessionKey);
         if (Expiry.IsCancellationRequested || !fromProcess && authorization != "Bearer " + _key)
         { response.StatusCode = 401; return; }
         if (request.Method != "POST") { response.StatusCode = 405; return; }
@@ -238,7 +245,7 @@ public sealed class CodexMcpHost(Func<string, JsonElement, CancellationToken, Ta
                     name = t.Key, description = t.Value.Description,
                     inputSchema = new { type = "object", properties = t.Value.Properties, required = t.Value.Required, additionalProperties = false }
                 })) },
-                "tools/call" => await InvokeAsync(args, fromProcess ? processKey! : args.Prop("_meta").Str("threadId"), limit.Token),
+                "tools/call" => await InvokeAsync(args, fromProcess ? key : args.Prop("_meta").Str("threadId"), limit.Token),
                 _ => null
             };
             limit.Token.ThrowIfCancellationRequested();

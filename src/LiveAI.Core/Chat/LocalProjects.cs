@@ -25,6 +25,9 @@ public static class LocalProjects
     /// <summary>LiveAI's folder for providers that need no folder of their own, such as Claude Code.</summary>
     internal static string DefaultFolder => Path.Combine(Root, "LiveAI");
 
+    /// <summary>Antigravity gets its own, because it also reads instruction files that LiveAI writes for others.</summary>
+    internal static string AntigravityFolder => Path.Combine(Root, "LiveAI - Antigravity");
+
     internal static string Fingerprint(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
 
     internal static bool IsManaged(ChatProject project)

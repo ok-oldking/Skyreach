@@ -6,13 +6,13 @@ namespace LiveAI.Tests;
 public sealed class ChatProviderTests
 {
     [Fact]
-    public void CodexAndClaudeCodeAreOfferedAsTheMainChat()
+    public void CodexClaudeCodeAndAntigravityAreOfferedAsTheMainChat()
     {
-        // Antigravity takes tasks from LiveAI. That does not make it a main chat.
-        Assert.Equal([ChatProviders.Codex, ChatProviders.ClaudeCode], ChatProviders.All);
+        Assert.Equal([ChatProviders.Codex, ChatProviders.ClaudeCode, ChatProviders.Antigravity], ChatProviders.All);
         Assert.Same(ChatProviders.Codex, ChatProviders.Default);
         Assert.Same(ChatProviders.ClaudeCode, ChatProviders.Find(ClaudeCodeBackend.Id));
-        Assert.Null(ChatProviders.Find("antigravity"));
+        Assert.Same(ChatProviders.Antigravity, ChatProviders.Find("antigravity"));
+        Assert.Null(ChatProviders.Find("unknown"));
         Assert.Null(ChatProviders.Find(null));
     }
 
@@ -25,9 +25,14 @@ public sealed class ChatProviderTests
         Assert.Null(ChatProviders.ClaudeCode.SavedModel!(settings));
         ChatProviders.ClaudeCode.SaveChat(settings, "session");
         ChatProviders.ClaudeCode.SaveModel!(settings, new("", "low"));
+        Assert.Null(ChatProviders.Antigravity.SavedModel!(settings));
+        ChatProviders.Antigravity.SaveChat(settings, "conversation");
+        ChatProviders.Antigravity.SaveModel!(settings, new("tier:economy", ""));
         settings.DefaultProvider = ClaudeCodeBackend.Id;
         settings.Normalize();
         Assert.Equal(ClaudeCodeBackend.Id, settings.DefaultProvider);
+        Assert.Equal("conversation", ChatProviders.Antigravity.SavedChat(settings));
+        Assert.Equal(new ModelChoice("tier:economy", ""), ChatProviders.Antigravity.SavedModel!(settings));
         Assert.Equal(("thread", "session"), (ChatProviders.Codex.SavedChat(settings), ChatProviders.ClaudeCode.SavedChat(settings)));
         Assert.Equal(new ModelChoice("tier:flagship", "high"), ChatProviders.Codex.SavedModel!(settings));
         Assert.Equal(new ModelChoice("", "low"), ChatProviders.ClaudeCode.SavedModel!(settings));
@@ -77,6 +82,17 @@ public sealed class ChatProviderTests
         Assert.False(chat is IAudioChat or ICodexVoiceChat);
         Assert.NotEqual(LocalProjects.CodexFolder, claude.LiveAIProject().Id);
         Assert.True(LocalProjects.IsManaged(claude.LiveAIProject()));
+    }
+
+    [Fact]
+    public async Task AntigravityAlsoHearsRecordings()
+    {
+        await using var chat = ChatProviders.Antigravity.CreateChat(new SettingsStore(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".json")));
+        Assert.True(chat is IModelChoiceChat and ISteeringChat and IRecoveringChat and IAudioChat and IEarlySpeechChat and IToolChat and IProactiveChat and IReviewedToolsChat);
+        // It makes no sound, and Codex can only read its own chats aloud.
+        Assert.False(chat is ICodexVoiceChat);
+        Assert.DoesNotContain(chat.LiveAIProject().Id, new[] { LocalProjects.CodexFolder, LocalProjects.DefaultFolder });
+        Assert.True(LocalProjects.IsManaged(chat.LiveAIProject()));
     }
 
     [Fact]

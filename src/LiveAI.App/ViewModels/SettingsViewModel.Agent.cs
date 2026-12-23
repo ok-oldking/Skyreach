@@ -20,12 +20,14 @@ public sealed partial class SettingsViewModel
     public bool TranscribesHere => !_host.UsesDirectAudio;
     public bool HasCodexVoice => _host.Chat is ICodexVoiceChat;
 
-    public string ConnectionHelp => _host.Provider == ChatProviders.ClaudeCode
-        ? T("LiveAI works through the Claude Code command line. Install or update it and sign in with “claude auth login”, then reconnect.")
+    public string ConnectionHelp => _host.Provider == ChatProviders.Antigravity
+        ? T("LiveAI works through the Antigravity command line program (agy). Install or update it and sign in with “agy login”, then reconnect.")
+        : _host.Provider == ChatProviders.ClaudeCode ? T("LiveAI works through the Claude Code command line. Install or update it and sign in with “claude auth login”, then reconnect.")
         : T("LiveAI works through the Codex CLI, your own or the one in Codex Desktop, whichever is newer. Install or update one of them and sign in, then reconnect.");
 
-    public string ChatModelHelp => _host.Provider == ChatProviders.ClaudeCode
-        ? T("This is the Claude Code that answers you in LiveAI. The model menu of the overlay changes the same choice. It applies to your next message, in new and open chats. A reply that is running keeps its model, also for what you add to it. With Default, Claude Code’s own settings decide. If Claude Code does not offer your choice, LiveAI sends nothing and tells you.")
+    public string ChatModelHelp => _host.Provider == ChatProviders.Antigravity
+        ? T("This is the Antigravity that answers you in LiveAI. The model menu of the overlay changes the same choice. It applies to your next message, in new and open chats. A reply that is running keeps its model, also for what you add to it. With Default, Antigravity’s own settings decide. Only its Gemini models hear recordings. If Antigravity does not offer your choice, LiveAI sends nothing and tells you.")
+        : _host.Provider == ChatProviders.ClaudeCode ? T("This is the Claude Code that answers you in LiveAI. The model menu of the overlay changes the same choice. It applies to your next message, in new and open chats. A reply that is running keeps its model, also for what you add to it. With Default, Claude Code’s own settings decide. If Claude Code does not offer your choice, LiveAI sends nothing and tells you.")
         : T("This is the Codex that answers you in LiveAI. The model menu of the overlay changes the same choice. It applies to your next message, in new and open chats. A reply that is running keeps its model, also for what you add to it. With Default, an open chat stays on its model and Codex’s settings decide for new ones, unless you never chose a model here. Then a new chat goes on with the model of the chat before it. If Codex does not offer your choice, LiveAI sends nothing and tells you.");
 
     partial void OnChatAgentChanged(Choice? value)

@@ -20,6 +20,10 @@ internal interface IAcp : IAsyncDisposable
     event Action<JsonElement>? Updated;
     /// <summary>Antigravity wanted an approval for this, and nobody is there to give one.</summary>
     event Action<string>? Refused;
+    /// <summary>It accepts recordings. Whether the model hears them is another question.</summary>
+    bool TakesAudio => true;
+    /// <summary>The process is gone.</summary>
+    bool HasEnded => false;
 }
 
 /// <summary>Antigravity's command line program, which speaks the Agent Client Protocol.</summary>
@@ -38,6 +42,9 @@ internal sealed class AntigravityCli : IAcp
 
     /// <summary>Only this process works without approvals. What the user's rules forbid stays forbidden.</summary>
     internal static ProcessStartInfo Command(string exe, string folder) => CliProcess.Command(exe, folder, "acp", "--dangerously-skip-permissions");
+
+    /// <summary>Everything it saves goes to a folder of its own, without the user's settings, servers and rules. It asks before it acts, and LiveAI says no.</summary>
+    internal static ProcessStartInfo PrivateCommand(string exe, string folder, string data) => CliProcess.Command(exe, folder, "acp", "--gemini-dir", data);
 
     public static async Task<AgentModels> ModelsAsync(CancellationToken token)
     {
@@ -59,6 +66,8 @@ internal sealed class AntigravityCli : IAcp
     private volatile bool _over;
     public event Action<JsonElement>? Updated;
     public event Action<string>? Refused;
+    public bool TakesAudio { get; private set; }
+    public bool HasEnded => _over;
 
     private AntigravityCli(CliProcess process)
     {
@@ -68,11 +77,13 @@ internal sealed class AntigravityCli : IAcp
         _reader = Task.Run(ReadAsync);
     }
 
-    public static async Task<IAcp> StartAsync(string folder, CancellationToken token)
+    public static Task<IAcp> StartAsync(string folder, CancellationToken token) =>
+        StartAsync(Command(Find() ?? throw new AgentError(Missing), folder), token);
+
+    public static async Task<IAcp> StartAsync(ProcessStartInfo command, CancellationToken token)
     {
-        var exe = Find() ?? throw new AgentError(Missing);
         AntigravityCli agent;
-        try { agent = new(CliProcess.Start(Command(exe, folder))); }
+        try { agent = new(CliProcess.Start(command)); }
         catch (System.ComponentModel.Win32Exception error) { throw new AgentError(error.Message == CliProcess.KeepsRights ? error.Message : TooOld); }
         try
         {
@@ -84,6 +95,7 @@ internal sealed class AntigravityCli : IAcp
                 clientCapabilities = new { fs = new { readTextFile = false, writeTextFile = false }, terminal = false }
             }, limit.Token);
             if (about.Num("protocolVersion") != 1 || about.Prop("agentCapabilities").Prop("sessionCapabilities").Prop("resume").ValueKind != JsonValueKind.Object) throw new AgentError(TooOld);
+            agent.TakesAudio = about.Prop("agentCapabilities").Prop("promptCapabilities").Bool("audio");
             return agent;
         }
         catch (Exception error)

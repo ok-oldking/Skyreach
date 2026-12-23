@@ -1,7 +1,7 @@
 # Providers of the main chat
 
-LiveAI's main chat runs on one provider at a time. The user picks Codex (the default) or Claude Code from `ChatProviders.All`
-under **Settings → Chat**. Giving tasks to Claude Code and Antigravity is separate: it goes through `AgentTasks` and `IOtherAgent`, and does not make an app a provider here.
+LiveAI's main chat runs on one provider at a time. The user picks Codex (the default), Claude Code or Antigravity from `ChatProviders.All`
+under **Settings → Chat**. Giving tasks to Claude Code and Antigravity is separate: it goes through `AgentTasks` and `IOtherAgent`.
 
 ## How the parts fit
 
@@ -49,6 +49,32 @@ local paths needs another way to get files.
 - A message that joins a running reply goes to the input of the same process.
 - `ClaudeObserver` checks a watched window in a separate process without tools or a saved chat.
 
+## Antigravity
+
+`AntigravityBackend` has every interface above except `ICodexVoiceChat`. It speaks the Agent Client Protocol with `agy acp`, through the
+same `AntigravityCli` as the tasks. What follows was found out with version 1.6.3.
+
+- One process stays ready for the open chat, because the first request takes three seconds. `session/resume` in the same process applies
+  new instructions at once. LiveAI starts a new process when the set of tools changes, or when the chat has a step that this process did not
+  make, because it never reads a chat again.
+- Now and then the first request of a new process hangs while it signs in to Google. Nothing was sent by then, so LiveAI starts another
+  process after 15 seconds.
+- `CodexMcpHost.AdmitSession` gives the process one key. It can connect at any time, but calls work only between `Bind(key)` and the next
+  `Bind`. A new key in the same process would show the model a second server, `liveai_<hash>`.
+- `_meta.antigravity.eagerMcpServers` offers LiveAI's tools as `mcp_liveai_<tool>`. Without it, the model reads a schema file before its first
+  call of each tool.
+- A new process does not remember the model of a chat, so LiveAI sets the chosen one again.
+- Recordings are `audio` parts. `VoiceMessage.WithoutEmptyEnd` removes the empty last page of LiveAI's Ogg files, which Gemini rejects. A
+  rejected recording stays in the chat and makes every later request fail. Only `gemini` models hear. The others answer without a warning.
+- Errors such as a used-up quota can arrive as a message that starts with ⚠, in a result without `usage`.
+- A second `session/prompt` joins the running turn. Antigravity answers the first request at once and the newest one at the end.
+- `session/load` repeats a chat without recordings, pictures and message IDs. `AntigravityTranscript.Mark` ends each message with a tag that
+  has them. The model is told to ignore it.
+- `AntigravityStore` reads the undocumented database for the list of chats and whether another program is busy in one.
+- `AntigravityObserver` gives the process a temporary `--gemini-dir`, because every conversation is saved. It gets no permissions, and a look
+  that wants to use a tool is ended.
+- There is no audio output. `/voice` exists only in the terminal interface.
+
 ## Adding a provider
 
 1. Implement `ILocalChatBackend`. Add a feature interface only when it really works, including how it ends when the user takes a permission away.
@@ -61,6 +87,4 @@ local paths needs another way to get files.
 
 - `AgentTasks` starts and follows Codex tasks through `CodexAppServerBackend`, not through `IOtherAgent`. Side chats, `find_chats` and
   `create_project` need Codex, whichever agent runs the main chat.
-- `CodexMcpHost` and `CodexPresentation` serve both agents and keep their old names.
-
-Antigravity has no main chat backend, only `AntigravityTasks` for tasks.
+- `CodexMcpHost` and `CodexPresentation` serve all agents and keep their old names.

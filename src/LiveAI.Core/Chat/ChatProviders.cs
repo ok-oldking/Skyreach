@@ -1,3 +1,4 @@
+using LiveAI.Core.Chat.Antigravity;
 using LiveAI.Core.Configuration;
 
 namespace LiveAI.Core.Chat;
@@ -32,7 +33,7 @@ public sealed record ChatProvider(string Id)
 
 /// <summary>
 /// The providers a user can really use for the main chat. Being able to give an app tasks (<see cref="IOtherAgent"/>) is not
-/// enough: Antigravity is missing here because it has no backend for the main chat.
+/// enough. It also needs a backend for the main chat.
 /// </summary>
 public static class ChatProviders
 {
@@ -67,8 +68,23 @@ public static class ChatProviders
         SaveModel = (settings, choice) => (settings.ClaudeChatModel, settings.ClaudeChatEffort) = (choice.Model, choice.Effort)
     };
 
+    public static ChatProvider Antigravity { get; } = new(AntigravityBackend.Id)
+    {
+        Name = AntigravityBackend.Name,
+        App = AntigravityStore.App,
+        CreateChat = store => new AntigravityBackend
+        {
+            RestoreChat = store.Settings.AntigravityChat, RecoveryFile = Path.Combine(AppPaths.ConfigDirectory, "antigravity-open-reply.json")
+        },
+        CreateWorkspace = store => new AntigravityWorkspace(store),
+        SavedChat = settings => settings.AntigravityChat,
+        SaveChat = (settings, chat) => settings.AntigravityChat = chat,
+        SavedModel = settings => settings.AntigravityChatModel is { } model ? new(model, settings.AntigravityChatEffort) : null,
+        SaveModel = (settings, choice) => (settings.AntigravityChatModel, settings.AntigravityChatEffort) = (choice.Model, choice.Effort)
+    };
+
     public static ChatProvider Default => Codex;
-    public static IReadOnlyList<ChatProvider> All { get; } = [Codex, ClaudeCode];
+    public static IReadOnlyList<ChatProvider> All { get; } = [Codex, ClaudeCode, Antigravity];
     /// <summary>Null for a provider that this version does not offer.</summary>
     public static ChatProvider? Find(string? id) => All.FirstOrDefault(p => p.Id == id);
 }

@@ -64,6 +64,9 @@ public sealed class AppSettings
     /// <summary>The same for the main chat with Claude Code.</summary>
     public string? ClaudeChatModel { get; set; }
     public string ClaudeChatEffort { get; set; } = "";
+    /// <summary>The same for the main chat with Antigravity.</summary>
+    public string? AntigravityChatModel { get; set; }
+    public string AntigravityChatEffort { get; set; } = "";
     /// <summary>
     /// The model and thinking level of tasks in each app. "" leaves them to the app. A model is "tier:flagship", "tier:balanced" or "tier:economy",
     /// which follow new versions, or the ID of one that stays.
@@ -87,6 +90,8 @@ public sealed class AppSettings
     public string CodexChat { get; set; } = "";
     /// <summary>The same for Claude Code (session ID).</summary>
     public string ClaudeChat { get; set; } = "";
+    /// <summary>The same for Antigravity (conversation ID).</summary>
+    public string AntigravityChat { get; set; } = "";
 
     public bool SetupCompleted { get; set; }
 
@@ -171,6 +176,9 @@ public sealed class AppSettings
         ClaudeChat ??= "";
         (ClaudeChatModel, ClaudeChatEffort) = (ClaudeChatModel?.Trim(), ClaudeChatEffort?.Trim() ?? "");
         if (ClaudeChatEffort.Length > 0) ClaudeChatModel ??= "";
+        AntigravityChat ??= "";
+        (AntigravityChatModel, AntigravityChatEffort) = (AntigravityChatModel?.Trim(), AntigravityChatEffort?.Trim() ?? "");
+        if (AntigravityChatEffort.Length > 0) AntigravityChatModel ??= "";
         (CodexTaskModel, CodexTaskEffort) = (CodexTaskModel?.Trim() ?? "", CodexTaskEffort?.Trim() ?? "");
         (ClaudeTaskModel, ClaudeTaskEffort) = (ClaudeTaskModel?.Trim() ?? "", ClaudeTaskEffort?.Trim() ?? "");
         (AntigravityTaskModel, AntigravityTaskEffort) = (AntigravityTaskModel?.Trim() ?? "", AntigravityTaskEffort?.Trim() ?? "");

@@ -1,5 +1,6 @@
 using LiveAI.App.ViewModels;
 using LiveAI.Core.Chat;
+using LiveAI.Core.Chat.Antigravity;
 using LiveAI.Core.Localization;
 using Avalonia.Controls;
 using Avalonia.Threading;
@@ -78,8 +79,8 @@ public partial class CompanionOverlayTests
     {
         host.Store.Update(s =>
         {
-            (s.CodexChat, s.ClaudeChat) = ("codex-chat", "claude-chat");
-            (s.CodexChatModel, s.ClaudeChatModel) = ("tier:flagship", "tier:economy");
+            (s.CodexChat, s.ClaudeChat, s.AntigravityChat) = ("codex-chat", "claude-chat", "agy-chat");
+            (s.CodexChatModel, s.ClaudeChatModel, s.AntigravityChatModel) = ("tier:flagship", "tier:economy", "tier:balanced");
             s.PlayingBackend = "codex";
             s.SttBackend = "codex";
         });
@@ -122,6 +123,21 @@ public partial class CompanionOverlayTests
             Localizer.Instance.SetLanguage("zh");
             Assert.Contains("允许 Claude Code 控制这台电脑", Texts("chat"));
             Localizer.Instance.SetLanguage("en");
+
+            settings.ChatAgent = settings.ChatAgents.Single(a => a.Value == AntigravityBackend.Id);
+            Assert.IsType<AntigravityBackend>(host.Chat);
+            Assert.Equal(("tier:balanced", "agy-chat", AntigravityBackend.Id), (host.ChatModel.Model, host.SavedChat, host.Settings.DefaultProvider));
+            // It hears recordings like Codex, but does not speak.
+            Assert.True(host.UsesDirectAudio && settings.AgentTakesAudio);
+            Assert.False(vm.IsCodex || host.PlayingBackend == "codex");
+            Assert.True(vm.CanWatch && vm.HasCompanion && vm.HasAutoScreenshots);
+            recording = Texts("recording");
+            Assert.Contains("Direct audio to Antigravity (default)", recording);
+            Assert.Contains(recording, t => t.StartsWith("Sends Ogg Opus to an audio-capable Antigravity model."));
+            Assert.DoesNotContain(recording, t => t.Contains("Codex"));
+            Assert.Contains(Texts("chat"), t => t.Contains("agy login"));
+            Assert.Contains("Let Antigravity control this PC", Texts("chat"));
+            Assert.DoesNotContain("Codex Read Aloud", Texts("reading"));
 
             settings.ChatAgent = settings.ChatAgents.Single(a => a.Value == CodexAppServerBackend.Id);
             Assert.IsType<CodexAppServerBackend>(host.Chat);

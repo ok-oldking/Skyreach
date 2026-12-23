@@ -1,6 +1,6 @@
 # LiveAI
 
-Ask Codex or Claude Code a question, share your screen or get help without leaving your game.
+Ask Codex, Claude Code or Antigravity a question, share your screen or get help without leaving your game.
 Hold a key, speak and release, or just speak with free mic. LiveAI sends your words, keeps pictures of
 your screen for Codex to look at when it needs them, shows the reply in a small overlay and can read it aloud.
 
@@ -30,7 +30,7 @@ If you stop a reply, **Continue** asks for the rest of it.
 ### Paste pictures, files and text
 
 Press **Ctrl+V** in the message box. What you pasted appears above the box, and its **×** removes it again. Send it with a question or
-alone. This works the same with Codex and Claude Code as LiveAI's own chat:
+alone. This works the same with Codex, Claude Code and Antigravity as LiveAI's own chat:
 
 | What you copied | What the agent gets |
 | --- | --- |
@@ -56,7 +56,7 @@ such as an attachment inside a mail program, or when an app copied something in 
 **Direct audio to Codex** is the default in **Settings → Recording**. LiveAI trims quiet
 edges and sends the recording to the model as an Ogg Opus attachment (16 kHz mono,
 24 kbps target). Use a Codex model that supports audio. The model answers the spoken
-request in the same turn.
+request in the same turn. [Antigravity](#use-antigravity) takes recordings the same way with its Gemini models.
 
 In managed chats, LiveAI displays the transcript from Codex when available.
 LiveAI uses the selected Sherpa model, if installed, to caption direct audio in
@@ -140,7 +140,7 @@ own chat and for tasks. A preview such as 0.180.0-alpha.5 counts as older than 0
 closed. Both copies share the sign-in and the chats in `~/.codex`. LiveAI looks again whenever it starts Codex, so an update of either
 one counts from then on. It says whether Codex is missing, too old or not signed in. If LiveAI is already running, choose **Settings → Chat → Reconnect**.
 
-LiveAI's own chat can also run on [Claude Code](#use-claude-code). Codex is the default, and the text below describes it.
+LiveAI's own chat can also run on [Claude Code](#use-claude-code) or [Antigravity](#use-antigravity). Codex is the default, and the text below describes it.
 
 LiveAI reopens the Codex conversation you last used in LiveAI. If there is no saved
 conversation or it is unavailable, LiveAI opens an empty draft in **LiveAI (Auto-managed)**.
@@ -311,7 +311,7 @@ refuse. Earlier versions offered a screenshot picker; if you had chosen **No scr
 
 ### Let Codex control this PC
 
-The settings name the agent that you chose for LiveAI's own chat. This section and the next one apply to Claude Code as well.
+The settings name the agent that you chose for LiveAI's own chat. This section and the next one apply to Claude Code and Antigravity as well.
 
 **Settings → Chat → Let Codex control this PC** is on by default. If you previously turned it off, it stays off.
 When enabled, Codex can see and operate every window from LiveAI's own chats without asking you each time.
@@ -332,7 +332,7 @@ it is using. **Stop** ends it, and so does turning the setting off. The setting 
 - What Codex reads from your windows goes to Codex. Text in a window or web page can try to mislead it. Codex is told to
   ask before it buys, sends or deletes something you did not ask for, but LiveAI does not enforce this.
 - In these chats LiveAI turns off ok-use and Codex's own computer use. Your Codex settings stay unchanged, and both keep
-  working elsewhere.
+  working elsewhere. Antigravity has no way to do this for one chat, so your own servers such as ok-use stay available there.
 - Games and some custom apps ignore background input. Codex then has to bring the window to the front for a moment.
   It stops if you switch to another window or something covers the place it wants to click.
 - A browser or Electron app that is completely covered carries out actions but does not show the result until it can be
@@ -559,6 +559,35 @@ and work in your other chats. A message sent by voice joins a running reply, and
 - Speech that was not meant for LiveAI is hidden in LiveAI but stays in Claude Code's own history.
 - Side chats and new projects for your other chats still need Codex.
 
+### Use Antigravity
+
+1. Install the Antigravity CLI (`agy`) and sign in with `agy login`. LiveAI was tested with version 1.6.3.
+2. Choose **Antigravity** under **Settings → Chat → Agent for LiveAI's own chat**. As with Claude Code, this needs no restart, waits for a
+   reply that is under way, and leaves the chat and model of the other agents alone.
+
+Antigravity gets the same LiveAI tools as Codex: short spoken phrases and progress, automatic screenshots, PC control, watching a window
+and work in your other chats. A message joins a running reply, also as a recording, and a reply that was cut off can be continued.
+
+- **Voice input.** Your recording goes to the model as audio, as with Codex, and the transcript that the model writes appears as your
+  message. This needs one of the **Gemini** models. The Claude models in Antigravity cannot hear, so LiveAI does not send them a recording
+  and tells you. You can transcribe on this PC instead (**Settings → Recording**). Antigravity does not return old recordings, so a
+  message keeps only its transcript when you open a chat again.
+- **Reading aloud.** Antigravity gives other programs no voice output. As with Claude Code, a Windows voice stands in for Codex Read
+  Aloud, or you choose another local voice.
+- **No approvals.** LiveAI starts `agy acp` with `--dangerously-skip-permissions` for its own chat, with your normal rights. Rules in your
+  Antigravity settings still apply. If one of them asks for your approval, the action does not run and LiveAI tells you. LiveAI does not
+  change these settings.
+- **Model.** With **Default**, Antigravity's own settings decide.
+- **Quota.** Every message, spoken phrase and look at a watched window counts towards the limits of your Antigravity plan. When one is
+  used up, LiveAI shows what Antigravity says about it.
+- **Speed.** LiveAI keeps one `agy` process ready, which takes about 200 MB of memory. It ends after 10 minutes without use, and starting
+  it again takes about three seconds.
+- **Chats that are open elsewhere.** LiveAI reads a chat again if another program went on with it, and waits while a program is still
+  replying there. A terminal that has the chat open does not see what LiveAI adds, so close it there first.
+- **Watching a window** uses a temporary Antigravity folder without your settings, which is deleted afterwards.
+- Its chats are in a project folder of their own, with the prompt in a managed `AGENTS.md`. Side chats and new projects for your other
+  chats still need Codex.
+
 ## Building
 
 Requires the .NET 10 SDK.
@@ -575,6 +604,13 @@ To test LiveAI's own chat with the real Claude Code, run this. It uses your Clau
 
 ```powershell
 dotnet test tests/LiveAI.Tests --filter FullyQualifiedName~ClaudeCodeCheck --environment LIVEAI_CLAUDE=1
+```
+
+The same for Antigravity. It also sends spoken questions, made with a Windows voice. One run uses a noticeable part of a five-hour quota:
+
+```powershell
+dotnet test tests/LiveAI.Tests --filter FullyQualifiedName~AntigravityCheck --environment LIVEAI_AGY=1
+dotnet test tests/LiveAI.App.Tests --filter FullyQualifiedName~TheOverlayTalksWithTheRealAntigravity --environment LIVEAI_AGY=1
 ```
 
 To test the four text-reply outputs with synthetic text in an ephemeral Codex thread, use
@@ -688,7 +724,7 @@ download that release from GitHub, so the mirror upgrade requires both opt-ins.
 ```
 src/
   LiveAI.Core               net10.0, no OS-specific code
-    Chat/                   Agent interfaces, Codex app server, Claude Code command line and MCP tools
+    Chat/                   Agent interfaces, Codex app server, Claude Code and Antigravity command lines and MCP tools
     Updates/                In-app update: GitHub and Mirror酱 sources, range reads, applying
     Voice/                  Ogg Opus encoding, sherpa-onnx recognition and synthesis, audio.cpp server, streaming LocalVoice
     Configuration/          AppSettings (same snake_case keys as the Python config.json)
@@ -703,7 +739,7 @@ assets/pets                 Bundled pets, copied next to the executable
 
 **Agent backends.** The overlay uses `ILocalChatBackend` for chat, history, prompt and
 voice events. Model selection is optional through `IModelPicker`. `ChatProviders`
-lists the agents, now Codex and Claude Code. See [docs/chat-providers.md](docs/chat-providers.md).
+lists the agents: Codex, Claude Code and Antigravity. See [docs/chat-providers.md](docs/chat-providers.md).
 
 **Threads.** `CodexAppServerBackend` sends JSON-RPC requests to `codex app-server`
 over stdio on one worker loop. View models post its events to the UI thread. Hotkeys

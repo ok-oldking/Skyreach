@@ -82,6 +82,20 @@ internal sealed class AntigravityStore(string root, string data)
 
     public bool Busy(string id) => Now(id).Working;
 
+    /// <summary>When something was last written into a conversation. The summary only tells when its last turn ended.</summary>
+    public DateTime Written(string id)
+    {
+        static DateTime At(string file)
+        {
+            if (!File.Exists(file)) return default;
+            // The folder can show an old time while a program has the file open.
+            using var open = File.OpenHandle(file, share: FileShare.ReadWrite | FileShare.Delete);
+            return File.GetLastWriteTimeUtc(open);
+        }
+        var (saved, log) = (At(Conversation(id)), At(Conversation(id) + "-wal"));
+        return saved > log ? saved : log;
+    }
+
     /// <summary>The number of the last step, or -1.</summary>
     public long LastStep(string id) => SystemSqlite.Query(Conversation(id), "select coalesce(max(idx), -1) from steps", row => row.Number(0))[0];
 

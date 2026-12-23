@@ -14,6 +14,9 @@
     <ProjectReference Include="..\..\src\LiveAI.App\LiveAI.App.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="..\LiveAI.Tests\Recordings.cs" Link="Recordings.cs" />
+  </ItemGroup>
+  <ItemGroup>
     <Using Include="Xunit" />
   </ItemGroup>
 </Project>

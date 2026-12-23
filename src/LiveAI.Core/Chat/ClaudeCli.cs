@@ -285,7 +285,7 @@ internal static class ClaudeCli
     }
 
     internal const string HeardNote = "liveai_heard", SnapshotsNote = "liveai_snapshots";
-    private static string Note(string name, string text) => $"<{name}>\n{text}\n</{name}>";
+    internal static string Note(string name, string text) => $"<{name}>\n{text}\n</{name}>";
 
     /// <param name="id">Claude Code names this ID when it queues the message and when the turn takes it.</param>
     internal static string Input(ChatRequest request, string? id = null)
