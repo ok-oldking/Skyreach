@@ -9,9 +9,9 @@ Settings and logs stay in `%APPDATA%\LiveAI`.
 | `previous` | The copy before it |
 | `build` | Temporary files of a refresh |
 
-## Refresh after agent commits
+## Refresh after finishing work
 
-Claude Code and Codex follow the project instructions to run this once after the last verified commit of a task.
+Agents follow `AGENTS.md` to run this once after finishing verified LiveAI changes (committed or uncommitted).
 Manual Git commits do not trigger a restart.
 
 ```powershell
@@ -36,9 +36,10 @@ Exit the daily copy from the tray and start it again with its shortcut. To refre
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\refresh-daily.ps1
 ```
 
-This builds the last commit, without uncommitted changes. Add `-Ref <commit>` for another one. Run it without
-administrator rights. LiveAI can stay open during the build, but exit it from the tray before the build ends. If it is still
-running, the script replaces nothing and you need to run it again.
+This builds the current working tree (including uncommitted changes when dirty), or committed `HEAD` when clean. Add
+`-Ref <commit>` to build a specific commit without uncommitted changes. Run it without administrator rights. LiveAI can
+stay open during the build, but exit it from the tray before the build ends. If it is still running, the script replaces
+nothing and you need to run it again.
 
 ## Shortcuts
 

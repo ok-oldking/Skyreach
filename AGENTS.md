@@ -4,22 +4,24 @@ The daily shortcuts run `tools/launch-daily.ps1`, which installs the last local 
 `E:\Apps\LiveAI-Daily\app\LiveAI.exe` with the default settings and log directory.
 Leave it running during builds and tests. See `tools/daily-copy.md`.
 
-## Refresh after committing
+## Refresh after finishing work
 
-On this Windows machine the user wants the daily copy updated automatically after an agent commits LiveAI changes.
-After verification and the final local commit of the task, run this once from the repository root, unless the user
-asks to skip it. Do not refresh for read-only work or a failed build. Keep other tasks' uncommitted changes out.
+On this Windows machine the user wants the daily copy updated automatically after an agent finishes making LiveAI
+changes, whether or not they are committed. After verification, run this once from the repository root, unless the user
+asks to skip it. Do not refresh for read-only work or a failed build.
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\refresh-daily.ps1 -RestartIfRunning
 ```
 
 Use the Windows host (ok-use for Claude Desktop) with the same privileges as the daily instance. If it is running,
-notify the user before the restart. The script publishes committed HEAD first and restarts only the daily executable.
-If it was closed, leave it closed. The script waits up to 5 minutes until LiveAI is idle, so give it at least 10 minutes.
-Exit code 3 means that LiveAI was busy or too old to tell: nothing was replaced. Report that and do not force it.
-Otherwise check the exit code and installed commit in `app\BUILD.txt`. After a restart,
-verify the new process path and matching log header. Report any failure separately from the Git commit.
+notify the user before the restart. Without `-Ref`, the script publishes the current working tree (including uncommitted
+changes) when dirty, or committed `HEAD` when clean, and restarts only the daily executable. If it was closed, leave it
+closed. Pass `-Ref <commit>` only when you explicitly want a committed revision without uncommitted changes. The script
+waits up to 5 minutes until LiveAI is idle, so give it at least 10 minutes. Exit code 3 means that LiveAI was busy or too
+old to tell: nothing was replaced. Report that and do not force it. Otherwise check the exit code and installed build in
+`app\BUILD.txt`. After a restart, verify the new process path and matching log header. Report any failure separately
+from the work or Git commit.
 
 The user authorizes stopping a development LiveAI without asking, when a build or a check needs it. This covers only a
 `LiveAI.exe` whose full path is inside this repository. Check the path and stop that process by its id, never by name. If

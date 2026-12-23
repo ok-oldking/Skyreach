@@ -1,7 +1,8 @@
-# Builds a committed version of LiveAI and installs it as the daily copy, outside the repository.
-# Uncommitted changes are never included, and the repository's bin and obj folders are not used.
+# Builds LiveAI and installs it as the daily copy, outside the repository.
+# By default, builds the working tree (including uncommitted changes when dirty), or committed HEAD when clean.
+# Pass -Ref <commit> to build a specific commit without uncommitted changes. The repository's bin and obj folders are not used.
 #   powershell.exe -NoProfile -ExecutionPolicy Bypass -File <repo>\tools\refresh-daily.ps1 [-Ref <commit>]
-# Manual runs leave running copies alone. -RestartIfRunning is for the post-commit workflow. It waits up to
+# Manual runs leave running copies alone. -RestartIfRunning is for the post-task workflow. It waits up to
 # -IdleTimeoutSeconds until LiveAI has no open reply, task or message, and otherwise replaces nothing (exit code 3).
 # See tools\daily-copy.md. Keep this file ASCII for Windows PowerShell 5.1.
 param(
@@ -61,6 +62,31 @@ function Start-DailyCopy([string]$folder) {
     Write-Host "LiveAI started from $exe (pid $($started.Id))."
 }
 
+function Copy-WorkingTree([string]$repoPath, [string]$destPath) {
+    $psi = New-Object Diagnostics.ProcessStartInfo
+    $psi.FileName = 'git'
+    $psi.Arguments = "-C `"$repoPath`" -c core.quotepath=false ls-files -z --cached --others --exclude-standard"
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.StandardOutputEncoding = [Text.Encoding]::UTF8
+    $proc = [Diagnostics.Process]::Start($psi)
+    $stdout = $proc.StandardOutput.ReadToEnd()
+    $stderr = $proc.StandardError.ReadToEnd()
+    $proc.WaitForExit()
+    if ($proc.ExitCode -ne 0) { throw "git ls-files failed with exit code $($proc.ExitCode): $stderr" }
+
+    foreach ($rel in ($stdout -split "`0")) {
+        if (-not $rel) { continue }
+        $srcFile = Join-Path $repoPath ($rel -replace '/', '\')
+        if (-not (Test-Path -LiteralPath $srcFile -PathType Leaf)) { continue }
+        $dstFile = Join-Path $destPath ($rel -replace '/', '\')
+        $dstDir = [IO.Path]::GetDirectoryName($dstFile)
+        if ($dstDir) { [void][IO.Directory]::CreateDirectory($dstDir) }
+        [IO.File]::Copy($srcFile, $dstFile, $true)
+    }
+}
+
 if (-not [IO.Path]::IsPathRooted($Root)) { throw "-Root must be a full path: $Root" }
 $Root = [IO.Path]::GetFullPath($Root).TrimEnd('\')
 $rootPrefix = "$Root\"
@@ -72,8 +98,15 @@ if ($rootPrefix -eq [IO.Path]::GetPathRoot($rootPrefix) -or
 }
 if ($Ref.StartsWith('-')) { throw "Invalid -Ref: $Ref" }
 
+$explicitRef = $PSBoundParameters.ContainsKey('Ref')
 $sha = "$(Invoke-Native 'git' @('-C', $repo, 'rev-parse', '--verify', "$Ref^{commit}"))".Trim()
 if ($sha -notmatch '^[0-9a-f]{40,64}$') { throw "Could not resolve $Ref to a commit." }
+$dirty = $false
+if (-not $explicitRef) {
+    $status = Invoke-Native 'git' @('-C', $repo, 'status', '--porcelain')
+    $dirty = ($null -ne $status) -and (($status | Out-String).Trim().Length -gt 0)
+}
+$revision = if ($dirty) { "$sha-dirty" } else { $sha }
 
 $app = Join-Path $Root 'app'
 $previous = Join-Path $Root 'previous'
@@ -100,29 +133,38 @@ try {
     [void][IO.Directory]::CreateDirectory($source)
     $workCreated = $true
 
-    Write-Host "Building $sha ($Ref) ..." -ForegroundColor Cyan
+    if ($dirty) { Write-Host "Building $sha (working tree with uncommitted changes) ..." -ForegroundColor Cyan }
+    else { Write-Host "Building $sha ($Ref) ..." -ForegroundColor Cyan }
     if (-not $RestartIfRunning -and (Test-InUse $app)) {
         Write-Host 'The daily LiveAI is running. Exit it from the tray before the build ends.' -ForegroundColor Yellow
     }
 
-    $zip = Join-Path $work 'src.zip'
-    Invoke-Native 'git' @('-C', $repo, 'archive', '--format=zip', '-o', $zip, $sha)
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
-    [IO.Compression.ZipFile]::ExtractToDirectory($zip, $source)
+    if ($dirty) {
+        Copy-WorkingTree $repo $source
+    } else {
+        $zip = Join-Path $work 'src.zip'
+        Invoke-Native 'git' @('-C', $repo, 'archive', '--format=zip', '-o', $zip, $sha)
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        [IO.Compression.ZipFile]::ExtractToDirectory($zip, $source)
+    }
 
     # The exported global.json picks the SDK only when dotnet starts in its folder.
     Push-Location -LiteralPath $source
     try {
         Invoke-Native 'dotnet' @('publish', 'src\LiveAI.App\LiveAI.App.csproj', '-c', 'Release', '-r', 'win-x64',
-            '--self-contained', 'false', "-p:SourceRevisionId=$sha", '-o', $output,
+            '--self-contained', 'false', "-p:SourceRevisionId=$revision", '-o', $output,
             '--disable-build-servers', '-nologo', '-v', 'minimal')
     } finally { Pop-Location }
 
     foreach ($name in 'LiveAI.exe', 'LiveAI.dll', 'LiveAI.runtimeconfig.json') {
         if (-not (Test-Path -LiteralPath (Join-Path $output $name) -PathType Leaf)) { throw "The build has no $name." }
     }
-    [IO.File]::WriteAllLines((Join-Path $output 'BUILD.txt'),
-        [string[]]@("commit $sha", "ref $Ref", "built $((Get-Date).ToString('o'))"))
+    $buildLines = if ($dirty) {
+        [string[]]@("commit $sha", 'ref working-tree', 'dirty true', "built $((Get-Date).ToString('o'))")
+    } else {
+        [string[]]@("commit $sha", "ref $Ref", "built $((Get-Date).ToString('o'))")
+    }
+    [IO.File]::WriteAllLines((Join-Path $output 'BUILD.txt'), $buildLines)
 
     # Things may have changed during the build.
     Assert-OwnCopy $app
@@ -171,7 +213,8 @@ try {
         }
         $restart = $false
     }
-    Write-Host "The daily LiveAI is now $sha" -ForegroundColor Green
+    if ($dirty) { Write-Host "The daily LiveAI is now $sha (with uncommitted changes)" -ForegroundColor Green }
+    else { Write-Host "The daily LiveAI is now $sha" -ForegroundColor Green }
 
     if (Test-Path -LiteralPath $retired) {
         try {
