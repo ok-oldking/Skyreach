@@ -79,7 +79,7 @@ public sealed partial class SettingsViewModel
     private void UpdatePromptStatus()
     {
         PromptStatus = _host.PromptSyncFailed
-            ? T("Could not sync the prompt. Check the LiveAI project’s AGENTS.md file.")
+            ? T("Could not sync the prompt. Check the LiveAI project’s {0} file.", _host.Workspace.PromptFile)
             : T("Synced to the local LiveAI project.");
     }
 }

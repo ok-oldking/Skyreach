@@ -35,7 +35,8 @@ public sealed class AppHost : IAsyncDisposable
         FreeMic = new FreeMic(platform.Microphone, platform.Audio, _speechRecognizer.Transcribe, platform.SpeechDetector) { MinLevel = () => Settings.FreeMicMinLevel };
     }
 
-    private readonly ChatProvider _provider;
+    private ChatProvider _provider;
+    private readonly List<Task> _retired = [];
     private readonly LocalSpeechRecognizer _speechRecognizer = new();
 
     /// <summary>Recordings go to the agent as they are. Otherwise LiveAI transcribes them and sends text.</summary>
@@ -79,13 +80,14 @@ public sealed class AppHost : IAsyncDisposable
 
     public PlatformServices Platform { get; }
     public SettingsStore Store { get; }
-    public IChatWorkspace Workspace { get; }
+    public IChatWorkspace Workspace { get; private set; }
     public PreferenceLearner Preferences { get; }
     public bool PromptSyncFailed { get; private set; }
     public AppSettings Settings => Store.Settings;
     /// <summary>LiveAI's main chat. What it can do beyond that is told by the interfaces in ChatFeatures.cs.</summary>
-    public ILocalChatBackend Chat { get; }
+    public ILocalChatBackend Chat { get; private set; }
     public string ChatName => Chat.DisplayName(Chat.ProviderId);
+    public ChatProvider Provider => _provider;
     /// <summary>The main chat that is open now, or was last.</summary>
     public string SavedChat => _provider.SavedChat(Settings);
     /// <summary>Tasks that LiveAI's chat gave to other chats. They go on when the setting is turned off.</summary>
@@ -103,14 +105,55 @@ public sealed class AppHost : IAsyncDisposable
     /// <summary>The next start reopens the chat that is open when LiveAI closes.</summary>
     private ILocalChatBackend CreateChat()
     {
-        var chat = _provider.CreateChat(Store);
+        var provider = _provider;
+        var chat = provider.CreateChat(Store);
         chat.ConnectionChanged += connected =>
         {
+            // One that was replaced may still have something to say.
+            if (provider != _provider) return;
             IsConnected = connected;
             ConnectionChanged?.Invoke();
         };
-        chat.ChatOpened += id => { if (SavedChat != id) Store.Update(s => _provider.SaveChat(s, id)); };
+        chat.ChatOpened += id => { if (provider.SavedChat(Settings) != id) Store.Update(s => provider.SaveChat(s, id)); };
         return chat;
+    }
+
+    /// <summary>Whether something would be lost if the main chat were replaced now. The overlay knows.</summary>
+    internal Func<bool>? ChatIsBusy { get; set; }
+    /// <summary>The main chat is about to be replaced, and is still there.</summary>
+    public event Action? ChatChanging;
+    /// <summary>Another agent runs the main chat from now on.</summary>
+    public event Action? ChatChanged;
+
+    /// <summary>
+    /// Let another agent run the main chat. Each one goes on with its own chat and model. Tasks in other chats go on, and the new one
+    /// gets their results. False while a reply or a message is under way: nothing changed then.
+    /// </summary>
+    public bool SwitchProvider(ChatProvider provider)
+    {
+        if (provider == _provider) return true;
+        if (_closing || Chat.OwnsRunningTask || ChatIsBusy?.Invoke() == true) return false;
+        Log.Info($"The main chat changes from {_provider.Id} to {provider.Id}");
+        ChatChanging?.Invoke();
+        var old = Chat;
+        _provider = provider;
+        Store.Update(s => s.DefaultProvider = provider.Id);
+        Workspace = provider.CreateWorkspace(Store);
+        IsConnected = false;
+        Chat = CreateChat();
+        RefreshChatSettings();
+        ApplyVoiceSettings();
+        _retired.RemoveAll(t => t.IsCompleted);
+        _retired.Add(Task.Run(async () =>
+        {
+            try { await old.DisposeAsync(); }
+            catch (Exception error) { Log.Warning($"Could not close the former main chat ({error.GetType().Name})."); }
+        }));
+        ChatChanged?.Invoke();
+        ConnectionChanged?.Invoke();
+        if (UsesLocalVoice) Voice.Preload();
+        PreloadSpeech();
+        return true;
     }
 
     /// <summary>The model for the main chat was changed, in the overlay or in the settings.</summary>
@@ -169,7 +212,19 @@ public sealed class AppHost : IAsyncDisposable
     public LocalVoice Voice { get; }
 
     private ISpeechSynthesizer? _reader;
-    public string PlayingBackend => Settings.EffectivePlayingBackend(Platform.SystemVoices.Count > 0);
+    /// <summary>
+    /// The voice in use. Codex Read Aloud can only read what Codex wrote, so with another agent a Windows voice stands in for it.
+    /// The saved choice stays.
+    /// </summary>
+    public string PlayingBackend
+    {
+        get
+        {
+            var hasWindowsVoices = Platform.SystemVoices.Count > 0;
+            var chosen = Settings.EffectivePlayingBackend(hasWindowsVoices);
+            return chosen != "codex" || Chat is ICodexVoiceChat ? chosen : hasWindowsVoices ? "windows" : "none";
+        }
+    }
     public ISystemVoice? WindowsVoice => Platform.SystemVoices.FirstOrDefault(v => v.Id == Settings.WindowsVoiceId)
         ?? Platform.SystemVoices.FirstOrDefault();
 
@@ -235,5 +290,6 @@ public sealed class AppHost : IAsyncDisposable
         Store.SaveNow();
         await Agents.DisposeAsync();
         await Chat.DisposeAsync();
+        await Task.WhenAll(_retired);
     }
 }

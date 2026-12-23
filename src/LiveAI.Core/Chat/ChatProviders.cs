@@ -6,6 +6,8 @@ namespace LiveAI.Core.Chat;
 public interface IChatWorkspace
 {
     string Folder { get; }
+    /// <summary>The file in <see cref="Folder"/> with the prompt.</summary>
+    string PromptFile { get; }
     /// <summary>Write the prompt where the provider reads it. Throws an I/O error when that is not possible.</summary>
     void SyncPrompt();
 }
@@ -13,6 +15,8 @@ public interface IChatWorkspace
 /// <summary>An agent that can run LiveAI's main chat. What it can do is told by the interfaces its backend implements.</summary>
 public sealed record ChatProvider(string Id)
 {
+    /// <summary>The name that the user knows it by.</summary>
+    public required string Name { get; init; }
     public required Func<SettingsStore, ILocalChatBackend> CreateChat { get; init; }
     public required Func<SettingsStore, IChatWorkspace> CreateWorkspace { get; init; }
     // Each provider keeps its own setting. An ID means nothing to another one.
@@ -34,6 +38,7 @@ public static class ChatProviders
 {
     public static ChatProvider Codex { get; } = new(CodexAppServerBackend.Id)
     {
+        Name = "Codex",
         App = "codex",
         CreateChat = store => new CodexAppServerBackend
         {
@@ -49,6 +54,7 @@ public static class ChatProviders
 
     public static ChatProvider ClaudeCode { get; } = new(ClaudeCodeBackend.Id)
     {
+        Name = ClaudeCodeBackend.Name,
         App = "claude",
         CreateChat = store => new ClaudeCodeBackend
         {

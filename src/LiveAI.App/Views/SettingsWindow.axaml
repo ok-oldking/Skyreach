@@ -188,7 +188,7 @@
                 </Grid>
                 <Separator />
                 <TextBlock Classes="caption" TextWrapping="Wrap"
-                           Text="{l:Tr 'Turn automatic screenshots on or off with the Auto screenshots switch next to the message box. While they are on, LiveAI keeps pictures of the window you are in and of each screen while you speak, and Codex looks at them only when it needs to. Nothing is attached to your messages. LiveAI hides itself from its own screenshots.'}" />
+                           Text="{l:Agent 'Turn automatic screenshots on or off with the Auto screenshots switch next to the message box. While they are on, LiveAI keeps pictures of the window you are in and of each screen while you speak, and {0} looks at them only when it needs to. Nothing is attached to your messages. LiveAI hides itself from its own screenshots.'}" />
               </StackPanel>
             </Border>
           </StackPanel>
@@ -236,20 +236,25 @@
             <Border x:Name="Welcome" Classes="card" Background="#1F4CC9F0" BorderBrush="#664CC9F0" IsVisible="False">
               <StackPanel Spacing="6">
                 <TextBlock Classes="cardTitle" Text="{l:Tr 'Welcome to LiveAI'}" />
-                <TextBlock TextWrapping="Wrap" Text="{l:Tr 'Sign in to Codex, then type a question or hold your talk shortcut.'}" />
+                <TextBlock TextWrapping="Wrap" Text="{l:Agent 'Sign in to {0}, then type a question or hold your talk shortcut.'}" />
               </StackPanel>
             </Border>
             <Border Classes="card">
               <StackPanel Spacing="8">
-                <Grid ColumnDefinitions="*,Auto">
-                  <TextBlock Classes="cardTitle" Text="Codex" />
+                <TextBlock Classes="cardTitle" Text="{l:Tr 'Agent for LiveAI’s own chat'}" />
+                <TextBlock Classes="caption" TextWrapping="Wrap"
+                           Text="{l:Tr 'It answers you in LiveAI and does the work you ask for. Each agent keeps its own chats, model and sign-in.'}" />
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                  <ComboBox x:Name="AgentBox" HorizontalAlignment="Stretch" AutomationProperties.Name="{l:Tr 'Agent for LiveAI’s own chat'}"
+                            ItemsSource="{Binding ChatAgents}" SelectedItem="{Binding ChatAgent}" />
                   <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
                     <Ellipse Width="8" Height="8" VerticalAlignment="Center" Fill="{StaticResource SuccessBrush}" IsVisible="{Binding IsConnected}" />
                     <Ellipse Width="8" Height="8" VerticalAlignment="Center" Fill="{StaticResource DangerBrush}" IsVisible="{Binding !IsConnected}" />
                     <TextBlock Text="{Binding ConnectionText}" VerticalAlignment="Center" />
                   </StackPanel>
                 </Grid>
-                <TextBlock Classes="caption" TextWrapping="Wrap" IsVisible="{Binding !IsConnected}" Text="{l:Tr 'LiveAI works through the Codex CLI, your own or the one in Codex Desktop, whichever is newer. Install or update one of them and sign in, then reconnect.'}" />
+                <TextBlock Classes="caption" TextWrapping="Wrap" IsVisible="{Binding !IsConnected}" Text="{Binding ConnectionHelp}" />
+                <TextBlock Classes="caption error" TextWrapping="Wrap" IsVisible="{Binding !!ChatAgentStatus.Length}" Text="{Binding ChatAgentStatus}" />
                 <StackPanel Orientation="Horizontal" Spacing="8">
                   <Button Command="{Binding ReconnectCommand}" Content="{l:Tr 'Reconnect'}" />
                 </StackPanel>
@@ -258,30 +263,30 @@
             <Border Classes="card">
               <Grid ColumnDefinitions="*,Auto">
                 <StackPanel Spacing="4">
-                  <TextBlock Classes="cardTitle" Text="{l:Tr 'Let Codex control this PC'}" />
+                  <TextBlock Classes="cardTitle" Text="{l:Agent 'Let {0} control this PC'}" />
                   <TextBlock Classes="caption" TextWrapping="Wrap"
-                             Text="{l:Tr 'Codex can see and operate every window on this PC without asking you, mostly in the background. What it reads goes to Codex. This replaces ok-use and Codex’s computer use in LiveAI’s own chats. It applies to your next message. Turn it off to stop it at once.'}" />
+                             Text="{l:Agent '{}{0} can see and operate every window on this PC without asking you, mostly in the background. What it reads goes to {0}. This replaces ok-use and {0}’s computer use in LiveAI’s own chats. It applies to your next message. Turn it off to stop it at once.'}" />
                 </StackPanel>
                 <ToggleSwitch Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center" OnContent="" OffContent="" IsChecked="{Binding PcControl}"
-                              AutomationProperties.Name="{l:Tr 'Let Codex control this PC'}" />
+                              AutomationProperties.Name="{l:Agent 'Let {0} control this PC'}" />
               </Grid>
             </Border>
             <Border Classes="card">
               <Grid ColumnDefinitions="*,Auto">
                 <StackPanel Spacing="4">
-                  <TextBlock Classes="cardTitle" Text="{l:Tr 'Let Codex give work to your other chats'}" />
+                  <TextBlock Classes="cardTitle" Text="{l:Agent 'Let {0} give work to your other chats'}" />
                   <TextBlock Classes="caption" TextWrapping="Wrap"
-                             Text="{l:Tr 'Ask for work in another project in your own words, such as “let the website project fix its login page”. LiveAI finds the chat, writes the task in its language, sends it without asking you and brings back the result. It can also create projects. Codex reads the titles and recent messages of your Codex, Claude Code and Antigravity chats for this. The command line versions of these agents do the work. It applies to your next message.'}" />
+                             Text="{l:Agent 'Ask for work in another project in your own words, such as “let the website project fix its login page”. LiveAI finds the chat, writes the task in its language, sends it without asking you and brings back the result. It can also create projects. {0} reads the titles and recent messages of your Codex, Claude Code and Antigravity chats for this. The command line versions of these agents do the work. It applies to your next message.'}" />
                 </StackPanel>
                 <ToggleSwitch Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center" OnContent="" OffContent="" IsChecked="{Binding AgentTasks}"
-                              AutomationProperties.Name="{l:Tr 'Let Codex give work to your other chats'}" />
+                              AutomationProperties.Name="{l:Agent 'Let {0} give work to your other chats'}" />
               </Grid>
             </Border>
             <Border Classes="card">
               <StackPanel Spacing="4">
                 <TextBlock Classes="cardTitle" Text="{l:Tr 'Work runs without approvals'}" />
                 <TextBlock Classes="caption" TextWrapping="Wrap"
-                           Text="{l:Tr 'Codex and the tasks it gives to other chats run any command on this PC without asking you. They have your normal rights, not those of an administrator. Rules of your organization still apply.'}" />
+                           Text="{l:Agent '{}{0} and the tasks it gives to other chats run any command on this PC without asking you. They have your normal rights, not those of an administrator. Rules of your organization still apply.'}" />
               </StackPanel>
             </Border>
             <Border Classes="card">
@@ -289,7 +294,7 @@
                 <StackPanel Spacing="4">
                   <TextBlock Classes="cardTitle" Text="{l:Tr 'Model for LiveAI’s own chat'}" />
                   <TextBlock Classes="caption" TextWrapping="Wrap"
-                             Text="{l:Tr 'This is the Codex that answers you in LiveAI. The model menu of the overlay changes the same choice. It applies to your next message, in new and open chats. A reply that is running keeps its model, also for what you add to it. With Default, an open chat stays on its model and Codex’s settings decide for new ones, unless you never chose a model here. Then a new chat goes on with the model of the chat before it. If Codex does not offer your choice, LiveAI sends nothing and tells you.'}" />
+                             Text="{Binding ChatModelHelp}" />
                 </StackPanel>
                 <ContentControl Content="{Binding ChatModel}" ContentTemplate="{StaticResource ModelPicker}" />
               </StackPanel>
@@ -323,7 +328,7 @@
                 </WrapPanel>
                 <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding PromptStatus}" />
                 <TextBlock Classes="caption" TextWrapping="Wrap"
-                           Text="{l:Tr 'New chats in the LiveAI project use this prompt, including chats that you start there in other Codex apps.'}" />
+                           Text="{l:Agent 'New chats in the LiveAI project use this prompt, including chats that you start there in other {0} apps.'}" />
               </StackPanel>
             </Border>
             <Border Classes="card">
@@ -363,18 +368,22 @@
             <Border Classes="card">
               <StackPanel Spacing="6">
                 <TextBlock Classes="cardTitle" Text="{l:Tr 'Voice input'}" />
-                <RadioButton GroupName="recording" IsChecked="{Binding UseDirectAudio}"
-                             Content="{l:Tr 'Direct audio to Codex (default)'}" />
-                <TextBlock Classes="caption" TextWrapping="Wrap" Margin="28,0,0,6"
-                           Text="{l:Tr 'Sends Ogg Opus to an audio-capable Codex model. Managed chats show the transcript when Codex returns it.'}" />
-                <TextBlock Classes="caption" TextWrapping="Wrap" Margin="28,0,0,6"
-                           Text="{l:Tr 'If the selected Sherpa model is installed, LiveAI also captions voice messages locally for display.'}" />
-                <Expander x:Name="LocalInput" Header="{l:Tr 'Advanced: transcribe on this PC'}" HorizontalAlignment="Stretch" Margin="0,0,0,6">
+                <StackPanel Spacing="6" IsVisible="{Binding AgentTakesAudio}">
+                  <RadioButton GroupName="recording" IsChecked="{Binding UseDirectAudio}"
+                               Content="{l:Tr 'Direct audio to Codex (default)'}" />
+                  <TextBlock Classes="caption" TextWrapping="Wrap" Margin="28,0,0,6"
+                             Text="{l:Tr 'Sends Ogg Opus to an audio-capable Codex model. Managed chats show the transcript when Codex returns it.'}" />
+                  <TextBlock Classes="caption" TextWrapping="Wrap" Margin="28,0,0,6"
+                             Text="{l:Tr 'If the selected Sherpa model is installed, LiveAI also captions voice messages locally for display.'}" />
+                </StackPanel>
+                <TextBlock Classes="caption" TextWrapping="Wrap" Margin="0,0,0,6" IsVisible="{Binding !AgentTakesAudio}"
+                           Text="{l:Agent '{}{0} takes no recordings, so LiveAI turns your speech into text on this PC and sends the text. This needs a downloaded speech model.'}" />
+                <Expander x:Name="LocalInput" IsVisible="{Binding AgentTakesAudio}" Header="{l:Tr 'Advanced: transcribe on this PC'}" HorizontalAlignment="Stretch" Margin="0,0,0,6">
                   <StackPanel Spacing="6">
                     <RadioButton GroupName="recording" IsChecked="{Binding UseSherpaInput}"
                                  Content="{l:Tr 'Local transcription with Sherpa-ONNX'}" />
                     <TextBlock Classes="caption" TextWrapping="Wrap" Margin="28,0,0,6"
-                               Text="{l:Tr 'Transcribes on this PC and sends the text to Codex. Requires a downloaded speech model.'}" />
+                               Text="{l:Agent 'Transcribes on this PC and sends the text to {0}. Requires a downloaded speech model.'}" />
                   </StackPanel>
                 </Expander>
                 <Grid ColumnDefinitions="140,*">
@@ -402,7 +411,7 @@
                            Text="{l:Tr 'Free mic ignores quieter sound, such as people farther away. Speak normally and set this a little below your level. Holding a key to talk always records.'}" />
               </StackPanel>
             </Border>
-            <Border Classes="card" IsVisible="{Binding UseSherpaInput}">
+            <Border Classes="card" IsVisible="{Binding TranscribesHere}">
               <StackPanel Spacing="6">
                 <TextBlock Classes="cardTitle" Text="{l:Tr 'Recognize speech on this PC'}" />
                 <Grid ColumnDefinitions="140,*" RowDefinitions="Auto,Auto,Auto" Margin="0,0,0,4">
@@ -436,7 +445,9 @@
             <Border Classes="card">
               <StackPanel Spacing="10">
                 <TextBlock Classes="cardTitle" Text="{l:Tr 'Who reads replies aloud'}" />
-                <RadioButton GroupName="voice" IsChecked="{Binding UseCodexVoice}">
+                <TextBlock Classes="caption" TextWrapping="Wrap" IsVisible="{Binding !HasCodexVoice}"
+                           Text="{l:Agent 'Codex Read Aloud only reads replies from Codex, so a Windows voice or a voice you choose here reads the replies of {0}.'}" />
+                <RadioButton GroupName="voice" IsVisible="{Binding HasCodexVoice}" IsChecked="{Binding UseCodexVoice}">
                   <StackPanel>
                     <TextBlock Text="{l:Tr 'Codex Read Aloud'}" />
                     <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Speaks through your Codex sign-in with your ChatGPT voice.'}" />

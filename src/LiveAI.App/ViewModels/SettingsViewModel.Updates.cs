@@ -159,7 +159,7 @@ public sealed partial class SettingsViewModel
         if (!_restartWarned && _host.OwnsRunningTask)
         {
             _restartWarned = true;
-            UpdateStatus = T("Codex is still working, and restarting stops its task. Click again to restart anyway.");
+            UpdateStatus = T("{0} is still working, and restarting stops its task. Click again to restart anyway.", AgentName);
             return;
         }
         _host.Store.SaveNow();

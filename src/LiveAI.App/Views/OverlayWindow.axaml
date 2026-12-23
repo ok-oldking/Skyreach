@@ -371,11 +371,11 @@
                 </ToggleButton>
               </Grid>
               <TextBlock Classes="caption" TextWrapping="Wrap"
-                         Text="{l:Tr 'Ask by voice or text to have LiveAI watch the window you are in, and it offers short hints. Changed views of that window go to Codex, for up to one hour.'}" />
-              <TextBlock Text="{l:Tr 'What Codex has learned about your hints'}" />
+                         Text="{l:Agent 'Ask by voice or text to have LiveAI watch the window you are in, and it offers short hints. Changed views of that window go to {0}, for up to one hour.'}" />
+              <TextBlock Text="{l:Agent 'What {0} has learned about your hints'}" />
               <TextBox x:Name="NotesInput" MaxLength="1200" AcceptsReturn="True" TextWrapping="Wrap" MaxHeight="140"
                        Text="{Binding ProactiveNotes, UpdateSourceTrigger=LostFocus}"
-                       PlaceholderText="{l:Tr 'Nothing yet. Tell Codex which hints help and which do not, or write it here.'}" />
+                       PlaceholderText="{l:Agent 'Nothing yet. Tell {0} which hints help and which do not, or write it here.'}" />
               <Expander x:Name="ToolControls" Header="{l:Tr 'Advanced: app controls (MCP)'}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
               <StackPanel Spacing="10">
               <Grid ColumnDefinitions="*,Auto">

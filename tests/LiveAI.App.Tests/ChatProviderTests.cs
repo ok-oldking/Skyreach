@@ -128,12 +128,13 @@ public partial class CompanionOverlayTests
     {
         public int Synced;
         public string Folder => "plain-folder";
+        public string PromptFile => "PLAIN.md";
         public void SyncPrompt() => Synced++;
     }
 
     private static ChatProvider Fake(PlainChat chat, PlainWorkspace? workspace = null, Dictionary<string, string>? saved = null) => new(chat.ProviderId)
     {
-        App = "codex", CreateChat = _ => chat, CreateWorkspace = _ => workspace ?? new PlainWorkspace(),
+        Name = "Plain", App = "codex", CreateChat = _ => chat, CreateWorkspace = _ => workspace ?? new PlainWorkspace(),
         SavedChat = _ => saved?.GetValueOrDefault("chat") ?? "", SaveChat = (_, id) => (saved ?? [])["chat"] = id
     };
 
@@ -178,7 +179,9 @@ public partial class CompanionOverlayTests
             chat.Finish();
             await Until(() => !vm.IsReplyPending);
             Assert.False(vm.AwaitingVoice || vm.IsReading);
-        }, provider: Fake(chat, workspace, saved));
+            // Codex Read Aloud cannot read this agent, and this PC has no voice to stand in.
+            Assert.Equal(("none", "codex"), (host.PlayingBackend, host.Settings.PlayingBackend));
+        }, services => services with { SystemVoices = [] }, Fake(chat, workspace, saved));
     }
 
     [Fact]

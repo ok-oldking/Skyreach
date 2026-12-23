@@ -146,7 +146,7 @@ public partial class App : Application
             _choosingClose = true;
             try
             {
-                var choice = await new Views.CloseChoiceWindow(working).ShowDialog<Views.CloseChoice?>(_overlay);
+                var choice = await new Views.CloseChoiceWindow(working, _host.ChatName).ShowDialog<Views.CloseChoice?>(_overlay);
                 if (choice is null) return;
                 action = choice.Action;
                 if (choice.Remember) _host.Store.Update(s => s.CloseAction = action);

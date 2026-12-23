@@ -139,7 +139,12 @@ public partial class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) 
             finally
             {
                 AppPaths.ConfigDirectory = previous;
-                folder.Delete(true);
+                // The log is written by a thread of its own, which can still have the file open.
+                for (var attempt = 0; ; attempt++)
+                {
+                    try { folder.Delete(true); break; }
+                    catch (IOException) when (attempt < 20) { await Task.Delay(50); }
+                }
             }
             return true;
         }, CancellationToken.None);

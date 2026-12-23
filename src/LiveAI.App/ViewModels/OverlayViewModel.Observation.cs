@@ -187,7 +187,7 @@ public sealed partial class OverlayViewModel
         _host.RefreshChatSettings();
         if (_host.PromptSyncFailed)
         {
-            AnnounceProactive(T("Could not sync the prompt. Check the LiveAI project’s AGENTS.md file."), error: true);
+            AnnounceProactive(T("Could not sync the prompt. Check the LiveAI project’s {0} file.", _host.Workspace.PromptFile), error: true);
             return;
         }
         ClearAlert();

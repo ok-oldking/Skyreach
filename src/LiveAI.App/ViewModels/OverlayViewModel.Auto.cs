@@ -32,7 +32,7 @@ public sealed partial class OverlayViewModel
     }
 
     public string AutoScreenshotsTip => AutoScreenshots
-        ? T("Automatic screenshots are on: while you speak, LiveAI keeps pictures that Codex can look at when it needs them. Nothing is attached to your messages.")
+        ? T("Automatic screenshots are on: while you speak, LiveAI keeps pictures that {0} can look at when it needs them. Nothing is attached to your messages.", AgentName)
         : T("Automatic screenshots are off: LiveAI takes no pictures.");
 
     // The utterance of the hold-to-talk recording, while it lasts.

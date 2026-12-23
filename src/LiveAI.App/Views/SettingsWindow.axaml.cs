@@ -36,7 +36,9 @@ public partial class SettingsWindow : Window
         };
         Welcome.IsVisible = firstRun;
         // What is in use has to be seen.
-        MoreVoices.IsExpanded = vm.UseWindowsVoice || vm.UseSherpaVoice;
+        void ShowVoiceInUse() => MoreVoices.IsExpanded |= vm.UseWindowsVoice || vm.UseSherpaVoice;
+        ShowVoiceInUse();
+        vm.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(vm.UseWindowsVoice)) ShowVoiceInUse(); };
         LocalInput.IsExpanded = vm.UseSherpaInput;
     }
 

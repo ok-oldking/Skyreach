@@ -19,9 +19,33 @@ public sealed partial class OverlayViewModel
     /// <summary>The agent takes the pictures through a tool. Without it, they would be taken for nothing.</summary>
     public bool HasAutoScreenshots => _host.Chat is IToolChat;
 
+    /// <summary>The agent that runs the main chat, for the texts that name it.</summary>
+    public string AgentName => _host.ChatName;
+
+    /// <summary>A message, a reply or a recording is under way, and would be lost with the chat it belongs to.</summary>
+    private bool ChatIsBusy => IsReplyPending || _stopping || _awaitingSend || FollowUp != null || _afterReply.Count > 0 || _freeTurns.Count > 0
+        || _sendingReport != null || HasToolRequest || HasRecording || IsDictating;
+
+    /// <summary>Another agent runs the main chat. The old chat was closed before.</summary>
+    private void OnChatChanged()
+    {
+        StopWatching();
+        IsConnected = false;
+        ConnectionStatus = "";
+        WireChat(_host.Chat);
+        foreach (var name in new[] { nameof(IsCodex), nameof(CanWatch), nameof(HasCompanion), nameof(HasAutoScreenshots), nameof(HasModelPicker),
+            nameof(AgentName), nameof(AutoScreenshotsTip), nameof(ComposerHint), nameof(FreeMicTip) }) OnPropertyChanged(name);
+        if (!_started) return;
+        _host.Chat.Start();
+        // One agent hears the recording itself, and another one needs a speech model for it.
+        if (FreeMicOn && MissingSpeechModel) StopFreeMic("Download the speech model in Settings, Recording first");
+        else if (!FreeMicOn) StartSavedFreeMic();
+        if (!StatusIsError) SetStatus(T($"Connecting to {_host.ChatName}…"));
+    }
+
     private void WireFeatures(ILocalChatBackend chat)
     {
-        static void Post(Action action) => Dispatcher.UIThread.Post(action);
+        void Post(Action action) => PostFrom(chat, action);
         if (chat is IAudioChat audio)
             audio.VoicePromptUpdated += (session, prompt) => Post(() =>
             {
@@ -52,12 +76,13 @@ public sealed partial class OverlayViewModel
             proactive.ProactiveState = () => _proactiveState;
             proactive.ProactiveRequested += (tool, text) => Post(() => OnProactiveRequested(tool, text));
         }
-        if (chat is IToolChat tools) WireTools(tools);
+        if (chat is IToolChat tools) WireTools(chat, tools);
     }
 
-    private void WireTools(IToolChat tools)
+    private void WireTools(ILocalChatBackend chat, IToolChat tools)
     {
-        static void Post(Action action) => Dispatcher.UIThread.Post(action);
+        void Post(Action action) => PostFrom(chat, action);
+        tools.Snapshots = Snapshots;
         tools.UtteranceIgnored += () => Post(OnUtteranceIgnored);
         tools.Progress += text => Post(() =>
         {

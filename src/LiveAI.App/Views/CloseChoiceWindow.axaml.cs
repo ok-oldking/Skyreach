@@ -13,13 +13,13 @@ public partial class CloseChoiceWindow : Window
 {
     public CloseChoiceWindow() : this(false) { }
 
-    /// <param name="working">Codex works on a task that ends when LiveAI quits.</param>
-    public CloseChoiceWindow(bool working)
+    /// <param name="working">The agent works on a task that ends when LiveAI quits.</param>
+    public CloseChoiceWindow(bool working, string agent = "Codex")
     {
         InitializeComponent();
         if (working)
         {
-            Heading.Text = Localizer.T("Codex is still working");
+            Heading.Text = Localizer.T("{0} is still working", agent);
             Explanation.Text = Localizer.T("Quitting now stops its task. Hide LiveAI to let it finish.");
             QuitButton.Content = Localizer.T("Quit anyway");
             Remember.IsVisible = SettingsHint.IsVisible = false;

@@ -58,8 +58,9 @@ public sealed partial class SettingsViewModel : ObservableObject
         _host = host;
         CodexVoices = new(new CodexAccountVoices().LoadAsync,
             host.Platform.Audio.PlayPreviewAsync);
-        ChatModel = new("codex", "Codex", host.Agents, () => host.ChatModel, host.ChooseChatModel, own: true);
-        host.ChatModelChanged += ChatModel.Show;
+        _chatModel = OwnModel();
+        host.ChatModelChanged += ShowChatModel;
+        host.ChatChanged += OnChatChanged;
         TaskModels =
         [
             new("codex", "Codex", host.Agents, () => new(S.CodexTaskModel, S.CodexTaskEffort), c => SaveModel(s => (s.CodexTaskModel, s.CodexTaskEffort) = (c.Model, c.Effort))),
@@ -82,11 +83,15 @@ public sealed partial class SettingsViewModel : ObservableObject
     private AppSettings S => _host.Settings;
 
     /// <summary>The model and thinking level of LiveAI's own chat. The overlay's model menu changes the same choice.</summary>
-    public AgentModelPicker ChatModel { get; }
+    [ObservableProperty] private AgentModelPicker _chatModel;
+    private AgentModelPicker OwnModel() => new(_host.Provider.App, _host.Provider.Name, _host.Agents, () => _host.ChatModel, _host.ChooseChatModel, own: true);
+    private void ShowChatModel() => ChatModel.Show();
+    private bool _chatPageOpen;
     /// <summary>The model and thinking level of tasks in each app.</summary>
     public IReadOnlyList<AgentModelPicker> TaskModels { get; }
     public void SetChatPageOpen(bool open)
     {
+        _chatPageOpen = open;
         ChatModel.SetActive(open);
         foreach (var picker in TaskModels) picker.SetActive(open);
     }
@@ -141,7 +146,8 @@ public sealed partial class SettingsViewModel : ObservableObject
     public bool HasWindowsVoices => _host.Platform.SystemVoices.Count > 0;
     public bool UseCodexVoice { get => _host.PlayingBackend == "codex"; set { if (value) SelectReader("codex"); } }
     public CodexVoicePicker CodexVoices { get; }
-    public void SetReadingPageOpen(bool open) => CodexVoices.SetActive(open && UseCodexVoice);
+    private bool _readingPageOpen;
+    public void SetReadingPageOpen(bool open) => CodexVoices.SetActive((_readingPageOpen = open) && UseCodexVoice);
     public bool ShowLocalVoiceOptions => !NoAutomaticReading && !UseCodexVoice;
     public bool UseWindowsVoice { get => _host.PlayingBackend == "windows"; set { if (value) SelectReader("windows"); } }
     public bool UseSherpaVoice { get => _host.PlayingBackend == "sherpa"; set { if (value) SelectReader("sherpa"); } }
@@ -190,6 +196,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         FreeMicMinLevel = S.FreeMicMinLevel;
         DeveloperMode = S.DeveloperMode;
         IsElevated = _host.Platform.Desktop.IsElevated;
+        ChatAgent = ChatAgents.FirstOrDefault(a => a.Value == _host.Provider.Id);
         LoadPrompt();
         CaptureCursor = S.CaptureCursor;
         LoadSpeechModels();
@@ -340,7 +347,8 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         CodexVoices.SetActive(false);
         SetChatPageOpen(false);
-        _host.ChatModelChanged -= ChatModel.Show;
+        _host.ChatModelChanged -= ShowChatModel;
+        _host.ChatChanged -= OnChatChanged;
         SetRecordingPageOpen(false);
         _host.SpeechDownload.Changed -= OnSpeechDownloadChanged;
         _host.KokoroDownload.Changed -= OnKokoroDownloadChanged;
@@ -416,6 +424,9 @@ public sealed partial class SettingsViewModel : ObservableObject
         OnPropertyChanged(nameof(KokoroDescription));
         if (UseCodexVoice) _ = CodexVoices.RefreshAsync();
         OnPropertyChanged(nameof(ConnectionText));
+        OnPropertyChanged(nameof(ConnectionHelp));
+        OnPropertyChanged(nameof(ChatModelHelp));
+        ChatAgentStatus = Retranslate(ChatAgentStatus);
         LoadPrompt();
     }
     [ObservableProperty] private bool _pcControl;
@@ -524,6 +535,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         Save(s => s.SttBackend = backend);
         OnPropertyChanged(nameof(UseDirectAudio));
         OnPropertyChanged(nameof(UseSherpaInput));
+        OnPropertyChanged(nameof(TranscribesHere));
     }
 
     private void SelectReader(string backend)
@@ -532,13 +544,18 @@ public sealed partial class SettingsViewModel : ObservableObject
         _testingVoice = false;
         Save(s => s.PlayingBackend = backend);
         _host.ApplyVoiceSettings();
+        ShowReader();
+    }
+
+    private void ShowReader()
+    {
         OnPropertyChanged(nameof(UseCodexVoice));
         OnPropertyChanged(nameof(ShowLocalVoiceOptions));
         OnPropertyChanged(nameof(UseWindowsVoice));
         OnPropertyChanged(nameof(UseSherpaVoice));
         OnPropertyChanged(nameof(UseAudioCpp));
         OnPropertyChanged(nameof(NoAutomaticReading));
-        CodexVoices.SetActive(UseCodexVoice);
+        CodexVoices.SetActive(_readingPageOpen && UseCodexVoice);
         RefreshVoiceStatus();
     }
 

@@ -8,6 +8,7 @@ public abstract class ManagedWorkspace(SettingsStore store, string fileName) : I
     private const string Header = "<!-- Managed by LiveAI. Edit the prompt in LiveAI settings. -->";
     private readonly Lock _gate = new();
     public abstract string Folder { get; }
+    public string PromptFile => fileName;
 
     public void SyncPrompt()
     {

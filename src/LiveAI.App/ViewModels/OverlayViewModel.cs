@@ -71,7 +71,6 @@ public sealed partial class OverlayViewModel : ObservableObject
         _host = host;
         IdleTime = host.Platform.Desktop.IdleTime;
         Snapshots = new SpeechSnapshots(new AutoCamera(this));
-        if (host.Chat is IToolChat tools) tools.Snapshots = Snapshots;
         _desktopTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _desktopTimer.Tick += (_, _) =>
         {
@@ -83,6 +82,10 @@ public sealed partial class OverlayViewModel : ObservableObject
         ConversationTitle = T("New conversation");
         ModelLabel = T("Model");
         WireChat(host.Chat);
+        WireAgentTasks();
+        host.ChatIsBusy = () => ChatIsBusy;
+        host.ChatChanging += () => OnChatSessionChanged(null);
+        host.ChatChanged += OnChatChanged;
         WireVoice();
         WireFreeMic();
         host.Closing += () =>
@@ -280,10 +283,13 @@ public sealed partial class OverlayViewModel : ObservableObject
     /// <summary>Return keyboard focus to the app the user was in (the game).</summary>
     public event Action? RestoreFocusRequested;
 
+    private bool _started;
+
     public void Start()
     {
         _host.Platform.Hotkeys.SetBindings(_host.HotkeyBindings());
         _host.Platform.Hotkeys.Start();
+        _started = true;
         _host.Chat.Start();
         _host.Agents.Start();
         // What was left open when LiveAI closed is the first thing to know.
@@ -357,9 +363,15 @@ public sealed partial class OverlayViewModel : ObservableObject
     // ------------------------------------------------------------------
     // Chat events
 
+    /// <summary>Like Post, but what comes from a chat that was replaced meanwhile is no longer news.</summary>
+    private void PostFrom(ILocalChatBackend chat, Action action) => Dispatcher.UIThread.Post(() =>
+    {
+        if (chat == _host.Chat) action();
+    });
+
     private void WireChat(ILocalChatBackend chat)
     {
-        static void Post(Action action) => Dispatcher.UIThread.Post(action);
+        void Post(Action action) => PostFrom(chat, action);
         chat.StatusChanged += message => Post(() =>
         {
             ConnectionStatus = T(message);
@@ -401,7 +413,6 @@ public sealed partial class OverlayViewModel : ObservableObject
             OnSendFinished(success, message);
             SendWaiting();
         });
-        WireAgentTasks();
         WireFeatures(chat);
         chat.ResponseChanged += (activity, text) => Post(() =>
         {

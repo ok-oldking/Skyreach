@@ -26,3 +26,22 @@ public sealed class TrExtension(string key) : MarkupExtension
             throw new NotSupportedException();
     }
 }
+
+/// <summary>
+/// {l:Agent 'Ask {0}'} — a translated string with the name of the agent that runs the main chat. The view model gives it as AgentName.
+/// </summary>
+public sealed class AgentExtension(string key) : MarkupExtension
+{
+    public string Key { get; set; } = key;
+
+    public override object ProvideValue(IServiceProvider serviceProvider) => new MultiBinding
+    {
+        Bindings = [new ReflectionBinding("AgentName"), new ReflectionBinding(nameof(Localizer.Language)) { Source = Localizer.Instance }],
+        Converter = new NameConverter(Key),
+    };
+
+    private sealed class NameConverter(string key) : IMultiValueConverter
+    {
+        public object Convert(IList<object?> values, Type targetType, object? parameter, CultureInfo culture) => Localizer.T(key, values[0] as string ?? "");
+    }
+}
