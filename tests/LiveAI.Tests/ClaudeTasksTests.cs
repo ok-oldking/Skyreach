@@ -51,10 +51,22 @@ public sealed class ClaudeTasksTests : IDisposable
         type = "assistant", uuid = Guid.NewGuid().ToString(), parentUuid = "1", sessionId = ChatId,
         message = new { role = "assistant", content = new[] { new { type = "text", text } }, stop_reason = stop }
     });
-    private void Open(string status) => File.WriteAllText(Path.Combine(_config, "sessions", "1.json"), JsonSerializer.Serialize(new
+    private void Open(string status) => Replace(Path.Combine(_config, "sessions", "1.json"), JsonSerializer.Serialize(new
     {
         pid = Environment.ProcessId, sessionId = ChatId, status, messagingSocketPath = @"\\.\pipe\LOCAL\cc-msg-1", startedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
     }));
+    /// <summary>In one step, because LiveAI reads it all the time and would take half a file for a closed chat.</summary>
+    private static void Replace(string path, string text)
+    {
+        File.WriteAllText(path + ".tmp", text);
+        for (var tries = 0; ; tries++)
+            try
+            {
+                File.Move(path + ".tmp", path, overwrite: true);
+                return;
+            }
+            catch (Exception error) when (tries < 100 && error is (IOException or UnauthorizedAccessException)) { Thread.Sleep(5); }
+    }
     private void Close() => File.Delete(Path.Combine(_config, "sessions", "1.json"));
 
     private sealed class NoCodex : ICodexAppServer
@@ -80,7 +92,7 @@ public sealed class ClaudeTasksTests : IDisposable
             if (!_arrives) return Task.FromResult<string?>(_problem);
             Write(new { type = "queue-operation", operation = "enqueue", content = message });
             var session = Path.Combine(_config, "sessions", "1.json");
-            File.WriteAllText(session, File.ReadAllText(session).Replace("\"idle\"", "\"busy\""));
+            Replace(session, File.ReadAllText(session).Replace("\"idle\"", "\"busy\""));
             return Task.FromResult<string?>(null);
         })
         {
