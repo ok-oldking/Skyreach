@@ -39,6 +39,8 @@ public sealed partial class OverlayViewModel
     [ObservableProperty] private string _taskSummary = "";
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowTasks))] private bool _taskNeedsUser;
     [ObservableProperty] private bool _canClearTasks;
+    [ObservableProperty] private bool _taskFailed;
+    [ObservableProperty] private bool _tasksDone;
     public const double TaskListHeight = 210;
     public const double CompanionHeight = 260;
     /// <summary>What the conversation has to leave free for the lists above and below it.</summary>
@@ -83,9 +85,11 @@ public sealed partial class OverlayViewModel
         }.Where(p => p.Number > 0).Select(p => T(p.One, p.Number)).ToList();
         TaskSummary = T("Tasks") + " · " + string.Join(" · ", parts.Count > 0 ? parts : [T("{0} finished", shown.Count)]);
         TaskNeedsUser = needs > 0;
+        TaskFailed = Count(t => t.Stage == AgentTaskStage.Failed) > 0;
+        TasksDone = shown.Count > 0 && shown.All(t => t.Stage == AgentTaskStage.Completed);
         CanClearTasks = Count(t => t.Ended != null) > 1;
         if (shown.Count == 0) TasksOpen = false;
-        if (OpenTask != null && !Tasks.Contains(OpenTask)) OpenTask = null;
+        if (OpenTask != null && _reported == null && !Tasks.Contains(OpenTask)) OpenTask = null;
         RefreshOpenTask();
         OnPropertyChanged(nameof(HasTasks));
         OnPropertyChanged(nameof(ShowTasks));

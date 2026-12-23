@@ -11,6 +11,8 @@ public static class AppPaths
     public static string LogDirectory => Path.Combine(ConfigDirectory, "logs");
     public static string ProactiveTraceDirectory => Path.Combine(LogDirectory, "proactive");
     public static string DownloadedPetsDirectory => Path.Combine(ConfigDirectory, "pets");
+    /// <summary>Pictures and long texts that were pasted into a message, so that the agent can open them.</summary>
+    public static string PastedDirectory => Path.Combine(ConfigDirectory, "pasted");
     public static string SpeechModelsDirectory => Path.Combine(ConfigDirectory, "models", "stt");
 
     /// <summary>Speech models the Python app downloaded; matching files are copied instead of downloaded again.</summary>

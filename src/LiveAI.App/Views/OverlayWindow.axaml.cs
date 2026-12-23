@@ -4,6 +4,8 @@ using Avalonia.Controls;
 using Avalonia.Controls.Primitives.PopupPositioning;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
+using Avalonia.Interactivity;
+using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using LiveAI.App.Services;
 using LiveAI.App.ViewModels;
@@ -115,7 +117,15 @@ public partial class OverlayWindow : Window
         Pet.PointerPressed += BeginDrag;
         Pet.PointerReleased += (_, _) => Pet.DragAnimation = null;
         Input.GotFocus += (_, _) => Transcript.ClearSelection();
-        Input.KeyDown += OnInputKeyDown;
+        // Before the box itself, which takes Enter for a new line.
+        Input.AddHandler(KeyDownEvent, OnInputKeyDown, RoutingStrategies.Tunnel);
+        Input.PastingFromClipboard += async (_, e) =>
+        {
+            e.Handled = true;
+            await PasteAsync(Clipboard);
+        };
+        AddHandler(Controls.SentMessage.AttachmentClickedEvent, (_, e) => vm.ShowAttachment(e.Attachment));
+        Composer.SizeChanged += (_, e) => { if (e.HeightChanged && vm.IsExpanded) FitConversation(); };
         // The window is not resizable by the system (that would stop it sizing to its content),
         // so the grips resize it themselves: the right edge sets the width, the top edge the
         // conversation's height (growing upward), the top-right corner both.
@@ -308,9 +318,9 @@ public partial class OverlayWindow : Window
     }
 
     /// <summary>Keep the full view while a menu is open or a message is being written.</summary>
-    private bool KeepFullView() =>
+    internal bool KeepFullView() =>
         NotesInput.IsFocused || TargetPicker.IsDropDownOpen || ModelMenu.IsOpen || RecentMenu.IsOpen || MoreButton.Flyout?.IsOpen == true || ImageViewerWindow.IsOpen
-        || _vm.HasRecording || _vm.ComposerText.Trim().Length > 0;
+        || _vm.HasRecording || _vm.HasAttachments || _vm.ComposerText.Trim().Length > 0;
 
     private void SetView(bool expanded, bool content)
     {
@@ -356,7 +366,7 @@ public partial class OverlayWindow : Window
         var bottom = Position.Y + Bounds.Height * DesktopScaling;
         var room = (bottom - screen.WorkingArea.Y) / DesktopScaling;
         // Header, status, composer and margins take about this much.
-        return Math.Max(200, room - 228 - _vm.ListRoom);
+        return Math.Max(200, room - 228 - _vm.ListRoom - Math.Max(0, Composer.Bounds.Height - 46));
     }
 
     /// <summary>In the small view, show the latest rows: the words being heard, or the reply while it streams.</summary>
@@ -448,6 +458,59 @@ public partial class OverlayWindow : Window
         {
             e.Handled = true;
             _host.Platform.Desktop.RestoreForegroundWindow();
+        }
+    }
+
+    /// <summary>
+    /// Files come first, because Explorer adds nothing else of use. Then text, because Excel and Word add a picture of it. A picture is
+    /// what is left of a screenshot or of an image from a web page.
+    /// </summary>
+    internal async Task PasteAsync(IClipboard? clipboard)
+    {
+        try
+        {
+            using var data = clipboard == null ? null : await clipboard.TryGetDataAsync();
+            if (data == null || data.Formats.Count == 0)
+            {
+                _vm.RefusePaste(T("There is nothing to paste."));
+                return;
+            }
+            if (await data.TryGetFilesAsync() is { Length: > 0 } files)
+            {
+                var paths = files.Select(f => f.TryGetLocalPath()).OfType<string>().Where(p => p.Length > 0).ToList();
+                if (paths.Count > 0) await _vm.AttachFilesAsync(paths);
+                if (paths.Count < files.Length) _vm.RefusePaste(T("Some of the copied items are not files on this PC, so they were not attached. Save them to a folder and copy them from there."));
+                return;
+            }
+            if (await data.TryGetTextAsync() is { } text && !string.IsNullOrWhiteSpace(text))
+            {
+                text = text.ReplaceLineEndings("\n");
+                if (Services.PastedContent.IsLong(text)) await _vm.AttachTextAsync(text);
+                else Input.SelectedText = text;
+                return;
+            }
+            if (await data.TryGetBitmapAsync() is { } bitmap)
+            {
+                using (bitmap)
+                    await _vm.AttachPictureAsync(() =>
+                    {
+                        using var png = new MemoryStream();
+                        bitmap.Save(png);
+                        return png.ToArray();
+                    });
+                return;
+            }
+            Log.Info($"Nothing that can be attached on the clipboard: {string.Join(", ", data.Formats.Select(f => f.Identifier))}");
+            // Mail programs and archives offer files that exist only inside them.
+            var inside = data.Formats.Any(f => f.Identifier.StartsWith("FileGroupDescriptor", StringComparison.OrdinalIgnoreCase));
+            _vm.RefusePaste(inside ? T("Some of the copied items are not files on this PC, so they were not attached. Save them to a folder and copy them from there.")
+                : T("LiveAI cannot attach what you copied. Copy it as text, a picture or a file instead."));
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            // Another app can hold the clipboard or stop answering for its content.
+            Log.Warning($"Could not read the clipboard ({error.GetType().Name}).");
+            _vm.RefusePaste(T("LiveAI could not read the clipboard. Copy it again and try once more."));
         }
     }
 

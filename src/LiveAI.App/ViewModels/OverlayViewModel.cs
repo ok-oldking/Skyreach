@@ -150,11 +150,13 @@ public sealed partial class OverlayViewModel : ObservableObject
     public string Activity => IsDictating || !IsReplyPending ? "" : IsReading && ReplyActivity == T("Waiting for the reply…") ? T("Reading aloud. The rest is still being written…") : ReplyActivity;
     public string DisplayPrompt => LocalCaption ?? Prompt;
     /// <summary>The small view has no room for the card of a report, so its text says who wrote it.</summary>
-    public string SubtitlePrompt => PromptIsReport ? T("LiveAI task notification") + "\n" + Prompt : DisplayPrompt;
+    public string SubtitlePrompt => PromptIsReport ? T("LiveAI task notification") + "\n" + Prompt : DisplayPrompt.Length > 0 ? DisplayPrompt : Attachment.Names(PromptAttachments);
     partial void OnPromptChanged(string value) => LocalCaption = null;
     private CancellationTokenSource? _captions;
-    /// <summary>The screenshots sent with <see cref="Prompt"/>, as data URLs.</summary>
-    [ObservableProperty] private IReadOnlyList<string> _promptPictures = [];
+    /// <summary>What the user pasted into <see cref="Prompt"/>.</summary>
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasConversation), nameof(ShowPromptBubble), nameof(SubtitlePrompt))] private IReadOnlyList<Attachment> _promptAttachments = [];
+    /// <summary>The task that the report on the screen is about.</summary>
+    [ObservableProperty] private TaskReport? _promptTask;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(Caption), nameof(HasReplyText))] private string _replyText = "";
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(Caption), nameof(HasReplyText))] private string _spokenText = "";
     [ObservableProperty] private string _chatNotice = "";
@@ -250,12 +252,13 @@ public sealed partial class OverlayViewModel : ObservableObject
     public int PetIdleSeconds => Settings.PetIdleSeconds;
 
     public bool IsBusy => IsReplyPending || IsReading;
-    public bool ShowStop => IsBusy && !IsDictating && !HasRecording && string.IsNullOrWhiteSpace(ComposerText);
+    public bool ShowStop => IsBusy && !IsDictating && !HasRecording && !HasAttachments && string.IsNullOrWhiteSpace(ComposerText);
     public bool IsListening => Dictation == DictationPhase.Listening;
     public bool IsDictating => Dictation != DictationPhase.Idle;
-    public bool HasConversation => Prompt.Length > 0 || ReplyText.Length > 0 || History.Count > 0;
+    private bool HasPrompt => Prompt.Length > 0 || PromptAttachments.Count > 0;
+    public bool HasConversation => HasPrompt || ReplyText.Length > 0 || History.Count > 0;
     /// <summary>The latest prompt shows as a bubble above its reply, like the earlier ones.</summary>
-    public bool ShowPromptBubble => Prompt.Length > 0 && !PromptIsReport;
+    public bool ShowPromptBubble => HasPrompt && !PromptIsReport;
     public bool ShowPromptReport => Prompt.Length > 0 && PromptIsReport;
     public bool HasReplyText => Caption.Length > 0;
     public string ConnectionLabel => IsConnected ? T("Connected") : T("Not connected");
@@ -292,6 +295,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         _started = true;
         _host.Chat.Start();
         _host.Agents.Start();
+        _ = Task.Run(PastedContent.DeleteOld);
         // What was left open when LiveAI closed is the first thing to know.
         RefreshTasks();
         TasksOpen = HasTasks;
@@ -410,6 +414,8 @@ public sealed partial class OverlayViewModel : ObservableObject
             if (!success && voice != null && voice.SessionId == Session?.Id && _host.UsesDirectAudio)
                 PendingAudio ??= voice.OggOpus;
             if (!success && ComposerText.Length == 0) ComposerText = text;
+            if (!success && _handingOver is { } unsent) ReturnAttachments(unsent.Attachments);
+            _handingOver = null;
             OnSendFinished(success, message);
             SendWaiting();
         });
@@ -539,7 +545,8 @@ public sealed partial class OverlayViewModel : ObservableObject
                 var question = messages[--end];
                 Prompt = question.Text;
                 PromptIsReport = question.IsReport;
-                PromptPictures = question.Pictures ?? [];
+                PromptTask = question.Task;
+                PromptAttachments = question.Attachments;
             }
             foreach (var message in messages.Take(end)) History.Add(message);
             OnPropertyChanged(nameof(HasConversation));
@@ -647,7 +654,9 @@ public sealed partial class OverlayViewModel : ObservableObject
         History.Clear();
         Prompt = "";
         PromptIsReport = false;
-        PromptPictures = [];
+        PromptTask = null;
+        PromptAttachments = [];
+        _handingOver = null;
         ChatNotice = SpokenText = "";
         CanContinue = false;
         ReplyText = "";
@@ -673,7 +682,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     /// <summary>Keep the finished exchange visible above the next one.</summary>
     private void ArchiveCurrentExchange()
     {
-        if (Prompt.Length > 0) History.Add(new ChatMessage(PromptIsReport ? ChatMessage.ReportRole : "user", DisplayPrompt, Pictures: PromptPictures));
+        if (HasPrompt) History.Add(new ChatMessage(PromptIsReport ? ChatMessage.ReportRole : "user", DisplayPrompt) { Attachments = PromptAttachments, Task = PromptTask });
         if (ReplyText.Length > 0 || ReplyHtml.Length > 0) History.Add(new ChatMessage("assistant", ReplyText, ReplyHtml));
         OnPropertyChanged(nameof(ShowPromptBubble));
     }
@@ -895,8 +904,6 @@ public sealed partial class OverlayViewModel : ObservableObject
         _dictationUtterance = null;
     }
 
-    private static string DataUrl(byte[] webp) => "data:image/webp;base64," + Convert.ToBase64String(webp);
-
     // ------------------------------------------------------------------
     // Sending and replies
 
@@ -908,19 +915,29 @@ public sealed partial class OverlayViewModel : ObservableObject
     }
 
     private bool CanSend() => Session is not null && FollowUp == null && !IsDictating
-        && (HasRecording || !string.IsNullOrWhiteSpace(ComposerText));
+        && (HasRecording || HasAttachments || !_attaching.IsCompleted || !string.IsNullOrWhiteSpace(ComposerText));
 
     private async Task SendAsync(string text, bool fromDictation, byte[]? audio = null,
         bool freeMic = false, bool keepDraft = false, string? heard = null, string? snapshots = null)
     {
         text = text.Trim();
         if (Session is not { } tab) { ShowError("Wait for the chat to be ready"); return; }
-        if (text.Length == 0 && audio == null) return;
+        if (!keepDraft) await _attaching;
+        if (text.Length == 0 && audio == null && (keepDraft || !HasAttachments)) return;
 
         if (Session != tab || FollowUp != null) return;
         Log.Info($"Send requested tab={tab.Id} characters={text.Length}");
         if (audio != null && !_host.UsesDirectAudio) return;
-        var request = new ChatRequest(tab.Id, text, [], audio, freeMic) { Heard = heard, Snapshots = snapshots };
+        if (!keepDraft && !AttachmentsAreThere())
+        {
+            PendingAudio ??= audio;
+            return;
+        }
+        var attachments = keepDraft ? [] : TakeAttachments();
+        var request = new ChatRequest(tab.Id, text, attachments.Select(a => a.Picture).OfType<byte[]>().ToList(), audio, freeMic)
+        {
+            Heard = heard, Snapshots = snapshots, Attachments = attachments
+        };
         if (!fromDictation) PendingAudio = null;
         if (!keepDraft && (!fromDictation || audio == null)) ComposerText = "";
         // Speech does not cut off a reply. What is left of it is read before the next one.
@@ -950,6 +967,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         IsReplyPending = true;
         _awaitingSend = true;
         _sendingVoice = request.OggOpus == null ? null : request;
+        _handingOver = request;
         _host.Chat.RequestSend(request);
         CaptionQuestion(request);
     }
@@ -962,7 +980,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     {
         ArchiveCurrentExchange();
         LocalCaption = null;
-        if (ConversationTitle == T("New conversation")) ConversationTitle = request.DisplayText.ReplaceLineEndings(" ");
+        if (ConversationTitle == T("New conversation")) ConversationTitle = request.Title;
         Prompt = request.DisplayText;
         PromptIsReport = request.Report;
         _typedWithAudio = request.OggOpus == null ? null : request.Text;
@@ -970,7 +988,8 @@ public sealed partial class OverlayViewModel : ObservableObject
         _isReport = request.Report || request.Continues;
         // The user wants to see the answer. A report comes just when a task ends, and its details stay open then.
         if (!_isReport) OpenTask = null;
-        PromptPictures = request.Pictures.Select(DataUrl).ToList();
+        PromptTask = request.Report ? AgentReport.Task(request.Text) : null;
+        PromptAttachments = request.Attachments;
         ExpectAnswer();
     }
 
@@ -1004,7 +1023,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     // Spoken messages that could not join the running task. They are sent after it instead of stopping it.
     private readonly Queue<ChatRequest> _afterReply = new();
     internal IEnumerable<ChatRequest> WaitingMessages => _afterReply;
-    private sealed record Exchange(int HistoryCount, string Prompt, string? Caption, string? TypedWithAudio, IReadOnlyList<string> Pictures, string Text, string Html,
+    private sealed record Exchange(int HistoryCount, string Prompt, string? Caption, string? TypedWithAudio, IReadOnlyList<Attachment> Attachments, TaskReport? Task, string Text, string Html,
         bool FreeMic, bool IsReport, Exchange? Before);
     // What was on the screen before the last added message, in case Codex ignores that message.
     private Exchange? _steeredFrom;
@@ -1024,7 +1043,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         if (_stopping && !added) KeepAsDraft(request);
         else if (added && !_stopping)
         {
-            _steeredFrom = new Exchange(History.Count, Prompt, LocalCaption, _typedWithAudio, PromptPictures, ReplyText, ReplyHtml, _freeMicQuestion, PromptIsReport, _steeredFrom);
+            _steeredFrom = new Exchange(History.Count, Prompt, LocalCaption, _typedWithAudio, PromptAttachments, PromptTask, ReplyText, ReplyHtml, _freeMicQuestion, PromptIsReport, _steeredFrom);
             ShowQuestion(request);
             if (IsReplyPending) ReplyActivity = T("Added to the current task…");
             CaptionQuestion(request);
@@ -1140,6 +1159,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     {
         if (_host.UsesDirectAudio) PendingAudio ??= pending.OggOpus;
         // The user may have typed something else meanwhile.
+        ReturnAttachments(pending.Attachments);
         if (pending.Text.Length > 0 && pending.Text != ComposerText) ComposerText = (ComposerText + " " + pending.Text).Trim();
     }
 

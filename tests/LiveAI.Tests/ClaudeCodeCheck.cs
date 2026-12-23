@@ -16,7 +16,7 @@ public sealed class ClaudeCodeCheck(ITestOutputHelper output) : IDisposable
     private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("LiveAI-ClaudeCheck-");
     private readonly CancellationTokenSource _timeout = new(TimeSpan.FromMinutes(3));
     private static bool Enabled => Environment.GetEnvironmentVariable("LIVEAI_CLAUDE") == "1";
-    private const string Green = "UklGRiIAAABXRUJQVlA4TBYAAAAvf8AfAAfQ/4j+hwFICP//KxH9T/0D";
+    internal const string Green = "UklGRiIAAABXRUJQVlA4TBYAAAAvf8AfAAfQ/4j+hwFICP//KxH9T/0D";
 
     private sealed class Control : IDesktopControl
     {
@@ -70,6 +70,39 @@ public sealed class ClaudeCodeCheck(ITestOutputHelper output) : IDisposable
         };
         backend.Start();
         return (backend, await _opened.Reader.ReadAsync(_timeout.Token));
+    }
+
+    /// <summary>One of each kind, with something to find out about each of them.</summary>
+    internal static (ChatRequest Request, string[] Answers) WithAttachments(string session, string folder)
+    {
+        string Word() => "w" + Random.Shared.Next(10000, 99999);
+        var (inFile, inFolder, inText) = (Word(), Word(), Word());
+        File.WriteAllText(Path.Combine(folder, "synthetic notes.txt"), "The code word is " + inFile);
+        Directory.CreateDirectory(Path.Combine(folder, "synthetic 文件夹"));
+        File.WriteAllText(Path.Combine(folder, "synthetic 文件夹", inFolder + ".txt"), "");
+        var green = Convert.FromBase64String(Green);
+        return (new(session, "Synthetic check, nothing else to do. Answer in one line: the colour of the picture, the code word in the attached file, the name of the only file in the attached folder, and the code word in the pasted text.", [green])
+        {
+            Attachments = [new(AttachmentKind.Image, "Image 1") { Picture = green }, new(AttachmentKind.File, "synthetic notes.txt", Path.Combine(folder, "synthetic notes.txt")),
+                new(AttachmentKind.Folder, "synthetic 文件夹", Path.Combine(folder, "synthetic 文件夹")), new(AttachmentKind.Text, "Pasted text 1", Text: "Log\nThe code word is " + inText + "\nEnd")]
+        }, ["green", inFile, inFolder, inText]);
+    }
+
+    [SkippableFact]
+    public async Task UnderstandsWhatIsAttached()
+    {
+        Skip.IfNot(Enabled);
+        var (backend, chat) = await OpenAsync(new Control());
+        await using (backend)
+        {
+            var (request, answers) = WithAttachments(chat.Id, _root.FullName);
+            backend.RequestSend(request);
+            var reply = await _replies.Reader.ReadAsync(_timeout.Token);
+            Assert.All(answers, a => Assert.Contains(a, reply, StringComparison.OrdinalIgnoreCase));
+            backend.RequestReconnect();
+            var question = (await _opened.Reader.ReadAsync(_timeout.Token)).History![0];
+            Assert.Equal((request.Text, 4), (question.Text, question.Attachments.Count));
+        }
     }
 
     [SkippableFact]

@@ -26,7 +26,8 @@ public sealed partial class OverlayViewModel
                 LocalCaption = null;
                 Prompt = question.Text;
                 PromptIsReport = question.IsReport;
-                PromptPictures = [];
+                PromptAttachments = question.Attachments;
+                PromptTask = question.Task;
             }
             _typedWithAudio = null;
             // Preferences are only learned from what the user says now.
@@ -66,6 +67,6 @@ public sealed partial class OverlayViewModel
     /// </summary>
     public bool IsIdle => !IsBusy && !_stopping && !_awaitingSend && !AwaitingVoice && !UserIsTalking && FollowUp == null
         && _afterReply.Count == 0 && _freeTurns.Count == 0 && _sendingReport == null && !HasToolRequest
-        && !HasRecording && string.IsNullOrWhiteSpace(ComposerText)
+        && !HasRecording && !HasAttachments && _attaching.IsCompleted && string.IsNullOrWhiteSpace(ComposerText)
         && !_host.Agents.HasOpenTasks && !_host.OwnsRunningTask && !_host.Chat.IsConnecting;
 }

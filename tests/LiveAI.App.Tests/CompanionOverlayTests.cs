@@ -335,7 +335,7 @@ public partial class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) 
         keys.Release();
         while (!vm.IsReplyPending) await Task.Delay(10, timeout.Token);
         Assert.Equal("Voice message", vm.Prompt);
-        Assert.Empty(vm.PromptPictures);
+        Assert.Empty(vm.PromptAttachments);
         Assert.Equal("Unsent draft", vm.ComposerText);
     });
 
@@ -776,7 +776,7 @@ public partial class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) 
         vm.OnResponseFinished(true, "");
         await Until(() => vm.Prompt.Length > 0);
         // Messages carry no pictures; automatic screenshots are kept for Codex to fetch.
-        Assert.Empty(vm.PromptPictures);
+        Assert.Empty(vm.PromptAttachments);
         Assert.Contains(vm.History, m => m.Text == "Partial");
         Assert.Equal("My draft", vm.ComposerText);
         Assert.False(host.Platform.Audio.Paused);

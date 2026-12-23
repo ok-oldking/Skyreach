@@ -17,6 +17,12 @@ public sealed record ChatRequest(string SessionId, string Text, IReadOnlyList<by
     /// <summary>Messages that join the turn while Claude Code runs it.</summary>
     internal ClaudeInput? More { get; init; }
     public string DisplayText => Report || Continues ? AgentReport.Visible(Text) : OggOpus == null ? Text : VoicePrompt(Text);
+    /// <summary>What the user pasted into the message. Its images are also in <see cref="Pictures"/>.</summary>
+    public IReadOnlyList<Attachment> Attachments { get; init; } = [];
+    /// <summary>What the agent gets: the words of the user, and a note about the attachments.</summary>
+    internal string Message => AttachmentNote.Add(Text, Attachments);
+    /// <summary>One line that names the message, also when it only consists of attachments.</summary>
+    public string Title => (DisplayText.Length > 0 ? DisplayText : Attachment.Names(Attachments)).ReplaceLineEndings(" ");
 
     internal static string VoicePrompt(string text, string? transcript = null) =>
         (transcript ?? Localization.Localizer.T("Voice message")) + (text.Length == 0 ? "" : "\n" + text);

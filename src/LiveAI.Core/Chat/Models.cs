@@ -22,9 +22,14 @@ public sealed record ModelPickerState(
     public ModelOption? Selected => Models.FirstOrDefault(m => m.Id == SelectedModelId);
 }
 
-/// <summary>One message in this session, with any screenshots as data URLs.</summary>
-public sealed record ChatMessage(string Role, string Text, string Html = "", IReadOnlyList<string>? Pictures = null)
+/// <summary>One message in this session.</summary>
+public sealed record ChatMessage(string Role, string Text, string Html = "")
 {
+    /// <summary>What the user pasted into this message.</summary>
+    public IReadOnlyList<Attachment> Attachments { get; init; } = [];
+    /// <summary>The task of a report. Null when only its heading is known.</summary>
+    public TaskReport? Task { get; init; }
+
     /// <summary>The role of a task report that LiveAI wrote. It opens a turn like a message from the user, but the user did not send it.</summary>
     public const string ReportRole = "report";
 
@@ -33,6 +38,9 @@ public sealed record ChatMessage(string Role, string Text, string Html = "", IRe
     public bool IsReply => !IsUser && !IsReport;
     /// <summary>Who wrote it, for an agent that reads the conversation.</summary>
     internal string Author => IsUser ? "user" : IsReport ? "liveai" : "agent";
+
+    /// <summary>The same message when it came with a recording.</summary>
+    internal ChatMessage Spoken(string? transcript = null) => this with { Text = ChatRequest.VoicePrompt(Text, transcript) };
 
     [System.Text.Json.Serialization.JsonIgnore]
     public Voice.VoiceCaption? PendingCaption { get; init; }

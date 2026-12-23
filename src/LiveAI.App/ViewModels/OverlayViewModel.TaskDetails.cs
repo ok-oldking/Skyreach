@@ -1,6 +1,7 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using LiveAI.Core.Chat;
+using LiveAI.Core.Localization;
 using static LiveAI.Core.Localization.Localizer;
 
 namespace LiveAI.App.ViewModels;
@@ -30,8 +31,29 @@ public sealed partial class OverlayViewModel
     private void ShowTask(TaskItem task)
     {
         CompanionOpen = false;
+        _reported = null;
         OpenTask = task;
         // Leaves the room to the text. The button below still opens the list, to go to another task.
+        TasksOpen = false;
+        RefreshOpenTask(opened: true);
+    }
+
+    // What a report in the conversation says, for a task that LiveAI no longer has.
+    private AgentTaskContent? _reported;
+
+    /// <summary>Opens the result that a report in the conversation is about.</summary>
+    [RelayCommand]
+    private void ShowReport(TaskReport report)
+    {
+        var item = Tasks.FirstOrDefault(t => t.Id == report.Id) ?? new TaskItem(report.Id)
+        {
+            Summary = report.Title, IsDone = report.IsDone, HasFailed = report.HasFailed,
+            State = string.Join(" · ", new[] { report.IsDone ? T("Done") : report.IsStopped ? T("Stopped") : T("Failed"), report.App, report.Project }.Where(p => p.Length > 0)),
+            Detail = report.Problem.Length > 0 ? UserErrors.Explain(report.Problem) : ""
+        };
+        CompanionOpen = false;
+        _reported = new(report.Request, report.Cut ? report.Result + "\n\n…" : report.Result, true, report.IsDone && report.Result.Length > 0);
+        OpenTask = item;
         TasksOpen = false;
         RefreshOpenTask(opened: true);
     }
@@ -39,13 +61,15 @@ public sealed partial class OverlayViewModel
     [RelayCommand]
     private void CloseTask()
     {
+        // Back to where it was opened: the list, or the report in the conversation.
+        TasksOpen = _reported == null && HasTasks;
         OpenTask = null;
-        TasksOpen = HasTasks;
+        _reported = null;
     }
 
     internal void RefreshOpenTask(bool opened = false)
     {
-        if (OpenTask is not { } task || (ReadTask ?? _host.Agents.Read)(task.Id) is not { } content) return;
+        if (OpenTask is not { } task || ((ReadTask ?? _host.Agents.Read)(task.Id) ?? _reported) is not { } content) return;
         TaskRequest = content.Request;
         // Someone who folds it to read the result does not get it back until they open a task again.
         if (opened) TaskRequestOpen = true;

@@ -386,7 +386,8 @@ public sealed partial class OverlayViewModel
             PromptIsReport = before.IsReport;
             LocalCaption = before.Caption;
             _typedWithAudio = before.TypedWithAudio;
-            PromptPictures = before.Pictures;
+            PromptAttachments = before.Attachments;
+            PromptTask = before.Task;
             ReplyText = before.Text;
             ReplyHtml = before.Html;
             OnPropertyChanged(nameof(ShowPromptBubble));
@@ -405,7 +406,8 @@ public sealed partial class OverlayViewModel
         LocalCaption = null;
         Prompt = ReplyText = ReplyHtml = SpokenText = "";
         PromptIsReport = false;
-        PromptPictures = [];
+        PromptAttachments = [];
+        PromptTask = null;
         Links.Clear();
         OnPropertyChanged(nameof(HasConversation));
         OnPropertyChanged(nameof(ShowPromptBubble));

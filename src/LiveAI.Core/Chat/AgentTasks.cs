@@ -1110,7 +1110,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                 } is { } label ? label + FirstText(addition.Text, addition.Summary) : "";
             next = task?.Next;
         }
-        return task == null ? null : AgentReport.Create(task.Id, task.Ended!, task.Title, task.Folder, task.Message + added, task.Result, task.Problem, task.Followed, task.Label, next, Optional(task.ModelNote));
+        return task == null ? null : AgentReport.Create(task.Id, task.Ended!, task.Title, task.Folder, task.Message + added, task.Result, task.Problem, task.Followed, task.Label, next, Optional(task.ModelNote), AppName(task.App));
     }
 
     public void Reported(string id)

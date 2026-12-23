@@ -296,7 +296,7 @@ internal static class ClaudeCli
         if (request.Snapshots is { Length: > 0 } snapshots) content.Add(new { type = "text", text = Note(SnapshotsNote, snapshots) });
         foreach (var picture in request.Pictures)
             content.Add(new { type = "image", source = new { type = "base64", media_type = "image/webp", data = picture } });
-        content.Add(new { type = "text", text = request.Text });
+        content.Add(new { type = "text", text = request.Message });
         return id == null ? JsonSerializer.Serialize(new { type = "user", message = new { role = "user", content } })
             : JsonSerializer.Serialize(new { type = "user", uuid = id, message = new { role = "user", content } });
     }

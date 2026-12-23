@@ -748,7 +748,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
             var input = found.Queued.Items("input").ToList();
             text = string.Join("\n", input.Select(i => i.Str("text")).Where(t => t.Length > 0));
             spoken = input.Any(i => i.Str("type") is "audio" or "localAudio");
-            question = spoken ? new ChatMessage("user", ChatRequest.VoicePrompt(text)) : AgentReport.Message(text);
+            question = spoken ? AgentReport.Message(text).Spoken() : AgentReport.Message(text);
         }
         Report(RecoveredReply.Following, question);
         TurnResult result;
@@ -1104,7 +1104,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
                 await Task.Delay(50, _shutdown.Token);
             }
             if (request.SessionId != _sessionId || request.OggOpus != null && !await SupportsAudioAsync(_model, _shutdown.Token)) return false;
-            var input = await files.InputAsync(request.Text, request.Pictures, request.OggOpus, _shutdown.Token);
+            var input = await files.InputAsync(request.Message, request.Pictures, request.OggOpus, _shutdown.Token);
             lock (_gate)
             {
                 if (_turn != turn) return false;
@@ -1239,7 +1239,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
         {
             if (_attached != null) (_attached.CanIgnore, _attached.IsReport) = (request.FreeMic, request.Report);
             _onlyFreeMic = request.FreeMic;
-            return RunTurnAsync(threadId, request.Text, request.Pictures, token, request.OggOpus, report: request.Report);
+            return RunTurnAsync(threadId, request.Message, request.Pictures, token, request.OggOpus, report: request.Report);
         }, token);
     }
 
@@ -1533,6 +1533,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
     /// <summary>Start with an empty answer to a new message.</summary>
     private void ExpectReply(string text, bool spoken)
     {
+        text = AttachmentNote.Split(text).Text;
         _canSpeakEarly = true;
         if (_current != null && _attached?.PresentationEnabled == true)
         {
@@ -1926,7 +1927,7 @@ internal static class CodexThreads
     }
 
     public static string FullTitle(JsonElement thread) =>
-        thread.Str("name") is { Length: > 0 } name ? name : thread.Str("preview").ReplaceLineEndings(" ").Trim();
+        AttachmentNote.WithoutNote(thread.Str("name") is { Length: > 0 } name ? name : thread.Str("preview")).ReplaceLineEndings(" ").Trim();
 
     /// <summary>LiveAI only lists and opens the chats of its own project.</summary>
     public static bool IsManaged(JsonElement thread) => LocalProjects.IsCodexFolder(thread.Str("cwd"));
@@ -1950,12 +1951,12 @@ internal static class CodexThreads
                     // Each message added to a running task has its own transcript.
                     var transcript = CodexPresentation.SavedTranscript(items.Skip(i + 1).TakeWhile(x => x.Str("type") != "userMessage"));
                     var audio = item.Items("content").FirstOrDefault(c => c.Str("type") == "audio");
-                    messages.Add(new ChatMessage("user", ChatRequest.VoicePrompt(text, transcript))
+                    messages.Add(message.Spoken(transcript) with
                     {
                         PendingCaption = transcript == null ? VoiceCaption.FromHistory(audio.Str("url"), text) : null
                     });
                 }
-                else if (text.Length > 0) messages.Add(message);
+                else if (text.Length > 0 || message.Attachments.Count > 0) messages.Add(message);
             }
             var reply = CodexPresentation.SavedDisplay(turn) ?? ReplyText(turn);
             // An answer that was cut off before its text was written may already have been heard.

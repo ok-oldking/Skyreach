@@ -567,7 +567,7 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelChoiceChat, ISt
                 if (!live.Rereads) copy = Guid.NewGuid().ToString();
             }
         }
-        var title = _title.Length > 0 ? _title : ClaudeSessions.Preview(request.DisplayText);
+        var title = _title.Length > 0 ? _title : ClaudeSessions.Preview(request.Title);
         Attach(await ToolsAsync());
         var tools = _attached;
         Directory.CreateDirectory(_folder);

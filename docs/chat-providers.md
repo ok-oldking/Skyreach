@@ -32,6 +32,12 @@ sends are dropped (`OverlayViewModel.PostFrom`). Delegated tasks belong to `Agen
 | `IModelPicker` | No model picker |
 | `IModelChoiceChat` | The picker works, but its choice is not saved. Needs `SavedModel` and `SaveModel` in the `ChatProvider` |
 
+## Attachments
+
+A backend sends `ChatRequest.Message`, not `Text`. It ends with a note by `AttachmentNote` that lists what the user pasted: paths on this PC, and long texts in
+full. The images are also in `Pictures`, as WebP. When a backend reads its history, `AgentReport.Message` takes the note apart again. An agent that cannot open
+local paths needs another way to get files.
+
 ## Claude Code
 
 `ClaudeCodeBackend` has every interface above except `IAudioChat` and `ICodexVoiceChat`.

@@ -5,6 +5,12 @@ release needs a `## vX.Y.Z` heading here before it is tagged.
 
 ## Unreleased
 
+- Paste pictures, files, folders and long texts into the message box with Ctrl+V. They appear above the box, where you can remove them, and
+  reach both Codex and Claude Code. LiveAI tells you when something cannot be attached, and when the agent only gets it as a file, such as
+  audio, video or HEIC pictures.
+- Shift+Enter starts a new line in the message box, which grows with your text.
+- Messages you sent are easier to read: pictures, files and pasted texts have their own places, and a long message is folded.
+- When a task ends, a card in the conversation shows whether it finished, failed or was stopped. **View result** opens the whole result.
 - Click a task in the task list to read it in full: what was asked, what the other chat has written while it works, and then the whole result.
   The view changes to the result by itself when the task completes.
 - Bold text next to Chinese punctuation, such as `**标题：**文字`, no longer shows its asterisks, and Chinese text after bold text is no longer bold too.

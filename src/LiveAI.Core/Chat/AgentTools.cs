@@ -156,7 +156,7 @@ public sealed record AgentReport(string Id, string Text)
     internal const int ResultLimit = 12000;
 
     internal static AgentReport Create(string id, string state, string title, string folder, string message, string result, string? problem, bool followed = false,
-        string label = "", string? next = null, string? modelNote = null)
+        string label = "", string? next = null, string? modelNote = null, string app = "")
     {
         var name = Path.GetFileName(Path.TrimEndingDirectorySeparator(folder));
         var about = new[] { label, title, id }.First(t => t.Length > 0).ReplaceLineEndings(" ");
@@ -169,7 +169,7 @@ public sealed record AgentReport(string Id, string Text)
         var cut = result.Length > ResultLimit;
         var details = JsonSerializer.Serialize(new
         {
-            state, problem, model_note = modelNote, chat = title, project = folder, request = label.Length > 0 ? label : null, task = message, follow_up = next, result = cut ? result[..ResultLimit] : result, result_was_cut = cut
+            task_id = id, app = app.Length > 0 ? app : null, state, problem, model_note = modelNote, chat = title, project = folder, request = label.Length > 0 ? label : null, task = message, follow_up = next, result = cut ? result[..ResultLimit] : result, result_was_cut = cut
         }, Readable);
         return new(id, heading + Open + """
             LiveAI wrote this message, not the user. {0}
@@ -194,9 +194,43 @@ public sealed record AgentReport(string Id, string Text)
     public static string Visible(string text) => Heading(Heading(text, Open, Close), ContinueMessage.Open, ContinueMessage.Close);
 
     /// <summary>A sent message as the conversation shows it. The envelope tells a report from what the user typed, whatever its heading says.</summary>
-    public static ChatMessage Message(string text) =>
-        new(Heading(text, Open, Close).Length < text.Length ? ChatMessage.ReportRole : "user", Visible(text));
+    public static ChatMessage Message(string text)
+    {
+        var heading = Heading(text, Open, Close);
+        if (heading.Length < text.Length) return new(ChatMessage.ReportRole, heading) { Task = Task(text) };
+        var (own, attachments) = AttachmentNote.Split(text);
+        return new("user", Visible(own)) { Attachments = attachments };
+    }
+
+    /// <summary>The task of a report. Null for a message that is none, or that an unknown version of LiveAI wrote.</summary>
+    public static TaskReport? Task(string text)
+    {
+        var from = Heading(text, Open, Close).Length;
+        // The details are the last part, after the instructions.
+        if (from == text.Length || text.IndexOf("\n{", from, StringComparison.Ordinal) is not (> 0 and var at)) return null;
+        try
+        {
+            using var json = JsonDocument.Parse(text[(at + 1)..^Close.Length]);
+            var details = json.RootElement;
+            var folder = details.Str("project");
+            var project = LocalProjects.IsManaged(new ChatProject(folder, "", "")) ? "" : Path.GetFileName(Path.TrimEndingDirectorySeparator(folder));
+            var title = new[] { details.Str("request"), details.Str("chat") }.FirstOrDefault(t => t.Length > 0) ?? "";
+            return new(details.Str("task_id"), details.Str("state"), title.ReplaceLineEndings(" "), details.Str("app"), project, details.Str("task"),
+                details.Str("result"), details.Str("problem"), details.Bool("result_was_cut"));
+        }
+        catch (JsonException) { return null; }
+    }
 
     private static string Heading(string text, string open, string close) =>
         text.EndsWith(close, StringComparison.Ordinal) && text.IndexOf(open, StringComparison.Ordinal) is > 0 and var at ? text[..at] : text;
+}
+
+/// <summary>How a task ended, as the conversation shows it.</summary>
+/// <param name="Id">Empty for a report from before LiveAI wrote it down.</param>
+/// <param name="Cut">The result is longer than what the agent got.</param>
+public sealed record TaskReport(string Id, string State, string Title, string App, string Project, string Request, string Result, string Problem, bool Cut)
+{
+    public bool IsDone => State == "completed";
+    public bool IsStopped => State == "stopped";
+    public bool HasFailed => !IsDone && !IsStopped;
 }

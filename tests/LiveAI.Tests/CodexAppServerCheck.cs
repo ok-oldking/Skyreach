@@ -21,6 +21,22 @@ public class CodexAppServerCheck(ITestOutputHelper output)
     }
 
     [SkippableFact]
+    public async Task UnderstandsWhatIsAttached()
+    {
+        Skip.If(Environment.GetEnvironmentVariable("LIVEAI_CODEX_LOCAL_PROJECT") != "1");
+        var folder = Directory.CreateTempSubdirectory("LiveAI-CodexCheck-");
+        try
+        {
+            await CheckAsync((chat, _) =>
+            {
+                chat.OpeningPrompt = "Reply concisely.";
+                chat.OpenChat(chat.ProviderId);
+            }, session => ClaudeCodeCheck.WithAttachments(session, folder.FullName));
+        }
+        finally { folder.Delete(recursive: true); }
+    }
+
+    [SkippableFact]
     public async Task StartsARealCodexChat()
     {
         Skip.If(Environment.GetEnvironmentVariable("LIVEAI_CODEX_LOCAL_PROJECT") != "1");
@@ -31,7 +47,7 @@ public class CodexAppServerCheck(ITestOutputHelper output)
         });
     }
 
-    private async Task CheckAsync(Action<CodexAppServerBackend, string> open)
+    private async Task CheckAsync(Action<CodexAppServerBackend, string> open, Func<string, (ChatRequest Request, string[] Answers)>? ask = null)
     {
         await using var chat = new CodexAppServerBackend();
         var sessions = new List<ChatSession>();
@@ -56,10 +72,14 @@ public class CodexAppServerCheck(ITestOutputHelper output)
         chat.ResponseFinished += (success, message) => done.TrySetResult((success, message));
         var started = DateTime.UtcNow;
         var word = $"LIVEAI-{Random.Shared.Next(1000, 9999)}";
-        chat.RequestSend(new ChatRequest(session.Id, $"LiveAI app-server backend check. Reply with exactly: {word}", []));
+        var (request, answers) = ask?.Invoke(session.Id) ?? (new ChatRequest(session.Id, $"LiveAI app-server backend check. Reply with exactly: {word}", []), [word]);
+        chat.RequestSend(request);
         var (success, message) = await done.Task.WaitAsync(Timeout);
         output.WriteLine($"{(DateTime.UtcNow - started).TotalSeconds:F1}s success={success} message={message} reply={reply}");
         Assert.True(success, message);
-        Assert.Contains(word, reply);
+        Assert.All(answers, a => Assert.Contains(a, reply, StringComparison.OrdinalIgnoreCase));
+        chat.RequestReconnect();
+        Assert.True(await opened.WaitAsync(Timeout));
+        output.WriteLine(string.Join(" | ", sessions[^1].History!.Select(m => $"{m.Role}: {m.Text} [{Attachment.Names(m.Attachments)}]")));
     }
 }

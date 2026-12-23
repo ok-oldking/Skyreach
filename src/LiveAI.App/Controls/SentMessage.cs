@@ -1,0 +1,206 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Interactivity;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using LiveAI.Core.Chat;
+using static LiveAI.Core.Localization.Localizer;
+
+namespace LiveAI.App.Controls;
+
+/// <summary>Raised, bubbling, when the user clicks an attached file or folder; the window shows where it is.</summary>
+public sealed class AttachmentClickedEventArgs(RoutedEvent routedEvent, Attachment attachment) : RoutedEventArgs(routedEvent)
+{
+    public Attachment Attachment { get; } = attachment;
+}
+
+/// <summary>A message of the user: what they pasted, above a bubble with their words. A long text starts folded.</summary>
+public sealed class SentMessage : StackPanel
+{
+    public static readonly StyledProperty<string?> TextProperty = AvaloniaProperty.Register<SentMessage, string?>(nameof(Text));
+    public static readonly StyledProperty<IReadOnlyList<Attachment>?> AttachmentsProperty = AvaloniaProperty.Register<SentMessage, IReadOnlyList<Attachment>?>(nameof(Attachments));
+    public string? Text { get => GetValue(TextProperty); set => SetValue(TextProperty, value); }
+    public IReadOnlyList<Attachment>? Attachments { get => GetValue(AttachmentsProperty); set => SetValue(AttachmentsProperty, value); }
+
+    public static readonly RoutedEvent<AttachmentClickedEventArgs> AttachmentClickedEvent =
+        RoutedEvent.Register<SentMessage, AttachmentClickedEventArgs>("AttachmentClicked", RoutingStrategies.Bubble);
+
+    internal const int FoldedLines = 8;
+    // Folding should hide more than a line or two.
+    private const int LongLines = 12, CharactersPerLine = 62;
+
+    public SentMessage()
+    {
+        Spacing = 6;
+        MaxWidth = 520;
+        HorizontalAlignment = HorizontalAlignment.Right;
+    }
+
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    {
+        base.OnPropertyChanged(change);
+        if (change.Property == TextProperty || change.Property == AttachmentsProperty) Build();
+    }
+
+    private void Build()
+    {
+        Children.Clear();
+        var attachments = Attachments ?? [];
+        if (attachments.Count > 0) AddAttachments(attachments);
+        if (Text is { Length: > 0 } text) Children.Add(Bubble(text));
+        this.FindParentTranscript()?.RefreshSelection();
+    }
+
+    private void AddAttachments(IReadOnlyList<Attachment> attachments)
+    {
+        static WrapPanel Row() => new() { ItemsAlignment = WrapPanelItemsAlignment.End, HorizontalAlignment = HorizontalAlignment.Right, ItemSpacing = 6, LineSpacing = 6 };
+        var (images, others) = (Row(), Row());
+        var pasted = new Border { Classes = { "pasted" }, IsVisible = false };
+        var pictures = attachments.Where(a => ChatPictures.Thumbnail(a) != null).ToList();
+        IReadOnlyList<Func<Bitmap?>> full = pictures.Select(a => (Func<Bitmap?>)(() => ChatPictures.Decode(a))).ToList();
+        // One picture is probably what the message is about.
+        var size = pictures.Count == 1 ? new Size(240, 150) : new Size(150, 96);
+        foreach (var attachment in attachments)
+        {
+            var chip = new AttachmentChip { PictureSize = size, Source = attachment };
+            if (chip.ShowsPicture)
+            {
+                var index = pictures.IndexOf(attachment);
+                ChatPictures.OpensViewer(chip, () => (full, index));
+                images.Children.Add(chip);
+                continue;
+            }
+            var button = new Button { Classes = { "attachment" }, Content = chip };
+            Avalonia.Automation.AutomationProperties.SetName(button, attachment.Name);
+            button.Click += (_, _) =>
+            {
+                if (attachment.IsText) Toggle(pasted, attachment);
+                else RaiseEvent(new AttachmentClickedEventArgs(AttachmentClickedEvent, attachment));
+            };
+            others.Children.Add(button);
+        }
+        foreach (var row in new[] { images, others })
+            if (row.Children.Count > 0) Children.Add(row);
+        Children.Add(pasted);
+    }
+
+    /// <summary>Shows a pasted text below its chip, or hides it again.</summary>
+    private static void Toggle(Border pasted, Attachment attachment)
+    {
+        pasted.IsVisible = !pasted.IsVisible || pasted.Tag != attachment;
+        pasted.Tag = attachment;
+        pasted.Child = !pasted.IsVisible ? null : new ScrollViewer
+        {
+            MaxHeight = 220, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
+            Content = new SelectableTextBlock { Text = attachment.Text, FontSize = 12, LineHeight = 18, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 12, 0) },
+        };
+    }
+
+    private static Border Bubble(string text)
+    {
+        var block = new SelectableTextBlock { Text = text, TextWrapping = TextWrapping.Wrap };
+        var bubble = new Border { Classes = { "message" }, HorizontalAlignment = HorizontalAlignment.Right, Child = block };
+        if (Lines(text) <= LongLines) return bubble;
+        block.MaxLines = FoldedLines;
+        block.TextTrimming = TextTrimming.CharacterEllipsis;
+        var more = new Button { Classes = { "more" }, Content = T("Show all") };
+        more.Click += (_, _) =>
+        {
+            var fold = block.MaxLines == 0;
+            block.MaxLines = fold ? FoldedLines : 0;
+            more.Content = T(fold ? "Show all" : "Show less");
+        };
+        bubble.Child = null;
+        bubble.Child = new StackPanel { Spacing = 4, Children = { block, more } };
+        return bubble;
+    }
+
+    /// <summary>About how many lines the text takes. Chinese characters are twice as wide as Latin ones.</summary>
+    internal static int Lines(string text) => text.Split('\n').Sum(line => 1 + Math.Max(0, line.Sum(c => c >= 0x2E80 ? 2 : 1) - 1) / CharactersPerLine);
+}
+
+/// <summary>LiveAI tells that a task ended: how, which one and where, with its result one click away.</summary>
+public sealed class TaskReportCard : Border
+{
+    public static readonly StyledProperty<string?> HeadingProperty = AvaloniaProperty.Register<TaskReportCard, string?>(nameof(Heading));
+    public static readonly StyledProperty<TaskReport?> TaskProperty = AvaloniaProperty.Register<TaskReportCard, TaskReport?>(nameof(Task));
+    public static readonly StyledProperty<System.Windows.Input.ICommand?> CommandProperty = AvaloniaProperty.Register<TaskReportCard, System.Windows.Input.ICommand?>(nameof(Command));
+    /// <summary>The whole report in one line, for one whose task is not known.</summary>
+    public string? Heading { get => GetValue(HeadingProperty); set => SetValue(HeadingProperty, value); }
+    public TaskReport? Task { get => GetValue(TaskProperty); set => SetValue(TaskProperty, value); }
+    /// <summary>Opens the result of <see cref="Task"/>.</summary>
+    public System.Windows.Input.ICommand? Command { get => GetValue(CommandProperty); set => SetValue(CommandProperty, value); }
+
+    protected override Type StyleKeyOverride => typeof(Border);
+
+    public TaskReportCard()
+    {
+        Classes.Add("report");
+        HorizontalAlignment = HorizontalAlignment.Stretch;
+        Avalonia.Automation.AutomationProperties.SetName(this, T("LiveAI task notification"));
+    }
+
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    {
+        base.OnPropertyChanged(change);
+        if (change.Property == HeadingProperty || change.Property == TaskProperty || change.Property == CommandProperty) Build();
+    }
+
+    private void Build()
+    {
+        var task = Task;
+        Classes.Set("done", task is { IsDone: true });
+        Classes.Set("failed", task is { HasFailed: true });
+        Classes.Set("stopped", task is { IsStopped: true });
+        var icon = task switch { null => "IconInfo", { IsDone: true } => "IconCheck", { IsStopped: true } => "IconStop", _ => "IconAlert" };
+        var words = new StackPanel
+        {
+            Spacing = 2, VerticalAlignment = VerticalAlignment.Center,
+            Children =
+            {
+                new SelectableTextBlock
+                {
+                    Classes = { "label" },
+                    Text = T(task switch { null => "LiveAI task notification", { IsDone: true } => "Task finished", { IsStopped: true } => "Task stopped", _ => "Task failed" })
+                },
+                new SelectableTextBlock
+                {
+                    Classes = { "title" }, TextWrapping = TextWrapping.Wrap, MaxLines = 3, TextTrimming = TextTrimming.CharacterEllipsis,
+                    Text = task is { Title.Length: > 0 } ? task.Title : Heading
+                },
+            },
+        };
+        if (task != null)
+        {
+            var where = string.Join(" · ", new[] { task.App, task.Project }.Where(p => p.Length > 0));
+            if (where.Length > 0) words.Children.Add(new TextBlock { Classes = { "caption" }, Text = where, TextTrimming = TextTrimming.CharacterEllipsis });
+            if (task.Problem.Length > 0)
+                words.Children.Add(new SelectableTextBlock { Classes = { "problem" }, Text = LiveAI.Core.Localization.UserErrors.Explain(task.Problem), TextWrapping = TextWrapping.Wrap, MaxLines = 3 });
+        }
+        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 12 };
+        row.Children.Add(new Border
+        {
+            Classes = { "state" }, VerticalAlignment = VerticalAlignment.Top,
+            Child = new PathIcon { Data = Application.Current?.FindResource(icon) as Geometry, Width = 14, Height = 14 },
+        });
+        Grid.SetColumn(words, 1);
+        row.Children.Add(words);
+        if (task != null && (task.Result.Length > 0 || task.Request.Length > 0))
+        {
+            var open = new Button
+            {
+                Classes = { "chip" }, VerticalAlignment = VerticalAlignment.Center, Command = Command, CommandParameter = task,
+                Content = T(task.IsDone && task.Result.Length > 0 ? "View result" : "Show details"),
+            };
+            Grid.SetColumn(open, 2);
+            row.Children.Add(open);
+        }
+        Child = row;
+    }
+}
+
+internal static class TranscriptParent
+{
+    public static ChatTranscript? FindParentTranscript(this Visual visual) => Avalonia.VisualTree.VisualExtensions.FindAncestorOfType<ChatTranscript>(visual);
+}

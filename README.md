@@ -25,6 +25,31 @@ While a reply is in progress, type a follow-up to switch **Stop** to **Send**.
 Press **Enter** or click **Send** to interrupt the reply and send the new message in the
 same chat. The partial reply stays in the overlay. Clear the text to bring **Stop** back.
 If you stop a reply, **Continue** asks for the rest of it.
+**Shift+Enter** starts a new line. A long message in the conversation shows its first lines, and **Show all** opens the rest.
+
+### Paste pictures, files and text
+
+Press **Ctrl+V** in the message box. What you pasted appears above the box, and its **×** removes it again. Send it with a question or
+alone. This works the same with Codex and Claude Code as LiveAI's own chat:
+
+| What you copied | What the agent gets |
+| --- | --- |
+| A screenshot or an image from a web page | The picture itself |
+| PNG, JPEG, WebP, BMP, ICO and GIF files | The picture and the path of the file. Of an animation, the picture is the first frame. |
+| Any other file, such as PDF, Word, Excel, code or ZIP | The path. The agent opens the file on this PC with its own tools, so what it can read depends on them. |
+| A folder | The path |
+| Text, also from Word, Excel or a web page | The text without its formatting. From 12 line breaks or more than 1,500 characters it becomes an attachment of its own. |
+
+Neither agent can listen to audio, watch video or directly see pictures such as HEIC, AVIF, TIFF, SVG and PSD, or damaged ones. LiveAI attaches them
+as files for the agent's tools and tells you so. It attaches nothing, and says why, when a file cannot be read, when the items are not files on this PC,
+such as an attachment inside a mail program, or when an app copied something in a format of its own.
+
+- A message takes up to 20 attachments, and up to 15 MB of pictures. Large pictures are scaled down to 2,000 pixels on the long edge.
+- Files and folders are not copied. The agent reads them as they are when it works on your message.
+- Click a pasted text above the box to edit it as normal text. Click a file to see it in its folder.
+- Words you speak with the talk key take along what you pasted. Free mic leaves it for the message you send yourself.
+- If a message could not be sent, its attachments return to the box.
+- Copied pictures and very long texts are kept in the `pasted` folder beside your settings, and deleted after 30 days.
 
 ### Voice input
 
@@ -269,8 +294,8 @@ by another app may continue with ordinary chat only. Try a fresh LiveAI chat in 
 ### Automatic screenshots
 
 The **Auto screenshots** switch (自动截图) next to the message box is on by default, and LiveAI remembers when you turn it
-off. Your messages never carry a picture, and there is nothing to choose: Codex decides itself whether it needs to see
-your screen.
+off. Your messages carry no picture of the screen by themselves, only [what you paste](#paste-pictures-files-and-text). There is nothing to choose:
+Codex decides itself whether it needs to see your screen.
 
 While the switch is on and you speak, with free mic or the talk key, LiveAI keeps pictures for Codex: a set the moment you
 begin, then one every second until you stop. A set has the window you are in at that moment and each screen. When the
@@ -332,17 +357,20 @@ chat that fits decides, and a new chat uses the app that the project used last.
    project's main language, whatever language you speak to LiveAI. The agent also
    decides whether the task starts now or waits behind the work in a busy chat, unless you say so yourself.
 3. **Report.** You can keep chatting. When the task ends, LiveAI brings the result to the open chat, once you are not
-   talking and no reply is in progress.
+   talking and no reply is in progress. A card in the conversation says whether the task finished, failed or was stopped, with its title, app and
+   project, and why it failed. **View result** opens the whole result.
 
 **The task list.** While there are tasks, the overlay shows a line such as “Tasks · 1 running”. Click it for one entry per task, with a short
 summary in your language, its state, the app, the project and the time. An entry only offers what the app allows: stop the task, or try again after a message that was certainly not delivered. It also says when a task needs you or when a correction has
 not taken effect. An amber dot on the pet means that a task needs you.
+The dot on the line itself is green when every task has finished and red when one has failed.
 
 Click an entry to read the task in full, in place of the conversation. While it runs, you see what the other chat has written so far, and new text
 appears within about a second. When it completes, the same view changes to the whole result, from its first line. You can scroll, select and copy it, and **What was asked** above it holds the message that was sent.
 It is open when you open a task, and a long message scrolls in its own box. Click its title to fold it.
 The arrow or **Esc** goes back to the list, and a new question goes back to the conversation. LiveAI shows the messages of the other chat, not its commands or thinking.
-Once a finished task is no longer in the list, and after LiveAI has been restarted and has reported it, look into the chat itself.
+Once a finished task is no longer in the list, its card in the conversation still opens the result, also after a restart. A very long result is then cut; the
+rest is in the chat itself.
 
 **What comes next.** Ask for a follow-up in advance, such as “review it when the fix is done”. LiveAI sends it once, when the first task completes,
 and drops it if that task fails or is stopped. The list shows it and can cancel it. A result alone never starts new work.

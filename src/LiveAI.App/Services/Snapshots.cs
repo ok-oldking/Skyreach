@@ -55,6 +55,7 @@ public static class Snapshots
                     vm.ShowTaskList([], DateTime.UtcNow);
                     vm.TasksOpen = false;
                     await ShowReportsAsync(vm, language == "zh", state => Save(overlay, Path.Combine(folder, $"report-{state}{language}.png")));
+                    await ShowSentAsync(vm, language == "zh", state => Save(overlay, Path.Combine(folder, $"sent-{state}{language}.png")));
                 }
                 if (language == "en")
                 {
@@ -93,13 +94,15 @@ public static class Snapshots
     {
         var (prompt, text, html) = (vm.Prompt, vm.ReplyText, vm.ReplyHtml);
         var task = chinese ? "修复登录页报错（website）" : "Fix the login page (website)";
+        TaskReport Report(string state, string problem) => new("", state, chinese ? "修复登录页报错" : "Fix the login page", "Codex", "website", task, "OK", problem, false);
         vm.History.Add(new ChatMessage("user", Localizer.T("Task finished: {0}", task)));
         vm.History.Add(new ChatMessage("assistant", chinese ? "好的，我知道了。" : "Good to know."));
-        vm.History.Add(new ChatMessage(ChatMessage.ReportRole, Localizer.T("Task failed: {0}", task)));
+        vm.History.Add(new ChatMessage(ChatMessage.ReportRole, Localizer.T("Task failed: {0}", task)) { Task = Report("failed", "The app that ran this was closed before it finished.") });
         vm.History.Add(new ChatMessage("assistant", chinese ? "登录页还没修好，测试没有通过。" : "The login page is not fixed yet. A test failed."));
         vm.ReplyHtml = "";
         vm.Prompt = Localizer.T("Task finished: {0}", task);
         vm.PromptIsReport = true;
+        vm.PromptTask = Report("completed", "");
         vm.ReplyText = "";
         var expanded = vm.IsExpanded;
         vm.IsExpanded = false;
@@ -112,7 +115,53 @@ public static class Snapshots
         vm.IsExpanded = expanded;
         vm.History.Clear();
         vm.PromptIsReport = false;
+        vm.PromptTask = null;
         (vm.Prompt, vm.ReplyText, vm.ReplyHtml) = (prompt, text, html);
+    }
+
+    /// <summary>What the user sent: a short and a long message, and one with a picture.</summary>
+    private static async Task ShowSentAsync(ViewModels.OverlayViewModel vm, bool chinese, Action<string> save)
+    {
+        var (prompt, text, html) = (vm.Prompt, vm.ReplyText, vm.ReplyHtml);
+        var picture = SamplePicture();
+        vm.History.Add(new ChatMessage("user", chinese ? "现在几点了？" : "What time is it?"));
+        vm.History.Add(new ChatMessage("assistant", chinese ? "下午三点。" : "It's three in the afternoon."));
+        vm.History.Add(new ChatMessage("user", string.Join("\n", Enumerable.Range(1, 16).Select(i => chinese ? $"第 {i} 行：登录页在会话过期后显示错误。" : $"Line {i}: the login page shows an error after the session expired."))));
+        vm.History.Add(new ChatMessage("assistant", chinese ? "我来看看。" : "I'll have a look."));
+        vm.ReplyHtml = "";
+        vm.Prompt = chinese ? "这张图里的按钮为什么是灰色的？" : "Why is the button in this picture grey?";
+        Attachment image = new(AttachmentKind.Image, Localizer.T("Image {0}", 1)) { Picture = picture };
+        Attachment[] others = [new(AttachmentKind.File, chinese ? "登录流程.pdf" : "login-flow.pdf", @"C:\Sample\login-flow.pdf"), new(AttachmentKind.Folder, "website", @"C:\Sample\website"),
+            new(AttachmentKind.Text, Localizer.T("Pasted text {0}", 1), Text: string.Join("\n", Enumerable.Range(1, 40).Select(i => $"log line {i}")))];
+        vm.PromptAttachments = [image, .. others];
+        foreach (var attachment in vm.PromptAttachments) vm.Attachments.Add(attachment);
+        vm.OnAttachmentsChanged();
+        vm.ReplyText = chinese ? "因为表单还没有填完。" : "Because the form is not complete yet.";
+        // The message box became higher, which measured the room off the screen.
+        await Settle();
+        vm.ReplyMaxHeight = 900;
+        await Settle();
+        save("");
+        vm.History.Clear();
+        vm.PromptAttachments = [];
+        vm.Attachments.Clear();
+        vm.OnAttachmentsChanged();
+        (vm.Prompt, vm.ReplyText, vm.ReplyHtml) = (prompt, text, html);
+    }
+
+    private static byte[] SamplePicture()
+    {
+        using var bitmap = new SkiaSharp.SKBitmap(640, 400);
+        using (var canvas = new SkiaSharp.SKCanvas(bitmap))
+        {
+            canvas.Clear(new SkiaSharp.SKColor(0xFFE8EEF7));
+            using var paint = new SkiaSharp.SKPaint { Color = new SkiaSharp.SKColor(0xFF3973CE) };
+            canvas.DrawRect(0, 0, 640, 60, paint);
+            paint.Color = new SkiaSharp.SKColor(0xFF9AA3B2);
+            canvas.DrawRoundRect(220, 280, 200, 60, 12, 12, paint);
+        }
+        using var data = bitmap.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
+        return data.ToArray();
     }
 
     /// <summary>One made-up task for each kind of line.</summary>
