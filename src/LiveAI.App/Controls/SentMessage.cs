@@ -88,7 +88,7 @@ public sealed class SentMessage : StackPanel
     /// <summary>Shows a pasted text below its chip, or hides it again.</summary>
     private static void Toggle(Border pasted, Attachment attachment)
     {
-        pasted.IsVisible = !pasted.IsVisible || pasted.Tag != attachment;
+        pasted.IsVisible = !pasted.IsVisible || !ReferenceEquals(pasted.Tag, attachment);
         pasted.Tag = attachment;
         pasted.Child = !pasted.IsVisible ? null : new ScrollViewer
         {

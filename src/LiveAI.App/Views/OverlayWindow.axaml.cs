@@ -495,7 +495,7 @@ public partial class OverlayWindow : Window
                     await _vm.AttachPictureAsync(() =>
                     {
                         using var png = new MemoryStream();
-                        bitmap.Save(png);
+                        bitmap.Save(png, new Avalonia.Media.Imaging.PngBitmapEncoderOptions());
                         return png.ToArray();
                     });
                 return;

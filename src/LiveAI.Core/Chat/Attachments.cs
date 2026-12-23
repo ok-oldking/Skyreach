@@ -74,7 +74,7 @@ public static class AttachmentNote
             var text = "";
             if (kind == AttachmentKind.Text)
             {
-                var label = Label(entry.Name);
+                var label = Label(entry.Name ?? "");
                 var start = message.IndexOf("\n\n" + label, end, StringComparison.Ordinal);
                 if (start >= 0)
                 {
