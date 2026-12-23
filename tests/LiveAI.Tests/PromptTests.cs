@@ -111,7 +111,6 @@ public class PromptTests
     [Theory]
     [InlineData("chatgpt")]
     [InlineData("gemini")]
-    [InlineData("claude-code")]
     [InlineData("codex-desktop")]
     public void OnlyCodexProfilesResumeTheirSavedThreadOnUpgrade(string provider)
     {

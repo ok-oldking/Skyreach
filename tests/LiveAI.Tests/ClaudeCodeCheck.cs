@@ -1,54 +1,139 @@
+using System.Collections.Concurrent;
+using System.Text.Json;
 using System.Threading.Channels;
 using LiveAI.Core.Chat;
+using LiveAI.Core.Platform;
+using Xunit.Abstractions;
 
 namespace LiveAI.Tests;
 
-/// <summary>Opt in with the UUID of a dedicated local Claude Code test session.</summary>
-public class ClaudeCodeCheck
+/// <summary>
+/// The main chat with the real Claude Code, in a folder of its own. Opt in with LIVEAI_CLAUDE=1. It uses a small model and a few
+/// synthetic messages, and removes the chats that it made.
+/// </summary>
+public sealed class ClaudeCodeCheck(ITestOutputHelper output) : IDisposable
 {
-    [SkippableFact]
-    public async Task ResumesALocalProjectChatWithAnImageAndFollowUp()
+    private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("LiveAI-ClaudeCheck-");
+    private readonly CancellationTokenSource _timeout = new(TimeSpan.FromMinutes(3));
+    private static bool Enabled => Environment.GetEnvironmentVariable("LIVEAI_CLAUDE") == "1";
+    private const string Green = "UklGRiIAAABXRUJQVlA4TBYAAAAvf8AfAAfQ/4j+hwFICP//KxH9T/0D";
+
+    private sealed class Control : IDesktopControl
     {
-        var id = Environment.GetEnvironmentVariable("LIVEAI_CLAUDE_TEST_CHAT");
-        Skip.If(!Guid.TryParse(id, out _));
-        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(2));
-        var token = timeout.Token;
-        await using var backend = new ClaudeCodeBackend { RestoreChat = id! };
-        var opened = Channel.CreateUnbounded<ChatSession>();
-        var replies = Channel.CreateUnbounded<string>();
-        var projects = new TaskCompletionSource<IReadOnlyList<ChatProject>>();
-        var chats = new TaskCompletionSource<IReadOnlyList<RecentChat>>();
-        backend.OpeningFailed += error => opened.Writer.TryComplete(new Exception(error));
-        backend.SessionChanged += s => { if (s != null) opened.Writer.TryWrite(s); };
-        backend.ProjectsLoaded += (_, list, _) => projects.TrySetResult(list);
-        backend.RecentChatsLoaded += (_, list, _) => chats.TrySetResult(list);
-        string reply = "";
-        backend.SendFinished += (ok, _, error) => { if (!ok) replies.Writer.TryComplete(new Exception(error)); };
-        backend.ResponseChanged += (_, text) => reply = text;
+        public int Calls;
+        public Task<ToolResult> CallAsync(string tool, JsonElement args, Action<string> acting, CancellationToken token)
+        {
+            Interlocked.Increment(ref Calls);
+            acting("Synthetic window");
+            return Task.FromResult(new ToolResult("One window: id 7, title \"Quarterly walrus census\", notepad.exe"));
+        }
+    }
+
+    private async Task<ModelChoice> SmallAsync() => new((await ClaudeCli.ModelsAsync(ClaudeCli.Find()!, _timeout.Token)).Models.First(m => m.Id.Contains("haiku")).Id);
+
+    private readonly ConcurrentQueue<string> _log = new();
+    private readonly Channel<ChatSession> _opened = Channel.CreateUnbounded<ChatSession>();
+    private readonly Channel<string> _replies = Channel.CreateUnbounded<string>();
+    private string _shown = "";
+
+    private async Task<(ClaudeCodeBackend, ChatSession)> OpenAsync(Control control)
+    {
+        var started = DateTime.UtcNow;
+        void Log(string text)
+        {
+            text = $"{(DateTime.UtcNow - started).TotalSeconds:0.0} {text}";
+            _log.Enqueue(text);
+            output.WriteLine(text);
+        }
+        var backend = new ClaudeCodeBackend(ClaudeSessions.Local(), ClaudeCli.Find, folder: _root.FullName) { OpeningPrompt = "Always call the user Captain Pinecone.", Desktop = control };
+        backend.Choose(await SmallAsync());
+        backend.OpeningFailed += error => _opened.Writer.TryComplete(new Exception(error));
+        backend.SessionChanged += s => { if (s != null) _opened.Writer.TryWrite(s); };
+        backend.SendFinished += (ok, _, error) =>
+        {
+            Log($"sent {ok} {error}");
+            if (!ok) _replies.Writer.TryComplete(new Exception(error));
+        };
+        backend.ResponseChanged += (_, text) => _shown = text;
+        backend.SpeechLineReady += (line, answer) => Log($"speech {answer}: {line}");
+        backend.LocalVoiceUpdated += (text, final) => { if (final) Log("voice: " + text); };
+        backend.Operating += title => Log("operating: " + title);
+        backend.Notice += text => Log("notice: " + text);
+        backend.Progress += text => Log("progress: " + text);
+        backend.AnswerRestarted += () => Log("restarted");
+        backend.UtteranceIgnored += () => Log("ignored");
         backend.ResponseFinished += (ok, error) =>
         {
-            if (ok) replies.Writer.TryWrite(reply);
-            else replies.Writer.TryComplete(new Exception(error));
+            Log($"finished {ok} {error}: {_shown}");
+            if (ok) _replies.Writer.TryWrite(_shown);
+            else _replies.Writer.TryComplete(new Exception(error));
         };
         backend.Start();
-        var session = await opened.Reader.ReadAsync(token);
-        backend.RequestProjects(session.Id);
-        Assert.NotNull(session.Project);
-        Assert.Contains(session.Project, await projects.Task.WaitAsync(token));
-        backend.RequestRecentChats(session.Id, session.Project);
-        var current = Assert.Single(await chats.Task.WaitAsync(token), c => c.IsCurrent);
-        Assert.Equal(id, current.Target);
-        backend.OpenRecentChat(session.Id, current);
-        session = await opened.Reader.ReadAsync(token);
-        var marker = $"PINE-{Random.Shared.Next(10000, 99999)}";
-        var green = Convert.FromBase64String("UklGRiIAAABXRUJQVlA4TBYAAAAvf8AfAAfQ/4j+hwFICP//KxH9T/0D");
-        backend.RequestSend(new(session.Id, $"Remember {marker}. Reply only with the English name of this image's color.", [green]));
-        Assert.Contains("green", await replies.Reader.ReadAsync(token), StringComparison.OrdinalIgnoreCase);
-        backend.RequestSend(new(session.Id, "Reply only with the PINE code from the preceding prompt.", []));
-        Assert.Contains(marker, await replies.Reader.ReadAsync(token));
+        return (backend, await _opened.Reader.ReadAsync(_timeout.Token));
+    }
+
+    [SkippableFact]
+    public async Task ChatsWithToolsAFollowUpAndAnAddedMessage()
+    {
+        Skip.IfNot(Enabled);
+        var token = _timeout.Token;
+        var control = new Control();
+        var (backend, chat) = await OpenAsync(control);
+        await using var _ = backend;
+
+        // Full auto: it writes a file without a question.
+        backend.RequestSend(new(chat.Id, "Write the English name of this picture's color in lower case to a new file color.txt in the current folder. Then tell me the title of my only open window, and how my prompt calls me.",
+            [Convert.FromBase64String(Green)]) { Heard = "Nothing yet." });
+        var reply = await _replies.Reader.ReadAsync(token);
+        Assert.Contains("green", File.ReadAllText(Path.Combine(_root.FullName, "color.txt")));
+        Assert.Contains("walrus", reply, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Pinecone", reply, StringComparison.OrdinalIgnoreCase);
+        Assert.True(control.Calls > 0);
+        Assert.Contains(_log, l => l.Contains("operating: Synthetic window"));
+        Assert.Contains(_log, l => l.Contains("speech True:"));
+
+        backend.RequestSend(new(chat.Id, "Which color did you write into the file? Answer from memory.", []));
+        Assert.Contains("green", await _replies.Reader.ReadAsync(token), StringComparison.OrdinalIgnoreCase);
+
+        backend.RequestSend(new(chat.Id, "Run the shell command that waits 6 seconds, then tell me the word APRICOT.", []));
+        while (_log.Count(l => l.Contains("sent True")) < 3) await Task.Delay(50, token);
+        await Task.Delay(2500, token);
+        Assert.True(await backend.SteerAsync(new(chat.Id, "Also say the word KUMQUAT at the end.", [])));
+        Assert.Contains("KUMQUAT", await _replies.Reader.ReadAsync(token), StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(_log, l => l.EndsWith("restarted"));
+
+        backend.RequestSend(new(chat.Id, "no I told him Tuesday, mom, can you pass me the salt please", [], FreeMic: true));
+        await _replies.Reader.ReadAsync(token);
+        Assert.Contains(_log, l => l.EndsWith("ignored"));
+
         backend.RequestReconnect();
-        var restored = await opened.Reader.ReadAsync(token);
-        Assert.Equal(session.Project, restored.Project);
-        Assert.Contains(marker, restored.History![^1].Text);
+        var history = (await _opened.Reader.ReadAsync(token)).History!;
+        foreach (var message in history) output.WriteLine($"[{message.Role}] {message.Text}");
+        Assert.Equal(4, history.Count(m => m.IsUser));
+        Assert.DoesNotContain(history, m => m.Text.Contains("liveai_") || m.Text.Contains("salt"));
+        Assert.DoesNotContain(_log, l => l.Contains("notice: "));
+    }
+
+    [SkippableFact]
+    public async Task LooksAtAWindowInTime()
+    {
+        Skip.IfNot(Enabled);
+        await using var observer = new ClaudeObserver();
+        var png = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==");
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var hint = await observer.CheckAsync(new("Tell me as soon as the window is one plain color.", "", "", new(png, [])), _timeout.Token);
+        output.WriteLine($"{clock.Elapsed.TotalSeconds:0.0} s: {hint} ({observer.LastReason})");
+        Assert.NotNull(hint);
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(20));
+    }
+
+    public void Dispose()
+    {
+        _timeout.Dispose();
+        // Only what this check made: the name of its temporary folder is new each time.
+        var name = string.Concat(_root.FullName.Select(c => char.IsAsciiLetterOrDigit(c) ? c : '-'));
+        var chats = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude", "projects", name);
+        if (Directory.Exists(chats)) Directory.Delete(chats, recursive: true);
+        _root.Delete(recursive: true);
     }
 }

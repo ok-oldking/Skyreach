@@ -34,15 +34,6 @@ internal static class ClaudeCli
         return null;
     }
 
-    internal static ProcessStartInfo Command(string exe, string folder, string id, bool resume)
-    {
-        var info = CliProcess.Command(exe, folder, "-p", "--safe-mode", "--tools", "", "--strict-mcp-config", "--no-chrome",
-            "--disable-slash-commands", "--input-format", "stream-json", "--output-format", "stream-json",
-            "--verbose", "--include-partial-messages", resume ? "--resume" : "--session-id", id);
-        info.Environment["DISABLE_AUTOUPDATER"] = "1";
-        return info;
-    }
-
     /// <summary>
     /// Ask Claude Code which models this account can use and which levels each one has. It answers this without asking a model.
     /// </summary>
@@ -85,10 +76,38 @@ internal static class ClaudeCli
         return info;
     }
 
-    private static CliProcess Start(ProcessStartInfo info)
+    internal static CliProcess Start(ProcessStartInfo info)
     {
         try { return CliProcess.Start(info); }
         catch (System.ComponentModel.Win32Exception error) { throw new ClaudeError(error.Message == CliProcess.KeepsRights ? error.Message : Failed); }
+    }
+
+    /// <summary>
+    /// One turn of LiveAI's main chat. It works like a task, with LiveAI's tools, instructions and the text while it is written.
+    /// </summary>
+    /// <param name="copyTo">Continue in a copy with this ID, or null.</param>
+    /// <param name="mcp">LiveAI's tool server as JSON, or "".</param>
+    /// <param name="instructions">A file, because a command line is visible to other programs.</param>
+    internal static ProcessStartInfo ChatCommand(string exe, string folder, string id, string? newTitle, string? copyTo, ModelRun? run, string mcp,
+        string instructions, IReadOnlyCollection<string> withoutTools)
+    {
+        var info = WorkCommand(exe, folder, id, newTitle, run);
+        // Otherwise a continued chat keeps the instructions that it started with.
+        foreach (var argument in (string[])["--include-partial-messages", "--system-prompt-snapshot", "off"]) info.ArgumentList.Add(argument);
+        void Add(string option, string value)
+        {
+            info.ArgumentList.Add(option);
+            info.ArgumentList.Add(value);
+        }
+        if (copyTo != null)
+        {
+            info.ArgumentList.Add("--fork-session");
+            Add("--session-id", copyTo);
+        }
+        if (mcp.Length > 0) Add("--mcp-config", mcp);
+        if (instructions.Length > 0) Add("--append-system-prompt-file", instructions);
+        if (withoutTools.Count > 0) Add("--disallowedTools", string.Join(",", withoutTools));
+        return info;
     }
 
     /// <summary>
@@ -130,7 +149,7 @@ internal static class ClaudeCli
         throw new ClaudeError(NoFullAccess);
     }
 
-    private static ProcessStartInfo Hidden(string exe, string folder)
+    internal static ProcessStartInfo Hidden(string exe, string folder)
     {
         var info = CliProcess.Command(exe, folder);
         // Started by Claude Code, LiveAI would pass on that session's identity and sign-in.
@@ -265,10 +284,16 @@ internal static class ClaudeCli
         }), sends);
     }
 
+    internal const string HeardNote = "liveai_heard", SnapshotsNote = "liveai_snapshots";
+    private static string Note(string name, string text) => $"<{name}>\n{text}\n</{name}>";
+
     /// <param name="id">Claude Code names this ID when it queues the message and when the turn takes it.</param>
     internal static string Input(ChatRequest request, string? id = null)
     {
         var content = new List<object>();
+        // Kept apart from the user's own words, and hidden again in the history: see ClaudeTranscript.
+        if (request.Heard is { Length: > 0 } heard) content.Add(new { type = "text", text = Note(HeardNote, heard) });
+        if (request.Snapshots is { Length: > 0 } snapshots) content.Add(new { type = "text", text = Note(SnapshotsNote, snapshots) });
         foreach (var picture in request.Pictures)
             content.Add(new { type = "image", source = new { type = "base64", media_type = "image/webp", data = picture } });
         content.Add(new { type = "text", text = request.Text });
@@ -287,6 +312,19 @@ internal static class ClaudeCli
     internal static async Task RunAsync(ProcessStartInfo info, ChatRequest request, string id,
         Action sent, Action<string> update, CancellationToken token)
     {
+        var more = request.More;
+        var stream = new ClaudeStream(id, sent, update, joins: more != null);
+        await FollowAsync(info, Input(request), more, row =>
+        {
+            stream.Accept(row);
+            if (more != null) (more.Model, more.Refused) = (stream.Model, stream.Refused);
+            return stream.Finished;
+        }, token);
+    }
+
+    /// <summary>Send the first message and hand each row of the answer to <paramref name="accept"/>, which tells whether the answer is complete.</summary>
+    internal static async Task FollowAsync(ProcessStartInfo info, string first, ClaudeInput? more, Func<JsonElement, bool> accept, CancellationToken token)
+    {
         token.ThrowIfCancellationRequested();
         using var process = Start(info);
         var writing = Task.CompletedTask;
@@ -294,37 +332,34 @@ internal static class ClaudeCli
         {
             // Drain diagnostics separately. They can contain private paths and prompt text.
             var problem = ProblemAsync(process.StandardError, token);
-            await process.StandardInput.WriteLineAsync(Input(request).AsMemory(), token);
-            var more = request.More;
+            await process.StandardInput.WriteLineAsync(first.AsMemory(), token);
             if (more == null) process.StandardInput.Close();
             else
             {
                 await process.StandardInput.FlushAsync(token);
                 writing = more.WriteToAsync(process.StandardInput, token);
             }
-            var stream = new ClaudeStream(id, sent, update, joins: more != null);
+            var finished = false;
             var fullAccess = info.ArgumentList.Contains(FullAccess);
             while (await process.StandardOutput.ReadLineAsync(token) is { } line)
             {
                 if (line.Length == 0) continue;
                 using var json = JsonDocument.Parse(line);
                 if (fullAccess) RequireFullAccess(json.RootElement);
-                stream.Accept(json.RootElement);
+                finished = accept(json.RootElement);
                 more?.Accept(json.RootElement);
-                if (more != null) more.Model = stream.Model;
                 // Claude Code ends once its input does. What was written before that still gets its answer.
-                if (stream.Finished) more?.Close();
+                if (finished) more?.Close();
             }
             more?.Close();
             await writing;
             await process.WaitForExitAsync(token);
             var tooOld = await problem;
-            if (more != null) more.Refused = stream.Refused;
-            if (!stream.Finished || process.ExitCode != 0) throw new ClaudeError(tooOld ? TooOld : Failed);
+            if (!finished || process.ExitCode != 0) throw new ClaudeError(tooOld ? TooOld : Failed);
         }
         finally
         {
-            request.More?.Close();
+            more?.Close();
             if (!process.HasExited)
             {
                 process.Kill();
@@ -332,7 +367,7 @@ internal static class ClaudeCli
             }
             // Only now is it certain which messages were never written.
             await writing;
-            request.More?.Settle();
+            more?.Settle();
         }
     }
 }
@@ -346,9 +381,10 @@ internal sealed class ClaudeInput
     /// <summary>The model that answered, or "".</summary>
     public string Model { get; set; } = "";
 
-    internal sealed class Message(string text, Action<Delivery> report)
+    internal sealed class Message(string id, ChatRequest request, Action<Delivery> report)
     {
-        public readonly string Id = Guid.NewGuid().ToString(), Text = text;
+        public readonly string Id = id;
+        public readonly ChatRequest Request = request;
         /// <summary>The process may have it, even if nothing confirms that.</summary>
         public volatile bool Written;
         private readonly Lock _gate = new();
@@ -371,14 +407,19 @@ internal sealed class ClaudeInput
     public bool Open => !_closed;
 
     /// <summary>Null when the turn takes no more messages. Otherwise the message reports what Claude Code says about it.</summary>
-    public Message? TryAdd(string text, Action<Delivery> report)
+    public Message? TryAdd(string text, Action<Delivery> report) => TryAdd(Guid.NewGuid().ToString(), new ChatRequest("", text, []), report);
+
+    public Message? TryAdd(string id, ChatRequest request, Action<Delivery> report)
     {
-        var message = new Message(text, report);
+        var message = new Message(id, request, report);
         _all[message.Id] = message;
         if (_messages.Writer.TryWrite(message)) return message;
         _all.TryRemove(message.Id, out _);
         return null;
     }
+
+    /// <summary>A message that was accepted still has to join, so another answer comes.</summary>
+    public bool Waiting => _all.Values.Any(m => m.State is not (Delivery.Active or Delivery.NotSent));
 
     public void Close()
     {
@@ -410,7 +451,7 @@ internal sealed class ClaudeInput
             await foreach (var message in ReadAllAsync(token))
             {
                 message.Written = true;
-                await input.WriteLineAsync(ClaudeCli.Input(new ChatRequest("", message.Text, []), message.Id).AsMemory(), token);
+                await input.WriteLineAsync(ClaudeCli.Input(message.Request, message.Id).AsMemory(), token);
                 await input.FlushAsync(token);
             }
             input.Close();

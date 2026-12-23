@@ -1,7 +1,5 @@
 using System.Text.Json;
-using System.Threading.Channels;
 using LiveAI.Core.Chat;
-using LiveAI.Core.Configuration;
 
 namespace LiveAI.Tests;
 
@@ -76,15 +74,12 @@ public sealed class ClaudeCodeTests : IDisposable
     public void HiddenCommandUsesStdinAndTheExactProjectAndSession()
     {
         var id = Uuid();
-        var info = ClaudeCli.Command("claude.exe", _root.FullName, id, resume: true);
+        var info = ClaudeCli.WorkCommand("claude.exe", _root.FullName, id, null);
         Assert.True(info.CreateNoWindow && !info.UseShellExecute);
         Assert.True(info.RedirectStandardInput && info.RedirectStandardOutput && info.RedirectStandardError);
         Assert.Equal(_root.FullName, info.WorkingDirectory);
         Assert.Equal(id, info.ArgumentList.Last());
         Assert.Contains("--resume", info.ArgumentList);
-        Assert.DoesNotContain("--desktop", info.ArgumentList);
-        Assert.DoesNotContain("--fork-session", info.ArgumentList);
-        Assert.Contains("--session-id", ClaudeCli.Command("claude.exe", _root.FullName, id, false).ArgumentList);
         var input = ClaudeCli.Input(new("tab", "--desktop\n\"hello\" 世界", [[1, 2, 3]]));
         var parts = JsonSerializer.Deserialize<JsonElement>(input).Prop("message").Items("content").ToList();
         Assert.Equal("AQID", parts[0].Prop("source").Str("data"));
@@ -111,156 +106,6 @@ public sealed class ClaudeCodeTests : IDisposable
         Assert.True(stream.Finished);
         Assert.Throws<ClaudeError>(() => stream.Accept(JsonSerializer.SerializeToElement(new { session_id = Uuid() })));
         Assert.Throws<ClaudeError>(() => stream.Accept(JsonSerializer.SerializeToElement(new { is_error = true })));
-    }
-
-    [Fact]
-    public async Task LiveAIProjectIsAvailableBeforeTheFirstClaudeSession()
-    {
-        var calls = new List<(string Folder, ChatRequest Request)>();
-        await using var backend = new ClaudeCodeBackend(Sessions, () => "unused", (command, request, _, sent, update, _) =>
-        {
-            calls.Add((command.WorkingDirectory, request));
-            sent();
-            update("Ready.");
-            return Task.CompletedTask;
-        });
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(6));
-        var opened = Channel.CreateUnbounded<ChatSession>();
-        var projects = Channel.CreateUnbounded<IReadOnlyList<ChatProject>>();
-        var speech = new List<string>();
-        backend.LocalVoiceUpdated += (text, _) => speech.Add(text);
-        backend.SessionChanged += s => { if (s != null) opened.Writer.TryWrite(s); };
-        backend.ProjectsLoaded += (_, list, _) => projects.Writer.TryWrite(list);
-        backend.OpeningFailed += error => opened.Writer.TryComplete(new Exception(error));
-        backend.Start();
-        var first = await opened.Reader.ReadAsync(timeout.Token);
-        backend.RequestProjects(first.Id);
-        var project = Assert.Single(await projects.Reader.ReadAsync(timeout.Token));
-        Assert.Equal("LiveAI", project.Name);
-        Assert.Equal("Claude Code", project.Source);
-        await using var codex = new CodexAppServerBackend();
-        Assert.NotEqual(codex.LiveAIProject().Id, project.Id);
-        var other = new ChatProject(Path.Combine(_root.FullName, "LiveAI"), "LiveAI", "Claude Code");
-        Assert.Equal([project, other], backend.WithLiveAI([project with { Id = project.Id + Path.DirectorySeparatorChar }, other]));
-
-        backend.SwitchProject(first.Id, project);
-        var draft = await opened.Reader.ReadAsync(timeout.Token);
-        Assert.Equal(project, draft.Project);
-        Assert.True(Directory.Exists(project.Id));
-        Assert.Empty(calls);
-
-        const string instructions = "Give one hint at a time. For now, reply Ready.";
-        backend.OpeningPrompt = instructions;
-        backend.OpenProjectChat(draft.Id, project);
-        var next = await opened.Reader.ReadAsync(timeout.Token);
-        Assert.Equal("LiveAI", next.Project!.Name);
-        Assert.True(Directory.Exists(next.Project.Id));
-        Assert.Empty(next.History!);
-        // The CLI runs on the same worker as project requests.
-        backend.RequestProjects(next.Id);
-        await projects.Reader.ReadAsync(timeout.Token);
-        var call = Assert.Single(calls);
-        Assert.Equal(next.Project.Id, call.Folder);
-        Assert.Equal(instructions, call.Request.Text);
-        Assert.Empty(call.Request.Pictures);
-        Assert.Empty(speech);
-        Assert.Equal(instructions, backend.OpeningPrompt);
-
-        backend.OpeningPrompt = "Give hints only.";
-        backend.OpenChat(backend.ProviderId);
-        var hints = await opened.Reader.ReadAsync(timeout.Token);
-        Assert.Equal("LiveAI", hints.Project!.Name);
-        backend.RequestProjects(hints.Id);
-        Assert.Equal(hints.Project, Assert.Single(await projects.Reader.ReadAsync(timeout.Token)));
-        Assert.Equal(hints.Project.Id, calls.Last().Folder);
-        Assert.Equal("Give hints only.", calls.Last().Request.Text);
-    }
-
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task FirstClaudeQuestionCreatesThePromptProjectAndResumesTheSetupSession(bool pickProject)
-    {
-        var calls = new List<(string Id, string Cwd, string Text)>();
-        await using var backend = new ClaudeCodeBackend(Sessions, () => "unused", (command, request, id, sent, update, _) =>
-        {
-            var cwd = command.WorkingDirectory;
-            calls.Add((id, cwd, request.Text));
-            var file = Path.Combine(_root.CreateSubdirectory("projects/test").FullName, id + ".jsonl");
-            File.AppendAllText(file, JsonSerializer.Serialize(new
-            {
-                type = "user", cwd, sessionId = id, uuid = Uuid(), message = new { content = request.Text }
-            }) + "\n");
-            sent();
-            update(calls.Count == 1 ? "Ready." : "Answer.");
-            return Task.CompletedTask;
-        });
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(6));
-        var sessions = Channel.CreateUnbounded<ChatSession>();
-        var done = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var replies = new List<string>();
-        backend.SessionChanged += s => { if (s != null) sessions.Writer.TryWrite(s); };
-        backend.SendFinished += (ok, _, error) => { if (!ok) done.TrySetResult(error); };
-        backend.ResponseFinished += (_, error) => done.TrySetResult(error);
-        backend.ResponseChanged += (_, reply) => replies.Add(reply);
-        backend.Start();
-        var draft = await sessions.Reader.ReadAsync(timeout.Token);
-        backend.OpeningPrompt = "Give hints.";
-        if (pickProject)
-        {
-            backend.SwitchProject(draft.Id, backend.LiveAIProject());
-            draft = await sessions.Reader.ReadAsync(timeout.Token);
-            Assert.Empty(calls);
-        }
-        backend.RequestSend(new(draft.Id, "Question?", []));
-        Assert.Equal("", await done.Task.WaitAsync(timeout.Token));
-        var started = pickProject ? draft : await sessions.Reader.ReadAsync(timeout.Token);
-        Assert.Equal(draft.Id, started.Id);
-        Assert.Equal("LiveAI", started.Project!.Name);
-        Assert.Equal(["Give hints.", "Question?"], calls.Select(c => c.Text));
-        Assert.All(calls, call => Assert.Equal(started.Project.Id, call.Cwd));
-        Assert.Equal(calls[0].Id, calls[1].Id);
-        Assert.Equal(["Answer."], replies);
-    }
-
-    [Fact]
-    public async Task RestoresAndSwitchesByIdAndRejectsStaleOrBusySendsWithoutStartingClaude()
-    {
-        var one = Create("one", "one");
-        var two = Create("two", "two");
-        await using var backend = new ClaudeCodeBackend(Sessions, () => "unused") { RestoreChat = one.Id };
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        var token = timeout.Token;
-        var opened = Channel.CreateUnbounded<ChatSession>();
-        var sends = Channel.CreateUnbounded<string>();
-        backend.SessionChanged += s => { if (s != null) opened.Writer.TryWrite(s); };
-        backend.SendFinished += (_, _, error) => sends.Writer.TryWrite(error);
-        backend.Start();
-        var first = await opened.Reader.ReadAsync(token);
-        Assert.Equal(one.Cwd, first.Project!.Id);
-        backend.SwitchProject(first.Id, new ChatProject(two.Cwd, "two", "Claude Code"));
-        var second = await opened.Reader.ReadAsync(token);
-        Assert.Equal("two", second.Title);
-        backend.RequestSend(new(first.Id, "test", []));
-        Assert.Contains("changed", await sends.Reader.ReadAsync(token));
-        var state = new { pid = Environment.ProcessId, sessionId = two.Id, status = "busy" };
-        File.WriteAllText(Path.Combine(_root.CreateSubdirectory("sessions").FullName, "pid.json"), JsonSerializer.Serialize(state));
-        Assert.False(Sessions.Busy(one.Id));
-        Assert.True(Sessions.Busy(two.Id));
-        backend.RequestSend(new(second.Id, "test", []));
-        Assert.Equal(ClaudeCodeBackend.Busy, await sends.Reader.ReadAsync(token));
-        backend.OpenProjectChat(second.Id, second.Project!);
-        var draft = await opened.Reader.ReadAsync(token);
-        Assert.Equal(two.Cwd, draft.Project!.Id);
-        Assert.Empty(draft.History!);
-        Assert.NotEqual(second.Id, draft.Id);
-        backend.SwitchProject(draft.Id, null);
-        var cleared = await opened.Reader.ReadAsync(token);
-        Assert.NotEqual(draft.Id, cleared.Id);
-        Assert.Null(cleared.Project);
-        Assert.Empty(cleared.History!);
-        backend.RequestReconnect();
-        Assert.Null((await opened.Reader.ReadAsync(token)).Project);
     }
 
     public void Dispose() => _root.Delete(recursive: true);

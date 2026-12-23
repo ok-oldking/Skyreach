@@ -66,6 +66,18 @@ internal sealed class ClaudeSessions(string config, PromptHistory? prompts = nul
         return false;
     }
 
+    /// <summary>
+    /// The user's own MCP servers that would control the PC beside LiveAI. A plugin can bring such a server too, which only its files tell.
+    /// </summary>
+    public IReadOnlyList<string> ServersThatControlThePc()
+    {
+        // Claude Code keeps this file beside its folder, unless the folder was moved.
+        var settings = ReadObject(File.Exists(Path.Combine(config, ".claude.json")) ? Path.Combine(config, ".claude.json") : config + ".json");
+        var servers = settings.Prop("mcpServers");
+        return servers.ValueKind != JsonValueKind.Object ? [] : servers.EnumerateObject()
+            .Where(s => DesktopTools.ControlsPc($"{s.Name} {s.Value.Str("command")} {string.Join(' ', s.Value.Items("args"))}")).Select(s => s.Name).ToList();
+    }
+
     /// <summary>The process that works on the chat, or else one that has it open.</summary>
     public ClaudeLive? Live(string id)
     {
@@ -110,12 +122,21 @@ internal sealed class ClaudeSessions(string config, PromptHistory? prompts = nul
         return last;
     }
 
-    public List<ClaudeSession> List(CancellationToken token)
+    /// <summary>Only the chats of one folder. Claude Code keeps them together, under a name made from its path.</summary>
+    public List<ClaudeSession> List(string folder, CancellationToken token)
+    {
+        folder = Path.TrimEndingDirectorySeparator(folder);
+        var name = string.Concat(folder.Select(c => char.IsAsciiLetterOrDigit(c) ? c : '-'));
+        // It shortens a long name and adds a hash.
+        return List(token, name[..Math.Min(name.Length, 180)] + "*").Where(s => string.Equals(s.Project.Id, folder, StringComparison.OrdinalIgnoreCase)).ToList();
+    }
+
+    public List<ClaudeSession> List(CancellationToken token, string folders = "*")
     {
         var sessions = new List<ClaudeSession>();
         var projects = Path.Combine(config, "projects");
         if (!Directory.Exists(projects)) return sessions;
-        foreach (var folder in Directory.EnumerateDirectories(projects, "*", new EnumerationOptions()))
+        foreach (var folder in Directory.EnumerateDirectories(projects, folders, new EnumerationOptions()))
         foreach (var file in Files(folder, "*.jsonl")) // Exclude nested subagent transcripts.
         {
             token.ThrowIfCancellationRequested();
@@ -161,7 +182,8 @@ internal sealed class ClaudeSessions(string config, PromptHistory? prompts = nul
         return line.Length > 60 ? line[..57] + "…" : line;
     }
 
-    private static IEnumerable<JsonElement> Rows(string path, CancellationToken token, bool headerOnly = false, bool tail = false)
+    /// <param name="with">Read only the rows that contain this text.</param>
+    internal static IEnumerable<JsonElement> Rows(string path, CancellationToken token, bool headerOnly = false, bool tail = false, string with = "")
     {
         using var file = Open(path);
         if (tail && file.Length > 16 * 1024) file.Seek(-16 * 1024, SeekOrigin.End);
@@ -169,7 +191,7 @@ internal sealed class ClaudeSessions(string config, PromptHistory? prompts = nul
         while ((!headerOnly || file.Position < 256 * 1024) && reader.ReadLine() is { } line)
         {
             token.ThrowIfCancellationRequested();
-            if (tail && !line.Contains("customTitle", StringComparison.Ordinal)) continue;
+            if (tail && !line.Contains("customTitle", StringComparison.Ordinal) || with.Length > 0 && !line.Contains(with, StringComparison.Ordinal)) continue;
             JsonElement row;
             try { row = JsonSerializer.Deserialize<JsonElement>(line); }
             catch (JsonException) { continue; } // Another process may still be writing the last row.

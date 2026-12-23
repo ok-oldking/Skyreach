@@ -123,7 +123,7 @@ public static class DesktopTools
         config["plugins"] = plugins;
     }
 
-    private static bool ControlsPc(string text)
+    internal static bool ControlsPc(string text)
     {
         var name = text.Replace('_', '-').ToLowerInvariant();
         return name.Contains("ok-use") || name.Contains("computer-use") || name.Contains("computeruse") || name.StartsWith("cua-");

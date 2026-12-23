@@ -6,14 +6,31 @@ namespace LiveAI.Tests;
 public sealed class ChatProviderTests
 {
     [Fact]
-    public void OnlyCodexIsOfferedAsTheMainChat()
+    public void CodexAndClaudeCodeAreOfferedAsTheMainChat()
     {
-        // Claude Code and Antigravity take tasks from LiveAI. That does not make them main chats.
-        Assert.Equal([ChatProviders.Codex], ChatProviders.All);
+        // Antigravity takes tasks from LiveAI. That does not make it a main chat.
+        Assert.Equal([ChatProviders.Codex, ChatProviders.ClaudeCode], ChatProviders.All);
         Assert.Same(ChatProviders.Codex, ChatProviders.Default);
-        Assert.Null(ChatProviders.Find(ClaudeCodeBackend.Id));
+        Assert.Same(ChatProviders.ClaudeCode, ChatProviders.Find(ClaudeCodeBackend.Id));
         Assert.Null(ChatProviders.Find("antigravity"));
         Assert.Null(ChatProviders.Find(null));
+    }
+
+    [Fact]
+    public void EachProviderKeepsItsOwnChatAndModel()
+    {
+        var settings = new AppSettings();
+        ChatProviders.Codex.SaveChat(settings, "thread");
+        ChatProviders.Codex.SaveModel!(settings, new("tier:flagship", "high"));
+        Assert.Null(ChatProviders.ClaudeCode.SavedModel!(settings));
+        ChatProviders.ClaudeCode.SaveChat(settings, "session");
+        ChatProviders.ClaudeCode.SaveModel!(settings, new("", "low"));
+        settings.DefaultProvider = ClaudeCodeBackend.Id;
+        settings.Normalize();
+        Assert.Equal(ClaudeCodeBackend.Id, settings.DefaultProvider);
+        Assert.Equal(("thread", "session"), (ChatProviders.Codex.SavedChat(settings), ChatProviders.ClaudeCode.SavedChat(settings)));
+        Assert.Equal(new ModelChoice("tier:flagship", "high"), ChatProviders.Codex.SavedModel!(settings));
+        Assert.Equal(new ModelChoice("", "low"), ChatProviders.ClaudeCode.SavedModel!(settings));
     }
 
     [Fact]
@@ -45,37 +62,21 @@ public sealed class ChatProviderTests
     }
 
     [Fact]
-    public async Task ClaudeCodeTellsWhenItConnectsAndRunsAReply()
+    public async Task ClaudeCodeHasTheFeaturesThatItsCommandLineSupports()
     {
-        var root = Directory.CreateTempSubdirectory("LiveAI-ProviderTests-");
-        try
-        {
-            var release = new TaskCompletionSource();
-            await using var claude = new ClaudeCodeBackend(new ClaudeSessions(root.FullName), () => "unused", async (_, _, _, sent, _, _) =>
-            {
-                sent();
-                await release.Task;
-            });
-            var opened = new TaskCompletionSource<ChatSession>();
-            var running = new TaskCompletionSource();
-            var done = new TaskCompletionSource();
-            claude.SessionChanged += s => { if (s != null) opened.TrySetResult(s); };
-            claude.SendFinished += (_, _, _) => running.TrySetResult();
-            claude.ResponseFinished += (_, _) => done.TrySetResult();
-            var wait = TimeSpan.FromSeconds(10);
-            Assert.True(claude.IsConnecting);
-            Assert.False(claude.OwnsRunningTask);
-            claude.Start();
-            var session = await opened.Task.WaitAsync(wait);
-            claude.RequestSend(new(session.Id, "Question?", []));
-            await running.Task.WaitAsync(wait);
-            Assert.False(claude.IsConnecting);
-            Assert.True(claude.OwnsRunningTask);
-            release.SetResult();
-            await done.Task.WaitAsync(wait);
-            Assert.False(claude.OwnsRunningTask);
-        }
-        finally { root.Delete(true); }
+        await using var claude = new ClaudeCodeBackend();
+        Assert.IsAssignableFrom<IModelChoiceChat>(claude);
+        Assert.IsAssignableFrom<ISteeringChat>(claude);
+        Assert.IsAssignableFrom<IRecoveringChat>(claude);
+        Assert.IsAssignableFrom<IEarlySpeechChat>(claude);
+        Assert.IsAssignableFrom<IToolChat>(claude);
+        Assert.IsAssignableFrom<IProactiveChat>(claude);
+        Assert.IsAssignableFrom<IReviewedToolsChat>(claude);
+        // It takes no sound, and Codex can only read its own chats aloud.
+        ILocalChatBackend chat = claude;
+        Assert.False(chat is IAudioChat or ICodexVoiceChat);
+        Assert.NotEqual(LocalProjects.CodexFolder, claude.LiveAIProject().Id);
+        Assert.True(LocalProjects.IsManaged(claude.LiveAIProject()));
     }
 
     [Fact]

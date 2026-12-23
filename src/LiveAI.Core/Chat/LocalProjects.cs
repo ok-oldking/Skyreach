@@ -22,11 +22,8 @@ public static class LocalProjects
     internal static bool IsCodexFolder(string path) =>
         string.Equals(Path.TrimEndingDirectorySeparator(path), CodexFolder, StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>LiveAI's folder for providers that need no folder of their own.</summary>
+    /// <summary>LiveAI's folder for providers that need no folder of their own, such as Claude Code.</summary>
     internal static string DefaultFolder => Path.Combine(Root, "LiveAI");
-
-    internal static string? PromptForDraft(this ILocalChatBackend backend, ChatProject? project) =>
-        project == null || project == backend.LiveAIProject() ? backend.OpeningPrompt : null;
 
     internal static string Fingerprint(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
 
@@ -39,18 +36,6 @@ public static class LocalProjects
             && (name.Equals("LiveAI", StringComparison.OrdinalIgnoreCase) || name.StartsWith("liveai-", StringComparison.OrdinalIgnoreCase)
                 || name.StartsWith("LiveAI - ", StringComparison.OrdinalIgnoreCase));
     }
-
-    internal static ChatProject ForNewChat(this ILocalChatBackend backend, ChatProject? project, string? prompt)
-    {
-        if (project == null || (IsManaged(project) && !string.IsNullOrWhiteSpace(prompt)))
-            project = backend.LiveAIProject();
-        EnsureWorkspace(project);
-        return project;
-    }
-
-    public static IReadOnlyList<ChatProject> WithLiveAI(this ILocalChatBackend backend, IEnumerable<ChatProject> saved) =>
-        saved.Prepend(backend.LiveAIProject())
-            .DistinctBy(p => Path.TrimEndingDirectorySeparator(p.Id), StringComparer.OrdinalIgnoreCase).ToList();
 
     internal static void EnsureWorkspace(ChatProject project)
     {

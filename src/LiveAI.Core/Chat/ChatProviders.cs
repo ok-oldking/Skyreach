@@ -22,16 +22,19 @@ public sealed record ChatProvider(string Id)
     /// <summary>The model for the main chat, for a backend with <see cref="IModelChoiceChat"/>. Null when the user never chose one.</summary>
     public Func<AppSettings, ModelChoice?>? SavedModel { get; init; }
     public Action<AppSettings, ModelChoice>? SaveModel { get; init; }
+    /// <summary>The name of this agent in <see cref="AgentTasks.ModelsAsync"/>, which lists its models.</summary>
+    public required string App { get; init; }
 }
 
 /// <summary>
 /// The providers a user can really use for the main chat. Being able to give an app tasks (<see cref="IOtherAgent"/>) is not
-/// enough: Claude Code and Antigravity are missing here until their backends are complete.
+/// enough: Antigravity is missing here because it has no backend for the main chat.
 /// </summary>
 public static class ChatProviders
 {
     public static ChatProvider Codex { get; } = new(CodexAppServerBackend.Id)
     {
+        App = "codex",
         CreateChat = store => new CodexAppServerBackend
         {
             RestoreChat = store.Settings.CodexChat, EnablePresentation = true,
@@ -44,8 +47,22 @@ public static class ChatProviders
         SaveModel = (settings, choice) => (settings.CodexChatModel, settings.CodexChatEffort) = (choice.Model, choice.Effort)
     };
 
+    public static ChatProvider ClaudeCode { get; } = new(ClaudeCodeBackend.Id)
+    {
+        App = "claude",
+        CreateChat = store => new ClaudeCodeBackend
+        {
+            RestoreChat = store.Settings.ClaudeChat, RecoveryFile = Path.Combine(AppPaths.ConfigDirectory, "claude-open-reply.json")
+        },
+        CreateWorkspace = store => new ClaudeWorkspace(store),
+        SavedChat = settings => settings.ClaudeChat,
+        SaveChat = (settings, chat) => settings.ClaudeChat = chat,
+        SavedModel = settings => settings.ClaudeChatModel is { } model ? new(model, settings.ClaudeChatEffort) : null,
+        SaveModel = (settings, choice) => (settings.ClaudeChatModel, settings.ClaudeChatEffort) = (choice.Model, choice.Effort)
+    };
+
     public static ChatProvider Default => Codex;
-    public static IReadOnlyList<ChatProvider> All { get; } = [Codex];
+    public static IReadOnlyList<ChatProvider> All { get; } = [Codex, ClaudeCode];
     /// <summary>Null for a provider that this version does not offer.</summary>
     public static ChatProvider? Find(string? id) => All.FirstOrDefault(p => p.Id == id);
 }

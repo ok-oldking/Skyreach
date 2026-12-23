@@ -1,0 +1,133 @@
+using System.Text;
+using System.Text.Json;
+
+namespace LiveAI.Core.Chat;
+
+/// <summary>What the main chat gets from a turn. Every call comes from the reader of the process, in the order of the rows.</summary>
+internal interface IClaudeListener
+{
+    /// <summary>Claude Code runs the message with full access.</summary>
+    void Started(JsonElement init);
+    /// <summary>The answer so far, while a message is written. Nobody knows yet whether it is the last one.</summary>
+    void Writing(string markdown);
+    /// <summary>A message that comes before further work.</summary>
+    void Early(string markdown);
+    void Answer(string markdown);
+    /// <summary>Claude Code has ended the turn. It may still start another one for a message that was added late.</summary>
+    void Completed();
+    /// <summary>LiveAI acknowledged a call of its own tools.</summary>
+    void Output(string callId, string tool, string text);
+}
+
+/// <summary>Reads the rows of one turn of LiveAI's main chat.</summary>
+internal sealed class ClaudeTurn(string id, IClaudeListener listener)
+{
+    internal const string ToolPrefix = "mcp__liveai__";
+    private readonly Dictionary<string, (string Tool, JsonElement Input)> _calls = [];
+    private readonly StringBuilder _text = new();
+    private string _message = "";
+    // The message that was being written when the user added another one belongs to the answer before it.
+    private string _before = "";
+    private bool _started;
+
+    public bool Finished { get; private set; }
+    /// <summary>The model that wrote the last message, or the one it started with.</summary>
+    public string Model { get; private set; } = "";
+    /// <summary>What Claude Code says went wrong, such as a used-up limit.</summary>
+    public string Problem { get; private set; } = "";
+
+    /// <summary>What comes from here on answers a message that the user has just added.</summary>
+    public void Restart()
+    {
+        _before = _message;
+        _calls.Clear();
+        _text.Clear();
+    }
+
+    /// <summary>True when the answer is complete.</summary>
+    public bool Accept(JsonElement row)
+    {
+        if (row.Str("session_id") is { Length: > 0 } session && session != id) throw new ClaudeError(ClaudeCodeBackend.Changed);
+        // A subagent works for the answer, but does not write it.
+        if (row.Str("parent_tool_use_id").Length > 0) return Finished;
+        switch (row.Str("type"))
+        {
+            case "system" when row.Str("subtype") == "init" && !_started:
+                _started = true;
+                Model = row.Str("model", Model);
+                listener.Started(row);
+                break;
+            case "stream_event":
+                Stream(row.Prop("event"));
+                break;
+            case "assistant":
+                Written(row);
+                break;
+            case "user":
+                foreach (var part in row.Prop("message").Items("content"))
+                    if (part.Str("type") == "tool_result" && _calls.Remove(part.Str("tool_use_id"), out var call) && IsAccepted(part)
+                        && CodexPresentation.Text(call.Tool, call.Input) is { } output)
+                        listener.Output(part.Str("tool_use_id"), call.Tool, output);
+                break;
+            case "result":
+                var failed = row.Bool("is_error") || row.Str("subtype") != "success";
+                if (failed && row.Str("result") is { Length: > 0 } reason) Problem = reason;
+                if (failed || !_started) throw new ClaudeError(ClaudeCli.Failed);
+                Finished = true;
+                listener.Completed();
+                break;
+        }
+        return Finished;
+    }
+
+    internal static bool IsAccepted(JsonElement result)
+    {
+        if (result.Bool("is_error")) return false;
+        var content = result.Prop("content");
+        return (content.ValueKind == JsonValueKind.String ? content.GetString() : content.Items().FirstOrDefault().Str("text")) == CodexPresentation.Accepted;
+    }
+
+    private void Stream(JsonElement data)
+    {
+        switch (data.Str("type"))
+        {
+            case "message_start":
+                _message = data.Prop("message").Str("id");
+                _text.Clear();
+                // After an added message, or after a complete answer that the same turn goes on from.
+                Finished = false;
+                break;
+            case "content_block_start" when data.Prop("content_block").Str("type") == "text" && _text.Length > 0:
+                _text.Append("\n\n");
+                break;
+            case "content_block_delta" when data.Prop("delta").Str("type") == "text_delta" && _message != _before:
+                _text.Append(data.Prop("delta").Str("text"));
+                listener.Writing(_text.ToString());
+                break;
+            case "message_delta" when data.Prop("delta").Str("stop_reason") is { Length: > 0 } reason && _message != _before:
+                var text = _text.ToString().Trim();
+                _text.Clear();
+                if (text.Length == 0) break;
+                if (reason is "tool_use" or "pause_turn") listener.Early(text);
+                else listener.Answer(text);
+                break;
+        }
+    }
+
+    private void Written(JsonElement row)
+    {
+        var message = row.Prop("message");
+        if (row.Str("error") is { Length: > 0 } error)
+        {
+            if (error == "authentication_failed") throw new ClaudeError(ClaudeCli.SignedOut);
+            // Claude Code writes the reason as a message. The result tells whether the turn is over.
+            Problem = string.Join("\n", message.Items("content").Select(p => p.Str("text")).Where(t => t.Length > 0));
+            return;
+        }
+        if (message.Str("model") is { Length: > 0 } model && model != "<synthetic>") Model = model;
+        if (message.Str("id") == _before && _before.Length > 0) return;
+        foreach (var part in message.Items("content"))
+            if (part.Str("type") == "tool_use" && part.Str("name").StartsWith(ToolPrefix, StringComparison.Ordinal))
+                _calls[part.Str("id")] = (part.Str("name")[ToolPrefix.Length..], part.Prop("input").Clone());
+    }
+}

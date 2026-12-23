@@ -409,7 +409,7 @@ public sealed class ClaudeTasksTests : IDisposable
         void Receipt(ClaudeInput.Message message, string state) =>
             more.Accept(JsonSerializer.SerializeToElement(new { type = "command_lifecycle", command_uuid = message.Id, state }));
         var message = await WrittenAsync();
-        Assert.Equal("Keep the button", message.Text);
+        Assert.Equal("Keep the button", message.Request.Text);
         more.Accept(JsonSerializer.SerializeToElement(new { type = "user", uuid = message.Id, isReplay = true }));
         Assert.Contains("\"message_delivery\":\"active\"", (await steering).Text);
 
@@ -456,8 +456,8 @@ public sealed class ClaudeTasksTests : IDisposable
         for (var i = 0; i < 3; i++)
         {
             Assert.True(all.MoveNextAsync().AsTask().Result);
-            all.Current.Written = all.Current.Text != "waiting";
-            if (all.Current.Text == "taken") input.Accept(JsonSerializer.SerializeToElement(new { type = "command_lifecycle", command_uuid = all.Current.Id, state = "started" }));
+            all.Current.Written = all.Current.Request.Text != "waiting";
+            if (all.Current.Request.Text == "taken") input.Accept(JsonSerializer.SerializeToElement(new { type = "command_lifecycle", command_uuid = all.Current.Id, state = "started" }));
         }
         input.Settle();
         Assert.Equal((Delivery.Unconfirmed, Delivery.NotSent, Delivery.Active), (states["written"], states["waiting"], states["taken"]));

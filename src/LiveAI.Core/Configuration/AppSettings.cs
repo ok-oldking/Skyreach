@@ -61,6 +61,9 @@ public sealed class AppSettings
     /// </summary>
     public string? CodexChatModel { get; set; }
     public string CodexChatEffort { get; set; } = "";
+    /// <summary>The same for the main chat with Claude Code.</summary>
+    public string? ClaudeChatModel { get; set; }
+    public string ClaudeChatEffort { get; set; } = "";
     /// <summary>
     /// The model and thinking level of tasks in each app. "" leaves them to the app. A model is "tier:flagship", "tier:balanced" or "tier:economy",
     /// which follow new versions, or the ID of one that stays.
@@ -82,6 +85,8 @@ public sealed class AppSettings
     public string DefaultProvider { get; set; } = Chat.CodexAppServerBackend.Id;
     /// <summary>The Codex chat (thread ID) open when LiveAI last closed; reopened at launch.</summary>
     public string CodexChat { get; set; } = "";
+    /// <summary>The same for Claude Code (session ID).</summary>
+    public string ClaudeChat { get; set; } = "";
 
     public bool SetupCompleted { get; set; }
 
@@ -163,6 +168,9 @@ public sealed class AppSettings
         CodexChat ??= "";
         (CodexChatModel, CodexChatEffort) = (CodexChatModel?.Trim(), CodexChatEffort?.Trim() ?? "");
         if (CodexChatEffort.Length > 0) CodexChatModel ??= "";
+        ClaudeChat ??= "";
+        (ClaudeChatModel, ClaudeChatEffort) = (ClaudeChatModel?.Trim(), ClaudeChatEffort?.Trim() ?? "");
+        if (ClaudeChatEffort.Length > 0) ClaudeChatModel ??= "";
         (CodexTaskModel, CodexTaskEffort) = (CodexTaskModel?.Trim() ?? "", CodexTaskEffort?.Trim() ?? "");
         (ClaudeTaskModel, ClaudeTaskEffort) = (ClaudeTaskModel?.Trim() ?? "", ClaudeTaskEffort?.Trim() ?? "");
         (AntigravityTaskModel, AntigravityTaskEffort) = (AntigravityTaskModel?.Trim() ?? "", AntigravityTaskEffort?.Trim() ?? "");

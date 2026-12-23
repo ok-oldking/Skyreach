@@ -133,7 +133,7 @@ public partial class CompanionOverlayTests
 
     private static ChatProvider Fake(PlainChat chat, PlainWorkspace? workspace = null, Dictionary<string, string>? saved = null) => new(chat.ProviderId)
     {
-        CreateChat = _ => chat, CreateWorkspace = _ => workspace ?? new PlainWorkspace(),
+        App = "codex", CreateChat = _ => chat, CreateWorkspace = _ => workspace ?? new PlainWorkspace(),
         SavedChat = _ => saved?.GetValueOrDefault("chat") ?? "", SaveChat = (_, id) => (saved ?? [])["chat"] = id
     };
 

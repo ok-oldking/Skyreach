@@ -8,8 +8,12 @@ public static class ChineseCatalog
         // Local providers
 
         ["Claude Code is busy in this chat. Wait for the reply to finish."] = "Claude Code 正在此对话中回复，请等待回复完成。",
-        ["The Claude Code project folder is unavailable."] = "无法访问 Claude Code 项目文件夹。",
-        ["The Claude Code reply timed out."] = "等待 Claude Code 回复超时。",
+        ["Connecting to Claude Code…"] = "正在连接 Claude Code…",
+        ["Could not check the chosen model with Claude Code, so nothing was sent. Try again, or choose Default under Model."] = "无法向 Claude Code 核对所选模型，消息没有发送。请重试，或在“模型”中选择“默认”。",
+        ["Claude Code does not offer the chosen model now, so nothing was sent. Choose another one under Model."] = "Claude Code 目前不提供所选模型，消息没有发送。请在“模型”中重新选择。",
+        ["Claude Code answered with another model than the chosen one."] = "Claude Code 使用了与所选不同的模型来回答。",
+        ["LiveAI could not prepare the instructions for Claude Code, so nothing was sent."] = "LiveAI 无法为 Claude Code 准备指令，消息没有发送。",
+        ["LiveAI's tools did not start, so this chat works without them."] = "LiveAI 的工具未能启动，这个对话将在没有这些工具的情况下继续。",
         ["Claude Code could not finish the reply."] = "Claude Code 未能完成回复。",
 
         // Replies that were open when LiveAI closed
