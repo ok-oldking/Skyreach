@@ -3,6 +3,15 @@
 The in-app updater shows the sections below for every version newer than the one installed, so each
 release needs a `## vX.Y.Z` heading here before it is tagged.
 
+## Unreleased
+
+- LiveAI now works only through the command line versions of Codex, Claude Code and Antigravity. It needs the Codex CLI
+  0.179.0 or later: run `npm install -g @openai/codex@latest`, then `codex login`. The desktop apps are no longer used.
+- LiveAI's own chat and all tasks run without asking for approval, with your normal rights and never as administrator. The
+  settings for approvals are gone. Settings of the programs themselves stay unchanged.
+- Antigravity tasks run through its CLI (`agy`). Chats of the Antigravity app can be read, but not continued there.
+- Codex Read Aloud no longer falls back to Codex Desktop.
+
 ## v0.1.5
 
 - LiveAI now downloads each MirrorChyan update package in one request to save CDK quota.

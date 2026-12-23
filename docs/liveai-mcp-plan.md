@@ -85,12 +85,13 @@ described in the [user guide](../README.md#give-work-to-your-codex-claude-code-a
 
 | Decision | Reason |
 |---|---|
+| Every agent runs through its own command line program: `codex app-server`, `claude -p` with JSON lines, `agy acp`. The desktop apps are neither used nor needed. | One way for all three, which works in the background and tells reliably what it runs and what it received. |
+| Tasks and LiveAI's own chat run without approvals, set per process or chat. The settings of the programs stay as they are. | The user decided this. Nobody watches a task, so nobody could answer. |
+| `CliProcess` starts them without administrator rights, checks that before the program runs, and otherwise ends it. | LiveAI often runs as administrator to control windows. Without approvals, an agent must not inherit that. |
+| LiveAI ends the work when the program reports a stricter mode than it asked for, and names what was refused. | Limits of the user or the organization stay in force. |
 | Every task has its own app server without LiveAI's tools. | Tasks run at the same time as the chat, and a task cannot send further tasks. |
-| Codex Desktop gets the queue first. LiveAI runs the turn itself when Desktop does not pick it up. | An open chat stays in Desktop, where the user can approve actions. |
-| A new chat is named, released and handed to an open Desktop with `codex://threads/wake/<id>`. | Desktop reads the list of chats only at its start and adds those it runs. This link runs a waiting message without opening the chat or taking focus. Codex saves an empty chat only once it has a name. |
-| The link is used only while a Desktop of version 26.1215 or later runs. | It would start a closed Desktop, and an older one could come to the front. The link is not documented, so LiveAI runs the task itself when nothing happens for 10 seconds. The message waits in one queue, so it runs once. |
-| Only a new chat with the source `exec`, `appServer` or `unknown` is pinned, once, when it is created. | Desktop does not list those. `thread/start` gives `vscode` today, so this is a safeguard. Existing chats are never pinned, renamed or unarchived. |
-| The instructions rule out `codex exec` and `claude -p`. | LiveAI's chat once started a review that way, and the user could not find it. |
+| LiveAI runs new and closed Codex chats itself. A chat that another app has open gets the message in its queue. | Two programs must not write to one chat. |
+| The instructions rule out `codex exec`, `claude -p` and `agy -p`. | LiveAI's chat once started a review that way, and the user could not find it. |
 | A report turn cannot call `send_task` or `create_project`. | Its text comes from another agent and must not start work. |
 | Only IDs are saved. | The text stays in Codex and is read again after a restart. |
 | LiveAI ignores a task still shown as running that ran in its own app server before a restart. | Codex keeps showing it as running. |
@@ -107,37 +108,23 @@ The agent decides where a task goes and when it starts. LiveAI reports what is p
 | `steer_task` never falls back to the queue. | A queued correction has no effect on the running work, and the agent has to know that. |
 | Every message has a delivery: `sending`, `queued`, `active`, `new_turn`, `unconfirmed` or `not_sent`. Only a receipt from the other agent makes it `active`. | Writing to a process or a pipe proves nothing. |
 | `send_task` waits up to 4 seconds for that. A failure in this time is the answer, and no report follows. | The user should not hear about it twice. |
-| `can_steer`, `can_stop` and `limits` describe the turn that runs now. | Codex Desktop, for example, lets other apps only add to its queue. |
+| `can_steer`, `can_stop` and `limits` describe the turn that runs now. | An app that has a Codex chat open, for example, lets others only add to its queue. |
 
 | Agent | Receipt for a message in a running turn |
 |---|---|
 | Codex, run by LiveAI | The answer of `turn/steer`, which names the expected turn. |
 | Claude Code, run by LiveAI | `command_lifecycle` and the repeated message (`--replay-user-messages`), both with the message's ID. |
 | Claude Code, open elsewhere | The marked message in the transcript: first in its queue, then in a turn. |
-| Antigravity | The message as a new step of the conversation. |
-
-Codex's elevated Windows sandbox needs administrator rights when the proxy variables differ from the last run. The live
-check inherits those of the shell, so a task there can report that the sandbox did not start.
-
-With Codex Desktop open, this check sends a task to a new chat in a test project that Desktop shows, looks for it in the
-sidebar and goes on in the same chat:
-
-```powershell
-dotnet test tests/LiveAI.App.Tests --environment "LIVEAI_TEST_SIDEBAR=<project folder>" --filter "FullyQualifiedName~ANewChatAppears"
-```
+| Antigravity | The answer to the request before it, which ends when the turn takes the next message. |
 
 `ClaudeTasks` handles Claude Code:
 
 | Decision | Reason |
 |---|---|
-| A closed chat runs in `claude -p --resume` with its own permission mode. Whatever would ask is refused, and the result names the tools and how to go on. | Nobody watches that process, so nobody could answer. |
-| Only a mode from Claude Desktop or a terminal counts as the user's. Otherwise the project's latest chat with such a mode decides, then Claude Code's settings. | A program had started a chat with `acceptEdits`, and LiveAI kept that in a project where the user works in Auto. Desktop calls every chat it takes over "default". |
-| LiveAI also runs a chat that Desktop has open and idle, if the user allows everything or never chose a mode for it. | Desktop would ask for approval. It reads the chat again before its next turn, so nothing is lost. A terminal does not, so such a chat gets the message there. |
+| A closed chat runs in `claude -p --resume` with `--permission-mode bypassPermissions --permission-prompts none`. LiveAI checks the mode in the first answer. | What Claude Code still refuses comes from a rule. The result names the tools and how to go on. |
+| LiveAI also runs a chat that is open and idle in a program that reads it again before its next turn. | Nothing is lost there. A terminal does not read it again, so such a chat gets the message there. |
 | A task gets `--model` and `--effort` only when the user chose them in the settings. The helper that only passes on messages uses Haiku. | Without a choice, a new chat follows Claude Code's settings and a continued one stays on its saved model. Nothing can set the model of an open chat, so the result says that it kept its own. |
 | The models and their levels come from Claude Code's answer to `initialize`. A picked model is saved with its full name, a tier with its own. | Claude Code lowers a level that a model lacks without an error, so LiveAI checks it first. The answer needs no model and takes about two seconds. |
-| Allow everything (`bypassPermissions`) is a setting that is off by default, and no tool can change it. | Only the user may turn off the checks. |
-| A new chat is saved with `/rename`, opened in Claude Desktop with `claude://resume?session=<id>`, and only then gets its task. | Desktop does not list chats that a program started, and it refuses to take one that is busy. `/rename` saves the chat without asking a model. The same process then does the task, so nothing else writes to the chat. |
-| That link is used only while a Desktop of version 19.39161 or later runs, once more after the task if the chat is still missing, and never for existing chats. | It would start a closed Desktop, and it brings back a chat that the user archived. |
 | An open chat gets the message through `SendMessage` from a small helper session. | A second process on the same transcript would not be seen by the open one. |
 | LiveAI fills in the address and the text when the helper asks for permission. | No model copies them, so the text arrives exactly. |
 | The message ends with a line that holds the task's ID. | LiveAI finds it in the transcript, also after a restart. It also tells the chat to answer in place, since the helper is gone by then. |
@@ -145,28 +132,16 @@ dotnet test tests/LiveAI.App.Tests --environment "LIVEAI_TEST_SIDEBAR=<project f
 | The answer counts once the turn has ended and the chat is idle. | A busy chat first finishes what it was doing. |
 | Chats that programs ran with `claude -p` are hidden unless they have a name. | They are not the user's. LiveAI names its own. |
 
-This check needs an open Claude Desktop, which switches to the new chat. Archive the chat there afterwards:
-
-```powershell
-dotnet test tests/LiveAI.App.Tests --environment "LIVEAI_TEST_CLAUDE_SIDEBAR=<project folder>" --filter "FullyQualifiedName~SidebarOfClaudeDesktop"
-```
-
-`LIVEAI_TEST_CLAUDE_PERMISSIONS=<project folder>` with the filter `FullyQualifiedName~ClaudeTasksKeep` checks the permissions of new and
-continued chats. One of its three cases runs a task without permission checks.
-
 `AntigravityTasks` handles Antigravity:
 
 | Decision | Reason |
 |---|---|
-| A sidecar passes on the messages. | `agentapi` works only inside one. LiveAI never sees its access token. |
-| The sidecar is a PowerShell script that takes request files. It can start a conversation or message one. | It needs no installation and does not lock LiveAI's files during an update. |
-| It starts Antigravity's program directly instead of `agentapi.bat`. | `cmd` would change quotes, percent signs and line breaks. |
-| Whoever renames a request file first has it. | A sidecar that starts late cannot send a task that LiveAI already reported as failed. |
-| `ANTIGRAVITY_PROJECT_ID` selects the project of a new conversation. | Otherwise it lands in the sidecar's own project, without the folder. |
-| A queued task stays with LiveAI until the turn has ended. | A message in the middle would join that turn. |
-| Work left in the background, such as a server or a subagent, holds up a queued task or a report for one minute at most. | The agent may still answer when it ends, but a server never ends. Some commands stay marked as running for good. |
-| Answers come from `conversations/<id>.db`, read with the SQLite of Windows. | `agentapi` returns no answers. The format is undocumented, so unknown data counts as missing. |
-| LiveAI turns the sidecar off only if it turned it on in the same run. | A test or a second LiveAI must not switch off the user's. |
+| `agy acp --dangerously-skip-permissions` runs one task. | The Agent Client Protocol can start, continue, add to and stop a turn, and set the model. |
+| Chats of the Antigravity app can only be read. | The command line program does not know them until the user imports them. |
+| An added message counts as received when the request before it ends. LiveAI waits for the answer to the last one. | Whether the turn took it or had just ended, the result covers it. |
+| In a followed chat, work left in the background holds up a report for one minute at most. | The agent may still answer when it ends, but a server never ends. |
+| Chats and followed turns are read from `conversations/<id>.db` with the SQLite of Windows. | The format is undocumented, so unknown data counts as missing. |
+| LiveAI turns off the sidecar that its older versions added to Antigravity, and nothing else there. | It has no use any more. |
 
 ### Following work that LiveAI did not start
 

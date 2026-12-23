@@ -23,7 +23,6 @@ Claude Code and Antigravity is separate: it goes through `AgentTasks` and `IOthe
 | `ICodexVoiceChat` | Codex Read Aloud stays silent for replies. Only Codex can have it |
 | `IToolChat` | No PC control, tasks in other chats or automatic screenshots. The switch is hidden and no picture is taken |
 | `IProactiveChat` | No proactive mode. The button is hidden |
-| `IApprovalChat` | The approval setting is not applied |
 | `IReviewedToolsChat` | No tools panel |
 | `IModelPicker` | No model picker |
 | `IModelChoiceChat` | The picker works, but its choice is not saved. Needs `SavedModel` and `SaveModel` in the `ChatProvider` |

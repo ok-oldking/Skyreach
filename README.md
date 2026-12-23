@@ -67,26 +67,14 @@ Saved SenseVoice Small selections now use X-ASR. Saved Zipformer CTC selections 
 Paraformer. Download the replacement model if it has no check mark. NeMo Conformer
 remains available while selected.
 
-New profiles default to **Codex Read Aloud** in **Settings → Reading aloud** when Codex
-Desktop is installed. With only the Codex CLI, they use a Windows voice if there is one.
+New profiles default to **Codex Read Aloud** in **Settings → Reading aloud**.
 
 Codex Read Aloud speaks through a Codex voice session, using your Codex sign-in and
-no API key. LiveAI starts connecting when you send a message, so Codex Desktop can stay
-closed and its window is left alone. OpenAI marks this Codex feature as experimental. It
+no API key. LiveAI starts connecting when you send a message. OpenAI marks this Codex feature as experimental. It
 was tested with Codex 0.167.1 and 0.179, and may count toward your plan's voice usage.
 The voice is an AI model that is told to read the reply word for word, so it may
 occasionally change a word. The session runs in a temporary read-only chat with your
 MCP servers turned off, and LiveAI closes it if Codex tries to start a task.
-
-If the voice session cannot start, for example because the network blocks UDP, LiveAI
-uses the Read Aloud button in Codex Desktop. This works with Desktop set to English,
-Chinese, Japanese, Korean, French, German, Italian, Spanish, Portuguese or Russian.
-LiveAI looks for the reply in open Desktop windows. It can restore a minimized window,
-select the chat from the project sidebar or open it by ID, which can switch the chat
-shown in Desktop. LiveAI tries to keep the window in the background, although Windows
-may briefly bring Desktop forward. LiveAI verifies the visible answer before pressing
-Read Aloud, and the chat title unless it opened the thread by ID. Switching chats
-during playback stops that audio.
 
 Select **Codex Read Aloud** and choose a speaker by name and language, such as
 **Wutong (Mandarin Chinese)**. The current speaker appears first, followed by
@@ -97,7 +85,7 @@ Use **Refresh** to pick up a change made in another app.
 
 Local voices skip the link label and URL. Links stay clickable in chat.
 Codex Read Aloud handles replies with links and may speak the link labels.
-If neither the voice session nor Desktop can play the reply,
+If the voice session cannot play the reply, for example because the network blocks UDP,
 LiveAI shows the error in the overlay and leaves the answer visible. It never switches
 to a local reader automatically. Select **Windows native** to use a system voice.
 Existing reader choices are preserved.
@@ -115,8 +103,17 @@ verification, LiveAI tries the other sources and checks each file's SHA-256 befo
 
 ### Connect and choose a conversation
 
-Sign in to Codex Desktop or the Codex CLI. If LiveAI is already running, choose
-**Settings → Chat → Reconnect**. Codex is the only supported agent.
+Install the Codex CLI, version 0.179.0 or later, and sign in:
+
+```powershell
+npm install -g @openai/codex@latest
+codex login
+```
+
+LiveAI uses only this command line version, never the one inside Codex Desktop. Both share the sign-in and the chats in
+`~/.codex`. LiveAI takes the newest version it finds, does not start an older one, and says whether the CLI is missing, too
+old or not signed in. If LiveAI is already running, choose **Settings → Chat → Reconnect**. Codex is the only supported
+agent for LiveAI's own chat.
 
 LiveAI reopens the Codex conversation you last used in LiveAI. If there is no saved
 conversation or it is unavailable, LiveAI opens an empty draft in **LiveAI (Auto-managed)**.
@@ -134,40 +131,33 @@ After more than 5 seconds of speech the pause may be longer, up to 3 seconds aft
 picture; see [Automatic screenshots](#automatic-screenshots). Free mic is on by
 default. Press **Right Ctrl**, or click the **sound wave** beside the microphone button, to turn it off or on.
 LiveAI remembers your choice. A reply that is read aloud pauses while you speak, with free mic or the talk key, and
-then continues where it was. A new reply waits until you are done and the one before it has ended. When Codex Desktop
-reads the reply, it cannot pause, so speaking stops it. What you say joins the task Codex is working on, without
-stopping it. If the task cannot take it, because Codex Desktop runs it, your message is sent after the reply. Only
+then continues where it was. A new reply waits until you are done and the one before it has ended. What you say joins the
+task Codex is working on, without stopping it. If the task cannot take it, because another app runs it, your message is
+sent after the reply. Only
 **Stop** and a typed message end a task.
 
 A message that joins a task also tells Codex which of its own words you had just heard, at most the last two sentences
 and the one you interrupted. So "let him test it" can refer to what was read aloud last. Codex gets them separately from
 your message, and only from the open chat. LiveAI does not write them to its logs.
 
-If another app such as Codex Desktop has LiveAI's chat open, LiveAI cannot add to a reply there. It then continues in a
+If another app has LiveAI's chat open, LiveAI cannot add to a reply there. It then continues in a
 copy of the chat with the same history, so that you can keep talking while Codex works. The original stays as it is, and
-both are under your recent chats. If the other app is still replying, your message waits for that reply first.
+both are under your recent chats. If the other app is still replying, your message waits for that reply first. What the
+other app runs has that app's permissions.
 
-Quitting LiveAI stops a task that it runs, so LiveAI asks first. Hide it to let the task finish. If a task was
-interrupted while the chat is open in Codex Desktop, Desktop pauses the chat, and LiveAI tells you to click
-**Resume** there.
+Quitting LiveAI stops a task that it runs, so LiveAI asks first. Hide it to let the task finish.
 
-After a restart, LiveAI looks for the reply that was still open. If Codex Desktop is writing it or it waits in Codex's
+After a restart, LiveAI looks for the reply that was still open. If another app is writing it or it waits in Codex's
 queue, LiveAI follows it and reads it out. If it ended meanwhile, it is in the chat. If it was cut off, press **Continue**:
 Codex first checks what is already done, then finishes the rest. LiveAI never sends such a message again by itself. For
 this it saves the IDs of the chat and the message in `open-reply.json` in its settings folder, never the text. Messages
 that still waited in LiveAI are lost when it closes.
 
-When a command in a LiveAI chat needs approval, a Codex reviewer checks its risk and allows or refuses it, so a task
-does not wait for you. It can make mistakes. Change it with **Settings → Chat → Commands that need approval**.
-**Ask me in Codex Desktop** makes LiveAI refuse such commands in tasks it runs itself. **Approve everything** gives
-Codex full access: any command runs on your PC without a check. A chat with full access keeps it until you change it
-in Codex Desktop. A chat that is already open in
-Codex Desktop keeps its own setting until LiveAI runs a message in it.
-
-LiveAI cannot see approval requests in Codex Desktop. When a task there shows no progress for 30 seconds, LiveAI looks at its
-open step. If that step needs an approval, LiveAI says that Desktop may be waiting for it, also while an approved command
-still runs. If it cannot tell, it says only that there is no progress. It says nothing while Codex thinks or
-writes its answer, or when the chat never asks, such as with full access.
+**Work runs without approvals.** Codex in LiveAI's chat runs any command on your PC without asking you. LiveAI requests this
+for its own chats and tasks only and does not change the settings of Codex, Claude Code or Antigravity. Rules of your
+organization still apply: if they do not allow it, LiveAI does not start the work or tells you what is limited. The programs
+always run with your normal rights, also when LiveAI runs as administrator. If Windows cannot start them that way, LiveAI does
+not start them. A command that needs administrator rights therefore fails, and the agent tells you.
 
 Windows removes the sound of your default speakers from the microphone, so videos, games and LiveAI's own voice do
 not count as you speaking. If your microphone does not support this, free mic waits while anything plays. Select
@@ -251,10 +241,9 @@ the answer replaces it. The selected voice speaks that message and then the `spe
 they arrive. Local voices also speak the later messages from before the answer. A message that still waits for the voice
 is skipped when something newer arrives. Without `speak` phrases, it reads Codex's final answer. Words appear in
 the subtitles as you hear them. Local voices do not report words, so LiveAI estimates them
-within each sentence. When Codex Desktop has to do the reading, it waits for the finished
-reply and the subtitles show the text from the start without following the voice. **No automatic reading** keeps it silent.
+within each sentence. **No automatic reading** keeps it silent.
 Reopening a chat restores the latest successful display from the saved tool
-record when available. Voice, progress and alerts do not replay. Codex Desktop may show
+record when available. Voice, progress and alerts do not replay. Other Codex apps may show
 the shorter final summary.
 
 ### Give the current Codex chat access to LiveAI
@@ -277,7 +266,7 @@ Sharing a window sends its contents to Codex. Choose a window without sensitive 
 **Disconnect controls**, switching chats, hiding the overlay or waiting one hour revokes
 access to controls. LiveAI hosts MCP on a random loopback port and configures its own Codex
 connection per chat. It leaves global Codex configuration alone. A conversation owned
-by Desktop may continue with ordinary chat only. Try a fresh LiveAI chat in that case.
+by another app may continue with ordinary chat only. Try a fresh LiveAI chat in that case.
 
 ### Automatic screenshots
 
@@ -318,13 +307,13 @@ it is using. **Stop** ends it, and so does turning the setting off. The setting 
 - What Codex reads from your windows goes to Codex. Text in a window or web page can try to mislead it. Codex is told to
   ask before it buys, sends or deletes something you did not ask for, but LiveAI does not enforce this.
 - In these chats LiveAI turns off ok-use and Codex's own computer use. Your Codex settings stay unchanged, and both keep
-  working elsewhere. **Commands that need approval** covers commands only, not these tools.
+  working elsewhere.
 - Games and some custom apps ignore background input. Codex then has to bring the window to the front for a moment.
   It stops if you switch to another window or something covers the place it wants to click.
 - A browser or Electron app that is completely covered carries out actions but does not show the result until it can be
   seen again.
 - Apps that run as administrator can only be controlled when LiveAI runs as administrator too.
-- LiveAI's own windows are off limits. A chat that Codex Desktop is running does not get these tools.
+- LiveAI's own windows are off limits. A chat that another app is running does not get these tools.
 
 ### Give work to your Codex, Claude Code and Antigravity chats
 
@@ -346,8 +335,7 @@ chat that fits decides, and a new chat uses the app that the project used last.
    talking and no reply is in progress.
 
 **The task list.** While there are tasks, the overlay shows a line such as “Tasks · 1 running”. Click it for one entry per task, with a short
-summary in your language, its state, the app, the project and the time. An entry only offers what the app allows: open the chat in Codex or Claude
-Desktop, stop the task, or try again after a message that was certainly not delivered. It also says when a task needs you or when a correction has
+summary in your language, its state, the app, the project and the time. An entry only offers what the app allows: stop the task, or try again after a message that was certainly not delivered. It also says when a task needs you or when a correction has
 not taken effect. An amber dot on the pet means that a task needs you.
 
 **What comes next.** Ask for a follow-up in advance, such as “review it when the fix is done”. LiveAI sends it once, when the first task completes,
@@ -364,8 +352,8 @@ want changed while a task runs, such as “tell it to keep the old button”, an
 task where the app allows it. It also decides whether new work joins a running task, waits behind it or gets a chat of its own. Two chats that change the same files at
 once can overwrite each other. The agent is told to avoid that, but nothing enforces it.
 
-- Tasks that LiveAI runs itself, tasks in Antigravity and tasks in a chat that is open in Claude take a message while they work.
-- Codex Desktop takes none from other apps during its own turn, and only you can stop that turn. LiveAI then sends nothing by itself. The
+- Tasks that LiveAI runs itself and tasks in a chat that is open in Claude Code take a message while they work.
+- Another app that has a Codex chat open takes none during its own turn, and only you can stop that turn. LiveAI then sends nothing by itself. The
   agent is told so and chooses: it can queue the message in the same chat, where it has no effect until the current reply ends, or start independent
   work in another chat.
 - LiveAI tells apart whether the running work has your message, whether it still waits, whether nobody confirmed it, or whether
@@ -381,28 +369,19 @@ Up to 20 tasks run at once, counting side chats, and LiveAI follows up to 20 mor
 stop one. New projects go beside your other projects
 unless you name another folder.
 
-- Each chat keeps its own permissions, and LiveAI never approves anything for it. A new Codex chat gets the permissions of the
-  latest Codex chat that you started in that project, whether that is full access or read-only. Without one, it gets those of
-  LiveAI's latest chat there, or else Codex's default. If Codex Desktop has the chat open, it
-  runs the task and asks you there. LiveAI tells you when such a task may be waiting. Claude Code and Antigravity
-  say so themselves. Codex does not, so LiveAI looks for an open step after 30 seconds without progress, and a long command can look the same. A task that LiveAI runs itself
-  cannot ask, so an action that needs you is refused.
-- **New Codex chats stay in the sidebar of Codex Desktop**, under their project, and you can go on there. If Desktop is open,
-  it runs the new chat in the background, without switching to it. It then asks you for approvals, and only you can stop the
-  task there. If Desktop is closed or older than version 26.1215, LiveAI runs the task, and Desktop shows the chat after its next start. In
-  a project that Desktop has not loaded yet, the chat is under **Recents** until then.
-- **Claude Code.** LiveAI continues a closed chat itself. If the chat is open in Claude, it gets the message there and
-  LiveAI reads the answer. A chat that skips permission checks takes no such messages while it is open, and LiveAI runs
-  it in auto mode when it is closed. You need Claude Code, or Claude Desktop, signed in.
-- **New Claude Code chats appear in the sidebar of Claude Desktop**, under their project, while LiveAI works in them and
-  afterwards, and you can go on there. Claude Desktop switches to the new chat but does not come to the front. If it is closed
-  or older than version 19.39161 during the whole task, the chat is not added. Continue it through LiveAI or with `claude --resume`.
-- **Permissions in Claude Code.** A chat keeps the permission mode you chose for it in Claude. A new chat, and one that only
-  programs have used, gets the mode of your latest chat in the project. Nobody can approve anything in a task that LiveAI runs, so
-  what would ask is refused, and the result says so. To go on, open the chat in Claude Desktop, ask it to continue and approve
-  there. Or choose **Allow everything** under **Settings → Chat → Claude Code tasks that need approval**. LiveAI then runs new, closed and
-  idle chats without any check. A chat that is working or open in a terminal keeps its own mode. Claude Desktop may show **Manual**
-  for a chat that LiveAI started: that applies to what you send there yourself.
+- **Command line versions.** Tasks run in the Codex CLI (0.179.0 or later), in Claude Code (`claude`) and in the Antigravity CLI
+  (`agy`), each signed in by you. You need only those that you use, besides Codex. LiveAI does not use the desktop apps and
+  installs nothing. It suggests installing the Antigravity CLI only when you choose Antigravity and it is missing.
+- **No approvals.** Every task runs without asking: Codex with full access, Claude Code with `bypassPermissions` and Antigravity
+  with `--dangerously-skip-permissions`. This applies to the process of that task only, and a continued Codex chat keeps the setting. The
+  programs run with your normal rights, never as administrator. What the settings of an app or your organization still refuse stays
+  refused. The result names it, and LiveAI does not look for a way around it.
+- **Chats that are open elsewhere.** If another app has a Codex chat open, the task waits in the chat's queue, and that app runs it with
+  its own permissions. A chat that is open in Claude Code gets the message there, and LiveAI reads the answer. If that chat skips
+  permission checks, Claude Code takes no such messages. Close it first.
+- **Antigravity chats.** LiveAI continues chats of the Antigravity CLI. It can find and read chats of the Antigravity app, but not
+  continue them. Start a new chat, or import the old one with `/resume` in `agy` first. LiveAI reads chats from Antigravity's own files, whose
+  format can change with an update.
 - **Models.** Under **Settings → Chat → Models for tasks in other chats** you choose a model and a thinking level for each app. **Default**
   names neither, so everything stays as each app decides. **Flagship**, **Balanced** and **Economy** show the model they stand for now and
   follow new versions within ten minutes. A model you pick yourself stays. This does not change any app's own settings or LiveAI's own chat,
@@ -412,20 +391,15 @@ unless you name another folder.
   |---|---|---|---|---|
   | Claude Code | Fable | Opus | Sonnet | Claude Code itself |
   | Codex | Astra | Sol | Luna | Codex lists new versions. LiveAI has to learn a product line with a new name. |
-  | Antigravity | `pro` | `flash` | `flash_lite` | Antigravity itself, with the thinking level |
+  | Antigravity | Neon | Carbon | Helium | The Antigravity CLI lists new versions. LiveAI has to learn a product line with a new name. |
 
-  The lists come from Codex and Claude Code themselves. For Antigravity, LiveAI reads the list saved with your latest conversations, so it can be
-  a little old. If a choice is not offered or the model lacks the level, LiveAI sends nothing and says why. A chat that is open in Codex Desktop
-  or Claude Code keeps the model set there, and the result says so. A chat that LiveAI ran with another model stays on it afterwards.
+  The lists come from the programs themselves. If a choice is not offered or the model lacks the level, LiveAI sends nothing and says why.
+  This also happens with a model that you once picked for the Antigravity app and that its CLI does not have. A chat that is open in another
+  app keeps the model set there, and the result says so. A chat that LiveAI ran with another model stays on it afterwards.
 - Codex reads the titles and recent messages of your other chats for this, also those of Claude Code. A result from another chat can never send a
   further task by itself.
-- Quitting LiveAI ends the tasks it runs itself, and it warns you first. Tasks in Codex Desktop, in Antigravity or in a
-  chat that is open in Claude go on, and LiveAI reports them after the next start.
-- **Antigravity.** It has to be open. LiveAI adds a small sidecar named LiveAI to it, which the switch turns on and off.
-  Antigravity runs a task with the permissions you set there. In Turbo mode it runs commands without asking anyone. A new
-  chat needs a project in Antigravity for that folder. If a command such as a server goes on after an answer, LiveAI waits a
-  minute for more, then goes on and says so in the result. LiveAI reads the answers from Antigravity's own files, whose format
-  can change with an update.
+- Quitting LiveAI ends the tasks it runs itself, and it warns you first. Tasks in a chat that is open in another app go on, and LiveAI
+  reports them after the next start.
 
 ### Edit the prompt
 
@@ -468,27 +442,21 @@ Choose **New chat** in the overlay. Codex remembers its last saved chat.
 Chats from other folders stay in Codex and do not appear in **Recent chats**.
 
 **Codex** uses one local **LiveAI (Auto-managed)** project under `projects/codex` in
-LiveAI’s settings directory. Existing projects keep their original folder and history. To show the project in Codex Desktop, choose **Settings → Advanced →
-Add to Codex sidebar**. This opens a blank draft and Desktop may ask you to trust the
-folder. Startup, reconnects and prompt sync leave the sidebar alone.
+LiveAI’s settings directory. Existing projects keep their original folder and history.
 
-LiveAI syncs the prompt to the project’s `AGENTS.md` so new chats started in Desktop
-can use it too. Edit the text in LiveAI. Sync leaves an unrelated instructions file
+LiveAI syncs the prompt to the project’s `AGENTS.md` so new chats started there
+with another Codex app can use it too. Edit the text in LiveAI. Sync leaves an unrelated instructions file
 untouched and reports a conflict. Editing the prompt keeps the same project and does
 not send anything to existing chats.
 
 LiveAI enables Codex’s local memory when starting or resuming a thread through its app server.
 Codex shares this memory across local projects and can generate memories from eligible chats
 in the background. This does not import ChatGPT memories or change your global Codex settings.
-When Desktop handles a queued message, its own settings apply.
+When another app handles a queued message, its own settings apply.
 
 ### Use Codex
 
-LiveAI works with the local Codex chats that Codex Desktop and the Codex CLI share.
-On Windows, LiveAI finds the installed Codex Desktop package and runs its bundled
-`codex app-server`. Desktop can stay closed. No separate CLI installation or PATH
-change is needed. If the bundled executable is unavailable, LiveAI looks for
-`codex.exe` or `codex.cmd` on PATH.
+LiveAI runs `codex app-server` of the Codex CLI and works with the local chats that all Codex apps share.
 1. Sign in to Codex. If needed, choose **Settings → Chat → Reconnect**.
 2. Choose **New chat** in the overlay, or click the conversation name
    to reopen a chat. LiveAI loads the last 10 turns of a chat.
@@ -499,18 +467,13 @@ change is needed. If the bundled executable is unavailable, LiveAI looks for
    It applies to your next message, in new and open chats. A reply that is running keeps its model, also for what you add to it.
    **Flagship**, **Balanced** and **Economy** follow the list that Codex gives for each message. A model you pick yourself stays.
    With **Default**, an open chat stays on its model, and Codex's settings decide for new ones. If you never chose a model here, a new chat
-   goes on with the model of the chat before it. If Codex does not offer the choice, LiveAI sends nothing and says why. A chat that Codex Desktop
+   goes on with the model of the chat before it. If Codex does not offer the choice, LiveAI sends nothing and says why. A chat that another app
    answers keeps the model set there, and LiveAI tells you. Proactive checks do not use this choice.
 
-**Who answers.** LiveAI adds each message to the chat's Codex queue. If the chat is open in
-Codex Desktop, Desktop answers it without coming to the front. LiveAI shows progress notes
-and the final answer as Desktop saves them. Desktop may show its own notification.
-LiveAI streams text directly for chats loaded in its own app server. For other chats, it
-gives Desktop two seconds to pick up the message before trying to start the reply itself.
-Stop withdraws a message that hasn't started, or stops a reply LiveAI is writing. It can't
-stop a reply Codex Desktop is writing. In that case LiveAI stops following the old reply
-and adds the new message to Desktop's queue. LiveAI declines any approval request in replies it writes,
-so review approvals in Codex Desktop.
+**Who answers.** LiveAI writes the reply itself and streams its text. If another app has the chat open, LiveAI adds the message
+to the chat's Codex queue, and that app may answer it. LiveAI then shows progress notes and the final answer as they are saved.
+Stop withdraws a message that hasn't started, or stops a reply LiveAI is writing. It can't stop a reply that another app is
+writing. In that case LiveAI stops following the old reply and adds the new message to the queue.
 
 **Read aloud.** In managed chats, Codex can send a short first phrase through
 `speak` while it prepares the rest of the answer. LiveAI starts local synthesis
@@ -572,8 +535,8 @@ To check which agent a short spoken message such as "let him test it" reaches, r
 dotnet test tests/LiveAI.App.Tests --environment LIVEAI_TEST_FOLLOWUP=1 --filter "FullyQualifiedName~FollowUpCheck"
 ```
 
-For Antigravity, set `LIVEAI_TEST_ANTIGRAVITY` to a folder that is a project in Antigravity, used only for tests, with
-`Next: 19:35` in `heron.txt`. The test chats stay in that project. The check turns the LiveAI sidecar off at the end.
+This needs all three command line versions. The Antigravity chats stay in the list of `agy`. `TasksRunWithoutApprovals` also checks that a
+task has no administrator rights. Run it in an elevated terminal, because only then is there something to take away.
 
 ### Working on the UI
 
@@ -684,7 +647,7 @@ are polled on their own thread.
 | `IAudioOutput` | WASAPI through NAudio |
 | `ISystemVoice` | Windows.Media.SpeechSynthesis |
 | `IMicrophone` | 16 kHz mono capture for direct audio or local transcription |
-| `IDesktopIntegration` | Focus restore, capture exclusion, elevation check, Codex discovery, Run key |
+| `IDesktopIntegration` | Focus restore, capture exclusion, elevation check, Run key |
 
 ### Adding macOS or Linux
 
