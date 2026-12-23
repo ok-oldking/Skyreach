@@ -17,6 +17,19 @@
   <Window.Resources>
     <!-- The theme keeps room for a label next to each switch. None has one here. -->
     <x:Double x:Key="ToggleSwitchThemeMinWidth">0</x:Double>
+    <DataTemplate x:Key="ModelPicker" x:DataType="vm:AgentModelPicker">
+      <StackPanel Spacing="4" Margin="0,0,0,12">
+        <Grid ColumnDefinitions="96,*,8,118,8,Auto">
+          <TextBlock Text="{Binding Name}" VerticalAlignment="Center" />
+          <ComboBox Grid.Column="1" HorizontalAlignment="Stretch" ItemsSource="{Binding Models}" SelectedItem="{Binding Model}"
+                    ToolTip.Tip="{Binding Model.Label}" AutomationProperties.Name="{Binding ModelLabel}" />
+          <ComboBox Grid.Column="3" HorizontalAlignment="Stretch" ItemsSource="{Binding Efforts}" SelectedItem="{Binding Effort}"
+                    IsEnabled="{Binding HasEfforts}" AutomationProperties.Name="{Binding EffortLabel}" />
+          <Button Grid.Column="5" Content="{l:Tr 'Refresh'}" IsEnabled="{Binding !Busy}" Command="{Binding RefreshCommand}" />
+        </Grid>
+        <TextBlock Text="{Binding Status}" IsVisible="{Binding !!Status.Length}" TextWrapping="Wrap" Classes="caption" Classes.error="{Binding Failed}" />
+      </StackPanel>
+    </DataTemplate>
   </Window.Resources>
   <Window.Styles>
     <Style Selector="ListBox.nav ListBoxItem">
@@ -289,27 +302,21 @@
             <Border Classes="card">
               <StackPanel Spacing="12">
                 <StackPanel Spacing="4">
+                  <TextBlock Classes="cardTitle" Text="{l:Tr 'Model for LiveAI’s own chat'}" />
+                  <TextBlock Classes="caption" TextWrapping="Wrap"
+                             Text="{l:Tr 'This is the Codex that answers you in LiveAI. The model menu of the overlay changes the same choice. It applies to your next message, in new and open chats. A reply that is running keeps its model, also for what you add to it. With Default, an open chat stays on its model and Codex’s settings decide for new ones, unless you never chose a model here. Then a new chat goes on with the model of the chat before it. If Codex does not offer your choice, LiveAI sends nothing and tells you.'}" />
+                </StackPanel>
+                <ContentControl Content="{Binding ChatModel}" ContentTemplate="{StaticResource ModelPicker}" />
+              </StackPanel>
+            </Border>
+            <Border Classes="card">
+              <StackPanel Spacing="12">
+                <StackPanel Spacing="4">
                   <TextBlock Classes="cardTitle" Text="{l:Tr 'Models for tasks in other chats'}" />
                   <TextBlock Classes="caption" TextWrapping="Wrap"
                              Text="{l:Tr 'Default leaves the model and thinking level to each app. Flagship, Balanced and Economy follow new versions. A model you pick yourself stays. This applies to the next task, not to LiveAI’s own chat. A chat that is open in Codex Desktop or Claude Code keeps what is set there, and LiveAI tells you when your choice did not apply.'}" />
                 </StackPanel>
-                <ItemsControl ItemsSource="{Binding TaskModels}">
-                  <ItemsControl.ItemTemplate>
-                    <DataTemplate x:DataType="vm:AgentModelPicker">
-                      <StackPanel Spacing="4" Margin="0,0,0,12">
-                        <Grid ColumnDefinitions="96,*,8,118,8,Auto">
-                          <TextBlock Text="{Binding Name}" VerticalAlignment="Center" />
-                          <ComboBox Grid.Column="1" HorizontalAlignment="Stretch" ItemsSource="{Binding Models}" SelectedItem="{Binding Model}"
-                                    ToolTip.Tip="{Binding Model.Label}" AutomationProperties.Name="{Binding ModelLabel}" />
-                          <ComboBox Grid.Column="3" HorizontalAlignment="Stretch" ItemsSource="{Binding Efforts}" SelectedItem="{Binding Effort}"
-                                    IsEnabled="{Binding HasEfforts}" AutomationProperties.Name="{Binding EffortLabel}" />
-                          <Button Grid.Column="5" Content="{l:Tr 'Refresh'}" IsEnabled="{Binding !Busy}" Command="{Binding RefreshCommand}" />
-                        </Grid>
-                        <TextBlock Text="{Binding Status}" IsVisible="{Binding !!Status.Length}" TextWrapping="Wrap" Classes="caption" Classes.error="{Binding Failed}" />
-                      </StackPanel>
-                    </DataTemplate>
-                  </ItemsControl.ItemTemplate>
-                </ItemsControl>
+                <ItemsControl ItemsSource="{Binding TaskModels}" ItemTemplate="{StaticResource ModelPicker}" />
               </StackPanel>
             </Border>
           </StackPanel>

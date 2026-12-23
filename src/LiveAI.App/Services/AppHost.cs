@@ -115,8 +115,21 @@ public sealed class AppHost : IAsyncDisposable
         return chat;
     }
 
+    /// <summary>The model for the main chat was changed, in the overlay or in the settings.</summary>
+    public event Action? ChatModelChanged;
+    /// <summary>What the user chose for the main chat. Tasks in other chats have their own choice.</summary>
+    public ModelChoice ChatModel => _provider.SavedModel?.Invoke(Settings) ?? new();
+    public void ChooseChatModel(ModelChoice choice)
+    {
+        if (_provider.SaveModel is not { } save || Chat is not IModelChoiceChat chat) return;
+        Store.Update(s => save(s, choice));
+        chat.Choose(ChatModel);
+        ChatModelChanged?.Invoke();
+    }
+
     public void RefreshChatSettings()
     {
+        if (Chat is IModelChoiceChat models) models.Choose(_provider.SavedModel?.Invoke(Settings));
         Chat.OpeningPrompt = Settings.Instructions;
         if (Chat is IApprovalChat approvals) approvals.Approvals = Settings.Approvals;
         if (Chat is IToolChat tools)

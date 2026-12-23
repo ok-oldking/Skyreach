@@ -20,6 +20,9 @@ public sealed record ChatProvider(string Id)
     /// <summary>The chat to reopen at launch, or "".</summary>
     public required Func<AppSettings, string> SavedChat { get; init; }
     public required Action<AppSettings, string> SaveChat { get; init; }
+    /// <summary>The model for the main chat, for a backend with <see cref="IModelChoiceChat"/>. Null when the user never chose one.</summary>
+    public Func<AppSettings, ModelChoice?>? SavedModel { get; init; }
+    public Action<AppSettings, ModelChoice>? SaveModel { get; init; }
 }
 
 /// <summary>
@@ -37,7 +40,9 @@ public static class ChatProviders
         },
         CreateWorkspace = (store, desktop) => new CodexWorkspace(store, desktop.OpenUrl),
         SavedChat = settings => settings.CodexChat,
-        SaveChat = (settings, chat) => settings.CodexChat = chat
+        SaveChat = (settings, chat) => settings.CodexChat = chat,
+        SavedModel = settings => settings.CodexChatModel is { } model ? new(model, settings.CodexChatEffort) : null,
+        SaveModel = (settings, choice) => (settings.CodexChatModel, settings.CodexChatEffort) = (choice.Model, choice.Effort)
     };
 
     public static ChatProvider Default => Codex;

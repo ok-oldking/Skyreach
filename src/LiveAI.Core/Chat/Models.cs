@@ -11,17 +11,19 @@ public sealed record ThinkingOption(string Id, string Label, string Description 
 
 public sealed record ModelOption(
     string Id, string Label, string Description = "", string Badge = "",
-    IReadOnlyList<ThinkingOption>? ThinkingLevels = null)
+    IReadOnlyList<ThinkingOption>? ThinkingLevels = null, bool Available = true)
 {
     public IReadOnlyList<ThinkingOption> Levels => ThinkingLevels ?? [];
 }
 
+/// <param name="Current">The model that the next message uses, if the selected option is not a model itself.</param>
 public sealed record ModelPickerState(
     IReadOnlyList<ModelOption> Models,
     string SelectedModelId = "",
     string SelectedThinkingId = "",
     string SelectedThinkingLabel = "",
-    string ThinkingHeader = "Thinking")
+    string ThinkingHeader = "Thinking",
+    string Current = "")
 {
     public static ModelPickerState Empty { get; } = new([]);
     public ModelOption? Selected => Models.FirstOrDefault(m => m.Id == SelectedModelId);

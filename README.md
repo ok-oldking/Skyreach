@@ -405,7 +405,8 @@ unless you name another folder.
   for a chat that LiveAI started: that applies to what you send there yourself.
 - **Models.** Under **Settings → Chat → Models for tasks in other chats** you choose a model and a thinking level for each app. **Default**
   names neither, so everything stays as each app decides. **Flagship**, **Balanced** and **Economy** show the model they stand for now and
-  follow new versions within ten minutes. A model you pick yourself stays. This does not change any app's own settings or LiveAI's own chat.
+  follow new versions within ten minutes. A model you pick yourself stays. This does not change any app's own settings or LiveAI's own chat,
+  which has [its own choice](#use-codex).
 
   | | Flagship | Balanced | Economy | Who keeps this up to date |
   |---|---|---|---|---|
@@ -493,7 +494,13 @@ change is needed. If the bundled executable is unavailable, LiveAI looks for
    to reopen a chat. LiveAI loads the last 10 turns of a chat.
 3. Type a prompt or hold a talk shortcut. Check **Settings → Recording** to choose how speech is sent.
    Typed prompts take no pictures.
-4. **Model** in the overlay applies to new chats and to messages LiveAI answers itself.
+4. **Model** in the overlay sets the model and thinking level of LiveAI's own chat. **Settings → Chat → Model for LiveAI’s own chat** changes the
+   same choice, which LiveAI keeps. It is separate from the models for tasks in other chats and does not change Codex's settings.
+   It applies to your next message, in new and open chats. A reply that is running keeps its model, also for what you add to it.
+   **Flagship**, **Balanced** and **Economy** follow the list that Codex gives for each message. A model you pick yourself stays.
+   With **Default**, an open chat stays on its model, and Codex's settings decide for new ones. If you never chose a model here, a new chat
+   goes on with the model of the chat before it. If Codex does not offer the choice, LiveAI sends nothing and says why. A chat that Codex Desktop
+   answers keeps the model set there, and LiveAI tells you. Proactive checks do not use this choice.
 
 **Who answers.** LiveAI adds each message to the chat's Codex queue. If the chat is open in
 Codex Desktop, Desktop answers it without coming to the front. LiveAI shows progress notes

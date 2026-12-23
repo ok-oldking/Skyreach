@@ -58,6 +58,8 @@ public sealed partial class SettingsViewModel : ObservableObject
         _host = host;
         CodexVoices = new(new CodexAccountVoices(host.Platform.Desktop.FindBundledCodex).LoadAsync,
             host.Platform.Audio.PlayPreviewAsync);
+        ChatModel = new("codex", "Codex", host.Agents, () => host.ChatModel, host.ChooseChatModel, own: true);
+        host.ChatModelChanged += ChatModel.Show;
         TaskModels =
         [
             new("codex", "Codex", host.Agents, () => new(S.CodexTaskModel, S.CodexTaskEffort), c => SaveModel(s => (s.CodexTaskModel, s.CodexTaskEffort) = (c.Model, c.Effort))),
@@ -79,9 +81,15 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     private AppSettings S => _host.Settings;
 
+    /// <summary>The model and thinking level of LiveAI's own chat. The overlay's model menu changes the same choice.</summary>
+    public AgentModelPicker ChatModel { get; }
     /// <summary>The model and thinking level of tasks in each app.</summary>
     public IReadOnlyList<AgentModelPicker> TaskModels { get; }
-    public void SetChatPageOpen(bool open) { foreach (var picker in TaskModels) picker.SetActive(open); }
+    public void SetChatPageOpen(bool open)
+    {
+        ChatModel.SetActive(open);
+        foreach (var picker in TaskModels) picker.SetActive(open);
+    }
     private void SaveModel(Action<AppSettings> change)
     {
         Save(change);
@@ -338,6 +346,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         CodexVoices.SetActive(false);
         SetChatPageOpen(false);
+        _host.ChatModelChanged -= ChatModel.Show;
         SetRecordingPageOpen(false);
         _host.SpeechDownload.Changed -= OnSpeechDownloadChanged;
         _host.KokoroDownload.Changed -= OnKokoroDownloadChanged;
@@ -408,6 +417,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             LoadKokoroSpeakers();
         }
         finally { _loading = false; }
+        ChatModel.Show();
         foreach (var picker in TaskModels) picker.Show();
         OnPropertyChanged(nameof(KokoroDescription));
         if (UseCodexVoice) _ = CodexVoices.RefreshAsync();

@@ -608,7 +608,12 @@ public sealed partial class OverlayViewModel : ObservableObject
         // The name of the model only comes with the list of them.
         if (state.Models.Count > 0 || _quietModels) _quietModels = false;
         else LoadModelsQuietly();
-        ModelLabel = selected is null ? (state.SelectedModelId.Length > 0 ? state.SelectedModelId : T("Model"))
+        if (state.Current.Length > 0 || selected is { Label.Length: 0 } or { Available: false })
+        {
+            var name = state.Current.Length > 0 ? state.Current : selected!.Id.Length == 0 ? T("Model") : AgentModelPicker.Title(selected);
+            ModelLabel = state.SelectedThinkingId.Length > 0 ? $"{name} · {AgentModelPicker.Level(state.SelectedThinkingId)}" : name;
+        }
+        else ModelLabel = selected is null ? (state.SelectedModelId.Length > 0 ? state.SelectedModelId : T("Model"))
             : state.SelectedThinkingLabel.Length > 0 ? $"{selected.Label} · {state.SelectedThinkingLabel}"
             : selected.Label;
     }
@@ -616,7 +621,8 @@ public sealed partial class OverlayViewModel : ObservableObject
     public void SelectModel(string modelId, string thinkingId)
     {
         if (Session is not { } tab) return;
-        (_host.Chat as IModelPicker)?.RequestSelectModel(tab.Id, modelId, thinkingId);
+        if (_host.Chat is IModelChoiceChat) _host.ChooseChatModel(new(modelId, thinkingId));
+        else (_host.Chat as IModelPicker)?.RequestSelectModel(tab.Id, modelId, thinkingId);
     }
 
     // The user did not ask for the list, so an error is no news to them.

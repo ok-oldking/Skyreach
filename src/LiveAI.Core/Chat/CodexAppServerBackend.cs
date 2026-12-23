@@ -12,7 +12,7 @@ namespace LiveAI.Core.Chat;
 /// Messages go into the chat's queue, so Codex Desktop runs them when it has the chat open and
 /// shows them live. When no app picks a message up, LiveAI runs it in its own app server.
 /// </summary>
-public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, ISteeringChat, IRecoveringChat, IAudioChat, IEarlySpeechChat,
+public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat, ISteeringChat, IRecoveringChat, IAudioChat, IEarlySpeechChat,
     ICodexVoiceChat, IToolChat, IProactiveChat, IApprovalChat, IReviewedToolsChat, IAgentRelay
 {
     public const string Id = "codex-app";
@@ -41,6 +41,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, ISt
     private CancellationTokenSource? _turn;
     private volatile string? _sessionId;
     private Conversation? _current;
+    // What the open chat runs on, as far as LiveAI knows.
     private string _model = "";
 
     /// <summary>A saved chat in the managed project, or a draft that becomes one when the first message is sent.</summary>
@@ -204,7 +205,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, ISt
             ["threadId"] = threadId, ["excludeTurns"] = true, ["config"] = await ConfigAsync(tools, token),
             ["developerInstructions"] = Instructions(OpeningPrompt, tools)
         };
-        if (_model.Length > 0) resume["model"] = _model;
+        if (KeepModel is { } model) resume["model"] = model;
         try
         {
             try { await CallAsync("thread/resume", resume, token); }
@@ -677,6 +678,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, ISt
         if (found?.State == RecoveredReply.Finished && CodexThreads.OnlyIgnored(turns.FirstOrDefault())) found = null;
         var history = _prompts.VisibleHistory(threadId, CodexThreads.History(turns.AsEnumerable().Reverse()));
         if (thread.Str("model") is { Length: > 0 } model) _model = model;
+        else if (_choice != null) _model = "";
         // From here on, a new message has to wait for the reply that LiveAI is about to follow.
         CancellationTokenSource? following = null;
         if (found?.State == RecoveredReply.Following)
@@ -897,7 +899,9 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, ISt
         if (projectId != null) parameters["projectId"] = projectId;
         if (Reviewer is { } reviewer) parameters["approvalsReviewer"] = reviewer;
         if (Approvals == "all") (parameters["approvalPolicy"], parameters["sandbox"]) = ("never", "danger-full-access");
-        if (_model.Length > 0) parameters["model"] = _model;
+        if (KeepModel is { } model) parameters["model"] = model;
+        // The choice is applied before the first message.
+        else _model = "";
         if (instructions.Length > 0) parameters["developerInstructions"] = instructions;
         var thread = (await CallAsync("thread/start", parameters, token)).Prop("thread");
         if (thread.Str("id") is not { Length: > 0 } id || (projectId != null && thread.Str("projectId") != projectId))
@@ -940,41 +944,150 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, ISt
 
     // Models
 
+    // Null when the user never chose. Otherwise the settings keep it, and it applies to every chat that LiveAI runs.
+    private volatile ModelChoice? _choice;
+    /// <summary>The choice for the message that is being sent, with the list that it was checked with. Only the worker uses it.</summary>
+    private sealed record Sending(ModelChoice Choice, AgentModels Models);
+    private Sending? _sending;
+    /// <summary>Without any choice, chats go on with the model of the chat before. After one, Codex decides whatever is not chosen.</summary>
+    private string? KeepModel => _choice == null && _model.Length > 0 ? _model : null;
+
+    internal const string ModelsUnread = "Could not check the chosen model with Codex, so nothing was sent. Try again, or choose Default under Model.";
+    internal const string ModelGone = "Codex does not offer the chosen model now, so nothing was sent. Choose another one under Model.";
+    internal const string LevelUnfit = "The model does not have the chosen thinking level, so nothing was sent. Choose another one under Model.";
+    internal const string NotApplied = "Codex did not take the chosen model or thinking level, so LiveAI did not run the message. Choose another one under Model.";
+    internal const string NotConfirmed = "Codex did not confirm the chosen model. This reply may use another one.";
+    internal const string KeptChoice = "Codex Desktop has this chat open and answers with the model set there, not with your choice in LiveAI.";
+
+    /// <summary>A reply that is running goes on as it is. The next message gets the choice.</summary>
+    public void Choose(ModelChoice? choice)
+    {
+        if (choice == _choice) return;
+        _choice = choice;
+        if (_sessionId != null) Enqueue(() =>
+        {
+            if (_sessionId is { } session) ShowModel(session);
+            return Task.CompletedTask;
+        });
+    }
+
+    private Task<AgentModels> ReadModelsAsync(CancellationToken token) => AgentModels.ReadCodexAsync((method, parameters) => CallAsync(method, parameters, token));
+
     public void RequestModelOptions(string sessionId) => Enqueue(async () =>
     {
         try
         {
-            var listed = (await CallAsync("model/list", new { })).Items("data").ToList();
-            _models = listed
-                .Select(m => (Id: m.Str("id", m.Str("model")), Label: m.Str("displayName")))
-                .Where(m => m.Id.Length > 0)
-                .Select(m => new ModelOption(m.Id, m.Label.Length > 0 ? m.Label : m.Id)).ToList();
+            _list = await ReadModelsAsync(_shutdown.Token);
             // Without a choice Codex uses the one from its settings, or its own default. The user should see which one that is.
-            if (_model.Length == 0)
-            {
-                _usualModel = (await CallAsync("config/read", new { })).Prop("config").Str("model");
-                if (_usualModel.Length == 0 && listed.FirstOrDefault(m => m.Bool("isDefault")) is { ValueKind: JsonValueKind.Object } usual)
-                    _usualModel = usual.Str("id", usual.Str("model"));
-            }
+            _usualModel = await UsualModelAsync(_shutdown.Token);
             if (sessionId == _sessionId) ShowModel(sessionId);
         }
+        catch (AgentError error) { ModelSelected?.Invoke(false, error.Message); }
         catch (Exception error) when (!_shutdown.IsCancellationRequested) { ModelSelected?.Invoke(false, ErrorText(error)); }
     });
 
-    // Only the worker uses these.
-    private List<ModelOption> _models = [];
-    private string _usualModel = "";
-    private void ShowModel(string sessionId) =>
-        ModelStateChanged?.Invoke(sessionId, new ModelPickerState(_models, _model.Length > 0 ? _model : _usualModel));
-
-    /// <summary>Applies to new chats and to messages LiveAI runs. Codex Desktop keeps the chat's own model.</summary>
-    public void RequestSelectModel(string sessionId, string modelId, string thinkingId) => Enqueue(() =>
+    private async Task<string> UsualModelAsync(CancellationToken token)
     {
-        _model = modelId;
+        var configured = (await CallAsync("config/read", new { }, token)).Prop("config").Str("model");
+        if (configured.Length > 0) return configured;
+        var usual = (await CallAsync("model/list", new { }, token)).Items("data").FirstOrDefault(m => m.Bool("isDefault"));
+        return usual.Str("model", usual.Str("id"));
+    }
+
+    // Only the worker uses these.
+    private AgentModels? _list;
+    private string _usualModel = "";
+    private void ShowModel(string sessionId)
+    {
+        var choice = _choice ?? new();
+        var used = _model.Length > 0 ? _model : _usualModel;
+        var current = choice.Model.Length > 0 ? _list?.Find(choice.Model)?.Name ?? "" : _list?.Find(used)?.Name ?? used;
+        ModelStateChanged?.Invoke(sessionId, new ModelPickerState(_list == null ? [] : Options(_list, choice), choice.Model, choice.Effort, Current: current));
+    }
+
+    private static List<ModelOption> Options(AgentModels list, ModelChoice choice)
+    {
+        static ModelOption Option(string id, AgentModel? model) => new(id, model?.Name ?? "",
+            ThinkingLevels: model is { Efforts.Count: > 0 } ? [new("", ""), .. model.Efforts.Select(e => new ThinkingOption(e, ""))] : null, Available: model != null);
+        var options = new List<ModelOption> { new("", "") };
+        options.AddRange(AgentModels.TierNames.Select(t => Option(AgentModels.OfTier(t), list.Tiers.GetValueOrDefault(t))));
+        options.AddRange(list.Models.Select(m => Option(m.Id, m)));
+        if (options.All(o => o.Id != choice.Model)) options.Add(new(choice.Model, choice.Model, Available: false));
+        return options;
+    }
+
+    /// <summary>The same as <see cref="Choose"/>, for a caller that keeps no settings.</summary>
+    public void RequestSelectModel(string sessionId, string modelId, string thinkingId)
+    {
+        Choose(new(modelId, thinkingId));
         ModelSelected?.Invoke(true, "");
-        if (sessionId == _sessionId) ShowModel(sessionId);
-        return Task.CompletedTask;
-    });
+    }
+
+    private async Task<bool> IsLoadedAsync(string threadId, CancellationToken token)
+    {
+        try { return (await CallAsync("thread/loaded/list", new { }, token)).Items("data").Any(id => id.GetString() == threadId); }
+        catch (CodexAppServerException error) when (error.Refused) { return false; }
+    }
+
+    /// <summary>
+    /// Give an open chat the choice, and check that it has it. Codex takes an unknown model or level without an error, so both come from its list.
+    /// </summary>
+    private async Task ApplyChoiceAsync(string threadId, Sending sending, CancellationToken token)
+    {
+        var (before, model, effort) = await WantedAsync(threadId, sending, token);
+        if (before.Model != model || effort.Length > 0 && before.Effort != effort)
+        {
+            var settings = new Dictionary<string, object> { ["threadId"] = threadId, ["model"] = model };
+            if (effort.Length > 0) settings["effort"] = effort;
+            ModelUse use;
+            try
+            {
+                await CallAsync("thread/settings/update", settings, token);
+                use = await ReadUseAsync(threadId, token);
+            }
+            catch (CodexAppServerException error) when (error.Refused)
+            {
+                Log.Warning($"Codex refused the chosen model: {error.Message}");
+                throw new CodexAppServerException(NotApplied, refused: true);
+            }
+            if (use.Model != model || effort.Length > 0 && use.Effort != effort)
+            {
+                Log.Warning($"Codex kept model={use.Model} effort={use.Effort} instead of model={model} effort={effort}.");
+                throw new CodexAppServerException(NotApplied, refused: true);
+            }
+        }
+        _model = model;
+        Log.Info($"LiveAI's chat runs on model={model} effort={effort} chosen={sending.Choice.Model} {sending.Choice.Effort}");
+    }
+
+    /// <summary>What the chat runs on now, and what the choice makes of it.</summary>
+    private async Task<(ModelUse Before, string Model, string Effort)> WantedAsync(string threadId, Sending sending, CancellationToken token)
+    {
+        var (choice, models) = sending;
+        var before = await ReadUseAsync(threadId, token);
+        var model = choice.Model.Length > 0 ? models.Find(choice.Model)!.Id : before.Model.Length > 0 ? before.Model : await UsualModelAsync(token);
+        var listed = models.Find(model);
+        var effort = choice.Effort;
+        if (effort.Length > 0 && listed?.Efforts.Contains(effort) != true) throw new CodexAppServerException(LevelUnfit, refused: true);
+        if (effort.Length == 0 && listed != null)
+        {
+            // What a new chat with this model gets. The level of the chat may be from an earlier choice, or not exist here.
+            var usual = (await CallAsync("config/read", new { }, token)).Prop("config").Str(EffortKey);
+            effort = listed.Efforts.Contains(usual) ? usual : listed.DefaultEffort;
+        }
+        return (before, model, effort);
+    }
+
+    /// <summary>Codex Desktop answers this message, so say so if it does that with something else than the choice.</summary>
+    private async Task TellKeptChoiceAsync(string threadId, CancellationToken token)
+    {
+        if (_current == null || _sending is not { } sending) return;
+        ModelUse use;
+        try { use = await ReadUseAsync(threadId, token); }
+        catch (CodexAppServerException) { use = new(""); }
+        if (sending.Choice.Model.Length > 0 && use.Model != sending.Models.Find(sending.Choice.Model)!.Id || sending.Choice.Effort.Length > 0 && use.Effort != sending.Choice.Effort)
+            Notice?.Invoke(KeptChoice);
+    }
 
     // Sending
 
@@ -1057,7 +1170,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, ISt
                 }
                 await Task.Delay(50, _shutdown.Token);
             }
-            if (request.SessionId != _sessionId || request.OggOpus != null && !await SupportsAudioAsync(_shutdown.Token)) return false;
+            if (request.SessionId != _sessionId || request.OggOpus != null && !await SupportsAudioAsync(_model, _shutdown.Token)) return false;
             var input = await files.InputAsync(request.Text, request.Pictures, request.OggOpus, _shutdown.Token);
             lock (_gate)
             {
@@ -1105,9 +1218,8 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, ISt
         finally { if (!kept) files.Dispose(); }
     }
 
-    private async Task<bool> SupportsAudioAsync(CancellationToken token)
+    private async Task<bool> SupportsAudioAsync(string selected, CancellationToken token)
     {
-        var selected = _model;
         if (selected.Length == 0)
             selected = (await CallAsync("config/read", new { }, token)).Prop("config").Str("model");
         var models = (await CallAsync("model/list", new { }, token)).Items("data");
@@ -1138,7 +1250,22 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, ISt
                     }, token);
                 }
             }
-            if (request.OggOpus != null && !await SupportsAudioAsync(token))
+            _sending = null;
+            if (_choice is { IsDefault: false } choice)
+            {
+                // Read again for each message, so a tier is what the list says now.
+                try { _list = await ReadModelsAsync(token); }
+                catch (Exception error) when (error is AgentError or CodexAppServerException)
+                {
+                    Log.Warning($"Could not check the model chosen for LiveAI's chat: {error.Message}");
+                    return new TurnResult(false, ModelsUnread);
+                }
+                ShowModel(request.SessionId);
+                if (choice.Model.Length > 0 && _list.Find(choice.Model) == null) return new TurnResult(false, ModelGone);
+                if (choice.Model.Length > 0 && choice.Effort.Length > 0 && !_list.Efforts(choice.Model)!.Contains(choice.Effort)) return new TurnResult(false, LevelUnfit);
+                _sending = new(choice, _list);
+            }
+            if (request.OggOpus != null && !await SupportsAudioAsync(_sending is { Choice.Model.Length: > 0 } chosen ? chosen.Models.Find(chosen.Choice.Model)!.Id : _model, token))
                 return new TurnResult(false, "Choose a Codex model with audio input or switch to Sherpa in Settings → Recording.");
             var tools = _access is { } grant && grant.Session == _sessionId && !grant.Host.Expiry.IsCancellationRequested
                 ? grant.Host : await OutputHostAsync();
@@ -1165,6 +1292,13 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, ISt
             }
             // Without tools, Codex Desktop may have the chat. Then StartHereAsync does this if LiveAI runs the message.
             if (_attached != null) await ApplyApprovalsAsync(threadId, token);
+            // A chat that this server has open can start with the message as soon as it is added.
+            if (_sending is { } sending)
+            {
+                if (_attached != null || _current is { Fresh: true } || await IsLoadedAsync(threadId, token)) await ApplyChoiceAsync(threadId, sending, token);
+                // StartHereAsync applies it, but a level that does not fit has to be told before Codex has the message.
+                else await WantedAsync(threadId, sending, token);
+            }
         }
         catch (Exception error) when (error is not OperationCanceledException)
         {
@@ -1369,6 +1503,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, ISt
                         // Codex Desktop has the chat open and runs the queue itself, sometimes after a while.
                         openElsewhere = true;
                         await TellKeptModelAsync(threadId, token);
+                        await TellKeptChoiceAsync(threadId, token);
                         // After an interrupted task it does not run the queue until the user allows it.
                         paused = latest.Str("status") == "interrupted";
                         if (paused) Log.Warning("Codex Desktop holds the queue after an interrupted task.");
@@ -1542,16 +1677,33 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, ISt
     private async Task<TurnResult?> StartHereAsync(string threadId, string? submission, CancellationToken token)
     {
         var resume = new Dictionary<string, object> { ["threadId"] = threadId, ["excludeTurns"] = true };
-        if (_model.Length > 0) resume["model"] = _model;
+        if (KeepModel is { } kept) resume["model"] = kept;
         resume["config"] = CodexProjects.MemoryConfig;
         // A preference may have changed since the last turn, including in a restored chat.
         if (_current != null && OpeningPrompt is { } prompt)
             resume["developerInstructions"] = prompt.Trim();
         if (_attached == null)
         {
+            if (_current != null && _sending is { } next)
+            {
+                // Codex can start the waiting message while it opens the chat, so the choice goes along.
+                var (_, model, effort) = await WantedAsync(threadId, next, token);
+                resume["model"] = model;
+                if (effort.Length > 0)
+                    resume["config"] = new Dictionary<string, object>(CodexProjects.MemoryConfig.ToDictionary(c => c.Key, c => (object)c.Value)) { [EffortKey] = effort };
+            }
             if (Run is { } run) await ResumeWithChoiceAsync(threadId, resume, run, token);
             else await CallAsync("thread/resume", resume, token);
             await ApplyApprovalsAsync(threadId, token);
+            if (_current != null && _sending is { } sending)
+                try { await ApplyChoiceAsync(threadId, sending, token); }
+                catch (CodexAppServerException error)
+                {
+                    // Codex already has the message, so take it back before it runs on something else.
+                    if (await StopAsync(threadId, submission)) return new TurnResult(true, ErrorText(error));
+                    Notice?.Invoke(NotConfirmed);
+                    return null;
+                }
         }
         JsonElement started;
         try { started = await CallAsync("thread/queue/start", new { threadId, queuedSubmissionId = submission }, token); }

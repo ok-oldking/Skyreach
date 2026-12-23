@@ -8,14 +8,14 @@ using static LiveAI.Core.Localization.Localizer;
 namespace LiveAI.App.ViewModels;
 
 /// <summary>
-/// The model and thinking level for the tasks in one app. The app's own list decides what can be picked. What was saved stays saved and visible, also
+/// The model and thinking level for the tasks in one app, or for LiveAI's own chat (<paramref name="own"/>). The app's own list decides what can be picked. What was saved stays saved and visible, also
 /// when the list no longer has it: only the user changes it.
 /// </summary>
-public sealed partial class AgentModelPicker(string app, string name, AgentTasks agents, Func<ModelChoice> saved, Action<ModelChoice> save) : ObservableObject
+public sealed partial class AgentModelPicker(string app, string name, AgentTasks agents, Func<ModelChoice> saved, Action<ModelChoice> save, bool own = false) : ObservableObject
 {
     public string Name => name;
-    public string ModelLabel => T("Model for {0}", name);
-    public string EffortLabel => T("Thinking level for {0}", name);
+    public string ModelLabel => own ? T("Model for LiveAI’s own chat") : T("Model for {0}", name);
+    public string EffortLabel => own ? T("Thinking level for LiveAI’s own chat") : T("Thinking level for {0}", name);
     [ObservableProperty] private IReadOnlyList<Choice> _models = [];
     [ObservableProperty] private Choice? _model;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(HasEfforts))] private IReadOnlyList<Choice> _efforts = [];
@@ -73,7 +73,7 @@ public sealed partial class AgentModelPicker(string app, string name, AgentTasks
         }
     }
 
-    private static string Level(string effort) => effort switch
+    internal static string Level(string effort) => effort switch
     {
         "low" => T("Low"), "medium" => T("Medium"), "high" => T("High"), "xhigh" => T("Extra high"), "max" => T("Maximum"), "ultra" => T("Ultra"), _ => effort
     };
@@ -82,6 +82,11 @@ public sealed partial class AgentModelPicker(string app, string name, AgentTasks
     {
         AgentModels.Flagship => T("Flagship"), AgentModels.Balanced => T("Balanced"), AgentModels.Economy => T("Economy"), _ => tier
     };
+
+    /// <summary>An option of the main chat's model menu.</summary>
+    internal static string Title(ModelOption option) => AgentModels.Tier(option.Id) is { } tier
+        ? option.Available ? T("{0}: {1}", TierName(tier), option.Label) : T("{0}: not available", TierName(tier))
+        : option.Id.Length == 0 && option.Label.Length == 0 ? T("Default") : option.Available ? option.Label : T("{0} (not available)", option.Label);
 
     private string Label(string tier) => _list == null ? TierName(tier)
         : _list.Tiers.TryGetValue(tier, out var model) ? T("{0}: {1}", TierName(tier), model.Name) : T("{0}: not available", TierName(tier));
@@ -115,6 +120,8 @@ public sealed partial class AgentModelPicker(string app, string name, AgentTasks
             var unfit = _list != null && !missing && (choice.Effort.Length > 0 && !fitting!.Contains(choice.Effort) || choice.Effort.Length == 0 && _list.Find(choice.Model)?.Variants != null);
             Failed = _unread || missing || unfit;
             Status = Busy && _list == null ? T("Loading models…")
+                : missing && own ? T("{0} does not offer this choice now. Messages are not sent until you pick another one.", name)
+                : unfit && own ? T("This model does not have the chosen thinking level. Messages are not sent until you pick another one.")
                 : missing ? T("{0} does not offer this choice now. Tasks are not sent until you pick another one.", name)
                 : unfit ? T("This model does not have the chosen thinking level. Tasks are not sent until you pick another one.")
                 : _unread ? T("Could not read the models of {0}. Check that it is installed and signed in, then refresh.", name)

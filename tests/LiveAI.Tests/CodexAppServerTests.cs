@@ -6,7 +6,7 @@ using LiveAI.Core.Voice;
 namespace LiveAI.Tests;
 
 [Collection("Codex waits")] // Both classes shorten the same static times.
-public class CodexAppServerTests
+public partial class CodexAppServerTests
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(6);
     private const string OtherFolder = @"E:\projects\example";
@@ -480,8 +480,8 @@ public class CodexAppServerTests
         chat.RequestModelOptions(session.Id);
         var state = await NextAsync();
         while (state.Models.Count == 0) state = await NextAsync();
-        Assert.Equal(shown, state.SelectedModelId);
-        Assert.Equal(2, state.Models.Count);
+        Assert.Equal(("", shown == "usual" ? "Usual" : "Other"), (state.SelectedModelId, state.Current));
+        Assert.Equal(["other", "usual"], state.Models.Where(m => m.Id.Length > 0 && !m.Id.StartsWith("tier:")).Select(m => m.Id));
 
         chat.RequestSelectModel(session.Id, "usual", "");
         Assert.Equal("Usual", (await NextAsync()).Selected?.Label);

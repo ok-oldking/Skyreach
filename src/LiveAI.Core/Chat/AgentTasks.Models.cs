@@ -31,7 +31,7 @@ public sealed partial class AgentTasks
         try
         {
             if (!refresh && list.Models is { } known && DateTime.UtcNow - list.Read < ModelsKeep) return known;
-            var models = app == Codex ? await CodexModelsAsync(token)
+            var models = app == Codex ? await AgentModels.ReadCodexAsync((method, parameters) => QueryAsync(method, parameters, token))
                 : await (_others.FirstOrDefault(o => o.App == app) ?? throw new AgentError("LiveAI does not support this app.")).ModelsAsync(token);
             (list.Models, list.Read) = (models, DateTime.UtcNow);
             Log.Info($"Models of {app}: {models.Models.Count}, tiers: {string.Join(", ", models.Tiers.Select(t => $"{t.Key}={t.Value.Id}"))}");
@@ -39,19 +39,6 @@ public sealed partial class AgentTasks
             return models;
         }
         finally { list.Reading.Release(); }
-    }
-
-    private async Task<AgentModels> CodexModelsAsync(CancellationToken token)
-    {
-        var listed = new List<System.Text.Json.JsonElement>();
-        string? cursor = null;
-        do
-        {
-            var page = await QueryAsync("model/list", new { cursor }, token);
-            listed.AddRange(page.Items("data"));
-            cursor = page.Str("nextCursor");
-        } while (cursor.Length > 0);
-        return listed.Count > 0 ? AgentModels.Codex(listed) : throw new AgentError("Codex did not tell which models it offers. Update it or sign in again.");
     }
 
     /// <summary>

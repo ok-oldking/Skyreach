@@ -489,7 +489,8 @@ public partial class OverlayWindow : Window
         {
             var item = new MenuItem
             {
-                Header = model.Badge.Length > 0 ? $"{model.Label}  ·  {model.Badge}" : model.Label,
+                Header = model.Badge.Length > 0 ? $"{model.Label}  ·  {model.Badge}" : AgentModelPicker.Title(model),
+                IsEnabled = model.Available,
                 ToggleType = MenuItemToggleType.Radio,
                 IsChecked = model.Id == state.SelectedModelId,
             };
@@ -501,7 +502,7 @@ public partial class OverlayWindow : Window
                 {
                     var levelItem = new MenuItem
                     {
-                        Header = level.Label,
+                        Header = level.Label.Length > 0 ? level.Label : level.Id.Length > 0 ? AgentModelPicker.Level(level.Id) : T("Default"),
                         ToggleType = MenuItemToggleType.Radio,
                         IsChecked = model.Id == state.SelectedModelId && level.Id == state.SelectedThinkingId,
                     };

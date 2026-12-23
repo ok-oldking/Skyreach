@@ -12,8 +12,10 @@ public sealed record ModelChoice(string Model = "", string Effort = "")
 /// <summary>A model that an agent offers now.</summary>
 /// <param name="Efforts">The thinking levels it takes, from low to high. Empty when it has none to choose.</param>
 /// <param name="Alias">What to ask the agent for, if that is not the ID.</param>
+/// <param name="DefaultEffort">The level it uses when none is named, if the catalog tells.</param>
 /// <param name="Variants">Each level is a model of its own with this ID, so one has to be chosen.</param>
-public sealed record AgentModel(string Id, string Name, IReadOnlyList<string> Efforts, string Alias = "", IReadOnlyDictionary<string, string>? Variants = null);
+public sealed record AgentModel(string Id, string Name, IReadOnlyList<string> Efforts, string Alias = "", IReadOnlyDictionary<string, string>? Variants = null,
+    string DefaultEffort = "");
 
 /// <summary>The models of one agent, as its own catalog lists them.</summary>
 /// <param name="Tiers">The newest model of each tier. One that the catalog does not have is missing here.</param>
@@ -64,11 +66,26 @@ public sealed partial record AgentModels(IReadOnlyList<AgentModel> Models, IRead
     private static readonly (string Tier, string Line)[] CodexLines = [(Flagship, "astra"), (Balanced, "sol"), (Economy, "luna")];
     [GeneratedRegex(@"^gpt-(\d+(?:\.\d+)*)-([a-z]+)$")] private static partial Regex CodexId();
 
+    /// <summary>Read the whole list from a Codex app server.</summary>
+    internal static async Task<AgentModels> ReadCodexAsync(Func<string, object, Task<JsonElement>> call)
+    {
+        var listed = new List<JsonElement>();
+        string? cursor = null;
+        do
+        {
+            var page = await call("model/list", new { cursor });
+            listed.AddRange(page.Items("data"));
+            cursor = page.Str("nextCursor");
+        } while (cursor.Length > 0);
+        return listed.Count > 0 ? Codex(listed) : throw new AgentError("Codex did not tell which models it offers. Update it or sign in again.");
+    }
+
     internal static AgentModels Codex(IEnumerable<JsonElement> listed)
     {
         var models = listed.Where(m => !m.Bool("hidden")).Select(m => (Id: m.Str("model", m.Str("id")), Name: m.Str("displayName"), Item: m)).Where(m => m.Id.Length > 0)
             .Select(m => new AgentModel(m.Id, m.Name.Length > 0 ? m.Name : m.Id,
-                m.Item.Items("supportedReasoningEfforts").Select(e => e.Str("reasoningEffort")).Where(e => e.Length > 0).ToList())).DistinctBy(m => m.Id).ToList();
+                m.Item.Items("supportedReasoningEfforts").Select(e => e.Str("reasoningEffort")).Where(e => e.Length > 0).ToList(),
+                DefaultEffort: m.Item.Str("defaultReasoningEffort"))).DistinctBy(m => m.Id).ToList();
         var tiers = new Dictionary<string, AgentModel>();
         foreach (var (tier, line) in CodexLines)
             if (models.Select(m => (Model: m, Match: CodexId().Match(m.Id))).Where(m => m.Match.Success && m.Match.Groups[2].Value == line)

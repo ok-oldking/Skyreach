@@ -73,6 +73,13 @@ public interface IChatHistory
     event Action<string, IReadOnlyList<RecentChat>, string>? RecentChatsLoaded;
 }
 
+/// <summary>The model picker shows a choice that the settings keep.</summary>
+public interface IModelChoiceChat : IModelPicker
+{
+    /// <summary>Applies to the next message. Null when the user never chose here.</summary>
+    void Choose(ModelChoice? choice);
+}
+
 public interface IModelPicker
 {
     void RequestModelOptions(string sessionId);

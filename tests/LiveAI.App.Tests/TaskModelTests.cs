@@ -16,6 +16,52 @@ public partial class CompanionOverlayTests
     }
 
     [Fact]
+    public Task TheMainChatsModelIsOneChoiceInTheMenuAndTheSettingsAndApartFromTasks() => Run(async (host, vm, _) =>
+    {
+        host.Store.Update(s => (s.CodexTaskModel, s.CodexTaskEffort) = ("tier:economy", "low"));
+        Assert.Null(host.Settings.CodexChatModel);
+        var settings = new SettingsViewModel(host);
+        try
+        {
+            Assert.NotSame(settings.ChatModel, settings.TaskModels[0]);
+            Assert.NotEqual(settings.ChatModel.ModelLabel, settings.TaskModels[0].ModelLabel);
+            // Looking at the settings is no choice.
+            settings.ChatModel.Show();
+            Assert.Equal((null, "Default"), (host.Settings.CodexChatModel, settings.ChatModel.Model!.Label));
+
+            vm.SelectModel("tier:balanced", "high");
+            await UntilAsync(() => settings.ChatModel.Model?.Value == "tier:balanced" && settings.ChatModel.Effort?.Value == "high");
+            Assert.Equal(("tier:balanced", "high"), (host.Settings.CodexChatModel, host.Settings.CodexChatEffort));
+
+            settings.ChatModel.Model = settings.ChatModel.Models.Single(m => m.Value == "tier:flagship");
+            await UntilAsync(() => vm.ModelState.SelectedModelId == "tier:flagship" || host.ChatModel.Model == "tier:flagship");
+            Assert.Equal(("tier:economy", "low"), (host.Settings.CodexTaskModel, host.Settings.CodexTaskEffort));
+
+            settings.TaskModels[0].Show();
+            settings.TaskModels[0].Model = settings.TaskModels[0].Models[0];
+            Assert.Equal(("", "tier:flagship"), (host.Settings.CodexTaskModel, host.Settings.CodexChatModel));
+        }
+        finally { settings.Detach(); }
+    });
+
+    [Fact]
+    public Task TheModelButtonNamesTheTiersModelAndLevel()
+    {
+        var chat = new PickingChat();
+        return Run(async (_, vm, _) =>
+        {
+            ModelOption[] options = [new("", ""), new("tier:balanced", "GPT-6.2-Sol"), new("tier:economy", "", Available: false)];
+            chat.Show(new(options, "tier:balanced", "high", Current: "GPT-6.2-Sol"));
+            await UntilAsync(() => vm.ModelLabel == "GPT-6.2-Sol · High");
+            chat.Show(new(options, "tier:economy"));
+            await UntilAsync(() => vm.ModelLabel == "Economy: not available");
+            chat.Show(new(options, Current: "GPT-6-Luna"));
+            await UntilAsync(() => vm.ModelLabel == "GPT-6-Luna");
+            Assert.Equal(["Default", "Balanced: GPT-6.2-Sol", "Economy: not available"], options.Select(AgentModelPicker.Title));
+        }, provider: Fake(chat));
+    }
+
+    [Fact]
     public Task ModelsForTasksAreShownSavedAndFollowNewVersions() => Run(async (host, _, _) =>
     {
         var newest = Model_("claude-opus-5-6", "Opus 5.6", "low", "medium", "high", "xhigh", "max");

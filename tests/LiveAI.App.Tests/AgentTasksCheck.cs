@@ -626,6 +626,116 @@ public class AgentTasksCheck(Xunit.Abstractions.ITestOutputHelper log)
         }
     }
 
+    /// <summary>
+    /// LiveAI's own chat with the real Codex: a new and a reopened chat, a change between messages, and a task with another choice at the same time.
+    /// Uses the cheapest model and deletes its chats.
+    /// </summary>
+    [SkippableTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TheMainChatRunsOnTheChosenModel(bool presentation)
+    {
+        Skip.If(Environment.GetEnvironmentVariable("LIVEAI_TEST_AGENTS") != "1");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(110));
+        var root = Directory.CreateTempSubdirectory("liveai-model-");
+        var folder = root.CreateSubdirectory("zx-main-model").FullName;
+        var find = new WindowsDesktop().FindBundledCodex;
+        var chats = new HashSet<string>();
+        Task<ICodexAppServer> ConnectAsync(CancellationToken token) => CodexAppServer.StartAsync(token, find()).ContinueWith(s => (ICodexAppServer)s.Result, token);
+        async Task<(string Model, string Effort)[]> RanAsync(string id)
+        {
+            await using var server = await ConnectAsync(timeout.Token);
+            var path = (await server.CallAsync("thread/read", new { threadId = id, includeTurns = false }, timeout.Token)).Prop("thread").Str("path");
+            using var reader = new StreamReader(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite));
+            return (await reader.ReadToEndAsync(timeout.Token)).Split('\n').Where(l => l.Contains("\"turn_context\"")).Select(l => JsonSerializer.Deserialize<JsonElement>(l).Prop("payload"))
+                .Select(p => (p.Str("model"), p.Str("effort"))).ToArray();
+        }
+        try
+        {
+            var main = "";
+            async Task<(CodexAppServerBackend, Func<string>)> OpenAsync(string restore)
+            {
+                var session = "";
+                var chat = new CodexAppServerBackend(find) { EnablePresentation = presentation, OpeningPrompt = "Reply concisely.", RestoreChat = restore };
+                chat.SessionChanged += s => session = s?.Id ?? "";
+                chat.ChatOpened += id => { main = id; lock (chats) chats.Add(id); };
+                chat.Notice += log.WriteLine;
+                chat.ModelStateChanged += (_, s) => log.WriteLine($"shown: {s.SelectedModelId} {s.SelectedThinkingId} -> {s.Current}");
+                chat.Start();
+                while (session.Length == 0) await Task.Delay(50, timeout.Token);
+                return (chat, () => session);
+            }
+            async Task<string> SendAsync(CodexAppServerBackend chat, string session)
+            {
+                var done = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+                void Sent(bool ok, string _, string error) { if (!ok) done.TrySetResult(error); }
+                void Finished(bool ok, string error) => done.TrySetResult(ok ? "" : error);
+                chat.SendFinished += Sent;
+                chat.ResponseFinished += Finished;
+                chat.RequestSend(new(session, "LiveAI test. Reply only OK.", []));
+                try { return await done.Task.WaitAsync(timeout.Token); }
+                finally
+                {
+                    chat.SendFinished -= Sent;
+                    chat.ResponseFinished -= Finished;
+                }
+            }
+            string cheap;
+            var (chat, session) = await OpenAsync("");
+            await using (chat)
+            await using (var agents = new AgentTasks(ConnectAsync, root.FullName))
+            {
+                cheap = (await agents.ModelsAsync("codex", true, timeout.Token)).Tiers[AgentModels.Economy].Id;
+                chat.Choose(new("tier:economy", "low"));
+                Assert.Equal("", await SendAsync(chat, session()));
+                Assert.Equal([(cheap, "low")], await RanAsync(main));
+                chat.Choose(new(cheap, "medium"));
+                Assert.Equal("", await SendAsync(chat, session()));
+                Assert.Equal((cheap, "medium"), (await RanAsync(main)).Last());
+                chat.Choose(new("no-such-model"));
+                Assert.Equal(CodexAppServerBackend.ModelGone, await SendAsync(chat, session()));
+
+                // A task with its own choice, between two messages of the main chat.
+                string other;
+                // Closed again, or the chat would be open elsewhere and keep its model.
+                await using (var starter = new CodexAppServerBackend(ConnectAsync))
+                    other = (await starter.StartThreadAsync(folder, null, "LiveAI main model check", timeout.Token)).Id;
+                chats.Add(other);
+                agents.Choose("codex", new("tier:economy", "high"));
+                chat.Choose(new("tier:economy", "low"));
+                var sent = await agents.CallAsync(AgentTools.Send, JsonSerializer.SerializeToElement(new { chat = other, message = "LiveAI test. Reply only OK. Use no tools." }), true, timeout.Token);
+                Assert.False(sent.Error, sent.Text);
+                Assert.Equal("", await SendAsync(chat, session()));
+                AgentReport? report;
+                while ((report = agents.NextReport()) == null) await Task.Delay(100, timeout.Token);
+                Assert.DoesNotContain("\"model_note\":", report.Text);
+                Assert.Equal((cheap, "high"), (await RanAsync(other)).Last());
+                Assert.Equal((cheap, "low"), (await RanAsync(main)).Last());
+            }
+            // The next start of LiveAI. Default keeps what the chat has.
+            var kept = main;
+            foreach (var (choice, effort) in new (ModelChoice, string)[] { (new(), "low"), (new("tier:economy", "medium"), "medium") })
+            {
+                var (again, reopened) = await OpenAsync(kept);
+                await using var _ = again;
+                again.Choose(choice);
+                Assert.Equal("", await SendAsync(again, reopened()));
+                Assert.Equal(kept, main);
+                Assert.Equal((cheap, effort), (await RanAsync(kept)).Last());
+            }
+            log.WriteLine(string.Join(" ", await RanAsync(kept)));
+        }
+        finally
+        {
+            await using var server = await ConnectAsync(CancellationToken.None);
+            foreach (var id in chats)
+                try { await server.CallAsync("thread/delete", new { threadId = id }, CancellationToken.None); }
+                catch (CodexAppServerException error) { log.WriteLine(error.Message); }
+            try { root.Delete(recursive: true); }
+            catch (IOException error) { log.WriteLine(error.Message); }
+        }
+    }
+
     /// <summary>Shows LiveAI's chat only the test folder, so the user's own titles stay out of the test.</summary>
     private sealed class OneFolder(IOtherAgent agent, string folder) : IOtherAgent
     {

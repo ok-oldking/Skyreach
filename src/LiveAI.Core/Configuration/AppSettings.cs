@@ -60,6 +60,12 @@ public sealed class AppSettings
     /// <summary>Permissions of the tasks that LiveAI runs in Claude Code: "claude" as in the chat or project there, or "all" without checks.</summary>
     public string ClaudeApprovals { get; set; } = "claude";
     /// <summary>
+    /// The model and thinking level of LiveAI's own chat, in the same form as for tasks. Null when the user never chose here. Then a new chat goes on
+    /// with the model of the chat before it, as it did before there was a setting.
+    /// </summary>
+    public string? CodexChatModel { get; set; }
+    public string CodexChatEffort { get; set; } = "";
+    /// <summary>
     /// The model and thinking level of tasks in each app. "" leaves them to the app. A model is "tier:flagship", "tier:balanced" or "tier:economy",
     /// which follow new versions, or the ID of one that stays.
     /// </summary>
@@ -159,6 +165,8 @@ public sealed class AppSettings
             DefaultProvider = Chat.ChatProviders.Default.Id;
         }
         CodexChat ??= "";
+        (CodexChatModel, CodexChatEffort) = (CodexChatModel?.Trim(), CodexChatEffort?.Trim() ?? "");
+        if (CodexChatEffort.Length > 0) CodexChatModel ??= "";
         (CodexTaskModel, CodexTaskEffort) = (CodexTaskModel?.Trim() ?? "", CodexTaskEffort?.Trim() ?? "");
         (ClaudeTaskModel, ClaudeTaskEffort) = (ClaudeTaskModel?.Trim() ?? "", ClaudeTaskEffort?.Trim() ?? "");
         (AntigravityTaskModel, AntigravityTaskEffort) = (AntigravityTaskModel?.Trim() ?? "", AntigravityTaskEffort?.Trim() ?? "");

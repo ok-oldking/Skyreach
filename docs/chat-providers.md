@@ -26,6 +26,7 @@ Claude Code and Antigravity is separate: it goes through `AgentTasks` and `IOthe
 | `IApprovalChat` | The approval setting is not applied |
 | `IReviewedToolsChat` | No tools panel |
 | `IModelPicker` | No model picker |
+| `IModelChoiceChat` | The picker works, but its choice is not saved. Needs `SavedModel` and `SaveModel` in the `ChatProvider` |
 
 ## Adding a provider
 
