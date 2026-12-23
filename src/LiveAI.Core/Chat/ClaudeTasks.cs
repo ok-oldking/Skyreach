@@ -92,6 +92,11 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
     private DateTime _listed;
 
     public bool Installed => find() != null;
+    /// <summary>Tests replace it.</summary>
+    internal Func<string, CancellationToken, Task<AgentModels>> ReadModels { get; init; } = ClaudeCli.ModelsAsync;
+    public Task<AgentModels> ModelsAsync(CancellationToken token) => ReadModels(Exe(), token);
+    internal const string KeepsModel = "The chat is open in Claude Code, which runs it with the model and thinking level set there. LiveAI can only set them in new and closed chats. " +
+        "To use the choice, close the chat there first, or use a new chat.";
 
     public async Task<List<ClaudeSession>> ListAsync(CancellationToken token)
     {
@@ -139,6 +144,8 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
         public event Action<string>? Note;
         public event Action<string, string>? Placed;
         public event Action<Delivery>? Delivered;
+        public ModelRun? Run { get; set; }
+        public event Action<ModelUse>? Used;
         public bool CanSteer => _owns ? _input is { Open: true } : _session is { } session && Takes(owner.Sessions.Live(session.Id));
 
         async Task<RelayResult> IOtherRelay.SendAsync(OtherChat chat, string task, string message, bool now, CancellationToken token) =>
@@ -221,6 +228,7 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
                         continue;
                     }
                     if (free) return await WorkAsync(session.Id, session.Project.Id, message, await owner.ModeAsync(session, session.Project.Id, token), null, token);
+                    if (Run != null) Used?.Invoke(await Task.Run(() => ClaudeSessions.LastUse(session, token), token) with { Kept = KeepsModel });
                     Delivered?.Invoke(Delivery.Sending);
                     var from = new FileInfo(session.File).Length;
                     var reader = new ClaudeFollower(session, Marker(task), from);
@@ -240,8 +248,8 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
         private async Task<RelayResult> WorkAsync(string id, string folder, string message, string mode, string? newTitle, CancellationToken token)
         {
             var (sent, answer) = (false, "");
-            var info = ClaudeCli.WorkCommand(Exe(), folder, id, mode, newTitle, owner.AllowAll);
-            Log.Info($"Claude Code task mode={(owner.AllowAll ? "all" : mode.Length == 0 ? "settings" : mode)} new={newTitle != null}");
+            var info = ClaudeCli.WorkCommand(Exe(), folder, id, mode, newTitle, owner.AllowAll, Run);
+            Log.Info($"Claude Code task mode={(owner.AllowAll ? "all" : mode.Length == 0 ? "settings" : mode)} new={newTitle != null} model={Run?.Label ?? "default"}");
             var input = _input = new ClaudeInput();
             var opening = newTitle != null && owner.DesktopTakesChats?.Invoke() == true ? new ClaudeOpening(newTitle, stop => owner.ShowAsync(id, stop)) : null;
             _owns = true;
@@ -263,6 +271,7 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
             }
             finally
             {
+                if (Run != null && input.Model.Length > 0) Used?.Invoke(new(input.Model));
                 input.Settle();
                 _owns = false;
             }

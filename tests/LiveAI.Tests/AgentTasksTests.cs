@@ -65,6 +65,15 @@ public sealed partial class AgentTasksTests : IDisposable
             _next = _nextId = null;
         }
         public bool RunsHere;
+        public string Model = "gpt-6.1-sol", Effort = "medium";
+        public string[] Offered = ["gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.10-sol", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-luna", "gpt-7-sol-preview"];
+        /// <summary>As in Codex, a chat that is opened with only one of the two gets the global default for the other.</summary>
+        private object Opened(JsonElement data, object? thread = null)
+        {
+            var (model, effort) = (data.Str("model"), data.Prop("config").Str("model_reasoning_effort"));
+            if (model.Length > 0 || effort.Length > 0) (Model, Effort) = (model.Length > 0 ? model : "gpt-6.3-astra", effort.Length > 0 ? effort : "high");
+            return new { thread = thread ?? new { }, model = Model, reasoningEffort = Effort };
+        }
         public event Action<string, JsonElement>? Notified;
         public void Notify(string method, object data) => Notified?.Invoke(method, Json(data));
         public void Say(string id, string text) => Notify("item/completed", new { threadId = ChatId, turnId = "own", item = new { type = "agentMessage", id, text, phase = "final_answer" } });
@@ -89,7 +98,7 @@ public sealed partial class AgentTasksTests : IDisposable
             var id = data.Str("threadId");
             object Thread(string thread) => new
             {
-                id = thread, name = thread == OwnId ? "LiveAI chat" : "修复钓鱼脚本", cwd = thread == OwnId ? LocalProjects.CodexFolder : folder, updatedAt = Days(0),
+                id = thread, name = thread == OwnId ? "LiveAI chat" : "修复钓鱼脚本", cwd = thread == OwnId ? LocalProjects.CodexFolder : folder, updatedAt = Days(0), model = Model, reasoningEffort = Effort,
                 originator = thread == NewId ? "LiveAI" : Originator
             };
             object? result = method switch
@@ -101,7 +110,11 @@ public sealed partial class AgentTasksTests : IDisposable
                 "thread/read" when id == NewId && Forgets => throw new CodexAppServerException("thread not loaded", refused: true),
                 "thread/read" when id is ChatId or OwnId or NewId => new { thread = Thread(id) },
                 "thread/read" => throw new CodexAppServerException("not found", refused: true),
+                "thread/start" when data.Str("model").Length + data.Prop("config").Str("model_reasoning_effort").Length > 0 => Opened(data, new { id = NewId, cwd = folder, source = Source }),
                 "thread/start" => new { thread = new { id = NewId, cwd = folder, source = Source }, reasoningEffort = "high" },
+                "thread/resume" when RunsHere => Opened(data),
+                "model/list" => new { data = Offered.Select(m => new { id = m, model = m, displayName = m.ToUpperInvariant(), supportedReasoningEfforts =
+                    (m.Contains("luna") ? new[] { "low", "medium", "high" } : ["low", "medium", "high", "ultra"]).Select(e => new { reasoningEffort = e }) }) },
                 "thread/turns/list" when IdleLooks > 0 && IdleLooks-- > 0 => new { data = Array.Empty<object>() },
                 "thread/queue/delete" => new { deleted = !Keeps },
                 "thread/turns/list" => new { data = ClientId != null && Picked ? new[] { Turn() } : [] },
@@ -141,6 +154,101 @@ public sealed partial class AgentTasksTests : IDisposable
         for (var until = DateTime.UtcNow + Timeout; DateTime.UtcNow < until; await Task.Delay(20))
             if (tasks.NextReport() is { } report) return report;
         throw new TimeoutException();
+    }
+
+    [Theory]
+    [InlineData("tier:flagship", "", "gpt-6.3-astra", "medium")]
+    [InlineData("tier:balanced", "ultra", "gpt-6.10-sol", "ultra")] // Newer than 6.2, and a preview is no version of the line.
+    [InlineData("tier:economy", "", "gpt-6-luna", "medium")]
+    [InlineData("gpt-6.1-terra", "low", "gpt-6.1-terra", "low")]
+    [InlineData("", "high", "gpt-6.1-sol", "high")] // The chat's own model stays.
+    public async Task AChatThatLiveAIRunsGetsTheChoiceAndKeepsTheRest(string model, string effort, string ranOn, string level)
+    {
+        var codex = new Codex(_wow) { Picked = false, RunsHere = true };
+        await using var tasks = Tasks(codex);
+        tasks.Choose("codex", new(model, effort));
+        await Call(tasks, "send_task", new { chat = ChatId, message = "Go" });
+        for (var until = DateTime.UtcNow + Timeout; codex.Called("thread/queue/start") == null && DateTime.UtcNow < until;) await Task.Delay(20);
+        var resume = codex.Called("thread/resume")!.Value;
+        Assert.Equal((ranOn, level), (resume.Str("model"), resume.Prop("config").Str("model_reasoning_effort")));
+        Assert.True(resume.Prop("config").Bool("features.memories"));
+        Assert.Equal((ranOn, level), (codex.Model, codex.Effort));
+        Assert.DoesNotContain("model_note", (await Call(tasks, "task_status", new { })).Text);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ANewCodexChatStartsWithTheChoiceOrWithoutAny(bool chosen)
+    {
+        var codex = new Codex(_wow);
+        await using var tasks = Tasks(codex);
+        if (chosen) tasks.Choose("codex", new("tier:economy", "low"));
+        await Call(tasks, "send_task", new { project = _wow, app = "codex", message = "Go" });
+        await ReportOrDeliveredAsync(codex);
+        var (start, settings) = (codex.Called("thread/start")!.Value, codex.Called("thread/settings/update")!.Value);
+        Assert.Equal(chosen ? ("gpt-6-luna", "low") : ("", ""), (start.Str("model"), start.Prop("config").Str("model_reasoning_effort")));
+        Assert.Equal(chosen ? ("gpt-6-luna", "low") : ("", "high"), (settings.Str("model"), settings.Str("effort")));
+        // Without a choice, nothing even asks for the models.
+        Assert.Equal(chosen, codex.Called("model/list") != null);
+        // A side chat is LiveAI's own.
+        await Call(tasks, "send_task", new { project = "side", message = "Look it up" });
+        for (var until = DateTime.UtcNow + Timeout; codex.Calls.Count(c => c.Method == "thread/start") < 2 && DateTime.UtcNow < until;) await Task.Delay(20);
+        Assert.Equal("", codex.Called("thread/start")!.Value.Str("model"));
+    }
+
+    private static async Task ReportOrDeliveredAsync(Codex codex)
+    {
+        for (var until = DateTime.UtcNow + Timeout; codex.Called("thread/queue/add") == null && DateTime.UtcNow < until;) await Task.Delay(20);
+        Assert.NotNull(codex.Called("thread/queue/add"));
+    }
+
+    [Theory]
+    [InlineData("gpt-5-gone", "", "gpt-5-gone")]
+    [InlineData("tier:economy", "ultra", "GPT-6-LUNA")]
+    [InlineData("", "ultra", "only together with a model")]
+    [InlineData("tier:flagship", "", "flagship tier")]
+    public async Task ACodexChoiceThatDoesNotWorkSendsNothing(string model, string effort, string told)
+    {
+        // Codex takes an unknown model or level without an error.
+        var codex = new Codex(_wow);
+        codex.Offered = codex.Offered.Where(m => !m.Contains("astra")).ToArray();
+        await using var tasks = Tasks(codex);
+        tasks.Choose("codex", new(model, effort));
+        foreach (var target in new object[] { new { chat = ChatId, message = "Go" }, new { project = _wow, app = "codex", message = "Go" } })
+        {
+            var sent = await Call(tasks, "send_task", target);
+            Assert.True(sent.Error);
+            Assert.Contains(told, sent.Text);
+        }
+        Assert.Null(codex.Called("thread/queue/add"));
+        Assert.Null(codex.Called("thread/start"));
+    }
+
+    [Fact]
+    public async Task ALevelAloneHasToFitTheChatsModel()
+    {
+        var codex = new Codex(_wow) { Model = "gpt-5-old" };
+        await using var tasks = Tasks(codex);
+        tasks.Choose("codex", new("", "high"));
+        Assert.Contains("gpt-5-old", (await Call(tasks, "send_task", new { chat = ChatId, message = "Go" })).Text);
+        Assert.Null(codex.Called("thread/queue/add"));
+    }
+
+    [Theory]
+    [InlineData("gpt-6.2-sol", true)]
+    [InlineData("gpt-6.1-sol", false)] // It has this one already.
+    public async Task AChatInCodexDesktopKeepsItsModelAndLiveAISaysSo(string model, bool told)
+    {
+        var codex = new Codex(_wow);
+        await using var tasks = Tasks(codex);
+        tasks.Choose("codex", new(model, "medium"));
+        var sent = await Call(tasks, "send_task", new { chat = ChatId, message = "Go" });
+        Assert.Equal(told, sent.Text.Contains("model_note"));
+        if (told) Assert.Contains("Codex Desktop has this chat open", sent.Text);
+        Assert.Null(codex.Called("thread/resume"));
+        codex.Status = "completed";
+        Assert.Equal(told, (await ReportAsync(tasks)).Text.Contains("\"model_note\":"));
     }
 
     [Fact]

@@ -16,6 +16,7 @@ public partial class SettingsWindow : Window
         {
             if (e.Source != NavList) return;
             vm.SetReadingPageOpen(NavList.SelectedItem == ReadingPage);
+            vm.SetChatPageOpen(NavList.SelectedItem == ChatPage);
             vm.SetRecordingPageOpen(NavList.SelectedItem == RecordingPage);
         };
         foreach (var box in new[] { TalkBox, FreeMicBox }) box.RecordingChanged += vm.SetRecordingShortcut;

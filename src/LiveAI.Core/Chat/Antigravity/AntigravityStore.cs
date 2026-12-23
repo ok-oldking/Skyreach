@@ -4,7 +4,7 @@ using System.Text.Json;
 namespace LiveAI.Core.Chat.Antigravity;
 
 /// <summary>Read-only view of Antigravity's conversations. Its format is not documented, so anything unknown counts as missing.</summary>
-internal sealed class AntigravityStore(string root)
+internal sealed partial class AntigravityStore(string root)
 {
     public const string App = "antigravity";
     // Step types and states in Antigravity's database.
@@ -151,20 +151,70 @@ internal sealed class AntigravityStore(string root)
         return messages;
     }
 
+    /// <summary>
+    /// The models that Antigravity offered in its latest conversations, or null. Every turn saves the list. Some turns have only the names for its
+    /// tiers, so a longer list from a little earlier is better.
+    /// </summary>
+    public AgentModels? Models()
+    {
+        var folder = new DirectoryInfo(Path.Combine(Data, "conversations"));
+        if (!folder.Exists) return null;
+        AgentModels? tiers = null;
+        foreach (var file in folder.EnumerateFiles("*.db").OrderByDescending(f => f.LastWriteTimeUtc).Take(30))
+        {
+            List<(string Name, string Id)> listed;
+            try
+            {
+                listed = SystemSqlite.Query(file.FullName, "select data from executor_metadata order by idx desc limit 1", row => row.Bytes(0)).SelectMany(b => All(b, 10, 1, 13, 39, 10, 1, 5))
+                    .Select(m => (Text(m, 1), Text(m, 2, 1))).Where(m => m.Item1.Length > 0 && ModelId().IsMatch(m.Item2)).ToList();
+            }
+            catch (IOException) { continue; } // Empty, locked or from an older version.
+            if (listed.Count == 0) continue;
+            var models = AgentModels.Antigravity(listed, file.LastWriteTimeUtc);
+            if (models.Models.Count > 0) return models;
+            tiers ??= models;
+        }
+        return tiers;
+    }
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"^[a-z0-9][a-z0-9._-]*$")] private static partial System.Text.RegularExpressions.Regex ModelId();
+
+    /// <summary>The model of the chat's last answer, or "". Antigravity keeps it only in the last of these rows.</summary>
+    public string UsedModel(string id) => SystemSqlite.Query(Conversation(id), "select data from gen_metadata order by idx desc limit 3", row => Text(row.Bytes(0), 3, 28))
+        .FirstOrDefault(m => m.Length > 0) ?? "";
+
+    /// <summary>Everything at a path of protobuf fields, each of which can be there several times.</summary>
+    internal static List<byte[]> All(byte[] data, params ReadOnlySpan<int> path)
+    {
+        List<byte[]> found = [data];
+        foreach (var field in path)
+        {
+            var inner = new List<byte[]>();
+            foreach (var part in found)
+            {
+                ReadOnlySpan<byte> rest = part;
+                while (Field(rest, field, out var value, out rest)) inner.Add(value.ToArray());
+            }
+            found = inner;
+        }
+        return found;
+    }
+
     /// <summary>The text at a path of protobuf fields, or "".</summary>
     internal static string Text(ReadOnlySpan<byte> data, params ReadOnlySpan<int> path)
     {
         foreach (var field in path)
         {
-            if (!Field(data, field, out var inner)) return "";
+            if (!Field(data, field, out var inner, out _)) return "";
             data = inner;
         }
         return Encoding.UTF8.GetString(data).Trim();
     }
 
-    private static bool Field(ReadOnlySpan<byte> data, int wanted, out ReadOnlySpan<byte> found)
+    /// <param name="rest">What comes behind the field.</param>
+    private static bool Field(ReadOnlySpan<byte> data, int wanted, out ReadOnlySpan<byte> found, out ReadOnlySpan<byte> rest)
     {
-        found = default;
+        found = rest = default;
         while (data.Length > 0)
         {
             if (!Number(ref data, out var key)) return false;
@@ -181,6 +231,7 @@ internal sealed class AntigravityStore(string root)
             if ((key & 7) == 2 && key >> 3 == (ulong)wanted)
             {
                 found = data[..(int)length];
+                rest = data[(int)length..];
                 return true;
             }
             data = data[(int)length..];

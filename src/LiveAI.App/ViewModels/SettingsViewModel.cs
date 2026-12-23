@@ -58,6 +58,12 @@ public sealed partial class SettingsViewModel : ObservableObject
         _host = host;
         CodexVoices = new(new CodexAccountVoices(host.Platform.Desktop.FindBundledCodex).LoadAsync,
             host.Platform.Audio.PlayPreviewAsync);
+        TaskModels =
+        [
+            new("codex", "Codex", host.Agents, () => new(S.CodexTaskModel, S.CodexTaskEffort), c => SaveModel(s => (s.CodexTaskModel, s.CodexTaskEffort) = (c.Model, c.Effort))),
+            new("claude", "Claude Code", host.Agents, () => new(S.ClaudeTaskModel, S.ClaudeTaskEffort), c => SaveModel(s => (s.ClaudeTaskModel, s.ClaudeTaskEffort) = (c.Model, c.Effort))),
+            new("antigravity", "Antigravity", host.Agents, () => new(S.AntigravityTaskModel, S.AntigravityTaskEffort), c => SaveModel(s => (s.AntigravityTaskModel, s.AntigravityTaskEffort) = (c.Model, c.Effort)))
+        ];
         WindowsVoices = host.Platform.SystemVoices.Select(v => new Choice(v.Id, $"{v.Device} · {v.Language}")).ToList();
         _applyTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(600) };
         _applyTimer.Tick += (_, _) =>
@@ -72,6 +78,15 @@ public sealed partial class SettingsViewModel : ObservableObject
     }
 
     private AppSettings S => _host.Settings;
+
+    /// <summary>The model and thinking level of tasks in each app.</summary>
+    public IReadOnlyList<AgentModelPicker> TaskModels { get; }
+    public void SetChatPageOpen(bool open) { foreach (var picker in TaskModels) picker.SetActive(open); }
+    private void SaveModel(Action<AppSettings> change)
+    {
+        Save(change);
+        _host.RefreshChatSettings();
+    }
 
     public IReadOnlyList<Choice> Languages { get; } =
         [new("", T("Follow Windows")), new("en", "English"), new("zh", "简体中文")];
@@ -322,6 +337,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     public void Detach()
     {
         CodexVoices.SetActive(false);
+        SetChatPageOpen(false);
         SetRecordingPageOpen(false);
         _host.SpeechDownload.Changed -= OnSpeechDownloadChanged;
         _host.KokoroDownload.Changed -= OnKokoroDownloadChanged;
@@ -392,6 +408,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             LoadKokoroSpeakers();
         }
         finally { _loading = false; }
+        foreach (var picker in TaskModels) picker.Show();
         OnPropertyChanged(nameof(KokoroDescription));
         if (UseCodexVoice) _ = CodexVoices.RefreshAsync();
         OnPropertyChanged(nameof(ConnectionText));

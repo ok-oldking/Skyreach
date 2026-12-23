@@ -125,7 +125,7 @@ public sealed class AntigravityTests : IDisposable
                 if (refuses == null)
                 {
                     var starts = args[0] == "new-conversation";
-                    var id = starts ? NewId : args[2];
+                    var id = starts ? NewId : args[^2];
                     if (starts) AddChat(id, "New", "");
                     Status(id, "RUNNING");
                     int before;
@@ -147,6 +147,79 @@ public sealed class AntigravityTests : IDisposable
         public Task<JsonElement> CallAsync(string method, object parameters, CancellationToken token) => method == "thread/read"
             ? throw new CodexAppServerException("not found", refused: true) : Task.FromResult(JsonSerializer.SerializeToElement(new { data = Array.Empty<object>() }));
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    /// <summary>The list of models that Antigravity saves with a turn, and the model that the turn used.</summary>
+    private void Catalog(string id, string used, params (string Name, string Id)[] models)
+    {
+        Execute(Conversation(id), "create table if not exists executor_metadata (idx integer primary key, data blob); create table if not exists gen_metadata (idx integer primary key, data blob)");
+        byte[] list = [.. Field(3, "other"), .. models.SelectMany(m => Field(1, Field(5, [.. Field(1, m.Name), .. Field(2, Field(1, m.Id))])))];
+        Execute(Conversation(id), $"insert or replace into executor_metadata values (0, x'{Convert.ToHexString(Field(10, Field(1, Field(13, Field(39, Field(10, list))))))}')");
+        Execute(Conversation(id), $"insert or replace into gen_metadata values (0, x'{Convert.ToHexString(Field(3, Field(28, used)))}'), (1, x'{Convert.ToHexString(Field(3, "x"))}')");
+    }
+
+    private static readonly (string, string)[] Offered =
+    [
+        ("flash_lite", "gemini-3.5-flash-lite"), ("flash", "gemini-4-hydrogen-tiered-high"), ("pro", "gemini-helium-tiered-xhigh"),
+        ("Gemini Neon (High)", "gemini-4-neon-high"), ("Gemini Neon (XHigh)", "gemini-4-neon-xhigh"), ("Gemini Neon (Low)", "gemini-4-neon-low"), ("Orchestrator (Neon)", "gemini-pro-orchestrator-neon")
+    ];
+
+    [Fact]
+    public async Task ItsOwnListTellsTiersModelsAndLevels()
+    {
+        Assert.Null(Store.Models());
+        await using var tasks = Tasks();
+        await Assert.ThrowsAsync<AgentError>(() => tasks.ModelsAsync("antigravity", true, default));
+        Catalog(ChatId, "gemini-4-neon-low", Offered);
+        // The latest turn can have only the tiers.
+        Catalog(ChildId, "gemini-4-neon-low", Offered[..3]);
+        File.SetLastWriteTimeUtc(Conversation(ChildId), DateTime.UtcNow.AddMinutes(5));
+        var models = await tasks.ModelsAsync("antigravity", true, default);
+        Assert.Equal(["Gemini Neon", "Orchestrator (Neon)"], models.Models.Select(m => m.Name));
+        Assert.Equal(["low", "high", "xhigh"], models.Models[0].Efforts);
+        Assert.Equal(["gemini-helium-tiered-xhigh", "gemini-4-hydrogen-tiered-high", "gemini-3.5-flash-lite"], AgentModels.TierNames.Select(t => models.Tiers[t].Id));
+        Assert.Empty(models.AnyEfforts);
+        Assert.Equal("gemini-4-neon-low", Store.UsedModel(ChatId));
+    }
+
+    [Theory]
+    [InlineData("tier:flagship", "", "pro", "gemini-helium-tiered-xhigh", true, false)]
+    [InlineData("tier:economy", "", "flash_lite", "gemini-3.5-flash-lite", false, false)]
+    [InlineData("gemini-4-neon", "xhigh", "gemini-4-neon-xhigh", "gemini-4-neon-xhigh", false, false)]
+    [InlineData("gemini-4-neon", "xhigh", "gemini-4-neon-xhigh", "gemini-4-hydrogen-tiered-high", true, true)] // Its silent fallback.
+    [InlineData("", "", "", "gemini-4-hydrogen-tiered-high", true, false)]
+    public async Task ItGetsTheChosenModelAndLiveAIChecksWhatItUsed(string model, string effort, string passed, string used, bool newChat, bool told)
+    {
+        RunSidecar();
+        Catalog(ChatId, "gemini-4-neon-low", Offered);
+        await using var tasks = Tasks();
+        tasks.Choose("antigravity", new(model, effort));
+        var sent = await Call(tasks, "send_task", newChat ? new { project = _folder, app = "antigravity", message = "Go" } : (object)new { chat = ChatId, message = "Go" });
+        Assert.False(sent.Error, sent.Text);
+        await Until(() => Jobs == 1);
+        string[] choice = passed.Length > 0 ? ["--model=" + passed] : [];
+        Assert.Equal(newChat ? ["new-conversation", .. choice, "--title=Go", "--", "Go"] : ["send-message", "--as-user", .. choice, ChatId, "Go"], _jobs[0].Items("args").Select(a => a.GetString()!));
+        var id = newChat ? NewId : ChatId;
+        Catalog(id, used, Offered);
+        Step(id, 12, 15, 3, Field(20, Field(1, "Done.")));
+        Status(id, "IDLE");
+        Assert.Equal(told, (await ReportAsync(tasks)).Text.Contains("\"model_note\":"));
+    }
+
+    [Theory]
+    [InlineData("gemini-9", "high", "gemini-9")]
+    [InlineData("gemini-4-neon", "medium", "Gemini Neon")]
+    [InlineData("gemini-4-neon", "", "needs a thinking level")]
+    [InlineData("", "high", "only together with a model")]
+    [InlineData("tier:balanced", "high", "thinking level high")] // Antigravity sets the level of a tier.
+    public async Task WhatAntigravityWouldReplaceIsNotSent(string model, string effort, string told)
+    {
+        RunSidecar();
+        Catalog(ChatId, "gemini-4-neon-low", Offered);
+        await using var tasks = Tasks();
+        tasks.Choose("antigravity", new(model, effort));
+        Assert.Contains(told, (await Call(tasks, "send_task", new { chat = ChatId, message = "Go" })).Text);
+        Assert.Equal(0, Jobs);
     }
 
     private AntigravityStore Store => new(_gemini);

@@ -23,7 +23,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
     internal static TimeSpan Patience = TimeSpan.FromHours(12);
 
     internal sealed record Saved(string Id, string Chat, string ClientId, DateTime Created, bool RanHere, string App = Codex, bool Followed = false,
-        string Summary = "", string Title = "", string Folder = "", string? After = null, string? Message = null, List<SavedAddition>? Added = null);
+        string Summary = "", string Title = "", string Folder = "", string? After = null, string? Message = null, List<SavedAddition>? Added = null, ModelRun? Run = null);
     internal sealed record SavedAddition(string Summary, Delivery State);
     internal const string Codex = "codex", Gone = "The chat no longer exists.", TurnGone = "This turn is no longer in the chat.",
         TooLong = "The task took too long.", AppClosed = "The app that ran this was closed before it finished.",
@@ -65,6 +65,10 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         /// <summary>Never empty, so that the user always knows what a line is about.</summary>
         public string Label => FirstText(Summary, ClaudeSessions.Preview(Message), Title, Path.GetFileName(Folder), Id);
         public volatile bool RanHere;
+        /// <summary>The user's choice for this task, or null to leave the chat's model alone.</summary>
+        public volatile ModelRun? Run;
+        /// <summary>That the chat uses something else than the choice, or "".</summary>
+        public volatile string ModelNote = "";
         /// <summary>LiveAI did not send this. It only reads along, so stopping it leaves the chat alone.</summary>
         public bool Followed;
         public volatile string Note = "";
@@ -158,7 +162,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         var tasks = (SavedFile.Read<List<Saved>>(_path) ?? []).Where(s => DateTime.UtcNow - s.Created <= Forget)
             .Select(s => new AgentTask(s.App, s.Id, s.Chat, s.ClientId, s.Created)
             {
-                RanHere = s.RanHere, Followed = s.Followed, Rejoined = true, Summary = s.Summary, Title = s.Title, Folder = s.Folder, After = s.After, Message = s.Message ?? "",
+                RanHere = s.RanHere, Followed = s.Followed, Rejoined = true, Summary = s.Summary, Title = s.Title, Folder = s.Folder, After = s.After, Message = s.Message ?? "", Run = s.Run,
                 Delivery = s.After == null ? Delivery.Sending : Delivery.Queued
             }.With((s.Added ?? []).Select(a => new Addition("", a.Summary) { State = a.State }))).ToList();
         lock (_gate) _tasks.AddRange(tasks);
@@ -196,6 +200,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         var isNew = task.Chat.Length == 0;
         var isSide = isNew && IsOwn(task.Folder);
         if (!isSide && (isNew || task.App != Codex) && !Directory.Exists(task.Folder)) return new(false, "The project's folder no longer exists.", "");
+        await ChooseModelAsync(task, token);
         if (task.App != Codex)
         {
             if (_others.FirstOrDefault(o => o.App == task.App) is not { } other) return new(false, "LiveAI does not support this app.", "");
@@ -214,7 +219,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             var projectId = isSide
                 ? await UseAsync(server => CodexProjects.EnsureAsync(server, new ChatProject(task.Folder, ChatProject.ManagedName, "Codex"), token), token)
                 : (await ProjectsAsync(token)).FirstOrDefault(p => p.Folder.Equals(task.Folder, StringComparison.OrdinalIgnoreCase)).Id;
-            (var created, starter) = await StartCodexAsync(task.Folder, projectId, task.Title, token, mayHandOver: !isSide);
+            (var created, starter) = await StartCodexAsync(task, task.Folder, projectId, task.Title, token, mayHandOver: !isSide);
             if (_closing) return await DropAsync(starter);
             task.Chat = created;
             Save();
@@ -623,13 +628,15 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
     /// An open Codex Desktop learns of a chat only when it runs it, so it gets a new chat to run. The chat then shows up in its
     /// sidebar. Without that, the connection that created the chat runs it, and Desktop lists it after its next start.
     /// </summary>
-    private async Task<(string Chat, CodexAppServerBackend Relay)> StartCodexAsync(string folder, string? projectId, string title, CancellationToken token, bool mayHandOver)
+    private async Task<(string Chat, CodexAppServerBackend Relay)> StartCodexAsync(AgentTask task, string folder, string? projectId, string title, CancellationToken token, bool mayHandOver)
     {
         // A side chat is LiveAI's own and works with what Codex is set to.
         var permissions = IsOwn(folder) ? null : await PermissionsAsync(folder, token);
         for (var handOver = mayHandOver && DesktopTakesChats?.Invoke() == true; ; handOver = false)
         {
-            var starter = new CodexAppServerBackend(_connect) { Patience = Patience, IsOpen = IsOpen };
+            var starter = new CodexAppServerBackend(_connect) { Patience = Patience, IsOpen = IsOpen, Run = task.Run, Unfit = model => Unfit(task, model) };
+            Action<ModelUse> used = use => Used(task, use);
+            starter.Used += used;
             string chat;
             bool saved;
             try { (chat, saved) = await starter.StartThreadAsync(folder, projectId, title, token, permissions); }
@@ -638,6 +645,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                 await starter.DisposeAsync();
                 throw;
             }
+            starter.Used -= used; // NewRelay listens from here on.
             if (!handOver || !saved) return (chat, starter);
             // Only one connection can hold a chat.
             await starter.DisposeAsync();
@@ -667,6 +675,8 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
     private CodexAppServerBackend NewRelay(AgentTask task, CodexAppServerBackend? started = null)
     {
         var relay = started ?? new CodexAppServerBackend(_connect) { Patience = Patience, IsOpen = IsOpen };
+        relay.Run = task.Run;
+        relay.Used += use => Used(task, use);
         relay.Notice += note => Note(task, note);
         relay.ResponseChanged += (activity, _) =>
         {
@@ -708,6 +718,8 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
     private IOtherRelay OtherRelay(AgentTask task, IOtherAgent other)
     {
         var relay = other.NewRelay();
+        relay.Run = task.Run;
+        relay.Used += use => Used(task, use);
         relay.Note += note =>
         {
             Seen(task);
@@ -896,7 +908,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             return JsonSerializer.Serialize(new
             {
                 id = task.Id, chat_id = Optional(task.Chat), state = task.State, delivery = Name(task.Delivery), can_steer = task.CanSteer, can_stop = task.CanStop,
-                limits = Limits(task), also_running_in_this_project = beside.Count > 0 ? beside : null
+                limits = Limits(task), model = Optional(task.Run?.Label ?? ""), model_note = Optional(task.ModelNote), also_running_in_this_project = beside.Count > 0 ? beside : null
             }, Compact);
         }
     }
@@ -1068,7 +1080,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             if (_closing) return false;
             SavedFile.Write(_path, _tasks.Where(t => !t.Reported && (t.Chat.Length > 0 || t.App != Codex || t.After != null)).Select(t =>
                 new Saved(t.Id, t.Chat, t.ClientId, t.Created, t.RanHere, t.App, t.Followed, t.Summary, t.Title == ClaudeSessions.Preview(t.Message) ? "" : t.Title, t.Folder, t.After, t.After == null ? null : t.Message,
-                    t.Added.Count == 0 ? null : t.Added.Where(a => a.Summary.Length > 0).Select(a => new SavedAddition(a.Summary, a.State)).ToList())).ToList());
+                    t.Added.Count == 0 ? null : t.Added.Where(a => a.Summary.Length > 0).Select(a => new SavedAddition(a.Summary, a.State)).ToList(), t.Run)).ToList());
             return true;
         }
     }
@@ -1085,7 +1097,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                     id = t.Id, app = t.App, chat = t.Title, chat_id = Optional(t.Chat), project = t.Folder, state = t.State, delivery = t.Followed ? null : Name(t.Delivery),
                     can_steer = t.CanSteer, can_stop = t.CanStop, limits = Limits(t), sent_by_liveai = !t.Followed, since = Ago(t.Created), summary = Optional(t.Summary), task = Short(t.Message),
                     added = t.Added.Count > 0 ? t.Added.Select(a => new { message = Short(FirstText(a.Text, a.Summary)), delivery = Name(a.State) }) : null,
-                    note = t.Note.Length > 0 ? t.Note : null, problem = t.Problem
+                    note = t.Note.Length > 0 ? t.Note : null, problem = t.Problem, model = Optional(t.Run?.Label ?? ""), model_note = Optional(t.ModelNote)
                 })
             });
         }
@@ -1144,7 +1156,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                 } is { } label ? label + FirstText(addition.Text, addition.Summary) : "";
             next = task?.Next;
         }
-        return task == null ? null : AgentReport.Create(task.Id, task.Ended!, task.Title, task.Folder, task.Message + added, task.Result, task.Problem, task.Followed, task.Label, next);
+        return task == null ? null : AgentReport.Create(task.Id, task.Ended!, task.Title, task.Folder, task.Message + added, task.Result, task.Problem, task.Followed, task.Label, next, Optional(task.ModelNote));
     }
 
     public void Reported(string id)

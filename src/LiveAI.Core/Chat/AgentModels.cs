@@ -1,0 +1,145 @@
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+namespace LiveAI.Core.Chat;
+
+/// <summary>What the user chose for the tasks in one app. "" leaves it to the app. A model is a tier, which follows new versions, or the ID of one that stays.</summary>
+public sealed record ModelChoice(string Model = "", string Effort = "")
+{
+    public bool IsDefault => Model.Length == 0 && Effort.Length == 0;
+}
+
+/// <summary>A model that an agent offers now.</summary>
+/// <param name="Efforts">The thinking levels it takes, from low to high. Empty when it has none to choose.</param>
+/// <param name="Alias">What to ask the agent for, if that is not the ID.</param>
+/// <param name="Variants">Each level is a model of its own with this ID, so one has to be chosen.</param>
+public sealed record AgentModel(string Id, string Name, IReadOnlyList<string> Efforts, string Alias = "", IReadOnlyDictionary<string, string>? Variants = null);
+
+/// <summary>The models of one agent, as its own catalog lists them.</summary>
+/// <param name="Tiers">The newest model of each tier. One that the catalog does not have is missing here.</param>
+/// <param name="AnyEfforts">The levels that can be chosen without a model.</param>
+/// <param name="AsOf">When the agent wrote the catalog, if that was not just now.</param>
+public sealed partial record AgentModels(IReadOnlyList<AgentModel> Models, IReadOnlyDictionary<string, AgentModel> Tiers, IReadOnlyList<string> AnyEfforts, DateTime? AsOf = null)
+{
+    public const string Flagship = "flagship", Balanced = "balanced", Economy = "economy";
+    public static readonly IReadOnlyList<string> TierNames = [Flagship, Balanced, Economy];
+    private const string TierPrefix = "tier:";
+    public static string OfTier(string tier) => TierPrefix + tier;
+    /// <summary>The tier that a saved choice stands for, or null for the ID of a model.</summary>
+    public static string? Tier(string model) => model.StartsWith(TierPrefix, StringComparison.Ordinal) ? model[TierPrefix.Length..] : null;
+
+    public AgentModel? Find(string model) => Tier(model) is { } tier ? Tiers.GetValueOrDefault(tier) : Models.FirstOrDefault(m => m.Id == model);
+    /// <summary>The levels that fit a saved model, or null when the catalog does not have it.</summary>
+    public IReadOnlyList<string>? Efforts(string model) => model.Length == 0 ? AnyEfforts : Find(model)?.Efforts;
+
+    private static readonly string[] Order = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
+    private static List<string> Common(IEnumerable<IReadOnlyList<string>> all) =>
+        all.Where(e => e.Count > 0).Aggregate((List<string>?)null, (kept, next) => kept == null ? [.. next] : kept.Where(next.Contains).ToList()) ?? [];
+
+    /// <summary>What a task gets. Throws when the choice does not work now. Nothing else is ever used in its place.</summary>
+    internal ModelRun Resolve(ModelChoice choice, string app)
+    {
+        const string settings = " Nothing was sent, and LiveAI used no other model instead. The user can change this in LiveAI's settings under Chat.";
+        AgentModel? model = null;
+        if (choice.Model.Length > 0)
+            model = Find(choice.Model) ?? throw new AgentError(Tier(choice.Model) is { } tier
+                ? $"{app} lists no model that LiveAI knows as its {tier} tier." + settings
+                : $"{app} does not list the chosen model {choice.Model}." + settings);
+        var efforts = model?.Efforts ?? AnyEfforts;
+        if (choice.Effort.Length > 0 && !efforts.Contains(choice.Effort))
+            throw new AgentError((model == null ? $"{app} takes the thinking level {choice.Effort} only together with a model that has it."
+                : $"{model.Name} in {app} does not have the thinking level {choice.Effort}.") + settings);
+        if (model?.Variants is not { } variants)
+            return new(model is { Alias.Length: > 0 } ? model.Alias : model?.Id ?? "", model?.Id ?? "", model?.Name ?? "", choice.Effort, efforts);
+        if (choice.Effort.Length == 0) throw new AgentError($"{model.Name} in {app} needs a thinking level." + settings);
+        return new(variants[choice.Effort], variants[choice.Effort], $"{model.Name} ({choice.Effort})", "", []);
+    }
+
+    // Codex
+
+    /// <summary>
+    /// Codex names no tiers, so these product lines are LiveAI's own knowledge. New versions of a line are found by themselves. A line with a new
+    /// name has to be added here.
+    /// </summary>
+    private static readonly (string Tier, string Line)[] CodexLines = [(Flagship, "astra"), (Balanced, "sol"), (Economy, "luna")];
+    [GeneratedRegex(@"^gpt-(\d+(?:\.\d+)*)-([a-z]+)$")] private static partial Regex CodexId();
+
+    internal static AgentModels Codex(IEnumerable<JsonElement> listed)
+    {
+        var models = listed.Where(m => !m.Bool("hidden")).Select(m => (Id: m.Str("model", m.Str("id")), Name: m.Str("displayName"), Item: m)).Where(m => m.Id.Length > 0)
+            .Select(m => new AgentModel(m.Id, m.Name.Length > 0 ? m.Name : m.Id,
+                m.Item.Items("supportedReasoningEfforts").Select(e => e.Str("reasoningEffort")).Where(e => e.Length > 0).ToList())).DistinctBy(m => m.Id).ToList();
+        var tiers = new Dictionary<string, AgentModel>();
+        foreach (var (tier, line) in CodexLines)
+            if (models.Select(m => (Model: m, Match: CodexId().Match(m.Id))).Where(m => m.Match.Success && m.Match.Groups[2].Value == line)
+                .OrderByDescending(m => Version(m.Match.Groups[1].Value)).FirstOrDefault().Model is { } newest) tiers[tier] = newest;
+        return new(models, tiers, Common(models.Select(m => m.Efforts)));
+    }
+
+    private static Version Version(string text) => System.Version.TryParse(text.Contains('.') ? text : text + ".0", out var version) ? version : new();
+
+    // Claude Code
+
+    /// <summary>Claude Code keeps these names on the newest version of each line that the account can use.</summary>
+    private static readonly (string Tier, string Line)[] ClaudeLines = [(Flagship, "fable"), (Balanced, "opus"), (Economy, "sonnet")];
+
+    internal static AgentModels Claude(IEnumerable<JsonElement> listed)
+    {
+        var tiers = new Dictionary<string, AgentModel>();
+        var models = new List<AgentModel>();
+        foreach (var item in listed)
+        {
+            // The first row stands for no choice at all.
+            if (item.Str("value") is not { Length: > 0 } value || value == "default") continue;
+            // Without the resolved name, the row is only a name whose model changes, so it cannot be one that stays.
+            var id = item.Str("resolvedModel");
+            if (id.Length == 0 && !value.StartsWith("claude-", StringComparison.Ordinal)) continue;
+            var model = new AgentModel(id.Length > 0 ? id : value, item.Str("displayName", id), item.Items("supportedEffortLevels").Select(e => e.GetString() ?? "").Where(e => e.Length > 0).ToList());
+            foreach (var (tier, line) in ClaudeLines)
+                if (value == line) tiers[tier] = model;
+            if (models.All(m => m.Id != model.Id)) models.Add(model);
+        }
+        return new(models, tiers, Common(models.Select(m => m.Efforts)));
+    }
+
+    // Antigravity
+
+    /// <summary>Antigravity takes these names itself and decides which model and level each one stands for.</summary>
+    private static readonly (string Tier, string Alias)[] AntigravityAliases = [(Flagship, "pro"), (Balanced, "flash"), (Economy, "flash_lite")];
+    [GeneratedRegex(@"^(.+) \((Low|Medium|High|XHigh|Max)\)$")] private static partial Regex LevelInName();
+
+    /// <param name="listed">Names and IDs. A level is part of both.</param>
+    internal static AgentModels Antigravity(IReadOnlyList<(string Name, string Id)> listed, DateTime asOf)
+    {
+        var tiers = new Dictionary<string, AgentModel>();
+        foreach (var (tier, alias) in AntigravityAliases)
+            if (listed.FirstOrDefault(m => m.Name == alias).Id is { } id)
+                tiers[tier] = new(id, listed.FirstOrDefault(m => m.Id == id && AntigravityAliases.All(a => a.Alias != m.Name)).Name ?? id, [], alias);
+        var models = new List<AgentModel>();
+        foreach (var group in listed.Where(m => AntigravityAliases.All(a => a.Alias != m.Name)).Select(m =>
+            {
+                var match = LevelInName().Match(m.Name);
+                var level = match.Success ? match.Groups[2].Value.ToLowerInvariant() : "";
+                return level.Length > 0 && m.Id.EndsWith("-" + level, StringComparison.Ordinal)
+                    ? (Id: m.Id[..^(level.Length + 1)], Name: match.Groups[1].Value, Level: level, Full: m.Id) : (m.Id, m.Name, Level: "", Full: m.Id);
+            }).GroupBy(m => (m.Id, m.Name)))
+        {
+            var levels = group.Where(m => m.Level.Length > 0).DistinctBy(m => m.Level).ToDictionary(m => m.Level, m => m.Full);
+            models.Add(new(group.Key.Id, group.Key.Name, levels.Keys.OrderBy(l => Array.IndexOf(Order, l)).ToList(), Variants: levels.Count > 0 ? levels : null));
+        }
+        return new(models, tiers, [], asOf);
+    }
+}
+
+/// <summary>What a task has to run on.</summary>
+/// <param name="Model">What the agent is asked for, or "" to leave the model alone.</param>
+/// <param name="Id">What the agent then says that it uses.</param>
+/// <param name="Efforts">The levels that the model takes.</param>
+internal sealed record ModelRun(string Model, string Id, string Name, string Effort, IReadOnlyList<string> Efforts)
+{
+    [System.Text.Json.Serialization.JsonIgnore] public string Label => Name.Length == 0 ? $"thinking level {Effort}" : Effort.Length == 0 ? Name : $"{Name} · {Effort}";
+}
+
+/// <summary>What a task really runs on, as the agent says. "" is unknown.</summary>
+/// <param name="Kept">Why the choice could not be applied, or "".</param>
+internal sealed record ModelUse(string Model, string Effort = "", string Kept = "");

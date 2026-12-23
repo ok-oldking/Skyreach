@@ -63,18 +63,68 @@ internal static class ClaudeCli
     }
 
     /// <summary>
-    /// The model for every task that LiveAI runs. Without it, a continued chat stays on the model it was saved with. An account that
-    /// cannot use this one gets Claude Code's error, not another model.
+    /// Ask Claude Code which models this account can use and which levels each one has. It answers this without asking a model.
     /// </summary>
-    internal const string WorkModel = "claude-opus-5-6";
+    internal static async Task<AgentModels> ModelsAsync(string exe, CancellationToken token)
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
+        limit.CancelAfter(TimeSpan.FromSeconds(25));
+        using var process = Process.Start(ModelsCommand(exe)) ?? throw new ClaudeError(Missing);
+        try
+        {
+            _ = process.StandardError.BaseStream.CopyToAsync(Stream.Null, limit.Token);
+            await process.StandardInput.WriteLineAsync("""{"type":"control_request","request_id":"models","request":{"subtype":"initialize"}}""".AsMemory(), limit.Token);
+            await process.StandardInput.FlushAsync(limit.Token);
+            while (await process.StandardOutput.ReadLineAsync(limit.Token) is { } line)
+            {
+                JsonElement row;
+                try { row = JsonSerializer.Deserialize<JsonElement>(line); }
+                catch (JsonException) { continue; }
+                if (row.Str("type") != "control_response" || row.Prop("response").Str("request_id") != "models") continue;
+                var models = AgentModels.Claude(row.Prop("response").Prop("response").Items("models"));
+                return models.Models.Count > 0 ? models : throw new ClaudeError(NoModels);
+            }
+            throw new ClaudeError(NoModels);
+        }
+        catch (Exception error) when (error is IOException || error is OperationCanceledException && !token.IsCancellationRequested) { throw new ClaudeError(NoModels); }
+        finally
+        {
+            try { process.Kill(entireProcessTree: true); }
+            catch (InvalidOperationException) { }
+        }
+    }
+
+    internal const string NoModels = "Claude Code did not tell which models it offers. Update it or sign in again.";
+
+    internal static ProcessStartInfo ModelsCommand(string exe)
+    {
+        var info = Hidden(exe, Path.GetTempPath());
+        foreach (var argument in (string[])["-p", "--no-session-persistence", "--no-chrome", "--strict-mcp-config", "--settings", """{"disableAllHooks":true}""",
+            "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"])
+            info.ArgumentList.Add(argument);
+        return info;
+    }
 
     /// <summary>Do a task with the chat's own tools, settings and permissions. Whatever would need approval is refused.</summary>
-    internal static ProcessStartInfo WorkCommand(string exe, string folder, string id, string mode, string? newTitle, bool allowAll = false)
+    internal static ProcessStartInfo WorkCommand(string exe, string folder, string id, string mode, string? newTitle, bool allowAll = false, ModelRun? run = null)
     {
         var info = Hidden(exe, folder);
         foreach (var argument in (string[])["-p", "--no-chrome", "--input-format", "stream-json", "--output-format", "stream-json",
-            "--verbose", "--replay-user-messages", "--model", WorkModel, "--permission-prompts", "none", newTitle == null ? "--resume" : "--session-id", id])
+            "--verbose", "--replay-user-messages", "--permission-prompts", "none", newTitle == null ? "--resume" : "--session-id", id])
             info.ArgumentList.Add(argument);
+        // Without a choice, a new chat gets what Claude Code is set to, and a continued one stays on what it was saved with.
+        if (run is { Model.Length: > 0 })
+        {
+            info.ArgumentList.Add("--model");
+            info.ArgumentList.Add(run.Model);
+        }
+        if (run is { Effort.Length: > 0 })
+        {
+            info.ArgumentList.Add("--effort");
+            info.ArgumentList.Add(run.Effort);
+            // It would win over the choice.
+            info.Environment.Remove("CLAUDE_CODE_EFFORT_LEVEL");
+        }
         // Nobody watches this turn, so it keeps the checks that the user turned off for turns they do watch.
         mode = allowAll ? "bypassPermissions" : mode switch { "bypassPermissions" => "auto", "default" => "manual", _ => mode };
         if (allowAll || mode is "acceptEdits" or "auto" or "manual" or "dontAsk" or "plan")
@@ -287,6 +337,7 @@ internal static class ClaudeCli
                 using var json = JsonDocument.Parse(line);
                 stream.Accept(json.RootElement);
                 more?.Accept(json.RootElement);
+                if (more != null) more.Model = stream.Model;
                 // Claude Code ends once its input does. What was written before that still gets its answer.
                 if (stream.Finished) more?.Close();
             }
@@ -321,6 +372,9 @@ internal sealed class ClaudeInput
 {
     /// <summary>The tools that Claude Code did not run because of permissions, once the turn has ended.</summary>
     public IReadOnlyList<string> Refused { get; set; } = [];
+
+    /// <summary>The model that answered, or "".</summary>
+    public string Model { get; set; } = "";
 
     internal sealed class Message(string text, Action<Delivery> report)
     {
@@ -403,6 +457,8 @@ internal sealed class ClaudeStream(string id, Action sent, Action<string> update
     private readonly StringBuilder _text = new();
     private bool _sent;
     public bool Finished { get; private set; }
+    /// <summary>The model that wrote the last answer of the chat itself, or the one it started with.</summary>
+    public string Model { get; private set; } = "";
     private readonly Dictionary<string, string> _refused = [];
     public IReadOnlyList<string> Refused => _refused.Values.ToList();
 
@@ -417,6 +473,8 @@ internal sealed class ClaudeStream(string id, Action sent, Action<string> update
             _sent = true;
             sent();
         }
+        if (row.Str("subtype") == "init") Model = row.Str("model", Model);
+        else if (row.Str("type") == "assistant" && row.Str("parent_tool_use_id").Length == 0 && row.Prop("message").Str("model") is { Length: > 0 } model && model != "<synthetic>") Model = model;
         switch (row.Str("type"))
         {
             case "stream_event":

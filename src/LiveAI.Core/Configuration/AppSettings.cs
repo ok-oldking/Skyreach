@@ -59,6 +59,16 @@ public sealed class AppSettings
     public bool AgentTasks { get; set; } = true;
     /// <summary>Permissions of the tasks that LiveAI runs in Claude Code: "claude" as in the chat or project there, or "all" without checks.</summary>
     public string ClaudeApprovals { get; set; } = "claude";
+    /// <summary>
+    /// The model and thinking level of tasks in each app. "" leaves them to the app. A model is "tier:flagship", "tier:balanced" or "tier:economy",
+    /// which follow new versions, or the ID of one that stays.
+    /// </summary>
+    public string CodexTaskModel { get; set; } = "";
+    public string CodexTaskEffort { get; set; } = "";
+    public string ClaudeTaskModel { get; set; } = "";
+    public string ClaudeTaskEffort { get; set; } = "";
+    public string AntigravityTaskModel { get; set; } = "";
+    public string AntigravityTaskEffort { get; set; } = "";
     public string[] LearnedPreferences { get; set; } = [];
     public ReviewedPreference[] ReviewedPreferences { get; set; } = [];
     public string[] PendingPreferences { get; set; } = [];
@@ -149,6 +159,9 @@ public sealed class AppSettings
             DefaultProvider = Chat.ChatProviders.Default.Id;
         }
         CodexChat ??= "";
+        (CodexTaskModel, CodexTaskEffort) = (CodexTaskModel?.Trim() ?? "", CodexTaskEffort?.Trim() ?? "");
+        (ClaudeTaskModel, ClaudeTaskEffort) = (ClaudeTaskModel?.Trim() ?? "", ClaudeTaskEffort?.Trim() ?? "");
+        (AntigravityTaskModel, AntigravityTaskEffort) = (AntigravityTaskModel?.Trim() ?? "", AntigravityTaskEffort?.Trim() ?? "");
         ReviewedPreferences = (ReviewedPreferences ?? []).Where(p => p is { Valid: true }).Distinct().Take(12).ToArray();
         LearnedPreferences = PreferenceLearner.Normalize(LearnedPreferences);
         PendingPreferences = PreferenceLearner.Normalize(PendingPreferences);

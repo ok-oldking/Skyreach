@@ -265,6 +265,61 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, ISt
 
     /// <summary>How long a task may take, in place of <see cref="ReplyTimeout"/>.</summary>
     internal TimeSpan? Patience { get; init; }
+    internal ModelRun? Run { get; set; }
+    ModelRun? IAgentRelay.Run { get => Run; set => Run = value; }
+    internal event Action<ModelUse>? Used;
+    event Action<ModelUse>? IAgentRelay.Used { add => Used += value; remove => Used -= value; }
+    /// <summary>Why the chosen level does not fit the model that a chat has, or null.</summary>
+    internal Func<string, string?>? Unfit { get; init; }
+    private const string EffortKey = "model_reasoning_effort";
+    /// <summary>This connection runs the chat with the choice.</summary>
+    private volatile bool _applied;
+    internal const string KeepsModel = "Codex Desktop has this chat open and runs it with the model and thinking level set there. LiveAI can only set them in new chats and in chats " +
+        "that no other app has open. To use the choice, change it in Codex Desktop, or use a new chat.";
+
+    private async Task<ModelUse> ReadUseAsync(string threadId, CancellationToken token)
+    {
+        var thread = (await CallAsync("thread/read", new { threadId, includeTurns = false }, token)).Prop("thread");
+        return new(thread.Str("model"), thread.Str("reasoningEffort"));
+    }
+
+    /// <summary>Another app runs the task, so say what it runs on if a choice was made.</summary>
+    private async Task TellKeptModelAsync(string threadId, CancellationToken token)
+    {
+        if (Run == null || _applied) return;
+        ModelUse use;
+        try { use = await ReadUseAsync(threadId, token); }
+        catch (CodexAppServerException) { use = new(""); }
+        Used?.Invoke(use with { Kept = KeepsModel });
+    }
+
+    /// <summary>
+    /// Open a chat with the choice. Codex would set whichever of the two is not named back to its global default, so the chat's own value goes along.
+    /// </summary>
+    private async Task ResumeWithChoiceAsync(string threadId, Dictionary<string, object> resume, ModelRun run, CancellationToken token)
+    {
+        var before = await ReadUseAsync(threadId, token);
+        var model = run.Model.Length > 0 ? run.Model : before.Model;
+        var effort = run.Effort.Length > 0 ? run.Effort : run.Efforts.Contains(before.Effort) ? before.Effort : "";
+        if (model.Length > 0) resume["model"] = model;
+        var config = CodexProjects.MemoryConfig.ToDictionary(c => c.Key, c => (object)c.Value);
+        if (effort.Length > 0) config[EffortKey] = effort;
+        resume["config"] = config;
+        var opened = await CallAsync("thread/resume", resume, token);
+        var use = new ModelUse(opened.Str("model"), opened.Str("reasoningEffort"));
+        // A chat that this connection had open already ignores both.
+        if (use.Model.Length > 0 && use.Model != model || effort.Length > 0 && use.Effort != effort)
+        {
+            var settings = new Dictionary<string, object> { ["threadId"] = threadId };
+            if (model.Length > 0) settings["model"] = model;
+            if (effort.Length > 0) settings["effort"] = effort;
+            await CallAsync("thread/settings/update", settings, token);
+            use = await ReadUseAsync(threadId, token);
+        }
+        _applied = true;
+        Used?.Invoke(use);
+    }
+
     private TimeSpan ReplyLimit => Patience ?? ReplyTimeout;
     /// <summary>The task started in LiveAI's own app server, so it cannot outlive LiveAI.</summary>
     internal event Action? RunsHere;
@@ -282,11 +337,20 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, ISt
         CodexPermissions? permissions = null)
     {
         var parameters = new Dictionary<string, object> { ["cwd"] = folder };
+        if (Run is { Model.Length: > 0 } model) parameters["model"] = model.Model;
+        if (Run is { Effort.Length: > 0 } level) parameters["config"] = new Dictionary<string, object> { [EffortKey] = level.Effort };
         if (!string.IsNullOrEmpty(projectId)) parameters["projectId"] = projectId;
         permissions?.AddToStart(parameters);
         var started = await CallAsync("thread/start", parameters, token);
         var thread = started.Prop("thread");
         if (thread.Str("id") is not { Length: > 0 } threadId) throw new CodexAppServerException(CodexProjects.OpenFailed, refused: true);
+        if (Run != null)
+        {
+            // Nothing is saved yet, so a chat that cannot run as chosen is gone with this connection.
+            if (started.Str("model") is { Length: > 0 } chosen && Unfit?.Invoke(chosen) is { } problem) throw new AgentError(problem);
+            _applied = true;
+            Used?.Invoke(new(started.Str("model"), started.Str("reasoningEffort")));
+        }
         try
         {
             // Codex saves an empty chat once it has a name.
@@ -294,6 +358,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, ISt
             // The effort and the permissions are otherwise lost when another app opens the chat before its first message ran.
             var settings = new Dictionary<string, object> { ["threadId"] = threadId };
             if (started.Str("reasoningEffort") is { Length: > 0 } effort) settings["effort"] = effort;
+            if (Run is { Model.Length: > 0 }) settings["model"] = Run.Model;
             permissions?.AddToSettings(settings);
             if (settings.Count > 1) await CallAsync("thread/settings/update", settings, token);
         }
@@ -1303,6 +1368,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, ISt
                     {
                         // Codex Desktop has the chat open and runs the queue itself, sometimes after a while.
                         openElsewhere = true;
+                        await TellKeptModelAsync(threadId, token);
                         // After an interrupted task it does not run the queue until the user allows it.
                         paused = latest.Str("status") == "interrupted";
                         if (paused) Log.Warning("Codex Desktop holds the queue after an interrupted task.");
@@ -1483,7 +1549,8 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, ISt
             resume["developerInstructions"] = prompt.Trim();
         if (_attached == null)
         {
-            await CallAsync("thread/resume", resume, token);
+            if (Run is { } run) await ResumeWithChoiceAsync(threadId, resume, run, token);
+            else await CallAsync("thread/resume", resume, token);
             await ApplyApprovalsAsync(threadId, token);
         }
         JsonElement started;
@@ -1631,6 +1698,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelPicker, ISt
         var said = "";
         var deadline = DateTime.UtcNow + ReplyLimit;
         var gone = DateTime.MaxValue;
+        await TellKeptModelAsync(threadId, token);
         _following = true;
         Delivered?.Invoke(Delivery.Active);
         while (true)

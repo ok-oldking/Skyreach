@@ -89,15 +89,18 @@ internal sealed class AntigravityBridge(string config, bool owns = true)
     }
 
     /// <summary>Start a conversation in one of the user's projects. Returns its ID.</summary>
-    public async Task<string> StartAsync(string project, string title, string message, CancellationToken token)
+    public async Task<string> StartAsync(string project, string title, string message, CancellationToken token, string model = "")
     {
-        var answer = await CallAsync(project, ["new-conversation", "--title=" + title, "--", message], token);
+        var answer = await CallAsync(project, ["new-conversation", .. Model(model), "--title=" + title, "--", message], token);
         var id = answer.Prop("response").Prop("newConversation").Str("conversationId");
         return Guid.TryParse(id, out _) ? id : throw new AgentError(Unsure);
     }
 
-    public Task SendAsync(string conversation, string message, CancellationToken token) =>
-        CallAsync(null, ["send-message", "--as-user", conversation, message], token);
+    public Task SendAsync(string conversation, string message, CancellationToken token, string model = "") =>
+        CallAsync(null, ["send-message", "--as-user", .. Model(model), conversation, message], token);
+
+    /// <summary>Antigravity runs a model that it does not have on its flash tier without saying so. Pass only one from its own list.</summary>
+    private static string[] Model(string model) => model.Length == 0 ? [] : ["--model=" + model];
 
     private async Task<JsonElement> CallAsync(string? project, string[] args, CancellationToken token)
     {

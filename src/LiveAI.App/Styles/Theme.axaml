@@ -130,6 +130,9 @@
     <Setter Property="FontSize" Value="12" />
     <Setter Property="Foreground" Value="{StaticResource MutedTextBrush}" />
   </Style>
+  <Style Selector="TextBlock.caption.error">
+    <Setter Property="Foreground" Value="{StaticResource DangerBrush}" />
+  </Style>
 
   <!-- Settings cards. -->
   <Style Selector="Border.card">

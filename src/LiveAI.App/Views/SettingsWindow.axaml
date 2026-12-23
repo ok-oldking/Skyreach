@@ -81,7 +81,7 @@
             <TextBlock Text="{l:Tr 'Shortcuts'}" VerticalAlignment="Center" />
           </StackPanel>
         </ListBoxItem>
-        <ListBoxItem>
+        <ListBoxItem x:Name="ChatPage">
           <StackPanel Orientation="Horizontal" Spacing="12">
             <PathIcon Data="{StaticResource IconChat}" Width="16" Height="16" />
             <TextBlock Text="{l:Tr 'Chat'}" VerticalAlignment="Center" />
@@ -285,6 +285,32 @@
                 <ComboBox Grid.Column="1" Width="200" Margin="12,0,0,0" ItemsSource="{Binding ClaudeApprovalChoices}" SelectedItem="{Binding ClaudeApprovals}"
                           VerticalAlignment="Center" AutomationProperties.Name="{l:Tr 'Claude Code tasks that need approval'}" />
               </Grid>
+            </Border>
+            <Border Classes="card">
+              <StackPanel Spacing="12">
+                <StackPanel Spacing="4">
+                  <TextBlock Classes="cardTitle" Text="{l:Tr 'Models for tasks in other chats'}" />
+                  <TextBlock Classes="caption" TextWrapping="Wrap"
+                             Text="{l:Tr 'Default leaves the model and thinking level to each app. Flagship, Balanced and Economy follow new versions. A model you pick yourself stays. This applies to the next task, not to LiveAI’s own chat. A chat that is open in Codex Desktop or Claude Code keeps what is set there, and LiveAI tells you when your choice did not apply.'}" />
+                </StackPanel>
+                <ItemsControl ItemsSource="{Binding TaskModels}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:AgentModelPicker">
+                      <StackPanel Spacing="4" Margin="0,0,0,12">
+                        <Grid ColumnDefinitions="96,*,8,118,8,Auto">
+                          <TextBlock Text="{Binding Name}" VerticalAlignment="Center" />
+                          <ComboBox Grid.Column="1" HorizontalAlignment="Stretch" ItemsSource="{Binding Models}" SelectedItem="{Binding Model}"
+                                    ToolTip.Tip="{Binding Model.Label}" AutomationProperties.Name="{Binding ModelLabel}" />
+                          <ComboBox Grid.Column="3" HorizontalAlignment="Stretch" ItemsSource="{Binding Efforts}" SelectedItem="{Binding Effort}"
+                                    IsEnabled="{Binding HasEfforts}" AutomationProperties.Name="{Binding EffortLabel}" />
+                          <Button Grid.Column="5" Content="{l:Tr 'Refresh'}" IsEnabled="{Binding !Busy}" Command="{Binding RefreshCommand}" />
+                        </Grid>
+                        <TextBlock Text="{Binding Status}" IsVisible="{Binding !!Status.Length}" TextWrapping="Wrap" Classes="caption" Classes.error="{Binding Failed}" />
+                      </StackPanel>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
             </Border>
           </StackPanel>
         </ScrollViewer>

@@ -522,6 +522,110 @@ public class AgentTasksCheck(Xunit.Abstractions.ITestOutputHelper log)
         }
     }
 
+    /// <summary>
+    /// The real apps' lists, and what a new and a continued chat then really run on. Uses the cheapest models and deletes its chats.
+    /// </summary>
+    [SkippableTheory]
+    [InlineData("claude")]
+    [InlineData("codex")]
+    public async Task TasksRunOnTheChosenModel(string app)
+    {
+        Skip.If(Environment.GetEnvironmentVariable("LIVEAI_TEST_AGENTS") != "1");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(110));
+        var root = Directory.CreateTempSubdirectory("liveai-model-");
+        var folder = root.CreateSubdirectory("zx-model-check").FullName;
+        var find = new WindowsDesktop().FindBundledCodex;
+        var chats = new HashSet<string>();
+        Task<ICodexAppServer> ConnectAsync(CancellationToken token) => CodexAppServer.StartAsync(token, find()).ContinueWith(s => (ICodexAppServer)s.Result, token);
+        try
+        {
+            var claude = new ClaudeTasks(ClaudeSessions.Local(), ClaudeCli.Find);
+            await using var agents = new AgentTasks(ConnectAsync, root.FullName, new OneFolder(claude, folder));
+            var models = await agents.ModelsAsync(app, true, timeout.Token);
+            foreach (var (tier, model) in models.Tiers) log.WriteLine($"{tier}: {model.Name} ({model.Id}) {string.Join(",", model.Efforts)}");
+            log.WriteLine("Models: " + string.Join(", ", models.Models.Select(m => m.Id)) + " levels without a model: " + string.Join(",", models.AnyEfforts));
+            Assert.Equal(3, models.Tiers.Count);
+
+            async Task<(string Model, string Effort)> RanAsync(string chat)
+            {
+                if (app == "claude")
+                {
+                    await Task.Delay(ClaudeTasks.ListFor, timeout.Token);
+                    var use = ClaudeSessions.LastUse((await claude.GetAsync(chat, timeout.Token))!, timeout.Token);
+                    return (use.Model, use.Effort);
+                }
+                await using var server = await ConnectAsync(timeout.Token);
+                var path = (await server.CallAsync("thread/read", new { threadId = chat, includeTurns = false }, timeout.Token)).Prop("thread").Str("path");
+                using var reader = new StreamReader(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite));
+                var turn = (await reader.ReadToEndAsync(timeout.Token)).Split('\n').Where(l => l.Contains("\"turn_context\"")).Select(l => JsonSerializer.Deserialize<JsonElement>(l)).Last().Prop("payload");
+                return (turn.Str("model"), turn.Str("effort"));
+            }
+            async Task<string> SendAsync(object args)
+            {
+                var sent = await agents.CallAsync(AgentTools.Send, JsonSerializer.SerializeToElement(args), true, timeout.Token);
+                log.WriteLine(sent.Text);
+                Assert.False(sent.Error);
+                AgentReport? report;
+                while ((report = agents.NextReport()) == null) await Task.Delay(100, timeout.Token);
+                agents.Reported(report.Id);
+                Assert.Contains("\"state\": \"completed\"", report.Text);
+                Assert.DoesNotContain("\"model_note\":", report.Text);
+                var status = JsonSerializer.Deserialize<JsonElement>((await agents.CallAsync(AgentTools.Status, default, true, timeout.Token)).Text);
+                return status.Items("tasks").Last().Str("chat_id");
+            }
+            string chat;
+            if (app == "codex")
+            {
+                // A folder is a project once a chat was used there.
+                await using var starter = new CodexAppServerBackend(ConnectAsync);
+                chat = (await starter.StartThreadAsync(folder, null, "LiveAI model check", timeout.Token)).Id;
+                chats.Add(chat);
+            }
+            else
+            {
+                Directory.CreateDirectory(folder);
+                chat = Guid.NewGuid().ToString();
+                await using var starter = claude.NewRelay();
+                starter.Run = new("claude-haiku-5-5", "claude-haiku-5-5", "", "low", []);
+                Assert.Null((await starter.StartAsync(chat, folder, "LiveAI model check", "", "LiveAI test. Reply only OK. Use no tools.", timeout.Token)).Error);
+                Assert.Equal(("claude-haiku-5-5", "low"), await RanAsync(chat));
+            }
+            var cheap = app == "codex" ? models.Tiers[AgentModels.Economy].Id : "claude-haiku-5-5";
+            agents.Choose(app, new(app == "codex" ? "tier:economy" : cheap, "low"));
+            if (app == "codex")
+            {
+                await SendAsync(new { chat, message = "LiveAI test zero. Reply only OK. Use no tools." });
+                Assert.Equal((cheap, "low"), await RanAsync(chat));
+            }
+            var made = await SendAsync(new { project = folder, app, message = "LiveAI test one. Reply only OK. Use no tools." });
+            chats.Add(made);
+            Assert.Equal((cheap, "low"), await RanAsync(made));
+            // Only the level: the chat's model has to stay.
+            agents.Choose(app, new("", "medium"));
+            await SendAsync(new { chat = made, message = "LiveAI test two. Reply only OK. Use no tools." });
+            Assert.Equal((cheap, "medium"), await RanAsync(made));
+            // A tier in a chat that had another model.
+            agents.Choose(app, new("tier:economy", "low"));
+            await SendAsync(new { chat = app == "codex" ? made : chat, message = "LiveAI test three. Reply only OK. Use no tools." });
+            Assert.Equal((models.Tiers[AgentModels.Economy].Id, "low"), await RanAsync(app == "codex" ? made : chat));
+            // Default leaves it there.
+            agents.Choose(app, new());
+            await SendAsync(new { chat = app == "codex" ? made : chat, message = "LiveAI test four. Reply only OK. Use no tools." });
+            log.WriteLine($"Default afterwards: {await RanAsync(app == "codex" ? made : chat)}");
+        }
+        finally
+        {
+            if (app == "claude") ForgetClaudeChats(root.Name);
+            else
+            {
+                await using var server = await ConnectAsync(CancellationToken.None);
+                foreach (var chat in chats) await server.CallAsync("thread/delete", new { threadId = chat }, CancellationToken.None);
+            }
+            try { root.Delete(recursive: true); }
+            catch (IOException error) { log.WriteLine(error.Message); }
+        }
+    }
+
     /// <summary>Shows LiveAI's chat only the test folder, so the user's own titles stay out of the test.</summary>
     private sealed class OneFolder(IOtherAgent agent, string folder) : IOtherAgent
     {
@@ -532,6 +636,7 @@ public class AgentTasksCheck(Xunit.Abstractions.ITestOutputHelper log)
             (await agent.ChatsAsync(token)).Where(c => c.Folder.Equals(folder, StringComparison.OrdinalIgnoreCase)).ToList();
         public Task<IReadOnlyList<ChatMessage>> HistoryAsync(OtherChat chat, CancellationToken token) => agent.HistoryAsync(chat, token);
         public bool Busy(string id) => agent.Busy(id);
+        public Task<AgentModels> ModelsAsync(CancellationToken token) => agent.ModelsAsync(token);
         public bool CanSteer(string id) => agent.CanSteer(id);
         public IOtherRelay NewRelay() => agent.NewRelay();
         public Task<ChatTurn?> LatestAsync(OtherChat chat, CancellationToken token) => agent.LatestAsync(chat, token);

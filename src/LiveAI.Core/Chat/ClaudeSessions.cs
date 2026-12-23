@@ -121,6 +121,26 @@ internal sealed class ClaudeSessions(string config, IReadOnlyList<string> deskto
         return mode;
     }
 
+    /// <summary>The model and level of the chat's last answer.</summary>
+    public static ModelUse LastUse(ClaudeSession session, CancellationToken token)
+    {
+        var last = new ModelUse("");
+        using var reader = new StreamReader(Open(session.File));
+        while (reader.ReadLine() is { } line)
+        {
+            token.ThrowIfCancellationRequested();
+            if (!line.Contains("\"assistant\"", StringComparison.Ordinal)) continue;
+            try
+            {
+                var row = JsonSerializer.Deserialize<JsonElement>(line);
+                if (row.Str("type") == "assistant" && !row.Bool("isSidechain") && row.Prop("message").Str("model") is { Length: > 0 } model && model != "<synthetic>")
+                    last = new(model, row.Str("effort"));
+            }
+            catch (JsonException) { }
+        }
+        return last;
+    }
+
     public List<ClaudeSession> List(CancellationToken token)
     {
         var desktop = new Dictionary<string, (string Cwd, string Title, bool Archived, string Mode, bool Adopted)>();

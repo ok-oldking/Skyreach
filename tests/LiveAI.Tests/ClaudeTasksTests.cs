@@ -66,6 +66,7 @@ public sealed class ClaudeTasksTests : IDisposable
     }
 
     private bool _desktop, _desktopOpens;
+    private AgentModels _catalog = Catalog();
     private readonly List<string> _shown = [];
     private string DesktopRoot => Path.Combine(_root.FullName, "desktop");
 
@@ -87,6 +88,7 @@ public sealed class ClaudeTasksTests : IDisposable
             return Task.FromResult<string?>(null);
         })
         {
+            ReadModels = (_, _) => Task.FromResult(_catalog),
             DesktopTakesChats = () => _desktop,
             ShowInDesktop = id =>
             {
@@ -334,14 +336,124 @@ public sealed class ClaudeTasksTests : IDisposable
         Assert.DoesNotContain("修复测试", newChat ? "" : arguments);
         Assert.Contains("--permission-prompts none", arguments);
         Assert.Contains(newChat ? "--session-id" : $"--resume {ChatId}", arguments);
-        // A continued chat would otherwise stay on the model it was saved with.
-        Assert.Contains("--model claude-opus-5-6", arguments);
+        // Without a choice in the settings, Claude Code decides.
+        Assert.DoesNotContain("--model", arguments);
+        Assert.DoesNotContain("--effort", arguments);
         if (!newChat) Assert.Contains("--permission-mode acceptEdits", arguments);
         _answer.SetResult("All tests pass.");
         var report = await ReportAsync(tasks);
         Assert.Contains("All tests pass.", report.Text);
         Assert.Contains("\"completed\"", report.Text);
         Assert.False(tasks.OwnsRunningTask);
+    }
+
+    private static AgentModels Catalog(string opus = "claude-opus-5-6", bool fable = true) => AgentModels.Claude(new object?[]
+        {
+            new { value = "default", resolvedModel = opus, displayName = "Default", supportedEffortLevels = new[] { "low", "medium", "high", "max" } },
+            new { value = "opus", resolvedModel = opus, displayName = "Opus " + opus[^3..].Replace('-', '.'), supportedEffortLevels = new[] { "low", "medium", "high", "xhigh", "max" } },
+            new { value = "sonnet", resolvedModel = "claude-sonnet-5-6", displayName = "Sonnet 5.6", supportedEffortLevels = new[] { "low", "medium", "high", "xhigh", "max" } },
+            fable ? new { value = "fable", resolvedModel = "claude-fable-5-2", displayName = "Fable 5.2", supportedEffortLevels = new[] { "low", "medium", "high", "xhigh", "max" } } : null,
+            new { value = "haiku", resolvedModel = "claude-haiku-5-5", displayName = "Haiku 5.5", supportedEffortLevels = new[] { "low", "medium", "high", "xhigh", "max" } },
+            new { value = "claude-opus-5-6", resolvedModel = "claude-opus-5-6", displayName = "Opus 5.6", supportedEffortLevels = new[] { "low", "medium", "high", "xhigh", "max" } },
+            new { value = "claude-opus-4-6", resolvedModel = "claude-opus-4-6", displayName = "Opus 4.6", supportedEffortLevels = new[] { "low", "medium", "high", "max" } },
+            new { value = "claude-haiku-4-5-20251001", resolvedModel = "claude-haiku-4-5-20251001", displayName = "Haiku 4.5" }
+        }.Where(m => m != null).Select(m => JsonSerializer.SerializeToElement(m)));
+
+    [Theory]
+    [InlineData("tier:flagship", "", "claude-fable-5-2", true)]
+    [InlineData("tier:balanced", "xhigh", "claude-opus-5-6", false)]
+    [InlineData("tier:economy", "low", "claude-sonnet-5-6", true)]
+    [InlineData("claude-opus-4-6", "max", "claude-opus-4-6", false)]
+    [InlineData("", "high", "", false)]
+    public async Task ARunGetsTheChosenModelAndLevel(string model, string effort, string passed, bool newChat)
+    {
+        await using var tasks = Tasks();
+        tasks.Choose("claude", new(model, effort));
+        await Call(tasks, "send_task", newChat ? new { project = _folder, message = "Go" } : (object)new { chat = ChatId, message = "Go" });
+        await Until(() => _runs.Count == 1);
+        var arguments = string.Join(' ', _runs[0].Info.ArgumentList) + " ";
+        if (passed.Length > 0) Assert.Contains($"--model {passed} ", arguments); else Assert.DoesNotContain("--model", arguments);
+        if (effort.Length > 0) Assert.Contains($"--effort {effort} ", arguments); else Assert.DoesNotContain("--effort", arguments);
+        _runs[0].Request.More!.Model = passed.Length > 0 ? passed : "claude-opus-5-5";
+        _answer.SetResult("Done.");
+        Assert.DoesNotContain("\"model_note\":", (await ReportAsync(tasks)).Text);
+        // The helper that hands over messages keeps its own.
+        Assert.Contains("--model haiku", string.Join(' ', ClaudeCli.DeliverCommand("claude.exe").ArgumentList));
+    }
+
+    [Theory]
+    [InlineData("tier:flagship", "", "flagship tier")]        // Never another tier instead.
+    [InlineData("claude-opus-9", "", "claude-opus-9")]
+    [InlineData("claude-opus-4-6", "xhigh", "Opus 4.6")]      // Claude Code would lower it without a word.
+    [InlineData("claude-haiku-4-5-20251001", "low", "Haiku 4.5")]
+    [InlineData("", "xhigh", "only together with a model")]
+    public async Task AChoiceThatDoesNotWorkSendsNothing(string model, string effort, string told)
+    {
+        _catalog = Catalog(fable: false);
+        await using var tasks = Tasks();
+        tasks.Choose("claude", new(model, effort));
+        var sent = await Call(tasks, "send_task", new { chat = ChatId, message = "Go" });
+        Assert.True(sent.Error);
+        Assert.Contains(told, sent.Text);
+        Assert.Contains("Nothing was sent", sent.Text);
+        Assert.Empty(_runs);
+        tasks.Choose("claude", new());
+        await Call(tasks, "send_task", new { chat = ChatId, message = "Go" });
+        await Until(() => _runs.Count == 1);
+    }
+
+    [Fact]
+    public async Task ATierFollowsANewVersionAndAPickedModelStays()
+    {
+        await using var tasks = Tasks();
+        async Task<string> RanAsync(ModelChoice choice)
+        {
+            tasks.Choose("claude", choice);
+            var before = _runs.Count;
+            await Call(tasks, "send_task", new { project = _folder, message = "Go " + before });
+            await Until(() => _runs.Count > before);
+            var arguments = _runs[before].Info.ArgumentList;
+            return arguments[arguments.IndexOf("--model") + 1];
+        }
+        Assert.Equal("claude-opus-5-6", await RanAsync(new("tier:balanced")));
+        _catalog = Catalog("claude-opus-5-7");
+        var shown = await tasks.ModelsAsync("claude", refresh: true, default);
+        Assert.Equal("Opus 5.7", shown.Tiers[AgentModels.Balanced].Name);
+        Assert.Equal("claude-opus-5-7", await RanAsync(new("tier:balanced")));
+        Assert.Equal("claude-opus-5-6", await RanAsync(new("claude-opus-5-6")));
+    }
+
+    [Theory]
+    [InlineData("claude-opus-5-6", "", "claude-sonnet-5-6", true)]
+    [InlineData("claude-opus-5-6", "", "claude-opus-5-6", false)]
+    [InlineData("", "high", "claude-haiku-4-5-20251001", true)] // It has no levels.
+    public async Task AnotherModelThanTheChosenOneIsTold(string model, string effort, string used, bool told)
+    {
+        await using var tasks = Tasks();
+        tasks.Choose("claude", new(model, effort));
+        await Call(tasks, "send_task", new { chat = ChatId, message = "Go" });
+        await Until(() => _runs.Count == 1);
+        _runs[0].Request.More!.Model = used;
+        _answer.SetResult("Done.");
+        Assert.Equal(told, (await ReportAsync(tasks)).Text.Contains("\"model_note\":"));
+    }
+
+    [Theory]
+    [InlineData("claude-opus-5-5", "medium", true)]
+    [InlineData("claude-opus-5-6", "medium", true)]
+    [InlineData("claude-opus-5-6", "high", false)]
+    public async Task AnOpenChatKeepsItsModelAndLiveAISaysSo(string has, string level, bool told)
+    {
+        Open("idle");
+        Write(new { type = "assistant", effort = level, message = new { role = "assistant", model = has, stop_reason = "end_turn", content = new[] { new { type = "text", text = "Hi" } } } });
+        await using var tasks = Tasks();
+        tasks.Choose("claude", new("claude-opus-5-6", "high"));
+        var sent = await Call(tasks, "send_task", new { chat = ChatId, message = "Go" });
+        Assert.Single(_delivered);
+        Assert.Empty(_runs);
+        var status = (await Call(tasks, "task_status", new { })).Text;
+        Assert.Equal(told, status.Contains("model_note"));
+        if (told) Assert.Contains("open in Claude Code", status);
     }
 
     [Fact]

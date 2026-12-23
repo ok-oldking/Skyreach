@@ -32,6 +32,8 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityBridge
     public string App => AntigravityStore.App;
     public string Name => "Antigravity";
     public IOtherRelay NewRelay() => new Relay(this);
+    internal const string NoModels = "LiveAI found no list of models in Antigravity's conversations. Start a conversation in Antigravity once and try again.";
+    public Task<AgentModels> ModelsAsync(CancellationToken token) => Task.Run(() => store.Models() ?? throw new AgentError(NoModels), token);
     public void Allow(bool allowed)
     {
         if (store.Installed) _ = Task.Run(() => bridge.SwitchAsync(allowed));
@@ -86,6 +88,8 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityBridge
         public event Action<string>? Note;
         public event Action<string, string>? Placed;
         public event Action<Delivery>? Delivered;
+        public ModelRun? Run { get; set; }
+        public event Action<ModelUse>? Used;
         public bool CanSteer => _chat is { Length: > 0 } chat && owner.CanSteer(chat);
 
         public async Task<RelayResult> SendAsync(OtherChat chat, string task, string message, bool now, CancellationToken token)
@@ -115,7 +119,7 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityBridge
                 var before = owner.Read(s => (long?)s.LastStep(chat.Id)) ?? throw new AgentError("LiveAI could not read this chat.");
                 Delivered?.Invoke(Delivery.Sending);
                 Placed?.Invoke(chat.Id, before.ToString(System.Globalization.CultureInfo.InvariantCulture));
-                try { await owner.Send(chat.Id, message, stop.Token); }
+                try { await owner.Send(chat.Id, message, stop.Token, Run?.Model ?? ""); }
                 catch (AgentError error) when (error.Message == AntigravityBridge.Unsure) { return new(false, error.Message, "", Unsure: true); }
                 return await FollowAsync(chat.Id, before, stop.Token);
             }
@@ -126,7 +130,7 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityBridge
         {
             using var stop = CancellationTokenSource.CreateLinkedTokenSource(token, _disposed.Token);
             string id;
-            try { id = await owner.Start(folder, title, message, stop.Token); }
+            try { id = await owner.Start(folder, title, message, stop.Token, Run?.Model ?? ""); }
             catch (AgentError error) when (error.Message == AntigravityBridge.Unsure) { return new(false, error.Message, "", Unsure: true); }
             Placed?.Invoke(id, "-1");
             return await FollowAsync(id, -1, stop.Token);
@@ -223,6 +227,7 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityBridge
                 var activity = owner.Read(s => s.Now(id));
                 var over = pause.Over(activity);
                 ended = now != null && activity != null && Finished(now, !over) ? ended + 1 : 0;
+                if (ended >= 2 && Run is { Id.Length: > 0 }) Used?.Invoke(new(owner.Read(s => s.UsedModel(id)) ?? ""));
                 if (ended >= 2) return new(true, Problem(now!), activity!.Background && !now!.Over && now.Answer.Length > 0
                     ? now.Answer + "\n\n" + Leftover : now!.Answer, now.Message);
                 if (owner._runs()) gone = DateTime.MaxValue;
@@ -260,7 +265,7 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityBridge
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return default; }
     }
 
-    private Task Send(string id, string message, CancellationToken token) => bridge.SendAsync(id, message, token);
-    private Task<string> Start(string folder, string title, string message, CancellationToken token) =>
-        bridge.StartAsync(store.Project(folder) ?? throw new AgentError(CannotStart(folder)!), title, message, token);
+    private Task Send(string id, string message, CancellationToken token, string model = "") => bridge.SendAsync(id, message, token, model);
+    private Task<string> Start(string folder, string title, string message, CancellationToken token, string model) =>
+        bridge.StartAsync(store.Project(folder) ?? throw new AgentError(CannotStart(folder)!), title, message, token, model);
 }

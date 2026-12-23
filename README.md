@@ -403,6 +403,19 @@ unless you name another folder.
   there. Or choose **Allow everything** under **Settings → Chat → Claude Code tasks that need approval**. LiveAI then runs new, closed and
   idle chats without any check. A chat that is working or open in a terminal keeps its own mode. Claude Desktop may show **Manual**
   for a chat that LiveAI started: that applies to what you send there yourself.
+- **Models.** Under **Settings → Chat → Models for tasks in other chats** you choose a model and a thinking level for each app. **Default**
+  names neither, so everything stays as each app decides. **Flagship**, **Balanced** and **Economy** show the model they stand for now and
+  follow new versions within ten minutes. A model you pick yourself stays. This does not change any app's own settings or LiveAI's own chat.
+
+  | | Flagship | Balanced | Economy | Who keeps this up to date |
+  |---|---|---|---|---|
+  | Claude Code | Fable | Opus | Sonnet | Claude Code itself |
+  | Codex | Astra | Sol | Luna | Codex lists new versions. LiveAI has to learn a product line with a new name. |
+  | Antigravity | `pro` | `flash` | `flash_lite` | Antigravity itself, with the thinking level |
+
+  The lists come from Codex and Claude Code themselves. For Antigravity, LiveAI reads the list saved with your latest conversations, so it can be
+  a little old. If a choice is not offered or the model lacks the level, LiveAI sends nothing and says why. A chat that is open in Codex Desktop
+  or Claude Code keeps the model set there, and the result says so. A chat that LiveAI ran with another model stays on it afterwards.
 - Codex reads the titles and recent messages of your other chats for this, also those of Claude Code. A result from another chat can never send a
   further task by itself.
 - Quitting LiveAI ends the tasks it runs itself, and it warns you first. Tasks in Codex Desktop, in Antigravity or in a

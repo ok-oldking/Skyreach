@@ -125,6 +125,9 @@ public sealed class AppHost : IAsyncDisposable
             tools.Agents = Settings.AgentTasks ? Agents : null;
             Agents.Allow(Settings.AgentTasks);
             Agents.AllowAllInClaude(Settings.ClaudeApprovals == "all");
+            Agents.Choose("codex", new(Settings.CodexTaskModel, Settings.CodexTaskEffort));
+            Agents.Choose("claude", new(Settings.ClaudeTaskModel, Settings.ClaudeTaskEffort));
+            Agents.Choose("antigravity", new(Settings.AntigravityTaskModel, Settings.AntigravityTaskEffort));
         }
         try
         {

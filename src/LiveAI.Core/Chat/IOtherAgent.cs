@@ -31,6 +31,10 @@ internal interface IAgentRelay : IAsyncDisposable
     /// when a receipt comes late.
     /// </summary>
     Task SteerAsync(string message, Action<Delivery> report, CancellationToken token);
+    /// <summary>The model and level that the user chose for this task, or null to leave both alone.</summary>
+    ModelRun? Run { get; set; }
+    /// <summary>What the chat uses, as soon as that is known. Only for a task with a choice.</summary>
+    event Action<ModelUse>? Used;
 }
 
 internal interface IOtherRelay : IAgentRelay
@@ -80,6 +84,8 @@ internal interface IOtherAgent
     /// <summary>Null without any turn.</summary>
     Task<ChatTurn?> LatestAsync(OtherChat chat, CancellationToken token);
     IOtherRelay NewRelay();
+    /// <summary>The models that a task can choose now.</summary>
+    Task<AgentModels> ModelsAsync(CancellationToken token) => throw new AgentError($"LiveAI cannot read the models of {Name}.");
     /// <summary>The user turned tasks in other chats on or off.</summary>
     void Allow(bool allowed) { }
 }
