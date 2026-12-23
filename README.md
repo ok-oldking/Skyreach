@@ -339,7 +339,8 @@ summary in your language, its state, the app, the project and the time. An entry
 not taken effect. An amber dot on the pet means that a task needs you.
 
 Click an entry to read the task in full, in place of the conversation. While it runs, you see what the other chat has written so far, and new text
-appears within about a second. When it completes, the same view changes to the whole result, from its first line. You can scroll, select and copy it, and **What was asked** holds the message that was sent.
+appears within about a second. When it completes, the same view changes to the whole result, from its first line. You can scroll, select and copy it, and **What was asked** above it holds the message that was sent.
+It is open when you open a task, and a long message scrolls in its own box. Click its title to fold it.
 The arrow or **Esc** goes back to the list, and a new question goes back to the conversation. LiveAI shows the messages of the other chat, not its commands or thinking.
 Once a finished task is no longer in the list, and after LiveAI has been restarted and has reported it, look into the chat itself.
 

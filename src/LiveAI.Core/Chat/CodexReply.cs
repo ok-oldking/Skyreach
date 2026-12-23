@@ -13,6 +13,8 @@ namespace LiveAI.Core.Chat;
 internal sealed class CodexReply(Action<string, bool>? voice)
 {
     private static readonly MarkdownPipeline Pipeline = new MarkdownPipelineBuilder()
+        // Chinese has no spaces around words. Without this, "**标题：**文字" shows its asterisks.
+        .UseCjkFriendlyEmphasis()
         .DisableHtml()
         .UsePipeTables(new() { UseGfmRules = true })
         .UseEmphasisExtras(EmphasisExtraOptions.Strikethrough)

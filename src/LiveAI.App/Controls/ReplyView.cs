@@ -27,6 +27,9 @@ public sealed partial class ReplyView : StackPanel
     public static readonly StyledProperty<string?> TextProperty = AvaloniaProperty.Register<ReplyView, string?>(nameof(Text));
     public static readonly StyledProperty<bool> IsCodexProperty = AvaloniaProperty.Register<ReplyView, bool>(nameof(IsCodex));
     public bool IsCodex { get => GetValue(IsCodexProperty); set => SetValue(IsCodexProperty, value); }
+    /// <summary>For a report of many short sections, such as the result of a task: small headings that stay close to their own text.</summary>
+    public static readonly StyledProperty<bool> IsCompactProperty = AvaloniaProperty.Register<ReplyView, bool>(nameof(IsCompact));
+    public bool IsCompact { get => GetValue(IsCompactProperty); set => SetValue(IsCompactProperty, value); }
     /// <summary>Raised, bubbling, when the user clicks a link in the reply; the host opens it.</summary>
     public static readonly RoutedEvent<LinkClickedEventArgs> LinkClickedEvent =
         RoutedEvent.Register<ReplyView, LinkClickedEventArgs>(nameof(LinkClicked), RoutingStrategies.Bubble);
@@ -64,8 +67,9 @@ public sealed partial class ReplyView : StackPanel
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
-        if (change.Property == IsCodexProperty) _rendered = "";
-        if (change.Property == HtmlProperty || change.Property == TextProperty || change.Property == IsCodexProperty) Render();
+        var restyled = change.Property == IsCodexProperty || change.Property == IsCompactProperty;
+        if (restyled) _rendered = "";
+        if (restyled || change.Property == HtmlProperty || change.Property == TextProperty) Render();
     }
 
     private void Render()
@@ -77,6 +81,8 @@ public sealed partial class ReplyView : StackPanel
         Children.Clear();
         if (html.Length > 0) RenderBlocks(Parse(html).Children, Children);
         else RenderPlainText(Text ?? "");
+        // The space above a heading separates it from the section before it. The first one has none.
+        if (IsCompact && Children.FirstOrDefault() is { Tag: "h1" or "h2" or "h3" or "h4" or "h5" or "h6" } first) first.Margin = default;
         this.FindAncestorOfType<ChatTranscript>()?.RefreshSelection();
     }
 
@@ -196,6 +202,12 @@ public sealed partial class ReplyView : StackPanel
                 heading.FontSize = IsCodex ? node.Tag switch { "h1" => 20, "h2" or "h3" => 17.33, _ => 15 } : size;
                 if (IsCodex) heading.LineHeight = 25;
                 heading.Margin = new Thickness(0, 4, 0, 0);
+                if (IsCompact)
+                {
+                    heading.FontSize = node.Tag switch { "h1" => 16, "h2" => 15, _ => 14 };
+                    heading.LineHeight = 22;
+                    heading.Margin = new Thickness(0, node.Tag is "h1" or "h2" ? 12 : 6, 0, -4);
+                }
                 return heading;
             }
             case "hr":
@@ -316,11 +328,14 @@ public sealed partial class ReplyView : StackPanel
     {
         var ordered = node.Tag == "ol";
         var number = int.TryParse(node.Attributes.GetValueOrDefault("start"), out var start) ? start : 1;
-        var panel = new StackPanel { Tag = node.Tag, Spacing = IsCodex ? 1 : 4 };
+        var panel = new StackPanel { Tag = node.Tag, Spacing = IsCompact ? 5 : IsCodex ? 1 : 4 };
+        // Numbers of two and more digits need more room, the same for the whole list.
+        var last = number + node.Children.Count(c => c.Tag == "li") - 1;
+        var indent = IsCompact && ordered ? Math.Max(22, 8 * last.ToString(System.Globalization.CultureInfo.InvariantCulture).Length + 12) : 22;
         foreach (var item in node.Children)
         {
             if (item.IsText && string.IsNullOrWhiteSpace(item.Text)) continue;
-            var grid = new Grid { Tag = "li", ColumnDefinitions = new ColumnDefinitions("22,*") };
+            var grid = new Grid { Tag = "li", ColumnDefinitions = { new(indent, GridUnitType.Pixel), new(GridLength.Star) } };
             var marker = new SelectableTextBlock
             {
                 Tag = "marker",
@@ -329,6 +344,12 @@ public sealed partial class ReplyView : StackPanel
                 HorizontalAlignment = IsCodex ? HorizontalAlignment.Center : HorizontalAlignment.Left,
                 FontWeight = ordered ? FontWeight.SemiBold : FontWeight.Normal,
             };
+            if (IsCompact)
+            {
+                // On the same line as the text beside it, with the dots of all numbers below each other.
+                marker.LineHeight = 22;
+                if (ordered) (marker.HorizontalAlignment, marker.Margin) = (HorizontalAlignment.Right, new Thickness(0, 0, 8, 0));
+            }
             var body = new StackPanel { Spacing = 4 };
             RenderBlocks(item.Tag == "li" ? item.Children : [item], body.Children);
             Grid.SetColumn(body, 1);
@@ -386,6 +407,11 @@ public sealed partial class ReplyView : StackPanel
                     Padding = IsCodex ? new Thickness(0, header ? 6 : 10, 12, header ? 6 : 10) : new Thickness(0, 5, 18, 5),
                     Child = content,
                 };
+                if (IsCompact)
+                {
+                    border.Padding = new Thickness(0, 6, IsCodex ? 12 : 18, 6);
+                    if (header && content is TextBlock title) title.Foreground = QuoteBrush;
+                }
                 Grid.SetRow(border, r);
                 Grid.SetColumn(border, column++);
                 grid.Children.Add(border);
@@ -676,8 +702,39 @@ public sealed partial class ReplyView : StackPanel
         if (inlines.Count > 0 && inlines[^1] is Run last) last.Text = last.Text?.TrimEnd();
     }
 
+    internal static readonly FontFamily ChineseFont = new("Microsoft YaHei UI, Microsoft YaHei");
+
+    private static bool IsWide(char c) => c is >= '\u2E80' and <= '\u9FFF' or >= '\uF900' and <= '\uFAFF' or >= '\uFF00' and <= '\uFFEF';
+
+    /// <summary>
+    /// Avalonia draws characters that the font lacks with the substitute font of the text before them, including its weight.
+    /// So Chinese after a bold word would be bold too. A named font at such a place starts again with the right weight.
+    /// </summary>
+    private static void KeepWeights(List<Inline> inlines)
+    {
+        for (var i = 1; i < inlines.Count; i++)
+        {
+            if (inlines[i] is not Run { Text: { Length: > 0 } text } run || inlines[i - 1] is not Run before) continue;
+            if (before.FontWeight == run.FontWeight && before.FontStyle == run.FontStyle) continue;
+            if (run.IsSet(TextElement.FontFamilyProperty)) continue; // Code
+            var length = text.TakeWhile(IsWide).Count();
+            if (length == 0) continue;
+            if (length < text.Length)
+            {
+                // The rest keeps the font of the reply.
+                var rest = run is LinkRun link ? new LinkRun(text[length..], link.Url) : new Run(text[length..]);
+                (rest.FontWeight, rest.FontStyle, rest.TextDecorations) = (run.FontWeight, run.FontStyle, run.TextDecorations);
+                if (run is LinkRun) rest.Foreground = run.Foreground;
+                run.Text = text[..length];
+                inlines.Insert(i + 1, rest);
+            }
+            run.FontFamily = ChineseFont;
+        }
+    }
+
     private static SelectableTextBlock Paragraph(List<Inline> inlines)
     {
+        KeepWeights(inlines);
         var block = new SelectableTextBlock { TextWrapping = TextWrapping.Wrap, LineHeight = 22 };
         block.Inlines ??= [];
         block.Inlines.AddRange(inlines);

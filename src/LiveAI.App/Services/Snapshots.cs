@@ -51,7 +51,7 @@ public static class Snapshots
                     ShowTasks(vm, language == "zh");
                     await Settle();
                     Save(overlay, Path.Combine(folder, $"tasks-{language}.png"));
-                    await ShowTaskDetailsAsync(vm, language == "zh", state => Save(overlay, Path.Combine(folder, $"task-{state}-{language}.png")));
+                    await ShowTaskDetailsAsync(overlay, vm, language == "zh", state => Save(overlay, Path.Combine(folder, $"task-{state}-{language}.png")));
                     vm.ShowTaskList([], DateTime.UtcNow);
                     vm.TasksOpen = false;
                     await ShowReportsAsync(vm, language == "zh", state => Save(overlay, Path.Combine(folder, $"report-{state}{language}.png")));
@@ -132,16 +132,12 @@ public static class Snapshots
     }
 
     /// <summary>One made-up task while it runs and with a long result.</summary>
-    private static async Task ShowTaskDetailsAsync(ViewModels.OverlayViewModel vm, bool chinese, Action<string> save)
+    private static async Task ShowTaskDetailsAsync(OverlayWindow overlay, ViewModels.OverlayViewModel vm, bool chinese, Action<string> save)
     {
         var read = vm.ReadTask;
-        var request = chinese ? "修复登录页的报错，并运行全部测试。" : "Fix the error on the login page and run all tests.";
+        var (request, result) = chinese ? (TaskSampleChinese.Request, TaskSampleChinese.Result) : (TaskSampleEnglish.Request, TaskSampleEnglish.Result);
         var steps = chinese ? "我先看一下登录页的代码。\n\n找到原因了：会话过期后没有**重新登录**。现在修复 `Login.cs`。"
             : "I'll look at the code of the login page first.\n\nFound it: an expired session never **signs in again**. Fixing `Login.cs` now.";
-        var row = chinese ? "- 第 {0} 项检查通过" : "- Check {0} passed";
-        var result = (chinese ? "## 已修复\n\n登录页恢复正常。\n\n| 测试 | 结果 |\n|---|---|\n| 登录 | 通过 |\n| 会话过期 | 通过 |\n\n```csharp\nif (session.Expired) await SignInAsync();\n```\n\n"
-            : "## Fixed\n\nThe login page works again.\n\n| Test | Result |\n|---|---|\n| Sign in | Passed |\n| Expired session | Passed |\n\n```csharp\nif (session.Expired) await SignInAsync();\n```\n\n")
-            + string.Join('\n', Enumerable.Range(1, 40).Select(i => string.Format(row, i)));
         vm.ReadTask = _ => new(request, steps, false, false);
         vm.ShowTaskCommand.Execute(vm.Tasks[1]);
         // Off the screen, the window finds no room to grow.
@@ -154,8 +150,126 @@ public static class Snapshots
         vm.ReplyMaxHeight = 520;
         await Settle();
         save("done");
+        // The rest of the result, which needs scrolling.
+        vm.ReplyMaxHeight = 1100;
+        await Settle();
+        overlay.FindControl<ScrollViewer>("TaskScroller")!.ScrollToEnd();
+        await Settle();
+        save("done-end");
         vm.CloseTaskCommand.Execute(null);
         vm.ReadTask = read;
+    }
+
+    /// <summary>A long result with the headings, lists and tables that a chat really writes.</summary>
+    private static class TaskSampleEnglish
+    {
+        public const string Request = """
+        Please make the entries of the task list clickable, so that a task can be read in full while it runs and after it ended.
+
+        Choose the interaction yourself. Make sure that a long result is easy to read, and check what happens when a running task completes. Look at the working tree first and preserve unrelated work. Test the change, review the diff and commit it locally without pushing.
+
+        Report how to use it, the verification results and any limitations.
+        """;
+        public const string Result = """
+        You can now click any entry in the task list to read that task in full, whether it's running or finished. The change is committed locally and not pushed.
+
+        ## How it works
+        I chose a click over hovering because the overlay moves with the mouse, and a long result has to stay put, scroll and be selectable.
+
+        - **Open:** hover the overlay, click **Tasks**, then click an entry. Its details replace the conversation and can grow to the height of the screen.
+        - **While running:** you see what the other chat has written so far. It follows new text only if you're at the end, so scrolling up isn't interrupted.
+        - **Go back:** the arrow or Esc returns to the list.
+
+        ### What changes on completion
+        1. The view switches to the result, starting at its first line.
+        2. It stays open when LiveAI reports the result:
+           - in the chat, and
+           - by voice.
+        3. The entry stays in the list for an hour.
+
+        ## Verification
+
+        | Check | Result | Notes |
+        |---|---|---|
+        | Unit tests | 726 passed | 9 opt-in checks were skipped |
+        | Interface tests | 132 passed | Run without a visible window |
+        | Live run | Passed | Progress, then a 60-line result |
+
+        The view reads the text with `AgentTasks.Read`:
+
+        ```csharp
+        if (session.Expired) await SignInAsync();
+        ```
+
+        ## Limitations
+        - You see the other chat's messages, not its commands or thinking.
+        - Progress shows roughly the last 20,000 characters. Results are never cut.
+        - After a restart, a running task may not show its request until it ends.
+
+        > A finished task that LiveAI has already reported is gone after a restart.
+
+        ## Next steps
+        1. Open a task that is running.
+        2. Scroll up while it writes.
+        3. Wait for its result.
+        4. Select some text.
+        5. Copy the whole result.
+        6. Press Esc.
+        7. Open another task.
+        8. Ask a new question.
+        9. Open the task again.
+        10. Read the end of a long request, which should wrap to a second line with the same indent as the first one.
+        11. Restart LiveAI.
+        """;
+    }
+
+    private static class TaskSampleChinese
+    {
+        public const string Request = """
+        请让任务列表中的条目可以点击，这样任务在运行时和结束后都能完整查看。
+
+        交互方式由你决定。请确保较长的结果易于阅读，并检查运行中的任务完成时会发生什么。先查看工作区，保留无关的改动。测试并检查改动，然后在本地提交，不要推送。
+
+        请说明使用方法、验证结果和限制。
+        """;
+        public const string Result = """
+        现在可以点击任务列表中的任意条目，完整查看该任务，无论它正在运行还是已经结束。改动已在本地提交，没有推送。
+
+        ## 使用方法
+        我选择点击而不是悬停，因为悬浮窗会随鼠标移动，而较长的结果需要固定显示、可以滚动和选择。
+
+        - **打开：**将鼠标移到悬浮窗上，点击**任务**，再点击一个条目。详情会代替对话显示，高度可以达到屏幕高度。
+        - **运行时：**显示另一个聊天目前写下的内容。只有在末尾时才会跟随新内容，向上滚动不会被打断。
+        - **返回：**点击箭头或按 Esc 回到列表。
+
+        ### 完成时的变化
+        1. 切换为结果，并从第一行开始显示。
+        2. LiveAI 报告结果时，详情保持打开：
+           - 在聊天中报告；
+           - 用语音报告。
+        3. 条目会在列表中保留一小时。
+
+        ## 验证
+
+        | 检查 | 结果 | 说明 |
+        |---|---|---|
+        | 单元测试 | 726 项通过 | 跳过 9 项可选检查 |
+        | 界面测试 | 132 项通过 | 运行时不显示窗口 |
+        | 实际运行 | 通过 | 先显示进度，再显示 60 行结果 |
+
+        内容通过 `AgentTasks.Read` 读取：
+
+        ```csharp
+        if (session.Expired) await SignInAsync();
+        ```
+
+        ## 限制
+        - 只显示另一个聊天的消息，不显示它的命令或思考过程。
+        - 进度大约显示最后 20,000 个字符，结果不会被截断。
+        - 重启后，运行中的任务可能要到结束时才显示要求。
+
+        > LiveAI 已经报告过的已结束任务，在重启后不再显示。
+        """;
     }
 
     private static async Task Settle()

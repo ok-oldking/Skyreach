@@ -104,7 +104,7 @@ internal static class ChatClipboard
             if (run.FontWeight >= FontWeight.SemiBold) part = $"<strong>{part}</strong>";
             if (run.FontStyle == FontStyle.Italic) part = $"<em>{part}</em>";
             if (run.TextDecorations == TextDecorations.Strikethrough) part = $"<s>{part}</s>";
-            if (!pre && run.IsSet(TextElement.FontFamilyProperty)) part = $"<code>{part}</code>";
+            if (!pre && run.IsSet(TextElement.FontFamilyProperty) && run.FontFamily != ReplyView.ChineseFont) part = $"<code>{part}</code>";
             if (run is ReplyView.LinkRun link) part = $"<a href=\"{WebUtility.HtmlEncode(link.Url)}\">{part}</a>";
             html.Append(part);
         }

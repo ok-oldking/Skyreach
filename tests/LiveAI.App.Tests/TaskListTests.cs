@@ -111,13 +111,13 @@ public partial class CompanionOverlayTests
             await Settle();
             Assert.True(double.IsNaN(vm.ReplyHeight));
             Assert.Equal(("a", false, true), (vm.OpenTask?.Id, vm.TasksOpen, details.IsEffectivelyVisible));
-            Assert.True(vm.TaskRequestOpen); // Nothing else is there yet.
+            Assert.True(vm.TaskRequestOpen);
 
             // Someone who reads the end sees what is new. Someone who scrolled up is left alone.
             string Lines(int count) => string.Join("\n\n", Enumerable.Range(1, count).Select(i => $"Step {i}"));
             content = content with { Text = Lines(60) };
             await Settle(vm);
-            Assert.Equal(("Progress so far", false), (vm.TaskTextLabel, vm.TaskRequestOpen));
+            Assert.Equal(("Progress so far", true), (vm.TaskTextLabel, vm.TaskRequestOpen));
             scroller.ScrollToEnd();
             content = content with { Text = Lines(80) };
             await Settle(vm);
@@ -128,15 +128,27 @@ public partial class CompanionOverlayTests
             await Settle(vm);
             Assert.Equal(100, scroller.Offset.Y);
 
-            // The result takes the place of the progress and starts at its first line.
-            content = new("Fix the page", "## Fixed\n\n" + Lines(70), true, true);
+            // The result takes the place of the progress and starts at its first line, which a long request does not push out of view.
+            content = new(Lines(40), "## Fixed\n\n" + Lines(70), true, true);
             vm.ShowTaskList([Task_("b", AgentTaskStage.Working, "Other"), Task_("a", AgentTaskStage.Completed, "Fix it", ended: true)], Now);
             await Settle();
             Assert.Equal(("a", "Result", 0d), (vm.OpenTask?.Id, vm.TaskTextLabel, scroller.Offset.Y));
             Assert.StartsWith("Done", vm.OpenTask!.State);
             Assert.StartsWith("Fixed", Shown());
+            var request = window.FindControl<ScrollViewer>("TaskRequestScroller")!;
+            Assert.True(vm.TaskRequestOpen && request.Extent.Height > request.Viewport.Height);
+            vm.ReplyMaxHeight = 400; // The test's screen leaves less than a real one.
+            await Settle();
+            Assert.InRange(window.FindControl<Control>("TaskText")!.TranslatePoint(default, scroller)!.Value.Y, 0, scroller.Viewport.Height - 44);
             Assert.True(scroller.Extent.Height > scroller.Viewport.Height);
             Assert.True(details.Bounds.Height <= vm.ReplyMaxHeight);
+
+            // Folded by hand, it stays folded while the task is open. Opening a task shows it again.
+            vm.TaskRequestOpen = false;
+            vm.RefreshOpenTask();
+            Assert.False(vm.TaskRequestOpen);
+            vm.ShowTaskCommand.Execute(vm.OpenTask);
+            Assert.True(vm.TaskRequestOpen);
 
             // It is not taken away while it is read, although such an entry leaves the list after an hour.
             vm.ShowTaskList([Task_("a", AgentTaskStage.Completed, "Fix it", ended: true)], Now.AddHours(2));

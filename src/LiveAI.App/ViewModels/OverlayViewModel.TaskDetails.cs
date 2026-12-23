@@ -47,9 +47,8 @@ public sealed partial class OverlayViewModel
     {
         if (OpenTask is not { } task || (ReadTask ?? _host.Agents.Read)(task.Id) is not { } content) return;
         TaskRequest = content.Request;
-        // Until the first text there is nothing else to read. Then a long request would push that text out of view.
-        if (opened) TaskRequestOpen = content.Text.Length == 0;
-        else if (TaskMarkdown.Length == 0 && content.Text.Length > 0) TaskRequestOpen = false;
+        // Someone who folds it to read the result does not get it back until they open a task again.
+        if (opened) TaskRequestOpen = true;
         TaskTextLabel = content switch
         {
             { Text.Length: 0, Ended: false } => T("Nothing written yet. New progress appears here."),

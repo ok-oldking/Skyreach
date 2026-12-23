@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Documents;
 using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
@@ -48,6 +49,44 @@ public sealed class ChatTranscriptTests : IClassFixture<ChatTranscriptTests.Desk
             finally { window.Close(); }
             return true;
         }, CancellationToken.None);
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task CompactReplyHasSmallHeadingsAndRoomForNumbers(bool codex) => Run(
+        "<h2>First</h2><p>Text</p><h2>Second</h2><h3>Third</h3><ol start=\"98\"><li>a</li><li>b</li><li>c</li></ol>", (window, _, reply) =>
+    {
+        SelectableTextBlock[] Blocks(params string[] tags) => reply.GetVisualDescendants().OfType<SelectableTextBlock>().Where(b => tags.Contains(b.Tag)).ToArray();
+        Assert.All(Blocks("h2", "h3"), h => Assert.True(h.FontSize >= 17));
+        reply.IsCompact = true;
+        Dispatcher.UIThread.RunJobs();
+        Assert.Equal([15d, 15d, 14d], Blocks("h2", "h3").Select(h => h.FontSize));
+        // A heading is closer to its own text than to the section before it.
+        Assert.Equal([0d, 12d, 6d], Blocks("h2", "h3").Select(h => h.Margin.Top));
+        var markers = Blocks("marker");
+        Assert.Equal(["98.", "99.", "100."], markers.Select(m => m.Text));
+        Assert.All(markers, m => Assert.True(m.Bounds.X >= 0 && m.Bounds.Right <= ((Grid)m.Parent!).ColumnDefinitions[0].ActualWidth - 8));
+        return Task.CompletedTask;
+    }, codex);
+
+    [Fact]
+    public Task ChineseNextToBoldTextKeepsItsWeightAndIsNotCopiedAsCode() => Run(
+        "<p><strong>返回：</strong>点击箭头或按 Esc，<strong>任务</strong><a href=\"https://example.org/\">链接 a</a><code>代码</code></p>", async (window, chat, reply) =>
+    {
+        var runs = reply.GetVisualDescendants().OfType<SelectableTextBlock>().Single().Inlines!.OfType<Run>().ToArray();
+        Assert.Equal(["返回：", "点击箭头或按", " Esc，", "任务", "链接", " a", "代码"], runs.Select(r => r.Text));
+        Assert.Equal([1, 3, 4], Enumerable.Range(0, runs.Length).Where(i => runs[i].FontFamily == ReplyView.ChineseFont));
+        Assert.All(runs[4..6], r => Assert.Equal("https://example.org/", Assert.IsType<ReplyView.LinkRun>(r).Url));
+        Assert.Equal((runs[4].Foreground, runs[4].TextDecorations), (runs[5].Foreground, runs[5].TextDecorations));
+
+        chat.Focus();
+        Shortcut(window, PhysicalKey.A);
+        Shortcut(window, PhysicalKey.C);
+        var html = await Fragment(window);
+        Assert.Contains("<strong>返回：</strong>点击箭头或按 Esc，<strong>任务</strong>", html);
+        Assert.Contains("<code>代码</code>", html);
+        Assert.Equal(1, html.Split("<code>").Length - 1);
+    });
 
     private static Point At(Window window, int block, double x, double y = 8) =>
         window.GetVisualDescendants().OfType<SelectableTextBlock>().Where(b => b.IsEffectivelyVisible)

@@ -87,6 +87,15 @@ public sealed class CodexReplyTests
     }
 
     [Fact]
+    public void ChineseEmphasisNeedsNoSpaces()
+    {
+        var reply = CodexReply.Format(new ChatMessage("assistant", "- **运行时：**显示进度。\n- 点击**“任务”**按钮，见2*3*4"));
+        Assert.Contains("<strong>运行时：</strong>显示进度。", reply.Html);
+        Assert.Contains("点击<strong>“任务”</strong>按钮", reply.Html);
+        Assert.DoesNotContain("**", reply.Text);
+    }
+
+    [Fact]
     public void EscapesRawHtmlAndNeverEmbedsMarkdownImages()
     {
         var reply = CodexReply.Format(new ChatMessage("assistant", """
