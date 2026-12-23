@@ -258,6 +258,13 @@
                 <StackPanel Orientation="Horizontal" Spacing="8">
                   <Button Command="{Binding ReconnectCommand}" Content="{l:Tr 'Reconnect'}" />
                 </StackPanel>
+                <Separator Margin="0,4" />
+                <StackPanel Spacing="4">
+                  <TextBlock Classes="cardTitle" Text="{l:Tr 'Model for LiveAI’s own chat'}" />
+                  <TextBlock Classes="caption" TextWrapping="Wrap"
+                             Text="{Binding ChatModelHelp}" />
+                </StackPanel>
+                <ContentControl Content="{Binding ChatModel}" ContentTemplate="{StaticResource ModelPicker}" />
               </StackPanel>
             </Border>
             <Border Classes="card">
@@ -287,16 +294,6 @@
                 <TextBlock Classes="cardTitle" Text="{l:Tr 'Work runs without approvals'}" />
                 <TextBlock Classes="caption" TextWrapping="Wrap"
                            Text="{l:Agent '{}{0} and the tasks it gives to other chats run any command on this PC without asking you. They have your normal rights, not those of an administrator. Rules of your organization still apply.'}" />
-              </StackPanel>
-            </Border>
-            <Border Classes="card">
-              <StackPanel Spacing="12">
-                <StackPanel Spacing="4">
-                  <TextBlock Classes="cardTitle" Text="{l:Tr 'Model for LiveAI’s own chat'}" />
-                  <TextBlock Classes="caption" TextWrapping="Wrap"
-                             Text="{Binding ChatModelHelp}" />
-                </StackPanel>
-                <ContentControl Content="{Binding ChatModel}" ContentTemplate="{StaticResource ModelPicker}" />
               </StackPanel>
             </Border>
             <Border Classes="card">
