@@ -1861,9 +1861,13 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
     private void Publish(string markdown, bool streaming = false)
     {
         if (markdown.Length == 0) return;
+        _written = markdown;
         if (_presentation != null) _presentation.Update(markdown);
         else if (_reply != null) Display(_reply.Update(markdown, streaming));
     }
+
+    private volatile string _written = "";
+    string IAgentRelay.Written => _written;
 
     private void Display(ChatMessage reply)
     {

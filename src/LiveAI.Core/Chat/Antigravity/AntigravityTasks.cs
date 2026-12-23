@@ -342,6 +342,12 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityStore 
             Delivered?.Invoke(Delivery.Active);
         }
 
+        private volatile string _seen = "";
+        public string Written
+        {
+            get { lock (_gate) return _texts.Count == 0 ? _seen : string.Join("\n\n", _texts.Select(t => t.Text.Trim()).Where(t => t.Length > 0)); }
+        }
+
         private string Answer()
         {
             lock (_gate)
@@ -409,6 +415,7 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityStore 
             while (DateTime.UtcNow - started < AgentTasks.Patience)
             {
                 var now = Read(of, s => s.Read(id, before));
+                if (now != null) _seen = now.Written;
                 Note?.Invoke(now?.WaitsForUser == true ? Waits : "");
                 if (now?.Arrived != null) Delivered?.Invoke(Delivery.Active);
                 else if (DateTime.UtcNow - started > ArrivesWithin) return new(false, Unsure, "", Unsure: true);

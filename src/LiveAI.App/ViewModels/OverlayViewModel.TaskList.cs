@@ -53,13 +53,15 @@ public sealed partial class OverlayViewModel
     private void TickTasks()
     {
         if (Tasks.Count > 0 && ++_taskTicks % TaskRefreshSeconds == 0) RefreshTasks();
+        // What a task writes raises no event, so that a fast one does not keep the overlay busy.
+        else if (IsExpanded) RefreshOpenTask();
     }
 
     internal void RefreshTasks() => ShowTaskList(_host.Agents.Snapshot(), DateTime.UtcNow);
 
     internal void ShowTaskList(IReadOnlyList<AgentTaskView> tasks, DateTime now)
     {
-        var shown = tasks.Where(t => t.Ended is not { } ended || now - ended < DoneLifetime || t.Stage is AgentTaskStage.Failed or AgentTaskStage.Unconfirmed).ToList();
+        var shown = tasks.Where(t => t.Ended is not { } ended || now - ended < DoneLifetime || t.Id == OpenTask?.Id || t.Stage is AgentTaskStage.Failed or AgentTaskStage.Unconfirmed).ToList();
         for (var i = 0; i < shown.Count; i++)
         {
             var at = i;
@@ -83,6 +85,8 @@ public sealed partial class OverlayViewModel
         TaskNeedsUser = needs > 0;
         CanClearTasks = Count(t => t.Ended != null) > 1;
         if (shown.Count == 0) TasksOpen = false;
+        if (OpenTask != null && !Tasks.Contains(OpenTask)) OpenTask = null;
+        RefreshOpenTask();
         OnPropertyChanged(nameof(HasTasks));
         OnPropertyChanged(nameof(ShowTasks));
     }

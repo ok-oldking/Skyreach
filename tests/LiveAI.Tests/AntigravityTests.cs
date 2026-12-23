@@ -581,6 +581,31 @@ public sealed class AntigravityTests : IDisposable
         Assert.Equal(0, Started); // Nothing was ever sent.
     }
 
+    [Fact]
+    public async Task DetailsShowTheProgressOfItsOwnAndOfFollowedTurns()
+    {
+        await using var tasks = Tasks();
+        await Call(tasks, "send_task", new { chat = ChatId, message = "Go" });
+        var agent = await AgentAsync();
+        var id = tasks.Snapshot().Single().Id;
+        agent.Says("m1", "Looking ", "at it.");
+        agent.Works();
+        agent.Says("m2", "Done.");
+        Assert.Equal(new AgentTaskContent("Go", "Looking at it.\n\nDone.", false, false), tasks.Read(id));
+        agent.End();
+        tasks.Reported((await ReportAsync(tasks)).Id);
+        Assert.Equal(new AgentTaskContent("Go", "Done.", true, true), tasks.Read(id));
+
+        Asks(4, "Run the tests");
+        Says(5, "Starting.");
+        Step(ChatId, 6, 132, 2, []);
+        Says(7, "Halfway.");
+        Step(ChatId, 8, 132, 2, []);
+        Status(ChatId, "RUNNING");
+        id = (await Read(tasks)).Str("id");
+        await Until(() => tasks.Read(id) is { Ended: false, Text: "Starting.\n\nHalfway." });
+    }
+
     [Theory]
     [InlineData(3, "completed", "Done")]
     [InlineData(6, "stopped", "Done")]

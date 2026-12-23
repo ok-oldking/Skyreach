@@ -338,6 +338,11 @@ chat that fits decides, and a new chat uses the app that the project used last.
 summary in your language, its state, the app, the project and the time. An entry only offers what the app allows: stop the task, or try again after a message that was certainly not delivered. It also says when a task needs you or when a correction has
 not taken effect. An amber dot on the pet means that a task needs you.
 
+Click an entry to read the task in full, in place of the conversation. While it runs, you see what the other chat has written so far, and new text
+appears within about a second. When it completes, the same view changes to the whole result, from its first line. You can scroll, select and copy it, and **What was asked** holds the message that was sent.
+The arrow or **Esc** goes back to the list, and a new question goes back to the conversation. LiveAI shows the messages of the other chat, not its commands or thinking.
+Once a finished task is no longer in the list, and after LiveAI has been restarted and has reported it, look into the chat itself.
+
 **What comes next.** Ask for a follow-up in advance, such as “review it when the fix is done”. LiveAI sends it once, when the first task completes,
 and drops it if that task fails or is stopped. The list shows it and can cancel it. A result alone never starts new work.
 

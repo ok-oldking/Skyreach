@@ -1,4 +1,12 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Input;
+using Avalonia.Themes.Fluent2;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
 using LiveAI.App.ViewModels;
+using LiveAI.App.Views;
 using LiveAI.Core.Chat;
 using LiveAI.Core.Localization;
 
@@ -71,6 +79,95 @@ public partial class CompanionOverlayTests
         Assert.Equal("c", Assert.Single(vm.Tasks).Id);
         vm.ShowTaskList([], Now);
         Assert.False(vm.HasTasks || vm.TasksOpen);
+    });
+
+    [Fact]
+    public Task DetailsFollowATaskFromItsProgressToItsResult() => Run(async (host, vm, _) =>
+    {
+        if (!Application.Current!.Styles.OfType<Fluent2Theme>().Any()) Application.Current.Styles.Add(new Fluent2Theme());
+        var theme = new Avalonia.Markup.Xaml.Styling.StyleInclude((Uri?)null) { Source = new Uri("avares://LiveAI/Styles/Theme.axaml") };
+        Application.Current.Styles.Add(theme);
+        var window = new OverlayWindow(host, vm) { KeepPosition = true };
+        try
+        {
+            window.Show();
+            var content = new AgentTaskContent("Fix the page", "", false, false);
+            vm.ReadTask = _ => content;
+            // A low conversation does not make a result hard to read.
+            host.Settings.ExpandedReplyHeight = 80;
+            vm.TasksOpen = true;
+            vm.ShowTaskList([Task_("a", AgentTaskStage.Working, "Fix it"), Task_("b", AgentTaskStage.Working, "Other")], Now);
+            await Settle();
+            var scroller = window.FindControl<ScrollViewer>("TaskScroller")!;
+            var details = window.FindControl<Grid>("TaskDetails")!;
+            string Shown() => string.Join("\n", window.FindControl<Control>("TaskText")!.GetVisualDescendants().OfType<SelectableTextBlock>().Select(b => b.Text ?? b.Inlines?.Text));
+            bool AtEnd() => scroller.Offset.Y > 0 && scroller.Offset.Y >= scroller.Extent.Height - scroller.Viewport.Height - 1;
+
+            // A real click on the entry.
+            var entry = window.GetVisualDescendants().OfType<Button>().First(b => b.Classes.Contains("task") && b.IsEffectivelyVisible);
+            var at = entry.TranslatePoint(new Point(20, 10), window)!.Value;
+            window.MouseDown(at, MouseButton.Left);
+            window.MouseUp(at, MouseButton.Left);
+            await Settle();
+            Assert.True(double.IsNaN(vm.ReplyHeight));
+            Assert.Equal(("a", false, true), (vm.OpenTask?.Id, vm.TasksOpen, details.IsEffectivelyVisible));
+            Assert.True(vm.TaskRequestOpen); // Nothing else is there yet.
+
+            // Someone who reads the end sees what is new. Someone who scrolled up is left alone.
+            string Lines(int count) => string.Join("\n\n", Enumerable.Range(1, count).Select(i => $"Step {i}"));
+            content = content with { Text = Lines(60) };
+            await Settle(vm);
+            Assert.Equal(("Progress so far", false), (vm.TaskTextLabel, vm.TaskRequestOpen));
+            scroller.ScrollToEnd();
+            content = content with { Text = Lines(80) };
+            await Settle(vm);
+            Assert.Contains("Step 80", Shown());
+            Assert.True(AtEnd());
+            scroller.Offset = new Vector(0, 100);
+            content = content with { Text = Lines(100) };
+            await Settle(vm);
+            Assert.Equal(100, scroller.Offset.Y);
+
+            // The result takes the place of the progress and starts at its first line.
+            content = new("Fix the page", "## Fixed\n\n" + Lines(70), true, true);
+            vm.ShowTaskList([Task_("b", AgentTaskStage.Working, "Other"), Task_("a", AgentTaskStage.Completed, "Fix it", ended: true)], Now);
+            await Settle();
+            Assert.Equal(("a", "Result", 0d), (vm.OpenTask?.Id, vm.TaskTextLabel, scroller.Offset.Y));
+            Assert.StartsWith("Done", vm.OpenTask!.State);
+            Assert.StartsWith("Fixed", Shown());
+            Assert.True(scroller.Extent.Height > scroller.Viewport.Height);
+            Assert.True(details.Bounds.Height <= vm.ReplyMaxHeight);
+
+            // It is not taken away while it is read, although such an entry leaves the list after an hour.
+            vm.ShowTaskList([Task_("a", AgentTaskStage.Completed, "Fix it", ended: true)], Now.AddHours(2));
+            Assert.True(vm.HasOpenTask);
+            window.FindControl<Control>("TaskTranscript")!.Focus();
+            window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+            await Settle();
+            Assert.Equal((false, true, false), (vm.HasOpenTask, vm.TasksOpen, details.IsEffectivelyVisible));
+            Assert.Equal(80, vm.ReplyHeight);
+
+            // What is no longer in the list has no details.
+            vm.ShowTaskCommand.Execute(vm.Tasks[0]);
+            Assert.True(vm.HasOpenTask);
+            vm.ShowTaskList([], Now);
+            Assert.False(vm.HasOpenTask);
+        }
+        finally
+        {
+            window.Close();
+            Application.Current.Styles.Remove(theme);
+        }
+
+        static async Task Settle(OverlayViewModel? again = null)
+        {
+            again?.RefreshOpenTask();
+            for (var i = 0; i < 4; i++)
+            {
+                Dispatcher.UIThread.RunJobs();
+                await Task.Delay(20);
+            }
+        }
     });
 
     [Fact]

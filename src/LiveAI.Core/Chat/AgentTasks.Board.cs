@@ -22,10 +22,21 @@ public sealed record AgentTaskChange(string Text, Delivery State);
 public sealed record AgentTaskView(string Id, string App, string AppName, string ChatId, string Title, string Project, string Summary, AgentTaskStage Stage,
     string Note, string Problem, string WaitsFor, DateTime Since, DateTime? Ended, bool Followed, bool CanStop, bool CanRetry, IReadOnlyList<AgentTaskChange> Changes);
 
+/// <summary>What a task is about in full.</summary>
+/// <param name="Request">The message that the other chat got. Empty after a restart until LiveAI has read it again.</param>
+/// <param name="Text">Markdown: the result, or what the other chat has written so far when there is no result.</param>
+public sealed record AgentTaskContent(string Request, string Text, bool Ended, bool IsResult)
+{
+    /// <summary>The text for the overlay, with the same formatting as a reply.</summary>
+    public ChatMessage Formatted() => CodexReply.Format(new ChatMessage("assistant", Text));
+}
+
 /// <summary>What the overlay shows of the tasks and what the user can do with them, and the tasks that wait for another one.</summary>
 public sealed partial class AgentTasks
 {
     private const int ShownEnded = 10;
+    /// <summary>A task can write for hours, and only the end of that tells how far it is. A result is never cut.</summary>
+    internal const int ProgressLimit = 20000;
     internal const string FirstUnknown = "LiveAI no longer knows the task this one waited for, so it was not sent.",
         FirstNotCompleted = "It was not sent, because the task before it was not completed.",
         NotAllowed = "It was not sent, because giving work to other chats is turned off in Settings.";
@@ -41,6 +52,36 @@ public sealed partial class AgentTasks
             var shown = _tasks.Where(t => !t.Dismissed && t.Problem != BecameBusy).ToList();
             return shown.Where(t => t.Ended == null).Reverse().Concat(shown.Where(t => t.Ended != null).OrderByDescending(t => t.EndedAt).Take(ShownEnded)).Select(View).ToList();
         }
+    }
+
+    /// <summary>The request and the result or progress of one task. Null when LiveAI no longer has it.</summary>
+    public AgentTaskContent? Read(string id)
+    {
+        AgentTask? task;
+        string request, result;
+        string? ended;
+        lock (_gate)
+        {
+            task = _tasks.FirstOrDefault(t => t.Id == id);
+            if (task == null) return null;
+            (request, result, ended) = (task.Message, task.Result, task.Ended);
+        }
+        if (ended == "completed" && result.Length > 0) return new(request, result, true, true);
+        // Outside the lock, because a relay reports to this class while it holds its own.
+        var written = task.Relay?.Written ?? "";
+        // What a failed task answered can hold more than its messages, such as what was refused.
+        if (ended != null && !written.Contains(result, StringComparison.Ordinal)) written = written.Length == 0 ? result : written + "\n\n" + result;
+        return new(request, Latest(written), ended != null, false);
+    }
+
+    private static string Latest(string text)
+    {
+        if (text.Length <= ProgressLimit) return text;
+        var from = text.Length - ProgressLimit;
+        var paragraph = text.IndexOf("\n\n", from, StringComparison.Ordinal);
+        if (paragraph >= 0 && paragraph < text.Length - ProgressLimit / 2) from = paragraph + 2;
+        else if (char.IsLowSurrogate(text[from])) from++;
+        return "…\n\n" + text[from..];
     }
 
     private AgentTaskView View(AgentTask task) => new(task.Id, task.App, AppName(task.App), task.Chat, task.Title, IsOwn(task.Folder) ? "" : Path.GetFileName(task.Folder), task.Label,

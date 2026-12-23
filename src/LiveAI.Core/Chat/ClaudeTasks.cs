@@ -308,6 +308,8 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
         }
 
         private volatile ClaudeFollower? _reader;
+        private volatile string _seen = "";
+        public string Written => _input?.Written ?? _seen;
 
         private async Task<RelayResult> FollowAsync(ClaudeSession session, ClaudeFollower reader, CancellationToken token)
         {
@@ -321,6 +323,7 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
             {
                 var live = owner.Sessions.Live(session.Id);
                 var now = reader.Read();
+                _seen = reader.Written;
                 Delivered?.Invoke(now.Taken ? Delivery.Active : Delivery.Queued);
                 Note?.Invoke(live?.Status == "waiting" ? Waits : "");
                 var result = Outcome(now, live);
@@ -374,6 +377,9 @@ internal sealed class ClaudeFollower
     private readonly bool _latest;
     private Progress _now = Nothing, _before = Nothing;
     private bool _delivered;
+    private string _written = "";
+    /// <summary>All messages of the turn so far. The answer is only the last one.</summary>
+    public string Written { get { lock (_gate) return _written; } }
 
     private ClaudeFollower(ClaudeSession session, string marker, string place, bool latest, long position) =>
         (_file, _marker, _place, _latest) = (new(session.File, position), marker, place, latest);
@@ -419,6 +425,8 @@ internal sealed class ClaudeFollower
         {
             var text = ClaudeSessions.VisibleText(row);
             var reason = row.Prop("message").Str("stop_reason");
+            // Reading the latest turn goes through the whole chat, and nobody asks for this then.
+            if (!_latest && text.Length > 0) _written = _written.Length == 0 ? text : _written + "\n\n" + text;
             _now = _now with
             {
                 Answer = text.Length > 0 ? text : _now.Answer, Failed = row.Bool("isApiErrorMessage"),

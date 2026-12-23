@@ -51,6 +51,7 @@ public static class Snapshots
                     ShowTasks(vm, language == "zh");
                     await Settle();
                     Save(overlay, Path.Combine(folder, $"tasks-{language}.png"));
+                    await ShowTaskDetailsAsync(vm, language == "zh", state => Save(overlay, Path.Combine(folder, $"task-{state}-{language}.png")));
                     vm.ShowTaskList([], DateTime.UtcNow);
                     vm.TasksOpen = false;
                     await ShowReportsAsync(vm, language == "zh", state => Save(overlay, Path.Combine(folder, $"report-{state}{language}.png")));
@@ -128,6 +129,33 @@ public static class Snapshots
             Sample("4", AgentTaskStage.Failed, "统计测试数量", "Count the tests", 1, ended: true, problem: "The message was not delivered. stream disconnected before completion", canRetry: true)
         ], now);
         vm.TasksOpen = true;
+    }
+
+    /// <summary>One made-up task while it runs and with a long result.</summary>
+    private static async Task ShowTaskDetailsAsync(ViewModels.OverlayViewModel vm, bool chinese, Action<string> save)
+    {
+        var read = vm.ReadTask;
+        var request = chinese ? "修复登录页的报错，并运行全部测试。" : "Fix the error on the login page and run all tests.";
+        var steps = chinese ? "我先看一下登录页的代码。\n\n找到原因了：会话过期后没有**重新登录**。现在修复 `Login.cs`。"
+            : "I'll look at the code of the login page first.\n\nFound it: an expired session never **signs in again**. Fixing `Login.cs` now.";
+        var row = chinese ? "- 第 {0} 项检查通过" : "- Check {0} passed";
+        var result = (chinese ? "## 已修复\n\n登录页恢复正常。\n\n| 测试 | 结果 |\n|---|---|\n| 登录 | 通过 |\n| 会话过期 | 通过 |\n\n```csharp\nif (session.Expired) await SignInAsync();\n```\n\n"
+            : "## Fixed\n\nThe login page works again.\n\n| Test | Result |\n|---|---|\n| Sign in | Passed |\n| Expired session | Passed |\n\n```csharp\nif (session.Expired) await SignInAsync();\n```\n\n")
+            + string.Join('\n', Enumerable.Range(1, 40).Select(i => string.Format(row, i)));
+        vm.ReadTask = _ => new(request, steps, false, false);
+        vm.ShowTaskCommand.Execute(vm.Tasks[1]);
+        // Off the screen, the window finds no room to grow.
+        vm.ReplyMaxHeight = 520;
+        await Settle();
+        save("running");
+        vm.ReadTask = _ => new(request, result, true, true);
+        var now = DateTime.UtcNow;
+        vm.ShowTaskList([new("2", "codex", "Codex", "", "", "website", chinese ? "修复登录页报错" : "Fix the login page", AgentTaskStage.Completed, "", "", "", now.AddMinutes(-12), now, false, false, false, [])], now);
+        vm.ReplyMaxHeight = 520;
+        await Settle();
+        save("done");
+        vm.CloseTaskCommand.Execute(null);
+        vm.ReadTask = read;
     }
 
     private static async Task Settle()

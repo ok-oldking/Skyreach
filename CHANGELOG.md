@@ -5,6 +5,8 @@ release needs a `## vX.Y.Z` heading here before it is tagged.
 
 ## Unreleased
 
+- Click a task in the task list to read it in full: what was asked, what the other chat has written while it works, and then the whole result.
+  The view changes to the result by itself when the task completes.
 - LiveAI's own chat can now run on Claude Code instead of Codex. Choose it under **Settings → Chat**, without a restart. It works without
   approvals, with your normal rights, and gets LiveAI's tools: PC control, automatic screenshots, watching a window and work in other
   chats. Each agent keeps its own chat and model. Claude Code takes no recordings, so voice input needs a downloaded speech model, and

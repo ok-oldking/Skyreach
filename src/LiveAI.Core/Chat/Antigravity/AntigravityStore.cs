@@ -14,7 +14,8 @@ internal sealed class AntigravityStore(string root, string data)
 
     /// <param name="Arrived">The step with the message, or null.</param>
     /// <param name="Over">The next turn has started, so this one changes no more.</param>
-    internal sealed record Progress(long? Arrived, bool Ended, bool Stopped, bool WaitsForUser, string Answer, string Message, bool Over = false);
+    /// <param name="Written">All messages of the turn. The answer is only the last one.</param>
+    internal sealed record Progress(long? Arrived, bool Ended, bool Stopped, bool WaitsForUser, string Answer, string Message, bool Over = false, string Written = "");
 
     /// <summary>Tests replace it to stay out of the user's Antigravity.</summary>
     internal static string LocalFolder { get; set; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gemini");
@@ -104,7 +105,8 @@ internal sealed class AntigravityStore(string root, string data)
         var answered = turn.LastOrDefault() is { Type: Response, State: Done, Text.Length: > 0 };
         var active = turn.Any(s => s.State == Waiting || !answered && s.State is (Pending or Running or Generating or Queued));
         return new(steps[at].Index, turn.Count > 0 && !active, turn.LastOrDefault()?.State is Cancelled or Interrupted, turn.Any(s => s.State == Waiting),
-            turn.LastOrDefault(s => s is { Type: Response, Text.Length: > 0 })?.Text ?? "", steps[at].Text, end < steps.Count);
+            turn.LastOrDefault(s => s is { Type: Response, Text.Length: > 0 })?.Text ?? "", steps[at].Text, end < steps.Count,
+            string.Join("\n\n", turn.Where(s => s is { Type: Response, Text.Length: > 0 }).Select(s => s.Text)));
     }
 
     /// <summary>What became of the first message after a step.</summary>

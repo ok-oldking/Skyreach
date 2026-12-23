@@ -141,6 +141,20 @@
     <Style Selector="Border.task.needsUser">
       <Setter Property="Background" Value="#1FF0A04B" />
     </Style>
+    <!-- The text of an entry opens its details. The whole entry shows that it can be clicked. -->
+    <Style Selector="Button.task">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+      <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
+      <Setter Property="Cursor" Value="Hand" />
+    </Style>
+    <Style Selector="Button.task:pointerover /template/ ContentPresenter, Button.task:pressed /template/ ContentPresenter">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
+    </Style>
     <Style Selector="Ellipse.task">
       <Setter Property="Width" Value="8" />
       <Setter Property="Height" Value="8" />
@@ -405,8 +419,14 @@
               </Expander>
             </StackPanel>
           </ScrollViewer>
-          <Panel x:Name="Conversation" Height="{Binding ReplyHeight}">
-          <StackPanel Spacing="14" IsVisible="{Binding !HasConversation}" Margin="6,14,6,16" VerticalAlignment="Center">
+          <Panel x:Name="Conversation" Height="{Binding ReplyHeight}" MinHeight="{Binding ConversationMinHeight}">
+          <StackPanel Spacing="14" Margin="6,14,6,16" VerticalAlignment="Center">
+            <StackPanel.IsVisible>
+              <MultiBinding Converter="{x:Static BoolConverters.And}">
+                <Binding Path="!HasConversation" />
+                <Binding Path="!HasOpenTask" />
+              </MultiBinding>
+            </StackPanel.IsVisible>
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="9">
               <PathIcon Data="{StaticResource IconSparkle}" Width="18" Height="18" Foreground="{StaticResource AccentBrush}" />
               <TextBlock FontSize="16" FontWeight="SemiBold" Text="{l:Tr 'What would you like to ask?'}" />
@@ -433,7 +453,45 @@
               </StackPanel>
             </Grid>
           </StackPanel>
-          <Grid RowDefinitions="*" IsVisible="{Binding HasConversation}">
+          <!-- One task in full. It takes the place of the conversation, because a result can be long. -->
+          <Grid x:Name="TaskDetails" RowDefinitions="Auto,*" RowSpacing="8" MaxHeight="{Binding ReplyMaxHeight}" IsVisible="{Binding HasOpenTask}">
+            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+              <Button x:Name="CloseTaskButton" Classes="icon" VerticalAlignment="Top" Command="{Binding CloseTaskCommand}" ToolTip.Tip="{l:Tr 'Back to the tasks'}">
+                <PathIcon Data="{StaticResource IconChevronDown}" Width="12" Height="12" RenderTransform="rotate(90deg)" />
+              </Button>
+              <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
+                <TextBlock Text="{Binding OpenTask.Summary}" FontWeight="SemiBold" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                  <Ellipse Classes="task" Margin="0" VerticalAlignment="Center" Classes.running="{Binding OpenTask.IsRunning}" Classes.needsUser="{Binding OpenTask.NeedsUser}"
+                           Classes.done="{Binding OpenTask.IsDone}" Classes.failed="{Binding OpenTask.HasFailed}" />
+                  <TextBlock Classes="caption" Text="{Binding OpenTask.State}" />
+                </StackPanel>
+              </StackPanel>
+              <Button Grid.Column="2" x:Name="CopyTaskButton" Classes="icon" VerticalAlignment="Top" ToolTip.Tip="{l:Tr 'Copy this text'}"
+                      IsVisible="{Binding TaskMarkdown, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                <PathIcon Data="{StaticResource IconCopy}" />
+              </Button>
+            </Grid>
+            <ScrollViewer Grid.Row="1" x:Name="TaskScroller" HorizontalScrollBarVisibility="Disabled">
+              <c:ChatTranscript x:Name="TaskTranscript" Spacing="8" Margin="4,0,14,4">
+                <SelectableTextBlock Text="{Binding OpenTask.Detail}" FontSize="12" TextWrapping="Wrap" Foreground="{StaticResource WarningBrush}"
+                                     IsVisible="{Binding OpenTask.Detail, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                <Expander Header="{l:Tr 'What was asked'}" IsExpanded="{Binding TaskRequestOpen}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                          IsVisible="{Binding TaskRequest, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                  <SelectableTextBlock x:Name="TaskRequestText" Text="{Binding TaskRequest}" TextWrapping="Wrap" />
+                </Expander>
+                <TextBlock Classes="caption" Text="{Binding TaskTextLabel}" />
+                <c:ReplyView x:Name="TaskText" Html="{Binding TaskHtml}" Text="{Binding TaskPlainText}" />
+              </c:ChatTranscript>
+            </ScrollViewer>
+          </Grid>
+          <Grid RowDefinitions="*">
+            <Grid.IsVisible>
+              <MultiBinding Converter="{x:Static BoolConverters.And}">
+                <Binding Path="HasConversation" />
+                <Binding Path="!HasOpenTask" />
+              </MultiBinding>
+            </Grid.IsVisible>
             <Panel Grid.Row="0">
               <ScrollViewer x:Name="ReplyScroller" MaxHeight="{Binding ReplyMaxHeight}"
                             HorizontalScrollBarVisibility="Disabled">
@@ -539,8 +597,16 @@
                       <Ellipse Classes="task" Classes.running="{Binding IsRunning}" Classes.needsUser="{Binding NeedsUser}"
                                Classes.done="{Binding IsDone}" Classes.failed="{Binding HasFailed}" />
                       <StackPanel Grid.Column="1" Spacing="1">
-                        <TextBlock Text="{Binding Summary}" FontWeight="SemiBold" FontSize="13" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
-                        <TextBlock Classes="caption" Text="{Binding State}" TextWrapping="Wrap" />
+                        <Button Classes="task" ToolTip.Tip="{l:Tr 'Show details'}" AutomationProperties.Name="{Binding Summary}"
+                                Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).ShowTaskCommand}" CommandParameter="{Binding}">
+                          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                            <StackPanel Spacing="1">
+                              <TextBlock Text="{Binding Summary}" FontWeight="SemiBold" FontSize="13" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
+                              <TextBlock Classes="caption" Text="{Binding State}" TextWrapping="Wrap" />
+                            </StackPanel>
+                            <PathIcon Grid.Column="1" Data="{StaticResource IconChevronDown}" Width="10" Height="10" RenderTransform="rotate(-90deg)" VerticalAlignment="Center" />
+                          </Grid>
+                        </Button>
                         <SelectableTextBlock Text="{Binding Detail}" FontSize="12" TextWrapping="Wrap" MaxLines="5" Foreground="{StaticResource WarningBrush}"
                                              IsVisible="{Binding Detail, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                       </StackPanel>

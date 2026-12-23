@@ -643,6 +643,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         PendingAudio = null;
         _sendingVoice = null;
         _typedWithAudio = null;
+        OpenTask = null;
         History.Clear();
         Prompt = "";
         PromptIsReport = false;
@@ -967,6 +968,8 @@ public sealed partial class OverlayViewModel : ObservableObject
         _typedWithAudio = request.OggOpus == null ? null : request.Text;
         _freeMicQuestion = request.FreeMic;
         _isReport = request.Report || request.Continues;
+        // The user wants to see the answer. A report comes just when a task ends, and its details stay open then.
+        if (!_isReport) OpenTask = null;
         PromptPictures = request.Pictures.Select(DataUrl).ToList();
         ExpectAnswer();
     }

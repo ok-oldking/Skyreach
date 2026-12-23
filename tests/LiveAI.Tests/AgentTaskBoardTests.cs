@@ -118,6 +118,51 @@ public sealed partial class AgentTasksTests
         Assert.Equal((AgentTaskStage.Unconfirmed, false), (other.Snapshot().Single().Stage, other.Snapshot().Single().CanRetry));
     }
 
+    // What the details of a task show
+
+    [Fact]
+    public async Task DetailsShowTheProgressAndThenTheWholeResult()
+    {
+        var codex = new Codex(_wow) { Picked = false, RunsHere = true };
+        await using var tasks = Tasks(codex);
+        var id = Id(await Call(tasks, "send_task", new { chat = ChatId, message = "Fix the login page", when = "now", summary = Asked }));
+        Assert.Equal(new AgentTaskContent("Fix the login page", "", false, false), tasks.Read(id));
+        void Note(string item, string text) => codex.Notify("item/completed", new { threadId = ChatId, turnId = "own", item = new { type = "agentMessage", id = item, text, phase = "commentary" } });
+        Note("a", "Looking at it.");
+        codex.Notify("item/agentMessage/delta", new { threadId = ChatId, turnId = "own", itemId = "b", delta = "Found **it" });
+        await UntilAsync(() => tasks.Read(id)!.Text == "Looking at it.\n\nFound **it");
+        // Longer than what LiveAI's chat gets in the report.
+        var result = "## Done\n\n" + string.Join("\n", Enumerable.Range(0, 4000).Select(i => $"- line {i}"));
+        Assert.True(result.Length > AgentReport.ResultLimit);
+        codex.Say("c", result);
+        codex.Notify("turn/completed", new { threadId = ChatId, turn = new { id = "own", status = "completed" } });
+        await UntilAsync(() => tasks.Read(id)!.Ended);
+        Assert.Equal(new AgentTaskContent("Fix the login page", result, true, true), tasks.Read(id));
+        Assert.Contains("<h2>", tasks.Read(id)!.Formatted().Html);
+        tasks.Reported(tasks.NextReport()!.Id);
+        Assert.True(tasks.Read(id)!.IsResult);
+        Assert.Null(tasks.Read("nope"));
+    }
+
+    [Fact]
+    public async Task ATaskWithoutAResultKeepsTheEndOfItsProgress()
+    {
+        var codex = new Codex(_wow) { Picked = false, RunsHere = true };
+        await using var tasks = Tasks(codex);
+        var id = Id(await Call(tasks, "send_task", new { chat = ChatId, message = "Fix it", when = "now", summary = Asked }));
+        codex.Notify("item/completed", new { threadId = ChatId, turnId = "own", item = new { type = "agentMessage", id = "a", text = "First.\n\n" + new string('x', AgentTasks.ProgressLimit), phase = "commentary" } });
+        codex.Notify("item/completed", new { threadId = ChatId, turnId = "own", item = new { type = "agentMessage", id = "b", text = "Half done.", phase = "commentary" } });
+        codex.Notify("turn/completed", new { threadId = ChatId, turn = new { id = "own", status = "failed", error = new { message = "It broke." } } });
+        await UntilAsync(() => tasks.Read(id)!.Ended);
+        var shown = tasks.Read(id)!;
+        Assert.False(shown.IsResult);
+        Assert.StartsWith("…", shown.Text);
+        Assert.EndsWith("Half done.", shown.Text);
+        Assert.DoesNotContain("First.", shown.Text);
+        Assert.InRange(shown.Text.Length, 1, AgentTasks.ProgressLimit + 10);
+        Assert.Equal("It broke.", tasks.Snapshot().Single().Problem);
+    }
+
     // Tasks that wait for another one
 
     private static object NextIn(string project, string after) => new { project, message = "Review the fix in git", when = "now", summary = "审查修复", after };

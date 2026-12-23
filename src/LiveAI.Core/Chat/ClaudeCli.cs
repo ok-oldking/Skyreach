@@ -317,7 +317,7 @@ internal static class ClaudeCli
         await FollowAsync(info, Input(request), more, row =>
         {
             stream.Accept(row);
-            if (more != null) (more.Model, more.Refused) = (stream.Model, stream.Refused);
+            if (more != null) (more.Model, more.Refused, more.Written) = (stream.Model, stream.Refused, stream.Written);
             return stream.Finished;
         }, token);
     }
@@ -380,6 +380,10 @@ internal sealed class ClaudeInput
 
     /// <summary>The model that answered, or "".</summary>
     public string Model { get; set; } = "";
+
+    private volatile string _written = "";
+    /// <summary>All messages of the chat so far. The answer is only the last one.</summary>
+    public string Written { get => _written; set => _written = value; }
 
     internal sealed class Message(string id, ChatRequest request, Action<Delivery> report)
     {
@@ -470,6 +474,8 @@ internal sealed class ClaudeStream(string id, Action sent, Action<string> update
     public bool Finished { get; private set; }
     /// <summary>The model that wrote the last answer of the chat itself, or the one it started with.</summary>
     public string Model { get; private set; } = "";
+    /// <summary>All messages of the chat itself, without those of its subagents.</summary>
+    public string Written { get; private set; } = "";
     private readonly Dictionary<string, string> _refused = [];
     public IReadOnlyList<string> Refused => _refused.Values.ToList();
 
@@ -486,6 +492,9 @@ internal sealed class ClaudeStream(string id, Action sent, Action<string> update
         }
         if (row.Str("subtype") == "init") Model = row.Str("model", Model);
         else if (row.Str("type") == "assistant" && row.Str("parent_tool_use_id").Length == 0 && row.Prop("message").Str("model") is { Length: > 0 } model && model != "<synthetic>") Model = model;
+        if (row.Str("type") == "assistant" && row.Str("parent_tool_use_id").Length == 0)
+            foreach (var text in row.Prop("message").Items("content").Where(p => p.Str("type") == "text").Select(p => p.Str("text").Trim()).Where(t => t.Length > 0))
+                Written = Written.Length == 0 ? text : Written + "\n\n" + text;
         switch (row.Str("type"))
         {
             case "stream_event":

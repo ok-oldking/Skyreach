@@ -3,6 +3,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives.PopupPositioning;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Threading;
 using LiveAI.App.Services;
 using LiveAI.App.ViewModels;
@@ -70,6 +71,20 @@ public partial class OverlayWindow : Window
             Transcript.ClearSelection();
             ReplyScroller.ScrollToEnd();
         }, DispatcherPriority.Background);
+        vm.TaskTextChanged += ScrollTaskDetails;
+        TaskDetails.KeyDown += (_, e) =>
+        {
+            if (e.Key != Key.Escape || e.Handled) return;
+            e.Handled = true;
+            vm.CloseTaskCommand.Execute(null);
+        };
+        CopyTaskButton.Click += async (_, _) =>
+        {
+            if (Clipboard is not { } clipboard) return;
+            await clipboard.SetTextAsync(vm.TaskMarkdown);
+            ToolTip.SetTip(CopyTaskButton, T("Copied"));
+            DispatcherTimer.RunOnce(() => ToolTip.SetTip(CopyTaskButton, T("Copy this text")), TimeSpan.FromSeconds(1.5));
+        };
         vm.AutoHideRequested += ScheduleAutoHide;
         AddHandler(Controls.ReplyView.LinkClickedEvent, (_, e) => _host.Platform.Desktop.OpenUrl(e.Url));
         AddHandler(Controls.ChatPictures.ViewRequestedEvent, (_, e) => ImageViewerWindow.Open(this, e.Pictures, e.Index));
@@ -80,7 +95,7 @@ public partial class OverlayWindow : Window
         {
             if (e.PropertyName is nameof(OverlayViewModel.ModelState) or nameof(OverlayViewModel.ModelLoadError)) BuildModelMenu();
             else if (e.PropertyName == nameof(OverlayViewModel.ComposerHint)) UpdateKeycaps();
-            else if (e.PropertyName is nameof(OverlayViewModel.TasksOpen) or nameof(OverlayViewModel.HasTasks) or nameof(OverlayViewModel.CompanionOpen) && vm.IsExpanded) FitConversation();
+            else if (e.PropertyName is nameof(OverlayViewModel.TasksOpen) or nameof(OverlayViewModel.HasTasks) or nameof(OverlayViewModel.HasOpenTask) or nameof(OverlayViewModel.CompanionOpen) && vm.IsExpanded) FitConversation();
             else if (e.PropertyName == nameof(OverlayViewModel.IsReplyPending) && vm.IsReplyPending) Transcript.ClearSelection();
             else if (e.PropertyName == nameof(OverlayViewModel.ReplyText)) ScrollReplyToEnd();
             else if (e.PropertyName == nameof(OverlayViewModel.Caption))
@@ -329,8 +344,8 @@ public partial class OverlayWindow : Window
     private void FitConversation()
     {
         _vm.ReplyMaxHeight = FullReplyMaxHeight();
-        // A height chosen with the top edge, else fit the conversation.
-        var chosen = _host?.Settings.ExpandedReplyHeight ?? 0;
+        // A height chosen with the top edge, else fit the conversation. A task gets the room that its text needs.
+        var chosen = _vm.HasOpenTask ? 0 : _host?.Settings.ExpandedReplyHeight ?? 0;
         _vm.ReplyHeight = chosen > 0 ? Math.Min(chosen, _vm.ReplyMaxHeight) : double.NaN;
     }
 
@@ -407,7 +422,7 @@ public partial class OverlayWindow : Window
         if (_resizeStart is not { } drag) return;
         _resizeStart = null;
         pointer?.Capture(null);
-        if (drag.Vertical && !double.IsNaN(_vm.ReplyHeight))
+        if (drag.Vertical && !double.IsNaN(_vm.ReplyHeight) && !_vm.HasOpenTask)
             _host.Store.Update(s => s.ExpandedReplyHeight = (int)Math.Round(_vm.ReplyHeight));
         _geometryTimer.Start();
     }
@@ -442,6 +457,21 @@ public partial class OverlayWindow : Window
         Dispatcher.UIThread.Post(() =>
         {
             if (!Transcript.IsSelecting) ReplyScroller.ScrollToEnd();
+        }, DispatcherPriority.Background);
+    }
+
+    /// <summary>Progress is read from its end and a result from its start. New progress only moves the view of someone who reads the end.</summary>
+    private void ScrollTaskDetails(bool isNew)
+    {
+        // The new text is not laid out yet, so this is still the place in the old one.
+        var atEnd = TaskScroller.Offset.Y >= TaskScroller.Extent.Height - TaskScroller.Viewport.Height - 24;
+        if (isNew) TaskTranscript.ClearSelection();
+        else if (!atEnd || TaskTranscript.IsSelecting) return;
+        var toEnd = !isNew || _vm.TaskIsRunning;
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (toEnd) TaskScroller.ScrollToEnd();
+            else TaskScroller.ScrollToHome();
         }, DispatcherPriority.Background);
     }
 

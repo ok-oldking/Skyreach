@@ -103,6 +103,8 @@ The agent decides where a task goes and when it starts. LiveAI reports what is p
 | Decision | Reason |
 |---|---|
 | `send_task` requires `summary`, one short line in the user's language. | The task list shows it. The task itself is written in the language of its chat. |
+| A click on a task shows its details in place of the conversation, not a tooltip. | The overlay moves and closes with the mouse, and a result can be long, so it has to stay, scroll and be selectable. |
+| The overlay asks for the text of the open task once a second (`AgentTasks.Read`). | A chat can write many times a second, and only one task is read at a time. The text is never saved. |
 | `send_task` takes `after`, the ID of an unfinished task, only for a next step that the user asked for. LiveAI sends it once, if that task completes. | A report turn cannot start work, so an agreed next step has to be known before. |
 | `send_task` requires `when`: `now` or `queue`. | A busy chat used to queue every task, also a correction that came too late to matter there. |
 | `now` sends nothing to a busy chat and returns the choices. LiveAI looks again right before the handover. | The chat can become busy meanwhile. |

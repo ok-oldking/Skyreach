@@ -510,6 +510,47 @@ public sealed class ClaudeTasksTests : IDisposable
     }
 
     [Fact]
+    public async Task DetailsShowWhatAnOpenChatHasWrittenInThisTurn()
+    {
+        Open("idle");
+        await using var tasks = Tasks();
+        var id = (await Call(tasks, "send_task", new { chat = ChatId, message = "Fix it" })).Text.Split(' ')[1];
+        await Until(() => _delivered.Count == 1);
+        Says("Answer to an earlier question");
+        Open("busy");
+        Deliver();
+        Says("I'll look", "tool_use");
+        Says("Found it", "tool_use");
+        await Until(() => tasks.Read(id) is { Ended: false, Text: "I'll look\n\nFound it" });
+        Says("Fixed it.");
+        Open("idle");
+        await Until(() => tasks.Read(id)!.Ended);
+        Assert.Equal(new AgentTaskContent("Fix it", "Fixed it.", true, true), tasks.Read(id));
+    }
+
+    [Fact]
+    public async Task DetailsShowWhatClaudeWritesInATaskThatLiveAIRuns()
+    {
+        await using var tasks = Tasks();
+        var id = (await Call(tasks, "send_task", new { chat = ChatId, message = "Fix it" })).Text.Split(' ')[1];
+        await Until(() => _runs.Count == 1);
+        var stream = new ClaudeStream(ChatId, () => { }, _ => { }, joins: true);
+        void Row(string text, string? parent = null) => stream.Accept(JsonSerializer.SerializeToElement(new
+        {
+            type = "assistant", session_id = ChatId, parent_tool_use_id = parent, message = new { content = new[] { new { type = "text", text } } }
+        }));
+        Row("I'll look");
+        Row("Only for the chat's agent", "tool-1");
+        Row("Found it");
+        Assert.Equal("I'll look\n\nFound it", stream.Written);
+        _runs[0].Request.More!.Written = stream.Written;
+        Assert.Equal(new AgentTaskContent("Fix it", "I'll look\n\nFound it", false, false), tasks.Read(id));
+        _answer.SetResult("Fixed it.");
+        await Until(() => tasks.Read(id)!.Ended);
+        Assert.Equal("Fixed it.", tasks.Read(id)!.Text);
+    }
+
+    [Fact]
     public void EveryAnswerOfASteeredTaskIsKept()
     {
         var answer = "";
