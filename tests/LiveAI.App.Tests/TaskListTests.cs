@@ -111,18 +111,36 @@ public partial class CompanionOverlayTests
             await Settle();
             Assert.True(double.IsNaN(vm.ReplyHeight));
             Assert.Equal(("a", false, true), (vm.OpenTask?.Id, vm.TasksOpen, details.IsEffectivelyVisible));
-            Assert.True(vm.TaskRequestOpen);
+            var request = window.FindControl<ScrollViewer>("TaskRequestScroller")!;
+            Assert.False(vm.TaskRequestOpen || request.IsEffectivelyVisible);
 
             // Someone who reads the end sees what is new. Someone who scrolled up is left alone.
             string Lines(int count) => string.Join("\n\n", Enumerable.Range(1, count).Select(i => $"Step {i}"));
             content = content with { Text = Lines(60) };
             await Settle(vm);
-            Assert.Equal(("Progress so far", true), (vm.TaskTextLabel, vm.TaskRequestOpen));
+            Assert.Equal(("Progress so far", false), (vm.TaskTextLabel, vm.TaskRequestOpen));
             scroller.ScrollToEnd();
             content = content with { Text = Lines(80) };
             await Settle(vm);
             Assert.Contains("Step 80", Shown());
             Assert.True(AtEnd());
+            // Real clicks on the button and on the title. The end of the text stays in view.
+            async Task Click(string name)
+            {
+                var control = window.FindControl<Control>(name)!;
+                var point = control.TranslatePoint(new Point(12, 12), window)!.Value;
+                window.MouseDown(point, MouseButton.Left);
+                window.MouseUp(point, MouseButton.Left);
+                await Settle();
+            }
+            await Click("TaskRequestButton");
+            Assert.True(request.IsEffectivelyVisible && AtEnd());
+            Assert.Equal("Hide what was asked", vm.TaskRequestTip);
+            // It starts where the title does.
+            Assert.Equal(window.FindControl<Control>("TaskTitle")!.TranslatePoint(default, window)!.Value.X, window.FindControl<Control>("TaskRequestText")!.TranslatePoint(default, window)!.Value.X);
+            await Click("TaskTitle");
+            Assert.False(request.IsEffectivelyVisible);
+            await Click("TaskRequestButton");
             scroller.Offset = new Vector(0, 100);
             content = content with { Text = Lines(100) };
             await Settle(vm);
@@ -135,20 +153,24 @@ public partial class CompanionOverlayTests
             Assert.Equal(("a", "Result", 0d), (vm.OpenTask?.Id, vm.TaskTextLabel, scroller.Offset.Y));
             Assert.StartsWith("Done", vm.OpenTask!.State);
             Assert.StartsWith("Fixed", Shown());
-            var request = window.FindControl<ScrollViewer>("TaskRequestScroller")!;
-            Assert.True(vm.TaskRequestOpen && request.Extent.Height > request.Viewport.Height);
+            // What the user opened stays open.
             vm.ReplyMaxHeight = 400; // The test's screen leaves less than a real one.
             await Settle();
+            Assert.True(vm.TaskRequestOpen && request.Extent.Height > request.Viewport.Height);
             Assert.InRange(window.FindControl<Control>("TaskText")!.TranslatePoint(default, scroller)!.Value.Y, 0, scroller.Viewport.Height - 44);
             Assert.True(scroller.Extent.Height > scroller.Viewport.Height);
             Assert.True(details.Bounds.Height <= vm.ReplyMaxHeight);
 
-            // Folded by hand, it stays folded while the task is open. Opening a task shows it again.
-            vm.TaskRequestOpen = false;
+            // Opening a task folds it again. Without a message there is nothing to show.
             vm.RefreshOpenTask();
-            Assert.False(vm.TaskRequestOpen);
-            vm.ShowTaskCommand.Execute(vm.OpenTask);
             Assert.True(vm.TaskRequestOpen);
+            vm.ShowTaskCommand.Execute(vm.OpenTask);
+            Assert.False(vm.TaskRequestOpen);
+            content = content with { Request = "" };
+            await Settle(vm);
+            Assert.False(window.FindControl<Control>("TaskRequestButton")!.IsEffectivelyVisible);
+            await Click("TaskTitle");
+            Assert.False(vm.TaskRequestOpen);
 
             // It is not taken away while it is read, although such an entry leaves the list after an hour.
             vm.ShowTaskList([Task_("a", AgentTaskStage.Completed, "Fix it", ended: true)], Now.AddHours(2));

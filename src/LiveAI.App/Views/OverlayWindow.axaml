@@ -107,6 +107,18 @@
       <Setter Property="Background" Value="Transparent" />
       <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
     </Style>
+    <Style Selector="Border.taskHead">
+      <Setter Property="Background" Value="#0FFFFFFF" />
+      <Setter Property="CornerRadius" Value="10" />
+      <Setter Property="Padding" Value="6,8" />
+    </Style>
+    <Style Selector="Border.taskHead Button.icon PathIcon">
+      <Setter Property="Width" Value="12" />
+      <Setter Property="Height" Value="12" />
+    </Style>
+    <Style Selector="Button.open PathIcon">
+      <Setter Property="RenderTransform" Value="rotate(180deg)" />
+    </Style>
     <!-- What LiveAI reports by itself is a card over the full width, never a bubble of the user. Its colour tells how the task ended. -->
     <Style Selector="Border.report">
       <Setter Property="Background" Value="#144CC9F0" />
@@ -525,23 +537,31 @@
           </StackPanel>
           <!-- One task in full. It takes the place of the conversation, because a result can be long. -->
           <Grid x:Name="TaskDetails" RowDefinitions="Auto,*" RowSpacing="8" MaxHeight="{Binding ReplyMaxHeight}" IsVisible="{Binding HasOpenTask}">
-            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
-              <Button x:Name="CloseTaskButton" Classes="icon" VerticalAlignment="Top" Command="{Binding CloseTaskCommand}" ToolTip.Tip="{l:Tr 'Back'}">
-                <PathIcon Data="{StaticResource IconChevronDown}" Width="12" Height="12" RenderTransform="rotate(90deg)" />
-              </Button>
-              <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
-                <TextBlock Text="{Binding OpenTask.Summary}" FontWeight="SemiBold" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
-                <StackPanel Orientation="Horizontal" Spacing="6">
-                  <Ellipse Classes="task" Margin="0" VerticalAlignment="Center" Classes.running="{Binding OpenTask.IsRunning}" Classes.needsUser="{Binding OpenTask.NeedsUser}"
-                           Classes.done="{Binding OpenTask.IsDone}" Classes.failed="{Binding OpenTask.HasFailed}" />
-                  <TextBlock Classes="caption" Text="{Binding OpenTask.State}" />
+            <!-- The title and the task itself are one card. The task is folded, because the result comes first. -->
+            <Border Classes="taskHead">
+              <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6" RowDefinitions="Auto,Auto">
+                <Button x:Name="CloseTaskButton" Classes="icon" VerticalAlignment="Top" Command="{Binding CloseTaskCommand}" ToolTip.Tip="{l:Tr 'Back'}">
+                  <PathIcon Data="{StaticResource IconChevronDown}" Width="12" Height="12" RenderTransform="rotate(90deg)" />
+                </Button>
+                <StackPanel Grid.Column="1" x:Name="TaskTitle" Spacing="1" VerticalAlignment="Center" Background="Transparent">
+                  <TextBlock Text="{Binding OpenTask.Summary}" FontWeight="SemiBold" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
+                  <StackPanel Orientation="Horizontal" Spacing="6">
+                    <Ellipse Classes="task" Margin="0" VerticalAlignment="Center" Classes.running="{Binding OpenTask.IsRunning}" Classes.needsUser="{Binding OpenTask.NeedsUser}"
+                             Classes.done="{Binding OpenTask.IsDone}" Classes.failed="{Binding OpenTask.HasFailed}" />
+                    <TextBlock Classes="caption" Text="{Binding OpenTask.State}" />
+                  </StackPanel>
                 </StackPanel>
-              </StackPanel>
-              <Button Grid.Column="2" x:Name="CopyTaskButton" Classes="icon" VerticalAlignment="Top" ToolTip.Tip="{l:Tr 'Copy this text'}"
-                      IsVisible="{Binding TaskMarkdown, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
-                <PathIcon Data="{StaticResource IconCopy}" />
-              </Button>
-            </Grid>
+                <Button Grid.Column="2" x:Name="TaskRequestButton" Classes="icon" Classes.open="{Binding TaskRequestOpen}" VerticalAlignment="Top" Command="{Binding ToggleTaskRequestCommand}"
+                        IsVisible="{Binding HasTaskRequest}" ToolTip.Tip="{Binding TaskRequestTip}" AutomationProperties.Name="{Binding TaskRequestTip}">
+                  <PathIcon Data="{StaticResource IconChevronDown}" />
+                </Button>
+                <!-- A long one scrolls in its own box, so that the result stays in view. -->
+                <ScrollViewer Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" x:Name="TaskRequestScroller" Margin="0,8,0,2" MaxHeight="{Binding TaskRequestMaxHeight}"
+                              HorizontalScrollBarVisibility="Disabled" IsVisible="{Binding ShowTaskRequest}">
+                  <SelectableTextBlock x:Name="TaskRequestText" Text="{Binding TaskRequest}" FontSize="13" LineHeight="20" TextWrapping="Wrap" Margin="0,0,16,0" />
+                </ScrollViewer>
+              </Grid>
+            </Border>
             <ScrollViewer Grid.Row="1" x:Name="TaskScroller" HorizontalScrollBarVisibility="Disabled">
               <c:ChatTranscript x:Name="TaskTranscript" Spacing="8" Margin="4,0,14,4">
                 <SelectableTextBlock Text="{Binding OpenTask.Detail}" FontSize="12" TextWrapping="Wrap" Foreground="{StaticResource WarningBrush}"
@@ -564,13 +584,6 @@
                     </DataTemplate>
                   </ItemsControl.ItemTemplate>
                 </ItemsControl>
-                <Expander Header="{l:Tr 'What was asked'}" IsExpanded="{Binding TaskRequestOpen}" Padding="16,10" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
-                          IsVisible="{Binding TaskRequest, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
-                  <!-- It is open from the start, so a long one scrolls in its own box. Otherwise it would push the result out of view. -->
-                  <ScrollViewer x:Name="TaskRequestScroller" MaxHeight="110" HorizontalScrollBarVisibility="Disabled">
-                    <SelectableTextBlock x:Name="TaskRequestText" Text="{Binding TaskRequest}" FontSize="13" LineHeight="20" TextWrapping="Wrap" Margin="0,0,14,0" />
-                  </ScrollViewer>
-                </Expander>
                 <TextBlock Classes="caption" FontWeight="SemiBold" Margin="0,6,0,0" Text="{Binding TaskTextLabel}" />
                 <c:ReplyView x:Name="TaskText" IsCompact="True" Html="{Binding TaskHtml}" Text="{Binding TaskPlainText}" />
               </c:ChatTranscript>

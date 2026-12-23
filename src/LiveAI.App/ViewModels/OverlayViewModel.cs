@@ -231,7 +231,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     // (header, whole conversation and composer).
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsSmallView), nameof(ShowComposer), nameof(FitsText))] private bool _isExpanded;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsSmallView), nameof(FitsText))] private bool _isContentVisible = true;
-    [ObservableProperty] private double _replyMaxHeight = 520;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(TaskRequestMaxHeight))] private double _replyMaxHeight = 520;
     /// <summary>The full view's conversation height chosen with the top edge; NaN fits the content.</summary>
     [ObservableProperty] private double _replyHeight = double.NaN;
 

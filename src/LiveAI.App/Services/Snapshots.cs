@@ -200,13 +200,23 @@ public static class Snapshots
         vm.ReplyMaxHeight = 520;
         await Settle();
         save("done");
+        vm.TaskRequestOpen = true;
+        await Settle();
+        save("request");
+        vm.ReadTask = _ => new(string.Join("\n\n", Enumerable.Repeat(request, 4)), result, true, true);
+        vm.RefreshOpenTask();
+        await Settle();
+        save("request-long");
+        vm.TaskRequestOpen = false;
         // The same task when it went on after an interruption.
         vm.ReadTask = _ => new(chinese ? "请继续刚才中断的任务。" : "Please go on with the interrupted task.", result, true, true)
         {
             Earlier = [new(request, steps, "LiveAI was closed before this task finished. Its chat shows how far it got.")]
         };
         vm.ShowTaskList([new("2b", "codex", "Codex", "", "", "website", chinese ? "修复登录页报错" : "Fix the login page", AgentTaskStage.Completed, "", "", "", now.AddMinutes(-12), now, false, false, false, []) { Continues = ["2"] }], now);
+        vm.TaskRequestOpen = true;
         await Settle();
+        save("request-short");
         foreach (var part in overlay.FindControl<Control>("TaskEarlier")!.GetVisualDescendants().OfType<Expander>()) part.IsExpanded = true;
         vm.ReplyMaxHeight = 900;
         await Settle();

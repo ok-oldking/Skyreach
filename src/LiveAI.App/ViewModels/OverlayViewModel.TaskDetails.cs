@@ -16,8 +16,14 @@ public sealed partial class OverlayViewModel
     public bool HasOpenTask => OpenTask != null;
     /// <summary>The overlay does not become small for a task that has written little, and then grow with it.</summary>
     public double ConversationMinHeight => HasOpenTask ? 200 : 0;
-    [ObservableProperty] private string _taskRequest = "";
-    [ObservableProperty] private bool _taskRequestOpen;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasTaskRequest), nameof(ShowTaskRequest))] private string _taskRequest = "";
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowTaskRequest), nameof(TaskRequestTip))] private bool _taskRequestOpen;
+    /// <summary>After a restart LiveAI may not have read it again yet.</summary>
+    public bool HasTaskRequest => TaskRequest.Length > 0;
+    public bool ShowTaskRequest => HasTaskRequest && TaskRequestOpen;
+    public string TaskRequestTip => TaskRequestOpen ? T("Hide what was asked") : T("Show what was asked");
+    /// <summary>The result below keeps more than half of the room.</summary>
+    public double TaskRequestMaxHeight => Math.Clamp(ReplyMaxHeight * 0.4, 60, 240);
     /// <summary>What the text below it is, or why there is none.</summary>
     [ObservableProperty] private string _taskTextLabel = "";
     [ObservableProperty] private string _taskMarkdown = "";
@@ -64,6 +70,12 @@ public sealed partial class OverlayViewModel
     }
 
     [RelayCommand]
+    private void ToggleTaskRequest()
+    {
+        if (HasTaskRequest) TaskRequestOpen = !TaskRequestOpen;
+    }
+
+    [RelayCommand]
     private void CloseTask()
     {
         // Back to where it was opened: the list, or the report in the conversation.
@@ -86,8 +98,8 @@ public sealed partial class OverlayViewModel
                     text.Length > 0 ? T("Progress before it ended") : T("It ended without writing anything."), text, html);
             }).ToList();
         }
-        // Someone who folds it to read the result does not get it back until they open a task again.
-        if (opened) TaskRequestOpen = true;
+        // Folded each time a task is opened. After that it stays as the user leaves it, also when the task completes.
+        if (opened) TaskRequestOpen = false;
         TaskTextLabel = content switch
         {
             { Text.Length: 0, Ended: false } => T("Nothing written yet. New progress appears here."),

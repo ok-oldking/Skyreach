@@ -366,8 +366,8 @@ not taken effect. An amber dot on the pet means that a task needs you.
 The dot on the line itself is green when every task has finished and red when one has failed.
 
 Click an entry to read the task in full, in place of the conversation. While it runs, you see what the other chat has written so far, and new text
-appears within about a second. When it completes, the same view changes to the whole result, from its first line. You can scroll, select and copy it, and **What was asked** above it holds the message that was sent.
-It is open when you open a task, and a long message scrolls in its own box. Click its title to fold it.
+appears within about a second. When it completes, the same view changes to the whole result, from its first line. You can scroll, select and copy it.
+The message that was sent is folded under the title. Click the title or the arrow beside it to show or hide it. A long message scrolls in its own box.
 The arrow or **Esc** goes back to the list, and a new question goes back to the conversation. LiveAI shows the messages of the other chat, not its commands or thinking.
 Once a finished task is no longer in the list, its card in the conversation still opens the result, also after a restart. A very long result is then cut; the
 rest is in the chat itself.

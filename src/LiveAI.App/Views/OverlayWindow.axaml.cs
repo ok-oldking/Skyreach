@@ -80,12 +80,12 @@ public partial class OverlayWindow : Window
             e.Handled = true;
             vm.CloseTaskCommand.Execute(null);
         };
-        CopyTaskButton.Click += async (_, _) =>
+        TaskTitle.Tapped += (_, _) => vm.ToggleTaskRequestCommand.Execute(null);
+        vm.PropertyChanged += (_, e) =>
         {
-            if (Clipboard is not { } clipboard) return;
-            await clipboard.SetTextAsync(vm.TaskMarkdown);
-            ToolTip.SetTip(CopyTaskButton, T("Copied"));
-            DispatcherTimer.RunOnce(() => ToolTip.SetTip(CopyTaskButton, T("Copy this text")), TimeSpan.FromSeconds(1.5));
+            // The text below gets less room. Someone who follows its end goes on seeing it.
+            if (e.PropertyName == nameof(OverlayViewModel.TaskRequestOpen) && vm.TaskIsRunning && TaskTextAtEnd)
+                Dispatcher.UIThread.Post(TaskScroller.ScrollToEnd, DispatcherPriority.Background);
         };
         vm.AutoHideRequested += ScheduleAutoHide;
         AddHandler(Controls.ReplyView.LinkClickedEvent, (_, e) => _host.Platform.Desktop.OpenUrl(e.Url));
@@ -523,11 +523,13 @@ public partial class OverlayWindow : Window
         }, DispatcherPriority.Background);
     }
 
+    private bool TaskTextAtEnd => TaskScroller.Offset.Y >= TaskScroller.Extent.Height - TaskScroller.Viewport.Height - 24;
+
     /// <summary>Progress is read from its end and a result from its start. New progress only moves the view of someone who reads the end.</summary>
     private void ScrollTaskDetails(bool isNew)
     {
         // The new text is not laid out yet, so this is still the place in the old one.
-        var atEnd = TaskScroller.Offset.Y >= TaskScroller.Extent.Height - TaskScroller.Viewport.Height - 24;
+        var atEnd = TaskTextAtEnd;
         if (isNew) TaskTranscript.ClearSelection();
         else if (!atEnd || TaskTranscript.IsSelecting) return;
         var toEnd = !isNew || _vm.TaskIsRunning;
