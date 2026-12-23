@@ -334,6 +334,8 @@ public sealed class ClaudeTasksTests : IDisposable
         Assert.DoesNotContain("修复测试", newChat ? "" : arguments);
         Assert.Contains("--permission-prompts none", arguments);
         Assert.Contains(newChat ? "--session-id" : $"--resume {ChatId}", arguments);
+        // A continued chat would otherwise stay on the model it was saved with.
+        Assert.Contains("--model claude-opus-5-6", arguments);
         if (!newChat) Assert.Contains("--permission-mode acceptEdits", arguments);
         _answer.SetResult("All tests pass.");
         var report = await ReportAsync(tasks);

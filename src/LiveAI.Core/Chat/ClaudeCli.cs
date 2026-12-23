@@ -62,12 +62,18 @@ internal static class ClaudeCli
         return info;
     }
 
+    /// <summary>
+    /// The model for every task that LiveAI runs. Without it, a continued chat stays on the model it was saved with. An account that
+    /// cannot use this one gets Claude Code's error, not another model.
+    /// </summary>
+    internal const string WorkModel = "claude-opus-5-6";
+
     /// <summary>Do a task with the chat's own tools, settings and permissions. Whatever would need approval is refused.</summary>
     internal static ProcessStartInfo WorkCommand(string exe, string folder, string id, string mode, string? newTitle, bool allowAll = false)
     {
         var info = Hidden(exe, folder);
         foreach (var argument in (string[])["-p", "--no-chrome", "--input-format", "stream-json", "--output-format", "stream-json",
-            "--verbose", "--replay-user-messages", "--permission-prompts", "none", newTitle == null ? "--resume" : "--session-id", id])
+            "--verbose", "--replay-user-messages", "--model", WorkModel, "--permission-prompts", "none", newTitle == null ? "--resume" : "--session-id", id])
             info.ArgumentList.Add(argument);
         // Nobody watches this turn, so it keeps the checks that the user turned off for turns they do watch.
         mode = allowAll ? "bypassPermissions" : mode switch { "bypassPermissions" => "auto", "default" => "manual", _ => mode };
