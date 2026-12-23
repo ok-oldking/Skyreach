@@ -86,13 +86,13 @@ public class PromptTests
             var root = Path.Combine(folder.FullName, "A B #默认", "LiveAI");
             var file = Path.Combine(root, "AGENTS.md");
             var store = new SettingsStore(path);
-            var first = new CodexWorkspace(store) { Folder = root };
+            var first = new CodexWorkspace(store, root);
             store.Settings.Prompt = "First instruction";
             first.SyncPrompt();
             store.SaveNow();
             Assert.Contains("First instruction", File.ReadAllText(file));
             var loaded = new SettingsStore(path);
-            var second = new CodexWorkspace(loaded) { Folder = root };
+            var second = new CodexWorkspace(loaded, root);
             second.SyncPrompt();
             loaded.Settings.Prompt = "Second instruction";
             second.SyncPrompt();

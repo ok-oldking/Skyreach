@@ -131,7 +131,7 @@ public sealed class PreferenceTests : IDisposable
     [Fact]
     public void PersistOnlyKnownIdsAndSyncForgetClearAndUndoToTheSameWorkspace()
     {
-        var workspace = new CodexWorkspace(_store) { Folder = _folder.FullName };
+        var workspace = new CodexWorkspace(_store, _folder.FullName);
         _learner.Changed += workspace.SyncPrompt;
         _learner.Observe(OtherChat, "Always use bullet points and cite sources. synthetic-private-marker");
         _learner.Observe(OtherChat, "Shorter.");

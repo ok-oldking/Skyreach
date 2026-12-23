@@ -9,6 +9,51 @@ namespace LiveAI.Tests;
 public class PresentationTests
 {
     [Fact]
+    public async Task AProcessThatNamesNoChatCallsWithItsOwnKeyUntilItsTurnEnds()
+    {
+        await using var host = new CodexMcpHost(null, presentation: true, Timeout.InfiniteTimeSpan);
+        await host.StartAsync();
+        async Task<(int Status, string Text)> Call(string key, object? meta = null)
+        {
+            using var client = new HttpClient(new HttpClientHandler { UseProxy = false });
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", key);
+            using var response = await client.PostAsJsonAsync(host.Url, new
+            {
+                jsonrpc = "2.0", id = 5, method = "tools/call", @params = new { name = "speak", arguments = new { text = "Hello." }, _meta = meta ?? new { } }
+            });
+            if (!response.IsSuccessStatusCode) return ((int)response.StatusCode, "");
+            return (200, (await response.Content.ReadFromJsonAsync<JsonElement>()).Prop("result").Items("content").First().Str("text"));
+        }
+        string Start()
+        {
+            var process = new ProcessStartInfo();
+            host.BindProcess(process);
+            return process.Environment["LIVEAI_MCP_KEY"]!;
+        }
+
+        var shared = new ProcessStartInfo();
+        host.ConfigureProcess(shared);
+        var first = Start();
+        Assert.Equal((200, CodexPresentation.Accepted), await Call(first));
+        // The key of the connection opens nothing by itself, also not with a name that fits.
+        Assert.NotEqual(CodexPresentation.Accepted, (await Call(shared.Environment["LIVEAI_MCP_KEY"]!)).Text);
+        var second = Start();
+        Assert.NotEqual(first, second);
+        Assert.Equal(401, (await Call(first)).Status);
+        Assert.Equal((200, CodexPresentation.Accepted), await Call(second));
+        host.Bind(null);
+        Assert.Equal(401, (await Call(second)).Status);
+
+        // The key is only named on the command line. The process finds it in its environment.
+        var config = JsonSerializer.Deserialize<JsonElement>(host.ClaudeConfig()).Prop("mcpServers").Prop("liveai");
+        Assert.Equal((host.Url, "Bearer ${LIVEAI_MCP_KEY}"), (config.Str("url"), config.Prop("headers").Str("Authorization")));
+        var instructions = host.Instructions("Be brief.", "Claude Code");
+        Assert.StartsWith("Be brief.", instructions);
+        Assert.DoesNotContain("Codex", instructions);
+        Assert.Contains("Codex", host.Instructions(null));
+    }
+
+    [Fact]
     public async Task AutomaticEndpointAcceptsOnlyOutputForTheBoundThread()
     {
         await using var host = new CodexMcpHost(null, presentation: true);

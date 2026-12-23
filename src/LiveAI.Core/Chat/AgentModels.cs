@@ -39,6 +39,18 @@ public sealed partial record AgentModels(IReadOnlyList<AgentModel> Models, IRead
     private static List<string> Common(IEnumerable<IReadOnlyList<string>> all) =>
         all.Where(e => e.Count > 0).Aggregate((List<string>?)null, (kept, next) => kept == null ? [.. next] : kept.Where(next.Contains).ToList()) ?? [];
 
+    /// <summary>The rows of the picker for the main chat: the agent's own choice, the tiers and each model.</summary>
+    internal List<ModelOption> Options(ModelChoice choice)
+    {
+        static ModelOption Option(string id, AgentModel? model) => new(id, model?.Name ?? "",
+            ThinkingLevels: model is { Efforts.Count: > 0 } ? [new("", ""), .. model.Efforts.Select(e => new ThinkingOption(e, ""))] : null, Available: model != null);
+        var options = new List<ModelOption> { new("", "") };
+        options.AddRange(TierNames.Select(t => Option(OfTier(t), Tiers.GetValueOrDefault(t))));
+        options.AddRange(Models.Select(m => Option(m.Id, m)));
+        if (options.All(o => o.Id != choice.Model)) options.Add(new(choice.Model, choice.Model, Available: false));
+        return options;
+    }
+
     /// <summary>What a task gets. Throws when the choice does not work now. Nothing else is ever used in its place.</summary>
     internal ModelRun Resolve(ModelChoice choice, string app)
     {

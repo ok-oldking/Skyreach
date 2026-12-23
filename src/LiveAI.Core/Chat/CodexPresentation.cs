@@ -122,8 +122,14 @@ public sealed class CodexPresentation(Action<ChatMessage> display, Action<string
 
     public void Receive(JsonElement item)
     {
-        if (_finished || Read(item) is not { } text || !_seen.Add(item.Str("id"))) return;
-        switch (item.Str("tool"))
+        if (Read(item) is { } text) Accept(item.Str("id"), item.Str("tool"), text);
+    }
+
+    /// <summary>Show what LiveAI acknowledged. <paramref name="text"/> comes from <see cref="Text"/>, and a call counts only once.</summary>
+    internal void Accept(string callId, string tool, string text)
+    {
+        if (_finished || !_seen.Add(callId)) return;
+        switch (tool)
         {
             case "show_transcript":
                 transcript?.Invoke(text);
@@ -132,7 +138,7 @@ public sealed class CodexPresentation(Action<ChatMessage> display, Action<string
                 progress(text);
                 break;
             case "start_proactive" or "stop_proactive" or NotesTool:
-                proactive?.Invoke(item.Str("tool"), text);
+                proactive?.Invoke(tool, text);
                 break;
             case IgnoreTool:
                 ignored?.Invoke();
