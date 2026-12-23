@@ -27,7 +27,6 @@ public partial class CompanionOverlayTests
         public string? OpeningPrompt { get; set; }
         public string RestoreChat { get; set; } = "";
         public string DisplayName(string providerId) => "Plain";
-        public Capability Capabilities(string providerId) => Capability.None;
         public void Start() { }
         public void RequestReconnect() { }
         public void OpenChat(string providerId) => ChatOpened?.Invoke("new-chat");

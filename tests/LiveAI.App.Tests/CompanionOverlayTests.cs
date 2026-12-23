@@ -42,7 +42,7 @@ public partial class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) 
         }
 
         public CaptureSource? Shot;
-        public byte[] CaptureWebp(CaptureSource source, bool includeCursor)
+        public byte[] CaptureSnapshot(CaptureSource source, bool includeCursor)
         {
             Shot = source;
             return [1, 2, 3];

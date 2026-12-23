@@ -489,7 +489,6 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
     public event Action<bool, string>? ModelSelected;
 
     public string DisplayName(string providerId) => "Codex";
-    public Capability Capabilities(string providerId) => Capability.ImageUpload;
 
     public void Start()
     {

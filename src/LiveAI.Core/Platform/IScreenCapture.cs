@@ -24,11 +24,8 @@ public interface IScreenCapture
     /// <summary>Displays first, then visible top-level windows other than <paramref name="excluded"/>.</summary>
     IReadOnlyList<CaptureSource> ListSources(IReadOnlySet<nint> excluded);
 
-    /// <summary>Capture as lossless WebP, scaled so the long edge is at most 1920 px.</summary>
-    byte[] CaptureWebp(CaptureSource source, bool includeCursor);
-
-    /// <summary>A smaller, lossy picture for the many that Auto keeps while the user speaks.</summary>
-    byte[] CaptureSnapshot(CaptureSource source, bool includeCursor) => CaptureWebp(source, includeCursor);
+    /// <summary>Capture as lossy WebP, scaled so the long edge is at most 1920 px. Small, because many are kept while the user speaks.</summary>
+    byte[] CaptureSnapshot(CaptureSource source, bool includeCursor);
 
     /// <summary>The window in front right now, as a capture source, if it is capturable.</summary>
     CaptureSource? ForegroundSource(IReadOnlySet<nint> excluded);

@@ -23,11 +23,9 @@ public enum DictationPhase { Idle, Starting, Listening, Finishing, Cancelling }
 public sealed partial class OverlayViewModel : ObservableObject
 {
     private const int MinVoiceSendCharacters = 2;
-    private static readonly TimeSpan AddedScreenshotLifetime = TimeSpan.FromSeconds(60);
     private static readonly TimeSpan ShortHold = TimeSpan.FromMilliseconds(500);
 
     private readonly AppHost _host;
-    private readonly DispatcherTimer _addedScreenshotTimer;
     private readonly DispatcherTimer _desktopTimer;
 
     // Dictation
@@ -60,9 +58,6 @@ public sealed partial class OverlayViewModel : ObservableObject
     [ObservableProperty] [NotifyCanExecuteChangedFor(nameof(SendCommand))]
     private ChatRequest? _followUp;
 
-    // Screenshots the user added with the add-screenshot shortcut.
-    private string? _addedScreenshotTabId;
-    private readonly List<byte[]> _addedPictures = [];
 
     // Elevation warning
     private nint _elevatedWindow;
@@ -77,8 +72,6 @@ public sealed partial class OverlayViewModel : ObservableObject
         IdleTime = host.Platform.Desktop.IdleTime;
         Snapshots = new SpeechSnapshots(new AutoCamera(this));
         if (host.Chat is IToolChat tools) tools.Snapshots = Snapshots;
-        _addedScreenshotTimer = new DispatcherTimer { Interval = AddedScreenshotLifetime };
-        _addedScreenshotTimer.Tick += (_, _) => ExpireAddedScreenshots();
         _desktopTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _desktopTimer.Tick += (_, _) =>
         {
@@ -159,8 +152,6 @@ public sealed partial class OverlayViewModel : ObservableObject
     private CancellationTokenSource? _captions;
     /// <summary>The screenshots sent with <see cref="Prompt"/>, as data URLs.</summary>
     [ObservableProperty] private IReadOnlyList<string> _promptPictures = [];
-    /// <summary>The screenshots added with the shortcut and not sent yet, as data URLs.</summary>
-    [ObservableProperty] private IReadOnlyList<string> _pendingPictures = [];
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(Caption), nameof(HasReplyText))] private string _replyText = "";
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(Caption), nameof(HasReplyText))] private string _spokenText = "";
     [ObservableProperty] private string _chatNotice = "";
@@ -223,7 +214,6 @@ public sealed partial class OverlayViewModel : ObservableObject
     [ObservableProperty] [NotifyCanExecuteChangedFor(nameof(SendCommand))]
     [NotifyPropertyChangedFor(nameof(IsListening), nameof(IsDictating), nameof(ShowStop), nameof(ComposerHint), nameof(ShowComposer), nameof(FitsText), nameof(Activity), nameof(ShowFreeMicStatus))]
     private DictationPhase _dictation;
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasAttachments), nameof(AttachmentLabel))] private int _attachedCount;
     [ObservableProperty] private string _modelLabel = "";
     [ObservableProperty] private string _conversationTitle = "";
     [ObservableProperty] private ModelPickerState _modelState = ModelPickerState.Empty;
@@ -260,8 +250,6 @@ public sealed partial class OverlayViewModel : ObservableObject
     public bool ShowStop => IsBusy && !IsDictating && !HasRecording && string.IsNullOrWhiteSpace(ComposerText);
     public bool IsListening => Dictation == DictationPhase.Listening;
     public bool IsDictating => Dictation != DictationPhase.Idle;
-    public bool HasAttachments => AttachedCount > 0;
-    public string AttachmentLabel => AttachedCount == 1 ? T("1 screenshot") : T("{0} screenshots", AttachedCount);
     public bool HasConversation => Prompt.Length > 0 || ReplyText.Length > 0 || History.Count > 0;
     /// <summary>The latest prompt shows as a bubble above its reply, like the earlier ones.</summary>
     public bool ShowPromptBubble => Prompt.Length > 0 && !PromptIsReport;
@@ -317,7 +305,6 @@ public sealed partial class OverlayViewModel : ObservableObject
         OnPropertyChanged(nameof(AutoScreenshotsTip));
         OnPropertyChanged(nameof(ComposerHint));
         OnPropertyChanged(nameof(ConnectionLabel));
-        OnPropertyChanged(nameof(AttachmentLabel));
         OnPropertyChanged(nameof(FreeMicTip));
         if (HasTasks) RefreshTasks();
     }
@@ -517,7 +504,6 @@ public sealed partial class OverlayViewModel : ObservableObject
         if (session is null)
         {
             StopPlayback(announce: false);
-            ForgetAddedScreenshots();
             ClearConversation();
             ModelState = ModelPickerState.Empty;
             ConversationTitle = T("New conversation");
@@ -685,30 +671,6 @@ public sealed partial class OverlayViewModel : ObservableObject
 
     /// <summary>Native handles of LiveAI's own windows, set by the views.</summary>
     public Func<IReadOnlySet<nint>> OwnWindows { get; set; } = () => new HashSet<nint>();
-
-    private bool SelectedChatAccepts(Capability capability) =>
-        Session is { } tab && _host.Chat.Capabilities(tab.ProviderId).HasFlag(capability);
-
-    /// <summary>
-    /// Capture without LiveAI's own windows in the picture. They are hidden from capture only
-    /// for this moment, so other tools (screenshots, recording, screen sharing) still see them.
-    /// </summary>
-    private async Task<byte[]?> CaptureAsync(CaptureSource source)
-    {
-        var cursor = Settings.CaptureCursor;
-        var own = OwnWindows();
-        foreach (var window in own) _host.Platform.Desktop.ExcludeFromCapture(window, true);
-        try
-        {
-            // The compositor applies the exclusion on its next frame.
-            await Task.Delay(50);
-            return await Task.Run(() => _host.Platform.Capture.CaptureWebp(source, cursor));
-        }
-        finally
-        {
-            foreach (var window in own) _host.Platform.Desktop.ExcludeFromCapture(window, false);
-        }
-    }
 
     // ------------------------------------------------------------------
     // Hotkeys
@@ -921,49 +883,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         _dictationUtterance = null;
     }
 
-    // ------------------------------------------------------------------
-    // Waiting pictures: those of a message that could not be sent, shown above the message box until the next one.
-
     private static string DataUrl(byte[] webp) => "data:image/webp;base64," + Convert.ToBase64String(webp);
-
-    private bool HasAddedScreenshots(string tabId) => AttachedCount > 0 && _addedScreenshotTabId == tabId;
-
-    private void ExpireAddedScreenshots()
-    {
-        if (IsDictating) return; // Check again on the next tick.
-        _addedScreenshotTimer.Stop();
-        if (_addedScreenshotTabId is null || AttachedCount == 0) return;
-        Log.Info($"Clearing {AttachedCount} expired added screenshots");
-        ForgetAddedScreenshots();
-        SetStatus(T("Added screenshots expired"));
-    }
-
-    [RelayCommand]
-    private void ClearAttachments()
-    {
-        ForgetAddedScreenshots();
-        if (!StatusIsError) SetStatus("");
-    }
-
-    /// <summary>Remove one waiting screenshot, by its place among <see cref="PendingPictures"/>.</summary>
-    [RelayCommand]
-    private void RemovePendingPicture(int index)
-    {
-        if (_addedScreenshotTabId is not { } tabId || index < 0 || index >= _addedPictures.Count) return;
-        if (_addedPictures.Count == 1) { ClearAttachments(); return; }
-        _addedPictures.RemoveAt(index);
-        AttachedCount = _addedPictures.Count;
-        PendingPictures = _addedPictures.Select(DataUrl).ToList();
-    }
-
-    private void ForgetAddedScreenshots()
-    {
-        _addedScreenshotTabId = null;
-        AttachedCount = 0;
-        _addedPictures.Clear();
-        PendingPictures = [];
-        _addedScreenshotTimer.Stop();
-    }
 
     // ------------------------------------------------------------------
     // Sending and replies
@@ -978,26 +898,17 @@ public sealed partial class OverlayViewModel : ObservableObject
     private bool CanSend() => Session is not null && FollowUp == null && !IsDictating
         && (HasRecording || !string.IsNullOrWhiteSpace(ComposerText));
 
-    private async Task SendAsync(string text, bool fromDictation, byte[]? takenScreenshot = null, byte[]? audio = null,
+    private async Task SendAsync(string text, bool fromDictation, byte[]? audio = null,
         bool freeMic = false, bool keepDraft = false, string? heard = null, string? snapshots = null)
     {
         text = text.Trim();
         if (Session is not { } tab) { ShowError("Wait for the chat to be ready"); return; }
         if (text.Length == 0 && audio == null) return;
 
-        byte[]? screenshot = takenScreenshot;
-        var withAdded = HasAddedScreenshots(tab.Id);
-        // An empty picture means that this message must not take one.
-        if (screenshot is { Length: 0 }) screenshot = null;
-
         if (Session != tab || FollowUp != null) return;
-        Log.Info($"Send requested tab={tab.Id} characters={text.Length} screenshot={screenshot is not null}");
-        var pictures = new List<byte[]>();
-        if (withAdded) pictures.AddRange(_addedPictures);
-        if (screenshot is not null) pictures.Add(screenshot);
+        Log.Info($"Send requested tab={tab.Id} characters={text.Length}");
         if (audio != null && !_host.UsesDirectAudio) return;
-        var request = new ChatRequest(tab.Id, text, pictures, audio, freeMic) { Heard = heard, Snapshots = snapshots };
-        ForgetAddedScreenshots();
+        var request = new ChatRequest(tab.Id, text, [], audio, freeMic) { Heard = heard, Snapshots = snapshots };
         if (!fromDictation) PendingAudio = null;
         if (!keepDraft && (!fromDictation || audio == null)) ComposerText = "";
         // Speech does not cut off a reply. What is left of it is read before the next one.
@@ -1216,12 +1127,6 @@ public sealed partial class OverlayViewModel : ObservableObject
         if (_host.UsesDirectAudio) PendingAudio ??= pending.OggOpus;
         // The user may have typed something else meanwhile.
         if (pending.Text.Length > 0 && pending.Text != ComposerText) ComposerText = (ComposerText + " " + pending.Text).Trim();
-        if (pending.Pictures.Count == 0 || HasAddedScreenshots(pending.SessionId)) return;
-        _addedScreenshotTabId = pending.SessionId;
-        _addedPictures.AddRange(pending.Pictures);
-        AttachedCount = _addedPictures.Count;
-        PendingPictures = _addedPictures.Select(DataUrl).ToList();
-        _addedScreenshotTimer.Start();
     }
 
     private void InterruptReply()
@@ -1313,7 +1218,6 @@ public sealed partial class OverlayViewModel : ObservableObject
             + "<pre data-language=\"text\"><code>Phase 2 loop: sweep → slam → 3s opening</code></pre>";
         Links.Add(new ReplyLink("Boss guide", "https://example.com/guide"));
         Links.Add(new ReplyLink("Frost Resin", "https://example.com/frost-resin"));
-        AttachedCount = 1;
         IsReading = true;
         ReadingProgress = 0.42;
         SetStatus(T("Reply complete"));

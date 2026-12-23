@@ -1,12 +1,5 @@
 namespace LiveAI.Core.Chat;
 
-[Flags]
-public enum Capability
-{
-    None = 0,
-    ImageUpload = 1,
-}
-
 public sealed record ThinkingOption(string Id, string Label, string Description = "");
 
 public sealed record ModelOption(

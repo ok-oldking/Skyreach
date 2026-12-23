@@ -59,7 +59,6 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelPicker
     public event Action<string, IReadOnlyList<RecentChat>, string>? RecentChatsLoaded;
 
     public string DisplayName(string providerId) => "Claude Code";
-    public Capability Capabilities(string providerId) => Capability.ImageUpload;
     public void Start()
     {
         _worker ??= Task.Run(RunAsync);

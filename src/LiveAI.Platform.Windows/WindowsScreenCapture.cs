@@ -70,14 +70,10 @@ public sealed class WindowsScreenCapture : IScreenCapture, IWindowCapture
         return displays;
     }
 
-    public byte[] CaptureWebp(CaptureSource source, bool includeCursor) => Capture(source, includeCursor, 100);
+    private const int SnapshotQuality = 80;
 
     /// <summary>Lossy, which is several times smaller and faster to encode.</summary>
-    public byte[] CaptureSnapshot(CaptureSource source, bool includeCursor) => Capture(source, includeCursor, SnapshotQuality);
-
-    internal const int SnapshotQuality = 80;
-
-    private static byte[] Capture(CaptureSource source, bool includeCursor, int quality)
+    public byte[] CaptureSnapshot(CaptureSource source, bool includeCursor)
     {
         using var bitmap = source.Kind switch
         {
@@ -85,7 +81,7 @@ public sealed class WindowsScreenCapture : IScreenCapture, IWindowCapture
             _ => CaptureWindow(source, includeCursor),
         };
         using var scaled = Scale(bitmap);
-        using var data = scaled.Encode(SKEncodedImageFormat.Webp, quality)
+        using var data = scaled.Encode(SKEncodedImageFormat.Webp, SnapshotQuality)
             ?? throw new InvalidOperationException("The screenshot could not be encoded");
         return data.ToArray();
     }

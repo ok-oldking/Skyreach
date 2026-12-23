@@ -169,20 +169,6 @@ public sealed class AppUpdateService : IDisposable
         };
     }
 
-    /// <summary>
-    /// Checks a CDK the user just typed by asking the mirror with it. Returns the update it offers, or null
-    /// when LiveAI is current; throws with a message to show when the mirror rejects the CDK.
-    /// </summary>
-    public async Task<AppUpdate?> CheckMirrorCdkAsync(string? cdk, string? currentVersion = null, CancellationToken token = default)
-    {
-        if (_mirror is null) throw new InvalidOperationException("No mirror source is configured.");
-        if (string.IsNullOrWhiteSpace(cdk)) throw new InvalidOperationException(T("No Mirror酱 CDK set. Enter one in Settings."));
-
-        var (answered, update) = await CheckMirrorAsync(currentVersion ?? CurrentVersion, cdk.Trim(), token).ConfigureAwait(false);
-        if (!answered) throw new InvalidOperationException(T("Mirror酱 sent no download link. Check that the CDK is valid for LiveAI."));
-        return update;
-    }
-
     /// <summary>Answered is false when the mirror knows a newer version but sent no link to it.</summary>
     private async Task<(bool Answered, AppUpdate? Update)> CheckMirrorAsync(string currentVersion, string? cdk, CancellationToken token)
     {

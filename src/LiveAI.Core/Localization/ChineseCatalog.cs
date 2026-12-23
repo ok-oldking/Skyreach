@@ -6,7 +6,6 @@ public static class ChineseCatalog
     public static readonly IReadOnlyDictionary<string, string> Strings = new Dictionary<string, string>
     {
         // Local providers
-        ["Reopen the last local chat at launch."] = "启动时重新打开上次的本地对话。",
 
         ["Claude Code is busy in this chat. Wait for the reply to finish."] = "Claude Code 正在此对话中回复，请等待回复完成。",
         ["The Claude Code project folder is unavailable."] = "无法访问 Claude Code 项目文件夹。",
@@ -158,7 +157,6 @@ public static class ChineseCatalog
         ["not for LiveAI or unclear"] = "不是对 LiveAI 说的，或听不清",
         ["speaker audio"] = "扬声器的声音",
         ["speech recognition failed"] = "语音识别失败",
-        ["{0} is not available"] = "{0} 不可用",
 
         // Watching a window
         ["Ask by voice or text to have LiveAI watch the window you are in, and it offers short hints. Changed views of that window go to Codex, for up to one hour."] = "用语音或文字让 LiveAI 观察你正在使用的窗口，它会给出简短提示。窗口画面变化时会发送给 Codex，最长一小时。",
@@ -244,7 +242,6 @@ public static class ChineseCatalog
         ["Copy code"] = "复制代码",
         ["Wrap code"] = "代码自动换行",
         ["Copied"] = "已复制",
-        ["Remove this screenshot"] = "移除这张截图",
         ["Picture"] = "图片",
         ["The picture could not be shown"] = "无法显示这张图片",
         ["Previous picture"] = "上一张",
@@ -257,13 +254,9 @@ public static class ChineseCatalog
         ["Hide to tray"] = "隐藏到托盘",
         ["Ask about what is on your screen"] = "询问屏幕上的内容",
         ["Hold"] = "按住",
-        ["adds one for later."] = "先添加一张截图稍后发送。",
-        ["Remove the added screenshots"] = "移除已添加的截图",
         ["Dictate (click again to stop)"] = "语音输入（再次点击结束）",
         ["Send"] = "发送",
         ["Stop the reply"] = "停止回复",
-        ["1 screenshot"] = "1 张截图",
-        ["{0} screenshots"] = "{0} 张截图",
         ["Connected"] = "已连接",
         ["Not connected"] = "未连接",
         ["Starting the microphone…"] = "正在启动麦克风…",
@@ -290,16 +283,10 @@ public static class ChineseCatalog
             "“{0}”以管理员身份运行，LiveAI 无法接收在其中按下的快捷键。请同样以管理员身份运行 LiveAI。",
         ["Wait for the chat to be ready"] = "请等待对话准备就绪",
 
-        ["Starting a new chat…"] = "正在开始新对话…",
-        ["Could not open the chat. Try New chat again."] = "无法打开对话，请再次点击“新对话”。",
-        ["The chat tab was closed"] = "对话标签页已关闭",
         ["Dictation cancelled"] = "已取消语音输入",
-        ["Dictation copied"] = "语音已转为文字",
         ["Dictation was too short; cancelling…"] = "按住时间太短，正在取消…",
-        ["Finishing dictation…"] = "正在结束语音输入…",
         ["Voice input must contain at least 2 characters to send"] = "语音内容至少需要 2 个字才会发送",
         ["Nothing was heard"] = "没有听到声音",
-        ["Added screenshots expired"] = "已添加的截图已过期",
         ["Sending…"] = "正在发送…",
         ["Waiting for the reply…"] = "等待回复…",
         ["Reply stopped"] = "已停止回复",
@@ -308,9 +295,6 @@ public static class ChineseCatalog
         ["Recent chats"] = "最近对话",
         ["Loading recent chats…"] = "正在加载最近对话…",
         ["No recent chats"] = "暂无最近对话",
-        ["Could not load recent chats"] = "无法加载最近对话",
-        ["Loading conversation…"] = "正在加载对话…",
-        ["Could not load this conversation. No prompt was sent."] = "无法加载此对话，未发送提示词。",
 
         ["Show LiveAI"] = "显示 LiveAI",
         ["Exit"] = "退出",
@@ -335,7 +319,6 @@ public static class ChineseCatalog
         ["Shortcuts work in every app and game. Click a shortcut, then press the new key. A modifier on its own, such as Right Alt, works well because games rarely use it."] =
             "快捷键在所有程序和游戏中都有效。点击某个快捷键，再按下新按键。单独的修饰键（如右 Alt）很合适，因为游戏很少用到。",
         ["Hold to talk"] = "按住说话",
-        ["Could not capture screenshot: {0}"] = "无法截图：{0}",
         ["Hold, speak, release: your words are sent."] = "按住、说话、松开：发送语音内容。",
         ["Turn free mic on or off"] = "开关自由麦克风",
         ["Free mic · listening"] = "自由麦克风 · 聆听中",
@@ -364,7 +347,6 @@ public static class ChineseCatalog
         ["Codex and the tasks it gives to other chats run any command on this PC without asking you. They have your normal rights, not those of an administrator. Rules of your organization still apply."] = "Codex 以及它派给其他对话的任务会在这台电脑上直接运行任何命令，不会询问你。它们使用你的普通权限，而非管理员权限。你所在组织的规则仍然有效。",
         ["Ask for work in another project in your own words, such as “let the website project fix its login page”. LiveAI finds the chat, writes the task in its language, sends it without asking you and brings back the result. It can also create projects. Codex reads the titles and recent messages of your Codex, Claude Code and Antigravity chats for this. The command line versions of these agents do the work. It applies to your next message."] = "用自己的话说出另一个项目要做的事即可，例如“让网站项目修好登录页”。LiveAI 会找到对应的对话，用该对话的语言写好任务，无需询问直接发送，并把结果带回来。它也可以新建项目。为此，Codex 会读取你的 Codex、Claude Code 和 Antigravity 对话的标题和最近消息。任务由这些工具的命令行版本执行。从下一条消息起生效。",
         ["Sending a task to {0}…"] = "正在向 {0} 发送任务…",
-        ["{0} may need you: {1}"] = "{0} 可能需要你处理：{1}",
         ["Look at this chat in Claude Code. It may be waiting for your approval."] = "请在 Claude Code 中查看这个对话，它可能在等你批准。",
         ["Look at this chat in Antigravity. It may be waiting for your approval."] = "请在 Antigravity 中查看这个对话，它可能在等你批准。",
         ["Could not bring back a result: {0}"] = "无法带回结果：{0}",
@@ -510,16 +492,9 @@ public static class ChineseCatalog
         ["Logs"] = "日志",
 
         // Voice and chat messages
-        ["The chat is no longer available"] = "该对话已不可用",
-        ["Text cleared"] = "已清空文字",
         ["Stopped"] = "已停止",
-        ["Stopped for a new message"] = "因新消息而停止",
-        ["Timed out waiting for the previous reply to finish"] = "等待上一条回复结束超时",
         ["Stopping the previous reply…"] = "正在停止上一条回复…",
         ["Reply complete"] = "回复完成",
-        ["Reply complete · Local voice queued"] = "回复完成 · 本地语音排队中",
-        ["Preparing Read aloud…"] = "正在准备朗读…",
-        ["Read aloud complete"] = "朗读完成",
         ["audio.cpp server did not start"] = "audio.cpp 服务没有启动",
         ["Close"] = "关闭",
         ["Close LiveAI"] = "关闭 LiveAI",
@@ -547,7 +522,6 @@ public static class ChineseCatalog
         ["The microphone is listening"] = "麦克风正在听",
         ["The microphone was silent"] = "麦克风没有声音",
         ["The microphone captured no audio"] = "麦克风没有录到声音",
-        ["Fast and private: a speech model is downloaded once, then everything runs offline."] = "快速且私密：语音模型只需下载一次，之后完全离线运行。",
         ["Download from"] = "下载来源",
         ["Download"] = "下载",
         ["Delete"] = "删除",
@@ -605,7 +579,6 @@ public static class ChineseCatalog
         ["The full package is incomplete: {0} is missing."] = "完整包不完整：缺少 {0}。",
         ["{0} failed its SHA-256 check; the download was damaged."] = "{0} 的 SHA-256 校验失败，下载已损坏。",
         ["No Mirror酱 CDK set. Enter one in Settings."] = "未设置 Mirror酱 CDK，请在设置中填写。",
-        ["Mirror酱 sent no download link. Check that the CDK is valid for LiveAI."] = "Mirror酱 未返回下载地址，请确认 CDK 对 LiveAI 有效。",
         ["Mirror酱 sent a reply LiveAI could not read (HTTP {0})."] = "Mirror酱 返回了无法解析的响应（HTTP {0}）。",
         ["Mirror酱 sent an empty reply (HTTP {0})."] = "Mirror酱 返回空响应（HTTP {0}）。",
         ["Mirror酱's reply had no data."] = "Mirror酱 响应中缺少 data 字段。",

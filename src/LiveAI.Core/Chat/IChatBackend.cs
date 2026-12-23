@@ -26,7 +26,6 @@ public sealed record ChatRequest(string SessionId, string Text, IReadOnlyList<by
 public interface IChatBackend : IAsyncDisposable
 {
     string DisplayName(string providerId);
-    Capability Capabilities(string providerId);
     void Start();
     void RequestReconnect();
     void OpenChat(string providerId);

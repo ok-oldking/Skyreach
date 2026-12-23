@@ -53,7 +53,7 @@ speakers. This applies only while LiveAI records and changes no Windows settings
 
 To keep microphone audio on this PC, select **Local transcription with Sherpa-ONNX**.
 Choose a speech model and click **Download** once. A check mark means the model
-is installed. LiveAI sends the transcript and any selected screenshots to Codex.
+is installed. LiveAI sends the transcript to Codex.
 Switching to Sherpa discards any unsent audio draft.
 
 | Dictation | Model | Download |
