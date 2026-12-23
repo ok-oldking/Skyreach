@@ -15,7 +15,7 @@ public sealed class CodexCliTests : IDisposable
     }
 
     [Fact]
-    public void ProgramsOfDesktopAppsAreNeverUsed()
+    public void FindsWhatTheUserInstalledWithoutOldCopiesAndLinksOfDesktop()
     {
         var installer = Add(@"Programs\OpenAI\Codex\bin", "codex.exe");
         var npm = Add("npm", "codex", "codex.cmd");
@@ -26,10 +26,49 @@ public sealed class CodexCliTests : IDisposable
 
     [Theory]
     [InlineData("codex-cli 0.180.0", "0.180.0")]
-    [InlineData("codex-cli 0.179.0-alpha.3", "0.179.0")]
+    [InlineData("codex-cli 0.180.0-alpha.5", "0.180.0-alpha.5")]
+    [InlineData("codex-cli 0.179.0-alpha.5.1\n", "0.179.0-alpha.5.1")]
     [InlineData("not a version", null)]
     [InlineData(null, null)]
     public void ReadsTheVersion(string? output, string? version) => Assert.Equal(version, CodexCli.Version(output)?.ToString());
+
+    [Fact]
+    public void FindsTheProgramInsideDesktop()
+    {
+        var old = Add("OpenAI.Codex_1");
+        Assert.Null(CodexCli.Bundled([]));
+        Assert.Null(CodexCli.Bundled([old]));
+        Assert.Equal(Path.Combine(Add(@"OpenAI.Codex_2\app\resources", "codex.exe"), "codex.exe"), CodexCli.Bundled([old, Path.Combine(_root.FullName, "OpenAI.Codex_2")]));
+    }
+
+    [Fact]
+    public void VersionsAreInOrder()
+    {
+        string[] order = ["0.167.1", "0.179.0-alpha.5", "0.179.0-alpha.5.1", "0.179.0", "0.179.1", "0.180.0-alpha", "0.180.0-alpha.5", "0.180.0-alpha.10",
+            "0.180.0-alpha.beta", "0.180.0-beta.2", "0.180.0", "0.180.1-alpha.1", "1.0.0"];
+        for (var i = 0; i < order.Length; i++)
+            for (var j = 0; j < order.Length; j++)
+                Assert.Equal(i.CompareTo(j), Math.Sign(CodexCli.Version(order[i])!.CompareTo(CodexCli.Version(order[j]))));
+    }
+
+    /// <summary>Null: the program is there but does not start. "-": it is not there.</summary>
+    [Theory]
+    [InlineData("0.167.1", "0.180.0-alpha.5", "desktop")]
+    [InlineData("0.180.0", "0.180.0-alpha.5", "own")]
+    [InlineData("0.180.0-alpha.10", "0.180.0-alpha.5", "own")]
+    [InlineData("0.180.0-alpha.5", "0.180.0-alpha.10", "desktop")]
+    [InlineData("0.179.0", "0.180.0-alpha.5", "desktop")]
+    [InlineData("0.181.0-alpha.1", "0.180.0", "own")]
+    [InlineData("0.180.0", "0.180.0", "own")]
+    [InlineData("-", "0.180.0-alpha.5", "desktop")]
+    [InlineData("0.180.0", "-", "own")]
+    [InlineData(null, "0.180.0-alpha.5", "desktop")]
+    [InlineData("0.179.0-alpha.5.1", null, "own")]
+    public async Task TheNewerOfTheUsersAndDesktopsIsUsed(string? own, string? desktop, string used)
+    {
+        var versions = new Dictionary<string, string?> { ["own"] = own, ["desktop"] = desktop }.Where(v => v.Value != "-").ToDictionary();
+        Assert.Equal(used, await CodexCli.FindAsync([.. versions.Keys], file => Task.FromResult(versions[file])));
+    }
 
     [Fact]
     public async Task TheNewestOneWins() =>
@@ -38,6 +77,7 @@ public sealed class CodexCliTests : IDisposable
     [Theory]
     [InlineData(CodexCli.Missing)]
     [InlineData(CodexCli.TooOld, "codex-cli 0.167.1")]
+    [InlineData(CodexCli.TooOld, "codex-cli 0.167.1", "codex-cli 0.178.0-alpha.9")]
     [InlineData(CodexCli.Unusable, "")]
     public async Task SaysWhetherItIsMissingTooOldOrBroken(string error, params string[] versions) =>
         Assert.Equal(error, (await Assert.ThrowsAsync<CodexAppServerException>(() => CodexCli.FindAsync(versions, v => Task.FromResult<string?>(v)))).Message);

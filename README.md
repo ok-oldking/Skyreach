@@ -103,16 +103,17 @@ verification, LiveAI tries the other sources and checks each file's SHA-256 befo
 
 ### Connect and choose a conversation
 
-Install the Codex CLI, version 0.179.0 or later, and sign in:
+LiveAI needs Codex Desktop or the Codex CLI, with version 0.179.0 or later of the CLI, and your sign-in. To install the CLI yourself:
 
 ```powershell
 npm install -g @openai/codex@latest
 codex login
 ```
 
-LiveAI uses only this command line version, never the one inside Codex Desktop. Both share the sign-in and the chats in
-`~/.codex`. LiveAI takes the newest version it finds, does not start an older one, and says whether the CLI is missing, too
-old or not signed in. If LiveAI is already running, choose **Settings → Chat → Reconnect**. Codex is the only supported
+Codex Desktop brings its own copy of the CLI. LiveAI compares that copy with the one you installed and runs the newer one, for its
+own chat and for tasks. A preview such as 0.180.0-alpha.5 counts as older than 0.180.0 and newer than 0.179.0. Desktop itself can stay
+closed. Both copies share the sign-in and the chats in `~/.codex`. LiveAI looks again whenever it starts Codex, so an update of either
+one counts from then on. It says whether Codex is missing, too old or not signed in. If LiveAI is already running, choose **Settings → Chat → Reconnect**. Codex is the only supported
 agent for LiveAI's own chat.
 
 LiveAI reopens the Codex conversation you last used in LiveAI. If there is no saved
@@ -370,8 +371,8 @@ stop one. New projects go beside your other projects
 unless you name another folder.
 
 - **Command line versions.** Tasks run in the Codex CLI (0.179.0 or later), in Claude Code (`claude`) and in the Antigravity CLI
-  (`agy`), each signed in by you. You need only those that you use, besides Codex. LiveAI does not use the desktop apps and
-  installs nothing. It suggests installing the Antigravity CLI only when you choose Antigravity and it is missing.
+  (`agy`), each signed in by you. You need only those that you use, besides Codex. For Codex, the CLI inside Codex
+  Desktop will do, if it is the newer one. LiveAI does not control the desktop apps and installs nothing. It suggests installing the Antigravity CLI only when you choose Antigravity and it is missing.
 - **No approvals.** Every task runs without asking: Codex with full access, Claude Code with `bypassPermissions` and Antigravity
   with `--dangerously-skip-permissions`. This applies to the process of that task only, and a continued Codex chat keeps the setting. The
   programs run with your normal rights, never as administrator. What the settings of an app or your organization still refuse stays
@@ -456,7 +457,7 @@ When another app handles a queued message, its own settings apply.
 
 ### Use Codex
 
-LiveAI runs `codex app-server` of the Codex CLI and works with the local chats that all Codex apps share.
+LiveAI runs `codex app-server` of the newest Codex CLI on your PC and works with the local chats that all Codex apps share.
 1. Sign in to Codex. If needed, choose **Settings → Chat → Reconnect**.
 2. Choose **New chat** in the overlay, or click the conversation name
    to reopen a chat. LiveAI loads the last 10 turns of a chat.
@@ -513,7 +514,7 @@ spoken phrases before the turn ends without playing audio.
 dotnet test tests/LiveAI.App.Tests --filter FullyQualifiedName~PresentationCheck --environment LIVEAI_TEST_PRESENTATION=1
 ```
 
-With the Codex CLI on PATH and signed in, the following opt-in test creates a chat in
+With Codex installed and signed in, the following opt-in test creates a chat in
 the managed workspace, sends a random test label and checks the reply. It uses your
 Codex account and leaves a test conversation in the project.
 

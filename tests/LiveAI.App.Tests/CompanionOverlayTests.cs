@@ -126,7 +126,7 @@ public partial class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) 
                 store.Settings.CheckUpdates = false;
                 store.Settings.PlayingBackend = "none";
                 var fixture = new Synthetic();
-                var services = WindowsDesktop.CreateServices() with { Capture = fixture, Microphone = new SyntheticMicrophone(), Hotkeys = new Hotkeys(), SpeechDetector = () => new LevelDetector() };
+                var services = WindowsDesktop.CreateServices() with { CodexReader = null, Capture = fixture, Microphone = new SyntheticMicrophone(), Hotkeys = new Hotkeys(), SpeechDetector = () => new LevelDetector() };
                 await using var host = new AppHost(change?.Invoke(services) ?? services, store, provider ?? ChatProviders.Default);
                 var vm = new OverlayViewModel(host)
                 {

@@ -85,7 +85,8 @@ described in the [user guide](../README.md#give-work-to-your-codex-claude-code-a
 
 | Decision | Reason |
 |---|---|
-| Every agent runs through its own command line program: `codex app-server`, `claude -p` with JSON lines, `agy acp`. The desktop apps are neither used nor needed. | One way for all three, which works in the background and tells reliably what it runs and what it received. |
+| Every agent runs through its own command line program: `codex app-server`, `claude -p` with JSON lines, `agy acp`. The desktop apps are neither controlled nor needed. | One way for all three, which works in the background and tells reliably what it runs and what it received. |
+| `CodexCli` runs the newer one of the user's Codex CLI and the one inside Codex Desktop. Previews compare as in semantic versioning, and at the same version the user's own wins. | Either can be behind the other. The newer one can read the chats that both have written. |
 | Tasks and LiveAI's own chat run without approvals, set per process or chat. The settings of the programs stay as they are. | The user decided this. Nobody watches a task, so nobody could answer. |
 | `CliProcess` starts them without administrator rights, checks that before the program runs, and otherwise ends it. | LiveAI often runs as administrator to control windows. Without approvals, an agent must not inherit that. |
 | LiveAI ends the work when the program reports a stricter mode than it asked for, and names what was refused. | Limits of the user or the organization stay in force. |

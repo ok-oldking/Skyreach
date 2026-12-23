@@ -249,7 +249,7 @@
                     <TextBlock Text="{Binding ConnectionText}" VerticalAlignment="Center" />
                   </StackPanel>
                 </Grid>
-                <TextBlock Classes="caption" TextWrapping="Wrap" IsVisible="{Binding !IsConnected}" Text="{l:Tr 'LiveAI works through the Codex CLI. Install or update it, sign in with “codex login” in a terminal, then reconnect.'}" />
+                <TextBlock Classes="caption" TextWrapping="Wrap" IsVisible="{Binding !IsConnected}" Text="{l:Tr 'LiveAI works through the Codex CLI, your own or the one in Codex Desktop, whichever is newer. Install or update one of them and sign in, then reconnect.'}" />
                 <StackPanel Orientation="Horizontal" Spacing="8">
                   <Button Command="{Binding ReconnectCommand}" Content="{l:Tr 'Reconnect'}" />
                 </StackPanel>
