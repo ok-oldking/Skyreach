@@ -5,6 +5,10 @@ release needs a `## vX.Y.Z` heading here before it is tagged.
 
 ## Unreleased
 
+- LiveAI's own chat can now run on Claude Code instead of Codex. Choose it under **Settings → Chat**, without a restart. It works without
+  approvals, with your normal rights, and gets LiveAI's tools: PC control, automatic screenshots, watching a window and work in other
+  chats. Each agent keeps its own chat and model. Claude Code takes no recordings, so voice input needs a downloaded speech model, and
+  a Windows voice stands in for Codex Read Aloud.
 - LiveAI now works only through the command line versions of Codex, Claude Code and Antigravity. It needs the Codex CLI
   0.179.0 or later. LiveAI runs the newer one of the CLI that you installed and the one inside Codex Desktop. The desktop apps
   are no longer controlled.

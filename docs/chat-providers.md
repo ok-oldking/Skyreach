@@ -1,18 +1,23 @@
 # Providers of the main chat
 
-LiveAI's main chat runs on one provider. Today that is Codex, the only entry in `ChatProviders.All`. Giving tasks to
-Claude Code and Antigravity is separate: it goes through `AgentTasks` and `IOtherAgent`, and does not make an app a provider here.
+LiveAI's main chat runs on one provider at a time. The user picks Codex (the default) or Claude Code from `ChatProviders.All`
+under **Settings → Chat**. Giving tasks to Claude Code and Antigravity is separate: it goes through `AgentTasks` and `IOtherAgent`, and does not make an app a provider here.
 
 ## How the parts fit
 
 | Part | Role |
 | --- | --- |
-| `ChatProvider` | Creates the backend and its workspace, and reads and saves the ID of the open chat |
+| `ChatProvider` | Creates the backend and its workspace, and reads and saves the ID of the open chat and the model |
 | `ILocalChatBackend` | What every provider needs: connect, open, send, stop, history, text to read, and the lifecycle (`IsConnecting`, `OwnsRunningTask`) |
 | `ChatFeatures.cs` | One interface for each thing that only some providers can do |
 | `IChatWorkspace` | The folder of LiveAI's own chats and the user's prompt in the form the provider reads |
 
 `AppHost` and `OverlayViewModel` ask for the interfaces, never for a certain backend. `OverlayViewModel.Features.cs` connects them.
+
+`AppHost.SwitchProvider` replaces the chat while LiveAI runs. It refuses while a message, a reply or a recording is under way.
+`ChatChanging` lets the overlay close the old chat, and `ChatChanged` lets it connect the new one. Events that the old backend still
+sends are dropped (`OverlayViewModel.PostFrom`). Delegated tasks belong to `AgentTasks` and go on. Texts name the agent through
+`{l:Agent '… {0} …'}` and the `AgentName` of the view model.
 
 | Interface | Without it |
 | --- | --- |
@@ -20,29 +25,36 @@ Claude Code and Antigravity is separate: it goes through `AgentTasks` and `IOthe
 | `IRecoveringChat` | No recovery after a restart and no Continue button |
 | `IAudioChat` | Speech is transcribed on this PC, which needs a downloaded speech model |
 | `IEarlySpeechChat` | A voice reads only what `LocalVoiceUpdated` reports |
-| `ICodexVoiceChat` | Codex Read Aloud stays silent for replies. Only Codex can have it |
+| `ICodexVoiceChat` | A Windows voice stands in for Codex Read Aloud. Only Codex can have it |
 | `IToolChat` | No PC control, tasks in other chats or automatic screenshots. The switch is hidden and no picture is taken |
 | `IProactiveChat` | LiveAI cannot watch a window between messages |
 | `IReviewedToolsChat` | No tools panel |
 | `IModelPicker` | No model picker |
 | `IModelChoiceChat` | The picker works, but its choice is not saved. Needs `SavedModel` and `SaveModel` in the `ChatProvider` |
 
+## Claude Code
+
+`ClaudeCodeBackend` has every interface above except `IAudioChat` and `ICodexVoiceChat`.
+
+- `ClaudeCli.ChatCommand` starts `claude -p` with stream JSON for each message, `--resume` for a saved chat and `bypassPermissions`.
+  `CliProcess` gives it normal rights, also when LiveAI runs as administrator. A process that reports another permission mode is stopped.
+- `ClaudeTurn` turns the stream into the events of the overlay. `ClaudeTranscript` reads the history from Claude Code's own file.
+- `CodexMcpHost.BindProcess` gives each process its own key for LiveAI's tools. The key ends with the turn. Codex sends its thread ID instead.
+- A message that joins a running reply goes to the input of the same process.
+- `ClaudeObserver` checks a watched window in a separate process without tools or a saved chat.
+
 ## Adding a provider
 
 1. Implement `ILocalChatBackend`. Add a feature interface only when it really works, including how it ends when the user takes a permission away.
-2. Implement `IChatWorkspace`, such as a managed `CLAUDE.md` for Claude Code. `CodexWorkspace` shows how to leave a user's own file alone.
-3. Add a setting for its open chat. Never reuse `codex_chat`.
+2. Implement `IChatWorkspace`, usually as a `ManagedWorkspace`, which leaves a user's own file alone.
+3. Add a setting for its open chat. Never reuse the one of another provider.
 4. Add the `ChatProvider` to `ChatProviders.All` only once a user can rely on it. Until then `AppSettings.Normalize` falls back to Codex.
 5. Extend `ChatProviderTests` in both test projects.
 
 ## Still tied to Codex
 
-- `CodexMcpHost`, LiveAI's MCP server, writes Codex configuration and recognizes its chat by the `threadId` that Codex sends with a call.
-  Another agent needs its own configuration and an equally strict way to tell which chat calls.
-- `CodexPresentation` and the tool instructions name Codex and expect its tool items in the reply.
-- `AgentTasks` starts and follows Codex tasks through `CodexAppServerBackend`, not through `IOtherAgent`.
-- The settings pages and the dialogs about running work name Codex, and show all options without asking for the features.
-- The provider is read once at start. There is no picker, because there is nothing to pick yet.
+- `AgentTasks` starts and follows Codex tasks through `CodexAppServerBackend`, not through `IOtherAgent`. Side chats, `find_chats` and
+  `create_project` need Codex, whichever agent runs the main chat.
+- `CodexMcpHost` and `CodexPresentation` serve both agents and keep their old names.
 
-`ClaudeCodeBackend` can chat, but implements only `IModelPicker` of the above. It sends the prompt as a first message, because it
-has no managed project instructions. Antigravity has no main chat backend at all, only `AntigravityTasks` for tasks.
+Antigravity has no main chat backend, only `AntigravityTasks` for tasks.

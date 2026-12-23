@@ -1,6 +1,6 @@
 # LiveAI
 
-Ask Codex a question, share your screen or get help without leaving your game.
+Ask Codex or Claude Code a question, share your screen or get help without leaving your game.
 Hold a key, speak and release, or just speak with free mic. LiveAI sends your words, keeps pictures of
 your screen for Codex to look at when it needs them, shows the reply in a small overlay and can read it aloud.
 
@@ -53,7 +53,7 @@ speakers. This applies only while LiveAI records and changes no Windows settings
 
 To keep microphone audio on this PC, select **Local transcription with Sherpa-ONNX**.
 Choose a speech model and click **Download** once. A check mark means the model
-is installed. LiveAI sends the transcript to Codex.
+is installed. LiveAI sends the transcript to Codex. [Claude Code](#use-claude-code) takes no recordings, so there LiveAI always works this way.
 Switching to Sherpa discards any unsent audio draft.
 
 | Dictation | Model | Download |
@@ -113,8 +113,9 @@ codex login
 Codex Desktop brings its own copy of the CLI. LiveAI compares that copy with the one you installed and runs the newer one, for its
 own chat and for tasks. A preview such as 0.180.0-alpha.5 counts as older than 0.180.0 and newer than 0.179.0. Desktop itself can stay
 closed. Both copies share the sign-in and the chats in `~/.codex`. LiveAI looks again whenever it starts Codex, so an update of either
-one counts from then on. It says whether Codex is missing, too old or not signed in. If LiveAI is already running, choose **Settings → Chat → Reconnect**. Codex is the only supported
-agent for LiveAI's own chat.
+one counts from then on. It says whether Codex is missing, too old or not signed in. If LiveAI is already running, choose **Settings → Chat → Reconnect**.
+
+LiveAI's own chat can also run on [Claude Code](#use-claude-code). Codex is the default, and the text below describes it.
 
 LiveAI reopens the Codex conversation you last used in LiveAI. If there is no saved
 conversation or it is unavailable, LiveAI opens an empty draft in **LiveAI (Auto-managed)**.
@@ -284,6 +285,8 @@ keeps none. Turning the switch off stops any pictures being taken, forgets those
 refuse. Earlier versions offered a screenshot picker; if you had chosen **No screenshot** there, the switch starts off.
 
 ### Let Codex control this PC
+
+The settings name the agent that you chose for LiveAI's own chat. This section and the next one apply to Claude Code as well.
 
 **Settings → Chat → Let Codex control this PC** is on by default. If you previously turned it off, it stays off.
 When enabled, Codex can see and operate every window from LiveAI's own chats without asking you each time.
@@ -490,6 +493,33 @@ Markdown images appear as links and open only when clicked.
 
 The queue API is experimental in the Codex CLI, so a Codex update may change it.
 
+### Use Claude Code
+
+1. Install the command line version of Claude Code and sign in with `claude auth login`.
+2. Choose **Claude Code** under **Settings → Chat → Agent for LiveAI's own chat**. The change needs no restart. While a message or a
+   reply is under way, LiveAI keeps the agent and says so. You can switch back at any time.
+
+Each agent keeps its own last chat, recent chats and model. The prompt, your preferences, the shortcuts and the tasks in other chats stay. Claude
+Code reads the prompt from a managed `CLAUDE.md` in the same project folder.
+
+Claude Code gets the same LiveAI tools as Codex: short spoken phrases and progress, automatic screenshots, PC control, watching a window
+and work in your other chats. A message sent by voice joins a running reply, and a reply that was cut off can be continued.
+
+- **No approvals.** LiveAI starts `claude` with `bypassPermissions` for its own chat, so it edits files and runs commands without asking. It
+  has your normal rights, never those of an administrator. Deny rules, hooks and policies in your own Claude Code settings and those of
+  your organization still apply. LiveAI does not change these settings.
+- **Voice input.** Claude Code takes no recordings. LiveAI turns your speech into text on this PC, which needs a downloaded speech model
+  (**Settings → Recording**). Free mic stays off without one.
+- **Reading aloud.** Codex Read Aloud only reads replies from Codex. If you chose it, a Windows voice reads instead. You can choose
+  another local voice. Your choice for Codex comes back with Codex, unless you pick another voice.
+- **Model.** The model menu and **Settings → Chat** change the same choice, apart from the one for Codex and the ones for tasks. With
+  **Default**, Claude Code's own settings decide.
+- **Chats that are open elsewhere.** If a chat is also open in a terminal, LiveAI continues in a copy with the same history. If it is
+  still replying there, wait for it to finish.
+- **Each message starts Claude Code anew**, which takes a second or two. LiveAI sets no time limit for a reply. **Stop** ends it.
+- Speech that was not meant for LiveAI is hidden in LiveAI but stays in Claude Code's own history.
+- Side chats and new projects for your other chats still need Codex.
+
 ## Building
 
 Requires the .NET 10 SDK.
@@ -501,6 +531,12 @@ dotnet run --project src/LiveAI.App
 ```
 
 ### Testing a live chat
+
+To test LiveAI's own chat with the real Claude Code, run this. It uses your Claude Code account and synthetic text, and removes its chats afterwards:
+
+```powershell
+dotnet test tests/LiveAI.Tests --filter FullyQualifiedName~ClaudeCodeCheck --environment LIVEAI_CLAUDE=1
+```
 
 To test the four text-reply outputs with synthetic text in an ephemeral Codex thread, use
 the following command. This uses the signed-in account and checks two successive
@@ -613,7 +649,7 @@ download that release from GitHub, so the mirror upgrade requires both opt-ins.
 ```
 src/
   LiveAI.Core               net10.0, no OS-specific code
-    Chat/                   Agent interfaces, Codex app server and MCP tools
+    Chat/                   Agent interfaces, Codex app server, Claude Code command line and MCP tools
     Updates/                In-app update: GitHub and Mirror酱 sources, range reads, applying
     Voice/                  Ogg Opus encoding, sherpa-onnx recognition and synthesis, audio.cpp server, streaming LocalVoice
     Configuration/          AppSettings (same snake_case keys as the Python config.json)
@@ -627,8 +663,8 @@ assets/pets                 Bundled pets, copied next to the executable
 ```
 
 **Agent backends.** The overlay uses `ILocalChatBackend` for chat, history, prompt and
-voice events. Model selection is optional through `IModelPicker`. Codex is the only
-enabled agent. The experimental Claude Code implementation still needs work.
+voice events. Model selection is optional through `IModelPicker`. `ChatProviders`
+lists the agents, now Codex and Claude Code. See [docs/chat-providers.md](docs/chat-providers.md).
 
 **Threads.** `CodexAppServerBackend` sends JSON-RPC requests to `codex app-server`
 over stdio on one worker loop. View models post its events to the UI thread. Hotkeys
