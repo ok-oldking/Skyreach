@@ -12,9 +12,10 @@ public sealed partial class OverlayViewModel
 {
     /// <summary>Only the look of the conversation, which follows the provider's own app.</summary>
     public bool IsCodex => _host.Chat.ProviderId == CodexAppServerBackend.Id;
-    public bool HasProactiveMode => _host.Chat is IProactiveChat;
+    /// <summary>The agent can watch a window between messages when the user asks for it.</summary>
+    public bool CanWatch => _host.Chat is IProactiveChat;
     /// <summary>The panel with the hint notes and the tools connected by hand.</summary>
-    public bool HasCompanion => HasProactiveMode && _host.Chat is IReviewedToolsChat;
+    public bool HasCompanion => CanWatch && _host.Chat is IReviewedToolsChat;
     /// <summary>The agent takes the pictures through a tool. Without it, they would be taken for nothing.</summary>
     public bool HasAutoScreenshots => _host.Chat is IToolChat;
 

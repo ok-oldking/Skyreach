@@ -6,7 +6,7 @@ public sealed record Observation(string Goal, string Instructions, string Previo
     string Notes = "", string Conversation = "", string RecentHints = "",
     int MinutesSinceLastHint = 0);
 
-/// <summary>Looks at frames of a window for proactive mode. It must not act, and never feeds the chat or speech streams.</summary>
+/// <summary>Looks at frames of the watched window. It must not act, and never feeds the chat or speech streams.</summary>
 public interface IWindowObserver : IAsyncDisposable
 {
     /// <summary>Why the last check spoke or stayed silent. May describe the window, so only developer mode saves it.</summary>

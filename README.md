@@ -18,8 +18,8 @@ These are LiveAI's only two shortcuts. **Settings → Shortcuts** changes them, 
 these two again. An update keeps the keys you already have, also the earlier defaults Right Ctrl and Scroll Lock. Right Ctrl
 only counts when you tap it alone: Right Ctrl+C or a click while you hold it does not turn free mic on or off. Keys you held before,
 such as movement keys, do not matter. On keyboard layouts with AltGr, Right Alt is that key: characters you type with it are not
-affected, but holding it for longer than 0.3 seconds starts a recording. Everything else, such as proactive mode
-and automatic screenshots, has a button in the overlay.
+affected, but holding it for longer than 0.3 seconds starts a recording. Automatic screenshots have
+a button in the overlay. To have LiveAI [watch a window](#watching-a-window), ask for it.
 
 While a reply is in progress, type a follow-up to switch **Stop** to **Send**.
 Press **Enter** or click **Send** to interrupt the reply and send the new message in the
@@ -187,21 +187,18 @@ within seconds after it is back. The button is amber and the status names the mi
 Turn free mic off to stop waiting, or choose another microphone in **Settings → Recording**. A sentence that the disconnection cut off is not sent.
 After three minutes of speech without such a pause, LiveAI stops and keeps the recording as a draft for you to check.
 
-### Proactive mode
+### Watching a window
 
-Click the **eye in a frame** beside the microphone button while you are in a game or app. LiveAI sends Codex a screenshot of that window, and Codex
-says what it can offer with a few choices, such as warning you about something, coaching you or just
-chatting along. Click a choice, or answer by typing or by voice (“the second one”, or something else).
-LiveAI then starts watching the window. Click the button again to stop. There is nothing to set up.
-
-You can also ask in a managed chat, by typing or by voice: “Keep an eye on this and warn me
-when my health is low”, “Watch the timer instead”, “Stop watching”. Codex uses LiveAI's MCP
+While you are in a game or app, ask in a managed chat, by typing or by voice: “Keep an eye on this and warn me
+when my health is low”, “Coach me while I play”, “Just chat along”. LiveAI then watches the window you are in and
+offers short hints between messages, while you can go on chatting. Change it the same way with “Watch the timer instead”.
+To stop, say “Stop watching” or click **Turn off** beside the watching status in the overlay. Codex uses LiveAI's MCP
 tools to start, refocus or stop.
 
 Hints improve as you talk. When you say which hints help, how often you want them, or what
 you are working on, Codex updates its notes, up to 1,200 characters. Later sessions use the notes, your
 recent messages in the open chat and the hints you dismissed. To read, edit or clear the notes, open
-**Proactive mode notes and tools** from the **More options** menu in the overlay header. **Learn preferences** in Settings turns them off.
+**Watching notes and tools** from the **More options** menu in the overlay header. **Learn preferences** in Settings turns them off.
 
 Hints appear in the overlay for about 20 seconds and are read aloud by the voice you chose for replies.
 A green dot on the pet shows that a window is being watched.
@@ -223,7 +220,7 @@ If hints seem wrong or missing, the log shows the outcome of every check. **Sett
 ### Spoken and on-screen replies
 
 Managed LiveAI chats automatically offer Codex MCP tools for presenting a reply and for
-[proactive mode](#proactive-mode). They work with app controls turned off.
+[watching a window](#watching-a-window). They work with app controls turned off.
 
 | Tool | What you see or hear |
 | --- | --- |
@@ -232,10 +229,9 @@ Managed LiveAI chats automatically offer Codex MCP tools for presenting a reply 
 | `speak` | Short phrases played in order by the selected voice. Compact subtitles follow the spoken version during playback. |
 | `set_progress` | A temporary description of the work in progress. |
 | `notify` | A dismissible message in the overlay during this turn. |
-| `offer_choices` | Buttons with what proactive mode could do, for you to pick from. |
-| `start_proactive`, `stop_proactive` | Proactive mode turns on, changes its focus or turns off. |
+| `start_proactive`, `stop_proactive` | Watching starts, changes its focus or stops. |
 | `proactive_status` | Nothing. Codex reads whether it is on, its notes and recent hints. |
-| `update_proactive_notes` | The updated notes in the sparkle panel. |
+| `update_proactive_notes` | The updated notes in the **Watching notes and tools** panel. |
 
 Codex's first short message, such as "I'll check the release notes", appears right away until
 the answer replaces it. The selected voice speaks that message and then the `speak` phrases as
@@ -249,9 +245,9 @@ the shorter final summary.
 
 ### Give the current Codex chat access to LiveAI
 
-In the sparkle panel, select **Enable for this chat**. On the next message sent through
+In **More options → Watching notes and tools → Advanced: app controls (MCP)**, select **Enable for this chat**. On the next message sent through
 LiveAI, the chat can read basic settings and, in managed chats, enabled preferences.
-During proactive mode it can request the selected window within the same check budget.
+While LiveAI watches a window, it can request the selected window within the same check budget.
 Sharing a window sends its contents to Codex. Choose a window without sensitive information.
 
 - Ask to change auto-hide or the pet idle timeout. Review the proposal, then approve
@@ -469,7 +465,7 @@ LiveAI runs `codex app-server` of the newest Codex CLI on your PC and works with
    **Flagship**, **Balanced** and **Economy** follow the list that Codex gives for each message. A model you pick yourself stays.
    With **Default**, an open chat stays on its model, and Codex's settings decide for new ones. If you never chose a model here, a new chat
    goes on with the model of the chat before it. If Codex does not offer the choice, LiveAI sends nothing and says why. A chat that another app
-   answers keeps the model set there, and LiveAI tells you. Proactive checks do not use this choice.
+   answers keeps the model set there, and LiveAI tells you. Checks of a watched window do not use this choice.
 
 **Who answers.** LiveAI writes the reply itself and streams its text. If another app has the chat open, LiveAI adds the message
 to the chat's Codex queue, and that app may answer it. LiveAI then shows progress notes and the final answer as they are saved.
@@ -543,7 +539,7 @@ task has no administrator rights. Run it in an elevated terminal, because only t
 
 | Option | Effect |
 | --- | --- |
-| `--dev` | Save the screenshot and answer of each proactive check beside the logs |
+| `--dev` | Save the screenshot and answer of each check of a watched window beside the logs |
 | `--demo` | Fill the overlay with a sample conversation; no agent connection or shortcuts |
 | `--snapshot <folder>` | Render the overlay and every settings page (English and Chinese) to PNG, off-screen, then exit (`--keep` stays open) |
 | `--config-dir <folder>` | Use a separate settings folder |

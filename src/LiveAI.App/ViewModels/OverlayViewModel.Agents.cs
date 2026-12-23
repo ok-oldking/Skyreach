@@ -34,7 +34,7 @@ public sealed partial class OverlayViewModel
     internal void DeliverReport()
     {
         if (_sendingReport != null || _host.Agents.NextReport() is not { } report) return;
-        if (Session is not { } session || IsBusy || _stopping || UserIsTalking || FollowUp != null || ProactiveChoices.Count > 0
+        if (Session is not { } session || IsBusy || _stopping || UserIsTalking || FollowUp != null
             || _afterReply.Count > 0 || AwaitingVoice)
         {
             TryReportLater(ReportRetry);

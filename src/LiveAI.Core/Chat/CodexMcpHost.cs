@@ -63,7 +63,7 @@ public sealed class CodexMcpHost(Func<string, JsonElement, CancellationToken, Ta
     /// <summary>The current message is the result of a task, so nothing in it may send another one.</summary>
     internal volatile bool IsReport;
 
-    /// <summary>What proactive mode is doing, as JSON. Called on a server thread.</summary>
+    /// <summary>What the watcher is doing, as JSON. Called on a server thread.</summary>
     internal Func<string?>? ProactiveState { get; set; }
     /// <summary>The current message came from an open microphone, so Codex may drop it.</summary>
     internal volatile bool CanIgnore;
@@ -78,7 +78,7 @@ public sealed class CodexMcpHost(Func<string, JsonElement, CancellationToken, Ta
     {
         var tools = controls ? ControlTools() : new Dictionary<string, Tool>();
         if (output)
-            tools.Add(CodexPresentation.StatusTool, new("Read whether proactive mode is on, its focus, the lasting notes that guide it and its recent hints.", new()));
+            tools.Add(CodexPresentation.StatusTool, new("Read whether LiveAI is watching a window, its focus, the lasting notes that guide it and its recent hints.", new()));
         if (output)
             foreach (var (name, spec) in CodexPresentation.Tools)
                 tools.Add(name, new Tool(spec.Description, new()
@@ -261,7 +261,7 @@ public sealed class CodexMcpHost(Func<string, JsonElement, CancellationToken, Ta
             try
             {
                 if (presentation && name == CodexPresentation.StatusTool)
-                    answer = ProactiveState?.Invoke() is { } state ? new(state) : new("Proactive mode is unavailable.", true);
+                    answer = ProactiveState?.Invoke() is { } state ? new(state) : new("Watching is unavailable.", true);
                 else if (presentation && CodexPresentation.Tools.ContainsKey(name))
                 {
                     // Codex returns this receipt in the turn's completed MCP item. The

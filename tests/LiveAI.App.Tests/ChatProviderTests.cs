@@ -149,7 +149,7 @@ public partial class CompanionOverlayTests
             host.Settings.SttBackend = "codex";
             host.Settings.PlayingBackend = "codex";
             Assert.True(workspace.Synced > 0);
-            Assert.False(vm.HasProactiveMode || vm.HasCompanion || vm.HasAutoScreenshots || vm.HasModelPicker || vm.IsCodex);
+            Assert.False(vm.CanWatch || vm.HasCompanion || vm.HasAutoScreenshots || vm.HasModelPicker || vm.IsCodex);
             Assert.False(host.UsesDirectAudio);
             Assert.NotNull(host.FreeMicOptions().Model);
 
@@ -161,7 +161,6 @@ public partial class CompanionOverlayTests
 
             // These need the agent's help, so they do nothing.
             vm.StartProactive("");
-            await vm.AskProactiveAsync();
             vm.ConnectToolsCommand.Execute(null);
             Assert.False(vm.Watching || vm.ToolsEnabled || vm.IsReplyPending);
             Assert.Null(host.Tools);
@@ -194,7 +193,6 @@ public partial class CompanionOverlayTests
         {
             Dispatcher.UIThread.RunJobs();
             await Task.Delay(100);
-            Assert.False(window.FindControl<Button>("ProactiveButton")!.IsVisible);
             // The menu gets its bindings when it opens.
             var more = window.FindControl<Button>("MoreButton")!;
             var menu = (MenuFlyout)more.Flyout!;
@@ -353,7 +351,7 @@ public partial class CompanionOverlayTests
         return Run(async (host, vm, _) =>
         {
             host.Settings.SttBackend = "codex";
-            Assert.True(vm.HasProactiveMode && vm.HasAutoScreenshots && host.UsesDirectAudio);
+            Assert.True(vm.CanWatch && vm.HasAutoScreenshots && host.UsesDirectAudio);
             Assert.False(vm.HasCompanion || vm.IsCodex);
             Assert.Same(vm.Snapshots, chat.Snapshots);
 

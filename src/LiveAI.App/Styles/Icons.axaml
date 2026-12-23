@@ -13,7 +13,6 @@
   <StreamGeometry x:Key="IconLock">M7 10V7a5 5 0 0 1 10 0v3h1a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2z M9 10h6V7a3 3 0 0 0-6 0z</StreamGeometry>
   <StreamGeometry x:Key="IconUnlock">M7 10V7a5 5 0 0 1 9.6-2l-1.8.9A3 3 0 0 0 9 7v3h9a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2z</StreamGeometry>
   <!-- A focus frame around an eye: LiveAI watches the window. -->
-  <StreamGeometry x:Key="IconWatch">M3 2h5v2H4v4H2V3a1 1 0 0 1 1-1z M16 2h5a1 1 0 0 1 1 1v5h-2V4h-4z M2 16h2v4h4v2H3a1 1 0 0 1-1-1z M20 16h2v5a1 1 0 0 1-1 1h-5v-2h4z M12 7c-3.6 0-6.1 2.7-7 5 .9 2.3 3.4 5 7 5s6.1-2.7 7-5c-.9-2.3-3.4-5-7-5z M12 9.2a2.8 2.8 0 1 1 0 5.6 2.8 2.8 0 0 1 0-5.6z</StreamGeometry>
   <StreamGeometry x:Key="IconEyeOff">F1 M3.4 2 22 20.6 20.6 22 17.3 18.7A11.6 11.6 0 0 1 12 20C6.5 20 2.7 15.9 1.5 13c.7-1.7 2.2-3.8 4.3-5.4L2 3.4z M12 4c5.5 0 9.3 4.1 10.5 7-.6 1.5-1.8 3.3-3.5 4.8l-3.2-3.2A4 4 0 0 0 11.4 8.2L8.6 5.4A11 11 0 0 1 12 4z</StreamGeometry>
   <StreamGeometry x:Key="IconSpeaker">M3 9h4l5-4v14l-5-4H3z M15.5 8.5a5 5 0 0 1 0 7l-1.4-1.4a3 3 0 0 0 0-4.2z M18.4 5.6a9 9 0 0 1 0 12.8L17 17a7 7 0 0 0 0-10z</StreamGeometry>
   <StreamGeometry x:Key="IconOpen">M14 3h7v7h-2V6.4l-8.3 8.3-1.4-1.4L17.6 5H14z M5 5h6v2H5v12h12v-6h2v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z</StreamGeometry>

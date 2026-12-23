@@ -5,34 +5,15 @@ using LiveAI.Platform.Windows;
 
 namespace LiveAI.App.Tests;
 
-/// <summary>Opt-in: set LIVEAI_TEST_PROACTIVE=1. Controls proactive mode by talking to Codex in one temporary chat.</summary>
+/// <summary>Opt-in: set LIVEAI_TEST_PROACTIVE=1. Controls watching by talking to Codex in one temporary chat.</summary>
 public class ProactiveCheck(Xunit.Abstractions.ITestOutputHelper log)
 {
     [SkippableFact]
-    public Task CodexOffersChoicesForTheWindowAndStartsThePickedOne() => Chat("- The user likes to be coached on boss fights.", async (say, state) =>
+    public Task CodexStartsTunesAndStopsWatchingFromTheUsersWords() => Chat("", async (say, state) =>
     {
-        using var bitmap = new SkiaSharp.SKBitmap(1280, 720);
-        using var canvas = new SkiaSharp.SKCanvas(bitmap);
-        canvas.Clear(new SkiaSharp.SKColor(40, 20, 20));
-        using var font = new SkiaSharp.SKFont(SkiaSharp.SKTypeface.Default, 40);
-        using var paint = new SkiaSharp.SKPaint { Color = SkiaSharp.SKColors.White };
-        canvas.DrawText("Dungeon entrance - Boss: Fire Lord", 60, 100, font, paint);
-        canvas.DrawText("Warrior Lv 42   HP 100%   Potions 4", 60, 200, font, paint);
-        using var png = bitmap.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
-        var called = await say("Turn on proactive mode. What can you help me with here? Give me some choices first, and start once I pick.", png.ToArray());
-        Assert.Contains(CodexPresentation.ChoicesTool, called);
-        Assert.DoesNotContain("start_proactive", called);
-        Assert.InRange(CodexPresentation.Choices(state().Choices).Length, 2, 4);
-        Assert.Contains("start_proactive", await say("The second one.", null));
-        Assert.True(state().On);
-        Assert.DoesNotContain(CodexPresentation.ChoicesTool, await say("Focus: just chat with me about what happens instead.", null));
-        Assert.Contains("chat", state().Focus, StringComparison.OrdinalIgnoreCase);
-    });
-
-    [SkippableFact]
-    public Task CodexStartsTunesAndStopsProactiveModeFromTheUsersWords() => Chat("", async (say, state) =>
-    {
-        Task<List<string>> Say(string text) => say(text, null);
+        Task<List<string>> Say(string text) => say(text);
+        // A question about help is not a request to watch.
+        Assert.DoesNotContain("start_proactive", await Say("What is a good way to learn a new game?"));
         Assert.Contains("start_proactive", await Say("Keep an eye on my game and warn me when my health drops below a third."));
         Assert.Contains("health", state().Focus, StringComparison.OrdinalIgnoreCase);
         Assert.Contains(CodexPresentation.NotesTool, await Say("I get too many hints. Only warn me during boss fights, and never tell me how to solve puzzles."));
@@ -44,8 +25,12 @@ public class ProactiveCheck(Xunit.Abstractions.ITestOutputHelper log)
         await Say("From now on keep the hints under five words.");
         Assert.Contains("boss", state().Notes, StringComparison.OrdinalIgnoreCase);
         Assert.NotEqual(saved, state().Notes);
+        Assert.Contains("start_proactive", await Say("Forget the bosses, just chat with me about what happens instead."));
+        Assert.Contains("chat", state().Focus, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("stop_proactive", await Say("OK, stop watching now."));
         Assert.False(state().On);
+        // Without details, it starts at once instead of asking what to watch for.
+        Assert.Contains("start_proactive", await Say("Watch my screen while I play."));
     });
 
     /// <summary>A strict goal once kept LiveAI silent for the whole session, so silence has to end by itself.</summary>
@@ -81,7 +66,7 @@ public class ProactiveCheck(Xunit.Abstractions.ITestOutputHelper log)
         finally { folder.Delete(true); }
     }
 
-    private async Task Chat(string known, Func<Func<string, byte[]?, Task<List<string>>>, Func<(bool On, string Focus, string Notes, string Choices)>, Task> test)
+    private async Task Chat(string known, Func<Func<string, Task<List<string>>>, Func<(bool On, string Focus, string Notes)>, Task> test)
     {
         Skip.If(Environment.GetEnvironmentVariable("LIVEAI_TEST_PROACTIVE") != "1");
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(180));
@@ -89,7 +74,7 @@ public class ProactiveCheck(Xunit.Abstractions.ITestOutputHelper log)
         var folder = Directory.CreateTempSubdirectory("liveai-proactive-");
         try
         {
-            var (on, focus, notes, choices) = (false, "", known, "");
+            var (on, focus, notes) = (false, "", known);
             await using var host = new CodexMcpHost(null, presentation: true);
             host.ProactiveState = () => JsonSerializer.Serialize(new { on, focus, notes, notes_enabled = true });
             await host.StartAsync();
@@ -114,7 +99,7 @@ public class ProactiveCheck(Xunit.Abstractions.ITestOutputHelper log)
             var threadId = started.Prop("thread").Str("id");
             host.Bind(threadId);
 
-            async Task<List<string>> Say(string text, byte[]? picture)
+            async Task<List<string>> Say(string text)
             {
                 var called = new List<string>();
                 var reply = new CodexPresentation(_ => { }, null, _ => { }, _ => { }, proactive: (tool, value) =>
@@ -123,12 +108,10 @@ public class ProactiveCheck(Xunit.Abstractions.ITestOutputHelper log)
                     log.WriteLine($"  {tool}: {value}");
                     if (tool == "start_proactive") (on, focus) = (true, value);
                     else if (tool == "stop_proactive") on = false;
-                    else if (tool == CodexPresentation.ChoicesTool) choices = value;
                     else notes = value;
                 });
                 log.WriteLine(text);
-                var input = new List<object> { new { type = "text", text } };
-                if (picture != null) input.Add(new { type = "image", url = "data:image/png;base64," + Convert.ToBase64String(picture) });
+                var input = new object[] { new { type = "text", text } };
                 var turn = await server.CallAsync("turn/start", new { threadId, effort = "low", input }, token);
                 var turnId = turn.Prop("turn").Str("id");
                 await foreach (var (method, data) in events.Reader.ReadAllAsync(token))
@@ -142,7 +125,7 @@ public class ProactiveCheck(Xunit.Abstractions.ITestOutputHelper log)
                 return called;
             }
 
-            await test(Say, () => (on, focus, notes, choices));
+            await test(Say, () => (on, focus, notes));
         }
         finally { folder.Delete(true); }
     }

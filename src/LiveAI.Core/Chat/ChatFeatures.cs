@@ -63,12 +63,12 @@ public interface IToolChat
     event Action? UtteranceIgnored;
 }
 
-/// <summary>Can offer, start and tune proactive mode, and look at the window for it.</summary>
+/// <summary>Can start, tune and stop watching a window when the user asks, and look at the window for it.</summary>
 public interface IProactiveChat
 {
     /// <summary>Read by the agent through a tool, on a server thread.</summary>
     Func<string>? ProactiveState { get; set; }
-    /// <summary>The user asked to start, stop or tune proactive mode: the tool and its text.</summary>
+    /// <summary>The user asked to start, stop or tune watching: the tool and its text.</summary>
     event Action<string, string>? ProactiveRequested;
     /// <summary>A private conversation that never appears in the chat.</summary>
     IWindowObserver CreateObserver(string folder);

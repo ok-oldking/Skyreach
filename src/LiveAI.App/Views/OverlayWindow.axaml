@@ -219,11 +219,6 @@
     <Style Selector="Button.mode.active /template/ ContentPresenter">
       <Setter Property="BorderThickness" Value="1" />
     </Style>
-    <Style Selector="Button#ProactiveButton.active /template/ ContentPresenter">
-      <Setter Property="Background" Value="#332BC28F" />
-      <Setter Property="BorderBrush" Value="#992BC28F" />
-      <Setter Property="Foreground" Value="{StaticResource SuccessBrush}" />
-    </Style>
     <Style Selector="Button#FreeMicButton.active /template/ ContentPresenter">
       <Setter Property="Background" Value="#334CC9F0" />
       <Setter Property="BorderBrush" Value="#994CC9F0" />
@@ -330,7 +325,7 @@
                     <MenuItem Header="{l:Tr 'Hide the overlay when idle'}" ToggleType="CheckBox" IsChecked="{Binding AutoHide, Mode=TwoWay}" />
                     <MenuItem Header="{l:Tr 'Lock position'}" ToggleType="CheckBox" IsChecked="{Binding IsLocked, Mode=TwoWay}" />
                     <Separator IsVisible="{Binding HasCompanion}" />
-                    <MenuItem Header="{l:Tr 'Proactive mode notes and tools'}" ToggleType="CheckBox" IsChecked="{Binding CompanionOpen, Mode=TwoWay}" IsVisible="{Binding HasCompanion}" />
+                    <MenuItem Header="{l:Tr 'Watching notes and tools'}" ToggleType="CheckBox" IsChecked="{Binding CompanionOpen, Mode=TwoWay}" IsVisible="{Binding HasCompanion}" />
                   </MenuFlyout>
                 </Button.Flyout>
               </Button>
@@ -370,13 +365,13 @@
           <ScrollViewer MaxHeight="{x:Static vm:OverlayViewModel.CompanionHeight}" IsVisible="{Binding CompanionOpen}" HorizontalScrollBarVisibility="Disabled">
             <StackPanel Margin="4,2,10,4" Spacing="10">
               <Grid ColumnDefinitions="*,Auto">
-                <TextBlock FontWeight="SemiBold" FontSize="16" VerticalAlignment="Center" Text="{l:Tr 'Proactive mode'}" />
+                <TextBlock FontWeight="SemiBold" FontSize="16" VerticalAlignment="Center" Text="{l:Tr 'Watching'}" />
                 <ToggleButton Grid.Column="1" Classes="icon" IsChecked="{Binding CompanionOpen}" ToolTip.Tip="{l:Tr 'Back to chat'}">
                   <PathIcon Data="{StaticResource IconClose}" Width="12" Height="12" />
                 </ToggleButton>
               </Grid>
               <TextBlock Classes="caption" TextWrapping="Wrap"
-                         Text="{l:Tr 'LiveAI watches the window you are in and offers short hints. Say or type what you want help with. Changed views of that window go to Codex, for up to one hour.'}" />
+                         Text="{l:Tr 'Ask by voice or text to have LiveAI watch the window you are in, and it offers short hints. Changed views of that window go to Codex, for up to one hour.'}" />
               <TextBlock Text="{l:Tr 'What Codex has learned about your hints'}" />
               <TextBox x:Name="NotesInput" MaxLength="1200" AcceptsReturn="True" TextWrapping="Wrap" MaxHeight="140"
                        Text="{Binding ProactiveNotes, UpdateSourceTrigger=LostFocus}"
@@ -568,25 +563,11 @@
           <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6" IsVisible="{Binding Watching}">
             <Ellipse Width="8" Height="8" Fill="{StaticResource SuccessBrush}" VerticalAlignment="Center" />
             <TextBlock Grid.Column="1" Text="{Binding WatchStatus}" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-            <Button Grid.Column="2" Classes="chip" Content="{l:Tr 'Turn off'}" Command="{Binding ToggleProactiveCommand}" />
+            <Button Grid.Column="2" Classes="chip" Content="{l:Tr 'Turn off'}" Command="{Binding TurnOffWatchingCommand}" />
           </Grid>
           <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6" IsVisible="{Binding ShowFreeMicStatus}">
             <Ellipse Width="8" Height="8" Fill="{StaticResource AccentBrush}" VerticalAlignment="Center" />
             <TextBlock Grid.Column="1" Text="{Binding FreeMicStatus}" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-          </Grid>
-          <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding ProactiveChoices.Count}">
-            <ItemsControl ItemsSource="{Binding ProactiveChoices}">
-              <ItemsControl.ItemTemplate>
-                <DataTemplate x:DataType="vm:OverlayViewModel+ProactiveChoice">
-                  <Button Classes="chip" Command="{Binding Pick}" Margin="0,2" Padding="12,6" HorizontalAlignment="Left">
-                    <TextBlock Text="{Binding Label}" TextWrapping="Wrap" />
-                  </Button>
-                </DataTemplate>
-              </ItemsControl.ItemTemplate>
-            </ItemsControl>
-            <Button Grid.Column="1" Classes="icon" VerticalAlignment="Top" Command="{Binding ClearOfferCommand}" ToolTip.Tip="{l:Tr 'Dismiss choices'}">
-              <PathIcon Data="{StaticResource IconClose}" Width="12" Height="12" />
-            </Button>
           </Grid>
           <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding WatchAlert, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
             <SelectableTextBlock Text="{Binding WatchAlert}" Foreground="{StaticResource AccentBrush}" TextWrapping="Wrap" />
@@ -679,11 +660,6 @@
               </StackPanel>
             </ToggleButton>
             <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-              <Button x:Name="ProactiveButton" Classes="icon mode" Classes.active="{Binding Watching}" Classes.waiting="{Binding WatchWaiting}"
-                      IsVisible="{Binding HasProactiveMode}" Command="{Binding ToggleProactiveCommand}"
-                      ToolTip.Tip="{Binding ProactiveTip}" AutomationProperties.Name="{l:Tr 'Proactive mode'}">
-                <PathIcon Data="{StaticResource IconWatch}" />
-              </Button>
               <Button x:Name="FreeMicButton" Classes="icon mode" Classes.active="{Binding FreeMicOn}" Classes.waiting="{Binding FreeMicWaiting}"
                       Classes.hearing="{Binding FreeMicHearing}" Command="{Binding ToggleFreeMicCommand}"
                       ToolTip.Tip="{Binding FreeMicTip}" AutomationProperties.Name="{l:Tr 'Free mic'}">

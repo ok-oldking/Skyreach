@@ -70,7 +70,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
     public bool EnablePresentation { get; init; }
     public event Action<string>? Notice;
     public event Action<string>? Progress;
-    /// <summary>The user asked Codex to start, stop or tune proactive mode: the tool and its text.</summary>
+    /// <summary>The user asked Codex to start, stop or tune watching: the tool and its text.</summary>
     public event Action<string, string>? ProactiveRequested;
     /// <summary>Codex decided that the current free mic message was not meant for it.</summary>
     public event Action? UtteranceIgnored;

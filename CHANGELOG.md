@@ -12,6 +12,8 @@ release needs a `## vX.Y.Z` heading here before it is tagged.
   settings for approvals are gone. Settings of the programs themselves stay unchanged.
 - Antigravity tasks run through its CLI (`agy`). Chats of the Antigravity app can be read, but not continued there.
 - Codex Read Aloud no longer falls back to Codex Desktop.
+- The proactive mode button and its choices are gone. Ask by voice or text to have LiveAI watch the window you are in, change
+  what it looks for or stop. The overlay still shows when a window is watched, with **Turn off** beside it. Your notes are kept.
 
 ## v0.1.5
 

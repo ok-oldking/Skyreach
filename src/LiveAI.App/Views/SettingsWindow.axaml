@@ -614,7 +614,7 @@
               <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                 <StackPanel>
                   <TextBlock Classes="cardTitle" Text="{l:Tr 'Developer mode'}" />
-                  <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Saves the screenshot and answer of each proactive check in the log folder, for the last 100 checks. They can show private content and stay on this computer.'}" />
+                  <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Saves the screenshot and answer of each check of a watched window in the log folder, for the last 100 checks. They can show private content and stay on this computer.'}" />
                 </StackPanel>
                 <ToggleSwitch Grid.Column="1" AutomationProperties.Name="{l:Tr 'Developer mode'}" IsChecked="{Binding DeveloperMode}" OnContent="" OffContent="" VerticalAlignment="Center" />
               </Grid>

@@ -109,7 +109,6 @@ public sealed partial class OverlayViewModel : ObservableObject
             if (!_host.UsesDirectAudio) PendingAudio = null;
             SyncFreeMic();
             OnPropertyChanged(nameof(ProactiveNotes));
-            OnPropertyChanged(nameof(ProactiveTip));
             OnPropertyChanged(nameof(FreeMicTip));
             UpdateProactiveState();
             OnPropertyChanged(nameof(PetPath));
@@ -319,7 +318,6 @@ public sealed partial class OverlayViewModel : ObservableObject
         OnPropertyChanged(nameof(ComposerHint));
         OnPropertyChanged(nameof(ConnectionLabel));
         OnPropertyChanged(nameof(AttachmentLabel));
-        OnPropertyChanged(nameof(ProactiveTip));
         OnPropertyChanged(nameof(FreeMicTip));
         if (HasTasks) RefreshTasks();
     }
@@ -509,8 +507,7 @@ public sealed partial class OverlayViewModel : ObservableObject
             return;
         }
         CancelCaptions();
-        // Proactive mode follows the window, not the chat, so it stays on.
-        ClearOffer();
+        // Watching follows the window, not the chat, so it stays on.
         ClearAlert();
         DisconnectTools();
         CompanionOpen = false;
@@ -1022,10 +1019,6 @@ public sealed partial class OverlayViewModel : ObservableObject
     private void StartReply(ChatRequest request)
     {
         CompanionOpen = false;
-        ProactiveChoices = [];
-        _asking = false;
-        // Only the picked choice may start proactive mode, not another question asked instead.
-        if (request.Text != _picked) _picked = null;
         InterruptObservation();
         _steeredFrom = null;
         NextReply();
@@ -1137,7 +1130,6 @@ public sealed partial class OverlayViewModel : ObservableObject
         IsReplyPending = false;
         ReplyActivity = "";
         _readLocalReply = _readCodexReply = false;
-        if (_asking) ClearOffer();
         if (_host.UsesLocalVoice) _host.Voice.Announce(UserErrors.Explain(message));
         ShowError(message, 8_000);
     }
@@ -1154,8 +1146,6 @@ public sealed partial class OverlayViewModel : ObservableObject
             _host.Preferences.Observe(session, PreferenceEvidence);
         IsReplyPending = false;
         ReplyActivity = "";
-        var asked = _asking;
-        _asking = false;
         // Other utterances may have waited for this reply. Send them after it is settled here.
         Dispatcher.UIThread.Post(SendWaiting);
         if (ignored) { FinishIgnored(); return; }
@@ -1171,8 +1161,6 @@ public sealed partial class OverlayViewModel : ObservableObject
             else ShowError(message, 8_000);
             return;
         }
-        // The tools can be unavailable in this chat. The user still wanted proactive mode on.
-        FinishAsking(asked, success);
         // Playback can fail before the successful chat completion reaches the UI.
         if (success && StatusIsError && Status == _playbackError) return;
         SetStatus(success ? "" : T("Reply stopped"));
@@ -1218,8 +1206,8 @@ public sealed partial class OverlayViewModel : ObservableObject
         else if (_afterReply.TryPeek(out var waiting)) KeepAsDraft(waiting);
         _afterReply.Clear();
         if (!IsReplyPending) return;
-        // A stop can be a mistake. A report comes back by itself, and proactive mode asks again.
-        _offerContinue = !_isReport && !_asking && HasAnswer;
+        // A stop can be a mistake. A report comes back by itself.
+        _offerContinue = !_isReport && HasAnswer;
         InterruptReply();
     }
 

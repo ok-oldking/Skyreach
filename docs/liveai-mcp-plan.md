@@ -2,9 +2,9 @@
 
 ## Implementation and verification
 
-The [user guide](../README.md#proactive-assistance-in-codex) covers setup. Managed turns enable the
+The [user guide](../README.md#watching-a-window) covers setup. Managed turns enable the
 five presentation tools automatically. Observation and app controls start disabled.
-The eye panel controls each independently. LiveAI uses its existing
+Observation starts when the user asks for it in chat. The **Watching notes and tools** panel connects the app controls. LiveAI uses its existing
 app-server connection for chat and a separate disposable process for observation.
 
 | Component | Implementation |

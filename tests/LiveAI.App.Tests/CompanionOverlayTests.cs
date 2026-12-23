@@ -14,6 +14,7 @@ using NAudio.Wave;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Avalonia.Themes.Fluent2;
 using SkiaSharp;
 
@@ -429,105 +430,55 @@ public partial class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) 
         Assert.True(vm.StatusIsError);
         fixture.Foreground = fixture.Window;
         vm.StartProactive("");
-        // Turning automatic screenshots off does not stop proactive mode, which the user turned on separately.
+        // Turning automatic screenshots off does not stop watching, which the user asked for separately.
         vm.AutoScreenshots = false;
         Assert.True(vm.Watching);
         vm.IsReplyPending = true;
         await Task.Delay(1500);
         Assert.Equal(0, fixture.Count);
         vm.IsReplyPending = false;
-        vm.ToggleProactiveCommand.Execute(null);
+        vm.TurnOffWatchingCommand.Execute(null);
         Assert.False(vm.Watching);
         Assert.Empty(vm.WatchAlert);
         Assert.Empty(vm.WatchStatus);
     });
 
     [Fact]
-    public Task OneButtonAndChatControlProactiveModeAndCodexKeepsNotes() => Run(async (host, vm, fixture) =>
+    public Task ChatStartsTunesAndStopsWatchingAndCodexKeepsNotes() => Run(async (host, vm, fixture) =>
     {
         fixture.Foreground = fixture.Window;
         var codex = Assert.IsType<CodexAppServerBackend>(host.Chat);
         JsonElement State() => JsonDocument.Parse(codex.ProactiveState!()).RootElement;
         void Ask(string tool, string text) => vm.OnProactiveRequested(tool, text);
 
-        // The button sends the window with a question. Nothing is watched until the user picks.
-        vm.ComposerText = "My draft";
-        vm.ToggleProactiveCommand.Execute(null);
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        while (!vm.IsReplyPending) await Task.Delay(10, timeout.Token);
-        await Until(() => fixture.Shot == fixture.Window);
-        Assert.Contains("proactive mode", vm.Prompt);
-        Assert.Equal("My draft", vm.ComposerText);
-        Assert.False(vm.Watching);
-        // Codex has started by itself before. The user picks first.
-        Ask("start_proactive", "Stay silent");
-        Assert.False(vm.Watching);
-        Ask(CodexPresentation.ChoicesTool, "1. Warn me about bosses\n- Just chat along");
-        Ask("start_proactive", "Stay silent");
-        Assert.Equal(["1. Warn me about bosses", "2. Just chat along"], vm.ProactiveChoices.Select(c => c.Label));
+        // Neither a reply nor Turn off starts anything.
+        vm.ComposerText = "What can you help me with here?";
+        vm.SendCommand.Execute(null);
+        Assert.True(vm.IsReplyPending);
         vm.OnResponseFinished(true, "");
-        Assert.False(vm.Watching);
-        fixture.Shot = null;
-        // The pick is an ordinary message. The window is the one asked about, not the one in front now.
-        vm.ProactiveChoices[1].Pick.Execute(null);
-        while (!vm.IsReplyPending) await Task.Delay(10, timeout.Token);
-        Assert.Equal("Just chat along", vm.Prompt);
-        Assert.Null(fixture.Shot);
-        Assert.Empty(vm.ProactiveChoices);
-        fixture.Foreground = null;
-        Ask("start_proactive", "Chat along");
-        Assert.True(State().Bool("on"));
-        Assert.False(vm.CompanionOpen);
-        fixture.Foreground = fixture.Window;
-        vm.OnResponseFinished(true, "");
-        vm.ToggleProactiveCommand.Execute(null);
-        Assert.False(State().Bool("on"));
-
-        // A chat without the tools cannot offer choices, so the button still turns the mode on.
-        await vm.AskProactiveAsync();
-        vm.OnResponseFinished(true, "");
-        Assert.True(vm.Watching);
-        vm.StopWatching();
-        // Pressing the button again cancels the choices.
-        await vm.AskProactiveAsync();
-        Ask(CodexPresentation.ChoicesTool, "One\nTwo");
-        vm.OnResponseFinished(true, "");
-        vm.ToggleProactiveCommand.Execute(null);
-        Assert.Empty(vm.ProactiveChoices);
+        vm.TurnOffWatchingCommand.Execute(null);
         Assert.False(vm.Watching);
 
-        // Codex forgets to start after the answer.
-        await vm.AskProactiveAsync();
-        Ask(CodexPresentation.ChoicesTool, "One\nTwo");
-        vm.OnResponseFinished(true, "");
-        vm.ProactiveChoices[1].Pick.Execute(null);
-        while (!vm.IsReplyPending) await Task.Delay(10, timeout.Token);
-        vm.OnResponseFinished(true, "");
-        Assert.Contains("Two", State().Str("focus"));
-        vm.StopWatching();
-        // Another question instead of a choice starts nothing, unless Codex takes it as an answer.
-        await vm.AskProactiveAsync();
-        Ask(CodexPresentation.ChoicesTool, "One\nTwo");
-        vm.OnResponseFinished(true, "");
-        await vm.SendKeepingDraftAsync("What is the capital of France?");
-        vm.OnResponseFinished(true, "");
-        Assert.False(vm.Watching);
-        // "Never mind" is an answer too.
-        await vm.AskProactiveAsync();
-        Ask(CodexPresentation.ChoicesTool, "One\nTwo");
-        vm.OnResponseFinished(true, "");
-        await vm.SendKeepingDraftAsync("Never mind");
-        Ask("stop_proactive", "Not wanted");
-        vm.OnResponseFinished(true, "");
-        Assert.False(vm.Watching);
-
+        // The request comes while the reply is being written, and watching outlasts that reply.
+        vm.ComposerText = "Watch my health";
+        vm.SendCommand.Execute(null);
         Ask("start_proactive", "Warn me about low health");
+        vm.OnResponseFinished(true, "");
         Assert.True(vm.Watching);
+        Assert.True(State().Bool("on"));
+        Assert.Contains("Synthetic", vm.WatchStatus);
         Assert.Equal("Warn me about low health", State().Str("focus"));
         Ask("start_proactive", "Watch the timer");
         Assert.Equal("Watch the timer", State().Str("focus"));
+        // Another message does not end it, and the user can go on chatting.
+        vm.ComposerText = "What is the capital of France?";
+        vm.SendCommand.Execute(null);
+        Assert.True(vm.IsReplyPending && vm.Watching);
+        vm.OnResponseFinished(true, "");
+        Assert.True(vm.Watching);
         Ask("stop_proactive", "Done");
         Assert.False(vm.Watching);
+        Assert.False(State().Bool("on"));
         // Already off, so it must not start.
         Ask("stop_proactive", "Done");
         Assert.False(vm.Watching);
@@ -542,6 +493,39 @@ public partial class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) 
         Ask(CodexPresentation.NotesTool, "none");
         Assert.Empty(vm.ProactiveNotes);
     });
+
+    [Fact]
+    public Task TheOverlayShowsWatchingWithTurnOffButNoButtonToStartIt()
+    {
+        var chat = new SkilledChat();
+        return Run(async (host, vm, _) =>
+        {
+            AddTheme();
+            vm.IsExpanded = true;
+            var window = new LiveAI.App.Views.OverlayWindow(host, vm) { KeepPosition = true };
+            window.Show();
+            Button[] TurnOff()
+            {
+                Dispatcher.UIThread.RunJobs();
+                window.UpdateLayout();
+                return window.GetVisualDescendants().OfType<Button>().Where(b => b.Command == vm.TurnOffWatchingCommand && b.IsEffectivelyVisible).ToArray();
+            }
+            try
+            {
+                Assert.Null(window.FindControl<Button>("ProactiveButton"));
+                Assert.Empty(TurnOff());
+                chat.Request("start_proactive", "Warn me");
+                await Until(() => vm.Watching);
+                var button = Assert.Single(TurnOff());
+                Assert.Contains(window.GetVisualDescendants().OfType<TextBlock>(), t => t.IsEffectivelyVisible && t.Text == vm.WatchStatus);
+                button.Command!.Execute(null);
+                Assert.False(vm.Watching);
+                Assert.Empty(TurnOff());
+                await Until(() => chat.Observer.Disposed);
+            }
+            finally { window.Close(); }
+        }, provider: Fake(chat));
+    }
 
     [Fact]
     public Task ChecksPauseWhileTheUserIsAway() => Run(async (_, vm, fixture) =>

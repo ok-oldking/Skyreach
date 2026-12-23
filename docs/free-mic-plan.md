@@ -50,10 +50,10 @@ complete conversation in the app.
 
 | Stage | Evidence | Action |
 |---|---|---|
-| Possible speech | The voice detector reports about 200 ms of speech after echo cancellation. | Assign an utterance ID. Snapshot the chat, input mode and selected source. Start the screenshot and lower LiveAI's volume. Suspend proactive checks. |
+| Possible speech | The voice detector reports about 200 ms of speech after echo cancellation. | Assign an utterance ID. Snapshot the chat, input mode and selected source. Start the screenshot and lower LiveAI's volume. Suspend window checks. |
 | Confirmed speech | Speech continues for about 400 ms and does not follow the PC's output. | Stop playback with `StopPlayback`. Keep the reply being written. |
 | Accepted utterance | Speech ended and the whole recording passes the filters below. | Interrupt pending generation once with `InterruptReply`, then send. |
-| Rejected | Any check fails. | Delete the audio and image. Restore the volume if playback was not stopped. Resume proactive checks. Show a short reason, such as “Ignored: speaker audio”. |
+| Rejected | Any check fails. | Delete the audio and image. Restore the volume if playback was not stopped. Resume window checks. Show a short reason, such as “Ignored: speaker audio”. |
 
 Decide on shorter speech, such as “stop”, when it ends. The talk keys and the
 Stop button always work.
@@ -148,7 +148,7 @@ loud speakers can drown out the user.
 Add a Free Mic controller in Core and a dedicated partial for
 [OverlayViewModel](../src/LiveAI.App/ViewModels/OverlayViewModel.cs). Keep the
 listening state separate from manual dictation so an idle mic leaves the
-composer, navigation and proactive mode usable.
+composer, navigation and window watching usable.
 
 | Event | Action |
 |---|---|
@@ -172,7 +172,7 @@ Desktop reader, so leave its volume unchanged until speech is confirmed.
 ### 5. Add controls and explain what gets sent
 
 - Add a separate overlay toggle and a global shortcut in Settings, Right Ctrl
-  by default (Scroll Lock before December 2026). Follow the proactive toggle's single-press handling in
+  by default (Scroll Lock before December 2026). Handle a single press in
   `WindowsHotkeyService`.
 - Start off on every launch. Switch off after 10 minutes without accepted
   speech, and say so.
@@ -196,7 +196,7 @@ Desktop reader, so leave its volume unchanged until speech is confirmed.
    exactly two matching messages. Verify a rejected sound leaves the reply
    running and restores the volume. Cover interruption during generation,
    playback alone and both together, plus rapid speech, toggling off during
-   capture, lost sources, draft preservation and proactive alerts.
+   capture, lost sources, draft preservation and watching alerts.
 3. **Windows checks:** Use a synthetic game window, a talking video and scripted
    speech. Test each reader with headphones and speakers.
    - Start with targets of lowering the volume within 350 ms and stopping
