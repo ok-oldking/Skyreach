@@ -51,14 +51,10 @@ public sealed class AppSettings
     /// <summary>Null follows the localized default. Empty explicitly disables instructions.</summary>
     public string? Prompt { get; set; }
     public bool LearnPreferences { get; set; } = true;
-    /// <summary>Commands that need approval in LiveAI's chats: "review" by Codex, "ask" the user, or "all" for full access.</summary>
-    public string Approvals { get; set; } = "review";
     /// <summary>LiveAI's chats may see and operate every window, without asking.</summary>
     public bool PcControl { get; set; } = true;
     /// <summary>LiveAI's chats may read other Codex, Claude Code and Antigravity chats and send them tasks.</summary>
     public bool AgentTasks { get; set; } = true;
-    /// <summary>Permissions of the tasks that LiveAI runs in Claude Code: "claude" as in the chat or project there, or "all" without checks.</summary>
-    public string ClaudeApprovals { get; set; } = "claude";
     /// <summary>
     /// The model and thinking level of LiveAI's own chat, in the same form as for tasks. Null when the user never chose here. Then a new chat goes on
     /// with the model of the chat before it, as it did before there was a setting.
@@ -101,15 +97,15 @@ public sealed class AppSettings
     public string PetIdleMode { get; set; } = "always";
     public int PetIdleSeconds { get; set; } = 10;
 
-    /// <summary>Who reads replies. Empty until the user chooses: Codex Desktop when installed, else a Windows voice.</summary>
+    /// <summary>Who reads replies. Empty until the user chooses. Codex reads then, because LiveAI needs its sign-in anyway.</summary>
     public string PlayingBackend { get; set; } = "";
     public string WindowsVoiceId { get; set; } = "";
     public int KokoroSpeaker { get; set; }
 
-    public string EffectivePlayingBackend(bool hasWindowsVoices, bool hasCodexDesktop) => PlayingBackend switch
+    public string EffectivePlayingBackend(bool hasWindowsVoices) => PlayingBackend switch
     {
-        "" when hasCodexDesktop => "codex",
-        "" or "windows" => hasWindowsVoices ? "windows" : "none",
+        "" => "codex",
+        "windows" => hasWindowsVoices ? "windows" : "none",
         _ => PlayingBackend
     };
 

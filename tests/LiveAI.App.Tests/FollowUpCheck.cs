@@ -88,7 +88,7 @@ public class FollowUpCheck(Xunit.Abstractions.ITestOutputHelper log)
         var spoken = "";
         try
         {
-            await using var chat = new CodexAppServerBackend(new WindowsDesktop().FindBundledCodex)
+            await using var chat = new CodexAppServerBackend()
             {
                 EnablePresentation = true, OpeningPrompt = ChatPrompt.Default("zh"), Agents = agents
             };
@@ -121,7 +121,7 @@ public class FollowUpCheck(Xunit.Abstractions.ITestOutputHelper log)
             spoken = "";
             var (success, error) = await done.Task.WaitAsync(timeout.Token);
             if (!success) return (false, "INVALID " + error);
-            await using var server = await CodexAppServer.StartAsync(timeout.Token, new WindowsDesktop().FindBundledCodex());
+            await using var server = await CodexAppServer.StartAsync(timeout.Token);
             var saved = (await server.CallAsync("thread/turns/list", new { threadId, itemsView = "full", limit = 5, sortDirection = "desc" }, timeout.Token)).Items("data")
                 .SelectMany(t => t.Items("items")).Where(i => i.Str("type") == "userMessage").Select(CodexThreads.UserText).ToList();
             var clean = (audio != null || saved.Contains(test.Said)) && !saved.Any(t => t.Contains("sentences_heard"));
@@ -133,7 +133,7 @@ public class FollowUpCheck(Xunit.Abstractions.ITestOutputHelper log)
         {
             if (threadId.Length > 0)
             {
-                await using var server = await CodexAppServer.StartAsync(CancellationToken.None, new WindowsDesktop().FindBundledCodex());
+                await using var server = await CodexAppServer.StartAsync(CancellationToken.None);
                 await server.CallAsync("thread/archive", new { threadId }, CancellationToken.None);
             }
         }

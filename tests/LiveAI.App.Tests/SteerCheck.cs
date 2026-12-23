@@ -19,11 +19,11 @@ public class SteerCheck(Xunit.Abstractions.ITestOutputHelper log)
         Skip.If(Environment.GetEnvironmentVariable("LIVEAI_TEST_STEER") != "1");
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(100));
         var threadId = "";
-        await using var server = await CodexAppServer.StartAsync(timeout.Token, new WindowsDesktop().FindBundledCodex());
+        await using var server = await CodexAppServer.StartAsync(timeout.Token);
         async Task<string> SavedAsync() => (await server.CallAsync("thread/turns/list", new { threadId, itemsView = "full", limit = 10, sortDirection = "desc" }, timeout.Token)).GetRawText();
         try
         {
-            await using var chat = new CodexAppServerBackend(new WindowsDesktop().FindBundledCodex) { EnablePresentation = true, OpeningPrompt = "Reply concisely." };
+            await using var chat = new CodexAppServerBackend() { EnablePresentation = true, OpeningPrompt = "Reply concisely." };
             var opened = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             TaskCompletionSource<(bool, string)> done = new();
             var dropped = 0;
@@ -67,9 +67,8 @@ public class SteerCheck(Xunit.Abstractions.ITestOutputHelper log)
     {
         Skip.If(Environment.GetEnvironmentVariable("LIVEAI_TEST_STEER") != "1");
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(100));
-        var find = new WindowsDesktop().FindBundledCodex;
         var ended = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        await using var other = await CodexAppServer.StartAsync(timeout.Token, find());
+        await using var other = await CodexAppServer.StartAsync(timeout.Token);
         other.Notified += (method, _) => { if (method == "turn/completed") ended.TrySetResult(); };
         Directory.CreateDirectory(LocalProjects.CodexFolder);
         var original = (await other.CallAsync("thread/start", new { cwd = LocalProjects.CodexFolder }, timeout.Token)).Prop("thread").Str("id");
@@ -78,7 +77,7 @@ public class SteerCheck(Xunit.Abstractions.ITestOutputHelper log)
         {
             await other.CallAsync("turn/start", new { threadId = original, input = new[] { new { type = "text", text = "LiveAI copy check. Remember the word HERON. Reply only OK." } } }, timeout.Token);
             await ended.Task.WaitAsync(timeout.Token);
-            await using var chat = new CodexAppServerBackend(find) { EnablePresentation = true, OpeningPrompt = "Reply concisely.", RestoreChat = original };
+            await using var chat = new CodexAppServerBackend() { EnablePresentation = true, OpeningPrompt = "Reply concisely.", RestoreChat = original };
             var opened = new TaskCompletionSource<ChatSession>(TaskCreationOptions.RunContinuationsAsynchronously);
             var done = new TaskCompletionSource<(bool, string)>(TaskCreationOptions.RunContinuationsAsynchronously);
             var reply = "";
@@ -114,7 +113,7 @@ public class SteerCheck(Xunit.Abstractions.ITestOutputHelper log)
         var threadId = "";
         try
         {
-            await using var chat = new CodexAppServerBackend(new WindowsDesktop().FindBundledCodex) { EnablePresentation = true, OpeningPrompt = "Reply concisely." };
+            await using var chat = new CodexAppServerBackend() { EnablePresentation = true, OpeningPrompt = "Reply concisely." };
             var opened = new TaskCompletionSource<ChatSession>(TaskCreationOptions.RunContinuationsAsynchronously);
             var done = new TaskCompletionSource<(bool, string)>(TaskCreationOptions.RunContinuationsAsynchronously);
             var reply = "";
@@ -146,7 +145,7 @@ public class SteerCheck(Xunit.Abstractions.ITestOutputHelper log)
             if (threadId.Length > 0)
             {
                 log.WriteLine($"Archiving {threadId}");
-                await using var server = await CodexAppServer.StartAsync(CancellationToken.None, new WindowsDesktop().FindBundledCodex());
+                await using var server = await CodexAppServer.StartAsync(CancellationToken.None);
                 await server.CallAsync("thread/archive", new { threadId }, CancellationToken.None);
             }
         }

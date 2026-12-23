@@ -60,7 +60,7 @@ public class AutoSnapshotsCheck
         {
             await using var host = new CodexMcpHost(null, presentation: true) { Snapshots = snapshots };
             await host.StartAsync();
-            await using var server = await CodexAppServer.StartAsync(token, new WindowsDesktop().FindBundledCodex(), host);
+            await using var server = await CodexAppServer.StartAsync(token, host);
             var events = Channel.CreateUnbounded<(string Method, JsonElement Data)>();
             server.Notified += (name, data) => events.Writer.TryWrite((name, data));
             var started = await server.CallAsync("thread/start", new

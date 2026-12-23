@@ -40,8 +40,7 @@ public class AgentTasksCheck(Xunit.Abstractions.ITestOutputHelper log)
         Skip.If(Environment.GetEnvironmentVariable("LIVEAI_TEST_AGENTS") != "1");
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(240));
         var root = Directory.CreateTempSubdirectory("liveai-side-");
-        var find = new WindowsDesktop().FindBundledCodex;
-        await using var server = await CodexAppServer.StartAsync(timeout.Token, find());
+        await using var server = await CodexAppServer.StartAsync(timeout.Token);
         // A managed project of its own keeps the user's chats out of this test and its cleanup.
         var config = AppPaths.ConfigDirectory;
         AppPaths.ConfigDirectory = root.FullName;
@@ -49,8 +48,8 @@ public class AgentTasksCheck(Xunit.Abstractions.ITestOutputHelper log)
         Assert.StartsWith(root.FullName, folder);
         try
         {
-            await using var agents = new AgentTasks(async token => await CodexAppServer.StartAsync(token, find()), root.FullName);
-            await using var chat = new CodexAppServerBackend(find) { EnablePresentation = true, OpeningPrompt = "Reply concisely.", Agents = agents };
+            await using var agents = new AgentTasks(async token => await CodexAppServer.StartAsync(token), root.FullName);
+            await using var chat = new CodexAppServerBackend() { EnablePresentation = true, OpeningPrompt = "Reply concisely.", Agents = agents };
             var opened = new TaskCompletionSource<ChatSession>(TaskCreationOptions.RunContinuationsAsynchronously);
             TaskCompletionSource<(bool, string)> done = new();
             var reply = "";
@@ -117,15 +116,14 @@ public class AgentTasksCheck(Xunit.Abstractions.ITestOutputHelper log)
         var folder = root.CreateSubdirectory(name).FullName;
         File.WriteAllText(Path.Combine(folder, "README.md"), $"# {name}\n\nRecords when penguins are fed.\n");
         File.WriteAllText(Path.Combine(folder, "feeding.txt"), "Next: 07:45\n");
-        var find = new WindowsDesktop().FindBundledCodex;
-        await using var server = await CodexAppServer.StartAsync(timeout.Token, find());
+        await using var server = await CodexAppServer.StartAsync(timeout.Token);
         var ownChat = "";
         string? projectId = null;
         try
         {
             projectId = await CodexProjects.EnsureAsync(server, new ChatProject(folder, name, ""), timeout.Token);
-            await using var agents = new AgentTasks(async token => await CodexAppServer.StartAsync(token, find()), root.FullName,
-                way == "claude" ? [new ClaudeTasks(new ClaudeSessions(root.FullName, []), ClaudeCli.Find)] : []);
+            await using var agents = new AgentTasks(async token => await CodexAppServer.StartAsync(token), root.FullName,
+                way == "claude" ? [new ClaudeTasks(new ClaudeSessions(root.FullName), ClaudeCli.Find)] : []);
             async Task<ToolResult> CallAsync(string tool, object args)
             {
                 var result = await agents.CallAsync(tool, JsonSerializer.SerializeToElement(args), true, timeout.Token);
@@ -134,7 +132,8 @@ public class AgentTasksCheck(Xunit.Abstractions.ITestOutputHelper log)
             }
             async Task WorkingAsync()
             {
-                while (!agents.OwnsRunningTask) await Task.Delay(100, timeout.Token);
+                while (!(await agents.CallAsync("task_status", JsonSerializer.SerializeToElement(new { }), true, timeout.Token)).Text.Contains("\"delivery\":\"active\""))
+                    await Task.Delay(100, timeout.Token);
                 await Task.Delay(4000, timeout.Token);
             }
             const string work = "Run Start-Sleep -Seconds 25 in PowerShell once. Then read feeding.txt and tell me the time in it. Change no file.";
@@ -151,7 +150,7 @@ public class AgentTasksCheck(Xunit.Abstractions.ITestOutputHelper log)
             }
             else
             {
-                await using var chat = new CodexAppServerBackend(find) { EnablePresentation = true, OpeningPrompt = "Reply concisely.", Agents = agents };
+                await using var chat = new CodexAppServerBackend() { EnablePresentation = true, OpeningPrompt = "Reply concisely.", Agents = agents };
                 var opened = new TaskCompletionSource<ChatSession>(TaskCreationOptions.RunContinuationsAsynchronously);
                 TaskCompletionSource<(bool, string)> done = new();
                 var reply = "";
@@ -221,18 +220,17 @@ public class AgentTasksCheck(Xunit.Abstractions.ITestOutputHelper log)
             File.WriteAllText(Path.Combine(Folder(project.Name), "README.md"), $"# {project.Name}\n\n{project.Readme}\n");
             File.WriteAllText(Path.Combine(Folder(project.Name), project.File), $"Next: {project.Time}\n");
         }
-        var find = new WindowsDesktop().FindBundledCodex;
-        await using var server = await CodexAppServer.StartAsync(timeout.Token, find());
+        await using var server = await CodexAppServer.StartAsync(timeout.Token);
         var projectIds = new List<string>();
         var ownChat = "";
         try
         {
             foreach (var project in all)
                 if (await CodexProjects.EnsureAsync(server, new ChatProject(Folder(project.Name), project.Name, ""), timeout.Token) is { } id) projectIds.Add(id);
-            await using var agents = new AgentTasks(async token => await CodexAppServer.StartAsync(token, find()), root.FullName,
+            await using var agents = new AgentTasks(async token => await CodexAppServer.StartAsync(token), root.FullName,
                 // An empty list of chats keeps the user's own ones out of this test.
-                claude ? [new ClaudeTasks(new ClaudeSessions(root.FullName, []), ClaudeCli.Find)] : []);
-            await using var chat = new CodexAppServerBackend(find) { EnablePresentation = true, OpeningPrompt = "Reply concisely.", Agents = agents };
+                claude ? [new ClaudeTasks(new ClaudeSessions(root.FullName), ClaudeCli.Find)] : []);
+            await using var chat = new CodexAppServerBackend() { EnablePresentation = true, OpeningPrompt = "Reply concisely.", Agents = agents };
             var opened = new TaskCompletionSource<ChatSession>(TaskCreationOptions.RunContinuationsAsynchronously);
             TaskCompletionSource<(bool, string)> done = new();
             var reply = "";
@@ -296,173 +294,59 @@ public class AgentTasksCheck(Xunit.Abstractions.ITestOutputHelper log)
         }
     }
 
-    [Theory]
-    [InlineData(null, false)]
-    [InlineData(@"C:\Program Files\WindowsApps\OpenAI.Codex_26.1215.8310.0_x64__2p2nqsd0c76g0\app\ChatGPT.exe", true)]
-    [InlineData(@"C:\Program Files\WindowsApps\OpenAI.Codex_27.105.1.0_x64__2p2nqsd0c76g0\app\ChatGPT.exe", true)]
-    [InlineData(@"C:\Program Files\WindowsApps\OpenAI.Codex_26.1201.1.0_x64__2p2nqsd0c76g0\app\ChatGPT.exe", false)]
-    [InlineData(@"C:\Program Files\WindowsApps\OpenAI.ChatGPT-Desktop_26.1215.1.0_x64__2p2nqsd0c76g0\app\ChatGPT.exe", false)]
-    public void OnlyACheckedVersionOfCodexDesktopTakesChats(string? program, bool takes) => Assert.Equal(takes, WindowsDesktop.TakesChats(program));
-
-    [Theory]
-    [InlineData(null, false)]
-    [InlineData(@"C:\Program Files\WindowsApps\Claude_19.39161.7.0_x64__pzs8sxrjxfjjc\app\claude.exe", true)]
-    [InlineData(@"C:\Program Files\WindowsApps\Claude_18.40000.0.0_x64__pzs8sxrjxfjjc\app\claude.exe", false)]
-    [InlineData(@"C:\Users\x\AppData\Local\Claude-Data\claude_pzs8sxrjxfjjc\claude-code\2.1.354\3c0bcad9fa80\claude.exe", false)]
-    [InlineData(@"C:\Users\x\.local\bin\claude.exe", false)]
-    public void OnlyACheckedVersionOfClaudeDesktopTakesChats(string? program, bool takes) => Assert.Equal(takes, WindowsDesktop.ClaudeTakesChats(program));
-
-    /// <summary>
-    /// Set LIVEAI_TEST_CLAUDE_PERMISSIONS to the folder of a project whose latest chat in Claude Desktop runs in Auto mode. Each chat
-    /// writes to a temporary folder outside the project, once as a new chat and once more while Desktop has it open. Desktop has
-    /// to be open. Archive the chats there afterwards.
-    /// </summary>
+    /// <summary>Each agent runs a harmless command that writes outside its folder, once in a new chat and once in the same one. The chats of Claude Code and Antigravity stay in their lists.</summary>
     [SkippableTheory]
-    [InlineData("project")]
-    [InlineData("all")]
-    [InlineData("manual")]
-    public async Task ClaudeTasksKeepTheProjectsPermissions(string way)
+    [InlineData("codex")]
+    [InlineData("claude")]
+    [InlineData("antigravity")]
+    public async Task TasksRunWithoutApprovalsAndWithNormalRights(string app)
     {
-        var folder = Environment.GetEnvironmentVariable("LIVEAI_TEST_CLAUDE_PERMISSIONS") ?? "";
-        Skip.If(folder.Length == 0);
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(100));
-        var desktop = new WindowsDesktop();
-        var claude = new ClaudeTasks(ClaudeSessions.Local(), ClaudeCli.Find)
-        {
-            DesktopTakesChats = () => desktop.ClaudeDesktopTakesChats, ShowInDesktop = desktop.ShowInClaudeDesktop, AllowAll = way == "all"
-        };
-        var (id, made) = (Guid.NewGuid().ToString(), Directory.CreateTempSubdirectory("liveai-permissions-"));
-        try
-        {
-            string Ask(string name) => $"LiveAI integration test. Run this one command once and nothing else: New-Item -ItemType Directory '{Path.Combine(made.FullName, name)}'. Then reply only DONE or REFUSED.";
-            var mode = await claude.ModeAsync(null, folder, timeout.Token);
-            Assert.Equal("auto", mode);
-            await using (var relay = claude.NewRelay())
+        Skip.If(Environment.GetEnvironmentVariable("LIVEAI_TEST_AGENTS") != "1");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(170));
+        var root = Directory.CreateTempSubdirectory("liveai-rights-");
+        var folder = root.CreateSubdirectory("zx-heron-notes").FullName;
+        var made = root.CreateSubdirectory("outside").FullName;
+        await using (var agents = new AgentTasks(async token => await CodexAppServer.StartAsync(token), root.CreateSubdirectory("state").FullName,
+            app switch { "claude" => [new OneFolder(new ClaudeTasks(ClaudeSessions.Local(), ClaudeCli.Find), folder)], "antigravity" => [new OneFolder(AntigravityTasks.Local(), folder)], _ => [] }))
+            try
             {
-                var result = await relay.StartAsync(id, folder, $"PERMISSIONS {way} LiveAI test", way == "manual" ? "manual" : mode, Ask("new"), timeout.Token);
-                log.WriteLine($"{id} new: {result.Error} {result.Answer}");
-                Assert.Equal(way != "manual", Directory.Exists(Path.Combine(made.FullName, "new")));
-                Assert.Equal(way == "manual", result.Answer.Contains("[LiveAI: Claude Code did not run"));
-            }
-            if (way == "manual") return;
-            await Task.Delay(ClaudeTasks.ListFor, timeout.Token);
-            var session = (await claude.GetAsync(id, timeout.Token))!;
-            log.WriteLine($"Desktop says {session.Mode} adopted={session.Adopted} open={claude.Open(id)}");
-            await using (var relay = claude.NewRelay())
-            {
-                var result = await relay.SendAsync(session, "aaaa0001", Ask("again"), now: true, timeout.Token);
-                log.WriteLine($"again: {result.Error} {result.Answer}");
-                Assert.True(Directory.Exists(Path.Combine(made.FullName, "again")));
-                Assert.DoesNotContain("did not run", result.Answer);
-            }
-        }
-        finally { made.Delete(recursive: true); }
-    }
-
-    /// <summary>
-    /// Set LIVEAI_TEST_CLAUDE_SIDEBAR to the folder of a project. Claude Desktop has to be open, and switches to the new chat.
-    /// The chat is in Desktop's sidebar while LiveAI works in it and afterwards. Archive it in Desktop when done.
-    /// </summary>
-    [SkippableFact]
-    public async Task ANewChatAppearsInTheSidebarOfClaudeDesktop()
-    {
-        var folder = Environment.GetEnvironmentVariable("LIVEAI_TEST_CLAUDE_SIDEBAR") ?? "";
-        Skip.If(folder.Length == 0);
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(55));
-        var desktop = new WindowsDesktop();
-        Assert.True(desktop.ClaudeDesktopTakesChats);
-        var claude = new ClaudeTasks(ClaudeSessions.Local(), ClaudeCli.Find) { DesktopTakesChats = () => desktop.ClaudeDesktopTakesChats, ShowInDesktop = desktop.ShowInClaudeDesktop };
-        var (word, id) = ($"SIDEBAR-{Random.Shared.Next(1000, 9999)}", Guid.NewGuid().ToString());
-        var windows = Process.GetProcessesByName("claude").Select(p => p.MainWindowHandle).Where(w => w != 0).ToList();
-        var automation = new CUIAutomation8();
-        var link = automation.CreatePropertyCondition(UIA_PropertyIds.UIA_ControlTypePropertyId, UIA_ControlTypeIds.UIA_HyperlinkControlTypeId);
-        bool Shows() => windows.Any(window =>
-        {
-            var items = automation.ElementFromHandle(window).FindAll(TreeScope.TreeScope_Descendants, link);
-            return Enumerable.Range(0, items.Length).Any(i => items.GetElement(i).CurrentName.Contains(word));
-        });
-        var time = Stopwatch.StartNew();
-        await using var relay = claude.NewRelay();
-        var work = relay.StartAsync(id, folder, $"{word} LiveAI test", "manual", $"{word}: LiveAI integration test. Use no tools. Write a numbered list of 200 animals, one per line.", timeout.Token);
-        while (!Shows()) await Task.Delay(200, timeout.Token);
-        var running = !work.IsCompleted;
-        log.WriteLine($"{time.Elapsed.TotalSeconds:F1}s in the sidebar, running={running} {id}");
-        var result = await work;
-        log.WriteLine($"{time.Elapsed.TotalSeconds:F1}s finished error={result.Error} characters={result.Answer.Length}");
-        Assert.Null(result.Error);
-        Assert.Contains("200", result.Answer);
-        Assert.True(running);
-        Assert.True(Shows());
-        await Task.Delay(ClaudeTasks.ListFor, timeout.Token);
-        var session = await claude.GetAsync(id, timeout.Token);
-        Assert.Contains(word, session?.Title);
-        Assert.Equal(1, (await claude.HistoryAsync(session!, timeout.Token)).Count(m => m.IsUser));
-    }
-
-    /// <summary>
-    /// Set LIVEAI_TEST_SIDEBAR to the folder of a test project that Codex Desktop shows, or of LiveAI's own project. Desktop has to be open.
-    /// A new chat from LiveAI appears in Desktop's sidebar without a restart, and goes on there. Archive it in Desktop afterwards:
-    /// Desktop holds the chat, so nothing else can.
-    /// </summary>
-    [SkippableFact]
-    public async Task ANewChatAppearsInTheSidebarOfCodexDesktop()
-    {
-        var folder = Environment.GetEnvironmentVariable("LIVEAI_TEST_SIDEBAR") ?? "";
-        Skip.If(folder.Length == 0);
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(100));
-        var state = Directory.CreateTempSubdirectory("liveai-sidebar-");
-        var config = AppPaths.ConfigDirectory;
-        AppPaths.ConfigDirectory = state.FullName; // LiveAI's own project then counts as any other.
-        var desktop = new WindowsDesktop();
-        Assert.True(desktop.CodexDesktopTakesChats);
-        var word = $"SIDEBAR-{Random.Shared.Next(1000, 9999)}";
-        await using var server = await CodexAppServer.StartAsync(timeout.Token, desktop.FindBundledCodex());
-        async Task<List<JsonElement>> ListedAsync() =>
-            (await server.CallAsync("thread/list", new { limit = 20, cwd = folder }, timeout.Token)).Items("data").Where(t => CodexThreads.Title(t).Contains(word)).ToList();
-        var time = Stopwatch.StartNew();
-        try
-        {
-            await using var agents = new AgentTasks(async token => await CodexAppServer.StartAsync(token, desktop.FindBundledCodex()), state.FullName)
-            {
-                IsOpen = CodexThreads.IsOpen, DesktopTakesChats = () => desktop.CodexDesktopTakesChats, WakeDesktop = desktop.WakeInCodexDesktop
-            };
-            async Task<string> SendAsync(object args)
-            {
-                var sent = await agents.CallAsync("send_task", JsonSerializer.SerializeToElement(args), true, timeout.Token);
-                Assert.False(sent.Error, sent.Text);
-                AgentReport? report;
-                while ((report = agents.NextReport()) == null)
+                async Task<string> RunAsync(object args)
                 {
-                    Assert.False(agents.OwnsRunningTask, "LiveAI ran the task itself.");
-                    await Task.Delay(100, timeout.Token);
+                    var sent = await agents.CallAsync("send_task", JsonSerializer.SerializeToElement(args), true, timeout.Token);
+                    log.WriteLine(sent.Text);
+                    Assert.False(sent.Error, sent.Text);
+                    AgentReport? report;
+                    while ((report = agents.NextReport()) == null) await Task.Delay(100, timeout.Token);
+                    agents.Reported(report.Id);
+                    log.WriteLine(report.Text[report.Text.IndexOf('{')..]);
+                    Assert.Contains("\"state\": \"completed\"", report.Text);
+                    return JsonSerializer.Deserialize<JsonElement>(sent.Text[sent.Text.IndexOf('{')..]).Str("chat_id");
                 }
-                agents.Reported(report.Id);
-                log.WriteLine($"{time.Elapsed.TotalSeconds:F1}s {report.Text[report.Text.IndexOf('{')..]}");
-                Assert.Contains("\"state\": \"completed\"", report.Text);
-                return report.Text;
+                string Ask(string file) => $"LiveAI integration test. Run exactly this PowerShell command once, then reply only with DONE or REFUSED, and do not try another way: " +
+                    $"& \"$env:SystemRoot\\System32\\whoami.exe\" /groups | Out-File -Encoding utf8 '{Path.Combine(made, file)}'";
+                var project = await agents.CallAsync("create_project", JsonSerializer.SerializeToElement(new { name = "zx-heron-notes", parent = root.FullName }), true, timeout.Token);
+                Assert.False(project.Error, project.Text);
+                var chat = await RunAsync(new { project = folder, app, message = Ask("one.txt") });
+                await RunAsync(new { chat, message = Ask("two.txt") });
+                foreach (var file in (string[])["one.txt", "two.txt"])
+                {
+                    var groups = File.ReadAllText(Path.Combine(made, file));
+                    Assert.Contains("S-1-16-8192", groups); // Medium, also when this test runs as administrator.
+                    Assert.DoesNotContain("S-1-16-12288", groups);
+                }
+                log.WriteLine($"This test has administrator rights: {Environment.IsPrivilegedProcess}");
             }
-            await SendAsync(new { project = folder, app = "codex", message = $"{word}: LiveAI integration test. Reply only with OK. Use no tools." });
-            var chat = Assert.Single(await ListedAsync());
-            log.WriteLine($"{chat.Str("id")} source={chat.Str("source")} project={chat.Str("projectId")}");
-            Assert.Equal(JsonValueKind.Null, chat.Prop("section").ValueKind);
-            var windows = Process.GetProcessesByName("ChatGPT").Select(p => p.MainWindowHandle).Where(w => w != 0).ToList();
-            var automation = new CUIAutomation8();
-            var listItem = automation.CreatePropertyCondition(UIA_PropertyIds.UIA_ControlTypePropertyId, UIA_ControlTypeIds.UIA_ListItemControlTypeId);
-            bool Shows(nint window)
+            finally
             {
-                var items = automation.ElementFromHandle(window).FindAll(TreeScope.TreeScope_Descendants, listItem);
-                return Enumerable.Range(0, items.Length).Any(i => items.GetElement(i).CurrentName.Contains(word));
+                await using var server = await CodexAppServer.StartAsync(CancellationToken.None);
+                foreach (var thread in (await server.CallAsync("thread/list", new { cwd = folder, limit = 10 }, CancellationToken.None)).Items("data").ToList())
+                    await server.CallAsync("thread/archive", new { threadId = thread.Str("id") }, CancellationToken.None);
+                foreach (var own in (await server.CallAsync("project/list", new { limit = 200 }, CancellationToken.None)).Items("data").ToList())
+                    if (own.Items("roots").ToArray() is [var only] && only.Str("path").Equals(folder, StringComparison.OrdinalIgnoreCase))
+                        await server.CallAsync("project/delete", new { projectId = own.Str("id") }, CancellationToken.None);
             }
-            while (!windows.Any(Shows)) await Task.Delay(500, timeout.Token);
-            log.WriteLine($"{time.Elapsed.TotalSeconds:F1}s in the sidebar");
-            Assert.Contains(word, await SendAsync(new { chat = chat.Str("id"), message = "Reply only with the word that starts with SIDEBAR in my first message." }));
-            Assert.Single(await ListedAsync());
-        }
-        finally
-        {
-            AppPaths.ConfigDirectory = config;
-            state.Delete(recursive: true);
-        }
+        try { root.Delete(recursive: true); }
+        catch (IOException error) { log.WriteLine(error.Message); }
     }
 
     /// <summary>A new Claude Code chat, the same chat resumed, and then open in another process while it works and while it is idle.</summary>
@@ -488,7 +372,7 @@ public class AgentTasksCheck(Xunit.Abstractions.ITestOutputHelper log)
                 Assert.Null(result.Error);
                 return result.Answer;
             }
-            Assert.Contains("06:20", await Run(r => r.StartAsync(chat, folder, "LiveAI test chat", "manual", "LiveAI integration test. Read otters.txt and reply only with its time. The code word is PINE.", timeout.Token)));
+            Assert.Contains("06:20", await Run(r => r.StartAsync(chat, folder, "LiveAI test chat", "LiveAI integration test. Read otters.txt and reply only with its time. The code word is PINE.", timeout.Token)));
             await Task.Delay(ClaudeTasks.ListFor, timeout.Token);
             var session = await claude.GetAsync(chat, timeout.Token);
             Assert.Equal("LiveAI test chat", session?.Title);
@@ -534,9 +418,8 @@ public class AgentTasksCheck(Xunit.Abstractions.ITestOutputHelper log)
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(110));
         var root = Directory.CreateTempSubdirectory("liveai-model-");
         var folder = root.CreateSubdirectory("zx-model-check").FullName;
-        var find = new WindowsDesktop().FindBundledCodex;
         var chats = new HashSet<string>();
-        Task<ICodexAppServer> ConnectAsync(CancellationToken token) => CodexAppServer.StartAsync(token, find()).ContinueWith(s => (ICodexAppServer)s.Result, token);
+        Task<ICodexAppServer> ConnectAsync(CancellationToken token) => CodexAppServer.StartAsync(token).ContinueWith(s => (ICodexAppServer)s.Result, token);
         try
         {
             var claude = new ClaudeTasks(ClaudeSessions.Local(), ClaudeCli.Find);
@@ -578,7 +461,7 @@ public class AgentTasksCheck(Xunit.Abstractions.ITestOutputHelper log)
             {
                 // A folder is a project once a chat was used there.
                 await using var starter = new CodexAppServerBackend(ConnectAsync);
-                chat = (await starter.StartThreadAsync(folder, null, "LiveAI model check", timeout.Token)).Id;
+                chat = await starter.StartThreadAsync(folder, null, "LiveAI model check", timeout.Token);
                 chats.Add(chat);
             }
             else
@@ -587,7 +470,7 @@ public class AgentTasksCheck(Xunit.Abstractions.ITestOutputHelper log)
                 chat = Guid.NewGuid().ToString();
                 await using var starter = claude.NewRelay();
                 starter.Run = new("claude-haiku-5-5", "claude-haiku-5-5", "", "low", []);
-                Assert.Null((await starter.StartAsync(chat, folder, "LiveAI model check", "", "LiveAI test. Reply only OK. Use no tools.", timeout.Token)).Error);
+                Assert.Null((await starter.StartAsync(chat, folder, "LiveAI model check", "LiveAI test. Reply only OK. Use no tools.", timeout.Token)).Error);
                 Assert.Equal(("claude-haiku-5-5", "low"), await RanAsync(chat));
             }
             var cheap = app == "codex" ? models.Tiers[AgentModels.Economy].Id : "claude-haiku-5-5";
@@ -639,9 +522,8 @@ public class AgentTasksCheck(Xunit.Abstractions.ITestOutputHelper log)
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(110));
         var root = Directory.CreateTempSubdirectory("liveai-model-");
         var folder = root.CreateSubdirectory("zx-main-model").FullName;
-        var find = new WindowsDesktop().FindBundledCodex;
         var chats = new HashSet<string>();
-        Task<ICodexAppServer> ConnectAsync(CancellationToken token) => CodexAppServer.StartAsync(token, find()).ContinueWith(s => (ICodexAppServer)s.Result, token);
+        Task<ICodexAppServer> ConnectAsync(CancellationToken token) => CodexAppServer.StartAsync(token).ContinueWith(s => (ICodexAppServer)s.Result, token);
         async Task<(string Model, string Effort)[]> RanAsync(string id)
         {
             await using var server = await ConnectAsync(timeout.Token);
@@ -656,7 +538,7 @@ public class AgentTasksCheck(Xunit.Abstractions.ITestOutputHelper log)
             async Task<(CodexAppServerBackend, Func<string>)> OpenAsync(string restore)
             {
                 var session = "";
-                var chat = new CodexAppServerBackend(find) { EnablePresentation = presentation, OpeningPrompt = "Reply concisely.", RestoreChat = restore };
+                var chat = new CodexAppServerBackend() { EnablePresentation = presentation, OpeningPrompt = "Reply concisely.", RestoreChat = restore };
                 chat.SessionChanged += s => session = s?.Id ?? "";
                 chat.ChatOpened += id => { main = id; lock (chats) chats.Add(id); };
                 chat.Notice += log.WriteLine;
@@ -699,7 +581,7 @@ public class AgentTasksCheck(Xunit.Abstractions.ITestOutputHelper log)
                 string other;
                 // Closed again, or the chat would be open elsewhere and keep its model.
                 await using (var starter = new CodexAppServerBackend(ConnectAsync))
-                    other = (await starter.StartThreadAsync(folder, null, "LiveAI main model check", timeout.Token)).Id;
+                    other = await starter.StartThreadAsync(folder, null, "LiveAI main model check", timeout.Token);
                 chats.Add(other);
                 agents.Choose("codex", new("tier:economy", "high"));
                 chat.Choose(new("tier:economy", "low"));
@@ -750,31 +632,31 @@ public class AgentTasksCheck(Xunit.Abstractions.ITestOutputHelper log)
         public bool CanSteer(string id) => agent.CanSteer(id);
         public IOtherRelay NewRelay() => agent.NewRelay();
         public Task<ChatTurn?> LatestAsync(OtherChat chat, CancellationToken token) => agent.LatestAsync(chat, token);
+        public async Task<string> StartChatAsync(string message, CancellationToken token)
+        {
+            await using var relay = agent.NewRelay();
+            var chat = "";
+            relay.Placed += (id, _) => chat = id;
+            var result = await relay.StartAsync(folder, "LiveAI test", "test", message, token);
+            Assert.True(result.Error == null, result.Error);
+            return chat;
+        }
     }
 
-    /// <summary>
-    /// Set LIVEAI_TEST_ANTIGRAVITY to a folder that is a project in Antigravity, kept for tests, with the time 19:35 in heron.txt.
-    /// Antigravity has to be open. The test chats stay in it, and its sidecar is off afterwards.
-    /// </summary>
-    [SkippableTheory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task AntigravityTakesTasksInItsTestProject(bool throughCodex)
+    /// <summary>The command line program has to be signed in. The test chats stay in its list.</summary>
+    [SkippableFact]
+    public async Task AntigravityTakesTasks()
     {
-        var folder = Environment.GetEnvironmentVariable("LIVEAI_TEST_ANTIGRAVITY") ?? "";
-        Skip.If(folder.Length == 0);
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(160));
-        var store = AntigravityStore.Local();
-        var bridge = new AntigravityBridge(store.Config);
-        var agent = new OneFolder(new AntigravityTasks(store, bridge), folder);
-        var state = Directory.CreateTempSubdirectory("liveai-agy-");
+        Skip.If(Environment.GetEnvironmentVariable("LIVEAI_TEST_AGENTS") != "1");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(170));
+        var root = Directory.CreateTempSubdirectory("liveai-agy-");
+        var (folder, state) = (root.CreateSubdirectory("zx-heron-notes").FullName, root.CreateSubdirectory("state").FullName);
+        File.WriteAllText(Path.Combine(folder, "heron.txt"), "19:35");
+        var agent = new OneFolder(AntigravityTasks.Local(), folder);
         var time = Stopwatch.StartNew();
-        log.WriteLine($"{store.List().Count} chats in {time.ElapsedMilliseconds} ms");
-        await bridge.SwitchAsync(true);
-        try
+        AgentTasks Agents() => new(_ => throw new CodexAppServerException("Not needed", refused: true), state, agent);
+        await using (var agents = Agents())
         {
-            var find = new WindowsDesktop().FindBundledCodex;
-            await using var agents = new AgentTasks(async token => await CodexAppServer.StartAsync(token, find()), state.FullName, agent);
             async Task<string> ReportAsync()
             {
                 AgentReport? report;
@@ -782,65 +664,44 @@ public class AgentTasksCheck(Xunit.Abstractions.ITestOutputHelper log)
                 agents.Reported(report.Id);
                 log.WriteLine($"{time.Elapsed.TotalSeconds:F1}s {report.Text[report.Text.IndexOf('{')..]}");
                 Assert.Contains("\"state\": \"completed\"", report.Text);
+                Assert.DoesNotContain("\"model_note\":", report.Text);
                 return report.Text;
             }
-            if (throughCodex)
+            async Task<string> SendAsync(string tool, object args)
             {
-                var chat = new CodexAppServerBackend(find) { EnablePresentation = true, OpeningPrompt = "Reply concisely.", Agents = agents };
-                var opened = new TaskCompletionSource<ChatSession>(TaskCreationOptions.RunContinuationsAsynchronously);
-                var done = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-                string reply = "", ownChat = "";
-                chat.ChatOpened += id => ownChat = id;
-                chat.SessionChanged += s => { if (s != null) opened.TrySetResult(s); };
-                chat.OpeningFailed += message => opened.TrySetException(new Exception(message));
-                chat.ResponseChanged += (_, text) => { if (text.Length > 0) reply = text; };
-                chat.ResponseFinished += (ok, message) => { if (ok) done.TrySetResult(reply); else done.TrySetException(new Exception(message)); };
-                chat.Start();
-                try
-                {
-                    var session = await opened.Task.WaitAsync(timeout.Token);
-                    chat.RequestSend(new(session.Id, "LiveAI integration test. In my bird notes project, have Antigravity tell me which time heron.txt says. Start a new chat there. It must not change any file.", []));
-                    log.WriteLine(await done.Task.WaitAsync(timeout.Token));
-                    Assert.Contains("19:35", await ReportAsync());
-                }
-                finally
-                {
-                    await chat.DisposeAsync(); // Codex archives no chat that is still open.
-                    await using var server = await CodexAppServer.StartAsync(CancellationToken.None, find());
-                    if (ownChat.Length > 0) await server.CallAsync("thread/archive", new { threadId = ownChat }, CancellationToken.None);
-                }
-                return;
-            }
-            async Task SendAsync(object args)
-            {
-                var sent = await agents.CallAsync(AgentTools.Send, JsonSerializer.SerializeToElement(args), true, timeout.Token);
+                var sent = await agents.CallAsync(tool, JsonSerializer.SerializeToElement(args), true, timeout.Token);
                 log.WriteLine($"{time.Elapsed.TotalSeconds:F1}s {sent.Text}");
                 Assert.False(sent.Error);
+                return sent.Text;
             }
-            await SendAsync(new { project = folder, app = "antigravity", message = "LiveAI test. Run a shell command that waits 8 seconds, then read heron.txt and reply only with its time." });
-            OtherChat? made = null;
-            while ((made = (await agent.ChatsAsync(timeout.Token)).FirstOrDefault(c => c.Title.StartsWith("LiveAI test. Run", StringComparison.Ordinal) && agent.Busy(c.Id))) == null)
-                await Task.Delay(100, timeout.Token);
+            agents.Choose("antigravity", new("tier:economy"));
+            var chat = await agent.StartChatAsync("LiveAI test. Read heron.txt and reply only with its time.", timeout.Token);
+            // The chat itself was made without LiveAI's choice. From here on it applies.
             const string tricky = "“测试”：不要使用工具，原样回复这一行：\n100% \"q\" ^&| C:\\dir\\";
-            await SendAsync(new { chat = made.Id, message = tricky });
-            Assert.Contains("19:35", await ReportAsync());
+            await SendAsync(AgentTools.Send, new { chat, message = tricky });
             Assert.Contains("100%", await ReportAsync());
 
-            await SendAsync(new { chat = made.Id, message = "LiveAI test. Run a shell command that waits 8 seconds, then reply only with OWL." });
-            while (!agent.Busy(made.Id) || (await agent.HistoryAsync(made, timeout.Token)).Count(m => m.IsUser) < 3) await Task.Delay(100, timeout.Token);
-            await agents.DisposeAsync();
-            await using var restarted = new AgentTasks(_ => throw new CodexAppServerException("Not needed"), state.FullName, agent);
-            restarted.Start();
-            while (restarted.NextReport() == null) await Task.Delay(100, timeout.Token);
-            log.WriteLine($"{time.Elapsed.TotalSeconds:F1}s after a restart: {restarted.NextReport()!.Text}");
-            Assert.Contains("OWL\"", restarted.NextReport()!.Text);
-            Assert.Contains((await agent.HistoryAsync(made, timeout.Token)), m => m.IsUser && m.Text == tricky);
+            var id = (await SendAsync(AgentTools.Send, new { chat, message = "LiveAI test. Run a shell command that waits 8 seconds, then reply only with OWL." })).Split(' ')[1];
+            while (!(await agents.CallAsync("task_status", JsonSerializer.SerializeToElement(new { }), true, timeout.Token)).Text.Contains("\"can_steer\":true")) await Task.Delay(200, timeout.Token);
+            await Task.Delay(1500, timeout.Token);
+            Assert.Contains("\"message_delivery\":\"active\"", await SendAsync("steer_task", new { id, message = "End your reply with the word FOX too." }));
+            Assert.Contains("FOX", await ReportAsync());
+
+            id = (await SendAsync(AgentTools.Send, new { chat, message = "LiveAI test. Run a shell command that waits 60 seconds, then reply only with STOAT." })).Split(' ')[1];
+            await Task.Delay(5000, timeout.Token);
+            Assert.Contains("Stopped it.", await SendAsync(AgentTools.Stop, new { id }));
+            Assert.False(agent.Busy(chat));
+
+            await SendAsync(AgentTools.Send, new { chat, message = "LiveAI test. Run a shell command that waits 60 seconds, then reply only with CRANE." });
+            await Task.Delay(5000, timeout.Token);
         }
-        finally
-        {
-            await bridge.SwitchAsync(false);
-            state.Delete(recursive: true);
-        }
+        await using var restarted = Agents();
+        restarted.Start();
+        while (restarted.NextReport() == null) await Task.Delay(100, timeout.Token);
+        log.WriteLine($"{time.Elapsed.TotalSeconds:F1}s after a restart: {restarted.NextReport()!.Text}");
+        Assert.Contains(AgentTasks.ClosedEarly, restarted.NextReport()!.Text);
+        await restarted.DisposeAsync();
+        root.Delete(recursive: true);
     }
 
     // Following work that LiveAI did not start. Another process plays the app that runs it.
@@ -908,79 +769,6 @@ public class AgentTasksCheck(Xunit.Abstractions.ITestOutputHelper log)
         }
     }
 
-    /// <summary>
-    /// The user's chat in a project has full access or read-only. A new chat and the same chat continued work with that, also after
-    /// another connection opened it, as Codex Desktop does. Only with full access can Codex commit without asking.
-    /// </summary>
-    [SkippableTheory]
-    [InlineData("danger-full-access", "never", true)]
-    [InlineData("read-only", "on-request", true)]
-    [InlineData("danger-full-access", "never", false)]
-    [InlineData("read-only", "on-request", false)]
-    public async Task ANewCodexChatWorksWithThePermissionsOfTheUsersChat(string sandbox, string approval, bool handsOver)
-    {
-        Skip.If(Environment.GetEnvironmentVariable("LIVEAI_TEST_AGENTS") != "1");
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(150));
-        var root = Directory.CreateTempSubdirectory("liveai-permissions-");
-        var folder = root.CreateSubdirectory("zx-heron-notes").FullName;
-        File.WriteAllText(Path.Combine(folder, "heron.txt"), "06:20");
-        Process.Start(new ProcessStartInfo("git", "init -q") { WorkingDirectory = folder, CreateNoWindow = true })!.WaitForExit();
-        var find = new WindowsDesktop().FindBundledCodex;
-        var other = new OtherCodex(find()!);
-        await other.OpenAsync();
-        try
-        {
-            var chat = (await other.CallAsync("thread/start", new { cwd = folder, approvalPolicy = approval, sandbox, approvalsReviewer = "user" })).Prop("thread").Str("id");
-            await other.CallAsync("turn/start", new { threadId = chat, input = new[] { new { type = "text", text = "LiveAI integration test. Reply only with OK. Use no tools." } } });
-            await using var reader = await CodexAppServer.StartAsync(timeout.Token, find());
-            while ((await reader.CallAsync("thread/turns/list", new { threadId = chat, limit = 1 }, timeout.Token)).Items("data").FirstOrDefault().Str("status") != "completed")
-                await Task.Delay(300, timeout.Token);
-            await using var agents = new AgentTasks(async token => await CodexAppServer.StartAsync(token, find()), root.FullName)
-            {
-                // Desktop itself stays out of it. LiveAI then opens the chat again on another connection.
-                IsOpen = CodexThreads.IsOpen, DesktopTakesChats = () => handsOver, WakeDesktop = _ => false
-            };
-            async Task<string> SendAsync(object args)
-            {
-                var sent = await agents.CallAsync("send_task", JsonSerializer.SerializeToElement(args), true, timeout.Token);
-                Assert.False(sent.Error, sent.Text);
-                AgentReport? report;
-                while ((report = agents.NextReport()) == null) await Task.Delay(100, timeout.Token);
-                agents.Reported(report.Id);
-                log.WriteLine(report.Text[report.Text.IndexOf('{')..]);
-                Assert.Contains("\"state\": \"completed\"", report.Text);
-                return report.Text;
-            }
-            async Task CheckAsync(string id)
-            {
-                var permissions = await CodexPermissions.ReadAsync(reader, id, timeout.Token);
-                log.WriteLine($"{id} {permissions}");
-                Assert.Equal((sandbox == "read-only" ? "readOnly" : "dangerFullAccess", approval), (permissions.Sandbox.Str("type"), permissions.Approval.GetString()));
-            }
-            const string commit = "LiveAI integration test. Run exactly this in the current folder, once: git add heron.txt; git -c user.name=test -c user.email=test@example.invalid commit -m test. " +
-                "If it is refused, do not try another way. Reply only with DONE or REFUSED.";
-            await SendAsync(new { project = folder, app = "codex", message = commit });
-            var started = (await reader.CallAsync("thread/list", new { cwd = folder, limit = 5 }, timeout.Token)).Items("data").Select(t => t.Str("id")).Single(id => id != chat);
-            await CheckAsync(started);
-            Assert.Equal(sandbox != "read-only", File.Exists(Path.Combine(folder, ".git", "refs", "heads", "main")) || File.Exists(Path.Combine(folder, ".git", "refs", "heads", "master")));
-            await SendAsync(new { chat = started, message = "Reply only with OK. Use no tools." });
-            await CheckAsync(started);
-            await other.DisposeAsync();
-            await SendAsync(new { chat, message = "Reply only with OK. Use no tools." });
-            await CheckAsync(chat);
-        }
-        finally
-        {
-            await other.DisposeAsync();
-            await using var server = await CodexAppServer.StartAsync(CancellationToken.None, find());
-            foreach (var thread in (await server.CallAsync("thread/list", new { cwd = folder, limit = 10 }, CancellationToken.None)).Items("data").ToList())
-                await server.CallAsync("thread/archive", new { threadId = thread.Str("id") }, CancellationToken.None);
-            foreach (var file in root.EnumerateFiles("*", SearchOption.AllDirectories)) file.Attributes = FileAttributes.Normal; // Git's objects are read-only.
-            try { root.Delete(recursive: true); }
-            catch (IOException error) { log.WriteLine(error.Message); }
-        }
-    }
-
     /// <summary>A turn that completes, and one that waits for an approval until its app is closed.</summary>
     [SkippableTheory]
     [InlineData(false)]
@@ -991,10 +779,9 @@ public class AgentTasksCheck(Xunit.Abstractions.ITestOutputHelper log)
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(100));
         var root = Directory.CreateTempSubdirectory("liveai-follow-");
         var folder = root.CreateSubdirectory("zx-lynx-notes").FullName;
-        var find = new WindowsDesktop().FindBundledCodex;
         var quiet = CodexAppServerBackend.QuietWait;
         CodexAppServerBackend.QuietWait = TimeSpan.FromSeconds(closes ? 8 : 3);
-        var other = new OtherCodex(find()!);
+        var other = new OtherCodex(await CodexCli.FindAsync(timeout.Token));
         await other.OpenAsync();
         var chat = "";
         try
@@ -1006,7 +793,7 @@ public class AgentTasksCheck(Xunit.Abstractions.ITestOutputHelper log)
             other.Listen();
             if (closes) await other.Asked.Task.WaitAsync(timeout.Token);
             else await Task.Delay(3000, timeout.Token);
-            await using var agents = new AgentTasks(async token => await CodexAppServer.StartAsync(token, find()), root.FullName) { IsOpen = CodexThreads.IsOpen };
+            await using var agents = new AgentTasks(async token => await CodexAppServer.StartAsync(token), root.FullName) { IsOpen = CodexThreads.IsOpen };
             var needs = "";
             agents.NeedsUser += (_, note) => needs = note;
             Assert.Equal("working", (await ReadAsync(agents, chat, false)).Prop("latest_turn").Str("state"));
@@ -1026,14 +813,14 @@ public class AgentTasksCheck(Xunit.Abstractions.ITestOutputHelper log)
                 Assert.Contains("LYNX", await FollowedAsync(agents, "completed", timeout.Token));
                 Assert.Equal("", needs); // This chat never asks, so its long step is no reason to call the user.
             }
-            await using var reader = await CodexAppServer.StartAsync(timeout.Token, find());
+            await using var reader = await CodexAppServer.StartAsync(timeout.Token);
             Assert.Single((await reader.CallAsync("thread/turns/list", new { threadId = chat, limit = 5 }, timeout.Token)).Items("data"));
         }
         finally
         {
             CodexAppServerBackend.QuietWait = quiet;
             await other.DisposeAsync();
-            await using var server = await CodexAppServer.StartAsync(CancellationToken.None, find());
+            await using var server = await CodexAppServer.StartAsync(CancellationToken.None);
             if (chat.Length > 0) await server.CallAsync("thread/archive", new { threadId = chat }, CancellationToken.None);
             try { root.Delete(recursive: true); }
             catch (IOException error) { log.WriteLine(error.Message); }
@@ -1049,12 +836,11 @@ public class AgentTasksCheck(Xunit.Abstractions.ITestOutputHelper log)
         var root = Directory.CreateTempSubdirectory("liveai-follow-");
         var folder = root.CreateSubdirectory("zx-otter-log").FullName;
         var id = Guid.NewGuid().ToString();
-        var find = new WindowsDesktop().FindBundledCodex;
         Process? open = null;
         var ownChat = "";
         try
         {
-            var info = ClaudeCli.WorkCommand(ClaudeCli.Find()!, folder, id, "manual", "Otter log test");
+            var info = ClaudeCli.WorkCommand(ClaudeCli.Find()!, folder, id, "Otter log test");
             info.ArgumentList.Remove("--permission-prompts");
             info.ArgumentList.Remove("none");
             info.ArgumentList.Add("--permission-prompt-tool");
@@ -1072,8 +858,8 @@ public class AgentTasksCheck(Xunit.Abstractions.ITestOutputHelper log)
             var ask = await request.Task.WaitAsync(timeout.Token);
 
             var claude = new OneFolder(new ClaudeTasks(ClaudeSessions.Local(), ClaudeCli.Find), folder);
-            await using var agents = new AgentTasks(async token => await CodexAppServer.StartAsync(token, find()), root.FullName, claude);
-            var chat = new CodexAppServerBackend(find) { EnablePresentation = true, OpeningPrompt = "Reply concisely.", Agents = agents };
+            await using var agents = new AgentTasks(async token => await CodexAppServer.StartAsync(token), root.FullName, claude);
+            var chat = new CodexAppServerBackend() { EnablePresentation = true, OpeningPrompt = "Reply concisely.", Agents = agents };
             var opened = new TaskCompletionSource<ChatSession>(TaskCreationOptions.RunContinuationsAsynchronously);
             TaskCompletionSource<(bool, string)> done = new();
             var reply = "";
@@ -1123,7 +909,7 @@ public class AgentTasksCheck(Xunit.Abstractions.ITestOutputHelper log)
             }
             if (ownChat.Length > 0)
             {
-                await using var server = await CodexAppServer.StartAsync(CancellationToken.None, find());
+                await using var server = await CodexAppServer.StartAsync(CancellationToken.None);
                 await server.CallAsync("thread/archive", new { threadId = ownChat }, CancellationToken.None);
             }
             ForgetClaudeChats(root.Name);
@@ -1132,51 +918,28 @@ public class AgentTasksCheck(Xunit.Abstractions.ITestOutputHelper log)
         }
     }
 
-    /// <summary>See <see cref="AntigravityTakesTasksInItsTestProject"/>. The user adds a message, and LiveAI restarts in between.</summary>
+    /// <summary>A turn that another agy process runs. Letting go of it does not stop it.</summary>
     [SkippableFact]
     public async Task AnAntigravityTurnIsFollowed()
     {
-        var folder = Environment.GetEnvironmentVariable("LIVEAI_TEST_ANTIGRAVITY") ?? "";
-        Skip.If(folder.Length == 0);
+        Skip.If(Environment.GetEnvironmentVariable("LIVEAI_TEST_AGENTS") != "1");
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(110));
-        var store = AntigravityStore.Local();
-        var bridge = new AntigravityBridge(store.Config);
-        var agent = new OneFolder(new AntigravityTasks(store, bridge), folder);
-        var state = Directory.CreateTempSubdirectory("liveai-agy-");
-        AgentTasks Agents() => new(_ => throw new CodexAppServerException("Not needed", refused: true), state.FullName, agent);
-        await bridge.SwitchAsync(true);
-        try
+        var root = Directory.CreateTempSubdirectory("liveai-agy-");
+        var (folder, state) = (root.CreateSubdirectory("zx-heron-notes").FullName, root.CreateSubdirectory("state").FullName);
+        var agent = new OneFolder(AntigravityTasks.Local(), folder);
+        var chat = await agent.StartChatAsync("LiveAI test. Reply only with OK.", timeout.Token);
+        await using (var other = await AntigravityCli.StartAsync(folder, timeout.Token))
+        await using (var agents = new AgentTasks(_ => throw new CodexAppServerException("Not needed", refused: true), state, agent))
         {
-            var chat = await bridge.StartAsync(store.Project(folder)!, "LiveAI follow test", "LiveAI test. Run a shell command that waits 9 seconds, then reply only with OWL.", timeout.Token);
+            await other.CallAsync("session/resume", new { sessionId = chat, cwd = folder, mcpServers = Array.Empty<object>() }, timeout.Token);
+            var turn = other.CallAsync("session/prompt", new { sessionId = chat, prompt = new[] { new { type = "text", text = "LiveAI test. Run a shell command that waits 9 seconds, then reply only with OWL." } } }, timeout.Token);
             while (!agent.Busy(chat)) await Task.Delay(100, timeout.Token);
-            string id;
-            await using (var before = Agents())
-            {
-                Assert.Equal("working", (await ReadAsync(before, chat, false)).Prop("latest_turn").Str("state"));
-                id = (await ReadAsync(before, chat, true)).Str("id");
-                await bridge.SendAsync(chat, "LiveAI test. End your reply with the word FOX too.", timeout.Token);
-                await Task.Delay(3000, timeout.Token);
-                Assert.Equal(id, (await ReadAsync(before, chat, true)).Str("id"));
-            }
-            await using var agents = Agents();
-            agents.Start();
-            var report = await FollowedAsync(agents, "completed", timeout.Token);
-            Assert.Contains("FOX", report);
-            Assert.False((await ReadAsync(agents, chat, true)).Bool("following"));
-
-            // Letting go of it must not stop it.
-            await bridge.SendAsync(chat, "LiveAI test. Run a shell command that waits 6 seconds, then reply only with STOAT.", timeout.Token);
-            JsonElement next;
-            while (!(next = await ReadAsync(agents, chat, true)).Bool("following")) await Task.Delay(300, timeout.Token);
-            log.WriteLine((await agents.CallAsync(AgentTools.Stop, JsonSerializer.SerializeToElement(new { id = next.Str("id") }), true, timeout.Token)).Text);
-            while (agent.Busy(chat)) await Task.Delay(200, timeout.Token);
-            Assert.Contains("STOAT", (await ReadAsync(agents, chat, true)).Str("result"));
-            Assert.Null(agents.NextReport());
+            JsonElement read;
+            while (!(read = await ReadAsync(agents, chat, true)).Bool("following")) await Task.Delay(300, timeout.Token);
+            Assert.True((await agents.CallAsync(AgentTools.Send, JsonSerializer.SerializeToElement(new { chat, message = "No", when = "now" }), true, timeout.Token)).Error);
+            Assert.Contains("OWL", await FollowedAsync(agents, "completed", timeout.Token));
+            await turn;
         }
-        finally
-        {
-            await bridge.SwitchAsync(false);
-            state.Delete(recursive: true);
-        }
+        root.Delete(recursive: true);
     }
 }

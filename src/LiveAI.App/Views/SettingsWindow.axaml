@@ -249,7 +249,7 @@
                     <TextBlock Text="{Binding ConnectionText}" VerticalAlignment="Center" />
                   </StackPanel>
                 </Grid>
-                <TextBlock Classes="caption" TextWrapping="Wrap" IsVisible="{Binding !IsConnected}" Text="{l:Tr 'Sign in to Codex Desktop or the Codex CLI, then reconnect. LiveAI can use Desktop even when it is closed.'}" />
+                <TextBlock Classes="caption" TextWrapping="Wrap" IsVisible="{Binding !IsConnected}" Text="{l:Tr 'LiveAI works through the Codex CLI. Install or update it, sign in with “codex login” in a terminal, then reconnect.'}" />
                 <StackPanel Orientation="Horizontal" Spacing="8">
                   <Button Command="{Binding ReconnectCommand}" Content="{l:Tr 'Reconnect'}" />
                 </StackPanel>
@@ -271,33 +271,18 @@
                 <StackPanel Spacing="4">
                   <TextBlock Classes="cardTitle" Text="{l:Tr 'Let Codex give work to your other chats'}" />
                   <TextBlock Classes="caption" TextWrapping="Wrap"
-                             Text="{l:Tr 'Ask for work in another project in your own words, such as “let the website project fix its login page”. LiveAI finds the chat, writes the task in its language, sends it without asking you and brings back the result. It can also create projects. Codex reads the titles and recent messages of your Codex, Claude Code and Antigravity chats for this. Each chat keeps its own permissions. For Antigravity, LiveAI adds a small sidecar to it, which this switch turns on and off. It applies to your next message.'}" />
+                             Text="{l:Tr 'Ask for work in another project in your own words, such as “let the website project fix its login page”. LiveAI finds the chat, writes the task in its language, sends it without asking you and brings back the result. It can also create projects. Codex reads the titles and recent messages of your Codex, Claude Code and Antigravity chats for this. The command line versions of these agents do the work. It applies to your next message.'}" />
                 </StackPanel>
                 <ToggleSwitch Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center" OnContent="" OffContent="" IsChecked="{Binding AgentTasks}"
                               AutomationProperties.Name="{l:Tr 'Let Codex give work to your other chats'}" />
               </Grid>
             </Border>
             <Border Classes="card">
-              <Grid ColumnDefinitions="*,Auto">
-                <StackPanel Spacing="4">
-                  <TextBlock Classes="cardTitle" Text="{l:Tr 'Commands that need approval'}" />
-                  <TextBlock Classes="caption" TextWrapping="Wrap"
-                             Text="{l:Tr 'Codex’s reviewer checks the risk of each command and can make mistakes. Approve everything gives Codex full access: any command runs on this PC without a check. If you choose to be asked, LiveAI refuses such commands in tasks it runs itself. A chat with full access keeps it until you change it in Codex Desktop.'}" />
-                </StackPanel>
-                <ComboBox Grid.Column="1" Width="200" Margin="12,0,0,0" ItemsSource="{Binding ApprovalChoices}" SelectedItem="{Binding Approvals}"
-                          VerticalAlignment="Center" AutomationProperties.Name="{l:Tr 'Commands that need approval'}" />
-              </Grid>
-            </Border>
-            <Border Classes="card">
-              <Grid ColumnDefinitions="*,Auto">
-                <StackPanel Spacing="4">
-                  <TextBlock Classes="cardTitle" Text="{l:Tr 'Claude Code tasks that need approval'}" />
-                  <TextBlock Classes="caption" TextWrapping="Wrap"
-                             Text="{l:Tr 'Tasks that LiveAI runs in Claude Code cannot ask you. As in Claude keeps the permission mode of the chat or of your latest chat in the project, and refuses what would ask. Allow everything runs any command on this PC without a check, for new and closed chats and for idle ones that are open in Claude Desktop. It applies to the next task and does not change Claude’s own settings.'}" />
-                </StackPanel>
-                <ComboBox Grid.Column="1" Width="200" Margin="12,0,0,0" ItemsSource="{Binding ClaudeApprovalChoices}" SelectedItem="{Binding ClaudeApprovals}"
-                          VerticalAlignment="Center" AutomationProperties.Name="{l:Tr 'Claude Code tasks that need approval'}" />
-              </Grid>
+              <StackPanel Spacing="4">
+                <TextBlock Classes="cardTitle" Text="{l:Tr 'Work runs without approvals'}" />
+                <TextBlock Classes="caption" TextWrapping="Wrap"
+                           Text="{l:Tr 'Codex and the tasks it gives to other chats run any command on this PC without asking you. They have your normal rights, not those of an administrator. Rules of your organization still apply.'}" />
+              </StackPanel>
             </Border>
             <Border Classes="card">
               <StackPanel Spacing="12">
@@ -314,7 +299,7 @@
                 <StackPanel Spacing="4">
                   <TextBlock Classes="cardTitle" Text="{l:Tr 'Models for tasks in other chats'}" />
                   <TextBlock Classes="caption" TextWrapping="Wrap"
-                             Text="{l:Tr 'Default leaves the model and thinking level to each app. Flagship, Balanced and Economy follow new versions. A model you pick yourself stays. This applies to the next task, not to LiveAI’s own chat. A chat that is open in Codex Desktop or Claude Code keeps what is set there, and LiveAI tells you when your choice did not apply.'}" />
+                             Text="{l:Tr 'Default leaves the model and thinking level to each agent. Flagship, Balanced and Economy follow new versions. A model you pick yourself stays. This applies to the next task, not to LiveAI’s own chat. A chat that is open in another app keeps what is set there, and LiveAI tells you when your choice did not apply.'}" />
                 </StackPanel>
                 <ItemsControl ItemsSource="{Binding TaskModels}" ItemTemplate="{StaticResource ModelPicker}" />
               </StackPanel>
@@ -338,7 +323,7 @@
                 </WrapPanel>
                 <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding PromptStatus}" />
                 <TextBlock Classes="caption" TextWrapping="Wrap"
-                           Text="{l:Tr 'New chats in the LiveAI project use this prompt, including chats started in Codex Desktop.'}" />
+                           Text="{l:Tr 'New chats in the LiveAI project use this prompt, including chats that you start there in other Codex apps.'}" />
               </StackPanel>
             </Border>
             <Border Classes="card">
@@ -454,7 +439,7 @@
                 <RadioButton GroupName="voice" IsChecked="{Binding UseCodexVoice}">
                   <StackPanel>
                     <TextBlock Text="{l:Tr 'Codex Read Aloud'}" />
-                    <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Speaks through your Codex sign-in with your ChatGPT voice, without opening Codex Desktop. If that is unavailable, LiveAI uses the Read Aloud button in Codex Desktop.'}" />
+                    <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Speaks through your Codex sign-in with your ChatGPT voice.'}" />
                   </StackPanel>
                 </RadioButton>
                 <RadioButton GroupName="voice" IsChecked="{Binding NoAutomaticReading}">
@@ -625,16 +610,6 @@
           <StackPanel Classes="page">
             <TextBlock Classes="pageTitle" Text="{l:Tr 'Advanced'}" />
             <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Most people never need these.'}" />
-            <Border Classes="card">
-              <StackPanel Spacing="8">
-                <TextBlock Classes="cardTitle" Text="{l:Tr 'LiveAI in Codex Desktop'}" />
-                <TextBlock Classes="caption" TextWrapping="Wrap"
-                           Text="{l:Tr 'This opens a blank draft in Codex Desktop. Desktop may ask you to trust the LiveAI folder.'}" />
-                <TextBlock Foreground="{StaticResource WarningBrush}" TextWrapping="Wrap"
-                           IsVisible="{Binding CodexSidebarError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" Text="{Binding CodexSidebarError}" />
-                <Button Command="{Binding AddToCodexSidebarCommand}" Content="{l:Tr 'Add to Codex sidebar'}" />
-              </StackPanel>
-            </Border>
             <Border Classes="card">
               <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                 <StackPanel>

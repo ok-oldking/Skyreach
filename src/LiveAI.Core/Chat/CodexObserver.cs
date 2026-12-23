@@ -4,10 +4,10 @@ using System.Threading.Channels;
 namespace LiveAI.Core.Chat;
 
 /// <summary>One private, disposable model conversation. Never feeds the chat or speech streams.</summary>
-public sealed class CodexObserver(string folder, Func<string?> findCodex) : IWindowObserver
+public sealed class CodexObserver(string folder) : IWindowObserver
 {
     internal Func<CancellationToken, Task<ICodexAppServer>> Connect { get; init; } =
-        async token => await CodexAppServer.StartAsync(token, findCodex());
+        async token => await CodexAppServer.StartAsync(token);
 
     public string LastReason { get; private set; } = "";
 

@@ -45,8 +45,7 @@ public class HeardSpeechTests
     {
         public Action<string, double> Progress = null!;
         public readonly SemaphoreSlim Reading = new(0);
-        public string? Read(CodexReadTarget target, Action started, CancellationToken cancel) => throw new NotSupportedException();
-        public string? ReadLines(System.Threading.Channels.ChannelReader<string> lines, Task<CodexReadTarget> reply, Action started,
+        public string? ReadLines(System.Threading.Channels.ChannelReader<string> lines, Action started,
             Action<string, double> progress, CancellationToken cancel)
         {
             Progress = progress;
@@ -92,11 +91,7 @@ public class HeardSpeechTests
         hint("Dodge left.", 1);
         Assert.Equal(text, voice.Heard.Text);
 
-        // Desktop reads something, but nobody knows how far it is. The older words are not the last ones any more.
         progress = await ReadAsync(() => voice.ReadCodexLine("New.", answer: true));
-        progress("New.", double.NaN);
-        Assert.Null(voice.Heard);
-
         progress("New.", 1);
         Assert.NotNull(voice.Heard);
         voice.ForgetHeard();

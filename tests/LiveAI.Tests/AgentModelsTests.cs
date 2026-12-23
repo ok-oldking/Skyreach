@@ -28,7 +28,7 @@ public sealed class AgentModelsTests
         try
         {
             var path = Path.Combine(folder.FullName, "config.json");
-            File.WriteAllText(path, """{"claude_approvals":"all"}""");
+            File.WriteAllText(path, """{"claude_approvals":"all","approvals":"ask"}""");
             var old = new SettingsStore(path);
             var s = old.Settings;
             Assert.All([s.CodexTaskModel, s.CodexTaskEffort, s.ClaudeTaskModel, s.ClaudeTaskEffort, s.AntigravityTaskModel, s.AntigravityTaskEffort], v => Assert.Equal("", v));
@@ -37,8 +37,8 @@ public sealed class AgentModelsTests
             // The tier is saved, not the model it stands for today.
             Assert.Contains("\"codex_task_model\": \"tier:economy\"", File.ReadAllText(path));
             var again = new SettingsStore(path).Settings;
-            Assert.Equal(("tier:economy", "low", "claude-opus-5-5", "", "gemini-4-neon", "xhigh", "all"),
-                (again.CodexTaskModel, again.CodexTaskEffort, again.ClaudeTaskModel, again.ClaudeTaskEffort, again.AntigravityTaskModel, again.AntigravityTaskEffort, again.ClaudeApprovals));
+            Assert.Equal(("tier:economy", "low", "claude-opus-5-5", "", "gemini-4-neon", "xhigh"),
+                (again.CodexTaskModel, again.CodexTaskEffort, again.ClaudeTaskModel, again.ClaudeTaskEffort, again.AntigravityTaskModel, again.AntigravityTaskEffort));
         }
         finally { folder.Delete(recursive: true); }
     }

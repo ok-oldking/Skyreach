@@ -18,9 +18,6 @@
     <PackageReference Include="SharpCompress" Version="0.50.12" />
   </ItemGroup>
   <ItemGroup>
-    <EmbeddedResource Include="Chat\Antigravity\bridge.ps1" LogicalName="LiveAI.Antigravity.bridge.ps1" />
-  </ItemGroup>
-  <ItemGroup>
     <InternalsVisibleTo Include="LiveAI.Tests" />
     <InternalsVisibleTo Include="LiveAI.App.Tests" />
   </ItemGroup>

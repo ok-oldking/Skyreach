@@ -47,7 +47,7 @@ public sealed class ReplyRecoveryTests : IDisposable
             var data = JsonSerializer.SerializeToElement(parameters);
             Calls.Enqueue((method, data));
             Before?.Invoke(method);
-            return Task.FromResult(JsonSerializer.SerializeToElement(Answer(method, data) ?? new { }));
+            return Task.FromResult(FullAccess.Grant(method, JsonSerializer.SerializeToElement(Answer(method, data) ?? new { })));
         }
 
         private object? Answer(string method, JsonElement data)

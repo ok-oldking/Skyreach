@@ -8,11 +8,10 @@ namespace LiveAI.Tests;
 public sealed class ClaudeCodeTests : IDisposable
 {
     private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("LiveAI-ClaudeTests-");
-    private string Desktop => Path.Combine(_root.FullName, "desktop");
-    private ClaudeSessions Sessions => new(_root.FullName, [Desktop]);
+    private ClaudeSessions Sessions => new(_root.FullName);
     private static string Uuid() => Guid.NewGuid().ToString();
 
-    private (string Id, string File, string Cwd) Create(string folder, string title, bool archived = false)
+    private (string Id, string File, string Cwd) Create(string folder, string title)
     {
         var cwd = _root.CreateSubdirectory(folder).FullName;
         var id = Uuid();
@@ -21,29 +20,21 @@ public sealed class ClaudeCodeTests : IDisposable
         {
             type = "user", cwd, sessionId = id, uuid = "first", message = new { content = "test prompt" }
         }) + "\n");
-        if (title != "")
-        {
-            var desktop = Directory.CreateDirectory(Path.Combine(Desktop, "account", "profile"));
-            File.WriteAllText(Path.Combine(desktop.FullName, Uuid() + ".json"), JsonSerializer.Serialize(new
-            {
-                cliSessionId = id, sessionId = Uuid(), title, cwd, isArchived = archived
-            }));
-        }
+        if (title != "") File.AppendAllText(file, JsonSerializer.Serialize(new { type = "custom-title", sessionId = id, customTitle = title }) + "\n");
         return (id, file, cwd);
     }
 
     [Fact]
-    public void DiscoversLocalCliAndDesktopChatsWithoutNestedAgentsOrArchivedChats()
+    public void DiscoversLocalChatsWithoutNestedAgents()
     {
         var cli = Create("one", "");
-        var desktop = Create("two", "Desktop name");
-        Create("two", "Archived", archived: true);
+        var named = Create("two", "My name");
         var sub = Directory.CreateDirectory(Path.Combine(Path.GetDirectoryName(cli.File)!, "subagents"));
         File.Copy(cli.File, Path.Combine(sub.FullName, Uuid() + ".jsonl"));
         var list = Sessions.List(default);
         Assert.Equal(2, list.Count);
         Assert.Contains(list, s => s.Id == cli.Id && s.Title == "test prompt" && s.Project.Id == cli.Cwd);
-        Assert.Contains(list, s => s.Id == desktop.Id && s.Title == "Desktop name" && s.Project.Id == desktop.Cwd);
+        Assert.Contains(list, s => s.Id == named.Id && s.Title == "My name" && s.Project.Id == named.Cwd);
     }
 
     [Fact]
@@ -52,7 +43,7 @@ public sealed class ClaudeCodeTests : IDisposable
         var cli = Create("one", "");
         var prompts = new PromptHistory(Path.Combine(_root.FullName, "test-prompts.json"));
         prompts.Remember(cli.Id, "test prompt");
-        var sessions = new ClaudeSessions(_root.FullName, [], prompts);
+        var sessions = new ClaudeSessions(_root.FullName, prompts);
         void Add(object row) => File.AppendAllText(cli.File, JsonSerializer.Serialize(row) + "\n");
         Add(new { type = "user", sessionId = cli.Id, message = new { content = "actual question" } });
         Assert.Equal("actual question", Assert.Single(sessions.List(default)).Title);

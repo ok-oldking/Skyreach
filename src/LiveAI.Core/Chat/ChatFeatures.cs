@@ -43,7 +43,7 @@ public interface IEarlySpeechChat
 /// <summary>Its replies can be read with Codex Read Aloud, which finds them in Codex's own chat.</summary>
 public interface ICodexVoiceChat
 {
-    event Action<CodexReadTarget>? DesktopReplyReady;
+    event Action<string>? NativeReplyReady;
 }
 
 /// <summary>Gives the agent LiveAI's own tools: the overlay, the PC, other chats and the pictures taken during speech.</summary>
@@ -72,13 +72,6 @@ public interface IProactiveChat
     event Action<string, string>? ProactiveRequested;
     /// <summary>A private conversation that never appears in the chat.</summary>
     IWindowObserver CreateObserver(string folder);
-}
-
-/// <summary>Chats whose commands need approval let the user choose who approves them.</summary>
-public interface IApprovalChat
-{
-    /// <summary>"review" by the agent's own reviewer, "ask" the user, or "all" for full access. Null keeps what the agent is set to.</summary>
-    string? Approvals { get; set; }
 }
 
 /// <summary>Takes the tools the user connects for an hour, whose changes need a click in LiveAI.</summary>

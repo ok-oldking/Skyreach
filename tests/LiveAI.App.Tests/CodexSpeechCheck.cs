@@ -12,22 +12,29 @@ namespace LiveAI.App.Tests;
 
 /// <summary>
 /// Opt-in: set LIVEAI_TEST_CODEX_SPEECH to a folder. Speaks synthetic text through the signed-in
-/// Codex account without playing it, and saves what was heard there. Set LIVEAI_TEST_CODEX_CLI
-/// to 1 to use the Codex CLI on PATH in place of the one bundled with Desktop.
+/// Codex account without playing it, and saves what was heard there.
 /// </summary>
 public class CodexSpeechCheck(ITestOutputHelper log)
 {
+    private static string? Read(CodexReadAloud reader, string text, Action started, CancellationToken cancel)
+    {
+        var lines = System.Threading.Channels.Channel.CreateUnbounded<string>();
+        foreach (var passage in CodexReadAloud.Passages(text)) lines.Writer.TryWrite(passage);
+        lines.Writer.Complete();
+        return reader.ReadLines(lines.Reader, started, (_, _) => { }, cancel);
+    }
+
     [SkippableFact]
     public async Task APreparedReplyPlaysOnTheSpeakers()
     {
         Skip.If(string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("LIVEAI_TEST_CODEX_SPEECH")));
-        using var reader = new CodexReadAloud(new WindowsDesktop().FindBundledCodex, new WindowsAudioOutput(), fallback: null);
+        using var reader = new CodexReadAloud(new WindowsAudioOutput());
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(50));
         reader.Prepare();
         await Task.Delay(6000, limit.Token); // Codex is writing its reply.
         var clock = Stopwatch.StartNew();
         var first = TimeSpan.Zero;
-        var error = await Task.Run(() => reader.Read(new CodexReadTarget("unused", "", "这是 LiveAI 的朗读测试。This is a LiveAI speech test."),
+        var error = await Task.Run(() => Read(reader, "这是 LiveAI 的朗读测试。This is a LiveAI speech test.",
             () => first = clock.Elapsed, limit.Token));
         log.WriteLine($"prepared: first sound {first.TotalSeconds:F1}s, finished {clock.Elapsed.TotalSeconds:F1}s, error={error ?? "none"}");
         Assert.Null(error);
@@ -87,13 +94,12 @@ public class CodexSpeechCheck(ITestOutputHelper log)
         var folder = Environment.GetEnvironmentVariable("LIVEAI_TEST_CODEX_SPEECH");
         Skip.If(string.IsNullOrWhiteSpace(folder), "Set LIVEAI_TEST_CODEX_SPEECH to a folder to use the signed-in Codex account.");
         var output = new Capture();
-        using var reader = new CodexReadAloud(
-            Environment.GetEnvironmentVariable("LIVEAI_TEST_CODEX_CLI") == "1" ? () => null : new WindowsDesktop().FindBundledCodex, output, fallback: null);
+        using var reader = new CodexReadAloud(output);
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(50));
         var clock = Stopwatch.StartNew();
         var first = TimeSpan.Zero;
 
-        var error = reader.Read(new CodexReadTarget("unused", "", text), () => first = clock.Elapsed, limit.Token);
+        var error = Read(reader, text, () => first = clock.Elapsed, limit.Token);
 
         log.WriteLine($"{name}: error={error ?? "none"}, first sound {first.TotalSeconds:F1}s without preparing, " +
                       $"{output.Samples.Count / 48000.0:F1}s of audio, waited for data {output.Starved * 1000:F0} ms");

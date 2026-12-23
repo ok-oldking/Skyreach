@@ -22,16 +22,14 @@ public sealed class AppHost : IAsyncDisposable
         Platform = platform;
         Store = store;
         _provider = provider;
-        Workspace = provider.CreateWorkspace(store, platform.Desktop);
+        Workspace = provider.CreateWorkspace(store);
         Preferences = new PreferenceLearner(store);
         Preferences.Changed += () => RefreshChatSettings();
         Localizer.Instance.SetLanguage(Settings.Language);
-        Agents = new AgentTasks(platform.Desktop);
+        Agents = new AgentTasks();
         Chat = CreateChat();
         RefreshChatSettings();
         Voice = new LocalVoice(null, platform.Audio);
-        if (platform.CodexReader is { } desktop)
-            _codexReader = new CodexReadAloud(platform.Desktop.FindBundledCodex, platform.Audio, desktop);
         ApplyVoiceSettings();
         Dictation = new LocalDictation(platform.Microphone, _speechRecognizer);
         FreeMic = new FreeMic(platform.Microphone, platform.Audio, _speechRecognizer.Transcribe, platform.SpeechDetector) { MinLevel = () => Settings.FreeMicMinLevel };
@@ -105,7 +103,7 @@ public sealed class AppHost : IAsyncDisposable
     /// <summary>The next start reopens the chat that is open when LiveAI closes.</summary>
     private ILocalChatBackend CreateChat()
     {
-        var chat = _provider.CreateChat(Store, Platform.Desktop);
+        var chat = _provider.CreateChat(Store);
         chat.ConnectionChanged += connected =>
         {
             IsConnected = connected;
@@ -131,13 +129,11 @@ public sealed class AppHost : IAsyncDisposable
     {
         if (Chat is IModelChoiceChat models) models.Choose(_provider.SavedModel?.Invoke(Settings));
         Chat.OpeningPrompt = Settings.Instructions;
-        if (Chat is IApprovalChat approvals) approvals.Approvals = Settings.Approvals;
         if (Chat is IToolChat tools)
         {
             tools.Desktop = Settings.PcControl ? Platform.Control : null;
             tools.Agents = Settings.AgentTasks ? Agents : null;
             Agents.Allow(Settings.AgentTasks);
-            Agents.AllowAllInClaude(Settings.ClaudeApprovals == "all");
             Agents.Choose("codex", new(Settings.CodexTaskModel, Settings.CodexTaskEffort));
             Agents.Choose("claude", new(Settings.ClaudeTaskModel, Settings.ClaudeTaskEffort));
             Agents.Choose("antigravity", new(Settings.AntigravityTaskModel, Settings.AntigravityTaskEffort));
@@ -173,11 +169,7 @@ public sealed class AppHost : IAsyncDisposable
     public LocalVoice Voice { get; }
 
     private ISpeechSynthesizer? _reader;
-    private readonly CodexReadAloud? _codexReader;
-    // Looking up installed packages is slow, and only the default needs it.
-    private bool? _hasCodexDesktop;
-    public string PlayingBackend => Settings.EffectivePlayingBackend(Platform.SystemVoices.Count > 0,
-        Settings.PlayingBackend.Length == 0 && (_hasCodexDesktop ??= Platform.Desktop.HasCodexDesktop));
+    public string PlayingBackend => Settings.EffectivePlayingBackend(Platform.SystemVoices.Count > 0);
     public ISystemVoice? WindowsVoice => Platform.SystemVoices.FirstOrDefault(v => v.Id == Settings.WindowsVoiceId)
         ?? Platform.SystemVoices.FirstOrDefault();
 
@@ -201,7 +193,7 @@ public sealed class AppHost : IAsyncDisposable
         };
         if (_reader is KokoroSpeech kokoro) kokoro.Speaker = Settings.KokoroSpeaker;
         if (_reader is AudioCppSpeechServer server) server.Configure(CreateAudioSettings());
-        Voice.SetSynthesizer(_reader, PlayingBackend == "codex" ? _codexReader : null);
+        Voice.SetSynthesizer(_reader, PlayingBackend == "codex" ? Platform.CodexReader : null);
         // Releasing a GPU server or an in-flight native model can take a few seconds.
         if (previous != _reader && previous is IDisposable retired) _ = Task.Run(retired.Dispose);
     }
@@ -233,7 +225,7 @@ public sealed class AppHost : IAsyncDisposable
         await ReleaseToolsAsync();
         Platform.Hotkeys.Stop();
         Voice.Dispose();
-        _codexReader?.Dispose();
+        (Platform.CodexReader as IDisposable)?.Dispose();
         KokoroDownload.Cancel();
         (_reader as IDisposable)?.Dispose();
         DetectorDownload.Cancel();

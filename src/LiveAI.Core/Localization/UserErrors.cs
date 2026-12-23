@@ -12,12 +12,12 @@ public static partial class UserErrors
     [
         (Flagged(), "The provider refused this message, because it may break its usage policy. Say it differently and send it again."),
         (Limit(), "The usage limit is reached. Wait until it resets, or choose another model."),
-        (SignIn(), "You are not signed in. Sign in to Codex Desktop or the Codex CLI, then choose Reconnect in Settings → Chat."),
+        (SignIn(), "You are not signed in. Sign in with \"codex login\", then choose Reconnect in Settings → Chat."),
         (TooLong(), "This chat is too long for the model. Start a new chat."),
         (NoModel(), "This model is not available for your account. Choose another one."),
         (Network(), "The connection was interrupted. Check your network, then send it again."),
         (Overloaded(), "The provider is busy at the moment. Try again in a minute."),
-        (NoServer(), "Codex could not start or has stopped. Choose Reconnect in Settings → Chat. If that does not help, open Codex Desktop once."),
+        (NoServer(), "Codex could not start or has stopped. Choose Reconnect in Settings → Chat. If that does not help, update the Codex CLI."),
         (Recognition(), "Could not turn your speech into text. Try again, or choose another speech model in Settings → Recording."),
         (NoSpeechModel(), "Download the speech model in Settings, Recording first"),
         (Voice(), "The local voice failed. Test it in Settings → Reading aloud, or choose another voice there."),
@@ -57,7 +57,8 @@ public static partial class UserErrors
         message = message.Trim();
         if (message.Length == 0) return message;
         var translated = Localizer.T(message);
-        if (translated != message || HasChinese(message)) return translated;
+        // What is in the catalog is a text of LiveAI, in every language.
+        if (translated != message || HasChinese(message) || ChineseCatalog.Strings.ContainsKey(message)) return translated;
         foreach (var opening in Openings)
             if (message.StartsWith(opening, StringComparison.Ordinal))
                 return (Localizer.T(opening) + " " + Explain(message[opening.Length..])).Trim();

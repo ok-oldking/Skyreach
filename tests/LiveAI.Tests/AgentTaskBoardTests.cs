@@ -93,7 +93,7 @@ public sealed partial class AgentTasksTests
     [Fact]
     public async Task OnlyATaskThatNeverArrivedCanBeSentAgain()
     {
-        var codex = new Codex(_wow) { Refuses = "thread/fork" };
+        var codex = new Codex(_wow) { Refuses = "thread/start" };
         await using var tasks = Tasks(codex);
         Assert.True((await Call(tasks, "send_task", new { project = _wow, message = "Fix it", when = "now", summary = Asked })).Error);
         var failed = tasks.Snapshot().Single();

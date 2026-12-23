@@ -38,50 +38,24 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
     /// <summary>Hand a message to an open chat. Returns what went wrong, or null.</summary>
     internal delegate Task<string?> Deliver(string exe, string pipe, string message, Func<bool> arrived, CancellationToken token);
 
-    internal const string Held = "Claude Code did not pass on the message. The chat may skip permission checks, and then it takes no messages from other apps. Close it in Claude and send the task again, or paste the task there.";
+    internal const string Held = "Claude Code did not pass on the message. The chat may skip permission checks, and then it takes no messages from other apps. Close it in Claude Code and send the task again, or paste the task there.";
     internal const string NotSent = "LiveAI could not hand it to Claude Code. The chat got nothing, so you can send the task again.";
     internal const string Unconfirmed = "Claude Code took the message, but it did not show up in the chat. Look into the chat before you send the task again. A chat that skips permission checks takes no messages from other apps while it is open.";
-    internal const string Waits = "Open this chat in Claude. It may be waiting for your approval.";
-    internal const string Closed = "The chat was closed in Claude before the task finished.";
+    internal const string Waits = "Look at this chat in Claude Code. It may be waiting for your approval.";
+    internal const string Closed = "The chat was closed in Claude Code before the task finished.";
     internal const string NoAnswer = "Claude Code ended this without a final answer.";
     internal static TimeSpan Poll = TimeSpan.FromSeconds(1), GoneAfter = TimeSpan.FromSeconds(20), ListFor = TimeSpan.FromSeconds(5);
 
-    /// <summary>The user chose to allow everything in the tasks that LiveAI runs in Claude Code.</summary>
-    internal bool AllowAll { get; set; }
-
     /// <summary>
-    /// The chat's own permission mode, or else that of the latest chat in the project for which the user chose one. "" leaves it to
-    /// Claude Code's settings.
+    /// A task runs without approvals, but Claude Code still refuses what its rules forbid or leave to the user. The result says so, and
+    /// LiveAI does not look for a way around it.
     /// </summary>
-    internal async Task<string> ModeAsync(ClaudeSession? chat, string folder, CancellationToken token)
-    {
-        if (chat != null && sessions.Mode(chat, token) is { Length: > 0 } own) return own;
-        return (await ListAsync(token)).Where(s => s.Project.Id.Equals(folder, StringComparison.OrdinalIgnoreCase))
-            .Select(s => sessions.Mode(s, token)).FirstOrDefault(m => m.Length > 0) ?? "";
-    }
-
-    /// <summary>Nobody can approve anything in a task that LiveAI runs, so its result says what is missing and how to go on.</summary>
-    internal static string RefusedNote(IReadOnlyList<string> tools, string mode) => tools.Count == 0 ? "" :
+    internal static string RefusedNote(IReadOnlyList<string> tools) => tools.Count == 0 ? "" :
         $"\n\n[LiveAI: Claude Code did not run {tools.Count} action(s) because of permissions: " +
         string.Join(", ", tools.GroupBy(t => t).Select(g => $"{g.Key} ×{g.Count()}")) + ". " +
-        (mode == "auto" ? "The chat runs in Auto mode, whose check refused them or left them to the user. " : "") +
-        "This task ran in the background, so Claude shows no button to approve them. Tell the user, and how to go on: open this chat in " +
-        "Claude Desktop, ask it to continue and approve there. Or choose Allow everything for Claude Code in LiveAI's settings under " +
-        "Chat and send the task again. Do not change that setting yourself.]";
-
-    /// <summary>Whether Claude Desktop can add a chat to its sidebar now, and how to ask for it.</summary>
-    internal Func<bool>? DesktopTakesChats { get; init; }
-    internal Func<string, bool>? ShowInDesktop { get; init; }
-    internal static TimeSpan ShownWithin = TimeSpan.FromSeconds(10);
-
-    /// <summary>Claude Desktop lists no chat that a program started, until it is asked to open it.</summary>
-    private async Task ShowAsync(string id, CancellationToken token)
-    {
-        if (sessions.InDesktop(id) || DesktopTakesChats?.Invoke() != true || ShowInDesktop?.Invoke(id) != true) return;
-        for (var end = DateTime.UtcNow + ShownWithin; DateTime.UtcNow < end; await Task.Delay(100, token))
-            if (sessions.InDesktop(id)) return;
-        Log.Warning("Claude Desktop did not add a new chat to its sidebar.");
-    }
+        "The task ran without approvals, so a rule in the settings of Claude Code or of the organization refused them, or they are too critical " +
+        "for Claude Code to do unasked. Tell the user, and how to go on: change that rule, or continue the chat in a terminal with " +
+        "\"claude --resume\" and approve there. Do not try to get around it.]";
 
     private readonly ClaudeCodeBackend.RunClaude _run = run ?? ClaudeCli.RunAsync;
     private readonly Deliver _deliver = deliver ?? ClaudeCli.DeliverAsync;
@@ -138,7 +112,7 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
     {
         private volatile bool _owns, _follows;
         public bool OwnsRunningTask => _owns;
-        public bool FollowsDesktop => _follows;
+        public bool RunsElsewhere => _follows;
         public event Action? RunsHere;
         /// <summary>The user may have to do something in Claude, or "" once that is over.</summary>
         public event Action<string>? Note;
@@ -155,7 +129,7 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
         {
             var id = Guid.NewGuid().ToString();
             Placed?.Invoke(id, "");
-            return await StartAsync(id, folder, title, await owner.ModeAsync(null, folder, token), message, token);
+            return await StartAsync(id, folder, title, message, token);
         }
 
         async Task<RelayResult> IOtherRelay.RejoinAsync(OtherChat chat, string task, string place, bool ranHere, CancellationToken token) =>
@@ -171,14 +145,8 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
         private readonly CancellationTokenSource _disposed = new();
         private Task _running = Task.CompletedTask;
 
-        public Task<RelayResult> StartAsync(string id, string folder, string title, string mode, string message, CancellationToken token) =>
-            TrackAsync(async stop =>
-            {
-                var result = await WorkAsync(id, folder, message, mode, title, stop);
-                // Claude Desktop may have been closed when the task started. The chat is free now.
-                if (result.Sent && !_disposed.IsCancellationRequested) await owner.ShowAsync(id, _disposed.Token);
-                return result;
-            }, token);
+        public Task<RelayResult> StartAsync(string id, string folder, string title, string message, CancellationToken token) =>
+            TrackAsync(stop => WorkAsync(id, folder, message, title, stop), token);
 
         public Task<RelayResult> SendAsync(ClaudeSession session, string task, string message, bool now, CancellationToken token) =>
             TrackAsync(stop => InTurnAsync(session, task, message, now, stop), token);
@@ -203,13 +171,11 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
             }
             try
             {
-                // In Claude Desktop the chat would ask for approvals that the user turned off, or that nobody set for it.
-                var here = owner.AllowAll || owner.Sessions.Mode(session, token).Length == 0;
                 while (true)
                 {
-                    // Claude Desktop reads the chat again before its next turn. Other apps would not see what is added.
+                    // Most programs would not see what LiveAI adds to a chat that they have open.
                     var live = owner.Sessions.Live(session.Id);
-                    var free = live == null || here && live.Desktop && (live.Idle || live.Status.Length == 0);
+                    var free = live == null || live.Rereads && (live.Idle || live.Status.Length == 0);
                     // A busy chat would take the message into its running turn, which is only right when the agent steers it.
                     // Without an address, the chat runs in a script. It takes its next message once that has ended.
                     if (!free && (live!.Pipe.Length == 0 || !live.Idle && live.Status.Length > 0))
@@ -227,7 +193,7 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
                         await Task.Delay(Poll, token);
                         continue;
                     }
-                    if (free) return await WorkAsync(session.Id, session.Project.Id, message, await owner.ModeAsync(session, session.Project.Id, token), null, token);
+                    if (free) return await WorkAsync(session.Id, session.Project.Id, message, null, token);
                     if (Run != null) Used?.Invoke(await Task.Run(() => ClaudeSessions.LastUse(session, token), token) with { Kept = KeepsModel });
                     Delivered?.Invoke(Delivery.Sending);
                     var from = new FileInfo(session.File).Length;
@@ -245,23 +211,22 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
 
         private string Exe() => owner.Exe();
 
-        private async Task<RelayResult> WorkAsync(string id, string folder, string message, string mode, string? newTitle, CancellationToken token)
+        private async Task<RelayResult> WorkAsync(string id, string folder, string message, string? newTitle, CancellationToken token)
         {
             var (sent, answer) = (false, "");
-            var info = ClaudeCli.WorkCommand(Exe(), folder, id, mode, newTitle, owner.AllowAll, Run);
-            Log.Info($"Claude Code task mode={(owner.AllowAll ? "all" : mode.Length == 0 ? "settings" : mode)} new={newTitle != null} model={Run?.Label ?? "default"}");
+            var info = ClaudeCli.WorkCommand(Exe(), folder, id, newTitle, Run);
+            Log.Info($"Claude Code task new={newTitle != null} model={Run?.Label ?? "default"}");
             var input = _input = new ClaudeInput();
-            var opening = newTitle != null && owner.DesktopTakesChats?.Invoke() == true ? new ClaudeOpening(newTitle, stop => owner.ShowAsync(id, stop)) : null;
             _owns = true;
             RunsHere?.Invoke();
             try
             {
-                await owner._run(info, new ChatRequest(id, message, []) { More = input, Opening = opening }, id, () =>
+                await owner._run(info, new ChatRequest(id, message, []) { More = input }, id, () =>
                 {
                     sent = true;
                     Delivered?.Invoke(Delivery.Active);
                 }, text => answer = text, token);
-                return new(true, null, answer + RefusedNote(input.Refused, mode));
+                return new(true, null, answer + RefusedNote(input.Refused));
             }
             catch (OperationCanceledException) { return new(sent, "Stopped", answer); }
             catch (Exception error) when (error is ClaudeError or IOException or JsonException or System.ComponentModel.Win32Exception)

@@ -84,20 +84,17 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             Added.AddRange(added);
             return this;
         }
-        public string State => Ended ?? (After is { } first ? $"waiting for task {first}" : Note.Length > 0 ? Waiting(Note) : Followed || Relay is { OwnsRunningTask: true } or { FollowsDesktop: true } ? "working" : "waiting to start");
-        public bool Works => Ended == null && Relay is { OwnsRunningTask: true } or { FollowsDesktop: true };
+        public string State => Ended ?? (After is { } first ? $"waiting for task {first}" : Note.Length > 0 ? Waiting(Note) : Followed || Relay is { OwnsRunningTask: true } or { RunsElsewhere: true } ? "working" : "waiting to start");
+        public bool Works => Ended == null && Relay is { OwnsRunningTask: true } or { RunsElsewhere: true };
         public bool CanSteer => Works && Relay!.CanSteer;
         /// <summary>In another app only the user can stop it. While it is being handed over, nobody knows yet.</summary>
-        public bool CanStop => Ended == null && !Followed && (After != null || Relay is { OwnsRunningTask: true } || Relay is not { FollowsDesktop: true } && Delivery != Delivery.Sending);
+        public bool CanStop => Ended == null && !Followed && (After != null || Relay is { OwnsRunningTask: true } || Relay is not { RunsElsewhere: true } && Delivery != Delivery.Sending);
     }
 
     private readonly Func<CancellationToken, Task<ICodexAppServer>> _connect;
     private readonly IReadOnlyList<IOtherAgent> _others;
     /// <summary>See <see cref="CodexAppServerBackend.IsOpen"/>.</summary>
     internal Func<string, bool?>? IsOpen { get; init; }
-    /// <summary>Whether Codex Desktop can take over a new chat now, and how to ask for it.</summary>
-    internal Func<bool>? DesktopTakesChats { get; init; }
-    internal Func<string, bool>? WakeDesktop { get; init; }
     private readonly string _path;
     private readonly ProjectSummaries _summaries;
     private readonly CancellationTokenSource _shutdown = new();
@@ -115,16 +112,10 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
     /// <summary>See <see cref="NextReport"/>.</summary>
     public event Action? ReportReady;
 
-    public AgentTasks(IDesktopIntegration desktop)
-        : this(async token => await CodexAppServer.StartAsync(token, desktop.FindBundledCodex()), AppPaths.ConfigDirectory,
-            new ClaudeTasks(ClaudeSessions.Local(), ClaudeCli.Find)
-            {
-                DesktopTakesChats = () => desktop.ClaudeDesktopTakesChats, ShowInDesktop = desktop.ShowInClaudeDesktop
-            }, Antigravity.AntigravityTasks.Local())
+    public AgentTasks()
+        : this(async token => await CodexAppServer.StartAsync(token), AppPaths.ConfigDirectory, new ClaudeTasks(ClaudeSessions.Local(), ClaudeCli.Find), Antigravity.AntigravityTasks.Local())
     {
         IsOpen = CodexThreads.IsOpen;
-        DesktopTakesChats = () => desktop.CodexDesktopTakesChats;
-        WakeDesktop = desktop.WakeInCodexDesktop;
     }
 
     internal AgentTasks(Func<CancellationToken, Task<ICodexAppServer>> connect, string directory, params IOtherAgent[] others)
@@ -138,18 +129,8 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
 
     private volatile bool _denied;
 
-    /// <summary>The user turned this on or off. Some agents need preparation.</summary>
-    public void Allow(bool allowed)
-    {
-        _denied = !allowed;
-        foreach (var other in _others) other.Allow(allowed);
-    }
-
-    /// <summary>The user allows everything in the tasks that LiveAI runs in Claude Code. Applies to the next task.</summary>
-    public void AllowAllInClaude(bool allowed)
-    {
-        foreach (var claude in _others.OfType<ClaudeTasks>()) claude.AllowAll = allowed;
-    }
+    /// <summary>The user turned this on or off.</summary>
+    public void Allow(bool allowed) => _denied = !allowed;
 
     /// <summary>A task still runs or its result is not in LiveAI's chat yet. Chats that LiveAI only follows do not count.</summary>
     public bool HasOpenTasks { get { lock (_gate) return _tasks.Any(t => t is { Followed: false, Reported: false }); } }
@@ -219,7 +200,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             var projectId = isSide
                 ? await UseAsync(server => CodexProjects.EnsureAsync(server, new ChatProject(task.Folder, ChatProject.ManagedName, "Codex"), token), token)
                 : (await ProjectsAsync(token)).FirstOrDefault(p => p.Folder.Equals(task.Folder, StringComparison.OrdinalIgnoreCase)).Id;
-            (var created, starter) = await StartCodexAsync(task, task.Folder, projectId, task.Title, token, mayHandOver: !isSide);
+            (var created, starter) = await StartCodexAsync(task, task.Folder, projectId, task.Title, token);
             if (_closing) return await DropAsync(starter);
             task.Chat = created;
             Save();
@@ -355,7 +336,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
     {
         List<string> tasks;
         lock (_gate) tasks = _tasks.Where(t => t.Ended == null && t.Chat == chat.Id).Select(t => t.Id).ToList();
-        return new { id = chat.Id, app = chat.App, title = chat.Title, project = chat.Folder, active = Ago(chat.Active), running_tasks = tasks.Count > 0 ? tasks : null };
+        return new { id = chat.Id, app = chat.App, title = chat.Title, project = chat.Folder, active = Ago(chat.Active), running_tasks = tasks.Count > 0 ? tasks : null, read_only = chat.CannotContinue != null ? true : (bool?)null };
     }
 
     private async Task<List<OtherChat>> OtherChatsAsync(string app, string project, string search, CancellationToken token) =>
@@ -624,52 +605,23 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
 
     // Sending
 
-    /// <summary>
-    /// An open Codex Desktop learns of a chat only when it runs it, so it gets a new chat to run. The chat then shows up in its
-    /// sidebar. Without that, the connection that created the chat runs it, and Desktop lists it after its next start.
-    /// </summary>
-    private async Task<(string Chat, CodexAppServerBackend Relay)> StartCodexAsync(AgentTask task, string folder, string? projectId, string title, CancellationToken token, bool mayHandOver)
+    /// <summary>The connection that created the chat also runs it. An app that is open lists it after its next start.</summary>
+    private async Task<(string Chat, CodexAppServerBackend Relay)> StartCodexAsync(AgentTask task, string folder, string? projectId, string title, CancellationToken token)
     {
-        // A side chat is LiveAI's own and works with what Codex is set to.
-        var permissions = IsOwn(folder) ? null : await PermissionsAsync(folder, token);
-        for (var handOver = mayHandOver && DesktopTakesChats?.Invoke() == true; ; handOver = false)
+        var starter = new CodexAppServerBackend(_connect) { Patience = Patience, IsOpen = IsOpen, Run = task.Run, Unfit = model => Unfit(task, model) };
+        Action<ModelUse> used = use => Used(task, use);
+        starter.Used += used;
+        try
         {
-            var starter = new CodexAppServerBackend(_connect) { Patience = Patience, IsOpen = IsOpen, Run = task.Run, Unfit = model => Unfit(task, model) };
-            Action<ModelUse> used = use => Used(task, use);
-            starter.Used += used;
-            string chat;
-            bool saved;
-            try { (chat, saved) = await starter.StartThreadAsync(folder, projectId, title, token, permissions); }
-            catch
-            {
-                await starter.DisposeAsync();
-                throw;
-            }
+            var chat = await starter.StartThreadAsync(folder, projectId, title, token);
             starter.Used -= used; // NewRelay listens from here on.
-            if (!handOver || !saved) return (chat, starter);
-            // Only one connection can hold a chat.
-            await starter.DisposeAsync();
-            if (await ThreadAsync(chat, token) != null)
-                return (chat, new CodexAppServerBackend(_connect) { Patience = Patience, IsOpen = IsOpen, WakeDesktop = WakeDesktop });
-            Log.Warning("Codex did not keep a new chat for Codex Desktop. LiveAI runs the task itself.");
+            return (chat, starter);
         }
-    }
-
-    /// <summary>
-    /// A new chat gets the permissions of the latest one that the user started in the project.
-    /// Codex would otherwise use its default, which can ask for more or allow more. Null when the project has no chats.
-    /// </summary>
-    private async Task<CodexPermissions?> PermissionsAsync(string folder, CancellationToken token)
-    {
-        var chats = (await ThreadsAsync(folder, "", 50, token)).Where(t => t.Str("parentThreadId").Length == 0).ToList();
-        // Before LiveAI copied permissions, its chats had the default ones, which nobody chose.
-        var latest = chats.Where(t => t.Str("originator") != CodexAppServer.ClientName).Concat(chats).FirstOrDefault();
-        if (latest.ValueKind != JsonValueKind.Object) return null;
-        // On its own connection, which takes the copy and the tools that Codex starts for it along when it ends.
-        await using var server = await _connect(token);
-        var permissions = await CodexPermissions.ReadAsync(server, latest.Str("id"), token);
-        Log.Info($"A new Codex chat gets the permissions of the project's latest chat {permissions}");
-        return permissions;
+        catch
+        {
+            await starter.DisposeAsync();
+            throw;
+        }
     }
 
     private CodexAppServerBackend NewRelay(AgentTask task, CodexAppServerBackend? started = null)
@@ -681,7 +633,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         relay.ResponseChanged += (activity, _) =>
         {
             Seen(task);
-            Note(task, activity == CodexAppServerBackend.DesktopPaused ? activity : "");
+            Note(task, activity == CodexAppServerBackend.PausedElsewhere ? activity : "");
         };
         relay.RunsHere += () => { task.RanHere = true; Save(); };
         relay.Delivered += state => Delivered(task, state);
@@ -756,10 +708,10 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
     private string? Limits(string app, bool canSteer, bool canStop) => (canSteer, canStop) switch
     {
         (true, true) => null,
-        (true, false) => $"LiveAI does not run this turn, so only the user can stop it, in {AppName(app)}.",
+        (true, false) => $"LiveAI does not run this turn, so only the user can stop it, where {AppName(app)} runs it.",
         (false, true) => "This turn takes no further messages now.",
-        _ => app == Codex ? "Codex Desktop runs this turn. It lets LiveAI only queue messages behind it. Only the user can stop it, or steer it with a queued message, in Codex Desktop."
-            : $"This turn takes no messages from LiveAI now, and only the user can stop it, in {AppName(app)}."
+        _ => app == Codex ? "Another app or a terminal runs this turn, with the permissions set there. It lets LiveAI only queue messages behind it. Only the user can stop it there."
+            : $"This turn takes no messages from LiveAI now, and only the user can stop it, where {AppName(app)} runs it."
     };
 
     private static string Name(Delivery state) => state switch
@@ -823,11 +775,13 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         var busy = false;
         var found = chat.Length > 0 ? await OtherChatAsync(chat, token) : null;
         if (found != null && !Directory.Exists(found.Value.Chat.Folder)) return new("The folder of this chat no longer exists.", true);
+        if (found?.Chat.CannotContinue is { } closed) return new(closed, true);
         var other = found?.Agent;
         if (chat.Length == 0 && !side)
         {
             if (!await KnownAsync(folder, token)) return new(UnknownProject, true);
-            if (app.Length == 0) app = (await ChatsAsync("", folder, "", 1, token)).FirstOrDefault()?.App ?? Codex;
+            // Nobody asked for an app that is not there, so its installation is no topic then.
+            if (app.Length == 0) app = (await ChatsAsync("", folder, "", 1, token)).Select(c => c.App).FirstOrDefault(a => _others.FirstOrDefault(o => o.App == a)?.CannotStart(folder) == null) ?? Codex;
             other = _others.FirstOrDefault(o => o.App == app);
             if (other?.CannotStart(folder) is { } reason) return new(reason, true);
         }
@@ -1117,7 +1071,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             Save();
             return new("LiveAI no longer follows this. The work in that chat goes on.");
         }
-        if (task.Relay is { FollowsDesktop: true, OwnsRunningTask: false })
+        if (task.Relay is { RunsElsewhere: true, OwnsRunningTask: false })
             return new($"{AppName(task.App)} runs this task. Only the user can stop it, in that chat in the app.", true);
         lock (_gate) task.Answering = true;
         task.Stop.Cancel();

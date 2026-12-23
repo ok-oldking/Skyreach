@@ -19,30 +19,17 @@ public interface ISystemVoice : ISpeechSynthesizer
     string Language { get; }
 }
 
-public sealed record CodexReadTarget(string ThreadId, string Title, string Reply, string? Project = null);
-
+/// <summary>Reads replies with the user's ChatGPT voice.</summary>
 public interface ICodexReadAloud
 {
-    /// <summary>Wait for Desktop playback. Return an error for the overlay, or null on success.</summary>
-    string? Read(CodexReadTarget target, Action started, CancellationToken cancel);
-
     /// <summary>
-    /// Read lines as they arrive, until the channel completes. <paramref name="reply"/> finishes with the turn,
-    /// for a reader that needs the whole reply. <paramref name="progress"/> gets the text being read and how much
-    /// of it was heard. That is NaN from Desktop, which does not report its position.
+    /// Read lines as they arrive, until the channel completes. <paramref name="progress"/> gets the text being read and how much
+    /// of it was heard. Returns an error for the overlay, or null on success.
     /// </summary>
-    string? ReadLines(ChannelReader<string> lines, Task<CodexReadTarget> reply, Action started,
-        Action<string, double> progress, CancellationToken cancel)
-    {
-        var target = reply.WaitAsync(cancel).GetAwaiter().GetResult();
-        return Read(target, () => { started(); progress(target.Reply, double.NaN); }, cancel);
-    }
+    string? ReadLines(ChannelReader<string> lines, Action started, Action<string, double> progress, CancellationToken cancel);
 
     /// <summary>A reply is coming. Connect in the background so it can be read sooner.</summary>
     void Prepare() { }
-
-    /// <summary>The user speaks. Stop a voice that <see cref="IAudioOutput.Paused"/> cannot hold back.</summary>
-    void Interrupt() { }
 }
 
 /// <summary>
@@ -52,7 +39,7 @@ public interface ICodexReadAloud
 public sealed class LocalVoice : IDisposable
 {
     private ISpeechSynthesizer? _server;
-    private ICodexReadAloud? _desktop;
+    private ICodexReadAloud? _codex;
     private readonly IAudioOutput _output;
     private readonly object _gate = new();
 
@@ -87,26 +74,23 @@ public sealed class LocalVoice : IDisposable
         }
     }
 
-    /// <param name="characters">How much of the text was heard, or null if the voice does not report it.</param>
-    private void Hear(Session session, string text, int? characters)
+    private void Hear(Session session, string text, int characters)
     {
         lock (_gate)
         {
             if (!session.IsReply || session.Stopped) return;
-            // Older words are no longer the last ones that the user heard.
-            if (characters is not { } count) _heard = null;
-            else if (count > 0 && (_heard is not { } last || last.Source != session || count > last.Characters))
-                _heard = new(session, text, Math.Min(count, text.Length), DateTime.UtcNow);
+            if (characters > 0 && (_heard is not { } last || last.Source != session || characters > last.Characters))
+                _heard = new(session, text, Math.Min(characters, text.Length), DateTime.UtcNow);
         }
     }
 
-    public void SetSynthesizer(ISpeechSynthesizer? server, ICodexReadAloud? desktop = null)
+    public void SetSynthesizer(ISpeechSynthesizer? server, ICodexReadAloud? codex = null)
     {
         bool stopped;
         lock (_gate)
         {
-            if (_server == server && _desktop == desktop) return;
-            _desktop = desktop;
+            if (_server == server && _codex == codex) return;
+            _codex = codex;
             stopped = _session is { Finished: false };
             _session?.Stop();
             _session = null;
@@ -189,12 +173,6 @@ public sealed class LocalVoice : IDisposable
             while (_session is { } session && session.Reply == _reply) _session = session.Drop(session.Waiting);
     }
 
-    /// <summary>The user speaks. Codex Desktop cannot pause, so it has to stop.</summary>
-    public void InterruptDesktop()
-    {
-        lock (_gate) _desktop?.Interrupt();
-    }
-
     private bool HasEarlierReply => _session is { } session && session.Reply != _reply;
 
     /// <summary>What a new session waits for. Within one reply, it replaces the session before it.</summary>
@@ -207,20 +185,21 @@ public sealed class LocalVoice : IDisposable
 
     public void PrepareCodexReply()
     {
-        lock (_gate) _desktop?.Prepare();
+        lock (_gate) _codex?.Prepare();
     }
 
     /// <summary>Read only through Codex, even if a local voice is installed. True if lines of it were already being read.</summary>
-    public bool ReadCodexReply(CodexReadTarget target)
+    public bool ReadCodexReply(string reply)
     {
         lock (_gate)
         {
             if (!HasEarlierReply && _session is { TakesLines: true } lines)
             {
-                lines.EndLines(target);
+                lines.EndLines(reply);
                 return true;
             }
-            _session = new Session(this, null, target.Reply, _desktop, target, after: EarlierReply());
+            _session = new Session(this, null, reply, _codex, readsLines: true, after: EarlierReply());
+            _session.EndLines(reply);
             return false;
         }
     }
@@ -234,23 +213,22 @@ public sealed class LocalVoice : IDisposable
         lock (_gate)
         {
             if (HasEarlierReply || _session is not { TakesLines: true })
-                _session = new Session(this, null, "", _desktop, readsLines: true, after: EarlierReply());
+                _session = new Session(this, null, "", _codex, readsLines: true, after: EarlierReply());
             _session.AddLine(line, answer);
             return !_session.Finished;
         }
     }
 
     /// <summary>
-    /// Speak a proactive hint with the Codex voice. It belongs to no chat, so Codex Desktop cannot read it and a
-    /// failure must not disturb its window. False without a Codex voice.
+    /// Speak a proactive hint with the Codex voice. It belongs to no chat. False without a Codex voice.
     /// </summary>
     public bool ReadCodexHint(string text)
     {
         lock (_gate)
         {
-            if (_desktop == null) return false;
+            if (_codex == null) return false;
             _session?.Stop();
-            _session = new Session(this, null, "", _desktop, readsLines: true) { IsReply = false };
+            _session = new Session(this, null, "", _codex, readsLines: true) { IsReply = false };
             _session.AddLine(text, answer: true);
             _session.EndEarly();
             return true;
@@ -354,7 +332,7 @@ public sealed class LocalVoice : IDisposable
         }
 
         public Session(LocalVoice owner, ISpeechSynthesizer? server, string text,
-            ICodexReadAloud? desktop = null, CodexReadTarget? target = null, bool readsLines = false,
+            ICodexReadAloud? codex = null, bool readsLines = false,
             Session? after = null, bool early = false)
         {
             Waiting = after;
@@ -364,7 +342,7 @@ public sealed class LocalVoice : IDisposable
             _server = server;
             _fullText = text;
             _readsLines = readsLines;
-            _ = target != null || readsLines ? Task.Run(() => ReadDesktop(desktop, target)) : Task.Run(RunAsync);
+            _ = readsLines ? Task.Run(() => ReadWithCodex(codex)) : Task.Run(RunAsync);
         }
 
         /// <summary>
@@ -374,7 +352,6 @@ public sealed class LocalVoice : IDisposable
         public bool TakesLines => _readsLines && !_closed && (_hasAnswer || !Finished);
         private readonly bool _readsLines;
         private bool _hasAnswer;
-        private readonly TaskCompletionSource<CodexReadTarget> _codexReply = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public void AddLine(string line, bool answer)
         {
@@ -382,11 +359,10 @@ public sealed class LocalVoice : IDisposable
             Enqueue(line);
         }
 
-        public void EndLines(CodexReadTarget target)
+        public void EndLines(string reply)
         {
             if (!_hasAnswer)
-                foreach (var passage in CodexReadAloud.Passages(target.Reply)) Enqueue(passage);
-            _codexReply.TrySetResult(target);
+                foreach (var passage in CodexReadAloud.Passages(reply)) Enqueue(passage);
             Close();
         }
 
@@ -395,8 +371,6 @@ public sealed class LocalVoice : IDisposable
         {
             if (_closed) return;
             if (!_readsLines) { Update(_longest, final: true); return; }
-            _codexReply.TrySetException(new InvalidOperationException("There is no Codex reply to fall back to."));
-            _ = _codexReply.Task.Exception; // Only read when the voice session fails.
             Close();
         }
 
@@ -466,7 +440,7 @@ public sealed class LocalVoice : IDisposable
             if (final) Close();
         }
 
-        private void ReadDesktop(ICodexReadAloud? desktop, CodexReadTarget? target)
+        private void ReadWithCodex(ICodexReadAloud? codex)
         {
             var ct = _cancel.Token;
             void Started()
@@ -477,7 +451,7 @@ public sealed class LocalVoice : IDisposable
             void Progress(string text, double fraction)
             {
                 if (ct.IsCancellationRequested) return;
-                _owner.Hear(this, text, double.IsNaN(fraction) ? null : (int)Math.Round(fraction * text.Length));
+                _owner.Hear(this, text, (int)Math.Round(fraction * text.Length));
                 _owner.Progress?.Invoke(text, Math.Min(fraction, 0.99));
             }
 
@@ -486,23 +460,11 @@ public sealed class LocalVoice : IDisposable
             {
                 ct.ThrowIfCancellationRequested();
                 WaitForTurnAsync(ct).GetAwaiter().GetResult();
-                if (target == null)
-                    error = desktop == null ? "Open this chat in Codex Desktop to use Read Aloud."
-                        : desktop.ReadLines(_sentences.Reader, _codexReply.Task, Started, Progress, ct);
-                else if (string.IsNullOrWhiteSpace(target.Reply))
-                    error = "Codex Read Aloud needs a text reply.";
-                else if (desktop == null || string.IsNullOrWhiteSpace(target.ThreadId))
-                    error = "Open this chat in Codex Desktop to use Read Aloud.";
-                else
-                {
-                    EndLines(target);
-                    error = desktop.ReadLines(_sentences.Reader, _codexReply.Task, Started, Progress, ct);
-                }
+                error = codex == null ? "Codex Read Aloud could not play this reply." : codex.ReadLines(_sentences.Reader, Started, Progress, ct);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
             catch (Exception ex)
             {
-                // Accessibility calls can fail with almost any type. The overlay must still leave the reading state.
                 Log.Warning($"Codex Read Aloud failed ({ex.GetType().Name}).");
                 error = "Codex Read Aloud could not play this reply.";
             }

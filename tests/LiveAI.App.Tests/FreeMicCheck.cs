@@ -26,7 +26,7 @@ public class FreeMicCheck
         {
             await using var host = new CodexMcpHost(null, presentation: true) { CanIgnore = true };
             await host.StartAsync();
-            await using var server = await CodexAppServer.StartAsync(token, new WindowsDesktop().FindBundledCodex(), host);
+            await using var server = await CodexAppServer.StartAsync(token, host);
             var events = Channel.CreateUnbounded<(string, JsonElement)>();
             server.Notified += (name, data) => events.Writer.TryWrite((name, data));
             var config = host.Config();

@@ -1,5 +1,4 @@
 using LiveAI.Core.Configuration;
-using LiveAI.Core.Platform;
 
 namespace LiveAI.Core.Chat;
 
@@ -14,8 +13,8 @@ public interface IChatWorkspace
 /// <summary>An agent that can run LiveAI's main chat. What it can do is told by the interfaces its backend implements.</summary>
 public sealed record ChatProvider(string Id)
 {
-    public required Func<SettingsStore, IDesktopIntegration, ILocalChatBackend> CreateChat { get; init; }
-    public required Func<SettingsStore, IDesktopIntegration, IChatWorkspace> CreateWorkspace { get; init; }
+    public required Func<SettingsStore, ILocalChatBackend> CreateChat { get; init; }
+    public required Func<SettingsStore, IChatWorkspace> CreateWorkspace { get; init; }
     // Each provider keeps its own setting. An ID means nothing to another one.
     /// <summary>The chat to reopen at launch, or "".</summary>
     public required Func<AppSettings, string> SavedChat { get; init; }
@@ -33,12 +32,12 @@ public static class ChatProviders
 {
     public static ChatProvider Codex { get; } = new(CodexAppServerBackend.Id)
     {
-        CreateChat = (store, desktop) => new CodexAppServerBackend(desktop.FindBundledCodex)
+        CreateChat = store => new CodexAppServerBackend
         {
             RestoreChat = store.Settings.CodexChat, EnablePresentation = true,
             RecoveryFile = Path.Combine(AppPaths.ConfigDirectory, "open-reply.json")
         },
-        CreateWorkspace = (store, desktop) => new CodexWorkspace(store, desktop.OpenUrl),
+        CreateWorkspace = store => new CodexWorkspace(store),
         SavedChat = settings => settings.CodexChat,
         SaveChat = (settings, chat) => settings.CodexChat = chat,
         SavedModel = settings => settings.CodexChatModel is { } model ? new(model, settings.CodexChatEffort) : null,

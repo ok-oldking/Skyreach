@@ -34,29 +34,6 @@ public interface IDesktopIntegration
     /// <summary>Open the file's folder with the file selected.</summary>
     void RevealFile(string path);
 
-    /// <summary>The app-server executable bundled with Codex Desktop, when installed.</summary>
-    string? FindBundledCodex();
-    /// <summary>Whether Codex Desktop, and not only the Codex CLI, is installed.</summary>
-    bool HasCodexDesktop { get; }
-    /// <summary>Whether Codex Desktop is open in a version that can take over a chat in the background.</summary>
-    bool CodexDesktopTakesChats { get; }
-    /// <summary>
-    /// Ask the open Codex Desktop to run the message that waits in this chat. It shows the chat in its sidebar and does not
-    /// switch to it or come to the front. False if Windows could not pass this on.
-    /// </summary>
-    bool WakeInCodexDesktop(string threadId);
-    /// <summary>Whether Claude Desktop is open in a version that can add a Claude Code chat to its sidebar in the background.</summary>
-    bool ClaudeDesktopTakesChats { get; }
-    /// <summary>
-    /// Ask the open Claude Desktop to add this Claude Code chat to its sidebar. It switches to the chat, but does not come to
-    /// the front. It refuses a chat that is busy. False if Windows could not pass this on.
-    /// </summary>
-    bool ShowInClaudeDesktop(string sessionId);
-    /// <summary>Whether Windows knows how to open a single chat of this app: codex, claude or antigravity.</summary>
-    bool CanShowChat(string app);
-    /// <summary>The user wants to see this chat, so its app comes to the front. False if Windows could not pass this on.</summary>
-    bool ShowChat(string app, string chat);
-
     bool StartWithSystem { get; set; }
 
     /// <summary>

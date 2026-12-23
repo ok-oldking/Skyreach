@@ -3,7 +3,6 @@ using System.Diagnostics;
 using System.Security.Principal;
 using LiveAI.Core.Platform;
 using Microsoft.Win32;
-using Windows.Management.Deployment;
 
 namespace LiveAI.Platform.Windows;
 
@@ -13,9 +12,12 @@ public sealed class WindowsDesktop : IDesktopIntegration
     private const string RunValue = "LiveAI";
     private nint _rememberedWindow;
 
-    public static PlatformServices CreateServices() => new(
-        new WindowsHotkeyService(), new WindowsScreenCapture(), new WindowsAudioOutput(), new WindowsDesktop(), new WindowsMicrophone(),
-        WindowsVoice.Installed(), new WindowsCodexReadAloud(), Control: new WindowsDesktopControl());
+    public static PlatformServices CreateServices()
+    {
+        var audio = new WindowsAudioOutput();
+        return new(new WindowsHotkeyService(), new WindowsScreenCapture(), audio, new WindowsDesktop(), new WindowsMicrophone(),
+            WindowsVoice.Installed(), new Core.Voice.CodexReadAloud(audio), Control: new WindowsDesktopControl());
+    }
 
     public void RememberForegroundWindow(IReadOnlySet<nint> ownWindows)
     {
@@ -145,102 +147,6 @@ public sealed class WindowsDesktop : IDesktopIntegration
 
     public void RevealFile(string path) =>
         Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = true });
-
-    public string? FindBundledCodex()
-    {
-        // Ask Windows for the current user's registration, including installs on other drives.
-        const string family = "OpenAI.Codex_2p2nqsd0c76g0";
-        try
-        {
-            foreach (var package in new PackageManager().FindPackagesForUser("", family))
-            {
-                if (package.IsResourcePackage || package.IsFramework) continue;
-                var file = Path.Combine(package.InstalledPath, "app", "resources", "codex.exe");
-                if (File.Exists(file)) return file;
-            }
-        }
-        catch (Exception error) when (error is UnauthorizedAccessException or IOException or System.Runtime.InteropServices.COMException)
-        {
-            LiveAI.Core.Diagnostics.Log.Warning($"Could not locate Codex Desktop ({error.GetType().Name}). Trying PATH.");
-        }
-        return null;
-    }
-
-    /// <summary>Windows shows its own prompt when no app handles a link, so check first.</summary>
-    internal static bool CanOpenCodexLinks() => CanOpenLinks("codex");
-    private static bool CanOpenLinks(string scheme)
-    {
-        using var key = Registry.ClassesRoot.OpenSubKey(scheme);
-        return key?.GetValue("URL Protocol") != null;
-    }
-
-    /// <summary>Antigravity has no link to a single chat.</summary>
-    internal static string? ChatLink(string app, string chat) => !Guid.TryParseExact(chat, "D", out var id) || id == Guid.Empty ? null : app switch
-    {
-        "codex" => $"codex://threads/{id:D}",
-        "claude" => $"claude://resume?session={id:D}",
-        _ => null
-    };
-
-    public bool CanShowChat(string app) => ChatLink(app, Guid.NewGuid().ToString()) != null && CanOpenLinks(app);
-
-    public bool ShowChat(string app, string chat)
-    {
-        if (ChatLink(app, chat) is not { } link || !CanOpenLinks(app)) return false;
-        try
-        {
-            OpenUrl(link);
-            return true;
-        }
-        catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException)
-        {
-            LiveAI.Core.Diagnostics.Log.Warning($"Windows could not open a chat ({error.GetType().Name}).");
-            return false;
-        }
-    }
-
-    public bool HasCodexDesktop => CanOpenCodexLinks() || FindBundledCodex() != null;
-
-    // The first version checked with this link. An older one could come to the front instead.
-    private static readonly Version WakesChats = new(26, 1215), ShowsChats = new(19, 39161);
-
-    public bool CodexDesktopTakesChats => CanOpenCodexLinks() && Runs("ChatGPT", TakesChats);
-    public bool ClaudeDesktopTakesChats => Runs("claude", ClaudeTakesChats);
-
-    private static bool Runs(string name, Func<string?, bool> right)
-    {
-        var runs = false;
-        foreach (var process in Process.GetProcessesByName(name))
-            using (process)
-                try { runs = runs || right(process.MainModule?.FileName); }
-                catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException) { } // It has just closed.
-        return runs;
-    }
-
-    /// <summary>After an update the old version can still be running, so its own path counts, not the installed package.</summary>
-    public static bool TakesChats(string? program) => IsPackage(program, "OpenAI.Codex_", WakesChats);
-    /// <summary>Claude Code itself is also called claude.exe, but does not run from the package.</summary>
-    public static bool ClaudeTakesChats(string? program) => IsPackage(program, "Claude_", ShowsChats);
-
-    private static bool IsPackage(string? program, string name, Version first) =>
-        program?.Split('\\').FirstOrDefault(part => part.StartsWith(name, StringComparison.OrdinalIgnoreCase)) is { } package
-        && Version.TryParse(package.Split('_')[1], out var version) && version >= first;
-
-    public bool ShowInClaudeDesktop(string sessionId)
-    {
-        if (!Guid.TryParseExact(sessionId, "D", out var id)) return false;
-        if (WindowsCodexReadAloud.OpenLink($"claude://resume?session={id:D}")) return true;
-        LiveAI.Core.Diagnostics.Log.Warning("Windows could not pass a chat on to Claude Desktop.");
-        return false;
-    }
-
-    public bool WakeInCodexDesktop(string threadId)
-    {
-        if (!Guid.TryParseExact(threadId, "D", out var id)) return false;
-        if (WindowsCodexReadAloud.OpenLink($"codex://threads/wake/{id:D}")) return true;
-        LiveAI.Core.Diagnostics.Log.Warning("Windows could not pass a chat on to Codex Desktop.");
-        return false;
-    }
 
     public bool StartWithSystem
     {

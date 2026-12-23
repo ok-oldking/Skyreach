@@ -1,6 +1,4 @@
 using System.Collections.Concurrent;
-using System.Diagnostics;
-using System.Text;
 using System.Text.Json;
 using LiveAI.Core.Diagnostics;
 
@@ -25,56 +23,33 @@ internal sealed class CodexAppServer : ICodexAppServer
 {
     /// <summary>Codex saves it as the originator of each chat that LiveAI starts.</summary>
     internal const string ClientName = "LiveAI";
-    private readonly Process _process;
+    private readonly CliProcess _process;
     private readonly ConcurrentDictionary<long, TaskCompletionSource<JsonElement>> _pending = new();
     private readonly SemaphoreSlim _write = new(1);
     private readonly Task _reader;
     private long _id;
     public event Action<string, JsonElement>? Notified;
 
-    private CodexAppServer(Process process)
+    private CodexAppServer(CliProcess process)
     {
         _process = process;
         _reader = Task.Run(ReadAsync);
     }
 
-    /// <summary>Prefer the app server shipped with Desktop, then a native executable or npm shim on PATH.</summary>
-    internal static string? FindCli(string? bundled, string path)
+    public static async Task<CodexAppServer> StartAsync(CancellationToken token, CodexMcpHost? tools = null)
     {
-        if (bundled != null && Path.IsPathFullyQualified(bundled) && File.Exists(bundled)) return bundled;
-        foreach (var folder in path.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+        CliProcess process;
+        try
         {
-            var directory = folder.Trim('"');
-            if (!Path.IsPathFullyQualified(directory)) continue;
-            foreach (var name in new[] { "codex.exe", "codex.cmd" })
-            {
-                try
-                {
-                    var file = Path.Combine(directory, name);
-                    if (File.Exists(file)) return file;
-                }
-                catch (ArgumentException) { }
-            }
+            var launch = CliProcess.Command(await CodexCli.FindAsync(token), "", "app-server");
+            tools?.ConfigureProcess(launch);
+            process = CliProcess.Start(launch);
         }
-        return null;
-    }
-
-    public static async Task<CodexAppServer> StartAsync(CancellationToken token, string? bundled = null, CodexMcpHost? tools = null)
-    {
-        var cli = FindCli(bundled, Environment.GetEnvironmentVariable("PATH") ?? "")
-            ?? throw new CodexAppServerException("Install Codex Desktop or make the Codex CLI available on PATH.");
-        var utf8 = new UTF8Encoding(false);
-        var launch = new ProcessStartInfo(cli)
+        catch (System.ComponentModel.Win32Exception error)
         {
-            ArgumentList = { "app-server" },
-            CreateNoWindow = true, UseShellExecute = false,
-            RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
-            StandardInputEncoding = utf8, StandardOutputEncoding = utf8, StandardErrorEncoding = utf8
-        };
-        tools?.ConfigureProcess(launch);
-        var process = Process.Start(launch) ?? throw new CodexAppServerException("Could not start the Codex app server.");
-        process.ErrorDataReceived += (_, _) => { };
-        process.BeginErrorReadLine();
+            throw new CodexAppServerException(error.Message == CliProcess.KeepsRights ? error.Message : "Could not start the Codex app server.");
+        }
+        _ = process.StandardError.BaseStream.CopyToAsync(Stream.Null, CancellationToken.None).ContinueWith(t => _ = t.Exception, TaskScheduler.Default);
         var server = new CodexAppServer(process);
         try
         {
@@ -83,7 +58,7 @@ internal sealed class CodexAppServer : ICodexAppServer
             await server.CallAsync("initialize", new
             {
                 clientInfo = new { name = ClientName, version = typeof(CodexAppServer).Assembly.GetName().Version!.ToString() },
-                // The queue methods that let Codex Desktop run LiveAI's messages are experimental.
+                // The queue methods are experimental.
                 capabilities = new { experimentalApi = true }
             }, deadline.Token);
             await server.WriteAsync(new { jsonrpc = "2.0", method = "initialized" }, deadline.Token);
@@ -175,7 +150,7 @@ internal sealed class CodexAppServer : ICodexAppServer
             if (!_process.HasExited)
             {
                 _process.StandardInput.Close();
-                if (!_process.WaitForExit(1000)) _process.Kill(entireProcessTree: true);
+                if (!_process.WaitForExit(1000)) _process.Kill();
             }
         }
         catch (Exception error) when (error is InvalidOperationException or IOException or System.ComponentModel.Win32Exception) { }

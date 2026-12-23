@@ -109,15 +109,15 @@ public sealed partial class AgentModelPicker(string app, string name, AgentTasks
 
             var fitting = _list?.Efforts(choice.Model);
             var efforts = new List<Choice>();
-            // Where each level is a model of its own, there is no default level.
-            if (_list?.Find(choice.Model)?.Variants == null || choice.Effort.Length == 0) efforts.Add(new("", T("Default")));
+            // Where each level is a model of its own, there may be no default level.
+            if (_list?.Find(choice.Model)?.NeedsEffort != true || choice.Effort.Length == 0) efforts.Add(new("", T("Default")));
             efforts.AddRange((fitting ?? []).Select(e => new Choice(e, Level(e))));
             if (efforts.All(e => e.Value != choice.Effort)) efforts.Add(new(choice.Effort, _list == null ? Level(choice.Effort) : T("{0} (not available)", Level(choice.Effort))));
             Efforts = efforts;
             Effort = efforts.First(e => e.Value == choice.Effort);
 
             var missing = _list != null && choice.Model.Length > 0 && _list.Find(choice.Model) == null;
-            var unfit = _list != null && !missing && (choice.Effort.Length > 0 && !fitting!.Contains(choice.Effort) || choice.Effort.Length == 0 && _list.Find(choice.Model)?.Variants != null);
+            var unfit = _list != null && !missing && (choice.Effort.Length > 0 && !fitting!.Contains(choice.Effort) || choice.Effort.Length == 0 && _list.Find(choice.Model)?.NeedsEffort == true);
             Failed = _unread || missing || unfit;
             Status = Busy && _list == null ? T("Loading models…")
                 : missing && own ? T("{0} does not offer this choice now. Messages are not sent until you pick another one.", name)
@@ -125,9 +125,7 @@ public sealed partial class AgentModelPicker(string app, string name, AgentTasks
                 : missing ? T("{0} does not offer this choice now. Tasks are not sent until you pick another one.", name)
                 : unfit ? T("This model does not have the chosen thinking level. Tasks are not sent until you pick another one.")
                 : _unread ? T("Could not read the models of {0}. Check that it is installed and signed in, then refresh.", name)
-                : _dropped.Length > 0 ? T("This model does not have the level {0}, so the level is now {1}.", Level(_dropped), Effort.Label)
-                : _list?.Tiers.Values.Any(t => t.Alias.Length > 0) == true && AgentModels.Tier(choice.Model) != null ? T("{0} sets the thinking level of this tier itself.", name)
-                : _list?.AsOf is { } time ? T("From Antigravity’s conversation of {0}. A chat there refreshes the list.", time.ToLocalTime().ToString("g")) : "";
+                : _dropped.Length > 0 ? T("This model does not have the level {0}, so the level is now {1}.", Level(_dropped), Effort.Label) : "";
         }
         finally { _showing = false; }
     }
@@ -140,7 +138,7 @@ public sealed partial class AgentModelPicker(string app, string name, AgentTasks
         if (_list?.Efforts(value.Value) is { } fitting)
         {
             if (effort.Length > 0 && !fitting.Contains(effort)) (_dropped, effort) = (effort, "");
-            if (effort.Length == 0 && _list.Find(value.Value)?.Variants != null) effort = fitting.Contains("medium") ? "medium" : fitting[0];
+            if (effort.Length == 0 && _list.Find(value.Value)?.NeedsEffort == true) effort = fitting.Contains("medium") ? "medium" : fitting[0];
         }
         Save(new(value.Value, effort));
     }

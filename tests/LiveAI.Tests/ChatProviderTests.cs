@@ -38,7 +38,6 @@ public sealed class ChatProviderTests
         Assert.IsAssignableFrom<ICodexVoiceChat>(codex);
         Assert.IsAssignableFrom<IToolChat>(codex);
         Assert.IsAssignableFrom<IProactiveChat>(codex);
-        Assert.IsAssignableFrom<IApprovalChat>(codex);
         Assert.IsAssignableFrom<IReviewedToolsChat>(codex);
         Assert.Equal(new ChatProject(LocalProjects.CodexFolder, ChatProject.ManagedName, "Codex"), codex.LiveAIProject());
         await using var observer = codex.CreateObserver(".");
@@ -52,7 +51,7 @@ public sealed class ChatProviderTests
         try
         {
             var release = new TaskCompletionSource();
-            await using var claude = new ClaudeCodeBackend(new ClaudeSessions(root.FullName, []), () => "unused", async (_, _, _, sent, _, _) =>
+            await using var claude = new ClaudeCodeBackend(new ClaudeSessions(root.FullName), () => "unused", async (_, _, _, sent, _, _) =>
             {
                 sent();
                 await release.Task;
@@ -85,7 +84,7 @@ public sealed class ChatProviderTests
         var root = Directory.CreateTempSubdirectory("LiveAI-ProviderTests-");
         try
         {
-            await using var claude = new ClaudeCodeBackend(new ClaudeSessions(root.FullName, []), () => null);
+            await using var claude = new ClaudeCodeBackend(new ClaudeSessions(root.FullName), () => null);
             var failed = new TaskCompletionSource<string>();
             claude.OpeningFailed += error => failed.TrySetResult(error);
             claude.Start();

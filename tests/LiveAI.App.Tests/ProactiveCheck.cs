@@ -65,7 +65,7 @@ public class ProactiveCheck(Xunit.Abstractions.ITestOutputHelper log)
         var folder = Directory.CreateTempSubdirectory("liveai-silence-");
         try
         {
-            await using var observer = new CodexObserver(folder.FullName, new WindowsDesktop().FindBundledCodex);
+            await using var observer = new CodexObserver(folder.FullName);
             async Task<string?> Check(string goal, int minutes, string notes = "")
             {
                 var message = await observer.CheckAsync(new(goal, "", "", new([.. png.ToArray()], [1]), notes, MinutesSinceLastHint: minutes), timeout.Token);
@@ -93,7 +93,7 @@ public class ProactiveCheck(Xunit.Abstractions.ITestOutputHelper log)
             await using var host = new CodexMcpHost(null, presentation: true);
             host.ProactiveState = () => JsonSerializer.Serialize(new { on, focus, notes, notes_enabled = true });
             await host.StartAsync();
-            await using var server = await CodexAppServer.StartAsync(token, new WindowsDesktop().FindBundledCodex(), host);
+            await using var server = await CodexAppServer.StartAsync(token, host);
             var events = Channel.CreateUnbounded<(string, JsonElement)>();
             server.Notified += (name, data) => events.Writer.TryWrite((name, data));
             var config = host.Config();

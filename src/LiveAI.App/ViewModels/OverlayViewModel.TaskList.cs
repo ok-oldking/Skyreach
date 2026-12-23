@@ -21,7 +21,6 @@ public sealed partial class TaskItem(string id) : ObservableObject
     [ObservableProperty] private bool _needsUser;
     [ObservableProperty] private bool _isDone;
     [ObservableProperty] private bool _hasFailed;
-    [ObservableProperty] private bool _canOpen;
     [ObservableProperty] private bool _canStop;
     [ObservableProperty] private bool _canRetry;
     [ObservableProperty] private bool _canDismiss;
@@ -47,7 +46,6 @@ public sealed partial class OverlayViewModel
     public bool HasTasks => Tasks.Count > 0;
     /// <summary>The small view only tells about tasks when the user has to do something.</summary>
     public bool ShowTasks => HasTasks && (IsExpanded || TaskNeedsUser);
-    private readonly Dictionary<string, bool> _opens = [];
     private int _taskTicks;
 
     partial void OnIsExpandedChanged(bool value) => OnPropertyChanged(nameof(ShowTasks));
@@ -128,16 +126,12 @@ public sealed partial class OverlayViewModel
         item.HasFailed = task.Stage == AgentTaskStage.Failed;
         item.IsDone = task.Stage == AgentTaskStage.Completed;
         item.IsRunning = task.Ended == null && !item.NeedsUser && task.Stage is not (AgentTaskStage.WaitsForTask or AgentTaskStage.Queued);
-        // Claude does not open a chat that LiveAI works in at the moment.
-        item.CanOpen = task.ChatId.Length > 0 && Opens(task.App) && !(task is { App: "claude", Ended: null, CanStop: true });
         // Following is LiveAI's own part, so it can always end.
         item.CanStop = task.Ended == null && (task.CanStop || task.Followed);
         item.CanRetry = task.CanRetry;
         item.CanDismiss = task.Ended != null;
         item.StopLabel = task.Followed ? T("Stop following") : task.Stage == AgentTaskStage.WaitsForTask ? T("Cancel") : T("Stop");
     }
-
-    private bool Opens(string app) => _opens.TryGetValue(app, out var opens) ? opens : _opens[app] = _host.Platform.Desktop.CanShowChat(app);
 
     private static string Elapsed(TimeSpan time) => time switch
     {
@@ -156,12 +150,6 @@ public sealed partial class OverlayViewModel
         TasksOpen = true;
         _announceUntil = DateTime.UtcNow + TimeSpan.FromSeconds(20);
         RevealRequested?.Invoke();
-    }
-
-    [RelayCommand]
-    private void OpenTask(TaskItem task)
-    {
-        if (!_host.Platform.Desktop.ShowChat(task.App, task.ChatId)) ShowError("Could not open this chat. Open it in its app.");
     }
 
     [RelayCommand(AllowConcurrentExecutions = true)]

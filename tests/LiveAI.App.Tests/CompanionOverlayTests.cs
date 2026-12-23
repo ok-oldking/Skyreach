@@ -152,10 +152,10 @@ public partial class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) 
         var revealed = false;
         vm.RevealRequested += () => revealed = true;
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        host.Voice.ReadCodexReply(new("thread-1", "LiveAI test", ""));
+        host.Voice.ReadCodexReply("Hello.");
         while (!vm.StatusIsError) await Task.Delay(10, timeout.Token);
         Assert.True(revealed);
-        Assert.Equal("Codex Read Aloud needs a text reply.", vm.Status);
+        Assert.Equal("Codex Read Aloud could not play this reply.", vm.Status);
         Assert.False(vm.IsReading);
     });
 
@@ -163,8 +163,7 @@ public partial class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) 
     {
         public Action<string, double> Progress = null!;
         public readonly TaskCompletionSource Reading = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public string? Read(CodexReadTarget target, Action started, CancellationToken cancel) => throw new NotSupportedException();
-        public string? ReadLines(System.Threading.Channels.ChannelReader<string> lines, Task<CodexReadTarget> reply, Action started,
+        public string? ReadLines(System.Threading.Channels.ChannelReader<string> lines, Action started,
             Action<string, double> progress, CancellationToken cancel)
         {
             Progress = progress;
@@ -222,10 +221,6 @@ public partial class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) 
             }
             Assert.True(offsets[0] > 0 && offsets[1] > offsets[0], string.Join(", ", offsets));
 
-            // Desktop cannot report a position, so its text must not stay hidden.
-            reader.Progress("第一句。第二句。", double.NaN);
-            await Render();
-            Assert.Equal("第一句。第二句。", vm.Caption);
             vm.IsExpanded = true;
             await Render();
             Assert.True(panel.Bounds.Width > 500);
@@ -272,14 +267,14 @@ public partial class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) 
         if (playback)
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-            host.Voice.ReadCodexReply(new("thread-1", "LiveAI test", ""));
+            host.Voice.ReadCodexReply("Hello.");
             while (!vm.StatusIsError) await Task.Delay(10, timeout.Token);
         }
         else vm.ShowError("The microphone was silent");
         Assert.True(vm.StatusIsError);
         vm.OnResponseFinished(true, "");
         Assert.Equal(playback, vm.StatusIsError);
-        Assert.Equal(playback ? "Codex Read Aloud needs a text reply." : "", vm.Status);
+        Assert.Equal(playback ? "Codex Read Aloud could not play this reply." : "", vm.Status);
         Assert.Equal(!playback, vm.CanAutoHide);
     });
 
@@ -567,8 +562,7 @@ public partial class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) 
     private sealed class HintReader : ICodexReadAloud
     {
         public readonly TaskCompletionSource<string> Heard = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public string? Read(CodexReadTarget target, Action started, CancellationToken cancel) => throw new NotSupportedException();
-        public string? ReadLines(System.Threading.Channels.ChannelReader<string> lines, Task<CodexReadTarget> reply, Action started,
+        public string? ReadLines(System.Threading.Channels.ChannelReader<string> lines, Action started,
             Action<string, double> progress, CancellationToken cancel)
         {
             started();

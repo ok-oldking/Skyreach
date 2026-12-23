@@ -363,7 +363,6 @@ public sealed partial class OverlayViewModel : ObservableObject
     {
         HoldPlayback();
         if (value != DictationPhase.Idle) InterruptObservation();
-        if (value == DictationPhase.Starting) _host.Voice.InterruptDesktop();
         OnPropertyChanged(nameof(CanNavigate));
         UpdatePet();
         SyncFreeMic();
@@ -490,15 +489,14 @@ public sealed partial class OverlayViewModel : ObservableObject
             _ownSpeech = new Spoken(text, DateTime.UtcNow);
             // The subtitles belong to the newest reply. The rest of an earlier one is only heard.
             if (!IsReading || reply != _host.Voice.Reply) return;
-            var known = !double.IsNaN(fraction);
             if (!_speakingAlert)
             {
                 // Keep the length, so the position still fits.
                 SpokenText = text.Replace('\n', ' ').Replace('\r', ' ');
-                SpokenCharacters = !known ? null : fraction >= 0.99 ? text.Length : (int)Math.Round(fraction * text.Length);
+                SpokenCharacters = fraction >= 0.99 ? text.Length : (int)Math.Round(fraction * text.Length);
                 AwaitingVoice = false;
             }
-            ReadingProgress = known ? fraction : 0;
+            ReadingProgress = fraction;
         }
     }
 
@@ -1175,7 +1173,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         }
         // The tools can be unavailable in this chat. The user still wanted proactive mode on.
         FinishAsking(asked, success);
-        // Desktop playback can fail before the successful chat completion reaches the UI.
+        // Playback can fail before the successful chat completion reaches the UI.
         if (success && StatusIsError && Status == _playbackError) return;
         SetStatus(success ? "" : T("Reply stopped"));
         if (!IsReading) AutoHideRequested?.Invoke(8_000);

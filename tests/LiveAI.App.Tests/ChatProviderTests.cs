@@ -75,7 +75,7 @@ public partial class CompanionOverlayTests
         public event Action<bool, string>? ModelSelected;
     }
 
-    private sealed class SkilledChat : PlainChat, ISteeringChat, IRecoveringChat, IAudioChat, IToolChat, IProactiveChat, IApprovalChat
+    private sealed class SkilledChat : PlainChat, ISteeringChat, IRecoveringChat, IAudioChat, IToolChat, IProactiveChat
     {
         public readonly List<ChatRequest> Steered = [];
         public readonly SilentObserver Observer = new();
@@ -92,7 +92,6 @@ public partial class CompanionOverlayTests
             ObservedFolder = folder;
             return Observer;
         }
-        public string? Approvals { get; set; }
         public IDesktopControl? Desktop { get; set; }
         public IAgentTools? Agents { get; set; }
         public ISnapshotTools? Snapshots { get; set; }
@@ -135,7 +134,7 @@ public partial class CompanionOverlayTests
 
     private static ChatProvider Fake(PlainChat chat, PlainWorkspace? workspace = null, Dictionary<string, string>? saved = null) => new(chat.ProviderId)
     {
-        CreateChat = (_, _) => chat, CreateWorkspace = (_, _) => workspace ?? new PlainWorkspace(),
+        CreateChat = _ => chat, CreateWorkspace = _ => workspace ?? new PlainWorkspace(),
         SavedChat = _ => saved?.GetValueOrDefault("chat") ?? "", SaveChat = (_, id) => (saved ?? [])["chat"] = id
     };
 
@@ -359,9 +358,8 @@ public partial class CompanionOverlayTests
             Assert.Same(vm.Snapshots, chat.Snapshots);
 
             // The permissions follow the settings, and taking one away applies at once.
-            host.Store.Update(s => (s.Approvals, s.PcControl, s.AgentTasks) = ("ask", true, true));
+            host.Store.Update(s => (s.PcControl, s.AgentTasks) = (true, true));
             host.RefreshChatSettings();
-            Assert.Equal("ask", chat.Approvals);
             Assert.Same(host.Platform.Control, chat.Desktop);
             Assert.Same(host.Agents, chat.Agents);
             host.Store.Update(s => (s.PcControl, s.AgentTasks) = (false, false));

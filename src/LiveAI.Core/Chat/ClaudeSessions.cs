@@ -7,20 +7,17 @@ internal sealed record ClaudeSession(string Id, string Title, ChatProject Projec
 {
     /// <summary>A program ran it with claude -p and gave it no name.</summary>
     public bool Scripted { get; init; }
-    /// <summary>Claude Desktop's permission mode for it, or "".</summary>
-    public string Mode { get; init; } = "";
-    /// <summary>Claude Desktop took it over from another program. It then says "default", whatever the chat was started with.</summary>
-    public bool Adopted { get; init; }
 }
 
 /// <summary>A chat that a Claude Code process has open.</summary>
-internal sealed record ClaudeLive(string Status, string Pipe, bool Desktop = false)
+/// <param name="Rereads">The program that has it open reads the transcript again before its next turn, so it does not mind that another process adds one.</param>
+internal sealed record ClaudeLive(string Status, string Pipe, bool Rereads = false)
 {
     public bool Idle => Status is "idle" or "stopped";
 }
 
-/// <summary>Read-only view of local Claude Code transcripts. Desktop uses a different ID in its sidebar.</summary>
-internal sealed class ClaudeSessions(string config, IReadOnlyList<string> desktopRoots, PromptHistory? prompts = null)
+/// <summary>Read-only view of local Claude Code transcripts.</summary>
+internal sealed class ClaudeSessions(string config, PromptHistory? prompts = null)
 {
     public PromptHistory? Prompts => prompts;
 
@@ -29,9 +26,7 @@ internal sealed class ClaudeSessions(string config, IReadOnlyList<string> deskto
         var config = Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR");
         if (string.IsNullOrWhiteSpace(config))
             config = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude");
-        return new ClaudeSessions(config,
-            ClaudeCli.DesktopHomes().Select(home => Path.Combine(home, "claude-code-sessions")).ToList(),
-            new PromptHistory(Path.Combine(AppPaths.ConfigDirectory, "claude-prompts.json")));
+        return new ClaudeSessions(config, new PromptHistory(Path.Combine(AppPaths.ConfigDirectory, "claude-prompts.json")));
     }
 
     private static IEnumerable<string> Files(string folder, string pattern, bool recursive = false) =>
@@ -71,10 +66,7 @@ internal sealed class ClaudeSessions(string config, IReadOnlyList<string> deskto
         return false;
     }
 
-    /// <summary>Whether Claude Desktop knows this chat. Its sidebar shows only those, unless the user archived it.</summary>
-    public bool InDesktop(string id) => desktopRoots.Any(folder => Files(folder, $"local_{id}.json", recursive: true).Any());
-
-    /// <summary>The process that works on the chat, or else one that has it open. Claude Desktop opens its own next to LiveAI's.</summary>
+    /// <summary>The process that works on the chat, or else one that has it open.</summary>
     public ClaudeLive? Live(string id)
     {
         ClaudeLive? open = null;
@@ -91,34 +83,11 @@ internal sealed class ClaudeSessions(string config, IReadOnlyList<string> deskto
             catch (Exception error) when (error is ArgumentException or InvalidOperationException) { continue; }
             catch (System.ComponentModel.Win32Exception) { } // An elevated process. It runs.
             var live = new ClaudeLive(state.Str("status"), state.Str("messagingSocketPath"), state.Str("entrypoint") == "claude-desktop");
-            // Claude Desktop's process has no status while it starts.
+            // A process has no status while it starts.
             if (live is { Idle: false, Status.Length: > 0 }) return live;
             open ??= live;
         }
         return open;
-    }
-
-    /// <summary>
-    /// The permission mode that this chat has in Claude, or "" when the user never chose one there. What a program passed to
-    /// Claude Code is not the user's choice, and neither is what Claude Desktop says about a chat it took over.
-    /// </summary>
-    public string Mode(ClaudeSession session, CancellationToken token)
-    {
-        if (session.Mode.Length > 0 && !(session.Adopted && session.Mode == "default")) return session.Mode;
-        var mode = "";
-        using var reader = new StreamReader(Open(session.File));
-        while (reader.ReadLine() is { } line)
-        {
-            token.ThrowIfCancellationRequested();
-            if (!line.Contains("\"permissionMode\"", StringComparison.Ordinal)) continue;
-            try
-            {
-                var row = JsonSerializer.Deserialize<JsonElement>(line);
-                if (!row.Str("entrypoint").StartsWith("sdk", StringComparison.Ordinal)) mode = row.Str("permissionMode", mode);
-            }
-            catch (JsonException) { }
-        }
-        return mode;
     }
 
     /// <summary>The model and level of the chat's last answer.</summary>
@@ -143,16 +112,6 @@ internal sealed class ClaudeSessions(string config, IReadOnlyList<string> deskto
 
     public List<ClaudeSession> List(CancellationToken token)
     {
-        var desktop = new Dictionary<string, (string Cwd, string Title, bool Archived, string Mode, bool Adopted)>();
-        foreach (var folder in desktopRoots)
-        foreach (var path in Files(folder, "*.json", recursive: true))
-        {
-            token.ThrowIfCancellationRequested();
-            var info = ReadObject(path);
-            if (Guid.TryParseExact(info.Str("cliSessionId"), "D", out var id))
-                desktop[id.ToString()] = (info.Str("cwd"), info.Str("title"), info.Bool("isArchived"), info.Str("permissionMode"), info.Bool("fromCliTranscript"));
-        }
-
         var sessions = new List<ClaudeSession>();
         var projects = Path.Combine(config, "projects");
         if (!Directory.Exists(projects)) return sessions;
@@ -162,40 +121,34 @@ internal sealed class ClaudeSessions(string config, IReadOnlyList<string> deskto
             token.ThrowIfCancellationRequested();
             var id = Path.GetFileNameWithoutExtension(file);
             if (!Guid.TryParseExact(id, "D", out _)) continue;
-            var (cwd, title, archived, mode, adopted) = desktop.GetValueOrDefault(id);
-            if (archived) continue;
-            var scripted = false;
+            var (cwd, title, scripted) = ("", "", false);
             try
             {
-                if (string.IsNullOrWhiteSpace(cwd) || string.IsNullOrWhiteSpace(title))
+                // Claude writes terminal renames near the end. Keep browsing independent of transcript size.
+                title = Rows(file, token, tail: true).LastOrDefault(row => row.Str("type") == "custom-title"
+                    && row.Str("sessionId") == id).Str("customTitle");
+                var named = !string.IsNullOrWhiteSpace(title);
+                foreach (var row in Rows(file, token, headerOnly: true))
                 {
-                    // Claude writes terminal renames near the end. Keep browsing independent of transcript size.
-                    if (string.IsNullOrWhiteSpace(title))
-                        title = Rows(file, token, tail: true).LastOrDefault(row => row.Str("type") == "custom-title"
-                            && row.Str("sessionId") == id).Str("customTitle");
-                    var named = !string.IsNullOrWhiteSpace(title);
-                    foreach (var row in Rows(file, token, headerOnly: true))
+                    if (row.Str("sessionId") != id || row.Bool("isSidechain")) continue;
+                    // In a long chat, the name it was started with is only at the beginning.
+                    if (!named && row.Str("type") == "custom-title" && row.Str("customTitle") is { Length: > 0 } first)
+                        (title, named) = (first, true);
+                    if (string.IsNullOrWhiteSpace(cwd)) cwd = row.Str("cwd");
+                    if (!named && row.Str("entrypoint") == "sdk-cli") scripted = true;
+                    if (string.IsNullOrWhiteSpace(title) && row.Str("type") == "user")
                     {
-                        if (row.Str("sessionId") != id || row.Bool("isSidechain")) continue;
-                        // In a long chat, the name it was started with is only at the beginning.
-                        if (!named && row.Str("type") == "custom-title" && row.Str("customTitle") is { Length: > 0 } first)
-                            (title, named) = (first, true);
-                        if (string.IsNullOrWhiteSpace(cwd)) cwd = row.Str("cwd");
-                        if (!named && row.Str("entrypoint") == "sdk-cli") scripted = true;
-                        if (string.IsNullOrWhiteSpace(title) && row.Str("type") == "user")
-                        {
-                            var text = VisibleText(row);
-                            if (prompts?.Contains(id, text) != true) title = Preview(text);
-                        }
-                        if (!string.IsNullOrWhiteSpace(cwd) && !string.IsNullOrWhiteSpace(title)) break;
+                        var text = VisibleText(row);
+                        if (prompts?.Contains(id, text) != true) title = Preview(text);
                     }
+                    if (!string.IsNullOrWhiteSpace(cwd) && !string.IsNullOrWhiteSpace(title)) break;
                 }
                 if (string.IsNullOrWhiteSpace(cwd) || !Path.IsPathFullyQualified(cwd)) continue;
                 cwd = Path.TrimEndingDirectorySeparator(cwd);
                 var name = Path.GetFileName(cwd);
                 var project = new ChatProject(cwd, name.Length == 0 ? cwd : name, "Claude Code");
                 sessions.Add(new ClaudeSession(id, string.IsNullOrWhiteSpace(title) ? id : title,
-                    project, file, File.GetLastWriteTimeUtc(file)) { Scripted = scripted, Mode = mode ?? "", Adopted = adopted });
+                    project, file, File.GetLastWriteTimeUtc(file)) { Scripted = scripted });
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         }

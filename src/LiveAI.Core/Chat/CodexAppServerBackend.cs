@@ -9,27 +9,24 @@ namespace LiveAI.Core.Chat;
 
 /// <summary>
 /// Experimental: local Codex chats through <c>codex app-server</c>, without driving the desktop window.
-/// Messages go into the chat's queue, so Codex Desktop runs them when it has the chat open and
+/// Messages go into the chat's queue, so an app that has the chat open runs them and
 /// shows them live. When no app picks a message up, LiveAI runs it in its own app server.
 /// </summary>
 public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat, ISteeringChat, IRecoveringChat, IAudioChat, IEarlySpeechChat,
-    ICodexVoiceChat, IToolChat, IProactiveChat, IApprovalChat, IReviewedToolsChat, IAgentRelay
+    ICodexVoiceChat, IToolChat, IProactiveChat, IReviewedToolsChat, IAgentRelay
 {
     public const string Id = "codex-app";
     public string ProviderId => Id;
     public ChatProject LiveAIProject() => new(LocalProjects.CodexFolder, ChatProject.ManagedName, DisplayName(Id));
     private const string Busy = "Finish the current Codex reply first.";
     private const string Unavailable = "Could not reach the Codex app server.";
-    // Desktop gets first pickup. An active writer still prevents a local resume after this window.
+    // An app that has the chat open gets first pickup. An active writer still prevents a local resume after this window.
     internal static TimeSpan PickupWait = TimeSpan.FromSeconds(2);
-    /// <summary>The same for a chat that Codex Desktop was asked to open first.</summary>
-    internal static TimeSpan WakeWait = TimeSpan.FromSeconds(10);
     internal static TimeSpan PollInterval = TimeSpan.FromMilliseconds(350);
     internal static TimeSpan ReplyTimeout = TimeSpan.FromMinutes(20);
     internal static TimeSpan QuietWait = TimeSpan.FromSeconds(30);
 
     private readonly Func<CancellationToken, Task<ICodexAppServer>> _connect;
-    private readonly Func<string?> _findCodex = () => null;
     private readonly Channel<Func<Task>> _queue = Channel.CreateUnbounded<Func<Task>>(new() { SingleReader = true });
     private readonly Channel<(string Method, JsonElement Params)> _events = Channel.CreateUnbounded<(string, JsonElement)>();
     private readonly CancellationTokenSource _shutdown = new();
@@ -47,10 +44,9 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
     /// <summary>A saved chat in the managed project, or a draft that becomes one when the first message is sent.</summary>
     private sealed record Conversation(string? ThreadId, string Title, bool Fresh = false);
 
-    public CodexAppServerBackend(Func<string?>? findBundledCodex = null)
+    public CodexAppServerBackend()
     {
-        if (findBundledCodex != null) _findCodex = findBundledCodex;
-        _connect = async token => await CodexAppServer.StartAsync(token, _findCodex(), _attached);
+        _connect = async token => await CodexAppServer.StartAsync(token, _attached);
         IsOpen = CodexThreads.IsOpen;
     }
 
@@ -60,9 +56,9 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
     private CodexMcpHost? _outputHost;
     private CodexPresentation? _presentation;
     // The native final answer can differ from both display_message and the speak script.
-    public event Action<CodexReadTarget>? DesktopReplyReady;
+    public event Action<string>? NativeReplyReady;
     /// <summary>
-    /// Text to speak now, before <see cref="DesktopReplyReady"/> ends the reply. True when it is part of the
+    /// Text to speak now, before <see cref="NativeReplyReady"/> ends the reply. True when it is part of the
     /// answer, false for an early message such as "I'll look that up".
     /// </summary>
     public event Action<string, bool>? SpeechLineReady;
@@ -80,7 +76,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
     public event Action? UtteranceIgnored;
     /// <summary>Read by Codex through the proactive_status tool, on a server thread.</summary>
     public Func<string>? ProactiveState { get; set; }
-    public IWindowObserver CreateObserver(string folder) => new CodexObserver(folder, _findCodex);
+    public IWindowObserver CreateObserver(string folder) => new CodexObserver(folder);
 
     private async Task<CodexMcpHost?> OutputHostAsync()
     {
@@ -208,7 +204,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
         if (KeepModel is { } model) resume["model"] = model;
         try
         {
-            try { await CallAsync("thread/resume", resume, token); }
+            try { await OpenAsync("thread/resume", resume, token); }
             catch (CodexAppServerException error) when (IsOpenElsewhere(error))
             {
                 // A copy would lose the reply that the other app is still writing. The message waits for it instead.
@@ -218,9 +214,9 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
             tools.Bind(threadId);
             tools.Report("LiveAI tools connected");
         }
-        catch (CodexAppServerException)
+        catch (CodexAppServerException error) when (error.Message != NoFullAccess)
         {
-            // Desktop may own the active writer. Keep ordinary queued chat usable.
+            // Another app may own the active writer. Keep ordinary queued chat usable.
             tools.Bind(null);
             tools.Report("Tools unavailable in this chat. Try a new LiveAI chat.");
             await DropServerAsync();
@@ -241,7 +237,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
     private async Task<string> CopyChatAsync(Dictionary<string, object> resume)
     {
         // Not cancelled by Stop, which would leave a copy that nobody knows.
-        var thread = (await CallAsync("thread/fork", resume)).Prop("thread");
+        var thread = (await OpenAsync("thread/fork", resume, CancellationToken.None)).Prop("thread");
         if (thread.Str("id") is not { Length: > 0 } copy) throw new CodexAppServerException(CodexProjects.OpenFailed, refused: true);
         _current = _current! with { ThreadId = copy };
         Log.Info("Another app has the chat open. LiveAI continues in a copy of it.");
@@ -253,7 +249,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
     /// <summary>One explicitly reviewed message, through a separate connection with no LiveAI tools.</summary>
     public async Task<bool> SendApprovedAsync(string target, string message, CancellationToken token)
     {
-        await using var relay = new CodexAppServerBackend(_findCodex);
+        await using var relay = new CodexAppServerBackend();
         var info = (await relay.CallAsync("thread/read", new { threadId = target, includeTurns = false }, token)).Prop("thread");
         if (info.Str("id") != target) return false;
         var result = await relay.RunTurnAsync(target, message, [], token);
@@ -272,11 +268,12 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
     event Action<ModelUse>? IAgentRelay.Used { add => Used += value; remove => Used -= value; }
     /// <summary>Why the chosen level does not fit the model that a chat has, or null.</summary>
     internal Func<string, string?>? Unfit { get; init; }
+    internal const string RunsLimited = "Codex did not allow full access for this chat, but the message already runs with fewer permissions.";
     private const string EffortKey = "model_reasoning_effort";
     /// <summary>This connection runs the chat with the choice.</summary>
     private volatile bool _applied;
-    internal const string KeepsModel = "Codex Desktop has this chat open and runs it with the model and thinking level set there. LiveAI can only set them in new chats and in chats " +
-        "that no other app has open. To use the choice, change it in Codex Desktop, or use a new chat.";
+    internal const string KeepsModel = "Another app has this chat open and runs it with the model, thinking level and permissions set there. LiveAI can only set them in new chats and in chats " +
+        "that no other app has open. To use the choice, close the chat in the other app, or use a new chat.";
 
     private async Task<ModelUse> ReadUseAsync(string threadId, CancellationToken token)
     {
@@ -306,7 +303,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
         var config = CodexProjects.MemoryConfig.ToDictionary(c => c.Key, c => (object)c.Value);
         if (effort.Length > 0) config[EffortKey] = effort;
         resume["config"] = config;
-        var opened = await CallAsync("thread/resume", resume, token);
+        var opened = await OpenAsync("thread/resume", resume, token);
         var use = new ModelUse(opened.Str("model"), opened.Str("reasoningEffort"));
         // A chat that this connection had open already ignores both.
         if (use.Model.Length > 0 && use.Model != model || effort.Length > 0 && use.Effort != effort)
@@ -324,27 +321,18 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
     private TimeSpan ReplyLimit => Patience ?? ReplyTimeout;
     /// <summary>The task started in LiveAI's own app server, so it cannot outlive LiveAI.</summary>
     internal event Action? RunsHere;
-    bool IAgentRelay.FollowsDesktop => _following;
+    bool IAgentRelay.RunsElsewhere => _following;
     private volatile bool _following;
 
-    /// <summary>Asks Codex Desktop to run the message that waits in a chat. See <see cref="Platform.IDesktopIntegration.WakeInCodexDesktop"/>.</summary>
-    internal Func<string, bool>? WakeDesktop { get; init; }
-
-    /// <summary>
-    /// Start a chat for the user in one of their projects. Saved means that it also exists without this connection.
-    /// Otherwise it belongs to this connection until it has its first message.
-    /// </summary>
-    internal async Task<(string Id, bool Saved)> StartThreadAsync(string folder, string? projectId, string title, CancellationToken token,
-        CodexPermissions? permissions = null)
+    /// <summary>Start a chat for the user in one of their projects. Until its first message, it may exist only in this connection.</summary>
+    internal async Task<string> StartThreadAsync(string folder, string? projectId, string title, CancellationToken token)
     {
         var parameters = new Dictionary<string, object> { ["cwd"] = folder };
         if (Run is { Model.Length: > 0 } model) parameters["model"] = model.Model;
         if (Run is { Effort.Length: > 0 } level) parameters["config"] = new Dictionary<string, object> { [EffortKey] = level.Effort };
         if (!string.IsNullOrEmpty(projectId)) parameters["projectId"] = projectId;
-        permissions?.AddToStart(parameters);
-        var started = await CallAsync("thread/start", parameters, token);
-        var thread = started.Prop("thread");
-        if (thread.Str("id") is not { Length: > 0 } threadId) throw new CodexAppServerException(CodexProjects.OpenFailed, refused: true);
+        var started = await OpenAsync("thread/start", parameters, token);
+        if (started.Prop("thread").Str("id") is not { Length: > 0 } threadId) throw new CodexAppServerException(CodexProjects.OpenFailed, refused: true);
         if (Run != null)
         {
             // Nothing is saved yet, so a chat that cannot run as chosen is gone with this connection.
@@ -352,41 +340,9 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
             _applied = true;
             Used?.Invoke(new(started.Str("model"), started.Str("reasoningEffort")));
         }
-        try
-        {
-            // Codex saves an empty chat once it has a name.
-            await CallAsync("thread/name/set", new { threadId, name = title }, token);
-            // The effort and the permissions are otherwise lost when another app opens the chat before its first message ran.
-            var settings = new Dictionary<string, object> { ["threadId"] = threadId };
-            if (started.Str("reasoningEffort") is { Length: > 0 } effort) settings["effort"] = effort;
-            if (Run is { Model.Length: > 0 }) settings["model"] = Run.Model;
-            permissions?.AddToSettings(settings);
-            if (settings.Count > 1) await CallAsync("thread/settings/update", settings, token);
-        }
-        catch (CodexAppServerException error) when (error.Refused)
-        {
-            Log.Info($"Codex did not save the empty chat ({error.Message}).");
-            return (threadId, false);
-        }
-        // Codex Desktop lists interactive chats only. Never seen here, but the user could not find such a chat at all.
-        if (thread.Str("source") is "exec" or "appServer" or "unknown") await PinAsync(threadId, token);
-        return (threadId, true);
-    }
-
-    /// <summary>The section that Codex Desktop shows as Pinned. Its ID is the same everywhere, its name is not.</summary>
-    internal const string PinnedSection = "01984de2-8f74-7c91-a3b2-5c5e937cf318";
-
-    private async Task PinAsync(string threadId, CancellationToken token)
-    {
-        try
-        {
-            await CallAsync("thread/section/move", new { threadId, sectionId = PinnedSection }, token);
-            Log.Info("Pinned a new chat, because Codex Desktop does not list its kind.");
-        }
-        catch (CodexAppServerException error) when (error.Refused)
-        {
-            Log.Warning($"Codex Desktop may not list a new chat, and it could not be pinned ({error.Message}).");
-        }
+        try { await CallAsync("thread/name/set", new { threadId, name = title }, token); }
+        catch (CodexAppServerException error) when (error.Refused) { Log.Info($"Codex did not name the empty chat ({error.Message})."); }
+        return threadId;
     }
 
     /// <summary>How far the task's message got.</summary>
@@ -428,7 +384,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
     internal async Task<RelayResult> RelayAsync(string threadId, string message, string clientId, CancellationToken token, bool now = false)
     {
         var turn = await RunTurnAsync(threadId, message, [], token, clientId: clientId, now: now);
-        return new(turn.Sent, turn.Error, turn.DesktopReply, Unsure: turn.Unsure);
+        return new(turn.Sent, turn.Error, turn.Answer, Unsure: turn.Unsure);
     }
 
     /// <summary>Tells whether an app has the chat open. Null if that is unknown. Without it, every unfinished turn counts as running.</summary>
@@ -452,7 +408,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
             // Codex saves the message a moment after the turn starts.
             if (message.Length == 0)
                 message = CodexThreads.Asked((await ReadTurnsAsync(threadId, token, "summary", throughId: turn.Str("id"))).FirstOrDefault(t => t.Str("id") == turn.Str("id")));
-            return new(true, followed.Error, followed.DesktopReply, message);
+            return new(true, followed.Error, followed.Answer, message);
         }
         finally
         {
@@ -479,33 +435,39 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
         Delivered?.Invoke(Delivery.Queued);
         var text = string.Join("\n", queued.Items("input").Select(i => i.Str("text")));
         var result = await WaitForTurnAsync(threadId, text, false, clientId, queued.Str("id"), recent.FirstOrDefault().Str("id"), token);
-        return new(result.Sent, result.Error, result.DesktopReply, text);
+        return new(result.Sent, result.Error, result.Answer, text);
     }
 
     public string? OpeningPrompt { get; set; }
 
-    /// <summary>
-    /// What happens when a command in a LiveAI chat needs approval: "review" (Codex's own reviewer decides), "ask" (the user)
-    /// or "all" (full access, so nothing needs approval). Null keeps what Codex is set to.
-    /// A chat that has full access keeps it: "review" and "ask" only choose who answers.
-    /// </summary>
-    public string? Approvals { get; set; }
-    private string? Reviewer => Approvals switch { "review" => "auto_review", "ask" => "user", _ => null };
+    // Permissions
 
-    // Codex saves this with the chat, so it also applies when another app opens the chat later.
-    private async Task ApplyApprovalsAsync(string threadId, CancellationToken token)
+    internal const string NoFullAccess = "Codex did not allow full access for this chat, so LiveAI did not run the message. An administrator or your organization may have limited it.";
+
+    /// <summary>
+    /// Start, resume or copy a chat. Nobody can approve a command here, so every chat that LiveAI runs has full access, or does
+    /// not run at all. Codex saves this with the chat. Its settings for other chats stay as they are.
+    /// </summary>
+    private async Task<JsonElement> OpenAsync(string method, Dictionary<string, object> parameters, CancellationToken token)
     {
-        if (_current == null) return; // Relaying one message to another chat.
-        object? change = Approvals == "all"
-            ? new { threadId, approvalPolicy = "never", sandboxPolicy = new { type = "dangerFullAccess" } }
-            : Reviewer is { } reviewer ? new { threadId, approvalsReviewer = reviewer } : null;
-        if (change == null) return;
-        try { await CallAsync("thread/settings/update", change, token); }
-        catch (CodexAppServerException error) when (error.Refused)
+        (parameters["approvalPolicy"], parameters["sandbox"]) = ("never", "danger-full-access");
+        var opened = await CallAsync(method, parameters, token);
+        if (HasFullAccess(opened)) return opened;
+        // A chat that this connection had open already keeps what it has, until it is told in another way.
+        if (method == "thread/resume" && parameters["threadId"] is string threadId)
         {
-            Log.Warning($"Codex kept its own approval setting for this chat ({error.Message}).");
+            try
+            {
+                await CallAsync("thread/settings/update", new { threadId, approvalPolicy = "never", sandboxPolicy = new { type = "dangerFullAccess" } }, token);
+                if (HasFullAccess(await CallAsync(method, new { threadId, excludeTurns = true }, token))) return opened;
+            }
+            catch (CodexAppServerException error) when (error.Refused) { Log.Warning($"Codex refused full access ({error.Message})."); }
         }
+        Log.Warning($"Codex opened a chat without full access: approval={opened.Prop("approvalPolicy")} sandbox={opened.Prop("sandbox").Str("type")}");
+        throw new CodexAppServerException(NoFullAccess, refused: true);
     }
+
+    private static bool HasFullAccess(JsonElement opened) => opened.Str("approvalPolicy") == "never" && opened.Prop("sandbox").Str("type") == "dangerFullAccess";
 
     /// <summary>The chat (thread ID) to open at start, such as the one open when LiveAI last closed.</summary>
     public string RestoreChat { get; set; } = "";
@@ -877,7 +839,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
     private async Task<Conversation> CreateWithFallbackAsync(string? prompt, CancellationToken token)
     {
         try { return await CreateThreadAsync(prompt, token, _attached); }
-        catch (CodexAppServerException e) when (_attached != null && e.Refused && e.Message != CodexProjects.OpenFailed)
+        catch (CodexAppServerException e) when (_attached != null && e.Refused && e.Message is not (CodexProjects.OpenFailed or NoFullAccess))
         {
             _attached.Report("Tools unavailable in this chat. Try a new LiveAI chat.");
             await AttachAsync(null);
@@ -897,13 +859,11 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
             instructions = Instructions(prompt, tools);
         }
         if (projectId != null) parameters["projectId"] = projectId;
-        if (Reviewer is { } reviewer) parameters["approvalsReviewer"] = reviewer;
-        if (Approvals == "all") (parameters["approvalPolicy"], parameters["sandbox"]) = ("never", "danger-full-access");
         if (KeepModel is { } model) parameters["model"] = model;
         // The choice is applied before the first message.
         else _model = "";
         if (instructions.Length > 0) parameters["developerInstructions"] = instructions;
-        var thread = (await CallAsync("thread/start", parameters, token)).Prop("thread");
+        var thread = (await OpenAsync("thread/start", parameters, token)).Prop("thread");
         if (thread.Str("id") is not { Length: > 0 } id || (projectId != null && thread.Str("projectId") != projectId))
             throw new CodexAppServerException(CodexProjects.OpenFailed, refused: true);
         return new Conversation(id, "", Fresh: true);
@@ -957,7 +917,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
     internal const string LevelUnfit = "The model does not have the chosen thinking level, so nothing was sent. Choose another one under Model.";
     internal const string NotApplied = "Codex did not take the chosen model or thinking level, so LiveAI did not run the message. Choose another one under Model.";
     internal const string NotConfirmed = "Codex did not confirm the chosen model. This reply may use another one.";
-    internal const string KeptChoice = "Codex Desktop has this chat open and answers with the model set there, not with your choice in LiveAI.";
+    internal const string KeptChoice = "Another app has this chat open and answers with the model set there, not with your choice in LiveAI.";
 
     /// <summary>A reply that is running goes on as it is. The next message gets the choice.</summary>
     public void Choose(ModelChoice? choice)
@@ -1078,7 +1038,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
         return (before, model, effort);
     }
 
-    /// <summary>Codex Desktop answers this message, so say so if it does that with something else than the choice.</summary>
+    /// <summary>Another app answers this message, so say so if it does that with something else than the choice.</summary>
     private async Task TellKeptChoiceAsync(string threadId, CancellationToken token)
     {
         if (_current == null || _sending is not { } sending) return;
@@ -1147,7 +1107,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
 
     /// <summary>
     /// Add a message to the task that is running instead of stopping it. False when that is not possible:
-    /// the task just ended, Codex Desktop runs it, or Codex refuses.
+    /// the task just ended, another app runs it, or Codex refuses.
     /// </summary>
     public async Task<bool> SteerAsync(ChatRequest request)
     {
@@ -1290,8 +1250,6 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
                 _attached?.Report("LiveAI tools connected");
                 ChatOpened?.Invoke(threadId);
             }
-            // Without tools, Codex Desktop may have the chat. Then StartHereAsync does this if LiveAI runs the message.
-            if (_attached != null) await ApplyApprovalsAsync(threadId, token);
             // A chat that this server has open can start with the message as soon as it is added.
             if (_sending is { } sending)
             {
@@ -1338,15 +1296,13 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
         Settle(threadId, turn);
         if (_current is { Fresh: true }) _current = _current with { Fresh = false };
         if (turn.Error == null && _ignoredSpeech && _onlyFreeMic && await DeleteIgnoredAsync(threadId, token)) return turn;
-        var desktopTitle = _current?.Title ?? "";
-        if (turn.Error == null && (untitled || DesktopReplyReady != null))
+        if (turn.Error == null)
         {
-            // Codex can name or rename a chat at any time, and Read Aloud looks it up by title.
+            // Codex names a new chat itself.
             try
             {
                 var thread = (await CallAsync("thread/read", new { threadId, includeTurns = false })).Prop("thread");
                 var title = CodexThreads.Title(thread);
-                if (title.Length > 0) desktopTitle = CodexThreads.FullTitle(thread);
                 if (title.Length > 0 && title != _current?.Title)
                 {
                     _current = _current! with { Title = title };
@@ -1355,11 +1311,10 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
             }
             catch (CodexAppServerException) { Log.Warning("Could not refresh the Codex chat title."); }
         }
-        if (turn.Error == null && DesktopReplyReady is { } ready)
+        if (turn.Error == null && NativeReplyReady is { } ready)
         {
             // Match the visible native answer, including link labels. Only local voices use the speech script.
-            var target = CodexReply.Format(new ChatMessage("assistant", turn.DesktopReply)).Text;
-            ready(new CodexReadTarget(threadId, desktopTitle, target, ChatProject.ManagedName));
+            ready(CodexReply.Format(new ChatMessage("assistant", turn.Answer)).Text);
         }
         return turn;
     }
@@ -1390,11 +1345,11 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
         }
     }
 
-    // Desktop attaches Read Aloud to the last answer, while the overlay can also show progress.
+    // Read Aloud uses the last answer, while the overlay can also show progress.
     // Lost: LiveAI did not see the end, so the turn may still run. Unsure: Codex may have the message.
-    private sealed record TurnResult(bool Sent, string? Error, string DesktopReply = "", bool Lost = false, bool Unsure = false);
+    private sealed record TurnResult(bool Sent, string? Error, string Answer = "", bool Lost = false, bool Unsure = false);
 
-    /// <summary>Queues a message and follows its reply, in Codex Desktop or in LiveAI's own app server.</summary>
+    /// <summary>Queues a message and follows its reply, in the app that has the chat open or in LiveAI's own app server.</summary>
     private async Task<TurnResult> RunTurnAsync(string threadId, string text, IReadOnlyList<byte[]> pictures,
         CancellationToken token, byte[]? oggOpus = null, string? clientId = null, bool report = false, bool now = false)
     {
@@ -1442,23 +1397,22 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
         SendFinished?.Invoke(true, text, "");
         ExpectReply(text, oggOpus != null);
         ResponseChanged?.Invoke("Waiting for the reply…", "");
-        var pickup = WakeDesktop?.Invoke(threadId) == true ? WakeWait : PickupWait;
-        return await WaitForTurnAsync(threadId, text, oggOpus != null, clientId, submission, before, token, pickup);
+        return await WaitForTurnAsync(threadId, text, oggOpus != null, clientId, submission, before, token);
     }
 
     private async Task<TurnResult> WaitForTurnAsync(string threadId, string text, bool hasAudio, string clientId, string? submission,
-        string before, CancellationToken token, TimeSpan? pickup = null)
+        string before, CancellationToken token)
     {
         try
         {
             // The server that created or resumed the chat can consume its own queue immediately.
-            var deadline = DateTime.UtcNow + (pickup ?? PickupWait);
+            var deadline = DateTime.UtcNow + PickupWait;
             try
             {
                 var loaded = await CallAsync("thread/loaded/list", new { }, token);
                 if (loaded.Items("data").Any(id => id.GetString() == threadId)) deadline = DateTime.UtcNow;
             }
-            catch (CodexAppServerException error) when (error.Refused) { /* Keep the Desktop pickup window. */ }
+            catch (CodexAppServerException error) when (error.Refused) { /* Keep the pickup window. */ }
             var openElsewhere = false;
             var paused = false;
             _quiet = new QuietTask(value => Notice?.Invoke(value));
@@ -1483,7 +1437,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
                     if (recent.Count == count && recent.All(t => t.Items("items").Any(i => i.Str("type") == "userMessage")))
                         before = recent[0].Str("id");
                 }
-                // An earlier task that waits for an approval in Codex Desktop holds this message back too.
+                // An earlier task that waits for an approval in another app holds this message back too.
                 if (!IsRunning(latest)) _quiet.Clear();
                 else if (DateTime.UtcNow >= nextLook)
                 {
@@ -1500,14 +1454,14 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
                     }
                     catch (CodexAppServerException error) when (IsOpenElsewhere(error))
                     {
-                        // Codex Desktop has the chat open and runs the queue itself, sometimes after a while.
+                        // Another app has the chat open and runs the queue itself, sometimes after a while.
                         openElsewhere = true;
                         await TellKeptModelAsync(threadId, token);
                         await TellKeptChoiceAsync(threadId, token);
                         // After an interrupted task it does not run the queue until the user allows it.
                         paused = latest.Str("status") == "interrupted";
-                        if (paused) Log.Warning("Codex Desktop holds the queue after an interrupted task.");
-                        ResponseChanged?.Invoke(paused ? DesktopPaused : "Waiting for the reply…", "");
+                        if (paused) Log.Warning("Another app holds the queue after an interrupted task.");
+                        ResponseChanged?.Invoke(paused ? PausedElsewhere : "Waiting for the reply…", "");
                     }
                 }
                 await Task.Delay(_legacyHistory ? PollInterval * 2 : PollInterval, token);
@@ -1529,10 +1483,10 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
         }
     }
 
-    internal const string NotStopped = "LiveAI could not take this task back from Codex Desktop, which may already work on it. Only the user can stop it there.";
+    internal const string NotStopped = "LiveAI could not take this task back from the app that has the chat open, which may already work on it. Only the user can stop it there.";
     internal const string TimedOut = "The Codex reply timed out.";
-    internal const string MayNeedApproval = "Codex Desktop may be waiting for your approval. Check the chat there.";
-    internal const string NoProgress = "Codex Desktop shows no progress for a while. It may be running a long command or waiting for you.";
+    internal const string MayNeedApproval = "Another app may be waiting for your approval in this chat. Check it there.";
+    internal const string NoProgress = "The app that runs this task shows no progress for a while. It may be running a long command or waiting for you.";
     private QuietTask? _quiet;
     private (string Thread, CodexActivity Activity)? _activity;
 
@@ -1580,7 +1534,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
         {
             if (text == _shown) return;
             _shown = text;
-            if (text.Length > 0) Log.Info($"A task in Codex Desktop shows no progress. {(text == MayNeedApproval ? "Its open step needs an approval." : "It may be waiting for the user.")}");
+            if (text.Length > 0) Log.Info($"A task in another app shows no progress. {(text == MayNeedApproval ? "Its open step needs an approval." : "It may be waiting for the user.")}");
             notice(text);
         }
 
@@ -1692,9 +1646,18 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
                 if (effort.Length > 0)
                     resume["config"] = new Dictionary<string, object>(CodexProjects.MemoryConfig.ToDictionary(c => c.Key, c => (object)c.Value)) { [EffortKey] = effort };
             }
-            if (Run is { } run) await ResumeWithChoiceAsync(threadId, resume, run, token);
-            else await CallAsync("thread/resume", resume, token);
-            await ApplyApprovalsAsync(threadId, token);
+            try
+            {
+                if (Run is { } run) await ResumeWithChoiceAsync(threadId, resume, run, token);
+                else await OpenAsync("thread/resume", resume, token);
+            }
+            // Codex already has the message, so take it back.
+            catch (CodexAppServerException error) when (error.Message == NoFullAccess)
+            {
+                if (await StopAsync(threadId, submission)) return new TurnResult(true, NoFullAccess);
+                Notice?.Invoke(RunsLimited);
+                return null;
+            }
             if (_current != null && _sending is { } sending)
                 try { await ApplyChoiceAsync(threadId, sending, token); }
                 catch (CodexAppServerException error)
@@ -1709,13 +1672,13 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
         try { started = await CallAsync("thread/queue/start", new { threadId, queuedSubmissionId = submission }, token); }
         catch (CodexAppServerException error) when (error.Refused)
         {
-            // Either this server or Desktop already consumed the queue. Match the saved turn.
+            // Either this server or another app already consumed the queue. Match the saved turn.
             return null;
         }
         return await StreamTurnAsync(threadId, started.Prop("turn").Str("id"), token);
     }
 
-    internal const string DesktopPaused = "Codex Desktop paused this chat. Click Resume there to send your message.";
+    internal const string PausedElsewhere = "The app that has this chat open paused it. Resume the chat there to send your message.";
 
     private async Task<TurnResult> StreamTurnAsync(string threadId, string turnId, CancellationToken token)
     {
@@ -1944,7 +1907,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
             if (_ownTurn is { } own && own.ThreadId == threadId)
                 await CallAsync("turn/interrupt", new { threadId, turnId = own.TurnId }, limit.Token);
             else if (submission != null)
-                // Only a message that has not started can be withdrawn. Codex Desktop finishes one it started.
+                // Only a message that has not started can be withdrawn. Another app finishes one it started.
                 return (await CallAsync("thread/queue/delete", new { threadId, queuedSubmissionId = submission }, limit.Token)).Prop("deleted").ValueKind != JsonValueKind.False;
             return true;
         }

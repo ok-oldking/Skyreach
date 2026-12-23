@@ -5,10 +5,7 @@ using LiveAI.Core.Platform;
 
 namespace LiveAI.Core.Voice;
 
-/// <summary>
-/// Reads Codex replies through a direct voice session, and through Codex Desktop's own button
-/// when that session cannot start.
-/// </summary>
+/// <summary>Reads Codex replies through a direct voice session.</summary>
 public sealed class CodexReadAloud : ICodexReadAloud, IDisposable
 {
     // Opened when a message is sent, so a short reply is spoken without the connection delay.
@@ -23,22 +20,19 @@ public sealed class CodexReadAloud : ICodexReadAloud, IDisposable
 
     private readonly Func<CancellationToken, Task<CodexSpeech>> _start;
     private readonly IAudioOutput _output;
-    private readonly ICodexReadAloud? _fallback;
     private readonly Lock _gate = new();
     private Prepared? _prepared;
     private long _retryAt = long.MinValue;
     private bool _disposed;
-    private CancellationTokenSource? _desktop;
 
-    public CodexReadAloud(Func<string?> findCodex, IAudioOutput output, ICodexReadAloud? fallback)
-        : this(async token => await CodexAppServer.StartAsync(token, findCodex()), () => new RtcAudioCall(), output, fallback) { }
+    public CodexReadAloud(IAudioOutput output)
+        : this(async token => await CodexAppServer.StartAsync(token), () => new RtcAudioCall(), output) { }
 
     internal CodexReadAloud(Func<CancellationToken, Task<ICodexAppServer>> connect, Func<IAudioCall> createCall,
-        IAudioOutput output, ICodexReadAloud? fallback)
+        IAudioOutput output)
     {
         _start = token => CodexSpeech.StartAsync(connect, createCall, token);
         _output = output;
-        _fallback = fallback;
     }
 
     private sealed class Prepared(Func<CancellationToken, Task<CodexSpeech>> start)
@@ -71,7 +65,7 @@ public sealed class CodexReadAloud : ICodexReadAloud, IDisposable
             _prepared?.Close();
             prepared = _prepared = new Prepared(_start).Start();
         }
-        // Known before the reply arrives, so it goes to Desktop without waiting for a second attempt.
+        // Known before the reply arrives, so the reply does not wait for a second attempt.
         _ = prepared.Speech.ContinueWith(_ => PauseRetries(), CancellationToken.None,
             TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
         _ = Task.Delay(IdleTimeout).ContinueWith(_ =>
@@ -103,16 +97,7 @@ public sealed class CodexReadAloud : ICodexReadAloud, IDisposable
         }
     }
 
-    public string? Read(CodexReadTarget target, Action started, CancellationToken cancel)
-    {
-        var passages = Channel.CreateUnbounded<string>();
-        foreach (var passage in Passages(target.Reply)) passages.Writer.TryWrite(passage);
-        passages.Writer.Complete();
-        return ReadLines(passages.Reader, Task.FromResult(target), started, (_, _) => { }, cancel);
-    }
-
-    public string? ReadLines(ChannelReader<string> lines, Task<CodexReadTarget> reply, Action started,
-        Action<string, double> progress, CancellationToken cancel)
+    public string? ReadLines(ChannelReader<string> lines, Action started, Action<string, double> progress, CancellationToken cancel)
     {
         if (Take() is { } session)
         {
@@ -126,55 +111,17 @@ public sealed class CodexReadAloud : ICodexReadAloud, IDisposable
             catch (Exception error)
             {
                 Log.Warning($"Codex voice session unavailable ({error.GetType().Name}: {error.Message})");
-                // Starting over in Desktop would repeat what was already heard.
+                // Starting over would repeat what was already heard.
                 if (playing) return "Codex Read Aloud stopped before the end of this reply.";
-                // Without a session, go straight to Desktop for a while instead of waiting each time.
+                // Without a session, do not try again for a while instead of waiting each time.
                 if (!session.Speech.IsCompletedSuccessfully) PauseRetries();
             }
             finally { session.Close(); }
         }
-        cancel.ThrowIfCancellationRequested();
-        // Desktop can only read a finished reply.
-        reply.WaitAsync(cancel).GetAwaiter().GetResult();
-        return _fallback == null ? "Codex Read Aloud could not play this reply." : ReadInDesktop(_fallback, lines, reply, started, progress, cancel);
-    }
-
-    /// <summary>
-    /// Desktop plays the sound itself and can only stop. So it starts when the user does not speak, and what is left
-    /// after an interruption is not read, because starting over would repeat what was heard.
-    /// </summary>
-    private string? ReadInDesktop(ICodexReadAloud desktop, ChannelReader<string> lines, Task<CodexReadTarget> reply, Action started,
-        Action<string, double> progress, CancellationToken cancel)
-    {
-        while (true)
-        {
-            while (_output.Paused && !cancel.IsCancellationRequested) cancel.WaitHandle.WaitOne(50);
-            cancel.ThrowIfCancellationRequested();
-            using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancel);
-            lock (_gate) _desktop = stop;
-            var heard = false;
-            string? error = null;
-            try
-            {
-                // Checked again, as an interruption before the line above went unnoticed.
-                if (_output.Paused) continue;
-                error = desktop.ReadLines(lines, reply, () =>
-                {
-                    if (_output.Paused) { stop.Cancel(); return; }
-                    heard = true;
-                    started();
-                }, (text, fraction) => { if (heard) progress(text, fraction); }, stop.Token);
-            }
-            catch (OperationCanceledException) when (stop.IsCancellationRequested && !cancel.IsCancellationRequested) { }
-            finally { lock (_gate) _desktop = null; }
-            if (!stop.IsCancellationRequested || cancel.IsCancellationRequested) return error;
-            if (heard) return "Stopped";
-        }
-    }
-
-    public void Interrupt()
-    {
-        lock (_gate) _desktop?.Cancel();
+        // One error for the whole reply, once it is there to be read on the screen.
+        while (lines.WaitToReadAsync(cancel).AsTask().GetAwaiter().GetResult())
+            while (lines.TryRead(out _)) { }
+        return "Codex Read Aloud could not play this reply.";
     }
 
     private async Task SpeakAsync(Prepared session, ChannelReader<string> lines, Action started,

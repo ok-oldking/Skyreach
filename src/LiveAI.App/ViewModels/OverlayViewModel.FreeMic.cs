@@ -290,7 +290,6 @@ public sealed partial class OverlayViewModel
     {
         // A hint is about a moment that has passed. A reply only pauses.
         if (_speakingAlert) ClearAlert();
-        else _host.Voice.InterruptDesktop();
     }
 
     internal void OnUtteranceRejected(int id, string reason)

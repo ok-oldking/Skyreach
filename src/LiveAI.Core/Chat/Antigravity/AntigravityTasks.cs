@@ -1,70 +1,105 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Globalization;
+using System.Text.Json;
 using LiveAI.Core.Diagnostics;
 
 namespace LiveAI.Core.Chat.Antigravity;
 
-/// <summary>The user's Antigravity conversations. Antigravity runs every task with the permissions the user set there.</summary>
-internal sealed class AntigravityTasks(AntigravityStore store, AntigravityBridge bridge, Func<bool>? runs = null) : IOtherAgent
+/// <summary>
+/// The user's Antigravity conversations. LiveAI runs each task with Antigravity's command line program (agy), without approvals. It can
+/// go on only with conversations of that program. Those of the app can be read, and followed while the app works on them.
+/// </summary>
+internal sealed class AntigravityTasks(AntigravityStore store, AntigravityStore app, AntigravityTasks.Connect connect, Func<string?> find, Func<string, bool>? runs = null) : IOtherAgent
 {
-    internal const string Waits = "Open this chat in Antigravity. It may be waiting for your approval.";
+    internal delegate Task<IAcp> Connect(string folder, CancellationToken token);
+
+    internal const string Waits = "Look at this chat in Antigravity. It may be waiting for your approval.";
     internal const string NoAnswer = "Antigravity ended the task without an answer.";
     internal const string Closed = "Antigravity was closed before the task finished.";
-    internal static TimeSpan Poll = TimeSpan.FromSeconds(1), GoneAfter = TimeSpan.FromSeconds(20), ArrivesWithin = TimeSpan.FromSeconds(30), TakenWithin = TimeSpan.FromSeconds(3);
+    internal const string Unsure = "Antigravity did not confirm the message. Look into the chat before you send the task again.";
+    internal const string OfApp = "This chat belongs to the Antigravity app. LiveAI works with Antigravity's command line program, which cannot open it, so nothing was sent. " +
+        "Start a new chat in the project with send_task and put what matters from this one into the message, or the user can import a copy with /resume in agy.";
+    internal static TimeSpan Poll = TimeSpan.FromSeconds(1), GoneAfter = TimeSpan.FromSeconds(20), ArrivesWithin = TimeSpan.FromSeconds(30);
+    internal static TimeSpan TakenWithin = TimeSpan.FromSeconds(5), StopsWithin = TimeSpan.FromSeconds(5);
     /// <summary>How long work in the background may still lead to another answer. A server that the agent started never ends.</summary>
     internal static TimeSpan BackgroundWithin = TimeSpan.FromMinutes(1);
     internal const string Leftover = "[LiveAI: something that this chat started, such as a command, is still running in the background.]";
 
+    // Two processes writing one conversation would lose messages.
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _turns = new();
-    private readonly Func<bool> _runs = runs ?? (() =>
+    private readonly Func<string, bool> _runs = runs ?? (name =>
     {
-        var found = Process.GetProcessesByName("Antigravity");
+        var found = Process.GetProcessesByName(name);
         foreach (var process in found) process.Dispose();
         return found.Length > 0;
     });
 
     public static AntigravityTasks Local()
     {
-        var store = AntigravityStore.Local();
-        return new(store, new AntigravityBridge(store.Config, owns: AppPaths.ConfigDirectory == AppPaths.DefaultConfigDirectory(AppPaths.AppFolderName)));
+        var root = AntigravityStore.LocalFolder;
+        if (AppPaths.ConfigDirectory == AppPaths.DefaultConfigDirectory(AppPaths.AppFolderName)) _ = Task.Run(() => TurnOffSidecar(root));
+        return new(AntigravityStore.OfCli(root), AntigravityStore.OfApp(root), AntigravityCli.StartAsync, AntigravityCli.Find);
+    }
+
+    /// <summary>
+    /// Versions of LiveAI before the command line program had the app run a small program of theirs, which nothing answers any more. Turn
+    /// that one switch off, and keep everything else in the user's settings.
+    /// </summary>
+    internal static void TurnOffSidecar(string root)
+    {
+        var path = Path.Combine(root, "config", "config.json");
+        try
+        {
+            if (!File.Exists(path) || System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path)) is not System.Text.Json.Nodes.JsonObject settings
+                || settings["sidecars"]?["liveai"] is not System.Text.Json.Nodes.JsonObject own || own["enabled"]?.GetValue<bool>() != true) return;
+            own["enabled"] = false;
+            var draft = path + ".liveai";
+            File.WriteAllText(draft, settings.ToJsonString(new() { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
+            File.Move(draft, path, overwrite: true);
+            Log.Info("Turned off the Antigravity sidecar of an earlier LiveAI");
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException)
+        {
+            Log.Warning($"Could not turn off the Antigravity sidecar of an earlier LiveAI ({error.GetType().Name}).");
+        }
     }
 
     public string App => AntigravityStore.App;
     public string Name => "Antigravity";
     public IOtherRelay NewRelay() => new Relay(this);
-    internal const string NoModels = "LiveAI found no list of models in Antigravity's conversations. Start a conversation in Antigravity once and try again.";
-    public Task<AgentModels> ModelsAsync(CancellationToken token) => Task.Run(() => store.Models() ?? throw new AgentError(NoModels), token);
-    public void Allow(bool allowed)
-    {
-        if (store.Installed) _ = Task.Run(() => bridge.SwitchAsync(allowed));
-    }
+    /// <summary>Tests replace it.</summary>
+    internal Func<CancellationToken, Task<AgentModels>> ReadModels { get; init; } = AntigravityCli.ModelsAsync;
+    public Task<AgentModels> ModelsAsync(CancellationToken token) => ReadModels(token);
+    public string? CannotStart(string folder) => find() == null ? AntigravityCli.Missing : null;
 
-    public string? CannotStart(string folder) => !store.Installed ? "Antigravity is not installed."
-        : store.Project(folder) == null ? "Antigravity has no project for this folder. The user can open the folder in Antigravity once, or choose another app." : null;
+    public async Task<List<OtherChat>> ChatsAsync(CancellationToken token) =>
+        [.. await ReadAsync(store.List, [], token), .. (await ReadAsync(app.List, [], token)).Select(c => c with { CannotContinue = OfApp })];
 
-    public Task<List<OtherChat>> ChatsAsync(CancellationToken token) => ReadAsync(store.List, [], token);
-    public Task<IReadOnlyList<ChatMessage>> HistoryAsync(OtherChat chat, CancellationToken token) => ReadAsync(() => store.History(chat.Id), [], token);
-    public bool Busy(string id)
-    {
-        try { return store.Busy(id) || _turns.TryGetValue(id, out var turn) && turn.CurrentCount == 0; }
-        catch (IOException) { return false; }
-    }
+    private AntigravityStore StoreOf(string id) => store.Has(id) ? store : app;
+    private bool Runs(AntigravityStore of) => _runs(of == store ? "agy" : "Antigravity");
+    public Task<IReadOnlyList<ChatMessage>> HistoryAsync(OtherChat chat, CancellationToken token) => ReadAsync(() => StoreOf(chat.Id).History(chat.Id), [], token);
 
-    /// <summary>Antigravity adds a message to the turn that is running, whoever started it.</summary>
-    public bool CanSteer(string id) => Read(s => (bool?)s.Busy(id)) == true;
+    /// <summary>A program that was killed leaves its conversation marked as running.</summary>
+    private bool Working(string id) => StoreOf(id) is var of && Read(of, s => (bool?)s.Busy(id)) == true && Runs(of);
+    public bool Busy(string id) => _turns.TryGetValue(id, out var turn) && turn.CurrentCount == 0 || Working(id);
+
+    /// <summary>Only the process that runs a turn can add to it. The task of LiveAI's own process answers this itself.</summary>
+    public bool CanSteer(string id) => false;
 
     public Task<ChatTurn?> LatestAsync(OtherChat chat, CancellationToken token) => ReadAsync<ChatTurn?>(() =>
     {
-        var activity = store.Now(chat.Id);
+        var of = StoreOf(chat.Id);
+        var activity = of.Now(chat.Id);
         var busy = activity.Working || activity.Background && DateTime.UtcNow - activity.Changed < BackgroundWithin;
-        var now = store.Latest(chat.Id);
+        var now = of.Latest(chat.Id);
         if (now.Arrived is not { } step) return null;
-        var problem = Finished(now, busy) ? Problem(now) : _runs() ? busy ? null : NoAnswer : Closed;
+        var problem = Finished(now, busy) ? Problem(now) : Runs(of) ? busy ? null : NoAnswer : Closed;
         var running = !Finished(now, busy) && problem == null;
-        return new(Place(step), running, now.Message, now.Answer, problem, running && now.WaitsForUser ? Waits : "");
+        return new(Place(step - 1), running, now.Message, now.Answer, problem, running && now.WaitsForUser ? Waits : "");
     }, null, token);
 
-    private static string Place(long step) => (step - 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
+    private static string Place(long step) => step.ToString(CultureInfo.InvariantCulture);
     private static bool Finished(AntigravityStore.Progress now, bool busy) => now.Ended && (now.Over || !busy);
     private static string? Problem(AntigravityStore.Progress now) => now.Stopped ? "Stopped" : now.Answer.Length == 0 ? NoAnswer : null;
 
@@ -78,159 +113,312 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityBridge
         }
     }, token);
 
+    private static T? Read<T>(AntigravityStore of, Func<AntigravityStore, T> read)
+    {
+        try { return read(of); }
+        // The database can be locked, or not be there yet.
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return default; }
+    }
+
+    /// <summary>The user's rules still refuse something, or ask about it. The result says so, and LiveAI does not look for a way around it.</summary>
+    internal static string RefusedNote(IReadOnlyList<string> kinds) => kinds.Count == 0 ? "" :
+        $"\n\n[LiveAI: Antigravity did not run {kinds.Count} action(s) because of permissions: " + string.Join(", ", kinds.GroupBy(k => k).Select(g => $"{g.Key} ×{g.Count()}")) + ". " +
+        "The task ran without approvals, so a rule in Antigravity's settings or of the organization asked for one. Tell the user, and how to go on: change that rule, or " +
+        "continue the chat in a terminal with agy and approve there. Do not try to get around it.]";
+
     private sealed class Relay(AntigravityTasks owner) : IOtherRelay
     {
         private readonly CancellationTokenSource _disposed = new();
-        private volatile bool _follows;
-        public bool OwnsRunningTask => false;
-        public bool FollowsDesktop => _follows;
-        public event Action? RunsHere { add { } remove { } }
+        private readonly Lock _gate = new();
+        private Task _running = Task.CompletedTask;
+        private volatile bool _owns, _follows;
+        public bool OwnsRunningTask => _owns;
+        public bool RunsElsewhere => _follows;
+        public event Action? RunsHere;
         public event Action<string>? Note;
         public event Action<string, string>? Placed;
         public event Action<Delivery>? Delivered;
         public ModelRun? Run { get; set; }
         public event Action<ModelUse>? Used;
-        public bool CanSteer => _chat is { Length: > 0 } chat && owner.CanSteer(chat);
 
-        public async Task<RelayResult> SendAsync(OtherChat chat, string task, string message, bool now, CancellationToken token)
+        // The turn that LiveAI runs. A message sent during a turn joins it. Antigravity then answers the request before it at once, and the
+        // newest one when everything is done.
+        private IAcp? _agent;
+        private string _session = "";
+        private readonly List<Task<JsonElement>> _prompts = [];
+        private readonly List<(string Id, string Text)> _texts = [];
+        private readonly List<string> _refused = [];
+        private int _worked;
+        private bool _started;
+
+        public bool CanSteer { get { lock (_gate) return _agent != null && _started; } }
+
+        private async Task<RelayResult> TrackAsync(Func<CancellationToken, Task<RelayResult>> work, CancellationToken token)
         {
             using var stop = CancellationTokenSource.CreateLinkedTokenSource(token, _disposed.Token);
+            var result = work(stop.Token);
+            _running = result;
+            return await result;
+        }
+
+        public Task<RelayResult> SendAsync(OtherChat chat, string task, string message, bool now, CancellationToken token) => TrackAsync(async stop =>
+        {
+            if ((chat.CannotContinue ?? owner.CannotStart(chat.Folder)) is { } reason) return new(false, reason, "");
             var turn = owner._turns.GetOrAdd(chat.Id, _ => new(1));
-            if (!turn.Wait(0, stop.Token))
+            if (!turn.Wait(0, stop))
             {
                 if (now) return new(false, AgentTasks.BecameBusy, "");
                 Delivered?.Invoke(Delivery.Queued);
-                await turn.WaitAsync(stop.Token);
+                await turn.WaitAsync(stop);
             }
             try
             {
-                // In the middle of a turn, a message joins that turn. That is only right when the agent steers it.
-                var pause = new Pause();
-                if (now)
+                // Someone else works in it. Between two steps it can look idle for a moment, so look twice.
+                for (var quiet = 0; quiet < 2;)
                 {
-                    if (owner.CanSteer(chat.Id)) return new(false, AgentTasks.BecameBusy, "");
-                }
-                else
-                    while (!pause.Over(owner.Read(s => s.Now(chat.Id))))
+                    if (!owner.Working(chat.Id))
                     {
-                        Delivered?.Invoke(Delivery.Queued);
-                        await Task.Delay(Poll, stop.Token);
+                        if (quiet++ == 0 && now) break;
+                        await Task.Delay(Poll, stop);
+                        continue;
                     }
-                var before = owner.Read(s => (long?)s.LastStep(chat.Id)) ?? throw new AgentError("LiveAI could not read this chat.");
+                    if (now) return new(false, AgentTasks.BecameBusy, "");
+                    quiet = 0;
+                    Delivered?.Invoke(Delivery.Queued);
+                    await Task.Delay(Poll, stop);
+                }
+                var before = Read(owner.Store, s => (long?)s.LastStep(chat.Id)) ?? throw new AgentError("LiveAI could not read this chat.");
                 Delivered?.Invoke(Delivery.Sending);
-                Placed?.Invoke(chat.Id, before.ToString(System.Globalization.CultureInfo.InvariantCulture));
-                try { await owner.Send(chat.Id, message, stop.Token, Run?.Model ?? ""); }
-                catch (AgentError error) when (error.Message == AntigravityBridge.Unsure) { return new(false, error.Message, "", Unsure: true); }
-                return await FollowAsync(chat.Id, before, stop.Token);
+                return await WorkAsync(chat.Folder, chat.Id, before, message, stop);
             }
             finally { turn.Release(); }
-        }
+        }, token);
 
-        public async Task<RelayResult> StartAsync(string folder, string title, string task, string message, CancellationToken token)
+        public Task<RelayResult> StartAsync(string folder, string title, string task, string message, CancellationToken token) =>
+            TrackAsync(stop => WorkAsync(folder, null, -1, message, stop), token);
+
+        private async Task<RelayResult> WorkAsync(string folder, string? chat, long before, string message, CancellationToken token)
         {
-            using var stop = CancellationTokenSource.CreateLinkedTokenSource(token, _disposed.Token);
-            string id;
-            try { id = await owner.Start(folder, title, message, stop.Token, Run?.Model ?? ""); }
-            catch (AgentError error) when (error.Message == AntigravityBridge.Unsure) { return new(false, error.Message, "", Unsure: true); }
-            Placed?.Invoke(id, "-1");
-            return await FollowAsync(id, -1, stop.Token);
+            IAcp? agent = null;
+            SemaphoreSlim? ours = null;
+            try
+            {
+                agent = await owner.Start(folder, token);
+                agent.Updated += Update;
+                agent.Refused += kind => { lock (_gate) _refused.Add(kind); };
+                if (chat == null)
+                {
+                    var created = (await agent.CallAsync("session/new", new { cwd = folder, mcpServers = Array.Empty<object>() }, token)).Str("sessionId");
+                    if (!Guid.TryParse(created, out _)) throw new AgentError(NoAnswer);
+                    chat = created;
+                    ours = owner._turns.GetOrAdd(chat, _ => new(1));
+                    if (!ours.Wait(0, token)) ours = null;
+                }
+                else await agent.CallAsync("session/resume", new { sessionId = chat, cwd = folder, mcpServers = Array.Empty<object>() }, token);
+                // Antigravity refuses a model that it does not have, so nothing runs on another one.
+                if (Run is { Model.Length: > 0 } run) await agent.CallAsync("session/set_model", new { sessionId = chat, modelId = run.Model }, token);
+                token.ThrowIfCancellationRequested();
+                Placed?.Invoke(chat, Place(before));
+                _owns = true;
+                RunsHere?.Invoke();
+                Log.Info($"Antigravity task new={before < 0} model={Run?.Label ?? "default"}");
+                lock (_gate)
+                {
+                    (_agent, _session) = (agent, chat);
+                    _prompts.Add(Prompt(message));
+                }
+                var result = await FinishAsync(token);
+                if (Run is { Id.Length: > 0 }) Used?.Invoke(new(Read(owner.Store, s => s.UsedModel(chat)) ?? ""));
+                return result;
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { return new(Started, "Stopped", Answer()); }
+            catch (AcpException error)
+            {
+                var reason = error.Message.Length > 300 ? error.Message[..300] : error.Message;
+                return new(Started, Started ? reason : "Antigravity refused the message. " + reason, Answer());
+            }
+            catch (AgentError error) { return new(Started, error.Message, Answer()); }
+            // Without any sign from it, nobody knows whether it had the message.
+            catch (IOException) { return Started ? new(true, AntigravityCli.Ended, Answer()) : new(false, _owns ? Unsure : AntigravityCli.Ended, "", Unsure: _owns); }
+            finally
+            {
+                lock (_gate) _agent = null;
+                if (agent != null) await agent.DisposeAsync();
+                _owns = false;
+                ours?.Release();
+            }
         }
 
-        public async Task<RelayResult> RejoinAsync(OtherChat chat, string task, string place, bool ranHere, CancellationToken token)
+        private bool Started { get { lock (_gate) return _started; } }
+
+        /// <summary>Call it inside the lock.</summary>
+        private Task<JsonElement> Prompt(string message) => _agent!.CallAsync("session/prompt",
+            new { sessionId = _session, prompt = new[] { new { type = "text", text = message } } }, CancellationToken.None);
+
+        private async Task<RelayResult> FinishAsync(CancellationToken token)
         {
-            using var stop = CancellationTokenSource.CreateLinkedTokenSource(token, _disposed.Token);
-            return long.TryParse(place, out var before) ? await FollowAsync(chat.Id, before, stop.Token) : new(false, "LiveAI was closed first.", "");
+            var giveUp = Task.Delay(AgentTasks.Patience, token);
+            while (true)
+            {
+                Task<JsonElement> newest;
+                lock (_gate) newest = _prompts[^1];
+                JsonElement ended;
+                try
+                {
+                    if (await Task.WhenAny(newest, giveUp) == giveUp)
+                    {
+                        await StopAsync(newest);
+                        token.ThrowIfCancellationRequested();
+                        return new(true, AgentTasks.TooLong, Answer());
+                    }
+                    ended = await newest;
+                }
+                catch (AcpException)
+                {
+                    // Only the message that was added is refused. The turn goes on.
+                    lock (_gate)
+                    {
+                        if (_prompts.Count == 1) throw;
+                        _prompts.Remove(newest);
+                    }
+                    continue;
+                }
+                lock (_gate)
+                {
+                    if (newest != _prompts[^1]) continue;
+                    _agent = null; // Nothing joins from here on.
+                    Begin();
+                }
+                var answer = Answer();
+                var problem = ended.Str("stopReason") switch
+                {
+                    "cancelled" => "Stopped",
+                    "refusal" => "Antigravity refused to go on with this task.",
+                    "max_tokens" or "max_turn_requests" => "Antigravity stopped, because the task reached a limit.",
+                    _ => answer.Length == 0 ? NoAnswer : null
+                };
+                lock (_gate) return new(true, problem, answer + RefusedNote(_refused));
+            }
         }
 
-        public async Task<RelayResult> FollowAsync(OtherChat chat, string place, CancellationToken token)
+        /// <summary>Ask first, so that Antigravity also ends what the turn is running. After that, its process ends anyway.</summary>
+        private async Task StopAsync(Task newest)
         {
-            using var stop = CancellationTokenSource.CreateLinkedTokenSource(token, _disposed.Token);
-            return long.TryParse(place, out var before) && owner.Read(s => s.Read(chat.Id, before))?.Arrived != null
-                ? await FollowAsync(chat.Id, before, stop.Token) : new(false, AgentTasks.TurnGone, "");
+            try
+            {
+                await _agent!.NotifyAsync("session/cancel", new { sessionId = _session });
+                await newest.WaitAsync(StopsWithin);
+            }
+            catch (Exception error) when (error is IOException or TimeoutException or AcpException or AgentError) { Log.Warning($"Antigravity did not confirm the stop ({error.GetType().Name})."); }
         }
 
-        private volatile string _chat = "";
+        private void Update(JsonElement update)
+        {
+            lock (_gate)
+            {
+                if (_prompts.Count == 0) return;
+                switch (update.Str("sessionUpdate"))
+                {
+                    case "agent_message_chunk":
+                        Begin();
+                        var (id, text) = (update.Str("messageId"), update.Prop("content").Str("text"));
+                        if (_texts.Count > _worked && _texts[^1].Id == id) _texts[^1] = (id, _texts[^1].Text + text);
+                        else _texts.Add((id, text));
+                        break;
+                    case "agent_thought_chunk" or "tool_call" or "plan":
+                        Begin();
+                        // What it wrote before it worked on is no answer.
+                        if (update.Str("sessionUpdate") == "tool_call") _worked = _texts.Count;
+                        break;
+                }
+            }
+        }
 
-        private long _before;
-        internal static TimeSpan DeliversWithin = TimeSpan.FromSeconds(16);
+        /// <summary>Antigravity works on the message. Call it inside the lock.</summary>
+        private void Begin()
+        {
+            if (_started) return;
+            _started = true;
+            Delivered?.Invoke(Delivery.Active);
+        }
+
+        private string Answer()
+        {
+            lock (_gate)
+            {
+                var answer = _texts.Skip(_worked).Select(t => t.Text.Trim()).Where(t => t.Length > 0).ToList();
+                return answer.Count > 0 ? string.Join("\n\n", answer) : _texts.Select(t => t.Text.Trim()).LastOrDefault(t => t.Length > 0) ?? "";
+            }
+        }
 
         public async Task SteerAsync(string message, Action<Delivery> report, CancellationToken token)
         {
-            var chat = _chat;
-            // In an idle chat it would start a new turn, which nobody follows.
-            if (chat.Length == 0 || !owner.CanSteer(chat) || owner.Read(s => (long?)s.LastStep(chat)) is not { } last)
+            Task<JsonElement> before, sent;
+            lock (_gate)
             {
-                report(Delivery.NotSent);
-                return;
-            }
-            // Not stopped with the caller: the sidecar may already have the message.
-            var sending = owner.Send(chat, message, _disposed.Token);
-            try { await sending.WaitAsync(DeliversWithin, token); }
-            catch (AgentError error)
-            {
-                report(error.Message == AntigravityBridge.Unsure ? Delivery.Unconfirmed : Delivery.NotSent);
-                return;
-            }
-            catch (Exception error) when (error is TimeoutException or OperationCanceledException)
-            {
-                report(Delivery.Unconfirmed);
-                _ = LateAsync();
-                return;
-            }
-            // Antigravity accepted it. The turn has it once it is one of its steps.
-            report(Delivery.Queued);
-            if (!await WatchAsync(TakenWithin)) _ = WatchAsync(TimeSpan.MaxValue);
-
-            async Task LateAsync()
-            {
-                try { await sending; }
-                catch (AgentError error)
+                // In an idle chat it would start a new turn.
+                if (_agent == null || !_started || _prompts[^1].IsCompleted)
                 {
-                    if (error.Message != AntigravityBridge.Unsure) report(Delivery.NotSent);
+                    report(Delivery.NotSent);
                     return;
                 }
-                catch (OperationCanceledException) { return; }
-                report(Delivery.Queued);
-                await WatchAsync(TimeSpan.MaxValue);
+                before = _prompts[^1];
+                _prompts.Add(sent = Prompt(message));
             }
+            var taken = SettleAsync();
+            try { await taken.WaitAsync(TakenWithin, token); }
+            // The receipt can still come, and then it counts.
+            catch (Exception error) when (error is TimeoutException or OperationCanceledException) { report(Delivery.Unconfirmed); }
 
-            async Task<bool> WatchAsync(TimeSpan patience)
+            async Task SettleAsync()
             {
                 try
                 {
-                    for (var start = DateTime.UtcNow; DateTime.UtcNow - start < patience; await Task.Delay(Poll, _disposed.Token))
-                    {
-                        if (owner.Read(s => s.Read(chat, last))?.Arrived == null) continue;
-                        report(owner.Read(s => s.Read(chat, _before))?.Over == true ? Delivery.NewTurn : Delivery.Active);
-                        return true;
-                    }
+                    await Task.WhenAny(before, sent);
+                    if (sent.IsFaulted) await sent;
+                    // The turn hands over to the message, or had just ended. The task goes on until the message is answered in both cases.
+                    await before;
+                    report(Delivery.Active);
                 }
-                catch (OperationCanceledException) { }
-                return false;
+                catch (AcpException) { report(Delivery.NotSent); }
+                catch (Exception error) when (error is IOException or AgentError) { report(Delivery.Unconfirmed); }
             }
         }
 
+        public Task<RelayResult> RejoinAsync(OtherChat chat, string task, string place, bool ranHere, CancellationToken token) => TrackAsync(async stop =>
+        {
+            if (!long.TryParse(place, out var before)) return new(false, "LiveAI was closed first.", "");
+            if (!ranHere) return await FollowAsync(chat.Id, before, stop);
+            // The process ended with LiveAI, but it may have been done before.
+            var now = await Task.Run(() => Read(owner.StoreOf(chat.Id), s => s.Read(chat.Id, before)), stop);
+            return now is { Arrived: not null, Ended: true, Stopped: false, Answer.Length: > 0 } ? new(true, null, now.Answer, now.Message)
+                : new(true, AgentTasks.ClosedEarly, "", now?.Message ?? "");
+        }, token);
+
+        public Task<RelayResult> FollowAsync(OtherChat chat, string place, CancellationToken token) => TrackAsync(async stop =>
+            long.TryParse(place, out var before) && Read(owner.StoreOf(chat.Id), s => s.Read(chat.Id, before))?.Arrived != null
+                ? await FollowAsync(chat.Id, before, stop) : new(false, AgentTasks.TurnGone, ""), token);
+
+        /// <summary>Read along while the app or a terminal runs the turn.</summary>
         private async Task<RelayResult> FollowAsync(string id, long before, CancellationToken token)
         {
-            _before = before;
-            _chat = id;
             _follows = true;
+            var of = owner.StoreOf(id);
             var (started, gone, ended) = (DateTime.UtcNow, DateTime.MaxValue, 0);
             var pause = new Pause();
             while (DateTime.UtcNow - started < AgentTasks.Patience)
             {
-                var now = owner.Read(s => s.Read(id, before));
+                var now = Read(of, s => s.Read(id, before));
                 Note?.Invoke(now?.WaitsForUser == true ? Waits : "");
                 if (now?.Arrived != null) Delivered?.Invoke(Delivery.Active);
-                else if (DateTime.UtcNow - started > ArrivesWithin) return new(false, AntigravityBridge.Unsure, "", Unsure: true);
+                else if (DateTime.UtcNow - started > ArrivesWithin) return new(false, Unsure, "", Unsure: true);
                 // Between two steps a turn looks finished for a moment, so ask twice.
-                var activity = owner.Read(s => s.Now(id));
+                var activity = Read(of, s => s.Now(id));
                 var over = pause.Over(activity);
                 ended = now != null && activity != null && Finished(now, !over) ? ended + 1 : 0;
-                if (ended >= 2 && Run is { Id.Length: > 0 }) Used?.Invoke(new(owner.Read(s => s.UsedModel(id)) ?? ""));
                 if (ended >= 2) return new(true, Problem(now!), activity!.Background && !now!.Over && now.Answer.Length > 0
                     ? now.Answer + "\n\n" + Leftover : now!.Answer, now.Message);
-                if (owner._runs()) gone = DateTime.MaxValue;
+                if (owner.Runs(of)) gone = DateTime.MaxValue;
                 else if (gone == DateTime.MaxValue) gone = DateTime.UtcNow + GoneAfter;
                 else if (DateTime.UtcNow > gone) return new(now?.Arrived != null, Closed, now?.Answer ?? "", now?.Message ?? "", Unsure: now?.Arrived == null);
                 await Task.Delay(Poll, token);
@@ -238,10 +426,12 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityBridge
             return new(true, AgentTasks.TooLong, "");
         }
 
-        public ValueTask DisposeAsync()
+        public async ValueTask DisposeAsync()
         {
             _disposed.Cancel();
-            return ValueTask.CompletedTask;
+            // Its process has to be gone before LiveAI is.
+            try { await _running; }
+            catch (Exception error) when (error is OperationCanceledException or AgentError or IOException) { }
         }
     }
 
@@ -252,20 +442,16 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityBridge
 
         public bool Over(AntigravityStore.Activity? now)
         {
-            if (now is not { Working: false }) { _since = null; return false; }
+            if (now is not { Working: false, Background: true })
+            {
+                _since = null;
+                return now is { Working: false };
+            }
             _since ??= DateTime.UtcNow;
-            return !now.Background || DateTime.UtcNow - _since >= BackgroundWithin;
+            return DateTime.UtcNow - _since >= BackgroundWithin;
         }
     }
 
-    private T? Read<T>(Func<AntigravityStore, T> read)
-    {
-        try { return read(store); }
-        // The database can be locked, or not be there yet.
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return default; }
-    }
-
-    private Task Send(string id, string message, CancellationToken token, string model = "") => bridge.SendAsync(id, message, token, model);
-    private Task<string> Start(string folder, string title, string message, CancellationToken token, string model) =>
-        bridge.StartAsync(store.Project(folder) ?? throw new AgentError(CannotStart(folder)!), title, message, token, model);
+    private AntigravityStore Store => store;
+    private Task<IAcp> Start(string folder, CancellationToken token) => connect(folder, token);
 }

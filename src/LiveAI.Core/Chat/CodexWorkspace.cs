@@ -2,8 +2,8 @@ using LiveAI.Core.Configuration;
 
 namespace LiveAI.Core.Chat;
 
-/// <summary>Desktop reads the same instructions as LiveAI when it starts a chat in this folder.</summary>
-public sealed class CodexWorkspace(SettingsStore store, Action<string> openUrl) : IChatWorkspace
+/// <summary>Codex reads the same instructions as LiveAI when it starts a chat in this folder.</summary>
+public sealed class CodexWorkspace(SettingsStore store) : IChatWorkspace
 {
     private const string Header = "<!-- Managed by LiveAI. Edit the prompt in LiveAI settings. -->";
     private readonly Lock _gate = new();
@@ -38,12 +38,5 @@ public sealed class CodexWorkspace(SettingsStore store, Action<string> openUrl) 
             }
             finally { File.Delete(temp); }
         }
-    }
-
-    /// <summary>Only the explicit settings action should open a Desktop draft.</summary>
-    public void AddToSidebar()
-    {
-        SyncPrompt();
-        openUrl("codex://new?path=" + Uri.EscapeDataString(Folder));
     }
 }

@@ -34,13 +34,12 @@ public partial class CompanionOverlayTests
         Assert.Equal("任务 · 2 个进行中 · 1 个等待中 · 1 个未成功", vm.TaskSummary);
         var (desktop, waiting, own, failed) = (vm.Tasks[0], vm.Tasks[1], vm.Tasks[2], vm.Tasks[3]);
         Assert.Equal("进行中 · Codex · web · 1 小时 15 分钟", desktop.State);
-        // Codex Desktop runs it, so LiveAI offers no button that would not work.
+        // Another app runs it, so LiveAI offers no button that would not work.
         Assert.Equal("更正尚未生效：版本改为 4.0\n只有你能在 Codex 中停止它。", desktop.Detail);
         Assert.Equal((false, false, false, true), (desktop.CanStop, desktop.CanRetry, desktop.CanDismiss, desktop.NeedsUser));
         Assert.StartsWith("等“准备发布”完成后开始", waiting.State);
         Assert.Equal((true, "取消"), (waiting.CanStop, waiting.StopLabel));
-        // Nothing opens a single chat of Antigravity.
-        Assert.Equal((true, "停止", false), (own.CanStop, own.StopLabel, own.CanOpen));
+        Assert.Equal((true, "停止"), (own.CanStop, own.StopLabel));
         Assert.StartsWith("未送达", failed.State);
         Assert.Contains("1 小时 10 分钟", failed.State);
         Assert.Equal("消息未送达。 连接中断。请检查网络后重新发送。", failed.Detail);
@@ -58,7 +57,7 @@ public partial class CompanionOverlayTests
         Assert.True(vm.HasTasks);
         Assert.False(vm.ShowTasks);
         // The order changes, and the line stays the same one.
-        vm.ShowTaskList([Task_("b", AgentTaskStage.NeedsUser, note: "Open this chat in Claude. It may be waiting for your approval."), Task_("a", AgentTaskStage.Working)], Now);
+        vm.ShowTaskList([Task_("b", AgentTaskStage.NeedsUser, note: "Look at this chat in Claude Code. It may be waiting for your approval."), Task_("a", AgentTaskStage.Working)], Now);
         Assert.Same(second, vm.Tasks[0]);
         Assert.True(vm.ShowTasks && vm.TaskNeedsUser);
         Assert.Contains("waiting for your approval", second.Detail);
@@ -145,12 +144,4 @@ public partial class CompanionOverlayTests
     [InlineData("", "", false)]
     public void ShortcutsCollideWhenOnePressTriggersBoth(string first, string second, bool collide) =>
         Assert.Equal(collide, new LiveAI.Platform.Windows.WindowsHotkeyService().Conflict(first, second));
-
-    [Theory]
-    [InlineData("codex", "11111111-1111-1111-1111-111111111111", "codex://threads/11111111-1111-1111-1111-111111111111")]
-    [InlineData("claude", "11111111-1111-1111-1111-111111111111", "claude://resume?session=11111111-1111-1111-1111-111111111111")]
-    [InlineData("claude", "x&run=1", null)]
-    [InlineData("antigravity", "11111111-1111-1111-1111-111111111111", null)]
-    public void OnlyRealChatsOfAppsWithALinkCanBeOpened(string app, string chat, string? link) =>
-        Assert.Equal(link, LiveAI.Platform.Windows.WindowsDesktop.ChatLink(app, chat));
 }

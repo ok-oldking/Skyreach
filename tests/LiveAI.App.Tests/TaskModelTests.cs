@@ -68,7 +68,7 @@ public partial class CompanionOverlayTests
         var models = ClaudeModels(newest);
         await host.Agents.DisposeAsync();
         host.Agents = new AgentTasks(_ => throw new CodexAppServerException("No Codex here"), LiveAI.Core.AppPaths.ConfigDirectory,
-            new ClaudeTasks(new ClaudeSessions(LiveAI.Core.AppPaths.ConfigDirectory, []), () => "claude.exe") { ReadModels = (_, _) => Task.FromResult(models) });
+            new ClaudeTasks(new ClaudeSessions(LiveAI.Core.AppPaths.ConfigDirectory), () => "claude.exe") { ReadModels = (_, _) => Task.FromResult(models) });
         var settings = new SettingsViewModel(host);
         try
         {

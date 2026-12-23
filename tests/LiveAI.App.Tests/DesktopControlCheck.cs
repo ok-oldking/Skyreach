@@ -384,7 +384,7 @@ public class DesktopControlCheck
         {
             await using var host = new CodexMcpHost(null, presentation: true) { Desktop = Desktop };
             await host.StartAsync();
-            await using var server = await CodexAppServer.StartAsync(token, new WindowsDesktop().FindBundledCodex(), host);
+            await using var server = await CodexAppServer.StartAsync(token, host);
             var events = Channel.CreateUnbounded<(string Method, JsonElement Data)>();
             server.Notified += (name, data) => events.Writer.TryWrite((name, data));
             var config = host.Config();

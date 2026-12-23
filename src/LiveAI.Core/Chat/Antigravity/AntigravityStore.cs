@@ -4,7 +4,8 @@ using System.Text.Json;
 namespace LiveAI.Core.Chat.Antigravity;
 
 /// <summary>Read-only view of Antigravity's conversations. Its format is not documented, so anything unknown counts as missing.</summary>
-internal sealed partial class AntigravityStore(string root)
+/// <param name="data">The folder of the program whose conversations these are. The app and the command line program share none.</param>
+internal sealed class AntigravityStore(string root, string data)
 {
     public const string App = "antigravity";
     // Step types and states in Antigravity's database.
@@ -17,13 +18,15 @@ internal sealed partial class AntigravityStore(string root)
 
     /// <summary>Tests replace it to stay out of the user's Antigravity.</summary>
     internal static string LocalFolder { get; set; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gemini");
-    public static AntigravityStore Local() => new(LocalFolder);
+    private const string Cli = "antigravity-cli";
+    public static AntigravityStore OfCli(string root) => new(root, Cli);
+    public static AntigravityStore OfApp(string root) => new(root, "antigravity");
 
-    public string Config => Path.Combine(root, "config");
-    private string Data => Path.Combine(root, "antigravity");
+    private string Data => Path.Combine(root, data);
     private string Summaries => Path.Combine(Data, "conversation_summaries.db");
     private string Conversation(string id) => Path.Combine(Data, "conversations", $"{Guid.Parse(id):D}.db");
     public bool Installed => File.Exists(Summaries);
+    public bool Has(string id) => Guid.TryParse(id, out _) && File.Exists(Conversation(id));
 
     public static string Folder(string uri)
     {
@@ -43,10 +46,11 @@ internal sealed partial class AntigravityStore(string root)
     public List<OtherChat> List()
     {
         if (!Installed) return [];
+        // The command line program also lists what the app has, but it cannot open that.
         return SystemSqlite.Query(Summaries, """
             select conversation_id, title, preview, workspace_uris, last_modified_time from conversation_summaries
             where coalesce(parent_conversation_id, '') = '' and coalesce(killed, 0) = 0
-            """, row => (Id: row.Text(0), Title: row.Text(1), Preview: row.Text(2), Folders: row.Text(3), Time: row.Text(4)))
+            """ + (data == Cli ? $" and app_data_dir = '{Cli}'" : ""), row => (Id: row.Text(0), Title: row.Text(1), Preview: row.Text(2), Folders: row.Text(3), Time: row.Text(4)))
             .Where(c => Guid.TryParse(c.Id, out _) && !Archived(c.Id))
             .Select(c => new OtherChat(App, c.Id, ClaudeSessions.Preview(c.Title.Length > 0 ? c.Title : c.Preview),
                 ReadJson(c.Folders).Items().Select(u => Folder(u.GetString() ?? "")).FirstOrDefault(f => f.Length > 0) ?? "",
@@ -59,24 +63,6 @@ internal sealed partial class AntigravityStore(string root)
     {
         try { return File.ReadAllText(Path.Combine(Data, "annotations", id + ".pbtxt")).Contains("archived:true", StringComparison.Ordinal); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return false; }
-    }
-
-    /// <summary>The ID of the user's project for this folder, or null.</summary>
-    public string? Project(string folder)
-    {
-        var projects = Path.Combine(Config, "projects");
-        if (!Directory.Exists(projects)) return null;
-        foreach (var file in Directory.EnumerateFiles(projects, "*.json").Order(StringComparer.Ordinal))
-        {
-            JsonElement project;
-            try { project = ReadJson(File.ReadAllText(file)); }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { continue; }
-            var folders = project.Prop("projectResources").Items("resources")
-                .Select(r => Folder(r.Str("folderUri", r.Prop("gitFolder").Str("folderUri")))).ToList();
-            // A project with several folders may work in another one.
-            if (folders is [var only] && only.Equals(folder, StringComparison.OrdinalIgnoreCase) && project.Str("id").Length > 0) return project.Str("id");
-        }
-        return null;
     }
 
     /// <param name="Working">The agent is writing or using a tool.</param>
@@ -151,54 +137,9 @@ internal sealed partial class AntigravityStore(string root)
         return messages;
     }
 
-    /// <summary>
-    /// The models that Antigravity offered in its latest conversations, or null. Every turn saves the list. Some turns have only the names for its
-    /// tiers, so a longer list from a little earlier is better.
-    /// </summary>
-    public AgentModels? Models()
-    {
-        var folder = new DirectoryInfo(Path.Combine(Data, "conversations"));
-        if (!folder.Exists) return null;
-        AgentModels? tiers = null;
-        foreach (var file in folder.EnumerateFiles("*.db").OrderByDescending(f => f.LastWriteTimeUtc).Take(30))
-        {
-            List<(string Name, string Id)> listed;
-            try
-            {
-                listed = SystemSqlite.Query(file.FullName, "select data from executor_metadata order by idx desc limit 1", row => row.Bytes(0)).SelectMany(b => All(b, 10, 1, 13, 39, 10, 1, 5))
-                    .Select(m => (Text(m, 1), Text(m, 2, 1))).Where(m => m.Item1.Length > 0 && ModelId().IsMatch(m.Item2)).ToList();
-            }
-            catch (IOException) { continue; } // Empty, locked or from an older version.
-            if (listed.Count == 0) continue;
-            var models = AgentModels.Antigravity(listed, file.LastWriteTimeUtc);
-            if (models.Models.Count > 0) return models;
-            tiers ??= models;
-        }
-        return tiers;
-    }
-
-    [System.Text.RegularExpressions.GeneratedRegex(@"^[a-z0-9][a-z0-9._-]*$")] private static partial System.Text.RegularExpressions.Regex ModelId();
-
     /// <summary>The model of the chat's last answer, or "". Antigravity keeps it only in the last of these rows.</summary>
     public string UsedModel(string id) => SystemSqlite.Query(Conversation(id), "select data from gen_metadata order by idx desc limit 3", row => Text(row.Bytes(0), 3, 28))
         .FirstOrDefault(m => m.Length > 0) ?? "";
-
-    /// <summary>Everything at a path of protobuf fields, each of which can be there several times.</summary>
-    internal static List<byte[]> All(byte[] data, params ReadOnlySpan<int> path)
-    {
-        List<byte[]> found = [data];
-        foreach (var field in path)
-        {
-            var inner = new List<byte[]>();
-            foreach (var part in found)
-            {
-                ReadOnlySpan<byte> rest = part;
-                while (Field(rest, field, out var value, out rest)) inner.Add(value.ToArray());
-            }
-            found = inner;
-        }
-        return found;
-    }
 
     /// <summary>The text at a path of protobuf fields, or "".</summary>
     internal static string Text(ReadOnlySpan<byte> data, params ReadOnlySpan<int> path)

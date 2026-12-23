@@ -102,7 +102,9 @@ public static class AgentTools
         an inactive one, ask, unless the user clearly meant exactly that project.
         Prefer the existing chat about the same subject. Use project to start a new chat for a new subject.
         Always start and continue such chats with send_task, also for a review or when the user wants a fresh chat. Never use the
-        command line for it, such as codex exec or claude -p: the user would not find that chat in the app.
+        command line for it, such as codex exec, claude -p or agy -p: LiveAI could not follow or stop that work.
+        find_chats marks a chat of the Antigravity app as read_only. You can read it, but not continue it. If the user wants to go on with
+        it, say so, and offer a new chat in that project whose message sums up what matters from the old one.
         Write the message: call read_chat first and write in the language that chat uses. For a new chat, write in
         the project's language as find_chats shows it, not in the language the user speaks to you. If it shows none, or the
         summary is outdated, call read_project and save both with remember_project before send_task. Only for an empty project,
@@ -127,11 +129,13 @@ public static class AgentTools
         - can_stop is true and the running work is now wrong: stop_task, then send the whole corrected task.
         - The change concerns files that the running work still changes: send_task to the same chat with when "queue". Never let
           another chat correct those files meanwhile, because the two would overwrite each other. Tell the user that the
-          running work goes on unchanged, that your message waits behind it, and that they can stop it in that app if it must not finish.
-          A message queued in Codex Desktop can also be steered in there by the user.
+          running work goes on unchanged, that your message waits behind it, and that they can stop it where it runs if it must not finish.
         - It is independent, or only a question or a check that changes nothing: another or a new chat with when "now".
         When the user already says what is to follow a running task, such as "and when it is done, have a new chat review it", call
         send_task with after right away. You cannot send anything later, when the result comes. Never use it for your own ideas.
+        Tasks run without asking anyone for approval, so what the user did not ask for must not be in the message. Name the limits that
+        the user set, and first confirm with the user what cannot be undone or reaches other people, unless they clearly asked for exactly that.
+        If a result says that an action was refused because of permissions, tell the user. Never send it again in another way.
         For a new task, use when "now" and let independent work run side by side. Use when "queue" if it needs the result of
         the work in that chat, or changes the same files. If a busy chat got nothing, decide with the choices in the answer.
         Say only what the delivery proves. active: the other agent works with it. queued: it waits and has no effect yet.

@@ -57,30 +57,6 @@ public partial class CodexAppServerTests
             server.Calls.Select(c => c.Method));
     }
 
-    [Fact]
-    public void PrefersDesktopWithoutRequiringPathAndFallsBackWhenItIsMissing()
-    {
-        var folder = Directory.CreateTempSubdirectory("liveai-codex-");
-        try
-        {
-            var bundled = Path.Combine(folder.CreateSubdirectory("Desktop resources").FullName, "codex.exe");
-            var native = Path.Combine(folder.FullName, "codex.exe");
-            var shim = Path.Combine(folder.FullName, "codex.cmd");
-            var path = $"\"{folder.FullName}\"";
-            File.WriteAllText(bundled, "");
-            File.WriteAllText(native, "");
-            File.WriteAllText(shim, "");
-            Assert.Equal(bundled, CodexAppServer.FindCli(bundled, ""));
-            Assert.Equal(bundled, CodexAppServer.FindCli(bundled, path));
-            File.Delete(bundled);
-            Assert.Equal(native, CodexAppServer.FindCli(bundled, path));
-            File.Delete(native);
-            Assert.Equal(shim, CodexAppServer.FindCli(null, path));
-            Assert.Null(CodexAppServer.FindCli(null, ""));
-        }
-        finally { folder.Delete(recursive: true); }
-    }
-
     /// <summary>Answers app-server requests from a handler and records every call.</summary>
     private sealed class Server(Func<string, JsonElement, object?> handle) : ICodexAppServer
     {
@@ -100,7 +76,7 @@ public partial class CodexAppServerTests
                 result = new { thread = new { id = "t", projectId = data.Str("projectId") } };
             if (method == "thread/turns/list" && result == null)
                 throw new CodexAppServerException("Unknown method", refused: true);
-            return Task.FromResult(Json(result ?? new { }));
+            return Task.FromResult(FullAccess.Grant(method, Json(result ?? new { })));
         }
 
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
@@ -246,8 +222,8 @@ public partial class CodexAppServerTests
         var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var speech = new List<string>();
         var reply = "";
-        var desktop = new List<CodexReadTarget>();
-        chat.DesktopReplyReady += desktop.Add;
+        var native = new List<string>();
+        chat.NativeReplyReady += native.Add;
         chat.LocalVoiceUpdated += (text, final) => { if (final) speech.Add(text); };
         chat.ResponseChanged += (_, text) => reply = text;
         chat.ResponseFinished += (ok, _) => done.TrySetResult(ok);
@@ -264,7 +240,7 @@ public partial class CodexAppServerTests
         if (refused) Assert.Equal("Custom prompt", starts[1].Str("developerInstructions"));
         Assert.Single(server.Calls, c => c.Method == "thread/queue/add");
         Assert.Equal(refused ? "Summary." : "Detailed.", reply);
-        Assert.Equal(new CodexReadTarget("t", "LiveAI test", "Summary.", ChatProject.ManagedName), Assert.Single(desktop));
+        Assert.Equal("Summary.", Assert.Single(native));
         Assert.Equal(refused ? "Summary." : "Spoken.\n\nNext.", Assert.Single(speech));
     }
 
@@ -363,7 +339,7 @@ public partial class CodexAppServerTests
             }
         });
         await using var chat = new CodexAppServerBackend(_ => Task.FromResult<ICodexAppServer>(server))
-            { EnablePresentation = true, RestoreChat = "t1", Approvals = audio ? "all" : "review" };
+            { EnablePresentation = true, RestoreChat = "t1" };
         var opened = new TaskCompletionSource<ChatSession>(TaskCreationOptions.RunContinuationsAsynchronously);
         chat.SessionChanged += session => { if (session != null) opened.TrySetResult(session); };
         chat.Start();
@@ -388,11 +364,10 @@ public partial class CodexAppServerTests
         chat.RequestSend(new(session.Id, "Test", [], audio ? [1, 2, 3] : null));
         Assert.True(await done.Task.WaitAsync(Timeout));
         Assert.Single(server.Calls, c => c.Method == "thread/queue/add");
-        // The approval setting applies before the task runs.
-        var reviewers = server.Calls.TakeWhile(c => c.Method != "thread/queue/start").Where(c => c.Method == "thread/settings/update");
-        var change = Assert.Single(reviewers).Params;
-        Assert.Equal(audio ? ("", "never", "dangerFullAccess") : ("auto_review", "", ""),
-            (change.Str("approvalsReviewer"), change.Str("approvalPolicy"), change.Prop("sandboxPolicy").Str("type")));
+        // Full access applies before the task runs.
+        var resumed = server.Calls.TakeWhile(c => c.Method != "thread/queue/start").Where(c => c.Method == "thread/resume").ToList();
+        Assert.NotEmpty(resumed);
+        Assert.All(resumed, c => Assert.True(FullAccess.Asked(c.Params)));
         var configured = server.Calls.Where(c => c.Params.Prop("config").Prop("mcp_servers").ValueKind == JsonValueKind.Object);
         var setup = Assert.Single(configured).Params;
         Assert.Contains("display_message", setup.Str("developerInstructions"));
@@ -439,9 +414,9 @@ public partial class CodexAppServerTests
         var sent = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var reply = "";
-        string? localScript = null, desktopTarget = null;
+        string? localScript = null, nativeReply = null;
         chat.LocalVoiceUpdated += (text, final) => { if (final) localScript = text; };
-        chat.DesktopReplyReady += target => desktopTarget = target.Reply;
+        chat.NativeReplyReady += reply => nativeReply = reply;
         chat.SendFinished += (success, _, _) => sent.TrySetResult(success);
         chat.ResponseChanged += (_, text) => reply = text;
         chat.ResponseFinished += (success, _) => done.TrySetResult(success);
@@ -451,7 +426,7 @@ public partial class CodexAppServerTests
         Assert.True(await done.Task.WaitAsync(Timeout));
         Assert.Equal(display, reply.ReplaceLineEndings("\n"));
         Assert.Equal(speech, localScript);
-        Assert.Equal(display, desktopTarget?.ReplaceLineEndings("\n"));
+        Assert.Equal(display, nativeReply?.ReplaceLineEndings("\n"));
         Assert.False(server.Called("thread/queue/start"));
         var input = server.Calls.Single(c => c.Method == "thread/queue/add").Params.Prop("input").Items().ToList();
         Assert.Equal(["text", "localImage"], input.Select(i => i.Str("type")));
@@ -557,7 +532,7 @@ public partial class CodexAppServerTests
         new { queuedSubmission = new { id = "q1", clientUserMessageId = clientId, input = data.Prop("input") } };
 
     [Fact]
-    public async Task ReadAloudUsesTheCurrentTitleAfterCodexRenamesTheChat()
+    public async Task TheTitleFollowsWhenCodexRenamesTheChat()
     {
         var turns = new List<object>();
         var name = "";
@@ -576,9 +551,7 @@ public partial class CodexAppServerTests
         });
         var (chat, session) = await ConnectAsync(server, "t1");
         await using var cleanup = chat;
-        var desktop = new List<string>();
         var titles = new List<string>();
-        chat.DesktopReplyReady += target => desktop.Add(target.Title);
         chat.ConversationTitleChanged += (_, title) => titles.Add(title);
         async Task Ask()
         {
@@ -592,8 +565,6 @@ public partial class CodexAppServerTests
         await Ask();
         name = "Boss strategy";
         await Ask();
-        // The shortened preview is only for LiveAI's own title.
-        Assert.Equal([preview, "Boss strategy"], desktop);
         Assert.Equal(["Boss strategy"], titles);
     }
 
@@ -635,18 +606,18 @@ public partial class CodexAppServerTests
         var (chat, session) = await ConnectAsync(server, "t1");
         await using var cleanup = chat;
         var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var desktop = new List<CodexReadTarget>();
+        var native = new List<string>();
         var lines = new List<(string, bool)>();
         chat.SpeechLineReady += (line, answer) => lines.Add((line, answer));
         var visible = "";
-        chat.DesktopReplyReady += desktop.Add;
+        chat.NativeReplyReady += native.Add;
         chat.ResponseChanged += (_, text) => visible = text;
         chat.ResponseFinished += (ok, _) => done.TrySetResult(ok);
         chat.RequestSend(new(session.Id, "Hi", []));
         Assert.True(await done.Task.WaitAsync(Timeout));
         Assert.Contains("Checking.", visible);
         Assert.Contains("Done. Guide", visible);
-        Assert.Equal("Done. Guide", Assert.Single(desktop).Reply);
+        Assert.Equal("Done. Guide", Assert.Single(native));
         // Saved turns arrive with the answer, too late for the early message to be useful.
         Assert.Equal(source == "stream" ? [("Checking.", false)] : [], lines);
     }
@@ -1011,7 +982,7 @@ public partial class CodexAppServerTests
     }
 
     [Fact]
-    public async Task SaysWhenCodexDesktopPausedTheQueueAfterAnInterruptedTask()
+    public async Task SaysWhenCodexPausedElsewhereTheQueueAfterAnInterruptedTask()
     {
         string? clientId = null;
         var resumed = false;
@@ -1033,12 +1004,12 @@ public partial class CodexAppServerTests
         chat.ResponseChanged += (state, _) =>
         {
             if (state.Length > 0) activity.Add(state);
-            if (state == CodexAppServerBackend.DesktopPaused) Volatile.Write(ref resumed, true);
+            if (state == CodexAppServerBackend.PausedElsewhere) Volatile.Write(ref resumed, true);
         };
         chat.ResponseFinished += (ok, _) => done.TrySetResult(ok);
         chat.RequestSend(new ChatRequest(session.Id, "Hi", []));
         Assert.True(await done.Task.WaitAsync(Timeout));
-        Assert.Equal([CodexAppServerBackend.DesktopPaused, "Waiting for the reply…"], activity.SkipWhile(a => a != CodexAppServerBackend.DesktopPaused));
+        Assert.Equal([CodexAppServerBackend.PausedElsewhere, "Waiting for the reply…"], activity.SkipWhile(a => a != CodexAppServerBackend.PausedElsewhere));
     }
 
     /// <summary>Codex Desktop has the chat open. It would run each message itself, and nothing could join its reply.</summary>

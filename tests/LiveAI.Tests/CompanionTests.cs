@@ -261,7 +261,7 @@ public class CompanionTests
     public async Task ObservationsUsePrivateTurnsAndReloadChangedGuidance()
     {
         var server = new ObserverServer();
-        await using var observer = new CodexObserver(".", () => null) { Connect = _ => Task.FromResult<ICodexAppServer>(server) };
+        await using var observer = new CodexObserver(".") { Connect = _ => Task.FromResult<ICodexAppServer>(server) };
         var input = new Observation("goal", "v1", "", new WindowFrame([1], [2]));
         using var ct = new CancellationTokenSource(TimeSpan.FromSeconds(2));
         Assert.Equal("test", await observer.CheckAsync(input, ct.Token));

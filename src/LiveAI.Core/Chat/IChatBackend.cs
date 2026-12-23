@@ -16,8 +16,6 @@ public sealed record ChatRequest(string SessionId, string Text, IReadOnlyList<by
     public string? Snapshots { get; init; }
     /// <summary>Messages that join the turn while Claude Code runs it.</summary>
     internal ClaudeInput? More { get; init; }
-    /// <summary>Saves a new Claude Code chat before its first message, so that Claude Desktop can list it.</summary>
-    internal ClaudeOpening? Opening { get; init; }
     public string DisplayText => Report || Continues ? AgentReport.Visible(Text) : OggOpus == null ? Text : VoicePrompt(Text);
 
     internal static string VoicePrompt(string text, string? transcript = null) =>

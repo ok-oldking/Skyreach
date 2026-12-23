@@ -65,15 +65,11 @@ public sealed class ClaudeTasksTests : IDisposable
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
-    private bool _desktop, _desktopOpens;
     private AgentModels _catalog = Catalog();
-    private readonly List<string> _shown = [];
-    private string DesktopRoot => Path.Combine(_root.FullName, "desktop");
 
-    private AgentTasks Tasks() => new(_ => Task.FromResult<ICodexAppServer>(new NoCodex()), _state, new ClaudeTasks(new ClaudeSessions(_config, [DesktopRoot]), () => "claude.exe",
+    private AgentTasks Tasks() => new(_ => Task.FromResult<ICodexAppServer>(new NoCodex()), _state, new ClaudeTasks(new ClaudeSessions(_config), () => "claude.exe",
         async (info, request, _, sent, update, token) =>
         {
-            if (request.Opening is { } opening) await opening.Saved(token);
             lock (_runs) _runs.Add((info, request));
             sent();
             update(await _answer.Task.WaitAsync(token));
@@ -88,99 +84,36 @@ public sealed class ClaudeTasksTests : IDisposable
             return Task.FromResult<string?>(null);
         })
         {
-            ReadModels = (_, _) => Task.FromResult(_catalog),
-            DesktopTakesChats = () => _desktop,
-            ShowInDesktop = id =>
-            {
-                lock (_runs) _shown.Add($"{id} runs={_runs.Count}");
-                if (!_desktopOpens) return true;
-                var folder = Directory.CreateDirectory(Path.Combine(DesktopRoot, "account", "org")).FullName;
-                File.WriteAllText(Path.Combine(folder, $"local_{id}.json"), JsonSerializer.Serialize(new { cliSessionId = id, cwd = _folder, title = "x" }));
-                return true;
-            }
+            ReadModels = (_, _) => Task.FromResult(_catalog)
         });
 
+    /// <summary>Nobody can approve anything in a task, whatever the chat's own mode is.</summary>
     [Theory]
-    [InlineData(true, true, 1, "runs=0")]   // Before the task, so it is there while the task runs.
-    [InlineData(true, false, 2, "runs=0")]  // Desktop did not take it: the task runs, and LiveAI asks once more at the end.
-    [InlineData(false, true, 1, "runs=1")]  // Desktop was opened during the task.
-    public async Task ANewChatIsShownInClaudeDesktop(bool openAtStart, bool takes, int asked, string first)
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task EveryTaskRunsWithoutApprovals(bool newChat)
     {
-        ClaudeTasks.ShownWithin = TimeSpan.FromMilliseconds(200);
-        (_desktop, _desktopOpens) = (openAtStart, takes);
         await using var tasks = Tasks();
-        await Call(tasks, "send_task", new { project = _folder, message = "修复测试" });
+        await Call(tasks, "send_task", newChat ? new { project = _folder, app = "claude", message = "修复测试" } : (object)new { chat = ChatId, message = "修复测试" });
         await Until(() => _runs.Count == 1);
-        _desktop = true;
+        Assert.Contains("--permission-mode bypassPermissions --permission-prompts none", string.Join(' ', _runs[0].Info.ArgumentList));
         _answer.SetResult("Done.");
         Assert.Contains("\"completed\"", (await ReportAsync(tasks)).Text);
-        Assert.Equal(asked, _shown.Count);
-        Assert.EndsWith(first, _shown[0]);
         Assert.Single(_runs);
     }
 
-    /// <summary>A chat as Claude Desktop records it. Rows with the entrypoint sdk-cli come from a program.</summary>
-    private string DesktopChat(string mode, bool adopted, params (string Entrypoint, string Mode)[] rows)
-    {
-        var id = Guid.NewGuid().ToString();
-        var folder = Directory.CreateDirectory(Path.Combine(DesktopRoot, "account", "org")).FullName;
-        if (mode.Length > 0) File.WriteAllText(Path.Combine(folder, $"local_{id}.json"),
-            JsonSerializer.Serialize(new { cliSessionId = id, cwd = _folder, title = "Chat", permissionMode = mode, fromCliTranscript = adopted }));
-        File.WriteAllLines(Path.Combine(Path.GetDirectoryName(_file)!, id + ".jsonl"), rows.Select((row, i) => JsonSerializer.Serialize(new
-        {
-            type = "user", uuid = "u" + i, sessionId = id, cwd = _folder, entrypoint = row.Entrypoint, permissionMode = row.Mode, message = new { role = "user", content = "Go" }
-        })).Prepend(JsonSerializer.Serialize(new { type = "custom-title", customTitle = "Chat", sessionId = id })));
-        return id;
-    }
-
     [Theory]
-    [InlineData("auto", false, "claude-desktop", "default", "auto")]
-    [InlineData("default", false, "claude-desktop", "auto", "manual")]       // The user chose Manual.
-    [InlineData("default", true, "sdk-cli", "acceptEdits", "acceptEdits*")]  // Nobody chose: as in the project's latest chat.
-    [InlineData("", false, "sdk-cli", "dontAsk", "acceptEdits*")]
-    [InlineData("default", true, "claude-desktop", "default", "manual")]     // The user went on in Manual.
-    [InlineData("auto", true, "sdk-cli", "default", "auto")]                 // The user changed it in Desktop.
-    [InlineData("", false, "cli", "plan", "plan")]                          // In a terminal.
-    [InlineData("bypassPermissions", false, "claude-desktop", "bypassPermissions", "auto")]
-    public async Task AChatKeepsTheModeThatTheUserChose(string desktop, bool adopted, string entrypoint, string sent, string expected)
+    [InlineData("idle", "claude-desktop", true)] // It reads the chat again, so LiveAI can run the task itself.
+    [InlineData("idle", "cli", false)]           // A terminal would not see what is added.
+    [InlineData("busy", "claude-desktop", false)]
+    public async Task AnIdleChatThatIsReadAgainElsewhereRunsHere(string status, string app, bool runsHere)
     {
-        var chat = DesktopChat(desktop, adopted, (entrypoint, sent));
-        await using var tasks = Tasks();
-        await Call(tasks, "send_task", new { chat, message = "修复测试" });
-        await Until(() => _runs.Count == 1);
-        Assert.Contains("--permission-mode " + expected.TrimEnd('*'), string.Join(' ', _runs[0].Info.ArgumentList));
-        _answer.SetResult("Done.");
-    }
-
-    [Fact]
-    public async Task ANewChatIgnoresModesThatOnlyAProgramUsed()
-    {
-        File.SetLastWriteTimeUtc(_file, DateTime.UtcNow.AddMinutes(-5)); // acceptEdits, chosen in Desktop.
-        DesktopChat("default", true, ("sdk-cli", "default"));
-        await using var tasks = Tasks();
-        await Call(tasks, "send_task", new { project = _folder, message = "修复测试" });
-        await Until(() => _runs.Count == 1);
-        Assert.Contains("--permission-mode acceptEdits", string.Join(' ', _runs[0].Info.ArgumentList));
-        _answer.SetResult("Done.");
-    }
-
-    [Theory]
-    [InlineData(true, false, "idle", "claude-desktop", true)]
-    [InlineData(true, true, "idle", "claude-desktop", true)]
-    [InlineData(true, false, "idle", "cli", false)]           // A terminal would not see what is added.
-    [InlineData(true, false, "busy", "claude-desktop", false)]
-    [InlineData(false, false, "idle", "claude-desktop", false)]
-    [InlineData(false, true, "idle", "claude-desktop", true)] // Desktop would ask, though nobody set that for this chat.
-    public async Task AnIdleChatInDesktopDoesNotAskWhatTheUserAllowed(bool allowAll, bool adopted, string status, string app, bool runsHere)
-    {
-        var chat = adopted ? DesktopChat("default", true, ("sdk-cli", "default")) : ChatId;
         File.WriteAllText(Path.Combine(_config, "sessions", "1.json"), JsonSerializer.Serialize(new
         {
-            pid = Environment.ProcessId, sessionId = chat, status, entrypoint = app, messagingSocketPath = "pipe", startedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+            pid = Environment.ProcessId, sessionId = ChatId, status, entrypoint = app, messagingSocketPath = "pipe", startedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
         }));
         await using var tasks = Tasks();
-        tasks.AllowAllInClaude(allowAll);
-        var sent = await Call(tasks, "send_task", new { chat, message = "修复测试" });
+        var sent = await Call(tasks, "send_task", new { chat = ChatId, message = "修复测试" });
         Assert.Equal(status == "busy", sent.Error);
         if (sent.Error)
         {
@@ -189,8 +122,18 @@ public sealed class ClaudeTasksTests : IDisposable
         }
         await Until(() => _runs.Count + _delivered.Count == 1);
         Assert.Equal(runsHere, _runs.Count == 1);
-        if (runsHere) Assert.Contains("--permission-mode " + (allowAll ? "bypassPermissions" : "acceptEdits"), string.Join(' ', _runs[0].Info.ArgumentList));
         _answer.TrySetResult("Done.");
+    }
+
+    /// <summary>The first thing Claude Code says is how it runs. Nothing has happened by then.</summary>
+    [Theory]
+    [InlineData("bypassPermissions", false)]
+    [InlineData("default", true)]
+    public void ATaskThatWouldAskIsStoppedBeforeItStarts(string mode, bool stopped)
+    {
+        void Begins() => ClaudeCli.RequireFullAccess(JsonSerializer.SerializeToElement(new { type = "system", subtype = "init", session_id = ChatId, permissionMode = mode }));
+        if (stopped) Assert.Equal(ClaudeCli.NoFullAccess, Assert.Throws<ClaudeError>(Begins).Message);
+        else Begins();
     }
 
     [Fact]
@@ -208,36 +151,8 @@ public sealed class ClaudeTasksTests : IDisposable
         _answer.SetResult("Half.");
         var report = (await ReportAsync(tasks)).Text;
         Assert.Contains("did not run 2 action(s)", report);
-        Assert.Contains("Claude Desktop", report);
-        Assert.Equal("", ClaudeTasks.RefusedNote([], "auto"));
-        Assert.Contains("Auto mode", ClaudeTasks.RefusedNote(["Bash"], "auto"));
-    }
-
-    [Fact]
-    public async Task AnExistingChatIsNotShownAgain()
-    {
-        (_desktop, _desktopOpens) = (true, true);
-        await using var tasks = Tasks();
-        await Call(tasks, "send_task", new { chat = ChatId, message = "修复测试" });
-        await Until(() => _runs.Count == 1);
-        _answer.SetResult("Done.");
-        await ReportAsync(tasks);
-        Assert.Empty(_shown);
-    }
-
-    [Theory]
-    [InlineData(false, true)]
-    [InlineData(true, false)]
-    public async Task ANewChatIsSavedBeforeItsFirstMessage(bool error, bool saved)
-    {
-        var input = new StringWriter();
-        var ran = false;
-        var output = new StringReader("{\"type\":\"system\"}\n\n" + JsonSerializer.Serialize(new { type = "result", is_error = error, result = "Session renamed" }) + "\nrest");
-        await ClaudeCli.OpenAsync(output, input, new("Fix “it”", _ => { ran = true; return Task.CompletedTask; }), default);
-        Assert.Equal(saved, ran);
-        Assert.Equal("/rename Fix “it”", JsonSerializer.Deserialize<JsonElement>(input.ToString()).Prop("message").Items("content").Single().Str("text"));
-        Assert.Equal("rest", output.ReadToEnd());
-        await Assert.ThrowsAsync<ClaudeError>(() => ClaudeCli.OpenAsync(new StringReader(""), input, new("x", _ => Task.CompletedTask), default));
+        Assert.Contains("without approvals", report);
+        Assert.Equal("", ClaudeTasks.RefusedNote([]));
     }
 
     [Fact]
@@ -251,7 +166,7 @@ public sealed class ClaudeTasksTests : IDisposable
             new { type = "user", uuid = "2", parentUuid = "1", sessionId = id, cwd = _folder, entrypoint = "sdk-cli", message = new { role = "user", content = "Go" } },
             new { type = "assistant", uuid = "3", parentUuid = "2", sessionId = id, message = new { role = "assistant", content = new string('x', 20_000) } }
         }.Select(row => JsonSerializer.Serialize(row)));
-        var chat = new ClaudeSessions(_config, []).List(default).Single(s => s.Id == id);
+        var chat = new ClaudeSessions(_config).List(default).Single(s => s.Id == id);
         Assert.Equal(("Fix the timer", false), (chat.Title, chat.Scripted));
         Assert.Equal("Go", ClaudeSessions.History(chat, default)[0].Text);
     }
@@ -263,7 +178,7 @@ public sealed class ClaudeTasksTests : IDisposable
         {
             pid = Environment.ProcessId, sessionId = ChatId, status, messagingSocketPath = "pipe" + number, startedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
         }));
-        var sessions = new ClaudeSessions(_config, []);
+        var sessions = new ClaudeSessions(_config);
         (string, string)[] orders = [("idle", "busy"), ("busy", "idle"), ("", "busy")];
         foreach (var (one, two) in orders)
         {
@@ -339,7 +254,6 @@ public sealed class ClaudeTasksTests : IDisposable
         // Without a choice in the settings, Claude Code decides.
         Assert.DoesNotContain("--model", arguments);
         Assert.DoesNotContain("--effort", arguments);
-        if (!newChat) Assert.Contains("--permission-mode acceptEdits", arguments);
         _answer.SetResult("All tests pass.");
         var report = await ReportAsync(tasks);
         Assert.Contains("All tests pass.", report.Text);
@@ -729,8 +643,9 @@ public sealed class ClaudeTasksTests : IDisposable
         Assert.Equal((@"uds:\\.\pipe\x", "修复\n“it”"), (response.Prop("updatedInput").Str("to"), response.Prop("updatedInput").Str("message")));
         Assert.False(ClaudeCli.Answer(Ask("SendMessage"), true, "", "").Sends);
         Assert.Contains("deny", ClaudeCli.Answer(Ask("Bash"), false, "", "").Line);
-        var arguments = ClaudeCli.WorkCommand("claude.exe", _folder, ChatId, "bypassPermissions", null).ArgumentList;
-        Assert.Equal("auto", arguments[arguments.IndexOf("--permission-mode") + 1]);
+        // It has nothing to do but this one call, so it asks for everything.
+        var arguments = ClaudeCli.DeliverCommand("claude.exe").ArgumentList;
+        Assert.Equal("manual", arguments[arguments.IndexOf("--permission-mode") + 1]);
     }
 
     private const string AsksToSend = """{"type":"control_request","request_id":"r","request":{"subtype":"can_use_tool","tool_name":"SendMessage"}}""",
@@ -740,7 +655,7 @@ public sealed class ClaudeTasksTests : IDisposable
     [InlineData(new[] { Ends }, false, false, ClaudeTasks.NotSent, true)] // The model did not make the call.
     [InlineData(new string[0], false, false, ClaudeTasks.NotSent, true)]
     [InlineData(new[] { """{"type":"result","is_error":true}""" }, false, false, ClaudeTasks.NotSent, false)]
-    [InlineData(new[] { """{"type":"assistant","error":"authentication_failed"}""" }, false, false, ClaudeCli.Missing, false)]
+    [InlineData(new[] { """{"type":"assistant","error":"authentication_failed"}""" }, false, false, ClaudeCli.SignedOut, false)]
     [InlineData(new[] { AsksToSend }, true, true, null, false)]
     [InlineData(new[] { AsksToSend }, false, true, ClaudeTasks.Unconfirmed, false)]
     [InlineData(new[] { AsksToSend, """{"type":"user","text":"{\"success\":false}"}""" }, false, true, ClaudeTasks.Held, false)]

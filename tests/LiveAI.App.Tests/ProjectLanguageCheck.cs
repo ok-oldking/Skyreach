@@ -54,7 +54,7 @@ public class ProjectLanguageCheck(Xunit.Abstractions.ITestOutputHelper log)
         var threadId = "";
         try
         {
-            await using var chat = new CodexAppServerBackend(new WindowsDesktop().FindBundledCodex) { EnablePresentation = true, OpeningPrompt = "Reply concisely.", Agents = agents };
+            await using var chat = new CodexAppServerBackend() { EnablePresentation = true, OpeningPrompt = "Reply concisely.", Agents = agents };
             var opened = new TaskCompletionSource<ChatSession>(TaskCreationOptions.RunContinuationsAsynchronously);
             var done = new TaskCompletionSource<(bool, string)>(TaskCreationOptions.RunContinuationsAsynchronously);
             chat.ChatOpened += id => threadId = id;
@@ -74,7 +74,7 @@ public class ProjectLanguageCheck(Xunit.Abstractions.ITestOutputHelper log)
         {
             if (threadId.Length > 0)
             {
-                await using var server = await CodexAppServer.StartAsync(CancellationToken.None, new WindowsDesktop().FindBundledCodex());
+                await using var server = await CodexAppServer.StartAsync(CancellationToken.None);
                 await server.CallAsync("thread/archive", new { threadId }, CancellationToken.None);
             }
         }

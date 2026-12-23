@@ -56,7 +56,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     public SettingsViewModel(AppHost host)
     {
         _host = host;
-        CodexVoices = new(new CodexAccountVoices(host.Platform.Desktop.FindBundledCodex).LoadAsync,
+        CodexVoices = new(new CodexAccountVoices().LoadAsync,
             host.Platform.Audio.PlayPreviewAsync);
         ChatModel = new("codex", "Codex", host.Agents, () => host.ChatModel, host.ChooseChatModel, own: true);
         host.ChatModelChanged += ChatModel.Show;
@@ -100,10 +100,6 @@ public sealed partial class SettingsViewModel : ObservableObject
         [new("", T("Follow Windows")), new("en", "English"), new("zh", "简体中文")];
     public IReadOnlyList<Choice> CloseActions { get; } =
         [new("ask", T("Ask every time")), new("hide", T("Hide to tray")), new("quit", T("Quit LiveAI"))];
-    public IReadOnlyList<Choice> ClaudeApprovalChoices { get; } =
-        [new("claude", T("As in Claude")), new("all", T("Allow everything"))];
-    public IReadOnlyList<Choice> ApprovalChoices { get; } =
-        [new("review", T("Let Codex review them")), new("all", T("Approve everything")), new("ask", T("Ask me in Codex Desktop"))];
     public IReadOnlyList<Choice> PetIdleModes { get; } =
         [new("always", T("Always animate")), new("timed", T("Animate for a while, then rest")), new("never", T("Stay still"))];
 
@@ -181,8 +177,6 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         _loading = true;
         Language = Languages.FirstOrDefault(l => l.Value == S.Language) ?? Languages[0];
-        ClaudeApprovals = ClaudeApprovalChoices.FirstOrDefault(c => c.Value == S.ClaudeApprovals) ?? ClaudeApprovalChoices[0];
-        Approvals = ApprovalChoices.FirstOrDefault(c => c.Value == S.Approvals) ?? ApprovalChoices[0];
         PcControl = S.PcControl;
         AgentTasks = S.AgentTasks;
         StartWithWindows = _host.Platform.Desktop.StartWithSystem;
@@ -424,23 +418,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         OnPropertyChanged(nameof(ConnectionText));
         LoadPrompt();
     }
-    [ObservableProperty] private Choice? _approvals;
-    partial void OnApprovalsChanged(Choice? value)
-    {
-        if (_loading || value is null) return;
-        Save(s => s.Approvals = value.Value);
-        _host.RefreshChatSettings();
-    }
-
     [ObservableProperty] private bool _pcControl;
-    [ObservableProperty] private Choice? _claudeApprovals;
-    partial void OnClaudeApprovalsChanged(Choice? value)
-    {
-        if (_loading || value is null) return;
-        Save(s => s.ClaudeApprovals = value.Value);
-        _host.RefreshChatSettings();
-    }
-
     partial void OnPcControlChanged(bool value)
     {
         if (_loading) return;
@@ -627,20 +605,6 @@ public sealed partial class SettingsViewModel : ObservableObject
         OnPropertyChanged(nameof(IsConnected));
         OnPropertyChanged(nameof(ConnectionText));
     });
-
-    [ObservableProperty] private string _codexSidebarError = "";
-
-    [RelayCommand]
-    private void AddToCodexSidebar()
-    {
-        CodexSidebarError = "";
-        try { (_host.Workspace as CodexWorkspace)?.AddToSidebar(); }
-        catch (Exception error)
-        {
-            Log.Warning($"Could not open LiveAI in Codex Desktop ({error.GetType().Name}).");
-            CodexSidebarError = T("Could not open the LiveAI project in Codex Desktop.");
-        }
-    }
 
     [RelayCommand] private void Reconnect() { _host.ApplySettings(); _host.Chat.RequestReconnect(); }
     [RelayCommand] private void OpenConfigFolder() => _host.Platform.Desktop.OpenFolder(AppPaths.ConfigDirectory);

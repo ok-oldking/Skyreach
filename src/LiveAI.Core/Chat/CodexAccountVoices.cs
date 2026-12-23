@@ -26,8 +26,8 @@ public sealed record CodexVoiceList(string Selected, IReadOnlyList<CodexSpeaker>
     }
 }
 
-/// <summary>Account-wide voices shared by ChatGPT Voice and Desktop Read Aloud.</summary>
-public sealed class CodexAccountVoices(Func<string?> findCodex)
+/// <summary>Account-wide voices shared by ChatGPT Voice and Codex Read Aloud.</summary>
+public sealed class CodexAccountVoices
 {
     // Use a short-lived connection independent of the chat queue. A long-running
     // turn must not block settings, and voice selection needs no thread or MCP tools.
@@ -36,7 +36,7 @@ public sealed class CodexAccountVoices(Func<string?> findCodex)
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel);
             timeout.CancelAfter(TimeSpan.FromSeconds(20));
-            await using var server = await CodexAppServer.StartAsync(timeout.Token, findCodex());
+            await using var server = await CodexAppServer.StartAsync(timeout.Token);
             return await ReadAsync(server, language, select, timeout.Token);
         }, cancel);
 

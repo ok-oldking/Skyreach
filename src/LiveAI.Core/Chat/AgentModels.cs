@@ -11,17 +11,18 @@ public sealed record ModelChoice(string Model = "", string Effort = "")
 
 /// <summary>A model that an agent offers now.</summary>
 /// <param name="Efforts">The thinking levels it takes, from low to high. Empty when it has none to choose.</param>
-/// <param name="Alias">What to ask the agent for, if that is not the ID.</param>
 /// <param name="DefaultEffort">The level it uses when none is named, if the catalog tells.</param>
-/// <param name="Variants">Each level is a model of its own with this ID, so one has to be chosen.</param>
-public sealed record AgentModel(string Id, string Name, IReadOnlyList<string> Efforts, string Alias = "", IReadOnlyDictionary<string, string>? Variants = null,
-    string DefaultEffort = "");
+/// <param name="Variants">Each level is a model of its own with this ID, so one has to be chosen, unless there is a default.</param>
+public sealed record AgentModel(string Id, string Name, IReadOnlyList<string> Efforts, IReadOnlyDictionary<string, string>? Variants = null,
+    string DefaultEffort = "")
+{
+    public bool NeedsEffort => Variants != null && DefaultEffort.Length == 0;
+}
 
 /// <summary>The models of one agent, as its own catalog lists them.</summary>
 /// <param name="Tiers">The newest model of each tier. One that the catalog does not have is missing here.</param>
 /// <param name="AnyEfforts">The levels that can be chosen without a model.</param>
-/// <param name="AsOf">When the agent wrote the catalog, if that was not just now.</param>
-public sealed partial record AgentModels(IReadOnlyList<AgentModel> Models, IReadOnlyDictionary<string, AgentModel> Tiers, IReadOnlyList<string> AnyEfforts, DateTime? AsOf = null)
+public sealed partial record AgentModels(IReadOnlyList<AgentModel> Models, IReadOnlyDictionary<string, AgentModel> Tiers, IReadOnlyList<string> AnyEfforts)
 {
     public const string Flagship = "flagship", Balanced = "balanced", Economy = "economy";
     public static readonly IReadOnlyList<string> TierNames = [Flagship, Balanced, Economy];
@@ -52,9 +53,10 @@ public sealed partial record AgentModels(IReadOnlyList<AgentModel> Models, IRead
             throw new AgentError((model == null ? $"{app} takes the thinking level {choice.Effort} only together with a model that has it."
                 : $"{model.Name} in {app} does not have the thinking level {choice.Effort}.") + settings);
         if (model?.Variants is not { } variants)
-            return new(model is { Alias.Length: > 0 } ? model.Alias : model?.Id ?? "", model?.Id ?? "", model?.Name ?? "", choice.Effort, efforts);
-        if (choice.Effort.Length == 0) throw new AgentError($"{model.Name} in {app} needs a thinking level." + settings);
-        return new(variants[choice.Effort], variants[choice.Effort], $"{model.Name} ({choice.Effort})", "", []);
+            return new(model?.Id ?? "", model?.Id ?? "", model?.Name ?? "", choice.Effort, efforts);
+        var level = choice.Effort.Length > 0 || Tier(choice.Model) == null ? choice.Effort : model.DefaultEffort;
+        if (level.Length == 0) throw new AgentError($"{model.Name} in {app} needs a thinking level." + settings);
+        return new(variants[level], variants[level], $"{model.Name} ({level})", "", []);
     }
 
     // Codex
@@ -121,19 +123,21 @@ public sealed partial record AgentModels(IReadOnlyList<AgentModel> Models, IRead
 
     // Antigravity
 
-    /// <summary>Antigravity takes these names itself and decides which model and level each one stands for.</summary>
-    private static readonly (string Tier, string Alias)[] AntigravityAliases = [(Flagship, "pro"), (Balanced, "flash"), (Economy, "flash_lite")];
+    /// <summary>
+    /// Antigravity names no tiers either. Its documentation puts Neon first, describes Carbon as the other large model, and Helium as the
+    /// fast one for focused work. The first level that it lists of these is the usual one.
+    /// </summary>
+    private static readonly (string Tier, string Line)[] AntigravityLines = [(Flagship, "neon"), (Balanced, "carbon"), (Economy, "helium")];
+    [GeneratedRegex(@"^gemini-(?:(\d+(?:\.\d+)*)-)?([a-z]+)$")] private static partial Regex GeminiId();
     [GeneratedRegex(@"^(.+) \((Low|Medium|High|XHigh|Max)\)$")] private static partial Regex LevelInName();
 
-    /// <param name="listed">Names and IDs. A level is part of both.</param>
-    internal static AgentModels Antigravity(IReadOnlyList<(string Name, string Id)> listed, DateTime asOf)
+    /// <param name="output">What "agy models" prints: an ID and a name in each line. A level is part of both.</param>
+    internal static AgentModels Antigravity(string output)
     {
-        var tiers = new Dictionary<string, AgentModel>();
-        foreach (var (tier, alias) in AntigravityAliases)
-            if (listed.FirstOrDefault(m => m.Name == alias).Id is { } id)
-                tiers[tier] = new(id, listed.FirstOrDefault(m => m.Id == id && AntigravityAliases.All(a => a.Alias != m.Name)).Name ?? id, [], alias);
+        var listed = output.Split('\n').Select(l => l.Trim().Split('\t')).Where(p => p.Length == 2 && p.All(t => t.Length > 0)).Select(p => (Id: p[0], Name: p[1]));
+        var usual = new Dictionary<string, string>();
         var models = new List<AgentModel>();
-        foreach (var group in listed.Where(m => AntigravityAliases.All(a => a.Alias != m.Name)).Select(m =>
+        foreach (var group in listed.Select(m =>
             {
                 var match = LevelInName().Match(m.Name);
                 var level = match.Success ? match.Groups[2].Value.ToLowerInvariant() : "";
@@ -143,8 +147,13 @@ public sealed partial record AgentModels(IReadOnlyList<AgentModel> Models, IRead
         {
             var levels = group.Where(m => m.Level.Length > 0).DistinctBy(m => m.Level).ToDictionary(m => m.Level, m => m.Full);
             models.Add(new(group.Key.Id, group.Key.Name, levels.Keys.OrderBy(l => Array.IndexOf(Order, l)).ToList(), Variants: levels.Count > 0 ? levels : null));
+            usual[group.Key.Id] = group.First().Level;
         }
-        return new(models, tiers, [], asOf);
+        var tiers = new Dictionary<string, AgentModel>();
+        foreach (var (tier, line) in AntigravityLines)
+            if (models.Select(m => (Model: m, Match: GeminiId().Match(m.Id))).Where(m => m.Match.Success && m.Match.Groups[2].Value == line)
+                .OrderByDescending(m => Version(m.Match.Groups[1].Value)).FirstOrDefault().Model is { } newest) tiers[tier] = newest with { DefaultEffort = usual[newest.Id] };
+        return new(models, tiers, []);
     }
 }
 

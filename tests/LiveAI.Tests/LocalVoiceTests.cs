@@ -13,20 +13,19 @@ public class LocalVoiceTests
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(5);
 
     [Fact]
-    public void DefaultReaderIsCodexOnlyWhenDesktopIsInstalled()
+    public void CodexReadsUntilTheUserChooses()
     {
         var settings = new AppSettings();
         settings.Normalize();
-        Assert.Equal("codex", settings.EffectivePlayingBackend(true, true));
-        Assert.Equal("codex", settings.EffectivePlayingBackend(false, true));
-        Assert.Equal("windows", settings.EffectivePlayingBackend(true, false));
-        Assert.Equal("none", settings.EffectivePlayingBackend(false, false));
+        Assert.Equal("codex", settings.EffectivePlayingBackend(true));
+        Assert.Equal("codex", settings.EffectivePlayingBackend(false));
         settings.PlayingBackend = "unknown";
         settings.Normalize();
         Assert.Equal("", settings.PlayingBackend);
         settings.PlayingBackend = "windows";
         settings.Normalize();
-        Assert.Equal("none", settings.EffectivePlayingBackend(false, true));
+        Assert.Equal("none", settings.EffectivePlayingBackend(false));
+        Assert.Equal("windows", settings.EffectivePlayingBackend(true));
         Assert.Equal("windows", settings.PlayingBackend);
     }
 
@@ -39,8 +38,8 @@ public class LocalVoiceTests
     {
         var settings = new AppSettings { PlayingBackend = backend, KokoroSpeaker = KokoroSpeech.SpeakerCount };
         settings.Normalize();
-        Assert.Equal(backend, settings.EffectivePlayingBackend(true, false));
-        Assert.Equal(backend, settings.EffectivePlayingBackend(false, false));
+        Assert.Equal(backend, settings.EffectivePlayingBackend(true));
+        Assert.Equal(backend, settings.EffectivePlayingBackend(false));
         Assert.Equal(0, settings.KokoroSpeaker);
     }
 
@@ -187,14 +186,16 @@ public class LocalVoiceTests
         Assert.Equal(["I'll look that up.", "It is blue."], synth.Sentences);
     }
 
-    private sealed class DesktopReader(bool available, bool wait = false) : ICodexReadAloud
+    /// <summary>Reads the whole reply, or stops at the first line with an error.</summary>
+    private sealed class CodexReader(string? error = null, bool wait = false) : ICodexReadAloud
     {
-        public readonly List<CodexReadTarget> Requests = [];
+        public readonly List<string> Lines = [];
         public readonly TaskCompletionSource Cancelled = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public string? Read(CodexReadTarget target, Action started, CancellationToken cancel)
+        public string? ReadLines(ChannelReader<string> lines, Action started, Action<string, double> progress, CancellationToken cancel)
         {
-            Requests.Add(target);
-            if (!available) return "Could not open this chat in Codex Desktop.";
+            while (lines.WaitToReadAsync(cancel).AsTask().GetAwaiter().GetResult())
+                while (lines.TryRead(out var line)) Lines.Add(line);
+            if (error != null) return error;
             started();
             if (wait && cancel.WaitHandle.WaitOne(Timeout)) Cancelled.SetResult();
             return null;
@@ -202,11 +203,11 @@ public class LocalVoiceTests
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task CodexReportsPlaybackResultWithoutUsingAnInstalledLocalVoice(bool available)
+    [InlineData(null)]
+    [InlineData("Codex Read Aloud could not play this reply.")]
+    public async Task CodexReportsPlaybackResultWithoutUsingAnInstalledLocalVoice(string? error)
     {
-        var reader = new DesktopReader(available);
+        var reader = new CodexReader(error);
         var synth = new Synthesizer();
         synth.Continue.SetResult();
         var output = new Output();
@@ -214,40 +215,16 @@ public class LocalVoiceTests
         voice.SetSynthesizer(synth, reader);
         var done = new TaskCompletionSource<(bool, string)>(TaskCreationOptions.RunContinuationsAsynchronously);
         voice.Completed += (ok, message) => done.TrySetResult((ok, message));
-        var target = new CodexReadTarget("thread-1", "LiveAI test", "Desktop summary.");
-        voice.ReadCodexReply(target);
-        Assert.Equal((available, available ? "Codex Read Aloud" : "Could not open this chat in Codex Desktop."),
-            await done.Task.WaitAsync(Timeout));
-        Assert.Equal(target, Assert.Single(reader.Requests));
+        voice.ReadCodexReply("Short summary.");
+        Assert.Equal((error == null, error ?? "Codex Read Aloud"), await done.Task.WaitAsync(Timeout));
+        Assert.Equal("Short summary.", Assert.Single(reader.Lines));
         Assert.Equal(0, output.Opens);
         Assert.Empty(synth.Sentences);
-    }
-
-    [Theory]
-    [InlineData("thread-1", "", true, "Codex Read Aloud needs a text reply.")]
-    [InlineData("", "Hello.", true, "Open this chat in Codex Desktop to use Read Aloud.")]
-    [InlineData("thread-1", "Hello.", false, "Open this chat in Codex Desktop to use Read Aloud.")]
-    public async Task MissingDesktopTargetReportsErrorWithoutPlayback(string thread, string reply, bool installed, string error)
-    {
-        var reader = new DesktopReader(true);
-        var synth = new Synthesizer();
-        synth.Continue.SetResult();
-        var output = new Output();
-        using var voice = new LocalVoice(null, output);
-        voice.SetSynthesizer(synth, installed ? reader : null);
-        var done = new TaskCompletionSource<(bool, string)>(TaskCreationOptions.RunContinuationsAsynchronously);
-        voice.Completed += (ok, message) => done.TrySetResult((ok, message));
-        voice.ReadCodexReply(new(thread, "LiveAI test", reply));
-        Assert.Equal((false, error), await done.Task.WaitAsync(Timeout));
-        Assert.Empty(reader.Requests);
-        Assert.Empty(synth.Sentences);
-        Assert.Equal(0, output.Opens);
-        Assert.False(voice.IsPlaying);
     }
 
     private sealed class FailingReader : ICodexReadAloud
     {
-        public string? Read(CodexReadTarget target, Action started, CancellationToken cancel)
+        public string? ReadLines(ChannelReader<string> lines, Action started, Action<string, double> progress, CancellationToken cancel)
         {
             started();
             throw new UnauthorizedAccessException();
@@ -255,13 +232,13 @@ public class LocalVoiceTests
     }
 
     [Fact]
-    public async Task UnexpectedAccessibilityErrorEndsReading()
+    public async Task AnUnexpectedErrorEndsReading()
     {
         using var voice = new LocalVoice(null, new Output());
         voice.SetSynthesizer(null, new FailingReader());
         var done = new TaskCompletionSource<(bool, string)>(TaskCreationOptions.RunContinuationsAsynchronously);
         voice.Completed += (ok, message) => done.TrySetResult((ok, message));
-        voice.ReadCodexReply(new("thread-1", "LiveAI test", "Hello."));
+        voice.ReadCodexReply("Hello.");
         Assert.Equal((false, "Codex Read Aloud could not play this reply."), await done.Task.WaitAsync(Timeout));
         Assert.False(voice.IsPlaying);
     }
@@ -269,10 +246,8 @@ public class LocalVoiceTests
     private sealed class LineReader : ICodexReadAloud
     {
         public readonly List<List<string>> Replies = [];
-        public readonly List<string> Targets = [];
         public string? FailAfterFirst;
-        public string? Read(CodexReadTarget target, Action started, CancellationToken cancel) => throw new NotSupportedException();
-        public string? ReadLines(ChannelReader<string> lines, Task<CodexReadTarget> reply, Action started,
+        public string? ReadLines(ChannelReader<string> lines, Action started,
             Action<string, double> progress, CancellationToken cancel)
         {
             var heard = new List<string>();
@@ -284,7 +259,6 @@ public class LocalVoiceTests
                 heard.Add(line);
                 if (FailAfterFirst is { } error) { FailAfterFirst = null; return error; }
             }
-            Targets.Add(reply.GetAwaiter().GetResult().Reply);
             return null;
         }
     }
@@ -300,15 +274,14 @@ public class LocalVoiceTests
 
         voice.ReadCodexLine("I'll check.", answer: false);
         voice.ReadCodexLine("Turn left.", answer: true);
-        Assert.True(voice.ReadCodexReply(new("t", "", "Summary one.")));
+        Assert.True(voice.ReadCodexReply("Summary one."));
         Assert.True(await done.WaitAsync(Timeout));
         // A finished session must not swallow the next reply.
         voice.ReadCodexLine("Let me look.", answer: false);
-        Assert.True(voice.ReadCodexReply(new("t", "", "Summary two.")));
+        Assert.True(voice.ReadCodexReply("Summary two."));
         Assert.True(await done.WaitAsync(Timeout));
 
         Assert.Equal([["I'll check.", "Turn left."], ["Let me look.", "Summary two."]], reader.Replies);
-        Assert.Equal(["Summary one.", "Summary two."], reader.Targets);
     }
 
     [Theory]
@@ -324,20 +297,20 @@ public class LocalVoiceTests
         Assert.True(voice.ReadCodexLine("First.", answer));
         Assert.True(await done.WaitAsync(Timeout));
         Assert.Equal(!answer, voice.ReadCodexLine("Second.", answer: true));
-        voice.ReadCodexReply(new("t", "", "Summary."));
+        voice.ReadCodexReply("Summary.");
         if (!answer) Assert.True(await done.WaitAsync(Timeout));
         Assert.Equal(answer ? [["First."]] : [["First."], ["Second."]], reader.Replies);
     }
 
     [Fact]
-    public async Task StopCancelsDesktopPlaybackWithoutAnInstalledLocalVoice()
+    public async Task StopCancelsTheCodexVoiceWithoutAnInstalledLocalVoice()
     {
-        var reader = new DesktopReader(true, wait: true);
+        var reader = new CodexReader(wait: true);
         using var voice = new LocalVoice(null, new Output());
         voice.SetSynthesizer(null, reader);
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         voice.Started += _ => started.TrySetResult();
-        voice.ReadCodexReply(new("thread-1", "LiveAI test", "Native reply."));
+        voice.ReadCodexReply("Native reply.");
         await started.Task.WaitAsync(Timeout);
         Assert.True(voice.IsPlaying);
         voice.Stop();
@@ -625,9 +598,9 @@ public class LocalVoiceTests
         voice.ReadCodexLine("One.", answer: true);
         voice.NextReply();
         voice.ReadCodexLine("Two.", answer: true);
-        Assert.True(voice.ReadCodexReply(new("t", "", "Summary two.")));
+        Assert.True(voice.ReadCodexReply("Summary two."));
         voice.NextReply();
-        Assert.False(voice.ReadCodexReply(new("t", "", "Three.")));
+        Assert.False(voice.ReadCodexReply("Three."));
         await Task.Delay(100);
         Assert.InRange(reader.Lines.Count, 0, 1);
         reader.Continue.Set();
@@ -639,8 +612,7 @@ public class LocalVoiceTests
     {
         public readonly List<string> Lines = [];
         public readonly ManualResetEventSlim Continue = new();
-        public string? Read(CodexReadTarget target, Action started, CancellationToken cancel) => throw new NotSupportedException();
-        public string? ReadLines(ChannelReader<string> lines, Task<CodexReadTarget> reply, Action started,
+        public string? ReadLines(ChannelReader<string> lines, Action started,
             Action<string, double> progress, CancellationToken cancel)
         {
             started();

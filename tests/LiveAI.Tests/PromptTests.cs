@@ -77,7 +77,7 @@ public class PromptTests
     }
 
     [Fact]
-    public void OnlyExplicitSidebarRequestsOpenDesktopAcrossRestartsAndPromptEdits()
+    public void ThePromptFileFollowsEditsAcrossRestarts()
     {
         var folder = Directory.CreateTempSubdirectory("liveai-prompts-");
         try
@@ -85,53 +85,25 @@ public class PromptTests
             var path = Path.Combine(folder.FullName, "config.json");
             var root = Path.Combine(folder.FullName, "A B #默认", "LiveAI");
             var file = Path.Combine(root, "AGENTS.md");
-            var links = new List<string>();
             var store = new SettingsStore(path);
-            var first = new CodexWorkspace(store, links.Add) { Folder = root };
+            var first = new CodexWorkspace(store) { Folder = root };
             store.Settings.Prompt = "First instruction";
             first.SyncPrompt();
             store.SaveNow();
             Assert.Contains("First instruction", File.ReadAllText(file));
             var loaded = new SettingsStore(path);
-            var second = new CodexWorkspace(loaded, links.Add) { Folder = root };
+            var second = new CodexWorkspace(loaded) { Folder = root };
             second.SyncPrompt();
             loaded.Settings.Prompt = "Second instruction";
             second.SyncPrompt();
-            Assert.Empty(links);
             Assert.Contains("Second instruction", File.ReadAllText(file));
             Assert.DoesNotContain("First instruction", File.ReadAllText(file));
             loaded.Settings.Prompt = "";
             second.SyncPrompt();
             Assert.False(File.Exists(file));
-            Assert.Empty(links);
-            second.AddToSidebar();
-            Assert.Equal("codex://new?path=" + Uri.EscapeDataString(root), Assert.Single(links));
-            second.AddToSidebar();
-            Assert.Equal(2, links.Count);
             File.WriteAllText(file, "Personal instructions");
             Assert.Throws<IOException>(second.SyncPrompt);
             Assert.Equal("Personal instructions", File.ReadAllText(file));
-        }
-        finally { folder.Delete(recursive: true); }
-    }
-
-    [Fact]
-    public void FailedDesktopLaunchCanBeRetried()
-    {
-        var folder = Directory.CreateTempSubdirectory("liveai-prompts-");
-        try
-        {
-            var store = new SettingsStore(Path.Combine(folder.FullName, "config.json"));
-            var attempts = 0;
-            var workspace = new CodexWorkspace(store, _ =>
-            {
-                if (++attempts == 1) throw new IOException();
-            }) { Folder = folder.FullName };
-            Assert.Throws<IOException>(() => workspace.AddToSidebar());
-            workspace.SyncPrompt();
-            Assert.Equal(1, attempts);
-            workspace.AddToSidebar();
-            Assert.Equal(2, attempts);
         }
         finally { folder.Delete(recursive: true); }
     }

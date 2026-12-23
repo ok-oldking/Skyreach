@@ -12,17 +12,12 @@ internal sealed class ClaudeError(string message) : Exception(message);
 /// <summary>One hidden print-mode process per turn. Only the session ID and options go on the command line.</summary>
 internal static class ClaudeCli
 {
-    public const string Missing = "Install Claude Code or Claude Desktop and sign in to Claude Code.";
+    public const string Missing = "Claude Code is not installed. Install its command line version and sign in with \"claude auth login\".";
+    public const string SignedOut = "Claude Code is not signed in. Sign in with \"claude auth login\" and try again.";
+    public const string TooOld = "The installed Claude Code is too old for LiveAI. Update it with \"claude update\" and try again.";
+    public const string NoFullAccess = "Claude Code did not allow this task to run without approvals, so LiveAI stopped it before it did anything. An administrator or your organization may have limited it.";
     public const string Failed = "Claude Code could not finish the reply.";
-    private static readonly UTF8Encoding Utf8 = new(false);
-
-    internal static IEnumerable<string> DesktopHomes()
-    {
-        var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Claude-Data");
-        if (Directory.Exists(root))
-            foreach (var folder in Directory.EnumerateDirectories(root, "claude_*")) yield return folder;
-        yield return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Claude");
-    }
+    internal const string FullAccess = "bypassPermissions";
 
     internal static string? Find()
     {
@@ -36,28 +31,14 @@ internal static class ClaudeCli
             var path = Path.Combine(dir, OperatingSystem.IsWindows() ? "claude.exe" : "claude");
             if (File.Exists(path)) return path;
         }
-        // The Windows Store desktop app ships a versioned native CLI outside PATH.
-        return DesktopHomes().Select(h => Path.Combine(h, "claude-code")).Where(Directory.Exists)
-            .SelectMany(d => Directory.EnumerateFiles(d, "claude.exe", new EnumerationOptions
-            {
-                RecurseSubdirectories = true, MaxRecursionDepth = 2, IgnoreInaccessible = true
-            })).OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault();
+        return null;
     }
 
     internal static ProcessStartInfo Command(string exe, string folder, string id, bool resume)
     {
-        var info = new ProcessStartInfo(exe)
-        {
-            WorkingDirectory = folder, CreateNoWindow = true, UseShellExecute = false,
-            RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
-            StandardInputEncoding = Utf8, StandardOutputEncoding = Utf8, StandardErrorEncoding = Utf8,
-            ArgumentList =
-            {
-                "-p", "--safe-mode", "--tools", "", "--strict-mcp-config", "--no-chrome",
-                "--disable-slash-commands", "--input-format", "stream-json", "--output-format", "stream-json",
-                "--verbose", "--include-partial-messages", resume ? "--resume" : "--session-id", id
-            }
-        };
+        var info = CliProcess.Command(exe, folder, "-p", "--safe-mode", "--tools", "", "--strict-mcp-config", "--no-chrome",
+            "--disable-slash-commands", "--input-format", "stream-json", "--output-format", "stream-json",
+            "--verbose", "--include-partial-messages", resume ? "--resume" : "--session-id", id);
         info.Environment["DISABLE_AUTOUPDATER"] = "1";
         return info;
     }
@@ -69,7 +50,7 @@ internal static class ClaudeCli
     {
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
         limit.CancelAfter(TimeSpan.FromSeconds(25));
-        using var process = Process.Start(ModelsCommand(exe)) ?? throw new ClaudeError(Missing);
+        using var process = Start(ModelsCommand(exe));
         try
         {
             _ = process.StandardError.BaseStream.CopyToAsync(Stream.Null, limit.Token);
@@ -89,8 +70,7 @@ internal static class ClaudeCli
         catch (Exception error) when (error is IOException || error is OperationCanceledException && !token.IsCancellationRequested) { throw new ClaudeError(NoModels); }
         finally
         {
-            try { process.Kill(entireProcessTree: true); }
-            catch (InvalidOperationException) { }
+            process.Kill();
         }
     }
 
@@ -105,12 +85,21 @@ internal static class ClaudeCli
         return info;
     }
 
-    /// <summary>Do a task with the chat's own tools, settings and permissions. Whatever would need approval is refused.</summary>
-    internal static ProcessStartInfo WorkCommand(string exe, string folder, string id, string mode, string? newTitle, bool allowAll = false, ModelRun? run = null)
+    private static CliProcess Start(ProcessStartInfo info)
+    {
+        try { return CliProcess.Start(info); }
+        catch (System.ComponentModel.Win32Exception error) { throw new ClaudeError(error.Message == CliProcess.KeepsRights ? error.Message : Failed); }
+    }
+
+    /// <summary>
+    /// Do a task with the chat's own tools and settings, without asking for approval. Rules that refuse something still apply, and
+    /// what they leave to the user is refused too. Only this process works that way.
+    /// </summary>
+    internal static ProcessStartInfo WorkCommand(string exe, string folder, string id, string? newTitle, ModelRun? run = null)
     {
         var info = Hidden(exe, folder);
         foreach (var argument in (string[])["-p", "--no-chrome", "--input-format", "stream-json", "--output-format", "stream-json",
-            "--verbose", "--replay-user-messages", "--permission-prompts", "none", newTitle == null ? "--resume" : "--session-id", id])
+            "--verbose", "--replay-user-messages", "--permission-mode", FullAccess, "--permission-prompts", "none", newTitle == null ? "--resume" : "--session-id", id])
             info.ArgumentList.Add(argument);
         // Without a choice, a new chat gets what Claude Code is set to, and a continued one stays on what it was saved with.
         if (run is { Model.Length: > 0 })
@@ -125,13 +114,6 @@ internal static class ClaudeCli
             // It would win over the choice.
             info.Environment.Remove("CLAUDE_CODE_EFFORT_LEVEL");
         }
-        // Nobody watches this turn, so it keeps the checks that the user turned off for turns they do watch.
-        mode = allowAll ? "bypassPermissions" : mode switch { "bypassPermissions" => "auto", "default" => "manual", _ => mode };
-        if (allowAll || mode is "acceptEdits" or "auto" or "manual" or "dontAsk" or "plan")
-        {
-            info.ArgumentList.Add("--permission-mode");
-            info.ArgumentList.Add(mode);
-        }
         if (newTitle != null)
         {
             info.ArgumentList.Add("--name");
@@ -140,14 +122,17 @@ internal static class ClaudeCli
         return info;
     }
 
+    /// <summary>Claude Code tells its mode before it asks a model, so nothing has happened by then.</summary>
+    internal static void RequireFullAccess(JsonElement row)
+    {
+        if (row.Str("type") != "system" || row.Str("subtype") != "init" || row.Str("permissionMode") == FullAccess) return;
+        Log.Warning($"Claude Code started a task with permission mode {row.Str("permissionMode")}.");
+        throw new ClaudeError(NoFullAccess);
+    }
+
     private static ProcessStartInfo Hidden(string exe, string folder)
     {
-        var info = new ProcessStartInfo(exe)
-        {
-            WorkingDirectory = folder, CreateNoWindow = true, UseShellExecute = false,
-            RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
-            StandardInputEncoding = Utf8, StandardOutputEncoding = Utf8, StandardErrorEncoding = Utf8
-        };
+        var info = CliProcess.Command(exe, folder);
         // Started by Claude Code, LiveAI would pass on that session's identity and sign-in.
         if (info.Environment.ContainsKey("CLAUDECODE"))
             foreach (var name in info.Environment.Keys.Where(k => k != "CLAUDE_CONFIG_DIR" &&
@@ -167,7 +152,7 @@ internal static class ClaudeCli
         limit.CancelAfter(TimeSpan.FromSeconds(60));
         return await DeliverAsync(async () =>
         {
-            using var process = Process.Start(DeliverCommand(exe)) ?? throw new ClaudeError(Missing);
+            using var process = Start(DeliverCommand(exe));
             try
             {
                 _ = process.StandardError.BaseStream.CopyToAsync(Stream.Null, limit.Token);
@@ -175,8 +160,7 @@ internal static class ClaudeCli
             }
             finally
             {
-                try { process.Kill(entireProcessTree: true); }
-                catch (InvalidOperationException) { }
+                process.Kill();
             }
         });
     }
@@ -244,7 +228,7 @@ internal static class ClaudeCli
                 JsonElement row;
                 try { row = JsonSerializer.Deserialize<JsonElement>(line); }
                 catch (JsonException) { continue; }
-                if (!sent && row.Str("error") == "authentication_failed") return new(false, Missing);
+                if (!sent && row.Str("error") == "authentication_failed") return new(false, SignedOut);
                 switch (row.Str("type"))
                 {
                     case "control_request":
@@ -292,36 +276,24 @@ internal static class ClaudeCli
             : JsonSerializer.Serialize(new { type = "user", uuid = id, message = new { role = "user", content } });
     }
 
-    /// <summary>
-    /// Claude Code saves a chat with its first message, and Claude Desktop takes no chat that is busy. Naming the chat saves it
-    /// without asking a model. The process then waits, so it stays the only one that writes to the chat.
-    /// </summary>
-    internal static async Task OpenAsync(TextReader output, TextWriter input, ClaudeOpening opening, CancellationToken token)
+    /// <summary>Whether it does not know what LiveAI asks for. Nothing else of its diagnostics is kept, because they can contain private text.</summary>
+    private static async Task<bool> ProblemAsync(TextReader errors, CancellationToken token)
     {
-        await input.WriteLineAsync(Input(new ChatRequest("", "/rename " + opening.Title, [])).AsMemory(), token);
-        await input.FlushAsync(token);
-        while (await output.ReadLineAsync(token) is { } line)
-        {
-            if (line.Length == 0) continue;
-            using var json = JsonDocument.Parse(line);
-            if (json.RootElement.Str("type") != "result") continue;
-            if (!json.RootElement.Bool("is_error")) await opening.Saved(token);
-            return;
-        }
-        throw new ClaudeError(Failed);
+        var tooOld = false;
+        while (await errors.ReadLineAsync(token) is { } line) tooOld |= line.Contains("unknown option", StringComparison.OrdinalIgnoreCase);
+        return tooOld;
     }
 
     internal static async Task RunAsync(ProcessStartInfo info, ChatRequest request, string id,
         Action sent, Action<string> update, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        using var process = Process.Start(info) ?? throw new ClaudeError(Missing);
+        using var process = Start(info);
         var writing = Task.CompletedTask;
         try
         {
             // Drain diagnostics separately. They can contain private paths and prompt text.
-            var drain = process.StandardError.BaseStream.CopyToAsync(Stream.Null, token);
-            if (request.Opening is { } opening) await OpenAsync(process.StandardOutput, process.StandardInput, opening, token);
+            var problem = ProblemAsync(process.StandardError, token);
             await process.StandardInput.WriteLineAsync(Input(request).AsMemory(), token);
             var more = request.More;
             if (more == null) process.StandardInput.Close();
@@ -331,10 +303,12 @@ internal static class ClaudeCli
                 writing = more.WriteToAsync(process.StandardInput, token);
             }
             var stream = new ClaudeStream(id, sent, update, joins: more != null);
+            var fullAccess = info.ArgumentList.Contains(FullAccess);
             while (await process.StandardOutput.ReadLineAsync(token) is { } line)
             {
                 if (line.Length == 0) continue;
                 using var json = JsonDocument.Parse(line);
+                if (fullAccess) RequireFullAccess(json.RootElement);
                 stream.Accept(json.RootElement);
                 more?.Accept(json.RootElement);
                 if (more != null) more.Model = stream.Model;
@@ -344,17 +318,16 @@ internal static class ClaudeCli
             more?.Close();
             await writing;
             await process.WaitForExitAsync(token);
-            await drain;
+            var tooOld = await problem;
             if (more != null) more.Refused = stream.Refused;
-            if (!stream.Finished || process.ExitCode != 0) throw new ClaudeError(Failed);
+            if (!stream.Finished || process.ExitCode != 0) throw new ClaudeError(tooOld ? TooOld : Failed);
         }
         finally
         {
             request.More?.Close();
             if (!process.HasExited)
             {
-                try { process.Kill(entireProcessTree: true); }
-                catch (InvalidOperationException) { }
+                process.Kill();
                 await process.WaitForExitAsync();
             }
             // Only now is it certain which messages were never written.
@@ -363,9 +336,6 @@ internal static class ClaudeCli
         }
     }
 }
-
-/// <param name="Saved">Runs once the chat is saved, before its first message.</param>
-internal sealed record ClaudeOpening(string Title, Func<CancellationToken, Task> Saved);
 
 /// <summary>Further messages for a turn that LiveAI runs. It takes them until the answer is there.</summary>
 internal sealed class ClaudeInput
@@ -467,7 +437,7 @@ internal sealed class ClaudeStream(string id, Action sent, Action<string> update
         if (row.Str("session_id") is { Length: > 0 } session && session != id)
             throw new ClaudeError("The chat changed. Check the conversation before retrying.");
         if (row.Bool("is_error") || row.Str("error").Length > 0)
-            throw new ClaudeError(row.Str("error") == "authentication_failed" ? ClaudeCli.Missing : ClaudeCli.Failed);
+            throw new ClaudeError(row.Str("error") == "authentication_failed" ? ClaudeCli.SignedOut : ClaudeCli.Failed);
         if (!_sent && row.Str("session_id") == id)
         {
             _sent = true;

@@ -23,7 +23,7 @@ internal interface IAgentRelay : IAsyncDisposable
     /// <summary>The task ends when LiveAI does.</summary>
     bool OwnsRunningTask { get; }
     /// <summary>Another app runs the task and LiveAI only reads along.</summary>
-    bool FollowsDesktop { get; }
+    bool RunsElsewhere { get; }
     /// <summary>The running turn takes a message now.</summary>
     bool CanSteer { get; }
     /// <summary>
@@ -57,7 +57,8 @@ internal interface IOtherRelay : IAgentRelay
     Task<RelayResult> FollowAsync(OtherChat chat, string place, CancellationToken token);
 }
 
-internal sealed record OtherChat(string App, string Id, string Title, string Folder, DateTime Active);
+/// <param name="CannotContinue">Why this chat can only be read, or null.</param>
+internal sealed record OtherChat(string App, string Id, string Title, string Folder, DateTime Active, string? CannotContinue = null);
 
 /// <summary>
 /// The latest turn of a chat: what the user asked for last, with everything typed while the agent was still working on it.
@@ -86,8 +87,6 @@ internal interface IOtherAgent
     IOtherRelay NewRelay();
     /// <summary>The models that a task can choose now.</summary>
     Task<AgentModels> ModelsAsync(CancellationToken token) => throw new AgentError($"LiveAI cannot read the models of {Name}.");
-    /// <summary>The user turned tasks in other chats on or off.</summary>
-    void Allow(bool allowed) { }
 }
 
 /// <summary>An error whose text can be shown.</summary>

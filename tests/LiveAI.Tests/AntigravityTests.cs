@@ -11,12 +11,12 @@ public sealed class AntigravityTests : IDisposable
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(8);
     private const string ChatId = "66666666-6666-4666-8666-666666666666", ChildId = "77777777-7777-4777-8777-777777777777", NewId = "88888888-8888-4888-8888-888888888888";
     private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("liveai agy %20 ");
-    private readonly string _folder, _state, _gemini, _config, _summaries;
-    private readonly List<JsonElement> _jobs = [];
-    private readonly CancellationTokenSource _done = new();
-    private bool _open = true;
-    /// <summary>Antigravity accepts messages, but they never show up.</summary>
-    private volatile bool _loses;
+    private readonly string _folder, _state, _gemini, _config, _summaries = "";
+    private const string AppChat = "99999999-9999-4999-8999-999999999999";
+    /// <summary>The programs that run now, and those that LiveAI started.</summary>
+    private volatile bool _open = true, _installed = true;
+    private readonly List<Agent> _agents = [];
+    private Action<Agent> _setup = _ => { };
 
     static AntigravityTests()
     {
@@ -25,8 +25,7 @@ public sealed class AntigravityTests : IDisposable
         AntigravityTasks.Poll = TimeSpan.FromMilliseconds(20);
         AntigravityTasks.GoneAfter = TimeSpan.FromMilliseconds(200);
         AntigravityTasks.BackgroundWithin = TimeSpan.FromMilliseconds(600);
-        AntigravityBridge.TakenWithin = TimeSpan.FromMilliseconds(800);
-        AntigravityBridge.StopsWithin = TimeSpan.Zero;
+        AntigravityTasks.StopsWithin = TimeSpan.FromMilliseconds(500);
     }
 
     public AntigravityTests()
@@ -35,31 +34,28 @@ public sealed class AntigravityTests : IDisposable
         _state = _root.CreateSubdirectory("state").FullName;
         _gemini = _root.CreateSubdirectory("gemini").FullName;
         _config = Directory.CreateDirectory(Path.Combine(_gemini, "config")).FullName;
-        Directory.CreateDirectory(Path.Combine(_config, "projects"));
-        var data = Directory.CreateDirectory(Path.Combine(_gemini, "antigravity")).FullName;
-        Directory.CreateDirectory(Path.Combine(data, "conversations"));
-        Directory.CreateDirectory(Path.Combine(data, "annotations"));
-        _summaries = Path.Combine(data, "conversation_summaries.db");
-        Execute(_summaries, """
-            create table conversation_summaries (conversation_id text primary key, title text, preview text, workspace_uris text,
-            last_modified_time text, status text, not_fully_idle numeric, killed numeric, parent_conversation_id text)
-            """);
+        foreach (var program in new[] { "antigravity", "antigravity-cli" })
+        {
+            var data = Directory.CreateDirectory(Path.Combine(_gemini, program)).FullName;
+            Directory.CreateDirectory(Path.Combine(data, "conversations"));
+            Directory.CreateDirectory(Path.Combine(data, "annotations"));
+            _summaries = Path.Combine(data, "conversation_summaries.db");
+            Execute(_summaries, """
+                create table conversation_summaries (conversation_id text primary key, title text, preview text, workspace_uris text,
+                last_modified_time text, status text, not_fully_idle numeric, killed numeric, parent_conversation_id text, app_data_dir text)
+                """);
+        }
         AddChat(ChatId, "修复钓鱼脚本", "");
         AddChat(ChildId, "Subagent", ChatId);
         Step(ChatId, 0, 14, 3, Field(19, Field(2, "Fix the script")));
         Step(ChatId, 1, 15, 3, Field(20, Field(1, "Looking")));
         Step(ChatId, 2, 132, 7, Field(5, Field(4, "tool")));
         Step(ChatId, 3, 15, 3, [.. Field(5, "metadata"), .. Field(20, [.. Field(1, "Which one?"), .. Field(8, "Which one?")])]);
-        File.WriteAllText(Path.Combine(_config, "projects", "p.json"), JsonSerializer.Serialize(new
-        {
-            id = "project-1", projectResources = new { resources = new[] { new { gitFolder = new { folderUri = Link(_folder) } } } }
-        }));
         File.WriteAllText(Path.Combine(_config, "config.json"), """{"plugins":{"swarm":{"enabled":true}},"sidecars":{"theirs":{"enabled":false}},"userSettings":{"name":"“中文”"}}""");
     }
 
     public void Dispose()
     {
-        _done.Cancel();
         // A task that was still followed can be reading the database for a moment longer.
         for (var i = 0; ; i++)
             try
@@ -85,11 +81,11 @@ public sealed class AntigravityTests : IDisposable
         finally { sqlite3_close(db); }
     }
 
-    private string Conversation(string id) => Path.Combine(_gemini, "antigravity", "conversations", id + ".db");
+    private string Conversation(string id) => Path.Combine(_gemini, "antigravity-cli", "conversations", id + ".db");
 
     private void AddChat(string id, string title, string parent)
     {
-        Execute(_summaries, $"insert into conversation_summaries values ('{id}', '{title}', '', '[\"{Link(_folder)}\"]', '{DateTime.UtcNow:yyyy-MM-dd HH:mm:ss.fffffff}+00:00', 'CASCADE_RUN_STATUS_IDLE', 0, 0, '{parent}')");
+        Execute(_summaries, $"insert into conversation_summaries values ('{id}', '{title}', '', '[\"{Link(_folder)}\"]', '{DateTime.UtcNow:yyyy-MM-dd HH:mm:ss.fffffff}+00:00', 'CASCADE_RUN_STATUS_IDLE', 0, 0, '{parent}', 'antigravity-cli')");
         Execute(Conversation(id), "create table steps (idx integer primary key, step_type integer, status integer, step_payload blob)");
     }
 
@@ -110,36 +106,76 @@ public sealed class AntigravityTests : IDisposable
         return [8, 1, .. Number(number << 3 | 2), .. Number(value.Length), .. value];
     }
 
-    /// <summary>Stands in for the sidecar and Antigravity: a message becomes the chat's next step, and the turn starts.</summary>
-    private void RunSidecar(string? refuses = null) => _ = Task.Run(async () =>
+    /// <summary>A conversation of the app. The command line program lists it too, but cannot open it.</summary>
+    private void AddAppChat()
     {
-        var folder = Directory.CreateDirectory(Path.Combine(_config, "sidecars", "liveai", "jobs")).FullName;
-        while (!_done.IsCancellationRequested)
+        var values = $"('{AppChat}', 'In the app', '', '[\"{Link(_folder)}\"]', '{DateTime.UtcNow:yyyy-MM-dd HH:mm:ss.fffffff}+00:00', 'CASCADE_RUN_STATUS_IDLE', 0, 0, '', 'antigravity')";
+        foreach (var program in new[] { "antigravity", "antigravity-cli" }) Execute(Path.Combine(_gemini, program, "conversation_summaries.db"), "insert into conversation_summaries values " + values);
+        var file = Path.Combine(_gemini, "antigravity", "conversations", AppChat + ".db");
+        Execute(file, "create table steps (idx integer primary key, step_type integer, status integer, step_payload blob)");
+        Execute(file, $"insert into steps values (0, 14, 3, x'{Convert.ToHexString(Field(19, Field(2, "Old question")))}'), (1, 15, 3, x'{Convert.ToHexString(Field(20, Field(1, "Old answer")))}')");
+    }
+
+    /// <summary>One process of the command line program. It behaves as version 1.6.2 did.</summary>
+    private sealed class Agent(string folder) : IAcp
+    {
+        public readonly string Folder = folder;
+        public readonly List<(string Method, JsonElement Params)> Calls = [];
+        private readonly List<TaskCompletionSource<JsonElement>> _open = [];
+        public Dictionary<string, AcpException> Refuses = [];
+        /// <summary>A message that is added has no effect, and nothing says so.</summary>
+        public bool Silent;
+        /// <summary>The turn is over by the time the message arrives, so it starts the next one.</summary>
+        public bool TellsUsage;
+        public bool Disposed;
+        public event Action<JsonElement>? Updated;
+        public event Action<string>? Refused;
+        public JsonElement? Called(string method) { lock (Calls) return Calls.Where(c => c.Method == method).Select(c => (JsonElement?)c.Params).LastOrDefault(); }
+        public List<string> Prompts { get { lock (Calls) return Calls.Where(c => c.Method == "session/prompt").Select(c => c.Params.Items("prompt").Single().Str("text")).ToList(); } }
+
+        public Task<JsonElement> CallAsync(string method, object parameters, CancellationToken token)
         {
-            foreach (var file in Directory.GetFiles(folder, "*.job"))
+            var data = JsonSerializer.SerializeToElement(parameters);
+            lock (Calls) Calls.Add((method, data));
+            if (Refuses.TryGetValue(method, out var error)) return Task.FromException<JsonElement>(error);
+            if (method != "session/prompt") return Task.FromResult(Json(method == "session/new" ? new { sessionId = NewId } : new { }));
+            var prompt = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
+            lock (Calls)
             {
-                var job = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(file));
-                File.Delete(file);
-                var args = job.Items("args").Select(a => a.GetString()!).ToList();
-                object answer = new { code = 1, output = "", error = refuses };
-                if (refuses == null)
-                {
-                    var starts = args[0] == "new-conversation";
-                    var id = starts ? NewId : args[^2];
-                    if (starts) AddChat(id, "New", "");
-                    Status(id, "RUNNING");
-                    int before;
-                    lock (_jobs) before = _jobs.Count;
-                    if (!_loses) Step(id, 10 + before * 10, 14, 3, Field(19, Field(2, args[^1])));
-                    answer = new { code = 0, output = JsonSerializer.Serialize(new { response = new { newConversation = new { conversationId = id } } }), error = "" };
-                }
-                lock (_jobs) _jobs.Add(job);
-                File.WriteAllText(Path.ChangeExtension(file, ".tmp2"), JsonSerializer.Serialize(answer));
-                File.Move(Path.ChangeExtension(file, ".tmp2"), Path.ChangeExtension(file, ".answer"));
+                // The request before it ends at once. It tells its usage when a model has answered in it. The turn goes on.
+                if (_open.Count > 0 && !Silent) _open[^1].TrySetResult(TellsUsage ? Json(new { stopReason = "end_turn", usage = new { totalTokens = 5 } }) : Json(new { stopReason = "end_turn" }));
+                _open.Add(prompt);
             }
-            await Task.Delay(10);
+            return prompt.Task;
         }
-    });
+
+        public Task NotifyAsync(string method, object parameters)
+        {
+            lock (Calls) Calls.Add((method, JsonSerializer.SerializeToElement(parameters)));
+            if (method == "session/cancel") End("cancelled");
+            return Task.CompletedTask;
+        }
+
+        public void Says(string id, params string[] parts)
+        {
+            foreach (var text in parts) Updated?.Invoke(Json(new { sessionUpdate = "agent_message_chunk", messageId = id, content = new { type = "text", text } }));
+        }
+        public void Works() => Updated?.Invoke(Json(new { sessionUpdate = "tool_call", toolCallId = "t", kind = "execute" }));
+        public void Denies(string kind) => Refused?.Invoke(kind);
+        public void End(string reason = "end_turn") { lock (Calls) _open[^1].TrySetResult(Json(new { stopReason = reason, usage = new { totalTokens = 5 } })); }
+        public void Crash() { lock (Calls) foreach (var prompt in _open) prompt.TrySetException(new IOException(AntigravityCli.Ended)); }
+        public ValueTask DisposeAsync() { Disposed = true; return ValueTask.CompletedTask; }
+        private static JsonElement Json(object value) => JsonSerializer.SerializeToElement(value);
+    }
+
+    private int Started { get { lock (_agents) return _agents.Count; } }
+    /// <summary>The newest process, once it has a message.</summary>
+    private async Task<Agent> AgentAsync(int number = 1)
+    {
+        Agent? agent = null;
+        await Until(() => { lock (_agents) agent = _agents.ElementAtOrDefault(number - 1); return agent?.Prompts.Count > 0; });
+        return agent!;
+    }
 
     private sealed class NoCodex : ICodexAppServer
     {
@@ -149,60 +185,46 @@ public sealed class AntigravityTests : IDisposable
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
-    /// <summary>The list of models that Antigravity saves with a turn, and the model that the turn used.</summary>
-    private void Catalog(string id, string used, params (string Name, string Id)[] models)
-    {
-        Execute(Conversation(id), "create table if not exists executor_metadata (idx integer primary key, data blob); create table if not exists gen_metadata (idx integer primary key, data blob)");
-        byte[] list = [.. Field(3, "other"), .. models.SelectMany(m => Field(1, Field(5, [.. Field(1, m.Name), .. Field(2, Field(1, m.Id))])))];
-        Execute(Conversation(id), $"insert or replace into executor_metadata values (0, x'{Convert.ToHexString(Field(10, Field(1, Field(13, Field(39, Field(10, list))))))}')");
-        Execute(Conversation(id), $"insert or replace into gen_metadata values (0, x'{Convert.ToHexString(Field(3, Field(28, used)))}'), (1, x'{Convert.ToHexString(Field(3, "x"))}')");
-    }
+    /// <summary>The model that the last turn used.</summary>
+    private void Used(string id, string used) => Execute(Conversation(id), "create table if not exists gen_metadata (idx integer primary key, data blob);" +
+        $"insert or replace into gen_metadata values (0, x'{Convert.ToHexString(Field(3, Field(28, used)))}'), (1, x'{Convert.ToHexString(Field(3, "x"))}')");
 
-    private static readonly (string, string)[] Offered =
-    [
-        ("flash_lite", "gemini-3.5-flash-lite"), ("flash", "gemini-4-hydrogen-tiered-high"), ("pro", "gemini-helium-tiered-xhigh"),
-        ("Gemini Neon (High)", "gemini-4-neon-high"), ("Gemini Neon (XHigh)", "gemini-4-neon-xhigh"), ("Gemini Neon (Low)", "gemini-4-neon-low"), ("Orchestrator (Neon)", "gemini-pro-orchestrator-neon")
-    ];
+    /// <summary>What "agy models" prints.</summary>
+    private const string Listed = "Fetching available models...\r\ngemini-4-neon-high\tGemini Neon (High)\r\ngemini-4-neon-low\tGemini Neon (Low)\r\ngemini-4-neon-xhigh\tGemini Neon (XHigh)\r\n" +
+        "gemini-carbon-medium\tGemini Carbon (Medium)\r\ngemini-carbon-high\tGemini Carbon (High)\r\ngemini-3-helium-high\tGemini 3 Helium (High)\r\ngemini-4-helium-high\tGemini Helium (High)\r\ngpt-oss\tGPT-OSS\r\n";
 
     [Fact]
-    public async Task ItsOwnListTellsTiersModelsAndLevels()
+    public void ItsOwnListTellsTiersModelsAndLevels()
     {
-        Assert.Null(Store.Models());
-        await using var tasks = Tasks();
-        await Assert.ThrowsAsync<AgentError>(() => tasks.ModelsAsync("antigravity", true, default));
-        Catalog(ChatId, "gemini-4-neon-low", Offered);
-        // The latest turn can have only the tiers.
-        Catalog(ChildId, "gemini-4-neon-low", Offered[..3]);
-        File.SetLastWriteTimeUtc(Conversation(ChildId), DateTime.UtcNow.AddMinutes(5));
-        var models = await tasks.ModelsAsync("antigravity", true, default);
-        Assert.Equal(["Gemini Neon", "Orchestrator (Neon)"], models.Models.Select(m => m.Name));
+        var models = AgentModels.Antigravity(Listed);
+        Assert.Equal(["Gemini Neon", "Gemini Carbon", "Gemini 3 Helium", "Gemini Helium", "GPT-OSS"], models.Models.Select(m => m.Name));
         Assert.Equal(["low", "high", "xhigh"], models.Models[0].Efforts);
-        Assert.Equal(["gemini-helium-tiered-xhigh", "gemini-4-hydrogen-tiered-high", "gemini-3.5-flash-lite"], AgentModels.TierNames.Select(t => models.Tiers[t].Id));
+        Assert.Equal(["gemini-4-neon", "gemini-carbon", "gemini-4-helium"], AgentModels.TierNames.Select(t => models.Tiers[t].Id));
+        // The level listed first is the usual one.
+        Assert.Equal(["high", "medium", "high"], AgentModels.TierNames.Select(t => models.Tiers[t].DefaultEffort));
         Assert.Empty(models.AnyEfforts);
+        Used(ChatId, "gemini-4-neon-low");
         Assert.Equal("gemini-4-neon-low", Store.UsedModel(ChatId));
     }
 
     [Theory]
-    [InlineData("tier:flagship", "", "pro", "gemini-helium-tiered-xhigh", true, false)]
-    [InlineData("tier:economy", "", "flash_lite", "gemini-3.5-flash-lite", false, false)]
+    [InlineData("tier:flagship", "", "gemini-4-neon-high", "gemini-4-neon-high", true, false)]
+    [InlineData("tier:balanced", "high", "gemini-carbon-high", "gemini-carbon-high", false, false)]
     [InlineData("gemini-4-neon", "xhigh", "gemini-4-neon-xhigh", "gemini-4-neon-xhigh", false, false)]
-    [InlineData("gemini-4-neon", "xhigh", "gemini-4-neon-xhigh", "gemini-4-hydrogen-tiered-high", true, true)] // Its silent fallback.
-    [InlineData("", "", "", "gemini-4-hydrogen-tiered-high", true, false)]
+    [InlineData("gemini-4-neon", "xhigh", "gemini-4-neon-xhigh", "gemini-4-helium-high", true, true)] // It used another one after all.
+    [InlineData("", "", "", "gemini-4-helium-high", true, false)]
     public async Task ItGetsTheChosenModelAndLiveAIChecksWhatItUsed(string model, string effort, string passed, string used, bool newChat, bool told)
     {
-        RunSidecar();
-        Catalog(ChatId, "gemini-4-neon-low", Offered);
         await using var tasks = Tasks();
         tasks.Choose("antigravity", new(model, effort));
+        if (newChat) AddChat(NewId, "New", "");
         var sent = await Call(tasks, "send_task", newChat ? new { project = _folder, app = "antigravity", message = "Go" } : (object)new { chat = ChatId, message = "Go" });
         Assert.False(sent.Error, sent.Text);
-        await Until(() => Jobs == 1);
-        string[] choice = passed.Length > 0 ? ["--model=" + passed] : [];
-        Assert.Equal(newChat ? ["new-conversation", .. choice, "--title=Go", "--", "Go"] : ["send-message", "--as-user", .. choice, ChatId, "Go"], _jobs[0].Items("args").Select(a => a.GetString()!));
-        var id = newChat ? NewId : ChatId;
-        Catalog(id, used, Offered);
-        Step(id, 12, 15, 3, Field(20, Field(1, "Done.")));
-        Status(id, "IDLE");
+        var agent = await AgentAsync();
+        Assert.Equal(passed, agent.Called("session/set_model")?.Str("modelId") ?? "");
+        Used(newChat ? NewId : ChatId, used);
+        agent.Says("m", "Done.");
+        agent.End();
         Assert.Equal(told, (await ReportAsync(tasks)).Text.Contains("\"model_note\":"));
     }
 
@@ -211,20 +233,35 @@ public sealed class AntigravityTests : IDisposable
     [InlineData("gemini-4-neon", "medium", "Gemini Neon")]
     [InlineData("gemini-4-neon", "", "needs a thinking level")]
     [InlineData("", "high", "only together with a model")]
-    [InlineData("tier:balanced", "high", "thinking level high")] // Antigravity sets the level of a tier.
+    [InlineData("gemini-helium-tiered", "xhigh", "gemini-helium-tiered")] // Chosen when LiveAI still worked with the app.
     public async Task WhatAntigravityWouldReplaceIsNotSent(string model, string effort, string told)
     {
-        RunSidecar();
-        Catalog(ChatId, "gemini-4-neon-low", Offered);
         await using var tasks = Tasks();
         tasks.Choose("antigravity", new(model, effort));
         Assert.Contains(told, (await Call(tasks, "send_task", new { chat = ChatId, message = "Go" })).Text);
-        Assert.Equal(0, Jobs);
+        Assert.Equal(0, Started);
     }
 
-    private AntigravityStore Store => new(_gemini);
+    [Fact]
+    public async Task AModelThatItRefusesMeansNoTask()
+    {
+        _setup = agent => agent.Refuses["session/set_model"] = new(-32602, "Unknown model");
+        await using var tasks = Tasks();
+        tasks.Choose("antigravity", new("tier:flagship"));
+        Assert.Contains("Unknown model", await FailureAsync(tasks, await Call(tasks, "send_task", new { chat = ChatId, message = "Go" })));
+        Assert.Empty(_agents[0].Prompts);
+        Assert.True(_agents[0].Disposed);
+    }
+
+    private AntigravityStore Store => AntigravityStore.OfCli(_gemini);
     private AgentTasks Tasks() => new(_ => Task.FromResult<ICodexAppServer>(new NoCodex()), _state,
-        new AntigravityTasks(Store, new AntigravityBridge(_config), () => _open));
+        new AntigravityTasks(Store, AntigravityStore.OfApp(_gemini), (folder, _) =>
+        {
+            var agent = new Agent(folder);
+            _setup(agent);
+            lock (_agents) _agents.Add(agent);
+            return Task.FromResult<IAcp>(agent);
+        }, () => _installed ? "agy.exe" : null, _ => _open) { ReadModels = _ => Task.FromResult(AgentModels.Antigravity(Listed)) });
     private static Task<ToolResult> Call(AgentTasks tasks, string tool, object args) => tasks.CallAsync(tool, JsonSerializer.SerializeToElement(args), true, default);
 
     private static async Task Until(Func<bool> condition)
@@ -248,8 +285,6 @@ public sealed class AntigravityTests : IDisposable
         return sent.Text;
     }
 
-    private int Jobs { get { lock (_jobs) return _jobs.Count; } }
-
     [Fact]
     public async Task FindsAndReadsConversationsButNotThoseOfSubagentsOrArchivedOnes()
     {
@@ -260,109 +295,67 @@ public sealed class AntigravityTests : IDisposable
         Assert.Equal(_folder, chat.Str("project"), ignoreCase: true);
         var read = JsonSerializer.Deserialize<JsonElement>((await Call(tasks, "read_chat", new { chat = ChatId })).Text);
         Assert.Equal(["Fix the script", "Which one?"], read.Items("messages").Select(m => m.Str("text")));
-        File.WriteAllText(Path.Combine(_gemini, "antigravity", "annotations", ChatId + ".pbtxt"), "archived:true");
+        File.WriteAllText(Path.Combine(_gemini, "antigravity-cli", "annotations", ChatId + ".pbtxt"), "archived:true");
         Assert.Empty(Store.List());
     }
 
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task SendsAndBringsBackTheAnswerOfThatTurn(bool newChat)
+    public async Task RunsTheTaskAndBringsBackItsAnswer(bool newChat)
     {
-        RunSidecar();
         await using var tasks = Tasks();
         const string message = "修复 \"it\" 100%\n--now";
-        object args = newChat ? new { project = _folder, app = "antigravity", message } : new { chat = ChatId, message };
-        var sent = await Call(tasks, "send_task", args);
+        var sent = await Call(tasks, "send_task", newChat ? new { project = _folder, app = "antigravity", message } : (object)new { chat = ChatId, message });
         Assert.Contains("(Antigravity)", sent.Text);
-        await Until(() => Jobs == 1);
-        var id = newChat ? NewId : ChatId;
-        Assert.Equal(newChat ? "project-1" : "", _jobs[0].Str("project"));
-        Assert.Equal(newChat ? ["new-conversation", "--title=修复 \"it\" 100% --now", "--", message] : ["send-message", "--as-user", ChatId, message],
-            _jobs[0].Items("args").Select(a => a.GetString()!));
-        Step(id, 11, 15, 3, Field(20, Field(1, "On it")));
-        await Task.Delay(100);
+        var agent = await AgentAsync();
+        Assert.Equal(_folder, agent.Folder, ignoreCase: true);
+        Assert.Equal([message], agent.Prompts);
+        Assert.Equal(newChat ? null : ChatId, agent.Called("session/resume")?.Str("sessionId"));
+        Assert.Equal(newChat, agent.Called("session/new") != null);
+        // Closing LiveAI would end it.
+        Assert.True(tasks.OwnsRunningTask);
+        agent.Says("1", "I will ", "look.");
+        agent.Works();
+        agent.Says("2", "All tests ", "pass.");
+        agent.Says("3", "Nothing else.");
         Assert.Null(tasks.NextReport()); // Still running.
-        Assert.False(tasks.OwnsRunningTask);
-        Step(id, 12, 15, 3, Field(20, Field(1, "All tests pass.")));
-        // The user goes on in Antigravity before LiveAI looks.
-        Step(id, 13, 14, 3, Field(19, Field(2, "Thanks")));
-        Step(id, 14, 15, 3, Field(20, Field(1, "You're welcome")));
-        Status(id, "IDLE");
+        agent.End();
         var report = await ReportAsync(tasks);
-        Assert.Contains("\"result\": \"All tests pass.\"", report.Text);
+        Assert.Contains("\"result\": \"All tests pass.\\n\\nNothing else.\"", report.Text);
         Assert.Contains("\"completed\"", report.Text);
+        Assert.True(agent.Disposed);
+        Assert.False(tasks.OwnsRunningTask);
     }
 
     [Fact]
     public async Task ABusyChatGetsTheTaskAfterItsTurn()
     {
-        RunSidecar();
         Status(ChatId, "RUNNING");
         await using var tasks = Tasks();
         var busy = await Call(tasks, "send_task", new { chat = ChatId, message = "Fix it", when = "now" });
         Assert.True(busy.Error);
-        Assert.Contains("\"can_steer\":true", busy.Text);
+        Assert.Contains("\"can_steer\":false", busy.Text); // Only the program that runs the turn could add to it.
         Assert.Contains("starts after that", (await Call(tasks, "send_task", new { chat = ChatId, message = "Fix it", when = "queue" })).Text);
         await Task.Delay(150);
-        Assert.Equal(0, Jobs);
+        Assert.Equal(0, Started);
         Status(ChatId, "IDLE");
-        await Until(() => Jobs == 1);
+        await AgentAsync();
     }
 
     [Fact]
-    public async Task ACommandLeftInTheBackgroundDoesNotHoldUpATaskThatStartsNow()
+    public async Task TwoTasksForOneChatRunOneAfterTheOther()
     {
-        RunSidecar();
-        Background(true);
         await using var tasks = Tasks();
-        Assert.Contains("\"delivery\":\"active\"", (await Call(tasks, "send_task", new { chat = ChatId, message = "Start the server", when = "now" })).Text);
-        Assert.Equal(1, Jobs);
-    }
-
-    [Fact]
-    public async Task ACommandLeftInTheBackgroundHoldsUpNeitherTheTaskNorItsReport()
-    {
-        RunSidecar();
-        Background(true);
-        await using var tasks = Tasks();
-        Assert.False((await Call(tasks, "send_task", new { chat = ChatId, message = "Start the server", when = "queue" })).Error);
-        Assert.Equal(0, Jobs); // It may still lead to another answer.
-        await Until(() => Jobs == 1);
-        Step(ChatId, 11, 132, 2, []);
-        Says(12, "The server runs.");
-        Status(ChatId, "IDLE");
-        await Task.Delay(200);
-        Assert.Null(tasks.NextReport());
-        var report = await ReportAsync(tasks);
-        Assert.Contains("The server runs.", report.Text);
-        Assert.Contains("still running in the background", report.Text);
-        Assert.Contains("\"completed\"", report.Text);
-        Assert.Equal(1, Jobs);
-    }
-
-    [Fact]
-    public async Task AnAnswerThatFollowsBackgroundWorkIsTheOneReported()
-    {
-        RunSidecar();
-        await using var tasks = Tasks();
-        await Call(tasks, "send_task", new { chat = ChatId, message = "Run the tests" });
-        await Until(() => Jobs == 1);
-        Step(ChatId, 11, 132, 2, []);
-        Says(12, "I started the tests.");
-        Background(true);
-        Status(ChatId, "IDLE");
-        await Task.Delay(200);
-        Status(ChatId, "RUNNING");
-        // Longer than the wait, which starts again once the agent stops.
-        await Task.Delay(800);
-        Assert.Null(tasks.NextReport());
-        Step(ChatId, 11, 132, 3, []);
-        Says(13, "12 passed.");
-        Background(false);
-        Status(ChatId, "IDLE");
-        var report = await ReportAsync(tasks);
-        Assert.Contains("\"result\": \"12 passed.\"", report.Text);
+        await Call(tasks, "send_task", new { chat = ChatId, message = "One" });
+        var first = await AgentAsync();
+        first.Says("1", "First.");
+        Assert.False((await Call(tasks, "send_task", new { chat = ChatId, message = "Two", when = "queue" })).Error);
+        await Task.Delay(150);
+        Assert.Equal(1, Started);
+        first.End();
+        Assert.Equal(["Two"], (await AgentAsync(2)).Prompts);
+        Assert.True(first.Disposed);
     }
 
     [Fact]
@@ -380,104 +373,172 @@ public sealed class AntigravityTests : IDisposable
         Assert.Equal(AntigravityTasks.Waits, (await Read(tasks, follow: false)).Prop("latest_turn").Str("needs_user"));
     }
 
-    [Fact]
-    public async Task ARunningTaskTakesAMessage()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ARunningTaskTakesAMessage(bool usage)
     {
-        RunSidecar();
+        _setup = agent => agent.TellsUsage = usage;
         await using var tasks = Tasks();
         var id = (await Call(tasks, "send_task", new { chat = ChatId, message = "Fix it" })).Text.Split(' ')[1];
-        await Until(() => Jobs == 1);
-        Status(ChatId, "RUNNING");
+        var agent = await AgentAsync();
+        agent.Says("1", "Fixing the button.");
         var steered = await Call(tasks, "steer_task", new { id, message = "Keep the button" });
         Assert.False(steered.Error, steered.Text);
         Assert.Contains("\"message_delivery\":\"active\"", steered.Text);
-        Assert.Equal(["send-message", "--as-user", ChatId, "Keep the button"], _jobs[1].Items("args").Select(a => a.GetString()!));
-        Status(ChatId, "IDLE");
+        Assert.Equal(["Fix it", "Keep the button"], agent.Prompts);
+        Assert.Null(tasks.NextReport()); // The first request has its answer, but the turn goes on.
+        agent.Works();
+        agent.Says("2", "Kept it.");
+        agent.End();
+        Assert.Contains("\"result\": \"Kept it.\"", (await ReportAsync(tasks)).Text);
         Assert.True((await Call(tasks, "steer_task", new { id, message = "Too late" })).Error);
-        Assert.Equal(2, Jobs);
+        Assert.Equal(1, Started);
     }
 
     [Fact]
-    public async Task AnAcceptedMessageThatDoesNotShowUpIsNotCalledDelivered()
+    public async Task AMessageWithoutAReceiptIsNotCalledDeliveredAndNotSentTwice()
     {
-        RunSidecar();
+        _setup = agent => agent.Silent = true;
         await using var tasks = Tasks();
         var id = (await Call(tasks, "send_task", new { chat = ChatId, message = "Fix it" })).Text.Split(' ')[1];
-        _loses = true;
-        var steered = await Call(tasks, "steer_task", new { id, message = "Keep the button" });
-        Assert.Contains("\"message_delivery\":\"queued\"", steered.Text);
-        Assert.Contains("has not read it yet", steered.Text);
+        var agent = await AgentAsync();
+        agent.Says("1", "On it.");
+        Assert.DoesNotContain("\"message_delivery\":\"active\"", (await Call(tasks, "steer_task", new { id, message = "Keep the button" })).Text);
         await Call(tasks, "steer_task", new { id, message = "Keep the button" });
-        Assert.Equal(2, Jobs);
+        Assert.Equal(["Fix it", "Keep the button"], agent.Prompts);
     }
 
     [Fact]
-    public async Task ATaskIsFollowedAgainAfterARestart()
+    public async Task StoppingEndsTheTurnAndItsProcess()
     {
-        RunSidecar();
+        await using var tasks = Tasks();
+        var id = (await Call(tasks, "send_task", new { chat = ChatId, message = "Fix it" })).Text.Split(' ')[1];
+        var agent = await AgentAsync();
+        agent.Says("1", "On it.");
+        Assert.Contains("Stopped it.", (await Call(tasks, "stop_task", new { id })).Text);
+        Assert.Null(tasks.NextReport());
+        Assert.Equal(ChatId, agent.Called("session/cancel")!.Value.Str("sessionId"));
+        Assert.True(agent.Disposed);
+    }
+
+    [Theory]
+    [InlineData(true)]  // The turn had ended by itself.
+    [InlineData(false)]
+    public async Task AfterARestartTheSavedAnswerCountsAndNothingIsSentAgain(bool answered)
+    {
         await using (var before = Tasks())
         {
             await Call(before, "send_task", new { chat = ChatId, message = "Fix it" });
-            await Until(() => Jobs == 1);
+            (await AgentAsync()).Says("1", "On it.");
             await Task.Delay(100);
         }
-        Step(ChatId, 11, 15, 3, Field(20, Field(1, "Fixed meanwhile")));
-        Status(ChatId, "IDLE");
+        Assert.True(_agents[0].Disposed);
+        Asks(4, "Fix it");
+        if (answered) Says(5, "Fixed meanwhile");
+        else Step(ChatId, 5, 132, 6, []);
         await using var after = Tasks();
         after.Start();
         var report = await ReportAsync(after);
-        Assert.Contains("Fixed meanwhile", report.Text);
+        Assert.Contains(answered ? "Fixed meanwhile" : AgentTasks.ClosedEarly, report.Text);
         Assert.Contains("\"task\": \"Fix it\"", report.Text);
-        Assert.Equal(1, Jobs);
+        Assert.Equal(1, Started);
     }
 
     [Fact]
     public async Task ReportsWhatWentWrong()
     {
         await using var tasks = Tasks();
-        // No sidecar runs. The request is taken back, so it cannot be sent later.
-        var failure = await FailureAsync(tasks, await Call(tasks, "send_task", new { chat = ChatId, message = "Fix it" }));
-        Assert.Contains(AntigravityBridge.NoAnswer, failure);
-        Assert.Empty(Directory.GetFiles(Path.Combine(_config, "sidecars", "liveai", "jobs")));
-        if (tasks.NextReport() is { } report) tasks.Reported(report.Id);
+        // It ends before any sign of the message, so nobody knows.
+        await Call(tasks, "send_task", new { chat = ChatId, message = "Fix it" });
+        (await AgentAsync()).Crash();
+        var report = await ReportAsync(tasks);
+        Assert.Contains(AntigravityTasks.Unsure, report.Text);
+        tasks.Reported(report.Id);
 
-        RunSidecar();
         await Call(tasks, "send_task", new { chat = ChatId, message = "Again" });
-        await Until(() => Jobs == 1);
-        var needs = "";
-        tasks.NeedsUser += (_, note) => needs = note;
-        Step(ChatId, 11, 132, 9, []);
-        await Until(() => needs == AntigravityTasks.Waits);
-        _open = false;
-        Assert.Contains(AntigravityTasks.Closed, (await ReportAsync(tasks)).Text);
-        Assert.NotNull(new AntigravityTasks(Store, new AntigravityBridge(_config)).CannotStart(_state));
+        var second = await AgentAsync(2);
+        second.Says("1", "Halfway");
+        second.Crash();
+        report = await ReportAsync(tasks);
+        Assert.Contains(AntigravityCli.Ended, report.Text);
+        Assert.Contains("Halfway", report.Text);
+        tasks.Reported(report.Id);
+
+        // A rule of the user still asks. The result says so.
+        await Call(tasks, "send_task", new { chat = ChatId, message = "Once more" });
+        var third = await AgentAsync(3);
+        third.Denies("execute");
+        third.Says("1", "I could not run it.");
+        third.End();
+        report = await ReportAsync(tasks);
+        Assert.Contains("did not run 1 action(s)", report.Text);
+        Assert.Contains("I could not run it.", report.Text);
     }
 
     [Fact]
-    public async Task TheSwitchKeepsTheUsersOtherSettings()
+    public async Task TheInstallationIsATopicOnlyWhenAntigravityWasChosen()
+    {
+        _installed = false;
+        await using var tasks = Tasks();
+        // The project's latest chat is one of Antigravity.
+        var sent = await Call(tasks, "send_task", new { project = _folder, message = "Go" });
+        Assert.DoesNotContain("agy", sent.Text);
+        if (!sent.Error) tasks.Reported((await ReportAsync(tasks)).Id);
+        var chosen = await Call(tasks, "send_task", new { project = _folder, app = "antigravity", message = "Go" });
+        Assert.Contains(AntigravityCli.Missing, await FailureAsync(tasks, chosen));
+        Assert.Contains(AntigravityCli.Missing, await FailureAsync(tasks, await Call(tasks, "send_task", new { chat = ChatId, message = "Go" })));
+        Assert.Equal(0, Started);
+    }
+
+    [Fact]
+    public async Task AChatOfTheAppCanBeReadButNotContinued()
+    {
+        AddAppChat();
+        await using var tasks = Tasks();
+        var chats = JsonSerializer.Deserialize<JsonElement>((await Call(tasks, "find_chats", new { })).Text).Items("latest_chats").ToList();
+        Assert.Equal((2, true, false), (chats.Count, chats.Single(c => c.Str("id") == AppChat).Bool("read_only"), chats.Single(c => c.Str("id") == ChatId).Bool("read_only")));
+        var read = JsonSerializer.Deserialize<JsonElement>((await Call(tasks, "read_chat", new { chat = AppChat })).Text);
+        Assert.Equal(["Old question", "Old answer"], read.Items("messages").Select(m => m.Str("text")));
+        var sent = await Call(tasks, "send_task", new { chat = AppChat, message = "Go on" });
+        Assert.Equal((true, true), (sent.Error, sent.Text.Contains(AntigravityTasks.OfApp)));
+        Assert.Equal(0, Started);
+    }
+
+    [Theory]
+    [InlineData("""{"options":[{"optionId":"a","kind":"allow_once"},{"optionId":"r","kind":"reject_once"}]}""", """{"outcome":{"outcome":"selected","optionId":"r"}}""")]
+    [InlineData("""{"options":[{"optionId":"a","kind":"allow_always"}]}""", """{"outcome":{"outcome":"cancelled"}}""")]
+    public void NothingIsApprovedInTheUsersPlace(string request, string answer) =>
+        Assert.Equal(answer, JsonSerializer.Serialize(AntigravityCli.Rejection(JsonSerializer.Deserialize<JsonElement>(request))));
+
+    [Fact]
+    public void OnlyItsOwnProcessWorksWithoutApprovals()
+    {
+        Assert.Equal(["acp", "--dangerously-skip-permissions"], AntigravityCli.Command(@"C:\x\agy.exe", _folder).ArgumentList);
+        Assert.Null(AntigravityCli.Find("relative;" + _folder, _folder));
+        var bin = Directory.CreateDirectory(Path.Combine(_folder, "agy", "bin")).FullName;
+        File.WriteAllText(Path.Combine(bin, "agy.exe"), "");
+        Assert.Equal(Path.Combine(bin, "agy.exe"), AntigravityCli.Find("", _folder));
+    }
+
+    /// <summary>Earlier versions of LiveAI turned on a sidecar in the app.</summary>
+    [Fact]
+    public void TheOldSidecarIsTurnedOffAndTheUsersSettingsStay()
     {
         var file = Path.Combine(_config, "config.json");
         var original = File.ReadAllText(file);
-        // One that never turned it on leaves it alone.
-        await new AntigravityBridge(_config).SwitchAsync(false);
+        AntigravityTasks.TurnOffSidecar(_gemini);
         Assert.Equal(original, File.ReadAllText(file));
-        var bridge = new AntigravityBridge(_config);
-        await bridge.SwitchAsync(true);
+        File.WriteAllText(file, original.Replace("\"sidecars\":{", "\"sidecars\":{\"liveai\":{\"enabled\":true},\"other\":{\"enabled\":true},"));
+        AntigravityTasks.TurnOffSidecar(_gemini);
         var settings = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(file));
-        Assert.True(settings.Prop("sidecars").Prop("liveai").Bool("enabled"));
-        Assert.False(settings.Prop("sidecars").Prop("theirs").Bool("enabled"));
+        var sidecars = settings.Prop("sidecars");
+        Assert.Equal((false, true, false), (sidecars.Prop("liveai").Bool("enabled"), sidecars.Prop("other").Bool("enabled"), sidecars.Prop("theirs").Bool("enabled")));
         Assert.Equal("“中文”", settings.Prop("userSettings").Str("name"));
         Assert.True(settings.Prop("plugins").Prop("swarm").Bool("enabled"));
-        var sidecar = Path.Combine(_config, "sidecars", "liveai");
-        Assert.Contains("agentapi", File.ReadAllText(Path.Combine(sidecar, "bridge.ps1")));
-        Assert.Equal("bridge.ps1", JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(Path.Combine(sidecar, "sidecar.json"))).Items("args").Last().GetString());
-        // Neither does a copy with separate settings that found it on.
-        var copy = new AntigravityBridge(_config, owns: false);
-        await copy.SwitchAsync(true);
-        await copy.SwitchAsync(false);
-        Assert.True(JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(file)).Prop("sidecars").Prop("liveai").Bool("enabled"));
-        await bridge.SwitchAsync(false);
-        Assert.False(JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(file)).Prop("sidecars").Prop("liveai").Bool("enabled"));
+        File.WriteAllText(file, "no json");
+        AntigravityTasks.TurnOffSidecar(_gemini);
+        Assert.Equal("no json", File.ReadAllText(file));
     }
 
     // Following a turn that LiveAI did not start
@@ -517,8 +578,7 @@ public sealed class AntigravityTests : IDisposable
         var next = await Read(tasks);
         Assert.Equal((false, "Now deploy"), (next.Bool("already_tracked"), next.Str("task")));
         Assert.Contains("goes on", (await Call(tasks, "stop_task", new { id = next.Str("id") })).Text);
-        // Nothing was ever sent.
-        Assert.False(Directory.Exists(Path.Combine(_config, "sidecars", "liveai")));
+        Assert.Equal(0, Started); // Nothing was ever sent.
     }
 
     [Theory]

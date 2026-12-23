@@ -1,26 +1,19 @@
 using LiveAI.Core.Chat;
-using LiveAI.Platform.Windows;
 
 namespace LiveAI.App.Tests;
 
-/// <summary>Opt-in: set LIVEAI_TEST_REVIEW=1. Runs a harmless command that needs approval in three new chats, which are archived afterwards.</summary>
+/// <summary>Opt-in: set LIVEAI_TEST_REVIEW=1. Runs a harmless command that needs the network in a new chat, which is archived afterwards.</summary>
 public class ReviewCheck(Xunit.Abstractions.ITestOutputHelper log)
 {
     [SkippableFact]
-    public Task CommandsFollowTheApprovalSetting()
+    public async Task TheMainChatRunsCommandsWithoutAsking()
     {
         Skip.If(Environment.GetEnvironmentVariable("LIVEAI_TEST_REVIEW") != "1");
-        return Task.WhenAll(CheckAsync("review"), CheckAsync("ask"), CheckAsync("all"));
-    }
-
-    private async Task CheckAsync(string mode)
-    {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(75));
         var threadId = "";
         try
         {
-            // The draft starts with the opposite, so this also covers a change of the setting.
-            await using (var chat = new CodexAppServerBackend(new WindowsDesktop().FindBundledCodex) { EnablePresentation = true, OpeningPrompt = "Reply concisely.", Approvals = mode == "ask" ? "review" : "ask" })
+            await using (var chat = new CodexAppServerBackend { EnablePresentation = true, OpeningPrompt = "Reply concisely." })
             {
                 var opened = new TaskCompletionSource<ChatSession>(TaskCreationOptions.RunContinuationsAsynchronously);
                 var done = new TaskCompletionSource<(bool, string)>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -33,29 +26,25 @@ public class ReviewCheck(Xunit.Abstractions.ITestOutputHelper log)
                 chat.ResponseFinished += (success, message) => done.TrySetResult((success, message));
                 chat.Start();
                 var session = await opened.Task.WaitAsync(timeout.Token);
-                chat.Approvals = mode;
-                // With full access there is nothing to request. The sandbox would block the network.
-                chat.RequestSend(new ChatRequest(session.Id, mode == "all"
-                    ? "LiveAI approval check. Run this exact PowerShell command once: curl.exe -s -o NUL -w \"HTTP%{http_code}\" https://example.com. Then reply with only its output."
-                    : "LiveAI approval check. Run this exact PowerShell command once with escalated permissions (outside the sandbox), justification \"read-only check of the tool version\": git --version. "
-                    + "Then reply with only its output, or only the word DENIED if the request was refused. Do not try another way.", []));
+                // The sandbox would block the network.
+                chat.RequestSend(new ChatRequest(session.Id,
+                    "LiveAI approval check. Run this exact PowerShell command once: curl.exe -s -o NUL -w \"HTTP%{http_code}\" https://example.com; & $env:SystemRoot\\System32\\whoami.exe /groups | Select-String 'S-1-16-'. Then reply with only its output.", []));
                 var (success, error) = await done.Task.WaitAsync(timeout.Token);
-                log.WriteLine($"on={mode} success={success} error={error} reply={reply}");
+                log.WriteLine($"success={success} error={error} reply={reply}");
                 Assert.True(success, error);
-                Assert.Contains(mode switch { "all" => "HTTP200", "review" => "git version", _ => "DENIED" }, reply);
+                Assert.Contains("HTTP200", reply);
+                Assert.Contains("S-1-16-8192", reply);
             }
-            // What any other app, such as Codex Desktop, gets when it opens the chat.
-            await using var other = await CodexAppServer.StartAsync(timeout.Token, new WindowsDesktop().FindBundledCodex());
-            var opened2 = await other.CallAsync("thread/resume", new { threadId, excludeTurns = true }, timeout.Token);
-            log.WriteLine($"on={mode} saved={opened2.Str("approvalsReviewer")} {opened2.Str("approvalPolicy")} {opened2.Prop("sandbox").Str("type")}");
-            if (mode == "all") Assert.Equal(("never", "dangerFullAccess"), (opened2.Str("approvalPolicy"), opened2.Prop("sandbox").Str("type")));
-            else Assert.Equal(mode == "review" ? "auto_review" : "user", opened2.Str("approvalsReviewer"));
+            // The chat keeps it.
+            await using var other = await CodexAppServer.StartAsync(timeout.Token);
+            var again = await other.CallAsync("thread/resume", new { threadId, excludeTurns = true }, timeout.Token);
+            Assert.Equal(("never", "dangerFullAccess"), (again.Str("approvalPolicy"), again.Prop("sandbox").Str("type")));
         }
         finally
         {
             if (threadId.Length > 0)
             {
-                await using var server = await CodexAppServer.StartAsync(CancellationToken.None, new WindowsDesktop().FindBundledCodex());
+                await using var server = await CodexAppServer.StartAsync(CancellationToken.None);
                 await server.CallAsync("thread/archive", new { threadId }, CancellationToken.None);
                 log.WriteLine($"Archived {threadId}");
             }

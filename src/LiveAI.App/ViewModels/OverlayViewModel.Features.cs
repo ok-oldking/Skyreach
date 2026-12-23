@@ -35,11 +35,11 @@ public sealed partial class OverlayViewModel
             };
         if (chat is ISteeringChat steering) steering.AnswerRestarted += () => Post(NextReply);
         if (chat is ICodexVoiceChat voice)
-            voice.DesktopReplyReady += target => Post(() =>
+            voice.NativeReplyReady += reply => Post(() =>
             {
                 if (!_readCodexReply || _stopping || _host.PlayingBackend != "codex") return;
                 // Keep Stop available while Codex is fetching the audio.
-                if (_host.Voice.ReadCodexReply(target)) return;
+                if (_host.Voice.ReadCodexReply(reply)) return;
                 ReadingProgress = 0;
                 IsReading = true;
             });
