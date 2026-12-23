@@ -372,6 +372,11 @@ The arrow or **Esc** goes back to the list, and a new question goes back to the 
 Once a finished task is no longer in the list, its card in the conversation still opens the result, also after a restart. A very long result is then cut; the
 rest is in the chat itself.
 
+**Interrupted work.** When a task failed or was stopped, for example because LiveAI was closed, say “go on with it”. The list then keeps one entry for the work, under
+its first name and marked “continued”. Open it to read **Before the interruption**: what was asked, how far the chat got and why it ended. This also works after LiveAI was
+restarted, for a week. The agent in LiveAI's chat says that a message continues a task. LiveAI checks that this task was interrupted and belongs to the same chat, and
+never guesses, so another request to the same chat gets its own entry. For this, LiveAI saves the request and the progress of the last 20 interrupted tasks on this PC.
+
 **What comes next.** Ask for a follow-up in advance, such as “review it when the fix is done”. LiveAI sends it once, when the first task completes,
 and drops it if that task fails or is stopped. The list shows it and can cancel it. A result alone never starts new work.
 

@@ -128,12 +128,12 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
         async Task<RelayResult> IOtherRelay.StartAsync(string folder, string title, string task, string message, CancellationToken token)
         {
             var id = Guid.NewGuid().ToString();
-            Placed?.Invoke(id, "");
+            Placed?.Invoke(id, From + "0");
             return await StartAsync(id, folder, title, message, token);
         }
 
         async Task<RelayResult> IOtherRelay.RejoinAsync(OtherChat chat, string task, string place, bool ranHere, CancellationToken token) =>
-            await owner.GetAsync(chat.Id, token) is { } session ? await RejoinAsync(session, task, ranHere, token) : new(false, AgentTasks.Gone, "");
+            await owner.GetAsync(chat.Id, token) is { } session ? await RejoinAsync(session, task, place, ranHere, token) : new(false, AgentTasks.Gone, "");
 
         async Task<RelayResult> IOtherRelay.FollowAsync(OtherChat chat, string place, CancellationToken token) =>
             await owner.GetAsync(chat.Id, token) is not { } session ? new(false, AgentTasks.Gone, "") : await TrackAsync(async stop =>
@@ -142,6 +142,8 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
                 return (await Task.Run(reader.Read, stop)).Arrived ? await FollowAsync(session, reader, stop) : new(false, AgentTasks.TurnGone, "");
             }, token);
 
+        /// <summary>Marks a place that is a position in the transcript.</summary>
+        private const string From = "@";
         private readonly CancellationTokenSource _disposed = new();
         private Task _running = Task.CompletedTask;
 
@@ -193,7 +195,12 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
                         await Task.Delay(Poll, token);
                         continue;
                     }
-                    if (free) return await WorkAsync(session.Id, session.Project.Id, message, null, token);
+                    if (free)
+                    {
+                        // The message has no mark then, so its place in the transcript tells what was asked after a restart.
+                        Placed?.Invoke(session.Id, From + new FileInfo(session.File).Length);
+                        return await WorkAsync(session.Id, session.Project.Id, message, null, token);
+                    }
                     if (Run != null) Used?.Invoke(await Task.Run(() => ClaudeSessions.LastUse(session, token), token) with { Kept = KeepsModel });
                     Delivered?.Invoke(Delivery.Sending);
                     var from = new FileInfo(session.File).Length;
@@ -339,9 +346,16 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
         }
 
         /// <summary>Find a task sent before LiveAI was restarted and wait for its answer.</summary>
-        public Task<RelayResult> RejoinAsync(ClaudeSession session, string task, bool ranHere, CancellationToken token) => TrackAsync(async stop =>
+        public Task<RelayResult> RejoinAsync(ClaudeSession session, string task, string place, bool ranHere, CancellationToken token) => TrackAsync(async stop =>
         {
-            if (ranHere) return new(true, AgentTasks.ClosedEarly, "");
+            if (ranHere)
+            {
+                if (!place.StartsWith(From, StringComparison.Ordinal) || !long.TryParse(place[From.Length..], out var from)) return new(true, AgentTasks.ClosedEarly, "");
+                var interrupted = ClaudeFollower.After(session, from);
+                var asked = (await Task.Run(interrupted.Read, stop)).Message;
+                _seen = interrupted.Written;
+                return new(true, AgentTasks.ClosedEarly, "", asked);
+            }
             var reader = new ClaudeFollower(session, Marker(task), 0);
             return (await Task.Run(reader.Read, stop)).Arrived ? await FollowAsync(session, reader, stop) : new(false, "LiveAI was closed first.", "");
         }, token);
@@ -375,6 +389,7 @@ internal sealed class ClaudeFollower
     private readonly LineReader _file;
     private readonly string _marker, _place;
     private readonly bool _latest;
+    private bool _first;
     private Progress _now = Nothing, _before = Nothing;
     private bool _delivered;
     private string _written = "";
@@ -387,6 +402,8 @@ internal sealed class ClaudeFollower
     public ClaudeFollower(ClaudeSession session, string marker, long position) : this(session, marker, "", false, position) { }
     /// <summary>The turn that starts with this row.</summary>
     public static ClaudeFollower Turn(ClaudeSession session, string place) => new(session, "", place, false, 0);
+    /// <summary>The first turn after this position.</summary>
+    public static ClaudeFollower After(ClaudeSession session, long position) => new(session, "", "", false, position) { _first = true };
     /// <summary>Whatever turn is the last one.</summary>
     public static ClaudeFollower Latest(ClaudeSession session) => new(session, "", "", true, 0);
 
@@ -403,7 +420,7 @@ internal sealed class ClaudeFollower
     {
         if (_now.Over) return;
         var ours = _marker.Length > 0 && line.Contains(_marker, StringComparison.Ordinal);
-        if (!ours && !_delivered && !_latest && (_place.Length == 0 || !line.Contains(_place, StringComparison.Ordinal))) return;
+        if (!ours && !_delivered && !_latest && !_first && (_place.Length == 0 || !line.Contains(_place, StringComparison.Ordinal))) return;
         JsonElement row;
         try { row = JsonSerializer.Deserialize<JsonElement>(line); }
         catch (JsonException) { return; }
@@ -457,11 +474,11 @@ internal sealed class ClaudeFollower
         var place = row.Str("uuid");
         if (!_delivered)
         {
-            if (!asks || place.Length == 0 || !_latest && place != _place) return;
+            if (!asks || place.Length == 0 || !_latest && !_first && place != _place) return;
             (_delivered, _now) = (true, new(true, false, false, false, "", message, Place: place, Sent: _now.Sent));
         }
         else if (!asks) _now = _now with { Ended = false };
-        else if (!_now.Ended && !_now.Interrupted) _now = _now with { Message = _marker.Length > 0 ? _now.Message : message };
+        else if (!_now.Ended && !_now.Interrupted) _now = _now with { Message = _marker.Length > 0 || _first ? _now.Message : message };
         else if (_latest)
         {
             var sent = ClaudeTasks.MarkedTask(row.Prop("origin").Str("body"));

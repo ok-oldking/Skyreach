@@ -183,6 +183,31 @@ public partial class CompanionOverlayTests
     });
 
     [Fact]
+    public Task AContinuedTaskKeepsItsLineAndShowsWhatCameBefore() => Run(async (_, vm, _) =>
+    {
+        await Task.CompletedTask;
+        AgentTaskAttempt before = new("Fix the page", "Half **done**.", "LiveAI was closed before this task finished. Its chat shows how far it got.");
+        vm.ReadTask = id => id == "a" ? new("Fix the page", "Half **done**.", true, false) : new("Go on", "", false, false) { Earlier = [before] };
+        vm.ShowTaskList([Task_("a", AgentTaskStage.Failed, ended: true), Task_("x", AgentTaskStage.Failed, ended: true)], Now);
+        var line = vm.Tasks[0];
+        vm.ShowTaskCommand.Execute(line);
+        Assert.Empty(vm.TaskEarlier);
+        vm.ShowTaskList([Task_("b", AgentTaskStage.Working) with { Continues = ["a"] }, Task_("x", AgentTaskStage.Failed, ended: true)], Now);
+        Assert.Equal((2, "b"), (vm.Tasks.Count, line.Id));
+        Assert.Same(line, vm.Tasks[0]);
+        Assert.Same(line, vm.OpenTask);
+        Assert.StartsWith("In progress · continued · ", line.State);
+        Assert.Equal("Go on", vm.TaskRequest);
+        var earlier = Assert.Single(vm.TaskEarlier);
+        Assert.Equal(("Before the interruption", "Fix the page", "Half done."), (earlier.Title, earlier.Request, earlier.Text));
+        Assert.NotEmpty(earlier.Problem);
+        // Refreshing does not build it again, so an opened part stays open.
+        var shown = vm.TaskEarlier;
+        vm.RefreshOpenTask();
+        Assert.Same(shown, vm.TaskEarlier);
+    });
+
+    [Fact]
     public Task AnErrorAfterAnAnswerDoesNotLookLikeAFailedAnswer() => Run((_, vm, _) => InChinese(async () =>
     {
         await Task.CompletedTask;

@@ -660,6 +660,73 @@ public sealed class ClaudeTasksTests : IDisposable
         Assert.Single(_delivered);
     }
 
+    /// <summary>LiveAI is closed during a task, restarted, restarted again, and only then the user wants the work to go on.</summary>
+    [Fact]
+    public async Task InterruptedWorkStaysOneEntryAcrossRestarts()
+    {
+        void Asks(string text) => Write(new { type = "user", uuid = Guid.NewGuid().ToString(), sessionId = ChatId, message = new { role = "user", content = text } });
+        var history = Path.Combine(_state, "interrupted-tasks.json");
+        string first, second;
+        await using (var tasks = Tasks())
+        {
+            first = (await Call(tasks, "send_task", new { chat = ChatId, message = "Fix it", summary = "修复登录页" })).Text.Split(' ')[1];
+            await Until(() => _runs.Count == 1);
+            Asks("Fix it");
+            Says("Half done.", "tool_use");
+        }
+        await using (var tasks = Tasks())
+        {
+            tasks.Start();
+            var report = await ReportAsync(tasks);
+            Assert.Contains(AgentTasks.ClosedEarly, report.Text);
+            Assert.Contains($"continues \"{first}\"", report.Text);
+            Assert.Equal(new AgentTaskContent("Fix it", "Half done.", true, false), tasks.Read(first));
+            tasks.Reported(first);
+        }
+        await using (var tasks = Tasks())
+        {
+            tasks.Start();
+            // It was reported, so it does not come back by itself.
+            Assert.Empty(tasks.Snapshot());
+            Assert.False(tasks.HasOpenTasks);
+            second = (await Call(tasks, "send_task", new { chat = ChatId, message = "Go on", summary = "继续", continues = first })).Text.Split(' ')[1];
+            await Until(() => _runs.Count == 2);
+            Asks("Go on");
+            Says("The rest.", "tool_use");
+            CheckMerged(tasks);
+        }
+        // The second one was interrupted as well, and its result is still missing.
+        await using (var tasks = Tasks())
+        {
+            tasks.Start();
+            tasks.Reported((await ReportAsync(tasks)).Id);
+            CheckMerged(tasks);
+            // The agent may name the first one again.
+            var third = (await Call(tasks, "send_task", new { chat = ChatId, message = "And now?", summary = "再继续", continues = first })).Text.Split(' ')[1];
+            await Until(() => _runs.Count == 3);
+            Assert.Equal((third, "修复登录页"), (tasks.Snapshot().Single().Id, tasks.Snapshot().Single().Summary));
+            Assert.Equal([first, second], tasks.Snapshot().Single().Continues.Reverse());
+            Assert.Equal([("Fix it", "Half done."), ("Go on", "The rest.")], tasks.Read(third)!.Earlier.Select(e => (e.Request, e.Text)));
+            _answer.SetResult("All done.");
+            var report = await ReportAsync(tasks);
+            Assert.Contains("修复登录页", AgentReport.Visible(report.Text));
+            Assert.Contains("Half done.", File.ReadAllText(history));
+            tasks.Reported(report.Id);
+            // Completed work has nothing left to continue.
+            Assert.Equal("[]", File.ReadAllText(history));
+            Assert.Contains("not interrupted", (await Call(tasks, "send_task", new { chat = ChatId, message = "More", continues = first })).Text);
+        }
+
+        void CheckMerged(AgentTasks tasks)
+        {
+            var shown = tasks.Snapshot().Single();
+            Assert.Equal((second, "修复登录页"), (shown.Id, shown.Summary));
+            Assert.Equal([first], shown.Continues);
+            var earlier = tasks.Read(second)!.Earlier.Single();
+            Assert.Equal(("Fix it", "Half done.", AgentTasks.ClosedEarly), (earlier.Request, earlier.Text, earlier.Problem));
+        }
+    }
+
     [Fact]
     public async Task AChatClosedDuringATaskIsReported()
     {

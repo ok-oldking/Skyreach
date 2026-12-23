@@ -397,6 +397,7 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityStore 
             if (!ranHere) return await FollowAsync(chat.Id, before, stop);
             // The process ended with LiveAI, but it may have been done before.
             var now = await Task.Run(() => Read(owner.StoreOf(chat.Id), s => s.Read(chat.Id, before)), stop);
+            _seen = now?.Written ?? "";
             return now is { Arrived: not null, Ended: true, Stopped: false, Answer.Length: > 0 } ? new(true, null, now.Answer, now.Message)
                 : new(true, AgentTasks.ClosedEarly, "", now?.Message ?? "");
         }, token);

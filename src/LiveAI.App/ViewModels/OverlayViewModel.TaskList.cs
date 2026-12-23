@@ -10,7 +10,8 @@ namespace LiveAI.App.ViewModels;
 /// <summary>One line of the task list. It is updated in place, so a button does not change under the mouse.</summary>
 public sealed partial class TaskItem(string id) : ObservableObject
 {
-    public string Id { get; } = id;
+    /// <summary>It changes when another task continues this one. The line stays the same.</summary>
+    public string Id { get; internal set; } = id;
     internal string App = "", ChatId = "";
     [ObservableProperty] private string _summary = "";
     /// <summary>The state, the app and project, and how long it takes.</summary>
@@ -67,9 +68,11 @@ public sealed partial class OverlayViewModel
         for (var i = 0; i < shown.Count; i++)
         {
             var at = i;
-            while (at < Tasks.Count && Tasks[at].Id != shown[i].Id) at++;
+            while (at < Tasks.Count && Tasks[at].Id != shown[i].Id && !shown[i].Continues.Contains(Tasks[at].Id)) at++;
             if (at == Tasks.Count) Tasks.Insert(i, new TaskItem(shown[i].Id));
             else if (at != i) Tasks.Move(at, i);
+            if (OpenTask == Tasks[i] && Tasks[i].Id != shown[i].Id) _reported = null;
+            Tasks[i].Id = shown[i].Id;
             Fill(Tasks[i], shown[i], now);
         }
         while (Tasks.Count > shown.Count) Tasks.RemoveAt(Tasks.Count - 1);
@@ -113,6 +116,7 @@ public sealed partial class OverlayViewModel
             AgentTaskStage.NoLongerFollowed => T("No longer followed"),
             _ => task.CanRetry ? T("Not delivered") : T("Failed")
         };
+        if (task.Continues.Count > 0) state += " · " + T("continued");
         var where = task.Project.Length > 0 ? $"{task.AppName} · {task.Project}" : task.AppName;
         item.State = $"{state} · {where} · {Elapsed((task.Ended ?? now) - task.Since)}";
         List<string> details = [];

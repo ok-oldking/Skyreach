@@ -6,6 +6,9 @@ using static LiveAI.Core.Localization.Localizer;
 
 namespace LiveAI.App.ViewModels;
 
+/// <summary>What was asked and done before a task was interrupted.</summary>
+public sealed record EarlierAttempt(string Title, string Request, string Problem, string TextLabel, string Text, string Html);
+
 /// <summary>One task in full: what was asked, what it has written so far, and its result. It is shown in place of the conversation.</summary>
 public sealed partial class OverlayViewModel
 {
@@ -20,6 +23,8 @@ public sealed partial class OverlayViewModel
     [ObservableProperty] private string _taskMarkdown = "";
     [ObservableProperty] private string _taskPlainText = "";
     [ObservableProperty] private string _taskHtml = "";
+    [ObservableProperty] private IReadOnlyList<EarlierAttempt> _taskEarlier = [];
+    private IReadOnlyList<AgentTaskAttempt> _earlier = [];
     public bool TaskIsRunning { get; private set; }
     /// <summary>True when this is another text, such as the result after the progress, and false when the same one goes on.</summary>
     public event Action<bool>? TaskTextChanged;
@@ -71,6 +76,16 @@ public sealed partial class OverlayViewModel
     {
         if (OpenTask is not { } task || ((ReadTask ?? _host.Agents.Read)(task.Id) ?? _reported) is not { } content) return;
         TaskRequest = content.Request;
+        if (!content.Earlier.SequenceEqual(_earlier))
+        {
+            _earlier = content.Earlier;
+            TaskEarlier = _earlier.Select((attempt, i) =>
+            {
+                var (_, text, html) = attempt.Formatted();
+                return new EarlierAttempt(_earlier.Count == 1 ? T("Before the interruption") : T("Before interruption {0}", i + 1), attempt.Request, UserErrors.Explain(attempt.Problem),
+                    text.Length > 0 ? T("Progress before it ended") : T("It ended without writing anything."), text, html);
+            }).ToList();
+        }
         // Someone who folds it to read the result does not get it back until they open a task again.
         if (opened) TaskRequestOpen = true;
         TaskTextLabel = content switch

@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using LiveAI.App.Views;
 using LiveAI.Core.Chat;
 using LiveAI.Core.Diagnostics;
@@ -199,6 +200,17 @@ public static class Snapshots
         vm.ReplyMaxHeight = 520;
         await Settle();
         save("done");
+        // The same task when it went on after an interruption.
+        vm.ReadTask = _ => new(chinese ? "请继续刚才中断的任务。" : "Please go on with the interrupted task.", result, true, true)
+        {
+            Earlier = [new(request, steps, "LiveAI was closed before this task finished. Its chat shows how far it got.")]
+        };
+        vm.ShowTaskList([new("2b", "codex", "Codex", "", "", "website", chinese ? "修复登录页报错" : "Fix the login page", AgentTaskStage.Completed, "", "", "", now.AddMinutes(-12), now, false, false, false, []) { Continues = ["2"] }], now);
+        await Settle();
+        foreach (var part in overlay.FindControl<Control>("TaskEarlier")!.GetVisualDescendants().OfType<Expander>()) part.IsExpanded = true;
+        vm.ReplyMaxHeight = 900;
+        await Settle();
+        save("continued");
         // The rest of the result, which needs scrolling.
         vm.ReplyMaxHeight = 1100;
         await Settle();

@@ -10,10 +10,12 @@ namespace LiveAI.Core.Chat;
 /// is already running there. Each task has its own process, so it goes on while LiveAI's chat does something else. The agent in LiveAI's chat
 /// decides what runs side by side, what waits and what is added to a running task. LiveAI only tells it what is possible and how far
 /// each message got. It never turns one choice into another. Only IDs, titles and short summaries are saved: after a restart the rest is
-/// read from the chat. The one exception is a task that waits for another one, because its message is nowhere else yet.
+/// read from the chat. The exceptions are a task that waits for another one, because its message is nowhere else yet, and a task that was
+/// interrupted: see <see cref="Interrupted"/>.
 /// </summary>
 public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
 {
+    private const int KeptInterrupted = 20;
     private const int MostRunning = 20, ShownChats = 40;
     internal const string ClosedEarly = "LiveAI was closed before this task finished. Its chat shows how far it got.";
     private const string UnknownProject = "Unknown project. Use a folder from find_chats.";
@@ -23,7 +25,13 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
     internal static TimeSpan Patience = TimeSpan.FromHours(12);
 
     internal sealed record Saved(string Id, string Chat, string ClientId, DateTime Created, bool RanHere, string App = Codex, bool Followed = false,
-        string Summary = "", string Title = "", string Folder = "", string? After = null, string? Message = null, List<SavedAddition>? Added = null, ModelRun? Run = null);
+        string Summary = "", string Title = "", string Folder = "", string? After = null, string? Message = null, List<SavedAddition>? Added = null, ModelRun? Run = null, string? Continues = null);
+    /// <summary>
+    /// A task that failed or was stopped, kept for a week so that a later one can continue it, also after a restart. It has the texts too, because
+    /// the chat goes on in the same place, and what came before the interruption could no longer be told apart there.
+    /// </summary>
+    internal sealed record Interrupted(string Id, string App, string Chat, DateTime Created, DateTime EndedAt, string Ended, string Problem, string Summary, string Title, string Folder,
+        string Message, string Written, string? Continues);
     internal sealed record SavedAddition(string Summary, Delivery State);
     internal const string Codex = "codex", Gone = "The chat no longer exists.", TurnGone = "This turn is no longer in the chat.",
         TooLong = "The task took too long.", AppClosed = "The app that ran this was closed before it finished.",
@@ -63,7 +71,13 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         /// <summary>The user took it off the list.</summary>
         public bool Dismissed;
         /// <summary>Never empty, so that the user always knows what a line is about.</summary>
-        public string Label => FirstText(Summary, ClaudeSessions.Preview(Message), Title, Path.GetFileName(Folder), Id);
+        public string Label => Earlier?.Label ?? FirstText(Summary, ClaudeSessions.Preview(Message), Title, Path.GetFileName(Folder), Id);
+        /// <summary>The interrupted task that this one goes on with, as the agent said. Both are one piece of work for the user.</summary>
+        public AgentTask? Earlier;
+        /// <summary>It ended before the last start and is only here so that another task can continue it.</summary>
+        public bool Past;
+        /// <summary>What the chat had written when a task ended without a result.</summary>
+        public string? Written;
         public volatile bool RanHere;
         /// <summary>The user's choice for this task, or null to leave the chat's model alone.</summary>
         public volatile ModelRun? Run;
@@ -95,7 +109,8 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
     private readonly IReadOnlyList<IOtherAgent> _others;
     /// <summary>See <see cref="CodexAppServerBackend.IsOpen"/>.</summary>
     internal Func<string, bool?>? IsOpen { get; init; }
-    private readonly string _path;
+    private readonly string _path, _interruptedPath;
+    private string? _savedInterrupted;
     private readonly ProjectSummaries _summaries;
     private readonly CancellationTokenSource _shutdown = new();
     private readonly Lock _gate = new();
@@ -123,6 +138,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         _others = others;
         _connect = connect;
         _path = Path.Combine(directory, "agent-tasks.json");
+        _interruptedPath = Path.Combine(directory, "interrupted-tasks.json");
         _summaries = new(Path.Combine(directory, "project-summaries.json"));
         _idle = new Timer(_ => _ = CloseIdleAsync());
     }
@@ -140,13 +156,25 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
     /// <summary>Go on waiting for the tasks from before LiveAI was closed.</summary>
     public void Start()
     {
-        var tasks = (SavedFile.Read<List<Saved>>(_path) ?? []).Where(s => DateTime.UtcNow - s.Created <= Forget)
+        var saved = (SavedFile.Read<List<Saved>>(_path) ?? []).Where(s => DateTime.UtcNow - s.Created <= Forget).ToList();
+        var interrupted = (SavedFile.Read<List<Interrupted>>(_interruptedPath) ?? []).Where(i => DateTime.UtcNow - i.EndedAt <= Forget && saved.All(s => s.Id != i.Id)).ToList();
+        var past = interrupted.Select(i => new AgentTask(i.App, i.Id, i.Chat, "", i.Created)
+        {
+            Summary = i.Summary, Title = i.Title, Folder = i.Folder, Message = i.Message, Written = i.Written, Problem = i.Problem, Ended = i.Ended, EndedAt = i.EndedAt,
+            Delivery = Delivery.Active, Reported = true, Past = true
+        }).ToList();
+        var tasks = saved
             .Select(s => new AgentTask(s.App, s.Id, s.Chat, s.ClientId, s.Created)
             {
                 RanHere = s.RanHere, Followed = s.Followed, Rejoined = true, Summary = s.Summary, Title = s.Title, Folder = s.Folder, After = s.After, Message = s.Message ?? "", Run = s.Run,
                 Delivery = s.After == null ? Delivery.Sending : Delivery.Queued
             }.With((s.Added ?? []).Select(a => new Addition("", a.Summary) { State = a.State }))).ToList();
-        lock (_gate) _tasks.AddRange(tasks);
+        lock (_gate)
+        {
+            _tasks.AddRange([.. past, .. tasks]);
+            foreach (var (id, first) in saved.Select(s => (s.Id, s.Continues)).Concat(interrupted.Select(i => (i.Id, i.Continues))))
+                if (first != null && first != id) _tasks.First(t => t.Id == id).Earlier = _tasks.FirstOrDefault(t => t.Id == first);
+        }
         // A task that waits is sent when the other one is completed. Without that one, nobody knows whether it ever was.
         List<AgentTask> lost;
         lock (_gate) lost = tasks.Where(t => t.After is { } first && _tasks.All(o => o.Id != first)).ToList();
@@ -230,7 +258,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                 AgentTools.Remember => await RememberAsync(Field("project"), Field("summary"), Field("language"), token),
                 AgentTools.Send or AgentTools.Create when !maySend => new("This message is a report, not a request from the user. Suggest the next task and let the user decide.", true),
                 AgentTools.Create => await CreateAsync(Field("name"), Field("parent"), token),
-                AgentTools.Send => await SendAsync(Field("app"), Field("chat"), Field("project"), Field("message"), Field("when"), Field("summary"), Field("after"), token),
+                AgentTools.Send => await SendAsync(Field("app"), Field("chat"), Field("project"), Field("message"), Field("when"), Field("summary"), Field("after"), Field("continues"), token),
                 AgentTools.Steer when !maySend => new("This message is a report, not a request from the user. Suggest the change and let the user decide.", true),
                 AgentTools.Steer => await SteerAsync(Field("id"), Field("message"), Field("summary"), token),
                 AgentTools.Status => Status(),
@@ -748,7 +776,32 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         return running.Count >= MostRunning ? new($"{MostRunning} tasks are running. Wait for one to finish or stop one.", true) : null;
     }
 
-    private async Task<ToolResult> SendAsync(string app, string chat, string project, string message, string when, string summary, string after, CancellationToken token)
+    /// <summary>
+    /// Nothing in a message shows whether it goes on with interrupted work or asks for something new, so only the agent can say it. This checks
+    /// what LiveAI does know. Call it inside the lock.
+    /// </summary>
+    private ToolResult? CannotContinue(string id, string chat, out AgentTask? earlier)
+    {
+        earlier = null;
+        if (id.Length == 0) return null;
+        if (_tasks.FirstOrDefault(t => t.Id == id) is not { } task) return new("Unknown task in continues. Nothing was sent. Use an id from task_status or from the report, or leave continues out.", true);
+        // It may have been continued before, and that was interrupted as well.
+        while (Continuation(task) is { } next) task = next;
+        if (chat != task.Chat) return new($"Task {id} belongs to another chat. Nothing was sent. Use continues only with chat \"{task.Chat}\", or leave it out.", true);
+        if (task.Ended == null) return new($"Task {task.Id} has not ended, so there is nothing to continue. Nothing was sent. To change it, use steer_task, or send_task without continues.", true);
+        if (task.Ended is not ("failed" or "stopped")) return new($"Task {task.Id} was not interrupted: {task.Ended}. Nothing was sent. What the user wants now is new work, so leave continues out.", true);
+        earlier = task;
+        return null;
+    }
+
+    /// <summary>The task that goes on with this one. What a busy chat did not take does not count. Call it inside the lock.</summary>
+    private AgentTask? Continuation(AgentTask task) => _tasks.LastOrDefault(t => t.Earlier == task && t.Problem != BecameBusy);
+    private static IEnumerable<AgentTask> Before(AgentTask task)
+    {
+        for (var earlier = task.Earlier; earlier != null; earlier = earlier.Earlier) yield return earlier;
+    }
+
+    private async Task<ToolResult> SendAsync(string app, string chat, string project, string message, string when, string summary, string after, string continues, CancellationToken token)
     {
         summary = ClaudeSessions.Preview(summary);
         if (WrongApp(app) is { } wrong) return wrong;
@@ -767,7 +820,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         if (message.Length is 0 or > AgentTools.MessageLimit) return new($"Write a message of at most {AgentTools.MessageLimit} characters.", true);
         var folder = Clean(project);
         lock (_gate)
-            if (Refused(chat, folder, message) is { } refused) return refused;
+            if ((Refused(chat, folder, message) ?? CannotContinue(continues, chat, out _)) is { } refused) return refused;
 
         var id = Guid.NewGuid().ToString("N")[..8];
         var clientId = Guid.NewGuid().ToString();
@@ -807,7 +860,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         {
             if (_closing) return new("LiveAI is closing.", true);
             // Another call may have sent something since the first look.
-            if (Refused(chat, task.Folder, message) is { } refused) return refused;
+            if ((Refused(chat, task.Folder, message) ?? CannotContinue(continues, chat, out task.Earlier)) is { } refused) return refused;
             busy |= chat.Length > 0 && _tasks.Any(t => t is { Ended: null, Followed: false, After: null } && t.Chat == chat);
             if (after.Length > 0)
             {
@@ -998,6 +1051,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         if (task.App == Codex && task.Chat.Length > 0) try { Describe(task, await QueryAsync("thread/read", new { threadId = task.Chat, includeTurns = false }, _shutdown.Token)); }
         catch (Exception error) when (error is CodexAppServerException or OperationCanceledException or ObjectDisposedException) { }
         if (_closing) return;
+        if (result.Error != null) task.Written = task.Relay?.Written ?? "";
         if (task.Followed && result.Error is TooLong or CodexAppServerBackend.TimedOut) task.Problem = "LiveAI stopped following this after a long time. It may still be running.";
         else if (!task.Followed && result is { Sent: false, Unsure: true })
             task.Problem = "It is not certain whether the message was delivered. Look into the chat before anything is sent again. " + result.Error;
@@ -1032,10 +1086,28 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         lock (_gate)
         {
             if (_closing) return false;
+            // First, so that what continues one of these always finds it.
+            var interrupted = _tasks.Where(IsKept).OrderByDescending(t => t.EndedAt).Take(KeptInterrupted).ToList();
+            // They never change, and their texts can be long.
+            if (string.Join(' ', interrupted.Select(t => t.Id)) is var ids && ids != _savedInterrupted)
+            {
+                SavedFile.Write(_interruptedPath, interrupted.Select(t => new Interrupted(t.Id, t.App, t.Chat, t.Created, t.EndedAt!.Value, t.Ended!, t.Problem ?? "", t.Summary, t.Title, t.Folder,
+                    t.Message, Written(t.Written ?? "", t.Result), Arrived(t)?.Id)).ToList());
+                _savedInterrupted = ids;
+            }
             SavedFile.Write(_path, _tasks.Where(t => !t.Reported && (t.Chat.Length > 0 || t.App != Codex || t.After != null)).Select(t =>
                 new Saved(t.Id, t.Chat, t.ClientId, t.Created, t.RanHere, t.App, t.Followed, t.Summary, t.Title == ClaudeSessions.Preview(t.Message) ? "" : t.Title, t.Folder, t.After, t.After == null ? null : t.Message,
-                    t.Added.Count == 0 ? null : t.Added.Where(a => a.Summary.Length > 0).Select(a => new SavedAddition(a.Summary, a.State)).ToList(), t.Run)).ToList());
+                    t.Added.Count == 0 ? null : t.Added.Where(a => a.Summary.Length > 0).Select(a => new SavedAddition(a.Summary, a.State)).ToList(), t.Run, Arrived(t)?.Id)).ToList());
             return true;
+        }
+
+        // What never arrived is not saved.
+        static AgentTask? Arrived(AgentTask task) => Before(task).FirstOrDefault(t => t.Delivery != Delivery.NotSent);
+        bool IsKept(AgentTask task)
+        {
+            if (task is not { Ended: "failed" or "stopped", EndedAt: not null, Reported: true, Followed: false, Chat.Length: > 0 } || task.Delivery == Delivery.NotSent) return false;
+            while (Continuation(task) is { } next) task = next;
+            return task is not { Ended: "completed", Reported: true };
         }
     }
 
@@ -1049,7 +1121,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                 tasks = _tasks.Where(t => t.Ended == null || ended.Contains(t)).Select(t => new
                 {
                     id = t.Id, app = t.App, chat = t.Title, chat_id = Optional(t.Chat), project = t.Folder, state = t.State, delivery = t.Followed ? null : Name(t.Delivery),
-                    can_steer = t.CanSteer, can_stop = t.CanStop, limits = Limits(t), sent_by_liveai = !t.Followed, since = Ago(t.Created), summary = Optional(t.Summary), task = Short(t.Message),
+                    can_steer = t.CanSteer, can_stop = t.CanStop, limits = Limits(t), sent_by_liveai = !t.Followed, continues = t.Earlier?.Id, since = Ago(t.Created), summary = Optional(t.Summary), task = Short(t.Message),
                     added = t.Added.Count > 0 ? t.Added.Select(a => new { message = Short(FirstText(a.Text, a.Summary)), delivery = Name(a.State) }) : null,
                     note = t.Note.Length > 0 ? t.Note : null, problem = t.Problem, model = Optional(t.Run?.Label ?? ""), model_note = Optional(t.ModelNote)
                 })
@@ -1110,7 +1182,8 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                 } is { } label ? label + FirstText(addition.Text, addition.Summary) : "";
             next = task?.Next;
         }
-        return task == null ? null : AgentReport.Create(task.Id, task.Ended!, task.Title, task.Folder, task.Message + added, task.Result, task.Problem, task.Followed, task.Label, next, Optional(task.ModelNote), AppName(task.App));
+        return task == null ? null : AgentReport.Create(task.Id, task.Ended!, task.Title, task.Folder, task.Message + added, task.Result, task.Problem, task.Followed, task.Label, next, Optional(task.ModelNote), AppName(task.App),
+            task is { Followed: false, Ended: "failed" or "stopped", Delivery: not Delivery.NotSent } ? task.Chat : "");
     }
 
     public void Reported(string id)

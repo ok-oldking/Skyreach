@@ -411,7 +411,11 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
         {
             var message = CodexThreads.UserText(turn.Items("items").First(i => i.Str("clientId") == clientId));
             // Codex keeps showing a task as running when its app server was closed.
-            if (ranHere && CodexThreads.IsRunning(turn)) return new(true, AgentTasks.ClosedEarly, "", message);
+            if (ranHere && CodexThreads.IsRunning(turn))
+            {
+                _written = string.Join("\n\n", turn.Items("items").Where(i => i.Str("type") == "agentMessage").Select(i => i.Str("text")).Where(t => t.Length > 0));
+                return new(true, AgentTasks.ClosedEarly, "", message);
+            }
             return await ReadAlongAsync(threadId, turn, message, token);
         }
         var queued = (await CallAsync("thread/queue/list", new { threadId }, token)).Items("data")

@@ -546,6 +546,24 @@
               <c:ChatTranscript x:Name="TaskTranscript" Spacing="8" Margin="4,0,14,4">
                 <SelectableTextBlock Text="{Binding OpenTask.Detail}" FontSize="12" TextWrapping="Wrap" Foreground="{StaticResource WarningBrush}"
                                      IsVisible="{Binding OpenTask.Detail, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                <!-- The same work until it was interrupted. It is folded, because what happens now comes first. -->
+                <ItemsControl x:Name="TaskEarlier" ItemsSource="{Binding TaskEarlier}" IsVisible="{Binding TaskEarlier.Count}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:EarlierAttempt">
+                      <Expander Header="{Binding Title}" Padding="16,10" Margin="0,0,0,6" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                        <StackPanel Spacing="8">
+                          <SelectableTextBlock Text="{Binding Problem}" FontSize="12" TextWrapping="Wrap" Foreground="{StaticResource WarningBrush}"
+                                               IsVisible="{Binding Problem, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                          <TextBlock Classes="caption" FontWeight="SemiBold" Text="{l:Tr 'What was asked'}" IsVisible="{Binding Request, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                          <SelectableTextBlock Text="{Binding Request}" FontSize="13" LineHeight="20" TextWrapping="Wrap"
+                                               IsVisible="{Binding Request, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                          <TextBlock Classes="caption" FontWeight="SemiBold" Text="{Binding TextLabel}" />
+                          <c:ReplyView IsCompact="True" Html="{Binding Html}" Text="{Binding Text}" />
+                        </StackPanel>
+                      </Expander>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
                 <Expander Header="{l:Tr 'What was asked'}" IsExpanded="{Binding TaskRequestOpen}" Padding="16,10" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
                           IsVisible="{Binding TaskRequest, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
                   <!-- It is open from the start, so a long one scrolls in its own box. Otherwise it would push the result out of view. -->

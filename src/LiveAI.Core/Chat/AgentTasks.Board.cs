@@ -20,13 +20,28 @@ public sealed record AgentTaskChange(string Text, Delivery State);
 
 /// <summary>One task as the overlay lists it.</summary>
 public sealed record AgentTaskView(string Id, string App, string AppName, string ChatId, string Title, string Project, string Summary, AgentTaskStage Stage,
-    string Note, string Problem, string WaitsFor, DateTime Since, DateTime? Ended, bool Followed, bool CanStop, bool CanRetry, IReadOnlyList<AgentTaskChange> Changes);
+    string Note, string Problem, string WaitsFor, DateTime Since, DateTime? Ended, bool Followed, bool CanStop, bool CanRetry, IReadOnlyList<AgentTaskChange> Changes)
+{
+    /// <summary>The interrupted tasks that this one continues. They have no line of their own any more.</summary>
+    public IReadOnlyList<string> Continues { get; init; } = [];
+}
+
+/// <summary>What was asked and done before an interruption.</summary>
+/// <param name="Text">Markdown, as far as the chat got.</param>
+public sealed record AgentTaskAttempt(string Request, string Text, string Problem)
+{
+    /// <inheritdoc cref="AgentTaskContent.Formatted"/>
+    public ChatMessage Formatted() => CodexReply.Format(new ChatMessage("assistant", Text));
+}
 
 /// <summary>What a task is about in full.</summary>
 /// <param name="Request">The message that the other chat got. Empty after a restart until LiveAI has read it again.</param>
 /// <param name="Text">Markdown: the result, or what the other chat has written so far when there is no result.</param>
 public sealed record AgentTaskContent(string Request, string Text, bool Ended, bool IsResult)
 {
+    /// <summary>The same work before it was interrupted, oldest first.</summary>
+    public IReadOnlyList<AgentTaskAttempt> Earlier { get; init; } = [];
+
     /// <summary>The text for the overlay, with the same formatting as a reply.</summary>
     public ChatMessage Formatted() => CodexReply.Format(new ChatMessage("assistant", Text));
 }
@@ -44,12 +59,13 @@ public sealed partial class AgentTasks
     /// <summary>Something in <see cref="Snapshot"/> may be different. Can come from any thread.</summary>
     public event Action? Changed;
 
-    /// <summary>What still runs first, then what ended last. A task that a busy chat did not take is left out: the agent sent it another way.</summary>
+    /// <summary>What still runs first, then what ended last. A task that a busy chat did not take is left out: the agent sent it another way.
+    /// So is a task that another one continues: the user sees one line for the same work.</summary>
     public IReadOnlyList<AgentTaskView> Snapshot()
     {
         lock (_gate)
         {
-            var shown = _tasks.Where(t => !t.Dismissed && t.Problem != BecameBusy).ToList();
+            var shown = _tasks.Where(t => !t.Dismissed && !t.Past && t.Problem != BecameBusy && Continuation(t) == null).ToList();
             return shown.Where(t => t.Ended == null).Reverse().Concat(shown.Where(t => t.Ended != null).OrderByDescending(t => t.EndedAt).Take(ShownEnded)).Select(View).ToList();
         }
     }
@@ -60,19 +76,25 @@ public sealed partial class AgentTasks
         AgentTask? task;
         string request, result;
         string? ended;
+        List<AgentTask> before;
         lock (_gate)
         {
             task = _tasks.FirstOrDefault(t => t.Id == id);
             if (task == null) return null;
             (request, result, ended) = (task.Message, task.Result, task.Ended);
+            before = Before(task).Where(t => t.Delivery != Delivery.NotSent).Reverse().ToList();
         }
-        if (ended == "completed" && result.Length > 0) return new(request, result, true, true);
+        IReadOnlyList<AgentTaskAttempt> earlier = [];
+        if (before.Count > 0) earlier = before.Select(t => new AgentTaskAttempt(t.Message, Written(t.Written ?? "", t.Result), t.Problem ?? "")).ToList();
+        if (ended == "completed" && result.Length > 0) return new(request, result, true, true) { Earlier = earlier };
         // Outside the lock, because a relay reports to this class while it holds its own.
-        var written = task.Relay?.Written ?? "";
-        // What a failed task answered can hold more than its messages, such as what was refused.
-        if (ended != null && !written.Contains(result, StringComparison.Ordinal)) written = written.Length == 0 ? result : written + "\n\n" + result;
-        return new(request, Latest(written), ended != null, false);
+        var written = task.Written ?? task.Relay?.Written ?? "";
+        return new(request, ended == null ? Latest(written) : Written(written, result), ended != null, false) { Earlier = earlier };
     }
+
+    /// <summary>What a failed task answered can hold more than its messages, such as what was refused.</summary>
+    private static string Written(string written, string result) =>
+        Latest(written.Contains(result, StringComparison.Ordinal) ? written : written.Length == 0 ? result : written + "\n\n" + result);
 
     private static string Latest(string text)
     {
@@ -87,7 +109,10 @@ public sealed partial class AgentTasks
     private AgentTaskView View(AgentTask task) => new(task.Id, task.App, AppName(task.App), task.Chat, task.Title, IsOwn(task.Folder) ? "" : Path.GetFileName(task.Folder), task.Label,
         Stage(task), task.Note, task.Problem ?? "", task.After is { } first ? _tasks.FirstOrDefault(t => t.Id == first)?.Label ?? first : "",
         task.StartedAt ?? task.Created, task.EndedAt, task.Followed, task.CanStop, CanRetry(task),
-        task.Added.Select(a => new AgentTaskChange(FirstText(a.Summary, ClaudeSessions.Preview(a.Text)), a.State)).ToList());
+        task.Added.Select(a => new AgentTaskChange(FirstText(a.Summary, ClaudeSessions.Preview(a.Text)), a.State)).ToList())
+    {
+        Continues = Before(task).Select(t => t.Id).ToList()
+    };
 
     private static AgentTaskStage Stage(AgentTask task) => task switch
     {
@@ -134,7 +159,7 @@ public sealed partial class AgentTasks
         try
         {
             result = await SendAsync(isNew && !IsOwn(task.Folder) ? task.App : "", task.Chat, !isNew ? "" : IsOwn(task.Folder) ? AgentTools.Side : task.Folder,
-                task.Message, isNew || task.Now ? AgentTools.Now : AgentTools.Queue, task.Summary, "", token);
+                task.Message, isNew || task.Now ? AgentTools.Now : AgentTools.Queue, task.Summary, "", task.Earlier == null ? "" : task.Id, token);
         }
         catch (Exception error) when (error is CodexAppServerException or OperationCanceledException or IOException or AgentError or ClaudeError)
         {
