@@ -23,7 +23,7 @@ env:
 jobs:
   build:
     name: Build and test
-    # Windows-only app: LiveAI.App targets net10.0-windows.
+    # Windows-only app: Skyreach.App targets net10.0-windows.
     runs-on: windows-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -87,9 +87,9 @@ jobs:
       - name: Upload packages
         uses: actions/upload-artifact@v4
         with:
-          name: liveai-${{ steps.version.outputs.version }}
+          name: skyreach-${{ steps.version.outputs.version }}
           path: |
-            dist/LiveAI-*
+            dist/Skyreach-*
             dist/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 14
@@ -111,7 +111,7 @@ jobs:
       - name: Download packages
         uses: actions/download-artifact@v4
         with:
-          name: liveai-${{ needs.build.outputs.version }}
+          name: skyreach-${{ needs.build.outputs.version }}
           path: dist
 
       - name: Generate release notes
@@ -122,12 +122,12 @@ jobs:
       - name: Create GitHub release
         uses: softprops/action-gh-release@v2
         with:
-          name: LiveAI ${{ github.ref_name }}
+          name: Skyreach ${{ github.ref_name }}
           body_path: release_notes.md
           # Only a plain vX.Y.Z tag is a stable release; the in-app updater ignores prereleases.
           prerelease: ${{ contains(github.ref_name, '-') }}
           files: |
-            dist/LiveAI-*
+            dist/Skyreach-*
             dist/SHA256SUMS.txt
 
       - name: Trigger MirrorChyanUploading

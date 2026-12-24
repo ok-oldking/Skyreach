@@ -1,0 +1,1213 @@
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using Skyreach.Core.Diagnostics;
+using Skyreach.Core.Platform;
+
+namespace Skyreach.Core.Chat;
+
+/// <summary>
+/// Finds the user's other Codex, Claude Code and Antigravity chats, sends them tasks and waits for the results. It can also follow a turn that
+/// is already running there. Each task has its own process, so it goes on while Skyreach's chat does something else. The agent in Skyreach's chat
+/// decides what runs side by side, what waits and what is added to a running task. Skyreach only tells it what is possible and how far
+/// each message got. It never turns one choice into another. Only IDs, titles and short summaries are saved: after a restart the rest is
+/// read from the chat. The exceptions are a task that waits for another one, because its message is nowhere else yet, and a task that was
+/// interrupted: see <see cref="Interrupted"/>.
+/// </summary>
+public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
+{
+    private const int KeptInterrupted = 20;
+    private const int MostRunning = 20, ShownChats = 40;
+    internal const string ClosedEarly = "Skyreach was closed before this task finished. Its chat shows how far it got.";
+    private const string UnknownProject = "Unknown project. Use a folder from find_chats.";
+    private static readonly TimeSpan InactiveAfter = TimeSpan.FromDays(21);
+    private static readonly TimeSpan Forget = TimeSpan.FromDays(7);
+    private static readonly TimeSpan IdleAfter = TimeSpan.FromMinutes(2);
+    internal static TimeSpan Patience = TimeSpan.FromHours(12);
+
+    internal sealed record Saved(string Id, string Chat, string ClientId, DateTime Created, bool RanHere, string App = Codex, bool Followed = false,
+        string Summary = "", string Title = "", string Folder = "", string? After = null, string? Message = null, List<SavedAddition>? Added = null, ModelRun? Run = null, string? Continues = null);
+    /// <summary>
+    /// A task that failed or was stopped, kept for a week so that a later one can continue it, also after a restart. It has the texts too, because
+    /// the chat goes on in the same place, and what came before the interruption could no longer be told apart there.
+    /// </summary>
+    internal sealed record Interrupted(string Id, string App, string Chat, DateTime Created, DateTime EndedAt, string Ended, string Problem, string Summary, string Title, string Folder,
+        string Message, string Written, string? Continues);
+    internal sealed record SavedAddition(string Summary, Delivery State);
+    internal const string Codex = "codex", Gone = "The chat no longer exists.", TurnGone = "This turn is no longer in the chat.",
+        TooLong = "The task took too long.", AppClosed = "The app that ran this was closed before it finished.",
+        BecameBusy = "The chat is working on something else.";
+
+    /// <summary>What was added to a task while it ran, and how far it got.</summary>
+    private sealed class Addition(string text, string summary)
+    {
+        public readonly string Text = text, Summary = summary;
+        public Delivery State;
+    }
+
+    private sealed class AgentTask(string app, string id, string chat, string clientId, DateTime created)
+    {
+        public readonly string App = app;
+        public readonly string Id = id;
+        public volatile string Chat = chat, ClientId = clientId;
+        public readonly DateTime Created = created;
+        public readonly CancellationTokenSource Stop = new();
+        /// <summary>Send nothing if the chat turns out to be busy.</summary>
+        public bool Now;
+        public volatile Delivery Delivery;
+        /// <summary>Use it inside the lock.</summary>
+        public readonly List<Addition> Added = [];
+        /// <summary>A tool call still waits for this task and tells how it went, so a report would come twice.</summary>
+        public bool Answering;
+        public string Title = "", Folder = "", Message = "", Result = "";
+        /// <summary>What the user asked for, in the user's language.</summary>
+        public string Summary = "";
+        /// <summary>The task that has to be completed before this one is sent. The user asked for both in one message.</summary>
+        public volatile string? After;
+        /// <summary>It is from before the last start, and Skyreach has not found its turn again yet.</summary>
+        public bool Rejoined;
+        public DateTime? EndedAt;
+        /// <summary>When a task that waited for another one was sent.</summary>
+        public DateTime? StartedAt;
+        /// <summary>The user took it off the list.</summary>
+        public bool Dismissed;
+        /// <summary>Never empty, so that the user always knows what a line is about.</summary>
+        public string Label => Earlier?.Label ?? FirstText(Summary, ClaudeSessions.Preview(Message), Title, Path.GetFileName(Folder), Id);
+        /// <summary>The interrupted task that this one goes on with, as the agent said. Both are one piece of work for the user.</summary>
+        public AgentTask? Earlier;
+        /// <summary>It ended before the last start and is only here so that another task can continue it.</summary>
+        public bool Past;
+        /// <summary>What the chat had written when a task ended without a result.</summary>
+        public string? Written;
+        public volatile bool RanHere;
+        /// <summary>The user's choice for this task, or null to leave the chat's model alone.</summary>
+        public volatile ModelRun? Run;
+        /// <summary>That the chat uses something else than the choice, or "".</summary>
+        public volatile string ModelNote = "";
+        /// <summary>Skyreach did not send this. It only reads along, so stopping it leaves the chat alone.</summary>
+        public bool Followed;
+        public volatile string Note = "";
+        public string? Problem;
+        /// <summary>Null while it runs.</summary>
+        public volatile string? Ended;
+        public bool Reported;
+        /// <summary>What became of the tasks that waited for this one, for the report.</summary>
+        public string? Next;
+        public IAgentRelay? Relay;
+        public AgentTask With(IEnumerable<Addition> added)
+        {
+            Added.AddRange(added);
+            return this;
+        }
+        public string State => Ended ?? (After is { } first ? $"waiting for task {first}" : Note.Length > 0 ? Waiting(Note) : Followed || Relay is { OwnsRunningTask: true } or { RunsElsewhere: true } ? "working" : "waiting to start");
+        public bool Works => Ended == null && Relay is { OwnsRunningTask: true } or { RunsElsewhere: true };
+        public bool CanSteer => Works && Relay!.CanSteer;
+        /// <summary>In another app only the user can stop it. While it is being handed over, nobody knows yet.</summary>
+        public bool CanStop => Ended == null && !Followed && (After != null || Relay is { OwnsRunningTask: true } || Relay is not { RunsElsewhere: true } && Delivery != Delivery.Sending);
+    }
+
+    private readonly Func<CancellationToken, Task<ICodexAppServer>> _connect;
+    private readonly IReadOnlyList<IOtherAgent> _others;
+    /// <summary>See <see cref="CodexAppServerBackend.IsOpen"/>.</summary>
+    internal Func<string, bool?>? IsOpen { get; init; }
+    private readonly string _path, _interruptedPath;
+    private string? _savedInterrupted;
+    private readonly ProjectSummaries _summaries;
+    private readonly CancellationTokenSource _shutdown = new();
+    private readonly Lock _gate = new();
+    private readonly List<AgentTask> _tasks = [];
+    private readonly SemaphoreSlim _using = new(1);
+    private readonly Timer _idle;
+    private ICodexAppServer? _server;
+    private volatile bool _closing;
+
+    /// <summary>What the task that is being sent is about.</summary>
+    public event Action<string>? Sending;
+    /// <summary>A task may be waiting for the user: what it is about and what to do.</summary>
+    public event Action<string, string>? NeedsUser;
+    /// <summary>See <see cref="NextReport"/>.</summary>
+    public event Action? ReportReady;
+
+    public AgentTasks()
+        : this(async token => await CodexAppServer.StartAsync(token), AppPaths.ConfigDirectory, new ClaudeTasks(ClaudeSessions.Local(), ClaudeCli.Find), Antigravity.AntigravityTasks.Local())
+    {
+        IsOpen = CodexThreads.IsOpen;
+    }
+
+    internal AgentTasks(Func<CancellationToken, Task<ICodexAppServer>> connect, string directory, params IOtherAgent[] others)
+    {
+        _others = others;
+        _connect = connect;
+        _path = Path.Combine(directory, "agent-tasks.json");
+        _interruptedPath = Path.Combine(directory, "interrupted-tasks.json");
+        _summaries = new(Path.Combine(directory, "project-summaries.json"));
+        _idle = new Timer(_ => _ = CloseIdleAsync());
+    }
+
+    private volatile bool _denied;
+
+    /// <summary>The user turned this on or off.</summary>
+    public void Allow(bool allowed) => _denied = !allowed;
+
+    /// <summary>A task still runs or its result is not in Skyreach's chat yet. Chats that Skyreach only follows do not count.</summary>
+    public bool HasOpenTasks { get { lock (_gate) return _tasks.Any(t => t is { Followed: false, Reported: false }); } }
+    /// <summary>Skyreach runs a task itself now, so it ends when Skyreach does.</summary>
+    public bool OwnsRunningTask { get { lock (_gate) return _tasks.Any(t => t is { Ended: null, Relay.OwnsRunningTask: true }); } }
+
+    /// <summary>Go on waiting for the tasks from before Skyreach was closed.</summary>
+    public void Start()
+    {
+        var saved = (SavedFile.Read<List<Saved>>(_path) ?? []).Where(s => DateTime.UtcNow - s.Created <= Forget).ToList();
+        var interrupted = (SavedFile.Read<List<Interrupted>>(_interruptedPath) ?? []).Where(i => DateTime.UtcNow - i.EndedAt <= Forget && saved.All(s => s.Id != i.Id)).ToList();
+        var past = interrupted.Select(i => new AgentTask(i.App, i.Id, i.Chat, "", i.Created)
+        {
+            Summary = i.Summary, Title = i.Title, Folder = i.Folder, Message = i.Message, Written = i.Written, Problem = i.Problem, Ended = i.Ended, EndedAt = i.EndedAt,
+            Delivery = Delivery.Active, Reported = true, Past = true
+        }).ToList();
+        var tasks = saved
+            .Select(s => new AgentTask(s.App, s.Id, s.Chat, s.ClientId, s.Created)
+            {
+                RanHere = s.RanHere, Followed = s.Followed, Rejoined = true, Summary = s.Summary, Title = s.Title, Folder = s.Folder, After = s.After, Message = s.Message ?? "", Run = s.Run,
+                Delivery = s.After == null ? Delivery.Sending : Delivery.Queued
+            }.With((s.Added ?? []).Select(a => new Addition("", a.Summary) { State = a.State }))).ToList();
+        lock (_gate)
+        {
+            _tasks.AddRange([.. past, .. tasks]);
+            foreach (var (id, first) in saved.Select(s => (s.Id, s.Continues)).Concat(interrupted.Select(i => (i.Id, i.Continues))))
+                if (first != null && first != id) _tasks.First(t => t.Id == id).Earlier = _tasks.FirstOrDefault(t => t.Id == first);
+        }
+        // A task that waits is sent when the other one is completed. Without that one, nobody knows whether it ever was.
+        List<AgentTask> lost;
+        lock (_gate) lost = tasks.Where(t => t.After is { } first && _tasks.All(o => o.Id != first)).ToList();
+        foreach (var task in lost) DropFollowUp(task, FirstUnknown, report: true);
+        foreach (var task in tasks.Where(t => t is { After: null, Ended: null }))
+        {
+            if (task.App != Codex)
+            {
+                if (_others.FirstOrDefault(o => o.App == task.App) is { } other)
+                    _ = RunAsync(task, async token =>
+                    {
+                        var relay = OtherRelay(task, other);
+                        if ((await other.ChatsAsync(token)).FirstOrDefault(c => c.Id == task.Chat) is not { } chat) return new(false, Gone, "");
+                        (task.Title, task.Folder) = (chat.Title, chat.Folder);
+                        return task.Followed ? await relay.FollowAsync(chat, task.ClientId, token)
+                            : await relay.RejoinAsync(chat, task.Id, task.ClientId, task.RanHere, token);
+                    });
+                continue;
+            }
+            _ = RunAsync(task, async token =>
+            {
+                var relay = NewRelay(task);
+                Describe(task, await QueryAsync("thread/read", new { threadId = task.Chat, includeTurns = false }, token));
+                return task.Followed ? await relay.FollowAsync(task.Chat, task.ClientId, token)
+                    : await relay.RejoinAsync(task.Chat, task.ClientId, task.RanHere, token);
+            });
+        }
+    }
+
+    private async Task<RelayResult> DeliverAsync(AgentTask task, CancellationToken token)
+    {
+        var isNew = task.Chat.Length == 0;
+        var isSide = isNew && IsOwn(task.Folder);
+        if (!isSide && (isNew || task.App != Codex) && !Directory.Exists(task.Folder)) return new(false, "The project's folder no longer exists.", "");
+        await ChooseModelAsync(task, token);
+        if (task.App != Codex)
+        {
+            if (_others.FirstOrDefault(o => o.App == task.App) is not { } other) return new(false, "Skyreach does not support this app.", "");
+            var relay = OtherRelay(task, other);
+            // Closing disposes only the relays it can see, and this one may have come after that.
+            if (_closing) return await DropAsync(relay);
+            if (isNew)
+                return other.CannotStart(task.Folder) is { } reason ? new(false, reason, "")
+                    : await relay.StartAsync(task.Folder, task.Title, task.Id, task.Message, token);
+            return (await other.ChatsAsync(token)).FirstOrDefault(c => c.Id == task.Chat) is { } chat
+                ? await relay.SendAsync(chat, task.Id, task.Message, task.Now, token) : new(false, Gone, "");
+        }
+        CodexAppServerBackend? starter = null;
+        if (isNew)
+        {
+            var projectId = isSide
+                ? await UseAsync(server => CodexProjects.EnsureAsync(server, new ChatProject(task.Folder, ChatProject.ManagedName, "Codex"), token), token)
+                : (await ProjectsAsync(token)).FirstOrDefault(p => p.Folder.Equals(task.Folder, StringComparison.OrdinalIgnoreCase)).Id;
+            (var created, starter) = await StartCodexAsync(task, task.Folder, projectId, task.Title, token);
+            if (_closing) return await DropAsync(starter);
+            task.Chat = created;
+            Save();
+        }
+        var codex = NewRelay(task, starter);
+        return _closing ? await DropAsync(codex) : await codex.RelayAsync(task.Chat, task.Message, task.ClientId, token, now: task.Now && !isNew);
+    }
+
+    private static async Task<RelayResult> DropAsync(IAgentRelay relay)
+    {
+        await relay.DisposeAsync();
+        return new(false, "Stopped", "");
+    }
+
+    public async Task<ToolResult> CallAsync(string tool, JsonElement args, bool maySend, CancellationToken token)
+    {
+        string Field(string name) => args.Str(name).Trim();
+        try
+        {
+            return tool switch
+            {
+                AgentTools.Find => await FindAsync(Field("app"), Field("project"), Field("search"), token),
+                AgentTools.ReadChat when !args.Bool("follow") => await ReadChatAsync(Field("chat"), token),
+                AgentTools.ReadChat when !maySend => new("This message is a report, not a request from the user. Follow a chat only when the user asks for it.", true),
+                AgentTools.ReadChat => await FollowAsync(Field("chat"), token),
+                AgentTools.ReadProject => await ReadProjectAsync(Field("project"), token),
+                AgentTools.Remember => await RememberAsync(Field("project"), Field("summary"), Field("language"), token),
+                AgentTools.Send or AgentTools.Create when !maySend => new("This message is a report, not a request from the user. Suggest the next task and let the user decide.", true),
+                AgentTools.Create => await CreateAsync(Field("name"), Field("parent"), token),
+                AgentTools.Send => await SendAsync(Field("app"), Field("chat"), Field("project"), Field("message"), Field("when"), Field("summary"), Field("after"), Field("continues"), token),
+                AgentTools.Steer when !maySend => new("This message is a report, not a request from the user. Suggest the change and let the user decide.", true),
+                AgentTools.Steer => await SteerAsync(Field("id"), Field("message"), Field("summary"), token),
+                AgentTools.Status => Status(),
+                AgentTools.Stop => await StopAsync(Field("id"), token),
+                _ => new("Unknown tool.", true)
+            };
+        }
+        catch (CodexAppServerException error)
+        {
+            Log.Warning($"Agent tool {tool} failed: {error.Message}");
+            return new($"Codex could not do this: {error.Message}", true);
+        }
+    }
+
+    // Finding
+
+    private Task<JsonElement> QueryAsync(string method, object parameters, CancellationToken token) =>
+        UseAsync(server => server.CallAsync(method, parameters, token), token);
+
+    private async Task<T> UseAsync<T>(Func<ICodexAppServer, Task<T>> ask, CancellationToken token)
+    {
+        await _using.WaitAsync(token);
+        try
+        {
+            for (var again = _server != null; ; again = false)
+            {
+                _server ??= await _connect(_shutdown.Token).WaitAsync(token);
+                try { return await ask(_server); }
+                catch (CodexAppServerException error) when (!error.Refused)
+                {
+                    await DropServerAsync();
+                    // It may have ended since the last question.
+                    if (!again) throw;
+                }
+            }
+        }
+        finally
+        {
+            if (!_closing) _idle.Change(IdleAfter, Timeout.InfiniteTimeSpan);
+            _using.Release();
+        }
+    }
+
+    private async Task DropServerAsync()
+    {
+        var server = _server;
+        _server = null;
+        if (server != null) await server.DisposeAsync();
+    }
+
+    private async Task CloseIdleAsync()
+    {
+        if (!await _using.WaitAsync(0)) return;
+        try { await DropServerAsync(); }
+        finally { _using.Release(); }
+    }
+
+    private static string Clean(string folder) => folder.Length == 0 ? "" : Path.TrimEndingDirectorySeparator(folder);
+    private static bool IsOwn(string folder) => LocalProjects.IsManaged(new ChatProject(folder, "", ""));
+
+    private async Task<List<JsonElement>> ThreadsAsync(string project, string search, int limit, CancellationToken token)
+    {
+        var query = new Dictionary<string, object> { ["limit"] = limit, ["sortKey"] = "updated_at" };
+        if (project.Length > 0) query["cwd"] = project;
+        if (search.Length > 0) query["searchTerm"] = search;
+        return (await QueryAsync("thread/list", query, token)).Items("data")
+            .Where(t => Clean(t.Str("cwd")) is { Length: > 0 } folder && !IsOwn(folder)).ToList();
+    }
+
+    private async Task<List<(string Id, string Name, string Folder, DateTime Active)>> ProjectsAsync(CancellationToken token)
+    {
+        try
+        {
+            return (await QueryAsync("project/list", new { limit = 200 }, token)).Items("data")
+                .SelectMany(p => p.Items("roots").Select(r => (Id: p.Str("id"), Name: p.Str("name"), Folder: Clean(r.Str("path")),
+                    Active: DateTime.UnixEpoch.AddSeconds(p.Num("recencyAt") ?? p.Num("updatedAt") ?? 0))))
+                .Where(p => p.Folder.Length > 0 && !IsOwn(p.Folder)).ToList();
+        }
+        // Older versions of Codex have chats and folders only.
+        catch (CodexAppServerException error) when (error.Refused) { return []; }
+    }
+
+    private async Task<bool> KnownAsync(string folder, CancellationToken token) =>
+        folder.Length > 0 && Path.IsPathFullyQualified(folder) && !IsOwn(folder) && Directory.Exists(folder) &&
+        (Created(folder) || (await ProjectsAsync(token)).Any(p => p.Folder.Equals(folder, StringComparison.OrdinalIgnoreCase)) || (await ThreadsAsync(folder, "", 1, token)).Count > 0 ||
+            (await OtherChatsAsync("", folder, "", token)).Count > 0);
+
+    private static readonly JsonSerializerOptions Compact = new()
+    {
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping, DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
+    };
+    private static ToolResult Answer(object value) => new(JsonSerializer.Serialize(value, Compact));
+
+    private static DateTime Updated(JsonElement thread) => DateTime.UnixEpoch.AddSeconds(thread.Num("updatedAt") ?? 0);
+    private static string Ago(DateTime time) => (DateTime.UtcNow - time) switch
+    {
+        { TotalMinutes: < 60 } t => $"{Math.Max(0, (int)t.TotalMinutes)} min ago",
+        { TotalHours: < 48 } t => $"{(int)t.TotalHours} h ago",
+        var t => $"{(int)t.TotalDays} days ago"
+    };
+
+    private object Row(OtherChat chat)
+    {
+        List<string> tasks;
+        lock (_gate) tasks = _tasks.Where(t => t.Ended == null && t.Chat == chat.Id).Select(t => t.Id).ToList();
+        return new { id = chat.Id, app = chat.App, title = chat.Title, project = chat.Folder, active = Ago(chat.Active), running_tasks = tasks.Count > 0 ? tasks : null, read_only = chat.CannotContinue != null ? true : (bool?)null };
+    }
+
+    private async Task<List<OtherChat>> OtherChatsAsync(string app, string project, string search, CancellationToken token) =>
+        (await Task.WhenAll(_others.Where(o => app.Length == 0 || o.App == app).Select(o => o.ChatsAsync(token)))).SelectMany(c => c)
+            .Where(c => c.Folder.Length > 0 && !IsOwn(c.Folder) && (project.Length == 0 || c.Folder.Equals(project, StringComparison.OrdinalIgnoreCase))
+                && (search.Length == 0 || c.Title.Contains(search, StringComparison.OrdinalIgnoreCase))).ToList();
+
+    private async Task<List<OtherChat>> ChatsAsync(string app, string project, string search, int limit, CancellationToken token)
+    {
+        var chats = app == Codex ? [] : await OtherChatsAsync(app, project, search, token);
+        if (app is "" or Codex)
+            chats = [.. chats, .. (await ThreadsAsync(project, search, limit, token))
+                .Select(t => new OtherChat(Codex, t.Str("id"), CodexThreads.Title(t), Clean(t.Str("cwd")), Updated(t)))];
+        return chats.OrderByDescending(c => c.Active).ToList();
+    }
+
+    private ToolResult? WrongApp(string app) => app is "" or Codex || _others.Any(o => o.App == app) ? null
+        : new($"App has to be one of: {string.Join(", ", _others.Select(o => o.App).Prepend(Codex))}. Skyreach supports no other agents yet.", true);
+
+    private async Task<ToolResult> FindAsync(string app, string project, string search, CancellationToken token)
+    {
+        if (WrongApp(app) is { } wrong) return wrong;
+        var threads = await ChatsAsync(app, Clean(project), search, 100, token);
+        if (project.Length > 0 || search.Length > 0)
+            return Answer(new { chats = threads.Take(ShownChats).Select(Row), more = threads.Count > ShownChats ? true : (bool?)null });
+        var names = (app is "" or Codex ? await ProjectsAsync(token) : []).DistinctBy(p => p.Folder, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(p => p.Folder, StringComparer.OrdinalIgnoreCase);
+        var latest = threads.GroupBy(t => t.Folder, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.Max(t => t.Active), StringComparer.OrdinalIgnoreCase);
+        var apps = threads.ToLookup(t => t.Folder, t => t.App, StringComparer.OrdinalIgnoreCase);
+        foreach (var known in names.Values)
+            if (known.Active > latest.GetValueOrDefault(known.Folder)) latest[known.Folder] = known.Active;
+        // A deleted folder cannot take a task.
+        var projects = latest.Where(p => Directory.Exists(p.Key)).OrderByDescending(p => p.Value).Select(p =>
+            {
+                var (folder, active) = p;
+                var summary = _summaries.Get(folder);
+                var name = names.GetValueOrDefault(folder).Name;
+                return new
+                {
+                    folder, apps = apps[folder].Distinct(), name = name == Path.GetFileName(folder) ? null : name, summary = summary?.Summary, language = summary?.Language,
+                    summary_outdated = summary?.Outdated == true ? true : (bool?)null,
+                    active = Ago(active), inactive = DateTime.UtcNow - active > InactiveAfter ? true : (bool?)null
+                };
+            });
+        return Answer(new { projects, latest_chats = threads.Take(ShownChats).Select(Row) });
+    }
+
+    private async Task<JsonElement?> ThreadAsync(string id, CancellationToken token)
+    {
+        if (!Guid.TryParse(id, out _)) return null;
+        try
+        {
+            var thread = (await QueryAsync("thread/read", new { threadId = id, includeTurns = false }, token)).Prop("thread");
+            return thread.Str("id") == id && Clean(thread.Str("cwd")) is { Length: > 0 } folder && !IsOwn(folder) ? thread : null;
+        }
+        catch (CodexAppServerException error) when (error.Refused) { return null; }
+    }
+
+    private async Task<(IOtherAgent Agent, OtherChat Chat)?> OtherChatAsync(string id, CancellationToken token)
+    {
+        foreach (var other in _others)
+            if ((await other.ChatsAsync(token)).FirstOrDefault(c => c.Id == id) is { } chat && !IsOwn(chat.Folder)) return (other, chat);
+        return null;
+    }
+
+    private static readonly ToolResult UnknownChat = new("Unknown chat. Use an id from find_chats.", true);
+
+    private async Task<List<JsonElement>> TurnsAsync(string chat, int limit, CancellationToken token)
+    {
+        try
+        {
+            return (await QueryAsync("thread/turns/list", new { threadId = chat, itemsView = "summary", limit, sortDirection = "desc" }, token)).Items("data").ToList();
+        }
+        catch (CodexAppServerException error) when (error.Refused) { return []; }
+    }
+
+    private static string Cut(string text) => text.Length > 1200 ? text[..1200] + "…" : text;
+
+    private async Task<ToolResult> ReadChatAsync(string id, CancellationToken token)
+    {
+        if (await OtherChatAsync(id, token) is var (other, chat))
+        {
+            var history = await other.HistoryAsync(chat, token);
+            var work = other.Busy(id) ? At(other.App, id, other) : null;
+            return Answer(new
+            {
+                app = other.App, title = chat.Title, project = chat.Folder, active = Ago(chat.Active), working_now = work != null,
+                can_steer = work?.CanSteer, can_stop = work?.CanStop, limits = work?.Limits,
+                latest_turn = Shown(id, await other.LatestAsync(chat, token)),
+                messages = history.TakeLast(6).Select(m => new { from = m.Author, text = Cut(m.Text) })
+            });
+        }
+        if (await ThreadAsync(id, token) is not { } thread) return UnknownChat;
+        var turns = await TurnsAsync(id, 3, token);
+        var running = turns.Count > 0 && Running(id, turns[0]) ? At(Codex, id, null) : null;
+        return Answer(new
+        {
+            app = Codex, title = CodexThreads.Title(thread), project = Clean(thread.Str("cwd")), active = Ago(Updated(thread)),
+            working_now = running != null, can_steer = running?.CanSteer, can_stop = running?.CanStop, limits = running?.Limits,
+            latest_turn = Shown(id, CodexTurn(id, turns)),
+            messages = CodexThreads.History(turns.AsEnumerable().Reverse()).Select(m => new { from = m.Author, text = Cut(m.Text) })
+        });
+    }
+
+    // Following
+
+    private bool Running(string chat, JsonElement turn) => CodexThreads.IsRunning(turn) && IsOpen?.Invoke(chat) != false;
+
+    private ChatTurn? CodexTurn(string chat, List<JsonElement> turns)
+    {
+        if (turns.Count == 0) return null;
+        var (turn, running) = (turns[0], Running(chat, turns[0]));
+        return new(turn.Str("id"), running, CodexThreads.Asked(turn), CodexThreads.ReplyParts(turn.Items("items"), includeProgress: false).LastOrDefault() ?? "",
+            running ? null : CodexThreads.IsRunning(turn) ? AppClosed : CodexThreads.TurnError(turn),
+            Sent: string.Join(' ', turn.Items("items").Select(i => i.Str("clientId")).Where(i => i.Length > 0)));
+    }
+
+    private static string Ending(string? problem) => problem switch { null => "completed", "Stopped" => "stopped", _ => "failed" };
+    /// <summary>A long command looks the same as a request that Skyreach cannot see, so this is no reason to say that the user is needed.</summary>
+    private static string Waiting(string note) => note == CodexAppServerBackend.NoProgress ? "working, but no progress for a while" : "may be waiting for the user";
+    private static string? NeedsUserNow(string note) => note == CodexAppServerBackend.NoProgress ? null : Optional(note);
+    private static string FirstText(params string[] texts) => texts.FirstOrDefault(t => t.Length > 0) ?? "";
+    private static string? Optional(string text) => text.Length > 0 ? text : null;
+
+    /// <summary>Skyreach's task for this turn, whether it sent the message or only follows. Call it inside the lock.</summary>
+    private AgentTask? Tracked(string chat, ChatTurn turn) => _tasks.LastOrDefault(t => t.Chat == chat && !t.Reported
+        && (t.ClientId == turn.Place || t.Ended == null && t.Relay is { OwnsRunningTask: true } && turn.Running
+            || turn.Sent.Split(' ', StringSplitOptions.RemoveEmptyEntries) is var sent && (sent.Contains(t.Id) || sent.Contains(t.ClientId))));
+
+    private object? Shown(string chat, ChatTurn? turn)
+    {
+        if (turn == null) return null;
+        AgentTask? tracked;
+        lock (_gate) tracked = Tracked(chat, turn);
+        var note = turn.Note.Length > 0 ? turn.Note : tracked?.Note ?? "";
+        return new
+        {
+            state = !turn.Running ? Ending(turn.Problem) : note.Length > 0 ? Waiting(note) : "working",
+            problem = turn.Problem, needs_user = turn.Running ? NeedsUserNow(note) : null, note = turn.Running && note == CodexAppServerBackend.NoProgress ? note : null, tracked_as = tracked?.Id
+        };
+    }
+
+    private async Task<ToolResult> FollowAsync(string id, CancellationToken token)
+    {
+        var found = await OtherChatAsync(id, token);
+        ChatTurn? turn;
+        string title, folder;
+        if (found is var (other, chat)) (turn, title, folder) = (await other.LatestAsync(chat, token), chat.Title, chat.Folder);
+        else if (await ThreadAsync(id, token) is { } thread)
+            (turn, title, folder) = (CodexTurn(id, await TurnsAsync(id, 1, token)), CodexThreads.Title(thread), Clean(thread.Str("cwd")));
+        else return UnknownChat;
+
+        ToolResult Following(AgentTask task, bool already) => Answer(new
+        {
+            following = true, already_tracked = already, id = task.Id, app = task.App, chat = task.Title, project = task.Folder,
+            chat_id = task.Chat, state = task.State, can_steer = task.CanSteer, can_stop = task.CanStop, limits = Limits(task), needs_user = NeedsUserNow(task.Note), note = task.Note == CodexAppServerBackend.NoProgress ? task.Note : null, task = Cut(task.Message),
+            next = "Skyreach brings the result to this chat when it ends. Tell the user that you follow it and what needs them, then end your turn."
+        });
+
+        AgentTask started;
+        Action? run = null;
+        lock (_gate)
+        {
+            if (_closing) return new("Skyreach is closing.", true);
+            var tracked = turn == null ? null : Tracked(id, turn);
+            if (turn is not { Running: true })
+            {
+                // A task that Skyreach sent may be about to start.
+                if (tracked == null && _tasks.LastOrDefault(t => t is { Ended: null, Followed: false, After: null } && t.Chat == id) is { } next) return Following(next, true);
+                if (turn == null) return new("Nothing has been asked in this chat yet.", true);
+                // This answer is the report.
+                if (tracked != null) tracked.Reported = true;
+            }
+            else if (tracked is { Ended: null }) return Following(tracked, true);
+            else if (_tasks.Count(t => t is { Ended: null, Followed: true }) >= MostRunning) return new($"Skyreach already follows {MostRunning} chats. Stop following one first.", true);
+            started = new AgentTask(found?.Agent.App ?? Codex, Guid.NewGuid().ToString("N")[..8], id, turn.Place, DateTime.UtcNow)
+            {
+                Title = title, Folder = folder, Message = turn.Message, Followed = true, Note = turn.Note
+            };
+            if (turn.Running)
+            {
+                if (found is { } at)
+                {
+                    var relay = OtherRelay(started, at.Agent);
+                    run = () => _ = RunAsync(started, stop => relay.FollowAsync(at.Chat, turn.Place, stop));
+                }
+                else
+                {
+                    var relay = NewRelay(started);
+                    run = () => _ = RunAsync(started, stop => relay.FollowAsync(id, turn.Place, stop));
+                }
+                Add(started);
+            }
+        }
+        Save();
+        if (run == null)
+        {
+            var cut = turn.Answer.Length > AgentReport.ResultLimit;
+            return Answer(new
+            {
+                following = false, state = Ending(turn.Problem), problem = turn.Problem, chat = title, project = folder, task = Cut(turn.Message),
+                result = cut ? turn.Answer[..AgentReport.ResultLimit] : turn.Answer, result_was_cut = cut,
+                next = "It has already ended, so no report follows. Tell the user the result now."
+            });
+        }
+        run();
+        Changed?.Invoke();
+        Log.Info($"Task {started.Id} follows a running turn in {started.App}");
+        return Following(started, false);
+    }
+
+    /// <summary>Call it inside the lock.</summary>
+    private void Add(AgentTask task)
+    {
+        _tasks.Add(task);
+        if (_tasks.Count > 50 && _tasks.FirstOrDefault(t => t.Reported) is { } old) _tasks.Remove(old);
+    }
+
+    private async Task<ToolResult> ReadProjectAsync(string project, CancellationToken token)
+    {
+        var folder = Clean(project);
+        if (!await KnownAsync(folder, token)) return new(UnknownProject, true);
+        var chats = await ChatsAsync("", folder, "", 15, token);
+        return Answer(new { folder, readme = ProjectSummaries.Readme(folder), chats = chats.Take(20).Select(c => c.Title) });
+    }
+
+    private async Task<ToolResult> RememberAsync(string project, string summary, string language, CancellationToken token)
+    {
+        var folder = Clean(project);
+        if (summary.Length is 0 or > AgentTools.SummaryLimit) return new($"Write a summary of at most {AgentTools.SummaryLimit} characters.", true);
+        if (language.Length is 0 or > AgentTools.LanguageLimit) return new("Name the language that the project mainly uses, such as English.", true);
+        if (!await KnownAsync(folder, token)) return new(UnknownProject, true);
+        _summaries.Save(folder, summary.ReplaceLineEndings(" "), language.ReplaceLineEndings(" "));
+        return new("Saved.");
+    }
+
+    private async Task<ToolResult> CreateAsync(string name, string parent, CancellationToken token)
+    {
+        if (name.Length is 0 or > 64 || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || name.StartsWith('.') || name.EndsWith('.')
+            || Reserved.Contains(name.Split('.')[0], StringComparer.OrdinalIgnoreCase))
+            return new("This is not a valid folder name.", true);
+        parent = Clean(parent);
+        if (parent.Length == 0)
+            parent = (await ProjectsAsync(token)).Select(p => p.Folder).Concat((await ChatsAsync("", "", "", 100, token)).Select(c => c.Folder))
+                .Distinct(StringComparer.OrdinalIgnoreCase).Where(Directory.Exists).Select(f => Path.GetDirectoryName(f) ?? "").Where(f => f.Length > 0)
+                .GroupBy(f => f, StringComparer.OrdinalIgnoreCase).OrderByDescending(g => g.Count()).FirstOrDefault()?.Key ?? "";
+        if (parent.Length == 0) return new("Ask the user where to create it.", true);
+        if (!Path.IsPathFullyQualified(parent) || parent.StartsWith(@"\\") || !Directory.Exists(parent)) return new("The parent has to be an existing folder on this PC.", true);
+        var folder = Path.Combine(Path.GetFullPath(parent), name);
+        if (await KnownAsync(folder, token)) return new($"This project already exists: {folder}", true);
+        if (File.Exists(folder) || Directory.Exists(folder) && Directory.EnumerateFileSystemEntries(folder).Any())
+            return new($"{folder} already exists and is not empty. The user can add it in Codex, or choose another name.", true);
+        try { Directory.CreateDirectory(folder); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return new($"Windows could not create {folder}.", true); }
+        await UseAsync(server => CodexProjects.EnsureAsync(server, new ChatProject(folder, name, "Codex"), token), token);
+        lock (_gate) _created.Add(folder);
+        Log.Info("Created a project folder for the user.");
+        return new($"Created {folder}. It is empty. Use send_task with this project to start its first chat.");
+    }
+
+    private static readonly string[] Reserved = ["CON", "PRN", "AUX", "NUL", .. Enumerable.Range(1, 9).SelectMany(n => new[] { $"COM{n}", $"LPT{n}" })];
+    // An older Codex has no projects, so nothing there lists a folder without chats.
+    private readonly HashSet<string> _created = new(StringComparer.OrdinalIgnoreCase);
+    private bool Created(string folder) { lock (_gate) return _created.Contains(folder); }
+
+    // Sending
+
+    /// <summary>The connection that created the chat also runs it. An app that is open lists it after its next start.</summary>
+    private async Task<(string Chat, CodexAppServerBackend Relay)> StartCodexAsync(AgentTask task, string folder, string? projectId, string title, CancellationToken token)
+    {
+        var starter = new CodexAppServerBackend(_connect) { Patience = Patience, IsOpen = IsOpen, Run = task.Run, Unfit = model => Unfit(task, model) };
+        Action<ModelUse> used = use => Used(task, use);
+        starter.Used += used;
+        try
+        {
+            var chat = await starter.StartThreadAsync(folder, projectId, title, token);
+            starter.Used -= used; // NewRelay listens from here on.
+            return (chat, starter);
+        }
+        catch
+        {
+            await starter.DisposeAsync();
+            throw;
+        }
+    }
+
+    private CodexAppServerBackend NewRelay(AgentTask task, CodexAppServerBackend? started = null)
+    {
+        var relay = started ?? new CodexAppServerBackend(_connect) { Patience = Patience, IsOpen = IsOpen };
+        relay.Run = task.Run;
+        relay.Used += use => Used(task, use);
+        relay.Notice += note => Note(task, note);
+        relay.ResponseChanged += (activity, _) =>
+        {
+            Seen(task);
+            Note(task, activity == CodexAppServerBackend.PausedElsewhere ? activity : "");
+        };
+        relay.RunsHere += () => { task.RanHere = true; Save(); };
+        relay.Delivered += state => Delivered(task, state);
+        task.Relay = relay;
+        return relay;
+    }
+
+    private void Delivered(AgentTask task, Delivery state)
+    {
+        lock (_gate)
+        {
+            if (task.Ended == null && task.Delivery != Delivery.Active) task.Delivery = state;
+            task.Rejoined = false;
+        }
+        Changed?.Invoke();
+    }
+
+    /// <summary>Skyreach has found the turn of a task from before the last start.</summary>
+    private void Seen(AgentTask task)
+    {
+        if (!task.Rejoined) return;
+        task.Rejoined = false;
+        Changed?.Invoke();
+    }
+
+    private void Note(AgentTask task, string note)
+    {
+        if (note == task.Note) return;
+        task.Note = note;
+        if (note.Length > 0) NeedsUser?.Invoke(task.Label, note);
+        Changed?.Invoke();
+    }
+
+    private IOtherRelay OtherRelay(AgentTask task, IOtherAgent other)
+    {
+        var relay = other.NewRelay();
+        relay.Run = task.Run;
+        relay.Used += use => Used(task, use);
+        relay.Note += note =>
+        {
+            Seen(task);
+            Note(task, note);
+        };
+        relay.RunsHere += () => { task.RanHere = true; Save(); };
+        relay.Placed += (chat, place) => { (task.Chat, task.ClientId) = (chat, place); Save(); };
+        relay.Delivered += state => Delivered(task, state);
+        task.Relay = relay;
+        return relay;
+    }
+
+    private string AppName(string app) => _others.FirstOrDefault(o => o.App == app)?.Name ?? "Codex";
+
+    private static void Describe(AgentTask task, JsonElement read) =>
+        (task.Title, task.Folder) = (CodexThreads.Title(read.Prop("thread")), Clean(read.Prop("thread").Str("cwd")));
+
+    /// <summary>What can be done about the work that runs in a chat, whoever started it.</summary>
+    private sealed record Work(string App, string Chat, string? Task, bool CanSteer, bool CanStop, string? Limits, IReadOnlyList<string> Waiting);
+
+    private Work At(string app, string chat, IOtherAgent? other)
+    {
+        lock (_gate)
+        {
+            var tasks = _tasks.Where(t => t.Ended == null && t.Chat == chat).ToList();
+            var task = tasks.FirstOrDefault(t => t.Works && !t.Followed) ?? tasks.FirstOrDefault(t => t.Works);
+            var canSteer = task?.CanSteer ?? other?.CanSteer(chat) == true;
+            var canStop = task?.CanStop == true;
+            return new(app, chat, task?.Id, canSteer, canStop, Limits(app, canSteer, canStop), tasks.Where(t => t != task && !t.Followed).Select(t => t.Id).ToList());
+        }
+    }
+
+    private string? Limits(AgentTask task) => task is { Works: true } ? Limits(task.App, task.CanSteer, task.CanStop) : null;
+    private string? Limits(string app, bool canSteer, bool canStop) => (canSteer, canStop) switch
+    {
+        (true, true) => null,
+        (true, false) => $"Skyreach does not run this turn, so only the user can stop it, where {AppName(app)} runs it.",
+        (false, true) => "This turn takes no further messages now.",
+        _ => app == Codex ? "Another app or a terminal runs this turn, with the permissions set there. It lets Skyreach only queue messages behind it. Only the user can stop it there."
+            : $"This turn takes no messages from Skyreach now, and only the user can stop it, where {AppName(app)} runs it."
+    };
+
+    private static string Name(Delivery state) => state switch
+    {
+        Delivery.Sending => "sending", Delivery.Queued => "queued", Delivery.Active => "active",
+        Delivery.NewTurn => "new_turn", Delivery.Unconfirmed => "unconfirmed", _ => "not_sent"
+    };
+
+    /// <summary>A busy chat got nothing. The agent decides what to do instead, so it gets every choice there is.</summary>
+    private ToolResult Busy(Work work, string title, string folder)
+    {
+        List<string> choices = [];
+        if (work.CanSteer)
+            choices.Add((work.Task == null ? "read_chat with follow gives an id for steer_task" : $"steer_task with id {work.Task}") + ": adds this to the running work now. Best for a correction or change to that work.");
+        if (work is { CanStop: true, Task: { } running }) choices.Add($"stop_task with id {running}, then send_task with the whole corrected task: when the running work is no longer wanted.");
+        choices.Add("send_task to this chat with when \"queue\": starts after the current work. Until then it changes nothing there.");
+        choices.Add("send_task with project for a new chat, or another chat, with when \"now\": runs beside it. Only for independent work that does not touch the same files.");
+        return new(JsonSerializer.Serialize(new
+        {
+            delivery = Name(Delivery.NotSent), reason = BecameBusy + " Nothing was sent or queued.", app = work.App, chat = title, chat_id = work.Chat, project = folder,
+            running_task = work.Task, waiting_tasks = work.Waiting.Count > 0 ? work.Waiting : null,
+            can_steer = work.CanSteer, can_stop = work.CanStop, limits = work.Limits, choices, next = "Choose what fits the user's request yourself and do it now."
+        }, Compact), true);
+    }
+
+    /// <summary>Call it inside the lock.</summary>
+    private ToolResult? Refused(string chat, string folder, string message)
+    {
+        var running = _tasks.Where(t => t is { Ended: null, Followed: false }).ToList();
+        if (running.FirstOrDefault(t => t.Message == message && (chat.Length > 0 ? t.Chat == chat : t.Folder.Equals(folder, StringComparison.OrdinalIgnoreCase))) is { } same)
+            return new($"This task was already sent. Its id is {same.Id}. Its delivery is {Name(same.Delivery)}.");
+        if (chat.Length > 0 && _tasks.FirstOrDefault(t => t.Ended == null && t.Chat == chat && t.Added.Any(a => a.Text == message && a.State != Delivery.NotSent)) is { } has)
+            return new($"This message was already added to task {has.Id}. It was not sent again. task_status shows how far it got.");
+        return running.Count >= MostRunning ? new($"{MostRunning} tasks are running. Wait for one to finish or stop one.", true) : null;
+    }
+
+    /// <summary>
+    /// Nothing in a message shows whether it goes on with interrupted work or asks for something new, so only the agent can say it. This checks
+    /// what Skyreach does know. Call it inside the lock.
+    /// </summary>
+    private ToolResult? CannotContinue(string id, string chat, out AgentTask? earlier)
+    {
+        earlier = null;
+        if (id.Length == 0) return null;
+        if (_tasks.FirstOrDefault(t => t.Id == id) is not { } task) return new("Unknown task in continues. Nothing was sent. Use an id from task_status or from the report, or leave continues out.", true);
+        // It may have been continued before, and that was interrupted as well.
+        while (Continuation(task) is { } next) task = next;
+        if (chat != task.Chat) return new($"Task {id} belongs to another chat. Nothing was sent. Use continues only with chat \"{task.Chat}\", or leave it out.", true);
+        if (task.Ended == null) return new($"Task {task.Id} has not ended, so there is nothing to continue. Nothing was sent. To change it, use steer_task, or send_task without continues.", true);
+        if (task.Ended is not ("failed" or "stopped")) return new($"Task {task.Id} was not interrupted: {task.Ended}. Nothing was sent. What the user wants now is new work, so leave continues out.", true);
+        earlier = task;
+        return null;
+    }
+
+    /// <summary>The task that goes on with this one. What a busy chat did not take does not count. Call it inside the lock.</summary>
+    private AgentTask? Continuation(AgentTask task) => _tasks.LastOrDefault(t => t.Earlier == task && t.Problem != BecameBusy);
+    private static IEnumerable<AgentTask> Before(AgentTask task)
+    {
+        for (var earlier = task.Earlier; earlier != null; earlier = earlier.Earlier) yield return earlier;
+    }
+
+    private async Task<ToolResult> SendAsync(string app, string chat, string project, string message, string when, string summary, string after, string continues, CancellationToken token)
+    {
+        summary = ClaudeSessions.Preview(summary);
+        if (WrongApp(app) is { } wrong) return wrong;
+        if (when is not ("" or AgentTools.Now or AgentTools.Queue)) return new($"when has to be \"{AgentTools.Now}\" or \"{AgentTools.Queue}\".", true);
+        if (when == AgentTools.Queue && chat.Length == 0) return new($"Only an existing chat has something to wait for. Use when \"{AgentTools.Now}\" for a new chat.", true);
+        if (after.Length > 0)
+            lock (_gate)
+                if (_tasks.FirstOrDefault(t => t.Id == after) is not { } first) return new("Unknown task in after. Use an id from task_status.", true);
+                else if (first.Ended != null) return new($"Task {after} has already ended: {first.Ended}. Nothing was sent. If the user's condition is met, send this task without after.", true);
+        // What waits for another task also waits for the chat it goes to. Nobody could decide about a busy chat then.
+        var now = when != AgentTools.Queue && (after.Length == 0 || chat.Length == 0);
+        var side = project.Equals(AgentTools.Side, StringComparison.OrdinalIgnoreCase);
+        if (side && app is not ("" or Codex)) return new("A side chat always uses Codex. Leave app out.", true);
+        if (side) (app, project) = (Codex, LocalProjects.CodexFolder);
+        if (chat.Length > 0 == project.Length > 0) return new("Give either chat or project.", true);
+        if (message.Length is 0 or > AgentTools.MessageLimit) return new($"Write a message of at most {AgentTools.MessageLimit} characters.", true);
+        var folder = Clean(project);
+        lock (_gate)
+            if ((Refused(chat, folder, message) ?? CannotContinue(continues, chat, out _)) is { } refused) return refused;
+
+        var id = Guid.NewGuid().ToString("N")[..8];
+        var clientId = Guid.NewGuid().ToString();
+        AgentTask task;
+        var busy = false;
+        var found = chat.Length > 0 ? await OtherChatAsync(chat, token) : null;
+        if (found != null && !Directory.Exists(found.Value.Chat.Folder)) return new("The folder of this chat no longer exists.", true);
+        if (found?.Chat.CannotContinue is { } closed) return new(closed, true);
+        var other = found?.Agent;
+        if (chat.Length == 0 && !side)
+        {
+            if (!await KnownAsync(folder, token)) return new(UnknownProject, true);
+            // Nobody asked for an app that is not there, so its installation is no topic then.
+            if (app.Length == 0) app = (await ChatsAsync("", folder, "", 1, token)).Select(c => c.App).FirstOrDefault(a => _others.FirstOrDefault(o => o.App == a)?.CannotStart(folder) == null) ?? Codex;
+            other = _others.FirstOrDefault(o => o.App == app);
+            if (other?.CannotStart(folder) is { } reason) return new(reason, true);
+        }
+        if (other != null)
+        {
+            busy = found != null && other.Busy(chat);
+            task = new AgentTask(other.App, id, chat, "", DateTime.UtcNow)
+            {
+                Title = found?.Chat.Title ?? ClaudeSessions.Preview(message), Folder = found?.Chat.Folder ?? folder, Message = message, Now = now, Answering = after.Length == 0, Summary = summary, After = Optional(after)
+            };
+        }
+        else if (chat.Length > 0)
+        {
+            if (await ThreadAsync(chat, token) is not { } thread) return UnknownChat;
+            busy = (await TurnsAsync(chat, 1, token)).FirstOrDefault() is { ValueKind: JsonValueKind.Object } last && Running(chat, last);
+            task = new AgentTask(Codex, id, chat, clientId, DateTime.UtcNow)
+            {
+                Title = CodexThreads.Title(thread), Folder = Clean(thread.Str("cwd")), Message = message, Now = now, Answering = after.Length == 0, Summary = summary, After = Optional(after)
+            };
+        }
+        else task = new AgentTask(Codex, id, "", clientId, DateTime.UtcNow) { Title = ClaudeSessions.Preview(message), Folder = folder, Message = message, Now = now, Answering = after.Length == 0, Summary = summary, After = Optional(after) };
+        lock (_gate)
+        {
+            if (_closing) return new("Skyreach is closing.", true);
+            // Another call may have sent something since the first look.
+            if ((Refused(chat, task.Folder, message) ?? CannotContinue(continues, chat, out task.Earlier)) is { } refused) return refused;
+            busy |= chat.Length > 0 && _tasks.Any(t => t is { Ended: null, Followed: false, After: null } && t.Chat == chat);
+            if (after.Length > 0)
+            {
+                if (_tasks.FirstOrDefault(t => t.Id == after) is not { Ended: null })
+                    return new($"Task {after} has just ended. Nothing was sent. Look at task_status, then send this task without after if the user's condition is met.", true);
+                task.Delivery = Delivery.Queued;
+            }
+            if (!busy || !now) Add(task);
+            // The change now goes this way, so it is no longer missing.
+            if (chat.Length > 0 && (!busy || !now)) foreach (var waiting in _tasks.Where(t => t.Chat == chat)) waiting.Added.RemoveAll(a => a.State == Delivery.NotSent);
+        }
+        if (busy && now)
+        {
+            Log.Info($"Nothing sent to a busy chat app={task.App} characters={message.Length}");
+            return Busy(At(task.App, chat, other), task.Title, task.Folder);
+        }
+        Save();
+        Log.Info($"Task {id} for another chat app={task.App} characters={message.Length} new={chat.Length == 0} busy={busy} when={(now ? AgentTools.Now : AgentTools.Queue)}");
+        Changed?.Invoke();
+        if (after.Length > 0)
+            return new($"Task {id} is saved and waits for task {after}. Skyreach sends it by itself when that one is completed, also after a restart, and not when it fails or is stopped. " +
+                "Do not send it again. stop_task cancels it. Tell the user in one sentence what follows after what, then end your turn.\n" + Details(task));
+        Sending?.Invoke(task.Label);
+        _ = RunAsync(task, stop => DeliverAsync(task, stop));
+        if (await SettleAsync(task, () => task.Delivery == Delivery.Active || !now && task.Delivery == Delivery.Queued, token) is { } failed)
+            return failed == BecameBusy ? Busy(At(task.App, chat, other), task.Title, task.Folder)
+                : new($"Task {id} for \"{task.Title}\" ({AppName(task.App)}) failed. {failed}\n" + Details(task), true);
+
+        var where = side ? "" : $" \"{task.Title}\" ({AppName(task.App)}) in {task.Folder}";
+        var delivery = task.Delivery;
+        var text = $"Task {id} " + (side ? "runs in a side chat. " : "") + delivery switch
+        {
+            Delivery.Active => side ? "" : $"was delivered to{where}, and that chat has started on it.",
+            Delivery.Queued when !now => $"is queued in{where}. It has not started and changes nothing yet. It starts after that chat's current work.",
+            Delivery.Queued => side ? "" : $"is in the queue of{where}. That chat has not started on it yet.",
+            _ => side ? "" : $"is on its way to{where}. Its delivery is not confirmed yet."
+        };
+        return new(text.TrimEnd() + " Skyreach brings the result to this chat later. " + (side
+            ? "Tell the user in a few words that you are looking into it, then end your turn, so they can go on talking."
+            : "Tell the user where it went, what you asked for and whether it has started or waits, then end your turn.") + "\n" + Details(task));
+    }
+
+    /// <summary>What the agent needs to decide about this task and the ones beside it.</summary>
+    private string Details(AgentTask task)
+    {
+        lock (_gate)
+        {
+            var beside = IsOwn(task.Folder) ? [] : _tasks.Where(t => t.Ended == null && t != task && t.Folder.Equals(task.Folder, StringComparison.OrdinalIgnoreCase)).Select(t => new
+            {
+                id = t.Id, chat = t.Title, chat_id = Optional(t.Chat), task = Short(t.Message), state = t.State, delivery = t.Followed ? null : Name(t.Delivery), can_steer = t.CanSteer, can_stop = t.CanStop
+            }).ToList();
+            return JsonSerializer.Serialize(new
+            {
+                id = task.Id, chat_id = Optional(task.Chat), state = task.State, delivery = Name(task.Delivery), can_steer = task.CanSteer, can_stop = task.CanStop,
+                limits = Limits(task), model = Optional(task.Run?.Label ?? ""), model_note = Optional(task.ModelNote), also_running_in_this_project = beside.Count > 0 ? beside : null
+            }, Compact);
+        }
+    }
+
+    private static string Short(string text) => text.Length > 200 ? text[..200] + "…" : text;
+
+    /// <summary>How long a tool call waits to hear what became of a message.</summary>
+    internal static TimeSpan SettleWait = TimeSpan.FromSeconds(4);
+
+    /// <summary>
+    /// Wait a moment until it is known how far a task got. Returns the problem when it was not delivered, or perhaps not. Then this answer replaces
+    /// the report. Everything else that ended meanwhile is still reported.
+    /// </summary>
+    private async Task<string?> SettleAsync(AgentTask task, Func<bool> settled, CancellationToken token)
+    {
+        var (raise, failed) = (false, (string?)null);
+        var waited = false;
+        try
+        {
+            for (var until = DateTime.UtcNow + SettleWait; task.Ended == null && !settled() && DateTime.UtcNow < until;) await Task.Delay(50, token);
+            waited = true;
+        }
+        finally
+        {
+            lock (_gate)
+            {
+                task.Answering = false;
+                if (task is { Ended: not null, Reported: false })
+                {
+                    if (waited && task.Delivery is Delivery.NotSent or Delivery.Unconfirmed) (failed, task.Reported) = (task.Problem ?? "", true);
+                    else raise = true;
+                }
+            }
+            if (failed != null) Save();
+            if (raise) ReportReady?.Invoke();
+        }
+        return failed;
+    }
+
+    // Steering
+
+    internal static TimeSpan SteerWait = TimeSpan.FromSeconds(5);
+
+    /// <summary>Add a message to a task while it runs. Nothing else happens to it when that does not work: the agent decides what comes next.</summary>
+    private async Task<ToolResult> SteerAsync(string id, string message, string summary, CancellationToken token)
+    {
+        if (message.Length is 0 or > AgentTools.MessageLimit) return new($"Write a message of at most {AgentTools.MessageLimit} characters.", true);
+        AgentTask? task;
+        lock (_gate) task = _tasks.FirstOrDefault(t => t.Id == id);
+        if (task == null) return new("Unknown task. Use an id from task_status.", true);
+        // It may have been sent only a moment ago.
+        for (var until = DateTime.UtcNow + SteerWait; task is { Ended: null, Works: false } && DateTime.UtcNow < until;) await Task.Delay(100, token);
+        if (task is { Ended: null, Works: false })
+            return new($"Task {id} has not started yet, so there is nothing to steer. Nothing was added. " +
+                (task.CanStop ? "Stop it with stop_task and send the corrected task again.\n" : "Look at task_status again in a moment.\n") + Details(task), true);
+
+        var added = new Addition(message, ClaudeSessions.Preview(summary));
+        lock (_gate)
+        {
+            if (task.Added.FirstOrDefault(a => a.Text == message && a.State != Delivery.NotSent) is { } same)
+                return new($"This message was already added to task {id}. Its delivery is {Name(same.State)}. It was not sent again.");
+            // Listed before it is sent, so nothing is forgotten when this call is cut short.
+            if (!task.CanSteer) added.State = Delivery.NotSent;
+            // The user has to see that a change is not in effect. A new try replaces the last one.
+            if (task.Ended == null)
+            {
+                task.Added.RemoveAll(a => a.Text == message);
+                task.Added.Add(added);
+            }
+        }
+        Changed?.Invoke();
+        if (added.State != Delivery.NotSent)
+        {
+            void Report(Delivery state)
+            {
+                lock (_gate) added.State = state;
+                Changed?.Invoke();
+            }
+            try { await task.Relay!.SteerAsync(message, Report, token); }
+            catch (Exception error) when (error is OperationCanceledException or IOException or AgentError or ClaudeError or ObjectDisposedException)
+            {
+                Log.Warning($"A message to task {id} has no receipt ({error.GetType().Name}).");
+            }
+        }
+        Delivery state;
+        lock (_gate)
+        {
+            // It may have left, and a receipt can still come.
+            if (added.State == Delivery.Sending) added.State = Delivery.Unconfirmed;
+            state = added.State;
+        }
+        Save();
+        Changed?.Invoke();
+        Log.Info($"Steering task {id} app={task.App} characters={message.Length} delivery={Name(state)}");
+        var chat = $"task {id} (\"{task.Title}\")";
+        return state switch
+        {
+            Delivery.Active => new($"Delivered to {chat}. The turn that is running has it. Skyreach brings the result to this chat later. Tell the user in one sentence, then end your turn.\n" + Steered()),
+            Delivery.Queued => new($"{AppName(task.App)} accepted the message for {chat}. The running turn has not read it yet and takes it at its next step. " +
+                "Tell the user that it is waiting there, not that it is in effect. Do not send it again.\n" + Steered()),
+            Delivery.NewTurn => new($"The turn of {chat} had just ended, so the message started a new one in the same chat. Do not send it again. " +
+                "The result of the task does not cover it. Call read_chat with follow to get the new turn's result too.\n" + Steered()),
+            Delivery.Unconfirmed => new($"The message for {chat} was handed over, but nothing confirms that it arrived. Do not send it again, also not in another way. " +
+                "task_status shows a late confirmation, and read_chat shows whether the chat has it. Tell the user that it is not certain.\n" + Steered(), true),
+            _ when task.Ended != null => new($"Task {id} has already ended: {task.Ended}. Nothing was added. If the change is still needed, use send_task with chat {task.Chat} and when \"{AgentTools.Now}\".", true),
+            _ => new($"Nothing was added to {chat}, and nothing was queued. {Limits(task) ?? "Its turn may just be ending."} Choose what fits: " +
+                (task.CanStop ? "stop_task and then the whole corrected task with send_task; " : "") +
+                $"send_task with chat {task.Chat} and when \"{AgentTools.Queue}\", which has no effect until the running work has ended; or, only for independent work that does not touch " +
+                $"the same files, send_task to another or a new chat with when \"{AgentTools.Now}\". Do not start a second chat that corrects files the running one still changes.\n" + Steered(), true)
+        };
+
+        string Steered() => JsonSerializer.Serialize(new { id, chat_id = task.Chat, message_delivery = Name(state), state = task.State, can_steer = task.CanSteer, can_stop = task.CanStop }, Compact);
+    }
+
+    private async Task RunAsync(AgentTask task, Func<CancellationToken, Task<RelayResult>> work)
+    {
+        RelayResult result;
+        try { result = await Task.Run(() => work(task.Stop.Token)); }
+        catch (OperationCanceledException) { result = new(false, "Stopped", "", Unsure: HandedOver()); }
+        catch (Exception error)
+        {
+            Log.Warning($"Task {task.Id} failed ({error.GetType().Name}).");
+            var known = error is CodexAppServerException or ClaudeError or AgentError;
+            result = new(false, known ? error.Message : "Skyreach could not follow this task.", "", Unsure: !known && HandedOver());
+        }
+        // These agents get a message in one step that Skyreach cannot take back.
+        bool HandedOver() => task is { Followed: false, Relay: not null } && task.App != Codex && task.Delivery != Delivery.Queued;
+        // The saved ID lets the next start pick it up.
+        if (_closing) return;
+        if (result.Message.Length > 0) task.Message = result.Message;
+        (task.Result, task.Problem) = (result.Answer, result.Error);
+        // Codex names a new chat while it works.
+        if (task.App == Codex && task.Chat.Length > 0) try { Describe(task, await QueryAsync("thread/read", new { threadId = task.Chat, includeTurns = false }, _shutdown.Token)); }
+        catch (Exception error) when (error is CodexAppServerException or OperationCanceledException or ObjectDisposedException) { }
+        if (_closing) return;
+        if (result.Error != null) task.Written = task.Relay?.Written ?? "";
+        if (task.Followed && result.Error is TooLong or CodexAppServerBackend.TimedOut) task.Problem = "Skyreach stopped following this after a long time. It may still be running.";
+        else if (!task.Followed && result is { Sent: false, Unsure: true })
+            task.Problem = "It is not certain whether the message was delivered. Look into the chat before anything is sent again. " + result.Error;
+        else if (!task.Followed && !result.Sent && result.Error != "Stopped" && result.Error != BecameBusy) task.Problem = "The message was not delivered. " + result.Error;
+        else if (result is { Sent: true, Unsure: true }) task.Problem = result.Error + " The message was still waiting there, so it may never have been read.";
+        task.Note = "";
+        bool report;
+        List<AgentTask> next;
+        lock (_gate)
+        {
+            // What was still in the queue when it was stopped has been taken back.
+            var takenBack = result.Error == "Stopped" && task.Delivery == Delivery.Queued;
+            task.Delivery = result.Unsure ? Delivery.Unconfirmed : result.Sent && !takenBack ? Delivery.Active : Delivery.NotSent;
+            var ending = task.Followed && task.Stop.IsCancellationRequested ? "no longer followed" : Ending(result.Error);
+            // Stopped by the user in this chat, who does not need a report about it. What ended by itself before that does need one.
+            if (task.Stop.IsCancellationRequested && (task.Followed || ending != "completed" && result.Error != CodexAppServerBackend.NotStopped)) task.Reported = true;
+            (task.EndedAt, task.Rejoined) = (DateTime.UtcNow, false);
+            task.Ended = ending;
+            report = task is { Reported: false, Answering: false };
+            next = SettleFollowUps(task);
+        }
+        Log.Info($"Task {task.Id} {task.Ended} delivery={Name(task.Delivery)} minutes={(DateTime.UtcNow - task.Created).TotalMinutes:F1} characters={result.Answer.Length}");
+        if (Save()) StartFollowUps(next);
+        Changed?.Invoke();
+        if (task.Relay is { } relay) await relay.DisposeAsync();
+        if (report) ReportReady?.Invoke();
+    }
+
+    /// <summary>False when Skyreach is closing. The next start then goes on from what was saved before.</summary>
+    private bool Save()
+    {
+        lock (_gate)
+        {
+            if (_closing) return false;
+            // First, so that what continues one of these always finds it.
+            var interrupted = _tasks.Where(IsKept).OrderByDescending(t => t.EndedAt).Take(KeptInterrupted).ToList();
+            // They never change, and their texts can be long.
+            if (string.Join(' ', interrupted.Select(t => t.Id)) is var ids && ids != _savedInterrupted)
+            {
+                SavedFile.Write(_interruptedPath, interrupted.Select(t => new Interrupted(t.Id, t.App, t.Chat, t.Created, t.EndedAt!.Value, t.Ended!, t.Problem ?? "", t.Summary, t.Title, t.Folder,
+                    t.Message, Written(t.Written ?? "", t.Result), Arrived(t)?.Id)).ToList());
+                _savedInterrupted = ids;
+            }
+            SavedFile.Write(_path, _tasks.Where(t => !t.Reported && (t.Chat.Length > 0 || t.App != Codex || t.After != null)).Select(t =>
+                new Saved(t.Id, t.Chat, t.ClientId, t.Created, t.RanHere, t.App, t.Followed, t.Summary, t.Title == ClaudeSessions.Preview(t.Message) ? "" : t.Title, t.Folder, t.After, t.After == null ? null : t.Message,
+                    t.Added.Count == 0 ? null : t.Added.Where(a => a.Summary.Length > 0).Select(a => new SavedAddition(a.Summary, a.State)).ToList(), t.Run, Arrived(t)?.Id)).ToList());
+            return true;
+        }
+
+        // What never arrived is not saved.
+        static AgentTask? Arrived(AgentTask task) => Before(task).FirstOrDefault(t => t.Delivery != Delivery.NotSent);
+        bool IsKept(AgentTask task)
+        {
+            if (task is not { Ended: "failed" or "stopped", EndedAt: not null, Reported: true, Followed: false, Chat.Length: > 0 } || task.Delivery == Delivery.NotSent) return false;
+            while (Continuation(task) is { } next) task = next;
+            return task is not { Ended: "completed", Reported: true };
+        }
+    }
+
+    private ToolResult Status()
+    {
+        lock (_gate)
+        {
+            var ended = _tasks.Where(t => t.Ended != null).TakeLast(10).ToHashSet();
+            return Answer(new
+            {
+                tasks = _tasks.Where(t => t.Ended == null || ended.Contains(t)).Select(t => new
+                {
+                    id = t.Id, app = t.App, chat = t.Title, chat_id = Optional(t.Chat), project = t.Folder, state = t.State, delivery = t.Followed ? null : Name(t.Delivery),
+                    can_steer = t.CanSteer, can_stop = t.CanStop, limits = Limits(t), sent_by_skyreach = !t.Followed, continues = t.Earlier?.Id, since = Ago(t.Created), summary = Optional(t.Summary), task = Short(t.Message),
+                    added = t.Added.Count > 0 ? t.Added.Select(a => new { message = Short(FirstText(a.Text, a.Summary)), delivery = Name(a.State) }) : null,
+                    note = t.Note.Length > 0 ? t.Note : null, problem = t.Problem, model = Optional(t.Run?.Label ?? ""), model_note = Optional(t.ModelNote)
+                })
+            });
+        }
+    }
+
+    private async Task<ToolResult> StopAsync(string id, CancellationToken token)
+    {
+        AgentTask? task;
+        lock (_gate) task = _tasks.FirstOrDefault(t => t.Id == id);
+        if (task == null) return new("Unknown task.", true);
+        if (task.Ended != null) return new($"This task already ended: {task.Ended}.");
+        if (CancelFollowUp(task)) return new("Cancelled. Nothing was sent.");
+        if (task.Followed)
+        {
+            task.Reported = true;
+            task.Stop.Cancel();
+            Save();
+            return new("Skyreach no longer follows this. The work in that chat goes on.");
+        }
+        if (task.Relay is { RunsElsewhere: true, OwnsRunningTask: false })
+            return new($"{AppName(task.App)} runs this task. Only the user can stop it, in that chat in the app.", true);
+        lock (_gate) task.Answering = true;
+        task.Stop.Cancel();
+        var problem = await SettleAsync(task, () => false, token);
+        if (task.Ended == null) return new("Skyreach is stopping it. task_status shows when it has ended.");
+        if (task.Ended == "completed") return new("This task had just ended by itself. Skyreach brings its result to this chat.");
+        if (task.Problem == CodexAppServerBackend.NotStopped)
+        {
+            lock (_gate) task.Reported = true;
+            Save();
+            return new(task.Problem + " Skyreach no longer waits for it. Call read_chat with follow to get its result.", true);
+        }
+        return task.Delivery == Delivery.Unconfirmed || problem != null
+            ? new("It was just being handed over, so it is not certain that it stopped. Look into the chat with read_chat before you send anything there.", true)
+            : new("Stopped it." + (task.Next == null ? "" : " " + task.Next));
+    }
+
+    // Reporting
+
+    /// <summary>The oldest result that Skyreach's chat has not received. Stays until <see cref="Reported"/>.</summary>
+    public AgentReport? NextReport()
+    {
+        AgentTask? task;
+        string? next;
+        var added = "";
+        lock (_gate)
+        {
+            task = _tasks.FirstOrDefault(t => t is { Ended: not null, Reported: false, Answering: false });
+            foreach (var addition in task?.Added ?? [])
+                added += addition.State switch
+                {
+                    Delivery.Active => "\n\nAdded while it ran: ",
+                    Delivery.NewTurn => "\n\nSent when it had just ended, so this result does not cover it: ",
+                    Delivery.NotSent => null,
+                    _ => "\n\nSent while it ran, but nothing confirms that it was read: "
+                } is { } label ? label + FirstText(addition.Text, addition.Summary) : "";
+            next = task?.Next;
+        }
+        return task == null ? null : AgentReport.Create(task.Id, task.Ended!, task.Title, task.Folder, task.Message + added, task.Result, task.Problem, task.Followed, task.Label, next, Optional(task.ModelNote), AppName(task.App),
+            task is { Followed: false, Ended: "failed" or "stopped", Delivery: not Delivery.NotSent } ? task.Chat : "");
+    }
+
+    public void Reported(string id)
+    {
+        lock (_gate)
+            if (_tasks.FirstOrDefault(t => t.Id == id) is { } task) task.Reported = true;
+        Save();
+        Changed?.Invoke();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        List<IAgentRelay> relays;
+        lock (_gate)
+        {
+            if (_closing) return;
+            _closing = true;
+            relays = _tasks.Where(t => t.Ended == null).Select(t => t.Relay).OfType<IAgentRelay>().ToList();
+        }
+        _shutdown.Cancel();
+        await _idle.DisposeAsync();
+        await Task.WhenAll(relays.Select(r => r.DisposeAsync().AsTask()));
+        await _using.WaitAsync();
+        await DropServerAsync();
+        _using.Release();
+    }
+}

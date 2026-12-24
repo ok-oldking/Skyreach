@@ -1,7 +1,7 @@
-# Builds the LiveAI release packages into dist\:
-#   LiveAI-v<ver>-setup.exe   full installer (Inno Setup)
-#   LiveAI-v<ver>-full.zip    the whole app, and what an update reads from with range requests
-#   LiveAI-v<ver>-files.json  every file with its hash; the updater diffs against it
+# Builds the Skyreach release packages into dist\:
+#   Skyreach-v<ver>-setup.exe   full installer (Inno Setup)
+#   Skyreach-v<ver>-full.zip    the whole app, and what an update reads from with range requests
+#   Skyreach-v<ver>-files.json  every file with its hash; the updater diffs against it
 #   SHA256SUMS.txt
 # There is no separate update package: the updater reads the changed files out of the full zip, so
 # any installed version can update from the newest release alone.
@@ -27,7 +27,7 @@ if ($Version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') {
     throw "Invalid version '$Version'. Expected X.Y.Z or X.Y.Z-suffix."
 }
 $tag = "v$Version"
-Write-Host "Building LiveAI $tag" -ForegroundColor Cyan
+Write-Host "Building Skyreach $tag" -ForegroundColor Cyan
 
 function Invoke-Checked([string]$exe, [string[]]$arguments) {
     & $exe @arguments
@@ -39,13 +39,13 @@ if (Test-Path $OutputDir) { Remove-Item -Recurse -Force $OutputDir }
 New-Item -ItemType Directory -Force $publishDir | Out-Null
 
 if (-not $SkipTests) {
-    Invoke-Checked 'dotnet' @('test', (Join-Path $repo 'tests\LiveAI.Tests\LiveAI.Tests.csproj'), '-c', 'Release', '-nologo', '-v', 'minimal')
+    Invoke-Checked 'dotnet' @('test', (Join-Path $repo 'tests\Skyreach.Tests\Skyreach.Tests.csproj'), '-c', 'Release', '-nologo', '-v', 'minimal')
 }
 
 # Self-contained, so a new install needs no .NET runtime; win-x64 keeps only the native libraries of
 # sherpa-onnx and Skia that Windows uses. ReadyToRun precompiles the app and Avalonia, so the first
 # window does not wait for the JIT.
-Invoke-Checked 'dotnet' @('publish', (Join-Path $repo 'src\LiveAI.App\LiveAI.App.csproj'),
+Invoke-Checked 'dotnet' @('publish', (Join-Path $repo 'src\Skyreach.App\Skyreach.App.csproj'),
     '-c', 'Release', '-r', 'win-x64', '--self-contained', 'true', "-p:Version=$Version",
     '-p:PublishReadyToRun=true', '-p:DebugType=none', '-o', $publishDir, '-nologo', '-v', 'minimal')
 
@@ -68,7 +68,7 @@ $utf8 = New-Object System.Text.UTF8Encoding $false
 [System.IO.File]::WriteAllText((Join-Path $publishDir 'app-files.json'), ($manifest | ConvertTo-Json -Depth 4), $utf8)
 
 # The same list is a release asset, so the next release can diff against it without unpacking anything.
-Copy-Item (Join-Path $publishDir 'app-files.json') (Join-Path $OutputDir "LiveAI-$tag-files.json")
+Copy-Item (Join-Path $publishDir 'app-files.json') (Join-Path $OutputDir "Skyreach-$tag-files.json")
 
 # Full package: the whole app as a zip, which is also the only thing an update downloads from.
 # Each entry is compressed on its own, so the updater can fetch just the files that changed with
@@ -80,7 +80,7 @@ Copy-Item (Join-Path $publishDir 'app-files.json') (Join-Path $OutputDir "LiveAI
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $storedExtensions = @('.onnx', '.webp', '.png', '.ico', '.zip', '.7z', '.gz', '.xz', '.woff', '.woff2', '.jpg', '.jpeg')
-$zipPath = Join-Path $OutputDir "LiveAI-$tag-full.zip"
+$zipPath = Join-Path $OutputDir "Skyreach-$tag-full.zip"
 $manifestRelative = 'app-files.json'
 $entries = @(@($files | ForEach-Object { $_.path }) | Where-Object { $_ -ne $manifestRelative }) + $manifestRelative
 
@@ -120,12 +120,12 @@ if (-not $SkipSetup) {
     # VersionInfoVersion is numeric only, so a -suffix cannot go in it.
     $numericVersion = ($Version -split '-')[0]
     Invoke-Checked $iscc @('/Qp', "/DAppVersion=$Version", "/DAppNumericVersion=$numericVersion",
-                           "/DSourceDir=$publishDir", "/DOutputDir=$OutputDir", "/DOutputBaseName=LiveAI-$tag-setup",
-                           (Join-Path $repo 'installer\liveai.iss'))
-    Write-Host "Installer: $(Join-Path $OutputDir "LiveAI-$tag-setup.exe")" -ForegroundColor Green
+                           "/DSourceDir=$publishDir", "/DOutputDir=$OutputDir", "/DOutputBaseName=Skyreach-$tag-setup",
+                           (Join-Path $repo 'installer\skyreach.iss'))
+    Write-Host "Installer: $(Join-Path $OutputDir "Skyreach-$tag-setup.exe")" -ForegroundColor Green
 }
 
-$sums = Get-ChildItem -Path $OutputDir -File | Where-Object { $_.Name -like 'LiveAI-*' } | ForEach-Object {
+$sums = Get-ChildItem -Path $OutputDir -File | Where-Object { $_.Name -like 'Skyreach-*' } | ForEach-Object {
     "$((Get-FileHash -Algorithm SHA256 $_.FullName).Hash.ToLowerInvariant())  $($_.Name)"
 }
 [System.IO.File]::WriteAllLines((Join-Path $OutputDir 'SHA256SUMS.txt'), [string[]]$sums)

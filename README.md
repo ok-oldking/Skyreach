@@ -1,7 +1,7 @@
-# LiveAI
+# Skyreach
 
 Ask Codex, Claude Code or Antigravity a question, share your screen or get help without leaving your game.
-Hold a key, speak and release, or just speak with free mic. LiveAI sends your words, keeps pictures of
+Hold a key, speak and release, or just speak with free mic. Skyreach sends your words, keeps pictures of
 your screen for Codex to look at when it needs them, shows the reply in a small overlay and can read it aloud.
 
 This is the .NET / Avalonia rewrite of the Python app (`live-gpt`). It runs on Windows today
@@ -14,12 +14,12 @@ and is organised so macOS and Linux can be added without touching the chat logic
 | Hold **Right Alt** | Talk; on release your words are sent |
 | Press **Right Ctrl** | Turn free mic on or off |
 
-These are LiveAI's only two shortcuts. **Settings → Shortcuts** changes them, and **Restore default shortcuts** sets
+These are Skyreach's only two shortcuts. **Settings → Shortcuts** changes them, and **Restore default shortcuts** sets
 these two again. An update keeps the keys you already have, also the earlier defaults Right Ctrl and Scroll Lock. Right Ctrl
 only counts when you tap it alone: Right Ctrl+C or a click while you hold it does not turn free mic on or off. Keys you held before,
 such as movement keys, do not matter. On keyboard layouts with AltGr, Right Alt is that key: characters you type with it are not
 affected, but holding it for longer than 0.3 seconds starts a recording. Automatic screenshots have
-a button in the overlay. To have LiveAI [watch a window](#watching-a-window), ask for it.
+a button in the overlay. To have Skyreach [watch a window](#watching-a-window), ask for it.
 
 While a reply is in progress, type a follow-up to switch **Stop** to **Send**.
 Press **Enter** or click **Send** to interrupt the reply and send the new message in the
@@ -30,7 +30,7 @@ If you stop a reply, **Continue** asks for the rest of it.
 ### Paste pictures, files and text
 
 Press **Ctrl+V** in the message box. What you pasted appears above the box, and its **×** removes it again. Send it with a question or
-alone. This works the same with Codex, Claude Code and Antigravity as LiveAI's own chat:
+alone. This works the same with Codex, Claude Code and Antigravity as Skyreach's own chat:
 
 | What you copied | What the agent gets |
 | --- | --- |
@@ -40,7 +40,7 @@ alone. This works the same with Codex, Claude Code and Antigravity as LiveAI's o
 | A folder | The path |
 | Text, also from Word, Excel or a web page | The text without its formatting. From 12 line breaks or more than 1,500 characters it becomes an attachment of its own. |
 
-Neither agent can listen to audio, watch video or directly see pictures such as HEIC, AVIF, TIFF, SVG and PSD, or damaged ones. LiveAI attaches them
+Neither agent can listen to audio, watch video or directly see pictures such as HEIC, AVIF, TIFF, SVG and PSD, or damaged ones. Skyreach attaches them
 as files for the agent's tools and tells you so. It attaches nothing, and says why, when a file cannot be read, when the items are not files on this PC,
 such as an attachment inside a mail program, or when an app copied something in a format of its own.
 
@@ -53,32 +53,32 @@ such as an attachment inside a mail program, or when an app copied something in 
 
 ### Voice input
 
-**Direct audio to Codex** is the default in **Settings → Recording**. LiveAI trims quiet
+**Direct audio to Codex** is the default in **Settings → Recording**. Skyreach trims quiet
 edges and sends the recording to the model as an Ogg Opus attachment (16 kHz mono,
 24 kbps target). Use a Codex model that supports audio. The model answers the spoken
 request in the same turn. [Antigravity](#use-antigravity) takes recordings the same way with its Gemini models.
 
-In managed chats, LiveAI displays the transcript from Codex when available.
-LiveAI uses the selected Sherpa model, if installed, to caption direct audio in
+In managed chats, Skyreach displays the transcript from Codex when available.
+Skyreach uses the selected Sherpa model, if installed, to caption direct audio in
 the background. This also works when you reopen a chat with embedded Ogg Opus
 recordings. The caption appears above any typed text and can contain recognition
 errors. It stays on this PC and does not change what Codex receives. If no
 transcript is available, the bubble keeps the **Voice message** label.
 
-Codex can keep the audio and transcript in chat history. LiveAI removes its temporary
+Codex can keep the audio and transcript in chat history. Skyreach removes its temporary
 attachment after the turn.
 
 Hold a shortcut to send on release. To prepare a draft, click the microphone to
 start and click again to stop. Add text and press **Send**, or
 remove the recording by clicking its **×**.
 
-LiveAI opens the microphone in the communications mode of Windows, as calling apps
+Skyreach opens the microphone in the communications mode of Windows, as calling apps
 do. If the device supports it, Windows removes noise and the sound of your default
-speakers. This applies only while LiveAI records and changes no Windows settings.
+speakers. This applies only while Skyreach records and changes no Windows settings.
 
 To keep microphone audio on this PC, select **Local transcription with Sherpa-ONNX**.
 Choose a speech model and click **Download** once. A check mark means the model
-is installed. LiveAI sends the transcript to Codex. [Claude Code](#use-claude-code) takes no recordings, so there LiveAI always works this way.
+is installed. Skyreach sends the transcript to Codex. [Claude Code](#use-claude-code) takes no recordings, so there Skyreach always works this way.
 Switching to Sherpa discards any unsent audio draft.
 
 | Dictation | Model | Download |
@@ -95,69 +95,69 @@ remains available while selected.
 New profiles default to **Codex Read Aloud** in **Settings → Reading aloud**.
 
 Codex Read Aloud speaks through a Codex voice session, using your Codex sign-in and
-no API key. LiveAI starts connecting when you send a message. OpenAI marks this Codex feature as experimental. It
+no API key. Skyreach starts connecting when you send a message. OpenAI marks this Codex feature as experimental. It
 was tested with Codex 0.167.1 and 0.179, and may count toward your plan's voice usage.
 The voice is an AI model that is told to read the reply word for word, so it may
 occasionally change a word. The session runs in a temporary read-only chat with your
-MCP servers turned off, and LiveAI closes it if Codex tries to start a task.
+MCP servers turned off, and Skyreach closes it if Codex tries to start a task.
 
 Select **Codex Read Aloud** and choose a speaker by name and language, such as
 **Wutong (Mandarin Chinese)**. The current speaker appears first, followed by
-voices matching LiveAI's interface language. Changing the selection updates your account's
+voices matching Skyreach's interface language. Changing the selection updates your account's
 ChatGPT Voice and Read Aloud setting. **Test the voice** plays the speaker's
-sample in the LiveAI interface language without sending a chat message.
+sample in the Skyreach interface language without sending a chat message.
 Use **Refresh** to pick up a change made in another app.
 
 Local voices skip the link label and URL. Links stay clickable in chat.
 Codex Read Aloud handles replies with links and may speak the link labels.
 If the voice session cannot play the reply, for example because the network blocks UDP,
-LiveAI shows the error in the overlay and leaves the answer visible. It never switches
+Skyreach shows the error in the overlay and leaves the answer visible. It never switches
 to a local reader automatically. Select **Windows native** to use a system voice.
 Existing reader choices are preserved.
 
 For replies that mix Mandarin and English, choose **sherpa-onnx · Kokoro INT8** and
 click **Download** once (168 MiB). It runs offline on the CPU. Pick a voice by name,
-sex and accent, then try the bilingual preview. LiveAI gives the 100 numbered Mandarin
+sex and accent, then try the bilingual preview. Skyreach gives the 100 numbered Mandarin
 voices display names and keeps Kokoro's names for Maple, Sol and Vale.
 **audio.cpp** remains available for voice cloning.
 
 **Recording** and **Reading aloud** share one **Download from** preference for sherpa-onnx.
 Choose ModelScope, Hugging Face or hf-mirror in either place. The default is ModelScope
 for Simplified Chinese and Hugging Face otherwise. If a source lacks a file or fails
-verification, LiveAI tries the other sources and checks each file's SHA-256 before installation.
+verification, Skyreach tries the other sources and checks each file's SHA-256 before installation.
 
 ### Connect and choose a conversation
 
-LiveAI needs Codex Desktop or the Codex CLI, with version 0.179.0 or later of the CLI, and your sign-in. To install the CLI yourself:
+Skyreach needs Codex Desktop or the Codex CLI, with version 0.179.0 or later of the CLI, and your sign-in. To install the CLI yourself:
 
 ```powershell
 npm install -g @openai/codex@latest
 codex login
 ```
 
-Codex Desktop brings its own copy of the CLI. LiveAI compares that copy with the one you installed and runs the newer one, for its
+Codex Desktop brings its own copy of the CLI. Skyreach compares that copy with the one you installed and runs the newer one, for its
 own chat and for tasks. A preview such as 0.180.0-alpha.5 counts as older than 0.180.0 and newer than 0.179.0. Desktop itself can stay
-closed. Both copies share the sign-in and the chats in `~/.codex`. LiveAI looks again whenever it starts Codex, so an update of either
-one counts from then on. It says whether Codex is missing, too old or not signed in. If LiveAI is already running, choose **Settings → Chat → Reconnect**.
+closed. Both copies share the sign-in and the chats in `~/.codex`. Skyreach looks again whenever it starts Codex, so an update of either
+one counts from then on. It says whether Codex is missing, too old or not signed in. If Skyreach is already running, choose **Settings → Chat → Reconnect**.
 
-LiveAI's own chat can also run on [Claude Code](#use-claude-code) or [Antigravity](#use-antigravity). Codex is the default, and the text below describes it.
+Skyreach's own chat can also run on [Claude Code](#use-claude-code) or [Antigravity](#use-antigravity). Codex is the default, and the text below describes it.
 
-LiveAI reopens the Codex conversation you last used in LiveAI. If there is no saved
-conversation or it is unavailable, LiveAI opens an empty draft in **LiveAI (Auto-managed)**.
+Skyreach reopens the Codex conversation you last used in Skyreach. If there is no saved
+conversation or it is unavailable, Skyreach opens an empty draft in **Skyreach (Auto-managed)**.
 Click the conversation title for **Recent chats**. The list only shows the chats in this
-managed project, and LiveAI only opens those. Open chats from other folders in Codex.
+managed project, and Skyreach only opens those. Open chats from other folders in Codex.
 
-When upgrading from ChatGPT Web, LiveAI keeps your prompt and learned preferences
+When upgrading from ChatGPT Web, Skyreach keeps your prompt and learned preferences
 and starts with a blank Codex draft. Existing Web conversations remain in ChatGPT.
-LiveAI leaves browser profiles untouched.
+Skyreach leaves browser profiles untouched.
 
 ### Free mic
 
-Just speak: there is no key to hold. Each time you pause for about a second and a half, LiveAI sends what you said.
+Just speak: there is no key to hold. Each time you pause for about a second and a half, Skyreach sends what you said.
 After more than 5 seconds of speech the pause may be longer, up to 3 seconds after 25 seconds. Messages go without a
 picture; see [Automatic screenshots](#automatic-screenshots). Free mic is on by
 default. Press **Right Ctrl**, or click the **sound wave** beside the microphone button, to turn it off or on.
-LiveAI remembers your choice. A reply that is read aloud pauses while you speak, with free mic or the talk key, and
+Skyreach remembers your choice. A reply that is read aloud pauses while you speak, with free mic or the talk key, and
 then continues where it was. A new reply waits until you are done and the one before it has ended. What you say joins the
 task Codex is working on, without stopping it. If the task cannot take it, because another app runs it, your message is
 sent after the reply. Only
@@ -165,28 +165,28 @@ sent after the reply. Only
 
 A message that joins a task also tells Codex which of its own words you had just heard, at most the last two sentences
 and the one you interrupted. So "let him test it" can refer to what was read aloud last. Codex gets them separately from
-your message, and only from the open chat. LiveAI does not write them to its logs.
+your message, and only from the open chat. Skyreach does not write them to its logs.
 
-If another app has LiveAI's chat open, LiveAI cannot add to a reply there. It then continues in a
+If another app has Skyreach's chat open, Skyreach cannot add to a reply there. It then continues in a
 copy of the chat with the same history, so that you can keep talking while Codex works. The original stays as it is, and
 both are under your recent chats. If the other app is still replying, your message waits for that reply first. What the
 other app runs has that app's permissions.
 
-Quitting LiveAI stops a task that it runs, so LiveAI asks first. Hide it to let the task finish.
+Quitting Skyreach stops a task that it runs, so Skyreach asks first. Hide it to let the task finish.
 
-After a restart, LiveAI looks for the reply that was still open. If another app is writing it or it waits in Codex's
-queue, LiveAI follows it and reads it out. If it ended meanwhile, it is in the chat. If it was cut off, press **Continue**:
-Codex first checks what is already done, then finishes the rest. LiveAI never sends such a message again by itself. For
+After a restart, Skyreach looks for the reply that was still open. If another app is writing it or it waits in Codex's
+queue, Skyreach follows it and reads it out. If it ended meanwhile, it is in the chat. If it was cut off, press **Continue**:
+Codex first checks what is already done, then finishes the rest. Skyreach never sends such a message again by itself. For
 this it saves the IDs of the chat and the message in `open-reply.json` in its settings folder, never the text. Messages
-that still waited in LiveAI are lost when it closes.
+that still waited in Skyreach are lost when it closes.
 
-**Work runs without approvals.** Codex in LiveAI's chat runs any command on your PC without asking you. LiveAI requests this
+**Work runs without approvals.** Codex in Skyreach's chat runs any command on your PC without asking you. Skyreach requests this
 for its own chats and tasks only and does not change the settings of Codex, Claude Code or Antigravity. Rules of your
-organization still apply: if they do not allow it, LiveAI does not start the work or tells you what is limited. The programs
-always run with your normal rights, also when LiveAI runs as administrator. If Windows cannot start them that way, LiveAI does
+organization still apply: if they do not allow it, Skyreach does not start the work or tells you what is limited. The programs
+always run with your normal rights, also when Skyreach runs as administrator. If Windows cannot start them that way, Skyreach does
 not start them. A command that needs administrator rights therefore fails, and the agent tells you.
 
-Windows removes the sound of your default speakers from the microphone, so videos, games and LiveAI's own voice do
+Windows removes the sound of your default speakers from the microphone, so videos, games and Skyreach's own voice do
 not count as you speaking. If your microphone does not support this, free mic waits while anything plays. Select
 **I use headphones** in **Settings → Recording** to keep it listening.
 
@@ -195,30 +195,30 @@ sound. Raise it to ignore people farther away, or move it all the way down to tu
 below it shows how loud you are: speak normally and set the level a little below that. Hold-to-talk is not affected.
 
 Other people near the microphone can still be heard:
-LiveAI does not recognize who is speaking. In managed chats, Codex can drop speech that was clearly not meant for it
-or makes no sense. LiveAI then hides the message and deletes it from the Codex chat. If it was said during another task,
-Codex cannot delete it alone, so it is only hidden in LiveAI.
+Skyreach does not recognize who is speaking. In managed chats, Codex can drop speech that was clearly not meant for it
+or makes no sense. Skyreach then hides the message and deletes it from the Codex chat. If it was said during another task,
+Codex cannot delete it alone, so it is only hidden in Skyreach.
 Every message sent this way uses a Codex turn, and it is sent as audio or text as chosen above.
 
 The first start downloads a small speech detector (Silero VAD, 0.6 MiB, from GitHub). It runs on this PC, and sound
-that is not speech never leaves it. If a dictation model is installed, LiveAI also uses it to drop filler sounds
+that is not speech never leaves it. If a dictation model is installed, Skyreach also uses it to drop filler sounds
 and its own words.
 
 The button is blue while free mic listens, solid and pulsing while it hears you, and amber while it waits. The
-status is in its tooltip. A blue dot on the pet shows that free mic is on. LiveAI closes the microphone while the
+status is in its tooltip. A blue dot on the pet shows that free mic is on. Skyreach closes the microphone while the
 overlay is hidden or minimized, and after ten minutes without speech, mouse, keyboard or controller input. It opens
 again when you are back. The overlay does not hide by itself while free mic listens. The talk keys keep working.
 If the microphone is disconnected while free mic is on, free mic waits for that same microphone and continues by itself
-within seconds after it is back. The button is amber and the status names the microphone. LiveAI does not switch to another one meanwhile.
+within seconds after it is back. The button is amber and the status names the microphone. Skyreach does not switch to another one meanwhile.
 Turn free mic off to stop waiting, or choose another microphone in **Settings → Recording**. A sentence that the disconnection cut off is not sent.
-After three minutes of speech without such a pause, LiveAI stops and keeps the recording as a draft for you to check.
+After three minutes of speech without such a pause, Skyreach stops and keeps the recording as a draft for you to check.
 
 ### Watching a window
 
 While you are in a game or app, ask in a managed chat, by typing or by voice: “Keep an eye on this and warn me
-when my health is low”, “Coach me while I play”, “Just chat along”. LiveAI then watches the window you are in and
+when my health is low”, “Coach me while I play”, “Just chat along”. Skyreach then watches the window you are in and
 offers short hints between messages, while you can go on chatting. Change it the same way with “Watch the timer instead”.
-To stop, say “Stop watching” or click **Turn off** beside the watching status in the overlay. Codex uses LiveAI's MCP
+To stop, say “Stop watching” or click **Turn off** beside the watching status in the overlay. Codex uses Skyreach's MCP
 tools to start, refocus or stop.
 
 Hints improve as you talk. When you say which hints help, how often you want them, or what
@@ -229,23 +229,23 @@ recent messages in the open chat and the hints you dismissed. To read, edit or c
 Hints appear in the overlay for about 20 seconds and are read aloud by the voice you chose for replies.
 A green dot on the pet shows that a window is being watched.
 
-Watching starts off. LiveAI compares window images locally and sends a settled first view and
+Watching starts off. Skyreach compares window images locally and sends a settled first view and
 significant changes to Codex, never the whole screen or other windows. Each check uses your
 Codex account. Checks are at least 15 seconds apart and slow down to one every 30 seconds while there is
 nothing to say. After about three quiet minutes Codex looks for something useful or friendly to say, unless
 you asked for quiet. They pause after two minutes without mouse, keyboard or controller input and resume when
-you are back. LiveAI only reads how long ago the last input was, never which keys. A session ends after 120 checks or an hour, when you hide the overlay, or when the
+you are back. Skyreach only reads how long ago the last input was, never which keys. A session ends after 120 checks or an hour, when you hide the overlay, or when the
 window has been closed or minimized for five minutes. Protected and some accelerated windows cannot be
 captured. Your own messages take priority. The watcher uses a separate temporary thread in the
 managed project, with Codex memory disabled.
 
 If hints seem wrong or missing, the log shows the outcome of every check. **Settings → Advanced → Developer mode**
-(or starting LiveAI with `--dev`) also saves each check's screenshot, question, answer and reason in
+(or starting Skyreach with `--dev`) also saves each check's screenshot, question, answer and reason in
 `logs/proactive`, for the last 100 checks. They can show private content and stay on your computer.
 
 ### Spoken and on-screen replies
 
-Managed LiveAI chats automatically offer Codex MCP tools for presenting a reply and for
+Managed Skyreach chats automatically offer Codex MCP tools for presenting a reply and for
 [watching a window](#watching-a-window). They work with app controls turned off.
 
 | Tool | What you see or hear |
@@ -263,17 +263,17 @@ Codex's first short message, such as "I'll check the release notes", appears rig
 the answer replaces it. The selected voice speaks that message and then the `speak` phrases as
 they arrive. Local voices also speak the later messages from before the answer. A message that still waits for the voice
 is skipped when something newer arrives. Without `speak` phrases, it reads Codex's final answer. Words appear in
-the subtitles as you hear them. Local voices do not report words, so LiveAI estimates them
+the subtitles as you hear them. Local voices do not report words, so Skyreach estimates them
 within each sentence. **No automatic reading** keeps it silent.
 Reopening a chat restores the latest successful display from the saved tool
 record when available. Voice, progress and alerts do not replay. Other Codex apps may show
 the shorter final summary.
 
-### Give the current Codex chat access to LiveAI
+### Give the current Codex chat access to Skyreach
 
 In **More options → Watching notes and tools → Advanced: app controls (MCP)**, select **Enable for this chat**. On the next message sent through
-LiveAI, the chat can read basic settings and, in managed chats, enabled preferences.
-While LiveAI watches a window, it can request the selected window within the same check budget.
+Skyreach, the chat can read basic settings and, in managed chats, enabled preferences.
+While Skyreach watches a window, it can request the selected window within the same check budget.
 Sharing a window sends its contents to Codex. Choose a window without sensitive information.
 
 - Ask to change auto-hide or the pet idle timeout. Review the proposal, then approve
@@ -287,17 +287,17 @@ Sharing a window sends its contents to Codex. Choose a window without sensitive 
   Prompt** to forget or undo them.
 
 **Disconnect controls**, switching chats, hiding the overlay or waiting one hour revokes
-access to controls. LiveAI hosts MCP on a random loopback port and configures its own Codex
+access to controls. Skyreach hosts MCP on a random loopback port and configures its own Codex
 connection per chat. It leaves global Codex configuration alone. A conversation owned
-by another app may continue with ordinary chat only. Try a fresh LiveAI chat in that case.
+by another app may continue with ordinary chat only. Try a fresh Skyreach chat in that case.
 
 ### Automatic screenshots
 
-The **Auto screenshots** switch (自动截图) next to the message box is on by default, and LiveAI remembers when you turn it
+The **Auto screenshots** switch (自动截图) next to the message box is on by default, and Skyreach remembers when you turn it
 off. Your messages carry no picture of the screen by themselves, only [what you paste](#paste-pictures-files-and-text). There is nothing to choose:
 Codex decides itself whether it needs to see your screen.
 
-While the switch is on and you speak, with free mic or the talk key, LiveAI keeps pictures for Codex: a set the moment you
+While the switch is on and you speak, with free mic or the talk key, Skyreach keeps pictures for Codex: a set the moment you
 begin, then one every second until you stop. A set has the window you are in at that moment and each screen. When the
 overlay itself is in front, the window you were in before it counts. So Codex sees what you meant, even after you switched
 windows. Codex finds them with `list_snapshots` and reads one with `get_snapshot`. It can also take a new picture of any open
@@ -311,10 +311,10 @@ refuse. Earlier versions offered a screenshot picker; if you had chosen **No scr
 
 ### Let Codex control this PC
 
-The settings name the agent that you chose for LiveAI's own chat. This section and the next one apply to Claude Code and Antigravity as well.
+The settings name the agent that you chose for Skyreach's own chat. This section and the next one apply to Claude Code and Antigravity as well.
 
 **Settings → Chat → Let Codex control this PC** is on by default. If you previously turned it off, it stays off.
-When enabled, Codex can see and operate every window from LiveAI's own chats without asking you each time.
+When enabled, Codex can see and operate every window from Skyreach's own chats without asking you each time.
 You do not need ok-use or any other tool. Try “Open Notepad
 and write a shopping list” or “What does the error in this window say?”.
 
@@ -330,15 +330,15 @@ Codex works in the background where it can, so you keep your mouse, keyboard and
 it is using. **Stop** ends it, and so does turning the setting off. The setting applies from your next message.
 
 - What Codex reads from your windows goes to Codex. Text in a window or web page can try to mislead it. Codex is told to
-  ask before it buys, sends or deletes something you did not ask for, but LiveAI does not enforce this.
-- In these chats LiveAI turns off ok-use and Codex's own computer use. Your Codex settings stay unchanged, and both keep
+  ask before it buys, sends or deletes something you did not ask for, but Skyreach does not enforce this.
+- In these chats Skyreach turns off ok-use and Codex's own computer use. Your Codex settings stay unchanged, and both keep
   working elsewhere. Antigravity has no way to do this for one chat, so your own servers such as ok-use stay available there.
 - Games and some custom apps ignore background input. Codex then has to bring the window to the front for a moment.
   It stops if you switch to another window or something covers the place it wants to click.
 - A browser or Electron app that is completely covered carries out actions but does not show the result until it can be
   seen again.
-- Apps that run as administrator can only be controlled when LiveAI runs as administrator too.
-- LiveAI's own windows are off limits. A chat that another app is running does not get these tools.
+- Apps that run as administrator can only be controlled when Skyreach runs as administrator too.
+- Skyreach's own windows are off limits. A chat that another app is running does not get these tools.
 
 ### Give work to your Codex, Claude Code and Antigravity chats
 
@@ -354,9 +354,9 @@ chat that fits decides, and a new chat uses the app that the project used last.
    several projects fit. Projects without activity for three weeks count as inactive, and it checks with you before it
    sends work to one.
 2. **Send.** It writes a complete task in the language of that chat and sends it without asking. A new chat gets the
-   project's main language, whatever language you speak to LiveAI. The agent also
+   project's main language, whatever language you speak to Skyreach. The agent also
    decides whether the task starts now or waits behind the work in a busy chat, unless you say so yourself.
-3. **Report.** You can keep chatting. When the task ends, LiveAI brings the result to the open chat, once you are not
+3. **Report.** You can keep chatting. When the task ends, Skyreach brings the result to the open chat, once you are not
    talking and no reply is in progress. A card in the conversation says whether the task finished, failed or was stopped, with its title, app and
    project, and why it failed. **View result** opens the whole result.
 
@@ -368,76 +368,76 @@ The dot on the line itself is green when every task has finished and red when on
 Click an entry to read the task in full, in place of the conversation. While it runs, you see what the other chat has written so far, and new text
 appears within about a second. When it completes, the same view changes to the whole result, from its first line. You can scroll, select and copy it.
 The message that was sent is folded under the title. Click the title or the arrow beside it to show or hide it. A long message scrolls in its own box.
-The arrow or **Esc** goes back to the list, and a new question goes back to the conversation. LiveAI shows the messages of the other chat, not its commands or thinking.
+The arrow or **Esc** goes back to the list, and a new question goes back to the conversation. Skyreach shows the messages of the other chat, not its commands or thinking.
 Once a finished task is no longer in the list, its card in the conversation still opens the result, also after a restart. A very long result is then cut; the
 rest is in the chat itself.
 
-**Interrupted work.** When a task failed or was stopped, for example because LiveAI was closed, say “go on with it”. The list then keeps one entry for the work, under
-its first name and marked “continued”. Open it to read **Before the interruption**: what was asked, how far the chat got and why it ended. This also works after LiveAI was
-restarted, for a week. The agent in LiveAI's chat says that a message continues a task. LiveAI checks that this task was interrupted and belongs to the same chat, and
-never guesses, so another request to the same chat gets its own entry. For this, LiveAI saves the request and the progress of the last 20 interrupted tasks on this PC.
+**Interrupted work.** When a task failed or was stopped, for example because Skyreach was closed, say “go on with it”. The list then keeps one entry for the work, under
+its first name and marked “continued”. Open it to read **Before the interruption**: what was asked, how far the chat got and why it ended. This also works after Skyreach was
+restarted, for a week. The agent in Skyreach's chat says that a message continues a task. Skyreach checks that this task was interrupted and belongs to the same chat, and
+never guesses, so another request to the same chat gets its own entry. For this, Skyreach saves the request and the progress of the last 20 interrupted tasks on this PC.
 
-**What comes next.** Ask for a follow-up in advance, such as “review it when the fix is done”. LiveAI sends it once, when the first task completes,
+**What comes next.** Ask for a follow-up in advance, such as “review it when the fix is done”. Skyreach sends it once, when the first task completes,
 and drops it if that task fails or is stopped. The list shows it and can cancel it. A result alone never starts new work.
 
-**Work you started yourself.** Ask “How is the website chat doing?” and LiveAI only reads the chat. Say “Check on it and tell
-me when it finishes” and LiveAI follows what is running there now and brings you the result once. It sends nothing to that
+**Work you started yourself.** Ask “How is the website chat doing?” and Skyreach only reads the chat. Say “Check on it and tell
+me when it finishes” and Skyreach follows what is running there now and brings you the result once. It sends nothing to that
 chat. If the work has already ended, you get the result at once. What you ask in that chat afterwards is not followed. Tell
-LiveAI to stop following, and the work goes on without it. LiveAI also goes on following after a restart. A result says
+Skyreach to stop following, and the work goes on without it. Skyreach also goes on following after a restart. A result says
 whether the work was completed, stopped or failed, for example because its app was closed.
 
 **Several tasks and changes of mind.** Tasks run side by side, also in one project, and each brings its own result. Say what you
-want changed while a task runs, such as “tell it to keep the old button”, and the agent in LiveAI's chat adds that to the running
+want changed while a task runs, such as “tell it to keep the old button”, and the agent in Skyreach's chat adds that to the running
 task where the app allows it. It also decides whether new work joins a running task, waits behind it or gets a chat of its own. Two chats that change the same files at
 once can overwrite each other. The agent is told to avoid that, but nothing enforces it.
 
-- Tasks that LiveAI runs itself and tasks in a chat that is open in Claude Code take a message while they work.
-- Another app that has a Codex chat open takes none during its own turn, and only you can stop that turn. LiveAI then sends nothing by itself. The
+- Tasks that Skyreach runs itself and tasks in a chat that is open in Claude Code take a message while they work.
+- Another app that has a Codex chat open takes none during its own turn, and only you can stop that turn. Skyreach then sends nothing by itself. The
   agent is told so and chooses: it can queue the message in the same chat, where it has no effect until the current reply ends, or start independent
   work in another chat.
-- LiveAI tells apart whether the running work has your message, whether it still waits, whether nobody confirmed it, or whether
+- Skyreach tells apart whether the running work has your message, whether it still waits, whether nobody confirmed it, or whether
   nothing was sent. It does not send an unconfirmed message again by itself.
 
-**Side chats.** LiveAI's own chat writes one reply at a time. For a question that takes a while, such as research on the
+**Side chats.** Skyreach's own chat writes one reply at a time. For a question that takes a while, such as research on the
 internet, it can start a side chat in its own project and stay free for your next question. Several side chats run at the
 same time, and each brings its answer to the open chat when it is done. You find them under your recent
-chats. A side chat does not see the open chat, your screen or LiveAI's tools, and it ends when you quit LiveAI. Codex decides when to use one. You can
+chats. A side chat does not see the open chat, your screen or Skyreach's tools, and it ends when you quit Skyreach. Codex decides when to use one. You can
 also ask for it: “Look that up on the side”.
 
-Up to 20 tasks run at once, counting side chats, and LiveAI follows up to 20 more chats. Ask how they are going, or ask to
+Up to 20 tasks run at once, counting side chats, and Skyreach follows up to 20 more chats. Ask how they are going, or ask to
 stop one. New projects go beside your other projects
 unless you name another folder.
 
 - **Command line versions.** Tasks run in the Codex CLI (0.179.0 or later), in Claude Code (`claude`) and in the Antigravity CLI
   (`agy`), each signed in by you. You need only those that you use, besides Codex. For Codex, the CLI inside Codex
-  Desktop will do, if it is the newer one. LiveAI does not control the desktop apps and installs nothing. It suggests installing the Antigravity CLI only when you choose Antigravity and it is missing.
+  Desktop will do, if it is the newer one. Skyreach does not control the desktop apps and installs nothing. It suggests installing the Antigravity CLI only when you choose Antigravity and it is missing.
 - **No approvals.** Every task runs without asking: Codex with full access, Claude Code with `bypassPermissions` and Antigravity
   with `--dangerously-skip-permissions`. This applies to the process of that task only, and a continued Codex chat keeps the setting. The
   programs run with your normal rights, never as administrator. What the settings of an app or your organization still refuse stays
-  refused. The result names it, and LiveAI does not look for a way around it.
+  refused. The result names it, and Skyreach does not look for a way around it.
 - **Chats that are open elsewhere.** If another app has a Codex chat open, the task waits in the chat's queue, and that app runs it with
-  its own permissions. A chat that is open in Claude Code gets the message there, and LiveAI reads the answer. If that chat skips
+  its own permissions. A chat that is open in Claude Code gets the message there, and Skyreach reads the answer. If that chat skips
   permission checks, Claude Code takes no such messages. Close it first.
-- **Antigravity chats.** LiveAI continues chats of the Antigravity CLI. It can find and read chats of the Antigravity app, but not
-  continue them. Start a new chat, or import the old one with `/resume` in `agy` first. LiveAI reads chats from Antigravity's own files, whose
+- **Antigravity chats.** Skyreach continues chats of the Antigravity CLI. It can find and read chats of the Antigravity app, but not
+  continue them. Start a new chat, or import the old one with `/resume` in `agy` first. Skyreach reads chats from Antigravity's own files, whose
   format can change with an update.
 - **Models.** Under **Settings → Chat → Models for tasks in other chats** you choose a model and a thinking level for each app. **Default**
   names neither, so everything stays as each app decides. **Flagship**, **Balanced** and **Economy** show the model they stand for now and
-  follow new versions within ten minutes. A model you pick yourself stays. This does not change any app's own settings or LiveAI's own chat,
+  follow new versions within ten minutes. A model you pick yourself stays. This does not change any app's own settings or Skyreach's own chat,
   which has [its own choice](#use-codex).
 
   | | Flagship | Balanced | Economy | Who keeps this up to date |
   |---|---|---|---|---|
   | Claude Code | Fable | Opus | Sonnet | Claude Code itself |
-  | Codex | Astra | Sol | Luna | Codex lists new versions. LiveAI has to learn a product line with a new name. |
-  | Antigravity | Neon | Carbon | Helium | The Antigravity CLI lists new versions. LiveAI has to learn a product line with a new name. |
+  | Codex | Astra | Sol | Luna | Codex lists new versions. Skyreach has to learn a product line with a new name. |
+  | Antigravity | Neon | Carbon | Helium | The Antigravity CLI lists new versions. Skyreach has to learn a product line with a new name. |
 
-  The lists come from the programs themselves. If a choice is not offered or the model lacks the level, LiveAI sends nothing and says why.
+  The lists come from the programs themselves. If a choice is not offered or the model lacks the level, Skyreach sends nothing and says why.
   This also happens with a model that you once picked for the Antigravity app and that its CLI does not have. A chat that is open in another
-  app keeps the model set there, and the result says so. A chat that LiveAI ran with another model stays on it afterwards.
+  app keeps the model set there, and the result says so. A chat that Skyreach ran with another model stays on it afterwards.
 - Codex reads the titles and recent messages of your other chats for this, also those of Claude Code. A result from another chat can never send a
   further task by itself.
-- Quitting LiveAI ends the tasks it runs itself, and it warns you first. Tasks in a chat that is open in another app go on, and LiveAI
+- Quitting Skyreach ends the tasks it runs itself, and it warns you first. Tasks in a chat that is open in another app go on, and Skyreach
   reports them after the next start.
 
 ### Edit the prompt
@@ -449,10 +449,10 @@ the current interface language. Clearing the text disables instructions and lear
 
 ### Learned preferences
 
-**Learn preferences** is on by default. LiveAI checks short English and Chinese requests
+**Learn preferences** is on by default. Skyreach checks short English and Chinese requests
 after successful replies in the overlay’s managed chats. For example, “From now on, keep
 coding answers short” takes effect after one reply. Two requests for the same style also
-count, even across restarts. LiveAI skips one-off requests marked “this time”,
+count, even across restarts. Skyreach skips one-off requests marked “this time”,
 interrupted exchanges and imported history.
 
 The learner uses local rules for length, formatting, examples, sources, units and answer
@@ -462,68 +462,68 @@ these IDs. Reviewed additions store the wording you approved. Check **Settings �
 the rules, forget one, clear them or undo the last change. Turning learning off keeps the
 saved preferences but stops applying them.
 
-LiveAI syncs your prompt and preferences to the managed workspace and uses the latest
+Skyreach syncs your prompt and preferences to the managed workspace and uses the latest
 instructions when it starts or resumes a managed Codex thread. A chat already open
 in another client may need a new conversation to pick up changes.
 
 ### Prompt migration and sync
 
-When upgrading, LiveAI imports the selected prompt for the current language. It keeps the old
+When upgrading, Skyreach imports the selected prompt for the current language. It keeps the old
 library in `legacy_prompts` in `config.json` for recovery. The active setting is `prompt`.
 A custom prompt stays the same when you change the interface language.
 
-If the game runs as administrator, Windows hides its key presses from normal apps; run LiveAI
-as administrator too (LiveAI warns when this happens).
+If the game runs as administrator, Windows hides its key presses from normal apps; run Skyreach
+as administrator too (Skyreach warns when this happens).
 
-### Start a LiveAI project chat
+### Start a Skyreach project chat
 
 Choose **New chat** in the overlay. Codex remembers its last saved chat.
 Chats from other folders stay in Codex and do not appear in **Recent chats**.
 
-**Codex** uses one local **LiveAI (Auto-managed)** project under `projects/codex` in
-LiveAI’s settings directory. Existing projects keep their original folder and history.
+**Codex** uses one local **Skyreach (Auto-managed)** project under `projects/codex` in
+Skyreach’s settings directory. Existing projects keep their original folder and history.
 
-LiveAI syncs the prompt to the project’s `AGENTS.md` so new chats started there
-with another Codex app can use it too. Edit the text in LiveAI. Sync leaves an unrelated instructions file
+Skyreach syncs the prompt to the project’s `AGENTS.md` so new chats started there
+with another Codex app can use it too. Edit the text in Skyreach. Sync leaves an unrelated instructions file
 untouched and reports a conflict. Editing the prompt keeps the same project and does
 not send anything to existing chats.
 
-LiveAI enables Codex’s local memory when starting or resuming a thread through its app server.
+Skyreach enables Codex’s local memory when starting or resuming a thread through its app server.
 Codex shares this memory across local projects and can generate memories from eligible chats
 in the background. This does not import ChatGPT memories or change your global Codex settings.
 When another app handles a queued message, its own settings apply.
 
 ### Use Codex
 
-LiveAI runs `codex app-server` of the newest Codex CLI on your PC and works with the local chats that all Codex apps share.
+Skyreach runs `codex app-server` of the newest Codex CLI on your PC and works with the local chats that all Codex apps share.
 1. Sign in to Codex. If needed, choose **Settings → Chat → Reconnect**.
 2. Choose **New chat** in the overlay, or click the conversation name
-   to reopen a chat. LiveAI loads the last 10 turns of a chat.
+   to reopen a chat. Skyreach loads the last 10 turns of a chat.
 3. Type a prompt or hold a talk shortcut. Check **Settings → Recording** to choose how speech is sent.
    Typed prompts take no pictures.
-4. **Model** in the overlay sets the model and thinking level of LiveAI's own chat. **Settings → Chat → Model for LiveAI’s own chat** changes the
-   same choice, which LiveAI keeps. It is separate from the models for tasks in other chats and does not change Codex's settings.
+4. **Model** in the overlay sets the model and thinking level of Skyreach's own chat. **Settings → Chat → Model for Skyreach’s own chat** changes the
+   same choice, which Skyreach keeps. It is separate from the models for tasks in other chats and does not change Codex's settings.
    It applies to your next message, in new and open chats. A reply that is running keeps its model, also for what you add to it.
    **Flagship**, **Balanced** and **Economy** follow the list that Codex gives for each message. A model you pick yourself stays.
    With **Default**, an open chat stays on its model, and Codex's settings decide for new ones. If you never chose a model here, a new chat
-   goes on with the model of the chat before it. If Codex does not offer the choice, LiveAI sends nothing and says why. A chat that another app
-   answers keeps the model set there, and LiveAI tells you. Checks of a watched window do not use this choice.
+   goes on with the model of the chat before it. If Codex does not offer the choice, Skyreach sends nothing and says why. A chat that another app
+   answers keeps the model set there, and Skyreach tells you. Checks of a watched window do not use this choice.
 
-**Who answers.** LiveAI writes the reply itself and streams its text. If another app has the chat open, LiveAI adds the message
-to the chat's Codex queue, and that app may answer it. LiveAI then shows progress notes and the final answer as they are saved.
-Stop withdraws a message that hasn't started, or stops a reply LiveAI is writing. It can't stop a reply that another app is
-writing. In that case LiveAI stops following the old reply and adds the new message to the queue.
+**Who answers.** Skyreach writes the reply itself and streams its text. If another app has the chat open, Skyreach adds the message
+to the chat's Codex queue, and that app may answer it. Skyreach then shows progress notes and the final answer as they are saved.
+Stop withdraws a message that hasn't started, or stops a reply Skyreach is writing. It can't stop a reply that another app is
+writing. In that case Skyreach stops following the old reply and adds the new message to the queue.
 
 **Read aloud.** In managed chats, Codex can send a short first phrase through
-`speak` while it prepares the rest of the answer. LiveAI starts local synthesis
+`speak` while it prepares the rest of the answer. Skyreach starts local synthesis
 as each call completes and queues later phrases on the same playback stream.
 It skips repeated sentences from earlier calls and limits speech to 800 characters
 per turn. Windows voices and Kokoro synthesize a sentence at a time. Supported
 audio.cpp models can stream audio within a sentence. Press **Stop** or start
 talking to discard queued speech and interrupt playback.
 
-If Codex omits `speak`, LiveAI reads the displayed answer at the end of the turn,
-skipping tables and code. If the tools are unavailable, LiveAI can start reading
+If Codex omits `speak`, Skyreach reads the displayed answer at the end of the turn,
+skipping tables and code. If the tools are unavailable, Skyreach can start reading
 completed paragraphs of the standard Codex reply as they arrive.
 
 **Formatted replies.** Expand the overlay to see headings, emphasis, lists, tables,
@@ -535,55 +535,55 @@ The queue API is experimental in the Codex CLI, so a Codex update may change it.
 ### Use Claude Code
 
 1. Install the command line version of Claude Code and sign in with `claude auth login`.
-2. Choose **Claude Code** under **Settings → Chat → Agent for LiveAI's own chat**. The change needs no restart. While a message or a
-   reply is under way, LiveAI keeps the agent and says so. You can switch back at any time.
+2. Choose **Claude Code** under **Settings → Chat → Agent for Skyreach's own chat**. The change needs no restart. While a message or a
+   reply is under way, Skyreach keeps the agent and says so. You can switch back at any time.
 
 Each agent keeps its own last chat, recent chats and model. The prompt, your preferences, the shortcuts and the tasks in other chats stay. Claude
 Code reads the prompt from a managed `CLAUDE.md` in the same project folder.
 
-Claude Code gets the same LiveAI tools as Codex: short spoken phrases and progress, automatic screenshots, PC control, watching a window
+Claude Code gets the same Skyreach tools as Codex: short spoken phrases and progress, automatic screenshots, PC control, watching a window
 and work in your other chats. A message sent by voice joins a running reply, and a reply that was cut off can be continued.
 
-- **No approvals.** LiveAI starts `claude` with `bypassPermissions` for its own chat, so it edits files and runs commands without asking. It
+- **No approvals.** Skyreach starts `claude` with `bypassPermissions` for its own chat, so it edits files and runs commands without asking. It
   has your normal rights, never those of an administrator. Deny rules, hooks and policies in your own Claude Code settings and those of
-  your organization still apply. LiveAI does not change these settings.
-- **Voice input.** Claude Code takes no recordings. LiveAI turns your speech into text on this PC, which needs a downloaded speech model
+  your organization still apply. Skyreach does not change these settings.
+- **Voice input.** Claude Code takes no recordings. Skyreach turns your speech into text on this PC, which needs a downloaded speech model
   (**Settings → Recording**). Free mic stays off without one.
 - **Reading aloud.** Codex Read Aloud only reads replies from Codex. If you chose it, a Windows voice reads instead. You can choose
   another local voice. Your choice for Codex comes back with Codex, unless you pick another voice.
 - **Model.** The model menu and **Settings → Chat** change the same choice, apart from the one for Codex and the ones for tasks. With
   **Default**, Claude Code's own settings decide.
-- **Chats that are open elsewhere.** If a chat is also open in a terminal, LiveAI continues in a copy with the same history. If it is
+- **Chats that are open elsewhere.** If a chat is also open in a terminal, Skyreach continues in a copy with the same history. If it is
   still replying there, wait for it to finish.
-- **Each message starts Claude Code anew**, which takes a second or two. LiveAI sets no time limit for a reply. **Stop** ends it.
-- Speech that was not meant for LiveAI is hidden in LiveAI but stays in Claude Code's own history.
+- **Each message starts Claude Code anew**, which takes a second or two. Skyreach sets no time limit for a reply. **Stop** ends it.
+- Speech that was not meant for Skyreach is hidden in Skyreach but stays in Claude Code's own history.
 - Side chats and new projects for your other chats still need Codex.
 
 ### Use Antigravity
 
-1. Install the Antigravity CLI (`agy`) and sign in with `agy login`. LiveAI was tested with version 1.6.3.
-2. Choose **Antigravity** under **Settings → Chat → Agent for LiveAI's own chat**. As with Claude Code, this needs no restart, waits for a
+1. Install the Antigravity CLI (`agy`) and sign in with `agy login`. Skyreach was tested with version 1.6.3.
+2. Choose **Antigravity** under **Settings → Chat → Agent for Skyreach's own chat**. As with Claude Code, this needs no restart, waits for a
    reply that is under way, and leaves the chat and model of the other agents alone.
 
-Antigravity gets the same LiveAI tools as Codex: short spoken phrases and progress, automatic screenshots, PC control, watching a window
+Antigravity gets the same Skyreach tools as Codex: short spoken phrases and progress, automatic screenshots, PC control, watching a window
 and work in your other chats. A message joins a running reply, also as a recording, and a reply that was cut off can be continued.
 
 - **Voice input.** Your recording goes to the model as audio, as with Codex, and the transcript that the model writes appears as your
-  message. This needs one of the **Gemini** models. The Claude models in Antigravity cannot hear, so LiveAI does not send them a recording
+  message. This needs one of the **Gemini** models. The Claude models in Antigravity cannot hear, so Skyreach does not send them a recording
   and tells you. You can transcribe on this PC instead (**Settings → Recording**). Antigravity does not return old recordings, so a
   message keeps only its transcript when you open a chat again.
 - **Reading aloud.** Antigravity gives other programs no voice output. As with Claude Code, a Windows voice stands in for Codex Read
   Aloud, or you choose another local voice.
-- **No approvals.** LiveAI starts `agy acp` with `--dangerously-skip-permissions` for its own chat, with your normal rights. Rules in your
-  Antigravity settings still apply. If one of them asks for your approval, the action does not run and LiveAI tells you. LiveAI does not
+- **No approvals.** Skyreach starts `agy acp` with `--dangerously-skip-permissions` for its own chat, with your normal rights. Rules in your
+  Antigravity settings still apply. If one of them asks for your approval, the action does not run and Skyreach tells you. Skyreach does not
   change these settings.
 - **Model.** With **Default**, Antigravity's own settings decide.
 - **Quota.** Every message, spoken phrase and look at a watched window counts towards the limits of your Antigravity plan. When one is
-  used up, LiveAI shows what Antigravity says about it.
-- **Speed.** LiveAI keeps one `agy` process ready, which takes about 200 MB of memory. It ends after 10 minutes without use, and starting
+  used up, Skyreach shows what Antigravity says about it.
+- **Speed.** Skyreach keeps one `agy` process ready, which takes about 200 MB of memory. It ends after 10 minutes without use, and starting
   it again takes about three seconds.
-- **Chats that are open elsewhere.** LiveAI reads a chat again if another program went on with it, and waits while a program is still
-  replying there. A terminal that has the chat open does not see what LiveAI adds, so close it there first.
+- **Chats that are open elsewhere.** Skyreach reads a chat again if another program went on with it, and waits while a program is still
+  replying there. A terminal that has the chat open does not see what Skyreach adds, so close it there first.
 - **Watching a window** uses a temporary Antigravity folder without your settings, which is deleted afterwards.
 - Its chats are in a project folder of their own, with the prompt in a managed `AGENTS.md`. Side chats and new projects for your other
   chats still need Codex.
@@ -593,24 +593,24 @@ and work in your other chats. A message joins a running reply, also as a recordi
 Requires the .NET 10 SDK.
 
 ```powershell
-dotnet build LiveAI.slnx
-dotnet test tests/LiveAI.Tests
-dotnet run --project src/LiveAI.App
+dotnet build Skyreach.slnx
+dotnet test tests/Skyreach.Tests
+dotnet run --project src/Skyreach.App
 ```
 
 ### Testing a live chat
 
-To test LiveAI's own chat with the real Claude Code, run this. It uses your Claude Code account and synthetic text, and removes its chats afterwards:
+To test Skyreach's own chat with the real Claude Code, run this. It uses your Claude Code account and synthetic text, and removes its chats afterwards:
 
 ```powershell
-dotnet test tests/LiveAI.Tests --filter FullyQualifiedName~ClaudeCodeCheck --environment LIVEAI_CLAUDE=1
+dotnet test tests/Skyreach.Tests --filter FullyQualifiedName~ClaudeCodeCheck --environment SKYREACH_CLAUDE=1
 ```
 
 The same for Antigravity. It also sends spoken questions, made with a Windows voice. One run uses a noticeable part of a five-hour quota:
 
 ```powershell
-dotnet test tests/LiveAI.Tests --filter FullyQualifiedName~AntigravityCheck --environment LIVEAI_AGY=1
-dotnet test tests/LiveAI.App.Tests --filter FullyQualifiedName~TheOverlayTalksWithTheRealAntigravity --environment LIVEAI_AGY=1
+dotnet test tests/Skyreach.Tests --filter FullyQualifiedName~AntigravityCheck --environment SKYREACH_AGY=1
+dotnet test tests/Skyreach.App.Tests --filter FullyQualifiedName~TheOverlayTalksWithTheRealAntigravity --environment SKYREACH_AGY=1
 ```
 
 To test the four text-reply outputs with synthetic text in an ephemeral Codex thread, use
@@ -618,7 +618,7 @@ the following command. This uses the signed-in account and checks two successive
 spoken phrases before the turn ends without playing audio.
 
 ```powershell
-dotnet test tests/LiveAI.App.Tests --filter FullyQualifiedName~PresentationCheck --environment LIVEAI_TEST_PRESENTATION=1
+dotnet test tests/Skyreach.App.Tests --filter FullyQualifiedName~PresentationCheck --environment SKYREACH_TEST_PRESENTATION=1
 ```
 
 With Codex installed and signed in, the following opt-in test creates a chat in
@@ -626,21 +626,21 @@ the managed workspace, sends a random test label and checks the reply. It uses y
 Codex account and leaves a test conversation in the project.
 
 ```powershell
-dotnet test tests/LiveAI.Tests --filter FullyQualifiedName~CodexAppServerCheck.StartsARealCodexChat --environment LIVEAI_CODEX_LOCAL_PROJECT=1
+dotnet test tests/Skyreach.Tests --filter FullyQualifiedName~CodexAppServerCheck.StartsARealCodexChat --environment SKYREACH_CODEX_LOCAL_PROJECT=1
 ```
 
 To check tasks in other chats, run this. It creates small projects and chats, in Codex and Claude Code, and removes
 them afterwards:
 
 ```powershell
-dotnet test tests/LiveAI.App.Tests --environment LIVEAI_TEST_AGENTS=1 --filter "FullyQualifiedName~AgentTasksCheck"
+dotnet test tests/Skyreach.App.Tests --environment SKYREACH_TEST_AGENTS=1 --filter "FullyQualifiedName~AgentTasksCheck"
 ```
 
 To check which agent a short spoken message such as "let him test it" reaches, run this. The other agents are simulated.
-`LIVEAI_FOLLOWUP_AUDIO=1` speaks the messages with the Kokoro voice:
+`SKYREACH_FOLLOWUP_AUDIO=1` speaks the messages with the Kokoro voice:
 
 ```powershell
-dotnet test tests/LiveAI.App.Tests --environment LIVEAI_TEST_FOLLOWUP=1 --filter "FullyQualifiedName~FollowUpCheck"
+dotnet test tests/Skyreach.App.Tests --environment SKYREACH_TEST_FOLLOWUP=1 --filter "FullyQualifiedName~FollowUpCheck"
 ```
 
 This needs all three command line versions. The Antigravity chats stay in the list of `agy`. `TasksRunWithoutApprovals` also checks that a
@@ -657,7 +657,7 @@ task has no administrator rights. Run it in an elevated terminal, because only t
 | `--minimized` | Start in the tray (used by Start with Windows) |
 
 ```powershell
-dotnet run --project src/LiveAI.App -- --snapshot shots --config-dir demo-config
+dotnet run --project src/Skyreach.App -- --snapshot shots --config-dir demo-config
 ```
 
 ## Releasing
@@ -671,9 +671,9 @@ unless you pass `-SkipSetup`.
 
 | File | What it is |
 | --- | --- |
-| `LiveAI-v<ver>-setup.exe` | The installer, for a new install or an upgrade |
-| `LiveAI-v<ver>-full.zip` | The whole app: a portable copy, and what an update reads from |
-| `LiveAI-v<ver>-files.json` | Every file of this version with its hash |
+| `Skyreach-v<ver>-setup.exe` | The installer, for a new install or an upgrade |
+| `Skyreach-v<ver>-full.zip` | The whole app: a portable copy, and what an update reads from |
+| `Skyreach-v<ver>-files.json` | Every file of this version with its hash |
 | `SHA256SUMS.txt` | Hashes of the files above |
 
 There is no separate update package, and a release is built without looking at the one before it.
@@ -684,12 +684,12 @@ push only builds and tests.
 
 ### Updating in place
 
-LiveAI updates itself from **Settings → About → Updates**, and it does not download the package to do
+Skyreach updates itself from **Settings → About → Updates**, and it does not download the package to do
 it. A zip keeps an index of its contents at the end and compresses every file on its own, so the
 updater reads the index with one HTTP range request, compares the file list inside the package with
 the installed files by hash, and fetches only the files that differ — neighbours in one request, six
 at a time. Whatever version is installed, the newest release alone is enough: an update costs what
-actually changed, not what a chain of releases changed. Updating LiveAI 0.1.0 to 0.1.1 above fetches
+actually changed, not what a chain of releases changed. Updating Skyreach 0.1.0 to 0.1.1 above fetches
 about **1.2 MB of a 140 MB package**.
 
 It downloads the whole package instead when the server ignores range requests, when so much changed
@@ -698,7 +698,7 @@ Every fetched file is checked against its hash from the package's own file list.
 
 Files are swapped while the app runs — each one is moved aside to `*.old` and deleted on the next
 start — and a failure anywhere undoes the whole update. Settings, logs and the managed workspace live in
-`%APPDATA%\LiveAI` and are never touched.
+`%APPDATA%\Skyreach` and are never touched.
 
 With a Mirror酱 CDK entered in the same place, updates come from [Mirror酱](https://mirrorchyan.com)
 instead, which is reachable from China; GitHub takes over whenever the mirror cannot be reached. When
@@ -712,18 +712,18 @@ the `MirrorChyanUploadToken` Actions secret; without it they fail and the GitHub
 Tests skip live release checks by default, even with a saved CDK. Each Mirror酱 query with a CDK
 counts against its daily download quota. To run a live check, opt in for that command only.
 
-- Mirror酱 uses `dotnet test --filter MirrorCdkCheck --environment LIVEAI_LIVE_MIRROR=1`. Supply a
-  CDK in `LIVEAI_MIRROR_CDK` or `mirror-cdk.local.txt` in the repository root (gitignored, one key per line).
-- GitHub uses `dotnet test --filter LiveReleaseCheck --environment LIVEAI_LIVE=1`.
+- Mirror酱 uses `dotnet test --filter MirrorCdkCheck --environment SKYREACH_LIVE_MIRROR=1`. Supply a
+  CDK in `SKYREACH_MIRROR_CDK` or `mirror-cdk.local.txt` in the repository root (gitignored, one key per line).
+- GitHub uses `dotnet test --filter LiveReleaseCheck --environment SKYREACH_LIVE=1`.
 
-The end-to-end upgrade tests also require `LIVEAI_LIVE_FROM` set to an older release tag. Both
+The end-to-end upgrade tests also require `SKYREACH_LIVE_FROM` set to an older release tag. Both
 download that release from GitHub, so the mirror upgrade requires both opt-ins.
 
 ## Architecture
 
 ```
 src/
-  LiveAI.Core               net10.0, no OS-specific code
+  Skyreach.Core               net10.0, no OS-specific code
     Chat/                   Agent interfaces, Codex app server, Claude Code and Antigravity command lines and MCP tools
     Updates/                In-app update: GitHub and Mirror酱 sources, range reads, applying
     Voice/                  Ogg Opus encoding, sherpa-onnx recognition and synthesis, audio.cpp server, streaming LocalVoice
@@ -731,9 +731,9 @@ src/
     Localization/           English source strings, Simplified Chinese catalog
     Pets/                   Codex-format pets (pet.json + 1536-px sprite sheet)
     Platform/               Interfaces each OS implements
-  LiveAI.Platform.Windows   Win32 implementations
-  LiveAI.App                Avalonia UI: overlay, settings, tray, controls
-tests/LiveAI.Tests          xunit tests for Core
+  Skyreach.Platform.Windows   Win32 implementations
+  Skyreach.App                Avalonia UI: overlay, settings, tray, controls
+tests/Skyreach.Tests          xunit tests for Core
 assets/pets                 Bundled pets, copied next to the executable
 ```
 
@@ -746,7 +746,7 @@ over stdio on one worker loop. View models post its events to the UI thread. Hot
 are polled on their own thread.
 
 **Platform layer.** Everything OS-specific sits behind interfaces in
-`LiveAI.Core/Platform`, bundled as `PlatformServices`:
+`Skyreach.Core/Platform`, bundled as `PlatformServices`:
 
 | Interface | Windows implementation |
 | --- | --- |
@@ -759,12 +759,12 @@ are polled on their own thread.
 
 ### Adding macOS or Linux
 
-1. Add `src/LiveAI.Platform.MacOS` (or `.Linux`) implementing the platform interfaces. Likely choices:
+1. Add `src/Skyreach.Platform.MacOS` (or `.Linux`) implementing the platform interfaces. Likely choices:
    - Hotkeys: `CGEventSourceKeyState` on macOS, or evdev / X11 on Linux.
    - Screen capture: ScreenCaptureKit on macOS, or PipeWire / X11 on Linux.
    - Audio output: CoreAudio, or PulseAudio through a cross-platform library.
 2. Pick the implementation in `Program.cs` where `App.PlatformFactory` is set.
-3. Change `LiveAI.App`'s target framework from `net10.0-windows…` to a multi-target with
+3. Change `Skyreach.App`'s target framework from `net10.0-windows…` to a multi-target with
    per-OS project references.
 
 Core and the UI need no changes. `AppPaths` already uses each OS's conventional config folder,
@@ -778,4 +778,4 @@ and `AudioCppInstallation` already looks for `audiocpp_server` without `.exe`.
 
 ## License
 
-LiveAI is licensed under the [GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0).
+Skyreach is licensed under the [GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0).

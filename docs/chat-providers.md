@@ -1,6 +1,6 @@
 # Providers of the main chat
 
-LiveAI's main chat runs on one provider at a time. The user picks Codex (the default), Claude Code or Antigravity from `ChatProviders.All`
+Skyreach's main chat runs on one provider at a time. The user picks Codex (the default), Claude Code or Antigravity from `ChatProviders.All`
 under **Settings → Chat**. Giving tasks to Claude Code and Antigravity is separate: it goes through `AgentTasks` and `IOtherAgent`.
 
 ## How the parts fit
@@ -10,11 +10,11 @@ under **Settings → Chat**. Giving tasks to Claude Code and Antigravity is sepa
 | `ChatProvider` | Creates the backend and its workspace, and reads and saves the ID of the open chat and the model |
 | `ILocalChatBackend` | What every provider needs: connect, open, send, stop, history, text to read, and the lifecycle (`IsConnecting`, `OwnsRunningTask`) |
 | `ChatFeatures.cs` | One interface for each thing that only some providers can do |
-| `IChatWorkspace` | The folder of LiveAI's own chats and the user's prompt in the form the provider reads |
+| `IChatWorkspace` | The folder of Skyreach's own chats and the user's prompt in the form the provider reads |
 
 `AppHost` and `OverlayViewModel` ask for the interfaces, never for a certain backend. `OverlayViewModel.Features.cs` connects them.
 
-`AppHost.SwitchProvider` replaces the chat while LiveAI runs. It refuses while a message, a reply or a recording is under way.
+`AppHost.SwitchProvider` replaces the chat while Skyreach runs. It refuses while a message, a reply or a recording is under way.
 `ChatChanging` lets the overlay close the old chat, and `ChatChanged` lets it connect the new one. Events that the old backend still
 sends are dropped (`OverlayViewModel.PostFrom`). Delegated tasks belong to `AgentTasks` and go on. Texts name the agent through
 `{l:Agent '… {0} …'}` and the `AgentName` of the view model.
@@ -27,7 +27,7 @@ sends are dropped (`OverlayViewModel.PostFrom`). Delegated tasks belong to `Agen
 | `IEarlySpeechChat` | A voice reads only what `LocalVoiceUpdated` reports |
 | `ICodexVoiceChat` | A Windows voice stands in for Codex Read Aloud. Only Codex can have it |
 | `IToolChat` | No PC control, tasks in other chats or automatic screenshots. The switch is hidden and no picture is taken |
-| `IProactiveChat` | LiveAI cannot watch a window between messages |
+| `IProactiveChat` | Skyreach cannot watch a window between messages |
 | `IReviewedToolsChat` | No tools panel |
 | `IModelPicker` | No model picker |
 | `IModelChoiceChat` | The picker works, but its choice is not saved. Needs `SavedModel` and `SaveModel` in the `ChatProvider` |
@@ -43,9 +43,9 @@ local paths needs another way to get files.
 `ClaudeCodeBackend` has every interface above except `IAudioChat` and `ICodexVoiceChat`.
 
 - `ClaudeCli.ChatCommand` starts `claude -p` with stream JSON for each message, `--resume` for a saved chat and `bypassPermissions`.
-  `CliProcess` gives it normal rights, also when LiveAI runs as administrator. A process that reports another permission mode is stopped.
+  `CliProcess` gives it normal rights, also when Skyreach runs as administrator. A process that reports another permission mode is stopped.
 - `ClaudeTurn` turns the stream into the events of the overlay. `ClaudeTranscript` reads the history from Claude Code's own file.
-- `CodexMcpHost.BindProcess` gives each process its own key for LiveAI's tools. The key ends with the turn. Codex sends its thread ID instead.
+- `CodexMcpHost.BindProcess` gives each process its own key for Skyreach's tools. The key ends with the turn. Codex sends its thread ID instead.
 - A message that joins a running reply goes to the input of the same process.
 - `ClaudeObserver` checks a watched window in a separate process without tools or a saved chat.
 
@@ -55,16 +55,16 @@ local paths needs another way to get files.
 same `AntigravityCli` as the tasks. What follows was found out with version 1.6.3.
 
 - One process stays ready for the open chat, because the first request takes three seconds. `session/resume` in the same process applies
-  new instructions at once. LiveAI starts a new process when the set of tools changes, or when the chat has a step that this process did not
+  new instructions at once. Skyreach starts a new process when the set of tools changes, or when the chat has a step that this process did not
   make, because it never reads a chat again.
-- Now and then the first request of a new process hangs while it signs in to Google. Nothing was sent by then, so LiveAI starts another
+- Now and then the first request of a new process hangs while it signs in to Google. Nothing was sent by then, so Skyreach starts another
   process after 15 seconds.
 - `CodexMcpHost.AdmitSession` gives the process one key. It can connect at any time, but calls work only between `Bind(key)` and the next
-  `Bind`. A new key in the same process would show the model a second server, `liveai_<hash>`.
-- `_meta.antigravity.eagerMcpServers` offers LiveAI's tools as `mcp_liveai_<tool>`. Without it, the model reads a schema file before its first
+  `Bind`. A new key in the same process would show the model a second server, `skyreach_<hash>`.
+- `_meta.antigravity.eagerMcpServers` offers Skyreach's tools as `mcp_skyreach_<tool>`. Without it, the model reads a schema file before its first
   call of each tool.
-- A new process does not remember the model of a chat, so LiveAI sets the chosen one again.
-- Recordings are `audio` parts. `VoiceMessage.WithoutEmptyEnd` removes the empty last page of LiveAI's Ogg files, which Gemini rejects. A
+- A new process does not remember the model of a chat, so Skyreach sets the chosen one again.
+- Recordings are `audio` parts. `VoiceMessage.WithoutEmptyEnd` removes the empty last page of Skyreach's Ogg files, which Gemini rejects. A
   rejected recording stays in the chat and makes every later request fail. Only `gemini` models hear. The others answer without a warning.
 - Errors such as a used-up quota can arrive as a message that starts with ⚠, in a result without `usage`.
 - A second `session/prompt` joins the running turn. Antigravity answers the first request at once and the newest one at the end.

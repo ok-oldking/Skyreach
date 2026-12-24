@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Skyreach.App/Skyreach.App.csproj" />
+    <Project Path="src/Skyreach.Core/Skyreach.Core.csproj" />
+    <Project Path="src/Skyreach.Platform.Windows/Skyreach.Platform.Windows.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Skyreach.App.Tests/Skyreach.App.Tests.csproj" />
+    <Project Path="tests/Skyreach.Tests/Skyreach.Tests.csproj" />
+  </Folder>
+</Solution>

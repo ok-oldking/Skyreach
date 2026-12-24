@@ -1,0 +1,742 @@
+using System.Collections.Concurrent;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text.Json;
+using System.Threading.Channels;
+using Skyreach.Core.Chat;
+using Skyreach.Core.Chat.Antigravity;
+using Skyreach.Core.Platform;
+using Skyreach.Core.Voice;
+
+namespace Skyreach.Tests;
+
+/// <summary>Skyreach's main chat with Antigravity, with a scripted command line program.</summary>
+public sealed class AntigravityChatTests : IDisposable
+{
+    private const string Gemini = "gemini-4-neon-high", Claude = "claude-opus-5-5-high";
+    private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("Skyreach-AgyChat-");
+    private string Folder => Path.Combine(_root.FullName, "Skyreach");
+    private string RecoveryFile => Path.Combine(_root.FullName, "open.json");
+    private readonly CancellationTokenSource _timeout = new(TimeSpan.FromSeconds(20));
+
+    static AntigravityChatTests()
+    {
+        AntigravityBackend.RefusesWithin = TimeSpan.FromMilliseconds(30);
+        AntigravityBackend.SettlesWithin = TimeSpan.FromMilliseconds(80);
+        AntigravityBackend.StopsWithin = TimeSpan.FromMilliseconds(300);
+        AntigravityBackend.StartsWithin = TimeSpan.FromMilliseconds(300);
+    }
+
+    /// <summary>The conversations on the disk, as updates that repeat them.</summary>
+    private sealed class Saved(string folder) : IAntigravityChats
+    {
+        public readonly ConcurrentDictionary<string, List<JsonElement>> Chats = new();
+        public readonly HashSet<string> Elsewhere = [], Cut = [];
+        public List<OtherChat> List(string of) => of != folder ? [] : Chats.Keys.Select(id => new OtherChat("antigravity", id, "Title of " + id[..4], folder, DateTime.UtcNow)).ToList();
+        public long? LastStep(string id) => Chats.TryGetValue(id, out var steps) ? steps.Count : -1;
+        public bool Busy(string id) => Elsewhere.Contains(id);
+        public bool Answered(string id) => !Cut.Contains(id);
+    }
+
+    private sealed class Process(Saved saved) : IAcp
+    {
+        public readonly List<(string Method, JsonElement Params)> Calls = [];
+        private readonly List<TaskCompletionSource<JsonElement>> _open = [];
+        public readonly Dictionary<string, AcpException> Refuses = [];
+        public string Model = Gemini;
+        public bool TakesAudio { get; set; } = true;
+        public bool HasEnded { get; set; }
+        public bool Disposed, IgnoresCancel;
+        /// <summary>The method that it never answers.</summary>
+        public string Hangs = "";
+        private string _chat = "";
+        public event Action<JsonElement>? Updated;
+        public event Action<string>? Refused;
+
+        public List<JsonElement> Called(string method) { lock (Calls) return Calls.Where(c => c.Method == method).Select(c => c.Params).ToList(); }
+        public string Instructions => Calls.Last(c => c.Method is "session/new" or "session/resume" or "session/load").Params.Prop("_meta").Prop("antigravity").Prop("systemPrompt").Str("append");
+        public (string Url, string Key) Server
+        {
+            get
+            {
+                var server = Calls.Last(c => c.Method is "session/new" or "session/resume" or "session/load").Params.Items("mcpServers").Single();
+                return (server.Str("url"), server.Items("headers").Single().Str("value"));
+            }
+        }
+
+        public Task<JsonElement> CallAsync(string method, object parameters, CancellationToken token)
+        {
+            var data = JsonSerializer.SerializeToElement(parameters);
+            lock (Calls) Calls.Add((method, data));
+            if (HasEnded) return Task.FromException<JsonElement>(new IOException(AntigravityCli.Ended));
+            if (Refuses.TryGetValue(method, out var error)) return Task.FromException<JsonElement>(error);
+            switch (method)
+            {
+                case "session/new":
+                    _chat = Guid.NewGuid().ToString();
+                    break;
+                case "session/load" or "session/resume":
+                    _chat = data.Str("sessionId");
+                    if (method == "session/load") foreach (var step in saved.Chats[_chat].ToArray()) Updated?.Invoke(step);
+                    if (method == Hangs) return Task.Delay(Timeout.Infinite, token).ContinueWith(_ => default(JsonElement), token);
+                    break;
+                case "session/list" when method == Hangs:
+                    return Task.Delay(Timeout.Infinite, token).ContinueWith(_ => default(JsonElement), token);
+                case "session/prompt":
+                    var prompt = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    var steps = saved.Chats.GetOrAdd(_chat, _ => []);
+                    // Recordings and pictures are not repeated.
+                    foreach (var part in data.Items("prompt").Where(p => p.Str("type") == "text"))
+                        steps.Add(Json(new { sessionUpdate = "user_message_chunk", content = new { type = "text", text = part.Str("text") } }));
+                    lock (Calls)
+                    {
+                        _open.LastOrDefault()?.TrySetResult(Json(new { stopReason = "end_turn", usage = new { totalTokens = 5 } }));
+                        _open.Add(prompt);
+                    }
+                    return prompt.Task;
+            }
+            return Task.FromResult(Json(new { sessionId = _chat, models = new { currentModelId = Model } }));
+        }
+
+        public Task NotifyAsync(string method, object parameters)
+        {
+            lock (Calls) Calls.Add((method, JsonSerializer.SerializeToElement(parameters)));
+            if (method == "session/cancel" && !IgnoresCancel) End("cancelled");
+            return Task.CompletedTask;
+        }
+
+        private int _steps;
+        private void Tell(object update)
+        {
+            var step = Json(update);
+            saved.Chats[_chat].Add(step);
+            Updated?.Invoke(step);
+        }
+        public void Say(string text)
+        {
+            var id = $"step-{++_steps}";
+            foreach (var piece in text.Chunk(7)) Tell(new { sessionUpdate = "agent_message_chunk", messageId = id, content = new { type = "text", text = new string(piece) } });
+        }
+        public void Call(string tool, string text, string answer = "Skyreach accepted this output.", string server = "skyreach")
+        {
+            var id = $"call-{++_steps}";
+            // Both ways in which Antigravity offers the tools of a server.
+            var direct = _steps % 2 == 0;
+            var name = direct ? $"mcp_{server}_{tool}" : "call_mcp_tool";
+            object input = direct ? new { text, toolSummary = "Does it" } : new { ServerName = server, ToolName = tool, Arguments = new { text } };
+            Updated?.Invoke(Json(new { sessionUpdate = "tool_call", toolCallId = id, name, status = "in_progress", rawInput = input }));
+            Tell(new { sessionUpdate = "tool_call_update", toolCallId = id, name, status = "completed", rawInput = input, rawOutput = answer });
+        }
+        public void Work() => Updated?.Invoke(Json(new { sessionUpdate = "tool_call", toolCallId = $"call-{++_steps}", name = "run_command", status = "in_progress" }));
+        public void Name(string title) => Updated?.Invoke(Json(new { sessionUpdate = "session_info_update", title }));
+        public void Deny() => Refused?.Invoke("execute");
+        public void End(string reason = "end_turn", bool usage = true)
+        {
+            lock (Calls) _open[^1].TrySetResult(usage ? Json(new { stopReason = reason, usage = new { totalTokens = 5 } }) : Json(new { stopReason = reason }));
+        }
+        public void Crash()
+        {
+            HasEnded = true;
+            lock (Calls) foreach (var prompt in _open) prompt.TrySetException(new IOException(AntigravityCli.Ended));
+        }
+        public ValueTask DisposeAsync()
+        {
+            Disposed = true;
+            Crash();
+            return ValueTask.CompletedTask;
+        }
+        private static JsonElement Json(object value) => JsonSerializer.SerializeToElement(value);
+    }
+
+    private Saved? _disk;
+    private Saved Disk => _disk ??= new(Folder);
+    private readonly List<Process> _processes = [];
+    private Action<Process> _setup = _ => { };
+    private readonly Channel<ChatSession> _sessions = Channel.CreateUnbounded<ChatSession>();
+    private readonly Channel<(bool Success, string Error)> _sends = Channel.CreateUnbounded<(bool, string)>();
+    private readonly Channel<(bool Success, string Error)> _replies = Channel.CreateUnbounded<(bool, string)>();
+    private readonly ConcurrentQueue<string> _log = new();
+    private readonly ConcurrentQueue<string> _opened = new();
+    private volatile string _shown = "";
+    private ModelPickerState _picker = ModelPickerState.Empty;
+    private const string Listed = "gemini-4-neon-high\tGemini Neon (High)\ngemini-4-neon-medium\tGemini Neon (Medium)\ngemini-4-helium-low\tGemini Helium (Low)\nclaude-opus-5-5-high\tClaude Opus 5.5 (High)\n";
+
+    private AntigravityBackend Start(string restore = "", bool recover = false, ModelChoice? choice = null)
+    {
+        var backend = new AntigravityBackend(Disk, () => "agy.exe", (folder, _) =>
+        {
+            Assert.Equal(Folder, folder);
+            var process = new Process(Disk);
+            _setup(process);
+            lock (_processes) _processes.Add(process);
+            return Task.FromResult<IAcp>(process);
+        }, Folder)
+        {
+            RestoreChat = restore, OpeningPrompt = "Be brief.", RecoveryFile = recover ? RecoveryFile : null,
+            ReadModels = _ => Task.FromResult(AgentModels.Antigravity(Listed))
+        };
+        backend.Choose(choice);
+        backend.SessionChanged += s => { if (s != null) _sessions.Writer.TryWrite(s); };
+        backend.SendFinished += (ok, _, error) => _sends.Writer.TryWrite((ok, error));
+        backend.ResponseFinished += (ok, error) => _replies.Writer.TryWrite((ok, error));
+        backend.ResponseChanged += (_, text) => _shown = text;
+        backend.ChatOpened += _opened.Enqueue;
+        backend.ModelStateChanged += (_, state) => _picker = state;
+        backend.SpeechLineReady += (line, answer) => _log.Enqueue($"{(answer ? "answer" : "early")}: {line}");
+        backend.LocalVoiceUpdated += (text, final) => { if (final) _log.Enqueue("voice: " + text.Trim()); };
+        backend.VoicePromptUpdated += (_, text) => _log.Enqueue("heard: " + text);
+        backend.ConversationTitleChanged += (_, title) => _log.Enqueue("title: " + title);
+        backend.AnswerRestarted += () => _log.Enqueue("restarted");
+        backend.UtteranceIgnored += () => _log.Enqueue("ignored");
+        backend.Notice += text => _log.Enqueue("notice: " + text);
+        backend.OpeningFailed += text => _log.Enqueue("failed: " + text);
+        backend.ReplyRecovered += (_, state, _) => _log.Enqueue($"recovered: {state}");
+        backend.Start();
+        return backend;
+    }
+
+    private CancellationToken Token => _timeout.Token;
+    private async Task<ChatSession> OpenedAsync() => await _sessions.Reader.ReadAsync(Token);
+    private async Task UntilAsync(Func<bool> condition) { while (!condition()) await Task.Delay(10, Token); }
+    private Process Newest { get { lock (_processes) return _processes[^1]; } }
+    private int Count { get { lock (_processes) return _processes.Count; } }
+    private async Task<Process> SentAsync(AntigravityBackend backend, ChatRequest request)
+    {
+        backend.RequestSend(request);
+        var (sent, error) = await _sends.Reader.ReadAsync(Token);
+        Assert.True(sent, error);
+        return Newest;
+    }
+    private async Task<(bool Success, string Error)> RepliedAsync(AntigravityBackend backend)
+    {
+        var reply = await _replies.Reader.ReadAsync(Token);
+        await UntilAsync(() => !backend.OwnsRunningTask);
+        return reply;
+    }
+
+    [Fact]
+    public async Task ANewChatStartsWithItsFirstMessageAndTheReadyProcessContinuesIt()
+    {
+        await using var backend = Start();
+        var draft = await OpenedAsync();
+        Assert.Equal((Folder, "Antigravity"), (draft.Project!.Id, draft.Project.Source));
+        // Started before the first message, because that takes seconds.
+        await UntilAsync(() => Count == 1 && Newest.Called("session/list").Count == 1);
+        Assert.Empty(Newest.Called("session/new"));
+
+        var process = await SentAsync(backend, new(draft.Id, "Which way?", [[1, 2, 3]]) { Heard = "Hello." });
+        Assert.True(backend.OwnsRunningTask);
+        Assert.StartsWith("Be brief.", process.Instructions);
+        Assert.Contains("display_message", process.Instructions);
+        Assert.DoesNotContain("Codex", process.Instructions);
+        Assert.Empty(process.Called("session/set_model"));
+        var parts = process.Called("session/prompt").Single().Items("prompt").ToList();
+        Assert.Equal(["text", "image", "text", "text"], parts.Select(p => p.Str("type")));
+        Assert.Equal("image/webp", parts[1].Str("mimeType"));
+        Assert.Equal("Which way?", parts[2].Str("text"));
+        process.Say("Let me look.");
+        process.Call("speak", "Go north.");
+        process.Call("display_message", "Go **north** to the bridge.");
+        process.Name("The way north");
+        process.Say("Told the user to go north.");
+        process.End();
+        Assert.Equal((true, ""), await RepliedAsync(backend));
+        Assert.Equal("Go north to the bridge.", _shown);
+        Assert.Equal(["title: Which way?", "early: Let me look.", "answer: Go north.", "title: The way north", "voice: Go north."], _log);
+        var id = Assert.Single(_opened);
+
+        _log.Clear();
+        Assert.Same(process, await SentAsync(backend, new(draft.Id, "And then?", [])));
+        Assert.Single(process.Called("session/new"));
+        Assert.Empty(process.Called("session/resume"));
+        // Without Skyreach's tools, the answer itself is shown and read.
+        process.Say("Cross the bridge.");
+        process.End();
+        Assert.True((await RepliedAsync(backend)).Success);
+        Assert.Equal(["voice: Cross the bridge."], _log);
+
+        // Changed instructions only need the chat to be opened again, in the same process.
+        backend.OpeningPrompt = "Be long.";
+        await SentAsync(backend, new(draft.Id, "Why?", []));
+        Assert.StartsWith("Be long.", process.Instructions);
+        Assert.Equal((1, 1), (Count, process.Called("session/resume").Count));
+        process.Say("Because.");
+        process.End();
+        await RepliedAsync(backend);
+
+        // The history shows what the overlay showed.
+        backend.RequestReconnect();
+        var again = await OpenedAsync();
+        Assert.Equal(["Which way?", "Go north to the bridge.", "And then?", "Cross the bridge.", "Why?", "Because."], again.History!.Select(m => m.Text));
+        var recent = new TaskCompletionSource<IReadOnlyList<RecentChat>>();
+        backend.RecentChatsLoaded += (_, chats, _) => recent.TrySetResult(chats);
+        backend.RequestRecentChats(again.Id);
+        var listed = Assert.Single(await recent.Task.WaitAsync(Token));
+        Assert.Equal((id, true), (listed.Target, listed.IsCurrent));
+        backend.OpenChat(backend.ProviderId);
+        Assert.Empty((await OpenedAsync()).History!);
+    }
+
+    [Fact]
+    public async Task ARecordingGoesToTheModelAndItsTranscriptBecomesTheMessage()
+    {
+        await using var backend = Start();
+        var chat = await OpenedAsync();
+        var recording = VoiceMessage.Encode(Enumerable.Range(0, 16000).Select(i => MathF.Sin(i / 9f) / 2).ToArray())!;
+        var process = await SentAsync(backend, new(chat.Id, "Typed as well", [], recording));
+        var parts = process.Called("session/prompt").Single().Items("prompt").ToList();
+        Assert.Equal(["audio", "text", "text"], parts.Select(p => p.Str("type")));
+        Assert.Equal("audio/ogg", parts[0].Str("mimeType"));
+        Assert.Equal(VoiceMessage.WithoutEmptyEnd(recording), Convert.FromBase64String(parts[0].Str("data")));
+        process.Call("show_transcript", "What is this?");
+        process.Call("display_message", "A tone.");
+        process.End();
+        await RepliedAsync(backend);
+        Assert.Contains("heard: What is this?\nTyped as well", _log);
+
+        // One that joins the reply, with nothing typed.
+        await SentAsync(backend, new(chat.Id, "Go on.", []));
+        process.Work();
+        Assert.True(await backend.SteerAsync(new(chat.Id, "", [], recording)).WaitAsync(Token));
+        process.Call("show_transcript", "Stop there.");
+        process.Say("Stopped there.");
+        process.End();
+        await RepliedAsync(backend);
+        Assert.Contains("heard: Stop there.", _log);
+        backend.RequestReconnect();
+        Assert.Equal(["What is this?\nTyped as well", "A tone.", "Go on.", "Stop there.", "Stopped there."], (await OpenedAsync()).History!.Select(m => m.Text));
+    }
+
+    [Fact]
+    public async Task AModelThatCannotHearGetsNoRecording()
+    {
+        _setup = p => p.Model = Claude;
+        await using var backend = Start();
+        var chat = await OpenedAsync();
+        backend.RequestSend(new(chat.Id, "", [], [1]));
+        Assert.Equal((false, AntigravityBackend.Deaf), await _sends.Reader.ReadAsync(Token));
+        Assert.Empty(Newest.Called("session/prompt"));
+        backend.Choose(new("claude-opus-5-5", "high"));
+        backend.RequestSend(new(chat.Id, "", [], [1]));
+        Assert.Equal((false, AntigravityBackend.Deaf), await _sends.Reader.ReadAsync(Token));
+        backend.Choose(new("gemini-4-neon", "high"));
+        var process = await SentAsync(backend, new(chat.Id, "", [], [1]));
+        Assert.Equal("gemini-4-neon-high", process.Called("session/set_model").Single().Str("modelId"));
+        process.Say("I hear you.");
+        process.End();
+        await RepliedAsync(backend);
+    }
+
+    [Fact]
+    public async Task WhatAntigravityWritesAsAnErrorIsNoAnswer()
+    {
+        await using var backend = Start();
+        var chat = await OpenedAsync();
+        var process = await SentAsync(backend, new(chat.Id, "", [], [1]));
+        process.Say("\n⚠ INVALID_ARGUMENT (code 400): The file is corrupted.\n");
+        process.End(usage: false);
+        Assert.Equal((false, AntigravityBackend.BadRecording), await RepliedAsync(backend));
+        await SentAsync(backend, new(chat.Id, "Hello?", []));
+        process.Say("\n⚠ RESOURCE_EXHAUSTED (code 429): Your quota resets at 3pm.\n");
+        process.End(usage: false);
+        Assert.Equal((false, "RESOURCE_EXHAUSTED (code 429): Your quota resets at 3pm."), await RepliedAsync(backend));
+        Assert.DoesNotContain(_log, l => l.StartsWith("voice"));
+        Assert.Equal("", _shown);
+        await SentAsync(backend, new(chat.Id, "Hello?", []));
+        process.End();
+        Assert.Equal((false, AntigravityBackend.NoAnswer), await RepliedAsync(backend));
+        // A real answer can start with the same sign.
+        await SentAsync(backend, new(chat.Id, "Warn me.", []));
+        process.Say("⚠ Careful.");
+        process.Deny();
+        process.End();
+        Assert.True((await RepliedAsync(backend)).Success);
+        Assert.Equal("⚠ Careful.", _shown);
+        Assert.Contains("notice: " + AntigravityBackend.RefusedAction, _log);
+    }
+
+    [Fact]
+    public async Task AMessageJoinsTheReplyAndItsAnswerStartsOver()
+    {
+        await using var backend = Start();
+        var chat = await OpenedAsync();
+        var process = await SentAsync(backend, new(chat.Id, "Find the bug.", []));
+        process.Call("speak", "I am looking.");
+        process.Work();
+        Assert.True(await backend.SteerAsync(new(chat.Id, "Only in the parser.", []) { Heard = "I am looking." }).WaitAsync(Token));
+        process.Call("display_message", "The parser drops a bracket.");
+        process.Say("Told the user about the parser.");
+        process.End();
+        Assert.True((await RepliedAsync(backend)).Success);
+        Assert.Equal("The parser drops a bracket.", _shown);
+        Assert.Equal(["title: Find the bug.", "answer: I am looking.", "restarted", "voice: The parser drops a bracket."], _log);
+        // Too late for this turn, so Skyreach sends it afterwards.
+        Assert.False(await backend.SteerAsync(new(chat.Id, "Thanks.", [])));
+
+        // One that comes during the last words gets an answer of its own.
+        _log.Clear();
+        await SentAsync(backend, new(chat.Id, "One?", []));
+        process.Say("First answer.");
+        Assert.True(await backend.SteerAsync(new(chat.Id, "Two?", [])).WaitAsync(Token));
+        process.Say("Second answer.");
+        process.End();
+        await RepliedAsync(backend);
+        Assert.Equal(["voice: First answer.", "restarted", "voice: Second answer."], _log);
+
+        // One that Antigravity refuses leaves the reply alone.
+        _log.Clear();
+        await SentAsync(backend, new(chat.Id, "Three?", []));
+        process.Refuses["session/prompt"] = new(-32602, "no");
+        Assert.False(await backend.SteerAsync(new(chat.Id, "Four?", [])).WaitAsync(Token));
+        process.Say("Third answer.");
+        process.End();
+        Assert.True((await RepliedAsync(backend)).Success);
+        Assert.Equal(["voice: Third answer."], _log);
+    }
+
+    [Fact]
+    public async Task IgnoredSpeechIsHiddenAndOnlySkyreachsOwnToolsCount()
+    {
+        await using var backend = Start();
+        var chat = await OpenedAsync();
+        var process = await SentAsync(backend, new(chat.Id, "Turn on the lights", [], FreeMic: true) { Snapshots = "Pictures 1 to 3" });
+        process.Call(CodexPresentation.IgnoreTool, "Talk with someone else");
+        process.End();
+        Assert.True((await RepliedAsync(backend)).Success);
+        Assert.Contains("ignored", _log);
+        await SentAsync(backend, new(chat.Id, "What is this?", []));
+        process.Call("display_message", "Refused", answer: "Tool unavailable or invalid arguments.");
+        for (var i = 0; i < 2; i++) process.Call("display_message", "Someone else", server: "other");
+        process.Say("A timer.");
+        process.End();
+        await RepliedAsync(backend);
+        Assert.Equal("A timer.", _shown);
+        backend.RequestReconnect();
+        Assert.Equal(["What is this?", "A timer."], (await OpenedAsync()).History!.Select(m => m.Text));
+    }
+
+    [Fact]
+    public async Task StopIsAskedForAndAProcessThatDoesNotListenIsEnded()
+    {
+        await using var backend = Start(recover: true);
+        var chat = await OpenedAsync();
+        var process = await SentAsync(backend, new(chat.Id, "Count to a million.", []));
+        process.Work();
+        Assert.True(File.Exists(RecoveryFile));
+        backend.RequestStopReply();
+        Assert.Equal((false, "Stopped"), await RepliedAsync(backend));
+        Assert.Equal(process.Called("session/prompt").Single().Str("sessionId"), process.Called("session/cancel").Single().Str("sessionId"));
+        Assert.False(File.Exists(RecoveryFile) || process.Disposed);
+        process.IgnoresCancel = true;
+        await SentAsync(backend, new(chat.Id, "Again.", []));
+        process.Work();
+        backend.RequestStopReply();
+        Assert.Equal((false, "Stopped"), await RepliedAsync(backend));
+        Assert.True(process.Disposed);
+        var next = await SentAsync(backend, new(chat.Id, "Stop at ten.", []));
+        Assert.NotSame(process, next);
+        Assert.Equal(_opened.Single(), next.Called("session/resume").Single().Str("sessionId"));
+        next.Say("Ten.");
+        next.End();
+        Assert.True((await RepliedAsync(backend)).Success);
+        Assert.DoesNotContain(_log, l => l.StartsWith("recovered"));
+    }
+
+    [Fact]
+    public async Task AReplyThatWasCutOffCanBeContinuedOnce()
+    {
+        string id;
+        await using (var before = Start(recover: true))
+        {
+            var chat = await OpenedAsync();
+            var process = await SentAsync(before, new(chat.Id, "Change the file.", []));
+            process.Say("I change it now.");
+            id = _opened.Single();
+            // Skyreach is killed here.
+        }
+        Disk.Cut.Add(id);
+        while (_replies.Reader.TryRead(out _)) { }
+        await using var backend = Start(restore: id, recover: true);
+        var session = await OpenedAsync();
+        Assert.Equal(["Change the file.", "I change it now."], session.History!.Select(m => m.Text));
+        await UntilAsync(() => _log.Contains("recovered: Interrupted"));
+        var next = await SentAsync(backend, ChatRequest.Continue(session.Id));
+        next.Say("It is changed.");
+        next.End();
+        Assert.True((await RepliedAsync(backend)).Success);
+        Assert.False(File.Exists(RecoveryFile));
+        backend.RequestSend(ChatRequest.Continue(session.Id));
+        Assert.Equal((false, CodexAppServerBackend.NothingToContinue), await _sends.Reader.ReadAsync(Token));
+
+        // The process alone can end as well.
+        _log.Clear();
+        await SentAsync(backend, new(session.Id, "One more.", []));
+        next.Crash();
+        Assert.Equal((false, AntigravityBackend.Failed), await RepliedAsync(backend));
+        await UntilAsync(() => _log.Contains("recovered: Interrupted"));
+    }
+
+    [Fact]
+    public async Task AChatThatWentOnElsewhereIsReadAgainAndABusyOneIsLeftAlone()
+    {
+        await using var backend = Start();
+        var chat = await OpenedAsync();
+        var process = await SentAsync(backend, new(chat.Id, "One?", []));
+        process.Say("One.");
+        process.End();
+        await RepliedAsync(backend);
+        var id = _opened.Single();
+        // A process never sees what another one adds.
+        Disk.Chats[id].Add(JsonSerializer.SerializeToElement(new { sessionUpdate = "user_message_chunk", content = new { type = "text", text = "From a terminal" } }));
+        var next = await SentAsync(backend, new(chat.Id, "Two?", []));
+        Assert.True(process.Disposed);
+        Assert.Equal((2, id), (Count, next.Called("session/resume").Single().Str("sessionId")));
+        next.Say("Two.");
+        next.End();
+        await RepliedAsync(backend);
+        Disk.Chats[id].Add(JsonSerializer.SerializeToElement(new { }));
+        Disk.Elsewhere.Add(id);
+        backend.RequestSend(new(chat.Id, "Three?", []));
+        Assert.Equal((false, AntigravityBackend.Busy), await _sends.Reader.ReadAsync(Token));
+    }
+
+    [Fact]
+    public async Task OnlyChatsInItsOwnFolderAreOpenedAndOneThatEndedIsStartedAgain()
+    {
+        await using var backend = Start(restore: Guid.NewGuid().ToString());
+        var chat = await OpenedAsync();
+        Assert.Empty(chat.History!);
+        Assert.Empty(_opened);
+        await UntilAsync(() => Count == 1);
+        Newest.HasEnded = true;
+        var process = await SentAsync(backend, new(chat.Id, "Hello?", []));
+        Assert.Equal(2, Count);
+        process.Say("Hello.");
+        process.End();
+        Assert.True((await RepliedAsync(backend)).Success);
+    }
+
+    [Fact]
+    public async Task AProcessThatHangsBeforeAMessageIsReplacedOnce()
+    {
+        string id;
+        // While it gets ready.
+        _setup = p => p.Hangs = Count == 0 ? "session/list" : "";
+        await using (var before = Start())
+        {
+            var draft = await OpenedAsync();
+            var process = await SentAsync(before, new(draft.Id, "One?", []));
+            process.Say("One.");
+            process.End();
+            await RepliedAsync(before);
+            id = _opened.Single();
+        }
+        // While it reads the history, which must not appear twice.
+        var count = Count;
+        _setup = p => p.Hangs = Count == count ? "session/load" : "";
+        await using var backend = Start(restore: id);
+        var chat = await OpenedAsync();
+        Assert.Equal(["One?", "One."], chat.History!.Select(m => m.Text));
+        Assert.Equal(count + 2, Count);
+        // While it opens the chat for a message, which must arrive once.
+        Disk.Chats[id].Add(JsonSerializer.SerializeToElement(new { }));
+        _setup = p => p.Hangs = Count == count + 2 ? "session/resume" : "";
+        var next = await SentAsync(backend, new(chat.Id, "Two?", []));
+        Assert.Equal(count + 4, Count);
+        lock (_processes) Assert.Equal(1, _processes.Skip(count).Sum(p => p.Called("session/prompt").Count));
+        next.Say("Two.");
+        next.End();
+        Assert.True((await RepliedAsync(backend)).Success);
+        Assert.DoesNotContain(_log, l => l.StartsWith("failed"));
+        await backend.DisposeAsync(); // And once more at the end.
+    }
+
+    [Fact]
+    public async Task TheChosenModelIsUsedOrNothingIsSent()
+    {
+        await using var backend = Start(choice: new("tier:flagship"));
+        var chat = await OpenedAsync();
+        await UntilAsync(() => _picker.Current == "Gemini Neon");
+        var process = await SentAsync(backend, new(chat.Id, "One?", []));
+        Assert.Empty(process.Called("session/set_model")); // It runs on that one already.
+        process.Say("One.");
+        process.End();
+        await RepliedAsync(backend);
+        foreach (var (choice, problem) in new[] { (new ModelChoice("gemini-gone"), AntigravityBackend.ModelGone), (new ModelChoice("gemini-4-neon", "max"), CodexAppServerBackend.LevelUnfit) })
+        {
+            backend.Choose(choice);
+            backend.RequestSend(new(chat.Id, "Two?", []));
+            Assert.Equal((false, problem), await _sends.Reader.ReadAsync(Token));
+        }
+        // Each level is a model of its own, so without one it takes the level that the settings take.
+        backend.Choose(new("gemini-4-neon"));
+        await SentAsync(backend, new(chat.Id, "Three?", []));
+        Assert.Equal("gemini-4-neon-medium", process.Called("session/set_model").Single().Str("modelId"));
+        Assert.Equal("medium", _picker.SelectedThinkingId);
+        Assert.Equal(["medium", "high"], _picker.Selected!.Levels.Select(l => l.Id));
+        process.Say("Three.");
+        process.End();
+        await RepliedAsync(backend);
+        backend.Choose(new());
+        await SentAsync(backend, new(chat.Id, "Four?", []));
+        Assert.Equal(Gemini, process.Called("session/set_model").Last().Str("modelId"));
+        process.Say("Four.");
+        process.End();
+        await RepliedAsync(backend);
+        process.Refuses["session/set_model"] = new(-32602, "unknown model");
+        backend.Choose(new("gemini-4-helium", "low"));
+        backend.RequestSend(new(chat.Id, "Five?", []));
+        Assert.Equal((false, AntigravityBackend.ModelGone), await _sends.Reader.ReadAsync(Token));
+    }
+
+    [Fact]
+    public async Task AnApprovedMessageGoesToAnotherChatWithoutSkyreachsTools()
+    {
+        await using var backend = Start();
+        await OpenedAsync();
+        await UntilAsync(() => Count == 1);
+        var target = Guid.NewGuid().ToString();
+        Assert.False(await backend.SendApprovedAsync(target, "Hello", Token));
+        Disk.Chats[target] = [];
+        foreach (var delivered in new[] { true, false })
+        {
+            var sending = backend.SendApprovedAsync(target, "Hello", Token);
+            await UntilAsync(() => Newest.Called("session/prompt").Count == 1);
+            var process = Newest;
+            Assert.Empty(process.Called("session/resume").Single().Items("mcpServers"));
+            process.Say(delivered ? "Hi." : "⚠ Your quota is used up.");
+            process.End(usage: delivered);
+            Assert.Equal(delivered, await sending);
+            Assert.True(process.Disposed);
+        }
+    }
+
+    private sealed class Control : IDesktopControl
+    {
+        public Task<ToolResult> CallAsync(string name, JsonElement args, Action<string> operating, CancellationToken token) => Task.FromResult(new ToolResult("Windows"));
+    }
+
+    [Fact]
+    public async Task TheToolsWorkOnlyDuringAReplyAndOnlyWhileTheUserAllowsThem()
+    {
+        await using var backend = Start();
+        backend.Desktop = new Control();
+        var chat = await OpenedAsync();
+        var process = await SentAsync(backend, new(chat.Id, "Open the app.", []));
+        Assert.Contains("control_window", process.Instructions);
+        var (url, key) = process.Server;
+        using var client = new HttpClient(new HttpClientHandler { UseProxy = false });
+        async Task<JsonElement> Ask(string method, string bearer)
+        {
+            using var message = new HttpRequestMessage(HttpMethod.Post, url)
+            {
+                Content = JsonContent.Create(new { jsonrpc = "2.0", id = 1, method, @params = new { name = "list_windows", arguments = new { } } })
+            };
+            message.Headers.Authorization = AuthenticationHeaderValue.Parse(bearer);
+            using var response = await client.SendAsync(message, Token);
+            return response.IsSuccessStatusCode ? (await response.Content.ReadFromJsonAsync<JsonElement>(Token)).Prop("result") : JsonSerializer.SerializeToElement(new { code = (int)response.StatusCode });
+        }
+        async Task<string> Call() => (await Ask("tools/call", key)).Items("content").First().Str("text");
+        Assert.Equal("Windows", await Call());
+        Assert.Equal(401, (await Ask("tools/call", "Bearer wrong")).Num("code"));
+        backend.Desktop = null;
+        Assert.NotEqual("Windows", await Call());
+        backend.Desktop = new Control();
+        process.Say("Done.");
+        process.End();
+        await RepliedAsync(backend);
+        // Between two replies the process stays connected, but can do nothing.
+        Assert.NotEqual("Windows", await Call());
+        Assert.NotEmpty((await Ask("tools/list", key)).Items("tools"));
+
+        // Antigravity reads the tools only once, so fewer or more of them need a new process with its own key.
+        backend.Desktop = null;
+        var next = await SentAsync(backend, new(chat.Id, "And now?", []));
+        Assert.NotSame(process, next);
+        Assert.DoesNotContain("control_window", next.Instructions);
+        Assert.Equal(401, (await Ask("tools/list", key)).Num("code"));
+        next.Say("Now.");
+        next.End();
+        await RepliedAsync(backend);
+    }
+
+    [Fact]
+    public async Task WhatIsAttachedTravelsAndComesBackWithTheHistory()
+    {
+        await using var backend = Start();
+        var chat = await OpenedAsync();
+        var process = await SentAsync(backend, new(chat.Id, "Read this.", [[1]])
+        {
+            Attachments = [new(AttachmentKind.Image, "Image 1") { Picture = [1] }, new(AttachmentKind.Text, "Pasted text 1", Text: "Long words")]
+        });
+        process.Say("Read.");
+        process.End();
+        await RepliedAsync(backend);
+        backend.RequestReconnect();
+        var question = (await OpenedAsync()).History![0];
+        Assert.Equal(("Read this.", 2, "Long words"), (question.Text, question.Attachments.Count, question.Attachments[1].Text));
+    }
+
+    [Fact]
+    public async Task TheObserverAsksInAFolderOfItsOwnAndNeverActs()
+    {
+        Process? process = null;
+        var data = "";
+        var acts = false;
+        var chats = new Saved("");
+        await using var observer = new AntigravityObserver
+        {
+            Connect = (folder, _) =>
+            {
+                data = folder;
+                process = new Process(chats);
+                return Task.FromResult<IAcp>(process);
+            }
+        };
+        async Task<string?> Look()
+        {
+            var look = observer.CheckAsync(new("Watch the boss", "", "", new([1, 2, 3], [])), Token);
+            await UntilAsync(() => process?.Called("session/prompt").Count > 0);
+            if (acts) process!.Work();
+            else
+            {
+                process!.Say("```json\n{\"reason\":\"Low health\",\"action\":\"notify\",\"message\":\"Heal now.\"}\n```");
+                process.End();
+            }
+            return await look;
+        }
+        Assert.Equal("Heal now.", await Look());
+        Assert.Equal("Low health", observer.LastReason);
+        Assert.Empty(process!.Called("session/new").Single().Items("mcpServers"));
+        Assert.Equal(["image", "text"], process.Called("session/prompt").Single().Items("prompt").Select(p => p.Str("type")));
+        await observer.DisposeAsync();
+        Assert.True(process.Disposed);
+        Assert.False(Directory.Exists(data));
+        (acts, process) = (true, null);
+        await Assert.ThrowsAsync<InvalidOperationException>(Look);
+        Assert.True(process!.Disposed);
+        Assert.False(Directory.Exists(data));
+        var command = AntigravityCli.PrivateCommand("agy", "a", "b").ArgumentList;
+        Assert.Equal(["acp", "--gemini-dir", "b"], command);
+    }
+
+    [Fact]
+    public void ARecordingEndsWithAPageThatHasSound()
+    {
+        var made = VoiceMessage.Encode(Enumerable.Range(0, 32000).Select(i => MathF.Sin(i / 9f) / 2).ToArray())!;
+        var clean = VoiceMessage.WithoutEmptyEnd(made);
+        Assert.True(clean.Length < made.Length);
+        Assert.Equal(4, clean[clean.AsSpan().LastIndexOf("OggS"u8) + 5] & 4);
+        // Every sample is still there, and the checksum fits, or the reader would drop the page.
+        Assert.Equal(new VoiceCaption(made, "").Decode(Token).Length, new VoiceCaption(clean, "").Decode(Token).Length);
+        Assert.Same(clean, VoiceMessage.WithoutEmptyEnd(clean));
+        byte[] other = [1, 2, 3];
+        Assert.Same(other, VoiceMessage.WithoutEmptyEnd(other));
+    }
+
+    public void Dispose()
+    {
+        _timeout.Dispose();
+        _root.Delete(recursive: true);
+    }
+}

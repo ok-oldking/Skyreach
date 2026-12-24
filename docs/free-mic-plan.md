@@ -1,10 +1,10 @@
 # Free Mic implementation plan
 
-Turn Free Mic on once and speak naturally. When you start speaking, LiveAI
+Turn Free Mic on once and speak naturally. When you start speaking, Skyreach
 takes a fresh screenshot of the selected source and lowers its own voice. Once
 it is sure that you are talking, it stops reading. After a pause it sends the
 utterance and picture to the same chat. The microphone stays ready while Codex
-answers and while LiveAI reads aloud.
+answers and while Skyreach reads aloud.
 
 For example, ask “Which way should I go?” and start turning the camera. If you
 say “What about this door?” halfway through the answer, playback should stop
@@ -19,7 +19,7 @@ Built, with these differences from the plan below:
   no playback through in the tests. If its echo cancellation is missing, Free
   Mic waits while the default output plays and for 500 ms afterwards.
 - So there is no similarity check against the PC's output. The transcript check
-  against LiveAI's own words remains.
+  against Skyreach's own words remains.
 - After 180 seconds of speech Free Mic turns off and keeps the recording as a draft.
 - The buffer before speech is 500 ms, because the detector reacts late.
 - A message ends after 1.5 s of silence instead of 800 ms, so a pause to think does
@@ -31,7 +31,7 @@ Built, with these differences from the plan below:
   without speech or input, and while the overlay is hidden or minimized, and
   opens again when the user is back.
 
-Through the finished pipeline on the same PC, 19.5 s of LiveAI playback caused no
+Through the finished pipeline on the same PC, 19.5 s of Skyreach playback caused no
 event. Real speech near the microphone was found and transcribed during playback.
 Synthetic speech from distant second speakers was often removed by Windows while
 playback ran. Still open: the 30-minute run, a real video, higher volume, and a
@@ -39,7 +39,7 @@ complete conversation in the app.
 
 ## Requirements
 
-- LiveAI never answers or interrupts itself.
+- Skyreach never answers or interrupts itself.
 - A video, game or voice chat playing through the speakers never sends a
   message or stops a reply.
 - A rejected sound never cancels a reply that is still being written.
@@ -50,7 +50,7 @@ complete conversation in the app.
 
 | Stage | Evidence | Action |
 |---|---|---|
-| Possible speech | The voice detector reports about 200 ms of speech after echo cancellation. | Assign an utterance ID. Snapshot the chat, input mode and selected source. Start the screenshot and lower LiveAI's volume. Suspend window checks. |
+| Possible speech | The voice detector reports about 200 ms of speech after echo cancellation. | Assign an utterance ID. Snapshot the chat, input mode and selected source. Start the screenshot and lower Skyreach's volume. Suspend window checks. |
 | Confirmed speech | Speech continues for about 400 ms and does not follow the PC's output. | Stop playback with `StopPlayback`. Keep the reply being written. |
 | Accepted utterance | Speech ended and the whole recording passes the filters below. | Interrupt pending generation once with `InterruptReply`, then send. |
 | Rejected | Any check fails. | Delete the audio and image. Restore the volume if playback was not stopped. Resume window checks. Show a short reason, such as “Ignored: speaker audio”. |
@@ -63,8 +63,8 @@ Stop button always work.
 | Problem | Filter |
 |---|---|
 | Clicks, coughs and noise | Silero voice detector and a minimum speech length. |
-| LiveAI, videos, games and teammates on the speakers | Echo cancellation with the PC's output as reference, then a similarity check between the remaining sound and that output. |
-| LiveAI's words that remain after cancellation | Compare the local transcript with what LiveAI just said. Do not reject short overlaps such as “yes”. |
+| Skyreach, videos, games and teammates on the speakers | Echo cancellation with the PC's output as reference, then a similarity check between the remaining sound and that output. |
+| Skyreach's words that remain after cancellation | Compare the local transcript with what Skyreach just said. Do not reject short overlaps such as “yes”. |
 | Empty results and filler | Check the local transcript. |
 | Other people, a TV or phone, or speech meant for someone else | No local filter. A Codex tool, `ignore_utterance`, that ends the turn without a spoken or displayed answer. |
 
@@ -73,7 +73,7 @@ but do not require it. Direct audio still works without it.
 
 `ignore_utterance` is a last resort. The utterance has already used a Codex
 turn and interrupted any earlier reply. It is available only in managed chats,
-which have the LiveAI tools. Codex should answer when it is unsure.
+which have the Skyreach tools. Codex should answer when it is unsure.
 
 ## Test results, 21 December 2026
 
@@ -100,12 +100,12 @@ speakers at 41% volume, synthetic voices. A second set of speakers played the
 
 ### 1. Stream the microphone and the PC's output
 
-- Add a streaming interface alongside [IMicrophone](../src/LiveAI.Core/Platform/IMicrophone.cs).
-  Share WASAPI decoding with [WindowsMicrophone](../src/LiveAI.Platform.Windows/WindowsMicrophone.cs).
+- Add a streaming interface alongside [IMicrophone](../src/Skyreach.Core/Platform/IMicrophone.cs).
+  Share WASAPI decoding with [WindowsMicrophone](../src/Skyreach.Platform.Windows/WindowsMicrophone.cs).
   The current recorder accumulates samples until stop. Use a bounded frame queue
   and a continuous resampler for Free Mic. Run detection off the capture thread.
 - Capture the output device with WASAPI loopback and align it in time with the
-  microphone. This covers LiveAI, the external Codex Desktop reader, videos,
+  microphone. This covers Skyreach, the external Codex Desktop reader, videos,
   games and voice chat. Follow changes of the default output device.
 - Report a lost microphone or output device.
 
@@ -118,7 +118,7 @@ on speakers.
   the air. Read its active effects through `IAudioEffectsManager`. If echo
   cancellation is missing or off, use raw mode with WebRTC. That adds a native
   library, so check its license, size and packaging.
-- Play a talking video and a long LiveAI reply at normal and high volume. Test
+- Play a talking video and a long Skyreach reply at normal and high volume. Test
   each with the user silent and with the user talking over it.
 - Measure false detections, remaining echo, and how much of the user's speech
   is still transcribed correctly.
@@ -141,19 +141,19 @@ loud speakers can drown out the user.
 - Start with a 60-second buffer per turn. If it fills, preserve the recording
   for review and pause instead of automatically sending a truncated question.
 - Verify the detector's license, pin its file and checksum, and use the existing
-  [speech model download flow](../src/LiveAI.Core/Voice/SpeechModels.cs).
+  [speech model download flow](../src/Skyreach.Core/Voice/SpeechModels.cs).
 
 ### 4. Connect each utterance to one chat turn
 
 Add a Free Mic controller in Core and a dedicated partial for
-[OverlayViewModel](../src/LiveAI.App/ViewModels/OverlayViewModel.cs). Keep the
+[OverlayViewModel](../src/Skyreach.App/ViewModels/OverlayViewModel.cs). Keep the
 listening state separate from manual dictation so an idle mic leaves the
 composer, navigation and window watching usable.
 
 | Event | Action |
 |---|---|
 | Speech stages | Follow the stages above. Capture the screenshot asynchronously while recording continues. |
-| End of speech | Reuse the conversion code in [LocalDictation](../src/LiveAI.Core/Voice/LocalSpeech.cs) for Ogg Opus or local transcription. Skip the manual key-release delay. |
+| End of speech | Reuse the conversion code in [LocalDictation](../src/Skyreach.Core/Voice/LocalSpeech.cs) for Ogg Opus or local transcription. Skip the manual key-release delay. |
 | Utterance accepted and screenshot ready | Validate the session and utterance ID. Send once through `StartReply` if no turn is running. Otherwise use the existing `FollowUp` and `FinishInterruption` path. Handle cancellation completing before or after conversion. |
 | More speech during processing | Keep detecting speech. Process completed utterances in order with a bounded queue. Never overwrite a pending follow-up: `SendAsync` currently drops a message when one is waiting. If the queue fills, pause with a visible error. |
 | Toggle off, chat change, device loss or shutdown | Cancel capture and conversion, release the mic and loopback, and discard unsent Free Mic work. Reject late callbacks. Switching off alone leaves an already sent reply running. |
@@ -161,12 +161,12 @@ composer, navigation and window watching usable.
 Take exactly one fresh image per utterance with a selected source. Respect
 **No screenshot**. If the selected window closes or the monitor disappears,
 pause and report the failure. Do not let the source picker or the display
-fallback in [WindowsScreenCapture](../src/LiveAI.Platform.Windows/WindowsScreenCapture.cs)
+fallback in [WindowsScreenCapture](../src/Skyreach.Platform.Windows/WindowsScreenCapture.cs)
 silently choose another display. Keep manual attachments, typed drafts and
 audio drafts separate from automatic sends.
 
-Add volume control to [IAudioOutput](../src/LiveAI.Core/Platform/IAudioOutput.cs)
-streams for lowering the voice. LiveAI does not own the stream of the Codex
+Add volume control to [IAudioOutput](../src/Skyreach.Core/Platform/IAudioOutput.cs)
+streams for lowering the voice. Skyreach does not own the stream of the Codex
 Desktop reader, so leave its volume unchanged until speech is confirmed.
 
 ### 5. Add controls and explain what gets sent
@@ -191,7 +191,7 @@ Desktop reader, so leave its volume unchanged until speech is confirmed.
    each stage and rejection, pause boundaries, first and last words, long
    silence, memory bounds, cancellation and both input modes. Repeat with the
    real models offline.
-2. **Overlay tests:** Extend the [synthetic fixtures](../tests/LiveAI.App.Tests/CompanionOverlayTests.cs)
+2. **Overlay tests:** Extend the [synthetic fixtures](../tests/Skyreach.App.Tests/CompanionOverlayTests.cs)
    with numbered images and delayed chat events. Verify two questions produce
    exactly two matching messages. Verify a rejected sound leaves the reply
    running and restores the volume. Cover interruption during generation,
@@ -202,7 +202,7 @@ Desktop reader, so leave its volume unchanged until speech is confirmed.
    - Start with targets of lowering the volume within 350 ms and stopping
      playback within about 1 second of the user starting to speak. Tune them
      from the results.
-   - Require zero messages and zero interruptions during 30 minutes of LiveAI
+   - Require zero messages and zero interruptions during 30 minutes of Skyreach
      playback, talking video and game noise with the user silent.
    - Verify that speaking over a reply or a video sends the complete question
      and correct image.

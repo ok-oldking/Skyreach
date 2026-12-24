@@ -1,0 +1,79 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Skyreach.Core.Configuration;
+using Skyreach.Core.Diagnostics;
+
+namespace Skyreach.Core.Chat;
+
+/// <summary>Owned by a single chat worker. No message contents or chat titles are written to disk.</summary>
+internal sealed class PromptHistory
+{
+    private readonly string _path;
+    private readonly Dictionary<string, Dictionary<string, string>> _sent = new();
+
+    public PromptHistory(string path)
+    {
+        _path = path;
+        if (!File.Exists(path)) return;
+        try
+        {
+            var saved = JsonSerializer.Deserialize<Dictionary<string, Dictionary<string, string>>>(File.ReadAllText(path));
+            if (saved is not null)
+                foreach (var (key, prompts) in saved)
+                    if (prompts is not null) _sent[key] = prompts;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
+        {
+            Log.Warning($"Could not load prompt history: {error.Message}");
+        }
+    }
+
+    // Browsers wrap lines and insert non-breaking spaces.
+    private static string Fingerprint(string text) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Regex.Replace(text.Trim(), @"\s+", " "))));
+
+    public bool Contains(string key, string text) =>
+        _sent.TryGetValue(key, out var prompts) && prompts.ContainsKey(Fingerprint(text));
+
+    public static bool Matches(IEnumerable<ChatMessage> messages, string text)
+    {
+        var hash = Fingerprint(text);
+        return messages.Any(m => m.IsUser && Fingerprint(m.Text) == hash);
+    }
+
+    public void Remember(string key, string text)
+    {
+        if (!_sent.TryGetValue(key, out var prompts)) _sent[key] = prompts = new();
+        var hash = Fingerprint(text);
+        // Keep the old dictionary format so existing fingerprints still hide setup exchanges.
+        if (!prompts.TryAdd(hash, "")) return;
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
+            File.WriteAllText(_path + ".tmp", JsonSerializer.Serialize(_sent, SettingsStore.JsonOptions));
+            File.Move(_path + ".tmp", _path, overwrite: true);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            Log.Warning($"Could not save prompt history: {error.Message}");
+        }
+    }
+
+    public IReadOnlyList<ChatMessage> VisibleHistory(string key, IReadOnlyList<ChatMessage> history)
+    {
+        // Keep setup exchanges silent and out of the overlay just as in a fresh chat.
+        var visible = new List<ChatMessage>();
+        for (var i = 0; i < history.Count; i++)
+        {
+            var message = history[i];
+            if (message.IsUser && Contains(key, message.Text))
+            {
+                if (i + 1 < history.Count && history[i + 1].IsReply) i++;
+            }
+            else visible.Add(message);
+        }
+        return visible;
+    }
+}

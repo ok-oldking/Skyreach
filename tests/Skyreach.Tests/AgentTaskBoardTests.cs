@@ -1,0 +1,344 @@
+using System.Collections.Concurrent;
+using Skyreach.Core.Chat;
+
+namespace Skyreach.Tests;
+
+/// <summary>What the user sees of the tasks, and tasks that the user asked for to follow another one.</summary>
+public sealed partial class AgentTasksTests
+{
+    private const string Asked = "修复登录页报错";
+
+    [Fact]
+    public async Task TheUserSeesTheRequestAndNotTheTitleOfTheChat()
+    {
+        var codex = new Codex(_wow);
+        await using var tasks = Tasks(codex);
+        var changes = 0;
+        tasks.Changed += () => Interlocked.Increment(ref changes);
+        await Call(tasks, "send_task", new { chat = ChatId, message = "Fix the login page", when = "now", summary = Asked });
+        await UntilAsync(() => tasks.Snapshot().Single().Stage == AgentTaskStage.Working);
+        var shown = tasks.Snapshot().Single();
+        Assert.Equal((Asked, "修复钓鱼脚本", "ok-wow", "Codex"), (shown.Summary, shown.Title, shown.Project, shown.AppName));
+        // Codex Desktop runs it, so Skyreach can offer neither to stop it nor to send it twice.
+        Assert.Equal((false, false), (shown.CanStop, shown.CanRetry));
+        Assert.True(changes > 0);
+        codex.Status = "completed";
+        var report = await ReportAsync(tasks);
+        Assert.StartsWith(Asked, AgentReport.Visible(report.Text)[AgentReport.Visible(report.Text).IndexOf(Asked)..]);
+        Assert.DoesNotContain("修复钓鱼脚本", AgentReport.Visible(report.Text));
+        Assert.Equal(AgentTaskStage.Completed, tasks.Snapshot().Single().Stage);
+        tasks.Dismiss(shown.Id);
+        Assert.Empty(tasks.Snapshot());
+        Assert.NotNull(tasks.NextReport());
+    }
+
+    [Theory]
+    [InlineData(Asked)]
+    [InlineData("")]
+    public async Task ATaskWhoseChatIsGoneStillHasAName(string summary)
+    {
+        Directory.CreateDirectory(_state);
+        File.WriteAllText(Path.Combine(_state, "agent-tasks.json"), System.Text.Json.JsonSerializer.Serialize(new[]
+        {
+            new AgentTasks.Saved("abc12345", Guid.NewGuid().ToString(), "x", DateTime.UtcNow, false, Summary: summary)
+        }));
+        await using var tasks = Tasks(new Codex(_wow));
+        tasks.Start();
+        Assert.Equal(summary.Length > 0 ? summary : "abc12345", tasks.Snapshot().Single().Summary);
+        var visible = AgentReport.Visible((await ReportAsync(tasks)).Text);
+        Assert.EndsWith(summary.Length > 0 ? summary : "abc12345", visible);
+        Assert.DoesNotContain("()", visible);
+    }
+
+    [Fact]
+    public async Task TheListSurvivesARestartWithoutTheMessage()
+    {
+        var codex = new Codex(_wow);
+        await using (var before = Tasks(codex))
+        {
+            var id = Id(await Call(before, "send_task", new { chat = ChatId, message = "Fix it secretly", when = "now", summary = Asked }));
+            await Call(before, "steer_task", new { id, message = "Keep the button secretly", summary = "保留按钮" });
+        }
+        Assert.DoesNotContain("secretly", File.ReadAllText(Path.Combine(_state, "agent-tasks.json")));
+        await using var after = Tasks(codex);
+        after.Start();
+        var shown = after.Snapshot().Single();
+        Assert.Equal((Asked, "ok-wow", null), (shown.Summary, shown.Project, shown.Ended));
+        Assert.Equal([new AgentTaskChange("保留按钮", Delivery.NotSent)], shown.Changes);
+        await UntilAsync(() => after.Snapshot().Single().Stage == AgentTaskStage.Working);
+        codex.Status = "completed";
+        await ReportAsync(after);
+    }
+
+    [Fact]
+    public async Task ACorrectionThatIsNotInEffectIsShownUntilItIsQueued()
+    {
+        var codex = new Codex(_wow);
+        await using var tasks = Tasks(codex);
+        var id = Id(await Call(tasks, "send_task", new { chat = ChatId, message = "Release 3.8", when = "now", summary = "发布 3.8" }));
+        codex.Queues = true;
+        for (var i = 0; i < 2; i++) await Call(tasks, "steer_task", new { id, message = "It is 4.0", summary = "版本改为 4.0" });
+        Assert.Equal([new AgentTaskChange("版本改为 4.0", Delivery.NotSent)], tasks.Snapshot().Single().Changes);
+        // A busy chat took nothing, so there is no line for that try.
+        await Call(tasks, "send_task", new { chat = ChatId, message = "It is 4.0", when = "now", summary = "版本改为 4.0" });
+        Assert.Single(tasks.Snapshot());
+        await Call(tasks, "send_task", new { chat = ChatId, message = "It is 4.0", when = "queue", summary = "版本改为 4.0" });
+        var shown = tasks.Snapshot();
+        Assert.Equal([("版本改为 4.0", AgentTaskStage.Queued), ("发布 3.8", AgentTaskStage.Working)], shown.Select(t => (t.Summary, t.Stage)));
+        Assert.Empty(shown[1].Changes);
+        // This one still waits in Skyreach's hands, so it can be taken back.
+        Assert.True(shown[0].CanStop || codex.Called("thread/queue/add") != null);
+    }
+
+    [Fact]
+    public async Task OnlyATaskThatNeverArrivedCanBeSentAgain()
+    {
+        var codex = new Codex(_wow) { Refuses = "thread/start" };
+        await using var tasks = Tasks(codex);
+        Assert.True((await Call(tasks, "send_task", new { project = _wow, message = "Fix it", when = "now", summary = Asked })).Error);
+        var failed = tasks.Snapshot().Single();
+        Assert.Equal((AgentTaskStage.Failed, true), (failed.Stage, failed.CanRetry));
+        Assert.False(await tasks.RetryAsync(failed.Id));
+        // Each try has one line.
+        failed = tasks.Snapshot().Single();
+        tasks.Allow(false);
+        Assert.False(tasks.Snapshot().Single().CanRetry);
+        tasks.Allow(true);
+        codex.Refuses = null;
+        Assert.True(await tasks.RetryAsync(failed.Id));
+        Assert.False(await tasks.RetryAsync(failed.Id));
+        var sent = tasks.Snapshot().Single();
+        Assert.Equal((Asked, false), (sent.Summary, sent.CanRetry));
+        Assert.Single(codex.Calls, c => c.Method == "thread/queue/add");
+
+        var unsure = new Codex(_wow) { Breaks = "thread/queue/add" };
+        await using var other = Tasks(unsure);
+        await Call(other, "send_task", new { chat = ChatId, message = "Fix it", when = "now", summary = Asked });
+        await UntilAsync(() => other.Snapshot().Single().Ended != null);
+        Assert.Equal((AgentTaskStage.Unconfirmed, false), (other.Snapshot().Single().Stage, other.Snapshot().Single().CanRetry));
+    }
+
+    // What the details of a task show
+
+    [Fact]
+    public async Task DetailsShowTheProgressAndThenTheWholeResult()
+    {
+        var codex = new Codex(_wow) { Picked = false, RunsHere = true };
+        await using var tasks = Tasks(codex);
+        var id = Id(await Call(tasks, "send_task", new { chat = ChatId, message = "Fix the login page", when = "now", summary = Asked }));
+        Assert.Equal(new AgentTaskContent("Fix the login page", "", false, false), tasks.Read(id));
+        void Note(string item, string text) => codex.Notify("item/completed", new { threadId = ChatId, turnId = "own", item = new { type = "agentMessage", id = item, text, phase = "commentary" } });
+        Note("a", "Looking at it.");
+        codex.Notify("item/agentMessage/delta", new { threadId = ChatId, turnId = "own", itemId = "b", delta = "Found **it" });
+        await UntilAsync(() => tasks.Read(id)!.Text == "Looking at it.\n\nFound **it");
+        // Longer than what Skyreach's chat gets in the report.
+        var result = "## Done\n\n" + string.Join("\n", Enumerable.Range(0, 4000).Select(i => $"- line {i}"));
+        Assert.True(result.Length > AgentReport.ResultLimit);
+        codex.Say("c", result);
+        codex.Notify("turn/completed", new { threadId = ChatId, turn = new { id = "own", status = "completed" } });
+        await UntilAsync(() => tasks.Read(id)!.Ended);
+        Assert.Equal(new AgentTaskContent("Fix the login page", result, true, true), tasks.Read(id));
+        Assert.Contains("<h2>", tasks.Read(id)!.Formatted().Html);
+        tasks.Reported(tasks.NextReport()!.Id);
+        Assert.True(tasks.Read(id)!.IsResult);
+        Assert.Null(tasks.Read("nope"));
+    }
+
+    [Fact]
+    public async Task ATaskWithoutAResultKeepsTheEndOfItsProgress()
+    {
+        var codex = new Codex(_wow) { Picked = false, RunsHere = true };
+        await using var tasks = Tasks(codex);
+        var id = Id(await Call(tasks, "send_task", new { chat = ChatId, message = "Fix it", when = "now", summary = Asked }));
+        codex.Notify("item/completed", new { threadId = ChatId, turnId = "own", item = new { type = "agentMessage", id = "a", text = "First.\n\n" + new string('x', AgentTasks.ProgressLimit), phase = "commentary" } });
+        codex.Notify("item/completed", new { threadId = ChatId, turnId = "own", item = new { type = "agentMessage", id = "b", text = "Half done.", phase = "commentary" } });
+        codex.Notify("turn/completed", new { threadId = ChatId, turn = new { id = "own", status = "failed", error = new { message = "It broke." } } });
+        await UntilAsync(() => tasks.Read(id)!.Ended);
+        var shown = tasks.Read(id)!;
+        Assert.False(shown.IsResult);
+        Assert.StartsWith("…", shown.Text);
+        Assert.EndsWith("Half done.", shown.Text);
+        Assert.DoesNotContain("First.", shown.Text);
+        Assert.InRange(shown.Text.Length, 1, AgentTasks.ProgressLimit + 10);
+        Assert.Equal("It broke.", tasks.Snapshot().Single().Problem);
+    }
+
+    // Going on after an interruption
+
+    private static async Task<(string Id, string Problem)> FailAsync(AgentTasks tasks, Codex codex, string message = "Fix it")
+    {
+        var id = Id(await Call(tasks, "send_task", new { chat = ChatId, message, when = "now", summary = Asked }));
+        codex.Status = "failed";
+        tasks.Reported((await ReportAsync(tasks)).Id);
+        // The chat is free again.
+        (codex.ClientId, codex.Status) = (null, "inProgress");
+        return (id, tasks.Snapshot().First(t => t.Id == id).Problem);
+    }
+
+    [Fact]
+    public async Task AnotherRequestToTheSameChatIsItsOwnEntry()
+    {
+        var codex = new Codex(_wow);
+        await using var tasks = Tasks(codex);
+        var (failed, _) = await FailAsync(tasks, codex);
+        var other = Id(await Call(tasks, "send_task", new { chat = ChatId, message = "Write the notes", when = "now", summary = "写说明" }));
+        Assert.Equal([(other, "写说明"), (failed, Asked)], tasks.Snapshot().Select(t => (t.Id, t.Summary)));
+        Assert.All(tasks.Snapshot(), t => Assert.Empty(t.Continues));
+        Assert.Empty(tasks.Read(other)!.Earlier);
+    }
+
+    [Fact]
+    public async Task OnlyInterruptedWorkOfTheSameChatCanBeContinued()
+    {
+        var codex = new Codex(_wow);
+        await using var tasks = Tasks(codex);
+        async Task Refused(string id, object to, string why)
+        {
+            var sent = codex.Calls.Count(c => c.Method == "thread/queue/add");
+            var args = System.Text.Json.JsonSerializer.SerializeToNode(to)!.AsObject();
+            (args["message"], args["when"], args["summary"], args["continues"]) = ("Go on", "queue", "继续", id);
+            if (args.ContainsKey("project")) args["when"] = "now";
+            var answer = await Call(tasks, "send_task", args);
+            Assert.True(answer.Error);
+            Assert.Contains(why, answer.Text);
+            Assert.Equal(sent, codex.Calls.Count(c => c.Method == "thread/queue/add"));
+        }
+        await Refused("nope", new { chat = ChatId }, "Unknown task");
+        var (failed, _) = await FailAsync(tasks, codex);
+        await Refused(failed, new { project = _wow }, "another chat");
+        var going = Id(await Call(tasks, "send_task", new { chat = ChatId, message = "Go on now", when = "now", summary = "继续", continues = failed }));
+        await Refused(failed, new { chat = ChatId }, "has not ended");
+        codex.Status = "completed";
+        tasks.Reported((await ReportAsync(tasks)).Id);
+        await Refused(failed, new { chat = ChatId }, "not interrupted");
+        Assert.Equal((going, AgentTaskStage.Completed), (tasks.Snapshot().Single().Id, tasks.Snapshot().Single().Stage));
+        // Taking the entry away does not bring the old one back.
+        tasks.Dismiss(going);
+        Assert.Empty(tasks.Snapshot());
+    }
+
+    [Fact]
+    public async Task AContinuationThatDoesNotArriveLosesNothing()
+    {
+        var codex = new Codex(_wow);
+        await using var tasks = Tasks(codex);
+        var (failed, _) = await FailAsync(tasks, codex);
+        // A busy chat takes nothing, so the interrupted work is still what there is.
+        var other = Id(await Call(tasks, "send_task", new { chat = ChatId, message = "Something else", when = "now", summary = "别的" }));
+        Assert.True((await Call(tasks, "send_task", new { chat = ChatId, message = "Go on", when = "now", summary = "继续", continues = failed })).Error);
+        Assert.Equal([other, failed], tasks.Snapshot().Select(t => t.Id));
+        codex.Status = "completed";
+        tasks.Reported((await ReportAsync(tasks)).Id);
+        (codex.ClientId, codex.Status) = (null, "inProgress");
+
+        codex.Refuses = "thread/queue/add";
+        await Call(tasks, "send_task", new { chat = ChatId, message = "Go on", when = "now", summary = "继续", continues = failed });
+        await UntilAsync(() => tasks.Snapshot().Any(t => t.CanRetry));
+        var missed = tasks.Snapshot().Single(t => t.CanRetry);
+        Assert.Equal([failed], missed.Continues);
+        codex.Refuses = null;
+        Assert.True(await tasks.RetryAsync(missed.Id));
+        var again = tasks.Snapshot().Single(t => t.Id != other);
+        Assert.Equal((Asked, AgentTaskStage.Working), (again.Summary, again.Stage));
+        // What never arrived is no part of what happened.
+        Assert.Equal("Fix it", Assert.Single(tasks.Read(again.Id)!.Earlier).Request);
+    }
+
+    // Tasks that wait for another one
+
+    private static object NextIn(string project, string after) => new { project, message = "Review the fix in git", when = "now", summary = "审查修复", after };
+
+    [Fact]
+    public async Task WhatTheUserAskedToFollowIsSentOnceWithoutTheReport()
+    {
+        var connections = new ConcurrentQueue<Codex>();
+        await using var tasks = Many(connections);
+        var first = Id(await Call(tasks, "send_task", new { project = _wow, message = "Fix it", when = "now", summary = Asked }));
+        await UntilAsync(() => connections.Any(c => c.Sent == "Fix it"));
+        // A report can still start nothing, also not for later.
+        Assert.True((await Call(tasks, "send_task", NextIn(_wow, first), maySend: false)).Error);
+        Assert.True((await Call(tasks, "send_task", NextIn(_wow, "nope"))).Error);
+        var second = Id(await Call(tasks, "send_task", NextIn(_wow, first)));
+        Assert.Contains("already sent", (await Call(tasks, "send_task", NextIn(_wow, first))).Text);
+        var waiting = tasks.Snapshot()[0];
+        Assert.Equal((AgentTaskStage.WaitsForTask, Asked, true), (waiting.Stage, waiting.WaitsFor, waiting.CanStop));
+        await Task.Delay(100);
+        Assert.DoesNotContain(connections, c => c.Sent == "Review the fix in git");
+
+        connections.Single(c => c.Sent == "Fix it").Status = "completed";
+        await UntilAsync(() => connections.Any(c => c.Sent == "Review the fix in git"));
+        var report = await ReportAsync(tasks);
+        Assert.Contains("Do not send it again: 审查修复", report.Text);
+        tasks.Reported(report.Id);
+        connections.Single(c => c.Sent == "Review the fix in git").Status = "completed";
+        Assert.Equal(second, (await ReportAsync(tasks)).Id);
+        Assert.Single(connections.SelectMany(c => c.Calls), c => c.Method == "thread/queue/add" && c.Params.Items("input").First().Str("text") == "Review the fix in git");
+        Assert.True((await Call(tasks, "send_task", NextIn(_wow, first))).Error);
+    }
+
+    [Theory]
+    [InlineData("failed", true)]
+    [InlineData("completed", false)] // Turned off in Settings meanwhile.
+    public async Task WhatWasToFollowIsNotSentWithoutSuccessOrPermission(string status, bool allowed)
+    {
+        var connections = new ConcurrentQueue<Codex>();
+        await using var tasks = Many(connections);
+        var first = Id(await Call(tasks, "send_task", new { project = _wow, message = "Fix it", when = "now", summary = Asked }));
+        await UntilAsync(() => connections.Any(c => c.Sent == "Fix it"));
+        var second = Id(await Call(tasks, "send_task", NextIn(_wow, first)));
+        await Call(tasks, "send_task", new { project = _wow, message = "Publish", when = "now", summary = "发布", after = second });
+        tasks.Allow(allowed);
+        connections.Single(c => c.Sent == "Fix it").Status = status;
+        var report = await ReportAsync(tasks);
+        Assert.Contains("was not sent", report.Text);
+        tasks.Reported(report.Id);
+        // One report tells about all of them.
+        Assert.Null(tasks.NextReport());
+        Assert.Equal(2, tasks.Snapshot().Count(t => t.Stage == AgentTaskStage.Failed && t.Problem.StartsWith("It was not sent")));
+        Assert.DoesNotContain(connections, c => c.Sent is "Review the fix in git" or "Publish");
+        Assert.False(tasks.HasOpenTasks);
+    }
+
+    [Fact]
+    public async Task AWaitingTaskCanBeCancelled()
+    {
+        var codex = new Codex(_wow);
+        await using var tasks = Tasks(codex);
+        var first = Id(await Call(tasks, "send_task", new { chat = ChatId, message = "Fix it", when = "now", summary = Asked }));
+        var second = Id(await Call(tasks, "send_task", NextIn(_wow, first)));
+        Assert.True(await tasks.StopTaskAsync(second));
+        Assert.Equal(AgentTaskStage.Stopped, tasks.Snapshot().Single(t => t.Id == second).Stage);
+        codex.Status = "completed";
+        Assert.DoesNotContain("follow_up", (await ReportAsync(tasks)).Text);
+        Assert.Null(codex.Called("thread/start"));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AWaitingTaskSurvivesARestart(bool firstIsKnown)
+    {
+        var codex = new Codex(_wow);
+        string first;
+        await using (var before = Tasks(codex))
+        {
+            first = Id(await Call(before, "send_task", new { chat = ChatId, message = "Fix it", when = "now", summary = Asked }));
+            await Call(before, "send_task", NextIn(_wow, first));
+        }
+        var file = Path.Combine(_state, "agent-tasks.json");
+        if (!firstIsKnown) File.WriteAllText(file, File.ReadAllText(file).Replace($"\"Id\":\"{first}\"", "\"Id\":\"other\""));
+        await using var after = Tasks(codex);
+        after.Start();
+        Assert.Null(codex.Called("thread/start"));
+        if (!firstIsKnown)
+        {
+            Assert.Contains("审查修复", AgentReport.Visible((await ReportAsync(after)).Text));
+            Assert.Equal(AgentTasks.FirstUnknown, after.Snapshot().Single(t => t.Ended != null).Problem);
+            return;
+        }
+        Assert.Equal([AgentTaskStage.WaitsForTask], after.Snapshot().Where(t => t.Summary == "审查修复").Select(t => t.Stage));
+        codex.Status = "completed";
+        await UntilAsync(() => codex.Sent == "Review the fix in git");
+        Assert.Single(codex.Calls, c => c.Method == "thread/start");
+    }
+}

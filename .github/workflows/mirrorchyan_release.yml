@@ -3,7 +3,7 @@ name: mirrorchyan_release
 # Uploads a stable release's packages to Mirror酱, which serves them from inside China, and from which
 # the in-app updater reads when the user has entered a CDK. The release job in build.yml triggers this
 # for the tag it just published; running it by hand takes the latest release when the tag is left empty.
-# Needs the MirrorChyanUploadToken secret and "LiveAI" registered as a resource.
+# Needs the MirrorChyanUploadToken secret and "Skyreach" registered as a resource.
 on:
   workflow_dispatch:
     inputs:
@@ -23,9 +23,9 @@ jobs:
           # The installer is the per-architecture download; the full package is architecture-neutral,
           # and the mirror builds its own incremental packages from it.
           - arch: x64
-            filename: 'LiveAI-*-setup.exe'
+            filename: 'Skyreach-*-setup.exe'
           - arch: ''
-            filename: 'LiveAI-*-full.zip'
+            filename: 'Skyreach-*-full.zip'
     steps:
       - uses: MirrorChyan/uploading-action@v1
         with:
@@ -36,6 +36,6 @@ jobs:
           os: win
           arch: ${{ matrix.arch }}
           owner: ok-oldking
-          repo: LiveAI
+          repo: Skyreach
           github_token: ${{ secrets.GITHUB_TOKEN }}
           upload_token: ${{ secrets.MirrorChyanUploadToken }}

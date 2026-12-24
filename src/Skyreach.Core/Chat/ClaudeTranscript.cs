@@ -1,0 +1,147 @@
+using System.Text.Json;
+
+namespace Skyreach.Core.Chat;
+
+/// <summary>The conversation of Skyreach's own chat, as the overlay showed it. Unlike <see cref="ClaudeSessions.History"/>, it knows Skyreach's tools.</summary>
+internal sealed class ClaudeTranscript
+{
+    private const int Turns = 10;
+
+    /// <summary>A message to Claude and what came after it.</summary>
+    private sealed class Part(string id, string text, bool joined)
+    {
+        public readonly string Id = id, Text = text;
+        /// <summary>It was added to a reply that was running.</summary>
+        public readonly bool Joined = joined;
+        public readonly List<string> Texts = [], Speech = [];
+        public string? Display;
+        public bool Ignored;
+        /// <summary>The last message of Claude has no further step.</summary>
+        public bool Ended;
+    }
+
+    private readonly List<Part> _parts = [];
+
+    private sealed record Node(string Parent, JsonElement Row);
+
+    public static ClaudeTranscript Read(string path, CancellationToken token)
+    {
+        var nodes = new Dictionary<string, Node>();
+        var last = "";
+        foreach (var row in ClaudeSessions.Rows(path, token, with: "\"uuid\""))
+        {
+            if (row.Bool("isSidechain") || row.Str("uuid") is not { Length: > 0 } id || row.Str("type") is not ("user" or "assistant" or "attachment" or "system")) continue;
+            // A summary of a long chat starts a new chain, which names the last message before it.
+            nodes[id] = new(row.Str("parentUuid", row.Str("logicalParentUuid")), row);
+            if (row.Str("type") is "user" or "assistant" || IsJoined(row)) last = id;
+        }
+        var chain = new List<(string Id, JsonElement Row)>();
+        while (nodes.Remove(last, out var node))
+        {
+            chain.Add((last, node.Row));
+            last = node.Parent;
+        }
+        chain.Reverse();
+        var transcript = new ClaudeTranscript();
+        foreach (var (id, row) in chain) transcript.Add(id, row);
+        return transcript;
+    }
+
+    private static bool IsJoined(JsonElement row) =>
+        row.Str("type") == "attachment" && row.Prop("attachment") is var added && added.Str("type") == "queued_command" && added.Str("commandMode") == "prompt";
+
+    private readonly Dictionary<string, (string Tool, JsonElement Input)> _calls = [];
+
+    private void Add(string id, JsonElement row)
+    {
+        if (IsJoined(row))
+        {
+            var added = row.Prop("attachment");
+            if (UserText(added.Prop("prompt")) is { Length: > 0 } joined) _parts.Add(new(added.Str("source_uuid", id), joined, joined: true));
+            return;
+        }
+        var content = row.Prop("message").Prop("content");
+        var part = _parts.LastOrDefault();
+        switch (row.Str("type"))
+        {
+            case "user" when !row.Bool("isMeta") && !row.Bool("isCompactSummary"):
+                foreach (var result in content.Items())
+                    if (result.Str("type") == "tool_result" && _calls.Remove(result.Str("tool_use_id"), out var call) && part != null
+                        && ClaudeTurn.IsAccepted(result) && CodexPresentation.Text(call.Tool, call.Input) is { } output)
+                        switch (call.Tool)
+                        {
+                            case "display_message": part.Display = output; break;
+                            case "speak" when !part.Speech.Contains(output): part.Speech.Add(output); break;
+                            case CodexPresentation.IgnoreTool: Ignore(part); break;
+                        }
+                if (UserText(content) is { Length: > 0 } text) _parts.Add(new(id, text, joined: false));
+                break;
+            case "assistant" when part != null:
+                var message = row.Prop("message");
+                part.Ended = message.Str("stop_reason") is not ("" or "tool_use" or "pause_turn");
+                foreach (var item in content.Items())
+                    if (item.Str("type") == "text" && item.Str("text").Trim() is { Length: > 0 } written) part.Texts.Add(written);
+                    else if (item.Str("type") == "tool_use" && item.Str("name").StartsWith(ClaudeTurn.ToolPrefix, StringComparison.Ordinal))
+                        _calls[item.Str("id")] = (item.Str("name")[ClaudeTurn.ToolPrefix.Length..], item.Prop("input"));
+                break;
+        }
+    }
+
+    /// <summary>The call is about the latest message. A second call can be about one that came right before it.</summary>
+    private void Ignore(Part part)
+    {
+        for (var i = _parts.IndexOf(part); i >= 0; i--)
+        {
+            if (!_parts[i].Ignored)
+            {
+                _parts[i].Ignored = true;
+                return;
+            }
+            if (!_parts[i].Joined) return;
+        }
+    }
+
+    private static string UserText(JsonElement content)
+    {
+        IEnumerable<string> parts = content.ValueKind == JsonValueKind.String ? [content.GetString()!]
+            : content.Items().Where(p => p.Str("type") == "text").Select(p => p.Str("text"));
+        return string.Join("\n", parts.Where(p => !IsHidden(p.TrimStart()))).Trim();
+    }
+
+    // What Skyreach or Claude Code adds to a message.
+    private static readonly string[] Hidden = [$"<{ClaudeCli.HeardNote}>", $"<{ClaudeCli.SnapshotsNote}>", "<system-reminder>", "<command-", "<local-command-", "<task-notification>",
+        "[Request interrupted by user"];
+    private static bool IsHidden(string text) => Hidden.Any(h => text.StartsWith(h, StringComparison.Ordinal));
+
+    public IReadOnlyList<ChatMessage> History()
+    {
+        var shown = new List<(string? Asked, Part Answer, List<Part> Later)>();
+        foreach (var part in _parts)
+        {
+            if (!part.Ignored) shown.Add((part.Text, part, []));
+            // Claude went on with the message before it.
+            else if (part.Joined && shown.Count > 0) shown[^1].Later.Add(part);
+        }
+        var messages = new List<ChatMessage>();
+        foreach (var (asked, answer, later) in shown.TakeLast(Turns))
+        {
+            messages.Add(AgentReport.Message(asked!));
+            List<Part> all = [answer, .. later];
+            var reply = all.Select(p => p.Display).LastOrDefault(d => d != null) ?? string.Join("\n\n", all.SelectMany(p => p.Texts));
+            // An answer that was cut off before its text was written may already have been heard.
+            if (reply.Length == 0) reply = string.Join("\n", all.SelectMany(p => p.Speech));
+            if (reply.Length > 0) messages.Add(CodexReply.Format(new ChatMessage("assistant", reply)));
+        }
+        return messages;
+    }
+
+    /// <summary>What became of a message. Null when the chat went on after it, or when it was not meant for Claude, so it needs no attention.</summary>
+    /// <param name="running">A process still works on the chat.</param>
+    public RecoveredReply? Find(string message, bool running)
+    {
+        var at = _parts.FindIndex(p => p.Id == message);
+        if (at < 0) return RecoveredReply.Missing;
+        if (_parts.Skip(at + 1).Any(p => !p.Joined) || _parts.Skip(at).All(p => p.Ignored)) return null;
+        return running ? RecoveredReply.Following : _parts[^1].Ended ? RecoveredReply.Finished : RecoveredReply.Interrupted;
+    }
+}

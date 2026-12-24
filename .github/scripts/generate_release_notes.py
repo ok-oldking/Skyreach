@@ -14,7 +14,7 @@ import pathlib
 import re
 import sys
 
-REPO = "ok-oldking/LiveAI"
+REPO = "ok-oldking/Skyreach"
 
 
 def changelog_section(changelog: str, version: str) -> str:
@@ -56,13 +56,13 @@ def main() -> int:
     body = [f"## What changed\n\n{notes or '_No changelog entry._'}\n", "## Downloads\n"]
     body.append(
         f"| File | For |\n| --- | --- |\n"
-        f"| `LiveAI-{tag}-setup.exe` | A new install or an upgrade over an existing one |\n"
-        f"| `LiveAI-{tag}-full.zip` | The whole app, as a portable copy; an update reads what changed out of it |\n"
-        f"| `LiveAI-{tag}-files.json` | Every file of this version with its hash |\n"
+        f"| `Skyreach-{tag}-setup.exe` | A new install or an upgrade over an existing one |\n"
+        f"| `Skyreach-{tag}-full.zip` | The whole app, as a portable copy; an update reads what changed out of it |\n"
+        f"| `Skyreach-{tag}-files.json` | Every file of this version with its hash |\n"
         f"| `SHA256SUMS.txt` | Hashes of the files above |\n"
     )
     body.append(
-        f"\nLiveAI updates itself: open **Settings → About → Updates**. "
+        f"\nSkyreach updates itself: open **Settings → About → Updates**. "
         f"See the [changelog](https://github.com/{REPO}/blob/{tag}/CHANGELOG.md) for earlier versions.\n"
     )
 

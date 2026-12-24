@@ -1,0 +1,111 @@
+using Skyreach.App.ViewModels;
+using Skyreach.Core.Platform;
+
+namespace Skyreach.App.Tests;
+
+/// <summary>What the overlay shows and keeps while the microphone of free mic is disconnected.</summary>
+public partial class CompanionOverlayTests
+{
+    private static async Task<SyntheticMicrophone> LoseMicrophoneAsync(Skyreach.App.Services.AppHost host, OverlayViewModel vm)
+    {
+        host.FreeMic.CheckEvery = TimeSpan.FromMilliseconds(20);
+        var microphone = await StartFreeMicAsync(host, vm);
+        await Task.Delay(100);
+        microphone.Samples = null;
+        microphone.Lost!();
+        await Until(() => vm.StatusIsError);
+        return microphone;
+    }
+
+    private static async Task ReturnAsync(SyntheticMicrophone microphone)
+    {
+        microphone.Connected = true;
+        await Until(() => microphone.Samples != null);
+        microphone.Pause(0.1);
+    }
+
+    /// <summary>Only lists the devices of this PC. No microphone is opened.</summary>
+    [Fact]
+    public void WindowsFindsADeviceByIdOrNameAndNeverAnother()
+    {
+        var windows = new Skyreach.Platform.Windows.WindowsMicrophone();
+        Assert.False(windows.IsConnected(new("{0.0.1.00000000}.{00000000-0000-0000-0000-000000000000}", "No such microphone")));
+        Assert.Throws<IOException>(() => windows.Listen(new MicrophoneDevice("gone", "No such microphone"), _ => { }, _ => { }));
+        Assert.All(windows.InputDevices(), name => Assert.True(windows.IsConnected(new("moved to another port", name))));
+    }
+
+    [Fact]
+    public Task FreeMicWaitsForItsMicrophoneAndContinues() => Run(async (host, vm, _) =>
+    {
+        var microphone = await LoseMicrophoneAsync(host, vm);
+        Assert.True(vm.FreeMicOn && vm.FreeMicWaiting && !vm.SpeakFreely && !vm.CanAutoHide);
+        Assert.True(host.Settings.FreeMic);
+        Assert.Equal("Free mic · disconnected, waiting for Synthetic", vm.FreeMicStatus);
+        Assert.Equal("The microphone was disconnected. Free mic continues when Synthetic is back.", vm.Status);
+        await Task.Delay(200);
+        Assert.Single(microphone.Opened);
+
+        await ReturnAsync(microphone);
+        await Until(() => vm.SpeakFreely);
+        Assert.Equal(("", false, "Free mic · listening"), (vm.Status, vm.StatusIsError, vm.FreeMicStatus));
+        Assert.Equal(["", "again"], microphone.Opened);
+        microphone.Speak(1);
+        await Until(() => vm.FreeMicHearing);
+    });
+
+    [Fact]
+    public Task AnotherErrorStaysWhenTheMicrophoneIsBack() => Run(async (host, vm, _) =>
+    {
+        var microphone = await LoseMicrophoneAsync(host, vm);
+        vm.ShowError("Something else");
+        await ReturnAsync(microphone);
+        await Until(() => vm.SpeakFreely);
+        Assert.Equal(("Something else", true), (vm.Status, vm.StatusIsError));
+    });
+
+    [Fact]
+    public Task TurningFreeMicOffEndsTheWait() => Run(async (host, vm, _) =>
+    {
+        var microphone = await LoseMicrophoneAsync(host, vm);
+        ((Hotkeys)host.Platform.Hotkeys).Tap(HotkeyAction.ToggleFreeMic);
+        await Until(() => !vm.FreeMicOn);
+        Assert.False(host.Settings.FreeMic);
+        Assert.False(vm.StatusIsError);
+        microphone.Connected = true;
+        await Task.Delay(200);
+        Assert.Single(microphone.Opened);
+        Assert.False(vm.FreeMicOn);
+    });
+
+    [Fact]
+    public Task HoldToTalkDuringTheWaitWorksAndTheWaitGoesOn() => Run(async (host, vm, _) =>
+    {
+        var microphone = await LoseMicrophoneAsync(host, vm);
+        vm.ToggleDictationCommand.Execute(null);
+        await Until(() => vm.IsListening);
+        vm.ToggleDictationCommand.Execute(null);
+        await Until(() => !vm.IsDictating);
+        await Task.Delay(200);
+        Assert.Equal("Free mic · disconnected, waiting for Synthetic", vm.FreeMicStatus);
+        // The message is not shown a second time.
+        Assert.False(vm.StatusIsError);
+        Assert.Single(microphone.Opened);
+        await ReturnAsync(microphone);
+        await Until(() => vm.SpeakFreely);
+        Assert.NotNull(vm.PendingAudio);
+    });
+
+    [Fact]
+    public Task FreeMicThatIsOffStaysOffWhenAMicrophoneReturns() => Run(async (host, vm, _) =>
+    {
+        var microphone = await StartFreeMicAsync(host, vm);
+        ((Hotkeys)host.Platform.Hotkeys).Tap(HotkeyAction.ToggleFreeMic);
+        await Until(() => !vm.FreeMicOn);
+        microphone.Connected = false;
+        await Task.Delay(50);
+        microphone.Connected = true;
+        await Task.Delay(200);
+        Assert.False(vm.FreeMicOn || vm.StatusIsError);
+        Assert.Single(microphone.Opened);
+    });
+}

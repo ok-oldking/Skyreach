@@ -20,6 +20,6 @@ jobs:
           mirrorchyan_rid: LiveAI
           version_name: ${{ inputs.tag || github.event.release.tag_name }}
           owner: ok-oldking
-          repo: LiveAI
+          repo: Skyreach
           github_token: ${{ github.token }}
           upload_token: ${{ secrets.MirrorChyanUploadToken }}

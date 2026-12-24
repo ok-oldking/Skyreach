@@ -1,0 +1,119 @@
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using Skyreach.Core.Chat;
+using Skyreach.Core.Localization;
+using static Skyreach.Core.Localization.Localizer;
+
+namespace Skyreach.App.ViewModels;
+
+/// <summary>What was asked and done before a task was interrupted.</summary>
+public sealed record EarlierAttempt(string Title, string Request, string Problem, string TextLabel, string Text, string Html);
+
+/// <summary>One task in full: what was asked, what it has written so far, and its result. It is shown in place of the conversation.</summary>
+public sealed partial class OverlayViewModel
+{
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasOpenTask), nameof(ConversationMinHeight))] private TaskItem? _openTask;
+    public bool HasOpenTask => OpenTask != null;
+    /// <summary>The overlay does not become small for a task that has written little, and then grow with it.</summary>
+    public double ConversationMinHeight => HasOpenTask ? 200 : 0;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasTaskRequest), nameof(ShowTaskRequest))] private string _taskRequest = "";
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowTaskRequest), nameof(TaskRequestTip))] private bool _taskRequestOpen;
+    /// <summary>After a restart Skyreach may not have read it again yet.</summary>
+    public bool HasTaskRequest => TaskRequest.Length > 0;
+    public bool ShowTaskRequest => HasTaskRequest && TaskRequestOpen;
+    public string TaskRequestTip => TaskRequestOpen ? T("Hide what was asked") : T("Show what was asked");
+    /// <summary>The result below keeps more than half of the room.</summary>
+    public double TaskRequestMaxHeight => Math.Clamp(ReplyMaxHeight * 0.4, 60, 240);
+    /// <summary>What the text below it is, or why there is none.</summary>
+    [ObservableProperty] private string _taskTextLabel = "";
+    [ObservableProperty] private string _taskMarkdown = "";
+    [ObservableProperty] private string _taskPlainText = "";
+    [ObservableProperty] private string _taskHtml = "";
+    [ObservableProperty] private IReadOnlyList<EarlierAttempt> _taskEarlier = [];
+    private IReadOnlyList<AgentTaskAttempt> _earlier = [];
+    public bool TaskIsRunning { get; private set; }
+    /// <summary>True when this is another text, such as the result after the progress, and false when the same one goes on.</summary>
+    public event Action<bool>? TaskTextChanged;
+
+    /// <summary>Tests and snapshots replace it.</summary>
+    internal Func<string, AgentTaskContent?>? ReadTask { get; set; }
+
+    [RelayCommand]
+    private void ShowTask(TaskItem task)
+    {
+        CompanionOpen = false;
+        _reported = null;
+        OpenTask = task;
+        // Leaves the room to the text. The button below still opens the list, to go to another task.
+        TasksOpen = false;
+        RefreshOpenTask(opened: true);
+    }
+
+    // What a report in the conversation says, for a task that Skyreach no longer has.
+    private AgentTaskContent? _reported;
+
+    /// <summary>Opens the result that a report in the conversation is about.</summary>
+    [RelayCommand]
+    private void ShowReport(TaskReport report)
+    {
+        var item = Tasks.FirstOrDefault(t => t.Id == report.Id) ?? new TaskItem(report.Id)
+        {
+            Summary = report.Title, IsDone = report.IsDone, HasFailed = report.HasFailed,
+            State = string.Join(" · ", new[] { report.IsDone ? T("Done") : report.IsStopped ? T("Stopped") : T("Failed"), report.App, report.Project }.Where(p => p.Length > 0)),
+            Detail = report.Problem.Length > 0 ? UserErrors.Explain(report.Problem) : ""
+        };
+        CompanionOpen = false;
+        _reported = new(report.Request, report.Cut ? report.Result + "\n\n…" : report.Result, true, report.IsDone && report.Result.Length > 0);
+        OpenTask = item;
+        TasksOpen = false;
+        RefreshOpenTask(opened: true);
+    }
+
+    [RelayCommand]
+    private void ToggleTaskRequest()
+    {
+        if (HasTaskRequest) TaskRequestOpen = !TaskRequestOpen;
+    }
+
+    [RelayCommand]
+    private void CloseTask()
+    {
+        // Back to where it was opened: the list, or the report in the conversation.
+        TasksOpen = _reported == null && HasTasks;
+        OpenTask = null;
+        _reported = null;
+    }
+
+    internal void RefreshOpenTask(bool opened = false)
+    {
+        if (OpenTask is not { } task || ((ReadTask ?? _host.Agents.Read)(task.Id) ?? _reported) is not { } content) return;
+        TaskRequest = content.Request;
+        if (!content.Earlier.SequenceEqual(_earlier))
+        {
+            _earlier = content.Earlier;
+            TaskEarlier = _earlier.Select((attempt, i) =>
+            {
+                var (_, text, html) = attempt.Formatted();
+                return new EarlierAttempt(_earlier.Count == 1 ? T("Before the interruption") : T("Before interruption {0}", i + 1), attempt.Request, UserErrors.Explain(attempt.Problem),
+                    text.Length > 0 ? T("Progress before it ended") : T("It ended without writing anything."), text, html);
+            }).ToList();
+        }
+        // Folded each time a task is opened. After that it stays as the user leaves it, also when the task completes.
+        if (opened) TaskRequestOpen = false;
+        TaskTextLabel = content switch
+        {
+            { Text.Length: 0, Ended: false } => T("Nothing written yet. New progress appears here."),
+            { Text.Length: 0 } => T("It ended without writing anything."),
+            { IsResult: true } => T("Result"),
+            { Ended: true } => T("Progress before it ended"),
+            _ => T("Progress so far")
+        };
+        var isNew = opened || TaskIsRunning == content.Ended;
+        TaskIsRunning = !content.Ended;
+        if (!isNew && content.Text == TaskMarkdown) return;
+        TaskMarkdown = content.Text;
+        var shown = content.Formatted();
+        (TaskPlainText, TaskHtml) = (shown.Text, shown.Html);
+        TaskTextChanged?.Invoke(isNew);
+    }
+}

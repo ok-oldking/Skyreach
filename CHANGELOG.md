@@ -3,10 +3,11 @@
 The in-app updater shows the sections below for every version newer than the one installed, so each
 release needs a `## vX.Y.Z` heading here before it is tagged.
 
-## Unreleased
+## v0.2.0
 
+- LiveAI is now **Skyreach**, licensed under the GNU Affero General Public License v3.0 (AGPL-3.0).
 - Paste pictures, files, folders and long texts into the message box with Ctrl+V. They appear above the box, where you can remove them, and
-  reach Codex, Claude Code and Antigravity. LiveAI tells you when something cannot be attached, and when the agent only gets it as a file, such as
+  reach Codex, Claude Code and Antigravity. Skyreach tells you when something cannot be attached, and when the agent only gets it as a file, such as
   audio, video or HEIC pictures.
 - Shift+Enter starts a new line in the message box, which grows with your text.
 - Messages you sent are easier to read: pictures, files and pasted texts have their own places, and a long message is folded.
@@ -16,20 +17,20 @@ release needs a `## vX.Y.Z` heading here before it is tagged.
 - Click a task in the task list to read it in full: what was asked, what the other chat has written while it works, and then the whole result.
   The view changes to the result by itself when the task completes.
 - Bold text next to Chinese punctuation, such as `**标题：**文字`, no longer shows its asterisks, and Chinese text after bold text is no longer bold too.
-- LiveAI's own chat can now run on Claude Code instead of Codex. Choose it under **Settings → Chat**, without a restart. It works without
-  approvals, with your normal rights, and gets LiveAI's tools: PC control, automatic screenshots, watching a window and work in other
+- Skyreach's own chat can now run on Claude Code instead of Codex. Choose it under **Settings → Chat**, without a restart. It works without
+  approvals, with your normal rights, and gets Skyreach's tools: PC control, automatic screenshots, watching a window and work in other
   chats. Each agent keeps its own chat and model. Claude Code takes no recordings, so voice input needs a downloaded speech model, and
   a Windows voice stands in for Codex Read Aloud.
-- LiveAI's own chat can also run on the Antigravity CLI (`agy`). Its Gemini models hear your recording directly, as Codex does, and it gets
-  the same LiveAI tools. A Windows voice stands in for Codex Read Aloud.
-- LiveAI now works only through the command line versions of Codex, Claude Code and Antigravity. It needs the Codex CLI
-  0.179.0 or later. LiveAI runs the newer one of the CLI that you installed and the one inside Codex Desktop. The desktop apps
+- Skyreach's own chat can also run on the Antigravity CLI (`agy`). Its Gemini models hear your recording directly, as Codex does, and it gets
+  the same Skyreach tools. A Windows voice stands in for Codex Read Aloud.
+- Skyreach now works only through the command line versions of Codex, Claude Code and Antigravity. It needs the Codex CLI
+  0.179.0 or later. Skyreach runs the newer one of the CLI that you installed and the one inside Codex Desktop. The desktop apps
   are no longer controlled.
-- LiveAI's own chat and all tasks run without asking for approval, with your normal rights and never as administrator. The
+- Skyreach's own chat and all tasks run without asking for approval, with your normal rights and never as administrator. The
   settings for approvals are gone. Settings of the programs themselves stay unchanged.
 - Antigravity tasks run through its CLI (`agy`). Chats of the Antigravity app can be read, but not continued there.
 - Codex Read Aloud no longer falls back to Codex Desktop.
-- The proactive mode button and its choices are gone. Ask by voice or text to have LiveAI watch the window you are in, change
+- The proactive mode button and its choices are gone. Ask by voice or text to have Skyreach watch the window you are in, change
   what it looks for or stop. The overlay still shows when a window is watched, with **Turn off** beside it. Your notes are kept.
 
 ## v0.1.5

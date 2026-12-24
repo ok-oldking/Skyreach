@@ -1,13 +1,13 @@
-# Builds LiveAI and installs it as the daily copy, outside the repository.
+# Builds Skyreach and installs it as the daily copy, outside the repository.
 # By default, builds the working tree (including uncommitted changes when dirty), or committed HEAD when clean.
 # Pass -Ref <commit> to build a specific commit without uncommitted changes. The repository's bin and obj folders are not used.
 #   powershell.exe -NoProfile -ExecutionPolicy Bypass -File <repo>\tools\refresh-daily.ps1 [-Ref <commit>]
 # Manual runs leave running copies alone. -RestartIfRunning is for the post-task workflow. It waits up to
-# -IdleTimeoutSeconds until LiveAI has no open reply, task or message, and otherwise replaces nothing (exit code 3).
+# -IdleTimeoutSeconds until Skyreach has no open reply, task or message, and otherwise replaces nothing (exit code 3).
 # See tools\daily-copy.md. Keep this file ASCII for Windows PowerShell 5.1.
 param(
     [string]$Ref = 'HEAD',
-    [string]$Root = 'E:\Apps\LiveAI-Daily',
+    [string]$Root = 'E:\Apps\Skyreach-Daily',
     [switch]$RestartIfRunning,
     [ValidateRange(0, 86400)][int]$IdleTimeoutSeconds = 300
 )
@@ -35,7 +35,7 @@ function Assert-NotLink([string]$path) {
 function Assert-OwnCopy([string]$path) {
     Assert-NotLink $path
     if (-not (Test-Path -LiteralPath $path)) { return }
-    foreach ($name in 'LiveAI.exe', 'BUILD.txt') {
+    foreach ($name in 'Skyreach.exe', 'BUILD.txt') {
         if (-not (Test-Path -LiteralPath (Join-Path $path $name) -PathType Leaf)) {
             throw "$path was not made by this script ($name is missing). Nothing was replaced."
         }
@@ -44,7 +44,7 @@ function Assert-OwnCopy([string]$path) {
 
 # Windows refuses write access to a running program, also when it runs as administrator.
 function Test-InUse([string]$path) {
-    foreach ($name in 'LiveAI.exe', 'LiveAI.dll') {
+    foreach ($name in 'Skyreach.exe', 'Skyreach.dll') {
         $file = Join-Path $path $name
         if (-not (Test-Path -LiteralPath $file)) { continue }
         try { [IO.File]::Open($file, 'Open', 'ReadWrite', 'None').Dispose() }
@@ -54,12 +54,12 @@ function Test-InUse([string]$path) {
 }
 
 function Start-DailyCopy([string]$folder) {
-    $exe = Join-Path $folder 'LiveAI.exe'
+    $exe = Join-Path $folder 'Skyreach.exe'
     $started = Start-Process -FilePath $exe -WorkingDirectory $folder -PassThru
     if ($started.WaitForExit(3500)) {
-        throw "LiveAI exited during startup (exit code $($started.ExitCode))."
+        throw "Skyreach exited during startup (exit code $($started.ExitCode))."
     }
-    Write-Host "LiveAI started from $exe (pid $($started.Id))."
+    Write-Host "Skyreach started from $exe (pid $($started.Id))."
 }
 
 function Copy-WorkingTree([string]$repoPath, [string]$destPath) {
@@ -136,7 +136,7 @@ try {
     if ($dirty) { Write-Host "Building $sha (working tree with uncommitted changes) ..." -ForegroundColor Cyan }
     else { Write-Host "Building $sha ($Ref) ..." -ForegroundColor Cyan }
     if (-not $RestartIfRunning -and (Test-InUse $app)) {
-        Write-Host 'The daily LiveAI is running. Exit it from the tray before the build ends.' -ForegroundColor Yellow
+        Write-Host 'The daily Skyreach is running. Exit it from the tray before the build ends.' -ForegroundColor Yellow
     }
 
     if ($dirty) {
@@ -151,12 +151,12 @@ try {
     # The exported global.json picks the SDK only when dotnet starts in its folder.
     Push-Location -LiteralPath $source
     try {
-        Invoke-Native 'dotnet' @('publish', 'src\LiveAI.App\LiveAI.App.csproj', '-c', 'Release', '-r', 'win-x64',
+        Invoke-Native 'dotnet' @('publish', 'src\Skyreach.App\Skyreach.App.csproj', '-c', 'Release', '-r', 'win-x64',
             '--self-contained', 'false', "-p:SourceRevisionId=$revision", '-o', $output,
             '--disable-build-servers', '-nologo', '-v', 'minimal')
     } finally { Pop-Location }
 
-    foreach ($name in 'LiveAI.exe', 'LiveAI.dll', 'LiveAI.runtimeconfig.json') {
+    foreach ($name in 'Skyreach.exe', 'Skyreach.dll', 'Skyreach.runtimeconfig.json') {
         if (-not (Test-Path -LiteralPath (Join-Path $output $name) -PathType Leaf)) { throw "The build has no $name." }
     }
     $buildLines = if ($dirty) {
@@ -171,9 +171,9 @@ try {
     Assert-OwnCopy $previous
     if (Test-InUse $previous) { throw "The previous copy is in use. Nothing was replaced." }
     if ($RestartIfRunning) {
-        $exe = Join-Path $app 'LiveAI.exe'
+        $exe = Join-Path $app 'Skyreach.exe'
         $session = [Diagnostics.Process]::GetCurrentProcess().SessionId
-        $matchesByPath = @(Get-Process -Name LiveAI -ErrorAction SilentlyContinue |
+        $matchesByPath = @(Get-Process -Name Skyreach -ErrorAction SilentlyContinue |
             Where-Object { $_.SessionId -eq $session -and $_.Path -eq $exe })
         if ($matchesByPath.Count -gt 1) { throw "Several processes are using $exe. Nothing was replaced." }
         if ($matchesByPath.Count -eq 1) {
@@ -189,11 +189,11 @@ try {
             Write-Host "Waiting up to $IdleTimeoutSeconds s until $exe (pid $($running.Id)) is idle, then restarting it."
             $answer = Request-DailyExit $running $IdleTimeoutSeconds
             if ($answer -eq 'busy') {
-                Write-Host 'POSTPONED: LiveAI is still busy with a reply, task, message or draft. Nothing was replaced.' -ForegroundColor Yellow
+                Write-Host 'POSTPONED: Skyreach is still busy with a reply, task, message or draft. Nothing was replaced.' -ForegroundColor Yellow
                 exit 3
             }
             if ($answer -eq 'unsupported') {
-                Write-Host 'POSTPONED: the running LiveAI is an older build that cannot tell whether it is busy. Nothing was replaced.' -ForegroundColor Yellow
+                Write-Host 'POSTPONED: the running Skyreach is an older build that cannot tell whether it is busy. Nothing was replaced.' -ForegroundColor Yellow
                 Write-Host 'Exit it from the tray when it is idle, then run this again.' -ForegroundColor Yellow
                 exit 3
             }
@@ -201,7 +201,7 @@ try {
             $restart = $answer -eq 'exited'
         }
     }
-    if (Test-InUse $app) { throw "Daily files in use. Check permissions or exit LiveAI and retry. Nothing was replaced." }
+    if (Test-InUse $app) { throw "Daily files in use. Check permissions or exit Skyreach and retry. Nothing was replaced." }
 
     if (Test-Path -LiteralPath $app) { [IO.Directory]::Move($app, $retired) }
     [IO.Directory]::Move($output, $app)
@@ -213,8 +213,8 @@ try {
         }
         $restart = $false
     }
-    if ($dirty) { Write-Host "The daily LiveAI is now $sha (with uncommitted changes)" -ForegroundColor Green }
-    else { Write-Host "The daily LiveAI is now $sha" -ForegroundColor Green }
+    if ($dirty) { Write-Host "The daily Skyreach is now $sha (with uncommitted changes)" -ForegroundColor Green }
+    else { Write-Host "The daily Skyreach is now $sha" -ForegroundColor Green }
 
     if (Test-Path -LiteralPath $retired) {
         try {

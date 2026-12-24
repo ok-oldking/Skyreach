@@ -1,0 +1,109 @@
+using System.Diagnostics;
+using Skyreach.Core.Chat;
+
+namespace Skyreach.Tests;
+
+/// <summary>Run these as administrator too: only then does the launcher have rights to take away.</summary>
+public sealed class CliProcessTests : IDisposable
+{
+    private readonly DirectoryInfo _folder = Directory.CreateTempSubdirectory("skyreach cli-");
+    public void Dispose() => _folder.Delete(recursive: true);
+
+    private ProcessStartInfo PowerShell(string script)
+    {
+        var file = Path.Combine(_folder.FullName, $"{Guid.NewGuid():N}.ps1");
+        File.WriteAllText(file, script, new System.Text.UTF8Encoding(true));
+        return CliProcess.Command(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"), _folder.FullName,
+            "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", file);
+    }
+
+    [Fact]
+    public async Task PassesInputArgumentsEnvironmentFolderAndExitCode()
+    {
+        var info = PowerShell("""
+            [Console]::InputEncoding = [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false
+            $line = [Console]::In.ReadLine()
+            [Console]::Out.WriteLine("$line|$($args -join '#')|$env:SKYREACH_PROBE|$((Get-Location).Path)")
+            [Console]::Error.WriteLine('problem')
+            exit 7
+            """);
+        foreach (var argument in (string[])["two words", "", """a\"b\\""", @"C:\end folder\"]) info.ArgumentList.Add(argument);
+        info.Environment["SKYREACH_PROBE"] = "值=1";
+        using var process = CliProcess.Start(info);
+        await process.StandardInput.WriteLineAsync("你好");
+        process.StandardInput.Close();
+        var errors = process.StandardError.ReadToEndAsync(); // Windows PowerShell does not end before someone has read them.
+        var output = await process.StandardOutput.ReadToEndAsync().WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Equal($@"你好|two words##a\""b\\#C:\end folder\|值=1|{_folder.FullName}", output.Trim());
+        Assert.Equal("problem", (await errors).Trim());
+        await process.WaitForExitAsync();
+        Assert.Equal(7, process.ExitCode);
+    }
+
+    /// <summary>Claude Code never got its first message while the pipe had no buffer.</summary>
+    [Fact]
+    public async Task AMessageLeavesBeforeTheProgramReadsIt()
+    {
+        using var process = CliProcess.Start(PowerShell("Start-Sleep 60"));
+        try { await process.StandardInput.WriteLineAsync(new string('x', 3000)).WaitAsync(TimeSpan.FromSeconds(5)); }
+        finally { process.Kill(); }
+    }
+
+    [Fact]
+    public async Task WaitingForOutputCanBeCancelledAndKillEndsWhatItStarted()
+    {
+        using var process = CliProcess.Start(PowerShell("""
+            $child = Start-Process ping -ArgumentList '-n','60','127.0.0.1' -PassThru -WindowStyle Hidden
+            [Console]::Out.WriteLine($child.Id)
+            Start-Sleep 60
+            """));
+        using var child = Process.GetProcessById(int.Parse((await process.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(30)))!));
+        using var stop = new CancellationTokenSource(200);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => process.StandardOutput.ReadLineAsync(stop.Token).AsTask().WaitAsync(TimeSpan.FromSeconds(5)));
+        process.Kill();
+        Assert.True(process.WaitForExit(5000));
+        Assert.True(child.WaitForExit(5000));
+    }
+
+    [Fact]
+    public async Task NeitherTheProgramNorWhatItStartsHasAdministratorRights()
+    {
+        using var process = CliProcess.Start(PowerShell("""
+            $child = Start-Process ping -ArgumentList '-n','60','127.0.0.1' -PassThru -WindowStyle Hidden
+            $file = New-Item made.txt
+            $owner = (Get-Acl $file).Owner
+            $admin = (New-Object Security.Principal.WindowsPrincipal ([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole('Administrators')
+            $write = try { [IO.File]::WriteAllText("$env:windir\skyreach-probe.txt", ''); 'yes' } catch { 'no' }
+            [Console]::Out.WriteLine("$($child.Id)|$admin|$write|$owner")
+            Start-Sleep 60
+            """));
+        try
+        {
+            var told = (await process.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(30)))!.Split('|');
+            using var own = Process.GetProcessById(process.Id);
+            using var child = Process.GetProcessById(int.Parse(told[0]));
+            Assert.Equal(["False", "no"], told[1..3]);
+            Assert.EndsWith("\\" + Environment.UserName, told[3], StringComparison.OrdinalIgnoreCase);
+            Assert.True(CliProcess.HasNormalRights(own.Handle));
+            Assert.True(CliProcess.HasNormalRights(child.Handle));
+            Assert.Equal(Environment.IsPrivilegedProcess, !CliProcess.HasNormalRights(Process.GetCurrentProcess().Handle));
+        }
+        finally { process.Kill(); }
+    }
+
+    [Fact]
+    public async Task ShortCommandsReportTheirOutputOrNothing()
+    {
+        Assert.Equal((3, "hi"), await CliProcess.RunAsync(PowerShell("'hi'; exit 3"), TimeSpan.FromSeconds(30), default));
+        Assert.Null(await CliProcess.RunAsync(PowerShell("Start-Sleep 60"), TimeSpan.FromSeconds(2), default));
+        Assert.Null(await CliProcess.RunAsync(CliProcess.Command(Path.Combine(_folder.FullName, "none.exe"), _folder.FullName), TimeSpan.FromSeconds(2), default));
+    }
+
+    [Fact]
+    public async Task RunsAnNpmShim()
+    {
+        var shim = Path.Combine(_folder.FullName, "tool.cmd");
+        File.WriteAllText(shim, "@echo %1 %~2\r\n");
+        Assert.Equal((0, "one two words"), await CliProcess.RunAsync(CliProcess.Command(shim, _folder.FullName, "one", "two words"), TimeSpan.FromSeconds(30), default));
+    }
+}
