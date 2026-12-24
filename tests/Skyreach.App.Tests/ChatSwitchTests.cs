@@ -89,7 +89,7 @@ public partial class CompanionOverlayTests
         host.Agents = new AgentTasks(_ => throw new CodexAppServerException("No Codex here"), Skyreach.Core.AppPaths.ConfigDirectory);
         var settings = new SettingsViewModel(host);
         AddTheme();
-        var window = new Skyreach.App.Views.SettingsWindow(settings, false);
+        var window = new Skyreach.App.Views.SettingsWindow(settings);
         try
         {
             window.Show();
@@ -100,6 +100,16 @@ public partial class CompanionOverlayTests
                 window.UpdateLayout();
                 return window.GetVisualDescendants().OfType<TextBlock>().Where(t => t.IsEffectivelyVisible).Select(t => t.Text ?? "").ToArray();
             }
+            // Each entry of the list opens the page of the same name. The last one, About, has the app's name as its title.
+            var entries = window.FindControl<ListBox>("NavList")!.Items.Cast<ListBoxItem>().Select(i => Avalonia.Automation.AutomationProperties.GetName(i)).ToArray();
+            Assert.Equal(entries.Length, Skyreach.App.Views.SettingsWindow.Pages.Count);
+            string Title() => window.GetVisualDescendants().OfType<TextBlock>().Single(t => t.IsEffectivelyVisible && t.Classes.Contains("pageTitle")).Text!;
+            foreach (var (page, entry) in Skyreach.App.Views.SettingsWindow.Pages.Zip(entries))
+            {
+                Texts(page);
+                Assert.Equal(page == "about" ? "Skyreach" : entry, Title());
+            }
+            Assert.Contains("Let Codex give work to your other chats", Texts("tasks"));
             Assert.Contains("Let Codex control this PC", Texts("chat"));
             Assert.Contains("Direct audio to Codex (default)", Texts("recording"));
             Assert.True(settings.HasCodexVoice && settings.UseCodexVoice);

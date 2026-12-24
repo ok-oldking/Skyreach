@@ -73,7 +73,7 @@ public partial class CompanionOverlayTests
         try
         {
             var (codex, claude) = (settings.TaskModels[0], settings.TaskModels[1]);
-            settings.SetChatPageOpen(true);
+            settings.SetTasksPageOpen(true);
             await UntilAsync(() => claude.Models.Count > 4 && !claude.Busy && !codex.Busy);
             string[] Labels() => claude.Models.Select(m => m.Label).ToArray();
             Assert.Equal(["Default", "Flagship: Fable 5.2", "Balanced: Opus 5.6", "Economy: Sonnet 5.6", "Opus 5.6", "Sonnet 5.6", "Fable 5.2", "Haiku 4.5"], Labels());
@@ -118,7 +118,7 @@ public partial class CompanionOverlayTests
         finally { settings.Detach(); }
         // The next start.
         var again = new SettingsViewModel(host);
-        again.SetChatPageOpen(true);
+        again.SetTasksPageOpen(true);
         await UntilAsync(() => again.TaskModels[1].Model?.Label == "Economy: Sonnet 5.6");
         again.Detach();
     });

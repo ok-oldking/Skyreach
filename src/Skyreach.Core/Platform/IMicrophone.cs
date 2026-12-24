@@ -42,6 +42,9 @@ public interface IMicrophoneRecording : IDisposable
     /// <summary>The loudest sample so far, 0 to 1; near 0 means silence.</summary>
     float Peak { get; }
 
+    /// <summary>How loud it is right now, in dB below the loudest possible sound, or NaN when that is not known.</summary>
+    double Level => double.NaN;
+
     /// <summary>Stop and return everything recorded, as 16 kHz mono samples.</summary>
     float[] Stop();
 }

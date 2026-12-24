@@ -199,9 +199,13 @@ internal sealed class ClaudeSessions(string config, PromptHistory? prompts = nul
         }
     }
 
+    /// <summary>Claude Code closes a turn that was cut off with this when it resumes the chat. No model wrote it, and it answers nothing.</summary>
+    internal static bool IsFiller(JsonElement row) => row.Str("type") == "assistant" && row.Prop("message") is var message && message.Str("model") == "<synthetic>"
+        && message.Items("content").Select(p => p.Str("text").Trim()).SequenceEqual(["No response requested."]);
+
     internal static string VisibleText(JsonElement row)
     {
-        if (row.Bool("isMeta") || row.Bool("isCompactSummary")) return "";
+        if (row.Bool("isMeta") || row.Bool("isCompactSummary") || IsFiller(row)) return "";
         var content = row.Prop("message").Prop("content");
         // Skyreach names a new chat this way before the first message.
         if (content.ValueKind == JsonValueKind.String && content.GetString()!.StartsWith("<command-name>/rename<", StringComparison.Ordinal)) return "";

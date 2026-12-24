@@ -15,13 +15,17 @@ internal interface IClaudeListener
     void Answer(string markdown);
     /// <summary>Claude Code has ended the turn. It may still start another one for a message that was added late.</summary>
     void Completed();
+    /// <summary>Claude uses a tool for the user. The same call can be reported again.</summary>
+    void Worked(string callId);
     /// <summary>Skyreach acknowledged a call of its own tools.</summary>
     void Output(string callId, string tool, string text);
 }
 
 /// <summary>Reads the rows of one turn of Skyreach's main chat.</summary>
-internal sealed class ClaudeTurn(string id, IClaudeListener listener)
+/// <param name="sent">The ID that the message was sent with, or "".</param>
+internal sealed class ClaudeTurn(string id, IClaudeListener listener, string sent = "")
 {
+    private readonly ClaudeTurnOrder _order = new(sent);
     internal const string ToolPrefix = "mcp__skyreach__";
     private readonly Dictionary<string, (string Tool, JsonElement Input)> _calls = [];
     private readonly StringBuilder _text = new();
@@ -48,6 +52,7 @@ internal sealed class ClaudeTurn(string id, IClaudeListener listener)
     public bool Accept(JsonElement row)
     {
         if (row.Str("session_id") is { Length: > 0 } session && session != id) throw new ClaudeError(ClaudeCodeBackend.Changed);
+        if (_order.IsEarlier(row)) return Finished;
         // A subagent works for the answer, but does not write it.
         if (row.Str("parent_tool_use_id").Length > 0) return Finished;
         switch (row.Str("type"))
@@ -108,11 +113,19 @@ internal sealed class ClaudeTurn(string id, IClaudeListener listener)
                 var text = _text.ToString().Trim();
                 _text.Clear();
                 if (text.Length == 0) break;
-                if (reason is "tool_use" or "pause_turn") listener.Early(text);
+                if (reason is "tool_use" or "pause_turn")
+                {
+                    // What comes with the call that ignores speech is only about that speech.
+                    if (_calls.Values.All(c => c.Tool != CodexPresentation.IgnoreTool)) listener.Early(text);
+                }
                 else listener.Answer(text);
                 break;
         }
     }
+
+    /// <summary>Whether a part of a message does something for the user. Claude Code can have to look up a tool of Skyreach before it calls it.</summary>
+    internal static bool IsWork(JsonElement part) => part.Str("type") == "tool_use" && part.Str("name") is var name && name != "ToolSearch"
+        && !(name.StartsWith(ToolPrefix, StringComparison.Ordinal) && CodexPresentation.IsQuiet(name[ToolPrefix.Length..]));
 
     private void Written(JsonElement row)
     {
@@ -125,6 +138,8 @@ internal sealed class ClaudeTurn(string id, IClaudeListener listener)
             return;
         }
         if (message.Str("model") is { Length: > 0 } model && model != "<synthetic>") Model = model;
+        foreach (var part in message.Items("content"))
+            if (IsWork(part)) listener.Worked(part.Str("id"));
         if (message.Str("id") == _before && _before.Length > 0) return;
         foreach (var part in message.Items("content"))
             if (part.Str("type") == "tool_use" && part.Str("name").StartsWith(ToolPrefix, StringComparison.Ordinal))

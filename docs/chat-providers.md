@@ -8,6 +8,7 @@ under **Settings → Chat**. Giving tasks to Claude Code and Antigravity is sepa
 | Part | Role |
 | --- | --- |
 | `ChatProvider` | Creates the backend and its workspace, and reads and saves the ID of the open chat and the model |
+| `AgentSetup` | For the setup wizard: whether the program is installed, recent enough and signed in, the command that signs in, and the guide |
 | `ILocalChatBackend` | What every provider needs: connect, open, send, stop, history, text to read, and the lifecycle (`IsConnecting`, `OwnsRunningTask`) |
 | `ChatFeatures.cs` | One interface for each thing that only some providers can do |
 | `IChatWorkspace` | The folder of Skyreach's own chats and the user's prompt in the form the provider reads |
@@ -46,6 +47,10 @@ local paths needs another way to get files.
 - `ClaudeTurn` turns the stream into the events of the overlay. `ClaudeTranscript` reads the history from Claude Code's own file.
 - `CodexMcpHost.BindProcess` gives each process its own key for Skyreach's tools. The key ends with the turn. Codex sends its thread ID instead.
 - A message that joins a running reply goes to the input of the same process.
+- A chat that was cut off during a background command first gets a turn of its own for the lost command when it is resumed. Its empty `result`
+  comes before the message is taken. `ClaudeTurnOrder` tells the two apart by the ID that Skyreach gives the message.
+- `ReplyScope` decides for all three agents whether text after `ignore_utterance` is an answer or a comment on ignored speech. Do not count the calls
+  for that: an agent gets joined messages later than Skyreach's receipt says, and can take several with one call.
 - `ClaudeObserver` checks a watched window in a separate process without tools or a saved chat.
 
 ## Antigravity
@@ -67,6 +72,9 @@ same `AntigravityCli` as the tasks. What follows was found out with version 1.6.
   rejected recording stays in the chat and makes every later request fail. Only `gemini` models hear. The others answer without a warning.
 - Errors such as a used-up quota can arrive as a message that starts with ⚠, in a result without `usage`.
 - A second `session/prompt` joins the running turn. Antigravity answers the first request at once and the newest one at the end.
+- When an error ends the turn before Antigravity takes a joined message, the message stays in a saved queue and its request is never answered. Neither
+  `session/cancel` nor a new process empties the queue, so sending the message again would do the work twice. The next prompt takes everything that
+  waits. `AntigravityQueue` notices the failed step in the database and sends a short note as that prompt.
 - `session/load` repeats a chat without recordings, pictures and message IDs. `AntigravityTranscript.Mark` ends each message with a tag that
   has them. The model is told to ignore it.
 - `AntigravityStore` reads the undocumented database for the list of chats and whether another program is busy in one.

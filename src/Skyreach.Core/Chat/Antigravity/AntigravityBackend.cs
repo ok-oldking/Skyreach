@@ -586,6 +586,9 @@ public sealed class AntigravityBackend : ILocalChatBackend, IModelChoiceChat, IS
         /// <summary>Set while messages can join.</summary>
         public Link? Link;
         public readonly List<Task<JsonElement>> Prompts = [];
+        /// <summary>The request that made Antigravity take messages which an error had left behind, and the step of that error.</summary>
+        public Task<JsonElement>? Wake;
+        public long Failure = -1;
         public bool HasRecording;
     }
 
@@ -617,6 +620,7 @@ public sealed class AntigravityBackend : ILocalChatBackend, IModelChoiceChat, IS
     private readonly Lock _answer = new();
     private AntigravityTurn? _reader;
     private CodexPresentation? _presentation;
+    private ReplyScope _scope = new(freeMic: false);
     private CodexReply? _reply;
     private readonly List<string> _written = [];
     private Action? _started;
@@ -675,6 +679,7 @@ public sealed class AntigravityBackend : ILocalChatBackend, IModelChoiceChat, IS
         var parts = new List<object>();
         if (request.Heard is { Length: > 0 } heard) parts.Add(Text(ClaudeCli.Note(ClaudeCli.HeardNote, heard)));
         if (request.Snapshots is { Length: > 0 } snapshots) parts.Add(Text(ClaudeCli.Note(ClaudeCli.SnapshotsNote, snapshots)));
+        if (request.FreeMic) parts.Add(Text(ClaudeCli.OpenMicrophone));
         foreach (var picture in request.Pictures) parts.Add(new { type = "image", mimeType = "image/webp", data = Convert.ToBase64String(picture) });
         if (request.OggOpus is { } recording) parts.Add(new { type = "audio", mimeType = "audio/ogg", data = Convert.ToBase64String(VoiceMessage.WithoutEmptyEnd(recording)) });
         if (request.Message is { Length: > 0 } message) parts.Add(Text(message));
@@ -723,6 +728,7 @@ public sealed class AntigravityBackend : ILocalChatBackend, IModelChoiceChat, IS
                 if (_title.Length == 0) ConversationTitleChanged?.Invoke(request.SessionId, _title = title);
                 sent();
             };
+            _scope = new(request.FreeMic);
             Expect(request);
         }
         _updates = update => { lock (_answer) _reader?.Accept(update); };
@@ -732,6 +738,7 @@ public sealed class AntigravityBackend : ILocalChatBackend, IModelChoiceChat, IS
         {
             prompt = link.Agent.CallAsync("session/prompt", new { sessionId = chat, prompt = Input(request, message, joined: false) }, CancellationToken.None);
             turn.Prompts.Add(prompt);
+            turn.Failure = link.Step ?? -1;
             turn.HasRecording = request.OggOpus != null;
         }
         await Task.WhenAny(prompt, Task.Delay(RefusesWithin, CancellationToken.None));
@@ -773,9 +780,15 @@ public sealed class AntigravityBackend : ILocalChatBackend, IModelChoiceChat, IS
         while (true)
         {
             Task<JsonElement> newest;
-            lock (_gate) newest = turn.Prompts[^1];
+            bool joined;
+            lock (_gate) (newest, joined) = (turn.Prompts[^1], turn.Prompts.Count > 1);
             try
             {
+                if (joined && await AntigravityQueue.StrandedAsync(newest, () => _chats.Failed(link.Chat), turn.Failure, token) is { } failure)
+                {
+                    WakeUp(turn, link, newest, failure);
+                    continue;
+                }
                 await newest.WaitAsync(token);
                 lock (_gate)
                 {
@@ -789,7 +802,7 @@ public sealed class AntigravityBackend : ILocalChatBackend, IModelChoiceChat, IS
                 if (!_shutdown.IsCancellationRequested) await StopAsync(turn, link);
                 throw;
             }
-            catch (AcpException)
+            catch (AcpException) when (newest != turn.Wake)
             {
                 // Only the message that was added is refused. The turn goes on.
                 lock (_gate)
@@ -798,6 +811,23 @@ public sealed class AntigravityBackend : ILocalChatBackend, IModelChoiceChat, IS
                     turn.Prompts.Remove(newest);
                 }
             }
+        }
+    }
+
+    /// <summary>An error ended the work before Antigravity took the message that was added last.</summary>
+    private void WakeUp(Turn turn, Link link, Task newest, long failure)
+    {
+        string problem;
+        lock (_answer) problem = _reader?.TakeProblem() ?? "";
+        lock (_gate)
+        {
+            // Another message came just now, which has the same effect.
+            if (newest != turn.Prompts[^1] || newest.IsCompleted) return;
+            if (newest == turn.Wake) throw new AgentError(problem.Length > 0 ? Short(problem) : Failed);
+            Log.Warning("An error ended Antigravity's work before it took an added message. Asking it to go on.");
+            turn.Failure = failure;
+            turn.Prompts.Add(turn.Wake = link.Agent.CallAsync("session/prompt",
+                new { sessionId = link.Chat, prompt = new[] { new { type = "text", text = AntigravityQueue.Wake } } }, CancellationToken.None));
         }
     }
 
@@ -837,7 +867,7 @@ public sealed class AntigravityBackend : ILocalChatBackend, IModelChoiceChat, IS
         _presentation = new CodexPresentation(Display, LocalVoiceUpdated, value => Progress?.Invoke(value), value => Notice?.Invoke(value),
             request.OggOpus == null ? null : transcript => VoicePromptUpdated?.Invoke(request.SessionId, ChatRequest.VoicePrompt(typed, transcript)),
             line => { _canSpeakEarly = false; SpeechLineReady?.Invoke(line, true); },
-            (tool, value) => ProactiveRequested?.Invoke(tool, value), () => UtteranceIgnored?.Invoke());
+            (tool, value) => ProactiveRequested?.Invoke(tool, value), () => UtteranceIgnored?.Invoke(), _scope);
     }
 
     /// <summary>
@@ -877,8 +907,9 @@ public sealed class AntigravityBackend : ILocalChatBackend, IModelChoiceChat, IS
                 // The turn may have ended meanwhile.
                 if (_reader is not { } reader) return true;
                 reader.Restart();
-                if (_answered) FinishAnswer();
+                if (_answered) FinishAnswer(last: false);
                 AnswerRestarted?.Invoke();
+                _scope.Join(request.FreeMic);
                 Expect(request);
                 if (_open is { } open) SetOpen(open with { ClientId = id, Report = false });
                 // The user has spoken, so the chat may act again.
@@ -913,7 +944,7 @@ public sealed class AntigravityBackend : ILocalChatBackend, IModelChoiceChat, IS
 
     void IAntigravityListener.Early(string markdown)
     {
-        if (_canSpeakEarly && CodexReply.ForSpeech(markdown) is { Length: > 0 } speech) SpeechLineReady?.Invoke(speech, false);
+        if (_canSpeakEarly && !_scope.KeepsEarlyTextSilent && CodexReply.ForSpeech(markdown) is { Length: > 0 } speech) SpeechLineReady?.Invoke(speech, false);
         if (_presentation != null)
         {
             _presentation.Preview(markdown);
@@ -937,12 +968,14 @@ public sealed class AntigravityBackend : ILocalChatBackend, IModelChoiceChat, IS
         _written.Add(markdown);
     }
 
-    private void FinishAnswer()
+    private void FinishAnswer(bool last = true)
     {
-        _presentation?.Finish();
+        _presentation?.Finish(last);
         _reply?.Finish();
         _answered = false;
     }
+
+    void IAntigravityListener.Worked(string callId) => _scope.Work(callId);
 
     void IAntigravityListener.Output(string callId, string tool, string text) => _presentation?.Accept(callId, tool, text);
 

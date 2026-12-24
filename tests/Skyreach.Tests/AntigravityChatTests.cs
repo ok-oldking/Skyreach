@@ -25,6 +25,7 @@ public sealed class AntigravityChatTests : IDisposable
         AntigravityBackend.SettlesWithin = TimeSpan.FromMilliseconds(80);
         AntigravityBackend.StopsWithin = TimeSpan.FromMilliseconds(300);
         AntigravityBackend.StartsWithin = TimeSpan.FromMilliseconds(300);
+        AntigravityQueue.Poll = TimeSpan.FromMilliseconds(20);
     }
 
     /// <summary>The conversations on the disk, as updates that repeat them.</summary>
@@ -34,6 +35,8 @@ public sealed class AntigravityChatTests : IDisposable
         public readonly HashSet<string> Elsewhere = [], Cut = [];
         public List<OtherChat> List(string of) => of != folder ? [] : Chats.Keys.Select(id => new OtherChat("antigravity", id, "Title of " + id[..4], folder, DateTime.UtcNow)).ToList();
         public long? LastStep(string id) => Chats.TryGetValue(id, out var steps) ? steps.Count : -1;
+        public readonly ConcurrentDictionary<string, long> Failures = new();
+        public long? Failed(string id) => Failures.TryGetValue(id, out var step) && step == LastStep(id) ? step : null;
         public bool Busy(string id) => Elsewhere.Contains(id);
         public bool Answered(string id) => !Cut.Contains(id);
     }
@@ -129,6 +132,12 @@ public sealed class AntigravityChatTests : IDisposable
         }
         public void Work() => Updated?.Invoke(Json(new { sessionUpdate = "tool_call", toolCallId = $"call-{++_steps}", name = "run_command", status = "in_progress" }));
         public void Name(string title) => Updated?.Invoke(Json(new { sessionUpdate = "session_info_update", title }));
+        /// <summary>An error ends the work. A message that joined stays in the queue, and its request gets no answer.</summary>
+        public void Fail(string text = "Agent execution terminated due to error.")
+        {
+            Say($"\n⚠ {text}\n");
+            saved.Failures[_chat] = saved.Chats[_chat].Count;
+        }
         public void Deny() => Refused?.Invoke("execute");
         public void End(string reason = "end_turn", bool usage = true)
         {
@@ -395,6 +404,72 @@ public sealed class AntigravityChatTests : IDisposable
     }
 
     [Fact]
+    public async Task AMessageThatAnErrorLeftBehindIsAnsweredWithoutAnotherOne()
+    {
+        await using var backend = Start();
+        var chat = await OpenedAsync();
+        var process = await SentAsync(backend, new(chat.Id, "Find the bug.", []));
+        process.Work();
+        Assert.True(await backend.SteerAsync(new(chat.Id, "Yes, go on.", [])).WaitAsync(Token));
+        process.Fail();
+        await UntilAsync(() => process.Called("session/prompt").Count == 3);
+        var prompts = process.Called("session/prompt").Select(p => p.Items("prompt").First().Str("text")).ToList();
+        // Antigravity still has the message, so only a note goes there.
+        Assert.Equal(["Find the bug.", "Yes, go on.", AntigravityQueue.Wake], prompts);
+        Assert.True(backend.OwnsRunningTask);
+        // The old error does not count again.
+        await Task.Delay(200, Token);
+        Assert.Equal(3, process.Called("session/prompt").Count);
+        Assert.True(await backend.SteerAsync(new(chat.Id, "And hurry.", [])).WaitAsync(Token));
+        process.Say("Went on.");
+        process.End();
+        Assert.Equal((true, ""), await RepliedAsync(backend));
+        Assert.Equal("Went on.", _shown);
+        Assert.Equal(["title: Find the bug.", "restarted", "restarted", "voice: Went on."], _log);
+        backend.RequestReconnect();
+        var history = (await OpenedAsync()).History!.Select(m => m.Text).ToList();
+        Assert.Equal(["Find the bug.", "Yes, go on.", "And hurry.", "Went on."], history.Where(t => !t.Contains('⚠')));
+        Assert.DoesNotContain(history, t => t.Contains(AntigravityQueue.RetryNote));
+    }
+
+    [Theory]
+    [InlineData(true)]  // Antigravity answers the note with the error.
+    [InlineData(false)] // It leaves the note behind as well.
+    public async Task AnErrorThatComesAgainEndsTheReply(bool answers)
+    {
+        await using var backend = Start();
+        var chat = await OpenedAsync();
+        var process = await SentAsync(backend, new(chat.Id, "Find the bug.", []));
+        process.Work();
+        Assert.True(await backend.SteerAsync(new(chat.Id, "Yes, go on.", [])).WaitAsync(Token));
+        process.Fail();
+        await UntilAsync(() => process.Called("session/prompt").Count == 3);
+        process.Fail("Still broken.");
+        if (answers) process.End(usage: false);
+        Assert.Equal((false, "Still broken."), await RepliedAsync(backend));
+        Assert.Equal(3, process.Called("session/prompt").Count);
+        Assert.DoesNotContain(_log, l => l.StartsWith("voice") || l.StartsWith("early"));
+        // The chat goes on as usual.
+        await SentAsync(backend, new(chat.Id, "Hello?", []));
+        process.Say("Hello.");
+        process.End();
+        Assert.True((await RepliedAsync(backend)).Success);
+    }
+
+    [Fact]
+    public async Task AReplyWithAWaitingMessageCanStillBeStopped()
+    {
+        await using var backend = Start();
+        var chat = await OpenedAsync();
+        var process = await SentAsync(backend, new(chat.Id, "Find the bug.", []));
+        process.Work();
+        Assert.True(await backend.SteerAsync(new(chat.Id, "Yes, go on.", [])).WaitAsync(Token));
+        backend.RequestStopReply();
+        Assert.Equal((false, "Stopped"), await RepliedAsync(backend));
+        Assert.Equal(2, process.Called("session/prompt").Count);
+    }
+
+    [Fact]
     public async Task IgnoredSpeechIsHiddenAndOnlySkyreachsOwnToolsCount()
     {
         await using var backend = Start();
@@ -413,6 +488,84 @@ public sealed class AntigravityChatTests : IDisposable
         Assert.Equal("A timer.", _shown);
         backend.RequestReconnect();
         Assert.Equal(["What is this?", "A timer."], (await OpenedAsync()).History!.Select(m => m.Text));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)] // Turned into text by a local model.
+    public async Task ACommentOnIgnoredSpeechIsNeitherShownNorRead(bool audio)
+    {
+        var recording = audio ? VoiceMessage.Encode(Enumerable.Range(0, 16000).Select(i => MathF.Sin(i / 9f) / 2).ToArray()) : null;
+        await using var backend = Start();
+        var chat = await OpenedAsync();
+        ChatRequest Heard(string text) => new(chat.Id, audio ? "" : text, [], recording, FreeMic: true);
+        var process = await SentAsync(backend, new(chat.Id, "Hello?", []));
+        process.Say("Hello.");
+        process.End();
+        await RepliedAsync(backend);
+        _log.Clear();
+        _shown = "";
+
+        // As on 2026-12-24: Antigravity took the third and fourth message together, so five messages got four calls.
+        await SentAsync(backend, Heard("One"));
+        Assert.True(await backend.SteerAsync(Heard("Two")).WaitAsync(Token));
+        process.Say("Raid chat.");
+        process.Call(CodexPresentation.IgnoreTool, "Raid voice chat");
+        Assert.True(await backend.SteerAsync(Heard("Three")).WaitAsync(Token));
+        Assert.True(await backend.SteerAsync(Heard("Four")).WaitAsync(Token));
+        process.Call(CodexPresentation.IgnoreTool, "Raid voice chat");
+        Assert.True(await backend.SteerAsync(Heard("Five")).WaitAsync(Token));
+        // A comment before a further call is not worth hearing either.
+        process.Say("More raid chat.");
+        process.Call(CodexPresentation.IgnoreTool, "Raid voice chat");
+        process.Call(CodexPresentation.IgnoreTool, "Raid voice chat");
+        process.Say("Ignored stray raid voice chat utterances.");
+        process.End();
+        Assert.True((await RepliedAsync(backend)).Success);
+        Assert.DoesNotContain("Ignored", _shown);
+        Assert.DoesNotContain(_log, l => l.StartsWith("voice") || l.StartsWith("early") || l.StartsWith("answer"));
+        // The overlay learns that the message without a call of its own was ignored as well.
+        Assert.Equal(5, _log.Count(l => l == "ignored"));
+        backend.RequestReconnect();
+        Assert.Equal(["Hello?", "Hello."], (await OpenedAsync()).History!.Select(m => m.Text));
+    }
+
+    [Fact]
+    public async Task IgnoredSpeechDoesNotTakeAwayARealAnswer()
+    {
+        await using var backend = Start();
+        var chat = await OpenedAsync();
+        ChatRequest Heard(string text) => new(chat.Id, text, [], FreeMic: true);
+        async Task<string[]> AfterAsync(ChatRequest first, Action<Process> before, string[] added, Action<Process> after)
+        {
+            _log.Clear();
+            var process = await SentAsync(backend, first);
+            before(process);
+            foreach (var text in added) Assert.True(await backend.SteerAsync(Heard(text)).WaitAsync(Token));
+            after(process);
+            process.End();
+            Assert.True((await RepliedAsync(backend)).Success);
+            return _log.Where(l => l.StartsWith("voice")).ToArray();
+        }
+        void Noise(Process process) => process.Call(CodexPresentation.IgnoreTool, "Noise");
+
+        // The user typed the question.
+        Assert.Equal(["voice: Paris."], await AfterAsync(new(chat.Id, "Capital?", []), _ => { }, ["Noise"], p => { Noise(p); p.Say("Paris."); }));
+        Assert.Equal("Paris.", _shown);
+        // Antigravity works on what was said before.
+        Assert.Equal(["voice: Fixed."], await AfterAsync(Heard("Fix it"), p => p.Work(), ["Noise"], p => { Noise(p); p.Say("Fixed."); }));
+        // The last message was a real one.
+        Assert.Equal(["voice: Yes."], await AfterAsync(Heard("Noise"), Noise, ["Really?"], p => p.Say("Yes.")));
+        // Two came together, and one of them was meant for Antigravity.
+        Assert.Equal(["voice: Three."], await AfterAsync(Heard("Noise"), _ => { }, ["What time?"], p => { Noise(p); p.Call("speak", "Three."); p.Say("Told the time."); }));
+        Assert.Single(_log, l => l == "ignored");
+        // The answer was already on the screen, but not read yet. The comment does not replace it.
+        Assert.Equal(["voice: Go north."], await AfterAsync(new(chat.Id, "Where?", []), p => p.Call("display_message", "Go north."), ["Noise"],
+            p => { Noise(p); p.Say("Ignored noise."); }));
+        Assert.Equal("Go north.", _shown);
+        // The same with an answer that was complete.
+        Assert.Equal(["voice: Go south."], await AfterAsync(Heard("Where?"), p => p.Say("Go south."), ["Noise"], p => { Noise(p); p.Say("Ignored noise."); }));
+        Assert.Equal("Go south.", _shown);
     }
 
     [Fact]

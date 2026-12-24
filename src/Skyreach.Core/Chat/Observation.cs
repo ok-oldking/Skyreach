@@ -9,7 +9,7 @@ public sealed record Observation(string Goal, string Instructions, string Previo
 /// <summary>Looks at frames of the watched window. It must not act, and never feeds the chat or speech streams.</summary>
 public interface IWindowObserver : IAsyncDisposable
 {
-    /// <summary>Why the last check spoke or stayed silent. May describe the window, so only developer mode saves it.</summary>
+    /// <summary>Why the last check spoke or stayed silent. May describe the window, so only --dev saves it.</summary>
     string LastReason { get; }
     /// <summary>A hint for the user, or null. The next check after disposal starts over.</summary>
     Task<string?> CheckAsync(Observation observation, CancellationToken token);

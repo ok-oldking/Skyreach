@@ -10,6 +10,8 @@ internal interface IAntigravityChats
     List<OtherChat> List(string folder);
     /// <summary>Changes with each step of a conversation. Null when that cannot be told.</summary>
     long? LastStep(string id);
+    /// <summary>The number of its last step if an error ended the work there, otherwise null.</summary>
+    long? Failed(string id);
     /// <summary>Another program works in it now.</summary>
     bool Busy(string id);
     /// <summary>Its last turn ended with an answer.</summary>
@@ -27,6 +29,8 @@ internal sealed class AntigravityChats(AntigravityStore store) : IAntigravityCha
         .Where(c => string.Equals(Path.TrimEndingDirectorySeparator(c.Folder), Path.TrimEndingDirectorySeparator(folder), StringComparison.OrdinalIgnoreCase)).ToList();
 
     public long? LastStep(string id) => Read<long?>(() => store.LastStep(id), null);
+
+    public long? Failed(string id) => Read(() => store.Failed(id), null);
 
     public bool Busy(string id) => Read(() => store.Busy(id) && DateTime.UtcNow - store.Written(id) < Forgotten, false) && Runs();
 

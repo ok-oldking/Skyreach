@@ -15,6 +15,8 @@ internal interface IAntigravityListener
     void Answer(string markdown);
     /// <summary>Skyreach acknowledged a call of its own tools.</summary>
     void Output(string callId, string tool, string text);
+    /// <summary>Antigravity uses a tool for the user. The same call can be reported again.</summary>
+    void Worked(string callId);
     /// <summary>Antigravity named the conversation.</summary>
     void Named(string title);
 }
@@ -45,6 +47,17 @@ internal sealed class AntigravityTurn(IAntigravityListener listener)
         _calls.Clear();
     }
 
+    /// <summary>Take back what Antigravity wrote about an error, because the work goes on. Returns it, or "".</summary>
+    public string TakeProblem()
+    {
+        var text = _text.ToString().Trim();
+        if (text.Length == 0 || text[0] != Warning) return "";
+        _text.Clear();
+        return Reason(text);
+    }
+
+    private static string Reason(string warning) => warning.TrimStart(Warning, '\uFE0F', ' ');
+
     public void Accept(JsonElement update)
     {
         switch (update.Str("sessionUpdate"))
@@ -67,14 +80,26 @@ internal sealed class AntigravityTurn(IAntigravityListener listener)
             case "tool_call":
                 listener.Started();
                 Empty = false;
+                // What comes right before the call that ignores speech is only about that speech.
+                if (Own(update) is (CodexPresentation.IgnoreTool, _)) _text.Clear();
                 Flush(last: false);
                 _calls.Add(update.Str("toolCallId"));
+                Work(update);
                 Finished(update);
                 break;
             case "tool_call_update":
+                Work(update);
                 Finished(update);
                 break;
         }
+    }
+
+    private void Work(JsonElement update)
+    {
+        var name = update.Str("name");
+        // The first update of a call can lack its details.
+        if (name.Length == 0 || name == "call_mcp_tool" && update.Prop("rawInput").Str("ToolName").Length == 0) return;
+        if (Own(update) is not var (tool, _) || !CodexPresentation.IsQuiet(tool)) listener.Worked(update.Str("toolCallId"));
     }
 
     private void Finished(JsonElement update)
@@ -87,12 +112,16 @@ internal sealed class AntigravityTurn(IAntigravityListener listener)
     internal static (string Tool, string Text)? Output(JsonElement call)
     {
         if (call.Str("status") != "completed" || call.Str("rawOutput").Trim() != CodexPresentation.Accepted) return null;
+        return Own(call) is var (name, input) && CodexPresentation.Text(name, input) is { } text ? (name, text) : null;
+    }
+
+    /// <summary>The tool of Skyreach that a call is for, or null.</summary>
+    internal static (string Tool, JsonElement Input)? Own(JsonElement call)
+    {
         var (name, input) = (call.Str("name"), call.Prop("rawInput"));
         // Antigravity offers the tools of a server directly, or only through one tool of its own.
-        if (name == "call_mcp_tool" && input.Str("ServerName") == "skyreach") (name, input) = (input.Str("ToolName"), input.Prop("Arguments"));
-        else if (name.StartsWith(ToolPrefix, StringComparison.Ordinal)) name = name[ToolPrefix.Length..];
-        else return null;
-        return CodexPresentation.Text(name, input) is { } text ? (name, text) : null;
+        if (name == "call_mcp_tool" && input.Str("ServerName") == "skyreach") return (input.Str("ToolName"), input.Prop("Arguments"));
+        return name.StartsWith(ToolPrefix, StringComparison.Ordinal) ? (name[ToolPrefix.Length..], input) : null;
     }
 
     /// <param name="result">What Antigravity answers when the turn is over.</param>
@@ -102,7 +131,7 @@ internal sealed class AntigravityTurn(IAntigravityListener listener)
         // A model that really answered has used tokens.
         if (text.Length > 0 && text[0] == Warning && result.Prop("usage").ValueKind != JsonValueKind.Object)
         {
-            Problem = text.TrimStart(Warning, '️', ' ');
+            Problem = Reason(text);
             _text.Clear();
             return;
         }

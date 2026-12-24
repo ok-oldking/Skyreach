@@ -53,6 +53,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
     private CodexMcpHost? _attached;
     private CodexMcpHost? _outputHost;
     private CodexPresentation? _presentation;
+    private ReplyScope _scope = new(freeMic: false);
     // The native final answer can differ from both display_message and the speak script.
     public event Action<string>? NativeReplyReady;
     /// <summary>
@@ -1223,6 +1224,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
         {
             if (_attached != null) (_attached.CanIgnore, _attached.IsReport) = (request.FreeMic, request.Report);
             _onlyFreeMic = request.FreeMic;
+            _scope = new(request.FreeMic);
             return RunTurnAsync(threadId, request.Message, request.Pictures, token, request.OggOpus, report: request.Report);
         }, token);
     }
@@ -1236,6 +1238,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
         try
         {
             _onlyFreeMic = _ignoredSpeech = false;
+            _scope = new(freeMic: false);
             turn = await run();
             if (turn.Sent && turn.Error == null)
             {
@@ -1268,7 +1271,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
             }
             catch (CodexAppServerException) { Log.Warning("Could not refresh the Codex chat title."); }
         }
-        if (turn.Error == null && NativeReplyReady is { } ready)
+        if (turn.Error == null && !_scope.IsQuiet && NativeReplyReady is { } ready)
         {
             // Match the visible native answer, including link labels. Only local voices use the speech script.
             ready(CodexReply.Format(new ChatMessage("assistant", turn.Answer)).Text);
@@ -1290,7 +1293,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
         {
             // Everything after the turn goes too, so it has to be the last one.
             var last = (await ReadTurnsAsync(threadId, token, "full")).FirstOrDefault();
-            if (_legacyHistory || !CodexThreads.OnlyIgnored(last)) return false;
+            if (_legacyHistory || !CodexThreads.OnlyIgnored(last, certain: true)) return false;
             await CallAsync("thread/revert", new { threadId, beforeTurnId = last.Str("id") }, token);
             Log.Info("Deleted an ignored free mic message from the Codex chat.");
             return true;
@@ -1530,7 +1533,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
                 {
                     _ignoredSpeech = true;
                     UtteranceIgnored?.Invoke();
-                });
+                }, _scope);
         }
         else _reply = new CodexReply(LocalVoiceUpdated);
     }
@@ -1668,6 +1671,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
                     if (earlier.Contains(itemId)) continue;
                     started.Add(itemId);
                 }
+                if (method is "item/started" or "item/completed") NoteWork(data.Prop("item"));
                 switch (method)
                 {
                     case "turn/started":
@@ -1678,6 +1682,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
                         earlier.UnionWith(started);
                         order.Clear();
                         AnswerRestarted?.Invoke();
+                        _scope.Join(steered.FreeMic);
                         ExpectReply(steered.Text, steered.OggOpus != null);
                         break;
                     case "item/started" when data.Prop("item").Str("phase") == "commentary":
@@ -1751,6 +1756,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
             {
                 var item = entry.Prop("item");
                 lastItem = item.Str("id");
+                NoteWork(item);
                 _presentation?.Receive(item);
                 if (item.Str("type") == "agentMessage") replies[lastItem] = item;
             }
@@ -1799,7 +1805,11 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
                 }
             }
             if (!useItems && _presentation != null)
-                foreach (var item in turn.Items("items")) _presentation.Receive(item);
+                foreach (var item in turn.Items("items"))
+                {
+                    NoteWork(item);
+                    _presentation.Receive(item);
+                }
             var messages = useItems ? replies.Values : turn.Items("items");
             var reply = string.Join("\n\n", CodexThreads.ReplyParts(messages, includeProgress: _presentation == null));
             if (reply != shown)
@@ -1835,11 +1845,16 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
         }
     }
 
+    private void NoteWork(JsonElement item)
+    {
+        if (CodexThreads.IsWork(item)) _scope.Work(item.Str("id"));
+    }
+
     // Messages are spoken until the answer starts.
     private bool _canSpeakEarly;
     private void SpeakEarly(string markdown)
     {
-        if (!_canSpeakEarly || CodexReply.ForSpeech(markdown) is not { Length: > 0 } speech) return;
+        if (!_canSpeakEarly || _scope.KeepsEarlyTextSilent || CodexReply.ForSpeech(markdown) is not { Length: > 0 } speech) return;
         SpeechLineReady?.Invoke(speech, false);
     }
 
@@ -1951,7 +1966,8 @@ internal static class CodexThreads
     }
 
     /// <summary>The places of the messages that Codex dropped as not meant for it.</summary>
-    private static HashSet<int> Ignored(List<JsonElement> items)
+    /// <param name="certain">Do not take a text at the end for a comment on ignored speech when fewer calls than messages say so.</param>
+    private static HashSet<int> Ignored(List<JsonElement> items, bool certain = false)
     {
         var ignored = new HashSet<int>();
         for (var i = 0; i < items.Count; i++)
@@ -1964,23 +1980,29 @@ internal static class CodexThreads
             }
         }
         // One call can cover several messages. Without any reply, the rest of the speech got none either.
-        if (ignored.Count > 0 && NothingDone(items))
+        // A text after the last call is only about the ignored speech, unless something typed can be what it answers.
+        if (ignored.Count > 0 && (NothingDone(items) || !certain && !items.Any(IsWork)
+            && items.FindLastIndex(CodexPresentation.IsIgnore) > items.FindLastIndex(i => i.Str("type") == "userMessage")
+            && items.Where(i => i.Str("type") == "userMessage").All(HasAudio)))
             for (var i = 0; i < items.Count; i++)
                 if (items[i].Str("type") == "userMessage" && HasAudio(items[i])) ignored.Add(i);
         return ignored;
     }
 
     private static bool IsQuiet(JsonElement item) => item.Str("type") == "reasoning" || item.Str("type") == "mcpToolCall"
-        && item.Str("server") == "skyreach" && item.Str("tool") is CodexPresentation.IgnoreTool or "show_transcript" or "set_progress";
+        && item.Str("server") == "skyreach" && CodexPresentation.IsQuiet(item.Str("tool"));
+
+    /// <summary>Codex does something for the user, other than to write.</summary>
+    public static bool IsWork(JsonElement item) => item.Str("type") is not ("" or "userMessage" or "agentMessage") && !IsQuiet(item);
 
     private static bool NothingDone(List<JsonElement> items) =>
         items.All(i => i.Str("type") == "userMessage" || IsQuiet(i) || i.Str("type") == "agentMessage" && i.Str("text").Trim().Length == 0);
 
     /// <summary>A finished turn that holds nothing but ignored free mic messages.</summary>
-    public static bool OnlyIgnored(JsonElement turn)
+    public static bool OnlyIgnored(JsonElement turn, bool certain = false)
     {
         var items = turn.Items("items").ToList();
-        if (turn.Str("id").Length == 0 || turn.Str("status") != "completed" || Ignored(items) is not { Count: > 0 } ignored) return false;
+        if (turn.Str("id").Length == 0 || turn.Str("status") != "completed" || Ignored(items, certain) is not { Count: > 0 } ignored) return false;
         return NothingDone(items) || ignored.Count == items.Count(i => i.Str("type") == "userMessage")
             && items.All(i => i.Str("type") is "userMessage" or "agentMessage" || IsQuiet(i));
     }

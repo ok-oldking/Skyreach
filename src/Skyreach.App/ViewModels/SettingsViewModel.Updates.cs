@@ -42,7 +42,7 @@ public sealed partial class SettingsViewModel
         if (Updates.IsBusy || Updates.Ready) { ShowUpdates(); return; }
         Updates.Forget(T("Skyreach {0} is installed.", Version));
         // A check costs one request; do it unasked only when the user left that on.
-        if (S.CheckUpdates) _ = CheckUpdateAsync();
+        if (S.CheckUpdates && !_forSetup) _ = CheckUpdateAsync();
     }
 
     private void ShowUpdates()

@@ -146,6 +146,9 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityStore 
         private IAcp? _agent;
         private string _session = "";
         private readonly List<Task<JsonElement>> _prompts = [];
+        // The request that made Antigravity take messages which an error had left behind, and the step of that error.
+        private Task<JsonElement>? _wake;
+        private long _failure;
         private readonly List<(string Id, string Text)> _texts = [];
         private readonly List<string> _refused = [];
         private int _worked;
@@ -224,7 +227,7 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityStore 
                 Log.Info($"Antigravity task new={before < 0} model={Run?.Label ?? "default"}");
                 lock (_gate)
                 {
-                    (_agent, _session) = (agent, chat);
+                    (_agent, _session, _failure) = (agent, chat, before);
                     _prompts.Add(Prompt(message));
                 }
                 var result = await FinishAsync(token);
@@ -261,11 +264,21 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityStore 
             while (true)
             {
                 Task<JsonElement> newest;
-                lock (_gate) newest = _prompts[^1];
+                bool joined;
+                lock (_gate) (newest, joined) = (_prompts[^1], _prompts.Count > 1);
                 JsonElement ended;
                 try
                 {
-                    if (await Task.WhenAny(newest, giveUp) == giveUp)
+                    using var waiting = CancellationTokenSource.CreateLinkedTokenSource(token);
+                    var stranded = joined ? AntigravityQueue.StrandedAsync(newest, () => Read(owner.Store, s => s.Failed(_session)), _failure, waiting.Token) : null;
+                    var first = stranded == null ? await Task.WhenAny(newest, giveUp) : await Task.WhenAny(newest, giveUp, stranded);
+                    waiting.Cancel();
+                    if (first == stranded)
+                    {
+                        if (await stranded is { } failure && !WakeUp(newest, failure)) return new(true, AntigravityBackend.Failed, Answer());
+                        continue;
+                    }
+                    if (first == giveUp)
                     {
                         await StopAsync(newest);
                         token.ThrowIfCancellationRequested();
@@ -273,7 +286,7 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityStore 
                     }
                     ended = await newest;
                 }
-                catch (AcpException)
+                catch (AcpException) when (newest != _wake)
                 {
                     // Only the message that was added is refused. The turn goes on.
                     lock (_gate)
@@ -298,6 +311,23 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityStore 
                     _ => answer.Length == 0 ? NoAnswer : null
                 };
                 lock (_gate) return new(true, problem, answer + RefusedNote(_refused));
+            }
+        }
+
+        /// <summary>An error ended the work before Antigravity took the message that was added last. False when it was asked to go on already.</summary>
+        private bool WakeUp(Task newest, long failure)
+        {
+            lock (_gate)
+            {
+                // Another message came just now, which has the same effect.
+                if (newest != _prompts[^1] || newest.IsCompleted) return true;
+                if (newest == _wake) return false;
+                Log.Warning("An error ended an Antigravity task before it took an added message. Asking it to go on.");
+                _failure = failure;
+                // What it wrote about the error is no answer.
+                if (_texts.Count > _worked && _texts[^1].Text.TrimStart().StartsWith('⚠')) _texts.RemoveAt(_texts.Count - 1);
+                _prompts.Add(_wake = Prompt(AntigravityQueue.Wake));
+                return true;
             }
         }
 

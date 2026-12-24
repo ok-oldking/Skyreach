@@ -288,13 +288,14 @@ public sealed partial class OverlayViewModel : ObservableObject
     /// <summary>Return keyboard focus to the app the user was in (the game).</summary>
     public event Action? RestoreFocusRequested;
 
-    private bool _started;
+    /// <summary>The agent, the shortcuts and free mic may work. Before the first setup, nothing does.</summary>
+    internal bool HasStarted { get; private set; }
 
     public void Start()
     {
         _host.Platform.Hotkeys.SetBindings(_host.HotkeyBindings());
         _host.Platform.Hotkeys.Start();
-        _started = true;
+        HasStarted = true;
         _host.Chat.Start();
         _host.Agents.Start();
         _ = Task.Run(PastedContent.DeleteOld);
@@ -412,12 +413,14 @@ public sealed partial class OverlayViewModel : ObservableObject
                 if (!success) FinishInterruption();
                 return;
             }
-            if (!success && voice != null && voice.SessionId == Session?.Id && _host.UsesDirectAudio)
+            if (!success && voice != null && voice.SessionId == Session?.Id && _host.UsesDirectAudio && !InSetupTest)
                 PendingAudio ??= voice.OggOpus;
-            if (!success && ComposerText.Length == 0) ComposerText = text;
+            if (!success && ComposerText.Length == 0 && !(InSetupTest && _handingOver?.FreeMic == true)) ComposerText = text;
             if (!success && _handingOver is { } unsent) ReturnAttachments(unsent.Attachments);
+            var accepted = success ? _handingOver : null;
             _handingOver = null;
             OnSendFinished(success, message);
+            if (accepted != null) MessageAccepted?.Invoke(accepted);
             SendWaiting();
         });
         WireFeatures(chat);
@@ -702,7 +705,8 @@ public sealed partial class OverlayViewModel : ObservableObject
         if (IsDictating && !_sendOnFinish && action is not HotkeyAction.ToggleFreeMic) return;
         switch (action)
         {
-            case HotkeyAction.HoldToTalk: StartDictation(sendOnFinish: true); break;
+            // Until its microphone page, the setup wizard hides what would be recorded and sent.
+            case HotkeyAction.HoldToTalk: if (!InSetup || InSetupTest) StartDictation(sendOnFinish: true); break;
             case HotkeyAction.ToggleFreeMic: ToggleFreeMic(); break;
         }
     }
@@ -1050,6 +1054,7 @@ public sealed partial class OverlayViewModel : ObservableObject
             ShowQuestion(request);
             if (IsReplyPending) ReplyActivity = T("Added to the current task…");
             CaptionQuestion(request);
+            MessageAccepted?.Invoke(request);
         }
         else if (!added && IsReplyPending)
         {

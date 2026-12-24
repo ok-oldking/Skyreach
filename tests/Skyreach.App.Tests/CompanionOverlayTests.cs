@@ -104,10 +104,14 @@ public partial class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) 
         public void Pause(double seconds = 2) => Samples!(new float[(int)(seconds * 16_000)]);
         public string DeviceName => "Synthetic";
         public float Peak => 0.25f;
+        /// <summary>How loud a recording is now.</summary>
+        public double Level { get; set; } = double.NaN;
         public IReadOnlyList<string> InputDevices() => [DeviceName];
         public Exception? StartError;
         public IMicrophoneRecording Start(string deviceName) => StartError == null ? this : throw StartError;
-        public float[] Stop() => Enumerable.Range(0, 16_000).Select(i => 0.25f * MathF.Sin(0.15f * i)).ToArray();
+        /// <summary>What a recording holds, or null for a tone.</summary>
+        public float[]? Recorded;
+        public float[] Stop() => Recorded ?? Enumerable.Range(0, 16_000).Select(i => 0.25f * MathF.Sin(0.15f * i)).ToArray();
         public void Dispose() { }
     }
 
@@ -548,7 +552,7 @@ public partial class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) 
         Skip.If(Environment.GetEnvironmentVariable("SKYREACH_TEST_OBSERVER") != "1");
         await Run(async (host, vm, fixture) =>
         {
-            host.Settings.DeveloperMode = true;
+            host.DeveloperMode = true;
             vm.CheckBudget = 1;
             vm.StartProactive("If this image is red, notify me using the single word ALERT. Otherwise stay silent.");
             Assert.True(vm.Watching);

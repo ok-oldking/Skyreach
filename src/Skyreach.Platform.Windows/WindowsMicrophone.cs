@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Skyreach.Core.Diagnostics;
 using Skyreach.Core.Platform;
+using Skyreach.Core.Voice;
 using NAudio.CoreAudioApi;
 using NAudio.CoreAudioApi.Interfaces;
 using NAudio.Dsp;
@@ -280,9 +281,12 @@ public sealed class WindowsMicrophone : IMicrophone
 
         public string DeviceName => _capture.DeviceName;
         public float Peak => _peak;
+        public double Level => Volatile.Read(ref _level);
+        private double _level = double.NaN;
 
         private void OnSamples(float[] samples)
         {
+            Volatile.Write(ref _level, LevelGate.Decibels(samples));
             lock (_lock)
             {
                 foreach (var value in samples) _peak = Math.Max(_peak, Math.Abs(value));

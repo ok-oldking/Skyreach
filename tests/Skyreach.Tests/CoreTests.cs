@@ -118,6 +118,19 @@ public class SettingsTests : IDisposable
     }
 
     [Fact]
+    public void ASettingThatIsGoneIsIgnoredAndDropped()
+    {
+        Directory.CreateDirectory(_folder);
+        var path = Path.Combine(_folder, "older.json");
+        File.WriteAllText(path, """{ "developer_mode": true, "auto_hide": true }""");
+        var store = new SettingsStore(path);
+        Assert.True(store.Settings.AutoHide);
+        store.SaveNow();
+        Assert.DoesNotContain("developer_mode", File.ReadAllText(path));
+        Assert.True(new SettingsStore(path).Settings.AutoHide);
+    }
+
+    [Fact]
     public void SavesAndReadsBack()
     {
         var path = Path.Combine(_folder, "nested", "config.json");

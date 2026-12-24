@@ -457,6 +457,7 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelChoiceChat, ISt
     // The turn that is running. The reader of its process and the worker never run at the same time.
     private ClaudeTurn? _reader;
     private CodexPresentation? _presentation;
+    private ReplyScope _scope = new(freeMic: false);
     private CodexReply? _reply;
     private readonly List<string> _written = [];
     private ModelRun? _wanted;
@@ -547,7 +548,7 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelChoiceChat, ISt
             tools?.BindProcess(command);
             var chat = copy ?? id;
             var message = Guid.NewGuid().ToString();
-            var reader = _reader = new ClaudeTurn(chat, this);
+            var reader = _reader = new ClaudeTurn(chat, this, message);
             _started = () =>
             {
                 // From here on the chat exists, even if the reply is stopped.
@@ -564,6 +565,7 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelChoiceChat, ISt
                 if (_title.Length == 0) ConversationTitleChanged?.Invoke(request.SessionId, _title = title);
                 sent();
             };
+            _scope = new(request.FreeMic);
             Expect(request);
             // Saved first. After a crash, the ID tells whether Claude Code got the message.
             SetOpen(new OpenReply(chat, message, RanHere: true, Report: request.Report));
@@ -592,7 +594,7 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelChoiceChat, ISt
         (tools.CanIgnore, tools.IsReport) = (request.FreeMic, request.Report);
         _presentation = new CodexPresentation(Display, LocalVoiceUpdated, value => Progress?.Invoke(value), value => Notice?.Invoke(value), null,
             line => { _canSpeakEarly = false; SpeechLineReady?.Invoke(line, true); },
-            (tool, value) => ProactiveRequested?.Invoke(tool, value), () => UtteranceIgnored?.Invoke());
+            (tool, value) => ProactiveRequested?.Invoke(tool, value), () => UtteranceIgnored?.Invoke(), _scope);
     }
 
     /// <summary>
@@ -618,9 +620,10 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelChoiceChat, ISt
             else if (!told.Task.IsCompleted)
             {
                 // The answer before may be complete, although its turn has not ended.
-                if (_answered) FinishAnswer();
+                if (_answered) FinishAnswer(last: false);
                 _reader?.Restart();
                 AnswerRestarted?.Invoke();
+                _scope.Join(request.FreeMic);
                 Expect(request);
                 if (_open is { } open) SetOpen(open with { ClientId = id, Report = false });
                 // The user has spoken, so the chat may act again.
@@ -656,7 +659,7 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelChoiceChat, ISt
 
     void IClaudeListener.Early(string markdown)
     {
-        if (_canSpeakEarly && CodexReply.ForSpeech(markdown) is { Length: > 0 } speech) SpeechLineReady?.Invoke(speech, false);
+        if (_canSpeakEarly && !_scope.KeepsEarlyTextSilent && CodexReply.ForSpeech(markdown) is { Length: > 0 } speech) SpeechLineReady?.Invoke(speech, false);
         if (_presentation != null)
         {
             _presentation.Preview(markdown);
@@ -689,12 +692,14 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelChoiceChat, ISt
         if (input is not { Waiting: true }) FinishAnswer();
     }
 
-    private void FinishAnswer()
+    private void FinishAnswer(bool last = true)
     {
-        _presentation?.Finish();
+        _presentation?.Finish(last);
         _reply?.Finish();
         _answered = false;
     }
+
+    void IClaudeListener.Worked(string callId) => _scope.Work(callId);
 
     void IClaudeListener.Output(string callId, string tool, string text) => _presentation?.Accept(callId, tool, text);
 

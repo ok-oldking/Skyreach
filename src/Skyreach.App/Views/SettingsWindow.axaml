@@ -3,7 +3,7 @@
         xmlns:vm="using:Skyreach.App.ViewModels"
         xmlns:c="using:Skyreach.App.Controls"
         xmlns:l="using:Skyreach.App.Infrastructure"
-        xmlns:voice="using:Skyreach.Core.Voice"
+        xmlns:v="using:Skyreach.App.Views"
         x:Class="Skyreach.App.Views.SettingsWindow"
         x:DataType="vm:SettingsViewModel"
         Title="{l:Tr 'Skyreach settings'}"
@@ -11,6 +11,7 @@
         WindowStartupLocation="CenterScreen"
         Topmost="{Binding $self.IsActive}"
         Icon="/Assets/skyreach.ico"
+        ExtendClientAreaToDecorationsHint="True" ExtendClientAreaTitleBarHeightHint="40" WindowDecorations="BorderOnly"
         Background="#0A1128"
         Foreground="{StaticResource TextBrush}">
 
@@ -40,6 +41,10 @@
       <Setter Property="CornerRadius" Value="8" />
       <Setter Property="VerticalContentAlignment" Value="Center" />
     </Style>
+    <!-- The first page of a group. -->
+    <Style Selector="ListBox.nav ListBoxItem.group">
+      <Setter Property="Margin" Value="8,17,8,1" />
+    </Style>
     <Style Selector="ListBox.nav ListBoxItem:selected /template/ ContentPresenter">
       <Setter Property="Background" Value="#2E4CC9F0" />
       <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
@@ -58,11 +63,46 @@
       <Setter Property="Margin" Value="0" />
     </Style>
     <Style Selector="ScrollViewer.page">
-      <Setter Property="Padding" Value="28,24,28,28" />
+      <Setter Property="Padding" Value="28,4,28,28" />
     </Style>
     <Style Selector="StackPanel.page">
       <Setter Property="Spacing" Value="14" />
       <Setter Property="MaxWidth" Value="720" />
+    </Style>
+    <!-- Names the cards below it. -->
+    <Style Selector="TextBlock.section">
+      <Setter Property="FontSize" Value="13" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="Foreground" Value="{StaticResource MutedTextBrush}" />
+      <Setter Property="Margin" Value="2,8,0,-6" />
+    </Style>
+    <!-- As high as the title bar and flush with its corner, like the buttons of Windows. -->
+    <Style Selector="Button.caption">
+      <Setter Property="Width" Value="46" />
+      <Setter Property="Height" Value="40" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="CornerRadius" Value="0" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Foreground" Value="{StaticResource MutedTextBrush}" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+      <Setter Property="IsTabStop" Value="False" />
+    </Style>
+    <Style Selector="Button.caption PathIcon">
+      <Setter Property="Width" Value="10" />
+      <Setter Property="Height" Value="10" />
+    </Style>
+    <Style Selector="Button.caption:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{StaticResource SurfaceHoverBrush}" />
+      <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
+    </Style>
+    <Style Selector="Button.caption.close:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{StaticResource DangerBrush}" />
+      <Setter Property="Foreground" Value="White" />
+    </Style>
+    <Style Selector="Window:not(:active) Grid#TitleBar">
+      <Setter Property="Opacity" Value="0.6" />
     </Style>
     <Style Selector="Grid.row">
       <Setter Property="Margin" Value="0,6" />
@@ -78,119 +118,229 @@
     </Style>
   </Window.Styles>
 
-  <Grid>
+  <!-- A maximized window reaches past the edges of the screen by this margin. -->
+  <Grid Margin="{Binding $parent[Window].OffScreenMargin}">
     <Border Width="214" HorizontalAlignment="Left" Background="#060C1E" BorderBrush="#1FFFFFFF" BorderThickness="0,0,1,0" />
-    <Grid ColumnDefinitions="214,*">
-      <ListBox x:Name="NavList" Classes="nav" SelectedIndex="0" Background="Transparent" Margin="0,18,0,0">
-        <ListBoxItem>
-          <StackPanel Orientation="Horizontal" Spacing="12">
-            <PathIcon Data="{StaticResource IconGlobe}" Width="16" Height="16" />
-            <TextBlock Text="{l:Tr 'General'}" VerticalAlignment="Center" />
-          </StackPanel>
-        </ListBoxItem>
-        <ListBoxItem>
-          <StackPanel Orientation="Horizontal" Spacing="12">
-            <PathIcon Data="{StaticResource IconKeyboard}" Width="16" Height="16" />
-            <TextBlock Text="{l:Tr 'Shortcuts'}" VerticalAlignment="Center" />
-          </StackPanel>
-        </ListBoxItem>
-        <ListBoxItem x:Name="ChatPage">
+    <Grid ColumnDefinitions="214,*" RowDefinitions="40,*">
+      <!-- Windows moves, maximizes and snaps the window by these roles, as with its own title bar. -->
+      <Grid x:Name="TitleBar" Grid.ColumnSpan="2" ColumnDefinitions="*,Auto,Auto,Auto" Background="Transparent" WindowDecorationProperties.ElementRole="TitleBar">
+        <StackPanel Orientation="Horizontal" Spacing="10" Margin="22,0,0,0" IsHitTestVisible="False">
+          <Image Source="/Assets/skyreach.png" Width="18" Height="18" VerticalAlignment="Center" />
+          <TextBlock Text="{l:Tr 'Skyreach settings'}" FontSize="12" VerticalAlignment="Center" />
+        </StackPanel>
+        <Button x:Name="MinimizeButton" Grid.Column="1" Classes="caption" WindowDecorationProperties.ElementRole="MinimizeButton" AutomationProperties.Name="{l:Tr 'Minimize'}">
+          <PathIcon Data="{StaticResource IconMinimize}" />
+        </Button>
+        <Button x:Name="MaximizeButton" Grid.Column="2" Classes="caption" WindowDecorationProperties.ElementRole="MaximizeButton" AutomationProperties.Name="{l:Tr 'Maximize'}">
+          <PathIcon x:Name="MaximizeIcon" Data="{StaticResource IconMaximize}" />
+        </Button>
+        <Button x:Name="CloseButton" Grid.Column="3" Classes="caption close" WindowDecorationProperties.ElementRole="CloseButton" AutomationProperties.Name="{l:Tr 'Close'}">
+          <PathIcon Data="{StaticResource IconCloseWindow}" />
+        </Button>
+      </Grid>
+      <ListBox x:Name="NavList" Grid.Row="1" Classes="nav" SelectedIndex="0" Background="Transparent" Margin="0,8,0,0">
+        <!-- The pages below have the same order. -->
+        <ListBoxItem x:Name="ChatPage" AutomationProperties.Name="{l:Tr 'Chat'}">
           <StackPanel Orientation="Horizontal" Spacing="12">
             <PathIcon Data="{StaticResource IconChat}" Width="16" Height="16" />
             <TextBlock Text="{l:Tr 'Chat'}" VerticalAlignment="Center" />
           </StackPanel>
         </ListBoxItem>
-        <ListBoxItem>
-          <StackPanel Orientation="Horizontal" Spacing="12">
-            <PathIcon Data="{StaticResource IconPencil}" Width="16" Height="16" />
-            <TextBlock Text="{l:Tr 'Prompt'}" VerticalAlignment="Center" />
-          </StackPanel>
-        </ListBoxItem>
-        <ListBoxItem x:Name="RecordingPage">
+        <ListBoxItem x:Name="RecordingPage" AutomationProperties.Name="{l:Tr 'Recording'}">
           <StackPanel Orientation="Horizontal" Spacing="12">
             <PathIcon Data="{StaticResource IconMic}" Width="16" Height="16" />
             <TextBlock Text="{l:Tr 'Recording'}" VerticalAlignment="Center" />
           </StackPanel>
         </ListBoxItem>
-        <ListBoxItem x:Name="ReadingPage">
+        <ListBoxItem x:Name="ReadingPage" AutomationProperties.Name="{l:Tr 'Reading aloud'}">
           <StackPanel Orientation="Horizontal" Spacing="12">
             <PathIcon Data="{StaticResource IconSpeaker}" Width="16" Height="16" />
             <TextBlock Text="{l:Tr 'Reading aloud'}" VerticalAlignment="Center" />
           </StackPanel>
         </ListBoxItem>
-        <ListBoxItem>
+        <ListBoxItem x:Name="ShortcutsPage" AutomationProperties.Name="{l:Tr 'Shortcuts'}">
+          <StackPanel Orientation="Horizontal" Spacing="12">
+            <PathIcon Data="{StaticResource IconKeyboard}" Width="16" Height="16" />
+            <TextBlock Text="{l:Tr 'Shortcuts'}" VerticalAlignment="Center" />
+          </StackPanel>
+        </ListBoxItem>
+        <ListBoxItem x:Name="TasksPage" Classes="group" AutomationProperties.Name="{l:Tr 'Other chats'}">
+          <StackPanel Orientation="Horizontal" Spacing="12">
+            <PathIcon Data="{StaticResource IconChats}" Width="16" Height="16" />
+            <TextBlock Text="{l:Tr 'Other chats'}" VerticalAlignment="Center" />
+          </StackPanel>
+        </ListBoxItem>
+        <ListBoxItem x:Name="PromptPage" AutomationProperties.Name="{l:Tr 'Prompt'}">
+          <StackPanel Orientation="Horizontal" Spacing="12">
+            <PathIcon Data="{StaticResource IconPencil}" Width="16" Height="16" />
+            <TextBlock Text="{l:Tr 'Prompt'}" VerticalAlignment="Center" />
+          </StackPanel>
+        </ListBoxItem>
+        <ListBoxItem x:Name="PetPage" AutomationProperties.Name="{l:Tr 'Pet'}">
           <StackPanel Orientation="Horizontal" Spacing="12">
             <PathIcon Data="{StaticResource IconPaw}" Width="16" Height="16" />
             <TextBlock Text="{l:Tr 'Pet'}" VerticalAlignment="Center" />
           </StackPanel>
         </ListBoxItem>
-        <ListBoxItem>
+        <ListBoxItem x:Name="GeneralPage" Classes="group" AutomationProperties.Name="{l:Tr 'General'}">
           <StackPanel Orientation="Horizontal" Spacing="12">
-            <PathIcon Data="{StaticResource IconSliders}" Width="16" Height="16" />
-            <TextBlock Text="{l:Tr 'Advanced'}" VerticalAlignment="Center" />
+            <PathIcon Data="{StaticResource IconGear}" Width="16" Height="16" />
+            <TextBlock Text="{l:Tr 'General'}" VerticalAlignment="Center" />
           </StackPanel>
         </ListBoxItem>
-        <ListBoxItem AutomationProperties.Name="{l:Tr 'About'}">
+        <ListBoxItem x:Name="AboutPage" AutomationProperties.Name="{l:Tr 'About'}">
           <StackPanel Orientation="Horizontal" Spacing="12">
             <PathIcon Data="{StaticResource IconInfo}" Width="16" Height="16" />
             <TextBlock Text="{l:Tr 'About'}" VerticalAlignment="Center" />
           </StackPanel>
         </ListBoxItem>
       </ListBox>
-      <Carousel Grid.Column="1" SelectedIndex="{Binding #NavList.SelectedIndex}">
+      <Carousel x:Name="PageView" Grid.Row="1" Grid.Column="1" SelectedIndex="{Binding #NavList.SelectedIndex}">
         <ScrollViewer Classes="page">
           <StackPanel Classes="page">
-            <TextBlock Classes="pageTitle" Text="{l:Tr 'General'}" />
+            <TextBlock Classes="pageTitle" Text="{l:Tr 'Chat'}" />
             <Border Classes="card">
-              <StackPanel Spacing="12">
-                <Grid ColumnDefinitions="*,Auto">
-                  <StackPanel>
-                    <TextBlock Classes="cardTitle" Text="{l:Tr 'Language'}" />
-                    <TextBlock Classes="caption" Text="{l:Tr 'Sets the interface language.'}" TextWrapping="Wrap" />
-                  </StackPanel>
-                  <ComboBox AutomationProperties.Name="{l:Tr 'Language'}" Grid.Column="1" Width="200" ItemsSource="{Binding Languages}" SelectedItem="{Binding Language}" VerticalAlignment="Center" />
-                </Grid>
-                <Separator />
-                <Grid ColumnDefinitions="*,Auto">
-                  <StackPanel>
-                    <TextBlock Classes="cardTitle" Text="{l:Tr 'Start with Windows'}" />
-                    <TextBlock Classes="caption" Text="{l:Tr 'Start Skyreach in the tray when you sign in.'}" />
-                  </StackPanel>
-                  <ToggleSwitch AutomationProperties.Name="{l:Tr 'Start with Windows'}" Grid.Column="1" IsChecked="{Binding StartWithWindows}" OnContent="" OffContent="" VerticalAlignment="Center" />
-                </Grid>
-                <Separator />
-                <Grid ColumnDefinitions="*,Auto">
-                  <StackPanel>
-                    <TextBlock Classes="cardTitle" Text="{l:Tr 'Hide when idle'}" />
-                    <TextBlock Classes="caption" Text="{l:Tr 'The overlay disappears after a reply and comes back when you use a shortcut.'}" TextWrapping="Wrap" />
-                  </StackPanel>
-                  <ToggleSwitch AutomationProperties.Name="{l:Tr 'Hide when idle'}" Grid.Column="1" IsChecked="{Binding AutoHide}" OnContent="" OffContent="" VerticalAlignment="Center" />
-                </Grid>
-                <Separator />
-                <Grid ColumnDefinitions="*,Auto">
-                  <StackPanel>
-                    <TextBlock Classes="cardTitle" Text="{l:Tr 'Close button'}" />
-                    <TextBlock Classes="caption" Text="{l:Tr 'What the overlay’s close button does.'}" TextWrapping="Wrap" />
-                  </StackPanel>
-                  <ComboBox AutomationProperties.Name="{l:Tr 'Close button'}" Grid.Column="1" Width="200" ItemsSource="{Binding CloseActions}" SelectedItem="{Binding CloseAction}" VerticalAlignment="Center" />
-                </Grid>
-              </StackPanel>
-            </Border>
-            <Border Classes="card">
-              <StackPanel Spacing="12">
-                <TextBlock Classes="cardTitle" Text="{l:Tr 'Screenshots'}" />
-                <Grid ColumnDefinitions="*,Auto">
-                  <StackPanel>
-                    <TextBlock Classes="cardTitle" Text="{l:Tr 'Include the mouse pointer'}" />
-                    <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Point at something and ask what it is.'}" />
-                  </StackPanel>
-                  <ToggleSwitch AutomationProperties.Name="{l:Tr 'Include the mouse pointer'}" Grid.Column="1" IsChecked="{Binding CaptureCursor}" OnContent="" OffContent="" VerticalAlignment="Center" />
-                </Grid>
-                <Separator />
+              <StackPanel Spacing="8">
+                <TextBlock Classes="cardTitle" Text="{l:Tr 'Agent for Skyreach’s own chat'}" />
                 <TextBlock Classes="caption" TextWrapping="Wrap"
-                           Text="{l:Agent 'Turn automatic screenshots on or off with the Auto screenshots switch next to the message box. While they are on, Skyreach keeps pictures of the window you are in and of each screen while you speak, and {0} looks at them only when it needs to. Nothing is attached to your messages. Skyreach hides itself from its own screenshots.'}" />
+                           Text="{l:Tr 'It answers you in Skyreach and does the work you ask for. Each agent keeps its own chats, model and sign-in.'}" />
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                  <ComboBox x:Name="AgentBox" HorizontalAlignment="Stretch" AutomationProperties.Name="{l:Tr 'Agent for Skyreach’s own chat'}"
+                            ItemsSource="{Binding ChatAgents}" SelectedItem="{Binding ChatAgent}" />
+                  <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+                    <Ellipse Width="8" Height="8" VerticalAlignment="Center" Fill="{StaticResource SuccessBrush}" IsVisible="{Binding IsConnected}" />
+                    <Ellipse Width="8" Height="8" VerticalAlignment="Center" Fill="{StaticResource DangerBrush}" IsVisible="{Binding !IsConnected}" />
+                    <TextBlock Text="{Binding ConnectionText}" VerticalAlignment="Center" />
+                    <Button Command="{Binding ReconnectCommand}" Content="{l:Tr 'Reconnect'}" />
+                  </StackPanel>
+                </Grid>
+                <TextBlock Classes="caption" TextWrapping="Wrap" IsVisible="{Binding !IsConnected}" Text="{Binding ConnectionHelp}" />
+                <TextBlock Classes="caption error" TextWrapping="Wrap" IsVisible="{Binding !!ChatAgentStatus.Length}" Text="{Binding ChatAgentStatus}" />
+                <Separator Margin="0,4" />
+                <StackPanel Spacing="4">
+                  <TextBlock Classes="cardTitle" Text="{l:Tr 'Model for Skyreach’s own chat'}" />
+                  <TextBlock Classes="caption" TextWrapping="Wrap"
+                             Text="{Binding ChatModelHelp}" />
+                </StackPanel>
+                <ContentControl Content="{Binding ChatModel}" ContentTemplate="{StaticResource ModelPicker}" />
               </StackPanel>
             </Border>
+            <Border Classes="card">
+              <StackPanel Spacing="12">
+                <Grid ColumnDefinitions="*,Auto">
+                  <StackPanel Spacing="4">
+                    <TextBlock Classes="cardTitle" Text="{l:Agent 'Let {0} control this PC'}" />
+                    <TextBlock Classes="caption" TextWrapping="Wrap"
+                               Text="{l:Agent '{}{0} can see and operate every window on this PC without asking you, mostly in the background. What it reads goes to {0}. This replaces ok-use and {0}’s computer use in Skyreach’s own chats. It applies to your next message. Turn it off to stop it at once.'}" />
+                  </StackPanel>
+                  <ToggleSwitch Grid.Column="1" VerticalAlignment="Center" OnContent="" OffContent="" IsChecked="{Binding PcControl}"
+                                AutomationProperties.Name="{l:Agent 'Let {0} control this PC'}" />
+                </Grid>
+                <Separator />
+                <StackPanel Spacing="4">
+                  <TextBlock Classes="cardTitle" Text="{l:Tr 'Work runs without approvals'}" />
+                  <TextBlock Classes="caption" TextWrapping="Wrap"
+                             Text="{l:Agent '{}{0} and the tasks it gives to other chats run any command on this PC without asking you. They have your normal rights, not those of an administrator. Rules of your organization still apply.'}" />
+                </StackPanel>
+              </StackPanel>
+            </Border>
+          </StackPanel>
+        </ScrollViewer>
+        <ScrollViewer Classes="page">
+          <StackPanel Classes="page">
+            <TextBlock Classes="pageTitle" Text="{l:Tr 'Recording'}" />
+            <Border Classes="card">
+              <StackPanel Spacing="12">
+                <Grid ColumnDefinitions="*,300">
+                  <TextBlock Classes="cardTitle" Text="{l:Tr 'Microphone'}" VerticalAlignment="Center" Margin="0" />
+                  <ComboBox AutomationProperties.Name="{l:Tr 'Microphone'}" Grid.Column="1" HorizontalAlignment="Stretch"
+                            ItemsSource="{Binding Microphones}" SelectedItem="{Binding Microphone}" />
+                </Grid>
+                <Separator />
+                <StackPanel Spacing="6">
+                  <TextBlock Classes="cardTitle" Text="{l:Tr 'Free mic'}" />
+                  <Grid ColumnDefinitions="140,*,64" RowDefinitions="Auto,Auto">
+                    <TextBlock Classes="label" Text="{l:Tr 'Minimum voice level'}" />
+                    <Slider Grid.Column="1" AutomationProperties.Name="{l:Tr 'Minimum voice level'}" Minimum="-60" Maximum="-10"
+                            TickFrequency="1" IsSnapToTickEnabled="True" SmallChange="1" LargeChange="5" Value="{Binding FreeMicMinLevel}" />
+                    <TextBlock Grid.Column="2" Text="{Binding FreeMicMinLevelText}" VerticalAlignment="Center" HorizontalAlignment="Right" />
+                    <TextBlock Grid.Row="1" Classes="label" Text="{l:Tr 'Your level now'}" />
+                    <ProgressBar Grid.Row="1" Grid.Column="1" AutomationProperties.Name="{l:Tr 'Your level now'}" Height="6" VerticalAlignment="Center"
+                                 Minimum="-60" Maximum="-10" Value="{Binding MicLevel}" />
+                    <TextBlock Grid.Row="1" Grid.Column="2" Text="{l:Tr 'Heard'}" IsVisible="{Binding MicLevelPasses}"
+                               VerticalAlignment="Center" HorizontalAlignment="Right" />
+                  </Grid>
+                  <TextBlock Classes="caption" TextWrapping="Wrap" IsVisible="{Binding MicLevelUnknown}"
+                             Text="{l:Tr 'Turn on free mic to see your level.'}" />
+                  <TextBlock Classes="caption" TextWrapping="Wrap"
+                             Text="{l:Tr 'Free mic ignores quieter sound, such as people farther away. Speak normally and set this a little below your level. Holding a key to talk always records.'}" />
+                </StackPanel>
+                <Separator />
+                <Grid ColumnDefinitions="*,Auto">
+                  <StackPanel>
+                    <TextBlock Classes="cardTitle" Text="{l:Tr 'I use headphones'}" />
+                    <TextBlock Classes="caption" TextWrapping="Wrap"
+                               Text="{l:Tr 'If Windows cannot remove the sound of your speakers from the microphone, free mic waits while anything plays. Turn this on to keep it listening.'}" />
+                  </StackPanel>
+                  <ToggleSwitch AutomationProperties.Name="{l:Tr 'I use headphones'}" Grid.Column="1" IsChecked="{Binding FreeMicHeadphones}" OnContent="" OffContent="" VerticalAlignment="Center" />
+                </Grid>
+              </StackPanel>
+            </Border>
+            <Border Classes="card">
+              <StackPanel Spacing="6">
+                <TextBlock Classes="cardTitle" Text="{l:Tr 'Voice input'}" />
+                <StackPanel Spacing="6" IsVisible="{Binding AgentTakesAudio}">
+                  <RadioButton GroupName="recording" IsChecked="{Binding UseDirectAudio}"
+                               Content="{l:Agent 'Direct audio to {0} (default)'}" />
+                  <TextBlock Classes="caption" TextWrapping="Wrap" Margin="28,0,0,6"
+                             Text="{l:Agent 'Sends Ogg Opus to an audio-capable {0} model. Managed chats show the transcript when {0} returns it.'}" />
+                  <TextBlock Classes="caption" TextWrapping="Wrap" Margin="28,0,0,6"
+                             Text="{l:Tr 'If the selected Sherpa model is installed, Skyreach also captions voice messages locally for display.'}" />
+                </StackPanel>
+                <TextBlock Classes="caption" TextWrapping="Wrap" Margin="0,0,0,6" IsVisible="{Binding !AgentTakesAudio}"
+                           Text="{l:Agent '{}{0} takes no recordings, so Skyreach turns your speech into text on this PC and sends the text. This needs a downloaded speech model.'}" />
+                <Expander x:Name="LocalInput" IsVisible="{Binding AgentTakesAudio}" Header="{l:Tr 'Advanced: transcribe on this PC'}" HorizontalAlignment="Stretch" Margin="0,0,0,6">
+                  <StackPanel Spacing="6">
+                    <RadioButton GroupName="recording" IsChecked="{Binding UseSherpaInput}"
+                                 Content="{l:Tr 'Local transcription with Sherpa-ONNX'}" />
+                    <TextBlock Classes="caption" TextWrapping="Wrap" Margin="28,0,0,6"
+                               Text="{l:Agent 'Transcribes on this PC and sends the text to {0}. Requires a downloaded speech model.'}" />
+                  </StackPanel>
+                </Expander>
+              </StackPanel>
+            </Border>
+            <Border Classes="card" IsVisible="{Binding TranscribesHere}">
+              <StackPanel Spacing="6">
+                <TextBlock Classes="cardTitle" Text="{l:Tr 'Recognize speech on this PC'}" />
+                <Grid ColumnDefinitions="140,*" RowDefinitions="Auto,Auto,Auto" Margin="0,0,0,4">
+                  <TextBlock Grid.Row="0" Classes="label" Text="{l:Tr 'Speech model'}" />
+                  <ComboBox AutomationProperties.Name="{l:Tr 'Speech model'}" Grid.Row="0" Grid.Column="1" Margin="0,4" HorizontalAlignment="Stretch"
+                            ItemsSource="{Binding SpeechModelChoices}" SelectedItem="{Binding SpeechModel}" />
+                  <StackPanel Grid.Row="1" Grid.Column="1" Spacing="6" Margin="0,2,0,6">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                      <Button Classes="accent" Command="{Binding DownloadSpeechModelCommand}" IsVisible="{Binding !SpeechModelInstalled}"
+                              Content="{l:Tr 'Download'}" />
+                      <Button Command="{Binding CancelSpeechDownloadCommand}" IsVisible="{Binding IsDownloadingSpeech}"
+                              Content="{l:Tr 'Cancel'}" />
+                      <Button Command="{Binding DeleteSpeechModelCommand}" IsVisible="{Binding SpeechModelInstalled}"
+                              Content="{l:Tr 'Delete'}" />
+                    </StackPanel>
+                    <ProgressBar Minimum="0" Maximum="100" Value="{Binding SpeechDownloadPercent}" IsVisible="{Binding IsDownloadingSpeech}" />
+                    <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding SpeechModelStatus}"
+                               Classes.error="{Binding SpeechModelStatusError}" />
+                  </StackPanel>
+                  <TextBlock Grid.Row="2" Classes="label" Text="{l:Tr 'Download from'}" />
+                  <ComboBox AutomationProperties.Name="{l:Tr 'Download from'}" Grid.Row="2" Grid.Column="1" Margin="0,4" HorizontalAlignment="Stretch"
+                            ItemsSource="{Binding SpeechSources}" SelectedItem="{Binding SpeechSource}" />
+                </Grid>
+              </StackPanel>
+            </Border>
+          </StackPanel>
+        </ScrollViewer>
+        <ScrollViewer Classes="page">
+          <StackPanel Classes="page">
+            <TextBlock Classes="pageTitle" Text="{l:Tr 'Reading aloud'}" />
+            <v:ReadingOptions x:Name="Reading" />
           </StackPanel>
         </ScrollViewer>
         <ScrollViewer Classes="page">
@@ -232,52 +382,7 @@
         </ScrollViewer>
         <ScrollViewer Classes="page">
           <StackPanel Classes="page">
-            <TextBlock Classes="pageTitle" Text="{l:Tr 'Chat'}" />
-            <Border x:Name="Welcome" Classes="card" Background="#1F4CC9F0" BorderBrush="#664CC9F0" IsVisible="False">
-              <StackPanel Spacing="6">
-                <TextBlock Classes="cardTitle" Text="{l:Tr 'Welcome to Skyreach'}" />
-                <TextBlock TextWrapping="Wrap" Text="{l:Agent 'Sign in to {0}, then type a question or hold your talk shortcut.'}" />
-              </StackPanel>
-            </Border>
-            <Border Classes="card">
-              <StackPanel Spacing="8">
-                <TextBlock Classes="cardTitle" Text="{l:Tr 'Agent for Skyreach’s own chat'}" />
-                <TextBlock Classes="caption" TextWrapping="Wrap"
-                           Text="{l:Tr 'It answers you in Skyreach and does the work you ask for. Each agent keeps its own chats, model and sign-in.'}" />
-                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
-                  <ComboBox x:Name="AgentBox" HorizontalAlignment="Stretch" AutomationProperties.Name="{l:Tr 'Agent for Skyreach’s own chat'}"
-                            ItemsSource="{Binding ChatAgents}" SelectedItem="{Binding ChatAgent}" />
-                  <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
-                    <Ellipse Width="8" Height="8" VerticalAlignment="Center" Fill="{StaticResource SuccessBrush}" IsVisible="{Binding IsConnected}" />
-                    <Ellipse Width="8" Height="8" VerticalAlignment="Center" Fill="{StaticResource DangerBrush}" IsVisible="{Binding !IsConnected}" />
-                    <TextBlock Text="{Binding ConnectionText}" VerticalAlignment="Center" />
-                  </StackPanel>
-                </Grid>
-                <TextBlock Classes="caption" TextWrapping="Wrap" IsVisible="{Binding !IsConnected}" Text="{Binding ConnectionHelp}" />
-                <TextBlock Classes="caption error" TextWrapping="Wrap" IsVisible="{Binding !!ChatAgentStatus.Length}" Text="{Binding ChatAgentStatus}" />
-                <StackPanel Orientation="Horizontal" Spacing="8">
-                  <Button Command="{Binding ReconnectCommand}" Content="{l:Tr 'Reconnect'}" />
-                </StackPanel>
-                <Separator Margin="0,4" />
-                <StackPanel Spacing="4">
-                  <TextBlock Classes="cardTitle" Text="{l:Tr 'Model for Skyreach’s own chat'}" />
-                  <TextBlock Classes="caption" TextWrapping="Wrap"
-                             Text="{Binding ChatModelHelp}" />
-                </StackPanel>
-                <ContentControl Content="{Binding ChatModel}" ContentTemplate="{StaticResource ModelPicker}" />
-              </StackPanel>
-            </Border>
-            <Border Classes="card">
-              <Grid ColumnDefinitions="*,Auto">
-                <StackPanel Spacing="4">
-                  <TextBlock Classes="cardTitle" Text="{l:Agent 'Let {0} control this PC'}" />
-                  <TextBlock Classes="caption" TextWrapping="Wrap"
-                             Text="{l:Agent '{}{0} can see and operate every window on this PC without asking you, mostly in the background. What it reads goes to {0}. This replaces ok-use and {0}’s computer use in Skyreach’s own chats. It applies to your next message. Turn it off to stop it at once.'}" />
-                </StackPanel>
-                <ToggleSwitch Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center" OnContent="" OffContent="" IsChecked="{Binding PcControl}"
-                              AutomationProperties.Name="{l:Agent 'Let {0} control this PC'}" />
-              </Grid>
-            </Border>
+            <TextBlock Classes="pageTitle" Text="{l:Tr 'Other chats'}" />
             <Border Classes="card">
               <Grid ColumnDefinitions="*,Auto">
                 <StackPanel Spacing="4">
@@ -285,16 +390,9 @@
                   <TextBlock Classes="caption" TextWrapping="Wrap"
                              Text="{l:Agent 'Ask for work in another project in your own words, such as “let the website project fix its login page”. Skyreach finds the chat, writes the task in its language, sends it without asking you and brings back the result. It can also create projects. {0} reads the titles and recent messages of your Codex, Claude Code and Antigravity chats for this. The command line versions of these agents do the work. It applies to your next message.'}" />
                 </StackPanel>
-                <ToggleSwitch Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center" OnContent="" OffContent="" IsChecked="{Binding AgentTasks}"
+                <ToggleSwitch Grid.Column="1" VerticalAlignment="Center" OnContent="" OffContent="" IsChecked="{Binding AgentTasks}"
                               AutomationProperties.Name="{l:Agent 'Let {0} give work to your other chats'}" />
               </Grid>
-            </Border>
-            <Border Classes="card">
-              <StackPanel Spacing="4">
-                <TextBlock Classes="cardTitle" Text="{l:Tr 'Work runs without approvals'}" />
-                <TextBlock Classes="caption" TextWrapping="Wrap"
-                           Text="{l:Agent '{}{0} and the tasks it gives to other chats run any command on this PC without asking you. They have your normal rights, not those of an administrator. Rules of your organization still apply.'}" />
-              </StackPanel>
             </Border>
             <Border Classes="card">
               <StackPanel Spacing="12">
@@ -361,220 +459,6 @@
         </ScrollViewer>
         <ScrollViewer Classes="page">
           <StackPanel Classes="page">
-            <TextBlock Classes="pageTitle" Text="{l:Tr 'Recording'}" />
-            <Border Classes="card">
-              <StackPanel Spacing="6">
-                <TextBlock Classes="cardTitle" Text="{l:Tr 'Voice input'}" />
-                <StackPanel Spacing="6" IsVisible="{Binding AgentTakesAudio}">
-                  <RadioButton GroupName="recording" IsChecked="{Binding UseDirectAudio}"
-                               Content="{l:Agent 'Direct audio to {0} (default)'}" />
-                  <TextBlock Classes="caption" TextWrapping="Wrap" Margin="28,0,0,6"
-                             Text="{l:Agent 'Sends Ogg Opus to an audio-capable {0} model. Managed chats show the transcript when {0} returns it.'}" />
-                  <TextBlock Classes="caption" TextWrapping="Wrap" Margin="28,0,0,6"
-                             Text="{l:Tr 'If the selected Sherpa model is installed, Skyreach also captions voice messages locally for display.'}" />
-                </StackPanel>
-                <TextBlock Classes="caption" TextWrapping="Wrap" Margin="0,0,0,6" IsVisible="{Binding !AgentTakesAudio}"
-                           Text="{l:Agent '{}{0} takes no recordings, so Skyreach turns your speech into text on this PC and sends the text. This needs a downloaded speech model.'}" />
-                <Expander x:Name="LocalInput" IsVisible="{Binding AgentTakesAudio}" Header="{l:Tr 'Advanced: transcribe on this PC'}" HorizontalAlignment="Stretch" Margin="0,0,0,6">
-                  <StackPanel Spacing="6">
-                    <RadioButton GroupName="recording" IsChecked="{Binding UseSherpaInput}"
-                                 Content="{l:Tr 'Local transcription with Sherpa-ONNX'}" />
-                    <TextBlock Classes="caption" TextWrapping="Wrap" Margin="28,0,0,6"
-                               Text="{l:Agent 'Transcribes on this PC and sends the text to {0}. Requires a downloaded speech model.'}" />
-                  </StackPanel>
-                </Expander>
-                <Grid ColumnDefinitions="140,*">
-                  <TextBlock Classes="label" Text="{l:Tr 'Microphone'}" />
-                  <ComboBox AutomationProperties.Name="{l:Tr 'Microphone'}" Grid.Column="1" Margin="0,4" HorizontalAlignment="Stretch"
-                            ItemsSource="{Binding Microphones}" SelectedItem="{Binding Microphone}" />
-                </Grid>
-                <CheckBox IsChecked="{Binding FreeMicHeadphones}" Content="{l:Tr 'I use headphones'}" />
-                <TextBlock Classes="caption" TextWrapping="Wrap" Margin="28,0,0,0"
-                           Text="{l:Tr 'If Windows cannot remove the sound of your speakers from the microphone, free mic waits while anything plays. Select this to keep it listening.'}" />
-                <Grid ColumnDefinitions="140,*,64" RowDefinitions="Auto,Auto" Margin="0,8,0,0">
-                  <TextBlock Classes="label" Text="{l:Tr 'Minimum voice level'}" />
-                  <Slider Grid.Column="1" AutomationProperties.Name="{l:Tr 'Minimum voice level'}" Minimum="-60" Maximum="-10"
-                          TickFrequency="1" IsSnapToTickEnabled="True" SmallChange="1" LargeChange="5" Value="{Binding FreeMicMinLevel}" />
-                  <TextBlock Grid.Column="2" Text="{Binding FreeMicMinLevelText}" VerticalAlignment="Center" HorizontalAlignment="Right" />
-                  <TextBlock Grid.Row="1" Classes="label" Text="{l:Tr 'Your level now'}" />
-                  <ProgressBar Grid.Row="1" Grid.Column="1" AutomationProperties.Name="{l:Tr 'Your level now'}" Height="6" VerticalAlignment="Center"
-                               Minimum="-60" Maximum="-10" Value="{Binding MicLevel}" />
-                  <TextBlock Grid.Row="1" Grid.Column="2" Text="{l:Tr 'Heard'}" IsVisible="{Binding MicLevelPasses}"
-                             VerticalAlignment="Center" HorizontalAlignment="Right" />
-                </Grid>
-                <TextBlock Classes="caption" TextWrapping="Wrap" IsVisible="{Binding MicLevelUnknown}"
-                           Text="{l:Tr 'Turn on free mic to see your level.'}" />
-                <TextBlock Classes="caption" TextWrapping="Wrap"
-                           Text="{l:Tr 'Free mic ignores quieter sound, such as people farther away. Speak normally and set this a little below your level. Holding a key to talk always records.'}" />
-              </StackPanel>
-            </Border>
-            <Border Classes="card" IsVisible="{Binding TranscribesHere}">
-              <StackPanel Spacing="6">
-                <TextBlock Classes="cardTitle" Text="{l:Tr 'Recognize speech on this PC'}" />
-                <Grid ColumnDefinitions="140,*" RowDefinitions="Auto,Auto,Auto" Margin="0,0,0,4">
-                  <TextBlock Grid.Row="0" Classes="label" Text="{l:Tr 'Speech model'}" />
-                  <ComboBox AutomationProperties.Name="{l:Tr 'Speech model'}" Grid.Row="0" Grid.Column="1" Margin="0,4" HorizontalAlignment="Stretch"
-                            ItemsSource="{Binding SpeechModelChoices}" SelectedItem="{Binding SpeechModel}" />
-                  <StackPanel Grid.Row="1" Grid.Column="1" Spacing="6" Margin="0,2,0,6">
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                      <Button Classes="accent" Command="{Binding DownloadSpeechModelCommand}" IsVisible="{Binding !SpeechModelInstalled}"
-                              Content="{l:Tr 'Download'}" />
-                      <Button Command="{Binding CancelSpeechDownloadCommand}" IsVisible="{Binding IsDownloadingSpeech}"
-                              Content="{l:Tr 'Cancel'}" />
-                      <Button Command="{Binding DeleteSpeechModelCommand}" IsVisible="{Binding SpeechModelInstalled}"
-                              Content="{l:Tr 'Delete'}" />
-                    </StackPanel>
-                    <ProgressBar Minimum="0" Maximum="100" Value="{Binding SpeechDownloadPercent}" IsVisible="{Binding IsDownloadingSpeech}" />
-                    <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding SpeechModelStatus}"
-                               Classes.error="{Binding SpeechModelStatusError}" />
-                  </StackPanel>
-                  <TextBlock Grid.Row="2" Classes="label" Text="{l:Tr 'Download from'}" />
-                  <ComboBox AutomationProperties.Name="{l:Tr 'Download from'}" Grid.Row="2" Grid.Column="1" Margin="0,4" HorizontalAlignment="Stretch"
-                            ItemsSource="{Binding SpeechSources}" SelectedItem="{Binding SpeechSource}" />
-                </Grid>
-              </StackPanel>
-            </Border>
-          </StackPanel>
-        </ScrollViewer>
-        <ScrollViewer Classes="page">
-          <StackPanel Classes="page">
-            <TextBlock Classes="pageTitle" Text="{l:Tr 'Reading aloud'}" />
-            <Border Classes="card">
-              <StackPanel Spacing="10">
-                <TextBlock Classes="cardTitle" Text="{l:Tr 'Who reads replies aloud'}" />
-                <TextBlock Classes="caption" TextWrapping="Wrap" IsVisible="{Binding !HasCodexVoice}"
-                           Text="{l:Agent 'Codex Read Aloud only reads replies from Codex, so a Windows voice or a voice you choose here reads the replies of {0}.'}" />
-                <RadioButton GroupName="voice" IsVisible="{Binding HasCodexVoice}" IsChecked="{Binding UseCodexVoice}">
-                  <StackPanel>
-                    <TextBlock Text="{l:Tr 'Codex Read Aloud'}" />
-                    <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Speaks through your Codex sign-in with your ChatGPT voice.'}" />
-                  </StackPanel>
-                </RadioButton>
-                <RadioButton GroupName="voice" IsChecked="{Binding NoAutomaticReading}">
-                  <StackPanel>
-                    <TextBlock Text="{l:Tr 'No automatic reading'}" />
-                  </StackPanel>
-                </RadioButton>
-                <RadioButton GroupName="voice" IsChecked="{Binding UseAudioCpp}">
-                  <StackPanel>
-                    <TextBlock Text="{l:Tr 'A local voice with audio.cpp'}" />
-                    <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Starts speaking while the reply is still being written, and can clone a voice from a short recording.'}" />
-                  </StackPanel>
-                </RadioButton>
-                <Expander x:Name="MoreVoices" Header="{l:Tr 'More offline voices'}" HorizontalAlignment="Stretch">
-                  <StackPanel Spacing="10">
-                    <RadioButton GroupName="voice" IsVisible="{Binding HasWindowsVoices}" IsChecked="{Binding UseWindowsVoice}"
-                                 Content="{l:Tr 'Windows native'}" />
-                    <RadioButton GroupName="voice" IsChecked="{Binding UseSherpaVoice}">
-                      <StackPanel>
-                        <TextBlock Text="sherpa-onnx · Kokoro INT8" />
-                        <TextBlock Classes="caption" Text="{Binding KokoroDescription}" />
-                      </StackPanel>
-                    </RadioButton>
-                  </StackPanel>
-                </Expander>
-              </StackPanel>
-            </Border>
-            <Border Classes="card" IsVisible="{Binding UseCodexVoice}">
-              <StackPanel Spacing="10">
-                <Grid ColumnDefinitions="140,*,Auto" ColumnSpacing="8">
-                  <TextBlock Classes="label" Text="{l:Tr 'Voice'}" />
-                  <ComboBox x:Name="CodexSpeakerBox" Grid.Column="1" AutomationProperties.Name="{l:Tr 'Voice'}"
-                            IsTextSearchEnabled="True" MaxDropDownHeight="320" HorizontalAlignment="Stretch"
-                            IsEnabled="{Binding !CodexVoices.Busy}" ItemsSource="{Binding CodexVoices.Speakers}"
-                            SelectedItem="{Binding CodexVoices.Selected, Mode=TwoWay}" />
-                  <Button Grid.Column="2" Content="{l:Tr 'Refresh'}" IsEnabled="{Binding !CodexVoices.Busy}"
-                          Command="{Binding CodexVoices.RefreshCommand}" />
-                </Grid>
-                <TextBlock Classes="caption" TextWrapping="Wrap"
-                           Text="{l:Tr 'Changing this voice also changes ChatGPT Voice and Read Aloud for your account.'}" />
-                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
-                  <Button x:Name="CodexPreviewButton" Command="{Binding CodexVoices.PreviewCommand}"
-                          IsEnabled="{Binding CodexVoices.CanPreview}">
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                      <PathIcon Data="{StaticResource IconSpeaker}" Width="14" Height="14" />
-                      <TextBlock IsVisible="{Binding !CodexVoices.Previewing}" Text="{l:Tr 'Test the voice'}" />
-                      <TextBlock IsVisible="{Binding CodexVoices.Previewing}" Text="{l:Tr 'Stop preview'}" />
-                    </StackPanel>
-                  </Button>
-                  <TextBlock Grid.Column="1" Text="{Binding CodexVoices.Status}" VerticalAlignment="Center"
-                             TextWrapping="Wrap" Classes="caption" Classes.error="{Binding CodexVoices.Failed}" />
-                </Grid>
-              </StackPanel>
-            </Border>
-            <Border Classes="card" IsVisible="{Binding ShowLocalVoiceOptions}">
-              <StackPanel Spacing="10">
-                <Grid ColumnDefinitions="140,*" IsVisible="{Binding UseWindowsVoice}">
-                  <TextBlock Classes="label" Text="{l:Tr 'Windows voice'}" />
-                  <ComboBox Grid.Column="1" AutomationProperties.Name="{l:Tr 'Windows voice'}" HorizontalAlignment="Stretch"
-                            ItemsSource="{Binding WindowsVoices}" SelectedItem="{Binding WindowsVoice}" />
-                </Grid>
-                <StackPanel Spacing="6" IsVisible="{Binding UseSherpaVoice}">
-                  <Grid ColumnDefinitions="140,*">
-                    <TextBlock Classes="label" Text="{l:Tr 'Download from'}" />
-                    <ComboBox AutomationProperties.Name="{l:Tr 'Download from'}" Grid.Column="1" Margin="0,4" HorizontalAlignment="Stretch"
-                              ItemsSource="{Binding SpeechSources}" SelectedItem="{Binding SpeechSource}" />
-                  </Grid>
-                  <Grid ColumnDefinitions="140,*" IsVisible="{Binding KokoroInstalled}">
-                    <TextBlock Classes="label" Text="{l:Tr 'Voice'}" />
-                    <ComboBox Grid.Column="1" AutomationProperties.Name="{l:Tr 'Voice'}" HorizontalAlignment="Stretch"
-                              IsTextSearchEnabled="True" MaxDropDownHeight="320"
-                              ItemsSource="{Binding KokoroSpeakers}" SelectedIndex="{Binding KokoroSpeakerIndex}" />
-                  </Grid>
-                  <StackPanel IsVisible="{Binding !KokoroInstalled}" Spacing="6">
-                    <Button Classes="accent" Command="{Binding DownloadKokoroCommand}" IsVisible="{Binding !IsDownloadingKokoro}"
-                            Content="{l:Tr 'Download'}" />
-                    <Button Command="{Binding CancelKokoroDownloadCommand}" IsVisible="{Binding IsDownloadingKokoro}" Content="{l:Tr 'Cancel'}" />
-                    <ProgressBar Minimum="0" Maximum="100" Value="{Binding KokoroDownloadPercent}" IsVisible="{Binding IsDownloadingKokoro}" />
-                  </StackPanel>
-                </StackPanel>
-                <Grid ColumnDefinitions="140,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto"
-                      IsVisible="{Binding UseAudioCpp}">
-                  <TextBlock Grid.Row="0" Classes="label" Text="{l:Tr 'audio.cpp folder'}" />
-                  <Grid Grid.Row="0" Grid.Column="1" ColumnDefinitions="*,Auto" Margin="0,4">
-                    <TextBox Text="{Binding AudioCppFolder}" />
-                    <Button x:Name="BrowseAudioCpp" Grid.Column="1" Margin="6,0,0,0" Content="{l:Tr 'Browse…'}" />
-                  </Grid>
-                  <TextBlock Grid.Row="1" Classes="label" Text="{l:Tr 'Voice model'}" />
-                  <ComboBox AutomationProperties.Name="{l:Tr 'Voice model'}" Grid.Row="1" Grid.Column="1" Margin="0,4" HorizontalAlignment="Stretch"
-                            ItemsSource="{Binding VoiceModels}" SelectedItem="{Binding VoiceModel}">
-                    <ComboBox.ItemTemplate>
-                      <DataTemplate x:DataType="voice:AudioCppModel">
-                        <TextBlock Text="{Binding Label}" />
-                      </DataTemplate>
-                    </ComboBox.ItemTemplate>
-                  </ComboBox>
-                  <TextBlock Grid.Row="2" Classes="label" Text="{l:Tr 'Graphics card'}" />
-                  <ComboBox AutomationProperties.Name="{l:Tr 'Graphics card'}" Grid.Row="2" Grid.Column="1" Margin="0,4" HorizontalAlignment="Stretch"
-                            ItemsSource="{Binding Gpus}" SelectedItem="{Binding Gpu}" />
-                  <TextBlock Grid.Row="3" Classes="label" Text="{l:Tr 'Voice sample'}" />
-                  <Grid Grid.Row="3" Grid.Column="1" ColumnDefinitions="*,Auto" Margin="0,4">
-                    <TextBox Text="{Binding ReferenceAudio}" PlaceholderText="{l:Tr 'Optional: a few seconds of the voice to copy'}" />
-                    <Button x:Name="BrowseReference" Grid.Column="1" Margin="6,0,0,0" Content="{l:Tr 'Browse…'}" />
-                  </Grid>
-                  <TextBlock Grid.Row="4" Classes="label" Text="{l:Tr 'Sample text'}" />
-                  <TextBox Grid.Row="4" Grid.Column="1" Margin="0,4" Text="{Binding ReferenceText}"
-                           PlaceholderText="{l:Tr 'What is said in the voice sample'}" />
-                  <TextBlock Grid.Row="5" Classes="label" Text="{l:Tr 'Seed'}" />
-                  <NumericUpDown AutomationProperties.Name="{l:Tr 'Seed'}" Grid.Row="5" Grid.Column="1" Margin="0,4" Width="180" HorizontalAlignment="Left"
-                                 Minimum="-1" Maximum="2147483647" FormatString="0" Value="{Binding Seed}" />
-                </Grid>
-                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
-                  <Button Command="{Binding TestVoiceCommand}" IsEnabled="{Binding VoiceStatusOk}">
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                      <PathIcon Data="{StaticResource IconSpeaker}" Width="14" Height="14" />
-                      <TextBlock Text="{l:Tr 'Test the voice'}" />
-                    </StackPanel>
-                  </Button>
-                  <TextBlock Grid.Column="1" Text="{Binding VoiceStatus}" VerticalAlignment="Center" TextWrapping="Wrap"
-                             Foreground="{StaticResource MutedTextBrush}" />
-                </Grid>
-              </StackPanel>
-            </Border>
-          </StackPanel>
-        </ScrollViewer>
-        <ScrollViewer Classes="page">
-          <StackPanel Classes="page">
             <TextBlock Classes="pageTitle" Text="{l:Tr 'Pet'}" />
             <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Your pet shows what Skyreach is doing: listening, thinking, reading or stuck.'}" />
             <ListBox Classes="pets" ItemsSource="{Binding Pets}" SelectedItem="{Binding SelectedPet}" Background="Transparent">
@@ -616,16 +500,68 @@
         </ScrollViewer>
         <ScrollViewer Classes="page">
           <StackPanel Classes="page">
-            <TextBlock Classes="pageTitle" Text="{l:Tr 'Advanced'}" />
-            <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Most people never need these.'}" />
+            <TextBlock Classes="pageTitle" Text="{l:Tr 'General'}" />
             <Border Classes="card">
-              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
-                <StackPanel>
-                  <TextBlock Classes="cardTitle" Text="{l:Tr 'Developer mode'}" />
-                  <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Saves the screenshot and answer of each check of a watched window in the log folder, for the last 100 checks. They can show private content and stay on this computer.'}" />
-                </StackPanel>
-                <ToggleSwitch Grid.Column="1" AutomationProperties.Name="{l:Tr 'Developer mode'}" IsChecked="{Binding DeveloperMode}" OnContent="" OffContent="" VerticalAlignment="Center" />
-              </Grid>
+              <StackPanel Spacing="12">
+                <Grid ColumnDefinitions="*,Auto">
+                  <StackPanel>
+                    <TextBlock Classes="cardTitle" Text="{l:Tr 'Language'}" />
+                    <TextBlock Classes="caption" Text="{l:Tr 'Sets the interface language.'}" TextWrapping="Wrap" />
+                  </StackPanel>
+                  <ComboBox AutomationProperties.Name="{l:Tr 'Language'}" Grid.Column="1" Width="200" ItemsSource="{Binding Languages}" SelectedItem="{Binding Language}" VerticalAlignment="Center" />
+                </Grid>
+                <Separator />
+                <Grid ColumnDefinitions="*,Auto">
+                  <StackPanel>
+                    <TextBlock Classes="cardTitle" Text="{l:Tr 'Start with Windows'}" />
+                    <TextBlock Classes="caption" Text="{l:Tr 'Start Skyreach in the tray when you sign in.'}" />
+                  </StackPanel>
+                  <ToggleSwitch AutomationProperties.Name="{l:Tr 'Start with Windows'}" Grid.Column="1" IsChecked="{Binding StartWithWindows}" OnContent="" OffContent="" VerticalAlignment="Center" />
+                </Grid>
+                <Separator />
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+                  <StackPanel>
+                    <TextBlock Classes="cardTitle" Text="{l:Tr 'Setup wizard'}" />
+                    <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Choose the agent, review what Skyreach may do, and test your microphone again. Your chats and other settings stay.'}" />
+                  </StackPanel>
+                  <Button x:Name="SetupButton" Grid.Column="1" Command="{Binding OpenSetupCommand}" Content="{l:Tr 'Run setup again'}" VerticalAlignment="Center" />
+                </Grid>
+              </StackPanel>
+            </Border>
+            <TextBlock Classes="section" Text="{l:Tr 'Overlay'}" />
+            <Border Classes="card">
+              <StackPanel Spacing="12">
+                <Grid ColumnDefinitions="*,Auto">
+                  <StackPanel>
+                    <TextBlock Classes="cardTitle" Text="{l:Tr 'Hide when idle'}" />
+                    <TextBlock Classes="caption" Text="{l:Tr 'The overlay disappears after a reply and comes back when you use a shortcut.'}" TextWrapping="Wrap" />
+                  </StackPanel>
+                  <ToggleSwitch AutomationProperties.Name="{l:Tr 'Hide when idle'}" Grid.Column="1" IsChecked="{Binding AutoHide}" OnContent="" OffContent="" VerticalAlignment="Center" />
+                </Grid>
+                <Separator />
+                <Grid ColumnDefinitions="*,Auto">
+                  <StackPanel>
+                    <TextBlock Classes="cardTitle" Text="{l:Tr 'Close button'}" />
+                    <TextBlock Classes="caption" Text="{l:Tr 'What the overlay’s close button does.'}" TextWrapping="Wrap" />
+                  </StackPanel>
+                  <ComboBox AutomationProperties.Name="{l:Tr 'Close button'}" Grid.Column="1" Width="200" ItemsSource="{Binding CloseActions}" SelectedItem="{Binding CloseAction}" VerticalAlignment="Center" />
+                </Grid>
+              </StackPanel>
+            </Border>
+            <TextBlock Classes="section" Text="{l:Tr 'Screenshots'}" />
+            <Border Classes="card">
+              <StackPanel Spacing="12">
+                <Grid ColumnDefinitions="*,Auto">
+                  <StackPanel>
+                    <TextBlock Classes="cardTitle" Text="{l:Tr 'Include the mouse pointer'}" />
+                    <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Point at something and ask what it is.'}" />
+                  </StackPanel>
+                  <ToggleSwitch AutomationProperties.Name="{l:Tr 'Include the mouse pointer'}" Grid.Column="1" IsChecked="{Binding CaptureCursor}" OnContent="" OffContent="" VerticalAlignment="Center" />
+                </Grid>
+                <Separator />
+                <TextBlock Classes="caption" TextWrapping="Wrap"
+                           Text="{l:Agent 'Turn automatic screenshots on or off with the Auto screenshots switch next to the message box. While they are on, Skyreach keeps pictures of the window you are in and of each screen while you speak, and {0} looks at them only when it needs to. Nothing is attached to your messages. Skyreach hides itself from its own screenshots.'}" />
+              </StackPanel>
             </Border>
           </StackPanel>
         </ScrollViewer>
@@ -638,13 +574,11 @@
                 <TextBlock Classes="caption" Text="{Binding VersionLabel}" />
               </StackPanel>
             </StackPanel>
+            <TextBlock Classes="section" Text="{l:Tr 'Updates'}" />
             <Border Classes="card">
               <StackPanel Spacing="10">
                 <Grid ColumnDefinitions="*,Auto">
-                  <StackPanel>
-                    <TextBlock Classes="cardTitle" Text="{l:Tr 'Updates'}" />
-                    <TextBlock Classes="caption" Classes.error="{Binding UpdateFailed}" Text="{Binding UpdateStatus}" TextWrapping="Wrap" />
-                  </StackPanel>
+                  <TextBlock Classes.error="{Binding UpdateFailed}" Text="{Binding UpdateStatus}" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,12,0" />
                   <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                     <Button Command="{Binding CheckUpdateCommand}" Content="{l:Tr 'Check now'}" />
                     <Button Command="{Binding InstallUpdateCommand}" Content="{l:Tr 'Update'}"
@@ -670,7 +604,11 @@
                   <TextBlock Classes="caption" TextWrapping="Wrap"
                              Text="{l:Tr 'With a CDK, updates come from Mirror酱, which is reachable from China. Skyreach falls back to GitHub whenever the mirror cannot be reached.'}" />
                 </StackPanel>
-                <Separator />
+              </StackPanel>
+            </Border>
+            <TextBlock Classes="section" Text="{l:Tr 'Files'}" />
+            <Border Classes="card">
+              <StackPanel Spacing="10">
                 <Grid ColumnDefinitions="*,Auto">
                   <StackPanel>
                     <TextBlock Classes="cardTitle" Text="{l:Tr 'Settings folder'}" />

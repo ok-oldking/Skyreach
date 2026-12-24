@@ -23,6 +23,7 @@ public sealed class AntigravityTests : IDisposable
         AgentTasks.SettleWait = TimeSpan.FromSeconds(1);
         AntigravityTasks.TakenWithin = TimeSpan.FromMilliseconds(400);
         AntigravityTasks.Poll = TimeSpan.FromMilliseconds(20);
+        AntigravityQueue.Poll = TimeSpan.FromMilliseconds(20);
         AntigravityTasks.GoneAfter = TimeSpan.FromMilliseconds(200);
         AntigravityTasks.BackgroundWithin = TimeSpan.FromMilliseconds(600);
         AntigravityTasks.StopsWithin = TimeSpan.FromMilliseconds(500);
@@ -394,6 +395,43 @@ public sealed class AntigravityTests : IDisposable
         Assert.Contains("\"result\": \"Kept it.\"", (await ReportAsync(tasks)).Text);
         Assert.True((await Call(tasks, "steer_task", new { id, message = "Too late" })).Error);
         Assert.Equal(1, Started);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AMessageThatAnErrorLeftBehindIsStillAnswered(bool recovers)
+    {
+        await using var tasks = Tasks();
+        // An error of an earlier turn means nothing.
+        Step(ChatId, 4, 17, 3, []);
+        Assert.Equal(4, Store.Failed(ChatId));
+        var id = (await Call(tasks, "send_task", new { chat = ChatId, message = "Fix it" })).Text.Split(' ')[1];
+        var agent = await AgentAsync();
+        agent.Works();
+        Assert.False((await Call(tasks, "steer_task", new { id, message = "Keep the button" })).Error);
+        await Task.Delay(150);
+        Assert.Equal(["Fix it", "Keep the button"], agent.Prompts);
+        Asks(5, "Fix it");
+        Assert.Null(Store.Failed(ChatId));
+        agent.Says("1", "\n⚠ Agent execution terminated due to error.\n");
+        Step(ChatId, 6, 17, 3, []);
+        await Until(() => agent.Prompts.Count == 3);
+        Assert.Equal(AntigravityQueue.Wake, agent.Prompts[2]);
+        if (recovers)
+        {
+            agent.Says("2", "Kept it.");
+            agent.End();
+            Assert.Contains("\"result\": \"Kept it.\"", (await ReportAsync(tasks)).Text);
+        }
+        else
+        {
+            Step(ChatId, 7, 17, 3, []);
+            Assert.Contains(AntigravityBackend.Failed, (await ReportAsync(tasks)).Text);
+        }
+        Assert.Equal(3, agent.Prompts.Count);
+        Asks(8, AntigravityQueue.Wake);
+        Assert.DoesNotContain(Store.History(ChatId), m => m.Text.Contains(AntigravityQueue.RetryNote));
     }
 
     [Fact]

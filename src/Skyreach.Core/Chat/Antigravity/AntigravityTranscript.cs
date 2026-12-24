@@ -16,7 +16,7 @@ internal sealed partial class AntigravityTranscript
     [GeneratedRegex("""^<skyreach_message id="([^"]+)"( spoken)?( joined)?/>$""")] private static partial Regex Marked();
 
     /// <summary>A message to Antigravity and what came after it.</summary>
-    private sealed class Part(string id, string text, bool spoken, bool joined)
+    private sealed class Part(string id, string text, bool spoken, bool joined, bool freeMic)
     {
         public readonly string Id = id, Text = text;
         public readonly bool Spoken = spoken;
@@ -25,11 +25,13 @@ internal sealed partial class AntigravityTranscript
         public readonly List<(string Id, string Text)> Texts = [];
         public readonly List<string> Speech = [];
         public string? Display, Transcript;
-        public bool Ignored;
+        public readonly bool FreeMic = freeMic;
+        public bool Ignored, Worked;
     }
 
     private readonly List<Part> _parts = [];
     private readonly List<string> _asked = [];
+    private bool _freeMic;
 
     public void Accept(JsonElement update)
     {
@@ -38,6 +40,7 @@ internal sealed partial class AntigravityTranscript
             case "user_message_chunk":
                 var text = update.Prop("content").Str("text");
                 if (Marked().Match(text.Trim()) is { Success: true } mark) Ask(mark.Groups[1].Value, mark.Groups[2].Success, mark.Groups[3].Success);
+                else if (text.Trim() == ClaudeCli.OpenMicrophone) _freeMic = true;
                 else if (!IsHidden(text.TrimStart())) _asked.Add(text);
                 break;
             case "agent_message_chunk":
@@ -49,20 +52,24 @@ internal sealed partial class AntigravityTranscript
                 break;
             case "tool_call" or "tool_call_update":
                 AskUnmarked();
-                if (_parts.LastOrDefault() is { } asked && AntigravityTurn.Output(update) is var (tool, output)) Told(asked, tool, output);
+                if (_parts.LastOrDefault() is not { } asked) break;
+                if (update.Str("name").Length > 0 && (AntigravityTurn.Own(update) is not var (own, _) || !CodexPresentation.IsQuiet(own))) asked.Worked = true;
+                if (AntigravityTurn.Output(update) is var (tool, output)) Told(asked, tool, output);
                 break;
         }
     }
 
-    private static bool IsHidden(string text) => text.StartsWith($"<{ClaudeCli.HeardNote}>", StringComparison.Ordinal) || text.StartsWith($"<{ClaudeCli.SnapshotsNote}>", StringComparison.Ordinal);
+    private static bool IsHidden(string text) => text.StartsWith($"<{ClaudeCli.HeardNote}>", StringComparison.Ordinal) || text.StartsWith($"<{ClaudeCli.SnapshotsNote}>", StringComparison.Ordinal)
+        || AntigravityQueue.IsWake(text);
 
     /// <summary>A message that the user wrote in a terminal has no mark.</summary>
     private void AskUnmarked() { if (_asked.Count > 0) Ask("", false, false); }
 
     private void Ask(string id, bool spoken, bool joined)
     {
-        _parts.Add(new(id, string.Join("\n", _asked).Trim(), spoken, joined));
+        _parts.Add(new(id, string.Join("\n", _asked).Trim(), spoken, joined, _freeMic));
         _asked.Clear();
+        _freeMic = false;
     }
 
     private void Told(Part part, string tool, string output)
@@ -87,15 +94,38 @@ internal sealed partial class AntigravityTranscript
         }
     }
 
+    /// <summary>
+    /// One call can cover several messages that arrived together. When the open microphone picked up everything in a reply and nothing was done
+    /// for any of it, the text after the last call is only about the ignored speech.
+    /// </summary>
+    private void IgnoreTheRest()
+    {
+        for (var start = 0; start < _parts.Count;)
+        {
+            var end = start + 1;
+            while (end < _parts.Count && _parts[end].Joined) end++;
+            var reply = _parts[start..end];
+            if (reply[^1].Ignored && reply.All(p => (p.FreeMic || p.Spoken) && !p.Worked)) reply.ForEach(p => p.Ignored = true);
+            start = end;
+        }
+    }
+
     public IReadOnlyList<ChatMessage> History()
     {
         AskUnmarked();
+        IgnoreTheRest();
         var shown = new List<(Part Asked, List<Part> Answers)>();
+        var going = false;
         foreach (var part in _parts)
         {
-            if (!part.Ignored) shown.Add((part, [part]));
+            if (!part.Joined) going = false;
+            if (!part.Ignored)
+            {
+                shown.Add((part, [part]));
+                going = true;
+            }
             // Antigravity went on with the message before it.
-            else if (part.Joined && shown.Count > 0) shown[^1].Answers.Add(part);
+            else if (going) shown[^1].Answers.Add(part);
         }
         var messages = new List<ChatMessage>();
         foreach (var (asked, answers) in shown.TakeLast(Turns))
@@ -116,6 +146,7 @@ internal sealed partial class AntigravityTranscript
     public RecoveredReply? Find(string message, bool answered)
     {
         AskUnmarked();
+        IgnoreTheRest();
         var at = _parts.FindIndex(p => p.Id == message);
         if (at < 0) return RecoveredReply.Missing;
         if (_parts.Skip(at + 1).Any(p => !p.Joined) || _parts.Skip(at).All(p => p.Ignored)) return null;

@@ -185,6 +185,24 @@ public sealed class AntigravityCheck(ITestOutputHelper output) : IAsyncLifetime
         }
     }
 
+    /// <summary>A broken recording is the only error that can be made on purpose. It stays in the chat, so the second try fails too, but the reply ends.</summary>
+    [SkippableFact]
+    public async Task AnErrorDoesNotLeaveAnAddedMessageBehind()
+    {
+        Skip.IfNot(Enabled);
+        var (backend, chat) = await OpenAsync();
+        await using var _ = backend;
+        backend.RequestSend(new(chat.Id, "", [], "OggS broken"u8.ToArray()));
+        while (!_log.Any(l => l.Contains("sent True"))) await Task.Delay(20, _timeout.Token);
+        Assert.True(await backend.SteerAsync(new(chat.Id, "Only say the word APRICOT.", [])));
+        Assert.Equal((false, AntigravityBackend.BadRecording), await _replies.Reader.ReadAsync(_timeout.Token).AsTask().WaitAsync(TimeSpan.FromSeconds(40)));
+        backend.RequestReconnect();
+        var history = (await _opened.Reader.ReadAsync(_timeout.Token)).History!;
+        foreach (var message in history) output.WriteLine($"[{message.Role}] {message.Text}");
+        Assert.Single(history, m => m.IsUser && m.Text.Contains("APRICOT"));
+        Assert.DoesNotContain(history, m => m.Text.Contains("skyreach_"));
+    }
+
     [SkippableFact]
     public async Task WatchesAWindowWithoutLeavingAnything()
     {

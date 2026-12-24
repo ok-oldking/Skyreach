@@ -9,6 +9,19 @@ and is organised so macOS and Linux can be added without touching the chat logic
 
 ## Using it
 
+On the first start, a setup wizard opens:
+
+1. **Agent.** Choose Codex, Claude Code or Antigravity. The wizard shows which ones are installed and signed in, and links to the guide of one that is not.
+2. **Permissions.** Decide about automatic screenshots, free mic and the other things Skyreach may do. Skyreach starts no agent, shortcut or microphone before
+   you choose **Agree and continue**. If you close the wizard before that, Skyreach quits and asks again next time.
+3. **Reading aloud.** Choose who reads replies: Codex Read Aloud, a Windows voice, Kokoro, audio.cpp or nobody. **Test the voice** plays a sample. These are the
+   options of **Settings → Reading aloud**. Voices that need a download or a folder can be set up here too.
+4. **Microphone.** Ask “What can you do?” aloud. With free mic on, just speak and pause. With it off, hold the talk key that the page shows, speak and
+   release it. Moving bars show how loud you are; if they stay flat, choose another microphone. As soon as the agent takes the
+   question, the wizard closes and the answer appears in the overlay. You can also skip this.
+
+**Settings → General → Run setup again** opens the wizard at any time.
+
 | Shortcut (default) | What it does |
 | --- | --- |
 | Hold **Right Alt** | Talk; on release your words are sent |
@@ -239,8 +252,8 @@ window has been closed or minimized for five minutes. Protected and some acceler
 captured. Your own messages take priority. The watcher uses a separate temporary thread in the
 managed project, with Codex memory disabled.
 
-If hints seem wrong or missing, the log shows the outcome of every check. **Settings → Advanced → Developer mode**
-(or starting Skyreach with `--dev`) also saves each check's screenshot, question, answer and reason in
+If hints seem wrong or missing, the log shows the outcome of every check. Starting Skyreach with `--dev`
+also saves each check's screenshot, question, answer and reason in
 `logs/proactive`, for the last 100 checks. They can show private content and stay on your computer.
 
 ### Spoken and on-screen replies
@@ -347,7 +360,7 @@ it is using. **Stop** ends it, and so does turning the setting off. The setting 
 
 ### Give work to your Codex, Claude Code and Antigravity chats
 
-**Settings → Chat → Let Codex give work to your other chats** is on by default. If you previously turned it off, it stays off.
+**Settings → Other chats → Let Codex give work to your other chats** is on by default. If you previously turned it off, it stays off.
 With it enabled, ask in your own words, by
 text or voice: “In the website project, fix the login page”, “Ask the bot project which tests fail” or “Create a project
 for a recipe app and set it up”. You do not need the exact name. Say “Claude”, “Codex” or “Antigravity” to choose the app. Otherwise the
@@ -426,7 +439,7 @@ unless you name another folder.
 - **Antigravity chats.** Skyreach continues chats of the Antigravity CLI. It can find and read chats of the Antigravity app, but not
   continue them. Start a new chat, or import the old one with `/resume` in `agy` first. Skyreach reads chats from Antigravity's own files, whose
   format can change with an update.
-- **Models.** Under **Settings → Chat → Models for tasks in other chats** you choose a model and a thinking level for each app. **Default**
+- **Models.** Under **Settings → Other chats → Models for tasks in other chats** you choose a model and a thinking level for each app. **Default**
   names neither, so everything stays as each app decides. **Flagship**, **Balanced** and **Economy** show the model they stand for now and
   follow new versions within ten minutes. A model you pick yourself stays. This does not change any app's own settings or Skyreach's own chat,
   which has [its own choice](#use-codex).
@@ -556,7 +569,7 @@ and work in your other chats. A message sent by voice joins a running reply, and
   (**Settings → Recording**). Free mic stays off without one.
 - **Reading aloud.** Codex Read Aloud only reads replies from Codex. If you chose it, a Windows voice reads instead. You can choose
   another local voice. Your choice for Codex comes back with Codex, unless you pick another voice.
-- **Model.** The model menu and **Settings → Chat** change the same choice, apart from the one for Codex and the ones for tasks. With
+- **Model.** The model menu and **Settings → Chat** change the same choice, apart from the one for Codex and the ones for tasks (**Settings → Other chats**). With
   **Default**, Claude Code's own settings decide.
 - **Chats that are open elsewhere.** If a chat is also open in a terminal, Skyreach continues in a copy with the same history. If it is
   still replying there, wait for it to finish.

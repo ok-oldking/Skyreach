@@ -1,0 +1,307 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:Skyreach.App.ViewModels"
+        xmlns:l="using:Skyreach.App.Infrastructure"
+        xmlns:c="using:Skyreach.App.Controls"
+        xmlns:v="using:Skyreach.App.Views"
+        x:Class="Skyreach.App.Views.SetupWindow"
+        x:DataType="vm:SetupViewModel"
+        Title="{l:Tr 'Set up Skyreach'}"
+        Width="720" Height="790" MinWidth="620" MinHeight="480"
+        WindowStartupLocation="CenterScreen"
+        Icon="/Assets/skyreach.ico"
+        ExtendClientAreaToDecorationsHint="True" ExtendClientAreaTitleBarHeightHint="40" WindowDecorations="BorderOnly"
+        Background="#0A1128"
+        Foreground="{StaticResource TextBrush}">
+
+  <Window.Resources>
+    <!-- The theme keeps room for a label next to each switch. None has one here. -->
+    <x:Double x:Key="ToggleSwitchThemeMinWidth">0</x:Double>
+  </Window.Resources>
+  <Window.Styles>
+    <Style Selector="ToggleSwitch">
+      <!-- The template ends with a gap of 12 before the label. -->
+      <Setter Property="Margin" Value="20,0,-12,0" />
+      <Setter Property="MinWidth" Value="0" />
+      <Setter Property="HorizontalAlignment" Value="Right" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="ToggleSwitch /template/ ContentPresenter#PART_OnContentPresenter, ToggleSwitch /template/ ContentPresenter#PART_OffContentPresenter">
+      <Setter Property="IsVisible" Value="False" />
+      <Setter Property="Margin" Value="0" />
+    </Style>
+    <Style Selector="StackPanel.page">
+      <Setter Property="Spacing" Value="12" />
+      <Setter Property="Margin" Value="32,8,32,20" />
+    </Style>
+    <Style Selector="Border.bar">
+      <Setter Property="Height" Value="3" />
+      <Setter Property="CornerRadius" Value="2" />
+      <Setter Property="Background" Value="#33466CB4" />
+    </Style>
+    <Style Selector="Border.bar.done">
+      <Setter Property="Background" Value="{StaticResource AccentBrush}" />
+    </Style>
+    <Style Selector="TextBlock.step">
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="Foreground" Value="{StaticResource FaintTextBrush}" />
+    </Style>
+    <Style Selector="TextBlock.step.now">
+      <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+    <!-- The whole card chooses the agent. -->
+    <Style Selector="RadioButton.agent">
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Padding" Value="8,0,0,0" />
+    </Style>
+    <Style Selector="Border.card.chosen">
+      <Setter Property="Background" Value="#1F4CC9F0" />
+      <Setter Property="BorderBrush" Value="#994CC9F0" />
+    </Style>
+    <Style Selector="Border.state">
+      <Setter Property="CornerRadius" Value="10" />
+      <Setter Property="Padding" Value="9,2" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+      <Setter Property="Background" Value="{StaticResource SurfaceHoverBrush}" />
+    </Style>
+    <Style Selector="Border.state.ready">
+      <Setter Property="Background" Value="#332BC28F" />
+    </Style>
+    <Style Selector="Border.state.work">
+      <Setter Property="Background" Value="#33F0A04B" />
+    </Style>
+    <Style Selector="Border.state TextBlock">
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="Foreground" Value="{StaticResource MutedTextBrush}" />
+    </Style>
+    <Style Selector="Border.state.ready TextBlock">
+      <Setter Property="Foreground" Value="#6FE0BA" />
+    </Style>
+    <Style Selector="Border.state.work TextBlock">
+      <Setter Property="Foreground" Value="{StaticResource WarningBrush}" />
+    </Style>
+    <Style Selector="Border.keycap">
+      <Setter Property="Background" Value="#26FFFFFF" />
+      <Setter Property="BorderBrush" Value="#59FFFFFF" />
+      <Setter Property="BorderThickness" Value="1,1,1,4" />
+      <Setter Property="CornerRadius" Value="8" />
+      <Setter Property="Padding" Value="22,8" />
+      <Setter Property="HorizontalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Border.keycap.held">
+      <Setter Property="Background" Value="#594CC9F0" />
+      <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+      <Setter Property="BorderThickness" Value="1,4,1,1" />
+    </Style>
+  </Window.Styles>
+
+  <Grid RowDefinitions="40,Auto,*,Auto">
+    <Grid ColumnDefinitions="*,Auto" Background="Transparent" WindowDecorationProperties.ElementRole="TitleBar">
+      <StackPanel Orientation="Horizontal" Spacing="10" Margin="22,0,0,0" IsHitTestVisible="False">
+        <Image Source="/Assets/skyreach.png" Width="18" Height="18" VerticalAlignment="Center" />
+        <TextBlock Text="{l:Tr 'Set up Skyreach'}" FontSize="12" VerticalAlignment="Center" />
+      </StackPanel>
+      <Button x:Name="CloseButton" Grid.Column="1" Classes="icon" Margin="0,0,6,0" WindowDecorationProperties.ElementRole="CloseButton" AutomationProperties.Name="{l:Tr 'Close'}">
+        <PathIcon Data="{StaticResource IconClose}" />
+      </Button>
+    </Grid>
+
+    <Grid Grid.Row="1" ColumnDefinitions="*,*,*,*" ColumnSpacing="10" Margin="32,8,32,14">
+      <StackPanel Spacing="6">
+        <Border Classes="bar done" />
+        <TextBlock Classes="step" Classes.now="{Binding OnAgent}" Text="{l:Tr '1 · Agent'}" />
+      </StackPanel>
+      <StackPanel Grid.Column="1" Spacing="6">
+        <Border Classes="bar" Classes.done="{Binding !OnAgent}" />
+        <TextBlock Classes="step" Classes.now="{Binding OnPermissions}" Text="{l:Tr '2 · Permissions'}" />
+      </StackPanel>
+      <StackPanel Grid.Column="2" Spacing="6">
+        <Border Classes="bar" Classes.done="{Binding AfterPermissions}" />
+        <TextBlock Classes="step" Classes.now="{Binding OnVoice}" Text="{l:Tr '3 · Reading aloud'}" />
+      </StackPanel>
+      <StackPanel Grid.Column="3" Spacing="6">
+        <Border Classes="bar" Classes.done="{Binding OnTest}" />
+        <TextBlock Classes="step" Classes.now="{Binding OnTest}" Text="{l:Tr '4 · Microphone'}" />
+      </StackPanel>
+    </Grid>
+
+    <ScrollViewer x:Name="Pages" Grid.Row="2">
+      <Panel>
+        <StackPanel x:Name="AgentPage" Classes="page" IsVisible="{Binding OnAgent}">
+          <TextBlock Classes="pageTitle" Text="{l:Tr 'Welcome to Skyreach'}" />
+          <TextBlock Classes="caption" FontSize="13" TextWrapping="Wrap"
+                     Text="{l:Tr 'Choose the coding agent that answers you in Skyreach and does the work you ask for. It uses your own sign-in. You can change it later in Settings.'}" />
+          <ItemsControl ItemsSource="{Binding Agents}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:SetupAgent">
+                <Border Classes="card" Classes.chosen="{Binding IsSelected}" Margin="0,0,0,10">
+                  <StackPanel Spacing="8">
+                    <RadioButton Classes="agent" GroupName="setup-agent" IsChecked="{Binding IsSelected}" AutomationProperties.Name="{Binding Name}" AutomationProperties.HelpText="{Binding Status}">
+                      <StackPanel Spacing="4">
+                        <Grid ColumnDefinitions="*,Auto">
+                          <TextBlock Classes="cardTitle" Margin="0" Text="{Binding Name}" VerticalAlignment="Center" />
+                          <Border Grid.Column="1" Classes="state" Classes.ready="{Binding IsReady}" Classes.work="{Binding NeedsWork}">
+                            <TextBlock Text="{Binding Status}" />
+                          </Border>
+                        </Grid>
+                        <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding Voice}" />
+                      </StackPanel>
+                    </RadioButton>
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" Margin="28,0,0,0" IsVisible="{Binding !!Help.Length}">
+                      <SelectableTextBlock FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center" Text="{Binding Help}" />
+                      <Button Grid.Column="1" Content="{l:Tr 'Open guide'}" IsVisible="{Binding HasGuide}"
+                              Command="{Binding $parent[Window].((vm:SetupViewModel)DataContext).OpenGuideCommand}" CommandParameter="{Binding}" />
+                    </Grid>
+                  </StackPanel>
+                </Border>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+          <Button Command="{Binding CheckAgentsCommand}" Content="{l:Tr 'Check again'}" />
+          <TextBlock Classes="caption error" TextWrapping="Wrap" IsVisible="{Binding !!AgentError.Length}" Text="{Binding AgentError}" />
+        </StackPanel>
+
+        <StackPanel x:Name="PermissionsPage" Classes="page" IsVisible="{Binding OnPermissions}">
+          <TextBlock Classes="pageTitle" Text="{l:Tr 'What Skyreach may do'}" />
+          <TextBlock Classes="caption" FontSize="13" TextWrapping="Wrap"
+                     Text="{l:Agent 'Turn off what you do not want. What Skyreach hears and sees for you goes to {0}. You can change all of this later in Settings or in the overlay.'}" />
+          <Border Classes="card" Background="#1FF0A04B" BorderBrush="#66F0A04B">
+            <StackPanel>
+              <TextBlock Classes="cardTitle" Text="{l:Tr 'Work runs without approvals'}" />
+              <TextBlock Classes="caption" TextWrapping="Wrap"
+                         Text="{l:Agent '{}{0} and the tasks it gives to other chats run any command on this PC without asking you. They have your normal rights, not those of an administrator. Rules of your organization still apply.'}" />
+            </StackPanel>
+          </Border>
+          <Border Classes="card">
+            <StackPanel Spacing="12">
+              <Grid ColumnDefinitions="*,Auto">
+                <StackPanel>
+                  <TextBlock Classes="cardTitle" Text="{l:Tr 'Automatic screenshots'}" />
+                  <TextBlock Classes="caption" TextWrapping="Wrap"
+                             Text="{l:Agent 'While you speak, Skyreach takes pictures of the window you are in and of your screens. {0} looks at them when it needs to.'}" />
+                </StackPanel>
+                <ToggleSwitch Grid.Column="1" OnContent="" OffContent="" IsChecked="{Binding Screenshots}" AutomationProperties.Name="{l:Tr 'Automatic screenshots'}" />
+              </Grid>
+              <Separator />
+              <Grid ColumnDefinitions="*,Auto">
+                <StackPanel>
+                  <TextBlock Classes="cardTitle" Text="{l:Tr 'Free mic'}" />
+                  <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding FreeMicHelp}" />
+                </StackPanel>
+                <ToggleSwitch Grid.Column="1" OnContent="" OffContent="" IsChecked="{Binding FreeMic}" AutomationProperties.Name="{l:Tr 'Free mic'}" />
+              </Grid>
+              <Separator />
+              <Grid ColumnDefinitions="*,Auto">
+                <StackPanel>
+                  <TextBlock Classes="cardTitle" Text="{l:Agent 'Let {0} control this PC'}" />
+                  <TextBlock Classes="caption" TextWrapping="Wrap"
+                             Text="{l:Agent '{}{0} can see and operate every window on this PC without asking you, mostly in the background.'}" />
+                </StackPanel>
+                <ToggleSwitch Grid.Column="1" OnContent="" OffContent="" IsChecked="{Binding PcControl}" AutomationProperties.Name="{l:Agent 'Let {0} control this PC'}" />
+              </Grid>
+              <Separator />
+              <Grid ColumnDefinitions="*,Auto">
+                <StackPanel>
+                  <TextBlock Classes="cardTitle" Text="{l:Agent 'Let {0} give work to your other chats'}" />
+                  <TextBlock Classes="caption" TextWrapping="Wrap"
+                             Text="{l:Agent '{}{0} reads the titles and recent messages of your Codex, Claude Code and Antigravity chats, and sends them tasks without asking you.'}" />
+                </StackPanel>
+                <ToggleSwitch Grid.Column="1" OnContent="" OffContent="" IsChecked="{Binding AgentTasks}" AutomationProperties.Name="{l:Agent 'Let {0} give work to your other chats'}" />
+              </Grid>
+              <Separator />
+              <Grid ColumnDefinitions="*,Auto">
+                <StackPanel>
+                  <TextBlock Classes="cardTitle" Text="{l:Tr 'Learn preferences'}" />
+                  <TextBlock Classes="caption" TextWrapping="Wrap"
+                             Text="{l:Tr 'Skyreach remembers lasting wishes from your messages, such as shorter answers, and follows them in later chats.'}" />
+                </StackPanel>
+                <ToggleSwitch Grid.Column="1" OnContent="" OffContent="" IsChecked="{Binding LearnPreferences}" AutomationProperties.Name="{l:Tr 'Learn preferences'}" />
+              </Grid>
+            </StackPanel>
+          </Border>
+        </StackPanel>
+
+        <StackPanel x:Name="VoicePage" Classes="page" IsVisible="{Binding OnVoice}">
+          <TextBlock Classes="pageTitle" Text="{l:Tr 'Hear the replies'}" />
+          <TextBlock Classes="caption" FontSize="13" TextWrapping="Wrap"
+                     Text="{l:Tr 'Skyreach can read replies aloud. Choose a voice and test it. You can change it later in Settings → Reading aloud.'}" />
+          <v:ReadingOptions DataContext="{Binding Reading}" />
+        </StackPanel>
+
+        <StackPanel x:Name="TestPage" Classes="page" IsVisible="{Binding OnTest}">
+          <TextBlock Classes="pageTitle" Text="{l:Tr 'Try it with your voice'}" />
+          <TextBlock Classes="caption" FontSize="13" TextWrapping="Wrap"
+                     Text="{l:Agent 'Check that Skyreach hears you, then ask {0} your first question. Setup closes as soon as {0} has it, and the answer appears in the Skyreach overlay.'}" />
+          <Border Classes="card">
+            <StackPanel Spacing="12">
+              <Grid ColumnDefinitions="140,*">
+                <TextBlock Classes="label" Text="{l:Tr 'Microphone'}" />
+                <ComboBox Grid.Column="1" HorizontalAlignment="Stretch" AutomationProperties.Name="{l:Tr 'Microphone'}" IsEnabled="{Binding !IsHolding}"
+                          ItemsSource="{Binding Microphones}" SelectedItem="{Binding Microphone}" />
+              </Grid>
+              <TextBlock Classes="caption" TextWrapping="Wrap"
+                         Text="{l:Tr 'The bars below should move while you speak. If they do not, choose another microphone.'}" />
+              <StackPanel Spacing="4" IsVisible="{Binding !!MicError.Length}">
+                <TextBlock Classes="caption error" TextWrapping="Wrap" Text="{Binding MicError}" />
+                <TextBlock Classes="caption" TextWrapping="Wrap"
+                           Text="{l:Tr 'Connect a microphone, and allow desktop apps to use it in Windows Settings → Privacy &amp; security → Microphone.'}" />
+              </StackPanel>
+            </StackPanel>
+          </Border>
+          <Border Classes="card" IsVisible="{Binding NeedsSpeechModel}">
+            <StackPanel Spacing="8">
+              <TextBlock Classes="cardTitle" Text="{l:Tr 'Speech model'}" />
+              <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding SpeechModelHelp}" />
+              <Button Classes="accent" Command="{Binding DownloadSpeechModelCommand}" IsVisible="{Binding !IsDownloading}" Content="{l:Tr 'Download'}" />
+              <ProgressBar Minimum="0" Maximum="100" Value="{Binding DownloadPercent}" IsVisible="{Binding IsDownloading}" />
+              <Button Command="{Binding CancelDownloadCommand}" IsVisible="{Binding IsDownloading}" Content="{l:Tr 'Cancel'}" />
+              <TextBlock Classes="caption" TextWrapping="Wrap" IsVisible="{Binding !!DownloadStatus.Length}" Text="{Binding DownloadStatus}" />
+            </StackPanel>
+          </Border>
+          <Border Classes="card" Classes.chosen="{Binding CanTalk}">
+            <StackPanel Spacing="12" HorizontalAlignment="Stretch">
+              <TextBlock FontSize="13" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" Text="{Binding Instruction}" />
+              <Border x:Name="TalkKeycap" Classes="keycap" Classes.held="{Binding IsHolding}" IsVisible="{Binding HasTalkKey}">
+                <TextBlock FontSize="20" FontWeight="SemiBold" Text="{Binding TalkKey}" />
+              </Border>
+              <TextBlock HorizontalAlignment="Center" FontSize="22" FontWeight="SemiBold" TextWrapping="Wrap" Text="{Binding Question}" />
+              <Grid ColumnDefinitions="70,*,70">
+                <PathIcon Data="{StaticResource IconMic}" Width="18" Height="18" HorizontalAlignment="Right" Margin="0,0,14,0" VerticalAlignment="Center" />
+                <c:LevelWave x:Name="Wave" Grid.Column="1" Height="56" Levels="{Binding Levels}" Heard="{Binding MicHeard}" AutomationProperties.Name="{l:Tr 'Your level now'}" />
+                <TextBlock Grid.Column="2" Margin="14,0,0,0" Text="{l:Tr 'Heard'}" IsVisible="{Binding MicHeard}" VerticalAlignment="Center" />
+              </Grid>
+              <TextBlock x:Name="TestStatus" HorizontalAlignment="Center" TextAlignment="Center" FontSize="13" TextWrapping="Wrap" Text="{Binding TestStatus}"
+                         Classes="caption" Classes.error="{Binding TestFailed}" AutomationProperties.LiveSetting="Polite" />
+              <Button x:Name="TalkButton" HorizontalAlignment="Center" Classes.accent="{Binding !HasTalkKey}" Command="{Binding TalkCommand}" IsVisible="{Binding HoldsToTalk}"
+                      IsEnabled="{Binding CanTalk}" AutomationProperties.Name="{Binding TalkLabel}">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                  <PathIcon Data="{StaticResource IconMic}" Width="15" Height="15" IsVisible="{Binding !IsRecording}" />
+                  <PathIcon Data="{StaticResource IconSend}" Width="15" Height="15" IsVisible="{Binding IsRecording}" />
+                  <TextBlock Text="{Binding TalkLabel}" />
+                </StackPanel>
+              </Button>
+              <Button HorizontalAlignment="Center" Classes="accent" Command="{Binding ListenAgainCommand}" IsVisible="{Binding CanListenAgain}" Content="{l:Tr 'Listen again'}" />
+              <TextBlock Classes="caption" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" Text="{Binding TalkHelp}" />
+              <Button HorizontalAlignment="Center" Command="{Binding ReconnectCommand}" IsVisible="{Binding CanReconnect}" Content="{l:Tr 'Reconnect'}" />
+            </StackPanel>
+          </Border>
+        </StackPanel>
+      </Panel>
+    </ScrollViewer>
+
+    <Border Grid.Row="3" Background="#060C1E" BorderBrush="#1FFFFFFF" BorderThickness="0,1,0,0" Padding="32,14">
+      <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="10">
+        <TextBlock Classes="caption" TextWrapping="Wrap" VerticalAlignment="Center" IsVisible="{Binding ShowQuitHint}"
+                   Text="{l:Tr 'Nothing starts before you agree. Closing this window quits Skyreach.'}" />
+        <TextBlock x:Name="VoiceHint" Classes="caption" TextWrapping="Wrap" VerticalAlignment="Center" IsVisible="{Binding OnVoice}"
+                   Text="{Binding VoiceHint}" AutomationProperties.LiveSetting="Polite" />
+        <Button Grid.Column="1" Command="{Binding BackCommand}" IsVisible="{Binding CanGoBack}" Content="{l:Tr 'Back'}" />
+        <!-- In the last step the main action is to speak. -->
+        <Button x:Name="NextButton" Grid.Column="2" Classes.accent="{Binding !OnTest}" Command="{Binding NextCommand}" Content="{Binding NextLabel}" />
+      </Grid>
+    </Border>
+  </Grid>
+</Window>

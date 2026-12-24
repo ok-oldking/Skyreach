@@ -929,11 +929,59 @@ public partial class CodexAppServerTests
         // One call for two messages, or one call each.
         Assert.Equal(("", true), Read(Said("1"), Said("2"), Noise));
         Assert.Equal(("", true), Read(Said("1"), Said("2"), Noise, Tool("j", "ignore_utterance", "Noise"), Answer("Nothing.")));
+        // One call for two messages, and a comment. It is hidden, but only Skyreach's own count allows to delete it.
+        Assert.Equal(("", true), Read(Said("1"), Said("2"), Noise, Answer("Ignored.")));
+        Assert.False(CodexThreads.OnlyIgnored(Json(new { id = "turn1", status = "completed", items = new[] { Said("1"), Said("2"), Noise, Answer("Ignored.") } }), certain: true));
+        Assert.Equal(("Typed|Paris", false), Read(Said("1", "Typed"), Said("2"), Noise, Answer("Paris")));
         // During a task only the noise goes.
         Assert.Equal(("Do it|Done", false), Read(Said("1", "Do it"), new { type = "commandExecution", id = "c" }, Said("2"), Noise, Answer("Done")));
         Assert.Equal(("Really|Yes", false), Read(Said("1"), Noise, Said("2", "Really"), Answer("Yes")));
         Assert.Equal(("Hi|Hello", false), Read(Said("1", "Hi"), Answer("Hello")));
         Assert.False(Read(Said("1"), Answer("Hello")).Only);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)] // Typed.
+    public async Task ACommentOnIgnoredSpeechIsNeitherShownNorRead(bool freeMic)
+    {
+        Server? server = null;
+        void Item(object item) => server!.Notify("item/completed", new { threadId = "t1", turnId = "turn1", item });
+        server = new Server((method, data) => method switch
+        {
+            "thread/read" => new { thread = new { id = "t1", cwd = LocalProjects.CodexFolder } },
+            "thread/turns/list" => new { data = Array.Empty<object>() },
+            "thread/loaded/list" => new { data = new[] { "t1" } },
+            "thread/queue/add" => Queued(data.Str("clientUserMessageId"), data),
+            "thread/queue/list" => new { data = new[] { new { id = "q1" } } },
+            "thread/queue/start" => new { turn = new { id = "turn1" } },
+            "turn/steer" => new { turnId = "turn1" },
+            _ => null
+        });
+        await using var chat = new CodexAppServerBackend(_ => Task.FromResult<ICodexAppServer>(server)) { EnablePresentation = true, RestoreChat = "t1" };
+        var opened = new TaskCompletionSource<ChatSession>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var output = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var ignored = 0;
+        chat.SessionChanged += s => { if (s != null) opened.TrySetResult(s); };
+        chat.ResponseFinished += (ok, _) => done.TrySetResult(ok);
+        chat.ResponseChanged += (_, text) => { if (text.Length > 0) output.Enqueue("shown: " + text); };
+        chat.LocalVoiceUpdated += (text, final) => { if (final) output.Enqueue("voice: " + text); };
+        chat.SpeechLineReady += (text, _) => output.Enqueue("line: " + text);
+        chat.NativeReplyReady += text => output.Enqueue("native: " + text);
+        chat.UtteranceIgnored += () => ignored++;
+        chat.Start();
+        var session = await opened.Task.WaitAsync(Timeout);
+        chat.RequestSend(new(session.Id, "One", [], FreeMic: freeMic));
+        Assert.True(await chat.SteerAsync(new(session.Id, "Two", [], FreeMic: true)));
+        Assert.True(await chat.SteerAsync(new(session.Id, "Three", [], FreeMic: true)));
+        Item(Noise);
+        Item(Tool("j", "ignore_utterance", "Noise"));
+        Item(Answer("Ignored."));
+        server.Notify("turn/completed", new { threadId = "t1", turn = new { id = "turn1", status = "completed" } });
+        Assert.True(await done.Task.WaitAsync(Timeout));
+        Assert.Equal(freeMic ? [] : ["shown: Ignored.", "voice: Ignored.", "native: Ignored."], output);
+        Assert.Equal(freeMic ? 3 : 2, ignored);
     }
 
     [Theory]

@@ -16,6 +16,8 @@ public sealed partial class CodexVoicePicker(
     [ObservableProperty, NotifyPropertyChangedFor(nameof(CanPreview))] private bool _busy;
     public bool CanPreview => !Busy && Selected?.Preview != null;
     [ObservableProperty] private bool _previewing;
+    /// <summary>The preview of the selected voice was played to its end.</summary>
+    [ObservableProperty] private bool _played;
     [ObservableProperty] private string _status = "";
     [ObservableProperty] private bool _failed;
 
@@ -33,6 +35,7 @@ public sealed partial class CodexVoicePicker(
 
     partial void OnSelectedChanged(CodexSpeaker? value)
     {
+        Played = false;
         if (!_active || Busy || value == null || value.Id == _confirmed) return;
         _ = UpdateAsync(value.Id);
     }
@@ -78,9 +81,14 @@ public sealed partial class CodexVoicePicker(
         using var cancel = new CancellationTokenSource();
         _preview = cancel;
         Previewing = true;
+        Played = false;
         Status = "";
         Failed = false;
-        try { await play(url, cancel.Token); }
+        try
+        {
+            await play(url, cancel.Token);
+            Played = !cancel.IsCancellationRequested;
+        }
         catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
         catch (Exception error)
         {

@@ -29,6 +29,8 @@ public sealed record ChatProvider(string Id)
     public Action<AppSettings, ModelChoice>? SaveModel { get; init; }
     /// <summary>The name of this agent in <see cref="AgentTasks.ModelsAsync"/>, which lists its models.</summary>
     public required string App { get; init; }
+    /// <summary>How the user installs it and signs in, for the setup wizard. Null when there is nothing to check.</summary>
+    public AgentSetup? Setup { get; init; }
 }
 
 /// <summary>
@@ -41,6 +43,7 @@ public static class ChatProviders
     {
         Name = "Codex",
         App = "codex",
+        Setup = AgentSetup.Codex,
         CreateChat = store => new CodexAppServerBackend
         {
             RestoreChat = store.Settings.CodexChat, EnablePresentation = true,
@@ -57,6 +60,7 @@ public static class ChatProviders
     {
         Name = ClaudeCodeBackend.Name,
         App = "claude",
+        Setup = AgentSetup.ClaudeCode,
         CreateChat = store => new ClaudeCodeBackend
         {
             RestoreChat = store.Settings.ClaudeChat, RecoveryFile = Path.Combine(AppPaths.ConfigDirectory, "claude-open-reply.json")
@@ -72,6 +76,7 @@ public static class ChatProviders
     {
         Name = AntigravityBackend.Name,
         App = AntigravityStore.App,
+        Setup = AgentSetup.Antigravity,
         CreateChat = store => new AntigravityBackend
         {
             RestoreChat = store.Settings.AntigravityChat, RecoveryFile = Path.Combine(AppPaths.ConfigDirectory, "antigravity-open-reply.json")

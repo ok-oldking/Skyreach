@@ -407,7 +407,7 @@ public partial class CompanionOverlayTests
             Assert.True(settings.UseCodexVoice);
             Assert.Equal("zh", settings.Language!.Value);
             // What the window writes next must not bring an old value back.
-            settings.DeveloperMode = true;
+            settings.CaptureCursor = false;
             Assert.Equal(("hide", "F9", false, "From the chat"), (host.Settings.CloseAction, host.Settings.HotkeyTalk, host.Settings.PcControl, host.Settings.Prompt));
         }
         finally

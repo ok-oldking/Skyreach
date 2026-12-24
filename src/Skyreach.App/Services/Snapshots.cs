@@ -16,9 +16,7 @@ namespace Skyreach.App.Services;
 /// </summary>
 public static class Snapshots
 {
-    private static readonly string[] Pages = ["general", "shortcuts", "chat", "prompts", "recording", "reading", "pet", "advanced", "about"];
-
-    public static async Task RenderAsync(string folder, OverlayWindow overlay, Func<SettingsWindow> openSettings, bool exitAfter, Action exit)
+    public static async Task RenderAsync(string folder, OverlayWindow overlay, Func<SettingsWindow> openSettings, Func<ViewModels.SetupViewModel> setup, bool exitAfter, Action exit)
     {
         Directory.CreateDirectory(folder);
         try
@@ -73,9 +71,10 @@ public static class Snapshots
                     Save(warning, Path.Combine(folder, "close-working-en.png"));
                     warning.Close();
                 }
+                await ShowSetupAsync(setup(), page => Path.Combine(folder, $"setup-{page}-{language}.png"));
                 var settings = openSettings();
                 settings.Position = new PixelPoint(-30000, -30000);
-                foreach (var page in Pages)
+                foreach (var page in SettingsWindow.Pages)
                 {
                     settings.ShowPage(page);
                     await Settle();
@@ -88,6 +87,23 @@ public static class Snapshots
         }
         catch (Exception error) { Log.Error("Snapshot failed", error); }
         if (exitAfter) exit();
+    }
+
+    /// <summary>The pages of the setup wizard, with made-up agents.</summary>
+    private static async Task ShowSetupAsync(ViewModels.SetupViewModel vm, Func<string, string> path)
+    {
+        var window = new SetupWindow(vm) { WindowStartupLocation = WindowStartupLocation.Manual, ShowActivated = false, Position = new PixelPoint(-30000, -30000) };
+        window.Show();
+        foreach (var step in Enum.GetValues<ViewModels.SetupStep>())
+        {
+            vm.Preview(step, AgentReadiness.Ready, AgentReadiness.SignedOut, AgentReadiness.Missing);
+            await Settle();
+            Save(window, path(step.ToString().ToLowerInvariant()));
+        }
+        vm.PreviewTest(freeMic: false);
+        await Settle();
+        Save(window, path("test-hold"));
+        window.Close();
     }
 
     /// <summary>An earlier and a new task report next to a message from the user with the same words.</summary>

@@ -143,10 +143,15 @@ public sealed class LevelGate
 
     public void Add(float[] frame)
     {
-        var sum = 0.0;
-        foreach (var sample in frame) sum += sample * sample;
-        _recent[_next] = 10 * Math.Log10(sum / frame.Length);
+        _recent[_next] = Decibels(frame);
         _next = (_next + 1) % _recent.Length;
+    }
+
+    public static double Decibels(ReadOnlySpan<float> samples)
+    {
+        var sum = 0.0;
+        foreach (var sample in samples) sum += sample * sample;
+        return 10 * Math.Log10(sum / samples.Length);
     }
 
     public bool Passes(int minimum, bool speaking) => minimum <= Off || Level >= (speaking ? minimum - Trailing : minimum);

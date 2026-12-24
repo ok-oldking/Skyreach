@@ -69,6 +69,18 @@ public sealed class ClaudeChatTests : IDisposable
             Save(new { type = "user", uuid = _last, parentUuid = _parent, sessionId = Id, cwd = Command.WorkingDirectory, message = message.Prop("message") });
         }
 
+        public void Joined(string id, JsonElement message)
+        {
+            var row = Next();
+            Save(new { type = "attachment", uuid = row, parentUuid = _parent, sessionId = Id,
+                attachment = new { type = "queued_command", commandMode = "prompt", source_uuid = id, prompt = message.Prop("message").Prop("content") } });
+        }
+
+        public void Find() => Row(new
+        {
+            type = "assistant", session_id = Id, message = new { id = "found", model = "claude-opus-5-6", content = new[] { new { type = "tool_use", id = "f", name = "ToolSearch" } } }
+        });
+
         public void Say(string text, bool more = false, params (string Id, string Tool, object Input)[] calls)
         {
             var id = $"msg_{++_messages}";
@@ -222,6 +234,27 @@ public sealed class ClaudeChatTests : IDisposable
     }
 
     [Fact]
+    public async Task ANoticeAboutALostCommandIsNotTheReply()
+    {
+        await using var backend = Start();
+        var chat = await OpenedAsync();
+        var process = await SentAsync(backend, new(chat.Id, "Go on.", []));
+        var message = process.First.Str("uuid");
+        process.Row(new { type = "command_lifecycle", command_uuid = message, state = "queued", session_id = process.Id });
+        process.Init();
+        Assert.False(process.Row(new { type = "result", subtype = "success", session_id = process.Id, num_turns = 0, result = "", origin = new { kind = "task-notification" } }));
+        // The reply still takes messages.
+        Assert.True(process.More.Open);
+        process.Row(new { type = "command_lifecycle", command_uuid = message, state = "started", session_id = process.Id });
+        process.Say("Went on.");
+        Assert.True(process.End("Went on."));
+        Exit(process);
+        Assert.Equal((true, ""), await _replies.Reader.ReadAsync(Token));
+        Assert.Equal("Went on.", _shown);
+        Assert.Equal(["voice: Went on."], _log);
+    }
+
+    [Fact]
     public async Task OnlyChatsInItsOwnFolderAreOpened()
     {
         var other = Guid.NewGuid().ToString();
@@ -366,6 +399,47 @@ public sealed class ClaudeChatTests : IDisposable
         Assert.Contains("start_proactive: Watch the timer", _log);
         backend.RequestReconnect();
         Assert.Equal(["What is this?", "A timer."], (await OpenedAsync()).History!.Select(m => m.Text));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)] // The user typed the first message.
+    public async Task ACommentOnIgnoredSpeechIsNeitherShownNorRead(bool freeMic)
+    {
+        await using var backend = Start();
+        var chat = await OpenedAsync();
+        var process = await SentAsync(backend, new(chat.Id, "One", [], FreeMic: freeMic));
+        process.Init();
+        var lines = process.More.ReadAllAsync(Token).GetAsyncEnumerator(Token);
+        var added = new List<string>();
+        foreach (var text in new[] { "Two", "Three" })
+        {
+            var steering = backend.SteerAsync(new(chat.Id, text, [], FreeMic: true));
+            Assert.True(await lines.MoveNextAsync());
+            lines.Current.Written = true;
+            process.Row(new { type = "command_lifecycle", command_uuid = lines.Current.Id, state = "queued" });
+            Assert.True(await steering.WaitAsync(Token));
+            added.Add(lines.Current.Id);
+            process.Joined(lines.Current.Id, JsonSerializer.Deserialize<JsonElement>(ClaudeCli.Input(lines.Current.Request, lines.Current.Id)));
+        }
+        // Two calls for three messages. Claude Code can have to look the tool up first.
+        process.Find();
+        process.Call(CodexPresentation.IgnoreTool, "Noise", say: "More noise.");
+        process.Call(CodexPresentation.IgnoreTool, "Noise");
+        process.Say("Ignored the noise.");
+        foreach (var id in added) process.Row(new { type = "command_lifecycle", command_uuid = id, state = "completed" });
+        process.End();
+        Exit(process);
+        Assert.True((await _replies.Reader.ReadAsync(Token)).Success);
+        // Behind a typed question, the text can be its answer.
+        Assert.Equal(freeMic ? [] : ["voice: Ignored the noise."], _log.Where(l => l.StartsWith("voice") || freeMic && l.StartsWith("early")));
+        Assert.Equal(freeMic ? 3 : 2, _log.Count(l => l == "ignored"));
+        Assert.Equal(!freeMic, _shown.Contains("Ignored"));
+        await UntilAsync(() => !backend.OwnsRunningTask);
+        backend.RequestReconnect();
+        var history = (await OpenedAsync()).History!.Select(m => m.Text).ToList();
+        if (freeMic) Assert.Empty(history);
+        else Assert.Equal("One", history[0]);
     }
 
     [Fact]

@@ -33,7 +33,7 @@ public sealed partial class OverlayViewModel
         WireChat(_host.Chat);
         foreach (var name in new[] { nameof(IsCodex), nameof(CanWatch), nameof(HasAutoScreenshots), nameof(HasModelPicker),
             nameof(AgentName), nameof(AutoScreenshotsTip), nameof(ComposerHint), nameof(FreeMicTip) }) OnPropertyChanged(name);
-        if (!_started) return;
+        if (!HasStarted) return;
         _host.Chat.Start();
         // One agent hears the recording itself, and another one needs a speech model for it.
         if (FreeMicOn && MissingSpeechModel) StopFreeMic("Download the speech model in Settings, Recording first");

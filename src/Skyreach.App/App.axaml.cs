@@ -19,6 +19,7 @@ public partial class App : Application
     private OverlayViewModel? _overlayViewModel;
     private OverlayWindow? _overlay;
     private SettingsWindow? _settings;
+    private SetupWindow? _setup;
     private TrayIcon? _tray;
     private bool _exiting;
     private DailyRefresh? _refresh;
@@ -28,7 +29,7 @@ public partial class App : Application
     private void ListenForDailyRefresh()
     {
         if (!OperatingSystem.IsWindows() || !File.Exists(Path.Combine(AppContext.BaseDirectory, "BUILD.txt"))) return;
-        try { _refresh = new DailyRefresh(Environment.ProcessId, () => _overlayViewModel?.IsIdle == true); }
+        try { _refresh = new DailyRefresh(Environment.ProcessId, () => _setup is null && _overlayViewModel?.IsIdle == true); }
         catch (Exception error) when (error is UnauthorizedAccessException or IOException or WaitHandleCannotBeOpenedException)
         {
             Log.Warning($"Could not listen for a daily refresh ({error.Message})");
@@ -84,19 +85,24 @@ public partial class App : Application
                 _overlayViewModel.LoadDemo();
                 var folder = Path.GetFullPath(args[snapshotIndex + 1]);
                 Avalonia.Threading.Dispatcher.UIThread.Post(() => _ = Snapshots.RenderAsync(folder, _overlay,
-                    () => { OpenSettings(offscreen: true); return _settings!; }, exitAfter: !args.Contains("--keep"), Exit));
+                    () => { OpenSettings(offscreen: true); return _settings!; }, () => new SetupViewModel(_host, _overlayViewModel), exitAfter: !args.Contains("--keep"), Exit));
                 base.OnFrameworkInitializationCompleted();
                 return;
             }
             ListenForDailyRefresh();
             var minimized = args.Contains("--minimized");
-            if (!minimized || !store.Settings.AutoHide) _overlay.Show();
-            if (args.Contains("--demo")) _overlayViewModel.LoadDemo();
-            else _overlayViewModel.Start();
-            if (!store.Settings.SetupCompleted)
+            var demo = args.Contains("--demo");
+            if (!demo && !store.Settings.SetupCompleted)
             {
-                OpenSettings(firstRun: true);
-                store.Update(s => s.SetupCompleted = true);
+                // The wizard starts the rest once the user agreed to it.
+                _overlay.IsHeld = true;
+                OpenSetup();
+            }
+            else
+            {
+                if (!minimized || !store.Settings.AutoHide) _overlay.Show();
+                if (demo) _overlayViewModel.LoadDemo();
+                else _overlayViewModel.Start();
             }
             desktop.ShutdownRequested += (_, e) =>
             {
@@ -147,6 +153,8 @@ public partial class App : Application
     private async Task CloseAsync(string action)
     {
         if (_host is null || _overlay is null || _exiting || _choosingClose) return;
+        // Only the tray can ask before the first setup is done, and there is no overlay for a question yet.
+        if (_overlay.IsHeld) { Exit(); return; }
         var working = action != "hide" && _overlay.DataContext is OverlayViewModel { QuittingStopsTask: true };
         if (action == "ask" || working)
         {
@@ -169,20 +177,55 @@ public partial class App : Application
     private void ShowOverlay()
     {
         if (_overlay is null) return;
+        if (_overlay.IsHeld) { OpenSetup(); return; }
         _overlay.Reveal();
         _overlay.Activate();
     }
 
-    private void OpenSettings(bool firstRun = false, bool offscreen = false)
+    /// <summary>The setup wizard, on the first run or when the user asks for it in the settings.</summary>
+    private void OpenSetup()
+    {
+        if (_host is null || _overlay is null || _overlayViewModel is null || _exiting) return;
+        if (_setup is not null)
+        {
+            if (_setup.WindowState == WindowState.Minimized) _setup.WindowState = WindowState.Normal;
+            _setup.Activate();
+            return;
+        }
+        _settings?.Close();
+        var vm = new SetupViewModel(_host, _overlayViewModel);
+        _setup = new SetupWindow(vm);
+        _setup.Closed += (_, _) =>
+        {
+            _setup = null;
+            if (_exiting) return;
+            if (!vm.HasAgreed)
+            {
+                Log.Info("Setup closed before the user agreed");
+                Exit();
+                return;
+            }
+            _host.Store.Update(s => s.SetupCompleted = true);
+            _overlay.IsHeld = false;
+            _overlay.Reveal();
+        };
+        _setup.Show();
+        _setup.Activate();
+        _ = vm.CheckAgentsAsync();
+    }
+
+    private void OpenSettings(bool offscreen = false)
     {
         if (_host is null) return;
+        if (_setup is not null) { OpenSetup(); return; }
         if (_settings is { IsVisible: true })
         {
             if (_settings.WindowState == WindowState.Minimized) _settings.WindowState = WindowState.Normal;
             _settings.Activate();
             return;
         }
-        _settings = new SettingsWindow(new SettingsViewModel(_host), firstRun);
+        _settings = new SettingsWindow(new SettingsViewModel(_host));
+        ((SettingsViewModel)_settings.DataContext!).SetupRequested += OpenSetup;
         _settings.Closed += (_, _) =>
         {
             (_settings?.DataContext as SettingsViewModel)?.Detach();
@@ -196,7 +239,6 @@ public partial class App : Application
             _settings.ShowActivated = false;
         }
         _settings.Show();
-        if (firstRun) _settings.ShowPage("chat");
     }
 
     private async void Exit()
@@ -207,6 +249,7 @@ public partial class App : Application
         Log.Info("Exiting");
         if (_tray is not null) _tray.IsVisible = false;
         _settings?.Close();
+        _setup?.Close();
         _overlay?.Close();
         try
         {

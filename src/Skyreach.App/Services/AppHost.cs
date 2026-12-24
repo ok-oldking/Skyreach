@@ -102,8 +102,8 @@ public sealed class AppHost : IAsyncDisposable
     public event Action? ConnectionChanged;
     /// <summary>Closing Skyreach now would cut off work that an agent does in a process of Skyreach.</summary>
     public bool OwnsRunningTask => Agents.OwnsRunningTask || Chat.OwnsRunningTask;
-    /// <summary>Started with --dev, or turned on in Settings.</summary>
-    public bool DeveloperMode => Settings.DeveloperMode || Environment.GetCommandLineArgs().Contains("--dev");
+    /// <summary>Started with --dev: save what each proactive check saw and answered, with its screenshot, beside the logs.</summary>
+    public bool DeveloperMode { get; internal set; } = Environment.GetCommandLineArgs().Contains("--dev");
     private bool _closing;
 
     /// <summary>The next start reopens the chat that is open when Skyreach closes.</summary>

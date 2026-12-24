@@ -41,7 +41,6 @@ public sealed partial class SettingsViewModel
             if (SelectedPet is { } shown && !SameFolder(shown.Pet.Directory, pet)) SelectedPet = Pets.FirstOrDefault(p => SameFolder(p.Pet.Directory, pet)) ?? shown;
             CaptureCursor = S.CaptureCursor;
             CheckUpdates = S.CheckUpdates;
-            DeveloperMode = S.DeveloperMode;
             if (HotkeyTalk != S.HotkeyTalk || HotkeyFreeMic != S.HotkeyFreeMic)
             {
                 (HotkeyTalk, HotkeyFreeMic) = (S.HotkeyTalk, S.HotkeyFreeMic);

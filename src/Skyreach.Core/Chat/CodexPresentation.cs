@@ -6,8 +6,10 @@ namespace Skyreach.Core.Chat;
 /// <summary>Output tools have no access to Skyreach settings, windows, or other conversations.</summary>
 public sealed class CodexPresentation(Action<ChatMessage> display, Action<string, bool>? voice,
     Action<string> progress, Action<string> notify, Action<string>? transcript = null, Action<string>? line = null,
-    Action<string, string>? proactive = null, Action? ignored = null)
+    Action<string, string>? proactive = null, Action? ignored = null, ReplyScope? scope = null)
 {
+    private readonly ReplyScope _scope = scope ?? new(freeMic: false);
+
     internal const string Instructions = """
         You are replying in the Skyreach overlay. Use the skyreach presentation tools in the user's language.
         If the current user message includes spoken audio, first call show_transcript once with just the
@@ -48,6 +50,8 @@ public sealed class CodexPresentation(Action<ChatMessage> display, Action<string
         someone else, a phone call or a TV. It can also be noise that was heard as random words or fragments with no meaning.
         When either is clear, call ignore_utterance before anything else, then end the
         turn without other tools. If it is refused, or you are unsure, answer normally.
+        Never tell the user that you ignored something. Skyreach neither shows nor reads a final message that only follows
+        ignore_utterance, so answer a message that was meant for you with speak or display_message.
         Short replies that fit the chat, and questions with a misheard word that you can still understand, are meant for you.
 
         A message can arrive while you are working. Take it into account and carry on with the task, unless it changes or
@@ -82,6 +86,8 @@ public sealed class CodexPresentation(Action<ChatMessage> display, Action<string
     public const string IgnoreTool = "ignore_utterance";
     public const string NotesTool = "update_proactive_notes";
     internal const string StatusTool = "proactive_status";
+    /// <summary>A tool of Skyreach that neither answers the user nor does anything for them.</summary>
+    internal static bool IsQuiet(string tool) => tool is IgnoreTool or "show_transcript" or "set_progress";
     public const int NotesLimit = 1200;
 
     internal static string? Text(string name, JsonElement args)
@@ -129,6 +135,7 @@ public sealed class CodexPresentation(Action<ChatMessage> display, Action<string
     internal void Accept(string callId, string tool, string text)
     {
         if (_finished || !_seen.Add(callId)) return;
+        if (!IsQuiet(tool)) _scope.Work(callId);
         switch (tool)
         {
             case "show_transcript":
@@ -141,6 +148,7 @@ public sealed class CodexPresentation(Action<ChatMessage> display, Action<string
                 proactive?.Invoke(tool, text);
                 break;
             case IgnoreTool:
+                _scope.Ignore();
                 ignored?.Invoke();
                 break;
             case "notify":
@@ -151,6 +159,7 @@ public sealed class CodexPresentation(Action<ChatMessage> display, Action<string
                 break;
             case "display_message":
                 _display = text;
+                _scope.Answer(unread: _spoken.Length == 0 ? text : "");
                 display(CodexReply.Format(new ChatMessage("assistant", text)));
                 break;
         }
@@ -168,6 +177,7 @@ public sealed class CodexPresentation(Action<ChatMessage> display, Action<string
         if (script.Length > Tools["speak"].Limit) return;
         foreach (var sentence in fresh) _phrases.Add(SpeechText.Key(sentence));
         _spoken = script;
+        _scope.Read();
         // A complete MCP phrase is a paragraph, even without terminal punctuation.
         // Keep the reader open until Finish, including during gaps between calls.
         voice?.Invoke(_spoken + "\n\n", false);
@@ -177,24 +187,29 @@ public sealed class CodexPresentation(Action<ChatMessage> display, Action<string
     /// <summary>Show an early message on screen until the answer replaces it.</summary>
     public void Preview(string markdown)
     {
-        if (_finished || _display != null || _fallback.Length > 0 || markdown.Length == 0) return;
+        if (_finished || _scope.IsQuiet || _display != null || _fallback.Length > 0 || markdown.Length == 0) return;
         display(CodexReply.Format(new ChatMessage("assistant", markdown)));
     }
 
     public void Update(string markdown)
     {
-        if (_finished || _display != null) return;
+        if (_finished || _scope.IsQuiet || _display != null) return;
         _fallback = markdown;
         display(CodexReply.Format(new ChatMessage("assistant", markdown)));
     }
 
-    public void Finish()
+    /// <param name="last">The whole reply is over, not only the answer before a message that joined it.</param>
+    public void Finish(bool last = true)
     {
         if (_finished) return;
         _finished = true;
+        if (last)
+            for (var rest = _scope.TakeUncounted(); rest > 0; rest--) ignored?.Invoke();
         // An explicit script can arrive after ordinary text. Defer inferred speech so
         // commentary and the saved Codex summary cannot be read a second time.
-        var markdown = _display ?? _fallback;
+        var markdown = _display ?? (_scope.IsQuiet ? _scope.TakeUnread() : _fallback);
+        _scope.Read();
+        if (!_scope.IsQuiet && (markdown.Length > 0 || _spoken.Length > 0)) _scope.Answer();
         if (_spoken.Length > 0)
         {
             if (markdown.Length == 0) display(new ChatMessage("assistant", _spoken));

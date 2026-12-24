@@ -40,8 +40,6 @@ public sealed class AppSettings
     public int FreeMicMinLevel { get; set; } = Voice.LevelGate.Default;
     /// <summary>What the user taught Skyreach about proactive hints, kept up to date by Codex during chats.</summary>
     public string ProactiveNotes { get; set; } = "";
-    /// <summary>Save what each proactive check saw and answered, with its screenshot, beside the logs.</summary>
-    public bool DeveloperMode { get; set; }
 
     public bool AutoHide { get; set; }
     /// <summary>While the user speaks, keep pictures of the screen that Codex can look at. Nothing is attached to messages.</summary>
@@ -93,6 +91,7 @@ public sealed class AppSettings
     /// <summary>The same for Antigravity (conversation ID).</summary>
     public string AntigravityChat { get; set; } = "";
 
+    /// <summary>The user went through the setup wizard and agreed to what Skyreach may do. Until then it opens at every start.</summary>
     public bool SetupCompleted { get; set; }
 
     public List<int> WindowGeometry { get; set; } = new();
@@ -231,6 +230,8 @@ public sealed class SettingsStore
         Settings.Normalize();
         if (source == AppPaths.LegacyConfigFile)
         {
+            // It was the setup of another program, which had fewer permissions to agree to.
+            Settings.SetupCompleted = false;
             Log.Info($"Imported settings from {source}");
             SaveNow();
         }

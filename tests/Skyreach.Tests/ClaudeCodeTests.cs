@@ -108,5 +108,64 @@ public sealed class ClaudeCodeTests : IDisposable
         Assert.Throws<ClaudeError>(() => stream.Accept(JsonSerializer.SerializeToElement(new { is_error = true })));
     }
 
+    private static JsonElement Row(object row) => JsonSerializer.SerializeToElement(row);
+
+    /// <summary>What Claude Code 2.1.354 sends when it resumes a chat that was cut off during a background command.</summary>
+    private static IEnumerable<JsonElement> NoticeFirst(string chat, string message, bool queued, bool origin, string notice = "")
+    {
+        yield return Row(new { type = "system", subtype = "task_notification", session_id = chat, status = "stopped", reason = "unfinished_at_resume" });
+        if (queued) yield return Row(new { type = "command_lifecycle", command_uuid = message, state = "queued", session_id = chat });
+        yield return Row(new { type = "system", subtype = "init", session_id = chat, model = "claude-opus-5-6", permissionMode = "bypassPermissions" });
+        yield return Row(new { type = "result", subtype = "success", session_id = chat, is_error = false, num_turns = 0, result = notice, origin = origin ? new { kind = "task-notification" } : null });
+    }
+
+    [Theory]
+    [InlineData(true, true, "")]
+    [InlineData(true, false, "")]
+    [InlineData(false, true, "")] // The notice was done before Claude Code read the message.
+    [InlineData(true, true, "The command is gone.")]
+    public void AnInterruptedChatNotesItsLostCommandBeforeItTakesTheMessage(bool queued, bool origin, string notice)
+    {
+        var (chat, message) = (Uuid(), Uuid());
+        var answer = "";
+        var stream = new ClaudeStream(chat, () => { }, text => answer = text, joins: true, message);
+        foreach (var row in NoticeFirst(chat, message, queued, origin, notice))
+        {
+            stream.Accept(row);
+            Assert.False(stream.Finished);
+        }
+        stream.Accept(Row(new { type = "command_lifecycle", command_uuid = message, state = "started", session_id = chat }));
+        stream.Accept(Row(new { type = "user", uuid = message, isReplay = true, session_id = chat }));
+        stream.Accept(Row(new { type = "assistant", session_id = chat, message = new { model = "claude-opus-5-6", content = new[] { new { type = "text", text = "Committed." } } } }));
+        stream.Accept(Row(new { type = "result", subtype = "success", session_id = chat, num_turns = 1, result = "Committed." }));
+        Assert.True(stream.Finished);
+        Assert.Equal("Committed.", answer);
+    }
+
+    [Fact]
+    public void AnEmptyResultForTheMessageItselfIsStillAFailure()
+    {
+        var (chat, message) = (Uuid(), Uuid());
+        var stream = new ClaudeStream(chat, () => { }, _ => { }, joins: true, message);
+        stream.Accept(Row(new { type = "command_lifecycle", command_uuid = message, state = "queued", session_id = chat }));
+        stream.Accept(Row(new { type = "command_lifecycle", command_uuid = message, state = "started", session_id = chat }));
+        Assert.Throws<ClaudeError>(() => stream.Accept(Row(new { type = "result", subtype = "success", session_id = chat, result = "" })));
+        // An older version tells nothing about the message.
+        stream = new ClaudeStream(chat, () => { }, _ => { }, joins: true, message);
+        stream.Accept(Row(new { type = "result", subtype = "success", session_id = chat, result = "Done." }));
+        Assert.True(stream.Finished);
+    }
+
+    [Fact]
+    public void TheLineThatClosesAnInterruptedTurnIsNoAnswer()
+    {
+        var session = Create("one", "test");
+        void Add(string type, string uuid, string parentUuid, object message) =>
+            File.AppendAllText(session.File, JsonSerializer.Serialize(new { sessionId = session.Id, uuid, parentUuid, type, message }) + "\n");
+        Add("assistant", "a", "first", new { model = "claude-opus-5-6", content = new[] { new { type = "text", text = "I run the tests." } } });
+        Add("assistant", "b", "a", new { model = "<synthetic>", stop_reason = "stop_sequence", content = new[] { new { type = "text", text = "No response requested." } } });
+        Assert.Equal(["test prompt", "I run the tests."], ClaudeSessions.History(Assert.Single(Sessions.List(default)), default).Select(m => m.Text));
+    }
+
     public void Dispose() => _root.Delete(recursive: true);
 }

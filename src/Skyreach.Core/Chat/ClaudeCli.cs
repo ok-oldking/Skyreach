@@ -284,7 +284,9 @@ internal static class ClaudeCli
         }), sends);
     }
 
-    internal const string HeardNote = "skyreach_heard", SnapshotsNote = "skyreach_snapshots";
+    internal const string HeardNote = "skyreach_heard", SnapshotsNote = "skyreach_snapshots", FreeMicNote = "skyreach_free_mic";
+    /// <summary>The history needs it to tell a question from speech that was ignored together with other speech.</summary>
+    internal static readonly string OpenMicrophone = Note(FreeMicNote, "The open microphone picked up this message.");
     internal static string Note(string name, string text) => $"<{name}>\n{text}\n</{name}>";
 
     /// <param name="id">Claude Code names this ID when it queues the message and when the turn takes it.</param>
@@ -294,6 +296,7 @@ internal static class ClaudeCli
         // Kept apart from the user's own words, and hidden again in the history: see ClaudeTranscript.
         if (request.Heard is { Length: > 0 } heard) content.Add(new { type = "text", text = Note(HeardNote, heard) });
         if (request.Snapshots is { Length: > 0 } snapshots) content.Add(new { type = "text", text = Note(SnapshotsNote, snapshots) });
+        if (request.FreeMic) content.Add(new { type = "text", text = OpenMicrophone });
         foreach (var picture in request.Pictures)
             content.Add(new { type = "image", source = new { type = "base64", media_type = "image/webp", data = picture } });
         content.Add(new { type = "text", text = request.Message });
@@ -313,8 +316,9 @@ internal static class ClaudeCli
         Action sent, Action<string> update, CancellationToken token)
     {
         var more = request.More;
-        var stream = new ClaudeStream(id, sent, update, joins: more != null);
-        await FollowAsync(info, Input(request), more, row =>
+        var message = Guid.NewGuid().ToString();
+        var stream = new ClaudeStream(id, sent, update, joins: more != null, message);
+        await FollowAsync(info, Input(request, message), more, row =>
         {
             stream.Accept(row);
             if (more != null) (more.Model, more.Refused, more.Written) = (stream.Model, stream.Refused, stream.Written);
@@ -465,9 +469,41 @@ internal sealed class ClaudeInput
     }
 }
 
-/// <param name="joins">Keep every answer when there are several, because a message was added.</param>
-internal sealed class ClaudeStream(string id, Action sent, Action<string> update, bool joins = false)
+/// <summary>
+/// Tells a turn for Skyreach's message from one that Claude Code runs before it. When a chat was cut off during a background command, a
+/// resumed one first notes that the command is gone. That is a turn of its own, usually an empty one, and the message waits behind it.
+/// </summary>
+/// <param name="message">The ID that the message was sent with, or "".</param>
+internal sealed class ClaudeTurnOrder(string message)
 {
+    private bool _queued, _begun;
+
+    /// <summary>True for the result of a turn that came before the message. The one for the message is still to come.</summary>
+    public bool IsEarlier(JsonElement row)
+    {
+        switch (row.Str("type"))
+        {
+            case "command_lifecycle" when message.Length > 0 && row.Str("command_uuid") == message:
+                if (row.Str("state") == "queued") _queued = true;
+                else if (row.Str("state") is "started" or "completed") _begun = true;
+                break;
+            case "user" when message.Length > 0 && row.Bool("isReplay") && row.Str("uuid") == message:
+                _begun = true;
+                break;
+            // Without a word about the message, only a result that names another origin is certain not to be its own.
+            case "result" when !_begun && (_queued || row.Prop("origin").Str("kind") == "task-notification"):
+                Log.Info("Claude Code ended a turn of its own before it took the message.");
+                return true;
+        }
+        return false;
+    }
+}
+
+/// <param name="joins">Keep every answer when there are several, because a message was added.</param>
+/// <param name="message">The ID that the message was sent with, or "".</param>
+internal sealed class ClaudeStream(string id, Action sent, Action<string> update, bool joins = false, string message = "")
+{
+    private readonly ClaudeTurnOrder _order = new(message);
     private string _answers = "";
     private readonly StringBuilder _text = new();
     private bool _sent;
@@ -483,6 +519,11 @@ internal sealed class ClaudeStream(string id, Action sent, Action<string> update
     {
         if (row.Str("session_id") is { Length: > 0 } session && session != id)
             throw new ClaudeError("The chat changed. Check the conversation before retrying.");
+        if (_order.IsEarlier(row))
+        {
+            _text.Clear();
+            return;
+        }
         if (row.Bool("is_error") || row.Str("error").Length > 0)
             throw new ClaudeError(row.Str("error") == "authentication_failed" ? ClaudeCli.SignedOut : ClaudeCli.Failed);
         if (!_sent && row.Str("session_id") == id)

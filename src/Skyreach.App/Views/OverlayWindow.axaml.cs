@@ -216,8 +216,12 @@ public partial class OverlayWindow : Window
         base.Hide();
     }
 
+    /// <summary>Stays hidden, because the first setup is not done.</summary>
+    public bool IsHeld { get; set; }
+
     public void Reveal()
     {
+        if (IsHeld) return;
         // A reply that ends while Skyreach quits still reports its result.
         if (_closed) return;
         _autoHideTimer.Stop();

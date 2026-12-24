@@ -148,6 +148,30 @@ public sealed class ClaudeCodeCheck(ITestOutputHelper output) : IDisposable
     }
 
     [SkippableFact]
+    public async Task GoesOnWithAChatThatWasCutOffDuringABackgroundCommand()
+    {
+        Skip.IfNot(Enabled);
+        var (exe, id, run) = (ClaudeCli.Find()!, Guid.NewGuid().ToString(), new ModelRun((await SmallAsync()).Model, "", "", "", []));
+        using (var cut = CancellationTokenSource.CreateLinkedTokenSource(_timeout.Token))
+        {
+            var calls = 0;
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => ClaudeCli.FollowAsync(ClaudeCli.WorkCommand(exe, _root.FullName, id, "Synthetic check", run),
+                ClaudeCli.Input(new("", "First run the shell command that waits 40 seconds with run_in_background. Then, in a separate call, run one that waits 30 seconds in the foreground.", [])),
+                new ClaudeInput(), row =>
+                {
+                    if (row.Str("type") == "assistant") calls += row.Prop("message").Items("content").Count(p => p.Str("type") == "tool_use");
+                    if (calls >= 2) cut.CancelAfter(1500);
+                    return false;
+                }, cut.Token));
+        }
+        var answer = "";
+        await ClaudeCli.RunAsync(ClaudeCli.WorkCommand(exe, _root.FullName, id, null, run), new("", "Only say the word APRICOT. Run nothing.", []) { More = new() }, id,
+            () => { }, text => answer = text, _timeout.Token);
+        output.WriteLine(answer);
+        Assert.Contains("APRICOT", answer);
+    }
+
+    [SkippableFact]
     public async Task LooksAtAWindowInTime()
     {
         Skip.IfNot(Enabled);

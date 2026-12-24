@@ -99,6 +99,10 @@ internal sealed class AntigravityStore(string root, string data)
     /// <summary>The number of the last step, or -1.</summary>
     public long LastStep(string id) => SystemSqlite.Query(Conversation(id), "select coalesce(max(idx), -1) from steps", row => row.Number(0))[0];
 
+    /// <summary>The number of the last step if an error ended the work there, otherwise null.</summary>
+    public long? Failed(string id) => SystemSqlite.Query(Conversation(id), "select idx, step_type from steps order by idx desc limit 1",
+        row => row.Number(1) == Failure ? row.Number(0) : (long?)null).FirstOrDefault();
+
     private sealed record Step(long Index, long Type, long State, string Text);
 
     private static List<Step> Steps(string path, long after) => SystemSqlite.Query(path,
@@ -144,7 +148,7 @@ internal sealed class AntigravityStore(string root, string data)
             row => row.Number(0) == UserInput ? new ChatMessage("user", Text(row.Bytes(1), 19, 2)) : new ChatMessage("assistant", Text(row.Bytes(1), 20, 1)));
         rows.Reverse();
         var messages = new List<ChatMessage>();
-        foreach (var message in rows.Where(m => m.Text.Length > 0))
+        foreach (var message in rows.Where(m => m.Text.Length > 0 && !AntigravityQueue.IsWake(m.Text)))
         {
             // Only the last text of a turn is its answer.
             if (!message.IsUser && messages.LastOrDefault() is { IsUser: false }) messages.RemoveAt(messages.Count - 1);

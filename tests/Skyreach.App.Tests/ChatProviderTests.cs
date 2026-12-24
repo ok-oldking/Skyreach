@@ -43,6 +43,7 @@ public partial class CompanionOverlayTests
         }
         public void Answer(string text) => ResponseChanged?.Invoke("", text);
         public void Stop() => ResponseFinished?.Invoke(false, "Stopped");
+        public void End() => ResponseFinished?.Invoke(true, "");
         public void Refuse() => SendFinished?.Invoke(false, Sent[^1].Text, "Busy");
         public void Finish()
         {
@@ -280,6 +281,27 @@ public partial class CompanionOverlayTests
                 Assert.False(vm.PromptIsReport);
             }
             finally { window.Close(); }
+        }, provider: Fake(chat));
+    }
+
+    [Fact]
+    public Task SeveralIgnoredMessagesInOneReplyAllLeaveTheScreen()
+    {
+        var chat = new SkilledChat();
+        return Run(async (_, vm, _) =>
+        {
+            await vm.SendKeepingDraftAsync("One", freeMic: true);
+            // A comment that was on the screen before the call.
+            chat.Answer("Raid chat.");
+            await Until(() => vm.ReplyText.Length > 0);
+            foreach (var text in new[] { "Two", "Three" }) await vm.SendKeepingDraftAsync(text, freeMic: true);
+            Assert.Equal("Three", vm.Prompt);
+            for (var i = 0; i < 3; i++) chat.Ignore();
+            await Until(() => vm.Prompt.Length == 0);
+            chat.End();
+            await Until(() => !vm.IsReplyPending);
+            Assert.Equal(("", "", 0), (vm.Prompt, vm.ReplyText, vm.History.Count));
+            Assert.False(vm.HasConversation);
         }, provider: Fake(chat));
     }
 

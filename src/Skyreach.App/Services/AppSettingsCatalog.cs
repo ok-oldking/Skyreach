@@ -136,7 +136,6 @@ internal sealed class AppSettingsCatalog
             Number("pet_idle_seconds", AppTools.General, "How long the pet moves with pet_idle_mode timed.", nameof(AppSettings.PetIdleSeconds), 1, 3600, s => s.PetIdleSeconds, (s, v) => s.PetIdleSeconds = v),
             Switch("capture_cursor", AppTools.General, "Show the mouse pointer in screenshots.", nameof(AppSettings.CaptureCursor), s => s.CaptureCursor, (s, v) => s.CaptureCursor = v),
             Switch("check_updates", AppTools.General, "Look for a newer Skyreach when the settings window opens.", nameof(AppSettings.CheckUpdates), s => s.CheckUpdates, (s, v) => s.CheckUpdates = v),
-            Switch("developer_mode", AppTools.General, "Save what each check of a watched window saw and answered, with its screenshot, beside the logs.", nameof(AppSettings.DeveloperMode), s => s.DeveloperMode, (s, v) => s.DeveloperMode = v),
 
             // Shortcuts
             Hotkey(HotkeyTalk, "Hold to talk, release to send.", "Hold to talk", nameof(AppSettings.HotkeyTalk), s => s.HotkeyTalk, (s, v) => s.HotkeyTalk = v),

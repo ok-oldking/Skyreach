@@ -97,6 +97,9 @@ public sealed class LocalDictation
         _recognizer = recognizer;
     }
 
+    /// <summary>How loud the recording is right now, in dB, or NaN while nothing is recorded.</summary>
+    public double Level { get { lock (_gate) return _active?.Recording.Level ?? double.NaN; } }
+
     public event Action<bool, string>? Started;            // success, message
     public event Action<DictationResult>? Finished;
 

@@ -50,12 +50,15 @@ public sealed class PetChoice(PetInfo pet)
 public sealed partial class SettingsViewModel : ObservableObject
 {
     private readonly AppHost _host;
+    private readonly bool _forSetup;
     private readonly DispatcherTimer _applyTimer;
     private bool _loading;
 
-    public SettingsViewModel(AppHost host)
+    /// <param name="forSetup">The setup wizard shows a part of it, and does not look for updates.</param>
+    public SettingsViewModel(AppHost host, bool forSetup = false)
     {
         _host = host;
+        _forSetup = forSetup;
         CodexVoices = new(new CodexAccountVoices().LoadAsync,
             host.Platform.Audio.PlayPreviewAsync);
         _chatModel = OwnModel();
@@ -93,6 +96,9 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         _chatPageOpen = open;
         ChatModel.SetActive(open);
+    }
+    public void SetTasksPageOpen(bool open)
+    {
         foreach (var picker in TaskModels) picker.SetActive(open);
     }
     private void SaveModel(Action<AppSettings> change)
@@ -162,6 +168,16 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private bool _isDownloadingKokoro;
     [ObservableProperty] private double _kokoroDownloadPercent;
     private bool _testingVoice;
+    /// <summary>The test of the voice in use was played to its end.</summary>
+    [ObservableProperty] private bool _voicePlayed;
+    /// <summary>End a test that is still playing.</summary>
+    public void StopVoiceTest()
+    {
+        if (!_testingVoice) return;
+        _testingVoice = false;
+        _host.Voice.Reset();
+        RefreshVoiceStatus();
+    }
     [ObservableProperty] private string _audioCppFolder = "";
     [ObservableProperty] private AudioCppModel? _voiceModel;
     [ObservableProperty] private Choice? _gpu;
@@ -194,7 +210,6 @@ public sealed partial class SettingsViewModel : ObservableObject
             HotkeyError = T("“{0}” and “{1}” use the same key. Change one of them.", T("Hold to talk"), T("Free mic"));
         FreeMicHeadphones = S.FreeMicHeadphones;
         FreeMicMinLevel = S.FreeMicMinLevel;
-        DeveloperMode = S.DeveloperMode;
         IsElevated = _host.Platform.Desktop.IsElevated;
         ChatAgent = ChatAgents.FirstOrDefault(a => a.Value == _host.Provider.Id);
         LoadPrompt();
@@ -277,7 +292,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         SpeechSource = SpeechSources.First(c => c.Value == _host.SpeechDownloadSource);
     }
 
-    private static string DownloadStatus(string model, SpeechDownloadProgress progress)
+    internal static string DownloadText(string model, SpeechDownloadProgress progress)
     {
         var source = SpeechModelSource.All.First(s => s.Key == progress.Source);
         return T("Downloading {0} from {1}: {2:F0} of {3:F0} MiB", model, T(source.Label),
@@ -295,7 +310,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         if (download.IsRunning && download.Progress is { } progress)
         {
             SpeechDownloadPercent = progress.Fraction * 100;
-            SpeechModelStatus = DownloadStatus(SpeechModels.Get(download.ModelKey!).Label, progress);
+            SpeechModelStatus = DownloadText(SpeechModels.Get(download.ModelKey!).Label, progress);
         }
         else if (download.ModelKey == model.Key && download.Error.Length > 0)
         {
@@ -335,6 +350,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         Updates.Changed -= ShowUpdates;
         CodexVoices.SetActive(false);
         SetChatPageOpen(false);
+        SetTasksPageOpen(false);
         _host.ChatModelChanged -= ShowChatModel;
         _host.ChatChanged -= OnChatChanged;
         SetRecordingPageOpen(false);
@@ -364,7 +380,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             if (IsDownloadingKokoro && download.Progress is { } progress)
             {
                 KokoroDownloadPercent = progress.Fraction * 100;
-                VoiceStatus = DownloadStatus(KokoroSpeech.Model.Label, progress);
+                VoiceStatus = DownloadText(KokoroSpeech.Model.Label, progress);
             }
             else VoiceStatus = KokoroInstalled ? T("Ready · {0} backend", "CPU")
                 : download.Error.Length > 0 ? UserErrors.Explain(download.Error) : T("Download Kokoro once to read replies offline.");
@@ -508,8 +524,6 @@ public sealed partial class SettingsViewModel : ObservableObject
         MicLevelPasses = !MicLevelUnknown && level >= FreeMicMinLevel;
     }
 
-    [ObservableProperty] private bool _developerMode;
-    partial void OnDeveloperModeChanged(bool value) => Save(s => s.DeveloperMode = value);
     partial void OnCaptureCursorChanged(bool value) => Save(s => s.CaptureCursor = value);
     partial void OnSpeechModelChanged(Choice? value)
     {
@@ -541,7 +555,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     private void SelectReader(string backend)
     {
         if (_loading || backend == _host.PlayingBackend) return;
-        _testingVoice = false;
+        _testingVoice = VoicePlayed = false;
         Save(s => s.PlayingBackend = backend);
         _host.ApplyVoiceSettings();
         ShowReader();
@@ -560,7 +574,12 @@ public sealed partial class SettingsViewModel : ObservableObject
         RefreshVoiceStatus();
     }
 
-    partial void OnWindowsVoiceChanged(Choice? value) { if (value is not null) Save(s => s.WindowsVoiceId = value.Value); }
+    partial void OnWindowsVoiceChanged(Choice? value)
+    {
+        if (value is null) return;
+        VoicePlayed = false;
+        Save(s => s.WindowsVoiceId = value.Value);
+    }
     private void LoadKokoroSpeakers()
     {
         KokoroSpeakers = KokoroSpeaker.All.Select(speaker =>
@@ -575,7 +594,9 @@ public sealed partial class SettingsViewModel : ObservableObject
     partial void OnKokoroSpeakerIndexChanged(int value)
     {
         // Replacing the translated labels briefly clears the ComboBox selection.
-        if (value >= 0 && value != S.KokoroSpeaker) Save(s => s.KokoroSpeaker = value);
+        if (value < 0 || value == S.KokoroSpeaker) return;
+        VoicePlayed = false;
+        Save(s => s.KokoroSpeaker = value);
     }
 
     private void OnKokoroDownloadChanged() => Dispatcher.UIThread.Post(() =>
@@ -595,7 +616,12 @@ public sealed partial class SettingsViewModel : ObservableObject
         LoadVoiceModels();
         RefreshVoiceStatus();
     }
-    partial void OnVoiceModelChanged(AudioCppModel? value) { if (value is not null) Save(s => s.AudiocppModelPath = value.Path); }
+    partial void OnVoiceModelChanged(AudioCppModel? value)
+    {
+        if (value is null) return;
+        VoicePlayed = false;
+        Save(s => s.AudiocppModelPath = value.Path);
+    }
     partial void OnGpuChanged(Choice? value) { if (value is not null && int.TryParse(value.Value, out var index)) Save(s => s.AudiocppGpuIndex = index); }
     partial void OnReferenceAudioChanged(string value) => Save(s => s.AudiocppRefAudioPath = value);
     partial void OnReferenceTextChanged(string value) => Save(s => s.AudiocppPromptText = value);
@@ -625,6 +651,9 @@ public sealed partial class SettingsViewModel : ObservableObject
     });
 
     [RelayCommand] private void Reconnect() { _host.ApplySettings(); _host.Chat.RequestReconnect(); }
+    /// <summary>The user wants to go through the setup wizard again.</summary>
+    public event Action? SetupRequested;
+    [RelayCommand] private void OpenSetup() => SetupRequested?.Invoke();
     [RelayCommand] private void OpenConfigFolder() => _host.Platform.Desktop.OpenFolder(AppPaths.ConfigDirectory);
     [RelayCommand] private void OpenLogFolder() => _host.Platform.Desktop.OpenFolder(AppPaths.LogDirectory);
 
@@ -676,6 +705,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         if (!_host.UsesLocalVoice) { RefreshVoiceStatus(); return; }
         VoiceStatus = UseAudioCpp ? T("Loading the voice model… the first time can take a minute.") : "";
         _host.Voice.Reset();
+        VoicePlayed = false;
         _testingVoice = true;
         const string sample = "Hello! This is how Skyreach will read replies to you.";
         var preview = UseWindowsVoice ? _host.WindowsVoice?.Language.Split('-')[0] switch
@@ -691,6 +721,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         if (!_testingVoice) return;
         _testingVoice = false;
+        VoicePlayed = success;
         if (success) RefreshVoiceStatus();
         else VoiceStatus = UserErrors.Explain(message);
     });

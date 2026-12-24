@@ -3,7 +3,7 @@ using System.Text.Json;
 
 namespace Skyreach.Core.Diagnostics;
 
-/// <summary>Developer mode: one screenshot and one JSON file per proactive check. Files stay on this computer.</summary>
+/// <summary>With --dev: one screenshot and one JSON file per proactive check. Files stay on this computer.</summary>
 public static class ProactiveTrace
 {
     public const int KeepChecks = 100;
