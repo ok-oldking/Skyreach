@@ -81,11 +81,10 @@ public sealed class CliProcessTests : IDisposable
         }
         using var process = CliProcess.Start(PowerShell("""
             $child = Start-Process ping -ArgumentList '-n','60','127.0.0.1' -PassThru -WindowStyle Hidden
-            $file = New-Item made.txt
-            $owner = (Get-Acl $file).Owner
+            [IO.File]::WriteAllText((Join-Path (Get-Location).Path 'made.txt'), 'ok')
             $admin = (New-Object Security.Principal.WindowsPrincipal ([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole('Administrators')
             $write = try { [IO.File]::WriteAllText("$env:windir\skyreach-probe.txt", ''); 'yes' } catch { 'no' }
-            [Console]::Out.WriteLine("$($child.Id)|$admin|$write|$owner")
+            [Console]::Out.WriteLine("$($child.Id)|$admin|$write")
             Start-Sleep 60
             """));
         try
@@ -94,7 +93,13 @@ public sealed class CliProcessTests : IDisposable
             using var own = Process.GetProcessById(process.Id);
             using var child = Process.GetProcessById(int.Parse(told[0]));
             Assert.Equal(["False", "no"], told[1..3]);
-            Assert.EndsWith("\\" + Environment.UserName, told[3], StringComparison.OrdinalIgnoreCase);
+            var made = Path.Combine(_folder.FullName, "made.txt");
+            Assert.True(File.Exists(made));
+            if (OperatingSystem.IsWindows())
+            {
+                var owner = new FileInfo(made).GetAccessControl().GetOwner(typeof(NTAccount))?.Value ?? "";
+                Assert.EndsWith("\\" + Environment.UserName, owner, StringComparison.OrdinalIgnoreCase);
+            }
             Assert.True(CliProcess.HasNormalRights(own.Handle));
             Assert.True(CliProcess.HasNormalRights(child.Handle));
             Assert.Equal(Environment.IsPrivilegedProcess, !CliProcess.HasNormalRights(Process.GetCurrentProcess().Handle));

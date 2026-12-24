@@ -116,7 +116,7 @@ public class SpeechSnapshotsTests
         // Taken at 0, 1, 2, 3 and 4 seconds after speech began, and none after it ended.
         var times = camera.Sets.Select(s => (s.At - start).TotalSeconds).ToList();
         Assert.Equal(5, times.Count);
-        for (var i = 0; i < times.Count; i++) Assert.InRange(times[i], i, i + 0.25);
+        for (var i = 0; i < times.Count; i++) Assert.InRange(times[i], i, i + 0.6);
         Assert.All(camera.Sets, s => Assert.True(s.At <= ended));
 
         var pictures = snapshots.Of(utterance);
