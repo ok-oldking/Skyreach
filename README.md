@@ -775,3 +775,7 @@ and `AudioCppInstallation` already looks for `audiocpp_server` without `.exe`.
 - HDR tone mapping of screenshots (the Python app used Desktop Duplication on HDR monitors).
   GDI capture clips HDR highlights.
 - Pet downloads from the web; add pets by copying them into the pets folder instead.
+
+## License
+
+LiveAI is licensed under the [GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0).
