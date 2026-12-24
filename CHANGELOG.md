@@ -3,6 +3,11 @@
 The in-app updater shows the sections below for every version newer than the one installed, so each
 release needs a `## vX.Y.Z` heading here before it is tagged.
 
+## Unreleased
+
+- The download is about 23% smaller. The bundled pets are saved with high-quality compression, and Skyreach carries only the parts of the Windows API library that it uses.
+  Pets that you add yourself can still be PNG, GIF, JPEG or WebP files.
+
 ## v0.2.1
 
 - A setup wizard welcomes you on the first start. You choose Codex, Claude Code or Antigravity and see whether each one is ready, decide what Skyreach may do, choose and test the voice that reads replies,

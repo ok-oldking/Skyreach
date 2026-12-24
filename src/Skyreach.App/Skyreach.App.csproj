@@ -31,4 +31,5 @@
     </PackageReference>
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
   </ItemGroup>
+  <Import Project="TrimWindowsApis.targets" />
 </Project>

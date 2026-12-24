@@ -19,4 +19,7 @@
   <ItemGroup>
     <Using Include="Xunit" />
   </ItemGroup>
+  <ItemGroup>
+    <None Include="pet-sheets/**" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

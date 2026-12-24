@@ -1,0 +1,55 @@
+<Project>
+  <!--
+    Microsoft.Windows.SDK.NET.dll projects every Windows API, 25 MB or 55 MB precompiled, and Skyreach uses a few voice and media classes of it.
+    A release publish (self-contained and ReadyToRun) runs the IL linker for this one file, before it is precompiled.
+
+    Do not use PublishTrimmed for this: it also turns off features of the whole app, such as reflection in System.Text.Json, and trims the
+    framework. Here the linker only reads the other assemblies. Its copies of them are not used.
+  -->
+  <PropertyGroup>
+    <TrimWindowsApis Condition="'$(TrimWindowsApis)' == '' And '$(SelfContained)' == 'true' And '$(PublishReadyToRun)' == 'true'">true</TrimWindowsApis>
+    <!-- The SDK then provides the linker of its own version. -->
+    <_RequiresILLinkPack Condition="'$(TrimWindowsApis)' == 'true'">true</_RequiresILLinkPack>
+  </PropertyGroup>
+
+  <Target Name="FindWindowsApis" DependsOnTargets="ComputeResolvedFilesToPublishList;_ComputeAssembliesToPostprocessOnPublish">
+    <PropertyGroup>
+      <_WindowsApisFolder>$(IntermediateOutputPath)windows-apis\</_WindowsApisFolder>
+      <_TrimmedWindowsApis>$(_WindowsApisFolder)Microsoft.Windows.SDK.NET.dll</_TrimmedWindowsApis>
+    </PropertyGroup>
+    <ItemGroup>
+      <_AssemblyToRead Include="@(ResolvedFileToPublish->WithMetadataValue('PostprocessAssembly', 'true'))" />
+      <_WindowsApis Include="@(_AssemblyToRead)" Condition="'%(Filename)' == 'Microsoft.Windows.SDK.NET'" />
+      <!-- Everything that is not from .NET itself can use Windows APIs, so what it uses stays. -->
+      <_WindowsApisUser Include="@(_AssemblyToRead)" Condition="!$([System.String]::Copy('%(_AssemblyToRead.NuGetPackageId)').StartsWith('Microsoft.NETCore.App.Runtime.')) And !$([System.String]::Copy('%(_AssemblyToRead.NuGetPackageId)').StartsWith('Microsoft.AspNetCore.App.Runtime.')) And '%(Filename)' != 'Microsoft.Windows.SDK.NET'" />
+    </ItemGroup>
+    <Error Condition="'@(_WindowsApis->Count())' != '1'" Text="Expected one Microsoft.Windows.SDK.NET.dll to trim, found @(_WindowsApis->Count())." />
+    <Error Condition="'$(ILLinkTasksAssembly)' == ''" Text="The .NET SDK did not provide the IL linker, which trims Microsoft.Windows.SDK.NET.dll." />
+  </Target>
+
+  <Target Name="LinkWindowsApis" DependsOnTargets="FindWindowsApis" Inputs="$(MSBuildAllProjects);@(_AssemblyToRead)" Outputs="$(_TrimmedWindowsApis)">
+    <PropertyGroup>
+      <_LinkerArguments>$(IntermediateOutputPath)windows-apis.rsp</_LinkerArguments>
+      <_DotNetHost>$(DOTNET_HOST_PATH)</_DotNetHost>
+      <_DotNetHost Condition="'$(_DotNetHost)' == ''">dotnet</_DotNetHost>
+    </PropertyGroup>
+    <ItemGroup>
+      <_LinkerArgument Include="@(_AssemblyToRead->'-reference &quot;%(FullPath)&quot;')" />
+      <_LinkerArgument Include="@(_WindowsApisUser->'-a &quot;%(FullPath)&quot; all')" />
+      <_LinkerArgument Include="--trim-mode copy;--action copy;--action link Microsoft.Windows.SDK.NET;--notrimwarn" />
+      <_LinkerArgument Include="-out &quot;$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)\$(_WindowsApisFolder)'))/&quot;" />
+    </ItemGroup>
+    <RemoveDir Directories="$(_WindowsApisFolder)" />
+    <WriteLinesToFile File="$(_LinkerArguments)" Lines="@(_LinkerArgument)" Overwrite="true" />
+    <Exec Command="&quot;$(_DotNetHost)&quot; &quot;$([System.IO.Path]::GetDirectoryName('$(ILLinkTasksAssembly)'))\illink.dll&quot; &quot;@$(_LinkerArguments)&quot;" />
+    <Error Condition="!Exists('$(_TrimmedWindowsApis)')" Text="The IL linker wrote no $(_TrimmedWindowsApis)." />
+  </Target>
+
+  <Target Name="TrimWindowsApis" AfterTargets="ComputeResolvedFilesToPublishList" DependsOnTargets="LinkWindowsApis" Condition="'$(TrimWindowsApis)' == 'true'">
+    <ItemGroup>
+      <_WindowsApisToPublish Include="@(_WindowsApis->'$(_TrimmedWindowsApis)')" />
+      <ResolvedFileToPublish Remove="@(_WindowsApis)" />
+      <ResolvedFileToPublish Include="@(_WindowsApisToPublish)" />
+    </ItemGroup>
+  </Target>
+</Project>

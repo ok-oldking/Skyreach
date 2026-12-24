@@ -694,6 +694,10 @@ unless you pass `-SkipSetup`.
 | `Skyreach-v<ver>-files.json` | Every file of this version with its hash |
 | `SHA256SUMS.txt` | Hashes of the files above |
 
+A release publish trims `Microsoft.Windows.SDK.NET.dll` to the Windows APIs that Skyreach uses, from 55 MB to under 1 MB
+(`src/Skyreach.App/TrimWindowsApis.targets`). Nothing else is trimmed. When you use more Windows APIs, try them in a build of `build-release.ps1`,
+because a debug build and the daily copy have the whole file. `-p:TrimWindowsApis=false` turns this off.
+
 There is no separate update package, and a release is built without looking at the one before it.
 
 Add a `## vX.Y.Z` section to `CHANGELOG.md` and push the matching tag: `.github/workflows/build.yml`
@@ -792,7 +796,8 @@ and `AudioCppInstallation` already looks for `audiocpp_server` without `.exe`.
 
 - HDR tone mapping of screenshots (the Python app used Desktop Duplication on HDR monitors).
   GDI capture clips HDR highlights.
-- Pet downloads from the web; add pets by copying them into the pets folder instead.
+- Pet downloads from the web; add pets by copying them into the pets folder instead. `spritesheetPath` in `pet.json` can name a WebP, PNG,
+  GIF or JPEG sheet. Of an animated file, only the first picture is used, because the frames come from their places on the sheet.
 
 ## License
 
