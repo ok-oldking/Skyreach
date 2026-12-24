@@ -3,15 +3,25 @@
 The in-app updater shows the sections below for every version newer than the one installed, so each
 release needs a `## vX.Y.Z` heading here before it is tagged.
 
-## Unreleased
+## v0.2.1
 
+- A setup wizard welcomes you on the first start. You choose Codex, Claude Code or Antigravity and see whether each one is ready, decide what Skyreach may do, choose and test the voice that reads replies,
+  check your microphone and ask your first question aloud: just speak with free mic, or hold your talk key. Moving bars show that you are heard. The agent answers in the overlay. No agent, shortcut or microphone starts before you agree.
+  **Settings → General → Run setup again** opens it at any time.
 - Ask Skyreach's own chat to change Skyreach itself: its settings, shortcuts, speech models and voices, chats, updates, and restarting or quitting. The chat
   asks you first about what matters, such as turning PC control on, a new shortcut, a download or quitting. You answer in the chat, and no window opens.
 - The **Advanced: app controls (MCP)** panel with its approval buttons is gone, because the chat no longer needs it. Its menu entry is now **Watching notes**.
 - The audio.cpp server now starts with your normal rights when Skyreach runs as administrator. If it fails to start, the message names the reason more reliably.
 - A restart from Skyreach keeps the options that Skyreach was started with, such as another settings folder.
 - Free mic now sends the pictures, files and texts you pasted along with what you say. They return to the message box if the message could not be sent or was ignored.
+- When free mic picks up several things that were not meant for Skyreach during one reply, a closing remark such as “Ignored background talk” is no longer shown or read aloud.
 - The card that tells how a task ended looks like an entry of the task list, and a click anywhere on it opens the result.
+- An interrupted Claude Code task can be continued again when it was cut off during a background command. Before, it failed at once.
+- What you say while Antigravity works is no longer left waiting when an error ends its work. Skyreach has it go on with your message.
+- The settings window has a title bar in Skyreach's own style, and its pages are in a new order: what you change most comes first. Work in other chats
+  and its models moved from **Chat** to a page of their own, **Other chats**. On **Recording**, the microphone and free mic come first.
+- **Developer mode** is gone from the settings, together with the **Advanced** page. Start Skyreach with `--dev` to save what each check of a watched window saw.
+- Skyreach has a new icon.
 
 ## v0.2.0
 
