@@ -58,9 +58,9 @@ public sealed partial class OverlayViewModel
     {
         var item = Tasks.FirstOrDefault(t => t.Id == report.Id) ?? new TaskItem(report.Id)
         {
-            Summary = report.Title, IsDone = report.IsDone, HasFailed = report.HasFailed,
+            AppName = report.App, Summary = report.Title, IsDone = report.IsDone, HasFailed = report.HasFailed,
             State = string.Join(" · ", new[] { report.IsDone ? T("Done") : report.IsStopped ? T("Stopped") : T("Failed"), report.App, report.Project }.Where(p => p.Length > 0)),
-            Detail = report.Problem.Length > 0 ? UserErrors.Explain(report.Problem) : ""
+            Detail = report.Problem.Length > 0 ? UserErrors.Explain(report.Problem, report.App) : ""
         };
         ClosePanels();
         _reported = new(report.Request, report.Cut ? report.Result + "\n\n…" : report.Result, true, report.IsDone && report.Result.Length > 0);
@@ -94,7 +94,7 @@ public sealed partial class OverlayViewModel
             TaskEarlier = _earlier.Select((attempt, i) =>
             {
                 var (_, text, html) = attempt.Formatted();
-                return new EarlierAttempt(_earlier.Count == 1 ? T("Before the interruption") : T("Before interruption {0}", i + 1), attempt.Request, UserErrors.Explain(attempt.Problem),
+                return new EarlierAttempt(_earlier.Count == 1 ? T("Before the interruption") : T("Before interruption {0}", i + 1), attempt.Request, UserErrors.Explain(attempt.Problem, task.AppName),
                     text.Length > 0 ? T("Progress before it ended") : T("It ended without writing anything."), text, html);
             }).ToList();
         }

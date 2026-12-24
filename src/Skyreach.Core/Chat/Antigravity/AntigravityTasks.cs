@@ -288,7 +288,7 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityStore 
                     waiting.Cancel();
                     if (first == stranded)
                     {
-                        if (await stranded is { } failure && !WakeUp(newest, failure)) return new(true, AntigravityBackend.Failed, Answer());
+                        if (await stranded is { } failure && !WakeUp(newest, failure)) return new(true, TakeLimit() ?? AntigravityBackend.Failed, Answer());
                         continue;
                     }
                     if (first == giveUp)
@@ -316,13 +316,15 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityStore 
                     if (!joined && TokenUse.OfAntigravity(ended.Prop("usage")) is { } use) _counted = _agents ? use with { AtLeast = true } : use;
                     Begin();
                 }
+                // A model that really answered has used tokens.
+                var limit = ended.Prop("usage").ValueKind == JsonValueKind.Object ? null : TakeLimit();
                 var answer = Answer();
                 var problem = ended.Str("stopReason") switch
                 {
                     "cancelled" => "Stopped",
                     "refusal" => "Antigravity refused to go on with this task.",
                     "max_tokens" or "max_turn_requests" => "Antigravity stopped, because the task reached a limit.",
-                    _ => answer.Length == 0 ? NoAnswer : null
+                    _ => limit ?? (answer.Length == 0 ? NoAnswer : null)
                 };
                 lock (_gate) return new(true, problem, answer + RefusedNote(_refused));
             }
@@ -395,6 +397,17 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityStore 
         public string Written
         {
             get { lock (_gate) return _texts.Count == 0 ? _seen : string.Join("\n\n", _texts.Select(t => t.Text.Trim()).Where(t => t.Length > 0)); }
+        }
+
+        /// <summary>What Antigravity wrote last, if that is only that a limit is used up. It is no part of the answer.</summary>
+        private string? TakeLimit()
+        {
+            lock (_gate)
+            {
+                if (_texts.Count == 0 || AntigravityTurn.Limit(_texts[^1].Text) is not { } limit) return null;
+                _texts.RemoveAt(_texts.Count - 1);
+                return limit;
+            }
         }
 
         private string Answer()

@@ -33,7 +33,7 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
     /// <summary>How the turn ended, or null while it goes on.</summary>
     private static RelayResult? Outcome(ClaudeFollower.Progress now, ClaudeLive? live) =>
         now.Interrupted ? new(true, "Stopped", now.Answer, now.Message)
-        : now.Ended && (now.Over || live is null or { Idle: true }) ? new(true, now.Failed ? ClaudeCli.Failed : null, now.Answer, now.Message) : null;
+        : now.Ended && (now.Over || live is null or { Idle: true }) ? new(true, now.Failed ? now.Limit ?? ClaudeCli.Failed : null, now.Answer, now.Message) : null;
 
     /// <summary>Hand a message to an open chat. Returns what went wrong, or null.</summary>
     internal delegate Task<string?> Deliver(string exe, string pipe, string message, Func<bool> arrived, CancellationToken token);
@@ -390,8 +390,9 @@ internal sealed class ClaudeFollower
     /// <param name="Arrived">The chat has the message, though it may still wait there.</param>
     /// <param name="Over">The next turn has started, so this one changes no more.</param>
     /// <param name="Taken">A turn has the message.</param>
+    /// <param name="Limit">What Claude Code said when it failed because a limit is used up.</param>
     internal sealed record Progress(bool Arrived, bool Ended, bool Failed, bool Interrupted, string Answer, string Message,
-        bool Over = false, string Place = "", string Sent = "", bool Taken = false);
+        bool Over = false, string Place = "", string Sent = "", bool Taken = false, string? Limit = null);
     private static readonly Progress Nothing = new(false, false, false, false, "", "");
     private readonly Lock _gate = new();
     private readonly LineReader _file;
@@ -457,6 +458,7 @@ internal sealed class ClaudeFollower
             _now = _now with
             {
                 Answer = text.Length > 0 ? text : _now.Answer, Failed = row.Bool("isApiErrorMessage"),
+                Limit = row.Bool("isApiErrorMessage") ? ClaudeCli.LimitIn(row) : null,
                 Ended = reason is "end_turn" or "stop_sequence" or "max_tokens" or "refusal" || row.Bool("isApiErrorMessage")
             };
         }

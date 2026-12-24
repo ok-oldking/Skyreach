@@ -454,6 +454,24 @@ public sealed class AntigravityTests : IDisposable
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AUsedUpLimitIsNoResult(bool answered)
+    {
+        await using var tasks = Tasks();
+        await Call(tasks, "send_task", new { chat = ChatId, message = "Fix it" });
+        var agent = await AgentAsync();
+        agent.Says("1", "\n⚠ RESOURCE_EXHAUSTED (code 429): Your quota resets at 3pm.\n");
+        // A model that writes about such an error has used tokens.
+        if (answered) agent.End();
+        else agent.End(usage: null!);
+        var report = AgentReport.Task((await ReportAsync(tasks)).Text)!;
+        Assert.Equal((answered ? "completed" : "failed", "Antigravity"), (report.State, report.App));
+        Assert.Equal(answered ? "" : "RESOURCE_EXHAUSTED (code 429): Your quota resets at 3pm.", report.Problem);
+        Assert.Equal(answered, report.Result.Contains("quota"));
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task AMessageThatAnErrorLeftBehindIsStillAnswered(bool recovers)

@@ -562,6 +562,43 @@ public sealed class ClaudeTasksTests : IDisposable
         Assert.Equal("Fixed it.", tasks.Read(id)!.Text);
     }
 
+    [Theory]
+    [InlineData("You've hit your 5-hour limit · resets 3pm", "You've hit your 5-hour limit · resets 3pm")]
+    [InlineData("Something new", "Claude Code usage limit. Something new")]
+    public void ATaskThatSkyreachRunsTellsThatTheLimitIsUsedUp(string text, string expected)
+    {
+        var stream = new ClaudeStream(ChatId, () => { }, _ => { }, joins: true);
+        Assert.Equal(expected, Assert.Throws<ClaudeError>(() => stream.Accept(JsonSerializer.SerializeToElement(new
+        {
+            type = "assistant", session_id = ChatId, error = "rate_limit", message = new { content = new[] { new { type = "text", text } } }
+        }))).Message);
+        Assert.Equal(ClaudeCli.Failed, Assert.Throws<ClaudeError>(() => stream.Accept(JsonSerializer.SerializeToElement(new
+        {
+            type = "result", session_id = ChatId, is_error = true, result = "API Error: Connection lost mid-response."
+        }))).Message);
+    }
+
+    [Theory]
+    [InlineData("You've hit your 5-hour limit · resets 3pm", "You've hit your 5-hour limit")]
+    [InlineData("API Error: Connection lost mid-response.", ClaudeCli.Failed)]
+    public async Task ATaskInAnOpenChatTellsThatTheLimitIsUsedUp(string text, string expected)
+    {
+        Open("idle");
+        await using var tasks = Tasks();
+        await Call(tasks, "send_task", new { chat = ChatId, message = "Fix it" });
+        await Until(() => _delivered.Count == 1);
+        Deliver();
+        Write(new
+        {
+            type = "assistant", uuid = Guid.NewGuid().ToString(), parentUuid = "1", sessionId = ChatId, isApiErrorMessage = true,
+            message = new { role = "assistant", model = "<synthetic>", content = new[] { new { type = "text", text } }, stop_reason = "stop_sequence" }
+        });
+        Open("idle");
+        var report = AgentReport.Task((await ReportAsync(tasks)).Text)!;
+        Assert.Equal(("failed", "Claude Code"), (report.State, report.App));
+        Assert.Contains(expected, report.Problem);
+    }
+
     [Fact]
     public void EveryAnswerOfASteeredTaskIsKept()
     {

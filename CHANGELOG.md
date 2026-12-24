@@ -8,6 +8,8 @@ release needs a `## vX.Y.Z` heading here before it is tagged.
 - Each entry of the task list shows how many tokens the task used, for Codex, Claude Code and Antigravity. “≥” marks a count that is known to be incomplete, and “–” means that the agent did not tell.
 - A ring at the right of each task shows how much of its agent’s account limit is used, and its color changes at 75% and 90%. Click it to open **Usage and limits**: what is used and left of your Codex, Claude Code
   and Antigravity subscriptions, for each time window that the provider names, such as 5 hours and a week, and when it resets. While no task is listed, the ring of the chat’s agent is in the overlay header.
+- When a usage limit is used up, the message always names the agent: Codex, Claude Code or Antigravity. That includes Codex reading replies aloud, which only said that it stopped, and tasks of Claude Code and
+  Antigravity, which failed without the reason or were shown as finished.
 - The download is about 23% smaller. The bundled pets are saved with high-quality compression, and Skyreach carries only the parts of the Windows API library that it uses.
   Pets that you add yourself can still be PNG, GIF, JPEG or WebP files.
 

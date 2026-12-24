@@ -44,6 +44,8 @@ internal sealed class CodexSpeech : IDisposable
     private string _threadId = "";
     private Reading? _reading;
     private int _disposed;
+    /// <summary>Why Codex ended the session, in its own words.</summary>
+    private volatile string? _failure;
 
     private CodexSpeech(ICodexAppServer server, IAudioCall call)
     {
@@ -71,6 +73,10 @@ internal sealed class CodexSpeech : IDisposable
             {
                 await speech.OpenAsync(deadline.Token);
                 return speech;
+            }
+            catch (OperationCanceledException) when (!cancel.IsCancellationRequested && speech._failure is { } failure)
+            {
+                throw new IOException(failure);
             }
             catch { speech.Dispose(); throw; }
         }
@@ -160,7 +166,7 @@ internal sealed class CodexSpeech : IDisposable
         }
         catch (OperationCanceledException) when (!cancel.IsCancellationRequested)
         {
-            throw new IOException("The Codex voice session closed.");
+            throw new IOException(_failure ?? "The Codex voice session closed.");
         }
         finally { lock (_gate) _reading = null; }
     }
@@ -210,6 +216,7 @@ internal sealed class CodexSpeech : IDisposable
                 break;
             case "thread/realtime/error":
                 Log.Warning($"Codex voice session failed: {data.Str("message")}");
+                if (data.Str("message") is { Length: > 0 } failure) _failure = failure;
                 Dispose();
                 break;
             case "thread/realtime/closed":

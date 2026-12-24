@@ -134,7 +134,7 @@ internal sealed class ClaudeTurn(string id, IClaudeListener listener, string sen
         {
             if (error == "authentication_failed") throw new ClaudeError(ClaudeCli.SignedOut);
             // Claude Code writes the reason as a message. The result tells whether the turn is over.
-            Problem = string.Join("\n", message.Items("content").Select(p => p.Str("text")).Where(t => t.Length > 0));
+            Problem = ClaudeCli.LimitIn(row) ?? string.Join("\n", message.Items("content").Select(p => p.Str("text")).Where(t => t.Length > 0));
             return;
         }
         if (message.Str("model") is { Length: > 0 } model && model != "<synthetic>") Model = model;

@@ -313,7 +313,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     private void RefreshLocalizedText()
     {
         if (Session?.Title == null) ConversationTitle = Retranslate(ConversationTitle);
-        Status = Retranslate(Status);
+        Status = _shownError is { } error && UserErrors.IsLimit(error.Message) ? UserErrors.Explain(error.Message, error.Agent) : Retranslate(Status);
         ConnectionStatus = Retranslate(ConnectionStatus);
         ReplyActivity = Retranslate(ReplyActivity);
         OnPropertyChanged(nameof(AutoScreenshotsTip));
@@ -328,14 +328,21 @@ public sealed partial class OverlayViewModel : ObservableObject
     {
         Status = message;
         StatusDetails = null;
+        _shownError = null;
         StatusIsError = error;
         UpdatePet();
     }
 
-    internal void ShowError(string message, int hideAfterMs = 5_000)
+    // For another language.
+    private (string Message, string Agent)? _shownError;
+
+    /// <param name="explain">False for a text that names a task, whose title can look like an error.</param>
+    /// <param name="agent">The name of the agent that the error comes from. The voice and a task can use another one than the chat.</param>
+    internal void ShowError(string message, int hideAfterMs = 5_000, string agent = "", bool explain = true)
     {
         RevealRequested?.Invoke();
-        SetStatus(UserErrors.Explain(message), error: true);
+        SetStatus(explain ? UserErrors.Explain(message, agent) : message, error: true);
+        if (explain) _shownError = (message, agent);
         // The original words, for looking it up.
         StatusDetails = Status == message || T(message) != message ? null : message;
         AutoHideRequested?.Invoke(hideAfterMs);
@@ -399,7 +406,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         {
             if (id == Session?.Id && !string.IsNullOrWhiteSpace(title)) ConversationTitle = title;
         });
-        chat.OpeningFailed += message => Post(() => ShowError(message));
+        chat.OpeningFailed += message => Post(() => ShowError(message, agent: AgentName));
         chat.SendFinished += (success, text, message) => Post(() =>
         {
             var voice = _sendingVoice;
@@ -465,7 +472,7 @@ public sealed partial class OverlayViewModel : ObservableObject
             if (success) return;
             if (ModelState.Models.Count == 0) ModelLoadError = message;
             if (_quietModels) _quietModels = false;
-            else ShowError(message);
+            else ShowError(message, agent: AgentName);
         });
     }
 
@@ -1084,8 +1091,8 @@ public sealed partial class OverlayViewModel : ObservableObject
         IsReplyPending = false;
         ReplyActivity = "";
         _readLocalReply = _readCodexReply = false;
-        if (_host.UsesLocalVoice) _host.Voice.Announce(UserErrors.Explain(message));
-        ShowError(message, 8_000);
+        if (_host.UsesLocalVoice) _host.Voice.Announce(UserErrors.Explain(message, AgentName));
+        ShowError(message, 8_000, AgentName);
     }
 
     private bool HasAnswer => ReplyText.Length > 0 || ReplyHtml.Length > 0;
@@ -1109,10 +1116,10 @@ public sealed partial class OverlayViewModel : ObservableObject
             if (HasAnswer)
             {
                 SetStatus("");
-                ChatNotice = T("The answer above may be incomplete. {0}", UserErrors.Explain(message));
+                ChatNotice = T("The answer above may be incomplete. {0}", UserErrors.Explain(message, AgentName));
                 AutoHideRequested?.Invoke(8_000);
             }
-            else ShowError(message, 8_000);
+            else ShowError(message, 8_000, AgentName);
             return;
         }
         // Playback can fail before the successful chat completion reaches the UI.

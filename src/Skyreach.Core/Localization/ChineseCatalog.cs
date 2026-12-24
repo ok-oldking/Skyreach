@@ -123,7 +123,9 @@ public static class ChineseCatalog
         ["Nothing written yet. New progress appears here."] = "还没有内容，新的进展会显示在这里。",
         ["It ended without writing anything."] = "任务结束时没有留下任何内容。",
         ["The provider refused this message, because it may break its usage policy. Say it differently and send it again."] = "服务方拒绝了这条消息，因为它可能违反使用政策。请换一种说法再发送。",
-        ["The usage limit is reached. Wait until it resets, or choose another model."] = "用量已达上限。请等额度恢复，或换一个模型。",
+        ["{0} has reached its usage limit. Wait until it resets, or choose another model or agent."] = "{0} 的用量额度已用完。请等额度恢复，或换一个模型或智能体。",
+        ["The agent"] = "智能体",
+        ["Watching stopped. {0}"] = "观察已停止。{0}",
         ["You are not signed in. Sign in to Codex Desktop or with \"codex login\", then choose Reconnect in Settings → Chat."] = "尚未登录。请在 Codex 桌面版登录，或在终端运行 codex login，再到“设置 → 对话”点击“重新连接”。",
         ["This chat is too long for the model. Start a new chat."] = "此对话已超出模型的长度限制，请开始新对话。",
         ["This model is not available for your account. Choose another one."] = "你的账户无法使用此模型，请换一个。",
@@ -517,6 +519,10 @@ public static class ChineseCatalog
         ["Could not play this voice preview. Try again."] = "无法播放试听样本，请重试。",
         ["Speaks through your Codex sign-in with your ChatGPT voice."] = "通过已登录的 Codex 使用你的 ChatGPT 声音朗读。",
         ["Codex Read Aloud could not play this reply."] = "Codex 无法朗读这条回复。",
+        ["Codex has reached its usage limit, so it could not read this reply aloud. Wait until it resets, or choose another voice in Settings → Reading aloud."] =
+            "Codex 的用量额度已用完，无法朗读这条回复。请等额度恢复，或在“设置 → 朗读”中换用其他声音。",
+        ["Codex has reached its usage limit and stopped reading before the end of this reply. Wait until it resets, or choose another voice in Settings → Reading aloud."] =
+            "Codex 的用量额度已用完，朗读在回复结束前中断。请等额度恢复，或在“设置 → 朗读”中换用其他声音。",
         ["Codex Read Aloud stopped before the end of this reply."] = "Codex 朗读在回复结束前中断。",
         ["Windows native"] = "Windows 系统语音",
         ["Windows voice"] = "系统声音",

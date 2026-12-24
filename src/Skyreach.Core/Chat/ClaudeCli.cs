@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using System.Threading.Channels;
 using Skyreach.Core.Diagnostics;
+using Skyreach.Core.Localization;
 
 namespace Skyreach.Core.Chat;
 
@@ -17,6 +18,16 @@ internal static class ClaudeCli
     public const string TooOld = "The installed Claude Code is too old for Skyreach. Update it with \"claude update\" and try again.";
     public const string NoFullAccess = "Claude Code did not allow this task to run without approvals, so Skyreach stopped it before it did anything. An administrator or your organization may have limited it.";
     public const string Failed = "Claude Code could not finish the reply.";
+
+    /// <summary>What Claude Code says about a used-up limit in a row that reports an error, or null when the error is another one.</summary>
+    internal static string? LimitIn(JsonElement row)
+    {
+        var content = row.Prop("message").Prop("content");
+        var text = row.Str("result") is { Length: > 0 } result ? result : content.ValueKind == JsonValueKind.String ? content.GetString()!
+            : string.Join("\n", content.Items().Select(p => p.Str("text")).Where(t => t.Length > 0));
+        if (text.Length > 300) text = text[..299] + "…";
+        return UserErrors.IsLimit(text) ? text : row.Str("error") == "rate_limit" ? ("Claude Code usage limit. " + text).Trim() : null;
+    }
     internal const string FullAccess = "bypassPermissions";
 
     internal static string? Find()
@@ -539,7 +550,7 @@ internal sealed class ClaudeStream(string id, Action sent, Action<string> update
         }
         Tokens.Accept(row);
         if (row.Bool("is_error") || row.Str("error").Length > 0)
-            throw new ClaudeError(row.Str("error") == "authentication_failed" ? ClaudeCli.SignedOut : ClaudeCli.Failed);
+            throw new ClaudeError(row.Str("error") == "authentication_failed" ? ClaudeCli.SignedOut : ClaudeCli.LimitIn(row) ?? ClaudeCli.Failed);
         if (!_sent && row.Str("session_id") == id)
         {
             _sent = true;

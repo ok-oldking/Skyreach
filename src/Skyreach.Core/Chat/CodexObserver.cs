@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Threading.Channels;
+using Skyreach.Core.Localization;
 
 namespace Skyreach.Core.Chat;
 
@@ -80,7 +81,7 @@ public sealed class CodexObserver(string folder) : IWindowObserver
                 final = item.Str("text");
             if (method != "turn/completed") continue;
             if (data.Prop("turn").Str("status") != "completed" || final == null)
-                throw new InvalidOperationException("Observation failed.");
+                throw new InvalidOperationException(CodexThreads.TurnError(data.Prop("turn")) is { } error && UserErrors.IsLimit(error) ? error : "Observation failed.");
             using var parsed = JsonDocument.Parse(final);
             (LastReason, var hint) = WindowHints.Read(parsed.RootElement);
             return hint;

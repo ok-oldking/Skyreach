@@ -13,7 +13,7 @@ public sealed partial class TaskItem(string id) : ObservableObject
 {
     /// <summary>It changes when another task continues this one. The line stays the same.</summary>
     public string Id { get; internal set; } = id;
-    internal string App = "", ChatId = "";
+    internal string App = "", AppName = "", ChatId = "";
     [ObservableProperty] private string _summary = "";
     /// <summary>The state, the app and project, and how long it takes.</summary>
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(StateLine), nameof(FullState))] private string _state = "";
@@ -113,7 +113,7 @@ public sealed partial class OverlayViewModel
 
     private void Fill(TaskItem item, AgentTaskView task, DateTime now)
     {
-        (item.App, item.ChatId, item.Summary) = (task.App, task.ChatId, task.Summary);
+        (item.App, item.AppName, item.ChatId, item.Summary) = (task.App, task.AppName, task.ChatId, task.Summary);
         var state = task.Stage switch
         {
             AgentTaskStage.WaitsForTask => T("Starts when “{0}” is done", Shorten(task.WaitsFor)),
@@ -135,8 +135,8 @@ public sealed partial class OverlayViewModel
         (item.Tokens, item.TokensTip) = Tokens(task);
         item.Usage = UsageOf(task.App);
         List<string> details = [];
-        if (task.Ended == null && task.Note.Length > 0) details.Add(UserErrors.Explain(task.Note));
-        if (task.Stage is AgentTaskStage.Failed or AgentTaskStage.Unconfirmed && task.Problem.Length > 0) details.Add(UserErrors.Explain(task.Problem));
+        if (task.Ended == null && task.Note.Length > 0) details.Add(UserErrors.Explain(task.Note, task.AppName));
+        if (task.Stage is AgentTaskStage.Failed or AgentTaskStage.Unconfirmed && task.Problem.Length > 0) details.Add(UserErrors.Explain(task.Problem, task.AppName));
         // Once the work is over, the report tells what became of a change.
         if (task.Ended == null)
             foreach (var change in task.Changes)

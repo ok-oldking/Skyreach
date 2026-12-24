@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
+using Avalonia.LogicalTree;
 using Avalonia.Themes.Fluent2;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -227,6 +228,45 @@ public partial class CompanionOverlayTests
         var shown = vm.TaskEarlier;
         vm.RefreshOpenTask();
         Assert.Same(shown, vm.TaskEarlier);
+    });
+
+    [Fact]
+    public Task AUsedUpLimitAlwaysNamesItsAgent() => Run(async (host, vm, _) =>
+    {
+        const string limit = "You've hit your 5-hour limit · resets 3pm";
+        foreach (var (id, name) in new[] { ("codex", "Codex"), ("claude", "Claude Code"), ("antigravity", "Antigravity") })
+        {
+            Assert.True(host.SwitchProvider(ChatProviders.All.Single(p => p.Name == name)));
+            // The main chat, with and without a part of the answer.
+            vm.ReplyText = "";
+            vm.IsReplyPending = true;
+            vm.OnResponseFinished(false, limit);
+            Assert.StartsWith($"{name} has reached its usage limit.", vm.Status);
+            Assert.Equal(limit, vm.StatusDetails);
+            vm.ReplyText = "Half";
+            vm.IsReplyPending = true;
+            vm.OnResponseFinished(false, limit);
+            Assert.StartsWith($"The answer above may be incomplete. {name} has reached", vm.ChatNotice);
+            // A task can belong to another agent than the chat.
+            Assert.True(host.SwitchProvider(ChatProviders.All.First(p => p.Name != name)));
+            vm.ShowTaskList([Task_(id, AgentTaskStage.Failed, problem: "The message was not delivered. " + limit, ended: true) with { App = id, AppName = name }], Now);
+            Assert.Contains($"{name} has reached its usage limit.", vm.Tasks[0].Detail);
+            vm.ShowTaskList([], Now);
+            vm.ShowReportCommand.Execute(new TaskReport("gone", "failed", "Fix it", name, "web", "Fix it", "", limit, false));
+            Assert.StartsWith($"{name} has reached its usage limit.", vm.OpenTask!.Detail);
+            vm.CloseTaskCommand.Execute(null);
+            var card = new Skyreach.App.Controls.TaskReportCard { Task = new TaskReport("gone", "failed", "Fix it", name, "web", "Fix it", "", limit, false) };
+            Assert.Contains(card.GetLogicalDescendants().OfType<SelectableTextBlock>(), t => t.Text!.StartsWith($"{name} has reached its usage limit."));
+        }
+        // Only Codex reads aloud by itself, whoever answers.
+        vm.ShowError(Skyreach.Core.Voice.CodexReadAloud.LimitedAtStart);
+        Assert.StartsWith("Codex has reached its usage limit, so it could not read", vm.Status);
+        vm.ShowError(limit, agent: "Claude Code");
+        await InChinese(async () =>
+        {
+            for (var i = 0; i < 100 && !vm.Status.StartsWith("Claude Code 的用量额度已用完。"); i++, await Task.Delay(10)) Dispatcher.UIThread.RunJobs();
+            Assert.StartsWith("Claude Code 的用量额度已用完。", vm.Status);
+        });
     });
 
     [Fact]

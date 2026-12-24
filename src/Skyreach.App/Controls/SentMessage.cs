@@ -166,7 +166,7 @@ public sealed class TaskReportCard : Border
         });
         Add("title", title, 3);
         Add("where", caption, 2);
-        if (task is { Problem.Length: > 0 }) Add("problem", Skyreach.Core.Localization.UserErrors.Explain(task.Problem), 3);
+        if (task is { Problem.Length: > 0 }) Add("problem", Skyreach.Core.Localization.UserErrors.Explain(task.Problem, task.App), 3);
         var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 10, Margin = new Thickness(10, 8) };
         row.Children.Add(new Border
         {

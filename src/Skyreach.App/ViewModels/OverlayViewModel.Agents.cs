@@ -65,7 +65,7 @@ public sealed partial class OverlayViewModel
         {
             _reportFailures = 0;
             _host.Agents.Reported(report.Id);
-            if (!success && !_stopping) ShowError(T("Could not bring back a result: {0}", AgentReport.Visible(report.Text)), 8_000);
+            if (!success && !_stopping) ShowError(T("Could not bring back a result: {0}", AgentReport.Visible(report.Text)), 8_000, explain: false);
         }
         // There may be another one, or this one again.
         TryReportLater(success ? ReportRetry : ReportRetry * 10);

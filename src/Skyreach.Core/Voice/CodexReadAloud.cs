@@ -1,6 +1,7 @@
 using System.Threading.Channels;
 using Skyreach.Core.Chat;
 using Skyreach.Core.Diagnostics;
+using Skyreach.Core.Localization;
 using Skyreach.Core.Platform;
 
 namespace Skyreach.Core.Voice;
@@ -24,6 +25,10 @@ public sealed class CodexReadAloud : ICodexReadAloud, IDisposable
     private Prepared? _prepared;
     private long _retryAt = long.MinValue;
     private bool _disposed;
+    // Known while it is not tried again, so that each reply until then tells the reason too.
+    private bool _limited;
+    internal const string LimitedAtStart = "Codex has reached its usage limit, so it could not read this reply aloud. Wait until it resets, or choose another voice in Settings → Reading aloud.",
+        LimitedWhileReading = "Codex has reached its usage limit and stopped reading before the end of this reply. Wait until it resets, or choose another voice in Settings → Reading aloud.";
 
     public CodexReadAloud(IAudioOutput output)
         : this(async token => await CodexAppServer.StartAsync(token), () => new RtcAudioCall(), output) { }
@@ -66,7 +71,7 @@ public sealed class CodexReadAloud : ICodexReadAloud, IDisposable
             prepared = _prepared = new Prepared(_start).Start();
         }
         // Known before the reply arrives, so the reply does not wait for a second attempt.
-        _ = prepared.Speech.ContinueWith(_ => PauseRetries(), CancellationToken.None,
+        _ = prepared.Speech.ContinueWith(t => PauseRetries(t.Exception!.GetBaseException()), CancellationToken.None,
             TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
         _ = Task.Delay(IdleTimeout).ContinueWith(_ =>
         {
@@ -79,9 +84,9 @@ public sealed class CodexReadAloud : ICodexReadAloud, IDisposable
         }, TaskScheduler.Default);
     }
 
-    private void PauseRetries()
+    private void PauseRetries(Exception reason)
     {
-        lock (_gate) _retryAt = Environment.TickCount64 + (long)RetryAfter.TotalMilliseconds;
+        lock (_gate) (_retryAt, _limited) = (Environment.TickCount64 + (long)RetryAfter.TotalMilliseconds, UserErrors.IsLimit(reason.Message));
     }
 
     private Prepared? Take()
@@ -99,6 +104,7 @@ public sealed class CodexReadAloud : ICodexReadAloud, IDisposable
 
     public string? ReadLines(ChannelReader<string> lines, Action started, Action<string, double> progress, CancellationToken cancel)
     {
+        bool limited;
         if (Take() is { } session)
         {
             var playing = false;
@@ -112,16 +118,18 @@ public sealed class CodexReadAloud : ICodexReadAloud, IDisposable
             {
                 Log.Warning($"Codex voice session unavailable ({error.GetType().Name}: {error.Message})");
                 // Starting over would repeat what was already heard.
-                if (playing) return "Codex Read Aloud stopped before the end of this reply.";
+                limited = UserErrors.IsLimit(error.Message);
+                if (playing) return limited ? LimitedWhileReading : "Codex Read Aloud stopped before the end of this reply.";
                 // Without a session, do not try again for a while instead of waiting each time.
-                if (!session.Speech.IsCompletedSuccessfully) PauseRetries();
+                if (!session.Speech.IsCompletedSuccessfully) PauseRetries(error);
             }
             finally { session.Close(); }
         }
+        else lock (_gate) limited = _limited;
         // One error for the whole reply, once it is there to be read on the screen.
         while (lines.WaitToReadAsync(cancel).AsTask().GetAwaiter().GetResult())
             while (lines.TryRead(out _)) { }
-        return "Codex Read Aloud could not play this reply.";
+        return limited ? LimitedAtStart : "Codex Read Aloud could not play this reply.";
     }
 
     private async Task SpeakAsync(Prepared session, ChannelReader<string> lines, Action started,

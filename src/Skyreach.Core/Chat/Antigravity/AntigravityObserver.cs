@@ -89,7 +89,7 @@ internal sealed class AntigravityObserver : IWindowObserver
             if (start >= 0 && end > start && JsonSerializer.Deserialize<JsonElement>(text[start..(end + 1)]) is { ValueKind: JsonValueKind.Object } decision) return decision;
         }
         catch (JsonException) { }
-        throw new InvalidOperationException("Observation failed.");
+        throw new InvalidOperationException(AntigravityTurn.Limit(text) ?? "Observation failed.");
     }
 
     /// <summary>Skyreach may have been killed before it could delete a folder.</summary>

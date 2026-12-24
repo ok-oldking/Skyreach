@@ -60,6 +60,7 @@ public sealed class ClaudeObserver : IWindowObserver
                 if (row.Str("error") == "authentication_failed") throw new ClaudeError(ClaudeCli.SignedOut);
                 if (row.Str("type") != "result") continue;
                 if (!row.Bool("is_error")) return row;
+                if (ClaudeCli.LimitIn(row) is { } limit) throw new ClaudeError(limit);
                 Log.Warning($"Claude Code could not look at the window ({row.Str("subtype")}).");
                 break;
             }

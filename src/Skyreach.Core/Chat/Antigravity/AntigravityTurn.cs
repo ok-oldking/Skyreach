@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using Skyreach.Core.Localization;
 
 namespace Skyreach.Core.Chat.Antigravity;
 
@@ -54,6 +55,13 @@ internal sealed class AntigravityTurn(IAntigravityListener listener)
         if (text.Length == 0 || text[0] != Warning) return "";
         _text.Clear();
         return Reason(text);
+    }
+
+    /// <summary>What Antigravity wrote about a used-up limit instead of an answer, or null.</summary>
+    internal static string? Limit(string text)
+    {
+        text = text.Trim();
+        return text.Length > 0 && text[0] == Warning && UserErrors.IsLimit(text) ? Reason(text.Length > 300 ? text[..299] + "…" : text) : null;
     }
 
     private static string Reason(string warning) => warning.TrimStart(Warning, '\uFE0F', ' ');

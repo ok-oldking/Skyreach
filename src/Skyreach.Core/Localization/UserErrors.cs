@@ -8,10 +8,12 @@ namespace Skyreach.Core.Localization;
 /// </summary>
 public static partial class UserErrors
 {
+    /// <summary>With the name of the agent, because several can work at the same time and each has limits of its own.</summary>
+    internal const string LimitReached = "{0} has reached its usage limit. Wait until it resets, or choose another model or agent.";
     internal static readonly (Regex Pattern, string Text)[] Known =
     [
         (Flagged(), "The provider refused this message, because it may break its usage policy. Say it differently and send it again."),
-        (Limit(), "The usage limit is reached. Wait until it resets, or choose another model."),
+        (Limit(), LimitReached),
         (SignIn(), "You are not signed in. Sign in to Codex Desktop or with \"codex login\", then choose Reconnect in Settings → Chat."),
         (TooLong(), "This chat is too long for the model. Start a new chat."),
         (NoModel(), "This model is not available for your account. Choose another one."),
@@ -37,7 +39,7 @@ public static partial class UserErrors
     private const string WaitedThere = "The message was still waiting there, so it may never have been read.";
 
     [GeneratedRegex("invalid prompt|flagged|usage policy|content policy|safety reasons|cyber_policy", RegexOptions.IgnoreCase)] private static partial Regex Flagged();
-    [GeneratedRegex("usage limit|rate.?limit|quota|insufficient_quota|too many requests|\\b429\\b", RegexOptions.IgnoreCase)] private static partial Regex Limit();
+    [GeneratedRegex("(usage|session|weekly|daily|hourly|hour) limit|hit your (\\S+ )?limit|rate.?limit|quota|resource.?exhausted|out of (\\S+ )?(usage|credits)|credit balance is too low|too many requests|\\b429\\b", RegexOptions.IgnoreCase)] private static partial Regex Limit();
     [GeneratedRegex("unauthori[sz]ed|not (logged|signed) in|\\b401\\b|token (has )?expired|log ?in again|sign ?in again|refresh token", RegexOptions.IgnoreCase)] private static partial Regex SignIn();
     [GeneratedRegex("context (window|length)|maximum context|too many tokens|context_length_exceeded", RegexOptions.IgnoreCase)] private static partial Regex TooLong();
     [GeneratedRegex("model .{0,80}(not (supported|available|found)|does not exist)|unsupported model", RegexOptions.IgnoreCase)] private static partial Regex NoModel();
@@ -52,7 +54,8 @@ public static partial class UserErrors
     [GeneratedRegex("^Could not start the microphone:", RegexOptions.IgnoreCase)] private static partial Regex Microphone();
 
     /// <summary>The text for the user. What nobody has translated keeps its own words, so that it can still be looked up.</summary>
-    public static string Explain(string message)
+    /// <param name="agent">The name of the agent that the error comes from, or "" when it is not from one or not known.</param>
+    public static string Explain(string message, string agent = "")
     {
         message = message.Trim();
         if (message.Length == 0) return message;
@@ -61,13 +64,18 @@ public static partial class UserErrors
         if (translated != message || HasChinese(message) || ChineseCatalog.Strings.ContainsKey(message)) return translated;
         foreach (var opening in Openings)
             if (message.StartsWith(opening, StringComparison.Ordinal))
-                return (Localizer.T(opening) + " " + Explain(message[opening.Length..])).Trim();
+                return (Localizer.T(opening) + " " + Explain(message[opening.Length..], agent)).Trim();
         if (message.EndsWith(WaitedThere, StringComparison.Ordinal))
-            return Explain(message[..^WaitedThere.Length]) + " " + Localizer.T(WaitedThere);
+            return Explain(message[..^WaitedThere.Length], agent) + " " + Localizer.T(WaitedThere);
         foreach (var (pattern, text) in Known)
-            if (pattern.IsMatch(message)) return Localizer.T(text);
+            if (pattern.IsMatch(message))
+                return text == LimitReached ? Localizer.T(text, agent.Length > 0 ? agent : Named(message) ?? Localizer.T("The agent")) : Localizer.T(text);
         return Localizer.Instance.Language == "en" || IsOwn(message) ? message : Localizer.T("Something went wrong. Try again. The error was: {0}", message);
     }
+
+    /// <summary>An agent has used up its limit, and did not fail in another way.</summary>
+    public static bool IsLimit(string message) => Limit().IsMatch(message) && !Flagged().IsMatch(message);
+    private static string? Named(string message) => new[] { "Codex", "Claude Code", "Antigravity" }.FirstOrDefault(name => message.Contains(name, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>Skyreach's own sentence that waits for a translation. It is no foreign error.</summary>
     private static bool IsOwn(string message) => message.StartsWith("Skyreach ", StringComparison.Ordinal);

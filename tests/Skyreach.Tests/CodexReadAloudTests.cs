@@ -153,6 +153,31 @@ public class CodexReadAloudTests
         Assert.Single(setup.Servers);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SaysThatTheLimitOfCodexIsUsedUp(bool reading)
+    {
+        var setup = new Setup((server, call, _) =>
+        {
+            if (reading) Begin(server, call);
+            server.Notify("thread/realtime/error", new { threadId = "voice", message = "You have reached your usage limit." });
+        });
+        var error = await setup.ReadAsync();
+        Assert.Equal(reading ? CodexReadAloud.LimitedWhileReading : CodexReadAloud.LimitedAtStart, error);
+        Assert.StartsWith("Codex has reached its usage limit", error);
+        Assert.StartsWith("Codex 的用量额度已用完", Skyreach.Core.Localization.ChineseCatalog.Strings[error!]);
+    }
+
+    [Fact]
+    public async Task TheReasonIsToldForEveryReplyUntilItIsTriedAgain()
+    {
+        var setup = new Setup(SpeakAll, new CodexAppServerException("You've hit your usage limit.", refused: true));
+        Assert.Equal(CodexReadAloud.LimitedAtStart, await setup.ReadAsync());
+        Assert.Equal(CodexReadAloud.LimitedAtStart, await setup.ReadAsync());
+        Assert.Single(setup.Servers);
+    }
+
     [Fact]
     public async Task SaysThatTheReplyWasCutOff()
     {
