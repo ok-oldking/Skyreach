@@ -77,6 +77,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         {
             CheckElevatedForeground();
             TickTasks();
+            KeepRingsFresh(DateTime.UtcNow);
             Control.RunWaiting();
         };
         _isLocked = host.Settings.WindowLocked;
@@ -319,6 +320,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         OnPropertyChanged(nameof(ComposerHint));
         OnPropertyChanged(nameof(ConnectionLabel));
         OnPropertyChanged(nameof(FreeMicTip));
+        RefreshUsageTexts();
         if (HasTasks) RefreshTasks();
     }
 

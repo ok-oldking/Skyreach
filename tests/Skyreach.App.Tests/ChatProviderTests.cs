@@ -202,7 +202,7 @@ public partial class CompanionOverlayTests
             menu.ShowAt(more);
             Dispatcher.UIThread.RunJobs();
             var items = menu.Items.OfType<MenuItem>().ToList();
-            Assert.Equal([true, true, true, false], items.Select(i => i.IsVisible));
+            Assert.Equal([true, true, false], items.Select(i => i.IsVisible));
             Assert.Equal(host.Settings.AutoHide, items[0].IsChecked);
             items[1].IsChecked = !vm.IsLocked;
             Assert.Equal(items[1].IsChecked, vm.IsLocked);

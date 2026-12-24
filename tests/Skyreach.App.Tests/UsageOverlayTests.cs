@@ -62,6 +62,86 @@ public partial class CompanionOverlayTests
         }
     });
 
+    [Fact]
+    public Task TheRingOfATaskShowsTheAccountOfItsAgentAndOpensThePanel() => Run(async (host, vm, _) =>
+    {
+        AddTheme();
+        List<string> asked = [];
+        var reset = DateTime.UtcNow.AddHours(1);
+        Func<CancellationToken, Task<IReadOnlyList<UsageLimit>>> Answer(string app, double left) => _ =>
+        {
+            lock (asked) asked.Add(app);
+            return Task.FromResult<IReadOnlyList<UsageLimit>>([new("", 300, 90, null), new("", 10080, left, reset)]);
+        };
+        host.Limits = new(new Dictionary<string, Func<CancellationToken, Task<IReadOnlyList<UsageLimit>>>>
+        {
+            ["codex"] = Answer("codex", 10), ["claude"] = Answer("claude", 50), ["antigravity"] = Answer("antigravity", 25)
+        }) { Now = () => Now };
+        var window = new OverlayWindow(host, vm) { KeepPosition = true };
+        try
+        {
+            window.Show();
+            // Nobody sees a ring, so nobody is asked.
+            vm.IsExpanded = false;
+            vm.KeepRingsFresh(Now);
+            Assert.Empty(asked);
+            vm.IsExpanded = true;
+            Assert.True(vm.ShowChatUsage);
+            Assert.Equal("Codex", vm.ChatUsage?.Name);
+            vm.TasksOpen = true;
+            vm.ShowTaskList([Task_("a", AgentTaskStage.Working), Task_("b", AgentTaskStage.Working), Task_("c", AgentTaskStage.Working, app: "antigravity"), Task_("d", AgentTaskStage.Working, app: "other")], Now);
+            Assert.False(vm.ShowChatUsage);
+            vm.KeepRingsFresh(Now);
+            for (var until = DateTime.UtcNow.AddSeconds(5); vm.Tasks.Take(3).Any(t => t.Usage!.RingText == "–"); await Task.Delay(20)) Assert.True(DateTime.UtcNow < until);
+            // Once for each agent with a task, and not for Claude Code.
+            Assert.Equal(["antigravity", "codex"], asked.Order());
+            Assert.Equal(["90% used", "90% used", "75% used"], vm.Tasks.Take(3).Select(t => t.Usage!.RingText));
+            Assert.Equal((true, false), (vm.Tasks[0].Usage!.RingIsCritical, vm.Tasks[0].Usage!.RingIsHigh));
+            Assert.Equal((false, true), (vm.Tasks[2].Usage!.RingIsCritical, vm.Tasks[2].Usage!.RingIsHigh));
+            Assert.Null(vm.Tasks[3].Usage);
+            vm.KeepRingsFresh(Now.AddMinutes(9));
+            Assert.Equal(2, asked.Count);
+
+            foreach (var width in new[] { 700, 520 })
+            {
+                window.Width = width;
+                for (var i = 0; i < 4; i++, await Task.Delay(20)) Dispatcher.UIThread.RunJobs();
+                var rings = window.FindControl<ScrollViewer>("TaskList")!.GetVisualDescendants().OfType<Button>().Where(b => b.Classes.Contains("usage") && b.IsEffectivelyVisible).ToList();
+                Assert.Equal(3, rings.Count);
+                Assert.All(rings, r => Assert.True(r.TranslatePoint(new Point(r.Bounds.Width, 0), window)!.Value.X < width));
+                Assert.Contains("account", string.Join(" ", rings[0].GetVisualDescendants().OfType<TextBlock>().Where(t => t.IsEffectivelyVisible).Select(t => t.Text)));
+                vm.UsageOpen = false;
+                rings[0].Command!.Execute(rings[0].CommandParameter);
+                Assert.True(vm.UsageOpen);
+                Assert.Null(vm.OpenTask);
+            }
+            // In a panel that has to scroll, the agent of the ring is in view.
+            vm.UsageOpen = false;
+            vm.ToggleUsageCommand.Execute(vm.Tasks[2].Usage);
+            vm.UsageMaxHeight = 120;
+            for (var i = 0; i < 4; i++, await Task.Delay(20)) Dispatcher.UIThread.RunJobs();
+            Assert.True(window.FindControl<ScrollViewer>("UsagePanel")!.Offset.Y > 0);
+            // The list is closed, so the ring of the chat's agent takes over in the header.
+            vm.TasksOpen = false;
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(window.FindControl<Button>("ChatUsageButton")!.IsEffectivelyVisible);
+        }
+        finally
+        {
+            vm.UsageOpen = false;
+            vm.ShowTaskList([], Now);
+            window.Close();
+        }
+    });
+
+    [Theory]
+    [InlineData(100, "0", "100")]
+    [InlineData(99.6, "1", "99")]
+    [InlineData(36, "64", "36")]
+    [InlineData(0.4, ">99", "<1")]
+    [InlineData(0, "100", "0")]
+    public void UsedAndLeftMakeAHundred(double left, string used, string rest) => Assert.Equal((used, rest), (OverlayViewModel.PercentUsed(left), OverlayViewModel.Percent(left)));
+
     [Theory]
     [InlineData(999, "999")]
     [InlineData(1_000, "1k")]
@@ -90,10 +170,18 @@ public partial class CompanionOverlayTests
         Assert.False(vm.CompanionOpen);
         await UntilShown(() => vm.UsageAgents.All(a => a.Note.Length > 0 && a.Note != "Reading…"));
         var (codex, claude, antigravity) = (vm.UsageAgents[0], vm.UsageAgents[1], vm.UsageAgents[2]);
-        Assert.Equal([("5 hours", "68% left"), ("Week", "<1% left")], codex.Rows.Select(r => (r.Window, r.LeftText)));
+        Assert.Equal([("5 hours", "32% used · 68% left"), ("Week", ">99% used · <1% left")], codex.Rows.Select(r => (r.Window, r.Text)));
         Assert.StartsWith("resets ", codex.Rows[0].Resets);
         Assert.Equal((0, "Not installed"), (claude.Rows.Count, claude.Note));
         Assert.Equal([("Gemini", "5 hours"), ("", "Week"), ("Others", "Limit")], antigravity.Rows.Select(r => (r.Group, r.Window)));
+        // Each ring is about the limit of its agent that is used most.
+        Assert.Equal((">99% used", "account · Week", true), (codex.RingText, codex.RingLimit, codex.RingIsCritical));
+        Assert.Equal([false, true], codex.Rows.Select(r => r.InRing));
+        Assert.StartsWith("Codex account, not a single task\nWeek · >99% used · <1% left\n", codex.RingTip);
+        Assert.Equal((double.NaN, "–", "account"), (claude.RingUsed, claude.RingText, claude.RingLimit));
+        Assert.Contains("Not installed", claude.RingTip);
+        Assert.Equal((50d, false, false), (antigravity.RingUsed, antigravity.RingIsHigh, antigravity.RingIsCritical));
+        Assert.Contains("\nOthers · Limit · 50% used · 50% left\n", antigravity.RingTip);
         // Opened again soon, it uses what it has.
         vm.UsageOpen = false;
         vm.UsageOpen = true;
@@ -106,8 +194,9 @@ public partial class CompanionOverlayTests
 
         // The window has started again since, so the old number says nothing.
         OverlayViewModel.ShowUsage(codex, new("codex", [new("", 300, 3, soon)], DateTime.UtcNow, UsageLimits.Failed), soon.AddMinutes(1));
-        Assert.Equal(("–", "has started again", false), (codex.Rows[0].LeftText, codex.Rows[0].Resets, codex.Rows[0].IsKnown));
+        Assert.Equal(("–", "has started again", double.NaN), (codex.Rows[0].Text, codex.Rows[0].Resets, codex.Rows[0].Used));
         Assert.StartsWith("Could not read the limits. As of ", codex.Note);
+        Assert.Equal((double.NaN, "–"), (codex.RingUsed, codex.RingText));
 
         static async Task UntilShown(Func<bool> shown)
         {

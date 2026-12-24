@@ -97,14 +97,19 @@ public static class Snapshots
     {
         var now = DateTime.UtcNow;
         vm.ShowUsagePanel([
-            new("codex", [new("", 300, 68, now.AddHours(2)), new("", 10080, 41, now.AddDays(3))], now),
-            new("claude", [new("", 300, 0.4, now.AddMinutes(-1)), new("", 10080, 57, now.AddDays(5))], now.AddHours(-1), UsageLimits.Failed),
-            new("antigravity", [new("Gemini Models", 300, 100, null), new("Gemini Models", 10080, 72, now.AddDays(6.5)), new("Claude and GPT models", 300, 100, null), new("Claude and GPT models", 10080, 88, now.AddDays(6.5))], now)
+            new("codex", [new("", 300, 36, now.AddHours(2)), new("", 10080, 41, now.AddDays(3))], now),
+            new("claude", [new("", 300, 0.4, now.AddMinutes(-1)), new("", 10080, 10, now.AddDays(5))], now.AddHours(-1), UsageLimits.Failed),
+            new("antigravity", [new("Gemini Models", 300, 100, null), new("Gemini Models", 10080, 21, now.AddDays(6.5)), new("Claude and GPT models", 300, 100, null), new("Claude and GPT models", 10080, 88, now.AddDays(6.5))], now)
         ]);
+        await Settle();
+        // Off the screen, the window finds no room.
+        vm.UsageMaxHeight = ViewModels.OverlayViewModel.UsageHeight;
         await Settle();
         save("");
         var width = overlay.Width;
         overlay.Width = overlay.MinWidth;
+        await Settle();
+        vm.UsageMaxHeight = ViewModels.OverlayViewModel.UsageHeight;
         await Settle();
         save("-narrow");
         overlay.Width = width;
@@ -237,7 +242,14 @@ public static class Snapshots
         overlay.Width = overlay.MinWidth;
         await Settle();
         save("-narrow");
+        // With the panel that the rings open.
+        vm.UsageOpen = true;
+        await Settle();
+        save("-limits-narrow");
         overlay.Width = width;
+        await Settle();
+        save("-limits");
+        vm.UsageOpen = false;
         await Settle();
     }
 

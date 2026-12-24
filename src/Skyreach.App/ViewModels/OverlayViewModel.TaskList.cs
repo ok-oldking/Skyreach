@@ -26,6 +26,8 @@ public sealed partial class TaskItem(string id) : ObservableObject
     public bool TokensBeside => IsWide && Tokens.Length > 0;
     public string FullState => Tokens.Length == 0 ? State : $"{State} · {(Tokens == NoTokens ? T("tokens unknown") : T("{0} tokens", Tokens)).Replace(' ', '\u00A0')}";
     public string StateLine => IsWide ? State : FullState;
+    /// <summary>The account of its agent, for the ring. Null when it has no limits that Skyreach can read.</summary>
+    [ObservableProperty] private UsageAgent? _usage;
     /// <summary>What the user should know or do. Empty when all is well.</summary>
     [ObservableProperty] private string _detail = "";
     [ObservableProperty] private bool _isRunning;
@@ -46,7 +48,7 @@ public sealed partial class OverlayViewModel
     private const int TaskRefreshSeconds = 15;
 
     public ObservableCollection<TaskItem> Tasks { get; } = [];
-    [ObservableProperty] private bool _tasksOpen;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowChatUsage))] private bool _tasksOpen;
     [ObservableProperty] private string _taskSummary = "";
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowTasks))] private bool _taskNeedsUser;
     [ObservableProperty] private bool _canClearTasks;
@@ -55,7 +57,7 @@ public sealed partial class OverlayViewModel
     public const double TaskListHeight = 210;
     public const double CompanionHeight = 260;
     /// <summary>What the conversation has to leave free for the lists above and below it.</summary>
-    internal double ListRoom => (!HasTasks ? 0 : TasksOpen ? TaskListHeight + 36 : 32) + (CompanionOpen ? CompanionHeight + 8 : 0) + (UsageOpen ? UsageHeight + 8 : 0);
+    internal double ListRoom => (!HasTasks ? 0 : TasksOpen ? TaskListHeight + 36 : 32) + (CompanionOpen ? CompanionHeight + 8 : 0) + (UsageOpen ? UsageMaxHeight + 8 : 0);
     public bool HasTasks => Tasks.Count > 0;
     /// <summary>The small view only tells about tasks when the user has to do something.</summary>
     public bool ShowTasks => HasTasks && (IsExpanded || TaskNeedsUser);
@@ -105,6 +107,7 @@ public sealed partial class OverlayViewModel
         if (OpenTask != null && _reported == null && !Tasks.Contains(OpenTask)) OpenTask = null;
         RefreshOpenTask();
         OnPropertyChanged(nameof(HasTasks));
+        OnPropertyChanged(nameof(ShowChatUsage));
         OnPropertyChanged(nameof(ShowTasks));
     }
 
@@ -130,6 +133,7 @@ public sealed partial class OverlayViewModel
         var where = task.Project.Length > 0 ? $"{task.AppName} · {task.Project}" : task.AppName;
         item.State = $"{state} · {where} · {Elapsed((task.Ended ?? now) - task.Since)}";
         (item.Tokens, item.TokensTip) = Tokens(task);
+        item.Usage = UsageOf(task.App);
         List<string> details = [];
         if (task.Ended == null && task.Note.Length > 0) details.Add(UserErrors.Explain(task.Note));
         if (task.Stage is AgentTaskStage.Failed or AgentTaskStage.Unconfirmed && task.Problem.Length > 0) details.Add(UserErrors.Explain(task.Problem));

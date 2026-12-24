@@ -88,6 +88,8 @@ public partial class OverlayWindow : Window
             if (e.PropertyName == nameof(OverlayViewModel.TaskRequestOpen) && vm.TaskIsRunning && TaskTextAtEnd)
                 Dispatcher.UIThread.Post(TaskScroller.ScrollToEnd, DispatcherPriority.Background);
         };
+        // Once the panel has its place and height.
+        vm.UsageRequested += agent => Dispatcher.UIThread.Post(() => UsageList.ContainerFromItem(agent)?.BringIntoView(), DispatcherPriority.Background);
         vm.AutoHideRequested += ScheduleAutoHide;
         AddHandler(Controls.ReplyView.LinkClickedEvent, (_, e) => _host.Platform.Desktop.OpenUrl(e.Url));
         AddHandler(Controls.ChatPictures.ViewRequestedEvent, (_, e) => ImageViewerWindow.Open(this, e.Pictures, e.Index));
@@ -110,7 +112,7 @@ public partial class OverlayWindow : Window
         Header.SizeChanged += (_, e) =>
         {
             var wide = e.NewSize.Width >= 570;
-            NewChatLabel.IsVisible = ModelIcon.IsVisible = wide;
+            NewChatLabel.IsVisible = ModelIcon.IsVisible = ChatUsageText.IsVisible = wide;
             // Leave room to type.
             ModelButton.MaxWidth = wide ? 160 : 94;
             ModelButton.Padding = new Thickness(wide ? 10 : 5, 0);
@@ -356,6 +358,9 @@ public partial class OverlayWindow : Window
 
     private void FitConversation()
     {
+        // The panel with the limits scrolls when the task list and the conversation need the room.
+        _vm.UsageMaxHeight = OverlayViewModel.UsageHeight;
+        if (_vm.UsageOpen) _vm.UsageMaxHeight = Math.Clamp(OverlayViewModel.UsageHeight + FullViewRoom() - MinReplyHeight, 220, OverlayViewModel.UsageHeight);
         _vm.ReplyMaxHeight = FullReplyMaxHeight();
         // A height chosen with the top edge, else fit the conversation. A task gets the room that its text needs.
         var chosen = _vm.HasOpenTask ? 0 : _host?.Settings.ExpandedReplyHeight ?? 0;
@@ -363,13 +368,18 @@ public partial class OverlayWindow : Window
     }
 
     /// <summary>The full view may grow up to the top of the screen.</summary>
-    private double FullReplyMaxHeight()
+    private double FullReplyMaxHeight() => Math.Max(MinReplyHeight, FullViewRoom());
+
+    private const double MinReplyHeight = 200;
+
+    /// <summary>What the screen leaves for the conversation. Can be too little, or less than nothing.</summary>
+    private double FullViewRoom()
     {
         if ((Screens.ScreenFromWindow(this) ?? Screens.Primary) is not { } screen) return 520;
         var bottom = Position.Y + Bounds.Height * DesktopScaling;
         var room = (bottom - screen.WorkingArea.Y) / DesktopScaling;
         // Header, status, composer and margins take about this much.
-        return Math.Max(200, room - 228 - _vm.ListRoom - Math.Max(0, Composer.Bounds.Height - 46));
+        return room - 228 - _vm.ListRoom - Math.Max(0, Composer.Bounds.Height - 46);
     }
 
     /// <summary>In the small view, show the latest rows: the words being heard, or the reply while it streams.</summary>

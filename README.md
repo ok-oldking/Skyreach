@@ -388,10 +388,13 @@ output. Every model call counts, so most of a large number is usually the same c
 the work is missing from the count, such as a Codex or Antigravity subagent or work that was cut off, and “–” that the agent did not tell. While a task runs, the number is what it used so far.
 No agent tells which part of your subscription a single task took, so Skyreach does not show or guess that.
 
-**Usage and limits.** Open it from the **More options** menu in the overlay header to see what is left of your Codex, Claude Code and Antigravity subscriptions: one line for each time window that the
-provider names, usually 5 hours and a week, with the percentage left and when it resets. Antigravity has separate limits for groups of models. The limits belong to your accounts, so everything
-that uses them counts, not only Skyreach. Skyreach asks the command line version of each agent, which takes a few seconds and uses no model. It only does so when you open the panel and the last answer is
-older than five minutes, or when you click **Refresh**. Accounts that pay by API key have no such limits.
+**Usage and limits.** The ring at the right of a task is about the account of its agent, not about the task. It fills with the part that is used of the account's most used limit, and the text beside it names
+the percentage and, in a wide overlay, the time window. It is blue below 75%, amber from 75% and red from 90% on, and dashed while the limits are unknown. Point at it for details, or click it to open the panel with all
+limits of your Codex, Claude Code and Antigravity subscriptions: a bar for each time window that the provider names, usually 5 hours and a week, with the percentage used and left and when it resets. A small ring marks
+the limit that the ring of that agent shows. Antigravity has separate limits for groups of models. While the task list is empty or closed, the ring of the agent that runs the chat is in the overlay header instead.
+
+Everything that uses these accounts counts, not only Skyreach. Skyreach asks the command line version of each agent, which takes a few seconds and uses no model. For the rings, it does so at most every ten minutes, or when a
+limit has reset, only for the agents whose rings you can see. The panel asks when you open it and the last answer is older than five minutes, or when you click **Refresh**. Accounts that pay by API key have no such limits.
 
 Click an entry to read the task in full, in place of the conversation. While it runs, you see what the other chat has written so far, and new text
 appears within about a second. When it completes, the same view changes to the whole result, from its first line. You can scroll, select and copy it.
