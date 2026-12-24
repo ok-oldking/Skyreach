@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using Skyreach.Core.Chat;
 
 namespace Skyreach.Tests;
@@ -68,6 +70,15 @@ public sealed class CliProcessTests : IDisposable
     [Fact]
     public async Task NeitherTheProgramNorWhatItStartsHasAdministratorRights()
     {
+        if (OperatingSystem.IsWindows())
+        {
+            // On elevated runners (e.g. GitHub Actions), %TEMP% may only grant write access to Administrators.
+            var security = _folder.GetAccessControl();
+            security.AddAccessRule(new FileSystemAccessRule(WindowsIdentity.GetCurrent().User!,
+                FileSystemRights.FullControl, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
+                PropagationFlags.None, AccessControlType.Allow));
+            _folder.SetAccessControl(security);
+        }
         using var process = CliProcess.Start(PowerShell("""
             $child = Start-Process ping -ArgumentList '-n','60','127.0.0.1' -PassThru -WindowStyle Hidden
             $file = New-Item made.txt
