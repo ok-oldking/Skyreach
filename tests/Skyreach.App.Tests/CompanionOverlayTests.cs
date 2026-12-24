@@ -383,50 +383,6 @@ public partial class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) 
     });
 
     [Fact]
-    public Task ToolsRequireReviewAndSharedWindow() => Run(async (host, vm, fixture) =>
-    {
-        Assert.False(vm.Watching);
-        Assert.Null(host.Tools);
-        await vm.ConnectToolsCommand.ExecuteAsync(null);
-        var server = Assert.IsType<CodexMcpHost>(host.Tools);
-        server.Bind("t");
-        var start = new ProcessStartInfo();
-        server.ConfigureProcess(start);
-        using var client = new HttpClient(new HttpClientHandler { UseProxy = false });
-        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", start.Environment["SKYREACH_MCP_KEY"]);
-        async Task<JsonElement> Call(string name, object arguments)
-        {
-            using var response = await client.PostAsJsonAsync(server.Url, new
-            {
-                jsonrpc = "2.0", id = 7, method = "tools/call", @params = new { name, arguments, _meta = new { threadId = "t" } }
-            });
-            return (await response.Content.ReadFromJsonAsync<JsonElement>()).Prop("result");
-        }
-        vm.IsReplyPending = true;
-        Assert.True((await Call("capture_screen", new { })).Prop("isError").GetBoolean());
-        vm.StartProactive("");
-        Assert.True(vm.Watching);
-        Assert.Equal("image", (await Call("capture_screen", new { })).Items("content").Last().Str("type"));
-        vm.StopWatching();
-        Assert.True((await Call("capture_screen", new { })).Prop("isError").GetBoolean());
-        Assert.Equal(1, fixture.Count);
-        await Call("change_setting", new { setting = "pet_idle_seconds", value = 22 });
-        Assert.True(vm.HasToolRequest);
-        Assert.Equal(10, host.Settings.PetIdleSeconds);
-        await vm.ApproveToolCommand.ExecuteAsync(null);
-        Assert.Equal(22, host.Settings.PetIdleSeconds);
-        vm.UndoSettingCommand.Execute(null);
-        Assert.Equal(10, host.Settings.PetIdleSeconds);
-        vm.Prompt = "Only mention mistakes when gaming.";
-        await Call("memory_propose", new { topic = "gaming", preference = "Only mention mistakes", evidence = vm.Prompt });
-        Assert.True(vm.HasToolRequest);
-        vm.RejectToolCommand.Execute(null);
-        Assert.Empty(host.Settings.ReviewedPreferences);
-        vm.DisconnectTools();
-        Assert.True(server.Expiry.IsCancellationRequested);
-    });
-
-    [Fact]
     public Task WatchingNeverFallsBackToTheDesktopAndManualInputHasPriority() => Run(async (_, vm, fixture) =>
     {
         fixture.Foreground = new CaptureSource("display:1", CaptureKind.Display, "Display", 2);
@@ -670,7 +626,6 @@ public partial class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) 
         Busy(() => vm.FreeMicHearing = true, () => vm.FreeMicHearing = false);
         Busy(() => vm.ComposerText = "Draft", () => vm.ComposerText = "");
         Busy(() => vm.PendingAudio = [1], () => vm.PendingAudio = null);
-        Busy(() => vm.HasToolRequest = true, () => vm.HasToolRequest = false);
         return Task.CompletedTask;
     });
 

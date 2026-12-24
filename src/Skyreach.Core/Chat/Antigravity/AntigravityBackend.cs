@@ -11,7 +11,7 @@ namespace Skyreach.Core.Chat.Antigravity;
 /// seconds to start. It works without approvals, and gets Skyreach's tools. Skyreach only uses chats in its own folder.
 /// </summary>
 public sealed class AntigravityBackend : ILocalChatBackend, IModelChoiceChat, ISteeringChat, IRecoveringChat, IAudioChat, IEarlySpeechChat, IToolChat,
-    IProactiveChat, IReviewedToolsChat, IAntigravityListener
+    IProactiveChat, IAntigravityListener
 {
     public const string Id = "antigravity";
     internal const string Name = "Antigravity";
@@ -202,7 +202,7 @@ public sealed class AntigravityBackend : ILocalChatBackend, IModelChoiceChat, IS
     }
 
     private static string ToolsOf(CodexMcpHost? host) =>
-        host == null ? "" : $"{host.Url} {host.Desktop != null} {host.Agents != null} {host.Snapshots != null}";
+        host == null ? "" : $"{host.Url} {host.Desktop != null} {host.Agents != null} {host.Snapshots != null} {host.App != null}";
 
     private const string ToolHint = """
         The tools of the skyreach server have names that begin with mcp_skyreach_, such as mcp_skyreach_speak. If you do not see them, use
@@ -298,7 +298,6 @@ public sealed class AntigravityBackend : ILocalChatBackend, IModelChoiceChat, IS
 
     private void ClearSession()
     {
-        _access?.Host.Bind(null);
         _sessionId = null;
         SessionChanged?.Invoke(null);
     }
@@ -309,7 +308,7 @@ public sealed class AntigravityBackend : ILocalChatBackend, IModelChoiceChat, IS
         var transcript = new AntigravityTranscript();
         if (chat != null)
         {
-            Attach(await OutputToolsAsync());
+            Attach(await ToolsAsync());
             try { _used = (await OpenAsync(chat.Id, load: () => _updates = (transcript = new()).Accept, _shutdown.Token)).Model; }
             finally
             {
@@ -479,6 +478,7 @@ public sealed class AntigravityBackend : ILocalChatBackend, IModelChoiceChat, IS
         }
     }
     public ISnapshotTools? Snapshots { get; set; }
+    public IAppTools? App { get; set; }
     public event Action<string>? Operating;
     public event Action<string>? Progress;
     public event Action<string>? Notice;
@@ -487,24 +487,13 @@ public sealed class AntigravityBackend : ILocalChatBackend, IModelChoiceChat, IS
     public event Action<string, string>? ProactiveRequested;
     public IWindowObserver CreateObserver(string folder) => new AntigravityObserver();
 
-    private sealed record Access(string Session, CodexMcpHost Host);
-    private volatile Access? _access;
     private CodexMcpHost? _output;
 
-    public void SetTools(string sessionId, CodexMcpHost? host)
-    {
-        _access?.Host.Bind(null);
-        _access = host == null ? null : new Access(sessionId, host);
-    }
-
-    private async Task<CodexMcpHost?> ToolsAsync() =>
-        _access is { } grant && grant.Session == _sessionId && !grant.Host.Expiry.IsCancellationRequested ? grant.Host : await OutputToolsAsync();
-
-    private async Task<CodexMcpHost?> OutputToolsAsync()
+    private async Task<CodexMcpHost?> ToolsAsync()
     {
         if (_output != null) return _output;
         // Each process gets its own key, so the server itself needs no end.
-        var host = new CodexMcpHost(null, presentation: true, Timeout.InfiniteTimeSpan);
+        var host = new CodexMcpHost(presentation: true, Timeout.InfiniteTimeSpan);
         try
         {
             await host.StartAsync();
@@ -528,6 +517,7 @@ public sealed class AntigravityBackend : ILocalChatBackend, IModelChoiceChat, IS
         host.Agents = Agents;
         if (Agents == null) host.Agents = null;
         host.Snapshots = Snapshots;
+        host.App = App;
         host.Operating += OnOperating;
     }
 
@@ -540,37 +530,6 @@ public sealed class AntigravityBackend : ILocalChatBackend, IModelChoiceChat, IS
     }
 
     private void OnOperating(string title) => Operating?.Invoke(title);
-
-    /// <summary>One message to another of Skyreach's chats, which the user has approved. It gets no Skyreach tools.</summary>
-    public async Task<bool> SendApprovedAsync(string target, string message, CancellationToken token)
-    {
-        if (_find() == null || _chats.List(_folder).All(c => c.Id != target)) return false;
-        try
-        {
-            if (await IsBusyAsync(target, token)) return false;
-            await using var agent = await _connect(_folder, token);
-            await agent.CallAsync("session/resume", new { sessionId = target, cwd = _folder, mcpServers = Array.Empty<object>() }, token);
-            var turn = new AntigravityTurn(new Silent());
-            agent.Updated += turn.Accept;
-            turn.End(await agent.CallAsync("session/prompt", new { sessionId = target, prompt = Input(new("", message, []), Guid.NewGuid().ToString(), joined: false) }, token));
-            return turn.Problem.Length == 0;
-        }
-        catch (Exception error) when (error is AgentError or AcpException or IOException)
-        {
-            Log.Warning($"A message to another chat failed: {error.Message}");
-            return false;
-        }
-    }
-
-    private sealed class Silent : IAntigravityListener
-    {
-        public void Started() { }
-        public void Writing(string markdown) { }
-        public void Early(string markdown) { }
-        public void Answer(string markdown) { }
-        public void Output(string callId, string tool, string text) { }
-        public void Named(string title) { }
-    }
 
     // Recovery: the reply that was open when Skyreach closed
 
@@ -750,7 +709,6 @@ public sealed class AntigravityBackend : ILocalChatBackend, IModelChoiceChat, IS
         // Saved first. After a crash, the ID tells whether Antigravity got the message.
         SetOpen(new OpenReply(chat, message, RanHere: true, Report: request.Report));
         _attached?.Bind(link.Key);
-        _attached?.Report("Skyreach tools connected");
         lock (_answer)
         {
             _reader = new AntigravityTurn(this);
@@ -923,6 +881,8 @@ public sealed class AntigravityBackend : ILocalChatBackend, IModelChoiceChat, IS
                 AnswerRestarted?.Invoke();
                 Expect(request);
                 if (_open is { } open) SetOpen(open with { ClientId = id, Report = false });
+                // The user has spoken, so the chat may act again.
+                if (_attached is { } tools) tools.IsReport = false;
             }
             return true;
         }

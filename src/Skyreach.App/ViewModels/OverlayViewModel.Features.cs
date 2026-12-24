@@ -14,8 +14,6 @@ public sealed partial class OverlayViewModel
     public bool IsCodex => _host.Chat.ProviderId == CodexAppServerBackend.Id;
     /// <summary>The agent can watch a window between messages when the user asks for it.</summary>
     public bool CanWatch => _host.Chat is IProactiveChat;
-    /// <summary>The panel with the hint notes and the tools connected by hand.</summary>
-    public bool HasCompanion => CanWatch && _host.Chat is IReviewedToolsChat;
     /// <summary>The agent takes the pictures through a tool. Without it, they would be taken for nothing.</summary>
     public bool HasAutoScreenshots => _host.Chat is IToolChat;
 
@@ -24,7 +22,7 @@ public sealed partial class OverlayViewModel
 
     /// <summary>A message, a reply or a recording is under way, and would be lost with the chat it belongs to.</summary>
     private bool ChatIsBusy => IsReplyPending || _stopping || _awaitingSend || FollowUp != null || _afterReply.Count > 0 || _freeTurns.Count > 0
-        || _sendingReport != null || HasToolRequest || HasRecording || IsDictating;
+        || _sendingReport != null || HasRecording || IsDictating;
 
     /// <summary>Another agent runs the main chat. The old chat was closed before.</summary>
     private void OnChatChanged()
@@ -33,7 +31,7 @@ public sealed partial class OverlayViewModel
         IsConnected = false;
         ConnectionStatus = "";
         WireChat(_host.Chat);
-        foreach (var name in new[] { nameof(IsCodex), nameof(CanWatch), nameof(HasCompanion), nameof(HasAutoScreenshots), nameof(HasModelPicker),
+        foreach (var name in new[] { nameof(IsCodex), nameof(CanWatch), nameof(HasAutoScreenshots), nameof(HasModelPicker),
             nameof(AgentName), nameof(AutoScreenshotsTip), nameof(ComposerHint), nameof(FreeMicTip) }) OnPropertyChanged(name);
         if (!_started) return;
         _host.Chat.Start();
@@ -83,6 +81,7 @@ public sealed partial class OverlayViewModel
     {
         void Post(Action action) => PostFrom(chat, action);
         tools.Snapshots = Snapshots;
+        tools.App = Control;
         tools.UtteranceIgnored += () => Post(OnUtteranceIgnored);
         tools.Progress += text => Post(() =>
         {

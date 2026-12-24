@@ -11,7 +11,7 @@ namespace Skyreach.Core.Chat;
 /// without approvals, and gets Skyreach's tools. It only uses chats in Skyreach's own folder.
 /// </summary>
 public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelChoiceChat, ISteeringChat, IRecoveringChat, IEarlySpeechChat, IToolChat,
-    IProactiveChat, IReviewedToolsChat, IClaudeListener
+    IProactiveChat, IClaudeListener
 {
     public const string Id = "claude-code";
     internal const string Name = "Claude Code";
@@ -129,7 +129,6 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelChoiceChat, ISt
 
     private void ClearSession()
     {
-        _access?.Host.Bind(null);
         _sessionId = null;
         SessionChanged?.Invoke(null);
     }
@@ -285,6 +284,7 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelChoiceChat, ISt
         }
     }
     public ISnapshotTools? Snapshots { get; set; }
+    public IAppTools? App { get; set; }
     public event Action<string>? Operating;
     public event Action<string>? Progress;
     public event Action<string>? Notice;
@@ -293,22 +293,13 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelChoiceChat, ISt
     public event Action<string, string>? ProactiveRequested;
     public IWindowObserver CreateObserver(string folder) => new ClaudeObserver();
 
-    private sealed record Access(string Session, CodexMcpHost Host);
-    private volatile Access? _access;
     private CodexMcpHost? _output;
-
-    public void SetTools(string sessionId, CodexMcpHost? host)
-    {
-        _access?.Host.Bind(null);
-        _access = host == null ? null : new Access(sessionId, host);
-    }
 
     private async Task<CodexMcpHost?> ToolsAsync()
     {
-        if (_access is { } grant && grant.Session == _sessionId && !grant.Host.Expiry.IsCancellationRequested) return grant.Host;
         if (_output != null) return _output;
         // Each process gets its own key, so the server itself needs no end.
-        var host = new CodexMcpHost(null, presentation: true, Timeout.InfiniteTimeSpan);
+        var host = new CodexMcpHost(presentation: true, Timeout.InfiniteTimeSpan);
         try
         {
             await host.StartAsync();
@@ -332,6 +323,7 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelChoiceChat, ISt
         host.Agents = Agents;
         if (Agents == null) host.Agents = null;
         host.Snapshots = Snapshots;
+        host.App = App;
         host.Operating += OnOperating;
     }
 
@@ -349,33 +341,6 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelChoiceChat, ISt
     private IReadOnlyCollection<string> WithoutTools() => _attached?.Desktop == null ? []
         : _sessions.ServersThatControlThePc().Concat(["ok-use", "computer-use"]).Distinct()
             .Select(s => "mcp__" + string.Concat(s.Select(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' ? c : '_'))).Append("Skill(ok-use)").ToList();
-
-    /// <summary>One message to another of Skyreach's chats, which the user has approved. It gets no Skyreach tools.</summary>
-    public async Task<bool> SendApprovedAsync(string target, string message, CancellationToken token)
-    {
-        if (_find() is not { } exe || !_sessions.List(_folder, token).Any(s => s.Id == target) || _sessions.Live(target) != null) return false;
-        var turn = new ClaudeTurn(target, new Silent());
-        try
-        {
-            await _run(ClaudeCli.WorkCommand(exe, _folder, target, null), ClaudeCli.Input(new("", message, []), Guid.NewGuid().ToString()), new ClaudeInput(), turn.Accept, token);
-            return true;
-        }
-        catch (ClaudeError error)
-        {
-            Log.Warning($"A message to another chat failed: {error.Message}");
-            return false;
-        }
-    }
-
-    private sealed class Silent : IClaudeListener
-    {
-        public void Started(JsonElement init) { }
-        public void Writing(string markdown) { }
-        public void Early(string markdown) { }
-        public void Answer(string markdown) { }
-        public void Completed() { }
-        public void Output(string callId, string tool, string text) { }
-    }
 
     // Recovery: the reply that was open when Skyreach closed
 
@@ -658,6 +623,8 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelChoiceChat, ISt
                 AnswerRestarted?.Invoke();
                 Expect(request);
                 if (_open is { } open) SetOpen(open with { ClientId = id, Report = false });
+                // The user has spoken, so the chat may act again.
+                if (_attached is { } tools) tools.IsReport = false;
                 told.TrySetResult(true);
             }
         });
@@ -672,15 +639,10 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelChoiceChat, ISt
     void IClaudeListener.Started(JsonElement init)
     {
         var server = init.Items("mcp_servers").FirstOrDefault(s => s.Str("name") == "skyreach").Str("status");
-        if (_attached is { } tools)
+        if (_attached != null && server is ("" or "failed" or "disabled" or "needs-auth"))
         {
-            var failed = server is "" or "failed" or "disabled" or "needs-auth";
-            tools.Report(failed ? "Tools unavailable in this chat. Try a new Skyreach chat." : "Skyreach tools connected");
-            if (failed)
-            {
-                Log.Warning($"Claude Code did not connect to Skyreach's tools ({server}).");
-                Notice?.Invoke(NotToldTools);
-            }
+            Log.Warning($"Claude Code did not connect to Skyreach's tools ({server}).");
+            Notice?.Invoke(NotToldTools);
         }
         _started?.Invoke();
         _started = null;

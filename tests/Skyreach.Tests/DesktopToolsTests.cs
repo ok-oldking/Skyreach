@@ -20,7 +20,7 @@ public class DesktopToolsTests
 
     private static async Task<(CodexMcpHost Host, Func<string, object, Task<JsonElement>> Rpc)> StartAsync(IDesktopControl? desktop)
     {
-        var host = new CodexMcpHost(null, presentation: true) { Desktop = desktop };
+        var host = new CodexMcpHost(presentation: true) { Desktop = desktop };
         await host.StartAsync();
         var process = new ProcessStartInfo();
         host.ConfigureProcess(process);

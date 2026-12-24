@@ -3,8 +3,8 @@
 ## Implementation and verification
 
 The [user guide](../README.md#watching-a-window) covers setup. Managed turns enable the
-five presentation tools automatically. Observation and app controls start disabled.
-Observation starts when the user asks for it in chat. The **Watching notes and tools** panel connects the app controls. Skyreach uses its existing
+five presentation tools and the four app control tools automatically. Observation starts
+when the user asks for it in chat. Skyreach uses its existing
 app-server connection for chat and a separate disposable process for observation.
 
 | Component | Implementation |
@@ -12,13 +12,12 @@ app-server connection for chat and a separate disposable process for observation
 | Local server | `CodexMcpHost` runs Kestrel on a random loopback port. A process environment variable carries the token. Each tool call also needs the bound thread ID and an active Skyreach turn. |
 | Presentation | The MCP host validates each output and acknowledges accepted calls. Skyreach consumes the completed call on the matching turn. The rich answer and any direct-audio transcript are restored when reopening history. |
 | Observation | `WindowsScreenCapture.CaptureIsolated`, `ObservationRun` and `CodexObserver` implement window-only capture, throttling and ephemeral decision turns. |
-| Memory | `PreferenceLearner` preserves automatic fixed rules. `memory_propose` requires an exact user quote and individual review for free-form additions. |
-| Review | `ToolInbox` validates proposals and keeps request IDs and status for the grant lifetime. `OverlayViewModel.Tools` applies approved changes. |
-| Sessions | `CodexAppServerBackend` attaches tools on new or resumed threads. A reviewed relay uses an independent connection. The target reply stays in that session. |
+| Memory | `PreferenceLearner` preserves automatic fixed rules. The chat adds a free-form preference with `add_preference` when the user asks for it. |
+| App control | `AppTools` defines `app_status`, `list_settings`, `change_settings` and `app_action`. `AppControl` runs them on the UI thread. See [App control](#app-control). |
+| Sessions | `CodexAppServerBackend` attaches tools on new or resumed threads. Work in other chats goes through [tasks](#tasks-in-other-chats). |
 
 A live disposable Codex chat successfully invoked two tools on consecutive turns,
-then replied normally after disconnect. Another fixture received an approved relay
-and returned the expected text. The temporary chats were archived. The active-writer
+then replied normally after disconnect. The temporary chats were archived. The active-writer
 fallback was tested with a simulated Desktop owner. No global Desktop MCP server was
 registered. Native capture was tested on overlapping offscreen windows. Live model
 checks used only synthetic images. Responsiveness in real gameplay, protected windows
@@ -30,7 +29,7 @@ It cannot read the desktop.
 
 ```powershell
 dotnet test tests/Skyreach.Tests -c Release --filter "FullyQualifiedName~CompanionTests|FullyQualifiedName~CodexAppServerTests|FullyQualifiedName~PreferenceTests"
-dotnet test tests/Skyreach.App.Tests -c Release --environment SKYREACH_TEST_WINDOW=1 --filter "FullyQualifiedName~IsolatedCaptureCheck|FullyQualifiedName~ToolsRequireReview|FullyQualifiedName~WatchingNever"
+dotnet test tests/Skyreach.App.Tests -c Release --environment SKYREACH_TEST_WINDOW=1 --filter "FullyQualifiedName~IsolatedCaptureCheck|FullyQualifiedName~CompanionOverlayTests|FullyQualifiedName~WatchingNever"
 dotnet test tests/Skyreach.App.Tests -c Release --environment SKYREACH_TEST_OBSERVER=1 --filter "FullyQualifiedName~SyntheticWindowNotifies"
 ```
 
@@ -72,10 +71,29 @@ These small synthetic trials establish compatibility. They do not estimate accur
 | 1. Hosted MCP | Add a host owned by `AppHost`, a grant registry and a narrow app service interface. Register the endpoint for Skyreach-owned Codex threads. Start with synthetic data. | The real host passes the fixture's auth, scope, timeout, revocation and restart scenarios. Normal chat works with MCP disabled. |
 | 2. Proactive chat | Extract turn handling from `CodexAppServerBackend` so observation has independent state and cancellation. Add a visible source, goal, Start, Pause and Stop, a usage budget and optional speech. | A synthetic changing window produces one alert, no output on a quiet frame and no output after stop. No automatic full-display fallback. Manual chat interrupts pending observations. |
 | 3. Prompt and memory | Preserve `PreferenceLearner` and its review, undo and clear controls. Let Codex propose scoped preferences from user-authored chat. Validate known preference IDs locally. Require review for new free-form memories. | Changing a preference affects the next event. Forget survives restart. Unmanaged sessions, screenshots, tool output and model replies cannot teach preferences. |
-| 4. Settings and sessions | Offer a small settings allowlist with validation and undo. Add session listing and explicit target selection. Enqueue a message with a request ID and expose status separately. | No arbitrary configuration writes, secret reads, permission changes, recursive calls or duplicate sends. Test only with disposable sessions. |
+| 4. Settings and sessions | Offer a small settings allowlist with validation and undo. Add session listing and explicit target selection. Enqueue a message with a request ID and expose status separately. | No arbitrary configuration writes, secret reads or recursive calls. Later replaced by [App control](#app-control), which also covers permissions. Test only with disposable sessions. |
 | 5. Desktop compatibility | Test Desktop-owned queued turns, resume, restart and reconnect. Offer explicit registration for other projects only if needed. Keep the sidebar action manual. | Confirm the intended tool list and permissions on each path. Preserve the existing chat adapter wherever parity is missing. |
 
 Before enabling real observation, test window changes, occlusion, minimized windows, lock, interrupted turns, malicious on-screen instructions, duplicate events and speech cancellation. Measure delay, false alerts and usage over a longer synthetic session. Keep real-screen observation off until the user starts it.
+
+## App control
+
+The user decided that no operation asks through a window or button of Skyreach. The chat asks instead.
+
+- **Direct:** ordinary settings, installed models and voices, chats, reading, the overlay, one preference, update checks, log export and turning a permission off.
+- **After a yes in the chat:** turning a permission on, shortcuts, the prompt, clearing all preferences, downloading or deleting a speech model,
+  the voice of the ChatGPT account, installing an update, restarting and quitting. The first call answers `needs_confirmation` with the effects and changes
+  nothing. The agent tells the user, and repeats the call with `confirmed: true` after they agreed. Skyreach relies on the agent for this and does not
+  check that a message of the user came in between.
+- **Not offered:** the Mirror酱 CDK (the chat only learns whether one is set), window positions and other internal values. `AppSettingsCatalog.NotOffered` names each with the reason.
+- **Reports of tasks** are not messages of the user. While the chat answers one, it can read but neither change nor confirm anything.
+
+A new property of `AppSettings` needs an entry in `AppSettingsCatalog`, with its rules, or in `NotOffered`. A test fails otherwise.
+Several changes in one call apply together or not at all. What would cut off a reply waits for its end, and is dropped when the user stops the reply.
+Longer work answers `started`, because an MCP call has to end within seconds. `app_status` tells how it goes on.
+
+audio.cpp has no tools of its own. The agent installs it, edits the `audiocpp_*` values in the settings file and calls `reload_audiocpp`, which reads only
+these values. The server never gets administrator rights.
 
 ## Tasks in other chats
 

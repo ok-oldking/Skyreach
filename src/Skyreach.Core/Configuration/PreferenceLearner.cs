@@ -6,9 +6,12 @@ namespace Skyreach.Core.Configuration;
 
 public sealed record ReviewedPreference(string Topic, string Text)
 {
+    public const int Limit = 180;
+    public static readonly IReadOnlyList<string> Topics = ["general", "coding", "gaming", "comparison", "research"];
+
     [System.Text.Json.Serialization.JsonIgnore]
-    public bool Valid => Topic is "general" or "gaming" or "coding" or "research" or "comparison"
-        && !string.IsNullOrWhiteSpace(Text) && Text.Length <= 180 && !Text.Any(char.IsControl);
+    public bool Valid => Topics.Contains(Topic)
+        && !string.IsNullOrWhiteSpace(Text) && Text.Length <= Limit && !Text.Any(char.IsControl);
     public override string ToString() => $"[{Topic}] {Text}";
 }
 

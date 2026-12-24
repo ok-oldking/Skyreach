@@ -1,22 +1,18 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Skyreach.App.Services;
-using Skyreach.Core.Chat;
-using Skyreach.Core.Diagnostics;
 using Skyreach.Core.Updates;
 using static Skyreach.Core.Localization.Localizer;
 
 namespace Skyreach.App.ViewModels;
 
 /// <summary>
-/// The Update card on the About page. The work is <see cref="AppUpdateService"/>'s; this keeps the
+/// The Update card on the About page. The work is <see cref="AppUpdates"/>'s; this keeps the
 /// user told: which version, what changed, how big the download is, and what went wrong when it does.
 /// </summary>
 public sealed partial class SettingsViewModel
 {
-    private AppUpdateService? _updates;
     private AppUpdate? _update;
-    private string? _downloadedPayload;
 
     [ObservableProperty] private bool _checkUpdates;
     [ObservableProperty] private string _mirrorCdk = "";
@@ -35,15 +31,33 @@ public sealed partial class SettingsViewModel
     /// <summary>True once the files are in place and only a restart is left.</summary>
     [ObservableProperty] private bool _updateReady;
 
-    private AppUpdateService Updates => _updates ??= new AppUpdateService(() => S.MirrorCdk);
+    private AppUpdates Updates => _host.Updates;
 
     private void LoadUpdates()
     {
         CheckUpdates = S.CheckUpdates;
         MirrorCdk = S.MirrorCdk;
-        UpdateStatus = T("Skyreach {0} is installed.", Version);
+        Updates.Changed += ShowUpdates;
+        // Skyreach's chat may have begun one. A window that opens must not disturb it.
+        if (Updates.IsBusy || Updates.Ready) { ShowUpdates(); return; }
+        Updates.Forget(T("Skyreach {0} is installed.", Version));
         // A check costs one request; do it unasked only when the user left that on.
         if (S.CheckUpdates) _ = CheckUpdateAsync();
+    }
+
+    private void ShowUpdates()
+    {
+        _update = Updates.Update;
+        IsUpdateBusy = Updates.IsBusy;
+        UpdateAvailable = _update != null;
+        UpdateNotes = _update?.Notes ?? "";
+        UpdateFailed = Updates.Failed;
+        UpdateReady = Updates.Ready;
+        UpdateInProgress = Updates.IsInstalling;
+        UpdatePercent = Updates.Percent;
+        UpdateStatus = Updates.Status;
+        RestartForUpdateCommand.NotifyCanExecuteChanged();
+        OpenReleasePageCommand.NotifyCanExecuteChanged();
     }
 
     partial void OnCheckUpdatesChanged(bool value) => Save(s => s.CheckUpdates = value);
@@ -53,102 +67,20 @@ public sealed partial class SettingsViewModel
         Save(s => s.MirrorCdk = value.Trim());
         if (_loading) return;
         // The next check uses the new CDK; the old answer is about the old source.
-        _update = null;
-        UpdateAvailable = false;
-        UpdateNotes = "";
-        UpdateStatus = value.Trim().Length == 0
+        Updates.Forget(value.Trim().Length == 0
             ? T("Updates come from GitHub.")
-            : T("Updates come from Mirror酱, and from GitHub when it cannot be reached.");
-        UpdateFailed = false;
+            : T("Updates come from Mirror酱, and from GitHub when it cannot be reached."));
     }
 
     private bool CanCheckUpdate() => !IsUpdateBusy;
 
     [RelayCommand(CanExecute = nameof(CanCheckUpdate))]
-    private async Task CheckUpdateAsync()
-    {
-        IsUpdateBusy = true;
-        UpdateFailed = false;
-        UpdateReady = false;
-        UpdateStatus = T("Looking for a newer Skyreach…");
-        try
-        {
-            _update = await Updates.CheckAsync();
-            if (_update is null)
-            {
-                UpdateAvailable = false;
-                UpdateNotes = "";
-                UpdateStatus = T("Skyreach {0} is the latest version.", Version);
-                return;
-            }
+    private Task CheckUpdateAsync() => Updates.CheckAsync();
 
-            UpdateAvailable = true;
-            UpdateNotes = _update.Notes;
-            UpdateStatus = !_update.CanApply
-                ? T("Skyreach {0} is available, but only as an installer. Open the release page to download it.", _update.Version)
-                : _update.SizeIsUpperBound
-                    // The update reads only the changed files out of the package, and how much that is
-                    // is known only once its index and the installed files have been compared.
-                    ? T("Skyreach {0} is available from {1}. Only the files that changed are downloaded.", _update.Version, _update.Source)
-                    : T("Skyreach {0} is available from {1} ({2:F1} MB).", _update.Version, _update.Source, _update.DownloadSize / 1048576d);
-            Log.Info($"Update {_update.Version} found on {_update.Source}");
-        }
-        catch (Exception error) when (error is not OperationCanceledException)
-        {
-            UpdateFailed = true;
-            UpdateStatus = T("Could not check for updates: {0}", error.Message);
-            Log.Warning($"The update check failed: {error.Message}");
-        }
-        finally
-        {
-            IsUpdateBusy = false;
-        }
-    }
+    private bool CanInstallUpdate() => !IsUpdateBusy && UpdateAvailable && !UpdateReady && _update is { CanApply: true };
 
-    private bool CanInstallUpdate() => !IsUpdateBusy && UpdateAvailable && _update is { CanApply: true };
-
-    /// <summary>Downloads what changed, puts it in place, and offers the restart that starts the new version.</summary>
     [RelayCommand(CanExecute = nameof(CanInstallUpdate))]
-    private async Task InstallUpdateAsync()
-    {
-        if (_update is not { CanApply: true } update) return;
-
-        IsUpdateBusy = true;
-        UpdateInProgress = true;
-        UpdateFailed = false;
-        UpdatePercent = 0;
-        var target = AppContext.BaseDirectory;
-        try
-        {
-            var progress = new Progress<UpdateProgress>(report =>
-            {
-                UpdatePercent = report.Percent;
-                UpdateStatus = report.Detail is { Length: > 0 } detail ? $"{report.Stage} · {detail}" : report.Stage;
-            });
-
-            _downloadedPayload = await Updates.DownloadAsync(update, target, progress);
-            UpdateStatus = T("Replacing the program files…");
-            UpdatePercent = 97;
-            var payload = _downloadedPayload;
-            await Task.Run(() => AppUpdateService.Apply(payload, target));
-
-            UpdatePercent = 100;
-            UpdateReady = true;
-            UpdateStatus = T("Skyreach {0} is installed. Restart to use it.", update.Version);
-            Log.Info($"Updated to {update.Version} from {update.Source}");
-        }
-        catch (Exception error) when (error is not OperationCanceledException)
-        {
-            UpdateFailed = true;
-            UpdateStatus = T("The update failed: {0}", error.Message);
-            Log.Error("The update failed", error);
-        }
-        finally
-        {
-            IsUpdateBusy = false;
-            UpdateInProgress = false;
-        }
-    }
+    private Task InstallUpdateAsync() => Updates.InstallAsync();
 
     private bool CanRestart() => UpdateReady;
     private bool _restartWarned;

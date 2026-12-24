@@ -13,7 +13,7 @@ namespace Skyreach.Core.Chat;
 /// shows them live. When no app picks a message up, Skyreach runs it in its own app server.
 /// </summary>
 public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat, ISteeringChat, IRecoveringChat, IAudioChat, IEarlySpeechChat,
-    ICodexVoiceChat, IToolChat, IProactiveChat, IReviewedToolsChat, IAgentRelay
+    ICodexVoiceChat, IToolChat, IProactiveChat, IAgentRelay
 {
     public const string Id = "codex-app";
     public string ProviderId => Id;
@@ -50,8 +50,6 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
         IsOpen = CodexThreads.IsOpen;
     }
 
-    private sealed record Access(string Session, CodexMcpHost Host);
-    private volatile Access? _access;
     private CodexMcpHost? _attached;
     private CodexMcpHost? _outputHost;
     private CodexPresentation? _presentation;
@@ -87,7 +85,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
             await _outputHost.DisposeAsync();
             _outputHost = null;
         }
-        var host = new CodexMcpHost(null, presentation: true);
+        var host = new CodexMcpHost(presentation: true);
         try
         {
             await host.StartAsync();
@@ -134,6 +132,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
 
     /// <summary>The pictures of Auto screenshot mode. Set once, because the tools themselves answer whether Auto is on.</summary>
     public ISnapshotTools? Snapshots { get; set; }
+    public IAppTools? App { get; set; }
 
     /// <summary>The title of the window Codex is about to operate.</summary>
     public event Action<string>? Operating;
@@ -146,7 +145,8 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
         var agents = host != null ? Agents : null;
         // The setting may have been off for a moment, which took the control away from the host.
         if (_attached == host && _desktopOffered == (desktop != null) && host?.Desktop == desktop
-            && _agentsOffered == (agents != null) && host?.Agents == agents && host?.Snapshots == (host != null ? Snapshots : null)) return false;
+            && _agentsOffered == (agents != null) && host?.Agents == agents && host?.Snapshots == (host != null ? Snapshots : null)
+            && host?.App == (host != null ? App : null)) return false;
         await DropServerAsync();
         if (_attached != null) _attached.Operating -= OnOperating;
         _attached = host;
@@ -159,6 +159,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
         host.Agents = agents;
         if (Agents == null) host.Agents = null;
         host.Snapshots = Snapshots;
+        host.App = App;
         host.Operating += OnOperating;
         return true;
     }
@@ -169,12 +170,6 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
         if (tools.Desktop != null)
             DesktopTools.TurnOffOthers(config, (await CallAsync("config/read", new { }, token)).Prop("config"));
         return config;
-    }
-
-    public void SetTools(string sessionId, CodexMcpHost? host)
-    {
-        _access?.Host.Bind(null);
-        _access = host == null ? null : new Access(sessionId, host);
     }
 
     /// <summary>Open the chat with Skyreach's tools. Returns the chat to use, which is a copy if another app has this one open.</summary>
@@ -197,13 +192,12 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
                 threadId = await CopyChatAsync(resume);
             }
             tools.Bind(threadId);
-            tools.Report("Skyreach tools connected");
         }
         catch (CodexAppServerException error) when (error.Message != NoFullAccess)
         {
             // Another app may own the active writer. Keep ordinary queued chat usable.
             tools.Bind(null);
-            tools.Report("Tools unavailable in this chat. Try a new Skyreach chat.");
+            Log.Warning("Skyreach's tools are unavailable in this chat.");
             await DropServerAsync();
             _attached = null;
             _desktopOffered = _agentsOffered = false;
@@ -229,16 +223,6 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
         ChatOpened?.Invoke(copy);
         Notice?.Invoke(Copied);
         return copy;
-    }
-
-    /// <summary>One explicitly reviewed message, through a separate connection with no Skyreach tools.</summary>
-    public async Task<bool> SendApprovedAsync(string target, string message, CancellationToken token)
-    {
-        await using var relay = new CodexAppServerBackend();
-        var info = (await relay.CallAsync("thread/read", new { threadId = target, includeTurns = false }, token)).Prop("thread");
-        if (info.Str("id") != target) return false;
-        var result = await relay.RunTurnAsync(target, message, [], token);
-        return result.Sent && result.Error == null;
     }
 
     internal CodexAppServerBackend(Func<CancellationToken, Task<ICodexAppServer>> connect) => _connect = connect;
@@ -543,7 +527,6 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
 
     private void ClearSession()
     {
-        _access?.Host.Bind(null);
         _sessionId = null;
         SessionChanged?.Invoke(null);
     }
@@ -829,7 +812,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
         try { return await CreateThreadAsync(prompt, token, _attached); }
         catch (CodexAppServerException e) when (_attached != null && e.Refused && e.Message is not (CodexProjects.OpenFailed or NoFullAccess))
         {
-            _attached.Report("Tools unavailable in this chat. Try a new Skyreach chat.");
+            Log.Warning("Skyreach's tools are unavailable in a new chat.");
             await AttachAsync(null);
             return await CreateThreadAsync(prompt, token);
         }
@@ -1204,9 +1187,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
             }
             if (request.OggOpus != null && !await SupportsAudioAsync(_sending is { Choice.Model.Length: > 0 } chosen ? chosen.Models.Find(chosen.Choice.Model)!.Id : _model, token))
                 return new TurnResult(false, "Choose a Codex model with audio input or switch to Sherpa in Settings → Recording.");
-            var tools = _access is { } grant && grant.Session == _sessionId && !grant.Host.Expiry.IsCancellationRequested
-                ? grant.Host : await OutputHostAsync();
-            if (await AttachAsync(tools))
+            if (await AttachAsync(await OutputHostAsync()))
             {
                 // Codex cannot resume a thread that has never received input. Recreate only
                 // this unsent draft with the selected tools before submitting its first turn.
@@ -1224,7 +1205,6 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
                 _current = created;
                 threadId = created.ThreadId!;
                 _attached?.Bind(threadId);
-                _attached?.Report("Skyreach tools connected");
                 ChatOpened?.Invoke(threadId);
             }
             // A chat that this server has open can start with the message as soon as it is added.

@@ -120,7 +120,7 @@ public sealed class SentMessage : StackPanel
     internal static int Lines(string text) => text.Split('\n').Sum(line => 1 + Math.Max(0, line.Sum(c => c >= 0x2E80 ? 2 : 1) - 1) / CharactersPerLine);
 }
 
-/// <summary>Skyreach tells that a task ended: how, which one and where, with its result one click away.</summary>
+/// <summary>Skyreach tells that a task ended: how, which one and where, with its result one click on the card away.</summary>
 public sealed class TaskReportCard : Border
 {
     public static readonly StyledProperty<string?> HeadingProperty = AvaloniaProperty.Register<TaskReportCard, string?>(nameof(Heading));
@@ -154,49 +154,43 @@ public sealed class TaskReportCard : Border
         Classes.Set("failed", task is { HasFailed: true });
         Classes.Set("stopped", task is { IsStopped: true });
         var icon = task switch { null => "IconInfo", { IsDone: true } => "IconCheck", { IsStopped: true } => "IconStop", _ => "IconAlert" };
-        var words = new StackPanel
+        var title = task is { Title.Length: > 0 } ? task.Title : Heading ?? "";
+        var state = T(task switch { null => "Skyreach task notification", { IsDone: true } => "Task finished", { IsStopped: true } => "Task stopped", _ => "Task failed" });
+        var caption = string.Join(" · ", new[] { state, task?.App ?? "", task?.Project ?? "" }.Where(p => p.Length > 0));
+        var canOpen = task != null && (task.Result.Length > 0 || task.Request.Length > 0);
+        // On a card that opens something, a press on the words is a click. A selection of the conversation still includes them.
+        var words = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = !canOpen };
+        void Add(string kind, string text, int lines) => words.Children.Add(new SelectableTextBlock
         {
-            Spacing = 2, VerticalAlignment = VerticalAlignment.Center,
-            Children =
-            {
-                new SelectableTextBlock
-                {
-                    Classes = { "label" },
-                    Text = T(task switch { null => "Skyreach task notification", { IsDone: true } => "Task finished", { IsStopped: true } => "Task stopped", _ => "Task failed" })
-                },
-                new SelectableTextBlock
-                {
-                    Classes = { "title" }, TextWrapping = TextWrapping.Wrap, MaxLines = 3, TextTrimming = TextTrimming.CharacterEllipsis,
-                    Text = task is { Title.Length: > 0 } ? task.Title : Heading
-                },
-            },
-        };
-        if (task != null)
-        {
-            var where = string.Join(" · ", new[] { task.App, task.Project }.Where(p => p.Length > 0));
-            if (where.Length > 0) words.Children.Add(new TextBlock { Classes = { "caption" }, Text = where, TextTrimming = TextTrimming.CharacterEllipsis });
-            if (task.Problem.Length > 0)
-                words.Children.Add(new SelectableTextBlock { Classes = { "problem" }, Text = Skyreach.Core.Localization.UserErrors.Explain(task.Problem), TextWrapping = TextWrapping.Wrap, MaxLines = 3 });
-        }
-        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 12 };
+            Classes = { kind }, Text = text, TextWrapping = TextWrapping.Wrap, MaxLines = lines, TextTrimming = TextTrimming.CharacterEllipsis
+        });
+        Add("title", title, 3);
+        Add("where", caption, 2);
+        if (task is { Problem.Length: > 0 }) Add("problem", Skyreach.Core.Localization.UserErrors.Explain(task.Problem), 3);
+        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 10, Margin = new Thickness(10, 8) };
         row.Children.Add(new Border
         {
-            Classes = { "state" }, VerticalAlignment = VerticalAlignment.Top,
-            Child = new PathIcon { Data = Application.Current?.FindResource(icon) as Geometry, Width = 14, Height = 14 },
+            Classes = { "state" }, VerticalAlignment = VerticalAlignment.Center,
+            Child = new PathIcon { Data = Application.Current?.FindResource(icon) as Geometry, Width = 12, Height = 12 },
         });
         Grid.SetColumn(words, 1);
         row.Children.Add(words);
-        if (task != null && (task.Result.Length > 0 || task.Request.Length > 0))
+        if (!canOpen)
         {
-            var open = new Button
-            {
-                Classes = { "chip" }, VerticalAlignment = VerticalAlignment.Center, Command = Command, CommandParameter = task,
-                Content = T(task.IsDone && task.Result.Length > 0 ? "View result" : "Show details"),
-            };
-            Grid.SetColumn(open, 2);
-            row.Children.Add(open);
+            Child = row;
+            return;
         }
-        Child = row;
+        var chevron = new PathIcon
+        {
+            Data = Application.Current?.FindResource("IconChevronDown") as Geometry, Width = 10, Height = 10,
+            RenderTransform = new RotateTransform(-90), VerticalAlignment = VerticalAlignment.Center
+        };
+        Grid.SetColumn(chevron, 2);
+        row.Children.Add(chevron);
+        var open = new Button { Classes = { "report" }, CommandParameter = task, Command = Command, Content = row };
+        ToolTip.SetTip(open, T(task!.IsDone && task.Result.Length > 0 ? "View result" : "Show details"));
+        Avalonia.Automation.AutomationProperties.SetName(open, $"{title}, {caption}");
+        Child = open;
     }
 }
 

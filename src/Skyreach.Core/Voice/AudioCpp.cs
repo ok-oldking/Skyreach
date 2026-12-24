@@ -6,6 +6,7 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Skyreach.Core.Chat;
 using Skyreach.Core.Diagnostics;
 
 namespace Skyreach.Core.Voice;
@@ -224,7 +225,8 @@ public sealed record AudioCppSettings(string Installation, string ModelPath, int
 
 /// <summary>
 /// Runs the installation's audiocpp_server with a config of Skyreach's own for the chosen model
-/// and requests speech from its OpenAI-style /v1/audio/speech endpoint.
+/// and requests speech from its OpenAI-style /v1/audio/speech endpoint. The server never gets administrator rights, because
+/// an agent may have installed it.
 /// </summary>
 public sealed class AudioCppSpeechServer : ISpeechSynthesizer, IDisposable
 {
@@ -237,8 +239,10 @@ public sealed class AudioCppSpeechServer : ISpeechSynthesizer, IDisposable
 
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly HttpClient _http = new() { Timeout = Timeout.InfiniteTimeSpan };
-    private readonly Queue<string> _serverOutput = new();
-    private Process? _process;
+    // Apart, because the two outputs are read independently: many ordinary lines must not push out the reason of a failure.
+    private readonly Queue<string> _serverOutput = new(), _serverErrors = new();
+    private CliProcess? _process;
+    private Task _output = Task.CompletedTask;
     private int _port;
     private string _serverKey = "";
     private AudioCppModel? _model;
@@ -290,14 +294,7 @@ public sealed class AudioCppSpeechServer : ISpeechSynthesizer, IDisposable
             var backend = AudioCppInstallation.Backend(serverFolder);
             _port = FreePort();
             var config = WriteConfig(model, backend);
-            var start = new ProcessStartInfo(server!, $"--config \"{config}\" --no-ui")
-            {
-                WorkingDirectory = serverFolder,
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-            };
+            var start = CliProcess.Command(server!, serverFolder, "--config", config, "--no-ui");
             var gpuIndex = Settings.GpuIndex;
             if (backend == "cuda")
             {
@@ -313,14 +310,15 @@ public sealed class AudioCppSpeechServer : ISpeechSynthesizer, IDisposable
                 start.Environment["CUDA_DEVICE_ORDER"] = "PCI_BUS_ID";
                 start.Environment["CUDA_VISIBLE_DEVICES"] = gpuIndex.ToString();
             }
-            lock (_serverOutput) _serverOutput.Clear();
+            lock (_serverOutput)
+            {
+                _serverOutput.Clear();
+                _serverErrors.Clear();
+            }
             Log.Info($"Starting audio.cpp server {server} with {model.Path}");
-            _process = Process.Start(start) ?? throw new InvalidOperationException("audio.cpp server did not start");
-            ServerStarted?.Invoke(_process);
-            _process.OutputDataReceived += (_, e) => RememberOutput(e.Data);
-            _process.ErrorDataReceived += (_, e) => RememberOutput(e.Data);
-            _process.BeginOutputReadLine();
-            _process.BeginErrorReadLine();
+            _process = CliProcess.Start(start);
+            ServerStarted?.Invoke(_process.Process);
+            _output = Task.WhenAll(RememberOutputAsync(_process.StandardOutput), RememberOutputAsync(_process.StandardError));
             _serverKey = key;
             _model = model;
 
@@ -330,7 +328,7 @@ public sealed class AudioCppSpeechServer : ISpeechSynthesizer, IDisposable
                 ct.ThrowIfCancellationRequested();
                 if (_process.HasExited)
                 {
-                    _process.WaitForExit(); // flush the redirected output first
+                    await Task.WhenAny(_output, Task.Delay(2_000, ct)); // What it said last is the reason.
                     var error = ServerError($"audio.cpp server exited with code {_process.ExitCode}");
                     Stop();
                     throw new InvalidOperationException(error);
@@ -358,13 +356,21 @@ public sealed class AudioCppSpeechServer : ISpeechSynthesizer, IDisposable
         finally { _gate.Release(); }
     }
 
-    private void RememberOutput(string? line)
+    private async Task RememberOutputAsync(StreamReader output)
+    {
+        try { while (await output.ReadLineAsync() is { } line) RememberOutput(line); }
+        catch (Exception error) when (error is IOException or ObjectDisposedException or InvalidOperationException or OperationCanceledException) { } // The server was stopped.
+    }
+
+    private void RememberOutput(string line)
     {
         if (string.IsNullOrWhiteSpace(line)) return;
         lock (_serverOutput)
         {
-            _serverOutput.Enqueue(line);
-            while (_serverOutput.Count > 40) _serverOutput.Dequeue();
+            var isError = line.Contains("error", StringComparison.OrdinalIgnoreCase) || line.Contains("failed", StringComparison.OrdinalIgnoreCase);
+            var (lines, kept) = isError ? (_serverErrors, 3) : (_serverOutput, 2);
+            lines.Enqueue(line);
+            while (lines.Count > kept) lines.Dequeue();
         }
     }
 
@@ -372,9 +378,7 @@ public sealed class AudioCppSpeechServer : ISpeechSynthesizer, IDisposable
     {
         lock (_serverOutput)
         {
-            var errors = _serverOutput.Where(l => l.Contains("error", StringComparison.OrdinalIgnoreCase)
-                                                  || l.Contains("failed", StringComparison.OrdinalIgnoreCase)).TakeLast(3).ToList();
-            var tail = errors.Count > 0 ? errors : _serverOutput.TakeLast(2).ToList();
+            var tail = _serverErrors.Count > 0 ? _serverErrors : _serverOutput;
             return tail.Count > 0 ? $"{message}: {string.Join(" | ", tail)}" : message;
         }
     }
@@ -578,7 +582,7 @@ public sealed class AudioCppSpeechServer : ISpeechSynthesizer, IDisposable
             {
                 if (!process.HasExited)
                 {
-                    process.Kill(entireProcessTree: true);
+                    process.Kill();
                     process.WaitForExit(5_000);
                 }
             }

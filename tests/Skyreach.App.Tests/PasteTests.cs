@@ -184,10 +184,54 @@ public partial class CompanionOverlayTests
         await Until(() => !vm.IsReplyPending);
         Assert.Equal(("Read this", "notes.txt"), (vm.ComposerText, vm.Attachments.Single().Name));
 
-        // Speech from the open microphone leaves the draft alone. A held key sends it.
-        await vm.SendKeepingDraftAsync("Noise", freeMic: true);
+        // Other messages that Skyreach sends for the user leave the draft alone.
+        await vm.SendKeepingDraftAsync("Something else");
         Assert.Empty(chat.Sent[1].Attachments);
         Assert.Single(vm.Attachments);
+    });
+
+    [Fact]
+    public Task FreeMicTakesAlongWhatWasPasted() => Pasting(async (window, vm, chat, folder, paste) =>
+    {
+        var path = Path.Combine(folder, "photo.png");
+        File.WriteAllBytes(path, Png(40, 20));
+        await paste([await Item(window, path)]);
+        vm.ComposerText = "Typed";
+
+        await vm.SendKeepingDraftAsync("What is this?", freeMic: true);
+        await Until(() => chat.Sent.Count == 1);
+        Assert.Equal(("What is this?", 1, "photo.png"), (chat.Sent[0].Text, chat.Sent[0].Pictures.Count, chat.Sent[0].Attachments.Single().Name));
+        Assert.Equal(("Typed", 0, 1), (vm.ComposerText, vm.Attachments.Count, vm.PromptAttachments.Count));
+
+        // It could not be sent.
+        chat.Refuse();
+        await Until(() => !vm.IsReplyPending);
+        Assert.Equal("photo.png", vm.Attachments.Single().Name);
+
+        // It was only noise, so the picture waits for the real question.
+        await vm.SendKeepingDraftAsync("Noise", freeMic: true);
+        Assert.Empty(vm.Attachments);
+        vm.OnUtteranceIgnored();
+        Assert.Equal("photo.png", vm.Attachments.Single().Name);
+        vm.OnResponseFinished(true, "");
+        Assert.Single(vm.Attachments);
+
+        // The same while a reply is being written.
+        vm.ComposerText = "";
+        await vm.SendKeepingDraftAsync("Question");
+        await vm.SendKeepingDraftAsync("And this?", freeMic: true);
+        Assert.Equal("photo.png", chat.Steered.Single().Attachments.Single().Name);
+        Assert.Empty(vm.Attachments);
+        vm.OnUtteranceIgnored();
+        Assert.Equal(("Question", 1), (vm.Prompt, vm.Attachments.Count));
+
+        // The file went away. Nothing is sent, and the words are not lost.
+        vm.ComposerText = "Typed";
+        File.Delete(path);
+        await vm.SendKeepingDraftAsync("spoken", freeMic: true);
+        Assert.Single(chat.Steered);
+        Assert.Contains("photo.png", vm.Status);
+        Assert.Equal(("Typed spoken", 1), (vm.ComposerText, vm.Attachments.Count));
     });
 
     [Fact]
@@ -208,9 +252,40 @@ public partial class CompanionOverlayTests
 
         var card = window.GetVisualDescendants().OfType<TaskReportCard>().Single(c => c.IsEffectivelyVisible);
         Assert.Contains("done", card.Classes);
-        Assert.Equal(["Task finished", "Fix it"], card.GetVisualDescendants().OfType<SelectableTextBlock>().Select(b => b.Text));
+        Assert.Equal(["Fix it", "Task finished · Codex · website"], card.GetVisualDescendants().OfType<SelectableTextBlock>().Select(b => b.Text));
+        // Hit tests use the last frame.
+        static async Task Settle()
+        {
+            for (var i = 0; i < 4; i++)
+            {
+                Dispatcher.UIThread.RunJobs();
+                await Task.Delay(20);
+            }
+        }
+        card.BringIntoView();
+        await Settle();
+        // The icon is in the middle of the card.
+        var icon = card.GetVisualDescendants().OfType<PathIcon>().First();
+        Assert.Equal(card.Bounds.Height / 2, icon.TranslatePoint(new Point(0, icon.Bounds.Height / 2), card)!.Value.Y, 1.0);
+        // The whole card is one button: its edge, its words and its icon.
         var open = card.GetVisualDescendants().OfType<Button>().Single();
-        Assert.Equal("View result", open.Content);
+        Assert.Equal(card.Bounds.Size, open.Bounds.Size);
+        var title = card.GetVisualDescendants().OfType<SelectableTextBlock>().First();
+        foreach (var at in new[] { new Point(3, card.Bounds.Height / 2), title.TranslatePoint(new Point(5, 5), card)!.Value, new Point(card.Bounds.Width - 3, card.Bounds.Height / 2) })
+        {
+            var point = card.TranslatePoint(at, window)!.Value;
+            window.MouseMove(new Point(1, 1));
+            Assert.False(open.IsPointerOver);
+            window.MouseMove(point);
+            Assert.True(open.IsPointerOver);
+            var presenter = open.GetVisualDescendants().OfType<Avalonia.Controls.Presenters.ContentPresenter>().First();
+            Assert.True(((Avalonia.Media.ISolidColorBrush)presenter.Background!).Color.A > 0);
+            window.MouseDown(point, MouseButton.Left);
+            window.MouseUp(point, MouseButton.Left);
+            Assert.True(vm.HasOpenTask);
+            vm.CloseTaskCommand.Execute(null);
+            await Settle();
+        }
         open.Command!.Execute(open.CommandParameter);
         // Skyreach no longer has this task. Its report still does.
         Assert.Equal((true, "Please fix it", "## All fixed", "Result"), (vm.HasOpenTask, vm.TaskRequest, vm.TaskMarkdown, vm.TaskTextLabel));

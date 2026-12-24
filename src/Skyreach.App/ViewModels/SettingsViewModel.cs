@@ -225,12 +225,12 @@ public sealed partial class SettingsViewModel : ObservableObject
         Seed = S.AudiocppSeed;
         Pets.Clear();
         foreach (var pet in PetCatalog.Available()) Pets.Add(new PetChoice(pet));
-        var petPath = S.PetPath.Length > 0 ? Path.GetFullPath(S.PetPath) : PetCatalog.DefaultPetDirectory;
-        SelectedPet = Pets.FirstOrDefault(p => string.Equals(Path.GetFullPath(p.Pet.Directory), petPath, StringComparison.OrdinalIgnoreCase))
-            ?? Pets.FirstOrDefault();
+        SelectedPet = Pets.FirstOrDefault(p => SameFolder(p.Pet.Directory, PetFolder)) ?? Pets.FirstOrDefault();
         PetIdleMode = PetIdleModes.FirstOrDefault(m => m.Value == S.PetIdleMode) ?? PetIdleModes[0];
         PetIdleSeconds = S.PetIdleSeconds;
         LoadUpdates();
+        (_shownReader, _shownInput, _shownTaskModels, _shownAudioCpp) = (_host.PlayingBackend, S.SttBackend, SavedTaskModels, SavedAudioCpp);
+        _host.Store.Changed += OnStoreChanged;
         _loading = false;
         RefreshVoiceStatus();
     }
@@ -313,12 +313,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     private void DownloadSpeechModel()
     {
         if (SpeechModel is not { } choice) return;
-        var model = SpeechModels.Get(choice.Value);
-        _host.Dictation.Unload(model.Key);
-        _host.SpeechDownload.Start(model, _host.SpeechDownloadSource, () =>
-        {
-            if (S.SttModel == model.Key) _host.PreloadSpeech();
-        });
+        _host.SpeechModelFiles.Download(SpeechModels.Get(choice.Value));
     }
 
     [RelayCommand]
@@ -328,23 +323,16 @@ public sealed partial class SettingsViewModel : ObservableObject
     private void DeleteSpeechModel()
     {
         if (SpeechModel is not { } choice) return;
-        var model = SpeechModels.Get(choice.Value);
-        try
-        {
-            _host.Dictation.Unload(model.Key);
-            SpeechModels.Delete(model);
-            Log.Info($"Deleted speech model {model.Key}");
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-        {
-            Log.Error("Could not delete the speech model", error);
-        }
+        _host.SpeechModelFiles.Delete(SpeechModels.Get(choice.Value));
         LoadSpeechModels();
     }
 
     /// <summary>Stop listening to the download when the window closes.</summary>
     public void Detach()
     {
+        _detached = true;
+        _host.Store.Changed -= OnStoreChanged;
+        Updates.Changed -= ShowUpdates;
         CodexVoices.SetActive(false);
         SetChatPageOpen(false);
         _host.ChatModelChanged -= ShowChatModel;
@@ -411,6 +399,12 @@ public sealed partial class SettingsViewModel : ObservableObject
         if (_loading || value is null) return;
         Save(s => s.Language = value.Value);
         Instance.SetLanguage(value.Value);
+        ShowLanguage();
+    }
+
+    private void ShowLanguage()
+    {
+        var loading = _loading;
         // Replacing translated items can temporarily reselect the previous ComboBox entry.
         _loading = true;
         try
@@ -418,7 +412,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             LoadSpeechSource();
             LoadKokoroSpeakers();
         }
-        finally { _loading = false; }
+        finally { _loading = loading; }
         ChatModel.Show();
         foreach (var picker in TaskModels) picker.Show();
         OnPropertyChanged(nameof(KokoroDescription));
@@ -533,6 +527,12 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         if (_loading || backend == S.SttBackend) return;
         Save(s => s.SttBackend = backend);
+        ShowInput();
+    }
+
+    private void ShowInput()
+    {
+        _shownInput = S.SttBackend;
         OnPropertyChanged(nameof(UseDirectAudio));
         OnPropertyChanged(nameof(UseSherpaInput));
         OnPropertyChanged(nameof(TranscribesHere));
@@ -549,6 +549,7 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     private void ShowReader()
     {
+        _shownReader = _host.PlayingBackend;
         OnPropertyChanged(nameof(UseCodexVoice));
         OnPropertyChanged(nameof(ShowLocalVoiceOptions));
         OnPropertyChanged(nameof(UseWindowsVoice));
@@ -583,7 +584,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     });
 
     [RelayCommand]
-    private void DownloadKokoro() => _host.KokoroDownload.Start(KokoroSpeech.Model, _host.SpeechDownloadSource);
+    private void DownloadKokoro() => _host.SpeechModelFiles.Download(KokoroSpeech.Model);
 
     [RelayCommand]
     private void CancelKokoroDownload() => _host.KokoroDownload.Cancel();

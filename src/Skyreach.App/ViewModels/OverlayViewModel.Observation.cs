@@ -93,7 +93,7 @@ public sealed partial class OverlayViewModel
         AnnounceProactive(T("Watching is off"));
     }
 
-    /// <summary>Leaves the message box alone. The user can type in it while this is being sent.</summary>
+    /// <summary>Leaves the words in the message box alone. The user can type while this is being sent. Only free mic takes along what was pasted.</summary>
     internal async Task SendKeepingDraftAsync(string text, byte[]? audio = null, bool freeMic = false, string? heard = null,
         string? snapshots = null)
     {

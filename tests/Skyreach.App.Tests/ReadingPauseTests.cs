@@ -249,6 +249,23 @@ public partial class CompanionOverlayTests
         Assert.Equal(Spoken(1, 2), speakers.Heard);
     });
 
+    [Fact]
+    public Task FreeMicWaitsForAPictureThatIsStillBeingRead() => RunAloud(async (host, vm, _) =>
+    {
+        var microphone = await StartFreeMicAsync(host, vm);
+        using var read = new ManualResetEventSlim();
+        var attaching = vm.AttachPictureAsync(() => { read.Wait(); return Png(40, 20); });
+        microphone.Speak(1);
+        microphone.Pause();
+        await Until(() => !vm.FreeMicHearing);
+        await Task.Delay(300);
+        Assert.False(vm.IsReplyPending);
+        read.Set();
+        await attaching;
+        await Until(() => vm.IsReplyPending);
+        Assert.Equal((1, 0), (vm.PromptAttachments.Count, vm.Attachments.Count));
+    });
+
     /// <summary>The real device with silent samples.</summary>
     [SkippableFact]
     public async Task ThePausedDeviceKeepsItsBufferAndFinishesIt()

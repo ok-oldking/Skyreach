@@ -58,7 +58,7 @@ public class AutoSnapshotsCheck
         var folder = Directory.CreateTempSubdirectory("skyreach-auto-");
         try
         {
-            await using var host = new CodexMcpHost(null, presentation: true) { Snapshots = snapshots };
+            await using var host = new CodexMcpHost(presentation: true) { Snapshots = snapshots };
             await host.StartAsync();
             await using var server = await CodexAppServer.StartAsync(token, host);
             var events = Channel.CreateUnbounded<(string Method, JsonElement Data)>();

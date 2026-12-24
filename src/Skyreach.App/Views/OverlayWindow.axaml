@@ -119,67 +119,74 @@
     <Style Selector="Button.open PathIcon">
       <Setter Property="RenderTransform" Value="rotate(180deg)" />
     </Style>
-    <!-- What Skyreach reports by itself is a card over the full width, never a bubble of the user. Its colour tells how the task ended. -->
+    <!-- What Skyreach reports by itself is a card over the full width, like an entry of the task list and never a bubble of the user.
+         The colour of its icon tells how the task ended. The whole card opens the result. -->
     <Style Selector="Border.report">
-      <Setter Property="Background" Value="#144CC9F0" />
-      <Setter Property="BorderBrush" Value="#334CC9F0" />
-      <Setter Property="BorderThickness" Value="1" />
-      <Setter Property="CornerRadius" Value="10" />
-      <Setter Property="Padding" Value="12,10" />
+      <!-- Not under the scroll bar, which would take the clicks. -->
+      <Setter Property="Margin" Value="0,0,6,0" />
+      <Setter Property="Background" Value="#14FFFFFF" />
+      <Setter Property="CornerRadius" Value="8" />
     </Style>
-    <Style Selector="Border.report SelectableTextBlock">
+    <Style Selector="Button.report">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="CornerRadius" Value="8" />
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
       <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
+      <Setter Property="Cursor" Value="Hand" />
     </Style>
-    <Style Selector="Border.report SelectableTextBlock.label">
+    <Style Selector="Button.report:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="#1AFFFFFF" />
       <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
-      <Setter Property="FontSize" Value="12" />
-      <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+    <Style Selector="Button.report:pressed /template/ ContentPresenter">
+      <Setter Property="Background" Value="#0DFFFFFF" />
+      <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
     </Style>
     <Style Selector="Border.report SelectableTextBlock.title">
+      <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
+      <Setter Property="FontSize" Value="13" />
       <Setter Property="FontWeight" Value="SemiBold" />
     </Style>
-    <Style Selector="Border.report SelectableTextBlock.problem">
+    <Style Selector="Button.report:pointerover SelectableTextBlock.title">
+      <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
+    </Style>
+    <Style Selector="Border.report SelectableTextBlock.where">
+      <Setter Property="Foreground" Value="{StaticResource MutedTextBrush}" />
       <Setter Property="FontSize" Value="12" />
+    </Style>
+    <Style Selector="Border.report SelectableTextBlock.problem">
       <Setter Property="Foreground" Value="{StaticResource DangerBrush}" />
+      <Setter Property="FontSize" Value="12" />
     </Style>
     <Style Selector="Border.report Border.state">
-      <Setter Property="Width" Value="28" />
-      <Setter Property="Height" Value="28" />
-      <Setter Property="CornerRadius" Value="14" />
+      <Setter Property="Width" Value="24" />
+      <Setter Property="Height" Value="24" />
+      <Setter Property="CornerRadius" Value="12" />
       <Setter Property="Background" Value="#264CC9F0" />
     </Style>
     <Style Selector="Border.report Border.state PathIcon">
       <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
     </Style>
-    <Style Selector="Border.report.done">
-      <Setter Property="Background" Value="#142BC28F" />
-      <Setter Property="BorderBrush" Value="#402BC28F" />
-    </Style>
     <Style Selector="Border.report.done Border.state">
       <Setter Property="Background" Value="#2E2BC28F" />
     </Style>
-    <Style Selector="Border.report.done SelectableTextBlock.label, Border.report.done Border.state PathIcon">
-      <Setter Property="TextElement.Foreground" Value="{StaticResource SuccessBrush}" />
-    </Style>
-    <Style Selector="Border.report.failed">
-      <Setter Property="Background" Value="#14EF4458" />
-      <Setter Property="BorderBrush" Value="#40EF4458" />
+    <Style Selector="Border.report.done Border.state PathIcon">
+      <Setter Property="Foreground" Value="{StaticResource SuccessBrush}" />
     </Style>
     <Style Selector="Border.report.failed Border.state">
       <Setter Property="Background" Value="#2EEF4458" />
     </Style>
-    <Style Selector="Border.report.failed SelectableTextBlock.label, Border.report.failed Border.state PathIcon">
-      <Setter Property="TextElement.Foreground" Value="{StaticResource DangerBrush}" />
-    </Style>
-    <Style Selector="Border.report.stopped">
-      <Setter Property="Background" Value="#0FFFFFFF" />
-      <Setter Property="BorderBrush" Value="#2EFFFFFF" />
+    <Style Selector="Border.report.failed Border.state PathIcon">
+      <Setter Property="Foreground" Value="{StaticResource DangerBrush}" />
     </Style>
     <Style Selector="Border.report.stopped Border.state">
       <Setter Property="Background" Value="#1FFFFFFF" />
     </Style>
-    <Style Selector="Border.report.stopped SelectableTextBlock.label, Border.report.stopped Border.state PathIcon">
-      <Setter Property="TextElement.Foreground" Value="{StaticResource MutedTextBrush}" />
+    <Style Selector="Border.report.stopped Border.state PathIcon">
+      <Setter Property="Foreground" Value="{StaticResource MutedTextBrush}" />
     </Style>
     <Style Selector="Border#Panel.fit">
       <Setter Property="HorizontalAlignment" Value="Left" />
@@ -420,8 +427,8 @@
                   <MenuFlyout Placement="BottomEdgeAlignedRight">
                     <MenuItem Header="{l:Tr 'Hide the overlay when idle'}" ToggleType="CheckBox" IsChecked="{Binding AutoHide, Mode=TwoWay}" />
                     <MenuItem Header="{l:Tr 'Lock position'}" ToggleType="CheckBox" IsChecked="{Binding IsLocked, Mode=TwoWay}" />
-                    <Separator IsVisible="{Binding HasCompanion}" />
-                    <MenuItem Header="{l:Tr 'Watching notes and tools'}" ToggleType="CheckBox" IsChecked="{Binding CompanionOpen, Mode=TwoWay}" IsVisible="{Binding HasCompanion}" />
+                    <Separator IsVisible="{Binding CanWatch}" />
+                    <MenuItem Header="{l:Tr 'Watching notes'}" ToggleType="CheckBox" IsChecked="{Binding CompanionOpen, Mode=TwoWay}" IsVisible="{Binding CanWatch}" />
                   </MenuFlyout>
                 </Button.Flyout>
               </Button>
@@ -472,33 +479,6 @@
               <TextBox x:Name="NotesInput" MaxLength="1200" AcceptsReturn="True" TextWrapping="Wrap" MaxHeight="140"
                        Text="{Binding ProactiveNotes, UpdateSourceTrigger=LostFocus}"
                        PlaceholderText="{l:Agent 'Nothing yet. Tell {0} which hints help and which do not, or write it here.'}" />
-              <Expander x:Name="ToolControls" Header="{l:Tr 'Advanced: app controls (MCP)'}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
-              <StackPanel Spacing="10">
-              <Grid ColumnDefinitions="*,Auto">
-                <TextBlock VerticalAlignment="Center" Text="{l:Tr 'App controls · MCP'}" />
-                <Button Grid.Column="1" Classes="chip" Content="{l:Tr 'Enable for this chat'}" IsVisible="{Binding !ToolsEnabled}"
-                        Command="{Binding ConnectToolsCommand}" IsEnabled="{Binding CanNavigate}" />
-                <Button Grid.Column="1" Classes="chip" Content="{l:Tr 'Disconnect controls'}" IsVisible="{Binding ToolsEnabled}"
-                        Command="{Binding DisconnectToolsCommand}" />
-              </Grid>
-              <TextBlock Classes="caption" TextWrapping="Wrap"
-                         Text="{l:Tr 'Enable access to settings, preferences and the shared window while watching. Changes and sends require review. Managed replies work independently.'}" />
-              <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8" IsVisible="{Binding ToolsEnabled}">
-                <TextBlock VerticalAlignment="Center" Text="{l:Tr 'Allow messages to'}" />
-                <ComboBox Grid.Column="1" x:Name="TargetPicker" HorizontalAlignment="Stretch" ItemsSource="{Binding ToolTargets}"
-                          SelectedItem="{Binding ToolTarget}" PlaceholderText="{l:Tr 'No destination'}">
-                  <ComboBox.ItemTemplate>
-                    <DataTemplate x:DataType="chat:RecentChat">
-                      <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" MaxWidth="260" />
-                    </DataTemplate>
-                  </ComboBox.ItemTemplate>
-                </ComboBox>
-                <Button Grid.Column="2" Classes="chip" Command="{Binding ClearToolTargetCommand}" Content="{l:Tr 'Clear'}" />
-              </Grid>
-              <TextBlock IsVisible="{Binding ToolsStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" Text="{Binding ToolsStatus}" TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource AccentBrush}" />
-              <Button Classes="chip" Command="{Binding UndoSettingCommand}" IsVisible="{Binding CanUndoSetting}" Content="{l:Tr 'Undo setting change'}" />
-              </StackPanel>
-              </Expander>
             </StackPanel>
           </ScrollViewer>
           <Panel x:Name="Conversation" Height="{Binding ReplyHeight}" MinHeight="{Binding ConversationMinHeight}">
@@ -614,7 +594,7 @@
                     </ItemsControl.ItemTemplate>
                   </ItemsControl>
                   <c:SentMessage IsVisible="{Binding ShowPromptBubble}" Text="{Binding DisplayPrompt}" Attachments="{Binding PromptAttachments}" Margin="0,0,0,2" />
-                  <c:TaskReportCard IsVisible="{Binding ShowPromptReport}" Heading="{Binding Prompt}" Task="{Binding PromptTask}" Margin="0,0,0,2"
+                  <c:TaskReportCard IsVisible="{Binding ShowPromptReport}" Heading="{Binding Prompt}" Task="{Binding PromptTask}" Margin="0,0,6,2"
                                     Command="{Binding ShowReportCommand}" />
                   <c:ReplyView x:Name="Reply" Html="{Binding ReplyHtml}" Text="{Binding ReplyText}" />
                   <ItemsControl ItemsSource="{Binding Links}">
@@ -734,17 +714,6 @@
                 <PathIcon Data="{StaticResource IconClose}" Width="12" Height="12" />
               </Button>
             </Grid>
-          </Border>
-          <Border Background="#223973CE" CornerRadius="8" Padding="10" IsVisible="{Binding HasToolRequest}">
-            <StackPanel Spacing="8">
-              <ScrollViewer MaxHeight="120" HorizontalScrollBarVisibility="Disabled">
-                <TextBlock Text="{Binding ToolRequest}" TextWrapping="Wrap" />
-              </ScrollViewer>
-              <StackPanel Orientation="Horizontal" Spacing="8">
-                <Button Classes="chip" Content="{l:Tr 'Decline'}" Command="{Binding RejectToolCommand}" />
-                <Button Classes="chip" Content="{l:Tr 'Approve once'}" Command="{Binding ApproveToolCommand}" />
-              </StackPanel>
-            </StackPanel>
           </Border>
           <!-- What could not be sent yet: a recording. -->
           <Button Classes="chip" HorizontalAlignment="Left" IsVisible="{Binding HasRecording}"

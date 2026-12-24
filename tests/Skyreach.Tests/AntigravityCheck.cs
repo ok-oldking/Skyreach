@@ -168,7 +168,11 @@ public sealed class AntigravityCheck(ITestOutputHelper output) : IAsyncLifetime
             Assert.Contains(AntigravityChats.Local().List(_root.FullName), c => c.Id == id);
 
             // Another program goes on with the chat. Skyreach's own process does not see that by itself.
-            Assert.True(await backend.SendApprovedAsync(id, "Remember the number 7 as well. Only say OK.", token));
+            await using (var other = await AntigravityCli.StartAsync(_root.FullName, token))
+            {
+                await other.CallAsync("session/resume", new { sessionId = id, cwd = _root.FullName, mcpServers = Array.Empty<object>() }, token);
+                await other.CallAsync("session/prompt", new { sessionId = id, prompt = new[] { new { type = "text", text = "Remember the number 7 as well. Only say OK." } } }, token);
+            }
             backend.RequestSend(new(chat.Id, "Which numbers should you remember? Only the numbers.", []));
             var reply = await ReplyAsync();
             Assert.True(reply.Contains('5') && reply.Contains('7'), reply);

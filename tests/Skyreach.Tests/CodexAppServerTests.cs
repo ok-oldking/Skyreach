@@ -160,20 +160,12 @@ public partial class CodexAppServerTests
             "thread/queue/add" => Queued(client = data.Str("clientUserMessageId"), data),
             _ => null
         });
-        var (backend, session) = await ConnectAsync(server, "t1");
-        await using var chat = backend;
-        if (draft)
-        {
-            var created = new TaskCompletionSource<ChatSession>(TaskCreationOptions.RunContinuationsAsynchronously);
-            chat.SessionChanged += s => { if (s != null) created.TrySetResult(s); };
-            chat.OpenChat(CodexAppServerBackend.Id);
-            session = await created.Task.WaitAsync(Timeout);
-        }
-        await using var host = new CodexMcpHost((_, _, _) => throw new NotSupportedException());
-        await host.StartAsync();
-        string? status = null;
-        host.Status += s => status = s;
-        chat.SetTools(session.Id, host);
+        await using var chat = new CodexAppServerBackend(_ => Task.FromResult<ICodexAppServer>(server))
+            { EnablePresentation = true, RestoreChat = draft ? "" : "t1", App = new CompanionTests.Recorder() };
+        var opened = new TaskCompletionSource<ChatSession>(TaskCreationOptions.RunContinuationsAsynchronously);
+        chat.SessionChanged += s => { if (s != null) opened.TrySetResult(s); };
+        chat.Start();
+        var session = await opened.Task.WaitAsync(Timeout);
         var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         chat.ResponseFinished += (ok, _) => done.TrySetResult(ok);
         chat.RequestSend(new(session.Id, "Hi", []));
@@ -182,8 +174,9 @@ public partial class CodexAppServerTests
         var configured = Assert.Single(server.Calls, c => c.Method != "thread/fork" && c.Params.Prop("config").Prop("mcp_servers").ValueKind == JsonValueKind.Object);
         Assert.Equal(!draft, server.Called("thread/fork"));
         Assert.Equal(draft ? "thread/start" : "thread/resume", configured.Method);
-        Assert.Equal(host.Url, configured.Params.Prop("config").Prop("mcp_servers").Prop("skyreach").Str("url"));
-        Assert.Contains(draft ? "connected" : "unavailable", status);
+        var offered = configured.Params.Prop("config").Prop("mcp_servers").Prop("skyreach").Items("enabled_tools").Select(t => t.GetString()!);
+        Assert.Subset(offered.ToHashSet(), AppTools.All.Keys.ToHashSet());
+        Assert.Contains("needs_confirmation", configured.Params.Str("developerInstructions"));
     }
 
     [Theory]
@@ -236,7 +229,7 @@ public partial class CodexAppServerTests
         var instructions = starts[0].Str("developerInstructions");
         Assert.Contains("Custom prompt", instructions);
         Assert.Contains("display_message", instructions);
-        Assert.DoesNotContain("memory_propose", instructions);
+        Assert.DoesNotContain("change_settings", instructions);
         if (refused) Assert.Equal("Custom prompt", starts[1].Str("developerInstructions"));
         Assert.Single(server.Calls, c => c.Method == "thread/queue/add");
         Assert.Equal(refused ? "Summary." : "Detailed.", reply);

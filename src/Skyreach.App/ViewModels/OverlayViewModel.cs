@@ -71,11 +71,13 @@ public sealed partial class OverlayViewModel : ObservableObject
         _host = host;
         IdleTime = host.Platform.Desktop.IdleTime;
         Snapshots = new SpeechSnapshots(new AutoCamera(this));
+        Control = new AppControl(host, this);
         _desktopTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _desktopTimer.Tick += (_, _) =>
         {
             CheckElevatedForeground();
             TickTasks();
+            Control.RunWaiting();
         };
         _isLocked = host.Settings.WindowLocked;
         _autoHide = host.Settings.AutoHide;
@@ -144,7 +146,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     /// <summary>Skyreach wrote the question on the screen itself, to bring back the result of a task.</summary>
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowPromptBubble), nameof(ShowPromptReport), nameof(SubtitlePrompt))]
     private bool _promptIsReport;
-    // Local captions are presentation only. Preference learning and MCP approvals still use the submitted prompt.
+    // Local captions are presentation only. Preference learning still uses the submitted prompt.
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(DisplayPrompt), nameof(SubtitlePrompt))] private string? _localCaption;
     /// <summary>One line for what the reply does now. The message box already tells about a recording, so nothing is said twice.</summary>
     public string Activity => IsDictating || !IsReplyPending ? "" : IsReading && ReplyActivity == T("Waiting for the reply…") ? T("Reading aloud. The rest is still being written…") : ReplyActivity;
@@ -246,7 +248,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     // A little extra so the third row is never cut by rounding.
     public double SubtitleHeight => SubtitleRows * SubtitleLineHeight + 2;
     /// <summary>Something is going on that the small view should show without the mouse over the pet.</summary>
-    public bool NeedsAttention => WatchAlert.Length > 0 || DateTime.UtcNow < _announceUntil || HasToolRequest || IsBusy || UserIsTalking || StatusIsError || !IsConnected;
+    public bool NeedsAttention => WatchAlert.Length > 0 || DateTime.UtcNow < _announceUntil || IsBusy || UserIsTalking || StatusIsError || !IsConnected;
     public string PetPath => Settings.PetPath;
     public string PetIdleMode => Settings.PetIdleMode;
     public int PetIdleSeconds => Settings.PetIdleSeconds;
@@ -336,7 +338,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         AutoHideRequested?.Invoke(hideAfterMs);
     }
 
-    public bool CanAutoHide => !Watching && !SpeakFreely && _freeMicMissing == null && !HasToolRequest && !IsBusy && !IsDictating && !StatusIsError;
+    public bool CanAutoHide => !Watching && !SpeakFreely && _freeMicMissing == null && !IsBusy && !IsDictating && !StatusIsError;
 
     private void UpdatePet()
     {
@@ -388,7 +390,6 @@ public sealed partial class OverlayViewModel : ObservableObject
             if (id != Session?.Id) return;
             if (chats.FirstOrDefault(c => c.IsCurrent) is { } current)
                 ConversationTitle = current.Title;
-            UpdateToolTargets(chats);
             RecentChatsLoaded?.Invoke(chats, error);
         });
         chat.ConversationTitleChanged += (id, title) => Post(() =>
@@ -513,7 +514,6 @@ public sealed partial class OverlayViewModel : ObservableObject
         CancelCaptions();
         // Watching follows the window, not the chat, so it stays on.
         ClearAlert();
-        DisconnectTools();
         CompanionOpen = false;
         Session = session;
         ModelLoadError = "";
@@ -922,18 +922,21 @@ public sealed partial class OverlayViewModel : ObservableObject
     {
         text = text.Trim();
         if (Session is not { } tab) { ShowError("Wait for the chat to be ready"); return; }
-        if (!keepDraft) await _attaching;
+        // What was pasted goes along with speech from the open microphone too. Only the words in the box stay.
+        var attach = !keepDraft || freeMic;
+        if (attach) await _attaching;
         if (text.Length == 0 && audio == null && (keepDraft || !HasAttachments)) return;
 
         if (Session != tab || FollowUp != null) return;
         Log.Info($"Send requested tab={tab.Id} characters={text.Length}");
         if (audio != null && !_host.UsesDirectAudio) return;
-        if (!keepDraft && !AttachmentsAreThere())
+        if (attach && !AttachmentsAreThere())
         {
-            PendingAudio ??= audio;
+            if (freeMic) KeepSpeech(text, audio);
+            else PendingAudio ??= audio;
             return;
         }
-        var attachments = keepDraft ? [] : TakeAttachments();
+        var attachments = attach ? TakeAttachments() : [];
         var request = new ChatRequest(tab.Id, text, attachments.Select(a => a.Picture).OfType<byte[]>().ToList(), audio, freeMic)
         {
             Heard = heard, Snapshots = snapshots, Attachments = attachments
@@ -1150,6 +1153,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         else if (_afterReply.TryPeek(out var waiting)) KeepAsDraft(waiting);
         _afterReply.Clear();
         if (!IsReplyPending) return;
+        Control.Drop("Dropped, because the user stopped the reply.");
         // A stop can be a mistake. A report comes back by itself.
         _offerContinue = !_isReport && HasAnswer;
         InterruptReply();

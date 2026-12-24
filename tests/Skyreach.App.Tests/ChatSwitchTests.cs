@@ -110,7 +110,7 @@ public partial class CompanionOverlayTests
             Assert.Equal(("tier:economy", "claude-chat", ClaudeCodeBackend.Id), (host.ChatModel.Model, host.SavedChat, host.Settings.DefaultProvider));
             Assert.Equal(("Claude Code", "tier:economy"), (settings.ChatModel.Name, settings.ChatModel.Model!.Value));
             Assert.False(vm.IsCodex || host.UsesDirectAudio || host.PlayingBackend == "codex");
-            Assert.True(vm.CanWatch && vm.HasCompanion && vm.HasAutoScreenshots);
+            Assert.True(vm.CanWatch && vm.HasAutoScreenshots);
             var chat = Texts("chat");
             Assert.Contains("Let Claude Code control this PC", chat);
             Assert.Contains(chat, t => t.StartsWith("Claude Code and the tasks it gives to other chats"));
@@ -130,7 +130,7 @@ public partial class CompanionOverlayTests
             // It hears recordings like Codex, but does not speak.
             Assert.True(host.UsesDirectAudio && settings.AgentTakesAudio);
             Assert.False(vm.IsCodex || host.PlayingBackend == "codex");
-            Assert.True(vm.CanWatch && vm.HasCompanion && vm.HasAutoScreenshots);
+            Assert.True(vm.CanWatch && vm.HasAutoScreenshots);
             recording = Texts("recording");
             Assert.Contains("Direct audio to Antigravity (default)", recording);
             Assert.Contains(recording, t => t.StartsWith("Sends Ogg Opus to an audio-capable Antigravity model."));

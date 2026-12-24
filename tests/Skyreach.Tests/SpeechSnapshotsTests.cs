@@ -221,7 +221,7 @@ public class SpeechSnapshotsTests
         var utterance = snapshots.Begin();
         snapshots.End(utterance);
         await snapshots.Finished(utterance);
-        await using var host = new CodexMcpHost(null, presentation: true) { Snapshots = snapshots };
+        await using var host = new CodexMcpHost(presentation: true) { Snapshots = snapshots };
         await host.StartAsync();
         var process = new ProcessStartInfo();
         host.ConfigureProcess(process);

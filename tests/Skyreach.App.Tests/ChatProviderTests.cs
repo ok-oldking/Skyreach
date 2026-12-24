@@ -95,6 +95,7 @@ public partial class CompanionOverlayTests
         public IDesktopControl? Desktop { get; set; }
         public IAgentTools? Agents { get; set; }
         public ISnapshotTools? Snapshots { get; set; }
+        public IAppTools? App { get; set; }
         public Func<string>? ProactiveState { get; set; }
         public void Recover(string session, RecoveredReply state, ChatMessage? question = null) => ReplyRecovered?.Invoke(session, state, question);
         public void Ignore() => UtteranceIgnored?.Invoke();
@@ -150,7 +151,7 @@ public partial class CompanionOverlayTests
             host.Settings.SttBackend = "codex";
             host.Settings.PlayingBackend = "codex";
             Assert.True(workspace.Synced > 0);
-            Assert.False(vm.CanWatch || vm.HasCompanion || vm.HasAutoScreenshots || vm.HasModelPicker || vm.IsCodex);
+            Assert.False(vm.CanWatch || vm.HasAutoScreenshots || vm.HasModelPicker || vm.IsCodex);
             Assert.False(host.UsesDirectAudio);
             Assert.NotNull(host.FreeMicOptions().Model);
 
@@ -162,9 +163,7 @@ public partial class CompanionOverlayTests
 
             // These need the agent's help, so they do nothing.
             vm.StartProactive("");
-            vm.ConnectToolsCommand.Execute(null);
-            Assert.False(vm.Watching || vm.ToolsEnabled || vm.IsReplyPending);
-            Assert.Null(host.Tools);
+            Assert.False(vm.Watching || vm.IsReplyPending);
 
             vm.ComposerText = "First";
             vm.SendCommand.Execute(null);
@@ -232,7 +231,7 @@ public partial class CompanionOverlayTests
                 return window.GetVisualDescendants().OfType<Border>().Where(b => b.Classes.Contains(kind) && b.IsEffectivelyVisible)
                     .Select(b => string.Join("|", b.GetVisualDescendants().OfType<SelectableTextBlock>().Select(t => t.Text))).ToArray();
             }
-            const string card = "Skyreach task notification|" + heading;
+            const string card = heading + "|Skyreach task notification";
             try
             {
                 // An opened chat, with its last report still being answered.
@@ -355,8 +354,9 @@ public partial class CompanionOverlayTests
         {
             host.Settings.SttBackend = "codex";
             Assert.True(vm.CanWatch && vm.HasAutoScreenshots && host.UsesDirectAudio);
-            Assert.False(vm.HasCompanion || vm.IsCodex);
+            Assert.False(vm.IsCodex);
             Assert.Same(vm.Snapshots, chat.Snapshots);
+            Assert.Same(vm.Control, chat.App);
 
             // The permissions follow the settings, and taking one away applies at once.
             host.Store.Update(s => (s.PcControl, s.AgentTasks) = (true, true));

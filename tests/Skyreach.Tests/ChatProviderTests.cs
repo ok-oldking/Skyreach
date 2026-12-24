@@ -60,7 +60,6 @@ public sealed class ChatProviderTests
         Assert.IsAssignableFrom<ICodexVoiceChat>(codex);
         Assert.IsAssignableFrom<IToolChat>(codex);
         Assert.IsAssignableFrom<IProactiveChat>(codex);
-        Assert.IsAssignableFrom<IReviewedToolsChat>(codex);
         Assert.Equal(new ChatProject(LocalProjects.CodexFolder, ChatProject.ManagedName, "Codex"), codex.SkyreachProject());
         await using var observer = codex.CreateObserver(".");
         Assert.IsType<CodexObserver>(observer);
@@ -76,7 +75,6 @@ public sealed class ChatProviderTests
         Assert.IsAssignableFrom<IEarlySpeechChat>(claude);
         Assert.IsAssignableFrom<IToolChat>(claude);
         Assert.IsAssignableFrom<IProactiveChat>(claude);
-        Assert.IsAssignableFrom<IReviewedToolsChat>(claude);
         // It takes no sound, and Codex can only read its own chats aloud.
         ILocalChatBackend chat = claude;
         Assert.False(chat is IAudioChat or ICodexVoiceChat);
@@ -88,7 +86,7 @@ public sealed class ChatProviderTests
     public async Task AntigravityAlsoHearsRecordings()
     {
         await using var chat = ChatProviders.Antigravity.CreateChat(new SettingsStore(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".json")));
-        Assert.True(chat is IModelChoiceChat and ISteeringChat and IRecoveringChat and IAudioChat and IEarlySpeechChat and IToolChat and IProactiveChat and IReviewedToolsChat);
+        Assert.True(chat is IModelChoiceChat and ISteeringChat and IRecoveringChat and IAudioChat and IEarlySpeechChat and IToolChat and IProactiveChat);
         // It makes no sound, and Codex can only read its own chats aloud.
         Assert.False(chat is ICodexVoiceChat);
         Assert.DoesNotContain(chat.SkyreachProject().Id, new[] { LocalProjects.CodexFolder, LocalProjects.DefaultFolder });

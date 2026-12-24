@@ -24,7 +24,7 @@ public class FreeMicCheck
         var folder = Directory.CreateTempSubdirectory("skyreach-free-mic-");
         try
         {
-            await using var host = new CodexMcpHost(null, presentation: true) { CanIgnore = true };
+            await using var host = new CodexMcpHost(presentation: true) { CanIgnore = true };
             await host.StartAsync();
             await using var server = await CodexAppServer.StartAsync(token, host);
             var events = Channel.CreateUnbounded<(string, JsonElement)>();

@@ -296,6 +296,8 @@ public static class SpeechModelInstaller
 public sealed class SpeechModelDownload
 {
     private CancellationTokenSource? _cancel;
+    /// <summary>Replaced in tests, which download nothing.</summary>
+    internal Func<SpeechModel, string, IProgress<SpeechDownloadProgress>?, CancellationToken, Task> Install = SpeechModelInstaller.InstallAsync;
 
     public event Action? Changed;
 
@@ -319,7 +321,7 @@ public sealed class SpeechModelDownload
         {
             try
             {
-                await SpeechModelInstaller.InstallAsync(model, source, progress, cancel.Token);
+                await Install(model, source, progress, cancel.Token);
                 installed?.Invoke();
             }
             catch (OperationCanceledException) when (cancel.IsCancellationRequested)

@@ -11,7 +11,7 @@ using static Skyreach.Core.Localization.Localizer;
 namespace Skyreach.App.ViewModels;
 
 /// <summary>
-/// Free mic: the microphone stays open and each utterance is sent. Nothing is attached; automatic screenshots keep pictures aside.
+/// Free mic: the microphone stays open and each utterance is sent, with what the user pasted. Automatic screenshots keep pictures aside.
 /// Sound that turns out not to be speech for Skyreach must cost nothing, so a reply is only interrupted step by step:
 /// possible speech pauses the voice until the user is quiet, and an accepted utterance joins the task Codex works on.
 /// </summary>
@@ -310,8 +310,7 @@ public sealed partial class OverlayViewModel
         {
             // Half a question is not sent, but it is not thrown away either.
             StopFreeMic("Free mic stopped after three minutes of speech. Check the message, then send it.");
-            if (said.OggOpus != null) _ = KeepRecordingAsync(said.OggOpus);
-            else ComposerText = (ComposerText + " " + said.Text).Trim();
+            KeepSpeech(said.Text, said.OggOpus);
             return;
         }
         if (said.Unchecked && said.OggOpus != null)
@@ -330,6 +329,13 @@ public sealed partial class OverlayViewModel
             return;
         }
         _ = SendFreeTurnsAsync();
+    }
+
+    /// <summary>Speech that was not sent becomes part of the draft.</summary>
+    private void KeepSpeech(string text, byte[]? audio)
+    {
+        if (audio != null) _ = KeepRecordingAsync(audio);
+        else ComposerText = (ComposerText + " " + text).Trim();
     }
 
     /// <summary>Add speech to the draft, after a recording that already waits there.</summary>
@@ -357,6 +363,12 @@ public sealed partial class OverlayViewModel
         {
             while (_freeTurns.FirstOrDefault() is { Said: { } said } turn)
             {
+                // The utterance waits here for a file that is still being read. A stop or a chat change can still drop it.
+                if (!_attaching.IsCompleted)
+                {
+                    await _attaching;
+                    continue;
+                }
                 // This runs again when the earlier message or hold-to-talk is done.
                 if (FollowUp != null || _stopping || _awaitingSend || IsDictating || _afterReply.Count > 0) return;
                 _freeTurns.Remove(turn);
@@ -377,6 +389,7 @@ public sealed partial class OverlayViewModel
         if (_steeredFrom is { } before)
         {
             // Codex carries on with its task. Show that again.
+            ReturnAttachments(PromptAttachments);
             _steeredFrom = before.Before;
             _freeMicQuestion = before.FreeMic;
             _droppedLast = true;
@@ -403,6 +416,8 @@ public sealed partial class OverlayViewModel
 
     private void HideIgnored()
     {
+        // The user pasted them for a real question.
+        ReturnAttachments(PromptAttachments);
         LocalCaption = null;
         Prompt = ReplyText = ReplyHtml = SpokenText = "";
         PromptIsReport = false;

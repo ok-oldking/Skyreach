@@ -382,7 +382,7 @@ public class DesktopControlCheck
         var folder = Directory.CreateTempSubdirectory("skyreach-desktop-");
         try
         {
-            await using var host = new CodexMcpHost(null, presentation: true) { Desktop = Desktop };
+            await using var host = new CodexMcpHost(presentation: true) { Desktop = Desktop };
             await host.StartAsync();
             await using var server = await CodexAppServer.StartAsync(token, host);
             var events = Channel.CreateUnbounded<(string Method, JsonElement Data)>();

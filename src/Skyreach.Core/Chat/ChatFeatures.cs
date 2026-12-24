@@ -55,6 +55,8 @@ public interface IToolChat
     IAgentTools? Agents { get; set; }
     /// <summary>The pictures of Auto screenshot mode. Set once.</summary>
     ISnapshotTools? Snapshots { get; set; }
+    /// <summary>Reads and controls Skyreach itself. Set once.</summary>
+    IAppTools? App { get; set; }
     /// <summary>The title of the window the agent is about to operate.</summary>
     event Action<string>? Operating;
     event Action<string>? Progress;
@@ -72,12 +74,4 @@ public interface IProactiveChat
     event Action<string, string>? ProactiveRequested;
     /// <summary>A private conversation that never appears in the chat.</summary>
     IWindowObserver CreateObserver(string folder);
-}
-
-/// <summary>Takes the tools the user connects for an hour, whose changes need a click in Skyreach.</summary>
-public interface IReviewedToolsChat
-{
-    void SetTools(string sessionId, CodexMcpHost? host);
-    /// <summary>One message to another chat of this provider, which the user has approved. It gets no Skyreach tools.</summary>
-    Task<bool> SendApprovedAsync(string target, string message, CancellationToken token);
 }

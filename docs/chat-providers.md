@@ -26,9 +26,8 @@ sends are dropped (`OverlayViewModel.PostFrom`). Delegated tasks belong to `Agen
 | `IAudioChat` | Speech is transcribed on this PC, which needs a downloaded speech model |
 | `IEarlySpeechChat` | A voice reads only what `LocalVoiceUpdated` reports |
 | `ICodexVoiceChat` | A Windows voice stands in for Codex Read Aloud. Only Codex can have it |
-| `IToolChat` | No PC control, tasks in other chats or automatic screenshots. The switch is hidden and no picture is taken |
+| `IToolChat` | The chat cannot control Skyreach, the PC or other chats, and gets no automatic screenshots. The switch is hidden and no picture is taken |
 | `IProactiveChat` | Skyreach cannot watch a window between messages |
-| `IReviewedToolsChat` | No tools panel |
 | `IModelPicker` | No model picker |
 | `IModelChoiceChat` | The picker works, but its choice is not saved. Needs `SavedModel` and `SaveModel` in the `ChatProvider` |
 

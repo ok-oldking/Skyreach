@@ -589,28 +589,6 @@ public sealed class AntigravityChatTests : IDisposable
         Assert.Equal((false, AntigravityBackend.ModelGone), await _sends.Reader.ReadAsync(Token));
     }
 
-    [Fact]
-    public async Task AnApprovedMessageGoesToAnotherChatWithoutSkyreachsTools()
-    {
-        await using var backend = Start();
-        await OpenedAsync();
-        await UntilAsync(() => Count == 1);
-        var target = Guid.NewGuid().ToString();
-        Assert.False(await backend.SendApprovedAsync(target, "Hello", Token));
-        Disk.Chats[target] = [];
-        foreach (var delivered in new[] { true, false })
-        {
-            var sending = backend.SendApprovedAsync(target, "Hello", Token);
-            await UntilAsync(() => Newest.Called("session/prompt").Count == 1);
-            var process = Newest;
-            Assert.Empty(process.Called("session/resume").Single().Items("mcpServers"));
-            process.Say(delivered ? "Hi." : "⚠ Your quota is used up.");
-            process.End(usage: delivered);
-            Assert.Equal(delivered, await sending);
-            Assert.True(process.Disposed);
-        }
-    }
-
     private sealed class Control : IDesktopControl
     {
         public Task<ToolResult> CallAsync(string name, JsonElement args, Action<string> operating, CancellationToken token) => Task.FromResult(new ToolResult("Windows"));

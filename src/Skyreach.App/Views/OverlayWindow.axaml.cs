@@ -68,6 +68,7 @@ public partial class OverlayWindow : Window
         DataContext = vm;
         vm.OwnWindows = OwnHandles;
         vm.RevealRequested += Reveal;
+        vm.HideRequested += Hide;
         vm.HistoryChanged += () => Dispatcher.UIThread.Post(() =>
         {
             Transcript.ClearSelection();
@@ -211,7 +212,6 @@ public partial class OverlayWindow : Window
     public new void Hide()
     {
         _vm.StopWatching();
-        _vm.DisconnectTools();
         _focusTimer.Stop();
         base.Hide();
     }
@@ -319,15 +319,13 @@ public partial class OverlayWindow : Window
 
     /// <summary>Keep the full view while a menu is open or a message is being written.</summary>
     internal bool KeepFullView() =>
-        NotesInput.IsFocused || TargetPicker.IsDropDownOpen || ModelMenu.IsOpen || RecentMenu.IsOpen || MoreButton.Flyout?.IsOpen == true || ImageViewerWindow.IsOpen
+        NotesInput.IsFocused || ModelMenu.IsOpen || RecentMenu.IsOpen || MoreButton.Flyout?.IsOpen == true || ImageViewerWindow.IsOpen
         || _vm.HasRecording || _vm.HasAttachments || _vm.ComposerText.Trim().Length > 0;
 
     private void SetView(bool expanded, bool content)
     {
         content |= expanded;
         if (expanded == _vm.IsExpanded && content == _vm.IsContentVisible) return;
-        // Hiding a picker while its list is open makes the list and the picker reopen each other without end.
-        if (!expanded) TargetPicker.IsDropDownOpen = false;
         // With only the pet showing, narrow the window to it so the empty space beside it
         // does not take the clicks meant for what is underneath.
         if (!content && _vm.IsContentVisible)

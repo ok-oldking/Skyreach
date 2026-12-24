@@ -24,6 +24,8 @@ public sealed class AppHost : IAsyncDisposable
         _provider = provider;
         Workspace = provider.CreateWorkspace(store);
         Preferences = new PreferenceLearner(store);
+        SpeechModelFiles = new SpeechModelService(this);
+        Updates = new AppUpdates(() => Settings.MirrorCdk);
         Preferences.Changed += () => RefreshChatSettings();
         Localizer.Instance.SetLanguage(Settings.Language);
         Agents = new AgentTasks();
@@ -71,6 +73,8 @@ public sealed class AppHost : IAsyncDisposable
     /// <summary>The model download in progress, kept here so it continues when Settings closes.</summary>
     public SpeechModelDownload SpeechDownload { get; } = new();
     public SpeechModelDownload KokoroDownload { get; } = new();
+    public SpeechModelService SpeechModelFiles { get; }
+    public AppUpdates Updates { get; }
 
     /// <summary>Load the speech model in the background so the first dictation is quick.</summary>
     public void PreloadSpeech()
@@ -193,21 +197,7 @@ public sealed class AppHost : IAsyncDisposable
         }
     }
 
-    public CodexMcpHost? Tools { get; private set; }
     public event Action? Closing;
-
-    public CodexMcpHost CreateTools(Func<string, System.Text.Json.JsonElement, CancellationToken, Task<ToolResult>> callback)
-    {
-        if (_closing || Tools != null) throw new InvalidOperationException();
-        return Tools = new CodexMcpHost(callback, presentation: true);
-    }
-
-    public async Task ReleaseToolsAsync()
-    {
-        var tools = Tools;
-        Tools = null;
-        if (tools != null) await tools.DisposeAsync();
-    }
 
     public LocalVoice Voice { get; }
 
@@ -256,16 +246,29 @@ public sealed class AppHost : IAsyncDisposable
     public AudioCppSettings CreateAudioSettings() => new(Settings.AudiocppInstallation, Settings.AudiocppModelPath,
         Settings.AudiocppGpuIndex, Settings.AudiocppRefAudioPath, Settings.AudiocppPromptText, Settings.AudiocppSeed);
 
-    /// <summary>Apply settings that services read once: agent, voice and shortcuts.</summary>
+    /// <summary>Apply settings that services read once: agent, voice and shortcuts. This stops a reading.</summary>
     public void ApplySettings()
+    {
+        ApplyLanguage();
+        ApplyReader();
+        ApplyHotkeys();
+        PreloadSpeech();
+    }
+
+    // The parts, for a change that must not disturb anything else.
+    public void ApplyLanguage()
     {
         Localizer.Instance.SetLanguage(Settings.Language);
         RefreshChatSettings();
-        ApplyVoiceSettings();
-        Platform.Hotkeys.SetBindings(HotkeyBindings());
-        if (UsesLocalVoice) Voice.Preload();
-        PreloadSpeech();
     }
+
+    public void ApplyReader()
+    {
+        ApplyVoiceSettings();
+        if (UsesLocalVoice) Voice.Preload();
+    }
+
+    public void ApplyHotkeys() => Platform.Hotkeys.SetBindings(HotkeyBindings());
 
     public IReadOnlyDictionary<HotkeyAction, string> HotkeyBindings() => new Dictionary<HotkeyAction, string>
     {
@@ -277,10 +280,10 @@ public sealed class AppHost : IAsyncDisposable
     {
         _closing = true;
         Closing?.Invoke();
-        await ReleaseToolsAsync();
         Platform.Hotkeys.Stop();
         Voice.Dispose();
         (Platform.CodexReader as IDisposable)?.Dispose();
+        SpeechDownload.Cancel();
         KokoroDownload.Cancel();
         (_reader as IDisposable)?.Dispose();
         DetectorDownload.Cancel();

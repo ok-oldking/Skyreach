@@ -1,0 +1,387 @@
+using System.Globalization;
+using Skyreach.App.ViewModels;
+using Skyreach.Core.Chat;
+using Skyreach.Core.Configuration;
+using Skyreach.Core.Localization;
+using Skyreach.Core.Pets;
+using Skyreach.Core.Voice;
+
+namespace Skyreach.App.Services;
+
+/// <summary>When a change made by the chat may apply. A reply, its voice or the user's speech must not be cut off by it.</summary>
+internal enum Timing { Now, AfterSpeech, AfterReply }
+
+internal sealed record SettingChoice(string Value, string? Name = null);
+
+/// <summary>The settings as a change would leave them, with those that are not in <see cref="AppSettings"/>.</summary>
+internal sealed class SettingsDraft(AppSettings values)
+{
+    public AppSettings Values { get; } = values;
+    public bool StartWithWindows { get; set; }
+    /// <summary>"" until the list was loaded.</summary>
+    public string CodexVoice { get; set; } = "";
+}
+
+/// <summary>One setting that Skyreach's own chat can read and change.</summary>
+internal sealed record AppSetting(string Key, string Group, string Description)
+{
+    /// <summary>The names in <see cref="AppSettings"/> that it covers. Empty for one that is kept elsewhere.</summary>
+    public IReadOnlyList<string> Properties { get; init; } = [];
+    public required Func<SettingsDraft, string> Read { get; init; }
+    /// <summary>Writes a value into the draft. Returns what is wrong with it, or null.</summary>
+    public required Func<SettingsDraft, string, string?> Write { get; init; }
+    public Func<IEnumerable<SettingChoice>>? Choices { get; init; }
+    /// <summary>When the user has to agree in the chat first, for the list.</summary>
+    public string? ConfirmRule { get; init; }
+    /// <summary>What the user has to agree to, or null when this change needs no question.</summary>
+    public Func<SettingsDraft, SettingsDraft, string?> Confirm { get; init; } = (_, _) => null;
+    public Timing Timing { get; init; }
+    /// <summary>Goes on in the background after the change.</summary>
+    public bool Starts { get; init; }
+    /// <summary>Applies the draft in place of a copy into the settings. False when it has to be tried again.</summary>
+    public Func<SettingsDraft, bool>? Commit { get; init; }
+    /// <summary>After the values are saved.</summary>
+    public Action? Apply { get; init; }
+
+    public void Copy(AppSettings from, AppSettings to)
+    {
+        foreach (var name in Properties)
+        {
+            var property = typeof(AppSettings).GetProperty(name)!;
+            property.SetValue(to, property.GetValue(from));
+        }
+    }
+
+    public void Copy(SettingsDraft from, SettingsDraft to)
+    {
+        Copy(from.Values, to.Values);
+        if (Key == AppSettingsCatalog.StartWithWindows) to.StartWithWindows = from.StartWithWindows;
+        if (Key == AppSettingsCatalog.CodexVoice) to.CodexVoice = from.CodexVoice;
+    }
+}
+
+/// <summary>
+/// Every setting that the chat can change, with its rules. A setting that belongs to nobody here or in <see cref="NotOffered"/> fails a test, so
+/// a new one cannot be forgotten or become reachable by accident.
+/// </summary>
+internal sealed class AppSettingsCatalog
+{
+    public const string StartWithWindows = "start_with_windows", CodexVoice = "codex_voice", ChatAgent = "chat_agent", ChatModel = "chat_model", ChatEffort = "chat_effort",
+        SttModel = "stt_model", SttBackend = "stt_backend", PlayingBackend = "playing_backend", FreeMic = "free_mic", HotkeyTalk = "hotkey_talk", HotkeyFreeMic = "hotkey_free_mic";
+    private const int PromptLimit = 8000;
+    /// <summary>Restores Skyreach's own prompt, which follows the language.</summary>
+    private const string DefaultPrompt = "default";
+
+    /// <summary>The properties that the chat does not get as settings, and why.</summary>
+    public static readonly IReadOnlyDictionary<string, string> NotOffered = new Dictionary<string, string>
+    {
+        [nameof(AppSettings.Version)] = "Internal.",
+        [nameof(AppSettings.SetupCompleted)] = "Internal.",
+        [nameof(AppSettings.LegacyPrompts)] = "Internal.",
+        [nameof(AppSettings.Unknown)] = "Internal.",
+        [nameof(AppSettings.BasePrompt)] = "Computed.",
+        [nameof(AppSettings.Instructions)] = "Computed.",
+        [nameof(AppSettings.WindowGeometry)] = "The user places the window with the mouse.",
+        [nameof(AppSettings.ExpandedReplyHeight)] = "The user sizes the window with the mouse.",
+        [nameof(AppSettings.CodexChat)] = "Internal. open_chat opens a chat.",
+        [nameof(AppSettings.ClaudeChat)] = "Internal. open_chat opens a chat.",
+        [nameof(AppSettings.AntigravityChat)] = "Internal. open_chat opens a chat.",
+        [nameof(AppSettings.MirrorCdk)] = "A secret. Only whether it is set is told.",
+        [nameof(AppSettings.ProactiveNotes)] = "Has a tool of its own.",
+        [nameof(AppSettings.LearnedPreferences)] = "Has actions of its own.",
+        [nameof(AppSettings.ReviewedPreferences)] = "Has actions of its own.",
+        [nameof(AppSettings.PendingPreferences)] = "Internal.",
+        [nameof(AppSettings.AudiocppInstallation)] = "The agent edits the file, then reload_audiocpp.",
+        [nameof(AppSettings.AudiocppModelPath)] = "The agent edits the file, then reload_audiocpp.",
+        [nameof(AppSettings.AudiocppGpuIndex)] = "The agent edits the file, then reload_audiocpp.",
+        [nameof(AppSettings.AudiocppRefAudioPath)] = "The agent edits the file, then reload_audiocpp.",
+        [nameof(AppSettings.AudiocppPromptText)] = "The agent edits the file, then reload_audiocpp.",
+        [nameof(AppSettings.AudiocppSeed)] = "The agent edits the file, then reload_audiocpp."
+    };
+
+    public IReadOnlyList<AppSetting> All { get; }
+    public AppSetting? Find(string key) => All.FirstOrDefault(s => s.Key == key.Trim());
+
+    private readonly AppHost _host;
+
+    /// <param name="saveCodexVoice">Starts to save a voice in the user's Codex account.</param>
+    /// <param name="codexVoices">The voices of the account, or null until they were loaded.</param>
+    public AppSettingsCatalog(AppHost host, OverlayViewModel vm, Func<CodexVoiceList?> codexVoices, Action<string> saveCodexVoice)
+    {
+        _host = host;
+        void Chat() => host.RefreshChatSettings();
+        void Reader() => host.ApplyReader();
+        All =
+        [
+            // General
+            Text("language", AppTools.General, "Skyreach's language.", nameof(AppSettings.Language), s => s.Language, (s, v) => s.Language = v,
+                () => [new("", "follow Windows"), new("en", "English"), new("zh", "简体中文")]) with { Apply = host.ApplyLanguage },
+            new(StartWithWindows, AppTools.General, "Start Skyreach when the user signs in to Windows.")
+            {
+                Read = d => Bool(d.StartWithWindows), Write = (d, v) => ParseBool(v, on => d.StartWithWindows = on), Choices = Booleans,
+                Commit = d => { host.Platform.Desktop.StartWithSystem = d.StartWithWindows; host.Store.Update(_ => { }); return true; }
+            },
+            Switch("auto_hide", AppTools.General, "Hide the overlay when nothing is going on.", nameof(AppSettings.AutoHide), s => s.AutoHide, (s, v) => s.AutoHide = v),
+            Switch("window_locked", AppTools.General, "Lock the overlay's position.", nameof(AppSettings.WindowLocked), s => s.WindowLocked, (s, v) => s.WindowLocked = v),
+            Text("close_action", AppTools.General, "What the overlay's close button does.", nameof(AppSettings.CloseAction), s => s.CloseAction, (s, v) => s.CloseAction = v,
+                () => [new("ask", "ask every time"), new("hide", "hide to the tray"), new("quit", "quit Skyreach")]),
+            new("pet", AppTools.General, "The pet in the overlay.")
+            {
+                Properties = [nameof(AppSettings.PetPath)], Choices = () => Pets().Select(p => new SettingChoice(p.DisplayName)),
+                Read = d => Pets().FirstOrDefault(p => SameFolder(p.Directory, d.Values.PetPath.Length > 0 ? d.Values.PetPath : PetCatalog.DefaultPetDirectory))?.DisplayName ?? "",
+                Write = (d, v) => Choose(v, Pets().Select(p => new SettingChoice(p.Directory, p.DisplayName)), folder => d.Values.PetPath = folder)
+            },
+            Text("pet_idle_mode", AppTools.General, "Whether the pet moves while nothing is going on.", nameof(AppSettings.PetIdleMode), s => s.PetIdleMode, (s, v) => s.PetIdleMode = v,
+                () => [new("always", "always animate"), new("timed", "animate for pet_idle_seconds, then rest"), new("never", "stay still")]),
+            Number("pet_idle_seconds", AppTools.General, "How long the pet moves with pet_idle_mode timed.", nameof(AppSettings.PetIdleSeconds), 1, 3600, s => s.PetIdleSeconds, (s, v) => s.PetIdleSeconds = v),
+            Switch("capture_cursor", AppTools.General, "Show the mouse pointer in screenshots.", nameof(AppSettings.CaptureCursor), s => s.CaptureCursor, (s, v) => s.CaptureCursor = v),
+            Switch("check_updates", AppTools.General, "Look for a newer Skyreach when the settings window opens.", nameof(AppSettings.CheckUpdates), s => s.CheckUpdates, (s, v) => s.CheckUpdates = v),
+            Switch("developer_mode", AppTools.General, "Save what each check of a watched window saw and answered, with its screenshot, beside the logs.", nameof(AppSettings.DeveloperMode), s => s.DeveloperMode, (s, v) => s.DeveloperMode = v),
+
+            // Shortcuts
+            Hotkey(HotkeyTalk, "Hold to talk, release to send.", "Hold to talk", nameof(AppSettings.HotkeyTalk), s => s.HotkeyTalk, (s, v) => s.HotkeyTalk = v),
+            Hotkey(HotkeyFreeMic, "Turns free mic on and off.", "Free mic", nameof(AppSettings.HotkeyFreeMic), s => s.HotkeyFreeMic, (s, v) => s.HotkeyFreeMic = v),
+
+            // Chat
+            new(ChatAgent, AppTools.ChatGroup, "The agent that runs Skyreach's main chat. Each one has its own chats and model. After a change, another agent answers the user, not you.")
+            {
+                Properties = [nameof(AppSettings.DefaultProvider)], Choices = () => ChatProviders.All.Select(p => new SettingChoice(p.Id, p.Name)),
+                Read = d => d.Values.DefaultProvider, Write = (d, v) => Choose(v, ChatProviders.All.Select(p => new SettingChoice(p.Id, p.Name)), id => d.Values.DefaultProvider = id),
+                Timing = Timing.AfterReply, Commit = d => host.SwitchProvider(ChatProviders.Find(d.Values.DefaultProvider)!)
+            },
+            new(ChatModel, AppTools.ChatGroup, "The model of Skyreach's main chat, from the next message on. \"\" leaves it to the agent. A tier follows new versions.")
+            {
+                Properties = [nameof(AppSettings.CodexChatModel), nameof(AppSettings.ClaudeChatModel), nameof(AppSettings.AntigravityChatModel)],
+                Read = d => OwnModel(d.Values).Model, Write = (d, v) => Model(d.Values, new(v.Trim(), OwnModel(d.Values).Effort)), Apply = ApplyModel
+            },
+            new(ChatEffort, AppTools.ChatGroup, "The thinking level of the main chat, from the next message on. \"\" leaves it to the agent.")
+            {
+                Properties = [nameof(AppSettings.CodexChatEffort), nameof(AppSettings.ClaudeChatEffort), nameof(AppSettings.AntigravityChatEffort)],
+                Read = d => OwnModel(d.Values).Effort, Write = (d, v) => Model(d.Values, new(OwnModel(d.Values).Model, v.Trim())), Apply = ApplyModel
+            },
+            Any("codex_task_model", "The model of tasks in Codex chats.", nameof(AppSettings.CodexTaskModel), s => s.CodexTaskModel, (s, v) => s.CodexTaskModel = v, Chat),
+            Any("codex_task_effort", "The thinking level of tasks in Codex chats.", nameof(AppSettings.CodexTaskEffort), s => s.CodexTaskEffort, (s, v) => s.CodexTaskEffort = v, Chat),
+            Any("claude_task_model", "The model of tasks in Claude Code chats.", nameof(AppSettings.ClaudeTaskModel), s => s.ClaudeTaskModel, (s, v) => s.ClaudeTaskModel = v, Chat),
+            Any("claude_task_effort", "The thinking level of tasks in Claude Code chats.", nameof(AppSettings.ClaudeTaskEffort), s => s.ClaudeTaskEffort, (s, v) => s.ClaudeTaskEffort = v, Chat),
+            Any("antigravity_task_model", "The model of tasks in Antigravity chats.", nameof(AppSettings.AntigravityTaskModel), s => s.AntigravityTaskModel, (s, v) => s.AntigravityTaskModel = v, Chat),
+            Any("antigravity_task_effort", "The thinking level of tasks in Antigravity chats.", nameof(AppSettings.AntigravityTaskEffort), s => s.AntigravityTaskEffort, (s, v) => s.AntigravityTaskEffort = v, Chat),
+            Switch("pc_control", AppTools.ChatGroup, "Let this chat see and operate the windows of this PC. On from the next message, off at once.", nameof(AppSettings.PcControl), s => s.PcControl, (s, v) => s.PcControl = v) with
+            {
+                ConfirmRule = "to turn it on", Apply = Chat,
+                Confirm = (before, after) => after.Values.PcControl && !before.Values.PcControl
+                    ? "Turns on PC control. From the next message on, this chat can see and operate every window on this PC, without asking each time." : null
+            },
+            Switch("agent_tasks", AppTools.ChatGroup, "Let this chat read the user's other Codex, Claude Code and Antigravity chats and give them work. On from the next message, off at once. Running tasks go on.",
+                nameof(AppSettings.AgentTasks), s => s.AgentTasks, (s, v) => s.AgentTasks = v) with
+            {
+                ConfirmRule = "to turn it on", Apply = Chat,
+                Confirm = (before, after) => after.Values.AgentTasks && !before.Values.AgentTasks
+                    ? "Turns on work in other chats. From the next message on, this chat can read the user's other Codex, Claude Code and Antigravity chats and send them tasks, which run there without asking for approval." : null
+            },
+            Switch("auto_screenshots", AppTools.ChatGroup, "While the user speaks, keep pictures of the screen that you can look at with list_snapshots.", nameof(AppSettings.AutoScreenshots), s => s.AutoScreenshots, (s, v) => s.AutoScreenshots = v) with
+            {
+                Commit = d => { vm.AutoScreenshots = d.Values.AutoScreenshots; return true; }
+            },
+            new("prompt", AppTools.ChatGroup, $"The base instructions for this chat, without the saved preferences. A new text replaces all of it. \"\" means none, \"{DefaultPrompt}\" is Skyreach's own.")
+            {
+                Properties = [nameof(AppSettings.Prompt)], ConfirmRule = "always", Apply = Chat,
+                Read = d => d.Values.BasePrompt,
+                Write = (d, v) =>
+                {
+                    if (v.Length > PromptLimit) return $"At most {PromptLimit} characters.";
+                    d.Values.Prompt = v == DefaultPrompt ? null : v;
+                    return null;
+                },
+                Confirm = (before, after) => before.Values.BasePrompt == after.Values.BasePrompt ? null
+                    : after.Values.Prompt == null ? "Replaces the whole base prompt of this chat with Skyreach's own."
+                    : after.Values.Prompt.Length == 0 ? "Removes the whole base prompt of this chat. Saved preferences do not apply without one."
+                    : "Replaces the whole base prompt of this chat with the new text."
+            },
+            Switch("learn_preferences", AppTools.ChatGroup, "Learn and use lasting preferences, such as short answers.", nameof(AppSettings.LearnPreferences), s => s.LearnPreferences, (s, v) => s.LearnPreferences = v) with { Apply = Chat },
+
+            // Recording
+            Switch(FreeMic, AppTools.Recording, "Free mic: the microphone stays open and the user just speaks.", nameof(AppSettings.FreeMic), s => s.FreeMic, (s, v) => s.FreeMic = v) with
+            {
+                Commit = d => { vm.SetFreeMic(d.Values.FreeMic); return true; }
+            },
+            Switch("free_mic_headphones", AppTools.Recording, "The user wears headphones, so free mic may listen while sound plays.", nameof(AppSettings.FreeMicHeadphones), s => s.FreeMicHeadphones, (s, v) => s.FreeMicHeadphones = v)
+                with { Timing = Timing.AfterSpeech },
+            Number("free_mic_min_level", AppTools.Recording, $"Free mic ignores quieter sound, in dB. {LevelGate.Off} hears everything.", nameof(AppSettings.FreeMicMinLevel), LevelGate.Off, LevelGate.Highest, s => s.FreeMicMinLevel, (s, v) => s.FreeMicMinLevel = v),
+            Text(SttBackend, AppTools.Recording, "Who turns speech into text.", nameof(AppSettings.SttBackend), s => s.SttBackend, (s, v) => s.SttBackend = v,
+                () => [new("codex", "the agent hears the recording itself, if it can"), new("sherpa", "stt_model on this PC")]) with { Timing = Timing.AfterSpeech, Apply = host.PreloadSpeech },
+            new(SttModel, AppTools.Recording, "The speech recognition model on this PC. It has to be installed. With stt_backend codex it only shows what was said.")
+            {
+                Properties = [nameof(AppSettings.SttModel)], Choices = () => SpeechModels.Choices(host.Settings.SttModel).Select(m => new SettingChoice(m.Key, m.Label)),
+                Read = d => d.Values.SttModel, Write = (d, v) => Choose(v, SpeechModels.Choices(host.Settings.SttModel).Select(m => new SettingChoice(m.Key, m.Label)), key => d.Values.SttModel = key),
+                Timing = Timing.AfterSpeech, Apply = host.PreloadSpeech
+            },
+            Text("stt_download_source", AppTools.Recording, "Where speech models are downloaded from first.", nameof(AppSettings.SttDownloadSource), s => s.SttDownloadSource, (s, v) => s.SttDownloadSource = v,
+                () => SpeechModelSource.All.Select(s => new SettingChoice(s.Key, s.Label)).Prepend(new("", "chosen by language"))),
+            Text("stt_input_device", AppTools.Recording, "The microphone.", nameof(AppSettings.SttInputDevice), s => s.SttInputDevice, (s, v) => s.SttInputDevice = v,
+                () => host.Dictation.InputDevices().Select(n => new SettingChoice(n)).Prepend(new("", "Windows default"))) with { Timing = Timing.AfterSpeech },
+
+            // Reading
+            Text(PlayingBackend, AppTools.Reading, "Who reads replies aloud.", nameof(AppSettings.PlayingBackend), s => s.EffectivePlayingBackend(host.Platform.SystemVoices.Count > 0), (s, v) => s.PlayingBackend = v,
+                () => [new("codex", "Codex Read Aloud, only with Codex as the agent"), new("windows", "a Windows voice"), new("sherpa", "Kokoro on this PC"), new("audiocpp", "the user's own audio.cpp"), new("none", "nobody")])
+                with { Timing = Timing.AfterReply, Apply = Reader },
+            new("windows_voice", AppTools.Reading, "The voice for playing_backend windows.")
+            {
+                Properties = [nameof(AppSettings.WindowsVoiceId)], Choices = () => host.Platform.SystemVoices.Select(v => new SettingChoice(v.Device, v.Language)),
+                Read = d => (host.Platform.SystemVoices.FirstOrDefault(v => v.Id == d.Values.WindowsVoiceId) ?? host.Platform.SystemVoices.FirstOrDefault())?.Device ?? "",
+                Write = (d, v) => Choose(v, host.Platform.SystemVoices.Select(x => new SettingChoice(x.Id, x.Device)), id => d.Values.WindowsVoiceId = id), Timing = Timing.AfterReply, Apply = Reader
+            },
+            new("kokoro_speaker", AppTools.Reading, "The voice for playing_backend sherpa.")
+            {
+                Properties = [nameof(AppSettings.KokoroSpeaker)], Choices = () => KokoroSpeaker.All.Select(v => new SettingChoice(v.Code, $"{v.Name}{(v.ChineseName is { } name ? $" {name}" : "")}, {(v.IsFemale ? "female" : "male")}, {v.Language}")),
+                Read = d => KokoroSpeaker.All[d.Values.KokoroSpeaker].Code, Write = WriteSpeaker, Timing = Timing.AfterReply, Apply = Reader
+            },
+            new(CodexVoice, AppTools.Reading, "The voice of Codex Read Aloud. It belongs to the user's ChatGPT account. Call load_codex_voices first, which takes some seconds.")
+            {
+                ConfirmRule = "always", Starts = true, Choices = () => codexVoices()?.Speakers.Select(v => new SettingChoice(v.Id, $"{v.Name}, {v.Accent}")) ?? [],
+                Read = d => d.CodexVoice,
+                Write = (d, v) => codexVoices() is not { } list ? "Call app_action load_codex_voices first, then list_settings."
+                    : Choose(v, list.Speakers.Select(s => new SettingChoice(s.Id, s.Name)), id => d.CodexVoice = id),
+                Confirm = (before, after) => before.CodexVoice == after.CodexVoice ? null
+                    : $"Changes the voice of the whole ChatGPT account to {codexVoices()?.Speakers.FirstOrDefault(s => s.Id == after.CodexVoice)?.Name ?? after.CodexVoice}, also for voice chats in ChatGPT and on other devices.",
+                Commit = d => { saveCodexVoice(d.CodexVoice); return true; }
+            }
+        ];
+
+        void ApplyModel() => host.ChooseChatModel(host.ChatModel);
+    }
+
+    /// <summary>The app and the names of its model and level that a setting is about, or null.</summary>
+    public static (string App, string Model, string Effort)? ModelOf(string key, AppSettings values) => key switch
+    {
+        ChatModel or ChatEffort => (ChatProviders.Find(values.DefaultProvider)!.App, ChatModel, ChatEffort),
+        "codex_task_model" or "codex_task_effort" => ("codex", "codex_task_model", "codex_task_effort"),
+        "claude_task_model" or "claude_task_effort" => ("claude", "claude_task_model", "claude_task_effort"),
+        "antigravity_task_model" or "antigravity_task_effort" => ("antigravity", "antigravity_task_model", "antigravity_task_effort"),
+        _ => null
+    };
+
+    /// <summary>What only shows when all changes are made: shortcuts that collide, and engines that are not ready.</summary>
+    /// <param name="changed">The settings that the change is about.</param>
+    public string? Check(SettingsDraft draft, IReadOnlySet<string> changed)
+    {
+        var s = draft.Values;
+        if ((changed.Contains(HotkeyTalk) || changed.Contains(HotkeyFreeMic)) && _host.Platform.Hotkeys.Conflict(s.HotkeyTalk, s.HotkeyFreeMic))
+            return $"{HotkeyTalk} \"{s.HotkeyTalk}\" and {HotkeyFreeMic} \"{s.HotkeyFreeMic}\" use the same key. One key cannot do both.";
+        var sameAgent = s.DefaultProvider == _host.Provider.Id;
+        if (changed.Contains(SttBackend) && s.SttBackend == "codex" && sameAgent && _host.Chat is not IAudioChat)
+            return $"{_host.ChatName} cannot hear recordings, so stt_backend has to stay sherpa.";
+        var transcribes = s.SttBackend == "sherpa" || sameAgent && _host.Chat is not IAudioChat;
+        if ((changed.Contains(SttModel) || changed.Contains(SttBackend) && s.SttBackend == "sherpa" || changed.Contains(FreeMic) && s.FreeMic && transcribes)
+            && SpeechModels.Get(s.SttModel) is var model && !SpeechModels.IsInstalled(model))
+            return $"The speech model {model.Label} is not installed. Use app_action {AppTools.DownloadModel} with model {model.Key} first, or choose an installed one.";
+        if (!changed.Contains(PlayingBackend)) return null;
+        return s.PlayingBackend switch
+        {
+            "codex" when sameAgent && _host.Chat is not ICodexVoiceChat => $"Codex Read Aloud only reads what Codex wrote. The agent is {_host.ChatName}.",
+            "windows" when _host.Platform.SystemVoices.Count == 0 => "Windows has no voices.",
+            "sherpa" when !SpeechModels.IsInstalled(KokoroSpeech.Model) => $"Kokoro is not installed. Use app_action {AppTools.DownloadModel} with model {KokoroSpeech.Model.Key} first.",
+            "audiocpp" when AudioCppStatus(s) is { Ok: false } status => $"audio.cpp is not ready: {status.Message}",
+            _ => null
+        };
+    }
+
+    public static (bool Ok, string Message) AudioCppStatus(AppSettings s)
+    {
+        using var server = new AudioCppSpeechServer();
+        server.Configure(new(s.AudiocppInstallation, s.AudiocppModelPath, s.AudiocppGpuIndex, s.AudiocppRefAudioPath, s.AudiocppPromptText, s.AudiocppSeed));
+        return server.Status();
+    }
+
+    // Kinds of settings
+
+    private static AppSetting Switch(string key, string group, string description, string property, Func<AppSettings, bool> read, Action<AppSettings, bool> write) => new(key, group, description)
+    {
+        Properties = [property], Read = d => Bool(read(d.Values)), Write = (d, v) => ParseBool(v, on => write(d.Values, on)), Choices = Booleans
+    };
+
+    private static AppSetting Text(string key, string group, string description, string property, Func<AppSettings, string> read, Action<AppSettings, string> write, Func<IEnumerable<SettingChoice>> choices) => new(key, group, description)
+    {
+        Properties = [property], Read = d => read(d.Values), Write = (d, v) => Choose(v, choices(), value => write(d.Values, value)), Choices = choices
+    };
+
+    private static AppSetting Number(string key, string group, string description, string property, int lowest, int highest, Func<AppSettings, int> read, Action<AppSettings, int> write) =>
+        new(key, group, $"{description} A whole number from {lowest} to {highest}.")
+        {
+            Properties = [property], Read = d => read(d.Values).ToString(CultureInfo.InvariantCulture),
+            Write = (d, v) =>
+            {
+                if (!int.TryParse(v, NumberStyles.AllowLeadingSign | NumberStyles.AllowLeadingWhite | NumberStyles.AllowTrailingWhite, CultureInfo.InvariantCulture, out var number) || number < lowest || number > highest)
+                    return $"It has to be a whole number from {lowest} to {highest}.";
+                write(d.Values, number);
+                return null;
+            }
+        };
+
+    /// <summary>A model or level for tasks. The agent's own list says later whether it fits.</summary>
+    private static AppSetting Any(string key, string description, string property, Func<AppSettings, string> read, Action<AppSettings, string> write, Action apply) =>
+        new(key, AppTools.ChatGroup, description + " \"\" leaves it to the app. Applies to the next task.")
+        {
+            Properties = [property], Read = d => read(d.Values), Write = (d, v) => { write(d.Values, v.Trim()); return null; }, Apply = apply
+        };
+
+    private AppSetting Hotkey(string key, string description, string name, string property, Func<AppSettings, string> read, Action<AppSettings, string> write) =>
+        new(key, AppTools.Shortcuts, description + " A key such as \"Right Alt\", \"F8\" or \"Ctrl+Shift+Space\", which works in every app. \"\" means none.")
+        {
+            Properties = [property], ConfirmRule = "always", Apply = _host.ApplyHotkeys, Read = d => read(d.Values),
+            Write = (d, v) =>
+            {
+                v = v.Trim();
+                if (v.Length > 0 && !_host.Platform.Hotkeys.IsValidKey(v)) return $"Skyreach does not know the key \"{v}\".";
+                write(d.Values, v);
+                return null;
+            },
+            Confirm = (before, after) => (read(before.Values), read(after.Values)) is var (old, now) && old == now ? null
+                : read(after.Values).Length == 0 ? $"Removes the shortcut of “{name}”, now {read(before.Values)}."
+                : $"Changes the shortcut of “{name}” from {(read(before.Values) is { Length: > 0 } was ? was : "none")} to {read(after.Values)}. Other apps may stop getting this key."
+        };
+
+    private static ModelChoice OwnModel(AppSettings s) => ChatProviders.Find(s.DefaultProvider)?.SavedModel?.Invoke(s) ?? new();
+    private static string? Model(AppSettings s, ModelChoice choice)
+    {
+        if (ChatProviders.Find(s.DefaultProvider)?.SaveModel is not { } save) return "This agent has no choice of models.";
+        save(s, choice);
+        return null;
+    }
+
+    private static string? WriteSpeaker(SettingsDraft draft, string value)
+    {
+        value = value.Trim();
+        for (var i = 0; i < KokoroSpeaker.All.Count; i++)
+            if (KokoroSpeaker.All[i] is var speaker && new[] { speaker.Code, speaker.Name, speaker.ChineseName }.Contains(value, StringComparer.OrdinalIgnoreCase))
+            {
+                draft.Values.KokoroSpeaker = i;
+                return null;
+            }
+        return "There is no such voice. list_settings reading has them all.";
+    }
+
+    private static IEnumerable<SettingChoice> Booleans() => [new("true"), new("false")];
+    private static string Bool(bool value) => value ? "true" : "false";
+    private static string? ParseBool(string value, Action<bool> write)
+    {
+        switch (value.Trim().ToLowerInvariant())
+        {
+            case "true" or "on" or "yes": write(true); return null;
+            case "false" or "off" or "no": write(false); return null;
+            default: return "It has to be true or false.";
+        }
+    }
+
+    private static string? Choose(string value, IEnumerable<SettingChoice> choices, Action<string> write)
+    {
+        var all = choices.ToList();
+        value = value.Trim();
+        var choice = all.FirstOrDefault(c => c.Value.Equals(value, StringComparison.OrdinalIgnoreCase)) ?? all.FirstOrDefault(c => value.Length > 0 && value.Equals(c.Name, StringComparison.OrdinalIgnoreCase));
+        if (choice == null) return "It is not one of the choices that list_settings shows.";
+        write(choice.Value);
+        return null;
+    }
+
+    private static IReadOnlyList<PetInfo> Pets() => PetCatalog.Available();
+    private static bool SameFolder(string first, string second) => string.Equals(Path.GetFullPath(first), Path.GetFullPath(second), StringComparison.OrdinalIgnoreCase);
+}

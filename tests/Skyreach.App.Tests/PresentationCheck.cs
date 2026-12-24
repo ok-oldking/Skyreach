@@ -16,7 +16,7 @@ public class PresentationCheck
         var folder = Directory.CreateTempSubdirectory("skyreach-output-");
         try
         {
-            await using var host = new CodexMcpHost(null, presentation: true);
+            await using var host = new CodexMcpHost(presentation: true);
             await host.StartAsync();
             await using var server = await CodexAppServer.StartAsync(token, host);
             var events = Channel.CreateUnbounded<(string, JsonElement)>();

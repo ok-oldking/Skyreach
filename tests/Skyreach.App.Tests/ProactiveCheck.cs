@@ -75,7 +75,7 @@ public class ProactiveCheck(Xunit.Abstractions.ITestOutputHelper log)
         try
         {
             var (on, focus, notes) = (false, "", known);
-            await using var host = new CodexMcpHost(null, presentation: true);
+            await using var host = new CodexMcpHost(presentation: true);
             host.ProactiveState = () => JsonSerializer.Serialize(new { on, focus, notes, notes_enabled = true });
             await host.StartAsync();
             await using var server = await CodexAppServer.StartAsync(token, host);

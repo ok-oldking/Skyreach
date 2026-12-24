@@ -740,7 +740,7 @@ public sealed partial class AgentTasksTests : IDisposable
     {
         var codex = new Codex(_wow);
         await using var tasks = Tasks(codex);
-        await using var host = new CodexMcpHost(null, presentation: true) { Agents = tasks };
+        await using var host = new CodexMcpHost(presentation: true) { Agents = tasks };
         await host.StartAsync();
         var process = new ProcessStartInfo();
         host.ConfigureProcess(process);

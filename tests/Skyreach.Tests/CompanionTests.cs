@@ -11,95 +11,71 @@ namespace Skyreach.Tests;
 
 public class CompanionTests
 {
-    [Fact]
-    public async Task HostedMcpRequiresBothGrantAndThreadAndNeverAcceptsBrowserOrigins()
+    internal sealed class Recorder : IAppTools
     {
-        var calls = 0;
-        await using var host = new CodexMcpHost((name, _, _) =>
+        public readonly List<(string Tool, string Args, bool MayChange)> Calls = [];
+        public Task<ToolResult> CallAsync(string tool, JsonElement args, bool mayChange, CancellationToken token)
         {
-            calls++;
-            return Task.FromResult(new ToolResult(name, Image: [42]));
-        });
+            Calls.Add((tool, args.ValueKind == JsonValueKind.Undefined ? "" : args.GetRawText(), mayChange));
+            return Task.FromResult(new ToolResult(tool, Image: [42]));
+        }
+    }
+
+    [Fact]
+    public async Task HostedMcpRequiresBothKeyAndThreadAndNeverAcceptsBrowserOrigins()
+    {
+        var app = new Recorder();
+        await using var host = new CodexMcpHost { App = app };
         await host.StartAsync();
         host.Bind("allowed");
         using var client = new HttpClient(new HttpClientHandler { UseProxy = false });
-        Task<HttpResponseMessage> Send(string thread, object args) => client.PostAsJsonAsync(host.Url, new
-        {
-            jsonrpc = "2.0", id = 1, method = "tools/call",
-            @params = new { name = "capture_screen", arguments = args, _meta = new { threadId = thread } }
-        });
-        Assert.Equal(HttpStatusCode.Unauthorized, (await Send("allowed", new { })).StatusCode);
+        Task<HttpResponseMessage> Rpc(string method, object parameters) => client.PostAsJsonAsync(host.Url, new { jsonrpc = "2.0", id = 1, method, @params = parameters });
+        Task<HttpResponseMessage> Send(string thread, string name = AppTools.Status, object? args = null) =>
+            Rpc("tools/call", new { name, arguments = args ?? new { }, _meta = new { threadId = thread } });
+        Assert.Equal(HttpStatusCode.Unauthorized, (await Send("allowed")).StatusCode);
         var start = new ProcessStartInfo();
         host.ConfigureProcess(start);
         var key = start.Environment["SKYREACH_MCP_KEY"]!;
         Assert.DoesNotContain(key, JsonSerializer.Serialize(host.Config()));
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", key);
         client.DefaultRequestHeaders.Add("Origin", "https://example.org");
-        Assert.Equal(HttpStatusCode.Forbidden, (await Send("allowed", new { })).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Send("allowed")).StatusCode);
         client.DefaultRequestHeaders.Remove("Origin");
-        async Task<JsonElement> Call(string thread, object args) =>
-            (await (await Send(thread, args)).Content.ReadFromJsonAsync<JsonElement>()).Prop("result");
-        Assert.True((await Call("different", new { })).Prop("isError").GetBoolean());
-        Assert.True((await Call("allowed", new { display = 1 })).Prop("isError").GetBoolean());
-        var content = (await Call("allowed", new { })).Items("content").ToArray();
-        Assert.Equal("capture_screen", content[0].Str("text"));
+        async Task<JsonElement> Read(Task<HttpResponseMessage> call) => (await (await call).Content.ReadFromJsonAsync<JsonElement>()).Prop("result");
+
+        var listed = (await Read(Rpc("tools/list", new { }))).Items("tools").ToList();
+        Assert.Equal([AppTools.Status, AppTools.List, AppTools.Change, AppTools.Act], listed.Select(t => t.Str("name")));
+        Assert.Equal(["action"], listed[3].Prop("inputSchema").Items("required").Select(r => r.GetString()!));
+        Assert.True((await Read(Send("different"))).Prop("isError").GetBoolean());
+        Assert.Empty(app.Calls);
+        var content = (await Read(Send("allowed"))).Items("content").ToArray();
+        Assert.Equal(AppTools.Status, content[0].Str("text"));
         Assert.Equal("Kg==", content[1].Str("data"));
+        Assert.True(app.Calls.Single().MayChange);
+
+        // Text from another agent may neither change anything nor count as the user's yes.
+        host.IsReport = true;
+        await Read(Send("allowed", AppTools.Act, new { action = AppTools.Quit, confirmed = true }));
+        Assert.False(app.Calls[^1].MayChange);
+        host.IsReport = false;
         host.Bind(null);
-        Assert.True((await Call("allowed", new { })).Prop("isError").GetBoolean());
-        Assert.Equal(1, calls);
+        Assert.True((await Read(Send("allowed"))).Prop("isError").GetBoolean());
+        Assert.Equal(2, app.Calls.Count);
     }
 
     [Fact]
-    public void ReviewIsBoundToTheDestinationAndIdempotent()
+    public void PreferencesCanBeAddedForgottenAndBroughtBack()
     {
-        var inbox = new ToolInbox();
-        var target = new RecentChat("test", "one", false);
-        var data = JsonSerializer.SerializeToElement(new { session = "one", message = "test request" });
-        ToolResult Send(RecentChat? destination) => inbox.Propose("send_to_session", data, destination, null);
-        Assert.True(Send(null).Error);
-        Assert.True(Send(target with { Target = "two" }).Error);
-        Assert.True(Send(target with { IsCurrent = true }).Error);
-        Assert.False(Send(target).Error);
-        var id = inbox.Pending!.Id;
-        Assert.Contains(id, Send(target).Text);
-        inbox.Finish(id, "completed");
-        Assert.Contains("completed", Send(target).Text);
-        Assert.Null(inbox.Pending);
-        Assert.Contains("completed", inbox.Propose("request_status", JsonSerializer.SerializeToElement(new { id }), null, null).Text);
-    }
-
-    [Theory]
-    [InlineData("pet_idle_seconds", "0", false)]
-    [InlineData("pet_idle_seconds", "20", true)]
-    [InlineData("pet_idle_seconds", "3601", false)]
-    [InlineData("auto_hide", "true", true)]
-    [InlineData("auto_hide", "1", false)]
-    [InlineData("capture_source", "true", false)]
-    [InlineData("prompt", "true", false)]
-    public void SettingsAreAllowlistedAndRequireReview(string setting, string json, bool allowed)
-    {
-        var inbox = new ToolInbox();
-        var args = JsonSerializer.SerializeToElement(new { setting, value = JsonSerializer.Deserialize<JsonElement>(json) });
-        Assert.Equal(!allowed, inbox.Propose("change_setting", args, null, null).Error);
-        Assert.Equal(allowed, inbox.Pending != null);
-    }
-
-    [Fact]
-    public void MemoryRequiresAnExactUserQuoteAndAnExplicitSave()
-    {
-        var inbox = new ToolInbox();
-        var args = JsonSerializer.SerializeToElement(new { topic = "gaming", preference = "Mention mistakes only", evidence = "only mistakes" });
         var folder = Directory.CreateTempSubdirectory();
         var path = Path.Combine(folder.FullName, "settings.json");
         var store = new SettingsStore(path);
         try
         {
             var learner = new PreferenceLearner(store);
-            Assert.True(inbox.Propose("memory_propose", args, null, null).Error);
-            Assert.True(inbox.Propose("memory_propose", args, null, "my screen shows a quote").Error);
-            Assert.False(inbox.Propose("memory_propose", args, null, "Please mention only mistakes.").Error);
-            Assert.Empty(store.Settings.ReviewedPreferences);
-            var item = inbox.Pending!.Memory!;
+            var item = new ReviewedPreference("gaming", "Mention mistakes only");
+            Assert.True(item.Valid);
+            Assert.False(new ReviewedPreference("gaming", "two\nlines").Valid);
+            Assert.False(new ReviewedPreference("cooking", "Mention mistakes only").Valid);
             learner.Accept(item);
             store.SaveNow();
             Assert.Contains("Mention mistakes only", new SettingsStore(path).Settings.Instructions);
@@ -109,6 +85,33 @@ public class CompanionTests
             Assert.Contains(item, store.Settings.ReviewedPreferences);
             learner.Clear();
             Assert.Empty(store.Settings.ReviewedPreferences);
+        }
+        finally { store.SaveNow(); folder.Delete(true); }
+    }
+
+    [Fact]
+    public void ReloadTakesOnlyTheAudioCppValuesFromTheFile()
+    {
+        var folder = Directory.CreateTempSubdirectory();
+        var path = Path.Combine(folder.FullName, "config.json");
+        var store = new SettingsStore(path);
+        try
+        {
+            store.Update(s => { s.AudiocppSeed = 5; s.PetIdleSeconds = 20; });
+            store.SaveNow();
+            var saved = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))!;
+            (saved["audiocpp_installation"], saved["audiocpp_gpu_index"], saved["audiocpp_seed"]) = ("C:/audio", 2, 7);
+            (saved["pc_control"], saved["pet_idle_seconds"], saved["mirror_cdk"]) = (false, 99, "stolen");
+            File.WriteAllText(path, saved.ToJsonString());
+            store.ReloadAudioCpp();
+            var now = store.Settings;
+            Assert.Equal(("C:/audio", 2, 7L), (now.AudiocppInstallation, now.AudiocppGpuIndex, now.AudiocppSeed));
+            Assert.Equal((true, 20, ""), (now.PcControl, now.PetIdleSeconds, now.MirrorCdk));
+
+            // A file that cannot be read changes nothing.
+            File.WriteAllText(path, "{ broken");
+            Assert.ThrowsAny<JsonException>(store.ReloadAudioCpp);
+            Assert.Equal("C:/audio", now.AudiocppInstallation);
         }
         finally { store.SaveNow(); folder.Delete(true); }
     }

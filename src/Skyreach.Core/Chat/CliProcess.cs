@@ -11,13 +11,15 @@ using Microsoft.Win32.SafeHandles;
 namespace Skyreach.Core.Chat;
 
 /// <summary>
-/// An agent's command line program with redirected input and output. Agents run without asking for approval, so they never get
-/// administrator rights: when Skyreach has them, the program starts with the user's normal rights, or not at all.
+/// A command line program with redirected input and output: an agent's, or one that an agent may have installed. Agents run without asking
+/// for approval, so these programs never get administrator rights: when Skyreach has them, the program starts with the user's normal rights, or not at all.
 /// </summary>
 internal sealed partial class CliProcess : IDisposable
 {
     internal const string KeepsRights = "Skyreach runs as administrator and could not start this program with normal rights, so it did not start it.";
     private readonly Process _process;
+    /// <summary>For tying the program to Skyreach's lifetime.</summary>
+    internal Process Process => _process;
 
     private CliProcess(Process process, StreamWriter input, StreamReader output, StreamReader error) =>
         (_process, StandardInput, StandardOutput, StandardError) = (process, input, output, error);

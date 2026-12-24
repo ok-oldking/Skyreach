@@ -61,6 +61,15 @@ public partial class App : Application
             _overlay = new OverlayWindow(_host, _overlayViewModel);
             _overlayViewModel.SettingsRequested += () => OpenSettings();
             _overlayViewModel.CloseRequested += OnCloseRequested;
+            _overlayViewModel.ExitRequested += Exit;
+            _overlayViewModel.RestartRequested += () =>
+            {
+                if (_exiting) return;
+                Log.Info("Restarting");
+                store.SaveNow();
+                AppRestart.StartNext();
+                Exit();
+            };
             CreateTray();
             Instance.LanguageChanged += () => Avalonia.Threading.Dispatcher.UIThread.Post(UpdateTrayMenu);
 

@@ -381,6 +381,16 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         return chats.OrderByDescending(c => c.Active).ToList();
     }
 
+    /// <summary>The latest of Skyreach's own chats with one agent, for opening one of them. Tasks never see these.</summary>
+    public async Task<IReadOnlyList<RecentChat>> OwnChatsAsync(string app, CancellationToken token)
+    {
+        if (app == Codex)
+            return (await QueryAsync("thread/list", new { limit = 50, cwd = LocalProjects.CodexFolder }, token)).Items("data").Where(CodexThreads.IsManaged)
+                .Select(t => new RecentChat(CodexThreads.Title(t), t.Str("id"), false)).ToList();
+        if (_others.FirstOrDefault(o => o.App == app) is not { } other) return [];
+        return (await other.ChatsAsync(token)).Where(c => c.CannotContinue == null && IsOwn(c.Folder)).OrderByDescending(c => c.Active).Take(50).Select(c => new RecentChat(c.Title, c.Id, false)).ToList();
+    }
+
     private ToolResult? WrongApp(string app) => app is "" or Codex || _others.Any(o => o.App == app) ? null
         : new($"App has to be one of: {string.Join(", ", _others.Select(o => o.App).Prepend(Codex))}. Skyreach supports no other agents yet.", true);
 

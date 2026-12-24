@@ -47,8 +47,8 @@ such as an attachment inside a mail program, or when an app copied something in 
 - A message takes up to 20 attachments, and up to 15 MB of pictures. Large pictures are scaled down to 2,000 pixels on the long edge.
 - Files and folders are not copied. The agent reads them as they are when it works on your message.
 - Click a pasted text above the box to edit it as normal text. Click a file to see it in its folder.
-- Words you speak with the talk key take along what you pasted. Free mic leaves it for the message you send yourself.
-- If a message could not be sent, its attachments return to the box.
+- Words you speak take along what you pasted, with the talk key and with free mic. Text you typed stays in the box when free mic sends.
+- If a message could not be sent, its attachments return to the box. The same happens when the agent ignores what free mic heard.
 - Copied pictures and very long texts are kept in the `pasted` folder beside your settings, and deleted after 30 days.
 
 ### Voice input
@@ -154,8 +154,8 @@ Skyreach leaves browser profiles untouched.
 ### Free mic
 
 Just speak: there is no key to hold. Each time you pause for about a second and a half, Skyreach sends what you said.
-After more than 5 seconds of speech the pause may be longer, up to 3 seconds after 25 seconds. Messages go without a
-picture; see [Automatic screenshots](#automatic-screenshots). Free mic is on by
+After more than 5 seconds of speech the pause may be longer, up to 3 seconds after 25 seconds. Messages take along
+[what you pasted](#paste-pictures-files-and-text), but no picture of the screen; see [Automatic screenshots](#automatic-screenshots). Free mic is on by
 default. Press **Right Ctrl**, or click the **sound wave** beside the microphone button, to turn it off or on.
 Skyreach remembers your choice. A reply that is read aloud pauses while you speak, with free mic or the talk key, and
 then continues where it was. A new reply waits until you are done and the one before it has ended. What you say joins the
@@ -224,7 +224,7 @@ tools to start, refocus or stop.
 Hints improve as you talk. When you say which hints help, how often you want them, or what
 you are working on, Codex updates its notes, up to 1,200 characters. Later sessions use the notes, your
 recent messages in the open chat and the hints you dismissed. To read, edit or clear the notes, open
-**Watching notes and tools** from the **More options** menu in the overlay header. **Learn preferences** in Settings turns them off.
+**Watching notes** from the **More options** menu in the overlay header. **Learn preferences** in Settings turns them off.
 
 Hints appear in the overlay for about 20 seconds and are read aloud by the voice you chose for replies.
 A green dot on the pet shows that a window is being watched.
@@ -246,7 +246,7 @@ If hints seem wrong or missing, the log shows the outcome of every check. **Sett
 ### Spoken and on-screen replies
 
 Managed Skyreach chats automatically offer Codex MCP tools for presenting a reply and for
-[watching a window](#watching-a-window). They work with app controls turned off.
+[watching a window](#watching-a-window). So does [controlling Skyreach](#control-skyreach-from-the-chat).
 
 | Tool | What you see or hear |
 | --- | --- |
@@ -257,7 +257,7 @@ Managed Skyreach chats automatically offer Codex MCP tools for presenting a repl
 | `notify` | A dismissible message in the overlay during this turn. |
 | `start_proactive`, `stop_proactive` | Watching starts, changes its focus or stops. |
 | `proactive_status` | Nothing. Codex reads whether it is on, its notes and recent hints. |
-| `update_proactive_notes` | The updated notes in the **Watching notes and tools** panel. |
+| `update_proactive_notes` | The updated notes in the **Watching notes** panel. |
 
 Codex's first short message, such as "I'll check the release notes", appears right away until
 the answer replaces it. The selected voice speaks that message and then the `speak` phrases as
@@ -269,27 +269,32 @@ Reopening a chat restores the latest successful display from the saved tool
 record when available. Voice, progress and alerts do not replay. Other Codex apps may show
 the shorter final summary.
 
-### Give the current Codex chat access to Skyreach
+### Control Skyreach from the chat
 
-In **More options → Watching notes and tools → Advanced: app controls (MCP)**, select **Enable for this chat**. On the next message sent through
-Skyreach, the chat can read basic settings and, in managed chats, enabled preferences.
-While Skyreach watches a window, it can request the selected window within the same check budget.
-Sharing a window sends its contents to Codex. Choose a window without sensitive information.
+Ask Skyreach's own chat to change Skyreach: “Hide by yourself when I don't need you”, “Use the Kokoro voice”, “Make F9 the talk key”,
+“Open the chat about the raid”. This works with Codex, Claude Code and Antigravity, and there is nothing to turn on.
 
-- Ask to change auto-hide or the pet idle timeout. Review the proposal, then approve
-  or decline it. The panel offers **Undo setting change** after approval.
-- Choose **Allow messages to** to expose one other chat from the recent list. Check
-  the destination and text before approving a send. The receiving session may act on
-  that message. Its reply stays there.
-- In a managed chat, Codex can propose an additional preference based on your latest
-  message. Check the quoted evidence and the suggested wording before approving it.
-  Up to 12 reviewed preferences are available in managed chats. Use **Settings →
-  Prompt** to forget or undo them.
+| The chat does this at once | The chat asks you first |
+| --- | --- |
+| Show or hide the overlay, open settings, reconnect | Restart or quit Skyreach |
+| Change ordinary settings, and undo that | Change a global shortcut or the prompt |
+| Turn **PC control** or **work in other chats** off | Turn one of them on |
+| Choose an installed speech model or voice, cancel a download | Download or delete a speech model |
+| Add, forget or restore a preference | Clear all preferences |
+| Start or open a chat, stop reading, free mic, watching | Change the Codex voice, which applies to your whole ChatGPT account |
+| Check for updates, export logs | Install an update |
 
-**Disconnect controls**, switching chats, hiding the overlay or waiting one hour revokes
-access to controls. Skyreach hosts MCP on a random loopback port and configures its own Codex
-connection per chat. It leaves global Codex configuration alone. A conversation owned
-by another app may continue with ordinary chat only. Try a fresh Skyreach chat in that case.
+The question comes in the chat, and you answer there by typing or speaking. No window opens. The agent is told to ask, but Skyreach does not
+check that you answered. The result of a task in another chat can neither change Skyreach nor count as your answer.
+
+A change that would interrupt a reply applies when the reply ends. **Stop** also drops such changes. Turning a permission off works
+at once. Turning it on works from your next message. The chat cannot read your Mirror酱 CDK, only whether one is set.
+
+For **audio.cpp**, ask the chat to set it up. It installs the program and a model, writes the values into Skyreach's settings file and has Skyreach
+load them. Skyreach always starts the audio.cpp server with your normal rights, also when Skyreach runs as administrator.
+
+Skyreach hosts MCP on a random loopback port and configures its own connection per chat. It leaves the global configuration of the agents alone.
+A conversation owned by another app may continue with ordinary chat only. Try a fresh Skyreach chat in that case.
 
 ### Automatic screenshots
 
@@ -358,7 +363,7 @@ chat that fits decides, and a new chat uses the app that the project used last.
    decides whether the task starts now or waits behind the work in a busy chat, unless you say so yourself.
 3. **Report.** You can keep chatting. When the task ends, Skyreach brings the result to the open chat, once you are not
    talking and no reply is in progress. A card in the conversation says whether the task finished, failed or was stopped, with its title, app and
-   project, and why it failed. **View result** opens the whole result.
+   project, and why it failed. Click the card to open the whole result.
 
 **The task list.** While there are tasks, the overlay shows a line such as “Tasks · 1 running”. Click it for one entry per task, with a short
 summary in your language, its state, the app, the project and the time. An entry only offers what the app allows: stop the task, or try again after a message that was certainly not delivered. It also says when a task needs you or when a correction has
@@ -458,7 +463,7 @@ interrupted exchanges and imported history.
 The learner uses local rules for length, formatting, examples, sources, units and answer
 language. It can distinguish gaming, programming, research and comparisons. It stores up to
 12 learned and 12 pending preference IDs in settings. Automatic learning saves only
-these IDs. Reviewed additions store the wording you approved. Check **Settings → Prompt** to review
+these IDs. Preferences that you ask for in the chat are stored in words. Check **Settings → Prompt** to review
 the rules, forget one, clear them or undo the last change. Turning learning off keeps the
 saved preferences but stops applying them.
 

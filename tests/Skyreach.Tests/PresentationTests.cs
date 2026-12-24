@@ -11,7 +11,7 @@ public class PresentationTests
     [Fact]
     public async Task AProcessThatNamesNoChatCallsWithItsOwnKeyUntilItsTurnEnds()
     {
-        await using var host = new CodexMcpHost(null, presentation: true, Timeout.InfiniteTimeSpan);
+        await using var host = new CodexMcpHost(presentation: true, Timeout.InfiniteTimeSpan);
         await host.StartAsync();
         async Task<(int Status, string Text)> Call(string key, object? meta = null)
         {
@@ -56,7 +56,7 @@ public class PresentationTests
     [Fact]
     public async Task AutomaticEndpointAcceptsOnlyOutputForTheBoundThread()
     {
-        await using var host = new CodexMcpHost(null, presentation: true);
+        await using var host = new CodexMcpHost(presentation: true);
         await host.StartAsync();
         var process = new ProcessStartInfo();
         host.ConfigureProcess(process);
@@ -76,9 +76,9 @@ public class PresentationTests
         Assert.True((await Call("speak", new { text = "Early" })).Bool("isError"));
         host.Bind("active");
         Assert.True((await Call("notify", new { text = "Wrong" }, "other")).Bool("isError"));
-        foreach (var name in new[] { "get_status", "memory_read", "capture_screen", "list_sessions" })
+        foreach (var name in new[] { "app_status", "list_settings", "get_status", "capture_screen" })
             Assert.True((await Call(name, new { })).Bool("isError"));
-        Assert.True((await Call("change_setting", new { setting = "auto_hide", value = true })).Bool("isError"));
+        Assert.True((await Call("change_settings", new { changes = new[] { new { setting = "auto_hide", value = "true" } } })).Bool("isError"));
         Assert.True((await Call("speak", new { text = 12 })).Bool("isError"));
         Assert.True((await Call("notify", new { text = new string('x', 241) })).Bool("isError"));
         Assert.True((await Call("display_message", new { text = "  " })).Bool("isError"));

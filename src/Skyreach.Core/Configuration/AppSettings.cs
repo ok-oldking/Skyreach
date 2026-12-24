@@ -251,6 +251,35 @@ public sealed class SettingsStore
         }
     }
 
+    public string Path => _path;
+
+    /// <summary>
+    /// Take over only the audio.cpp values that the user or an agent wrote into the file. Everything else in it is ignored, and the next save
+    /// writes what Skyreach has. Throws when the file cannot be read.
+    /// </summary>
+    public void ReloadAudioCpp()
+    {
+        AppSettings saved;
+        lock (_gate)
+        {
+            using var stream = File.OpenRead(_path);
+            saved = JsonSerializer.Deserialize<AppSettings>(stream, JsonOptions) ?? throw new JsonException("The file is empty.");
+            // Before a save that already waits writes the old values over them.
+            CopyAudioCpp(saved, Settings);
+        }
+        Update(_ => { });
+    }
+
+    private static void CopyAudioCpp(AppSettings from, AppSettings to)
+    {
+        to.AudiocppInstallation = from.AudiocppInstallation ?? "";
+        to.AudiocppModelPath = from.AudiocppModelPath ?? "";
+        to.AudiocppGpuIndex = from.AudiocppGpuIndex;
+        to.AudiocppRefAudioPath = from.AudiocppRefAudioPath ?? "";
+        to.AudiocppPromptText = from.AudiocppPromptText ?? "";
+        to.AudiocppSeed = from.AudiocppSeed;
+    }
+
     /// <summary>Apply a change and save shortly after, so bursts of edits write once.</summary>
     public void Update(Action<AppSettings> change)
     {
@@ -270,7 +299,7 @@ public sealed class SettingsStore
         {
             try
             {
-                Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
+                Directory.CreateDirectory(System.IO.Path.GetDirectoryName(_path)!);
                 var temporary = _path + ".tmp";
                 File.WriteAllText(temporary, JsonSerializer.Serialize(Settings, JsonOptions));
                 File.Move(temporary, _path, overwrite: true);

@@ -6,7 +6,7 @@ using static Skyreach.Core.Localization.Localizer;
 
 namespace Skyreach.App.ViewModels;
 
-/// <summary>What the user pasted into the message box. It goes with the next message they type or hold a key to speak.</summary>
+/// <summary>What the user pasted into the message box. It goes with the next message they type or speak.</summary>
 public sealed partial class OverlayViewModel
 {
     internal const int MaxAttachments = 20;
