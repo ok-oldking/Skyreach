@@ -21,11 +21,14 @@ public sealed class DailyLauncherTests : IDisposable
         var source = new DirectoryInfo(AppContext.BaseDirectory);
         while (!File.Exists(Path.Combine(source!.FullName, "tools", "launch-daily.ps1"))) source = source.Parent;
         Directory.CreateDirectory(Path.Combine(Repo, "tools"));
-        File.Copy(Path.Combine(source.FullName, "tools", "launch-daily.ps1"), Path.Combine(Repo, "tools", "launch-daily.ps1"));
-        Git("init", "-q");
-        Git("-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "test");
-        _head = Git("rev-parse", "HEAD").Trim();
+        foreach (var script in new[] { "launch-daily.ps1", "daily-source.ps1" })
+            File.Copy(Path.Combine(source.FullName, "tools", script), Path.Combine(Repo, "tools", script));
         Refresh(0);
+        File.WriteAllText(Path.Combine(Repo, ".gitignore"), "bin/\n");
+        File.WriteAllText(Path.Combine(Repo, "code.cs"), "one\n");
+        Git("init", "-q");
+        Commit();
+        _head = Git("rev-parse", "HEAD").Trim();
     }
 
     public void Dispose()
@@ -52,21 +55,30 @@ public sealed class DailyLauncherTests : IDisposable
         return output;
     }
 
-    /// <summary>A refresh that notes its arguments, and installs the commit when it succeeds.</summary>
+    private void Commit()
+    {
+        Git("add", "--all");
+        Git("-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "test");
+    }
+
+    /// <summary>A refresh that notes its arguments, and installs the working tree when it succeeds.</summary>
     private void Refresh(int exitCode) => File.WriteAllText(Path.Combine(Repo, "tools", "refresh-daily.ps1"), $$"""
         param([string]$Ref, [string]$Root)
-        [IO.File]::AppendAllText('{{Calls}}', "$Ref|$Root")
+        [IO.File]::AppendAllText('{{Calls}}', "$Ref|$Root`n")
         if ({{exitCode}} -ne 0) { exit {{exitCode}} }
         [void][IO.Directory]::CreateDirectory("$Root\app")
         [IO.File]::WriteAllText("$Root\app\Skyreach.exe", 'new')
-        [IO.File]::WriteAllText("$Root\app\BUILD.txt", "commit $Ref`r`n")
+        . "$PSScriptRoot\daily-source.ps1"
+        $source = New-SourceSnapshot (Split-Path $PSScriptRoot) "$Root\snapshot"
+        Remove-SourceSnapshot "$Root\snapshot"
+        [IO.File]::WriteAllText("$Root\app\BUILD.txt", "commit $($source.Commit)`r`ntree $($source.Tree)`r`n")
         """);
 
     private void Install(string commit)
     {
         Directory.CreateDirectory(Path.Combine(_root, "app"));
         File.WriteAllText(Exe, "old");
-        File.WriteAllLines(Path.Combine(_root, "app", "BUILD.txt"), [$"commit {commit}", "ref HEAD"]);
+        File.WriteAllLines(Path.Combine(_root, "app", "BUILD.txt"), [$"commit {commit}", $"tree {Git("rev-parse", "HEAD^{tree}").Trim()}", "ref HEAD"]);
     }
 
     private (int Code, string Output) Launch() => Start("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
@@ -92,8 +104,88 @@ public sealed class DailyLauncherTests : IDisposable
         var (code, output) = Launch();
         Assert.True(code == 0, output);
         Assert.Contains("Ready to start", output);
-        Assert.Equal($"{_head}|{_root}", File.ReadAllText(Calls));
+        Assert.Equal($"|{_root}\n", File.ReadAllText(Calls)); // No -Ref: that would leave out uncommitted changes.
         Assert.Equal("new", File.ReadAllText(Exe));
+    }
+
+    [Theory]
+    [InlineData("edit")]
+    [InlineData("add")]
+    [InlineData("delete")]
+    [InlineData("stage")]
+    [InlineData("commit")]
+    [InlineData("empty commit")]
+    public void AChangeIsBuiltOnce(string change)
+    {
+        Install(_head);
+        var code = Path.Combine(Repo, "code.cs");
+        if (change == "add") File.WriteAllText(Path.Combine(Repo, "neu \u00e4\u4e2d.cs"), "new\n");
+        else if (change == "delete") File.Delete(code);
+        else if (change != "empty commit") File.WriteAllText(code, "two\n");
+        if (change == "stage") Git("add", "code.cs");
+        if (change.EndsWith("commit")) Commit();
+        var status = Git("status", "--porcelain");
+        var objects = Git("count-objects");
+
+        var first = Launch();
+        Assert.True(first.Code == 0, first.Output);
+        Assert.Contains("Updating Skyreach", first.Output);
+        Assert.Equal(!change.EndsWith("commit"), first.Output.Contains("with uncommitted changes"));
+        var second = Launch();
+        Assert.True(second.Code == 0, second.Output);
+        Assert.Contains("up to date", second.Output);
+        Assert.Single(File.ReadAllLines(Calls));
+
+        Assert.Equal(status, Git("status", "--porcelain")); // What is staged stays staged, and nothing else.
+        Assert.Equal(objects, Git("count-objects"));
+    }
+
+    [Fact]
+    public void AnotherEditOfAnUncommittedFileIsBuiltAgain()
+    {
+        Install(_head);
+        foreach (var text in new[] { "two\n", "six\n" })
+        {
+            File.WriteAllText(Path.Combine(Repo, "code.cs"), text);
+            var (code, output) = Launch();
+            Assert.True(code == 0, output);
+        }
+        Assert.Equal(2, File.ReadAllLines(Calls).Length);
+    }
+
+    [Fact]
+    public void IgnoredFilesAndFileTimesDoNotCauseABuild()
+    {
+        Install(_head);
+        Directory.CreateDirectory(Path.Combine(Repo, "bin"));
+        File.WriteAllText(Path.Combine(Repo, "bin", "out.cs"), "built");
+        File.SetLastWriteTimeUtc(Path.Combine(Repo, "code.cs"), DateTime.UtcNow.AddHours(1));
+        var (code, output) = Launch();
+        Assert.True(code == 0, output);
+        Assert.Contains("up to date", output);
+        Assert.False(File.Exists(Calls));
+    }
+
+    [Fact]
+    public void ACopyWithoutATreeIsRefreshed()
+    {
+        Install(_head);
+        File.WriteAllLines(Path.Combine(_root, "app", "BUILD.txt"), [$"commit {_head}", "ref HEAD"]);
+        var (code, output) = Launch();
+        Assert.True(code == 0, output);
+        Assert.Contains("Updating Skyreach", output);
+    }
+
+    [Fact]
+    public void AnUnreadableSourceStartsTheInstalledCopy()
+    {
+        Install(_head);
+        File.WriteAllText(Path.Combine(Repo, ".git", "HEAD"), "broken");
+        var (code, output) = Launch();
+        Assert.True(code == 0, output);
+        Assert.Contains("Could not read the source", output);
+        Assert.Contains("Ready to start", output);
+        Assert.False(File.Exists(Calls));
     }
 
     [Fact]

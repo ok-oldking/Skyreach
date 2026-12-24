@@ -1,4 +1,5 @@
-# Starts the daily Skyreach. Installs the last local commit first when the daily copy is not built from it.
+# Starts the daily Skyreach. Builds and installs the working tree first, including uncommitted changes, when the daily
+# copy was built from another commit or other files. Nothing needs to be committed.
 # Used by the Skyreach desktop shortcut and the taskbar pin, which install-daily-shortcuts.ps1 sets up.
 # A running Skyreach is left alone. When the refresh fails, the installed copy starts instead.
 # Runs without administrator rights; only Skyreach itself asks for them.
@@ -14,6 +15,7 @@ $repo = Split-Path -Parent $PSScriptRoot
 $app = Join-Path $Root 'app'
 $exe = Join-Path $app 'Skyreach.exe'
 $build = Join-Path $app 'BUILD.txt'
+. (Join-Path $PSScriptRoot 'daily-source.ps1')
 
 # Keeps a message readable when the script was started from a shortcut.
 function Wait-Reader { if (-not $NoStart) { [void](Read-Host 'Press Enter to close this window') } }
@@ -26,20 +28,22 @@ function Test-Locked([string]$path, [string]$mode) {
 
 function Test-Running { (Test-Path -LiteralPath $exe -PathType Leaf) -and (Test-Locked $exe 'Open') }
 
-function Get-HeadCommit {
-    # In 5.1, stderr of a native program could otherwise count as a terminating error.
-    $ErrorActionPreference = 'Continue'
-    try { $sha = "$(& git -C $repo rev-parse --verify 'HEAD^{commit}')".Trim() } catch { return '' }
-    if ($LASTEXITCODE -eq 0 -and $sha -match '^[0-9a-f]{40,64}$') { return $sha }
-    return ''
+# The commit and tree of the working tree, as BUILD.txt names them. Empty when Git cannot read it.
+function Get-CurrentSource {
+    $folder = Join-Path ([IO.Path]::GetTempPath()) "skyreach-source-$([Guid]::NewGuid().ToString('N'))"
+    try { return New-SourceSnapshot $repo $folder }
+    catch { Write-Host $_.Exception.Message -ForegroundColor Yellow; return $null }
+    finally {
+        try { Remove-SourceSnapshot $folder }
+        catch { Write-Host "Could not delete $folder. $($_.Exception.Message)" -ForegroundColor Yellow }
+    }
 }
 
-function Get-InstalledCommit {
-    if (-not (Test-Path -LiteralPath $exe -PathType Leaf) -or -not (Test-Path -LiteralPath $build -PathType Leaf)) { return '' }
-    foreach ($line in [IO.File]::ReadAllLines($build)) {
-        if ($line -match '^commit ([0-9a-f]{40,64})$') { return $Matches[1] }
-    }
-    return ''
+# Copies from before BUILD.txt had a tree count as outdated.
+function Test-Installed($source) {
+    if (-not (Test-Path -LiteralPath $exe -PathType Leaf) -or -not (Test-Path -LiteralPath $build -PathType Leaf)) { return $false }
+    $lines = [IO.File]::ReadAllLines($build)
+    return ($lines -ccontains "commit $($source.Commit)") -and ($lines -ccontains "tree $($source.Tree)")
 }
 
 if (Test-Running) {
@@ -64,14 +68,18 @@ try {
 
 try {
     $problem = ''
-    $head = Get-HeadCommit
-    if (-not $head) { $problem = 'Could not read the last commit, so Skyreach was not checked for an update.' }
-    elseif ($head -ne (Get-InstalledCommit)) {
-        Write-Host "Updating Skyreach to $head ..." -ForegroundColor Cyan
-        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'refresh-daily.ps1') -Ref $head -Root $Root
-        if ($LASTEXITCODE -ne 0) { $problem = "The update failed (exit code $LASTEXITCODE). See the messages above." }
+    $source = Get-CurrentSource
+    if (-not $source) { $problem = 'Could not read the source, so Skyreach was not checked for an update.' }
+    else {
+        $name = if ($source.Dirty) { "$($source.Commit) with uncommitted changes" } else { $source.Commit }
+        if (Test-Installed $source) { Write-Host "Skyreach is up to date ($name)." }
+        else {
+            Write-Host "Updating Skyreach to $name ..." -ForegroundColor Cyan
+            # Without -Ref, it builds the working tree.
+            & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'refresh-daily.ps1') -Root $Root
+            if ($LASTEXITCODE -ne 0) { $problem = "The update failed (exit code $LASTEXITCODE). See the messages above." }
+        }
     }
-    else { Write-Host "Skyreach is up to date ($head)." }
 
     if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
         Write-Host "$problem There is no installed Skyreach to start in $app." -ForegroundColor Red

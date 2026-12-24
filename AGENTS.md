@@ -1,6 +1,7 @@
 # Running Skyreach
 
-The daily shortcuts run `tools/launch-daily.ps1`, which installs the last local commit if needed and starts
+The daily shortcuts run `tools/launch-daily.ps1`, which first builds and installs the working tree,
+including uncommitted changes, if it differs from the installed build, and starts
 `E:\Apps\Skyreach-Daily\app\Skyreach.exe` with the default settings and log directory.
 Leave it running during builds and tests. See `tools/daily-copy.md`.
 

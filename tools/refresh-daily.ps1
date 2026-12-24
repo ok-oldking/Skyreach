@@ -15,6 +15,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'daily-exit.ps1')
+. (Join-Path $PSScriptRoot 'daily-source.ps1')
 
 function Invoke-Native([string]$exe, [string[]]$arguments) {
     # In 5.1, redirected stderr of a native program would otherwise count as a terminating error.
@@ -62,31 +63,6 @@ function Start-DailyCopy([string]$folder) {
     Write-Host "Skyreach started from $exe (pid $($started.Id))."
 }
 
-function Copy-WorkingTree([string]$repoPath, [string]$destPath) {
-    $psi = New-Object Diagnostics.ProcessStartInfo
-    $psi.FileName = 'git'
-    $psi.Arguments = "-C `"$repoPath`" -c core.quotepath=false ls-files -z --cached --others --exclude-standard"
-    $psi.UseShellExecute = $false
-    $psi.RedirectStandardOutput = $true
-    $psi.RedirectStandardError = $true
-    $psi.StandardOutputEncoding = [Text.Encoding]::UTF8
-    $proc = [Diagnostics.Process]::Start($psi)
-    $stdout = $proc.StandardOutput.ReadToEnd()
-    $stderr = $proc.StandardError.ReadToEnd()
-    $proc.WaitForExit()
-    if ($proc.ExitCode -ne 0) { throw "git ls-files failed with exit code $($proc.ExitCode): $stderr" }
-
-    foreach ($rel in ($stdout -split "`0")) {
-        if (-not $rel) { continue }
-        $srcFile = Join-Path $repoPath ($rel -replace '/', '\')
-        if (-not (Test-Path -LiteralPath $srcFile -PathType Leaf)) { continue }
-        $dstFile = Join-Path $destPath ($rel -replace '/', '\')
-        $dstDir = [IO.Path]::GetDirectoryName($dstFile)
-        if ($dstDir) { [void][IO.Directory]::CreateDirectory($dstDir) }
-        [IO.File]::Copy($srcFile, $dstFile, $true)
-    }
-}
-
 if (-not [IO.Path]::IsPathRooted($Root)) { throw "-Root must be a full path: $Root" }
 $Root = [IO.Path]::GetFullPath($Root).TrimEnd('\')
 $rootPrefix = "$Root\"
@@ -101,12 +77,6 @@ if ($Ref.StartsWith('-')) { throw "Invalid -Ref: $Ref" }
 $explicitRef = $PSBoundParameters.ContainsKey('Ref')
 $sha = "$(Invoke-Native 'git' @('-C', $repo, 'rev-parse', '--verify', "$Ref^{commit}"))".Trim()
 if ($sha -notmatch '^[0-9a-f]{40,64}$') { throw "Could not resolve $Ref to a commit." }
-$dirty = $false
-if (-not $explicitRef) {
-    $status = Invoke-Native 'git' @('-C', $repo, 'status', '--porcelain')
-    $dirty = ($null -ne $status) -and (($status | Out-String).Trim().Length -gt 0)
-}
-$revision = if ($dirty) { "$sha-dirty" } else { $sha }
 
 $app = Join-Path $Root 'app'
 $previous = Join-Path $Root 'previous'
@@ -121,6 +91,7 @@ $stamp = [Guid]::NewGuid().ToString('N')
 $work = Join-Path $builds $stamp
 $source = Join-Path $work 'src'
 $output = Join-Path $work 'out'
+$snapshot = Join-Path $work 'git'
 $retired = Join-Path $Root "retired-$stamp"
 
 $workCreated = $false
@@ -133,20 +104,29 @@ try {
     [void][IO.Directory]::CreateDirectory($source)
     $workCreated = $true
 
+    # The build uses this snapshot, so BUILD.txt stays right when files change during the build.
+    $dirty = $false
+    if ($explicitRef) {
+        $tree = "$(Invoke-Native 'git' @('-C', $repo, 'rev-parse', '--verify', "$sha^{tree}"))".Trim()
+        [void][IO.Directory]::CreateDirectory((Join-Path $snapshot 'objects'))
+    } else {
+        $current = New-SourceSnapshot $repo $snapshot
+        $sha = $current.Commit
+        $tree = $current.Tree
+        $dirty = $current.Dirty
+    }
+    $revision = if ($dirty) { "$sha-dirty" } else { $sha }
+
     if ($dirty) { Write-Host "Building $sha (working tree with uncommitted changes) ..." -ForegroundColor Cyan }
     else { Write-Host "Building $sha ($Ref) ..." -ForegroundColor Cyan }
     if (-not $RestartIfRunning -and (Test-InUse $app)) {
         Write-Host 'The daily Skyreach is running. Exit it from the tray before the build ends.' -ForegroundColor Yellow
     }
 
-    if ($dirty) {
-        Copy-WorkingTree $repo $source
-    } else {
-        $zip = Join-Path $work 'src.zip'
-        Invoke-Native 'git' @('-C', $repo, 'archive', '--format=zip', '-o', $zip, $sha)
-        Add-Type -AssemblyName System.IO.Compression.FileSystem
-        [IO.Compression.ZipFile]::ExtractToDirectory($zip, $source)
-    }
+    $zip = Join-Path $work 'src.zip'
+    Invoke-SnapshotGit $repo $snapshot @('archive', '--format=zip', '-o', $zip, $tree)
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [IO.Compression.ZipFile]::ExtractToDirectory($zip, $source)
 
     # The exported global.json picks the SDK only when dotnet starts in its folder.
     Push-Location -LiteralPath $source
@@ -160,9 +140,9 @@ try {
         if (-not (Test-Path -LiteralPath (Join-Path $output $name) -PathType Leaf)) { throw "The build has no $name." }
     }
     $buildLines = if ($dirty) {
-        [string[]]@("commit $sha", 'ref working-tree', 'dirty true', "built $((Get-Date).ToString('o'))")
+        [string[]]@("commit $sha", "tree $tree", 'ref working-tree', 'dirty true', "built $((Get-Date).ToString('o'))")
     } else {
-        [string[]]@("commit $sha", "ref $Ref", "built $((Get-Date).ToString('o'))")
+        [string[]]@("commit $sha", "tree $tree", "ref $Ref", "built $((Get-Date).ToString('o'))")
     }
     [IO.File]::WriteAllLines((Join-Path $output 'BUILD.txt'), $buildLines)
 
@@ -239,7 +219,7 @@ try {
     }
 
     # Only this run's own folder is deleted. Directory.Delete does not follow links.
-    try { if ($workCreated) { Assert-NotLink $work; [IO.Directory]::Delete($work, $true) } }
+    try { if ($workCreated) { Assert-NotLink $work; Remove-SourceSnapshot $snapshot; [IO.Directory]::Delete($work, $true) } }
     catch { Write-Warning "Could not delete $work. $($_.Exception.Message)" }
     $lock.Dispose()
 }
