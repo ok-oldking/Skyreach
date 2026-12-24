@@ -47,9 +47,12 @@ public static class Snapshots
                     await Settle();
                     Save(overlay, Path.Combine(folder, $"companion-{language}.png"));
                     vm.CompanionOpen = false;
+                    await ShowUsageAsync(overlay, vm, state => Save(overlay, Path.Combine(folder, $"usage{state}-{language}.png")));
                     ShowTasks(vm, language == "zh");
                     await Settle();
                     Save(overlay, Path.Combine(folder, $"tasks-{language}.png"));
+                    await ShowTokensAsync(overlay, vm, language == "zh", state => Save(overlay, Path.Combine(folder, $"tokens{state}-{language}.png")));
+                    ShowTasks(vm, language == "zh");
                     await ShowTaskDetailsAsync(overlay, vm, language == "zh", state => Save(overlay, Path.Combine(folder, $"task-{state}-{language}.png")));
                     vm.ShowTaskList([], DateTime.UtcNow);
                     vm.TasksOpen = false;
@@ -87,6 +90,26 @@ public static class Snapshots
         }
         catch (Exception error) { Log.Error("Snapshot failed", error); }
         if (exitAfter) exit();
+    }
+
+    /// <summary>The limits of made-up accounts, in every state, and in the narrowest overlay.</summary>
+    private static async Task ShowUsageAsync(OverlayWindow overlay, ViewModels.OverlayViewModel vm, Action<string> save)
+    {
+        var now = DateTime.UtcNow;
+        vm.ShowUsagePanel([
+            new("codex", [new("", 300, 68, now.AddHours(2)), new("", 10080, 41, now.AddDays(3))], now),
+            new("claude", [new("", 300, 0.4, now.AddMinutes(-1)), new("", 10080, 57, now.AddDays(5))], now.AddHours(-1), UsageLimits.Failed),
+            new("antigravity", [new("Gemini Models", 300, 100, null), new("Gemini Models", 10080, 72, now.AddDays(6.5)), new("Claude and GPT models", 300, 100, null), new("Claude and GPT models", 10080, 88, now.AddDays(6.5))], now)
+        ]);
+        await Settle();
+        save("");
+        var width = overlay.Width;
+        overlay.Width = overlay.MinWidth;
+        await Settle();
+        save("-narrow");
+        overlay.Width = width;
+        vm.UsageOpen = false;
+        await Settle();
     }
 
     /// <summary>The pages of the setup wizard, with made-up agents.</summary>
@@ -195,6 +218,27 @@ public static class Snapshots
             Sample("4", AgentTaskStage.Failed, "统计测试数量", "Count the tests", 1, ended: true, problem: "The message was not delivered. stream disconnected before completion", canRetry: true)
         ], now);
         vm.TasksOpen = true;
+    }
+
+    /// <summary>What tasks used, beside the text and in the narrowest overlay.</summary>
+    private static async Task ShowTokensAsync(OverlayWindow overlay, ViewModels.OverlayViewModel vm, bool chinese, Action<string> save)
+    {
+        var now = DateTime.UtcNow;
+        AgentTaskView Sample(string app, string name, AgentTaskStage stage, string zh, string en, TokenUse? tokens, bool ended = true) =>
+            new(name, app, name, "", "", "website", chinese ? zh : en, stage, "", "", "", now.AddMinutes(-75), ended ? now : null, false, !ended, false, []) { Tokens = tokens };
+        vm.ShowTaskList([
+            Sample("codex", "Codex", AgentTaskStage.Working, "修复登录页报错，并为会话过期的情况补充测试", "Fix the login page and add tests for a session that has expired", new(21_000, 160_000, 3_400), ended: false),
+            Sample("claude", "Claude Code", AgentTaskStage.Completed, "审查修复", "Review the fix", new(240_000, 2_100_000, 31_000, AtLeast: true)),
+            Sample("antigravity", "Antigravity", AgentTaskStage.Completed, "统计测试数量", "Count the tests", null)
+        ], now);
+        await Settle();
+        save("");
+        var width = overlay.Width;
+        overlay.Width = overlay.MinWidth;
+        await Settle();
+        save("-narrow");
+        overlay.Width = width;
+        await Settle();
     }
 
     /// <summary>One made-up task while it runs and with a long result.</summary>

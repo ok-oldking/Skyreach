@@ -24,6 +24,10 @@ public sealed record AgentTaskView(string Id, string App, string AppName, string
 {
     /// <summary>The interrupted tasks that this one continues. They have no line of their own any more.</summary>
     public IReadOnlyList<string> Continues { get; init; } = [];
+    /// <summary>What the work has used so far, with the interrupted tasks before it. Null when no agent told.</summary>
+    public TokenUse? Tokens { get; init; }
+    /// <summary>The message never reached an agent, so nothing was used.</summary>
+    public bool NeverSent { get; init; }
 }
 
 /// <summary>What was asked and done before an interruption.</summary>
@@ -111,8 +115,17 @@ public sealed partial class AgentTasks
         task.StartedAt ?? task.Created, task.EndedAt, task.Followed, task.CanStop, CanRetry(task),
         task.Added.Select(a => new AgentTaskChange(FirstText(a.Summary, ClaudeSessions.Preview(a.Text)), a.State)).ToList())
     {
-        Continues = Before(task).Select(t => t.Id).ToList()
+        Continues = Before(task).Select(t => t.Id).ToList(), Tokens = Tokens(task), NeverSent = task.Delivery == Delivery.NotSent
     };
+
+    private static TokenUse? Tokens(AgentTask task)
+    {
+        var parts = Before(task).Where(t => t.Delivery != Delivery.NotSent).Append(task).Select(t => t.Tokens ?? t.Relay?.Tokens).ToList();
+        var known = parts.OfType<TokenUse>().ToList();
+        if (known.Count == 0) return null;
+        var sum = known.Aggregate((a, b) => a + b);
+        return known.Count < parts.Count ? sum with { AtLeast = true } : sum;
+    }
 
     private static AgentTaskStage Stage(AgentTask task) => task switch
     {

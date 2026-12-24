@@ -231,6 +231,8 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityStore 
                     _prompts.Add(Prompt(message));
                 }
                 var result = await FinishAsync(token);
+                // Nobody knows what the answer to a joined message covers, so the conversation is asked then.
+                if (_counted == null) Count(owner.Store, chat, before, null, _agents);
                 if (Run is { Id.Length: > 0 }) Used?.Invoke(new(Read(owner.Store, s => s.UsedModel(chat)) ?? ""));
                 return result;
             }
@@ -250,6 +252,17 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityStore 
                 _owns = false;
                 ours?.Release();
             }
+        }
+
+        private volatile TokenUse? _tokens, _counted;
+        private volatile bool _agents;
+        public TokenUse? Tokens => _counted ?? _tokens;
+
+        private void Count(AntigravityStore of, string id, long after, long? before, bool agents)
+        {
+            if (Read(of, s => s.Tokens(id, after, before)) is { } use) _counted = agents ? use with { AtLeast = true } : use;
+            // What came last while it worked may be about a part of the turn only.
+            else if (_tokens is { } live) _counted = live with { AtLeast = true };
         }
 
         private bool Started { get { lock (_gate) return _started; } }
@@ -300,6 +313,7 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityStore 
                 {
                     if (newest != _prompts[^1]) continue;
                     _agent = null; // Nothing joins from here on.
+                    if (!joined && TokenUse.OfAntigravity(ended.Prop("usage")) is { } use) _counted = _agents ? use with { AtLeast = true } : use;
                     Begin();
                 }
                 var answer = Answer();
@@ -359,6 +373,11 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityStore 
                         Begin();
                         // What it wrote before it worked on is no answer.
                         if (update.Str("sessionUpdate") == "tool_call") _worked = _texts.Count;
+                        // Its tokens are in a conversation of its own.
+                        if (update.Str("name").Contains("subagent", StringComparison.Ordinal)) _agents = true;
+                        break;
+                    case "usage_update" when TokenUse.OfAntigravity(update.Prop("_meta").Prop("antigravity").Prop("turnUsage")) is { } use:
+                        _tokens = use;
                         break;
                 }
             }
@@ -428,6 +447,7 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityStore 
             // The process ended with Skyreach, but it may have been done before.
             var now = await Task.Run(() => Read(owner.StoreOf(chat.Id), s => s.Read(chat.Id, before)), stop);
             _seen = now?.Written ?? "";
+            if (now?.Arrived != null) CountSaved(owner.StoreOf(chat.Id), chat.Id, before, now);
             return now is { Arrived: not null, Ended: true, Stopped: false, Answer.Length: > 0 } ? new(true, null, now.Answer, now.Message)
                 : new(true, AgentTasks.ClosedEarly, "", now?.Message ?? "");
         }, token);
@@ -435,6 +455,9 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityStore 
         public Task<RelayResult> FollowAsync(OtherChat chat, string place, CancellationToken token) => TrackAsync(async stop =>
             long.TryParse(place, out var before) && Read(owner.StoreOf(chat.Id), s => s.Read(chat.Id, before))?.Arrived != null
                 ? await FollowAsync(chat.Id, before, stop) : new(false, AgentTasks.TurnGone, ""), token);
+
+        private void CountSaved(AntigravityStore of, string id, long before, AntigravityStore.Progress turn) =>
+            Count(of, id, before, turn.Next, Read(of, s => s.HasAgents(id)));
 
         /// <summary>Read along while the app or a terminal runs the turn.</summary>
         private async Task<RelayResult> FollowAsync(string id, long before, CancellationToken token)
@@ -454,6 +477,7 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityStore 
                 var activity = Read(of, s => s.Now(id));
                 var over = pause.Over(activity);
                 ended = now != null && activity != null && Finished(now, !over) ? ended + 1 : 0;
+                if (ended >= 2 && _counted == null) CountSaved(of, id, before, now!);
                 if (ended >= 2) return new(true, Problem(now!), activity!.Background && !now!.Over && now.Answer.Length > 0
                     ? now.Answer + "\n\n" + Leftover : now!.Answer, now.Message);
                 if (owner.Runs(of)) gone = DateTime.MaxValue;

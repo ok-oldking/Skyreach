@@ -837,6 +837,32 @@ public sealed class ClaudeTasksTests : IDisposable
         return JsonSerializer.Deserialize<JsonElement>(result.Text);
     }
 
+    /// <summary>One message can have several rows with the same count, and only this turn counts.</summary>
+    [Fact]
+    public async Task AFollowedTurnTellsItsTokens()
+    {
+        void Row(string id, string type, int input, int output, string stop) => Write(new
+        {
+            type = "assistant", uuid = Guid.NewGuid().ToString(), sessionId = ChatId, message = new { id, role = "assistant", content = new object[] { type == "text" ? new { type, text = "Done" } : new { type, id = "agent-call", name = "Agent" } },
+                stop_reason = stop, usage = new { input_tokens = input, cache_creation_input_tokens = 100, cache_read_input_tokens = 1000, output_tokens = output } }
+        });
+        Row("m0", "text", 7, 7, "end_turn");
+        Asks("Run the tests", "t1");
+        Row("m1", "text", 2, 50, "tool_use");
+        Row("m1", "tool_use", 2, 50, "tool_use");
+        Open("busy");
+        await using var tasks = Tasks();
+        await Read(tasks);
+        await Until(() => tasks.Snapshot().Single().Tokens?.Total == 1152);
+        var agents = Directory.CreateDirectory(Path.Combine(Path.GetDirectoryName(_file)!, ChatId, "subagents")).FullName;
+        File.WriteAllText(Path.Combine(agents, "agent-a.jsonl"), JsonSerializer.Serialize(new { type = "assistant", isSidechain = true, message = new { id = "s1", usage = new { input_tokens = 500, output_tokens = 5 } } }) + "\n");
+        File.WriteAllText(Path.Combine(agents, "agent-a.meta.json"), """{"toolUseId":"agent-call","finished":true}""");
+        Row("m2", "text", 3, 20, "end_turn");
+        Open("idle");
+        await ReportAsync(tasks);
+        Assert.Equal(new TokenUse(705, 2000, 75), tasks.Snapshot().Single().Tokens);
+    }
+
     [Fact]
     public async Task FollowsOnlyTheTurnThatIsRunning()
     {

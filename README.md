@@ -383,6 +383,16 @@ summary in your language, its state, the app, the project and the time. An entry
 not taken effect. An amber dot on the pet means that a task needs you.
 The dot on the line itself is green when every task has finished and red when one has failed.
 
+On the right, an entry shows the tokens that the task used, or in a narrow overlay at the end of its second line. Point at the number to see new input, input from the cache and
+output. Every model call counts, so most of a large number is usually the same context read from the cache again. Only this task counts, not what its chat did before. “≥” means that some of
+the work is missing from the count, such as a Codex or Antigravity subagent or work that was cut off, and “–” that the agent did not tell. While a task runs, the number is what it used so far.
+No agent tells which part of your subscription a single task took, so Skyreach does not show or guess that.
+
+**Usage and limits.** Open it from the **More options** menu in the overlay header to see what is left of your Codex, Claude Code and Antigravity subscriptions: one line for each time window that the
+provider names, usually 5 hours and a week, with the percentage left and when it resets. Antigravity has separate limits for groups of models. The limits belong to your accounts, so everything
+that uses them counts, not only Skyreach. Skyreach asks the command line version of each agent, which takes a few seconds and uses no model. It only does so when you open the panel and the last answer is
+older than five minutes, or when you click **Refresh**. Accounts that pay by API key have no such limits.
+
 Click an entry to read the task in full, in place of the conversation. While it runs, you see what the other chat has written so far, and new text
 appears within about a second. When it completes, the same view changes to the whole result, from its first line. You can scroll, select and copy it.
 The message that was sent is folded under the title. Click the title or the arrow beside it to show or hide it. A long message scrolls in its own box.

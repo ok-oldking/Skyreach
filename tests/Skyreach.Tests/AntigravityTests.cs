@@ -161,7 +161,10 @@ public sealed class AntigravityTests : IDisposable
         {
             foreach (var text in parts) Updated?.Invoke(Json(new { sessionUpdate = "agent_message_chunk", messageId = id, content = new { type = "text", text } }));
         }
-        public void Works() => Updated?.Invoke(Json(new { sessionUpdate = "tool_call", toolCallId = "t", kind = "execute" }));
+        public void Works(string name = "run_command") => Updated?.Invoke(Json(new { sessionUpdate = "tool_call", toolCallId = "t", kind = "execute", name }));
+        public void Uses(int input, int cached, int output) => Updated?.Invoke(Json(new { sessionUpdate = "usage_update", used = 5, size = 9,
+            _meta = new { antigravity = new { turnUsage = new { inputTokens = input, cachedReadTokens = cached, outputTokens = output } } } }));
+        public void End(object usage) { lock (Calls) _open[^1].TrySetResult(Json(new { stopReason = "end_turn", usage })); }
         public void Denies(string kind) => Refused?.Invoke(kind);
         public void End(string reason = "end_turn") { lock (Calls) _open[^1].TrySetResult(Json(new { stopReason = reason, usage = new { totalTokens = 5 } })); }
         public void Crash() { lock (Calls) foreach (var prompt in _open) prompt.TrySetException(new IOException(AntigravityCli.Ended)); }
@@ -184,6 +187,59 @@ public sealed class AntigravityTests : IDisposable
         public Task<JsonElement> CallAsync(string method, object parameters, CancellationToken token) => method == "thread/read"
             ? throw new CodexAppServerException("not found", refused: true) : Task.FromResult(JsonSerializer.SerializeToElement(new { data = Array.Empty<object>() }));
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    private static byte[] Number(int field, int value)
+    {
+        List<byte> bytes = [(byte)(field << 3)];
+        for (; value > 127; value >>= 7) bytes.Add((byte)(value & 127 | 128));
+        return [.. bytes, (byte)value];
+    }
+
+    /// <summary>One model call as version 1.6.4 keeps it, with the steps that it wrote.</summary>
+    private void ModelCall(string id, int index, byte[] steps, int input, int cached, int output) => Execute(Conversation(id), "create table if not exists gen_metadata (idx integer primary key, data blob);" +
+        $"insert or replace into gen_metadata values ({index}, x'{Convert.ToHexString([.. Field(2, steps), .. Field(1, Field(4, [.. Number(2, input), .. Number(3, output), .. Number(5, cached)]))])}')");
+
+    /// <summary>The numbers are from a real turn, which reported 28960 tokens for its two calls.</summary>
+    [Fact]
+    public void ASavedTurnCountsOnlyItsOwnModelCalls()
+    {
+        ModelCall(ChatId, 0, [1, 2], 12311, 0, 168);
+        ModelCall(ChatId, 1, [22, 23], 14370, 0, 89);
+        ModelCall(ChatId, 2, [24], 2324, 12169, 8);
+        ModelCall(ChatId, 3, [26], 500, 0, 5);
+        Assert.Equal(new TokenUse(16694, 12169, 97), Store.Tokens(ChatId, 20, 25));
+        Assert.Equal(28960, Store.Tokens(ChatId, 20, 25)!.Total);
+        Assert.Equal(505, Store.Tokens(ChatId, 24, null)!.Total);
+        Assert.Null(Store.Tokens(ChatId, 26, null));
+        Assert.True(Store.HasAgents(ChatId));
+        Assert.False(Store.HasAgents(ChildId));
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]  // What the answer to a joined message covers is unknown, so the conversation tells.
+    [InlineData(false, true)]
+    public async Task ATaskTellsItsTokens(bool joined, bool subagent)
+    {
+        await using var tasks = Tasks();
+        var id = (await Call(tasks, "send_task", new { chat = ChatId, message = "Fix it" })).Text.Split(' ')[1];
+        var agent = await AgentAsync();
+        agent.Says("1", "Fixing.");
+        agent.Uses(1000, 200, 30);
+        Assert.Equal(new TokenUse(1000, 200, 30), tasks.Snapshot().Single().Tokens);
+        if (subagent) agent.Works("invoke_subagent");
+        if (joined)
+        {
+            Assert.False((await Call(tasks, "steer_task", new { id, message = "Keep the button" })).Error);
+            ModelCall(ChatId, 0, [2, 3], 9, 9, 9);
+            ModelCall(ChatId, 1, [5], 1000, 200, 30);
+            ModelCall(ChatId, 2, [7], 50, 1200, 10);
+        }
+        agent.Says("2", "Done.");
+        agent.End(new { inputTokens = 1050, cachedReadTokens = 1400, outputTokens = 40, totalTokens = 2490 });
+        await ReportAsync(tasks);
+        Assert.Equal(new TokenUse(1050, 1400, 40, subagent), tasks.Snapshot().Single().Tokens);
     }
 
     /// <summary>The model that the last turn used.</summary>

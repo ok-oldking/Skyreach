@@ -517,7 +517,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         CancelCaptions();
         // Watching follows the window, not the chat, so it stays on.
         ClearAlert();
-        CompanionOpen = false;
+        ClosePanels();
         Session = session;
         ModelLoadError = "";
         OnPropertyChanged(nameof(HasModelPicker));
@@ -965,7 +965,7 @@ public sealed partial class OverlayViewModel : ObservableObject
 
     private void StartReply(ChatRequest request)
     {
-        CompanionOpen = false;
+        ClosePanels();
         InterruptObservation();
         _steeredFrom = null;
         NextReply();

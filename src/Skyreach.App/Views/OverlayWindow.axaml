@@ -427,7 +427,8 @@
                   <MenuFlyout Placement="BottomEdgeAlignedRight">
                     <MenuItem Header="{l:Tr 'Hide the overlay when idle'}" ToggleType="CheckBox" IsChecked="{Binding AutoHide, Mode=TwoWay}" />
                     <MenuItem Header="{l:Tr 'Lock position'}" ToggleType="CheckBox" IsChecked="{Binding IsLocked, Mode=TwoWay}" />
-                    <Separator IsVisible="{Binding CanWatch}" />
+                    <Separator />
+                    <MenuItem x:Name="UsageMenuItem" Header="{l:Tr 'Usage and limits'}" ToggleType="CheckBox" IsChecked="{Binding UsageOpen, Mode=TwoWay}" />
                     <MenuItem Header="{l:Tr 'Watching notes'}" ToggleType="CheckBox" IsChecked="{Binding CompanionOpen, Mode=TwoWay}" IsVisible="{Binding CanWatch}" />
                   </MenuFlyout>
                 </Button.Flyout>
@@ -481,6 +482,48 @@
                        PlaceholderText="{l:Agent 'Nothing yet. Tell {0} which hints help and which do not, or write it here.'}" />
             </StackPanel>
           </ScrollViewer>
+          <!-- The limits of the accounts. What a task used is on its entry of the task list. -->
+          <ScrollViewer x:Name="UsagePanel" MaxHeight="{x:Static vm:OverlayViewModel.UsageHeight}" IsVisible="{Binding UsageOpen}" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel Margin="4,2,10,4" Spacing="10">
+              <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4">
+                <TextBlock FontWeight="SemiBold" FontSize="16" VerticalAlignment="Center" Text="{l:Tr 'Usage and limits'}" />
+                <Button Grid.Column="1" Classes="chip" Content="{l:Tr 'Refresh'}" Command="{Binding RefreshUsageCommand}" />
+                <ToggleButton Grid.Column="2" Classes="icon" IsChecked="{Binding UsageOpen}" ToolTip.Tip="{l:Tr 'Back to chat'}">
+                  <PathIcon Data="{StaticResource IconClose}" Width="12" Height="12" />
+                </ToggleButton>
+              </Grid>
+              <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'What is left of your subscriptions. Everything that uses these accounts counts, not only Skyreach.'}" />
+              <ItemsControl ItemsSource="{Binding UsageAgents}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="vm:UsageAgent">
+                    <StackPanel Margin="0,0,0,12" Spacing="3">
+                      <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="13" />
+                        <TextBlock Grid.Column="1" Classes="caption" Text="{Binding Note}" TextWrapping="Wrap" TextAlignment="Right" VerticalAlignment="Center" />
+                      </Grid>
+                      <ItemsControl ItemsSource="{Binding Rows}">
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate x:DataType="vm:UsageRow">
+                            <StackPanel>
+                              <TextBlock Classes="caption" Text="{Binding Group}" TextWrapping="Wrap" Margin="0,3,0,0"
+                                         IsVisible="{Binding Group, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                              <Grid ColumnDefinitions="64,*,72,136" ColumnSpacing="8" Height="20">
+                                <TextBlock Text="{Binding Window}" FontSize="12" VerticalAlignment="Center" />
+                                <ProgressBar Grid.Column="1" Minimum="0" Maximum="100" Value="{Binding Left, Mode=OneWay}" MinWidth="0" Height="6" VerticalAlignment="Center"
+                                             IsEnabled="{Binding IsKnown}" AutomationProperties.Name="{Binding LeftText}" />
+                                <TextBlock Grid.Column="2" Text="{Binding LeftText}" FontSize="12" TextAlignment="Right" VerticalAlignment="Center" />
+                                <TextBlock Grid.Column="3" Classes="caption" Text="{Binding Resets}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                              </Grid>
+                            </StackPanel>
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+                    </StackPanel>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
+          </ScrollViewer>
           <Panel x:Name="Conversation" Height="{Binding ReplyHeight}" MinHeight="{Binding ConversationMinHeight}">
           <StackPanel Spacing="14" Margin="6,14,6,16" VerticalAlignment="Center">
             <StackPanel.IsVisible>
@@ -528,7 +571,7 @@
                   <StackPanel Orientation="Horizontal" Spacing="6">
                     <Ellipse Classes="task" Margin="0" VerticalAlignment="Center" Classes.running="{Binding OpenTask.IsRunning}" Classes.needsUser="{Binding OpenTask.NeedsUser}"
                              Classes.done="{Binding OpenTask.IsDone}" Classes.failed="{Binding OpenTask.HasFailed}" />
-                    <TextBlock Classes="caption" Text="{Binding OpenTask.State}" />
+                    <TextBlock Classes="caption" Text="{Binding OpenTask.FullState}" ToolTip.Tip="{Binding OpenTask.TokensTip}" />
                   </StackPanel>
                 </StackPanel>
                 <Button Grid.Column="2" x:Name="TaskRequestButton" Classes="icon" Classes.open="{Binding TaskRequestOpen}" VerticalAlignment="Top" Command="{Binding ToggleTaskRequestCommand}"
@@ -661,12 +704,17 @@
                       <StackPanel Grid.Column="1" Spacing="1">
                         <Button Classes="task" ToolTip.Tip="{l:Tr 'Show details'}" AutomationProperties.Name="{Binding Summary}"
                                 Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).ShowTaskCommand}" CommandParameter="{Binding}">
-                          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                          <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
                             <StackPanel Spacing="1">
                               <TextBlock Text="{Binding Summary}" FontWeight="SemiBold" FontSize="13" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
-                              <TextBlock Classes="caption" Text="{Binding State}" TextWrapping="Wrap" />
+                              <TextBlock Classes="caption" Text="{Binding StateLine}" TextWrapping="Wrap" />
                             </StackPanel>
-                            <PathIcon Grid.Column="1" Data="{StaticResource IconChevronDown}" Width="10" Height="10" RenderTransform="rotate(-90deg)" VerticalAlignment="Center" />
+                            <StackPanel Grid.Column="1" Classes="tokens" MinWidth="56" VerticalAlignment="Center" Background="Transparent"
+                                        IsVisible="{Binding TokensBeside}" ToolTip.Tip="{Binding TokensTip}">
+                              <TextBlock Text="{Binding Tokens}" FontSize="13" TextAlignment="Right" />
+                              <TextBlock Classes="caption" Text="{l:Tr 'tokens'}" TextAlignment="Right" />
+                            </StackPanel>
+                            <PathIcon Grid.Column="2" Data="{StaticResource IconChevronDown}" Width="10" Height="10" RenderTransform="rotate(-90deg)" VerticalAlignment="Center" />
                           </Grid>
                         </Button>
                         <SelectableTextBlock Text="{Binding Detail}" FontSize="12" TextWrapping="Wrap" MaxLines="5" Foreground="{StaticResource WarningBrush}"

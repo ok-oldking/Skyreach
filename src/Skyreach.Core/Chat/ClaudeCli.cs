@@ -39,26 +39,34 @@ internal static class ClaudeCli
     /// </summary>
     internal static async Task<AgentModels> ModelsAsync(string exe, CancellationToken token)
     {
+        var models = AgentModels.Claude((await AskAsync(exe, "initialize", NoModels, token)).Items("models"));
+        return models.Models.Count > 0 ? models : throw new ClaudeError(NoModels);
+    }
+
+    /// <summary>How much of the subscription is used, as /usage shows it. Claude Code asks its service with its own sign-in, and no model.</summary>
+    internal static Task<JsonElement> UsageAsync(string exe, CancellationToken token) => AskAsync(exe, "get_usage", UsageLimits.Failed, token);
+
+    /// <summary>Ask Claude Code itself something, in a process that gets no message.</summary>
+    private static async Task<JsonElement> AskAsync(string exe, string question, string failure, CancellationToken token)
+    {
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
         limit.CancelAfter(TimeSpan.FromSeconds(25));
         using var process = Start(ModelsCommand(exe));
         try
         {
             _ = process.StandardError.BaseStream.CopyToAsync(Stream.Null, limit.Token);
-            await process.StandardInput.WriteLineAsync("""{"type":"control_request","request_id":"models","request":{"subtype":"initialize"}}""".AsMemory(), limit.Token);
+            await process.StandardInput.WriteLineAsync(JsonSerializer.Serialize(new { type = "control_request", request_id = question, request = new { subtype = question } }).AsMemory(), limit.Token);
             await process.StandardInput.FlushAsync(limit.Token);
             while (await process.StandardOutput.ReadLineAsync(limit.Token) is { } line)
             {
                 JsonElement row;
                 try { row = JsonSerializer.Deserialize<JsonElement>(line); }
                 catch (JsonException) { continue; }
-                if (row.Str("type") != "control_response" || row.Prop("response").Str("request_id") != "models") continue;
-                var models = AgentModels.Claude(row.Prop("response").Prop("response").Items("models"));
-                return models.Models.Count > 0 ? models : throw new ClaudeError(NoModels);
+                if (row.Str("type") == "control_response" && row.Prop("response").Str("request_id") == question) return row.Prop("response").Prop("response");
             }
-            throw new ClaudeError(NoModels);
+            throw new ClaudeError(failure);
         }
-        catch (Exception error) when (error is IOException || error is OperationCanceledException && !token.IsCancellationRequested) { throw new ClaudeError(NoModels); }
+        catch (Exception error) when (error is IOException || error is OperationCanceledException && !token.IsCancellationRequested) { throw new ClaudeError(failure); }
         finally
         {
             process.Kill();
@@ -318,6 +326,7 @@ internal static class ClaudeCli
         var more = request.More;
         var message = Guid.NewGuid().ToString();
         var stream = new ClaudeStream(id, sent, update, joins: more != null, message);
+        if (more != null) more.Tokens = stream.Tokens;
         await FollowAsync(info, Input(request, message), more, row =>
         {
             stream.Accept(row);
@@ -386,6 +395,9 @@ internal sealed class ClaudeInput
     public string Model { get; set; } = "";
 
     private volatile string _written = "";
+    /// <summary>Counts while the turn runs.</summary>
+    public ClaudeTokens? Tokens { get; set; }
+
     /// <summary>All messages of the chat so far. The answer is only the last one.</summary>
     public string Written { get => _written; set => _written = value; }
 
@@ -512,6 +524,7 @@ internal sealed class ClaudeStream(string id, Action sent, Action<string> update
     public string Model { get; private set; } = "";
     /// <summary>All messages of the chat itself, without those of its subagents.</summary>
     public string Written { get; private set; } = "";
+    public ClaudeTokens Tokens { get; } = new(saved: false);
     private readonly Dictionary<string, string> _refused = [];
     public IReadOnlyList<string> Refused => _refused.Values.ToList();
 
@@ -524,6 +537,7 @@ internal sealed class ClaudeStream(string id, Action sent, Action<string> update
             _text.Clear();
             return;
         }
+        Tokens.Accept(row);
         if (row.Bool("is_error") || row.Str("error").Length > 0)
             throw new ClaudeError(row.Str("error") == "authentication_failed" ? ClaudeCli.SignedOut : ClaudeCli.Failed);
         if (!_sent && row.Str("session_id") == id)

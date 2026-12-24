@@ -469,6 +469,32 @@ public sealed partial class AgentTasksTests : IDisposable
         }
     }
 
+    /// <summary>Codex tells the total of the whole chat, and can repeat a count or name another turn.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ACodexTaskTellsOnlyItsOwnTokens(bool subagent)
+    {
+        var codex = new Codex(_wow) { Picked = false, RunsHere = true };
+        await using var tasks = Tasks(codex);
+        await Call(tasks, "send_task", new { chat = ChatId, message = "Fix it" });
+        await UntilAsync(() => tasks.Snapshot().Single().Stage == AgentTaskStage.Working);
+        void Uses(string turn, int input, int cached, int output, int lastInput, int lastCached, int lastOutput) => codex.Notify("thread/tokenUsage/updated", new { threadId = ChatId, turnId = turn, tokenUsage = new
+        {
+            total = new { inputTokens = input, cachedInputTokens = cached, outputTokens = output, totalTokens = input + output },
+            last = new { inputTokens = lastInput, cachedInputTokens = lastCached, outputTokens = lastOutput, totalTokens = lastInput + lastOutput }
+        } });
+        Uses("before", 50_000, 40_000, 900, 9_000, 8_000, 100);
+        Uses("own", 60_000, 48_000, 1_000, 10_000, 8_000, 100);
+        Uses("own", 60_000, 48_000, 1_000, 10_000, 8_000, 100);
+        if (subagent) codex.Notify("item/started", new { threadId = ChatId, turnId = "own", item = new { type = "collabAgentToolCall", id = "c" } });
+        Uses("own", 71_000, 58_000, 1_050, 11_000, 10_000, 50);
+        codex.Say("m", "Fixed.");
+        codex.Notify("turn/completed", new { threadId = ChatId, turn = new { id = "own", status = "completed" } });
+        await ReportAsync(tasks);
+        Assert.Equal(new TokenUse(3_000, 18_000, 150, subagent), tasks.Snapshot().Single().Tokens);
+    }
+
     [Fact]
     public async Task ATaskThatSkyreachRunsTakesAMessageAndKeepsBothAnswers()
     {

@@ -158,7 +158,9 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
             using var stop = CancellationTokenSource.CreateLinkedTokenSource(token, _disposed.Token);
             var result = work(stop.Token);
             _running = result;
-            return await result;
+            var ended = await result;
+            if ((_input?.Tokens ?? _reader?.Tokens) is { } tokens && _chat is { } chat) _tokens = await Task.Run(() => tokens.WithAgents(owner.Sessions.AgentsFolder(chat)), CancellationToken.None);
+            return ended;
         }
 
         private async Task<RelayResult> InTurnAsync(ClaudeSession session, string task, string message, bool now, CancellationToken token)
@@ -220,6 +222,7 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
 
         private async Task<RelayResult> WorkAsync(string id, string folder, string message, string? newTitle, CancellationToken token)
         {
+            _chat = id;
             var (sent, answer) = (false, "");
             var info = ClaudeCli.WorkCommand(Exe(), folder, id, newTitle, Run);
             Log.Info($"Claude Code task new={newTitle != null} model={Run?.Label ?? "default"}");
@@ -317,10 +320,14 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
         private volatile ClaudeFollower? _reader;
         private volatile string _seen = "";
         public string Written => _input?.Written ?? _seen;
+        private volatile string? _chat;
+        private volatile TokenUse? _tokens;
+        public TokenUse? Tokens => _tokens ?? (_input?.Tokens ?? _reader?.Tokens)?.Use;
 
         private async Task<RelayResult> FollowAsync(ClaudeSession session, ClaudeFollower reader, CancellationToken token)
         {
             _session = session;
+            _chat = session.Id;
             _reader = reader;
             _follows = true;
             var giveUp = DateTime.UtcNow + AgentTasks.Patience;
@@ -354,6 +361,7 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
                 var interrupted = ClaudeFollower.After(session, from);
                 var asked = (await Task.Run(interrupted.Read, stop)).Message;
                 _seen = interrupted.Written;
+                (_chat, _reader) = (session.Id, interrupted);
                 return new(true, AgentTasks.ClosedEarly, "", asked);
             }
             var reader = new ClaudeFollower(session, Marker(task), 0);
@@ -395,6 +403,7 @@ internal sealed class ClaudeFollower
     private string _written = "";
     /// <summary>All messages of the turn so far. The answer is only the last one.</summary>
     public string Written { get { lock (_gate) return _written; } }
+    public ClaudeTokens Tokens { get; } = new(saved: true);
 
     private ClaudeFollower(ClaudeSession session, string marker, string place, bool latest, long position) =>
         (_file, _marker, _place, _latest) = (new(session.File, position), marker, place, latest);
@@ -444,6 +453,7 @@ internal sealed class ClaudeFollower
             var reason = row.Prop("message").Str("stop_reason");
             // Reading the latest turn goes through the whole chat, and nobody asks for this then.
             if (!_latest && text.Length > 0) _written = _written.Length == 0 ? text : _written + "\n\n" + text;
+            if (!_latest) Tokens.Accept(row);
             _now = _now with
             {
                 Answer = text.Length > 0 ? text : _now.Answer, Failed = row.Bool("isApiErrorMessage"),

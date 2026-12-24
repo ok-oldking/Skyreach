@@ -58,6 +58,21 @@ internal sealed class AntigravityCli : IAcp
         catch (System.ComponentModel.Win32Exception error) { throw new AgentError(error.Message); }
     }
 
+    /// <summary>What is left of the subscription, as /usage shows it. No model is asked and no conversation is made.</summary>
+    public static async Task<JsonElement> UsageAsync(CancellationToken token)
+    {
+        var exe = Find() ?? throw new AgentError(Missing);
+        Task<(int Code, string Output)?> Ask(params string[] arguments) => CliProcess.RunAsync(CliProcess.Command(exe, Path.GetTempPath(), arguments), TimeSpan.FromSeconds(30), token);
+        if (await Ask("usage", "--json") is (0, var output))
+            try
+            {
+                var answer = JsonSerializer.Deserialize<JsonElement>(output);
+                if (answer.Str("status") == "SUCCESS") return answer;
+            }
+            catch (JsonException) { }
+        throw new AgentError(await Ask("login", "--status") is (1, _) ? UsageLimits.SignedOut : UsageLimits.Failed);
+    }
+
     private readonly CliProcess _process;
     private readonly ConcurrentDictionary<long, TaskCompletionSource<JsonElement>> _pending = new();
     private readonly SemaphoreSlim _write = new(1);

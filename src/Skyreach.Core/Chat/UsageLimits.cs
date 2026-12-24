@@ -1,0 +1,140 @@
+using System.Collections.Concurrent;
+using System.Globalization;
+using System.Text.Json;
+using Skyreach.Core.Chat.Antigravity;
+using Skyreach.Core.Diagnostics;
+
+namespace Skyreach.Core.Chat;
+
+/// <summary>One limit of a subscription. Everything that uses the account counts towards it, not only Skyreach.</summary>
+/// <param name="Group">The models it is for, or "" for all.</param>
+/// <param name="Minutes">How long its window is, as the provider says, or 0 when it does not.</param>
+/// <param name="Left">Percent of the limit that is left, from 0 to 100.</param>
+/// <param name="Resets">In UTC, or null when the provider names no time.</param>
+public sealed record UsageLimit(string Group, int Minutes, double Left, DateTime? Resets);
+
+/// <param name="Read">When the limits were read, in UTC. Older than the last try when that failed.</param>
+/// <param name="Problem">Why the last try gave nothing, or "".</param>
+public sealed record AgentLimits(string App, IReadOnlyList<UsageLimit> Limits, DateTime Read, string Problem = "");
+
+/// <summary>
+/// How much of their subscriptions the agents have left. Each one is asked through its own program, without a model and without its sign-in ever reaching
+/// Skyreach. That takes seconds and a process, so it only happens when the user looks, and an answer counts for a few minutes.
+/// </summary>
+public sealed class UsageLimits
+{
+    public const string NoLimits = "This sign-in has no subscription limits to show.",
+        NotInstalled = "Not installed", SignedOut = "Not signed in", Failed = "Could not read the limits.";
+    internal static readonly TimeSpan Fresh = TimeSpan.FromMinutes(5);
+    public static IReadOnlyList<(string App, string Name)> Agents { get; } = [("codex", "Codex"), ("claude", "Claude Code"), (AntigravityStore.App, "Antigravity")];
+
+    private readonly IReadOnlyDictionary<string, Func<CancellationToken, Task<IReadOnlyList<UsageLimit>>>> _readers;
+    private readonly ConcurrentDictionary<string, AgentLimits> _known = new();
+    private readonly Dictionary<string, Task<AgentLimits>> _running = [];
+    private readonly Lock _gate = new();
+    internal Func<DateTime> Now { get; init; } = () => DateTime.UtcNow;
+
+    /// <param name="codex">Asks Codex over a connection that may be open already.</param>
+    public UsageLimits(Func<CancellationToken, Task<JsonElement>> codex) : this(new Dictionary<string, Func<CancellationToken, Task<IReadOnlyList<UsageLimit>>>>
+    {
+        ["codex"] = async token => OfCodex(await codex(token)),
+        ["claude"] = async token => OfClaude(await ClaudeCli.UsageAsync(ClaudeCli.Find() ?? throw new AgentError(NotInstalled), token)),
+        [AntigravityStore.App] = async token => OfAntigravity(await AntigravityCli.UsageAsync(token))
+    }) { }
+
+    internal UsageLimits(IReadOnlyDictionary<string, Func<CancellationToken, Task<IReadOnlyList<UsageLimit>>>> readers) => _readers = readers;
+
+    /// <summary>What was read last, or null.</summary>
+    public AgentLimits? Known(string app) => _known.GetValueOrDefault(app);
+
+    /// <summary>It never throws. A failed try keeps what was known, with its time.</summary>
+    /// <param name="again">Ask even when the last answer is recent.</param>
+    public Task<AgentLimits> ReadAsync(string app, bool again = false)
+    {
+        lock (_gate)
+        {
+            if (_running.TryGetValue(app, out var running) && !running.IsCompleted) return running;
+            if (!again && _known.TryGetValue(app, out var known) && known.Problem.Length == 0 && Now() - known.Read < Fresh
+                && known.Limits.All(l => l.Resets == null || l.Resets > Now())) return Task.FromResult(known);
+            return _running[app] = Task.Run(() => AskAsync(app));
+        }
+    }
+
+    private async Task<AgentLimits> AskAsync(string app)
+    {
+        string problem;
+        try
+        {
+            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(40));
+            var limits = await _readers[app](limit.Token);
+            if (limits.Count > 0) return _known[app] = new(app, limits, Now());
+            // What was known belongs to another sign-in.
+            return _known[app] = new(app, [], Now(), NoLimits);
+        }
+        catch (Exception error)
+        {
+            // The message of an unknown error can name the account.
+            Log.Warning($"Could not read the limits of {app} ({error.GetType().Name}).");
+            problem = error switch
+            {
+                AgentError { Message: NotInstalled or SignedOut or NoLimits } => error.Message,
+                AgentError or ClaudeError when error.Message is AntigravityCli.Missing or ClaudeCli.Missing => NotInstalled,
+                CodexAppServerException { Refused: true } when error.Message.Contains("authentication required", StringComparison.OrdinalIgnoreCase) => NoLimits,
+                _ => Failed
+            };
+        }
+        var before = problem == Failed ? _known.GetValueOrDefault(app) : null;
+        return _known[app] = new(app, before?.Limits ?? [], before?.Read ?? Now(), problem);
+    }
+
+    private static UsageLimit Used(string group, double minutes, double used, DateTime? resets) => new(group, (int)minutes, Math.Clamp(100 - used, 0, 100), resets);
+
+    private static DateTime? Time(string text) =>
+        DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var time) ? time.UtcDateTime : null;
+
+    /// <summary>The answer to "account/rateLimits/read". Which windows there are, and how long they are, depends on the plan.</summary>
+    internal static IReadOnlyList<UsageLimit> OfCodex(JsonElement answer)
+    {
+        var all = answer.Prop("rateLimitsByLimitId") is { ValueKind: JsonValueKind.Object } several ? several.EnumerateObject().Select(p => p.Value).ToList() : [];
+        if (all.Count == 0) all.Add(answer.Prop("rateLimits"));
+        return all.OrderBy(l => l.Str("limitId") != "codex").SelectMany(limit => new[] { limit.Prop("primary"), limit.Prop("secondary") }
+            .Where(w => w.Num("usedPercent") != null)
+            .Select(w => Used(limit.Str("limitName", limit.Str("limitId") is "codex" ? "" : limit.Str("limitId")), w.Num("windowDurationMins") ?? 0, w.Num("usedPercent")!.Value,
+                w.Num("resetsAt") is { } at ? DateTimeOffset.FromUnixTimeSeconds((long)at).UtcDateTime : null))).ToList();
+    }
+
+    /// <summary>The answer to "get_usage". Claude Code has no documentation for it, so what is missing is left out.</summary>
+    internal static IReadOnlyList<UsageLimit> OfClaude(JsonElement answer)
+    {
+        var limits = answer.Prop("rate_limits");
+        if (limits.ValueKind != JsonValueKind.Object)
+            throw new AgentError(answer.Prop("rate_limits_available").ValueKind == JsonValueKind.False ? NoLimits : Failed);
+        var found = new List<UsageLimit>();
+        foreach (var (name, minutes) in new[] { ("five_hour", 5 * 60), ("seven_day", 7 * 24 * 60) })
+            if (limits.Prop(name) is var window && (window.Num("utilization_precise") ?? window.Num("utilization")) is { } used)
+                found.Add(Used("", minutes, used, Time(window.Str("resets_at"))));
+        // Some plans limit single models too.
+        foreach (var row in limits.Items("limits").Where(l => l.Str("kind") == "weekly_scoped"))
+            if ((row.Num("percent_precise") ?? row.Num("percent")) is { } used && Label(row.Prop("scope")) is { Length: > 0 } label)
+                found.Add(Used(label, 7 * 24 * 60, used, Time(row.Str("resets_at"))));
+        return found;
+
+        static string Label(JsonElement scope) => scope.ValueKind != JsonValueKind.Object ? "" : scope.Str("display_name") is { Length: > 0 } name ? name
+            : scope.EnumerateObject().Select(p => Label(p.Value)).FirstOrDefault(l => l.Length > 0) ?? "";
+    }
+
+    /// <summary>What "agy usage --json" prints. The models of a group share its limits.</summary>
+    internal static IReadOnlyList<UsageLimit> OfAntigravity(JsonElement answer) => answer.Prop("command").Prop("data").Items("groups")
+        .SelectMany(group => group.Items("buckets").Where(b => b.Num("remaining_fraction") != null).Select(bucket =>
+            new UsageLimit(group.Str("name"), Minutes(bucket.Str("window")), Math.Clamp(bucket.Num("remaining_fraction")!.Value * 100, 0, 100), Time(bucket.Str("reset_time"))))
+            .OrderBy(l => l.Minutes == 0 ? int.MaxValue : l.Minutes)).ToList();
+
+    private static int Minutes(string window) => window switch
+    {
+        "weekly" => 7 * 24 * 60,
+        "daily" => 24 * 60,
+        _ when window.Length > 1 && int.TryParse(window[..^1], NumberStyles.None, CultureInfo.InvariantCulture, out var number) =>
+            window[^1] switch { 'm' => number, 'h' => number * 60, 'd' => number * 24 * 60, _ => 0 },
+        _ => 0
+    };
+}

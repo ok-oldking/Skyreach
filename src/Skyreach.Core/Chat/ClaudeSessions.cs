@@ -49,6 +49,16 @@ internal sealed class ClaudeSessions(string config, PromptHistory? prompts = nul
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { return default; }
     }
 
+    /// <summary>Where Claude Code keeps the transcripts of the subagents of a chat, or null when it has none.</summary>
+    public string? AgentsFolder(string id)
+    {
+        try
+        {
+            return Directory.EnumerateDirectories(Path.Combine(config, "projects")).Select(project => Path.Combine(project, id, "subagents")).FirstOrDefault(Directory.Exists);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+    }
+
     public bool Busy(string id)
     {
         foreach (var file in Files(Path.Combine(config, "sessions"), "*.json"))

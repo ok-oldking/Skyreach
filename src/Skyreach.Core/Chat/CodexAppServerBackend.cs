@@ -354,7 +354,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
     internal async Task<RelayResult> RelayAsync(string threadId, string message, string clientId, CancellationToken token, bool now = false)
     {
         var turn = await RunTurnAsync(threadId, message, [], token, clientId: clientId, now: now);
-        return new(turn.Sent, turn.Error, turn.Answer, Unsure: turn.Unsure);
+        return await WithTokensAsync(threadId, new(turn.Sent, turn.Error, turn.Answer, Unsure: turn.Unsure), token);
     }
 
     /// <summary>Tells whether an app has the chat open. Null if that is unknown. Without it, every unfinished turn counts as running.</summary>
@@ -378,7 +378,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
             // Codex saves the message a moment after the turn starts.
             if (message.Length == 0)
                 message = CodexThreads.Asked((await ReadTurnsAsync(threadId, token, "summary", throughId: turn.Str("id"))).FirstOrDefault(t => t.Str("id") == turn.Str("id")));
-            return new(true, followed.Error, followed.Answer, message);
+            return await WithTokensAsync(threadId, new(true, followed.Error, followed.Answer, message), token);
         }
         finally
         {
@@ -399,7 +399,8 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
             if (ranHere && CodexThreads.IsRunning(turn))
             {
                 _written = string.Join("\n\n", turn.Items("items").Where(i => i.Str("type") == "agentMessage").Select(i => i.Str("text")).Where(t => t.Length > 0));
-                return new(true, AgentTasks.ClosedEarly, "", message);
+                _followedTurn = turn.Str("id");
+                return await WithTokensAsync(threadId, new(true, AgentTasks.ClosedEarly, "", message), token);
             }
             return await ReadAlongAsync(threadId, turn, message, token);
         }
@@ -409,7 +410,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
         Delivered?.Invoke(Delivery.Queued);
         var text = string.Join("\n", queued.Items("input").Select(i => i.Str("text")));
         var result = await WaitForTurnAsync(threadId, text, false, clientId, queued.Str("id"), recent.FirstOrDefault().Str("id"), token);
-        return new(result.Sent, result.Error, result.Answer, text);
+        return await WithTokensAsync(threadId, new(result.Sent, result.Error, result.Answer, text), token);
     }
 
     public string? OpeningPrompt { get; set; }
@@ -1645,6 +1646,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
     {
         if (turnId.Length > 0) _ownTurn = new(threadId, turnId);
         _following = false;
+        var tokens = _tokens = new CodexTokens();
         Delivered?.Invoke(Delivery.Active);
         if (_open is { RanHere: false } open && open.Thread == threadId) SetOpen(open with { RanHere = true });
         RunsHere?.Invoke();
@@ -1671,9 +1673,17 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
                     if (earlier.Contains(itemId)) continue;
                     started.Add(itemId);
                 }
-                if (method is "item/started" or "item/completed") NoteWork(data.Prop("item"));
+                if (method is "item/started" or "item/completed")
+                {
+                    NoteWork(data.Prop("item"));
+                    tokens.Item(data.Prop("item"));
+                }
                 switch (method)
                 {
+                    // Opening a chat can repeat the count of its last turn, before this one has an ID.
+                    case "thread/tokenUsage/updated" when turnId.Length > 0 && eventTurn == turnId:
+                        tokens.Report(data.Prop("tokenUsage"));
+                        break;
                     case "turn/started":
                         turnId = eventTurn;
                         _ownTurn = new(threadId, turnId);
@@ -1778,6 +1788,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
         var deadline = DateTime.UtcNow + ReplyLimit;
         var gone = DateTime.MaxValue;
         await TellKeptModelAsync(threadId, token);
+        _followedTurn = turnId;
         _following = true;
         Delivered?.Invoke(Delivery.Active);
         while (true)
@@ -1868,6 +1879,25 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
 
     private volatile string _written = "";
     string IAgentRelay.Written => _written;
+
+    private volatile CodexTokens? _tokens;
+    private volatile TokenUse? _savedTokens;
+    private volatile string _followedTurn = "";
+    TokenUse? IAgentRelay.Tokens => _savedTokens ?? _tokens?.Use;
+
+    /// <summary>No events tell the tokens of a turn that another app ran, or that was over before Skyreach looked. Codex keeps them with the chat.</summary>
+    private async Task<RelayResult> WithTokensAsync(string threadId, RelayResult result, CancellationToken token)
+    {
+        if (_tokens?.Use != null || _followedTurn is not { Length: > 0 } turn) return result;
+        try
+        {
+            if ((await CallAsync("thread/read", new { threadId, includeTurns = false }, token)).Prop("thread").Str("path") is { Length: > 0 } path)
+                _savedTokens = await Task.Run(() => CodexTokens.FromFile(path, turn), token);
+        }
+        // The result matters more than its count.
+        catch (Exception error) when (error is CodexAppServerException or OperationCanceledException) { Log.Warning($"Could not count the tokens of a Codex task ({error.GetType().Name})."); }
+        return result;
+    }
 
     private void Display(ChatMessage reply)
     {

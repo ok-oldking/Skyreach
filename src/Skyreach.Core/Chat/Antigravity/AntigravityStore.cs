@@ -15,7 +15,8 @@ internal sealed class AntigravityStore(string root, string data)
     /// <param name="Arrived">The step with the message, or null.</param>
     /// <param name="Over">The next turn has started, so this one changes no more.</param>
     /// <param name="Written">All messages of the turn. The answer is only the last one.</param>
-    internal sealed record Progress(long? Arrived, bool Ended, bool Stopped, bool WaitsForUser, string Answer, string Message, bool Over = false, string Written = "");
+    /// <param name="Next">The step that starts the next turn, or null.</param>
+    internal sealed record Progress(long? Arrived, bool Ended, bool Stopped, bool WaitsForUser, string Answer, string Message, bool Over = false, string Written = "", long? Next = null);
 
     /// <summary>Tests replace it to stay out of the user's Antigravity.</summary>
     internal static string LocalFolder { get; set; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gemini");
@@ -124,7 +125,7 @@ internal sealed class AntigravityStore(string root, string data)
         var active = turn.Any(s => s.State == Waiting || !answered && s.State is (Pending or Running or Generating or Queued));
         return new(steps[at].Index, turn.Count > 0 && !active, turn.LastOrDefault()?.State is Cancelled or Interrupted, turn.Any(s => s.State == Waiting),
             turn.LastOrDefault(s => s is { Type: Response, Text.Length: > 0 })?.Text ?? "", steps[at].Text, end < steps.Count,
-            string.Join("\n\n", turn.Where(s => s is { Type: Response, Text.Length: > 0 }).Select(s => s.Text)));
+            string.Join("\n\n", turn.Where(s => s is { Type: Response, Text.Length: > 0 }).Select(s => s.Text)), end < steps.Count ? steps[end].Index : null);
     }
 
     /// <summary>What became of the first message after a step.</summary>
@@ -160,6 +161,51 @@ internal sealed class AntigravityStore(string root, string data)
     /// <summary>The model of the chat's last answer, or "". Antigravity keeps it only in the last of these rows.</summary>
     public string UsedModel(string id) => SystemSqlite.Query(Conversation(id), "select data from gen_metadata order by idx desc limit 3", row => Text(row.Bytes(0), 3, 28))
         .FirstOrDefault(m => m.Length > 0) ?? "";
+
+    /// <summary>
+    /// The tokens of the model calls that wrote the steps after one step and before another. Antigravity keeps one row for each call, with the
+    /// numbers of its steps and what the call used. Null when it has none.
+    /// </summary>
+    public TokenUse? Tokens(string id, long after, long? before)
+    {
+        var (use, missing) = (new TokenUse(0, 0, 0), false);
+        foreach (var data in SystemSqlite.Query(Conversation(id), "select data from gen_metadata order by idx", row => row.Bytes(0)))
+        {
+            if (!Field(data, 2, out var steps, out _) || !Number(ref steps, out var step) || (long)step <= after || (long)step >= (before ?? long.MaxValue)) continue;
+            if (Field(data, 1, out var call, out _) && Field(call, 4, out var usage, out _) && Value(usage, 2) is { } input)
+                use += new TokenUse(input, Value(usage, 5) ?? 0, Value(usage, 3) ?? 0);
+            else missing = true;
+        }
+        return (use with { AtLeast = missing }).OrNone();
+    }
+
+    /// <summary>Subagents have conversations of their own.</summary>
+    public bool HasAgents(string id) => SystemSqlite.Query(Summaries, "select parent_conversation_id from conversation_summaries where coalesce(parent_conversation_id, '') <> ''",
+        row => row.Text(0)).Contains(id);
+
+    /// <summary>A number among protobuf fields, or null.</summary>
+    private static long? Value(ReadOnlySpan<byte> data, int wanted)
+    {
+        while (data.Length > 0)
+        {
+            if (!Number(ref data, out var key)) return null;
+            ulong length = 0;
+            switch (key & 7)
+            {
+                case 0:
+                    if (!Number(ref data, out var value)) return null;
+                    if (key >> 3 == (ulong)wanted) return (long)value;
+                    break;
+                case 1: length = 8; break;
+                case 5: length = 4; break;
+                case 2: if (!Number(ref data, out length)) return null; break;
+                default: return null;
+            }
+            if (length > (ulong)data.Length) return null;
+            data = data[(int)length..];
+        }
+        return null;
+    }
 
     /// <summary>The text at a path of protobuf fields, or "".</summary>
     internal static string Text(ReadOnlySpan<byte> data, params ReadOnlySpan<int> path)

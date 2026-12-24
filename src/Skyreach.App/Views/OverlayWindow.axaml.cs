@@ -98,7 +98,7 @@ public partial class OverlayWindow : Window
         {
             if (e.PropertyName is nameof(OverlayViewModel.ModelState) or nameof(OverlayViewModel.ModelLoadError)) BuildModelMenu();
             else if (e.PropertyName == nameof(OverlayViewModel.ComposerHint)) UpdateKeycaps();
-            else if (e.PropertyName is nameof(OverlayViewModel.TasksOpen) or nameof(OverlayViewModel.HasTasks) or nameof(OverlayViewModel.HasOpenTask) or nameof(OverlayViewModel.CompanionOpen) && vm.IsExpanded) FitConversation();
+            else if (e.PropertyName is nameof(OverlayViewModel.TasksOpen) or nameof(OverlayViewModel.HasTasks) or nameof(OverlayViewModel.HasOpenTask) or nameof(OverlayViewModel.CompanionOpen) or nameof(OverlayViewModel.UsageOpen) && vm.IsExpanded) FitConversation();
             else if (e.PropertyName == nameof(OverlayViewModel.IsReplyPending) && vm.IsReplyPending) Transcript.ClearSelection();
             else if (e.PropertyName == nameof(OverlayViewModel.ReplyText)) ScrollReplyToEnd();
             else if (e.PropertyName == nameof(OverlayViewModel.Caption))
@@ -115,6 +115,7 @@ public partial class OverlayWindow : Window
             ModelButton.MaxWidth = wide ? 160 : 94;
             ModelButton.Padding = new Thickness(wide ? 10 : 5, 0);
         };
+        SizeChanged += (_, e) => vm.TasksAreWide = e.NewSize.Width >= OverlayViewModel.WideTasks;
         Pet.PointerPressed += BeginDrag;
         Pet.PointerReleased += (_, _) => Pet.DragAnimation = null;
         Input.GotFocus += (_, _) => Transcript.ClearSelection();

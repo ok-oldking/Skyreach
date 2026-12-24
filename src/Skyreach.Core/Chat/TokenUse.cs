@@ -1,0 +1,169 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace Skyreach.Core.Chat;
+
+/// <summary>The tokens that an agent says a task has used. Every model call counts, so the same context counts again with each one, mostly as cached.</summary>
+/// <param name="Input">Read by the model without the cache, or written to it.</param>
+/// <param name="Cached">Read from the cache.</param>
+/// <param name="Output">Written by the model, with its thinking.</param>
+/// <param name="AtLeast">Something is known to be missing, such as the work of a subagent.</param>
+public sealed record TokenUse(long Input, long Cached, long Output, bool AtLeast = false)
+{
+    [JsonIgnore] public long Total => Input + Cached + Output;
+
+    public static TokenUse operator +(TokenUse a, TokenUse b) => new(a.Input + b.Input, a.Cached + b.Cached, a.Output + b.Output, a.AtLeast || b.AtLeast);
+
+    /// <summary>Null when nothing was counted. No turn works without tokens, so zero only means that nobody told.</summary>
+    internal TokenUse? OrNone() => Total > 0 ? this : null;
+
+    private static long Count(JsonElement usage, string name) => (long)(usage.Num(name) ?? 0);
+
+    internal static TokenUse OfClaude(JsonElement usage) => new(Count(usage, "input_tokens") + Count(usage, "cache_creation_input_tokens"),
+        Count(usage, "cache_read_input_tokens"), Count(usage, "output_tokens"));
+
+    /// <summary>What Antigravity answers for a turn. It does not carry over from earlier turns of the chat.</summary>
+    internal static TokenUse? OfAntigravity(JsonElement usage) => usage.Num("inputTokens") == null ? null
+        : new TokenUse(Count(usage, "inputTokens") + Count(usage, "cachedWriteTokens"), Count(usage, "cachedReadTokens"), Count(usage, "outputTokens")).OrNone();
+}
+
+/// <summary>
+/// Counts one Codex turn. Codex reports a total for the whole chat, so what was there before the first model call of the turn is taken off.
+/// </summary>
+internal sealed class CodexTokens
+{
+    private (long Input, long Cached, long Output)? _before;
+    private volatile TokenUse? _use;
+    private volatile bool _missing;
+    public TokenUse? Use => _use is { } use && _missing ? use with { AtLeast = true } : _use;
+
+    /// <summary>A subagent works in a chat of its own, whose tokens are not in this one.</summary>
+    public void Item(JsonElement item) => _missing |= item.Str("type") is "collabAgentToolCall" or "subAgentActivity";
+
+    /// <summary>From the app server.</summary>
+    public void Report(JsonElement usage) => Add(Read(usage.Prop("total"), "inputTokens", "cachedInputTokens", "outputTokens"), Read(usage.Prop("last"), "inputTokens", "cachedInputTokens", "outputTokens"));
+
+    private static (long Input, long Cached, long Output)? Read(JsonElement usage, string input, string cached, string output) =>
+        usage.Num(input) is { } all ? ((long)all, (long)(usage.Num(cached) ?? 0), (long)(usage.Num(output) ?? 0)) : null;
+
+    private void Add((long Input, long Cached, long Output)? total, (long Input, long Cached, long Output)? last)
+    {
+        if (total is not { } now || last is not { } call) return;
+        var before = _before ??= (now.Input - call.Input, now.Cached - call.Cached, now.Output - call.Output);
+        var (input, cached, output) = (now.Input - before.Input, now.Cached - before.Cached, now.Output - before.Output);
+        // Codex counts the cached part as input too.
+        if (input >= cached && cached >= 0 && output >= 0) _use = new TokenUse(input - cached, cached, output).OrNone();
+    }
+
+    private const int FirstLook = 4 * 1024 * 1024;
+
+    /// <summary>
+    /// Count a turn that another app ran, from the file in which Codex keeps the chat. The file can be very large and the turn is usually near its end,
+    /// so more of it is only read when the start of the turn is not there. Null when the file does not have the turn.
+    /// </summary>
+    public static TokenUse? FromFile(string path, string turnId)
+    {
+        try
+        {
+            var length = new FileInfo(path).Length;
+            for (long look = FirstLook; ; look *= 4)
+            {
+                var (tokens, inside, found) = (new CodexTokens(), false, false);
+                var whole = new LineReader(path, Math.Max(0, length - look)).Read(line =>
+                {
+                    if (!line.Contains("\"token_count\"", StringComparison.Ordinal) && !line.Contains("\"task_started\"", StringComparison.Ordinal)
+                        && !line.Contains("\"collab_", StringComparison.Ordinal) && !line.Contains("\"spawn_agent\"", StringComparison.Ordinal)) return;
+                    JsonElement data;
+                    try { data = JsonSerializer.Deserialize<JsonElement>(line).Prop("payload"); }
+                    catch (JsonException) { return; }
+                    var type = data.Str("type");
+                    if (type == "task_started") found |= inside = data.Str("turn_id") == turnId;
+                    else if (!inside) return;
+                    else if (type == "token_count")
+                        tokens.Add(Read(data.Prop("info").Prop("total_token_usage"), "input_tokens", "cached_input_tokens", "output_tokens"),
+                            Read(data.Prop("info").Prop("last_token_usage"), "input_tokens", "cached_input_tokens", "output_tokens"));
+                    else if (type.StartsWith("collab_", StringComparison.Ordinal) || data.Str("name") == "spawn_agent") tokens._missing = true;
+                });
+                if (!whole) return null;
+                if (found) return tokens.Use;
+                if (look >= length) return null;
+            }
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return null; }
+    }
+}
+
+/// <summary>
+/// Counts one Claude Code turn. The totals of a result by model go on from earlier turns of the chat, so they are not used. Its "usage" is only about
+/// the turn, but leaves out subagents. Those are counted from their own files.
+/// </summary>
+/// <param name="saved">The rows are from a transcript, where each message has its final count. While Claude Code writes, only the result has.</param>
+internal sealed class ClaudeTokens(bool saved)
+{
+    // A message has one row for each of its parts, all with the same ID and the same count.
+    private readonly Dictionary<string, TokenUse> _messages = [];
+    private readonly HashSet<string> _calls = [], _agents = [];
+    private TokenUse _results = new(0, 0, 0);
+    private volatile TokenUse? _use;
+    /// <summary>Without subagents.</summary>
+    public TokenUse? Use => _use;
+
+    public void Accept(JsonElement row)
+    {
+        if (row.Str("parent_tool_use_id").Length > 0) return;
+        if (row.Str("type") == "result" && row.Prop("usage").ValueKind == JsonValueKind.Object)
+        {
+            _results += TokenUse.OfClaude(row.Prop("usage"));
+            _messages.Clear();
+        }
+        else if (row.Str("type") == "assistant")
+        {
+            var message = row.Prop("message");
+            foreach (var part in message.Items("content").Where(p => p.Str("type") == "tool_use"))
+            {
+                _calls.Add(part.Str("id"));
+                if (part.Str("name") is "Agent" or "Task") _agents.Add(part.Str("id"));
+            }
+            if (message.Str("id") is not { Length: > 0 } id || message.Prop("usage").ValueKind != JsonValueKind.Object) return;
+            _messages[id] = TokenUse.OfClaude(message.Prop("usage"));
+        }
+        else return;
+        var use = _messages.Values.Aggregate(_results, (sum, message) => sum + message);
+        _use = (use with { AtLeast = !saved && _messages.Count > 0 }).OrNone();
+    }
+
+    /// <summary>Add the subagents that this turn started, and theirs. Call it when the turn is over.</summary>
+    /// <param name="folder">Where Claude Code keeps the subagents of the chat, or null.</param>
+    public TokenUse? WithAgents(string? folder)
+    {
+        if (_use is not { } use || _agents.Count == 0) return _use;
+        var (calls, open) = (new HashSet<string>(_calls), new HashSet<string>(_agents));
+        try
+        {
+            var files = (folder == null ? [] : Directory.GetFiles(folder, "*.meta.json")).Select(file => (File: file, Meta: Meta(file))).ToList();
+            while (files.FindIndex(f => calls.Contains(f.Meta.Str("toolUseId"))) is >= 0 and var at)
+            {
+                var (file, meta) = files[at];
+                files.RemoveAt(at);
+                var agent = new ClaudeTokens(saved: true);
+                var read = new LineReader(file[..^".meta.json".Length] + ".jsonl").Read(line =>
+                {
+                    try { agent.Accept(JsonSerializer.Deserialize<JsonElement>(line)); }
+                    catch (JsonException) { }
+                });
+                calls.UnionWith(agent._calls);
+                open.UnionWith(agent._agents);
+                if (agent._use is { } more) use += more;
+                if (read && agent._use != null && meta.Prop("finished").ValueKind != JsonValueKind.False) open.Remove(meta.Str("toolUseId"));
+            }
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return use with { AtLeast = true }; }
+        return open.Count > 0 ? use with { AtLeast = true } : use;
+    }
+
+    private static JsonElement Meta(string file)
+    {
+        try { return JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(file)); }
+        catch (JsonException) { return default; }
+    }
+}

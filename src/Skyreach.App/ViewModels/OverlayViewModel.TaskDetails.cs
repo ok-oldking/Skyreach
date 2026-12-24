@@ -41,7 +41,7 @@ public sealed partial class OverlayViewModel
     [RelayCommand]
     private void ShowTask(TaskItem task)
     {
-        CompanionOpen = false;
+        ClosePanels();
         _reported = null;
         OpenTask = task;
         // Leaves the room to the text. The button below still opens the list, to go to another task.
@@ -62,7 +62,7 @@ public sealed partial class OverlayViewModel
             State = string.Join(" · ", new[] { report.IsDone ? T("Done") : report.IsStopped ? T("Stopped") : T("Failed"), report.App, report.Project }.Where(p => p.Length > 0)),
             Detail = report.Problem.Length > 0 ? UserErrors.Explain(report.Problem) : ""
         };
-        CompanionOpen = false;
+        ClosePanels();
         _reported = new(report.Request, report.Cut ? report.Result + "\n\n…" : report.Result, true, report.IsDone && report.Result.Length > 0);
         OpenTask = item;
         TasksOpen = false;

@@ -197,7 +197,7 @@ public sealed partial class OverlayViewModel
         _lastHint = DateTime.UtcNow;
         Watching = true;
         WatchStatus = T("Watching · {0}", source.Title);
-        CompanionOpen = false;
+        ClosePanels();
         _watch = new CancellationTokenSource(TimeSpan.FromHours(1));
         UpdateProactiveState();
         AnnounceProactive(T("Watching is on. Click Turn off or ask {0} to stop.", _host.ChatName));

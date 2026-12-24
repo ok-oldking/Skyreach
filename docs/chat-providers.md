@@ -82,6 +82,21 @@ same `AntigravityCli` as the tasks. What follows was found out with version 1.6.
   that wants to use a tool is ended.
 - There is no audio output. `/voice` exists only in the terminal interface.
 
+## Tokens and limits
+
+`IAgentRelay.Tokens` tells what one task used, and `UsageLimits` what the accounts have left. Neither starts a model. Nothing links the two: the limits are shared by everything that uses the
+account, and Codex only tells whole percents. What follows was checked with Codex 0.167.1, Claude Code 2.1.354 and Antigravity 1.6.4.
+
+| | A task that Skyreach runs | A task that another app runs | Limits |
+| --- | --- | --- | --- |
+| Codex | `thread/tokenUsage/updated`. Its total is for the whole chat, so `CodexTokens` takes off what was there before the turn | The `token_count` rows of the turn in the file of the chat | `account/rateLimits/read` |
+| Claude Code | `usage` of each `result`, and the files of the subagents that the turn started | The rows of the turn in the transcript, one count for each message ID, and the same files | The control request `get_usage`, which is not documented |
+| Antigravity | `usage` of the answer, or `_meta.antigravity.turnUsage` while it works | The rows of `gen_metadata` whose steps belong to the turn. They match what `usage` told | `agy usage --json` |
+
+- `modelUsage` and `total_cost_usd` of Claude Code go on from earlier turns when a chat is resumed. `usage` does not, but leaves out subagents.
+- The `usage` of Antigravity is only about the turn, also in a resumed chat. What it covers after a joined message is unknown, so `gen_metadata` is used then.
+- Subagents of Codex and Antigravity have chats of their own. They are not counted, and `TokenUse.AtLeast` says so.
+
 ## Adding a provider
 
 1. Implement `ILocalChatBackend`. Add a feature interface only when it really works, including how it ends when the user takes a permission away.

@@ -31,7 +31,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
     /// the chat goes on in the same place, and what came before the interruption could no longer be told apart there.
     /// </summary>
     internal sealed record Interrupted(string Id, string App, string Chat, DateTime Created, DateTime EndedAt, string Ended, string Problem, string Summary, string Title, string Folder,
-        string Message, string Written, string? Continues);
+        string Message, string Written, string? Continues, TokenUse? Tokens = null);
     internal sealed record SavedAddition(string Summary, Delivery State);
     internal const string Codex = "codex", Gone = "The chat no longer exists.", TurnGone = "This turn is no longer in the chat.",
         TooLong = "The task took too long.", AppClosed = "The app that ran this was closed before it finished.",
@@ -78,6 +78,8 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         public bool Past;
         /// <summary>What the chat had written when a task ended without a result.</summary>
         public string? Written;
+        /// <summary>What it used, once it has ended. Until then its relay tells.</summary>
+        public volatile TokenUse? Tokens;
         public volatile bool RanHere;
         /// <summary>The user's choice for this task, or null to leave the chat's model alone.</summary>
         public volatile ModelRun? Run;
@@ -160,7 +162,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         var interrupted = (SavedFile.Read<List<Interrupted>>(_interruptedPath) ?? []).Where(i => DateTime.UtcNow - i.EndedAt <= Forget && saved.All(s => s.Id != i.Id)).ToList();
         var past = interrupted.Select(i => new AgentTask(i.App, i.Id, i.Chat, "", i.Created)
         {
-            Summary = i.Summary, Title = i.Title, Folder = i.Folder, Message = i.Message, Written = i.Written, Problem = i.Problem, Ended = i.Ended, EndedAt = i.EndedAt,
+            Summary = i.Summary, Title = i.Title, Folder = i.Folder, Message = i.Message, Written = i.Written, Tokens = i.Tokens, Problem = i.Problem, Ended = i.Ended, EndedAt = i.EndedAt,
             Delivery = Delivery.Active, Reported = true, Past = true
         }).ToList();
         var tasks = saved
@@ -274,6 +276,9 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
     }
 
     // Finding
+
+    /// <summary>What is left of the Codex subscription. The details of earned resets would take Codex another request.</summary>
+    public Task<JsonElement> CodexLimitsAsync(CancellationToken token) => QueryAsync("account/rateLimits/read", new { excludeResetCreditDetails = true }, token);
 
     private Task<JsonElement> QueryAsync(string method, object parameters, CancellationToken token) =>
         UseAsync(server => server.CallAsync(method, parameters, token), token);
@@ -1062,6 +1067,8 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         catch (Exception error) when (error is CodexAppServerException or OperationCanceledException or ObjectDisposedException) { }
         if (_closing) return;
         if (result.Error != null) task.Written = task.Relay?.Written ?? "";
+        // The model call that was cut off may never be counted.
+        if (task.Relay?.Tokens is { } tokens) task.Tokens = result.Error != null ? tokens with { AtLeast = true } : tokens;
         if (task.Followed && result.Error is TooLong or CodexAppServerBackend.TimedOut) task.Problem = "Skyreach stopped following this after a long time. It may still be running.";
         else if (!task.Followed && result is { Sent: false, Unsure: true })
             task.Problem = "It is not certain whether the message was delivered. Look into the chat before anything is sent again. " + result.Error;
@@ -1102,7 +1109,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             if (string.Join(' ', interrupted.Select(t => t.Id)) is var ids && ids != _savedInterrupted)
             {
                 SavedFile.Write(_interruptedPath, interrupted.Select(t => new Interrupted(t.Id, t.App, t.Chat, t.Created, t.EndedAt!.Value, t.Ended!, t.Problem ?? "", t.Summary, t.Title, t.Folder,
-                    t.Message, Written(t.Written ?? "", t.Result), Arrived(t)?.Id)).ToList());
+                    t.Message, Written(t.Written ?? "", t.Result), Arrived(t)?.Id, t.Tokens)).ToList());
                 _savedInterrupted = ids;
             }
             SavedFile.Write(_path, _tasks.Where(t => !t.Reported && (t.Chat.Length > 0 || t.App != Codex || t.After != null)).Select(t =>
