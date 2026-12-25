@@ -54,29 +54,18 @@ public sealed class AppSettings
     /// <summary>Whether tasks in other chats pause for confirmation or a 15-second countdown before launching: "smart", "immediate" or "always".</summary>
     public string TaskConfirmation { get; set; } = Chat.TaskConfirmation.Smart;
     /// <summary>
-    /// The model and thinking level of Skyreach's own chat, in the same form as for tasks. Null when the user never chose here. Then a new chat goes on
-    /// with the model of the chat before it, as it did before there was a setting.
+    /// The one model and thinking level of each agent, for Skyreach's own chat and for tasks. "" leaves them to the agent. A model is "tier:flagship",
+    /// "tier:balanced" or "tier:economy", which follow new versions, or the ID of one that stays. Null when the user never chose. Then a new main chat
+    /// goes on with the model of the chat before it.
     /// </summary>
-    public string? CodexChatModel { get; set; }
-    public string CodexChatEffort { get; set; } = "";
-    /// <summary>The same for the main chat with Claude Code.</summary>
-    public string? ClaudeChatModel { get; set; }
-    public string ClaudeChatEffort { get; set; } = "";
-    /// <summary>The same for the main chat with Antigravity.</summary>
-    public string? AntigravityChatModel { get; set; }
-    public string AntigravityChatEffort { get; set; } = "";
+    public string? CodexModel { get; set; }
+    public string CodexEffort { get; set; } = "";
+    public string? ClaudeModel { get; set; }
+    public string ClaudeEffort { get; set; } = "";
+    public string? AntigravityModel { get; set; }
+    public string AntigravityEffort { get; set; } = "";
     /// <summary>The size, in tokens, from which Skyreach shortens its own chat in a pause, with every agent. See <see cref="Chat.ChatLength"/>.</summary>
     public int CompactChatAt { get; set; } = Chat.ChatLength.Default;
-    /// <summary>
-    /// The model and thinking level of tasks in each app. "" leaves them to the app. A model is "tier:flagship", "tier:balanced" or "tier:economy",
-    /// which follow new versions, or the ID of one that stays.
-    /// </summary>
-    public string CodexTaskModel { get; set; } = "";
-    public string CodexTaskEffort { get; set; } = "";
-    public string ClaudeTaskModel { get; set; } = "";
-    public string ClaudeTaskEffort { get; set; } = "";
-    public string AntigravityTaskModel { get; set; } = "";
-    public string AntigravityTaskEffort { get; set; } = "";
     /// <summary>The same for the side chats, in which Skyreach's own chat looks something up. Codex runs them.</summary>
     public string SideChatModel { get; set; } = Chat.AgentTasks.DefaultSideModel.Model;
     public string SideChatEffort { get; set; } = "";
@@ -188,18 +177,12 @@ public sealed class AppSettings
             DefaultProvider = Chat.ChatProviders.Default.Id;
         }
         CodexChat ??= "";
-        (CodexChatModel, CodexChatEffort) = (CodexChatModel?.Trim(), CodexChatEffort?.Trim() ?? "");
-        if (CodexChatEffort.Length > 0) CodexChatModel ??= "";
         CompactChatAt = Chat.ChatLength.Fit(CompactChatAt);
         ClaudeChat ??= "";
-        (ClaudeChatModel, ClaudeChatEffort) = (ClaudeChatModel?.Trim(), ClaudeChatEffort?.Trim() ?? "");
-        if (ClaudeChatEffort.Length > 0) ClaudeChatModel ??= "";
         AntigravityChat ??= "";
-        (AntigravityChatModel, AntigravityChatEffort) = (AntigravityChatModel?.Trim(), AntigravityChatEffort?.Trim() ?? "");
-        if (AntigravityChatEffort.Length > 0) AntigravityChatModel ??= "";
-        (CodexTaskModel, CodexTaskEffort) = (CodexTaskModel?.Trim() ?? "", CodexTaskEffort?.Trim() ?? "");
-        (ClaudeTaskModel, ClaudeTaskEffort) = (ClaudeTaskModel?.Trim() ?? "", ClaudeTaskEffort?.Trim() ?? "");
-        (AntigravityTaskModel, AntigravityTaskEffort) = (AntigravityTaskModel?.Trim() ?? "", AntigravityTaskEffort?.Trim() ?? "");
+        (CodexModel, CodexEffort) = AgentModelOf("codex", CodexModel, CodexEffort);
+        (ClaudeModel, ClaudeEffort) = AgentModelOf("claude", ClaudeModel, ClaudeEffort);
+        (AntigravityModel, AntigravityEffort) = AgentModelOf("antigravity", AntigravityModel, AntigravityEffort);
         (SideChatModel, SideChatEffort) = (SideChatModel?.Trim() ?? "", SideChatEffort?.Trim() ?? "");
         if (WindowGeometry.Count is not (0 or 4)) WindowGeometry = new();
         // From here on both are set, and changing one never moves the other.
@@ -210,6 +193,25 @@ public sealed class AppSettings
         PetWasOnRight |= Unknown?.TryGetValue("pet_position", out var side) == true && side.ValueKind == JsonValueKind.String && side.GetString() == "bottom_right";
         Unmigrated ??= Guide.GuideMigration.Collect(Unknown);
         Unknown = null;
+    }
+
+    /// <summary>
+    /// Older versions had one choice for the main chat and one for tasks. What the user picked goes before Default, and the main chat's pick before
+    /// the one for tasks. A model and its level stay together.
+    /// </summary>
+    private (string? Model, string Effort) AgentModelOf(string app, string? model, string? effort)
+    {
+        (model, effort) = (model?.Trim(), effort?.Trim() ?? "");
+        if (model == null && effort.Length == 0 && Unknown != null)
+        {
+            string? Old(string key) => Unknown.TryGetValue($"{app}_{key}", out var value) && value.ValueKind == JsonValueKind.String ? value.GetString()!.Trim() : null;
+            var (chat, chatEffort, task, taskEffort) = (Old("chat_model"), Old("chat_effort") ?? "", Old("task_model") ?? "", Old("task_effort") ?? "");
+            var (chatPicked, taskPicked) = (chat is { Length: > 0 } || chatEffort.Length > 0, task.Length > 0 || taskEffort.Length > 0);
+            (model, effort) = chatPicked || !taskPicked ? (chat, chatEffort) : (task, taskEffort);
+            if (chatPicked && taskPicked && (chat ?? "", chatEffort) != (task, taskEffort))
+                Log.Info($"{app} has one model now: \"{chat}\" {chatEffort} of the main chat. The one for tasks was \"{task}\" {taskEffort}.");
+        }
+        return (effort.Length > 0 ? model ?? "" : model, effort);
     }
 }
 

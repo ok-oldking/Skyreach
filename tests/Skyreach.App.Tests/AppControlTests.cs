@@ -474,12 +474,12 @@ public partial class CompanionOverlayTests
             Assert.Equal("invalid", (await Act(vm, AppTools.OpenChat, new { chat = "other" })).GetProperty("status").GetString());
             Assert.Equal("waits", (await Act(vm, AppTools.OpenChat, new { chat = "one" })).GetProperty("status").GetString());
 
-            Assert.Equal("invalid", (await Set(vm, "codex_task_model", "gpt-1")).GetProperty("status").GetString());
-            await Ask(vm, AppTools.Change, new { changes = new[] { new { setting = "codex_task_model", value = "gpt-9-sol" }, new { setting = "codex_task_effort", value = "high" } } });
-            Assert.Equal(("gpt-9-sol", "high"), (host.Settings.CodexTaskModel, host.Settings.CodexTaskEffort));
-            Assert.Equal("invalid", (await Set(vm, "codex_task_effort", "ultra")).GetProperty("status").GetString());
-            await Set(vm, "chat_model", "tier:balanced");
-            Assert.Equal("tier:balanced", host.Settings.CodexChatModel);
+            Assert.Equal("invalid", (await Set(vm, "codex_model", "gpt-1")).GetProperty("status").GetString());
+            await Ask(vm, AppTools.Change, new { changes = new[] { new { setting = "codex_model", value = "gpt-9-sol" }, new { setting = "codex_effort", value = "high" } } });
+            Assert.Equal(("gpt-9-sol", "high"), (host.Settings.CodexModel, host.Settings.CodexEffort));
+            Assert.Equal("invalid", (await Set(vm, "codex_effort", "ultra")).GetProperty("status").GetString());
+            Assert.Equal(new ModelChoice("gpt-9-sol", "high"), host.Agents.Choice("codex"));
+            Assert.Null(host.Settings.ClaudeModel);
         }, provider: Fake(chat));
     }
 }

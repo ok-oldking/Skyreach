@@ -2,6 +2,7 @@
 
 Skyreach's main chat runs on one provider at a time. The user picks Codex (the default), Claude Code or Antigravity from `ChatProviders.All`
 under **Settings → Chat**. Giving tasks to Claude Code and Antigravity is separate: it goes through `AgentTasks` and `IOtherAgent`.
+Each agent has one model and thinking level for both (`ChatProvider.SavedModel`, `AppHost.ApplyModels`). `AppSettings.AgentModelOf` takes over the two choices of older versions.
 
 ## How the parts fit
 

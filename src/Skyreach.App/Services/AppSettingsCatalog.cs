@@ -66,7 +66,7 @@ internal sealed record AppSetting(string Key, string Group, string Description)
 /// </summary>
 internal sealed class AppSettingsCatalog
 {
-    public const string StartWithWindows = "start_with_windows", CodexVoice = "codex_voice", ChatAgent = "chat_agent", ChatModel = "chat_model", ChatEffort = "chat_effort",
+    public const string StartWithWindows = "start_with_windows", CodexVoice = "codex_voice", ChatAgent = "chat_agent",
         SttModel = "stt_model", SttBackend = "stt_backend", PlayingBackend = "playing_backend", FreeMic = "free_mic", HotkeyTalk = "hotkey_talk", HotkeyFreeMic = "hotkey_free_mic";
 
     /// <summary>The properties that the chat does not get as settings, and why.</summary>
@@ -136,30 +136,15 @@ internal sealed class AppSettingsCatalog
             Hotkey(HotkeyFreeMic, "Turns free mic on and off.", "Free mic", nameof(AppSettings.HotkeyFreeMic), s => s.HotkeyFreeMic, (s, v) => s.HotkeyFreeMic = v),
 
             // Chat
-            new(ChatAgent, AppTools.ChatGroup, "The agent that runs Skyreach's main chat. Each one has its own model. After a change, another agent answers the user, not you. It gets the latest part of this conversation.")
+            new(ChatAgent, AppTools.ChatGroup, "The agent that runs Skyreach's main chat. Each one keeps its own model. After a change, another agent answers the user, not you. It gets the latest part of this conversation.")
             {
                 Properties = [nameof(AppSettings.DefaultProvider)], Choices = () => ChatProviders.All.Select(p => new SettingChoice(p.Id, p.Name)),
                 Read = d => d.Values.DefaultProvider, Write = (d, v) => Choose(v, ChatProviders.All.Select(p => new SettingChoice(p.Id, p.Name)), id => d.Values.DefaultProvider = id),
                 Timing = Timing.AfterReply, Commit = d => host.SwitchProvider(ChatProviders.Find(d.Values.DefaultProvider)!)
             },
-            new(ChatModel, AppTools.ChatGroup, "The model of Skyreach's main chat, from the next message on. \"\" leaves it to the agent. A tier follows new versions.")
-            {
-                Properties = [nameof(AppSettings.CodexChatModel), nameof(AppSettings.ClaudeChatModel), nameof(AppSettings.AntigravityChatModel)],
-                Read = d => OwnModel(d.Values).Model, Write = (d, v) => Model(d.Values, new(v.Trim(), OwnModel(d.Values).Effort)), Apply = ApplyModel
-            },
-            new(ChatEffort, AppTools.ChatGroup, "The thinking level of the main chat, from the next message on. \"\" leaves it to the agent.")
-            {
-                Properties = [nameof(AppSettings.CodexChatEffort), nameof(AppSettings.ClaudeChatEffort), nameof(AppSettings.AntigravityChatEffort)],
-                Read = d => OwnModel(d.Values).Effort, Write = (d, v) => Model(d.Values, new(OwnModel(d.Values).Model, v.Trim())), Apply = ApplyModel
-            },
+            .. ChatProviders.All.SelectMany(p => AgentModel(p, host.ApplyModels)),
             Number("compact_chat_at", AppTools.ChatGroup, "The size in tokens from which Skyreach shortens this chat in a pause after a reply, with every agent. The chat keeps a summary, and the user still sees every message. The default is the lowest. Higher keeps more detail and uses more of the plan.",
                 nameof(AppSettings.CompactChatAt), ChatLength.Least, ChatLength.Most, s => s.CompactChatAt, (s, v) => s.CompactChatAt = v) with { Apply = Chat },
-            Any("codex_task_model", "The model of tasks in Codex chats.", nameof(AppSettings.CodexTaskModel), s => s.CodexTaskModel, (s, v) => s.CodexTaskModel = v, Chat),
-            Any("codex_task_effort", "The thinking level of tasks in Codex chats.", nameof(AppSettings.CodexTaskEffort), s => s.CodexTaskEffort, (s, v) => s.CodexTaskEffort = v, Chat),
-            Any("claude_task_model", "The model of tasks in Claude Code chats.", nameof(AppSettings.ClaudeTaskModel), s => s.ClaudeTaskModel, (s, v) => s.ClaudeTaskModel = v, Chat),
-            Any("claude_task_effort", "The thinking level of tasks in Claude Code chats.", nameof(AppSettings.ClaudeTaskEffort), s => s.ClaudeTaskEffort, (s, v) => s.ClaudeTaskEffort = v, Chat),
-            Any("antigravity_task_model", "The model of tasks in Antigravity chats.", nameof(AppSettings.AntigravityTaskModel), s => s.AntigravityTaskModel, (s, v) => s.AntigravityTaskModel = v, Chat),
-            Any("antigravity_task_effort", "The thinking level of tasks in Antigravity chats.", nameof(AppSettings.AntigravityTaskEffort), s => s.AntigravityTaskEffort, (s, v) => s.AntigravityTaskEffort = v, Chat),
             Any("side_chat_model", "The model of side chats, which look something up for you. Codex runs them. Without this model, they use what Codex is set to.", nameof(AppSettings.SideChatModel), s => s.SideChatModel, (s, v) => s.SideChatModel = v, Chat),
             Any("side_chat_effort", "The thinking level of side chats.", nameof(AppSettings.SideChatEffort), s => s.SideChatEffort, (s, v) => s.SideChatEffort = v, Chat),
             Switch("pc_control", AppTools.ChatGroup, "Let this chat see and operate the windows of this PC. On from the next message, off at once.", nameof(AppSettings.PcControl), s => s.PcControl, (s, v) => s.PcControl = v) with
@@ -168,7 +153,7 @@ internal sealed class AppSettingsCatalog
                 Confirm = (before, after) => after.Values.PcControl && !before.Values.PcControl
                     ? "Turns on PC control. From the next message on, this chat can see and operate every window on this PC, without asking each time." : null
             },
-            Switch("agent_tasks", AppTools.ChatGroup, "Let this chat read the user's other Codex, Claude Code and Antigravity chats and give them work. Scheduled tasks need it too. On from the next message, off at once. Running tasks go on.",
+            Switch("agent_tasks", AppTools.ChatGroup, "Let this chat read the user's other Codex, Claude Code and Antigravity chats and give them work. Scheduled tasks need it too. On from the next message, off at once. Running tasks go on. The settings window only offers to turn it on again.",
                 nameof(AppSettings.AgentTasks), s => s.AgentTasks, (s, v) => s.AgentTasks = v) with
             {
                 ConfirmRule = "to turn it on", Apply = Chat,
@@ -235,20 +220,17 @@ internal sealed class AppSettingsCatalog
                 Commit = d => { saveCodexVoice(d.CodexVoice); return true; }
             }
         ];
-
-        void ApplyModel() => host.ChooseChatModel(host.ChatModel);
     }
 
     /// <summary>The app and the names of its model and level that a setting is about, or null.</summary>
-    public static (string App, string Model, string Effort)? ModelOf(string key, AppSettings values) => key switch
+    public static (string App, string Model, string Effort)? ModelOf(string key)
     {
-        ChatModel or ChatEffort => (ChatProviders.Find(values.DefaultProvider)!.App, ChatModel, ChatEffort),
-        "codex_task_model" or "codex_task_effort" => ("codex", "codex_task_model", "codex_task_effort"),
-        "claude_task_model" or "claude_task_effort" => ("claude", "claude_task_model", "claude_task_effort"),
-        "antigravity_task_model" or "antigravity_task_effort" => ("antigravity", "antigravity_task_model", "antigravity_task_effort"),
-        "side_chat_model" or "side_chat_effort" => ("codex", "side_chat_model", "side_chat_effort"),
-        _ => null
-    };
+        if (key is "side_chat_model" or "side_chat_effort") return ("codex", "side_chat_model", "side_chat_effort");
+        return ChatProviders.All.FirstOrDefault(p => key == ModelKey(p) || key == EffortKey(p)) is { } provider ? (provider.App, ModelKey(provider), EffortKey(provider)) : null;
+    }
+
+    private static string ModelKey(ChatProvider provider) => provider.App + "_model";
+    private static string EffortKey(ChatProvider provider) => provider.App + "_effort";
 
     /// <summary>What only shows when all changes are made: shortcuts that collide, and engines that are not ready.</summary>
     /// <param name="changed">The settings that the change is about.</param>
@@ -307,9 +289,9 @@ internal sealed class AppSettingsCatalog
             }
         };
 
-    /// <summary>A model or level for tasks. The agent's own list says later whether it fits.</summary>
+    /// <summary>A model or level for side chats. The agent's own list says later whether it fits.</summary>
     private static AppSetting Any(string key, string description, string property, Func<AppSettings, string> read, Action<AppSettings, string> write, Action apply) =>
-        new(key, AppTools.ChatGroup, description + " \"\" leaves it to the app. Applies to the next task.")
+        new(key, AppTools.ChatGroup, description + " \"\" leaves it to the app. Applies to the next one.")
         {
             Properties = [property], Read = d => read(d.Values), Write = (d, v) => { write(d.Values, v.Trim()); return null; }, Apply = apply
         };
@@ -330,12 +312,26 @@ internal sealed class AppSettingsCatalog
                 : $"Changes the shortcut of “{name}” from {(read(before.Values) is { Length: > 0 } was ? was : "none")} to {read(after.Values)}. Other apps may stop getting this key."
         };
 
-    private static ModelChoice OwnModel(AppSettings s) => ChatProviders.Find(s.DefaultProvider)?.SavedModel?.Invoke(s) ?? new();
-    private static string? Model(AppSettings s, ModelChoice choice)
+    /// <summary>The one model and level of an agent.</summary>
+    private static IEnumerable<AppSetting> AgentModel(ChatProvider provider, Action apply)
     {
-        if (ChatProviders.Find(s.DefaultProvider)?.SaveModel is not { } save) return "This agent has no choice of models.";
-        save(s, choice);
-        return null;
+        ModelChoice Saved(SettingsDraft d) => provider.SavedModel!(d.Values) ?? new();
+        string[] names = provider.App switch
+        {
+            "codex" => [nameof(AppSettings.CodexModel), nameof(AppSettings.CodexEffort)],
+            "claude" => [nameof(AppSettings.ClaudeModel), nameof(AppSettings.ClaudeEffort)],
+            _ => [nameof(AppSettings.AntigravityModel), nameof(AppSettings.AntigravityEffort)]
+        };
+        const string both = "It counts for the main chat when this agent runs it, and for the tasks given to it.";
+        const string from = "\"\" leaves it to the agent. Applies to the next message and the next task.";
+        yield return new(ModelKey(provider), AppTools.ChatGroup, $"The model of {provider.Name}. {both} {from} A tier follows new versions.")
+        {
+            Properties = [names[0]], Read = d => Saved(d).Model, Write = (d, v) => { provider.SaveModel!(d.Values, Saved(d) with { Model = v.Trim() }); return null; }, Apply = apply
+        };
+        yield return new(EffortKey(provider), AppTools.ChatGroup, $"The thinking level of {provider.Name}. {both} {from}")
+        {
+            Properties = [names[1]], Read = d => Saved(d).Effort, Write = (d, v) => { provider.SaveModel!(d.Values, Saved(d) with { Effort = v.Trim() }); return null; }, Apply = apply
+        };
     }
 
     private static string? WriteSpeaker(SettingsDraft draft, string value)

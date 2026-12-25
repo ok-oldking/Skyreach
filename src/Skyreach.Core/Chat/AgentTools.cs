@@ -212,7 +212,7 @@ public static class AgentTools
         Say only what the delivery proves. active: the other agent works with it. queued: it waits and has no effect yet.
         sending: not confirmed yet. unconfirmed: it may or may not have arrived, so never send it again, in any
         way, unless read_chat shows that it is not there. not_sent: nothing arrived.
-        The user chooses the model and thinking level for tasks in Skyreach's settings under Chat. You cannot set them. If an answer has a
+        Each agent has one model and thinking level, from Skyreach's settings under Chat. You cannot choose one for a single task. If an answer has a
         model_note, or says that a choice could not be used, tell the user exactly that, and never say that the chosen model works on it.
         After the tools have answered, tell the user in one or two sentences which app and project got it, what you asked for
         and whether it has started or waits, then end your turn. Until then, say at most what you are about to do.

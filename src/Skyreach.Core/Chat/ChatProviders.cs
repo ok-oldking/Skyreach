@@ -24,7 +24,7 @@ public sealed record ChatProvider(string Id)
     /// <summary>The chat to reopen at launch, or "".</summary>
     public required Func<AppSettings, string> SavedChat { get; init; }
     public required Action<AppSettings, string> SaveChat { get; init; }
-    /// <summary>The model for the main chat, for a backend with <see cref="IModelChoiceChat"/>. Null when the user never chose one.</summary>
+    /// <summary>Its one model, for the main chat (a backend with <see cref="IModelChoiceChat"/>) and for tasks. Null when the user never chose one.</summary>
     public Func<AppSettings, ModelChoice?>? SavedModel { get; init; }
     public Action<AppSettings, ModelChoice>? SaveModel { get; init; }
     /// <summary>The name of this agent in <see cref="AgentTasks.ModelsAsync"/>, which lists its models.</summary>
@@ -52,8 +52,8 @@ public static class ChatProviders
         CreateWorkspace = store => new CodexWorkspace(store),
         SavedChat = settings => settings.CodexChat,
         SaveChat = (settings, chat) => settings.CodexChat = chat,
-        SavedModel = settings => settings.CodexChatModel is { } model ? new(model, settings.CodexChatEffort) : null,
-        SaveModel = (settings, choice) => (settings.CodexChatModel, settings.CodexChatEffort) = (choice.Model, choice.Effort)
+        SavedModel = settings => settings.CodexModel is { } model ? new(model, settings.CodexEffort) : null,
+        SaveModel = (settings, choice) => (settings.CodexModel, settings.CodexEffort) = (choice.Model, choice.Effort)
     };
 
     public static ChatProvider ClaudeCode { get; } = new(ClaudeCodeBackend.Id)
@@ -68,8 +68,8 @@ public static class ChatProviders
         CreateWorkspace = store => new ClaudeWorkspace(store),
         SavedChat = settings => settings.ClaudeChat,
         SaveChat = (settings, chat) => settings.ClaudeChat = chat,
-        SavedModel = settings => settings.ClaudeChatModel is { } model ? new(model, settings.ClaudeChatEffort) : null,
-        SaveModel = (settings, choice) => (settings.ClaudeChatModel, settings.ClaudeChatEffort) = (choice.Model, choice.Effort)
+        SavedModel = settings => settings.ClaudeModel is { } model ? new(model, settings.ClaudeEffort) : null,
+        SaveModel = (settings, choice) => (settings.ClaudeModel, settings.ClaudeEffort) = (choice.Model, choice.Effort)
     };
 
     public static ChatProvider Antigravity { get; } = new(AntigravityBackend.Id)
@@ -84,8 +84,8 @@ public static class ChatProviders
         CreateWorkspace = store => new AntigravityWorkspace(store),
         SavedChat = settings => settings.AntigravityChat,
         SaveChat = (settings, chat) => settings.AntigravityChat = chat,
-        SavedModel = settings => settings.AntigravityChatModel is { } model ? new(model, settings.AntigravityChatEffort) : null,
-        SaveModel = (settings, choice) => (settings.AntigravityChatModel, settings.AntigravityChatEffort) = (choice.Model, choice.Effort)
+        SavedModel = settings => settings.AntigravityModel is { } model ? new(model, settings.AntigravityEffort) : null,
+        SaveModel = (settings, choice) => (settings.AntigravityModel, settings.AntigravityEffort) = (choice.Model, choice.Effort)
     };
 
     public static ChatProvider Default => Codex;

@@ -34,6 +34,7 @@ public sealed partial class OverlayViewModel
         WireChat(_host.Chat);
         foreach (var name in new[] { nameof(IsCodex), nameof(CanWatch), nameof(HasAutoScreenshots), nameof(HasModelPicker),
             nameof(AgentName), nameof(AgentModelLabel), nameof(AutoScreenshotsTip), nameof(ComposerHint), nameof(FreeMicTip), nameof(ChatUsage), nameof(ShowChatUsage) }) OnPropertyChanged(name);
+        ShowMainAgent();
         ShowReadAloud();
         if (!HasStarted) return;
         _host.Chat.Start();

@@ -31,18 +31,18 @@ public sealed class AgentModelsTests
             File.WriteAllText(path, """{"claude_approvals":"all","approvals":"ask"}""");
             var old = new SettingsStore(path);
             var s = old.Settings;
-            Assert.All([s.CodexTaskModel, s.CodexTaskEffort, s.ClaudeTaskModel, s.ClaudeTaskEffort, s.AntigravityTaskModel, s.AntigravityTaskEffort], v => Assert.Equal("", v));
+            Assert.All([s.CodexModel, s.ClaudeModel, s.AntigravityModel], Assert.Null);
             // Only side chats start with a fast model, also after an update.
             Assert.Equal(AgentTasks.DefaultSideModel, new ModelChoice(s.SideChatModel, s.SideChatEffort));
             old.Update(c => (c.SideChatModel, c.SideChatEffort) = ("", "low"));
-            old.Update(c => (c.CodexTaskModel, c.CodexTaskEffort, c.ClaudeTaskModel, c.AntigravityTaskModel, c.AntigravityTaskEffort) = ("tier:economy", "low", "claude-opus-5-5", "gemini-4-neon", "xhigh"));
+            old.Update(c => (c.CodexModel, c.CodexEffort, c.ClaudeModel, c.AntigravityModel, c.AntigravityEffort) = ("tier:economy", "low", "claude-opus-5-5", "gemini-4-neon", "xhigh"));
             old.SaveNow();
             // The tier is saved, not the model it stands for today.
-            Assert.Contains("\"codex_task_model\": \"tier:economy\"", File.ReadAllText(path));
+            Assert.Contains("\"codex_model\": \"tier:economy\"", File.ReadAllText(path));
             var again = new SettingsStore(path).Settings;
             Assert.Equal(("", "low"), (again.SideChatModel, again.SideChatEffort));
             Assert.Equal(("tier:economy", "low", "claude-opus-5-5", "", "gemini-4-neon", "xhigh"),
-                (again.CodexTaskModel, again.CodexTaskEffort, again.ClaudeTaskModel, again.ClaudeTaskEffort, again.AntigravityTaskModel, again.AntigravityTaskEffort));
+                (again.CodexModel, again.CodexEffort, again.ClaudeModel, again.ClaudeEffort, again.AntigravityModel, again.AntigravityEffort));
         }
         finally { folder.Delete(recursive: true); }
     }

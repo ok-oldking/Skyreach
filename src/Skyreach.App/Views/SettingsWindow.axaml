@@ -19,14 +19,13 @@
     <!-- The theme keeps room for a label next to each switch. None has one here. -->
     <x:Double x:Key="ToggleSwitchThemeMinWidth">0</x:Double>
     <DataTemplate x:Key="ModelPicker" x:DataType="vm:AgentModelPicker">
-      <StackPanel Spacing="4" Margin="0,0,0,12">
-        <Grid ColumnDefinitions="96,*,8,118,8,Auto">
-          <TextBlock Text="{Binding Name}" VerticalAlignment="Center" />
-          <ComboBox Grid.Column="1" HorizontalAlignment="Stretch" ItemsSource="{Binding Models}" SelectedItem="{Binding Model}"
+      <StackPanel Spacing="4">
+        <Grid ColumnDefinitions="*,8,130,8,Auto">
+          <ComboBox HorizontalAlignment="Stretch" ItemsSource="{Binding Models}" SelectedItem="{Binding Model}"
                     ToolTip.Tip="{Binding Model.Label}" AutomationProperties.Name="{Binding ModelLabel}" />
-          <ComboBox Grid.Column="3" HorizontalAlignment="Stretch" ItemsSource="{Binding Efforts}" SelectedItem="{Binding Effort}"
+          <ComboBox Grid.Column="2" HorizontalAlignment="Stretch" ItemsSource="{Binding Efforts}" SelectedItem="{Binding Effort}"
                     IsEnabled="{Binding HasEfforts}" AutomationProperties.Name="{Binding EffortLabel}" />
-          <Button Grid.Column="5" Content="{l:Tr 'Refresh'}" IsEnabled="{Binding !Busy}" Command="{Binding RefreshCommand}" />
+          <Button Grid.Column="4" Content="{l:Tr 'Refresh'}" IsEnabled="{Binding !Busy}" Command="{Binding RefreshCommand}" />
         </Grid>
         <TextBlock Text="{Binding Status}" IsVisible="{Binding !!Status.Length}" TextWrapping="Wrap" Classes="caption" Classes.error="{Binding Failed}" />
       </StackPanel>
@@ -103,6 +102,18 @@
     </Style>
     <Style Selector="Window:not(:active) Grid#TitleBar">
       <Setter Property="Opacity" Value="0.6" />
+    </Style>
+    <!-- One agent. The one of the main chat stands out. -->
+    <Style Selector="Border.agent">
+      <Setter Property="Padding" Value="14,10,14,12" />
+      <Setter Property="Margin" Value="0,4" />
+      <Setter Property="CornerRadius" Value="10" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="BorderBrush" Value="#1FFFFFFF" />
+    </Style>
+    <Style Selector="Border.agent.main">
+      <Setter Property="Background" Value="#144CC9F0" />
+      <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
     </Style>
     <Style Selector="Grid.row">
       <Setter Property="Margin" Value="0,6" />
@@ -201,28 +212,51 @@
             <TextBlock Classes="pageTitle" Text="{l:Tr 'Chat'}" />
             <Border Classes="card">
               <StackPanel Spacing="8">
-                <TextBlock Classes="cardTitle" Text="{l:Tr 'Agent for Skyreach’s own chat'}" />
+                <TextBlock Classes="cardTitle" Text="{l:Tr 'Agents and their models'}" />
                 <TextBlock Classes="caption" TextWrapping="Wrap"
-                           Text="{l:Tr 'It answers you in Skyreach and does the work you ask for. The conversation goes on when you change the agent. Each one keeps its own model and sign-in.'}" />
-                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
-                  <ComboBox x:Name="AgentBox" HorizontalAlignment="Stretch" AutomationProperties.Name="{l:Tr 'Agent for Skyreach’s own chat'}"
-                            ItemsSource="{Binding ChatAgents}" SelectedItem="{Binding ChatAgent}" />
-                  <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
-                    <Ellipse Width="8" Height="8" VerticalAlignment="Center" Fill="{StaticResource SuccessBrush}" IsVisible="{Binding IsConnected}" />
-                    <Ellipse Width="8" Height="8" VerticalAlignment="Center" Fill="{StaticResource DangerBrush}" IsVisible="{Binding !IsConnected}" />
-                    <TextBlock Text="{Binding ConnectionText}" VerticalAlignment="Center" />
-                    <Button Command="{Binding ReconnectCommand}" Content="{l:Tr 'Reconnect'}" />
-                  </StackPanel>
-                </Grid>
-                <TextBlock Classes="caption" TextWrapping="Wrap" IsVisible="{Binding !IsConnected}" Text="{Binding ConnectionHelp}" />
-                <TextBlock Classes="caption error" TextWrapping="Wrap" IsVisible="{Binding !!ChatAgentStatus.Length}" Text="{Binding ChatAgentStatus}" />
-                <Separator Margin="0,4" />
-                <StackPanel Spacing="4">
-                  <TextBlock Classes="cardTitle" Text="{l:Tr 'Model for Skyreach’s own chat'}" />
-                  <TextBlock Classes="caption" TextWrapping="Wrap"
-                             Text="{Binding ChatModelHelp}" />
-                </StackPanel>
-                <ContentControl Content="{Binding ChatModel}" ContentTemplate="{StaticResource ModelPicker}" />
+                           Text="{l:Tr 'One of them runs the main chat and answers you in Skyreach. You can ask it to give work to any of the three. The model and thinking level of an agent count for both, from the next message or task on. The conversation goes on when you change the agent.'}" />
+                <TextBlock x:Name="AgentError" Classes="caption error" TextWrapping="Wrap" IsVisible="{Binding !!ChatAgentStatus.Length}" Text="{Binding ChatAgentStatus}" />
+                <ItemsControl x:Name="AgentList" ItemsSource="{Binding Agents}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:AgentCard">
+                      <Border Classes="agent" Classes.main="{Binding IsMain}">
+                        <StackPanel Spacing="8">
+                          <Grid ColumnDefinitions="*,Auto" MinHeight="32">
+                            <StackPanel Orientation="Horizontal" Spacing="10">
+                              <TextBlock Classes="cardTitle" Text="{Binding Name}" VerticalAlignment="Center" />
+                              <Border IsVisible="{Binding IsMain}" Background="{StaticResource AccentDeepBrush}" CornerRadius="9" Padding="9,2" VerticalAlignment="Center">
+                                <TextBlock Text="{l:Tr 'Main chat'}" FontSize="12" FontWeight="SemiBold" />
+                              </Border>
+                            </StackPanel>
+                            <Button Grid.Column="1" Classes="useForChat" IsVisible="{Binding !IsMain}" Content="{l:Tr 'Use for main chat'}" AutomationProperties.Name="{Binding UseLabel}"
+                                    Command="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).UseForChatCommand}" CommandParameter="{Binding}" />
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" IsVisible="{Binding IsMain}">
+                              <Ellipse Width="8" Height="8" VerticalAlignment="Center" Fill="{StaticResource SuccessBrush}" IsVisible="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).IsConnected}" />
+                              <Ellipse Width="8" Height="8" VerticalAlignment="Center" Fill="{StaticResource DangerBrush}" IsVisible="{Binding !$parent[Window].((vm:SettingsViewModel)DataContext).IsConnected}" />
+                              <TextBlock Text="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).ConnectionText}" VerticalAlignment="Center" />
+                              <Button Command="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).ReconnectCommand}" Content="{l:Tr 'Reconnect'}" />
+                            </StackPanel>
+                          </Grid>
+                          <Panel IsVisible="{Binding IsMain}">
+                            <TextBlock Classes="caption" TextWrapping="Wrap" IsVisible="{Binding !$parent[Window].((vm:SettingsViewModel)DataContext).IsConnected}" Text="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).ConnectionHelp}" />
+                          </Panel>
+                          <ContentControl Content="{Binding Picker}" ContentTemplate="{StaticResource ModelPicker}" HorizontalContentAlignment="Stretch" />
+                          <TextBlock Classes="caption" TextWrapping="Wrap" IsVisible="{Binding !!Hint.Length}" Text="{Binding Hint}" />
+                        </StackPanel>
+                      </Border>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <TextBlock Classes="caption" TextWrapping="Wrap"
+                           Text="{l:Tr 'Default leaves the choice to the agent’s own settings. Flagship, Balanced and Economy follow new versions, and a model you pick yourself stays. A chat that is open in another app keeps what is set there. When a choice does not work, Skyreach tells you.'}" />
+              </StackPanel>
+            </Border>
+            <Border Classes="card">
+              <StackPanel Spacing="8">
+                <TextBlock Classes="cardTitle" Text="{l:Tr 'Side chats'}" />
+                <TextBlock Classes="caption" TextWrapping="Wrap"
+                           Text="{l:Tr 'Quick lookups for the main chat, which goes on meanwhile. Codex always runs them, at first with its fast Economy model.'}" />
+                <ContentControl x:Name="SideModelBox" Content="{Binding SideModel}" ContentTemplate="{StaticResource ModelPicker}" HorizontalContentAlignment="Stretch" />
               </StackPanel>
             </Border>
             <Border Classes="card">
@@ -397,15 +431,16 @@
           <StackPanel Classes="page">
             <TextBlock Classes="pageTitle" Text="{l:Tr 'Other chats'}" />
             <Border Classes="card">
-              <Grid ColumnDefinitions="*,Auto">
-                <StackPanel Spacing="4">
-                  <TextBlock Classes="cardTitle" Text="{l:Agent 'Let {0} give work to your other chats'}" />
-                  <TextBlock Classes="caption" TextWrapping="Wrap"
-                             Text="{l:Agent 'Ask for work in another project in your own words, such as “let the website project fix its login page”. Skyreach finds the chat, writes the task in its language, sends it without asking you and brings back the result. It can also create projects. {0} reads the titles and recent messages of your Codex, Claude Code and Antigravity chats for this. The command line versions of these agents do the work. It applies to your next message.'}" />
+              <StackPanel Spacing="4">
+                <TextBlock Classes="cardTitle" Text="{l:Tr 'Work in your other chats'}" />
+                <TextBlock Classes="caption" TextWrapping="Wrap"
+                           Text="{l:Agent 'Ask for work in another project in your own words, such as “let the website project fix its login page”. Skyreach finds the chat, writes the task in its language and brings back the result. It can also create projects. {0} reads the titles and recent messages of your Codex, Claude Code and Antigravity chats for this. The command line versions of these agents do the work. To turn this off, tell {0} in the chat.'}" />
+                <StackPanel x:Name="AgentTasksOff" Spacing="8" Margin="0,8,0,0" IsVisible="{Binding !AgentTasks}">
+                  <TextBlock TextWrapping="Wrap" Foreground="{StaticResource WarningBrush}"
+                             Text="{l:Agent 'This is turned off now. {0} does not read your other chats or give them work, and scheduled tasks do not run.'}" />
+                  <Button Command="{Binding TurnOnAgentTasksCommand}" Content="{l:Tr 'Turn on'}" />
                 </StackPanel>
-                <ToggleSwitch Grid.Column="1" VerticalAlignment="Center" OnContent="" OffContent="" IsChecked="{Binding AgentTasks}"
-                              AutomationProperties.Name="{l:Agent 'Let {0} give work to your other chats'}" />
-              </Grid>
+              </StackPanel>
             </Border>
             <Border Classes="card">
               <StackPanel Spacing="10">
@@ -417,16 +452,6 @@
                 <ComboBox x:Name="TaskConfirmationBox" HorizontalAlignment="Stretch" ItemsSource="{Binding TaskConfirmations}" SelectedItem="{Binding TaskConfirmation}"
                           AutomationProperties.Name="{l:Tr 'Confirm tasks before sending'}" />
                 <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding TaskConfirmationHelp}" />
-              </StackPanel>
-            </Border>
-            <Border Classes="card">
-              <StackPanel Spacing="12">
-                <StackPanel Spacing="4">
-                  <TextBlock Classes="cardTitle" Text="{l:Tr 'Models for tasks in other chats'}" />
-                  <TextBlock Classes="caption" TextWrapping="Wrap"
-                             Text="{l:Tr 'Default leaves the model and thinking level to each agent. Flagship, Balanced and Economy follow new versions. A model you pick yourself stays. This applies to the next task, not to Skyreach’s own chat. A chat that is open in another app keeps what is set there, and Skyreach tells you when your choice did not apply. Side chats are quick lookups for Skyreach’s own chat. Codex runs them, at first with its fast Economy model.'}" />
-                </StackPanel>
-                <ItemsControl ItemsSource="{Binding TaskModels}" ItemTemplate="{StaticResource ModelPicker}" />
               </StackPanel>
             </Border>
             <Border x:Name="SchedulesCard" Classes="card">

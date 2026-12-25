@@ -27,7 +27,7 @@ public partial class CompanionOverlayTests
             host.Store.Update(s =>
             {
                 (s.PcControl, s.AgentTasks, s.FreeMic, s.AutoScreenshots, s.SttBackend) = (false, false, false, false, "codex");
-                (s.AntigravityChatModel, s.AntigravityChatEffort) = ("tier:economy", "low");
+                (s.AntigravityModel, s.AntigravityEffort) = ("tier:economy", "low");
             });
             host.RefreshChatSettings();
             Assert.True(host.UsesDirectAudio);

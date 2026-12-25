@@ -38,7 +38,7 @@ public sealed partial class SetupViewModel : ObservableObject
         _meter = new(host.Platform.Microphone);
         Agents = (providers ?? ChatProviders.All).Select(p => new SetupAgent(p) { IsSelected = p == host.Provider }).ToList();
         foreach (var agent in Agents) agent.PropertyChanged += OnAgentChanged;
-        (Screenshots, FreeMic, PcControl, AgentTasks, LearnPreferences) = (S.AutoScreenshots, S.FreeMic, S.PcControl, S.AgentTasks, S.LearnPreferences);
+        (Screenshots, FreeMic, PcControl, LearnPreferences) = (S.AutoScreenshots, S.FreeMic, S.PcControl, S.LearnPreferences);
         _levelTimer.Tick += (_, _) => ShowLevel();
         _chat.PropertyChanged += OnChatPropertyChanged;
         _chat.MessageAccepted += OnMessageAccepted;
@@ -154,7 +154,8 @@ public sealed partial class SetupViewModel : ObservableObject
     [ObservableProperty] private bool _screenshots;
     [ObservableProperty] private bool _freeMic;
     [ObservableProperty] private bool _pcControl;
-    [ObservableProperty] private bool _agentTasks;
+    /// <summary>There is no choice about it here. Someone who had turned it off keeps it off, and is not told that it is on.</summary>
+    public bool AgentTasks => S.AgentTasks;
     [ObservableProperty] private bool _learnPreferences;
     public string FreeMicHelp => T("The microphone stays open, so you can just speak. Each time you pause, your words are sent to {0}. It opens once you agree. If you turn this off, hold {1} to talk.",
         AgentName, S.HotkeyTalk);
@@ -162,7 +163,7 @@ public sealed partial class SetupViewModel : ObservableObject
     private void Agree()
     {
         _chat.AutoScreenshots = Screenshots;
-        _host.Store.Update(s => (s.FreeMic, s.PcControl, s.AgentTasks, s.LearnPreferences) = (FreeMic, PcControl, AgentTasks, LearnPreferences));
+        _host.Store.Update(s => (s.FreeMic, s.PcControl, s.LearnPreferences) = (FreeMic, PcControl, LearnPreferences));
         _host.RefreshChatSettings();
         Log.Info($"Setup: permissions agreed screenshots={Screenshots} free_mic={FreeMic} pc_control={PcControl} agent_tasks={AgentTasks} learn_preferences={LearnPreferences}");
         if (!_chat.HasStarted) _chat.Start();

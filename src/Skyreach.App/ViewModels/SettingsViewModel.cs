@@ -61,16 +61,13 @@ public sealed partial class SettingsViewModel : ObservableObject
         _forSetup = forSetup;
         CodexVoices = new(new CodexAccountVoices().LoadAsync,
             host.Platform.Audio.PlayPreviewAsync);
-        _chatModel = OwnModel();
-        host.ChatModelChanged += ShowChatModel;
         host.ChatChanged += OnChatChanged;
-        TaskModels =
-        [
-            new("codex", "Codex", host.Agents, () => new(S.CodexTaskModel, S.CodexTaskEffort), c => SaveModel(s => (s.CodexTaskModel, s.CodexTaskEffort) = (c.Model, c.Effort))),
-            new("claude", "Claude Code", host.Agents, () => new(S.ClaudeTaskModel, S.ClaudeTaskEffort), c => SaveModel(s => (s.ClaudeTaskModel, s.ClaudeTaskEffort) = (c.Model, c.Effort))),
-            new("antigravity", "Antigravity", host.Agents, () => new(S.AntigravityTaskModel, S.AntigravityTaskEffort), c => SaveModel(s => (s.AntigravityTaskModel, s.AntigravityTaskEffort) = (c.Model, c.Effort))),
-            new("codex", "Codex", host.Agents, () => new(S.SideChatModel, S.SideChatEffort), c => SaveModel(s => (s.SideChatModel, s.SideChatEffort) = (c.Model, c.Effort)), side: true)
-        ];
+        Agents = ChatProviders.All.Select(p => new AgentCard(p, new(p.App, p.Name, host.Agents, () => p.SavedModel!(S) ?? new(), c => host.ChooseModel(p, c)))).ToList();
+        SideModel = new("codex", "Codex", host.Agents, () => new(S.SideChatModel, S.SideChatEffort), c =>
+        {
+            Save(s => (s.SideChatModel, s.SideChatEffort) = (c.Model, c.Effort));
+            host.ApplyModels();
+        }, side: true);
         WindowsVoices = host.Platform.SystemVoices.Select(v => new Choice(v.Id, $"{v.Device} · {v.Language}")).ToList();
         _applyTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(600) };
         _applyTimer.Tick += (_, _) =>
@@ -85,27 +82,13 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     private AppSettings S => _host.Settings;
 
-    /// <summary>The model and thinking level of Skyreach's own chat. The overlay's model menu changes the same choice.</summary>
-    [ObservableProperty] private AgentModelPicker _chatModel;
-    private AgentModelPicker OwnModel() => new(_host.Provider.App, _host.Provider.Name, _host.Agents, () => _host.ChatModel, _host.ChooseChatModel, own: true);
-    private void ShowChatModel() => ChatModel.Show();
-    private bool _chatPageOpen;
-    /// <summary>The model and thinking level of tasks in each app.</summary>
-    public IReadOnlyList<AgentModelPicker> TaskModels { get; }
     public void SetChatPageOpen(bool open)
     {
-        _chatPageOpen = open;
-        ChatModel.SetActive(open);
+        foreach (var picker in Pickers) picker.SetActive(open);
     }
     public void SetTasksPageOpen(bool open)
     {
-        foreach (var picker in TaskModels) picker.SetActive(open);
         if (open) ShowSchedules();
-    }
-    private void SaveModel(Action<AppSettings> change)
-    {
-        Save(change);
-        _host.RefreshChatSettings();
     }
 
     public IReadOnlyList<Choice> Languages { get; } =
@@ -222,7 +205,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         FreeMicMinLevel = S.FreeMicMinLevel;
         CompactAt = S.CompactChatAt / 1000d;
         IsElevated = _host.Platform.Desktop.IsElevated;
-        ChatAgent = ChatAgents.FirstOrDefault(a => a.Value == _host.Provider.Id);
+        ShowChatAgent();
         LoadGuide();
         CaptureCursor = S.CaptureCursor;
         LoadSpeechModels();
@@ -257,7 +240,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         PetIdleMode = PetIdleModes.FirstOrDefault(m => m.Value == S.PetIdleMode) ?? PetIdleModes[0];
         PetIdleSeconds = S.PetIdleSeconds;
         LoadUpdates();
-        (_shownReader, _shownInput, _shownTaskModels, _shownAudioCpp) = (_host.PlayingBackend, S.SttBackend, SavedTaskModels, SavedAudioCpp);
+        (_shownReader, _shownInput, _shownModels, _shownAudioCpp) = (_host.PlayingBackend, S.SttBackend, SavedModels, SavedAudioCpp);
         _host.Store.Changed += OnStoreChanged;
         _loading = false;
         RefreshVoiceStatus();
@@ -363,8 +346,6 @@ public sealed partial class SettingsViewModel : ObservableObject
         Updates.Changed -= ShowUpdates;
         CodexVoices.SetActive(false);
         SetChatPageOpen(false);
-        SetTasksPageOpen(false);
-        _host.ChatModelChanged -= ShowChatModel;
         _host.ChatChanged -= OnChatChanged;
         SetRecordingPageOpen(false);
         _host.SpeechDownload.Changed -= OnSpeechDownloadChanged;
@@ -447,14 +428,13 @@ public sealed partial class SettingsViewModel : ObservableObject
             ShowSchedules();
         }
         finally { _loading = loading; }
-        ChatModel.Show();
-        foreach (var picker in TaskModels) picker.Show();
+        foreach (var agent in Agents) agent.Translate();
+        SideModel.Show();
         OnPropertyChanged(nameof(TaskConfirmationHelp));
         OnPropertyChanged(nameof(KokoroDescription));
         if (UseCodexVoice) _ = CodexVoices.RefreshAsync();
         OnPropertyChanged(nameof(ConnectionText));
         OnPropertyChanged(nameof(ConnectionHelp));
-        OnPropertyChanged(nameof(ChatModelHelp));
         ChatAgentStatus = Retranslate(ChatAgentStatus);
         LoadGuide();
     }
@@ -466,11 +446,13 @@ public sealed partial class SettingsViewModel : ObservableObject
         _host.RefreshChatSettings();
     }
 
+    /// <summary>Work in other chats is there without a switch. Someone who had turned it off, or asks for that in the chat, can turn it on again here.</summary>
     [ObservableProperty] private bool _agentTasks;
-    partial void OnAgentTasksChanged(bool value)
+    [RelayCommand]
+    private void TurnOnAgentTasks()
     {
-        if (_loading) return;
-        Save(s => s.AgentTasks = value);
+        AgentTasks = true;
+        Save(s => s.AgentTasks = true);
         _host.RefreshChatSettings();
         ShowSchedules();
     }

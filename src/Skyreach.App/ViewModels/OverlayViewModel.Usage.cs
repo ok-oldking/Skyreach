@@ -26,6 +26,17 @@ public sealed partial class UsageAgent(string app, string name) : ObservableObje
 
     public string App => app;
     public string Name => name;
+    /// <summary>It runs the main chat.</summary>
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(Title), nameof(CanTakeOver))] private bool _isMain;
+    public string Title => IsMain ? T("{0} (main chat)", name) : name;
+    public bool CanTakeOver => !IsMain;
+    public string TakeOverLabel => T("Use {0} for the main chat", name);
+    internal void Translate()
+    {
+        OnPropertyChanged(nameof(Title));
+        OnPropertyChanged(nameof(TakeOverLabel));
+        OnPropertyChanged(nameof(RingNote));
+    }
     /// <summary>What the texts were made from.</summary>
     internal AgentLimits? Limits { get; set; }
     /// <summary>When the rings last had them read, in UTC.</summary>
@@ -58,10 +69,27 @@ public sealed partial class OverlayViewModel
     public bool ShowChatUsage => ChatUsage != null;
     private UsageAgent? UsageOf(string app) => UsageAgents.FirstOrDefault(a => a.App == app);
 
+    private void ShowMainAgent()
+    {
+        foreach (var agent in UsageAgents) agent.IsMain = agent == ChatUsage;
+    }
+
+    /// <summary>Why the agent was not changed in the tip of the header's ring.</summary>
+    [ObservableProperty] private string _takeOverError = "";
+
+    /// <summary>The conversation goes on with this agent, as when it is chosen in the settings. One that is not ready says so then.</summary>
+    [RelayCommand]
+    private void TakeOver(UsageAgent agent)
+    {
+        if (ChatProviders.All.FirstOrDefault(p => p.App == agent.App) is { } provider)
+            TakeOverError = _host.SwitchProvider(provider) ? "" : T("Wait until the reply and your message are finished, then change the agent.");
+    }
+
     /// <summary>The tip of a ring opens. What it shows is read again unless that is recent.</summary>
     [RelayCommand]
     private void LookAtUsage(IReadOnlyList<UsageAgent> agents)
     {
+        TakeOverError = "";
         if (_usageIsMadeUp) return;
         var now = DateTime.UtcNow;
         // One that cannot be read is not asked again each time the mouse passes.
@@ -121,7 +149,12 @@ public sealed partial class OverlayViewModel
     /// <summary>After the language has changed.</summary>
     private void RefreshUsageTexts()
     {
-        foreach (var agent in UsageAgents) ShowUsage(agent, agent.Limits ?? new(agent.App, [], default), DateTime.UtcNow);
+        TakeOverError = "";
+        foreach (var agent in UsageAgents)
+        {
+            agent.Translate();
+            ShowUsage(agent, agent.Limits ?? new(agent.App, [], default), DateTime.UtcNow);
+        }
     }
 
     internal static void ShowUsage(UsageAgent agent, AgentLimits limits, DateTime now)

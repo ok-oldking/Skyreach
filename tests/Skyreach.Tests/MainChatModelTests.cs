@@ -283,13 +283,13 @@ public partial class CodexAppServerTests
     }
 
     [Fact]
-    public void TheMainChatsChoiceIsSavedApartFromTheOneForTasks()
+    public void AnAgentsChoiceIsSaved()
     {
         var folder = Directory.CreateTempSubdirectory("skyreach-tests-");
         try
         {
             var path = Path.Combine(folder.FullName, "config.json");
-            File.WriteAllText(path, """{"codex_chat": "t1", "codex_task_model": "tier:economy", "codex_task_effort": "low"}""");
+            File.WriteAllText(path, """{"codex_chat": "t1"}""");
             var store = new SettingsStore(path);
             // An older config never chose, which is not the same as Default.
             Assert.Null(ChatProviders.Codex.SavedModel!(store.Settings));
@@ -300,8 +300,38 @@ public partial class CodexAppServerTests
                 store.Update(s => ChatProviders.Codex.SaveModel!(s, choice));
                 store.SaveNow();
                 var again = new SettingsStore(path).Settings;
-                Assert.Equal(choice, ChatProviders.Codex.SavedModel!(again));
-                Assert.Equal(("tier:economy", "low", "t1"), (again.CodexTaskModel, again.CodexTaskEffort, again.CodexChat));
+                Assert.Equal((choice, "t1"), (ChatProviders.Codex.SavedModel!(again), again.CodexChat));
+            }
+        }
+        finally { folder.Delete(recursive: true); }
+    }
+
+    /// <summary>Older versions had one choice for the main chat and one for tasks. A pick goes before Default, and the main chat before tasks.</summary>
+    [Theory]
+    [InlineData("null", "", "", "", null, "")]
+    [InlineData("null", "", "tier:economy", "low", "tier:economy", "low")]
+    [InlineData("\"\"", "", "tier:economy", "", "tier:economy", "")]
+    [InlineData("\"\"", "", "", "", "", "")]
+    [InlineData("\"gpt-9\"", "high", "", "", "gpt-9", "high")]
+    [InlineData("\"gpt-9\"", "", "tier:economy", "low", "gpt-9", "")]
+    [InlineData("\"\"", "high", "tier:economy", "low", "", "high")]
+    public void TheTwoChoicesOfAnOlderVersionBecomeOne(string chat, string chatEffort, string task, string taskEffort, string? model, string effort)
+    {
+        var folder = Directory.CreateTempSubdirectory("skyreach-tests-");
+        try
+        {
+            var path = Path.Combine(folder.FullName, "config.json");
+            string Old(string app) => $"\"{app}_chat_model\": {chat}, \"{app}_chat_effort\": \"{chatEffort}\", \"{app}_task_model\": \"{task}\", \"{app}_task_effort\": \"{taskEffort}\"";
+            File.WriteAllText(path, $"{{{Old("codex")}, {Old("claude")}, {Old("antigravity")}, \"agent_tasks\": false}}");
+            for (var start = 0; start < 2; start++)
+            {
+                var store = new SettingsStore(path);
+                var s = store.Settings;
+                Assert.Equal([(model, effort), (model, effort), (model, effort)], new[] { (s.CodexModel, s.CodexEffort), (s.ClaudeModel, s.ClaudeEffort), (s.AntigravityModel, s.AntigravityEffort) });
+                // Work in other chats that was turned off is not turned on by it.
+                Assert.False(s.AgentTasks);
+                store.SaveNow();
+                Assert.DoesNotContain("task_model", File.ReadAllText(path));
             }
         }
         finally { folder.Delete(recursive: true); }

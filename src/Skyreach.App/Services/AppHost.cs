@@ -206,16 +206,25 @@ public sealed class AppHost : IAsyncDisposable
         return true;
     }
 
-    /// <summary>The model for the main chat was changed, in the overlay or in the settings.</summary>
-    public event Action? ChatModelChanged;
-    /// <summary>What the user chose for the main chat. Tasks in other chats have their own choice.</summary>
+    /// <summary>What the user chose for the agent of the main chat. Its tasks in other chats use the same.</summary>
     public ModelChoice ChatModel => _provider.SavedModel?.Invoke(Settings) ?? new();
     public void ChooseChatModel(ModelChoice choice)
     {
-        if (_provider.SaveModel is not { } save || Chat is not IModelChoiceChat chat) return;
+        if (Chat is IModelChoiceChat) ChooseModel(_provider, choice);
+    }
+    public void ChooseModel(ChatProvider provider, ModelChoice choice)
+    {
+        if (provider.SaveModel is not { } save) return;
         Store.Update(s => save(s, choice));
-        chat.Choose(ChatModel);
-        ChatModelChanged?.Invoke();
+        ApplyModels();
+    }
+
+    /// <summary>For the next message and the next task.</summary>
+    public void ApplyModels()
+    {
+        if (Chat is IModelChoiceChat chat) chat.Choose(_provider.SavedModel?.Invoke(Settings));
+        foreach (var provider in ChatProviders.All) Agents.Choose(provider.App, provider.SavedModel?.Invoke(Settings) ?? new());
+        Agents.Choose(AgentTasks.SideChats, new(Settings.SideChatModel, Settings.SideChatEffort));
     }
 
     /// <summary>The user turned learning on or off.</summary>
@@ -227,7 +236,7 @@ public sealed class AppHost : IAsyncDisposable
 
     public void RefreshChatSettings()
     {
-        if (Chat is IModelChoiceChat models) models.Choose(_provider.SavedModel?.Invoke(Settings));
+        ApplyModels();
         if (Chat is ICompactingChat compacting) compacting.CompactAt = Settings.CompactChatAt;
         Chat.OpeningPrompt = Guide.Compose();
         _undelivered = false;
@@ -238,10 +247,6 @@ public sealed class AppHost : IAsyncDisposable
             tools.Desktop = Settings.PcControl ? Platform.Control : null;
             tools.Agents = Settings.AgentTasks ? Agents : null;
             Agents.Allow(Settings.AgentTasks);
-            Agents.Choose("codex", new(Settings.CodexTaskModel, Settings.CodexTaskEffort));
-            Agents.Choose("claude", new(Settings.ClaudeTaskModel, Settings.ClaudeTaskEffort));
-            Agents.Choose("antigravity", new(Settings.AntigravityTaskModel, Settings.AntigravityTaskEffort));
-            Agents.Choose(AgentTasks.SideChats, new(Settings.SideChatModel, Settings.SideChatEffort));
         }
         try
         {

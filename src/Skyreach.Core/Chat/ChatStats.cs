@@ -41,6 +41,8 @@ public sealed record ChatUse(TokenUse? Tokens, IReadOnlyList<ActiveSpan> Spans, 
 public sealed record ChatStats(TokenUse? Tokens, TokenUse? Tasks, TimeSpan Active, bool Missing)
 {
     public long? PerHour => Tokens is { } use ? ActiveTime.PerHour(use.Total, Active) : null;
+    /// <summary>What an active hour would cost at API prices. Null without a price, or with too little time.</summary>
+    public decimal? CostPerHour => Tokens?.Cost is { } cost && Active >= ActiveTime.LeastForRate ? cost / (decimal)Active.TotalHours : null;
 }
 
 /// <summary>

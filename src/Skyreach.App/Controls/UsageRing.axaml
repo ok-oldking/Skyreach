@@ -21,9 +21,11 @@
     <!-- All of them below each other, so each limit takes one line. -->
     <DataTemplate x:Key="EveryAccount" x:DataType="vm:UsageAgent">
       <StackPanel Margin="0,0,0,8">
-        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12" MinHeight="22">
-          <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="13" VerticalAlignment="Center" />
-          <TextBlock Grid.Column="1" Classes="caption" Text="{Binding Note}" TextWrapping="Wrap" TextAlignment="Right" VerticalAlignment="Center" />
+        <Grid ColumnDefinitions="Auto,Auto,*" MinHeight="26">
+          <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="13" VerticalAlignment="Center" />
+          <Button Grid.Column="1" Classes="chip takeOver" Background="#4D466CB4" Height="22" MinHeight="22" Padding="9,0" CornerRadius="11" Margin="10,0,0,0" IsVisible="{Binding CanTakeOver}"
+                  Content="{l:Tr 'Use for main chat'}" AutomationProperties.Name="{Binding TakeOverLabel}" />
+          <TextBlock Grid.Column="2" Margin="12,0,0,0" Classes="caption" Text="{Binding Note}" TextWrapping="Wrap" TextAlignment="Right" VerticalAlignment="Center" />
         </Grid>
         <TextBlock Classes="caption" Text="{l:Tr 'Its limits are not known yet.'}" TextWrapping="Wrap" IsVisible="{Binding IsUnknown}" />
         <ItemsControl ItemsSource="{Binding Rows}">
@@ -45,13 +47,13 @@
       </StackPanel>
     </DataTemplate>
   </UserControl.Resources>
-  <!-- Only for the mouse to point at. There is nothing to click. -->
+  <!-- For the mouse to point at. Only the popup of the header's ring has something to click, so that ring also takes the keyboard. -->
   <Border x:Name="Ring" x:DataType="vm:UsageAgent" Classes="usage" IsVisible="False" AutomationProperties.Name="{Binding RingTip}"
           AutomationProperties.AccessibilityView="Content" AutomationProperties.ControlTypeOverride="Image"
           ToolTip.ShowDelay="200" ToolTip.Placement="Top" ToolTip.VerticalOffset="-4">
     <ToolTip.Tip>
       <!-- Looks like the menus of the overlay. -->
-      <ToolTip MaxWidth="480" Padding="14,10,14,12" CornerRadius="12" Background="#FA0E1738" BorderBrush="#665A78B4" BorderThickness="1"
+      <ToolTip x:Name="TipHost" MaxWidth="480" Padding="14,10,14,12" CornerRadius="12" Background="#FA0E1738" BorderBrush="#665A78B4" BorderThickness="1"
                Foreground="{StaticResource TextBrush}">
         <StackPanel x:Name="Tip" Width="320" Spacing="4">
           <StackPanel x:Name="Own" x:DataType="vm:UsageFacts" Spacing="4" IsVisible="False">
@@ -76,11 +78,19 @@
             <TextBlock Classes="caption" Text="{Binding Note}" TextWrapping="Wrap" />
             <Border Height="1" Background="#405A78B4" Margin="0,4" />
           </StackPanel>
+          <TextBlock x:Name="ProblemText" Classes="caption error" TextWrapping="Wrap" IsVisible="False" />
           <ItemsControl x:Name="Accounts" />
           <TextBlock Classes="caption" Text="{Binding RingNote}" TextWrapping="Wrap" IsVisible="{Binding Rows.Count}" />
         </StackPanel>
       </ToolTip>
     </ToolTip.Tip>
-    <c:UsageMeter Classes.high="{Binding RingIsHigh}" Classes.critical="{Binding RingIsCritical}" Width="20" Height="20" Thickness="3.5" Used="{Binding RingUsed}" />
+    <Panel>
+      <c:UsageMeter Classes.high="{Binding RingIsHigh}" Classes.critical="{Binding RingIsCritical}" Width="20" Height="20" Thickness="3.5" Used="{Binding RingUsed}" />
+      <!-- Holds the same as the tip, and stays open under the mouse. -->
+      <Popup x:Name="Sheet" PlacementTarget="{Binding #Ring}" Placement="Top" VerticalOffset="-4">
+        <Border x:Name="SheetBody" MaxWidth="480" Padding="14,10,14,12" CornerRadius="12" Background="#FA0E1738" BorderBrush="#665A78B4" BorderThickness="1"
+                TextElement.Foreground="{StaticResource TextBrush}" KeyboardNavigation.TabNavigation="Cycle" />
+      </Popup>
+    </Panel>
   </Border>
 </UserControl>

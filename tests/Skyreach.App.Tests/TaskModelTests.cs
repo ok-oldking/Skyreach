@@ -1,9 +1,10 @@
+using Avalonia.Controls;
 using Skyreach.App.ViewModels;
 using Skyreach.Core.Chat;
 
 namespace Skyreach.App.Tests;
 
-/// <summary>The models that the user picks for tasks in other chats.</summary>
+/// <summary>The models that the user picks for the agents.</summary>
 public partial class CompanionOverlayTests
 {
     private static AgentModel Model_(string id, string name, params string[] efforts) => new(id, name, efforts);
@@ -16,39 +17,67 @@ public partial class CompanionOverlayTests
     }
 
     [Fact]
-    public Task TheMainChatsModelIsOneChoiceInTheMenuAndTheSettingsAndApartFromTasks() => Run(async (host, vm, _) =>
+    public Task AnAgentHasOneModelForTheMenuTheSettingsAndItsTasks() => Run(async (host, vm, _) =>
     {
-        host.Store.Update(s => (s.CodexTaskModel, s.CodexTaskEffort) = ("tier:economy", "low"));
-        Assert.Null(host.Settings.CodexChatModel);
+        Assert.Null(host.Settings.CodexModel);
         var settings = new SettingsViewModel(host);
         try
         {
-            Assert.NotSame(settings.ChatModel, settings.TaskModels[0]);
-            Assert.NotEqual(settings.ChatModel.ModelLabel, settings.TaskModels[0].ModelLabel);
+            Assert.Equal(["Codex", "Claude Code", "Antigravity"], settings.Agents.Select(a => a.Name));
+            Assert.Equal([true, false, false], settings.Agents.Select(a => a.IsMain));
+            var codex = settings.Agents[0].Picker;
             // Looking at the settings is no choice.
-            settings.ChatModel.Show();
-            Assert.Equal((null, "Default"), (host.Settings.CodexChatModel, settings.ChatModel.Model!.Label));
+            codex.Show();
+            Assert.Equal((null, "Default"), (host.Settings.CodexModel, codex.Model!.Label));
 
             vm.SelectModel("tier:balanced", "high");
-            await UntilAsync(() => settings.ChatModel.Model?.Value == "tier:balanced" && settings.ChatModel.Effort?.Value == "high");
-            Assert.Equal(("tier:balanced", "high"), (host.Settings.CodexChatModel, host.Settings.CodexChatEffort));
+            await UntilAsync(() => codex.Model?.Value == "tier:balanced" && codex.Effort?.Value == "high");
+            Assert.Equal(("tier:balanced", "high"), (host.Settings.CodexModel, host.Settings.CodexEffort));
+            Assert.Equal(new ModelChoice("tier:balanced", "high"), host.Agents.Choice("codex"));
 
-            settings.ChatModel.Model = settings.ChatModel.Models.Single(m => m.Value == "tier:flagship");
-            await UntilAsync(() => vm.ModelState.SelectedModelId == "tier:flagship" || host.ChatModel.Model == "tier:flagship");
-            Assert.Equal(("tier:economy", "low"), (host.Settings.CodexTaskModel, host.Settings.CodexTaskEffort));
+            codex.Model = codex.Models.Single(m => m.Value == "tier:flagship");
+            Assert.Equal(("tier:flagship", "tier:flagship"), (host.ChatModel.Model, host.Agents.Choice("codex").Model));
+
+            // An agent that does not run the main chat keeps its own.
+            var claude = settings.Agents[1].Picker;
+            claude.Show();
+            claude.Model = claude.Models.Single(m => m.Value == "tier:economy");
+            Assert.Equal(("tier:economy", "tier:economy", "tier:flagship"), (host.Settings.ClaudeModel, host.Agents.Choice("claude").Model, host.ChatModel.Model));
 
             // Side chats have their own choice, which Codex runs.
-            var side = settings.TaskModels[3];
+            var side = settings.SideModel;
             side.Show();
-            Assert.Equal(("Side chats", "Model for side chats", "tier:economy"), (side.Name, side.ModelLabel, side.Model!.Value));
+            Assert.Equal(("Model for side chats", "tier:economy"), (side.ModelLabel, side.Model!.Value));
             side.Model = side.Models.Single(m => m.Value == "tier:balanced");
-            Assert.Equal(("tier:balanced", "tier:economy"), (host.Settings.SideChatModel, host.Settings.CodexTaskModel));
-
-            settings.TaskModels[0].Show();
-            settings.TaskModels[0].Model = settings.TaskModels[0].Models[0];
-            Assert.Equal(("", "tier:flagship"), (host.Settings.CodexTaskModel, host.Settings.CodexChatModel));
+            Assert.Equal(("tier:balanced", "tier:flagship"), (host.Settings.SideChatModel, host.Settings.CodexModel));
         }
         finally { settings.Detach(); }
+    });
+
+    [Fact]
+    public Task WorkInOtherChatsThatWasTurnedOffStaysOffUntilTheUserTurnsItOn() => Run(async (host, _, _) =>
+    {
+        AddTheme();
+        host.Store.Update(s => s.AgentTasks = false);
+        var settings = new SettingsViewModel(host);
+        var window = new Skyreach.App.Views.SettingsWindow(settings);
+        try
+        {
+            window.Show();
+            window.ShowPage("tasks");
+            await UntilAsync(() => window.FindControl<Control>("AgentTasksOff")!.IsEffectivelyVisible);
+            settings.TurnOnAgentTasksCommand.Execute(null);
+            Assert.True(host.Settings.AgentTasks);
+            await UntilAsync(() => !window.FindControl<Control>("AgentTasksOff")!.IsVisible);
+            // The chat can still turn it off.
+            host.Store.Update(s => s.AgentTasks = false);
+            await UntilAsync(() => window.FindControl<Control>("AgentTasksOff")!.IsVisible);
+        }
+        finally
+        {
+            window.Close();
+            settings.Detach();
+        }
     });
 
     [Fact]
@@ -79,12 +108,12 @@ public partial class CompanionOverlayTests
         var settings = new SettingsViewModel(host);
         try
         {
-            var (codex, claude) = (settings.TaskModels[0], settings.TaskModels[1]);
-            settings.SetTasksPageOpen(true);
+            var (codex, claude) = (settings.Agents[0].Picker, settings.Agents[1].Picker);
+            settings.SetChatPageOpen(true);
             await UntilAsync(() => claude.Models.Count > 4 && !claude.Busy && !codex.Busy);
             string[] Labels() => claude.Models.Select(m => m.Label).ToArray();
             Assert.Equal(["Default", "Flagship: Fable 5.2", "Balanced: Opus 5.6", "Economy: Sonnet 5.6", "Opus 5.6", "Sonnet 5.6", "Fable 5.2", "Haiku 4.5"], Labels());
-            Assert.Equal(("", "", "Default", "Default"), (host.Settings.ClaudeTaskModel, host.Settings.ClaudeTaskEffort, claude.Model!.Label, claude.Effort!.Label));
+            Assert.Equal((null, "", "Default", "Default"), (host.Settings.ClaudeModel, host.Settings.ClaudeEffort, claude.Model!.Label, claude.Effort!.Label));
             Assert.Equal(["Default", "Low", "Medium", "High", "Maximum"], claude.Efforts.Select(e => e.Label));
             // Without its list, an app still shows the tiers, but no model that Skyreach would have to invent.
             Assert.True(codex.Failed);
@@ -93,19 +122,19 @@ public partial class CompanionOverlayTests
             claude.Model = claude.Models[2];
             await UntilAsync(() => claude.Efforts.Count == 6);
             claude.Effort = claude.Efforts.Single(e => e.Value == "xhigh");
-            await UntilAsync(() => host.Settings.ClaudeTaskEffort == "xhigh");
-            Assert.Equal("tier:balanced", host.Settings.ClaudeTaskModel);
+            await UntilAsync(() => host.Settings.ClaudeEffort == "xhigh");
+            Assert.Equal("tier:balanced", host.Settings.ClaudeModel);
 
             // A task or a refresh finds a new version.
             models = ClaudeModels(newest = Model_("claude-opus-5-7", "Opus 5.7", "low", "medium", "high", "xhigh", "max"));
             await host.Agents.ModelsAsync("claude", refresh: true, default);
             await UntilAsync(() => claude.Model?.Label == "Balanced: Opus 5.7");
-            Assert.Equal(("tier:balanced", "xhigh"), (host.Settings.ClaudeTaskModel, host.Settings.ClaudeTaskEffort));
+            Assert.Equal(("tier:balanced", "xhigh"), (host.Settings.ClaudeModel, host.Settings.ClaudeEffort));
 
             // A level that the next model lacks goes back to the default, and the user reads why.
             claude.Model = claude.Models.Single(m => m.Label == "Haiku 4.5");
             await UntilAsync(() => claude.Status.Length > 0);
-            Assert.Equal(("claude-haiku-4-5", "", false), (host.Settings.ClaudeTaskModel, host.Settings.ClaudeTaskEffort, claude.HasEfforts));
+            Assert.Equal(("claude-haiku-4-5", "", false), (host.Settings.ClaudeModel, host.Settings.ClaudeEffort, claude.HasEfforts));
             Assert.Contains("Extra high", claude.Status);
 
             // What is saved stays, also when it is not offered now.
@@ -113,7 +142,7 @@ public partial class CompanionOverlayTests
             models = ClaudeModels(newest, sonnet: false);
             await claude.RefreshAsync();
             await UntilAsync(() => claude.Failed);
-            Assert.Equal(("Economy: not available", "tier:economy"), (claude.Model!.Label, host.Settings.ClaudeTaskModel));
+            Assert.Equal(("Economy: not available", "tier:economy"), (claude.Model!.Label, host.Settings.ClaudeModel));
 
             await InChinese(async () =>
             {
@@ -125,8 +154,8 @@ public partial class CompanionOverlayTests
         finally { settings.Detach(); }
         // The next start.
         var again = new SettingsViewModel(host);
-        again.SetTasksPageOpen(true);
-        await UntilAsync(() => again.TaskModels[1].Model?.Label == "Economy: Sonnet 5.6");
+        again.SetChatPageOpen(true);
+        await UntilAsync(() => again.Agents[1].Picker.Model?.Label == "Economy: Sonnet 5.6");
         again.Detach();
     });
 }

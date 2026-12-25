@@ -47,7 +47,7 @@ public partial class CompanionOverlayTests
 
             vm.OverlayShown = false;
             // Choosing changes nothing yet.
-            (setup.Screenshots, setup.PcControl, setup.AgentTasks, setup.LearnPreferences) = (false, false, false, false);
+            (setup.Screenshots, setup.PcControl, setup.LearnPreferences) = (false, false, false);
             await Task.Delay(100);
             Assert.True(host.Settings is { AutoScreenshots: true, PcControl: true, AgentTasks: true, LearnPreferences: true, SetupCompleted: false });
             Assert.False(setup.HasAgreed || vm.FreeMicOn);
@@ -55,9 +55,9 @@ public partial class CompanionOverlayTests
             Assert.True(setup.ShowQuitHint);
 
             setup.NextCommand.Execute(null);
-            Assert.True(host.Settings is { AutoScreenshots: false, PcControl: false, AgentTasks: false, LearnPreferences: false, FreeMic: true });
+            Assert.True(host.Settings is { AutoScreenshots: false, PcControl: false, AgentTasks: true, LearnPreferences: false, FreeMic: true });
             Assert.Null(chat.Desktop);
-            Assert.Null(chat.Agents);
+            Assert.NotNull(chat.Agents);
             Assert.True(setup.HasAgreed && setup.OnVoice && !setup.ShowQuitHint);
             // On the voice page the microphone is still closed, also for the talk key.
             ((Hotkeys)host.Platform.Hotkeys).Press();
@@ -458,7 +458,7 @@ public partial class CompanionOverlayTests
                     Assert.Contains(setup.VoiceHint, texts);
                     Assert.Contains(language == "zh" ? "3 · 朗读" : "3 · Reading aloud", texts);
                 }
-                if (step == SetupStep.Permissions) Assert.Equal(5, shown.OfType<ToggleSwitch>().Count());
+                if (step == SetupStep.Permissions) Assert.Equal(4, shown.OfType<ToggleSwitch>().Count());
                 if (step != SetupStep.Test) continue;
                 foreach (var freeMic in new[] { true, false })
                 {

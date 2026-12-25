@@ -10,11 +10,11 @@ public sealed partial class SettingsViewModel
 {
     private bool _detached;
     private string _shownReader = "", _shownInput = "";
-    private (string, string, string, string, string, string, string, string) _shownTaskModels;
+    private (string?, string, string?, string, string?, string, string, string) _shownModels;
     private (string Folder, string Model, int Gpu, string Audio, string Text, long Seed) _shownAudioCpp;
 
-    private (string, string, string, string, string, string, string, string) SavedTaskModels =>
-        (S.CodexTaskModel, S.CodexTaskEffort, S.ClaudeTaskModel, S.ClaudeTaskEffort, S.AntigravityTaskModel, S.AntigravityTaskEffort, S.SideChatModel, S.SideChatEffort);
+    private (string?, string, string?, string, string?, string, string, string) SavedModels =>
+        (S.CodexModel, S.CodexEffort, S.ClaudeModel, S.ClaudeEffort, S.AntigravityModel, S.AntigravityEffort, S.SideChatModel, S.SideChatEffort);
     private (string, string, int, string, string, long) SavedAudioCpp =>
         (S.AudiocppInstallation, S.AudiocppModelPath, S.AudiocppGpuIndex, S.AudiocppRefAudioPath, S.AudiocppPromptText, S.AudiocppSeed);
 
@@ -49,12 +49,16 @@ public sealed partial class SettingsViewModel
 
             if ((int)Math.Round(CompactAt * 1000) != S.CompactChatAt) CompactAt = S.CompactChatAt / 1000d;
             PcControl = S.PcControl;
-            AgentTasks = S.AgentTasks;
-            TaskConfirmation = Same(TaskConfirmation, S.TaskConfirmation, TaskConfirmations);
-            if (_shownTaskModels != SavedTaskModels)
+            if (AgentTasks != S.AgentTasks)
             {
-                _shownTaskModels = SavedTaskModels;
-                foreach (var picker in TaskModels) picker.Show();
+                AgentTasks = S.AgentTasks;
+                ShowSchedules();
+            }
+            TaskConfirmation = Same(TaskConfirmation, S.TaskConfirmation, TaskConfirmations);
+            if (_shownModels != SavedModels)
+            {
+                _shownModels = SavedModels;
+                foreach (var picker in Pickers) picker.Show();
             }
             BuiltInGuide = S.BuiltInGuide;
             LearnPreferences = S.LearnPreferences;

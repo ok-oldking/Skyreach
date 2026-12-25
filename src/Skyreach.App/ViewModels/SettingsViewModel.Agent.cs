@@ -1,15 +1,36 @@
-using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
 using Skyreach.Core.Chat;
 using static Skyreach.Core.Localization.Localizer;
 
 namespace Skyreach.App.ViewModels;
 
-/// <summary>Which agent runs Skyreach's main chat, and what the pages show for it.</summary>
+/// <summary>One agent with its model. One of them runs the main chat.</summary>
+public sealed partial class AgentCard(ChatProvider provider, AgentModelPicker picker) : ObservableObject
+{
+    public ChatProvider Provider => provider;
+    public string Name => provider.Name;
+    public AgentModelPicker Picker => picker;
+    [ObservableProperty] private bool _isMain;
+    public string UseLabel => T("Use {0} for the main chat", Name);
+    public string Hint => provider == ChatProviders.Antigravity ? T("Only its Gemini models hear recordings.") : "";
+
+    internal void Translate()
+    {
+        OnPropertyChanged(nameof(UseLabel));
+        OnPropertyChanged(nameof(Hint));
+        picker.Show();
+    }
+}
+
+/// <summary>The agents, which of them runs Skyreach's main chat, and what the pages show for it.</summary>
 public sealed partial class SettingsViewModel
 {
-    public IReadOnlyList<Choice> ChatAgents { get; } = ChatProviders.All.Select(p => new Choice(p.Id, p.Name)).ToList();
-    [ObservableProperty] private Choice? _chatAgent;
+    public IReadOnlyList<AgentCard> Agents { get; }
+    /// <summary>Side chats look something up for the main chat. Codex runs them.</summary>
+    public AgentModelPicker SideModel { get; }
+    private IEnumerable<AgentModelPicker> Pickers => Agents.Select(a => a.Picker).Append(SideModel);
+
     /// <summary>Why the last choice was not taken.</summary>
     [ObservableProperty] private string _chatAgentStatus = "";
 
@@ -25,11 +46,6 @@ public sealed partial class SettingsViewModel
         : _host.Provider == ChatProviders.ClaudeCode ? T("Skyreach works through the Claude Code command line. Install or update it and sign in with “claude auth login”, then reconnect.")
         : T("Skyreach works through the Codex CLI, your own or the one in Codex Desktop, whichever is newer. Install or update one of them and sign in, then reconnect.");
 
-    public string ChatModelHelp => _host.Provider == ChatProviders.Antigravity
-        ? T("This is the Antigravity that answers you in Skyreach. The model menu of the overlay changes the same choice. It applies to your next message, in new and open chats. A reply that is running keeps its model, also for what you add to it. With Default, Antigravity’s own settings decide. Only its Gemini models hear recordings. If Antigravity does not offer your choice, Skyreach sends nothing and tells you.")
-        : _host.Provider == ChatProviders.ClaudeCode ? T("This is the Claude Code that answers you in Skyreach. The model menu of the overlay changes the same choice. It applies to your next message, in new and open chats. A reply that is running keeps its model, also for what you add to it. With Default, Claude Code’s own settings decide. If Claude Code does not offer your choice, Skyreach sends nothing and tells you.")
-        : T("This is the Codex that answers you in Skyreach. The model menu of the overlay changes the same choice. It applies to your next message, in new and open chats. A reply that is running keeps its model, also for what you add to it. With Default, an open chat stays on its model and Codex’s settings decide for new ones, unless you never chose a model here. Then a new chat goes on with the model of the chat before it. If Codex does not offer your choice, Skyreach sends nothing and tells you.");
-
     public double LeastCompactAt => ChatLength.Least / 1000d;
     public double MostCompactAt => ChatLength.Most / 1000d;
     public double CompactStep => ChatLength.Step / 1000d;
@@ -43,33 +59,21 @@ public sealed partial class SettingsViewModel
         _host.RefreshChatSettings();
     }
 
-    partial void OnChatAgentChanged(Choice? value)
-    {
-        if (_loading || value == null || ChatProviders.Find(value.Value) is not { } provider) return;
-        ChatAgentStatus = "";
-        if (_host.SwitchProvider(provider)) return;
-        ChatAgentStatus = T("Wait until the reply and your message are finished, then change the agent.");
-        // The box has to take the new choice before it can go back to the old one.
-        Dispatcher.UIThread.Post(ShowChatAgent);
-    }
+    /// <summary>The conversation goes on with this agent.</summary>
+    [RelayCommand]
+    private void UseForChat(AgentCard agent) =>
+        ChatAgentStatus = _host.SwitchProvider(agent.Provider) ? "" : T("Wait until the reply and your message are finished, then change the agent.");
 
     private void ShowChatAgent()
     {
-        var loading = _loading;
-        _loading = true;
-        try { ChatAgent = ChatAgents.FirstOrDefault(a => a.Value == _host.Provider.Id); }
-        finally { _loading = loading; }
+        foreach (var agent in Agents) agent.IsMain = agent.Provider == _host.Provider;
     }
 
     private void OnChatChanged()
     {
         ShowChatAgent();
-        ChatModel.SetActive(false);
-        ChatModel = OwnModel();
-        ChatModel.Show();
-        ChatModel.SetActive(_chatPageOpen);
-        foreach (var name in new[] { nameof(AgentName), nameof(AgentTakesAudio), nameof(TranscribesHere), nameof(HasCodexVoice),
-            nameof(ConnectionHelp), nameof(ChatModelHelp) }) OnPropertyChanged(name);
+        ChatAgentStatus = "";
+        foreach (var name in new[] { nameof(AgentName), nameof(AgentTakesAudio), nameof(TranscribesHere), nameof(HasCodexVoice), nameof(ConnectionHelp) }) OnPropertyChanged(name);
         ShowReader();
     }
 }

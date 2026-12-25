@@ -81,7 +81,7 @@ public partial class CompanionOverlayTests
         host.Store.Update(s =>
         {
             (s.CodexChat, s.ClaudeChat, s.AntigravityChat) = ("codex-chat", "claude-chat", "agy-chat");
-            (s.CodexChatModel, s.ClaudeChatModel, s.AntigravityChatModel) = ("tier:flagship", "tier:economy", "tier:balanced");
+            (s.CodexModel, s.ClaudeModel, s.AntigravityModel) = ("tier:flagship", "tier:economy", "tier:balanced");
             s.PlayingBackend = "codex";
             s.SttBackend = "codex";
         });
@@ -112,16 +112,16 @@ public partial class CompanionOverlayTests
                 Texts(page);
                 Assert.Equal(page == "about" ? "Skyreach" : entry, Title());
             }
-            Assert.Contains("Let Codex give work to your other chats", Texts("tasks"));
+            Assert.Contains("Work in your other chats", Texts("tasks"));
             Assert.Contains("Let Codex control this PC", Texts("chat"));
             Assert.Contains("Direct audio to Codex (default)", Texts("recording"));
             Assert.True(settings.HasCodexVoice && settings.UseCodexVoice);
             Assert.True(vm.IsCodex && host.UsesDirectAudio);
 
-            settings.ChatAgent = settings.ChatAgents.Single(a => a.Value == ClaudeCodeBackend.Id);
+            settings.UseForChatCommand.Execute(settings.Agents.Single(a => a.Provider.Id == ClaudeCodeBackend.Id));
             Assert.IsType<ClaudeCodeBackend>(host.Chat);
             Assert.Equal(("tier:economy", "claude-chat", ClaudeCodeBackend.Id), (host.ChatModel.Model, host.SavedChat, host.Settings.DefaultProvider));
-            Assert.Equal(("Claude Code", "tier:economy"), (settings.ChatModel.Name, settings.ChatModel.Model!.Value));
+            Assert.Equal(("Claude Code", "tier:economy"), (settings.Agents.Single(a => a.IsMain).Name, settings.Agents[1].Picker.Model!.Value));
             Assert.False(vm.IsCodex || host.UsesDirectAudio || host.PlayingBackend == "codex");
             Assert.True(vm.CanWatch && vm.HasAutoScreenshots);
             var chat = Texts("chat");
@@ -137,7 +137,7 @@ public partial class CompanionOverlayTests
             Assert.Contains("允许 Claude Code 控制这台电脑", Texts("chat"));
             Localizer.Instance.SetLanguage("en");
 
-            settings.ChatAgent = settings.ChatAgents.Single(a => a.Value == AntigravityBackend.Id);
+            settings.UseForChatCommand.Execute(settings.Agents.Single(a => a.Provider.Id == AntigravityBackend.Id));
             Assert.IsType<AntigravityBackend>(host.Chat);
             Assert.Equal(("tier:balanced", "agy-chat", AntigravityBackend.Id), (host.ChatModel.Model, host.SavedChat, host.Settings.DefaultProvider));
             // It hears recordings like Codex, but does not speak.
@@ -152,7 +152,7 @@ public partial class CompanionOverlayTests
             Assert.Contains("Let Antigravity control this PC", Texts("chat"));
             Assert.DoesNotContain("Codex Read Aloud", Texts("reading"));
 
-            settings.ChatAgent = settings.ChatAgents.Single(a => a.Value == CodexAppServerBackend.Id);
+            settings.UseForChatCommand.Execute(settings.Agents.Single(a => a.Provider.Id == CodexAppServerBackend.Id));
             Assert.IsType<CodexAppServerBackend>(host.Chat);
             // Nothing that the user chose for Codex was changed.
             Assert.Equal(("tier:flagship", "codex-chat", "codex", "codex"),
@@ -162,8 +162,8 @@ public partial class CompanionOverlayTests
 
             // While a message is under way the choice goes back.
             vm.IsReplyPending = true;
-            settings.ChatAgent = settings.ChatAgents.Single(a => a.Value == ClaudeCodeBackend.Id);
-            await Until(() => settings.ChatAgent?.Value == CodexAppServerBackend.Id);
+            settings.UseForChatCommand.Execute(settings.Agents.Single(a => a.Provider.Id == ClaudeCodeBackend.Id));
+            Assert.Equal("Codex", settings.Agents.Single(a => a.IsMain).Name);
             Assert.IsType<CodexAppServerBackend>(host.Chat);
             Assert.NotEmpty(settings.ChatAgentStatus);
             vm.IsReplyPending = false;

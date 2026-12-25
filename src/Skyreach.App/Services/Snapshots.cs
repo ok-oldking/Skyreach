@@ -106,6 +106,15 @@ public static class Snapshots
                     settings.ShowPage(page);
                     await Settle();
                     Save(settings, Path.Combine(folder, $"settings-{page}-{language}.png"));
+                    if (page is not ("chat" or "tasks")) continue;
+                    var width = settings.Width;
+                    settings.Width = settings.MinWidth;
+                    await Settle();
+                    Save(settings, Path.Combine(folder, $"settings-{page}-narrow-{language}.png"));
+                    foreach (var scroller in settings.GetVisualDescendants().OfType<ScrollViewer>().Where(s => s.Classes.Contains("page") && s.IsEffectivelyVisible)) scroller.ScrollToEnd();
+                    await Settle();
+                    Save(settings, Path.Combine(folder, $"settings-{page}-narrow-end-{language}.png"));
+                    settings.Width = width;
                 }
                 await ShowSchedulesAsync(settings, language == "zh", state => Save(settings, Path.Combine(folder, $"schedules-{state}{language}.png")));
                 if (exitAfter || language == "en") settings.Close();
@@ -461,19 +470,27 @@ public static class Snapshots
         save("");
         foreach (var ring in overlay.GetVisualDescendants().OfType<Border>().Where(b => b.Classes.Contains("usage") && b.IsEffectivelyVisible).ToList())
         {
+            if (ring.FindAncestorOfType<Controls.UsageRing>() is { TakeOver: not null } header)
+            {
+                await SaveSheetAsync(header, "chat");
+                continue;
+            }
             ToolTip.SetIsOpen(ring, true);
             await Settle();
-            saveTip((ToolTip)ToolTip.GetTip(ring)!, ring.FindAncestorOfType<Controls.UsageRing>()?.Name != null ? "chat" : ((ViewModels.UsageAgent)ring.DataContext!).App);
+            saveTip((ToolTip)ToolTip.GetTip(ring)!, ((ViewModels.UsageAgent)ring.DataContext!).App);
             ToolTip.SetIsOpen(ring, false);
         }
         // Without any limits: not read yet, no program, and no sign-in.
         vm.ShowMadeUpUsage([new("codex", [], default), new("claude", [], now, UsageLimits.NotInstalled), new("antigravity", [], now, UsageLimits.SignedOut)]);
-        var chat = overlay.FindControl<Controls.UsageRing>("ChatUsageRing")!.GetVisualDescendants().OfType<Border>().First(b => b.Classes.Contains("usage"));
-        ToolTip.SetIsOpen(chat, true);
-        await Settle();
-        saveTip((ToolTip)ToolTip.GetTip(chat)!, "chat-empty");
-        ToolTip.SetIsOpen(chat, false);
+        await SaveSheetAsync(overlay.FindControl<Controls.UsageRing>("ChatUsageRing")!, "chat-empty");
         ShowUsage(vm);
+        async Task SaveSheetAsync(Controls.UsageRing header, string name)
+        {
+            header.Open();
+            await Settle();
+            saveTip(header.Body, name);
+            header.Close();
+        }
         var width = overlay.Width;
         overlay.Width = overlay.MinWidth;
         await Settle();

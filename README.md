@@ -248,7 +248,7 @@ that is not speech never leaves it. If a dictation model is installed, Skyreach 
 and its own words.
 
 The button is blue while free mic listens, solid and pulsing while it hears you, and amber while it waits. The
-status is in its tooltip. A blue dot on the pet shows that free mic is on. Skyreach closes the microphone while the
+status is in its tooltip. Skyreach closes the microphone while the
 overlay is hidden or minimized, and after ten minutes without speech, mouse, keyboard or controller input. It opens
 again when you are back. The overlay does not hide by itself while free mic listens. The talk keys keep working.
 If the microphone is disconnected while free mic is on, free mic waits for that same microphone and continues by itself
@@ -270,7 +270,6 @@ recent messages in the open chat and the hints you dismissed. To read, edit or c
 **Watching notes** from the **More options** menu in the overlay header. **Learn from your messages** in Settings turns them off.
 
 Hints appear in the overlay for about 20 seconds and are read aloud by the voice you chose for replies.
-A green dot on the pet shows that a window is being watched.
 
 Watching starts off. Skyreach compares window images locally and sends a settled first view and
 significant changes to Codex, never the whole screen or other windows. Each check uses your
@@ -391,8 +390,8 @@ it is using. Turning the setting off ends it at once. Turning it on applies from
 
 ### Give work to your Codex, Claude Code and Antigravity chats
 
-**Settings → Other chats → Let Codex give work to your other chats** is on by default. If you previously turned it off, it stays off.
-With it enabled, ask in your own words, by
+This is on by default. To turn it off, say so in the chat. If it is off, also from an earlier version, it stays off until you choose **Settings → Other chats → Turn on** or ask for it.
+Ask in your own words, by
 text or voice: “In the website project, fix the login page”, “Ask the bot project which tests fail” or “Create a project
 for a recipe app and set it up”. You do not need the exact name. Say “Claude”, “Codex” or “Antigravity” to choose the app. Otherwise the
 chat that fits decides, and a new chat uses the app that the project used last.
@@ -416,7 +415,7 @@ Skyreach starts a new chat with a note about the latest work and says so. A task
 
 **The task list.** Every task that runs, waits or needs you has its entry above the text box of the opened overlay, and nothing folds it away. Those that need you come first, then the running ones. An entry has a short
 summary in your language, its state, the app, the project and the time. An entry only offers what the app allows: stop the task, or try again after a message that was certainly not delivered. It also says when a task needs you or when a correction has
-not taken effect. An amber dot on the pet means that a task needs you.
+not taken effect.
 Finished, failed and stopped tasks take one line below, such as “3 finished · 1 failed”. Click it to open or fold them. Its dot is red when one has failed and green otherwise.
 
 Point at the ring on an entry to see how many tokens the task used, with its new input, input from the cache and output, and what they would cost at API prices. The card of a finished task in the conversation has the same ring. Every model call counts,
@@ -424,14 +423,14 @@ so most of a large number is usually the same context read from the cache again.
 Antigravity subagent or work that was cut off, and “–” that the agent did not tell, or that the task is from before Skyreach kept its count. While a task runs, the number is what it used so far.
 No agent tells which part of your subscription a single task took, so Skyreach does not show or guess that.
 
-**The estimated cost.** Beside the tokens is what they would cost through the API of the provider, in US dollars, such as “~$0.42”. A subscription is not charged this way, so it only compares tasks. New input, input read from the
-cache, input written to it and output each have the price of the model that ran the call, also with the higher price of a very long prompt and of a fast mode. “≥” means that tokens or prices of a part are missing. There is no
+**The estimated cost.** Beside the tokens is what they would cost through the API of the provider, in US dollars, such as “$0.42”. A subscription is not charged this way, so it only compares tasks. New input, input read from the
+cache, input written to it and output each have the price of the model that ran the call, also with the higher price of a very long prompt and of a fast mode. A note says when a part has no known price. Less than a cent shows as “$0.01”. There is no
 cost when the model has no price in Skyreach's list or nobody recorded it, such as for tasks from before this version. Skyreach never guesses one. The prices are in `src/Skyreach.Core/Chat/ModelPrices.cs`, with their
 sources and the day they were checked, and are only updated with Skyreach. Extra fees, such as for a web search, are not included.
 
-**The whole conversation.** Point at the ring in the overlay header to see the tokens and the estimated cost of the conversation with its tasks, how long it was active, and the tokens per hour. Active time is when you speak, when a reply is under
+**The whole conversation.** Point at the ring in the overlay header to see the tokens and the estimated cost of the conversation with its tasks, how long it was active, and the tokens and the estimated cost per hour. Active time is when you speak, when a reply is under
 way and when a task of this conversation runs. What overlaps counts once, breaks of up to three minutes count too, and longer ones do not. Chats that Skyreach only follows for you are not part of it. A rate needs at least a
-minute. “≥” and “≈” mean that something could not be counted, such as tasks from before Skyreach kept their count. All of this comes from the files that the agents keep on your computer and from Skyreach's own clock.
+minute. At a number of tokens or a time, “≥” and “≈” mean that something could not be counted, such as tasks from before Skyreach kept their count. All of this comes from the files that the agents keep on your computer and from Skyreach's own clock.
 It uses no model and no tokens. Skyreach keeps the counts and times of tasks for 90 days in `chat-usage.json` in its settings folder, without any text.
 
 **Usage and limits.** The ring left of the arrow of a task is about the account of its agent, not about the task. It fills with the part that is used of the account's most used limit.
@@ -439,6 +438,8 @@ The card of a finished task in the conversation has the same ring. It is blue be
 agent: one for each time window that the provider names, usually 5 hours and a week, with the percentage used and left and how long it takes until it resets. A small ring marks the limit that the ring shows.
 The ring in the overlay header is about the agent that runs the chat. Point at it to see the limits of Codex, Claude Code and Antigravity below each other, also why one has none, such as “Not signed in”. Antigravity has
 separate limits for groups of models. The rings only show, and a click on them does nothing.
+The popup of the header's ring marks the agent of the main chat and has a button at each other one that lets it take over. It stays open while the mouse is in it. With the keyboard, go to the ring with Tab and press Enter; Esc closes it.
+While a reply or your message is under way, the agent does not change and the popup says so.
 
 Everything that uses these accounts counts, not only Skyreach. Skyreach asks the command line version of each agent, which takes a few seconds and uses no model. For the rings, it does so at most every ten minutes, or when a
 limit has reset, only for the agents whose rings you can see. Pointing at a ring asks again for the agents that it shows when the last answer is older than five minutes. Accounts that pay by API key have no such limits.
@@ -480,7 +481,7 @@ once can overwrite each other. The agent is told to avoid that, but nothing enfo
 internet, it can start a side chat in its own project and stay free for your next question. Several side chats run at the
 same time, and each brings its answer to the open chat when it is done. You find them under your recent
 chats. A side chat does not see the open chat, your screen or Skyreach's tools, and it ends when you quit Skyreach. Codex decides when to use one. You can
-also ask for it: “Look that up on the side”. Side chats use Codex's fast Economy model. **Settings → Other chats** lets you choose another one.
+also ask for it: “Look that up on the side”. Side chats use Codex's fast Economy model. **Settings → Chat → Side chats** lets you choose another one.
 If Codex does not offer the model, they use what Codex is set to.
 
 Up to 20 tasks run at once, counting side chats, and Skyreach follows up to 20 more chats. Ask how they are going, or ask to
@@ -500,10 +501,10 @@ unless you name another folder.
 - **Antigravity chats.** Skyreach continues chats of the Antigravity CLI. It can find and read chats of the Antigravity app, but not
   continue them. Start a new chat, or import the old one with `/resume` in `agy` first. Skyreach reads chats from Antigravity's own files, whose
   format can change with an update.
-- **Models.** Under **Settings → Other chats → Models for tasks in other chats** you choose a model and a thinking level for each app. **Default**
+- **Models.** Under **Settings → Chat → Agents and their models** each agent has one model and one thinking level, for the main chat when it runs that and for its tasks. **Default**
   names neither, so everything stays as each app decides. Side chats have their own choice, which starts with **Economy**. **Flagship**, **Balanced** and **Economy** show the model they stand for now and
-  follow new versions within ten minutes. A model you pick yourself stays. This does not change any app's own settings or Skyreach's own chat,
-  which has [its own choice](#use-codex).
+  follow new versions within ten minutes. A model you pick yourself stays. This does not change any app's own settings.
+  Older versions had a second choice for tasks. After the update, a model or level that you picked goes before Default, and the one of the main chat before the one for tasks.
 
   | | Flagship | Balanced | Economy | Who keeps this up to date |
   |---|---|---|---|---|
@@ -522,7 +523,7 @@ unless you name another folder.
 ### Scheduled tasks
 
 Skyreach can start tasks by itself while it is open. Ask in the chat, by text or voice: “Every workday at 9, have Claude Code review the open pull requests in ok-manager”, “Remind me to stretch every two hours”
-or “Once a day when I start the PC, sum up yesterday's commits”. This needs **Let … give work to your other chats** under **Settings → Other chats**, which is on by default.
+or “Once a day when I start the PC, sum up yesterday's commits”. This needs [work in other chats](#give-work-to-your-codex-claude-code-and-antigravity-chats), which is on by default.
 
 The chat saves the task at once. It chooses what you did not name so that it fits this task, tells you all of it, and asks whether to change anything:
 
@@ -608,9 +609,9 @@ Skyreach runs `codex app-server` of the newest Codex CLI on your PC and works wi
 1. Sign in to Codex. If needed, choose **Settings → Chat → Reconnect**.
 2. Type a prompt or hold a talk shortcut. Check **Settings → Recording** to choose how speech is sent.
    Typed prompts take no pictures.
-3. The button at the top left of the overlay sets the model and thinking level of Skyreach's own chat. **Settings → Chat → Model for Skyreach’s own chat** changes the
-   same choice, which Skyreach keeps. It is separate from the models for tasks in other chats and does not change Codex's settings.
-   It applies to your next message, in new and open chats. A reply that is running keeps its model, also for what you add to it.
+3. The button at the top left of the overlay sets the model and thinking level of the agent that runs the main chat. **Settings → Chat → Agents and their models** changes the
+   same choice, which Skyreach keeps. It also counts for tasks that you give to Codex, and does not change Codex's settings.
+   It applies to your next message and task, in new and open chats. A reply that is running keeps its model, also for what you add to it.
    **Flagship**, **Balanced** and **Economy** follow the list that Codex gives for each message. A model you pick yourself stays.
    With **Default**, an open chat stays on its model, and Codex's settings decide for new ones. If you never chose a model here, a new chat
    goes on with the model of the chat before it. If Codex does not offer the choice, Skyreach sends nothing and says why. A chat that another app
@@ -642,7 +643,7 @@ The queue API is experimental in the Codex CLI, so a Codex update may change it.
 ### Use Claude Code
 
 1. Install the command line version of Claude Code and sign in with `claude auth login`.
-2. Choose **Claude Code** with the button at the top left of the overlay, or under **Settings → Chat → Agent for Skyreach's own chat**. The change needs no restart. While a message or a
+2. Choose **Claude Code** with the button at the top left of the overlay, or in the popup of the ring in the overlay header, or under **Settings → Chat**. The change needs no restart. While a message or a
    reply is under way, Skyreach keeps the agent and says so. You can switch back at any time.
 
 [The conversation goes on](#one-conversation) with the other agent. Each one has its own earlier chats and model. Your [instructions and notes](#instructions-and-memory), the shortcuts and the
@@ -658,7 +659,7 @@ and work in your other chats. A message sent by voice joins a running reply, and
   (**Settings → Recording**). Free mic stays off without one.
 - **Reading aloud.** Codex Read Aloud only reads replies from Codex. If you chose it, a Windows voice reads instead. You can choose
   another local voice. Your choice for Codex comes back with Codex, unless you pick another voice.
-- **Model.** The button in the overlay and **Settings → Chat** change the same choice, apart from the one for Codex and the ones for tasks (**Settings → Other chats**). With
+- **Model.** The button in the overlay and **Settings → Chat** change the same choice, which also counts for tasks in Claude Code and is apart from the one for Codex. With
   **Default**, Claude Code's own settings decide.
 - **Chats that are open elsewhere.** If a chat is also open in a terminal, Skyreach continues in a copy with the same history. If it is
   still replying there, wait for it to finish.
@@ -669,7 +670,7 @@ and work in your other chats. A message sent by voice joins a running reply, and
 ### Use Antigravity
 
 1. Install the Antigravity CLI (`agy`) and sign in with `agy login`. Skyreach was tested with version 1.6.3.
-2. Choose **Antigravity** under **Settings → Chat → Agent for Skyreach's own chat**. As with Claude Code, this needs no restart, waits for a
+2. Choose **Antigravity** with the button at the top left of the overlay or under **Settings → Chat**. As with Claude Code, this needs no restart, waits for a
    reply that is under way, and leaves the chat and model of the other agents alone.
 
 Antigravity gets the same Skyreach tools as Codex: short spoken phrases and progress, automatic screenshots, PC control, watching a window

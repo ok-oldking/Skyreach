@@ -604,18 +604,6 @@
                  ZIndex="1" Cursor="Hand"
                  PetPath="{Binding PetPath}" State="{Binding PetState}"
                  IdleMode="{Binding PetIdleMode}" IdleSeconds="{Binding PetIdleSeconds}" />
-    <!-- Shows that a window is being shared while only the pet is visible. -->
-    <Ellipse x:Name="WatchingDot" Width="12" Height="12" Fill="{StaticResource SuccessBrush}" Stroke="{StaticResource InkBrush}" StrokeThickness="2"
-             HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,6,0" ZIndex="2" IsHitTestVisible="False"
-             IsVisible="{Binding Watching}" />
-    <!-- The microphone is open, or waits to open again. -->
-    <Ellipse x:Name="FreeMicDot" Width="12" Height="12" Fill="{StaticResource AccentBrush}" Stroke="{StaticResource InkBrush}" StrokeThickness="2"
-             HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,20,0" ZIndex="2" IsHitTestVisible="False"
-             IsVisible="{Binding FreeMicOn}" />
-    <!-- A task waits for the user. -->
-    <Ellipse x:Name="TaskDot" Width="12" Height="12" Fill="{StaticResource WarningBrush}" Stroke="{StaticResource InkBrush}" StrokeThickness="2"
-             HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,34,0" ZIndex="2" IsHitTestVisible="False"
-             IsVisible="{Binding TaskNeedsUser}" />
 
     <Border x:Name="Panel" Classes.codex="{Binding IsCodex}" Classes.fit="{Binding FitsText}" Grid.Column="1" Margin="0,8,0,0" IsVisible="{Binding IsContentVisible}">
       <Grid x:Name="PanelContent" RowDefinitions="Auto,Auto,Auto,Auto" ClipToBounds="True">
@@ -636,7 +624,8 @@
             </Button>
             <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
               <!-- The ring is about the agent of the chat, and its tip about the conversation and all agents. -->
-              <c:UsageRing x:Name="ChatUsageRing" Agent="{Binding ChatUsage}" All="{Binding UsageAgents}" Facts="{Binding ChatFacts}" Looking="{Binding LookAtUsageCommand}" IsVisible="{Binding ShowChatUsage}" />
+              <c:UsageRing x:Name="ChatUsageRing" Agent="{Binding ChatUsage}" All="{Binding UsageAgents}" Facts="{Binding ChatFacts}" Looking="{Binding LookAtUsageCommand}"
+                            TakeOver="{Binding TakeOverCommand}" Problem="{Binding TakeOverError}" IsVisible="{Binding ShowChatUsage}" />
               <ToggleButton x:Name="PinButton" Classes="icon" IsChecked="{Binding KeepExpanded, Mode=TwoWay}"
                             ToolTip.Tip="{l:Tr 'Keep expanded'}">
                 <PathIcon Data="{StaticResource IconPin}" />

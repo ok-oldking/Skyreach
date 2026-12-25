@@ -110,11 +110,11 @@ public sealed partial class OverlayViewModel
     internal static UsageFacts Facts(ChatStats stats)
     {
         string Number(TokenUse use) => (use.AtLeast ? "≥" : "") + Short(use.Total);
-        List<UsageFact> items = [new(T("Total tokens"), stats.Tokens is { } all ? Number(all) : "–", stats.Tokens is { } priced ? Cost(priced, ended: true) : "")];
-        if (stats.Tasks is { } tasks) items.Add(new(T("Of which tasks"), Number(tasks), Cost(tasks, ended: true)));
+        List<UsageFact> items = [new(T("Total tokens"), stats.Tokens is { } all ? Number(all) : "–", stats.Tokens is { } priced ? Cost(priced) : "")];
+        if (stats.Tasks is { } tasks) items.Add(new(T("Of which tasks"), Number(tasks), Cost(tasks)));
         items.Add(new(T("Active time"), (stats.Missing ? "≥" : "") + Duration(stats.Active)));
         // Without a part of the tokens and of the time, the rate is only close.
-        items.Add(new(T("Tokens per hour"), stats.PerHour is { } rate ? (stats.Tokens!.AtLeast ? "≈" : "") + Short(rate) : "–"));
+        items.Add(new(T("Tokens per hour"), stats.PerHour is { } rate ? (stats.Tokens!.AtLeast ? "≈" : "") + Short(rate) : "–", stats.CostPerHour is { } cost ? Dollars(cost) : ""));
         var note = T("Active time is speaking, replies and running tasks, with breaks of up to {0} minutes.", (int)ActiveTime.Bridge.TotalMinutes);
         if (stats.Tokens is { } use) note = Parts(use) + "\n" + CostNote(use) + "\n" + note;
         if (stats.Missing) note += "\n" + T("Some tasks are from before Skyreach kept their count.");
@@ -134,7 +134,7 @@ public sealed partial class OverlayViewModel
         var (number, tip) = use == null ? (TaskItem.NoTokens, unknown) : Tokens(use, ended);
         // While it runs, the model of a call may not be known yet.
         if (use != null && (ended || use.Cost != null)) tip += "\n" + CostNote(use);
-        return new(T("This task"), [new(T("Tokens used"), number, use == null ? "" : Cost(use, ended))], tip);
+        return new(T("This task"), [new(T("Tokens used"), number, use == null ? "" : Cost(use))], tip);
     }
 
     /// <summary>For the snapshots.</summary>

@@ -153,6 +153,7 @@ public partial class OverlayWindow : Window
             BuildModelMenu();
             _vm.RefreshModelOptions();
         };
+        Deactivated += (_, _) => ChatUsageRing.Close();
         PositionChanged += (_, _) => { FollowPosition(); _geometryTimer.Start(); };
         // A screen was removed, or has another size or scaling.
         Screens.Changed += (_, _) => Dispatcher.UIThread.Post(Place);
@@ -322,7 +323,7 @@ public partial class OverlayWindow : Window
     private void TryAutoHide()
     {
         if (!_vm.AutoHide || !IsVisible) return;
-        if (!_vm.CanAutoHide || IsPointerOver || IsActive || ImageViewerWindow.IsOpen) { ScheduleAutoHide(3_000); return; }
+        if (!_vm.CanAutoHide || IsPointerOver || ChatUsageRing.IsOpen || IsActive || ImageViewerWindow.IsOpen) { ScheduleAutoHide(3_000); return; }
         Hide();
     }
 
@@ -431,14 +432,15 @@ public partial class OverlayWindow : Window
         return new PixelRect(rect.X - d, rect.Y - d, rect.Width + 2 * d, rect.Height + 2 * d);
     }
 
-    /// <summary>Keep the full view while pinned, while a menu is open, or while a message is being written.</summary>
+    /// <summary>Keep the full view while pinned, while a menu or the usage popup is open, or while a message is being written.</summary>
     internal bool KeepFullView() =>
-        _vm.KeepExpanded || ModelMenu.IsOpen || ImageViewerWindow.IsOpen
+        _vm.KeepExpanded || ModelMenu.IsOpen || ChatUsageRing.IsOpen || ImageViewerWindow.IsOpen
         || _vm.HasRecording || _vm.HasAttachments || _vm.ComposerText.Trim().Length > 0;
 
     private void SetView(bool expanded, bool content)
     {
         content |= expanded;
+        if (!expanded) ChatUsageRing.Close();
         if (expanded == _vm.IsExpanded && content == _vm.IsContentVisible) return;
         // With only the pet showing, narrow the window to it so the empty space beside it
         // does not take the clicks meant for what is underneath.
@@ -895,13 +897,6 @@ public partial class OverlayWindow : Window
         Grid.SetColumn(Pet, right ? 1 : 0);
         Pet.VerticalAlignment = top ? Avalonia.Layout.VerticalAlignment.Top : Avalonia.Layout.VerticalAlignment.Bottom;
         Pet.Margin = right ? new Thickness(-14, 0, 0, -6) : new Thickness(0, 0, -14, -6);
-        foreach (var (dot, margin) in new[] { (WatchingDot, 6), (FreeMicDot, 20), (TaskDot, 34) })
-        {
-            Grid.SetColumn(dot, right ? 1 : 0);
-            // At the same place on the pet.
-            dot.VerticalAlignment = Pet.VerticalAlignment;
-            dot.Margin = new Thickness(0, top ? Pet.Height - 6 - dot.Height : 0, margin + (right ? 14 : 0), 0);
-        }
         foreach (var part in new Control[] { Panel, TopGrip, CornerGrip, ResizeGrip }) Grid.SetColumn(part, right ? 0 : 1);
         Panel.Classes.Set("petOnRight", right);
         CornerGrip.HorizontalAlignment = ResizeGrip.HorizontalAlignment = outer;

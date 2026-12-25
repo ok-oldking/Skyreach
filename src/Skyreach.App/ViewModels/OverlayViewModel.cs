@@ -88,6 +88,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         ModelLabel = T("Model");
         WireChat(host.Chat);
         WireAgentTasks();
+        ShowMainAgent();
         host.ChatIsBusy = () => ChatIsBusy;
         host.ChatChanging += OnChatChanging;
         host.ChatToOpen = ChatToOpen;

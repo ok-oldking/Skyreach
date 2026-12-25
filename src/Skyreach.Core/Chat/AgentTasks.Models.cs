@@ -3,7 +3,7 @@ using Skyreach.Core.Diagnostics;
 
 namespace Skyreach.Core.Chat;
 
-/// <summary>The model and thinking level that the user chose for the tasks in each app.</summary>
+/// <summary>The model and thinking level that the user chose for each app, as tasks use them.</summary>
 public sealed partial class AgentTasks
 {
     private sealed class ModelList
@@ -25,6 +25,7 @@ public sealed partial class AgentTasks
 
     /// <summary>Applies to the next task, also to one that already waits for another one.</summary>
     public void Choose(string app, ModelChoice choice) => _choices[app] = choice;
+    internal ModelChoice Choice(string app) => _choices.GetValueOrDefault(app) ?? new();
 
     public async Task<AgentModels> ModelsAsync(string app, bool refresh, CancellationToken token)
     {
@@ -61,7 +62,7 @@ public sealed partial class AgentTasks
         catch (Exception error) when (error is AgentError or ClaudeError or CodexAppServerException or IOException or System.ComponentModel.Win32Exception)
         {
             throw new AgentError($"Skyreach could not check the model chosen for {AppName(task.App)}. {(error is AgentError or ClaudeError or CodexAppServerException ? error.Message : "")} " +
-                "Nothing was sent. The user can choose Default in Skyreach's settings under Chat to send tasks without a choice.");
+                "Nothing was sent. The user can choose Default in Skyreach's settings under Chat to go on without a choice.");
         }
         task.Run = models.Resolve(choice, AppName(task.App));
         // A level without a model has to fit the one that the chat has.
@@ -102,7 +103,7 @@ public sealed partial class AgentTasks
         (task.Run, task.ModelNote) = (null, "");
         // The user chose nothing here as long as it is what Skyreach starts with.
         if (_choices.GetValueOrDefault(SideChats) != DefaultSideModel)
-            task.ModelNote = "The model or thinking level that the user chose for side chats does not work in Codex now, so this one used what Codex is set to. The user can change it in Skyreach's settings under Other chats.";
+            task.ModelNote = "The model or thinking level that the user chose for side chats does not work in Codex now, so this one used what Codex is set to. The user can change it in Skyreach's settings under Chat.";
     }
 
     public static readonly ModelChoice DefaultSideModel = new(AgentModels.OfTier(AgentModels.Economy));

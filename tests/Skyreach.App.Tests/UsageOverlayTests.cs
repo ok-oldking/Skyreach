@@ -275,7 +275,7 @@ public partial class CompanionOverlayTests
             Assert.Contains("Claude Code", words);
             Assert.Contains("This task", words);
             Assert.Contains("≥2.4M", words);
-            Assert.Contains("≥$2.54", words);
+            Assert.Contains("$2.54", words);
             // Only the agent of the task.
             Assert.DoesNotContain("Codex", words);
             Assert.Contains(words, w => w.Contains("240k new input · 2.1M from cache · 31k output"));
@@ -299,24 +299,30 @@ public partial class CompanionOverlayTests
     });
 
     [Theory]
-    [InlineData(0.42, false, false, "~$0.42")]
-    [InlineData(1.254, false, false, "~$1.25")]
-    [InlineData(1.254, true, false, "≥$1.25")]
-    [InlineData(1.254, false, true, "≥$1.25")]
-    [InlineData(0.001, false, false, "<$0.01")]
-    [InlineData(0.001, true, false, "≥$0.00")]
-    [InlineData(1234.5, false, false, "~$1,235")]
+    [InlineData(0.42, false, false, "$0.42")]
+    [InlineData(1.254, false, false, "$1.25")]
+    [InlineData(1.254, true, false, "$1.25")]
+    [InlineData(1.254, false, true, "$1.25")]
+    [InlineData(0.001, false, false, "$0.01")]
+    [InlineData(0.001, true, true, "$0.01")]
+    [InlineData(1234.5, false, false, "$1,235")]
     [InlineData(null, false, false, "")]
     public void ACostIsShort(double? cost, bool atLeast, bool partly, string text) =>
-        Assert.Equal(text, OverlayViewModel.Cost(new(1, 0, 0, atLeast) { Cost = (decimal?)cost, CostAtLeast = partly }, ended: true));
+        Assert.Equal(text, OverlayViewModel.Cost(new(1, 0, 0, atLeast) { Cost = (decimal?)cost, CostAtLeast = partly }));
+
+    private static (string, string) Hour(TokenUse use, double minutes) => OverlayViewModel.Facts(new(use, null, TimeSpan.FromMinutes(minutes), false)).Items[^1] is var last ? (last.Value, last.Cost) : default;
 
     [Fact]
     public Task TheCostIsBesideTheTokens() => Run((_, vm, _) =>
     {
         var facts = OverlayViewModel.Facts(new(new(900_000, 100_000, 0) { Cost = 3.5m }, new(1_000, 0, 0) { Cost = 0.25m }, TimeSpan.FromHours(1), false));
-        Assert.Equal([("1.0M", "~$3.50"), ("1k", "~$0.25"), ("1 h 0 min", ""), ("1.0M", "")], facts.Items.Select(i => (i.Value, i.Cost)));
-        Assert.Contains("Total tokens: 1.0M ~$3.50\n", facts.Text);
+        Assert.Equal([("1.0M", "$3.50"), ("1k", "$0.25"), ("1 h 0 min", ""), ("1.0M", "$3.50")], facts.Items.Select(i => (i.Value, i.Cost)));
+        Assert.Contains("Total tokens: 1.0M $3.50\n", facts.Text);
         Assert.Contains("Estimated at API prices, not what your subscription charges.\n", facts.Note);
+        // The price of an hour has the same time as the tokens of an hour, and there is none without a price or a rate.
+        Assert.Equal(("500k", "$1.75"), Hour(new(900_000, 100_000, 0) { Cost = 3.5m }, 120));
+        Assert.Equal(("1.0M", ""), Hour(new(900_000, 100_000, 0), 60));
+        Assert.Equal(("–", ""), Hour(new(900_000, 100_000, 0) { Cost = 3.5m }, 0.5));
         Assert.Contains("A part has no known price.", OverlayViewModel.Facts(new(new(9, 1, 0) { Cost = 3, CostAtLeast = true }, null, default, false)).Note);
         Assert.Contains("Cost unknown", OverlayViewModel.Facts(new(new(9, 1, 0), null, default, false)).Note);
         vm.ShowTaskList([
@@ -324,9 +330,9 @@ public partial class CompanionOverlayTests
             Task_("b", AgentTaskStage.Working) with { Tokens = new(21_000, 160_000, 3_400) },
             Task_("c", AgentTaskStage.Completed, ended: true) with { Tokens = new(21_000, 160_000, 3_400) }
         ], Now);
-        Assert.Equal(["184k · ~$0.42", "184k", "184k"], vm.Tasks.Select(t => t.Tokens));
-        Assert.EndsWith(" · 184k · ~$0.42", vm.Tasks[0].FullState);
-        Assert.Equal(["~$0.42", "", ""], vm.Tasks.Select(t => t.Facts!.Items.Single().Cost));
+        Assert.Equal(["184k · $0.42", "184k", "184k"], vm.Tasks.Select(t => t.Tokens));
+        Assert.EndsWith(" · 184k · $0.42", vm.Tasks[0].FullState);
+        Assert.Equal(["$0.42", "", ""], vm.Tasks.Select(t => t.Facts!.Items.Single().Cost));
         // While it runs, the model may only be known at the end.
         Assert.Equal([false, false, true], vm.Tasks.Select(t => t.Facts!.Note.Contains("Cost unknown")));
         vm.ShowTaskList([], Now);
@@ -361,13 +367,16 @@ public partial class CompanionOverlayTests
                 await Drawn();
                 var ring = window.FindControl<UsageRing>("ChatUsageRing")!.GetVisualDescendants().OfType<Border>().First(b => b.Classes.Contains("usage"));
                 window.MouseMove(ring.TranslatePoint(new Point(15, 15), window)!.Value);
-                for (var until = DateTime.UtcNow.AddSeconds(5); !ToolTip.GetIsOpen(ring) || vm.UsageAgents[2].Rows.Count == 0 || vm.UsageAgents[1].Note.Length == 0 || vm.UsageAgents.Any(a => a.IsReading); await Task.Delay(20))
+                var header = window.FindControl<UsageRing>("ChatUsageRing")!;
+                for (var until = DateTime.UtcNow.AddSeconds(5); !header.IsOpen || vm.UsageAgents[2].Rows.Count == 0 || vm.UsageAgents[1].Note.Length == 0 || vm.UsageAgents.Any(a => a.IsReading); await Task.Delay(20))
                 { Dispatcher.UIThread.RunJobs(); Assert.True(DateTime.UtcNow < until); }
                 await Drawn();
-                var tip = (ToolTip)ToolTip.GetTip(ring)!;
+                var tip = header.Body;
                 var texts = tip.GetVisualDescendants().OfType<TextBlock>().Where(t => t.IsEffectivelyVisible && !string.IsNullOrEmpty(t.Text)).ToList();
                 double Top(string text) => texts.First(t => t.Text == text).TranslatePoint(default, tip)!.Value.Y;
-                Assert.True(Top("~$17.21") < Top("Codex") && Top("Codex") < Top("Claude Code") && Top("Claude Code") < Top("Antigravity"));
+                var main = Skyreach.Core.Localization.Localizer.T("{0} (main chat)", "Codex");
+                Assert.Equal(language == "zh" ? "Codex（主会话）" : "Codex (main chat)", main);
+                Assert.True(Top("$17.21") < Top(main) && Top(main) < Top("Claude Code") && Top("Claude Code") < Top("Antigravity"));
                 // The reason of one without limits is on the line of its name.
                 Assert.Equal(Top("Claude Code"), Top(Skyreach.Core.Localization.Localizer.T(UsageLimits.NotInstalled)), 4.0);
                 var bars = tip.GetVisualDescendants().OfType<UsageMeter>().Where(m => m.IsBar).ToList();
@@ -378,7 +387,7 @@ public partial class CompanionOverlayTests
                 Assert.All(texts, t => Assert.DoesNotContain(t.TextLayout.TextLines, l => l.HasCollapsed));
                 Assert.InRange(tip.Bounds.Height, 200, 520);
                 window.MouseMove(new Point(1, 1));
-                ToolTip.SetIsOpen(ring, false);
+                header.Close();
             }
             Assert.Equal(["antigravity", "codex"], asked.Order());
         }
@@ -387,6 +396,88 @@ public partial class CompanionOverlayTests
             Skyreach.Core.Localization.Localizer.Instance.SetLanguage("en");
             vm.ShowMadeUpFacts(null);
             window.Close();
+        }
+    });
+
+    [Fact]
+    public Task AnotherAgentTakesOverFromThePopupOfTheHeader() => Run(async (host, vm, _) =>
+    {
+        AddTheme();
+        host.Limits = new(new[] { "codex", "claude", "antigravity" }.ToDictionary(a => a, _ => (Func<CancellationToken, Task<IReadOnlyList<UsageLimit>>>)(_ => Task.FromResult<IReadOnlyList<UsageLimit>>([]))));
+        var window = new OverlayWindow(host, vm) { KeepPosition = true };
+        try
+        {
+            window.Show();
+            vm.IsExpanded = true;
+            await Drawn();
+            var header = window.FindControl<UsageRing>("ChatUsageRing")!;
+            var ring = header.GetVisualDescendants().OfType<Border>().First(b => b.Classes.Contains("usage"));
+            Button[] Buttons() => header.Body.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible).ToArray();
+            string[] Offered() => Buttons().Select(b => ((UsageAgent)b.DataContext!).Name).ToArray();
+            string[] Titles() => vm.UsageAgents.Select(a => a.Title).ToArray();
+
+            // The mouse opens it, and it closes some time after the mouse has left.
+            window.MouseMove(ring.TranslatePoint(new Point(15, 15), window)!.Value);
+            await Until(() => header.IsOpen);
+            Assert.True(window.KeepFullView());
+            Assert.Null(ToolTip.GetTip(ring));
+            await Drawn();
+            Assert.Equal(["Claude Code", "Antigravity"], Offered());
+            Assert.Equal(["Codex (main chat)", "Claude Code", "Antigravity"], Titles());
+            window.MouseMove(new Point(1, 1));
+            Assert.True(header.IsOpen);
+            // On its way into the popup, which is a window of its own on a real screen.
+            var root = TopLevel.GetTopLevel(header.Body)!;
+            var button = Buttons()[0];
+            var at = button.TranslatePoint(new Point(10, 10), root)!.Value;
+            root.MouseMove(at);
+            for (var i = 0; i < 35; i++, await Task.Delay(20)) Dispatcher.UIThread.RunJobs();
+            Assert.True(header.IsOpen);
+
+            // A reply is under way: nothing changes, and the popup says why.
+            vm.IsReplyPending = true;
+            root.MouseDown(at, MouseButton.Left);
+            root.MouseUp(at, MouseButton.Left);
+            Assert.Equal("codex", host.Provider.App);
+            Assert.StartsWith("Wait until the reply", vm.TakeOverError);
+            await Drawn();
+            Assert.Contains(header.Body.GetVisualDescendants().OfType<TextBlock>(), t => t.IsEffectivelyVisible && t.Text == vm.TakeOverError);
+            vm.IsReplyPending = false;
+
+            await Drawn();
+            at = Buttons()[0].TranslatePoint(new Point(10, 10), root)!.Value;
+            root.MouseDown(at, MouseButton.Left);
+            root.MouseUp(at, MouseButton.Left);
+            Assert.Equal(("claude", ""), (host.Provider.App, vm.TakeOverError));
+            await Drawn();
+            Assert.True(header.IsOpen);
+            Assert.Equal(["Codex", "Claude Code (main chat)", "Antigravity"], Titles());
+            Assert.Equal(["Codex", "Antigravity"], Offered());
+            root.MouseMove(new Point(-50, -50));
+            window.MouseMove(new Point(1, 1));
+            await Until(() => !header.IsOpen);
+
+            // With the keyboard: Enter opens it on the first button, Enter there switches, and Esc goes back to the ring.
+            await Drawn();
+            Assert.True(ring.Focus(NavigationMethod.Tab));
+            window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+            window.KeyRelease(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+            await Until(() => header.IsOpen && Buttons().FirstOrDefault()?.IsFocused == true);
+            root = TopLevel.GetTopLevel(header.Body)!;
+            root.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+            root.KeyRelease(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+            Assert.Equal("codex", host.Provider.App);
+            await Until(() => Buttons().FirstOrDefault()?.IsFocused == true && Offered()[0] == "Claude Code");
+            Assert.True(header.IsOpen);
+            root.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+            Assert.False(header.IsOpen);
+            Assert.True(ring.IsFocused);
+        }
+        finally { window.Close(); }
+
+        static async Task Until(Func<bool> done)
+        {
+            for (var until = DateTime.UtcNow.AddSeconds(5); !done(); await Task.Delay(20)) { Dispatcher.UIThread.RunJobs(); Assert.True(DateTime.UtcNow < until); }
         }
     });
 

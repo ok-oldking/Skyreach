@@ -20,7 +20,7 @@ public sealed partial class TaskItem(string id) : ObservableObject
     [ObservableProperty] private string _place = "";
     /// <summary>The state, how long it takes, and the app and project.</summary>
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(FullState))] private string _state = "";
-    /// <summary>What it has used, such as "184k · ~$0.42". <see cref="NoTokens"/> when its agent did not tell, and empty while nothing can be said.</summary>
+    /// <summary>What it has used, such as "184k · $0.42". <see cref="NoTokens"/> when its agent did not tell, and empty while nothing can be said.</summary>
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(FullState))] private string _tokens = "";
     /// <summary>The same for the tip of the ring. The entry itself does not show the number.</summary>
     [ObservableProperty] private UsageFacts? _facts;
@@ -274,17 +274,13 @@ public sealed partial class OverlayViewModel
         item.StopLabel = task.Followed ? T("Stop following") : task.Stage is AgentTaskStage.Draft or AgentTaskStage.PendingDispatch or AgentTaskStage.WaitsForTask or AgentTaskStage.WaitsForReset ? T("Cancel") : T("Stop");
     }
 
-    /// <summary>In one text, such as "184k · ~$0.42".</summary>
-    private static string TokensAndCost(TokenUse use, bool ended) => Tokens(use, ended).Text + (Cost(use, ended) is { Length: > 0 } cost ? " · " + cost : "");
+    /// <summary>In one text, such as "184k · $0.42".</summary>
+    private static string TokensAndCost(TokenUse use, bool ended) => Tokens(use, ended).Text + (Cost(use) is { Length: > 0 } cost ? " · " + cost : "");
 
-    /// <summary>What the tokens would cost at API prices, or "" when no price is known. "≥" when a part is missing.</summary>
-    internal static string Cost(TokenUse use, bool ended)
-    {
-        if (use.Cost is not { } cost) return "";
-        var more = use.CostAtLeast || ended && use.AtLeast;
-        if (cost < 0.005m && !more) return "<$0.01";
-        return (more ? "≥$" : "~$") + cost.ToString(cost < 99.995m ? "0.00" : "#,0", CultureInfo.InvariantCulture);
-    }
+    /// <summary>What the tokens would cost at API prices, or "" when no price is known. The note beside it says that it is an estimate, and whether a part has no price.</summary>
+    internal static string Cost(TokenUse use) => use.Cost is { } cost ? Dollars(cost) : "";
+
+    private static string Dollars(decimal cost) => "$" + Math.Max(cost, 0.01m).ToString(cost < 99.995m ? "0.00" : "#,0", CultureInfo.InvariantCulture);
 
     /// <summary>The number and its tip.</summary>
     internal static (string Text, string Tip) Tokens(TokenUse use, bool ended)
