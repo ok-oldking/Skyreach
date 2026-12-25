@@ -56,7 +56,7 @@ public sealed class SpeechTurns
     private static readonly int ConfirmedFrames = Frames(0.4);
     private static readonly int ShortestFrames = Frames(0.25);
     // Long enough to think in the middle of a question. Someone who has talked for a while thinks longer.
-    private const double ShortPause = 1.5, LongPause = 3;
+    private const double ShortPause = 2, LongPause = 3;
     private const double PauseGrowsFrom = 5, PauseGrowsUntil = 25;
     // A cough must not keep Skyreach's voice low for that long.
     private static readonly int NoiseEndFrames = Frames(0.8);

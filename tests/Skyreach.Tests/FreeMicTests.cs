@@ -82,16 +82,16 @@ public class FreeMicTests
     {
         using var test = new Session(new Device());
         await test.StartAsync();
-        test.Play(2, false);
+        test.Play(2.2, false);
         test.Play(0.08, true);
-        test.Play(2, false);
+        test.Play(2.2, false);
         for (var id = 1; id <= 2; id++)
         {
             test.Play(1.5, true);
             // A pause to think does not end the sentence.
             test.Play(1.2, false);
             test.Play(0.5, true);
-            test.Play(2, false);
+            test.Play(2.2, false);
             await test.ExpectAsync($"possible {id}", $"confirmed {id}", $"ended {id}", $"accepted {id}");
             Assert.NotNull(test.Last!.OggOpus);
             Assert.Equal("", test.Last.Text);
@@ -105,10 +105,10 @@ public class FreeMicTests
         using var test = new Session(new Device());
         await test.StartAsync();
         test.Play(0.2, true);
-        test.Play(2, false);
+        test.Play(2.2, false);
         await test.ExpectAsync("possible 1", "rejected 1");
         test.Play(0.3, true);
-        test.Play(2, false);
+        test.Play(2.2, false);
         await test.ExpectAsync("possible 2", "ended 2", "accepted 2");
     }
 
@@ -122,15 +122,15 @@ public class FreeMicTests
         await test.StartAsync();
         // About -21 dB, which the detector takes for speech.
         test.Play(2, true, 0.12f);
-        test.Play(2, false);
+        test.Play(2.2, false);
         // A loud click must not let quiet speech through.
         test.Play(0.05, true);
         test.Play(2, true, 0.12f);
-        test.Play(2, false);
+        test.Play(2.2, false);
         // About -13 dB. The quieter end of the sentence still belongs to it.
         test.Play(1, true);
         test.Play(2, true, 0.12f);
-        test.Play(2, false);
+        test.Play(2.2, false);
         await test.ExpectAsync("possible 1", "confirmed 1", "ended 1", "accepted 1");
         test.ExpectNothing();
 
@@ -164,7 +164,7 @@ public class FreeMicTests
         {
             await test.StartAsync(model: "m");
             test.Play(1, true);
-            test.Play(2, false);
+            test.Play(2.2, false);
             await test.ExpectAsync("possible 1", "confirmed 1", "ended 1", "accepted 1");
             Assert.Equal("Where is the exit?", test.Last!.Text);
             Assert.Null(test.Last.OggOpus);
@@ -175,7 +175,7 @@ public class FreeMicTests
             test.Mic.OwnSpeech = () => "The exit is behind the waterfall on the left side.";
             test.Transcript = "is behind the waterfall on the left";
             test.Play(1, true);
-            test.Play(2, false);
+            test.Play(2.2, false);
             await test.ExpectAsync("possible 1", "confirmed 1", "ended 1", "rejected 1 Skyreach's own voice");
         }
     }
@@ -222,17 +222,17 @@ public class FreeMicTests
     }
 
     [Theory]
-    [InlineData(0.5, 1.5)]
-    [InlineData(5, 1.5)]
-    [InlineData(10, 1.875)]
-    [InlineData(15, 2.25)]
+    [InlineData(0.5, 2)]
+    [InlineData(5, 2)]
+    [InlineData(10, 2.25)]
+    [InlineData(15, 2.5)]
     [InlineData(25, 3)]
     [InlineData(55, 3)]
     public void ThePauseGrowsWithTheSpeechUpToALimit(double speech, double pause) => Assert.Equal(pause, SpeechTurns.PauseAfter(speech), 3);
 
     [Theory]
-    [InlineData(1, 1.3, 1.7)]
-    [InlineData(15, 2.0, 2.5)]
+    [InlineData(1, 1.8, 2.2)]
+    [InlineData(15, 2.3, 2.8)]
     [InlineData(30, 2.7, 3.3)]
     public async Task ALongerTurnAllowsLongerPausesToThink(double speech, double thinking, double end)
     {
@@ -247,7 +247,7 @@ public class FreeMicTests
         await test.ExpectAsync("ended 1", "accepted 1");
         // Long speech does not make Skyreach slower for the next short turn, and noise still ends early.
         test.Play(1, true);
-        test.Play(1.7, false);
+        test.Play(2.2, false);
         await test.ExpectAsync("possible 2", "confirmed 2", "ended 2", "accepted 2");
         test.Play(0.2, true);
         test.Play(0.9, false);
@@ -278,7 +278,7 @@ public class FreeMicTests
         // It could be what Skyreach just said, so the user decides.
         test.Mic.OwnSpeech = () => "The exit is behind the waterfall.";
         test.Play(1, true);
-        test.Play(2, false);
+        test.Play(2.2, false);
         await test.ExpectAsync("possible 2", "confirmed 2", "ended 2", "accepted 2 unchecked");
         Assert.NotNull(test.Last!.OggOpus);
     }
@@ -289,7 +289,7 @@ public class FreeMicTests
         using var test = new Session(new Device()) { Failure = new System.Runtime.InteropServices.SEHException() };
         await test.StartAsync(model: "m");
         test.Play(1, true);
-        test.Play(2, false);
+        test.Play(2.2, false);
         await test.ExpectAsync("possible 1", "confirmed 1", "ended 1", "rejected 1 speech recognition failed");
         Assert.Null(test.Last);
     }
@@ -304,7 +304,7 @@ public class FreeMicTests
         test.Failure = new InvalidOperationException();
         await test.StartAsync(check: "m");
         test.Play(1, true);
-        test.Play(2, false);
+        test.Play(2.2, false);
         await test.ExpectAsync("possible 1", "confirmed 1", "ended 1");
         Assert.True(entered.Wait(5000));
         test.Mic.Stop();
@@ -324,7 +324,7 @@ public class FreeMicTests
         test.Mic.Stop();
         for (var i = 0; i < 100 && !test.Device.Disposed; i++) await Task.Delay(20);
         Assert.True(test.Device.Disposed);
-        test.Play(2, false);
+        test.Play(2.2, false);
         await Task.Delay(100);
         test.ExpectNothing();
     }

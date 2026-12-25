@@ -22,7 +22,7 @@ Built, with these differences from the plan below:
   against Skyreach's own words remains.
 - After 180 seconds of speech Free Mic turns off and keeps the recording as a draft.
 - The buffer before speech is 500 ms, because the detector reacts late.
-- A message ends after 1.5 s of silence instead of 800 ms, so a pause to think does
+- A message ends after 2 s of silence instead of 800 ms, so a pause to think does
   not cut it.
 - An accepted utterance joins the running task with `turn/steer` instead of
   interrupting it. If that is not possible, it is sent after the reply.

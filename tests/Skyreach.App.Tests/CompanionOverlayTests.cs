@@ -101,7 +101,7 @@ public partial class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) 
             return this;
         }
         public void Speak(double seconds) => Samples!(Enumerable.Range(0, (int)(seconds * 16_000)).Select(i => 0.25f * MathF.Sin(0.15f * i)).ToArray());
-        public void Pause(double seconds = 2) => Samples!(new float[(int)(seconds * 16_000)]);
+        public void Pause(double seconds = 2.2) => Samples!(new float[(int)(seconds * 16_000)]);
         public string DeviceName => "Synthetic";
         public float Peak => 0.25f;
         /// <summary>How loud a recording is now.</summary>

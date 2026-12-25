@@ -166,7 +166,7 @@ Skyreach leaves browser profiles untouched.
 
 ### Free mic
 
-Just speak: there is no key to hold. Each time you pause for about a second and a half, Skyreach sends what you said.
+Just speak: there is no key to hold. Each time you pause for about two seconds, Skyreach sends what you said.
 After more than 5 seconds of speech the pause may be longer, up to 3 seconds after 25 seconds. Messages take along
 [what you pasted](#paste-pictures-files-and-text), but no picture of the screen; see [Automatic screenshots](#automatic-screenshots). Free mic is on by
 default. Press **Right Ctrl**, or click the **sound wave** beside the microphone button, to turn it off or on.
