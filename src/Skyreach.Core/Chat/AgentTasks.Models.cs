@@ -87,6 +87,15 @@ public sealed partial class AgentTasks
         catch (Exception error) when (error is AgentError or CodexAppServerException or IOException or System.ComponentModel.Win32Exception) { SideWithoutChoice(task, error); }
     }
 
+    /// <summary>The turn ended before it began, because the account cannot use the chosen model.</summary>
+    private bool ModelRefused(AgentTask task, RelayResult result)
+    {
+        if (task.Run is not { Id.Length: > 0 } run || result is not { Sent: true, Unsure: false, Answer: "", Error: { } error } || !string.IsNullOrEmpty(task.Relay?.Written)) return false;
+        lock (_gate) if (task.Added.Any(a => a.State != Delivery.NotSent)) return false;
+        return error.Contains(run.Id, StringComparison.OrdinalIgnoreCase) && error.Contains("model", StringComparison.OrdinalIgnoreCase)
+            && new[] { "not supported", "not exist", "not available", "not found", "not have access" }.Any(t => error.Contains(t, StringComparison.OrdinalIgnoreCase));
+    }
+
     private void SideWithoutChoice(AgentTask task, Exception error)
     {
         Log.Warning($"Side chat {task.Id} uses Codex's own model ({error.GetType().Name}).");

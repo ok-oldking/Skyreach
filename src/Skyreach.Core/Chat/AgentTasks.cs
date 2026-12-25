@@ -278,9 +278,10 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                 ? await relay.SendAsync(chat, task.Id, message, task.Now, token) : new(false, Gone, "");
         }
         CodexAppServerBackend? starter = null;
+        string? projectId = null;
         if (isNew)
         {
-            var projectId = isSide
+            projectId = isSide
                 ? await UseAsync(server => CodexProjects.EnsureAsync(server, new ChatProject(task.Folder, ChatProject.ManagedName, "Codex"), token), token)
                 : (await ProjectsAsync(token)).FirstOrDefault(p => p.Folder.Equals(task.Folder, StringComparison.OrdinalIgnoreCase)).Id;
             string created;
@@ -296,7 +297,18 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             Save();
         }
         var codex = NewRelay(task, starter);
-        return _closing ? await DropAsync(codex) : await codex.RelayAsync(task.Chat, message, task.ClientId, token, now: task.Now && !isNew);
+        if (_closing) return await DropAsync(codex);
+        var result = await codex.RelayAsync(task.Chat, message, task.ClientId, token, now: task.Now && !isNew);
+        if (!isSide || token.IsCancellationRequested || !ModelRefused(task, result)) return result;
+        // Codex takes any model for a new chat, and the first turn finds out. Nothing was done there, so the message goes to another chat, once.
+        SideWithoutChoice(task, new AgentError(result.Error!));
+        (var again, starter) = await StartCodexAsync(task, task.Folder, projectId, task.Title, token);
+        if (_closing) return await DropAsync(starter);
+        lock (_gate) (task.Chat, task.ClientId, task.Delivery, task.RanHere) = (again, Guid.NewGuid().ToString(), Delivery.Sending, false);
+        Save();
+        var second = NewRelay(task, starter);
+        await codex.DisposeAsync();
+        return _closing ? await DropAsync(second) : await second.RelayAsync(again, message, task.ClientId, token);
     }
 
     private static async Task<RelayResult> DropAsync(IAgentRelay relay)

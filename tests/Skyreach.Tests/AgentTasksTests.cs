@@ -73,6 +73,9 @@ public sealed partial class AgentTasksTests : IDisposable
         public string Model = "gpt-6.1-sol", Effort = "medium";
         /// <summary>A model that is listed, but that no chat can start with.</summary>
         public string Unknown = "";
+        /// <summary>A model that a chat can start with, but that the account cannot use, as Codex finds out in the turn.</summary>
+        public string NoAccess = "";
+        private bool _noAccess;
         public string[] Offered = ["gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.10-sol", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-luna", "gpt-7-sol-preview"];
         /// <summary>As in Codex, a chat that is opened with only one of the two gets the global default for the other.</summary>
         private object Opened(JsonElement data, object? thread = null)
@@ -88,11 +91,12 @@ public sealed partial class AgentTasksTests : IDisposable
 
         private object Turn() => new
         {
-            id = "turn-" + ClientId, status = Status, completedAt = Ended || Status == "completed" ? 1_800_000_000 : (long?)null,
+            id = "turn-" + ClientId, status = _noAccess ? "failed" : Status, completedAt = _noAccess || Ended || Status == "completed" ? 1_800_000_000 : (long?)null,
+            error = _noAccess ? new { message = $"The '{NoAccess}' model is not supported when using Codex with a ChatGPT account." } : null,
             items = new object[]
             {
                 new { type = "userMessage", id = "u", clientId = ClientId, content = new[] { new { type = "text", text = Whole ?? Sent } } },
-                new { type = "agentMessage", id = "a", text = Answer }
+                new { type = "agentMessage", id = "a", text = _noAccess ? "" : Answer }
             }
         };
 
@@ -102,6 +106,7 @@ public sealed partial class AgentTasksTests : IDisposable
             Calls.Enqueue((method, data));
             if (method == Refuses) throw new CodexAppServerException("unknown method", refused: true, code: -32601);
             if (method == Breaks) throw new CodexAppServerException("connection lost");
+            if (method == "thread/start") _noAccess = NoAccess.Length > 0 && data.Str("model") == NoAccess;
             var id = data.Str("threadId");
             object Thread(string thread) => new
             {
@@ -228,6 +233,37 @@ public sealed partial class AgentTasksTests : IDisposable
         Assert.Equal((ranOn, level), (start.Str("model"), start.Prop("config").Str("model_reasoning_effort")));
         Assert.Equal(trouble == "refused" ? 2 : 1, codex.Calls.Count(c => c.Method == "thread/start"));
         Assert.Equal(told, (await Call(tasks, "task_status", new { })).Text.Contains("model_note"));
+    }
+
+    [Theory]
+    [InlineData("tier:economy", "", false)]
+    [InlineData("gpt-6-luna", "low", true)]
+    public async Task ASideChatWhoseModelIsRefusedInTheTurnRunsOnceMoreWithoutIt(string model, string effort, bool told)
+    {
+        var codex = new Codex(_wow) { NoAccess = "gpt-6-luna", Status = "completed", Answer = "Found it." };
+        await using var tasks = Tasks(codex);
+        tasks.Choose(AgentTasks.SideChats, new(model, effort));
+        Assert.False((await Call(tasks, "send_task", new { project = "side", message = "Look it up" })).Error);
+        var report = await ReportAsync(tasks);
+        Assert.Contains("Found it.", report.Text);
+        Assert.Equal(told, report.Text.Contains("\"model_note\":"));
+        Assert.Equal(["gpt-6-luna", ""], codex.Calls.Where(c => c.Method == "thread/start").Select(c => c.Params.Str("model")));
+        Assert.Equal(2, codex.Calls.Where(c => c.Method == "thread/queue/add").Select(c => c.Params.Str("clientUserMessageId")).Distinct().Count());
+        tasks.Reported(report.Id);
+        Assert.Null(tasks.NextReport());
+        Assert.Single(tasks.Snapshot());
+    }
+
+    /// <summary>Only a side chat, which looks something up, may run on something else than the user chose.</summary>
+    [Fact]
+    public async Task AProjectTaskWhoseModelIsRefusedFailsWithTheReason()
+    {
+        var codex = new Codex(_wow) { NoAccess = "gpt-6-luna", Status = "completed" };
+        await using var tasks = Tasks(codex);
+        tasks.Choose("codex", new("gpt-6-luna", "low"));
+        await Call(tasks, "send_task", new { project = _wow, app = "codex", message = "Go" });
+        Assert.Contains("model is not supported", (await ReportAsync(tasks)).Text);
+        Assert.Single(codex.Calls, c => c.Method == "thread/queue/add");
     }
 
     private static async Task ReportOrDeliveredAsync(Codex codex)
