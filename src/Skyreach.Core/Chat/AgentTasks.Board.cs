@@ -5,6 +5,10 @@ namespace Skyreach.Core.Chat;
 /// <summary>What the user sees about a task. Each value is only used when Skyreach knows it.</summary>
 public enum AgentTaskStage
 {
+    /// <summary>Awaiting the user's confirmation before launching the sub-agent.</summary>
+    Draft,
+    /// <summary>Counting down (default 15 seconds) before auto-launching unless cancelled or amended.</summary>
+    PendingDispatch,
     /// <summary>It is sent when another task is completed.</summary>
     WaitsForTask,
     /// <summary>It hit a usage limit and will resume automatically after the limit resets.</summary>
@@ -43,6 +47,12 @@ public sealed record AgentTaskView(string Id, string App, string AppName, string
     public DateTime? ResumeAt { get; init; }
     /// <summary>Number of post-reset retries when waiting again after a limit hit.</summary>
     public int ResumeRetry { get; init; }
+    /// <summary>Concise user-language summary / key points for a draft or countdown task.</summary>
+    public string Notes { get; init; } = "";
+    /// <summary>When a buffered draft launches automatically, in UTC. Null otherwise.</summary>
+    public DateTime? DispatchAt { get; init; }
+    /// <summary>True when the user can click Send / Send now to dispatch this draft directly.</summary>
+    public bool CanSend { get; init; }
 }
 
 /// <summary>What was asked and done before an interruption.</summary>
@@ -133,7 +143,8 @@ public sealed partial class AgentTasks
     {
         Continues = Before(task).Select(t => t.Id).ToList(), Tokens = Tokens(task), OwnTokens = task.Tokens ?? task.Relay?.Tokens, NeverSent = task.Delivery == Delivery.NotSent,
         Schedule = task.Scheduled?.Schedule ?? "", Here = task.Here != null,
-        ResumeAt = task.ResumeAt, ResumeRetry = task.IsPostResetRetry ? task.ImmediateLimitRetries : 0
+        ResumeAt = task.ResumeAt, ResumeRetry = task.IsPostResetRetry ? task.ImmediateLimitRetries : 0,
+        Notes = task.DraftNotes, DispatchAt = task.DispatchAt, CanSend = !_denied && task is { Ended: null, IsDraft: true }
     };
 
     private static TokenUse? Tokens(AgentTask task)
@@ -152,6 +163,8 @@ public sealed partial class AgentTasks
         { Ended: "no longer followed" } => AgentTaskStage.NoLongerFollowed,
         { Ended: not null, Delivery: Delivery.Unconfirmed } => AgentTaskStage.Unconfirmed,
         { Ended: not null } => AgentTaskStage.Failed,
+        { IsDraft: true, DispatchAt: not null } => AgentTaskStage.PendingDispatch,
+        { IsDraft: true } => AgentTaskStage.Draft,
         { ResumeAt: not null } => AgentTaskStage.WaitsForReset,
         { After: not null } => AgentTaskStage.WaitsForTask,
         { Note: CodexAppServerBackend.NoProgress } => AgentTaskStage.Quiet,
@@ -200,7 +213,7 @@ public sealed partial class AgentTasks
         try
         {
             result = await SendAsync(isNew && !IsOwn(task.Folder) ? task.App : "", task.Chat, !isNew ? "" : IsOwn(task.Folder) ? AgentTools.Side : task.Folder,
-                task.Message, isNew || task.Now ? AgentTools.Now : AgentTools.Queue, task.Summary, "", task.Earlier == null ? "" : task.Id, token);
+                task.Message, isNew || task.Now ? AgentTools.Now : AgentTools.Queue, task.Summary, "", task.Earlier == null ? "" : task.Id, token, bypassDraft: true);
         }
         catch (Exception error) when (error is CodexAppServerException or OperationCanceledException or IOException or AgentError or ClaudeError)
         {

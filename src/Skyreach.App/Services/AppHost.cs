@@ -232,6 +232,7 @@ public sealed class AppHost : IAsyncDisposable
         Chat.OpeningPrompt = Guide.Compose();
         _undelivered = false;
         Agents.ChatApp = _provider.App;
+        Agents.ConfirmationMode = Settings.TaskConfirmation;
         if (Chat is IToolChat tools)
         {
             tools.Desktop = Settings.PcControl ? Platform.Control : null;

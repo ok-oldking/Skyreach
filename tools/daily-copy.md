@@ -9,32 +9,12 @@ Settings and logs stay in `%APPDATA%\Skyreach`.
 | `previous` | The copy before it |
 | `build` | Temporary files of a refresh |
 
-## Refresh after finishing work
-
-Agents follow `AGENTS.md` to run this once after finishing verified Skyreach changes (committed or uncommitted).
-Manual Git commits do not trigger a restart.
-
-```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\refresh-daily.ps1 -RestartIfRunning
-```
-
-Use the same privileges as the daily process. The script builds first, then checks the executable path in the
-current Windows session. It leaves a stopped app closed. It asks a running daily copy to close and waits up to
-300 seconds (`-IdleTimeoutSeconds`) until Skyreach is idle: no reply being written or read aloud, no delegated task,
-no waiting message, and no unsent draft, recording or screenshot. Chats that Skyreach only follows do not count.
-
-An agent that works on a task from Skyreach's own chat would wait for itself. Skyreach sets `SKYREACH_TASK` for these agents, and
-the script then prints `DEFERRED`, changes nothing and ends with exit code 0. The desktop shortcut builds the changes at the next start.
-Commands that such an agent runs through ok-use do not have the variable, so it has to check it in its own shell.
-
-If Skyreach is still busy then, the script takes the request back, replaces nothing and ends with **exit code 3**. Skyreach
-stays open. Run it again later, or let the refresh after the next commit do it. The same happens with a running build
-from before this check. Exit that one from the tray once. Skyreach is never closed by force. If startup fails in the first
-3.5 seconds, the script tries to restore and start the previous build.
-
 ## Manual refresh
 
-Exit the daily copy from the tray and start it again with its shortcut. To refresh without starting it, run this from the repo.
+Exit the daily copy from the tray and start it again with its shortcut, which builds and installs the latest working tree
+automatically. Agents do not restart or refresh the running daily copy after finishing work.
+
+To refresh the offline daily copy without starting it, exit Skyreach from the tray and run this from the repo:
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\refresh-daily.ps1

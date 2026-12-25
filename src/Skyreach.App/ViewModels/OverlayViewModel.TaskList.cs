@@ -45,6 +45,15 @@ public sealed partial class TaskItem(string id) : ObservableObject
     [ObservableProperty] private bool _canRun;
     /// <summary>It hit a usage limit and waits to auto-resume after reset.</summary>
     [ObservableProperty] private bool _isWaitingForReset;
+    /// <summary>Awaiting user confirmation before launching the sub-agent.</summary>
+    [ObservableProperty] private bool _isDraft;
+    /// <summary>Counting down before auto-launching unless cancelled or amended.</summary>
+    [ObservableProperty] private bool _isPendingDispatch;
+    /// <summary>User can click Send / Send now to dispatch directly in C#.</summary>
+    [ObservableProperty] private bool _canSend;
+    [ObservableProperty] private string _sendLabel = "";
+    /// <summary>Concise user-language summary / key points for a draft or buffered task.</summary>
+    [ObservableProperty] private string _notes = "";
     [ObservableProperty] private string _stopLabel = "";
 }
 
@@ -67,6 +76,7 @@ public sealed partial class OverlayViewModel
     [ObservableProperty] private string _taskSummary = "";
     [ObservableProperty] private string _endedSummary = "";
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowTasks))] private bool _taskNeedsUser;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowTasks))] private bool _hasPendingDispatch;
     [ObservableProperty] private bool _canClearTasks;
     [ObservableProperty] private bool _taskFailed;
     [ObservableProperty] private bool _tasksDone;
@@ -81,8 +91,8 @@ public sealed partial class OverlayViewModel
     /// <summary>What the conversation has to leave free for the lists above and below it.</summary>
     internal double ListRoom => ActiveTasksRoom + (EndedTasks.Count == 0 ? 0 : EndedOpen ? Math.Min(EndedTasksHeight, EndedTasksMaxHeight) + 40 : 32);
     public bool HasTasks => Tasks.Count > 0;
-    /// <summary>The small view only tells about tasks when the user has to do something.</summary>
-    public bool ShowTasks => ActiveTasks.Count > 0 && (IsExpanded || TaskNeedsUser);
+    /// <summary>The small view only tells about tasks when the user has to do something or a countdown draft is pending.</summary>
+    public bool ShowTasks => ActiveTasks.Count > 0 && (IsExpanded || TaskNeedsUser || HasPendingDispatch);
     public bool ShowTaskSummary => ActiveTasks.Count > 1;
     public bool ShowEndedTasks => EndedTasks.Count > 0 && IsExpanded;
     private int _taskTicks;
@@ -95,7 +105,8 @@ public sealed partial class OverlayViewModel
 
     private void TickTasks()
     {
-        if (Tasks.Count > 0 && ++_taskTicks % TaskRefreshSeconds == 0) RefreshTasks();
+        _host.Agents.CheckPendingDispatches();
+        if (Tasks.Count > 0 && (HasPendingDispatch || ++_taskTicks % TaskRefreshSeconds == 0)) RefreshTasks();
         // What a task writes raises no event, so that a fast one does not keep the overlay busy.
         else if (IsExpanded) RefreshOpenTask();
     }
@@ -123,21 +134,29 @@ public sealed partial class OverlayViewModel
         }
         while (Tasks.Count > shown.Count) Tasks.RemoveAt(Tasks.Count - 1);
         var lines = shown.Zip(Tasks).ToList();
-        Arrange(ActiveTasks, lines.Where(l => l.First.Ended == null).OrderBy(l => l.First.Stage switch { AgentTaskStage.NeedsUser or AgentTaskStage.Missed => 0, AgentTaskStage.WaitsForTask or AgentTaskStage.WaitsForReset or AgentTaskStage.Queued => 2, _ => 1 }).Select(l => l.Second).ToList());
+        Arrange(ActiveTasks, lines.Where(l => l.First.Ended == null).OrderBy(l => l.First.Stage switch
+        {
+            AgentTaskStage.NeedsUser or AgentTaskStage.Missed or AgentTaskStage.Draft or AgentTaskStage.PendingDispatch => 0,
+            AgentTaskStage.WaitsForTask or AgentTaskStage.WaitsForReset or AgentTaskStage.Queued => 2,
+            _ => 1
+        }).Select(l => l.Second).ToList());
         Arrange(EndedTasks, lines.Where(l => l.First.Ended != null).Select(l => l.Second).ToList());
 
         int Count(Func<AgentTaskView, bool> which) => shown.Count(which);
-        var needs = Count(t => t.Stage is AgentTaskStage.NeedsUser or AgentTaskStage.Missed);
+        var needs = Count(t => t.Stage is AgentTaskStage.NeedsUser or AgentTaskStage.Missed or AgentTaskStage.Draft);
+        var pending = Count(t => t.Stage == AgentTaskStage.PendingDispatch);
         var parts = new (int Number, string One)[]
         {
             (needs, "{0} need you"),
-            (Count(t => t.Ended == null && t.Stage is not (AgentTaskStage.NeedsUser or AgentTaskStage.Missed or AgentTaskStage.WaitsForTask or AgentTaskStage.WaitsForReset or AgentTaskStage.Queued)), "{0} running"),
+            (pending, "{0} sending soon"),
+            (Count(t => t.Ended == null && t.Stage is not (AgentTaskStage.NeedsUser or AgentTaskStage.Missed or AgentTaskStage.Draft or AgentTaskStage.PendingDispatch or AgentTaskStage.WaitsForTask or AgentTaskStage.WaitsForReset or AgentTaskStage.Queued)), "{0} running"),
             (Count(t => t.Stage is AgentTaskStage.WaitsForTask or AgentTaskStage.WaitsForReset or AgentTaskStage.Queued), "{0} waiting")
         }.Where(p => p.Number > 0).Select(p => T(p.One, p.Number)).ToList();
         TaskSummary = T("Tasks") + " · " + string.Join(" · ", parts);
         var failed = Count(t => t.Stage == AgentTaskStage.Failed || t is { Stage: AgentTaskStage.Unconfirmed, Ended: not null });
         EndedSummary = T("{0} finished", EndedTasks.Count) + (failed > 0 ? " · " + T("{0} failed", failed) : "");
         TaskNeedsUser = needs > 0;
+        HasPendingDispatch = pending > 0;
         TaskFailed = failed > 0;
         TasksDone = EndedTasks.Count > 0 && EndedTasks.All(t => t.IsDone);
         CanClearTasks = EndedTasks.Count > 1;
@@ -166,8 +185,13 @@ public sealed partial class OverlayViewModel
     private void Fill(TaskItem item, AgentTaskView task, DateTime now)
     {
         (item.App, item.AppName, item.ChatId, item.Summary) = (task.App, task.AppName, task.ChatId, task.Summary);
+        var isDraftStage = task.Stage is AgentTaskStage.Draft or AgentTaskStage.PendingDispatch;
         var state = task.Stage switch
         {
+            AgentTaskStage.Draft => T("Awaiting confirmation"),
+            AgentTaskStage.PendingDispatch => task.DispatchAt is { } sendAt && sendAt > now
+                ? T("Sending in {0}s", Math.Max(1, (int)Math.Ceiling((sendAt - now).TotalSeconds)))
+                : T("Sending now"),
             AgentTaskStage.WaitsForTask => T("Starts when “{0}” is done", Shorten(task.WaitsFor)),
             AgentTaskStage.WaitsForReset => task.ResumeAt is { } resumeAt && resumeAt > now
                 ? T("Waiting for limit reset · resumes in {0}", Countdown(resumeAt - now))
@@ -188,8 +212,10 @@ public sealed partial class OverlayViewModel
         if (task.Schedule.Length > 0) state = T("Scheduled") + " · " + state;
         if (task.Continues.Count > 0) state += " · " + T("continued");
         var where = task.Project.Length > 0 ? $"{task.AppName} · {task.Project}" : task.AppName;
-        (item.Stage, item.Place) = (state, $" · {Elapsed((task.Ended ?? now) - task.Since)} · {where}");
+        if (isDraftStage && task.ChatId.Length > 0 && task.Title.Length > 0) where += $" · {Shorten(task.Title)}";
+        (item.Stage, item.Place) = (state, isDraftStage ? $" · {where}" : $" · {Elapsed((task.Ended ?? now) - task.Since)} · {where}");
         item.State = item.Stage + item.Place;
+        item.Notes = isDraftStage ? task.Notes : "";
         item.Tokens = task.Tokens is { } use ? TokensAndCost(use, task.Ended != null) : task.Ended == null || task.NeverSent || task.Here ? "" : TaskItem.NoTokens;
         var facts = task.NeverSent ? null : TaskFacts(task.Tokens, task.Here ? T(CountsHere) : task.Ended == null ? T("Nothing is counted yet.") : T("{0} did not tell how many tokens this task used.", task.AppName), task.Ended != null);
         if (facts?.Text != item.Facts?.Text) item.Facts = facts;
@@ -215,18 +241,22 @@ public sealed partial class OverlayViewModel
                     _ => T("Correction waits to be read: {0}", change.Text)
                 });
         item.Detail = string.Join("\n", details);
-        item.NeedsUser = task.Stage is AgentTaskStage.NeedsUser or AgentTaskStage.Missed or AgentTaskStage.Quiet or AgentTaskStage.Unconfirmed || task.Ended == null && task.Changes.Any(c => c.State == Delivery.NotSent);
+        item.NeedsUser = task.Stage is AgentTaskStage.NeedsUser or AgentTaskStage.Missed or AgentTaskStage.Draft or AgentTaskStage.Quiet or AgentTaskStage.Unconfirmed || task.Ended == null && task.Changes.Any(c => c.State == Delivery.NotSent);
         item.HasFailed = task.Stage == AgentTaskStage.Failed;
         item.IsDone = task.Stage == AgentTaskStage.Completed;
         item.IsEnded = task.Ended != null;
         item.IsWaitingForReset = task.Stage == AgentTaskStage.WaitsForReset;
-        item.IsRunning = task.Ended == null && !item.NeedsUser && task.Stage is not (AgentTaskStage.WaitsForTask or AgentTaskStage.WaitsForReset or AgentTaskStage.Queued);
+        item.IsDraft = task.Stage == AgentTaskStage.Draft;
+        item.IsPendingDispatch = task.Stage == AgentTaskStage.PendingDispatch;
+        item.CanSend = task.CanSend;
+        item.SendLabel = task.Stage == AgentTaskStage.PendingDispatch ? T("Send now") : T("Send");
+        item.IsRunning = task.Ended == null && !item.NeedsUser && task.Stage is not (AgentTaskStage.Draft or AgentTaskStage.PendingDispatch or AgentTaskStage.WaitsForTask or AgentTaskStage.WaitsForReset or AgentTaskStage.Queued);
         // Following is Skyreach's own part, so it can always end.
         item.CanStop = task.Ended == null && (task.CanStop || task.Followed);
         item.CanRetry = task.CanRetry;
         (item.IsScheduled, item.CanRun) = (task.Schedule.Length > 0, task.Stage == AgentTaskStage.Missed);
         item.CanDismiss = task.Ended != null;
-        item.StopLabel = task.Followed ? T("Stop following") : task.Stage is AgentTaskStage.WaitsForTask or AgentTaskStage.WaitsForReset ? T("Cancel") : T("Stop");
+        item.StopLabel = task.Followed ? T("Stop following") : task.Stage is AgentTaskStage.Draft or AgentTaskStage.PendingDispatch or AgentTaskStage.WaitsForTask or AgentTaskStage.WaitsForReset ? T("Cancel") : T("Stop");
     }
 
     /// <summary>In one text, such as "184k · ~$0.42".</summary>
@@ -274,6 +304,14 @@ public sealed partial class OverlayViewModel
         if (!TaskNeedsUser) return;
         _announceUntil = DateTime.UtcNow + TimeSpan.FromSeconds(20);
         RevealRequested?.Invoke();
+    }
+
+    [RelayCommand(AllowConcurrentExecutions = true)]
+    private async Task SendDraftAsync(TaskItem task)
+    {
+        task.CanSend = false;
+        if (!await _host.Agents.SendDraftAsync(task.Id)) ShowError("This draft could not be sent.");
+        RefreshTasks();
     }
 
     [RelayCommand(AllowConcurrentExecutions = true)]

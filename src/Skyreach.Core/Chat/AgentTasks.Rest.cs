@@ -38,7 +38,7 @@ public sealed partial class AgentTasks
     {
         try
         {
-            lock (_gate) if (_tasks.Any(t => t != task && t is { Ended: null, After: null } && t.Chat == task.Chat)) return "";
+            lock (_gate) if (_tasks.Any(t => t != task && t is { Ended: null, After: null, IsDraft: false } && t.Chat == task.Chat)) return "";
             OtherChat from;
             string app;
             IReadOnlyList<ChatMessage> messages;

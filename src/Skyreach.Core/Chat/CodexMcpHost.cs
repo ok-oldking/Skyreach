@@ -144,7 +144,7 @@ public sealed class CodexMcpHost(bool presentation = false, TimeSpan? lifetime =
     internal string Instructions(string? prompt, string agent = "Codex") =>
         string.Join("\n\n", new[] { prompt?.Trim(), presentation ? CodexPresentation.Instructions.Replace("Codex", agent) : null,
             Desktop != null ? DesktopTools.Instructions.Replace("Codex", agent) : null,
-            Agents != null ? AgentTools.Instructions : null,
+            Agents != null ? AgentTools.BuildInstructions(Agents.ConfirmationMode) : null,
             Snapshots != null ? SnapshotTools.Instructions : null,
             App != null ? AppTools.Instructions : null }.Where(s => !string.IsNullOrEmpty(s)));
 

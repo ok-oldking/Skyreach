@@ -1,0 +1,292 @@
+using System.Text.Json;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.VisualTree;
+using Skyreach.App.ViewModels;
+using Skyreach.App.Views;
+using Skyreach.Core.Chat;
+using Skyreach.Core.Configuration;
+
+namespace Skyreach.App.Tests;
+
+/// <summary>Settings UI, MCP settings control, rendered Draft / PendingDispatch task cards, and EN/ZH localization.</summary>
+public partial class CompanionOverlayTests
+{
+    [Fact]
+    public Task TaskConfirmationSettingControlsPolicyAndSyncsWithSettingsWindow() => Run(async (host, vm, _) =>
+    {
+        // Default is Smart
+        Assert.Equal(TaskConfirmation.Smart, host.Settings.TaskConfirmation);
+        Assert.Equal(TaskConfirmation.Smart, host.Agents.ConfirmationMode);
+
+        // Listed via list_settings chat and changeable via change_settings
+        var listed = await Ask(vm, AppTools.List, new { group = AppTools.ChatGroup });
+        var entry = listed.GetProperty("settings").EnumerateArray().Single(s => s.GetProperty("setting").GetString() == "task_confirmation");
+        Assert.Equal("smart", entry.GetProperty("value").GetString());
+        var choices = entry.GetProperty("choices").EnumerateArray().Select(c => c.GetProperty("value").GetString() ?? "").ToArray();
+        Assert.Equal(["smart", "immediate", "always"], choices);
+
+        // Open SettingsViewModel + rendered SettingsWindow and verify live sync + ComboBox
+        AddTheme();
+        var settingsVm = new SettingsViewModel(host);
+        var window = new SettingsWindow(settingsVm);
+        try
+        {
+            window.Show();
+            await Drawn();
+
+            var box = window.FindControl<ComboBox>("TaskConfirmationBox");
+            Assert.NotNull(box);
+            Assert.Equal("smart", settingsVm.TaskConfirmation?.Value);
+            Assert.Contains("15 seconds", settingsVm.TaskConfirmationHelp);
+
+            // Change via MCP tool -> updates config, AgentTasks, and open SettingsViewModel
+            Assert.Equal("applied", (await Set(vm, "task_confirmation", "always")).GetProperty("status").GetString());
+            Assert.Equal(TaskConfirmation.Always, host.Settings.TaskConfirmation);
+            Assert.Equal(TaskConfirmation.Always, host.Agents.ConfirmationMode);
+            await Until(() => settingsVm.TaskConfirmation?.Value == "always");
+            Assert.Contains("pauses on a confirmation card", settingsVm.TaskConfirmationHelp);
+
+            // Change via Settings UI -> persists and updates AgentTasks
+            settingsVm.TaskConfirmation = settingsVm.TaskConfirmations.Single(c => c.Value == "immediate");
+            Assert.Equal(TaskConfirmation.Immediate, host.Settings.TaskConfirmation);
+            Assert.Equal(TaskConfirmation.Immediate, host.Agents.ConfirmationMode);
+            Assert.Contains("dispatched right away", settingsVm.TaskConfirmationHelp);
+
+            // Chinese labels & help text
+            await InChinese(async () =>
+            {
+                await Task.CompletedTask;
+                settingsVm.Language = settingsVm.Languages.Single(l => l.Value == "zh");
+                Assert.Contains(settingsVm.TaskConfirmations, c => c.Label == "智能 · 较大任务前确认（默认）");
+                Assert.Contains(settingsVm.TaskConfirmations, c => c.Label == "总是立即发送");
+                Assert.Contains(settingsVm.TaskConfirmations, c => c.Label == "总是先确认");
+                Assert.Equal("所有任务都会直接发送，不显示确认卡片或倒计时。", settingsVm.TaskConfirmationHelp);
+            });
+        }
+        finally
+        {
+            settingsVm.Detach();
+            window.Close();
+        }
+    });
+
+    [Fact]
+    public Task DraftAndCountdownCardsRenderUncollapsedWithButtonsNotesAndLocalization()
+    {
+        var chat = new PlainChat();
+        return Run(async (host, vm, _) =>
+        {
+            AddTheme();
+            var window = new OverlayWindow(host, vm) { KeepPosition = true };
+            try
+            {
+                window.Show();
+                var now = new DateTime(2026, 12, 25, 12, 0, 0, DateTimeKind.Utc);
+                var draft = Task_("d1", AgentTaskStage.Draft, "重构设置页", canStop: true, app: "claude") with
+                {
+                    AppName = "Claude Code",
+                    Title = "Settings refactor",
+                    Project = "skyreach",
+                    CanSend = true,
+                    NeverSent = true,
+                    Notes = "- Target: Claude Code · skyreach\n- Scope: Split settings cards\n- Boundary: No schema change"
+                };
+                var pending = Task_("p1", AgentTaskStage.PendingDispatch, "补单元测试", canStop: true, app: "codex") with
+                {
+                    AppName = "Codex",
+                    ChatId = "",
+                    Project = "skyreach",
+                    CanSend = true,
+                    NeverSent = true,
+                    DispatchAt = now.AddSeconds(15),
+                    Notes = "- Add draft card tests"
+                };
+                var ended = Task_("done1", AgentTaskStage.Completed, "旧任务", ended: true);
+
+                // Small view MUST show draft & pending countdown cards automatically!
+                vm.IsExpanded = false;
+                vm.ShowTaskList([draft, pending, ended], now);
+                Assert.True(vm.ShowTasks);
+                Assert.True(vm.TaskNeedsUser);
+                Assert.True(vm.HasPendingDispatch);
+
+                // Full view renders both cards uncollapsed while ended stays folded
+                vm.IsExpanded = true;
+                await Drawn();
+
+                var active = window.FindControl<ScrollViewer>("ActiveTaskList")!;
+                var history = window.FindControl<ScrollViewer>("EndedTaskList")!;
+                Assert.True(active.IsEffectivelyVisible);
+                Assert.False(vm.EndedOpen);
+                Assert.False(history.IsEffectivelyVisible);
+                Assert.Equal("Tasks · 1 need you · 1 sending soon", vm.TaskSummary);
+
+                var cards = active.GetVisualDescendants().OfType<Border>().Where(b => b.Classes.Contains("task") && b.IsEffectivelyVisible).ToList();
+                Assert.Equal(2, cards.Count);
+
+                // First card: Draft (Send + Cancel + Notes + target app/project/chat)
+                var draftItem = vm.ActiveTasks[0];
+                Assert.Equal(("d1", "Awaiting confirmation", "Send", "Cancel", true, true),
+                    (draftItem.Id, draftItem.Stage, draftItem.SendLabel, draftItem.StopLabel, draftItem.CanSend, draftItem.CanStop));
+                Assert.Contains("Claude Code · skyreach · Settings refactor", draftItem.Place);
+                Assert.Contains("Split settings cards", draftItem.Notes);
+                var draftButtons = cards[0].GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible && b.Classes.Contains("chip")).Select(b => b.Content?.ToString() ?? "").ToArray();
+                Assert.Equal(["Send", "Cancel"], draftButtons);
+
+                // Second card: PendingDispatch (15s live countdown + Send now + Cancel)
+                var pendingItem = vm.ActiveTasks[1];
+                Assert.Equal(("p1", "Sending in 15s", "Send now", "Cancel", true, true),
+                    (pendingItem.Id, pendingItem.Stage, pendingItem.SendLabel, pendingItem.StopLabel, pendingItem.CanSend, pendingItem.CanStop));
+                var pendingButtons = cards[1].GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible && b.Classes.Contains("chip")).Select(b => b.Content?.ToString() ?? "").ToArray();
+                Assert.Equal(["Send now", "Cancel"], pendingButtons);
+
+                // Live countdown updates smoothly as time passes
+                vm.ShowTaskList([draft, pending, ended], now.AddSeconds(6));
+                Assert.Equal("Sending in 9s", vm.ActiveTasks[1].Stage);
+                vm.ShowTaskList([draft, pending, ended], now.AddSeconds(15));
+                Assert.Equal("Sending now", vm.ActiveTasks[1].Stage);
+
+                // Opening details on a draft auto-expands the prompt request
+                vm.ReadTask = _ => new("Full prompt for settings refactor", "", false, false);
+                vm.ShowTaskCommand.Execute(draftItem);
+                Assert.True(vm.TaskRequestOpen);
+                Assert.Equal("Awaiting your confirmation. Click Send in the task list to launch.", vm.TaskTextLabel);
+                vm.CloseTaskCommand.Execute(null);
+
+                vm.ShowTaskCommand.Execute(pendingItem);
+                Assert.True(vm.TaskRequestOpen);
+                Assert.Equal("Counting down before launch. Click Send now or Cancel in the task list.", vm.TaskTextLabel);
+                vm.CloseTaskCommand.Execute(null);
+
+                // Zero main-chat LLM turns invoked throughout
+                Assert.Empty(chat.Sent);
+                Assert.False(vm.IsReplyPending);
+
+                // Chinese localization check
+                await InChinese(async () =>
+                {
+                    await Task.CompletedTask;
+                    vm.ShowTaskList([draft, pending, ended], now);
+                    Assert.Equal("任务 · 1 个需要你处理 · 1 个即将发送", vm.TaskSummary);
+                    Assert.Equal(("等待确认", "发送", "取消"), (vm.ActiveTasks[0].Stage, vm.ActiveTasks[0].SendLabel, vm.ActiveTasks[0].StopLabel));
+                    Assert.Equal(("15 秒后发送", "立即发送", "取消"), (vm.ActiveTasks[1].Stage, vm.ActiveTasks[1].SendLabel, vm.ActiveTasks[1].StopLabel));
+                    vm.ShowTaskCommand.Execute(vm.ActiveTasks[0]);
+                    Assert.Equal("等待你的确认。点击任务列表中的“发送”即可启动。", vm.TaskTextLabel);
+                    vm.CloseTaskCommand.Execute(null);
+                    vm.ShowTaskCommand.Execute(vm.ActiveTasks[1]);
+                    Assert.Equal("正在启动倒计时。可在任务列表中点击“立即发送”或“取消”。", vm.TaskTextLabel);
+                    vm.CloseTaskCommand.Execute(null);
+                });
+            }
+            finally
+            {
+                vm.ShowTaskList([], Now);
+                window.Close();
+            }
+        }, provider: Fake(chat));
+    }
+
+    [Fact]
+    public Task ClickingSendOnDraftCardDispatchesDirectlyInCSharpWithoutMainChatTurn()
+    {
+        var chat = new PlainChat();
+        return Run(async (host, vm, _) =>
+        {
+            var project = Path.Combine(Path.GetTempPath(), $"skyreach-ui-draft-{Guid.NewGuid():N}");
+            var state = Path.Combine(Path.GetTempPath(), $"skyreach-ui-state-{Guid.NewGuid():N}");
+            Directory.CreateDirectory(project);
+            Directory.CreateDirectory(state);
+            try
+            {
+                var other = new UiFakeOther(project);
+                await using var agents = new AgentTasks(_ => Task.FromResult<ICodexAppServer>(new UiDummyCodex()), state, other)
+                {
+                    ConfirmationMode = TaskConfirmation.Smart
+                };
+                host.Agents = agents;
+
+                var created = await agents.CallAsync(AgentTools.Send, JsonSerializer.SerializeToElement(new
+                {
+                    project,
+                    app = "claude",
+                    message = "Fix dark theme contrast",
+                    when = "now",
+                    summary = "修复暗色主题对比度",
+                    dispatch = "confirm",
+                    notes = "- Adjust border contrast"
+                }), maySend: true, CancellationToken.None);
+                Assert.False(created.Error);
+
+                vm.IsExpanded = true;
+                vm.RefreshTasks();
+                var card = Assert.Single(vm.ActiveTasks);
+                Assert.True(card.IsDraft && card.CanSend);
+                Assert.Equal(0, other.Starts);
+
+                // Click Send on the card -> launches directly in C#, ZERO main-chat LLM messages!
+                await vm.SendDraftCommand.ExecuteAsync(card);
+                await Until(() => other.Starts == 1);
+                Assert.Empty(chat.Sent);
+                Assert.False(vm.IsReplyPending);
+            }
+            finally
+            {
+                Directory.Delete(project, recursive: true);
+                Directory.Delete(state, recursive: true);
+            }
+        }, provider: Fake(chat));
+    }
+
+    private sealed class UiDummyCodex : ICodexAppServer
+    {
+        public event Action<string, JsonElement>? Notified { add { } remove { } }
+        public Task<JsonElement> CallAsync(string method, object parameters, CancellationToken token) => Task.FromResult(JsonSerializer.SerializeToElement(new { data = Array.Empty<object>() }));
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    private sealed class UiFakeOther(string project) : IOtherAgent
+    {
+        public string App => "claude";
+        public string Name => "Claude Code";
+        public int Starts;
+        public Task<List<OtherChat>> ChatsAsync(CancellationToken token) => Task.FromResult<List<OtherChat>>([new("claude", "c1", "Chat", project, DateTime.UtcNow)]);
+        public Task<IReadOnlyList<ChatMessage>> HistoryAsync(OtherChat chat, CancellationToken token) => Task.FromResult<IReadOnlyList<ChatMessage>>([]);
+        public Task<ChatRest?> RestAsync(OtherChat chat, CancellationToken token) => Task.FromResult<ChatRest?>(null);
+        public Task<ChatTurn?> LatestAsync(OtherChat chat, CancellationToken token) => Task.FromResult<ChatTurn?>(null);
+        public bool Busy(string chat) => false;
+        public bool CanSteer(string chat) => false;
+        public string? CannotStart(string folder) => null;
+        public IOtherRelay NewRelay() => new Relay(this);
+
+        private sealed class Relay(UiFakeOther owner) : IOtherRelay
+        {
+            public bool OwnsRunningTask => false;
+            public bool RunsElsewhere => false;
+            public bool CanSteer => false;
+            public string Written => "";
+            public TokenUse? Tokens => null;
+            public ModelRun? Run { get; set; }
+            public event Action<ModelUse>? Used { add { } remove { } }
+            public event Action<string>? Note { add { } remove { } }
+            public event Action? RunsHere;
+            public event Action<string, string>? Placed;
+            public event Action<Delivery>? Delivered;
+
+            public Task<RelayResult> StartAsync(string folder, string title, string id, string message, CancellationToken token)
+            {
+                Interlocked.Increment(ref owner.Starts);
+                RunsHere?.Invoke();
+                Placed?.Invoke($"c-{id}", id);
+                Delivered?.Invoke(Delivery.Active);
+                return Task.FromResult(new RelayResult(true, null, "Done", ""));
+            }
+
+            public Task<RelayResult> SendAsync(OtherChat chat, string id, string message, bool now, CancellationToken token) => StartAsync(chat.Folder, chat.Title, id, message, token);
+            public Task<RelayResult> RejoinAsync(OtherChat chat, string id, string place, bool ranHere, CancellationToken token) => Task.FromResult(new RelayResult(true, null, "Done", ""));
+            public Task<RelayResult> FollowAsync(OtherChat chat, string place, CancellationToken token) => Task.FromResult(new RelayResult(true, null, "Done", ""));
+            public Task SteerAsync(string message, Action<Delivery> delivered, CancellationToken token) => Task.CompletedTask;
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        }
+    }
+}

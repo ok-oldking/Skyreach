@@ -2,27 +2,17 @@
 # By default, builds the working tree (including uncommitted changes when dirty), or committed HEAD when clean.
 # Pass -Ref <commit> to build a specific commit without uncommitted changes. The repository's bin and obj folders are not used.
 #   powershell.exe -NoProfile -ExecutionPolicy Bypass -File <repo>\tools\refresh-daily.ps1 [-Ref <commit>]
-# Manual runs leave running copies alone. -RestartIfRunning is for the post-task workflow. It waits up to
-# -IdleTimeoutSeconds until Skyreach has no open reply, task or message, and otherwise replaces nothing (exit code 3).
-# An agent that works on a task from Skyreach's chat has SKYREACH_TASK set. Skyreach is not idle before that task ends, so
-# with -RestartIfRunning the script ends at once with exit code 0 and leaves it to the next start from the shortcut.
+# Leaves a running daily copy alone: exit Skyreach from the tray before the build ends, or let the desktop shortcut
+# (tools\launch-daily.ps1) build and install the changes on the next start.
 # See tools\daily-copy.md. Keep this file ASCII for Windows PowerShell 5.1.
+[CmdletBinding()]
 param(
     [string]$Ref = 'HEAD',
-    [string]$Root = 'E:\Apps\Skyreach-Daily',
-    [switch]$RestartIfRunning,
-    [ValidateRange(0, 86400)][int]$IdleTimeoutSeconds = 300
+    [string]$Root = 'E:\Apps\Skyreach-Daily'
 )
-
-if ($RestartIfRunning -and $env:SKYREACH_TASK) {
-    Write-Host 'DEFERRED: this runs in a task of Skyreach, which stays busy until the task ends. Nothing was built or replaced.'
-    Write-Host 'The daily shortcut builds the changes at the next start. Do not run this again or wait for it.'
-    exit 0
-}
 
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
-. (Join-Path $PSScriptRoot 'daily-exit.ps1')
 . (Join-Path $PSScriptRoot 'daily-source.ps1')
 
 function Invoke-Native([string]$exe, [string[]]$arguments) {
@@ -62,15 +52,6 @@ function Test-InUse([string]$path) {
     return $false
 }
 
-function Start-DailyCopy([string]$folder) {
-    $exe = Join-Path $folder 'Skyreach.exe'
-    $started = Start-Process -FilePath $exe -WorkingDirectory $folder -PassThru
-    if ($started.WaitForExit(3500)) {
-        throw "Skyreach exited during startup (exit code $($started.ExitCode))."
-    }
-    Write-Host "Skyreach started from $exe (pid $($started.Id))."
-}
-
 if (-not [IO.Path]::IsPathRooted($Root)) { throw "-Root must be a full path: $Root" }
 $Root = [IO.Path]::GetFullPath($Root).TrimEnd('\')
 $rootPrefix = "$Root\"
@@ -103,7 +84,6 @@ $snapshot = Join-Path $work 'git'
 $retired = Join-Path $Root "retired-$stamp"
 
 $workCreated = $false
-$restart = $false
 try { $lock = [IO.File]::Open((Join-Path $Root 'refresh.lock'), 'OpenOrCreate', 'ReadWrite', 'None') }
 catch { throw "Could not lock $Root. Is another refresh running? $($_.Exception.Message)" }
 
@@ -127,7 +107,7 @@ try {
 
     if ($dirty) { Write-Host "Building $sha (working tree with uncommitted changes) ..." -ForegroundColor Cyan }
     else { Write-Host "Building $sha ($Ref) ..." -ForegroundColor Cyan }
-    if (-not $RestartIfRunning -and (Test-InUse $app)) {
+    if (Test-InUse $app) {
         Write-Host 'The daily Skyreach is running. Exit it from the tray before the build ends.' -ForegroundColor Yellow
     }
 
@@ -158,49 +138,10 @@ try {
     Assert-OwnCopy $app
     Assert-OwnCopy $previous
     if (Test-InUse $previous) { throw "The previous copy is in use. Nothing was replaced." }
-    if ($RestartIfRunning) {
-        $exe = Join-Path $app 'Skyreach.exe'
-        $session = [Diagnostics.Process]::GetCurrentProcess().SessionId
-        $matchesByPath = @(Get-Process -Name Skyreach -ErrorAction SilentlyContinue |
-            Where-Object { $_.SessionId -eq $session -and $_.Path -eq $exe })
-        if ($matchesByPath.Count -gt 1) { throw "Several processes are using $exe. Nothing was replaced." }
-        if ($matchesByPath.Count -eq 1) {
-            $running = $matchesByPath[0]
-            $info = Get-CimInstance Win32_Process -Filter "ProcessId=$($running.Id)"
-            if ($info.ExecutablePath -ne $exe -or !$info.CommandLine -or
-                $info.CommandLine -match '--(config-dir|demo|snapshot)\b') {
-                throw 'Cannot verify a normal daily instance. Nothing was replaced.'
-            }
-            # Retain the handle so a recycled PID cannot target another process.
-            [void]$running.Handle
-            if ($running.Path -ne $exe -or $running.HasExited) { throw 'Daily process changed. Retry.' }
-            Write-Host "Waiting up to $IdleTimeoutSeconds s until $exe (pid $($running.Id)) is idle, then restarting it."
-            $answer = Request-DailyExit $running $IdleTimeoutSeconds
-            if ($answer -eq 'busy') {
-                Write-Host 'POSTPONED: Skyreach is still busy with a reply, task, message or draft. Nothing was replaced.' -ForegroundColor Yellow
-                exit 3
-            }
-            if ($answer -eq 'unsupported') {
-                Write-Host 'POSTPONED: the running Skyreach is an older build that cannot tell whether it is busy. Nothing was replaced.' -ForegroundColor Yellow
-                Write-Host 'Exit it from the tray when it is idle, then run this again.' -ForegroundColor Yellow
-                exit 3
-            }
-            # The user closed it meanwhile, so it stays closed.
-            $restart = $answer -eq 'exited'
-        }
-    }
     if (Test-InUse $app) { throw "Daily files in use. Check permissions or exit Skyreach and retry. Nothing was replaced." }
 
     if (Test-Path -LiteralPath $app) { [IO.Directory]::Move($app, $retired) }
     [IO.Directory]::Move($output, $app)
-    if ($restart) {
-        try { Start-DailyCopy $app }
-        catch {
-            [IO.Directory]::Move($app, $output)
-            throw
-        }
-        $restart = $false
-    }
     if ($dirty) { Write-Host "The daily Skyreach is now $sha (with uncommitted changes)" -ForegroundColor Green }
     else { Write-Host "The daily Skyreach is now $sha" -ForegroundColor Green }
 
@@ -220,11 +161,6 @@ try {
             Write-Warning 'The replacement failed. The earlier copy was put back.'
         }
     } catch { Write-Warning "Could not put the earlier copy back. Rename $retired to $app. $($_.Exception.Message)" }
-
-    if ($restart -and (Test-Path -LiteralPath $app)) {
-        try { Start-DailyCopy $app }
-        catch { Write-Warning "Failed to restart the earlier copy. $($_.Exception.Message)" }
-    }
 
     # Only this run's own folder is deleted. Directory.Delete does not follow links.
     try { if ($workCreated) { Assert-NotLink $work; Remove-SourceSnapshot $snapshot; [IO.Directory]::Delete($work, $true) } }

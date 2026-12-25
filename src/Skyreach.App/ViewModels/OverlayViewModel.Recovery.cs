@@ -62,9 +62,7 @@ public sealed partial class OverlayViewModel
         StartReply(_continueStopped ? new ChatRequest(session.Id, T("Continue from where you stopped."), []) : ChatRequest.Continue(session.Id));
     }
 
-    /// <summary>
-    /// Closing Skyreach now loses nothing: no reply, task, waiting message or draft. A daily refresh waits for this.
-    /// </summary>
+    /// <summary>True when no reply, task, waiting message, update or draft is active.</summary>
     public bool IsIdle => IsSettled && !_compacting && !HasDraft && _attaching.IsCompleted && !Control.HasWaiting && !_host.Updates.IsInstalling
         && !_host.Agents.HasOpenTasks && !_host.Agents.Schedules.IsStarting && !_host.OwnsRunningTask && !_host.Chat.IsConnecting;
 }

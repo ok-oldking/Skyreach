@@ -5,28 +5,13 @@ including uncommitted changes, if it differs from the installed build, and start
 `E:\Apps\Skyreach-Daily\app\Skyreach.exe` with the default settings and log directory.
 Leave it running during builds and tests. See `tools/daily-copy.md`.
 
-## Refresh after finishing work
+## Daily copy updates
 
-On this Windows machine the user wants the daily copy updated automatically after an agent finishes making Skyreach
-changes, whether or not they are committed. After verification, run this once from the repository root, unless the user
-asks to skip it. Do not refresh for read-only work or a failed build.
-
-```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\refresh-daily.ps1 -RestartIfRunning
-```
-
-First check `SKYREACH_TASK` in your own shell, before you use ok-use, because a command on the host does not have it. If it
-is set, Skyreach itself sent you this task and stays busy until you are done, so do not refresh, there or on the host. Say
-in your report that the daily shortcut builds the changes at the next start. The script also ends at once with `DEFERRED` then.
-
-Use the Windows host (ok-use for Claude Desktop) with the same privileges as the daily instance. If it is running,
-notify the user before the restart. Without `-Ref`, the script publishes the current working tree (including uncommitted
-changes) when dirty, or committed `HEAD` when clean, and restarts only the daily executable. If it was closed, leave it
-closed. Pass `-Ref <commit>` only when you explicitly want a committed revision without uncommitted changes. The script
-waits up to 5 minutes until Skyreach is idle, so give it at least 10 minutes. Exit code 3 means that Skyreach was busy or too
-old to tell: nothing was replaced. Report that and do not force it. Otherwise check the exit code and installed build in
-`app\BUILD.txt`. After a restart, verify the new process path and matching log header. Report any failure separately
-from the work or Git commit.
+Do **not** run `tools\refresh-daily.ps1` automatically after finishing work, and do **not** stop or restart the user's
+running daily `Skyreach.exe` (`E:\Apps\Skyreach-Daily\app\Skyreach.exe`). The daily shortcuts (`tools/launch-daily.ps1`)
+automatically build and install any changes (committed or uncommitted) the next time the user exits and restarts Skyreach.
+When the user exits Skyreach themselves, `tools\refresh-daily.ps1` can also be run manually to build and replace the
+offline daily copy.
 
 The user authorizes stopping a development Skyreach without asking, when a build or a check needs it. This covers only a
 `Skyreach.exe` whose full path is inside this repository. Check the path and stop that process by its id, never by name. If

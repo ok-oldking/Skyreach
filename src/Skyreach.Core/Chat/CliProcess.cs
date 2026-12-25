@@ -50,10 +50,7 @@ internal sealed partial class CliProcess : IDisposable
 
     private static readonly UTF8Encoding Utf8 = new(false);
 
-    /// <summary>
-    /// Set for an agent that works on a task from Skyreach's chat, and for all that it starts. Skyreach is busy until that work ends, so a script that waits
-    /// for an idle Skyreach would wait for itself: see tools/refresh-daily.ps1.
-    /// </summary>
+    /// <summary>Set for an agent that works on a task from Skyreach's chat, and for all that it starts.</summary>
     internal const string TaskVariable = "SKYREACH_TASK";
 
     /// <summary>A hidden program whose input and output Skyreach handles.</summary>

@@ -23,29 +23,6 @@ public partial class App : Application
     private SetupWindow? _setup;
     private TrayIcon? _tray;
     private bool _exiting;
-    private DailyRefresh? _refresh;
-    private Avalonia.Threading.DispatcherTimer? _refreshTimer;
-
-    /// <summary>Let tools/refresh-daily.ps1 replace this copy, but only while nothing is going on.</summary>
-    private void ListenForDailyRefresh()
-    {
-        if (!OperatingSystem.IsWindows() || !File.Exists(Path.Combine(AppContext.BaseDirectory, "BUILD.txt"))) return;
-        try { _refresh = new DailyRefresh(Environment.ProcessId, () => _setup is null && _overlayViewModel?.IsIdle == true); }
-        catch (Exception error) when (error is UnauthorizedAccessException or IOException or WaitHandleCannotBeOpenedException)
-        {
-            Log.Warning($"Could not listen for a daily refresh ({error.Message})");
-            return;
-        }
-        _refreshTimer = new() { Interval = TimeSpan.FromSeconds(1) };
-        _refreshTimer.Tick += (_, _) =>
-        {
-            // Nothing can start between the check and the exit, because both run here on the UI thread.
-            if (_exiting || !_refresh.TryAccept()) return;
-            Log.Info("Closing for a daily refresh");
-            Exit();
-        };
-        _refreshTimer.Start();
-    }
 
     /// <summary>Set by Program before start; chosen per operating system.</summary>
     public static Func<PlatformServices> PlatformFactory { get; set; } = () => throw new PlatformNotSupportedException();
@@ -90,7 +67,6 @@ public partial class App : Application
                 base.OnFrameworkInitializationCompleted();
                 return;
             }
-            ListenForDailyRefresh();
             ManagedWorkspace.ReplaceCopies(store);
             var minimized = args.Contains("--minimized");
             var demo = args.Contains("--demo");
@@ -256,7 +232,6 @@ public partial class App : Application
     {
         if (_exiting) return;
         _exiting = true;
-        _refreshTimer?.Stop();
         Log.Info("Exiting");
         if (_tray is not null) _tray.IsVisible = false;
         _settings?.Close();

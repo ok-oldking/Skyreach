@@ -51,6 +51,8 @@ public sealed class AppSettings
     public bool PcControl { get; set; } = true;
     /// <summary>Skyreach's chats may read other Codex, Claude Code and Antigravity chats and send them tasks.</summary>
     public bool AgentTasks { get; set; } = true;
+    /// <summary>Whether tasks in other chats pause for confirmation or a 15-second countdown before launching: "smart", "immediate" or "always".</summary>
+    public string TaskConfirmation { get; set; } = Chat.TaskConfirmation.Smart;
     /// <summary>
     /// The model and thinking level of Skyreach's own chat, in the same form as for tasks. Null when the user never chose here. Then a new chat goes on
     /// with the model of the chat before it, as it did before there was a setting.
@@ -157,6 +159,7 @@ public sealed class AppSettings
     {
         var d = new AppSettings();
         if (Language is not ("" or "en" or "zh")) Language = d.Language;
+        TaskConfirmation = Chat.TaskConfirmation.Normalize(TaskConfirmation);
         if (PetIdleMode is not ("always" or "never" or "timed")) PetIdleMode = d.PetIdleMode;
         if (PetIdleSeconds is < 1 or > 3600) PetIdleSeconds = d.PetIdleSeconds;
         if (ExpandedReplyHeight is < 0 or > 10_000) ExpandedReplyHeight = 0;

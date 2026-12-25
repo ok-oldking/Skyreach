@@ -113,6 +113,14 @@ public sealed partial class SettingsViewModel : ObservableObject
         [new("ask", T("Ask every time")), new("hide", T("Hide to tray")), new("quit", T("Quit Skyreach"))];
     public IReadOnlyList<Choice> PetIdleModes { get; } =
         [new("always", T("Always animate")), new("timed", T("Animate for a while, then rest")), new("never", T("Stay still"))];
+    [ObservableProperty] private IReadOnlyList<Choice> _taskConfirmations = [];
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(TaskConfirmationHelp))] private Choice? _taskConfirmation;
+    public string TaskConfirmationHelp => (TaskConfirmation?.Value ?? S.TaskConfirmation) switch
+    {
+        Core.Chat.TaskConfirmation.Immediate => T("All tasks are dispatched right away without a confirmation card or countdown."),
+        Core.Chat.TaskConfirmation.Always => T("Every project task pauses on a confirmation card until you click Send or confirm in chat."),
+        _ => T("Simple fixes and lookups start immediately; medium tasks wait 15 seconds; larger or ambiguous tasks wait for your confirmation.")
+    };
 
     public ObservableCollection<PetChoice> Pets { get; } = [];
     public ObservableCollection<AudioCppModel> VoiceModels { get; } = [];
@@ -201,6 +209,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         Language = Languages.FirstOrDefault(l => l.Value == S.Language) ?? Languages[0];
         PcControl = S.PcControl;
         AgentTasks = S.AgentTasks;
+        LoadTaskConfirmations();
         StartWithWindows = _host.Platform.Desktop.StartWithSystem;
         AutoHide = S.AutoHide;
         CloseAction = CloseActions.FirstOrDefault(c => c.Value == S.CloseAction) ?? CloseActions[0];
@@ -433,11 +442,13 @@ public sealed partial class SettingsViewModel : ObservableObject
         {
             LoadSpeechSource();
             LoadKokoroSpeakers();
+            LoadTaskConfirmations();
             ShowSchedules();
         }
         finally { _loading = loading; }
         ChatModel.Show();
         foreach (var picker in TaskModels) picker.Show();
+        OnPropertyChanged(nameof(TaskConfirmationHelp));
         OnPropertyChanged(nameof(KokoroDescription));
         if (UseCodexVoice) _ = CodexVoices.RefreshAsync();
         OnPropertyChanged(nameof(ConnectionText));
@@ -461,6 +472,24 @@ public sealed partial class SettingsViewModel : ObservableObject
         Save(s => s.AgentTasks = value);
         _host.RefreshChatSettings();
         ShowSchedules();
+    }
+
+    private void LoadTaskConfirmations()
+    {
+        TaskConfirmations =
+        [
+            new(Core.Chat.TaskConfirmation.Smart, T("Smart · Confirm larger tasks (default)")),
+            new(Core.Chat.TaskConfirmation.Immediate, T("Always send immediately")),
+            new(Core.Chat.TaskConfirmation.Always, T("Always confirm"))
+        ];
+        TaskConfirmation = TaskConfirmations.FirstOrDefault(c => c.Value == S.TaskConfirmation) ?? TaskConfirmations[0];
+    }
+
+    partial void OnTaskConfirmationChanged(Choice? value)
+    {
+        if (_loading || value is null) return;
+        Save(s => s.TaskConfirmation = value.Value);
+        _host.RefreshChatSettings();
     }
 
     partial void OnStartWithWindowsChanged(bool value) { if (!_loading) _host.Platform.Desktop.StartWithSystem = value; }

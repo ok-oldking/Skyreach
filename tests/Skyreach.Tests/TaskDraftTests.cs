@@ -1,0 +1,478 @@
+using System.Collections.Concurrent;
+using System.Text.Json;
+using Skyreach.Core.Chat;
+using Skyreach.Core.Configuration;
+
+namespace Skyreach.Tests;
+
+[Collection("Language")]
+public sealed class TaskDraftTests : IDisposable
+{
+    private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(8);
+    private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("skyreach-drafts-");
+    private readonly string _project;
+    private readonly string _state;
+
+    public TaskDraftTests()
+    {
+        _project = _root.CreateSubdirectory("repo").FullName;
+        _state = _root.CreateSubdirectory("state").FullName;
+    }
+
+    public void Dispose() => _root.Delete(recursive: true);
+
+    private static JsonElement Json(object value) => JsonSerializer.SerializeToElement(value);
+    private static Task<ToolResult> Call(AgentTasks tasks, string tool, object args, bool maySend = true) => tasks.CallAsync(tool, Json(args), maySend, default);
+    private static string Id(ToolResult result) => JsonSerializer.Deserialize<JsonElement>(result.Text[(result.Text.LastIndexOf('\n') + 1)..]).Str("id");
+
+    private static async Task UntilAsync(Func<bool> condition)
+    {
+        for (var until = DateTime.UtcNow + Timeout; !condition(); await Task.Delay(15))
+            Assert.True(DateTime.UtcNow < until, "Timed out waiting for condition.");
+    }
+
+    // ------------------------------------------------------------------
+    // 1. Dynamic AgentTools.Instructions & AppSettings normalization
+
+    [Fact]
+    public void InstructionsClarifyTargetRuleAndInjectActiveConfirmationPolicy()
+    {
+        var smart = AgentTools.BuildInstructions(TaskConfirmation.Smart);
+        var immediate = AgentTools.BuildInstructions(TaskConfirmation.Immediate);
+        var always = AgentTools.BuildInstructions(TaskConfirmation.Always);
+
+        foreach (var text in new[] { smart, immediate, always })
+        {
+            Assert.DoesNotContain("If one target clearly fits, send without asking.", text);
+            Assert.Contains("do not ask which project or chat to target", text);
+        }
+
+        Assert.Contains("Confirmation policy (Smart", smart);
+        Assert.Contains("15-second buffer", smart);
+        Assert.Contains("dispatch \"confirm\"", smart);
+
+        Assert.Contains("Confirmation policy (Always send immediately)", immediate);
+        Assert.Contains("Do not create confirmation or buffered drafts", immediate);
+
+        Assert.Contains("Confirmation policy (Always confirm)", always);
+        Assert.Contains("Every non-side project task", always);
+
+        // CodexMcpHost injects the active mode from IAgentTools consistently for Codex, Claude Code, and Antigravity.
+        var clock = new FakeClock(new DateTimeOffset(2026, 12, 25, 12, 0, 0, TimeSpan.Zero));
+        var tasks = new AgentTasks(_ => Task.FromResult<ICodexAppServer>(new DummyCodex()), _state, clock) { ConfirmationMode = TaskConfirmation.Always };
+        var host = new CodexMcpHost { Agents = tasks };
+        foreach (var agent in new[] { "Codex", "Claude Code", "Antigravity" })
+            Assert.Contains("Confirmation policy (Always confirm)", host.Instructions("Base", agent));
+
+        tasks.ConfirmationMode = TaskConfirmation.Immediate;
+        Assert.Contains("Confirmation policy (Always send immediately)", host.Instructions("Base", "Claude Code"));
+
+        // AppSettings normalizes unknown values to Smart.
+        var settings = new AppSettings { TaskConfirmation = "bogus" };
+        settings.Normalize();
+        Assert.Equal(TaskConfirmation.Smart, settings.TaskConfirmation);
+    }
+
+    // ------------------------------------------------------------------
+    // 2. Smart mode: awaiting confirmation Draft (Send / Amend / Cancel)
+
+    [Fact]
+    public async Task ConfirmationDraftHoldsUntilUserSendsOrAmendsOrCancels()
+    {
+        var clock = new FakeClock(new DateTimeOffset(2026, 12, 25, 12, 0, 0, TimeSpan.Zero));
+        var other = new FakeOther(_project);
+        await using var tasks = new AgentTasks(_ => Task.FromResult<ICodexAppServer>(new DummyCodex()), _state, clock, other)
+        {
+            ConfirmationMode = TaskConfirmation.Smart
+        };
+
+        var notes = "- Target: Claude Code · repo\n- Scope: Refactor login flow\n- Boundary: Keep public API intact";
+        var created = await Call(tasks, AgentTools.Send, new
+        {
+            project = _project,
+            app = "claude",
+            message = "Refactor login flow",
+            when = "now",
+            summary = "重构登录流程",
+            dispatch = "confirm",
+            notes
+        });
+        Assert.False(created.Error);
+        var id = Id(created);
+        Assert.Equal(0, other.Starts);
+
+        var view = Assert.Single(tasks.Snapshot());
+        Assert.Equal((id, AgentTaskStage.Draft, true, true, notes), (view.Id, view.Stage, view.CanSend, view.CanStop, view.Notes));
+        Assert.Null(view.DispatchAt);
+        Assert.True(view.NeverSent);
+        Assert.False(tasks.HasPendingDispatch);
+        Assert.False(tasks.OwnsRunningTask);
+
+        // Advancing time does NOT auto-launch an awaiting-confirmation draft.
+        clock.Advance(TimeSpan.FromMinutes(10));
+        tasks.CheckPendingDispatches();
+        Assert.Equal(0, other.Starts);
+        Assert.Equal(AgentTaskStage.Draft, Assert.Single(tasks.Snapshot()).Stage);
+
+        // Amending the draft via steer_task updates it in place without spawning a sub-agent.
+        var amended = await Call(tasks, AgentTools.Steer, new
+        {
+            id,
+            message = "Refactor login flow and add unit tests",
+            summary = "重构登录流程并补单测",
+            notes = "- Target: Claude Code · repo\n- Scope: Refactor login + unit tests"
+        });
+        Assert.False(amended.Error);
+        Assert.Equal(0, other.Starts);
+        view = Assert.Single(tasks.Snapshot());
+        Assert.Equal((id, AgentTaskStage.Draft, "重构登录流程并补单测"), (view.Id, view.Stage, view.Summary));
+        Assert.Contains("Refactor login + unit tests", view.Notes);
+        Assert.Equal("Refactor login flow and add unit tests", tasks.Read(id)!.Request);
+
+        // User clicks Send on the card -> dispatches directly in C# (idempotent on double click).
+        other.Results.Enqueue(new RelayResult(true, null, "Done.\n<skyreach_say>Done.</skyreach_say>", ""));
+        Assert.True(await tasks.SendDraftAsync(id));
+        Assert.False(await tasks.SendDraftAsync(id));
+        await UntilAsync(() => other.Starts == 1);
+        Assert.Contains("Refactor login flow and add unit tests", other.LastMessage);
+        await UntilAsync(() => tasks.Snapshot().Single().Stage == AgentTaskStage.Completed);
+        Assert.Equal(id, tasks.Snapshot().Single().Id);
+    }
+
+    [Fact]
+    public async Task ConfirmationDraftCanBeLaunchedOrCancelledViaTools()
+    {
+        var clock = new FakeClock(new DateTimeOffset(2026, 12, 25, 12, 0, 0, TimeSpan.Zero));
+        var other = new FakeOther(_project);
+        await using var tasks = new AgentTasks(_ => Task.FromResult<ICodexAppServer>(new DummyCodex()), _state, clock, other);
+
+        // Cancel a draft + chained follow-up via stop_task
+        var d1 = Id(await Call(tasks, AgentTools.Send, new
+        {
+            project = _project, app = "claude", message = "Draft one", when = "now", summary = "草稿一", dispatch = "confirm"
+        }));
+        var follow = Id(await Call(tasks, AgentTools.Send, new
+        {
+            project = _project, app = "claude", message = "Review draft one", when = "now", summary = "审查", after = d1
+        }));
+        Assert.Equal(2, tasks.Snapshot().Count);
+
+        var stop = await Call(tasks, AgentTools.Stop, new { id = d1 });
+        Assert.False(stop.Error);
+        Assert.Contains("Cancelled draft", stop.Text);
+        Assert.Equal(0, other.Starts);
+        // Draft vanishes from Snapshot; chained follow-up is failed/cancelled because first did not complete.
+        Assert.DoesNotContain(tasks.Snapshot(), t => t.Id == d1);
+        Assert.Equal(AgentTaskStage.Failed, tasks.Snapshot().Single(t => t.Id == follow).Stage);
+
+        // Verbal confirmation via steer_task(..., dispatch: "immediate")
+        other.Results.Enqueue(new RelayResult(true, null, "Shipped.\n<skyreach_say>Shipped.</skyreach_say>", ""));
+        var d2 = Id(await Call(tasks, AgentTools.Send, new
+        {
+            project = _project, app = "claude", message = "Draft two", when = "now", summary = "草稿二", dispatch = "confirm"
+        }));
+        var launch = await Call(tasks, AgentTools.Steer, new { id = d2, dispatch = "immediate" });
+        Assert.False(launch.Error);
+        await UntilAsync(() => other.Starts == 1);
+        Assert.Contains("Draft two", other.LastMessage);
+    }
+
+    // ------------------------------------------------------------------
+    // 3. 15-second countdown buffer (PendingDispatch)
+
+    [Fact]
+    public async Task BufferedDraftCountsDownResetsOnAmendmentAndAutoLaunchesAtZero()
+    {
+        var clock = new FakeClock(new DateTimeOffset(2026, 12, 25, 12, 0, 0, TimeSpan.Zero));
+        var other = new FakeOther(_project);
+        await using var tasks = new AgentTasks(_ => Task.FromResult<ICodexAppServer>(new DummyCodex()), _state, clock, other)
+        {
+            ConfirmationMode = TaskConfirmation.Smart
+        };
+
+        var created = await Call(tasks, AgentTools.Send, new
+        {
+            project = _project,
+            app = "claude",
+            message = "Add retry backoff",
+            when = "now",
+            summary = "增加重试退避",
+            dispatch = "buffered",
+            notes = "- Add exponential backoff to HTTP retries"
+        });
+        Assert.False(created.Error);
+        var id = Id(created);
+        Assert.Equal(0, other.Starts);
+        Assert.True(tasks.HasPendingDispatch);
+
+        var view = Assert.Single(tasks.Snapshot());
+        Assert.Equal(AgentTaskStage.PendingDispatch, view.Stage);
+        Assert.Equal(clock.UtcNow.AddSeconds(15), view.DispatchAt);
+        Assert.True(view.CanSend && view.CanStop);
+
+        // At 10s elapsed: still counting down, zero sub-agent calls.
+        clock.Advance(TimeSpan.FromSeconds(10));
+        tasks.CheckPendingDispatches();
+        Assert.Equal(0, other.Starts);
+
+        // User adds an afterthought -> main chat calls steer_task -> updates in place and resets countdown to +15s!
+        var amended = await Call(tasks, AgentTools.Steer, new
+        {
+            id,
+            message = "Add retry backoff with jitter and max 3 attempts",
+            summary = "增加带抖动的重试退避"
+        });
+        Assert.False(amended.Error);
+        Assert.Equal(0, other.Starts);
+        view = Assert.Single(tasks.Snapshot());
+        Assert.Equal(AgentTaskStage.PendingDispatch, view.Stage);
+        Assert.Equal(clock.UtcNow.AddSeconds(15), view.DispatchAt);
+
+        // 14s after amendment: still has NOT launched.
+        clock.Advance(TimeSpan.FromSeconds(14));
+        tasks.CheckPendingDispatches();
+        Assert.Equal(0, other.Starts);
+
+        // 1s later (15s after amendment): auto-launches in C# with the amended prompt!
+        other.Results.Enqueue(new RelayResult(true, null, "Added backoff.\n<skyreach_say>Done.</skyreach_say>", ""));
+        clock.Advance(TimeSpan.FromSeconds(1));
+        tasks.CheckPendingDispatches();
+        await UntilAsync(() => other.Starts == 1);
+        Assert.Contains("Add retry backoff with jitter and max 3 attempts", other.LastMessage);
+        Assert.False(tasks.HasPendingDispatch);
+        await UntilAsync(() => tasks.Snapshot().Single().Stage == AgentTaskStage.Completed);
+    }
+
+    [Fact]
+    public async Task BufferedDraftSupportsSendNowPauseAndCancel()
+    {
+        var clock = new FakeClock(new DateTimeOffset(2026, 12, 25, 12, 0, 0, TimeSpan.Zero));
+        var other = new FakeOther(_project);
+        await using var tasks = new AgentTasks(_ => Task.FromResult<ICodexAppServer>(new DummyCodex()), _state, clock, other);
+
+        // Send now before countdown expires
+        other.Results.Enqueue(new RelayResult(true, null, "OK.\n<skyreach_say>OK.</skyreach_say>", ""));
+        var sendNowId = Id(await Call(tasks, AgentTools.Send, new
+        {
+            project = _project, app = "claude", message = "Quick medium task", when = "now", summary = "立即发送测试", dispatch = "buffered"
+        }));
+        Assert.Equal(0, other.Starts);
+        Assert.True(await tasks.SendDraftAsync(sendNowId));
+        await UntilAsync(() => other.Starts == 1);
+
+        // Cancel during countdown -> never fires even after time advances
+        var cancelId = Id(await Call(tasks, AgentTools.Send, new
+        {
+            project = _project, app = "claude", message = "Cancel me", when = "now", summary = "取消测试", dispatch = "buffered"
+        }));
+        Assert.True(await tasks.StopTaskAsync(cancelId));
+        clock.Advance(TimeSpan.FromMinutes(1));
+        tasks.CheckPendingDispatches();
+        Assert.Equal(1, other.Starts);
+
+        // Pause countdown into awaiting-confirmation draft via steer_task(dispatch: "confirm")
+        var pauseId = Id(await Call(tasks, AgentTools.Send, new
+        {
+            project = _project, app = "claude", message = "Pause me", when = "now", summary = "暂停倒计时", dispatch = "buffered"
+        }));
+        var paused = await Call(tasks, AgentTools.Steer, new { id = pauseId, dispatch = "confirm" });
+        Assert.False(paused.Error);
+        clock.Advance(TimeSpan.FromMinutes(5));
+        tasks.CheckPendingDispatches();
+        Assert.Equal(1, other.Starts);
+        Assert.Equal(AgentTaskStage.Draft, tasks.Snapshot().Single(t => t.Id == pauseId).Stage);
+    }
+
+    // ------------------------------------------------------------------
+    // 4. All 3 setting modes & bypass conditions (side / after / continues / Immediate)
+
+    [Fact]
+    public async Task SettingModesAndBypassConditionsAreEnforced()
+    {
+        var clock = new FakeClock(new DateTimeOffset(2026, 12, 25, 12, 0, 0, TimeSpan.Zero));
+        var other = new FakeOther(_project);
+        await using var tasks = new AgentTasks(_ => Task.FromResult<ICodexAppServer>(new DummyCodex()), _state, clock, other);
+
+        // Mode 1: Always send immediately overrides confirm/buffered requests
+        tasks.ConfirmationMode = TaskConfirmation.Immediate;
+        other.Results.Enqueue(new RelayResult(true, null, "Done 1", ""));
+        other.Results.Enqueue(new RelayResult(true, null, "Done 2", ""));
+        await Call(tasks, AgentTools.Send, new { project = _project, app = "claude", message = "Task A", when = "now", summary = "A", dispatch = "confirm" });
+        await Call(tasks, AgentTools.Send, new { project = _project, app = "claude", message = "Task B", when = "now", summary = "B", dispatch = "buffered" });
+        await UntilAsync(() => other.Starts == 2);
+
+        // Mode 2: Always confirm holds even when dispatch is omitted, immediate, or buffered
+        tasks.ConfirmationMode = TaskConfirmation.Always;
+        var a1 = Id(await Call(tasks, AgentTools.Send, new { project = _project, app = "claude", message = "Task C", when = "now", summary = "C" }));
+        var a2 = Id(await Call(tasks, AgentTools.Send, new { project = _project, app = "claude", message = "Task D", when = "now", summary = "D", dispatch = "immediate" }));
+        var a3 = Id(await Call(tasks, AgentTools.Send, new { project = _project, app = "claude", message = "Task E", when = "now", summary = "E", dispatch = "buffered" }));
+        Assert.Equal(2, other.Starts);
+        foreach (var id in new[] { a1, a2, a3 })
+        {
+            var v = tasks.Snapshot().Single(t => t.Id == id);
+            Assert.Equal(AgentTaskStage.Draft, v.Stage);
+            Assert.Null(v.DispatchAt);
+        }
+
+        // Bypass: after follow-up is queued as WaitsForTask (not Draft) even in Always mode
+        var afterId = Id(await Call(tasks, AgentTools.Send, new { project = _project, app = "claude", message = "After C", when = "now", summary = "C之后", after = a1, dispatch = "confirm" }));
+        Assert.Equal(AgentTaskStage.WaitsForTask, tasks.Snapshot().Single(t => t.Id == afterId).Stage);
+
+        // Bypass: continues launches immediately even in Always mode
+        other.Results.Enqueue(new RelayResult(true, "Interrupted", "", ""));
+        tasks.ConfirmationMode = TaskConfirmation.Immediate;
+        var failedId = Id(await Call(tasks, AgentTools.Send, new { chat = "chat-1", message = "Will fail", when = "now", summary = "中断任务" }));
+        await UntilAsync(() => tasks.Snapshot().Single(t => t.Id == failedId).Stage == AgentTaskStage.Failed);
+
+        tasks.ConfirmationMode = TaskConfirmation.Always;
+        other.Results.Enqueue(new RelayResult(true, null, "Resumed OK", ""));
+        var contId = Id(await Call(tasks, AgentTools.Send, new { chat = "chat-1", message = "Continue it", when = "now", summary = "继续", continues = failedId, dispatch = "confirm" }));
+        await UntilAsync(() => other.Sends == 2);
+        Assert.NotEqual(AgentTaskStage.Draft, tasks.Snapshot().Single(t => t.Id == contId).Stage);
+    }
+
+    [Fact]
+    public async Task SideChatsBypassAlwaysConfirmMode()
+    {
+        var clock = new FakeClock(new DateTimeOffset(2026, 12, 25, 12, 0, 0, TimeSpan.Zero));
+        var codexCalls = 0;
+        await using var tasks = new AgentTasks(_ => { Interlocked.Increment(ref codexCalls); throw new CodexAppServerException("fake-codex", refused: true); }, _state, clock)
+        {
+            ConfirmationMode = TaskConfirmation.Always
+        };
+
+        // Side chat immediately attempts Codex dispatch (does not pause in Draft)
+        await Call(tasks, AgentTools.Send, new { project = "side", message = "Look up Avalonia version", when = "now", summary = "查版本", dispatch = "confirm" });
+        await UntilAsync(() => Volatile.Read(ref codexCalls) >= 1);
+        Assert.DoesNotContain(tasks.Snapshot(), t => t.Stage is AgentTaskStage.Draft or AgentTaskStage.PendingDispatch);
+    }
+
+    // ------------------------------------------------------------------
+    // 5. Restart safety: stale countdown drafts NEVER auto-fire after restart
+
+    [Fact]
+    public async Task StaleCountdownDraftNeverAutoFiresAfterRestart()
+    {
+        var clock = new FakeClock(new DateTimeOffset(2026, 12, 25, 12, 0, 0, TimeSpan.Zero));
+        var other = new FakeOther(_project);
+        string draftId;
+
+        await using (var before = new AgentTasks(_ => Task.FromResult<ICodexAppServer>(new DummyCodex()), _state, clock, other))
+        {
+            draftId = Id(await Call(before, AgentTools.Send, new
+            {
+                project = _project,
+                app = "claude",
+                message = "Do not auto-fire after restart",
+                when = "now",
+                summary = "重启不自动触发",
+                dispatch = "buffered",
+                notes = "- Safe across restarts"
+            }));
+            Assert.Equal(AgentTaskStage.PendingDispatch, Assert.Single(before.Snapshot()).Stage);
+        }
+
+        // App restarts 2 hours later: countdown draft is downgraded to manual Draft and NEVER auto-fires.
+        clock.Advance(TimeSpan.FromHours(2));
+        await using var after = new AgentTasks(_ => Task.FromResult<ICodexAppServer>(new DummyCodex()), _state, clock, other);
+        after.Start();
+        after.CheckPendingDispatches();
+        await Task.Delay(100);
+
+        Assert.Equal(0, other.Starts);
+        Assert.False(after.HasPendingDispatch);
+        var restored = Assert.Single(after.Snapshot());
+        Assert.Equal((draftId, AgentTaskStage.Draft, true, "- Safe across restarts"), (restored.Id, restored.Stage, restored.CanSend, restored.Notes));
+        Assert.Null(restored.DispatchAt);
+
+        // User can still explicitly click Send or Cancel after restart.
+        Assert.True(await after.StopTaskAsync(draftId));
+        Assert.Empty(after.Snapshot());
+        Assert.Equal(0, other.Starts);
+    }
+
+    // ------------------------------------------------------------------
+    // Fakes
+
+    private sealed class DummyCodex : ICodexAppServer
+    {
+        public event Action<string, JsonElement>? Notified { add { } remove { } }
+        public Task<JsonElement> CallAsync(string method, object parameters, CancellationToken token) => Task.FromResult(Json(new { data = Array.Empty<object>() }));
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    private sealed class FakeClock(DateTimeOffset start) : TimeProvider
+    {
+        private DateTimeOffset _now = start;
+        public DateTime UtcNow => _now.UtcDateTime;
+        public override DateTimeOffset GetUtcNow() => _now;
+        public override TimeZoneInfo LocalTimeZone => TimeZoneInfo.Utc;
+        public void Advance(TimeSpan delta) => _now += delta;
+    }
+
+    private sealed class FakeOther(string project) : IOtherAgent
+    {
+        public string App => "claude";
+        public string Name => "Claude Code";
+        public int Starts;
+        public int Sends;
+        public string LastMessage = "";
+        public ConcurrentQueue<RelayResult> Results { get; } = new();
+
+        public Task<List<OtherChat>> ChatsAsync(CancellationToken token) =>
+            Task.FromResult<List<OtherChat>>([new("claude", "chat-1", "Existing chat", project, DateTime.UtcNow)]);
+        public Task<IReadOnlyList<ChatMessage>> HistoryAsync(OtherChat chat, CancellationToken token) =>
+            Task.FromResult<IReadOnlyList<ChatMessage>>([]);
+        public Task<ChatRest?> RestAsync(OtherChat chat, CancellationToken token) => Task.FromResult<ChatRest?>(null);
+        public Task<ChatTurn?> LatestAsync(OtherChat chat, CancellationToken token) => Task.FromResult<ChatTurn?>(null);
+        public bool Busy(string chat) => false;
+        public bool CanSteer(string chat) => false;
+        public string? CannotStart(string folder) => null;
+        public IOtherRelay NewRelay() => new FakeRelay(this);
+
+        private sealed class FakeRelay(FakeOther owner) : IOtherRelay
+        {
+            public bool OwnsRunningTask { get; private set; }
+            public bool RunsElsewhere => false;
+            public bool CanSteer => false;
+            public string Written => "";
+            public TokenUse? Tokens => null;
+            public ModelRun? Run { get; set; }
+            public event Action<ModelUse>? Used { add { } remove { } }
+            public event Action<string>? Note { add { } remove { } }
+            public event Action? RunsHere;
+            public event Action<string, string>? Placed;
+            public event Action<Delivery>? Delivered;
+
+            public Task<RelayResult> StartAsync(string folder, string title, string id, string message, CancellationToken token)
+            {
+                Interlocked.Increment(ref owner.Starts);
+                owner.LastMessage = message;
+                OwnsRunningTask = true;
+                RunsHere?.Invoke();
+                Placed?.Invoke($"chat-{id}", id);
+                Delivered?.Invoke(Delivery.Active);
+                OwnsRunningTask = false;
+                return Task.FromResult(owner.Results.TryDequeue(out var r) ? r : new RelayResult(true, null, "OK", ""));
+            }
+
+            public Task<RelayResult> SendAsync(OtherChat chat, string id, string message, bool now, CancellationToken token)
+            {
+                Interlocked.Increment(ref owner.Sends);
+                owner.LastMessage = message;
+                OwnsRunningTask = true;
+                RunsHere?.Invoke();
+                Delivered?.Invoke(Delivery.Active);
+                OwnsRunningTask = false;
+                return Task.FromResult(owner.Results.TryDequeue(out var r) ? r : new RelayResult(true, null, "OK", ""));
+            }
+
+            public Task<RelayResult> RejoinAsync(OtherChat chat, string id, string place, bool ranHere, CancellationToken token) =>
+                Task.FromResult(new RelayResult(true, null, "OK", ""));
+            public Task<RelayResult> FollowAsync(OtherChat chat, string place, CancellationToken token) =>
+                Task.FromResult(new RelayResult(true, null, "OK", ""));
+            public Task SteerAsync(string message, Action<Delivery> delivered, CancellationToken token) => Task.CompletedTask;
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        }
+    }
+}

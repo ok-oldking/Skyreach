@@ -603,29 +603,6 @@ public partial class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) 
     });
 
     [Fact]
-    public Task ADailyRefreshWaitsForRepliesFollowUpsAndDrafts() => Run((host, vm, _) =>
-    {
-        var chat = (CodexAppServerBackend)host.Chat;
-        Assert.False(vm.IsIdle); // The last reply may still have to be recovered.
-        chat.IsConnecting = false;
-        Assert.True(vm.IsIdle);
-        void Busy(Action start, Action end)
-        {
-            start();
-            Assert.False(vm.IsIdle);
-            end();
-            Assert.True(vm.IsIdle);
-        }
-        Busy(() => vm.IsReplyPending = true, () => vm.IsReplyPending = false);
-        Busy(() => vm.IsReading = true, () => vm.IsReading = false);
-        Busy(() => vm.FollowUp = new ChatRequest("s", "Next", []), () => vm.FollowUp = null);
-        Busy(() => vm.FreeMicHearing = true, () => vm.FreeMicHearing = false);
-        Busy(() => vm.ComposerText = "Draft", () => vm.ComposerText = "");
-        Busy(() => vm.PendingAudio = [1], () => vm.PendingAudio = null);
-        return Task.CompletedTask;
-    });
-
-    [Fact]
     public Task LongSpeechIsSentOnceAndAnUncheckedRecordingWaitsForTheUser() => Run(async (host, vm, _) =>
     {
         host.Settings.SttBackend = "codex";

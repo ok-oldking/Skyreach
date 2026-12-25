@@ -408,6 +408,18 @@
               </Grid>
             </Border>
             <Border Classes="card">
+              <StackPanel Spacing="10">
+                <StackPanel Spacing="4">
+                  <TextBlock Classes="cardTitle" Text="{l:Tr 'Confirm tasks before sending'}" />
+                  <TextBlock Classes="caption" TextWrapping="Wrap"
+                             Text="{l:Tr 'Choose whether tasks for other projects pause for your confirmation or a 15-second countdown before starting. Side chats and follow-up tasks start right away. Applies to your next message.'}" />
+                </StackPanel>
+                <ComboBox x:Name="TaskConfirmationBox" HorizontalAlignment="Stretch" ItemsSource="{Binding TaskConfirmations}" SelectedItem="{Binding TaskConfirmation}"
+                          AutomationProperties.Name="{l:Tr 'Confirm tasks before sending'}" />
+                <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding TaskConfirmationHelp}" />
+              </StackPanel>
+            </Border>
+            <Border Classes="card">
               <StackPanel Spacing="12">
                 <StackPanel Spacing="4">
                   <TextBlock Classes="cardTitle" Text="{l:Tr 'Models for tasks in other chats'}" />

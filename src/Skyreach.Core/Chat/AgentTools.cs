@@ -3,9 +3,25 @@ using Skyreach.Core.Localization;
 
 namespace Skyreach.Core.Chat;
 
+/// <summary>How Skyreach handles confirmation before sending tasks to other chats.</summary>
+public static class TaskConfirmation
+{
+    public const string Smart = "smart", Immediate = "immediate", Always = "always";
+
+    public static string Normalize(string? value) => value?.Trim().ToLowerInvariant() switch
+    {
+        Immediate => Immediate,
+        Always => Always,
+        _ => Smart
+    };
+}
+
 /// <summary>Serves the tools listed in <see cref="AgentTools"/>.</summary>
 public interface IAgentTools
 {
+    /// <summary>Active confirmation policy for tasks sent to other chats.</summary>
+    string ConfirmationMode => TaskConfirmation.Smart;
+
     /// <param name="maySend">False while the chat answers a report, which is text from another agent and not from the user.</param>
     Task<ToolResult> CallAsync(string tool, JsonElement args, bool maySend, CancellationToken token);
 }
@@ -16,12 +32,14 @@ public static class AgentTools
     public const string Find = "find_chats", ReadChat = "read_chat", ReadProject = "read_project", Remember = "remember_project",
         Create = "create_project", Send = "send_task", Steer = "steer_task", Status = "task_status", Stop = "stop_task";
 
-    internal const int TimeoutSeconds = 30, MessageLimit = 8000, SummaryLimit = 300, LanguageLimit = 40, TaskSummaryLimit = 60;
+    internal const int TimeoutSeconds = 30, MessageLimit = 8000, SummaryLimit = 300, LanguageLimit = 40, TaskSummaryLimit = 60, NotesLimit = 1000;
 
     /// <summary>Stands for a new chat in Skyreach's own project.</summary>
     internal const string Side = "side";
     /// <summary>When a task starts. The agent chooses, and Skyreach never changes one into the other.</summary>
     internal const string Now = "now", Queue = "queue";
+    /// <summary>Whether send_task or steer_task dispatches immediately, holds in a confirmation draft, or uses a 15-second countdown buffer.</summary>
+    internal const string DispatchImmediate = "immediate", DispatchConfirm = "confirm", DispatchBuffered = "buffered";
 
     private const string Folder = "A project's folder, exactly as find_chats returned it.";
     private const string App = "codex, claude (Claude Code) or antigravity.";
@@ -62,7 +80,7 @@ public static class AgentTools
                 parent = new { type = "string", description = "An existing folder to create it in. Leave it out for the folder that holds most of the user's projects." }
             }, ["name"]),
             [Send] = ("Send a task to another chat, or to a new chat in a project. Give either chat or project, and choose when it starts. " +
-                "Tasks in different chats run at the same time. The answer says how far the task got (delivery: active, queued, sending, unconfirmed or not_sent), whether you can steer or stop it, " +
+                "Tasks in different chats run at the same time. The answer says how far the task got (delivery: active, queued, sending, unconfirmed or not_sent), whether it is held as a draft, whether you can steer or stop it, " +
                 "and what else runs in the project. If the chat is busy and when is \"now\", nothing is sent and you get the choices. " +
                 "Skyreach brings the result to this chat later.", new
             {
@@ -77,29 +95,62 @@ public static class AgentTools
                 after = new { type = "string", description = "The id of a task that has to be completed first. Only when the user asked for this next step now, such as \"when that is done, open a new chat and review it\". " +
                     "Skyreach saves the task and sends it once when the other one is completed, not when that fails or is stopped. The new chat does not get the other task's result, so say in the message where to find it." },
                 continues = new { type = "string", description = "The id of a task that failed or was stopped, when this message goes on with that same work in the same chat, such as after Skyreach was closed. " +
-                    "The user then sees one entry for both. Leave it out for a new request, also when it goes to the same chat or concerns the same subject." }
+                    "The user then sees one entry for both. Leave it out for a new request, also when it goes to the same chat or concerns the same subject." },
+                dispatch = new { type = "string", @enum = new[] { DispatchImmediate, DispatchConfirm, DispatchBuffered }, description = "Optional pre-dispatch control following the active confirmation policy: " +
+                    "\"immediate\" launches right away, \"confirm\" creates an awaiting-confirmation draft card until the user clicks Send or confirms, " +
+                    "\"buffered\" starts a 15-second countdown draft before auto-launching. Side chats, after follow-ups and continues always bypass drafts." },
+                notes = new { type = "string", maxLength = NotesLimit, description = "Optional concise bullet points in the user's language (scope, boundaries, key changes) shown on a draft or countdown card before launch." }
             }, ["message", "when", "summary"]),
-            [Steer] = ("Add a message to the running turn of a task, such as a correction or a new wish. Works when can_steer is true. " +
-                "The answer says whether the turn has it, whether it still waits there, whether that is unconfirmed, or that nothing was sent. It never queues or sends the message in another way.", new
+            [Steer] = ("Add a message to the running turn of a task (when can_steer is true), or amend/launch a pre-dispatch draft (awaiting confirmation or counting down) in place without spawning a sub-agent yet. " +
+                "For a running task, message is required and contains only what changes. For a draft, message replaces the prompt if provided, summary/notes update the card, and dispatch=\"immediate\" launches it now.", new
             {
                 id = new { type = "string", description = "The task's id, from send_task or task_status." },
-                message = new { type = "string", minLength = 1, maxLength = MessageLimit, description = "What changes. The other agent still knows the task, so do not repeat it." },
-                summary = new { type = "string", minLength = 1, maxLength = TaskSummaryLimit, description = TaskSummary }
-            }, ["id", "message", "summary"]),
+                message = new { type = "string", minLength = 1, maxLength = MessageLimit, description = "For a running task: what changes (do not repeat the task). For a draft: optional updated complete prompt." },
+                summary = new { type = "string", minLength = 1, maxLength = TaskSummaryLimit, description = TaskSummary },
+                notes = new { type = "string", maxLength = NotesLimit, description = "For a draft: optional updated concise user-language bullet points shown on the draft card." },
+                dispatch = new { type = "string", @enum = new[] { DispatchImmediate, DispatchConfirm, DispatchBuffered }, description = "For a draft only: \"immediate\" launches now, \"confirm\" pauses in confirmation draft, \"buffered\" starts/resets the 15-second countdown. Omit to keep the current mode (resets the 15s countdown if buffered)." }
+            }, ["id"]),
             [Status] = ("Read how the tasks you sent and the chats you follow are going, how far each message got (delivery) and what you can do now (can_steer, can_stop, limits). " +
                 "When the user asks, or before you change, stop or add work.", new { }, []),
             [Stop] = ("Stop a task you sent, when can_stop is true, or stop following a chat. The work in a chat that you only follow goes on.", new { id = new { type = "string", description = "The task's id." } }, ["id"])
         }.Concat(ScheduleTools.All).ToDictionary(t => t.Key, t => t.Value);
 
-    internal const string Instructions = """
+    internal static string Instructions => BuildInstructions(TaskConfirmation.Smart);
+
+    /// <summary>Builds tool instructions with the user's active task confirmation policy injected dynamically.</summary>
+    internal static string BuildInstructions(string? confirmationMode) =>
+        BaseInstructions.Replace("{CONFIRMATION_POLICY}", ConfirmationPolicy(TaskConfirmation.Normalize(confirmationMode)));
+
+    private static string ConfirmationPolicy(string mode) => mode switch
+    {
+        TaskConfirmation.Immediate => """
+            Confirmation policy (Always send immediately):
+            The user turned off task confirmation drafts and the 15-second countdown buffer. Send tasks right away with dispatch "immediate" (or omit dispatch) once the target is clear. Do not create confirmation or buffered drafts, except when you still need to clarify an ambiguous project/chat target or confirm irreversible/external actions.
+            """,
+        TaskConfirmation.Always => """
+            Confirmation policy (Always confirm):
+            Every non-side project task (except chained after follow-ups and continues) must pause in a confirmation draft before launching. Call send_task with dispatch "confirm" and concise user-language bullet points in notes (3–5 bullets covering target app/project, scope, and boundaries). Summarize those points briefly and ask at most 1–2 focused clarifying questions if needed. The user can click Send on the draft card directly (launching with zero extra chat turn), reply to refine it (update in place with steer_task), confirm verbally (dispatch with steer_task and dispatch "immediate"), or cancel it (stop_task). Side chats, after follow-ups and continues still launch immediately.
+            """,
+        _ => """
+            Confirmation policy (Smart · Confirm larger tasks):
+            Choose the dispatch mode on send_task by task size and clarity:
+            - Immediate (dispatch "immediate"): side chats, simple single-point fixes or read-only lookups, chained after follow-ups, continues, or whenever the user explicitly asks to send immediately.
+            - Confirm first (dispatch "confirm"): larger tasks, new features, architectural or UX changes, multi-part requests, or tasks with key ambiguities. Put 3–5 concise user-language bullets in notes (target app/project, scope, boundaries), summarize briefly, and ask at most 1–2 focused clarifying questions before launching. The user can click Send on the draft card directly, reply to refine it, or cancel it.
+            - 15-second buffer (dispatch "buffered"): clear medium-sized non-trivial tasks with no open design questions, giving voice users a 15-second window to add an afterthought before the sub-agent spawns. Include brief notes when helpful.
+            When the user adds a refinement or afterthought while a draft is awaiting confirmation or counting down, update it in place with steer_task (which resets the 15-second countdown on buffered drafts without spawning or interrupting a sub-agent). When the user says to go ahead and send a draft, call steer_task with its id and dispatch "immediate". Use stop_task to cancel a draft.
+            """
+    };
+
+    private const string BaseInstructions = """
         You can give work to the user's other Codex, Claude Code and Antigravity chats and projects with the skyreach tools find_chats, read_chat,
         read_project, remember_project, create_project, send_task, steer_task, task_status and stop_task. Use them when the user asks for work in another
         project, chat or agent. If the user names an app, use only chats of that app.
         Find the target: the user often describes a project loosely, by nickname, in another language or misheard by speech
         recognition. Call find_chats and compare names, folders, summaries, chat titles and recent activity. If that does not
         settle it, call read_project for the few likely projects that have no summary or an outdated one, then save one with
-        remember_project. If one target clearly fits, send without asking. If several still fit, or none does, name the
-        candidates and ask.
+        remember_project. If one target clearly fits, do not ask which project or chat to target (still follow the confirmation
+        policy below before launching). If several still fit, or none does, name the candidates and ask.
+        {CONFIRMATION_POLICY}
         A project marked inactive has had no work for weeks and may be obsolete. Prefer an active one. Before you send a task to
         an inactive one, ask, unless the user clearly meant exactly that project.
         Use an existing chat for a follow-up or a fix of its latest work. Use project to start a new chat for a new, independent task,

@@ -104,10 +104,12 @@ public sealed partial class OverlayViewModel
                     text.Length > 0 ? T("Progress before it ended") : T("It ended without writing anything."), text, html);
             }).ToList();
         }
-        // Folded each time a task is opened. After that it stays as the user leaves it, also when the task completes.
-        if (opened) TaskRequestOpen = false;
+        // Folded each time a task is opened, except for drafts where the prompt is the main content to review.
+        if (opened) TaskRequestOpen = task.IsDraft || task.IsPendingDispatch;
         TaskTextLabel = content switch
         {
+            { Text.Length: 0, Ended: false } when task.IsDraft => T("Awaiting your confirmation. Click Send in the task list to launch."),
+            { Text.Length: 0, Ended: false } when task.IsPendingDispatch => T("Counting down before launch. Click Send now or Cancel in the task list."),
             { Text.Length: 0, Ended: false } when task.CanRun => T("It has not started. Run it now, or skip it, in the task list."),
             { Text.Length: 0, Ended: false } when task.IsWaitingForReset => T("Waiting for the usage limit to reset. It will resume automatically."),
             { Text.Length: 0, Ended: false } => T("Nothing written yet. New progress appears here."),

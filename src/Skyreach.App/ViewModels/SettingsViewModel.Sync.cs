@@ -50,6 +50,7 @@ public sealed partial class SettingsViewModel
             if ((int)Math.Round(CompactAt * 1000) != S.CompactChatAt) CompactAt = S.CompactChatAt / 1000d;
             PcControl = S.PcControl;
             AgentTasks = S.AgentTasks;
+            TaskConfirmation = Same(TaskConfirmation, S.TaskConfirmation, TaskConfirmations);
             if (_shownTaskModels != SavedTaskModels)
             {
                 _shownTaskModels = SavedTaskModels;
