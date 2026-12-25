@@ -35,10 +35,7 @@ public sealed partial class UsageAgent(string app, string name) : ObservableObje
     [ObservableProperty] private string _note = "";
     /// <summary>In percent, or NaN while nothing is known.</summary>
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(RingIsHigh), nameof(RingIsCritical))] private double _ringUsed = double.NaN;
-    /// <summary>Such as "90% used".</summary>
-    [ObservableProperty] private string _ringText = "–";
-    /// <summary>That it is about the account, and which limit.</summary>
-    [ObservableProperty] private string _ringLimit = T("account");
+    /// <summary>The same in words, for screen readers.</summary>
     [ObservableProperty] private string _ringTip = T("{0} account, not a single task", name) + "\n" + T("Its limits are not known yet. Click to see more.");
     public bool RingIsHigh => High(RingUsed);
     public bool RingIsCritical => Critical(RingUsed);
@@ -77,6 +74,8 @@ public sealed partial class OverlayViewModel
     {
         if (_usageIsMadeUp || !IsExpanded || !OverlayShown) return;
         IEnumerable<UsageAgent?> seen = ShowChatUsage ? [ChatUsage] : Tasks.Select(t => t.Usage);
+        // The reports in the conversation, which the details of a task cover.
+        if (!HasOpenTask) seen = seen.Concat(History.Select(m => m.Task).Append(ShowPromptReport ? PromptTask : null).Select(r => UsageAgents.FirstOrDefault(a => a.Name == r?.App)));
         foreach (var agent in seen.OfType<UsageAgent>().Distinct())
         {
             var startedAgain = agent.Limits?.Limits.Any(l => l.Resets > agent.Asked && l.Resets <= now) == true;
@@ -152,8 +151,6 @@ public sealed partial class OverlayViewModel
         agent.Note = limits.Read == default ? "" : limits.Problem.Length == 0 ? asOf : limits.Limits.Count > 0 ? $"{T(limits.Problem)} {asOf}" : T(limits.Problem);
 
         agent.RingUsed = ring == null ? double.NaN : 100 - ring.Left;
-        agent.RingText = ring == null ? "–" : T("{0}% used", PercentUsed(ring.Left));
-        agent.RingLimit = ring == null ? T("account") : T("account · {0}", Window(ring.Minutes));
         List<string> tip = [T("{0} account, not a single task", agent.Name)];
         if (ring == null) tip.Add(limits.Problem.Length > 0 ? T(limits.Problem) : T("Its limits are not known yet. Click to see more."));
         else

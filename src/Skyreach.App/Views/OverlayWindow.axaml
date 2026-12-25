@@ -248,7 +248,7 @@
       <Setter Property="Background" Value="Transparent" />
       <Setter Property="BorderThickness" Value="0" />
       <Setter Property="CornerRadius" Value="8" />
-      <Setter Property="Padding" Value="7,3" />
+      <Setter Property="Padding" Value="5" />
       <Setter Property="MinWidth" Value="30" />
       <Setter Property="MinHeight" Value="30" />
       <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
@@ -446,13 +446,7 @@
             </Button>
             <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
               <!-- Only while no task shows the ring of its agent. -->
-              <Button x:Name="ChatUsageButton" Classes="usage" Command="{Binding ToggleUsageCommand}" CommandParameter="{Binding ChatUsage}" IsVisible="{Binding ShowChatUsage}"
-                      ToolTip.Tip="{Binding ChatUsage.RingTip}" AutomationProperties.Name="{Binding ChatUsage.RingTip}">
-                <StackPanel Orientation="Horizontal" Spacing="5">
-                  <c:UsageMeter Classes.high="{Binding ChatUsage.RingIsHigh}" Classes.critical="{Binding ChatUsage.RingIsCritical}" Width="17" Height="17" Thickness="3" VerticalAlignment="Center" Used="{Binding ChatUsage.RingUsed}" />
-                  <TextBlock x:Name="ChatUsageText" Text="{Binding ChatUsage.RingText}" FontSize="12" VerticalAlignment="Center" />
-                </StackPanel>
-              </Button>
+              <c:UsageRing x:Name="ChatUsageRing" Agent="{Binding ChatUsage}" Command="{Binding ToggleUsageCommand}" IsVisible="{Binding ShowChatUsage}" />
               <!-- Rarely changed, so they do not take room from the title. -->
               <Button x:Name="MoreButton" Classes="icon" ToolTip.Tip="{l:Tr 'More options'}">
                 <PathIcon Data="{StaticResource IconSliders}" />
@@ -533,24 +527,7 @@
                         <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="13" />
                         <TextBlock Grid.Column="1" Classes="caption" Text="{Binding Note}" TextWrapping="Wrap" TextAlignment="Right" VerticalAlignment="Center" />
                       </Grid>
-                      <ItemsControl ItemsSource="{Binding Rows}">
-                        <ItemsControl.ItemTemplate>
-                          <DataTemplate x:DataType="vm:UsageRow">
-                            <StackPanel>
-                              <TextBlock Classes="caption" Text="{Binding Group}" TextWrapping="Wrap" Margin="0,3,0,0"
-                                         IsVisible="{Binding Group, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-                              <Grid ColumnDefinitions="Auto,Auto,*,Auto" Height="20">
-                                <TextBlock Text="{Binding Window}" FontSize="12" VerticalAlignment="Center" />
-                                <c:UsageMeter Classes.high="{Binding IsHigh}" Classes.critical="{Binding IsCritical}" Width="11" Height="11" Thickness="2" VerticalAlignment="Center" Grid.Column="1" Margin="6,1,0,0"
-                                             Used="{Binding Used}" IsVisible="{Binding InRing}" />
-                                <TextBlock Grid.Column="2" Classes="caption" Text="{Binding Resets}" TextTrimming="CharacterEllipsis" TextAlignment="Right" VerticalAlignment="Center" Margin="8,0,10,0" />
-                                <TextBlock Grid.Column="3" Text="{Binding Text}" FontSize="12" VerticalAlignment="Center" />
-                              </Grid>
-                              <c:UsageMeter IsBar="True" Classes.high="{Binding IsHigh}" Classes.critical="{Binding IsCritical}" Used="{Binding Used}" Height="4" Margin="0,1,0,4" />
-                            </StackPanel>
-                          </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                      </ItemsControl>
+                      <c:UsageRows />
                     </StackPanel>
                   </DataTemplate>
                 </ItemsControl.ItemTemplate>
@@ -663,7 +640,9 @@
                         <Panel Margin="0,0,0,10">
                           <c:SentMessage IsVisible="{Binding IsUser}" Text="{Binding Text}" Attachments="{Binding Attachments}" />
                           <c:TaskReportCard IsVisible="{Binding IsReport}" Heading="{Binding Text}" Task="{Binding Task}"
-                                            Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).ShowReportCommand}" />
+                                            Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).ShowReportCommand}"
+                                            Agents="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).UsageAgents}"
+                                            UsageCommand="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).ToggleUsageCommand}" />
                           <c:ReplyView IsVisible="{Binding IsReply}" Html="{Binding Html}" Text="{Binding Text}" />
                         </Panel>
                       </DataTemplate>
@@ -671,7 +650,7 @@
                   </ItemsControl>
                   <c:SentMessage IsVisible="{Binding ShowPromptBubble}" Text="{Binding DisplayPrompt}" Attachments="{Binding PromptAttachments}" Margin="0,0,0,2" />
                   <c:TaskReportCard IsVisible="{Binding ShowPromptReport}" Heading="{Binding Prompt}" Task="{Binding PromptTask}" Margin="0,0,6,2"
-                                    Command="{Binding ShowReportCommand}" />
+                                    Command="{Binding ShowReportCommand}" Agents="{Binding UsageAgents}" UsageCommand="{Binding ToggleUsageCommand}" />
                   <c:ReplyView x:Name="Reply" Html="{Binding ReplyHtml}" Text="{Binding ReplyText}" />
                   <ItemsControl ItemsSource="{Binding Links}">
                     <ItemsControl.ItemsPanel>
@@ -727,7 +706,7 @@
                 <Binding Path="ShowTasks" />
               </MultiBinding>
             </ScrollViewer.IsVisible>
-            <ItemsControl ItemsSource="{Binding Tasks}" Grid.IsSharedSizeScope="True">
+            <ItemsControl ItemsSource="{Binding Tasks}">
               <ItemsControl.ItemTemplate>
                 <DataTemplate x:DataType="vm:TaskItem">
                   <Border Classes="task" Classes.needsUser="{Binding NeedsUser}">
@@ -735,8 +714,8 @@
                       <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
-                        <!-- The rings are below each other. -->
-                        <ColumnDefinition Width="Auto" SharedSizeGroup="Usage" />
+                        <ColumnDefinition Width="Auto" />
+                        <!-- As wide as the usual buttons, so that the rings are below each other. -->
                         <ColumnDefinition Width="Auto" MinWidth="46" />
                       </Grid.ColumnDefinitions>
                       <Ellipse Classes="task" Classes.running="{Binding IsRunning}" Classes.needsUser="{Binding NeedsUser}"
@@ -747,13 +726,11 @@
                           <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
                             <StackPanel Spacing="1">
                               <TextBlock Text="{Binding Summary}" FontWeight="SemiBold" FontSize="13" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
-                              <TextBlock Classes="caption" Text="{Binding StateLine}" TextWrapping="Wrap" />
+                              <TextBlock Classes="caption" Text="{Binding State}" TextWrapping="Wrap" />
                             </StackPanel>
-                            <StackPanel Grid.Column="1" Classes="tokens" MinWidth="56" VerticalAlignment="Center" Background="Transparent"
-                                        IsVisible="{Binding TokensBeside}" ToolTip.Tip="{Binding TokensTip}">
-                              <TextBlock Text="{Binding Tokens}" FontSize="13" TextAlignment="Right" />
-                              <TextBlock Classes="caption" Text="{l:Tr 'tokens'}" TextAlignment="Right" />
-                            </StackPanel>
+                            <!-- Only the number. Its tip tells what it counts. -->
+                            <TextBlock Grid.Column="1" Classes="tokens" Text="{Binding Tokens}" FontSize="13" VerticalAlignment="Center" Background="Transparent"
+                                       IsVisible="{Binding Tokens, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" ToolTip.Tip="{Binding TokensTip}" />
                             <PathIcon Grid.Column="2" Data="{StaticResource IconChevronDown}" Width="10" Height="10" RenderTransform="rotate(-90deg)" VerticalAlignment="Center" />
                           </Grid>
                         </Button>
@@ -761,18 +738,7 @@
                                              IsVisible="{Binding Detail, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                       </StackPanel>
                       <!-- The account of its agent. Apart from the text and the tokens, which are about the task. -->
-                      <Button Grid.Column="2" Classes="usage" HorizontalAlignment="Left" IsVisible="{Binding Usage, Converter={x:Static ObjectConverters.IsNotNull}}" VerticalAlignment="Center"
-                              ToolTip.Tip="{Binding Usage.RingTip}" AutomationProperties.Name="{Binding Usage.RingTip}"
-                              Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).ToggleUsageCommand}" CommandParameter="{Binding Usage}">
-                        <StackPanel Orientation="Horizontal" Spacing="7">
-                          <c:UsageMeter Classes.high="{Binding Usage.RingIsHigh}" Classes.critical="{Binding Usage.RingIsCritical}" Width="20" Height="20" Thickness="3.5" VerticalAlignment="Center" Used="{Binding Usage.RingUsed}" />
-                          <StackPanel>
-                            <TextBlock Text="{Binding Usage.RingText}" FontSize="13" />
-                            <TextBlock Classes="caption" Text="{Binding Usage.RingLimit}" IsVisible="{Binding IsWide}" />
-                            <TextBlock Classes="caption" Text="{l:Tr 'account'}" IsVisible="{Binding !IsWide}" />
-                          </StackPanel>
-                        </StackPanel>
-                      </Button>
+                      <c:UsageRing Grid.Column="2" Agent="{Binding Usage}" Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).ToggleUsageCommand}" />
                       <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="4" HorizontalAlignment="Right" VerticalAlignment="Top">
                         <Button Classes="chip" Content="{l:Tr 'Retry'}" IsVisible="{Binding CanRetry}" ToolTip.Tip="{l:Tr 'It never arrived, so it can be sent again'}"
                                 Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).RetryTaskCommand}" CommandParameter="{Binding}" />

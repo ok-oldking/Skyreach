@@ -112,12 +112,11 @@ public partial class OverlayWindow : Window
         Header.SizeChanged += (_, e) =>
         {
             var wide = e.NewSize.Width >= 570;
-            NewChatLabel.IsVisible = ModelIcon.IsVisible = ChatUsageText.IsVisible = wide;
+            NewChatLabel.IsVisible = ModelIcon.IsVisible = wide;
             // Leave room to type.
             ModelButton.MaxWidth = wide ? 160 : 94;
             ModelButton.Padding = new Thickness(wide ? 10 : 5, 0);
         };
-        SizeChanged += (_, e) => vm.TasksAreWide = e.NewSize.Width >= OverlayViewModel.WideTasks;
         Pet.PointerPressed += BeginDrag;
         Pet.PointerReleased += (_, _) => Pet.DragAnimation = null;
         Input.GotFocus += (_, _) => Transcript.ClearSelection();

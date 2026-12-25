@@ -126,6 +126,11 @@ public sealed class TaskReportCard : Border
     public static readonly StyledProperty<string?> HeadingProperty = AvaloniaProperty.Register<TaskReportCard, string?>(nameof(Heading));
     public static readonly StyledProperty<TaskReport?> TaskProperty = AvaloniaProperty.Register<TaskReportCard, TaskReport?>(nameof(Task));
     public static readonly StyledProperty<System.Windows.Input.ICommand?> CommandProperty = AvaloniaProperty.Register<TaskReportCard, System.Windows.Input.ICommand?>(nameof(Command));
+    public static readonly StyledProperty<IReadOnlyList<ViewModels.UsageAgent>?> AgentsProperty = AvaloniaProperty.Register<TaskReportCard, IReadOnlyList<ViewModels.UsageAgent>?>(nameof(Agents));
+    public static readonly StyledProperty<System.Windows.Input.ICommand?> UsageCommandProperty = AvaloniaProperty.Register<TaskReportCard, System.Windows.Input.ICommand?>(nameof(UsageCommand));
+    /// <summary>The agents with rings. The card shows the one that did the task.</summary>
+    public IReadOnlyList<ViewModels.UsageAgent>? Agents { get => GetValue(AgentsProperty); set => SetValue(AgentsProperty, value); }
+    public System.Windows.Input.ICommand? UsageCommand { get => GetValue(UsageCommandProperty); set => SetValue(UsageCommandProperty, value); }
     /// <summary>The whole report in one line, for one whose task is not known.</summary>
     public string? Heading { get => GetValue(HeadingProperty); set => SetValue(HeadingProperty, value); }
     public TaskReport? Task { get => GetValue(TaskProperty); set => SetValue(TaskProperty, value); }
@@ -144,7 +149,8 @@ public sealed class TaskReportCard : Border
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
-        if (change.Property == HeadingProperty || change.Property == TaskProperty || change.Property == CommandProperty) Build();
+        if (change.Property == HeadingProperty || change.Property == TaskProperty || change.Property == CommandProperty
+            || change.Property == AgentsProperty || change.Property == UsageCommandProperty) Build();
     }
 
     private void Build()
@@ -177,7 +183,7 @@ public sealed class TaskReportCard : Border
         row.Children.Add(words);
         if (!canOpen)
         {
-            Child = row;
+            Child = WithRing(row);
             return;
         }
         var chevron = new PathIcon
@@ -190,7 +196,16 @@ public sealed class TaskReportCard : Border
         var open = new Button { Classes = { "report" }, CommandParameter = task, Command = Command, Content = row };
         ToolTip.SetTip(open, T(task!.IsDone && task.Result.Length > 0 ? "View result" : "Show details"));
         Avalonia.Automation.AutomationProperties.SetName(open, $"{title}, {caption}");
-        Child = open;
+        Child = WithRing(open);
+    }
+
+    /// <summary>The ring is a button of its own, beside the one that opens the result. An old report does not name its agent.</summary>
+    private Control WithRing(Control card)
+    {
+        if (Agents?.FirstOrDefault(a => a.Name == Task?.App) is not { } agent) return card;
+        var ring = new UsageRing { Agent = agent, Command = UsageCommand, Margin = new Thickness(0, 0, 8, 0) };
+        Grid.SetColumn(ring, 1);
+        return new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Children = { card, ring } };
     }
 }
 

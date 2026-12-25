@@ -383,14 +383,14 @@ summary in your language, its state, the app, the project and the time. An entry
 not taken effect. An amber dot on the pet means that a task needs you.
 The dot on the line itself is green when every task has finished and red when one has failed.
 
-On the right, an entry shows the tokens that the task used, or in a narrow overlay at the end of its second line. Point at the number to see new input, input from the cache and
+On the right, an entry shows the number of tokens that the task used, such as “184k”. Point at the number to see new input, input from the cache and
 output. Every model call counts, so most of a large number is usually the same context read from the cache again. Only this task counts, not what its chat did before. “≥” means that some of
 the work is missing from the count, such as a Codex or Antigravity subagent or work that was cut off, and “–” that the agent did not tell. While a task runs, the number is what it used so far.
 No agent tells which part of your subscription a single task took, so Skyreach does not show or guess that.
 
-**Usage and limits.** The ring at the right of a task is about the account of its agent, not about the task. It fills with the part that is used of the account's most used limit, and the text beside it names
-the percentage and, in a wide overlay, the time window. It is blue below 75%, amber from 75% and red from 90% on, and dashed while the limits are unknown. Point at it for details, or click it to open the panel with all
-limits of your Codex, Claude Code and Antigravity subscriptions: a bar for each time window that the provider names, usually 5 hours and a week, with the percentage used and left and when it resets. A small ring marks
+**Usage and limits.** The ring at the right of a task is about the account of its agent, not about the task. It fills with the part that is used of the account's most used limit.
+The card of a finished task in the conversation has the same ring. It is blue below 75%, amber from 75% and red from 90% on, and dashed while the limits are unknown. Point at it for a bar with the percentage and
+reset time of each limit of that agent, such as 5 hours and a week, or click it to open the panel with all limits of your Codex, Claude Code and Antigravity subscriptions: a bar for each time window that the provider names, usually 5 hours and a week, with the percentage used and left and when it resets. A small ring marks
 the limit that the ring of that agent shows. Antigravity has separate limits for groups of models. While the task list is empty or closed, the ring of the agent that runs the chat is in the overlay header instead.
 
 Everything that uses these accounts counts, not only Skyreach. Skyreach asks the command line version of each agent, which takes a few seconds and uses no model. For the rings, it does so at most every ten minutes, or when a

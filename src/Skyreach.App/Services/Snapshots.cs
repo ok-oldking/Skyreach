@@ -51,12 +51,19 @@ public static class Snapshots
                     ShowTasks(vm, language == "zh");
                     await Settle();
                     Save(overlay, Path.Combine(folder, $"tasks-{language}.png"));
-                    await ShowTokensAsync(overlay, vm, language == "zh", state => Save(overlay, Path.Combine(folder, $"tokens{state}-{language}.png")));
+                    await ShowTokensAsync(overlay, vm, language == "zh", state => Save(overlay, Path.Combine(folder, $"tokens{state}-{language}.png")), (tip, app) => Save(tip, Path.Combine(folder, $"ring-tip-{app}-{language}.png")));
                     ShowTasks(vm, language == "zh");
                     await ShowTaskDetailsAsync(overlay, vm, language == "zh", state => Save(overlay, Path.Combine(folder, $"task-{state}-{language}.png")));
                     vm.ShowTaskList([], DateTime.UtcNow);
                     vm.TasksOpen = false;
-                    await ShowReportsAsync(vm, language == "zh", state => Save(overlay, Path.Combine(folder, $"report-{state}{language}.png")));
+                    await ShowReportsAsync(vm, language == "zh", state => Save(overlay, Path.Combine(folder, $"report-{state}{language}.png")), async () =>
+                    {
+                        var width = overlay.Width;
+                        overlay.Width = overlay.MinWidth;
+                        await Settle();
+                        Save(overlay, Path.Combine(folder, $"report-narrow-{language}.png"));
+                        overlay.Width = width;
+                    });
                     await ShowSentAsync(vm, language == "zh", state => Save(overlay, Path.Combine(folder, $"sent-{state}{language}.png")));
                 }
                 if (language == "en")
@@ -135,19 +142,19 @@ public static class Snapshots
     }
 
     /// <summary>An earlier and a new task report next to a message from the user with the same words.</summary>
-    private static async Task ShowReportsAsync(ViewModels.OverlayViewModel vm, bool chinese, Action<string> save)
+    private static async Task ShowReportsAsync(ViewModels.OverlayViewModel vm, bool chinese, Action<string> save, Func<Task> narrow)
     {
         var (prompt, text, html) = (vm.Prompt, vm.ReplyText, vm.ReplyHtml);
         var task = chinese ? "修复登录页报错（website）" : "Fix the login page (website)";
-        TaskReport Report(string state, string problem) => new("", state, chinese ? "修复登录页报错" : "Fix the login page", "Codex", "website", task, "OK", problem, false);
+        TaskReport Report(string state, string problem, string app) => new("", state, chinese ? "修复登录页报错" : "Fix the login page", app, "website", task, "OK", problem, false);
         vm.History.Add(new ChatMessage("user", Localizer.T("Task finished: {0}", task)));
         vm.History.Add(new ChatMessage("assistant", chinese ? "好的，我知道了。" : "Good to know."));
-        vm.History.Add(new ChatMessage(ChatMessage.ReportRole, Localizer.T("Task failed: {0}", task)) { Task = Report("failed", "The app that ran this was closed before it finished.") });
+        vm.History.Add(new ChatMessage(ChatMessage.ReportRole, Localizer.T("Task failed: {0}", task)) { Task = Report("failed", "The app that ran this was closed before it finished.", "Claude Code") });
         vm.History.Add(new ChatMessage("assistant", chinese ? "登录页还没修好，测试没有通过。" : "The login page is not fixed yet. A test failed."));
         vm.ReplyHtml = "";
         vm.Prompt = Localizer.T("Task finished: {0}", task);
         vm.PromptIsReport = true;
-        vm.PromptTask = Report("completed", "");
+        vm.PromptTask = Report("completed", "", "Codex");
         vm.ReplyText = "";
         var expanded = vm.IsExpanded;
         vm.IsExpanded = false;
@@ -157,6 +164,7 @@ public static class Snapshots
         vm.ReplyText = chinese ? "登录页已经修好，测试全部通过。" : "The login page is fixed and all tests pass.";
         await Settle();
         save("");
+        await narrow();
         vm.IsExpanded = expanded;
         vm.History.Clear();
         vm.PromptIsReport = false;
@@ -226,7 +234,7 @@ public static class Snapshots
     }
 
     /// <summary>What tasks used, beside the text and in the narrowest overlay.</summary>
-    private static async Task ShowTokensAsync(OverlayWindow overlay, ViewModels.OverlayViewModel vm, bool chinese, Action<string> save)
+    private static async Task ShowTokensAsync(OverlayWindow overlay, ViewModels.OverlayViewModel vm, bool chinese, Action<string> save, Action<Visual, string> saveTip)
     {
         var now = DateTime.UtcNow;
         AgentTaskView Sample(string app, string name, AgentTaskStage stage, string zh, string en, TokenUse? tokens, bool ended = true) =>
@@ -238,6 +246,13 @@ public static class Snapshots
         ], now);
         await Settle();
         save("");
+        foreach (var ring in overlay.GetVisualDescendants().OfType<Button>().Where(b => b.Classes.Contains("usage") && b.IsEffectivelyVisible).ToList())
+        {
+            ToolTip.SetIsOpen(ring, true);
+            await Settle();
+            saveTip((ToolTip)ToolTip.GetTip(ring)!, ((ViewModels.UsageAgent)ring.DataContext!).App);
+            ToolTip.SetIsOpen(ring, false);
+        }
         var width = overlay.Width;
         overlay.Width = overlay.MinWidth;
         await Settle();

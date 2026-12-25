@@ -1,0 +1,28 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Skyreach.App.ViewModels"
+             xmlns:c="using:Skyreach.App.Controls"
+             xmlns:l="using:Skyreach.App.Infrastructure"
+             x:Class="Skyreach.App.Controls.UsageRing"
+             VerticalAlignment="Center">
+  <Button x:Name="Ring" x:DataType="vm:UsageAgent" Classes="usage" IsVisible="False" AutomationProperties.Name="{Binding RingTip}"
+          ToolTip.ShowDelay="200" ToolTip.Placement="Top" ToolTip.VerticalOffset="-4">
+    <ToolTip.Tip>
+      <!-- Looks like the menus of the overlay. -->
+      <ToolTip MaxWidth="360" Padding="14,10,14,12" CornerRadius="12" Background="#FA0E1738" BorderBrush="#665A78B4" BorderThickness="1"
+               Foreground="{StaticResource TextBrush}">
+        <StackPanel Width="320" Spacing="4">
+          <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+            <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="14" />
+            <TextBlock Grid.Column="1" Classes="caption" Text="{Binding Note}" TextWrapping="Wrap" TextAlignment="Right" VerticalAlignment="Center" />
+          </Grid>
+          <TextBlock Classes="caption" Text="{l:Tr 'Limits of the account, not of a single task'}" TextWrapping="Wrap" />
+          <c:UsageRows />
+          <TextBlock Text="{l:Tr 'Its limits are not known yet. Click to see more.'}" FontSize="12" TextWrapping="Wrap" IsVisible="{Binding !Rows.Count}" />
+          <TextBlock Classes="caption" Text="{l:Tr 'The ring shows the most used limit. Click to see all agents.'}" TextWrapping="Wrap" IsVisible="{Binding Rows.Count}" />
+        </StackPanel>
+      </ToolTip>
+    </ToolTip.Tip>
+    <c:UsageMeter Classes.high="{Binding RingIsHigh}" Classes.critical="{Binding RingIsCritical}" Width="20" Height="20" Thickness="3.5" Used="{Binding RingUsed}" />
+  </Button>
+</UserControl>

@@ -16,16 +16,13 @@ public sealed partial class TaskItem(string id) : ObservableObject
     internal string App = "", AppName = "", ChatId = "";
     [ObservableProperty] private string _summary = "";
     /// <summary>The state, the app and project, and how long it takes.</summary>
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(StateLine), nameof(FullState))] private string _state = "";
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(FullState))] private string _state = "";
     /// <summary>What it has used, such as "184k". <see cref="NoTokens"/> when its agent did not tell, and empty while nothing can be said.</summary>
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(StateLine), nameof(FullState), nameof(TokensBeside))] private string _tokens = "";
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(FullState))] private string _tokens = "";
     [ObservableProperty] private string _tokensTip = "";
-    /// <summary>The overlay is wide enough to show the tokens on the right of the text.</summary>
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(StateLine), nameof(TokensBeside))] private bool _isWide = true;
     internal const string NoTokens = "–";
-    public bool TokensBeside => IsWide && Tokens.Length > 0;
-    public string FullState => Tokens.Length == 0 ? State : $"{State} · {(Tokens == NoTokens ? T("tokens unknown") : T("{0} tokens", Tokens)).Replace(' ', '\u00A0')}";
-    public string StateLine => IsWide ? State : FullState;
+    /// <summary>For the details, which have no other place for the tokens.</summary>
+    public string FullState => Tokens.Length == 0 || Tokens == NoTokens ? State : $"{State} · {Tokens}";
     /// <summary>The account of its agent, for the ring. Null when it has no limits that Skyreach can read.</summary>
     [ObservableProperty] private UsageAgent? _usage;
     /// <summary>What the user should know or do. Empty when all is well.</summary>
@@ -81,7 +78,7 @@ public sealed partial class OverlayViewModel
         {
             var at = i;
             while (at < Tasks.Count && Tasks[at].Id != shown[i].Id && !shown[i].Continues.Contains(Tasks[at].Id)) at++;
-            if (at == Tasks.Count) Tasks.Insert(i, new TaskItem(shown[i].Id) { IsWide = TasksAreWide });
+            if (at == Tasks.Count) Tasks.Insert(i, new TaskItem(shown[i].Id));
             else if (at != i) Tasks.Move(at, i);
             if (OpenTask == Tasks[i] && Tasks[i].Id != shown[i].Id) _reported = null;
             Tasks[i].Id = shown[i].Id;
@@ -160,14 +157,6 @@ public sealed partial class OverlayViewModel
         item.StopLabel = task.Followed ? T("Stop following") : task.Stage == AgentTaskStage.WaitsForTask ? T("Cancel") : T("Stop");
     }
 
-    /// <summary>Set by the window. Below this width of the overlay the text of an entry needs the room.</summary>
-    [ObservableProperty] private bool _tasksAreWide = true;
-    public const double WideTasks = 620;
-    partial void OnTasksAreWideChanged(bool value)
-    {
-        foreach (var task in Tasks) task.IsWide = value;
-    }
-
     private static (string Text, string Tip) Tokens(AgentTaskView task)
     {
         if (task.Tokens is not { } use)
@@ -175,7 +164,7 @@ public sealed partial class OverlayViewModel
         var parts = T("{0} new input · {1} from cache · {2} output", Short(use.Input), Short(use.Cached), Short(use.Output));
         // While it runs, every count is only what there is so far.
         var tip = task.Ended == null ? T("Tokens so far") : use.AtLeast ? T("At least this many tokens. Some of the work, such as a subagent or what was cut off, could not be counted.") : T("Tokens of this task");
-        return ((task.Ended != null && use.AtLeast ? "≥ " : "") + Short(use.Total), tip + "\n" + parts);
+        return ((task.Ended != null && use.AtLeast ? "≥" : "") + Short(use.Total), tip + "\n" + parts);
     }
 
     /// <summary>A number of tokens in a few characters.</summary>
