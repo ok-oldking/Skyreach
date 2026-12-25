@@ -48,7 +48,7 @@ public static class Snapshots
                     Save(overlay, Path.Combine(folder, $"companion-{language}.png"));
                     vm.CompanionOpen = false;
                     await ShowSmallViewAsync(overlay, vm, language == "zh", state => Save(overlay, Path.Combine(folder, $"small-{state}-{language}.png")));
-                    await ShowUsageAsync(overlay, vm, state => Save(overlay, Path.Combine(folder, $"usage{state}-{language}.png")));
+                    ShowUsage(vm);
                     ShowTasks(vm, language == "zh");
                     await Settle();
                     Save(overlay, Path.Combine(folder, $"tasks-{language}.png"));
@@ -157,34 +157,38 @@ public static class Snapshots
         (vm.FreeMicOn, vm.FreeMicStatus, vm.IsExpanded) = (true, Localizer.T("Free mic · listening"), false);
         await Settle();
         save("pet-right");
+        // Only what free mic does.
+        var shown = (vm.Prompt, vm.ReplyText, vm.ReplyHtml, vm.Status);
+        vm.History.Add(new ChatMessage("user", vm.Prompt));
+        (vm.Prompt, vm.ReplyText, vm.ReplyHtml, vm.Status) = ("", "", "", vm.ConnectionStatus);
+        await Settle();
+        save("pill-right");
+        vm.PreviewPetOnRight = false;
+        await Settle();
+        save("pill");
+        (vm.FreeMicStatus, vm.FreeMicHearing) = (Localizer.T("Free mic · hearing you…"), true);
+        await Settle();
+        save("pill-hearing");
+        (vm.FreeMicStatus, vm.FreeMicHearing, vm.FreeMicWaiting) = (Localizer.T("Free mic · waiting"), false, true);
+        await Settle();
+        save("pill-waiting");
+        vm.FreeMicWaiting = false;
+        vm.History.Clear();
+        (vm.Prompt, vm.ReplyText, vm.ReplyHtml, vm.Status) = shown;
         (vm.FreeMicOn, vm.IsExpanded, vm.PreviewPetOnRight) = (false, true, null);
         (vm.AutoScreenshots, vm.ReadAloud, overlay.Width) = (screenshots, reading, width);
         await Settle();
     }
 
-    /// <summary>The limits of made-up accounts, in every state, and in the narrowest overlay.</summary>
-    private static async Task ShowUsageAsync(OverlayWindow overlay, ViewModels.OverlayViewModel vm, Action<string> save)
+    /// <summary>The limits of made-up accounts, in every state.</summary>
+    private static void ShowUsage(ViewModels.OverlayViewModel vm)
     {
         var now = DateTime.UtcNow;
-        vm.ShowUsagePanel([
-            new("codex", [new("", 300, 36, now.AddHours(2)), new("", 10080, 41, now.AddDays(3))], now),
-            new("claude", [new("", 300, 0.4, now.AddMinutes(-1)), new("", 10080, 10, now.AddDays(5))], now.AddHours(-1), UsageLimits.Failed),
+        vm.ShowMadeUpUsage([
+            new("codex", [new("", 300, 36, now.AddHours(2.3)), new("", 10080, 41, now.AddDays(3))], now),
+            new("claude", [new("", 300, 0.4, now.AddMinutes(-1)), new("", 10080, 10, now.AddDays(5.4))], now.AddHours(-1), UsageLimits.Failed),
             new("antigravity", [new("Gemini Models", 300, 100, null), new("Gemini Models", 10080, 21, now.AddDays(6.5)), new("Claude and GPT models", 300, 100, null), new("Claude and GPT models", 10080, 88, now.AddDays(6.5))], now)
         ]);
-        await Settle();
-        // Off the screen, the window finds no room.
-        vm.UsageMaxHeight = ViewModels.OverlayViewModel.UsageHeight;
-        await Settle();
-        save("");
-        var width = overlay.Width;
-        overlay.Width = overlay.MinWidth;
-        await Settle();
-        vm.UsageMaxHeight = ViewModels.OverlayViewModel.UsageHeight;
-        await Settle();
-        save("-narrow");
-        overlay.Width = width;
-        vm.UsageOpen = false;
-        await Settle();
     }
 
     /// <summary>The pages of the setup wizard, with made-up agents.</summary>
@@ -407,33 +411,34 @@ public static class Snapshots
         AgentTaskView Sample(string app, string name, AgentTaskStage stage, string zh, string en, TokenUse? tokens, bool ended = true) =>
             new(name, app, name, "", "", "website", chinese ? zh : en, stage, "", "", "", now.AddMinutes(-75), ended ? now : null, false, !ended, false, []) { Tokens = tokens };
         vm.ShowTaskList([
-            Sample("codex", "Codex", AgentTaskStage.Working, "修复登录页报错，并为会话过期的情况补充测试", "Fix the login page and add tests for a session that has expired", new(21_000, 160_000, 3_400), ended: false),
-            Sample("claude", "Claude Code", AgentTaskStage.Completed, "审查修复", "Review the fix", new(240_000, 2_100_000, 31_000, AtLeast: true)),
+            Sample("codex", "Codex", AgentTaskStage.Working, "修复登录页报错，并为会话过期的情况补充测试", "Fix the login page and add tests for a session that has expired", new(21_000, 160_000, 3_400) { Cost = 0.42m }, ended: false),
+            Sample("claude", "Claude Code", AgentTaskStage.Completed, "审查修复", "Review the fix", new(240_000, 2_100_000, 31_000, AtLeast: true) { Cost = 2.54m }),
             Sample("antigravity", "Antigravity", AgentTaskStage.Completed, "统计测试数量", "Count the tests", null)
         ], now);
         vm.EndedOpen = true;
-        vm.ShowMadeUpFacts(new(new(1_240_000, 8_600_000, 96_000, AtLeast: true), new(261_000, 2_260_000, 34_400, AtLeast: true), new TimeSpan(2, 14, 0), false));
+        vm.ShowMadeUpFacts(new(new(1_240_000, 8_600_000, 96_000, AtLeast: true) { Cost = 17.21m, CostAtLeast = true }, new(261_000, 2_260_000, 34_400, AtLeast: true) { Cost = 2.96m }, new TimeSpan(2, 14, 0), false));
         await Settle();
         save("");
-        foreach (var ring in overlay.GetVisualDescendants().OfType<Button>().Where(b => b.Classes.Contains("usage") && b.IsEffectivelyVisible).ToList())
+        foreach (var ring in overlay.GetVisualDescendants().OfType<Border>().Where(b => b.Classes.Contains("usage") && b.IsEffectivelyVisible).ToList())
         {
             ToolTip.SetIsOpen(ring, true);
             await Settle();
             saveTip((ToolTip)ToolTip.GetTip(ring)!, ring.FindAncestorOfType<Controls.UsageRing>()?.Name != null ? "chat" : ((ViewModels.UsageAgent)ring.DataContext!).App);
             ToolTip.SetIsOpen(ring, false);
         }
+        // Without any limits: not read yet, no program, and no sign-in.
+        vm.ShowMadeUpUsage([new("codex", [], default), new("claude", [], now, UsageLimits.NotInstalled), new("antigravity", [], now, UsageLimits.SignedOut)]);
+        var chat = overlay.FindControl<Controls.UsageRing>("ChatUsageRing")!.GetVisualDescendants().OfType<Border>().First(b => b.Classes.Contains("usage"));
+        ToolTip.SetIsOpen(chat, true);
+        await Settle();
+        saveTip((ToolTip)ToolTip.GetTip(chat)!, "chat-empty");
+        ToolTip.SetIsOpen(chat, false);
+        ShowUsage(vm);
         var width = overlay.Width;
         overlay.Width = overlay.MinWidth;
         await Settle();
         save("-narrow");
-        // With the panel that the rings open.
-        vm.UsageOpen = true;
-        await Settle();
-        save("-limits-narrow");
         overlay.Width = width;
-        await Settle();
-        save("-limits");
-        vm.UsageOpen = false;
         vm.ShowMadeUpFacts(null);
         await Settle();
     }

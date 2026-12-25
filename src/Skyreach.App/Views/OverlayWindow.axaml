@@ -68,9 +68,9 @@
                   <PathIcon Grid.Column="2" Data="{StaticResource IconChevronDown}" Width="10" Height="10" RenderTransform="rotate(-90deg)" VerticalAlignment="Center" />
                 </Grid>
               </Button>
-              <!-- The account of its agent, left of the arrow. A button of its own, so it is not inside the other. -->
+              <!-- The account of its agent, left of the arrow. Not inside the button, so pointing at it is not pointing at that. -->
               <c:UsageRing Agent="{Binding Usage}" Facts="{Binding Facts}" HorizontalAlignment="Right" Margin="0,0,18,0"
-                           Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).ToggleUsageCommand}" />
+                           Looking="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).LookAtUsageCommand}" />
             </Panel>
             <SelectableTextBlock Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Text="{Binding Detail}" FontSize="12" TextWrapping="Wrap" MaxLines="5" Margin="0,4,8,0"
                                  Foreground="{StaticResource WarningBrush}" IsVisible="{Binding Detail, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
@@ -251,9 +251,30 @@
     <Style Selector="Border#Panel.fit.petOnRight">
       <Setter Property="HorizontalAlignment" Value="Right" />
     </Style>
+    <Style Selector="Grid#PanelContent">
+      <Setter Property="Margin" Value="12,8,12,12" />
+    </Style>
     <Style Selector="Border#Panel.fit Grid#PanelContent">
       <Setter Property="VerticalAlignment" Value="Center" />
-      <Setter Property="Margin" Value="14,10,16,10" />
+    </Style>
+    <!-- Nothing but what free mic does: a slim pill. The mouse still opens it from around it (see OverlayWindow.SmallViewReach). -->
+    <Style Selector="Border#Panel.fit.pill">
+      <Setter Property="MinWidth" Value="0" />
+      <Setter Property="MinHeight" Value="0" />
+      <Setter Property="CornerRadius" Value="19" />
+    </Style>
+    <Style Selector="Border#Panel.fit.pill Grid#PanelContent">
+      <Setter Property="Margin" Value="14,8" />
+    </Style>
+    <Style Selector="StackPanel#SmallView">
+      <Setter Property="Margin" Value="4,2,4,0" />
+    </Style>
+    <Style Selector="PathIcon#SmallMore">
+      <Setter Property="IsVisible" Value="False" />
+    </Style>
+    <Style Selector="Border#Panel.fit.pill PathIcon#SmallMore">
+      <Setter Property="IsVisible" Value="True" />
+      <Setter Property="Foreground" Value="{StaticResource MutedTextBrush}" />
     </Style>
     <Style Selector="Border.freeMic">
       <Setter Property="Background" Value="#1F4CC9F0" />
@@ -275,11 +296,19 @@
     <Style Selector="Border.freeMic.waiting PathIcon">
       <Setter Property="Foreground" Value="{StaticResource WarningBrush}" />
     </Style>
+    <!-- The pill is its label, so it needs no other around the words. -->
+    <Style Selector="Border#Panel.fit.pill Border.freeMic">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Padding" Value="0" />
+    </Style>
     <Style Selector="StackPanel#Notices">
       <Setter Property="Margin" Value="6" />
     </Style>
     <Style Selector="Border#Panel.fit StackPanel#Notices">
       <Setter Property="Margin" Value="4,4,4,0" />
+    </Style>
+    <Style Selector="Border#Panel.fit.pill StackPanel#SmallView, Border#Panel.fit.pill StackPanel#Notices">
+      <Setter Property="Margin" Value="0" />
     </Style>
     <Style Selector="Border#Panel.codex c|ReplyView">
       <Setter Property="IsCodex" Value="True" />
@@ -388,19 +417,10 @@
     <Style Selector="c|UsageMeter.critical">
       <Setter Property="Fill" Value="{StaticResource DangerBrush}" />
     </Style>
-    <Style Selector="Button.usage">
+    <Style Selector="Border.usage">
+      <!-- So that all of it takes the mouse. -->
       <Setter Property="Background" Value="Transparent" />
-      <Setter Property="BorderThickness" Value="0" />
-      <Setter Property="CornerRadius" Value="8" />
       <Setter Property="Padding" Value="5" />
-      <Setter Property="MinWidth" Value="30" />
-      <Setter Property="MinHeight" Value="30" />
-      <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
-      <Setter Property="Cursor" Value="Hand" />
-    </Style>
-    <Style Selector="Button.usage:pointerover /template/ ContentPresenter, Button.usage:pressed /template/ ContentPresenter">
-      <Setter Property="Background" Value="{StaticResource SurfaceHoverBrush}" />
-      <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
     </Style>
     <Style Selector="Ellipse.task">
       <Setter Property="Width" Value="8" />
@@ -563,7 +583,7 @@
              IsVisible="{Binding TaskNeedsUser}" />
 
     <Border x:Name="Panel" Classes.codex="{Binding IsCodex}" Classes.fit="{Binding FitsText}" Grid.Column="1" Margin="0,8,0,0" IsVisible="{Binding IsContentVisible}">
-      <Grid x:Name="PanelContent" RowDefinitions="Auto,Auto,Auto,Auto" Margin="12,8,12,12" ClipToBounds="True">
+      <Grid x:Name="PanelContent" RowDefinitions="Auto,Auto,Auto,Auto" ClipToBounds="True">
 
         <Grid x:Name="Header" Grid.Row="0" Height="34" Background="Transparent"
               IsVisible="{Binding IsExpanded}" ColumnDefinitions="Auto,*,Auto,Auto,Auto" ColumnSpacing="6">
@@ -598,8 +618,8 @@
               </StackPanel>
             </Button>
             <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
-              <!-- Only while no task shows the ring of its agent. -->
-              <c:UsageRing x:Name="ChatUsageRing" Agent="{Binding ChatUsage}" Facts="{Binding ChatFacts}" Command="{Binding ToggleUsageCommand}" IsVisible="{Binding ShowChatUsage}" />
+              <!-- The ring is about the agent of the chat, and its tip about the conversation and all agents. -->
+              <c:UsageRing x:Name="ChatUsageRing" Agent="{Binding ChatUsage}" All="{Binding UsageAgents}" Facts="{Binding ChatFacts}" Looking="{Binding LookAtUsageCommand}" IsVisible="{Binding ShowChatUsage}" />
               <!-- Rarely changed, so they do not take room from the title. -->
               <Button x:Name="MoreButton" Classes="icon" ToolTip.Tip="{l:Tr 'More options'}">
                 <PathIcon Data="{StaticResource IconSliders}" />
@@ -621,12 +641,13 @@
             </StackPanel>
         </Grid>
         <!-- Small view: a few subtitle rows of the reply, following the voice. -->
-        <StackPanel x:Name="SmallView" Grid.Row="1" Margin="4,2,4,0" Spacing="6" IsVisible="{Binding IsSmallView}">
+        <StackPanel x:Name="SmallView" Grid.Row="1" Spacing="6" IsVisible="{Binding IsSmallView}">
           <!-- What free mic does, as a label above the words that it is about. -->
           <Border x:Name="SmallFreeMic" Classes="freeMic" Classes.hearing="{Binding FreeMicHearing}" Classes.waiting="{Binding FreeMicWaiting}" IsVisible="{Binding ShowFreeMicStatus}">
-            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
+            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
               <PathIcon Data="{StaticResource IconFreeMic}" Width="13" Height="13" VerticalAlignment="Center" />
               <TextBlock Grid.Column="1" Text="{Binding FreeMicStatus}" FontSize="13" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+              <PathIcon Grid.Column="2" x:Name="SmallMore" Data="{StaticResource IconChevronDown}" Width="9" Height="9" Margin="6,0,0,0" RenderTransform="rotate(180deg)" VerticalAlignment="Center" />
             </Grid>
           </Border>
           <TextBlock FontSize="{x:Static vm:OverlayViewModel.SubtitleFontSize}" FontWeight="SemiBold" Text="{l:Tr 'Ask about what is on your screen'}"
@@ -666,32 +687,6 @@
               <TextBox x:Name="NotesInput" MaxLength="1200" AcceptsReturn="True" TextWrapping="Wrap" MaxHeight="140"
                        Text="{Binding ProactiveNotes, UpdateSourceTrigger=LostFocus}"
                        PlaceholderText="{l:Agent 'Nothing yet. Tell {0} which hints help and which do not, or write it here.'}" />
-            </StackPanel>
-          </ScrollViewer>
-          <!-- The limits of the accounts. What a task used is on its entry of the task list. -->
-          <ScrollViewer x:Name="UsagePanel" MaxHeight="{Binding UsageMaxHeight}" IsVisible="{Binding UsageOpen}" HorizontalScrollBarVisibility="Disabled">
-            <StackPanel Margin="4,2,10,4" Spacing="10">
-              <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4">
-                <TextBlock FontWeight="SemiBold" FontSize="16" VerticalAlignment="Center" Text="{l:Tr 'Usage and limits'}" />
-                <Button Grid.Column="1" Classes="chip" Content="{l:Tr 'Refresh'}" Command="{Binding RefreshUsageCommand}" />
-                <ToggleButton Grid.Column="2" Classes="icon" IsChecked="{Binding UsageOpen}" ToolTip.Tip="{l:Tr 'Back to chat'}">
-                  <PathIcon Data="{StaticResource IconClose}" Width="12" Height="12" />
-                </ToggleButton>
-              </Grid>
-              <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'What is left of your subscriptions. Everything that uses these accounts counts, not only Skyreach. The ring shows the most used limit of an agent.'}" />
-              <ItemsControl x:Name="UsageList" ItemsSource="{Binding UsageAgents}">
-                <ItemsControl.ItemTemplate>
-                  <DataTemplate x:DataType="vm:UsageAgent">
-                    <StackPanel Margin="0,0,0,12" Spacing="3">
-                      <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
-                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="13" />
-                        <TextBlock Grid.Column="1" Classes="caption" Text="{Binding Note}" TextWrapping="Wrap" TextAlignment="Right" VerticalAlignment="Center" />
-                      </Grid>
-                      <c:UsageRows />
-                    </StackPanel>
-                  </DataTemplate>
-                </ItemsControl.ItemTemplate>
-              </ItemsControl>
             </StackPanel>
           </ScrollViewer>
           <Panel x:Name="Conversation" Height="{Binding ReplyHeight}" MinHeight="{Binding ConversationMinHeight}">
@@ -803,7 +798,7 @@
                                             Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).ShowReportCommand}"
                                             Agents="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).UsageAgents}"
                                             Facts="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).ReportFacts}"
-                                            UsageCommand="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).ToggleUsageCommand}" />
+                                            UsageCommand="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).LookAtUsageCommand}" />
                           <c:ReplyView IsVisible="{Binding IsReply}" Html="{Binding Html}" Text="{Binding Text}" />
                         </Panel>
                       </DataTemplate>
@@ -811,7 +806,7 @@
                   </ItemsControl>
                   <c:SentMessage IsVisible="{Binding ShowPromptBubble}" Text="{Binding DisplayPrompt}" Attachments="{Binding PromptAttachments}" Margin="0,0,0,2" />
                   <c:TaskReportCard IsVisible="{Binding ShowPromptReport}" Heading="{Binding Prompt}" Task="{Binding PromptTask}" Margin="0,0,6,2"
-                                    Command="{Binding ShowReportCommand}" Agents="{Binding UsageAgents}" Facts="{Binding ReportFacts}" UsageCommand="{Binding ToggleUsageCommand}" />
+                                    Command="{Binding ShowReportCommand}" Agents="{Binding UsageAgents}" Facts="{Binding ReportFacts}" UsageCommand="{Binding LookAtUsageCommand}" />
                   <c:ReplyView x:Name="Reply" Html="{Binding ReplyHtml}" Text="{Binding ReplyText}" />
                   <ItemsControl ItemsSource="{Binding Links}">
                     <ItemsControl.ItemsPanel>
@@ -935,7 +930,7 @@
           </ProgressBar>
           <TextBlock Classes="status" Classes.error="{Binding StatusIsError}" Text="{Binding Status}" ToolTip.Tip="{Binding StatusDetails}"
                      TextTrimming="CharacterEllipsis" MaxLines="2" TextWrapping="Wrap"
-                     IsVisible="{Binding Status, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                     IsVisible="{Binding ShowStatus}" />
         </StackPanel>
 
         <!-- Composer -->

@@ -139,12 +139,14 @@ public sealed partial class OverlayViewModel : ObservableObject
     [ObservableProperty] [NotifyCanExecuteChangedFor(nameof(SendCommand))] private ChatSession? _session;
     [ObservableProperty] [NotifyCanExecuteChangedFor(nameof(SendCommand))]
     private string _composerText = "";
-    [ObservableProperty] private string _status = "";
-    [ObservableProperty] private bool _statusIsError;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowStatus))] private string _status = "";
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowStatus))] private bool _statusIsError;
+    /// <summary>That the agent is connected is no news beside the label of free mic, which listens because of it.</summary>
+    public bool ShowStatus => Status.Length > 0 && !(IsSmallView && ShowFreeMicStatus && IsConnected && !StatusIsError && Status == ConnectionStatus);
     /// <summary>The error in the words of the app that sent it.</summary>
     [ObservableProperty] private string? _statusDetails;
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ConnectionLabel))] private bool _isConnected;
-    [ObservableProperty] private string _connectionStatus = "";
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ConnectionLabel), nameof(ShowStatus))] private bool _isConnected;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowStatus))] private string _connectionStatus = "";
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasConversation), nameof(ShowPromptBubble), nameof(ShowPromptReport), nameof(DisplayPrompt), nameof(SubtitlePrompt))]
     private string _prompt = "";
     /// <summary>Skyreach wrote the question on the screen itself, to bring back the result of a task.</summary>
@@ -223,7 +225,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsBusy), nameof(Caption), nameof(HasReplyText), nameof(Activity))] private bool _isReading;
     [ObservableProperty] private double _readingProgress;
     [ObservableProperty] [NotifyCanExecuteChangedFor(nameof(SendCommand))]
-    [NotifyPropertyChangedFor(nameof(IsListening), nameof(IsDictating), nameof(ComposerHint), nameof(ShowComposer), nameof(FitsText), nameof(Activity), nameof(ShowFreeMicStatus))]
+    [NotifyPropertyChangedFor(nameof(IsListening), nameof(IsDictating), nameof(ComposerHint), nameof(ShowComposer), nameof(FitsText), nameof(Activity), nameof(ShowFreeMicStatus), nameof(ShowStatus))]
     private DictationPhase _dictation;
     [ObservableProperty] private string _modelLabel = "";
     [ObservableProperty] private string _conversationTitle = "";
@@ -235,8 +237,8 @@ public sealed partial class OverlayViewModel : ObservableObject
     // The overlay has three views, chosen by where the mouse is (see OverlayWindow):
     // only the pet; the small view (a few subtitle rows of the reply); the full view
     // (header, whole conversation and composer).
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsSmallView), nameof(ShowComposer), nameof(FitsText))] private bool _isExpanded;
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsSmallView), nameof(FitsText))] private bool _isContentVisible = true;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsSmallView), nameof(ShowComposer), nameof(FitsText), nameof(ShowStatus))] private bool _isExpanded;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsSmallView), nameof(FitsText), nameof(ShowStatus))] private bool _isContentVisible = true;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(TaskRequestMaxHeight))] private double _replyMaxHeight = 520;
     /// <summary>The full view's conversation height chosen with the top edge; NaN fits the content.</summary>
     [ObservableProperty] private double _replyHeight = double.NaN;

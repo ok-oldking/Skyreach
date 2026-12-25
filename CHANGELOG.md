@@ -15,6 +15,9 @@ release needs a `## vX.Y.Z` heading here before it is tagged.
 - A speaker button beside the message box turns reading aloud off and on again. Muted, Skyreach is silent at once and replies only show as text. It comes back with the voice you chose.
 - Beside the message box, automatic screenshots are now a camera button with a tip instead of a text button, and the button that stopped a reply is gone. A new message still interrupts a reply, and tasks keep their own Stop.
 - The small view beside the pet is tidier: what free mic does is a label above the words. It is also easier to open. The panel is larger, near it is enough, it does not vanish on the way from the pet, and a click on it or on the pet opens the full view.
+- Beside the tokens of a task and of the whole conversation is now what they would cost at the API prices of the model that did the work, such as “~$0.42”. Skyreach works it out on your computer, without using a model, and shows no cost when it does not know the price.
+- Point at the ring in the overlay header to see the limits of Codex, Claude Code and Antigravity together. The rings only show: a click no longer opens a panel.
+- When the small view has nothing but the state of free mic, it is a slim label instead of a large box. Being near it is still enough to open the full view.
 - The pet no longer gets lost behind a borderless game, off the screen or after Show desktop. The tray icon always opens the overlay on top of all windows, and Skyreach also puts it back there by itself.
 - The pet and the overlay can no longer be dragged off the screen, and the views always open completely on it. A pet in a corner makes room while a view is open and goes back afterwards.
 - The pet can be at the bottom right of the overlay, with the panel on its left: **Settings → Pet → Position**.
@@ -25,7 +28,7 @@ release needs a `## vX.Y.Z` heading here before it is tagged.
 - The built-in guide for dictation and games is no longer mixed with your own text, so it stays up to date. You can turn it off.
 - Point at the ring of a task, in the list or on its card in the conversation, to see how many tokens it used, for Codex, Claude Code and Antigravity. “≥” marks a count that is known to be incomplete.
 - Point at the ring in the overlay header to see what the whole conversation used with its tasks, how long it was active, and its tokens per hour. Skyreach reads this from files on your computer, without using a model.
-- A ring left of the arrow of each task, and of its card in the conversation when it is finished, shows how much of its agent’s account limit is used, and its color changes at 75% and 90%. Point at it for a bar for each limit, or click it to open **Usage and limits**: what is used and left of your Codex, Claude Code
+- A ring left of the arrow of each task, and of its card in the conversation when it is finished, shows how much of its agent’s account limit is used, and its color changes at 75% and 90%. Point at it for a bar for each limit: what is used and left of your Codex, Claude Code
   and Antigravity subscriptions, for each time window that the provider names, such as 5 hours and a week, and when it resets. The ring of the chat’s agent is always in the overlay header.
 - When a usage limit is used up, the message always names the agent: Codex, Claude Code or Antigravity. That includes Codex reading replies aloud, which only said that it stopped, and tasks of Claude Code and
   Antigravity, which failed without the reason or were shown as finished.

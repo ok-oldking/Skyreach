@@ -20,7 +20,7 @@ public sealed partial class TaskItem(string id) : ObservableObject
     [ObservableProperty] private string _place = "";
     /// <summary>The state, how long it takes, and the app and project.</summary>
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(FullState))] private string _state = "";
-    /// <summary>What it has used, such as "184k". <see cref="NoTokens"/> when its agent did not tell, and empty while nothing can be said.</summary>
+    /// <summary>What it has used, such as "184k · ~$0.42". <see cref="NoTokens"/> when its agent did not tell, and empty while nothing can be said.</summary>
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(FullState))] private string _tokens = "";
     /// <summary>The same for the tip of the ring. The entry itself does not show the number.</summary>
     [ObservableProperty] private UsageFacts? _facts;
@@ -78,7 +78,7 @@ public sealed partial class OverlayViewModel
     [ObservableProperty] private double _activeTasksMaxHeight = double.PositiveInfinity;
     internal double ActiveTasksRoom => ActiveTasks.Count == 0 ? 0 : Math.Min(ActiveTasksHeight, ActiveTasksMaxHeight) + (ShowTaskSummary ? 30 : 10);
     /// <summary>What the conversation has to leave free for the lists above and below it.</summary>
-    internal double ListRoom => ActiveTasksRoom + (EndedTasks.Count == 0 ? 0 : EndedOpen ? Math.Min(EndedTasksHeight, EndedTasksMaxHeight) + 40 : 32) + (CompanionOpen ? CompanionHeight + 8 : 0) + (UsageOpen ? UsageMaxHeight + 8 : 0);
+    internal double ListRoom => ActiveTasksRoom + (EndedTasks.Count == 0 ? 0 : EndedOpen ? Math.Min(EndedTasksHeight, EndedTasksMaxHeight) + 40 : 32) + (CompanionOpen ? CompanionHeight + 8 : 0);
     public bool HasTasks => Tasks.Count > 0;
     /// <summary>The small view only tells about tasks when the user has to do something.</summary>
     public bool ShowTasks => ActiveTasks.Count > 0 && (IsExpanded || TaskNeedsUser);
@@ -186,7 +186,7 @@ public sealed partial class OverlayViewModel
         var where = task.Project.Length > 0 ? $"{task.AppName} · {task.Project}" : task.AppName;
         (item.Stage, item.Place) = (state, $" · {Elapsed((task.Ended ?? now) - task.Since)} · {where}");
         item.State = item.Stage + item.Place;
-        item.Tokens = task.Tokens is { } use ? Tokens(use, task.Ended != null).Text : task.Ended == null || task.NeverSent || task.Here ? "" : TaskItem.NoTokens;
+        item.Tokens = task.Tokens is { } use ? TokensAndCost(use, task.Ended != null) : task.Ended == null || task.NeverSent || task.Here ? "" : TaskItem.NoTokens;
         var facts = task.NeverSent ? null : TaskFacts(task.Tokens, task.Here ? T(CountsHere) : task.Ended == null ? T("Nothing is counted yet.") : T("{0} did not tell how many tokens this task used.", task.AppName), task.Ended != null);
         if (facts?.Text != item.Facts?.Text) item.Facts = facts;
         item.Usage = UsageOf(task.App);
@@ -217,6 +217,18 @@ public sealed partial class OverlayViewModel
         (item.IsScheduled, item.CanRun) = (task.Schedule.Length > 0, task.Stage == AgentTaskStage.Missed);
         item.CanDismiss = task.Ended != null;
         item.StopLabel = task.Followed ? T("Stop following") : task.Stage == AgentTaskStage.WaitsForTask ? T("Cancel") : T("Stop");
+    }
+
+    /// <summary>In one text, such as "184k · ~$0.42".</summary>
+    private static string TokensAndCost(TokenUse use, bool ended) => Tokens(use, ended).Text + (Cost(use, ended) is { Length: > 0 } cost ? " · " + cost : "");
+
+    /// <summary>What the tokens would cost at API prices, or "" when no price is known. "≥" when a part is missing.</summary>
+    internal static string Cost(TokenUse use, bool ended)
+    {
+        if (use.Cost is not { } cost) return "";
+        var more = use.CostAtLeast || ended && use.AtLeast;
+        if (cost < 0.005m && !more) return "<$0.01";
+        return (more ? "≥$" : "~$") + cost.ToString(cost < 99.995m ? "0.00" : "#,0", CultureInfo.InvariantCulture);
     }
 
     /// <summary>The number and its tip.</summary>

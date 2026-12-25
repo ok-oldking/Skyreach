@@ -5,21 +5,70 @@
              xmlns:l="using:Skyreach.App.Infrastructure"
              x:Class="Skyreach.App.Controls.UsageRing"
              VerticalAlignment="Center">
-  <Button x:Name="Ring" x:DataType="vm:UsageAgent" Classes="usage" IsVisible="False" AutomationProperties.Name="{Binding RingTip}"
+  <UserControl.Resources>
+    <!-- One agent, with a wide bar for each limit. -->
+    <DataTemplate x:Key="OneAccount" x:DataType="vm:UsageAgent">
+      <StackPanel Spacing="4">
+        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+          <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="14" />
+          <TextBlock Grid.Column="1" Classes="caption" Text="{Binding Note}" TextWrapping="Wrap" TextAlignment="Right" VerticalAlignment="Center" />
+        </Grid>
+        <TextBlock Classes="caption" Text="{l:Tr 'Limits of the account, not of a single task'}" TextWrapping="Wrap" />
+        <c:UsageRows />
+        <TextBlock Text="{l:Tr 'Its limits are not known yet.'}" FontSize="12" TextWrapping="Wrap" IsVisible="{Binding IsUnknown}" />
+      </StackPanel>
+    </DataTemplate>
+    <!-- All of them below each other, so each limit takes one line. -->
+    <DataTemplate x:Key="EveryAccount" x:DataType="vm:UsageAgent">
+      <StackPanel Margin="0,0,0,8">
+        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12" MinHeight="22">
+          <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="13" VerticalAlignment="Center" />
+          <TextBlock Grid.Column="1" Classes="caption" Text="{Binding Note}" TextWrapping="Wrap" TextAlignment="Right" VerticalAlignment="Center" />
+        </Grid>
+        <TextBlock Classes="caption" Text="{l:Tr 'Its limits are not known yet.'}" TextWrapping="Wrap" IsVisible="{Binding IsUnknown}" />
+        <ItemsControl ItemsSource="{Binding Rows}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:UsageRow">
+              <StackPanel>
+                <TextBlock Classes="caption" Text="{Binding Group}" TextTrimming="CharacterEllipsis" Margin="0,2,0,0"
+                           IsVisible="{Binding Group, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                <Grid ColumnDefinitions="52,*,126,124" ColumnSpacing="8" Height="20">
+                  <TextBlock Text="{Binding Window}" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                  <c:UsageMeter Grid.Column="1" IsBar="True" Classes.high="{Binding IsHigh}" Classes.critical="{Binding IsCritical}" Used="{Binding Used}" Height="5" VerticalAlignment="Center" />
+                  <TextBlock Grid.Column="2" Text="{Binding Text}" FontSize="12" TextAlignment="Right" VerticalAlignment="Center" />
+                  <TextBlock Grid.Column="3" Classes="caption" Text="{Binding Resets}" TextAlignment="Right" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                </Grid>
+              </StackPanel>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </StackPanel>
+    </DataTemplate>
+  </UserControl.Resources>
+  <!-- Only for the mouse to point at. There is nothing to click. -->
+  <Border x:Name="Ring" x:DataType="vm:UsageAgent" Classes="usage" IsVisible="False" AutomationProperties.Name="{Binding RingTip}"
+          AutomationProperties.AccessibilityView="Content" AutomationProperties.ControlTypeOverride="Image"
           ToolTip.ShowDelay="200" ToolTip.Placement="Top" ToolTip.VerticalOffset="-4">
     <ToolTip.Tip>
       <!-- Looks like the menus of the overlay. -->
-      <ToolTip MaxWidth="360" Padding="14,10,14,12" CornerRadius="12" Background="#FA0E1738" BorderBrush="#665A78B4" BorderThickness="1"
+      <ToolTip MaxWidth="480" Padding="14,10,14,12" CornerRadius="12" Background="#FA0E1738" BorderBrush="#665A78B4" BorderThickness="1"
                Foreground="{StaticResource TextBrush}">
-        <StackPanel Width="320" Spacing="4">
+        <StackPanel x:Name="Tip" Width="320" Spacing="4">
           <StackPanel x:Name="Own" x:DataType="vm:UsageFacts" Spacing="4" IsVisible="False">
             <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="14" />
-            <ItemsControl ItemsSource="{Binding Items}">
+            <ItemsControl ItemsSource="{Binding Items}" Grid.IsSharedSizeScope="True">
               <ItemsControl.ItemTemplate>
                 <DataTemplate x:DataType="vm:UsageFact">
-                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" Height="20">
+                  <Grid Height="20">
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="*" />
+                      <ColumnDefinition Width="Auto" />
+                      <ColumnDefinition Width="Auto" SharedSizeGroup="Cost" />
+                    </Grid.ColumnDefinitions>
                     <TextBlock Text="{Binding Label}" FontSize="12" VerticalAlignment="Center" />
                     <TextBlock Grid.Column="1" Text="{Binding Value}" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="2" Text="{Binding Cost}" FontSize="13" Foreground="{StaticResource AccentBrush}" TextAlignment="Right" Margin="10,0,0,0" VerticalAlignment="Center"
+                               IsVisible="{Binding Cost, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                   </Grid>
                 </DataTemplate>
               </ItemsControl.ItemTemplate>
@@ -27,17 +76,11 @@
             <TextBlock Classes="caption" Text="{Binding Note}" TextWrapping="Wrap" />
             <Border Height="1" Background="#405A78B4" Margin="0,4" />
           </StackPanel>
-          <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
-            <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="14" />
-            <TextBlock Grid.Column="1" Classes="caption" Text="{Binding Note}" TextWrapping="Wrap" TextAlignment="Right" VerticalAlignment="Center" />
-          </Grid>
-          <TextBlock Classes="caption" Text="{l:Tr 'Limits of the account, not of a single task'}" TextWrapping="Wrap" />
-          <c:UsageRows />
-          <TextBlock Text="{l:Tr 'Its limits are not known yet. Click to see more.'}" FontSize="12" TextWrapping="Wrap" IsVisible="{Binding !Rows.Count}" />
-          <TextBlock Classes="caption" Text="{l:Tr 'The ring shows the most used limit. Click to see all agents.'}" TextWrapping="Wrap" IsVisible="{Binding Rows.Count}" />
+          <ItemsControl x:Name="Accounts" />
+          <TextBlock Classes="caption" Text="{Binding RingNote}" TextWrapping="Wrap" IsVisible="{Binding Rows.Count}" />
         </StackPanel>
       </ToolTip>
     </ToolTip.Tip>
     <c:UsageMeter Classes.high="{Binding RingIsHigh}" Classes.critical="{Binding RingIsCritical}" Width="20" Height="20" Thickness="3.5" Used="{Binding RingUsed}" />
-  </Button>
+  </Border>
 </UserControl>

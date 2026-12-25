@@ -525,8 +525,15 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
     private async Task<JsonElement> CallAsync(string method, object parameters, CancellationToken? token = null)
     {
         var server = await ServerAsync();
-        return await server.CallAsync(method, parameters, token ?? _shutdown.Token);
+        var result = await server.CallAsync(method, parameters, token ?? _shutdown.Token);
+        if (method is "thread/start" or "thread/resume" && result.Str("model") is { Length: > 0 } model) _runsOn = (result.Prop("thread").Str("id"), model, result.Str("serviceTier"));
+        else if (method == "thread/read" && result.Prop("thread") is var thread && thread.Str("model") is { Length: > 0 } read)
+            _runsOn = (thread.Str("id"), read, _runsOn is { } known && known.Thread == thread.Str("id") ? known.Tier : "");
+        return result;
     }
+
+    /// <summary>What Codex last said that a chat runs on, for the cost of its calls. The tier is "priority" in the fast mode.</summary>
+    private (string Thread, string Model, string Tier)? _runsOn;
 
     // Connection and navigation
 
@@ -1649,7 +1656,9 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
     {
         if (turnId.Length > 0) _ownTurn = new(threadId, turnId);
         _following = false;
-        var tokens = _tokens = new CodexTokens();
+        var tokens = new CodexTokens();
+        if (_runsOn is { } runs && runs.Thread == threadId) tokens.Cost.Set(runs.Model, runs.Tier);
+        _tokens = tokens;
         Delivered?.Invoke(Delivery.Active);
         if (_open is { RanHere: false } open && open.Thread == threadId) SetOpen(open with { RanHere = true });
         RunsHere?.Invoke();
@@ -1686,6 +1695,12 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
                     // Opening a chat can repeat the count of its last turn, before this one has an ID.
                     case "thread/tokenUsage/updated" when turnId.Length > 0 && eventTurn == turnId:
                         tokens.Report(data.Prop("tokenUsage"));
+                        break;
+                    case "thread/settings/updated" when data.Prop("threadSettings") is var settings:
+                        tokens.Cost.Set(settings.Str("model"), settings.Str("serviceTier"));
+                        break;
+                    case "model/rerouted":
+                        tokens.Cost.Set(data.Str("toModel"), tokens.Cost.Tier);
                         break;
                     case "turn/started":
                         turnId = eventTurn;

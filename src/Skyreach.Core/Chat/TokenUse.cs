@@ -11,20 +11,88 @@ namespace Skyreach.Core.Chat;
 public sealed record TokenUse(long Input, long Cached, long Output, bool AtLeast = false)
 {
     [JsonIgnore] public long Total => Input + Cached + Output;
+    /// <summary>What the API of the provider would ask for this, in US dollars (see <see cref="ModelPrices"/>). Null when no part has a known price.</summary>
+    public decimal? Cost { get; init; }
+    /// <summary>A part of the tokens has no known price and is not in <see cref="Cost"/>.</summary>
+    public bool CostAtLeast { get; init; }
 
-    public static TokenUse operator +(TokenUse a, TokenUse b) => new(a.Input + b.Input, a.Cached + b.Cached, a.Output + b.Output, a.AtLeast || b.AtLeast);
+    public static TokenUse operator +(TokenUse a, TokenUse b)
+    {
+        static bool Unpriced(TokenUse use) => use is { Cost: null, Total: > 0 };
+        var cost = a.Cost == null ? b.Cost : a.Cost + (b.Cost ?? 0);
+        return new(a.Input + b.Input, a.Cached + b.Cached, a.Output + b.Output, a.AtLeast || b.AtLeast)
+        {
+            Cost = cost, CostAtLeast = a.CostAtLeast || b.CostAtLeast || cost != null && (Unpriced(a) || Unpriced(b))
+        };
+    }
 
     /// <summary>Null when nothing was counted. No turn works without tokens, so zero only means that nobody told.</summary>
     internal TokenUse? OrNone() => Total > 0 ? this : null;
 
     private static long Count(JsonElement usage, string name) => (long)(usage.Num(name) ?? 0);
 
-    internal static TokenUse OfClaude(JsonElement usage) => new(Count(usage, "input_tokens") + Count(usage, "cache_creation_input_tokens"),
-        Count(usage, "cache_read_input_tokens"), Count(usage, "output_tokens"));
+    /// <param name="model">"" when it is not known, which leaves the cost open.</param>
+    internal static TokenUse OfClaude(JsonElement usage, string model, long? prompt = null)
+    {
+        var written = Count(usage, "cache_creation_input_tokens");
+        var hour = Math.Min(written, Count(usage.Prop("cache_creation"), "ephemeral_1h_input_tokens"));
+        return ModelPrices.Call(model, Count(usage, "input_tokens"), Count(usage, "cache_read_input_tokens"), Count(usage, "output_tokens"), written - hour, hour, Speed(usage), prompt);
+    }
+
+    internal static string Speed(JsonElement usage) => usage.Str("speed") is "fast" ? "fast" : "";
 
     /// <summary>What Antigravity answers for a turn. It does not carry over from earlier turns of the chat.</summary>
     internal static TokenUse? OfAntigravity(JsonElement usage) => usage.Num("inputTokens") == null ? null
         : new TokenUse(Count(usage, "inputTokens") + Count(usage, "cachedWriteTokens"), Count(usage, "cachedReadTokens"), Count(usage, "outputTokens")).OrNone();
+}
+
+/// <summary>
+/// Adds up what the model calls of a Codex chat cost. Codex tells the total of the chat after each call, and sometimes the same one again. Only what is
+/// new since the last total is priced, with the model of that moment.
+/// </summary>
+internal sealed class CodexCost
+{
+    private long[]? _seen;
+    private TokenUse _sum = new(0, 0, 0);
+    public string Model { get; set; } = "";
+    /// <summary>The service tier, such as "priority" for the fast mode.</summary>
+    public string Tier { get; set; } = "";
+    public TokenUse Sum => _sum;
+
+    /// <summary>Input, its cached part, output, and what of the input was written to the cache. Null when there are no numbers.</summary>
+    public static long[]? Read(JsonElement usage, bool saved) => usage.Num(saved ? "input_tokens" : "inputTokens") is not { } input ? null
+        : [(long)input, (long)(usage.Num(saved ? "cached_input_tokens" : "cachedInputTokens") ?? 0), (long)(usage.Num(saved ? "output_tokens" : "outputTokens") ?? 0),
+            (long)(usage.Num(saved ? "cache_write_input_tokens" : "cacheWriteInputTokens") ?? 0)];
+
+    /// <summary>A line of a saved chat that <see cref="Note"/> wants.</summary>
+    public static bool TellsModel(string line) => line.Contains("\"turn_context\"", StringComparison.Ordinal) || line.Contains("\"thread_settings\"", StringComparison.Ordinal);
+
+    public void Note(JsonElement row)
+    {
+        var data = row.Prop("payload");
+        if (row.Str("type") == "turn_context" && data.Str("model") is { Length: > 0 } model) Model = model;
+        if (data.Prop("thread_settings") is { ValueKind: JsonValueKind.Object } settings) Set(settings.Str("model"), settings.Str("service_tier"));
+    }
+
+    public void Set(string model, string tier) => (Model, Tier) = (model.Length > 0 ? model : Model, tier);
+
+    public void Add(long[] total, long[]? call)
+    {
+        var part = _seen == null ? call : total.Zip(_seen, (now, before) => now - before).ToArray();
+        if (part != null && part.Any(n => n < 0))
+        {
+            // Codex started to count again, and so does this.
+            _sum = new(0, 0, 0);
+            part = call;
+        }
+        _seen = total;
+        if (part is not [var input, var cached, var output, var write] || input < cached) return;
+        write = Math.Min(write, input - cached);
+        _sum += ModelPrices.Call(Model, input - cached - write, cached, output, write, tier: Tier, prompt: call?[0]);
+    }
+
+    /// <summary>These tokens with the cost of the calls that were seen.</summary>
+    public TokenUse Of(TokenUse use) => _sum.Cost == null ? use : use with { Cost = _sum.Cost, CostAtLeast = _sum.CostAtLeast || _sum.Total < use.Total };
 }
 
 /// <summary>
@@ -35,24 +103,24 @@ internal sealed class CodexTokens
     private (long Input, long Cached, long Output)? _before;
     private volatile TokenUse? _use;
     private volatile bool _missing;
+    /// <summary>The model and tier of the next calls.</summary>
+    public CodexCost Cost { get; } = new();
     public TokenUse? Use => _use is { } use && _missing ? use with { AtLeast = true } : _use;
 
     /// <summary>A subagent works in a chat of its own, whose tokens are not in this one.</summary>
     public void Item(JsonElement item) => _missing |= item.Str("type") is "collabAgentToolCall" or "subAgentActivity";
 
     /// <summary>From the app server.</summary>
-    public void Report(JsonElement usage) => Add(Read(usage.Prop("total"), "inputTokens", "cachedInputTokens", "outputTokens"), Read(usage.Prop("last"), "inputTokens", "cachedInputTokens", "outputTokens"));
+    public void Report(JsonElement usage) => Add(CodexCost.Read(usage.Prop("total"), saved: false), CodexCost.Read(usage.Prop("last"), saved: false));
 
-    private static (long Input, long Cached, long Output)? Read(JsonElement usage, string input, string cached, string output) =>
-        usage.Num(input) is { } all ? ((long)all, (long)(usage.Num(cached) ?? 0), (long)(usage.Num(output) ?? 0)) : null;
-
-    private void Add((long Input, long Cached, long Output)? total, (long Input, long Cached, long Output)? last)
+    private void Add(long[]? total, long[]? last)
     {
         if (total is not { } now || last is not { } call) return;
-        var before = _before ??= (now.Input - call.Input, now.Cached - call.Cached, now.Output - call.Output);
-        var (input, cached, output) = (now.Input - before.Input, now.Cached - before.Cached, now.Output - before.Output);
+        Cost.Add(now, call);
+        var before = _before ??= (now[0] - call[0], now[1] - call[1], now[2] - call[2]);
+        var (input, cached, output) = (now[0] - before.Input, now[1] - before.Cached, now[2] - before.Output);
         // Codex counts the cached part as input too.
-        if (input >= cached && cached >= 0 && output >= 0) _use = new TokenUse(input - cached, cached, output).OrNone();
+        if (input >= cached && cached >= 0 && output >= 0) _use = Cost.Of(new TokenUse(input - cached, cached, output)).OrNone();
     }
 
     private const int FirstLook = 4 * 1024 * 1024;
@@ -72,16 +140,17 @@ internal sealed class CodexTokens
                 var whole = new LineReader(path, Math.Max(0, length - look)).Read(line =>
                 {
                     if (!line.Contains("\"token_count\"", StringComparison.Ordinal) && !line.Contains("\"task_started\"", StringComparison.Ordinal)
-                        && !line.Contains("\"collab_", StringComparison.Ordinal) && !line.Contains("\"spawn_agent\"", StringComparison.Ordinal)) return;
-                    JsonElement data;
-                    try { data = JsonSerializer.Deserialize<JsonElement>(line).Prop("payload"); }
+                        && !line.Contains("\"collab_", StringComparison.Ordinal) && !line.Contains("\"spawn_agent\"", StringComparison.Ordinal) && !CodexCost.TellsModel(line)) return;
+                    JsonElement row;
+                    try { row = JsonSerializer.Deserialize<JsonElement>(line); }
                     catch (JsonException) { return; }
+                    tokens.Cost.Note(row);
+                    var data = row.Prop("payload");
                     var type = data.Str("type");
                     if (type == "task_started") found |= inside = data.Str("turn_id") == turnId;
                     else if (!inside) return;
                     else if (type == "token_count")
-                        tokens.Add(Read(data.Prop("info").Prop("total_token_usage"), "input_tokens", "cached_input_tokens", "output_tokens"),
-                            Read(data.Prop("info").Prop("last_token_usage"), "input_tokens", "cached_input_tokens", "output_tokens"));
+                        tokens.Add(CodexCost.Read(data.Prop("info").Prop("total_token_usage"), saved: true), CodexCost.Read(data.Prop("info").Prop("last_token_usage"), saved: true));
                     else if (type.StartsWith("collab_", StringComparison.Ordinal) || data.Str("name") == "spawn_agent") tokens._missing = true;
                 });
                 if (!whole) return null;
@@ -104,6 +173,8 @@ internal sealed class ClaudeTokens(bool saved)
     private readonly Dictionary<string, TokenUse> _messages = [];
     private readonly HashSet<string> _calls = [], _agents = [];
     private TokenUse _results = new(0, 0, 0);
+    private string _model = "";
+    private long _prompt;
     private volatile TokenUse? _use;
     /// <summary>Without subagents.</summary>
     public TokenUse? Use => _use;
@@ -113,7 +184,7 @@ internal sealed class ClaudeTokens(bool saved)
         if (row.Str("parent_tool_use_id").Length > 0) return;
         if (row.Str("type") == "result" && row.Prop("usage").ValueKind == JsonValueKind.Object)
         {
-            _results += TokenUse.OfClaude(row.Prop("usage"));
+            _results += Result(row);
             _messages.Clear();
         }
         else if (row.Str("type") == "assistant")
@@ -125,11 +196,31 @@ internal sealed class ClaudeTokens(bool saved)
                 if (part.Str("name") is "Agent" or "Task") _agents.Add(part.Str("id"));
             }
             if (message.Str("id") is not { Length: > 0 } id || message.Prop("usage").ValueKind != JsonValueKind.Object) return;
-            _messages[id] = TokenUse.OfClaude(message.Prop("usage"));
+            var said = _messages[id] = TokenUse.OfClaude(message.Prop("usage"), message.Str("model"));
+            if (said.Total > 0) (_model, _prompt) = (message.Str("model"), said.Input + said.Cached);
         }
         else return;
         var use = _messages.Values.Aggregate(_results, (sum, message) => sum + message);
         _use = (use with { AtLeast = !saved && _messages.Count > 0 }).OrNone();
+    }
+
+    /// <summary>
+    /// A result has the final numbers, but not which model they are of. The messages before it know that, and all of their input. Only their output is
+    /// not complete.
+    /// </summary>
+    private TokenUse Result(JsonElement row)
+    {
+        var usage = row.Prop("usage");
+        var all = TokenUse.OfClaude(usage, "");
+        var said = _messages.Values.Aggregate(new TokenUse(0, 0, 0), (sum, message) => sum + message);
+        if (said.Total > 0 && said.Input == all.Input && said.Cached == all.Cached && said.Output <= all.Output)
+        {
+            var priced = said + ModelPrices.Call(_model, 0, 0, all.Output - said.Output, tier: TokenUse.Speed(usage), prompt: _prompt);
+            return all with { Cost = priced.Cost, CostAtLeast = priced.CostAtLeast };
+        }
+        // Some messages were not seen. "modelUsage" also has earlier turns, but when it names a single model, this turn is of that one.
+        var models = row.Prop("modelUsage") is { ValueKind: JsonValueKind.Object } named ? named.EnumerateObject().Select(m => m.Name).ToList() : [];
+        return models.Count == 1 ? TokenUse.OfClaude(usage, models[0], _prompt) : all;
     }
 
     /// <summary>Add the subagents that this turn started, and theirs. Call it when the turn is over.</summary>

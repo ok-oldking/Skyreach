@@ -12,7 +12,7 @@ using Skyreach.Core.Chat;
 
 namespace Skyreach.App.Tests;
 
-/// <summary>The tokens on the entries of the task list, and the panel with the limits.</summary>
+/// <summary>The tokens on the entries of the task list, and the tips of the rings with the limits.</summary>
 public partial class CompanionOverlayTests
 {
     [Fact]
@@ -65,7 +65,7 @@ public partial class CompanionOverlayTests
     });
 
     [Fact]
-    public Task TheRingOfATaskShowsTheAccountOfItsAgentAndOpensThePanel() => Run(async (host, vm, _) =>
+    public Task TheRingOfATaskShowsTheAccountOfItsAgentAndIgnoresClicks() => Run(async (host, vm, _) =>
     {
         AddTheme();
         List<string> asked = [];
@@ -108,30 +108,33 @@ public partial class CompanionOverlayTests
             {
                 window.Width = width;
                 for (var i = 0; i < 4; i++, await Task.Delay(20)) Dispatcher.UIThread.RunJobs();
-                var rings = window.FindControl<StackPanel>("Notices")!.GetVisualDescendants().OfType<Button>().Where(b => b.Classes.Contains("usage") && b.IsEffectivelyVisible).ToList();
+                var rings = window.FindControl<StackPanel>("Notices")!.GetVisualDescendants().OfType<Border>().Where(b => b.Classes.Contains("usage") && b.IsEffectivelyVisible).ToList();
                 Assert.Equal(3, rings.Count);
                 var buttons = window.FindControl<StackPanel>("Notices")!.GetVisualDescendants().OfType<Button>().Where(b => b.Classes.Contains("task")).ToList();
                 for (var i = 0; i < rings.Count; i++) RingIsLeftOfTheArrow(rings[i], buttons[i], window);
                 // Only the ring. The words are for screen readers and in the tip.
                 Assert.All(rings, r => Assert.Empty(r.GetVisualDescendants().OfType<TextBlock>()));
                 Assert.StartsWith("Codex account, not a single task", Avalonia.Automation.AutomationProperties.GetName(rings[0]));
-                vm.UsageOpen = false;
-                rings[0].Command!.Execute(rings[0].CommandParameter);
-                Assert.True(vm.UsageOpen);
-                Assert.Null(vm.OpenTask);
+                var chat = window.FindControl<UsageRing>("ChatUsageRing")!.GetVisualDescendants().OfType<Border>().First(b => b.Classes.Contains("usage"));
+                foreach (var ring in rings.Append(chat))
+                {
+                    // Nothing looks or works like a button, and a click does not reach the task under it.
+                    Assert.Null(ring.FindAncestorOfType<Button>());
+                    Assert.Null(ring.Cursor);
+                    var height = window.Bounds.Height;
+                    var at = ring.TranslatePoint(new Point(15, 15), window)!.Value;
+                    window.MouseDown(at, MouseButton.Left);
+                    window.MouseUp(at, MouseButton.Left);
+                    await Drawn();
+                    Assert.Null(vm.OpenTask);
+                    Assert.Equal(height, window.Bounds.Height);
+                }
+                window.MouseMove(new Point(1, 1));
             }
-            // In a panel that has to scroll, the agent of the ring is in view.
-            vm.UsageOpen = false;
-            vm.ToggleUsageCommand.Execute(vm.Tasks[2].Usage);
-            vm.UsageMaxHeight = 120;
-            for (var i = 0; i < 4; i++, await Task.Delay(20)) Dispatcher.UIThread.RunJobs();
-            Assert.True(window.FindControl<ScrollViewer>("UsagePanel")!.Offset.Y > 0);
-            Dispatcher.UIThread.RunJobs();
             Assert.True(window.FindControl<UsageRing>("ChatUsageRing")!.IsEffectivelyVisible);
         }
         finally
         {
-            vm.UsageOpen = false;
             vm.ShowTaskList([], Now);
             window.Close();
         }
@@ -206,7 +209,7 @@ public partial class CompanionOverlayTests
     }
 
     // Between the words and the arrow, which ends the button.
-    private static void RingIsLeftOfTheArrow(Button ring, Button open, Visual window)
+    private static void RingIsLeftOfTheArrow(Control ring, Button open, Visual window)
     {
         double Left(Visual v) => v.TranslatePoint(default, window)!.Value.X;
         double Right(Visual v) => Left(v) + v.Bounds.Width;
@@ -230,7 +233,7 @@ public partial class CompanionOverlayTests
         };
         host.Limits = new(new[] { "codex", "claude", "antigravity" }.ToDictionary(a => a, Answer)) { Now = () => Now };
         TaskReport Report(string id, string app) => new(id, "completed", "Fix it", app, "website", "Fix it", "OK", "", false);
-        vm.MadeUpTokens = report => report.Id == "a" ? new(240_000, 2_100_000, 31_000, AtLeast: true) : null;
+        vm.MadeUpTokens = report => report.Id == "a" ? new(240_000, 2_100_000, 31_000, AtLeast: true) { Cost = 2.54m } : null;
         var window = new OverlayWindow(host, vm) { KeepPosition = true };
         try
         {
@@ -251,21 +254,16 @@ public partial class CompanionOverlayTests
                 await Drawn();
                 var cards = window.GetVisualDescendants().OfType<TaskReportCard>().Where(c => c.IsEffectivelyVisible).ToList();
                 Assert.Equal(3, cards.Count);
-                var rings = cards.Select(c => c.GetVisualDescendants().OfType<Button>().SingleOrDefault(b => b.Classes.Contains("usage") && b.IsVisible)).ToList();
+                var rings = cards.Select(c => c.GetVisualDescendants().OfType<Border>().SingleOrDefault(b => b.Classes.Contains("usage") && b.IsVisible)).ToList();
                 Assert.Equal(["Claude Code", "Antigravity", null], rings.Select(r => (r?.DataContext as UsageAgent)?.Name));
                 RingIsLeftOfTheArrow(rings[0]!, cards[0].GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("report")), window);
                 Assert.True(rings[1]!.TranslatePoint(new Point(rings[1]!.Bounds.Width, 0), window)!.Value.X < width);
                 Assert.DoesNotContain(cards.SelectMany(c => c.GetVisualDescendants()).OfType<TextBlock>(), t => t.Text is "≥2.4M" or "–");
-                // It opens the panel and not the result.
-                rings[0]!.Command!.Execute(rings[0]!.CommandParameter);
-                Assert.True(vm.UsageOpen);
-                Assert.Null(vm.OpenTask);
-                vm.UsageOpen = false;
             }
 
             Assert.Equal("This task is from before Skyreach kept its count.", vm.ReportFacts(Report("b", "Antigravity"))!.Note);
             await Drawn();
-            var ring = window.GetVisualDescendants().OfType<TaskReportCard>().First(c => c.IsEffectivelyVisible).GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("usage"));
+            var ring = window.GetVisualDescendants().OfType<TaskReportCard>().First(c => c.IsEffectivelyVisible).GetVisualDescendants().OfType<Border>().Single(b => b.Classes.Contains("usage"));
             ring.BringIntoView();
             await Drawn();
             window.MouseMove(ring.TranslatePoint(new Point(ring.Bounds.Width / 2, ring.Bounds.Height / 2), window)!.Value, RawInputModifiers.None);
@@ -277,6 +275,9 @@ public partial class CompanionOverlayTests
             Assert.Contains("Claude Code", words);
             Assert.Contains("This task", words);
             Assert.Contains("≥2.4M", words);
+            Assert.Contains("≥$2.54", words);
+            // Only the agent of the task.
+            Assert.DoesNotContain("Codex", words);
             Assert.Contains(words, w => w.Contains("240k new input · 2.1M from cache · 31k output"));
             Assert.Contains("5 hours", words);
             Assert.Contains("30% used · 70% left", words);
@@ -287,7 +288,6 @@ public partial class CompanionOverlayTests
         }
         finally
         {
-            vm.UsageOpen = false;
             vm.History.Clear();
             window.Close();
         }
@@ -295,6 +295,98 @@ public partial class CompanionOverlayTests
         static async Task Drawn()
         {
             for (var i = 0; i < 4; i++, await Task.Delay(20)) Dispatcher.UIThread.RunJobs();
+        }
+    });
+
+    [Theory]
+    [InlineData(0.42, false, false, "~$0.42")]
+    [InlineData(1.254, false, false, "~$1.25")]
+    [InlineData(1.254, true, false, "≥$1.25")]
+    [InlineData(1.254, false, true, "≥$1.25")]
+    [InlineData(0.001, false, false, "<$0.01")]
+    [InlineData(0.001, true, false, "≥$0.00")]
+    [InlineData(1234.5, false, false, "~$1,235")]
+    [InlineData(null, false, false, "")]
+    public void ACostIsShort(double? cost, bool atLeast, bool partly, string text) =>
+        Assert.Equal(text, OverlayViewModel.Cost(new(1, 0, 0, atLeast) { Cost = (decimal?)cost, CostAtLeast = partly }, ended: true));
+
+    [Fact]
+    public Task TheCostIsBesideTheTokens() => Run((_, vm, _) =>
+    {
+        var facts = OverlayViewModel.Facts(new(new(900_000, 100_000, 0) { Cost = 3.5m }, new(1_000, 0, 0) { Cost = 0.25m }, TimeSpan.FromHours(1), false));
+        Assert.Equal([("1.0M", "~$3.50"), ("1k", "~$0.25"), ("1 h 0 min", ""), ("1.0M", "")], facts.Items.Select(i => (i.Value, i.Cost)));
+        Assert.Contains("Total tokens: 1.0M ~$3.50\n", facts.Text);
+        Assert.Contains("Estimated at API prices, not what your subscription charges.\n", facts.Note);
+        Assert.Contains("A part has no known price.", OverlayViewModel.Facts(new(new(9, 1, 0) { Cost = 3, CostAtLeast = true }, null, default, false)).Note);
+        Assert.Contains("Cost unknown", OverlayViewModel.Facts(new(new(9, 1, 0), null, default, false)).Note);
+        vm.ShowTaskList([
+            Task_("a", AgentTaskStage.Working) with { Tokens = new(21_000, 160_000, 3_400) { Cost = 0.42m } },
+            Task_("b", AgentTaskStage.Working) with { Tokens = new(21_000, 160_000, 3_400) },
+            Task_("c", AgentTaskStage.Completed, ended: true) with { Tokens = new(21_000, 160_000, 3_400) }
+        ], Now);
+        Assert.Equal(["184k · ~$0.42", "184k", "184k"], vm.Tasks.Select(t => t.Tokens));
+        Assert.EndsWith(" · 184k · ~$0.42", vm.Tasks[0].FullState);
+        Assert.Equal(["~$0.42", "", ""], vm.Tasks.Select(t => t.Facts!.Items.Single().Cost));
+        // While it runs, the model may only be known at the end.
+        Assert.Equal([false, false, true], vm.Tasks.Select(t => t.Facts!.Note.Contains("Cost unknown")));
+        vm.ShowTaskList([], Now);
+        return Task.CompletedTask;
+    });
+
+    [Theory]
+    [InlineData("en")]
+    [InlineData("zh")]
+    public Task TheTipOfTheHeaderHasAllAgentsBelowEachOther(string language) => Run(async (host, vm, _) =>
+    {
+        AddTheme();
+        var now = DateTime.UtcNow;
+        List<string> asked = [];
+        Func<CancellationToken, Task<IReadOnlyList<UsageLimit>>> Answer(string app, params UsageLimit[] limits) => _ => { lock (asked) asked.Add(app); return Task.FromResult<IReadOnlyList<UsageLimit>>(limits); };
+        host.Limits = new(new Dictionary<string, Func<CancellationToken, Task<IReadOnlyList<UsageLimit>>>>
+        {
+            ["codex"] = Answer("codex", new("", 300, 70, now.AddHours(2.3)), new("", 10080, 20, now.AddDays(6.9))),
+            ["claude"] = _ => throw new AgentError(UsageLimits.NotInstalled),
+            ["antigravity"] = Answer("antigravity", new("Gemini Models", 300, 100, null), new("Gemini Models", 10080, 5, now.AddDays(6.9)))
+        });
+        var window = new OverlayWindow(host, vm) { KeepPosition = true };
+        try
+        {
+            Skyreach.Core.Localization.Localizer.Instance.SetLanguage(language);
+            window.Show();
+            vm.IsExpanded = true;
+            vm.ShowMadeUpFacts(new(new(1_240_000, 8_600_000, 96_000) { Cost = 17.21m }, null, TimeSpan.FromHours(2), false));
+            foreach (var width in new[] { 700, 520 })
+            {
+                window.Width = width;
+                await Drawn();
+                var ring = window.FindControl<UsageRing>("ChatUsageRing")!.GetVisualDescendants().OfType<Border>().First(b => b.Classes.Contains("usage"));
+                window.MouseMove(ring.TranslatePoint(new Point(15, 15), window)!.Value);
+                for (var until = DateTime.UtcNow.AddSeconds(5); !ToolTip.GetIsOpen(ring) || vm.UsageAgents[2].Rows.Count == 0 || vm.UsageAgents[1].Note.Length == 0 || vm.UsageAgents.Any(a => a.IsReading); await Task.Delay(20))
+                { Dispatcher.UIThread.RunJobs(); Assert.True(DateTime.UtcNow < until); }
+                await Drawn();
+                var tip = (ToolTip)ToolTip.GetTip(ring)!;
+                var texts = tip.GetVisualDescendants().OfType<TextBlock>().Where(t => t.IsEffectivelyVisible && !string.IsNullOrEmpty(t.Text)).ToList();
+                double Top(string text) => texts.First(t => t.Text == text).TranslatePoint(default, tip)!.Value.Y;
+                Assert.True(Top("~$17.21") < Top("Codex") && Top("Codex") < Top("Claude Code") && Top("Claude Code") < Top("Antigravity"));
+                // The reason of one without limits is on the line of its name.
+                Assert.Equal(Top("Claude Code"), Top(Skyreach.Core.Localization.Localizer.T(UsageLimits.NotInstalled)), 4.0);
+                var bars = tip.GetVisualDescendants().OfType<UsageMeter>().Where(m => m.IsBar).ToList();
+                Assert.Equal([30d, 80, 0, 95], bars.Select(b => b.Used));
+                Assert.Equal([(false, false), (true, false), (false, false), (false, true)], bars.Select(b => (b.Classes.Contains("high"), b.Classes.Contains("critical"))));
+                Assert.All(bars, b => Assert.True(b.Bounds.Width > 40));
+                // Everything fits: no text is cut, and the tip fits above or below the ring on a small screen.
+                Assert.All(texts, t => Assert.DoesNotContain(t.TextLayout.TextLines, l => l.HasCollapsed));
+                Assert.InRange(tip.Bounds.Height, 200, 520);
+                window.MouseMove(new Point(1, 1));
+                ToolTip.SetIsOpen(ring, false);
+            }
+            Assert.Equal(["antigravity", "codex"], asked.Order());
+        }
+        finally
+        {
+            Skyreach.Core.Localization.Localizer.Instance.SetLanguage("en");
+            vm.ShowMadeUpFacts(null);
+            window.Close();
         }
     });
 
@@ -348,26 +440,24 @@ public partial class CompanionOverlayTests
     public void TokensAreShort(long number, string text) => Assert.Equal(text, OverlayViewModel.Short(number));
 
     [Fact]
-    public Task ThePanelAsksWhenItOpensAndSaysWhatIsLeft() => Run(async (host, vm, _) =>
+    public Task TheTipOfTheHeaderAsksAllAgentsAndSaysWhatIsLeft() => Run(async (host, vm, _) =>
     {
-        var asked = 0;
+        var (asked, failed) = (0, 0);
         var soon = DateTime.UtcNow.AddHours(2);
         Func<CancellationToken, Task<IReadOnlyList<UsageLimit>>> Answer(params UsageLimit[] limits) => _ => { Interlocked.Increment(ref asked); return Task.FromResult<IReadOnlyList<UsageLimit>>(limits); };
         host.Limits = new(new Dictionary<string, Func<CancellationToken, Task<IReadOnlyList<UsageLimit>>>>
         {
             ["codex"] = Answer(new("", 300, 68.9, soon), new("", 10080, 0.4, null)),
-            ["claude"] = _ => throw new AgentError(UsageLimits.NotInstalled),
+            ["claude"] = _ => { Interlocked.Increment(ref failed); throw new AgentError(UsageLimits.NotInstalled); },
             ["antigravity"] = Answer(new("Gemini", 300, 100, null), new("Gemini", 10080, 72, soon), new("Others", 0, 50, null))
         });
         Assert.Equal(0, asked);
-        vm.CompanionOpen = true;
-        vm.UsageOpen = true;
-        Assert.False(vm.CompanionOpen);
+        vm.LookAtUsageCommand.Execute(vm.UsageAgents);
         await UntilShown(() => vm.UsageAgents.All(a => a.Note.Length > 0 && a.Note != "Reading…"));
         var (codex, claude, antigravity) = (vm.UsageAgents[0], vm.UsageAgents[1], vm.UsageAgents[2]);
         Assert.Equal([("5 hours", "32% used · 68% left"), ("Week", ">99% used · <1% left")], codex.Rows.Select(r => (r.Window, r.Text)));
         Assert.StartsWith("resets in 1h 5", codex.Rows[0].Resets);
-        // It goes on without reading again. The panel is not built again for the same words.
+        // It goes on without reading again. The tip is not built again for the same words.
         OverlayViewModel.ShowUsage(codex, codex.Limits!, soon.AddMinutes(-7.5));
         var rows = codex.Rows;
         Assert.Equal("resets in 7m", rows[0].Resets);
@@ -384,14 +474,11 @@ public partial class CompanionOverlayTests
         Assert.Equal((50d, false, false), (antigravity.RingUsed, antigravity.RingIsHigh, antigravity.RingIsCritical));
         Assert.Contains("\nOthers · Limit · 50% used · 50% left\n", antigravity.RingTip);
         // Opened again soon, it uses what it has.
-        vm.UsageOpen = false;
-        vm.UsageOpen = true;
+        vm.LookAtUsageCommand.Execute(vm.UsageAgents);
         await UntilShown(() => vm.UsageAgents.All(a => a.Note != "Reading…"));
         Assert.Equal(2, asked);
-        await vm.RefreshUsageCommand.ExecuteAsync(null);
-        Assert.Equal(4, asked);
-        vm.CompanionOpen = true;
-        Assert.False(vm.UsageOpen);
+        // Also not the one that failed.
+        Assert.Equal(1, failed);
 
         // The window has started again since, so the old number says nothing.
         OverlayViewModel.ShowUsage(codex, new("codex", [new("", 300, 3, soon)], DateTime.UtcNow, UsageLimits.Failed), soon.AddMinutes(1));

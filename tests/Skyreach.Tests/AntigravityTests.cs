@@ -197,8 +197,8 @@ public sealed class AntigravityTests : IDisposable
     }
 
     /// <summary>One model call as version 1.6.4 keeps it, with the steps that it wrote.</summary>
-    private void ModelCall(string id, int index, byte[] steps, int input, int cached, int output) => Execute(Conversation(id), "create table if not exists gen_metadata (idx integer primary key, data blob);" +
-        $"insert or replace into gen_metadata values ({index}, x'{Convert.ToHexString([.. Field(2, steps), .. Field(1, Field(4, [.. Number(2, input), .. Number(3, output), .. Number(5, cached)]))])}')");
+    private void ModelCall(string id, int index, byte[] steps, int input, int cached, int output, string model = "") => Execute(Conversation(id), "create table if not exists gen_metadata (idx integer primary key, data blob);" +
+        $"insert or replace into gen_metadata values ({index}, x'{Convert.ToHexString([.. Field(2, steps), .. Field(1, [.. Field(4, [.. Number(2, input), .. Number(3, output), .. Number(5, cached)]), .. model.Length > 0 ? Field(19, Encoding.UTF8.GetBytes(model)) : []])])}')");
 
     [Fact]
     public void ASavedChatTellsWhenTheAgentWorked()
@@ -231,6 +231,11 @@ public sealed class AntigravityTests : IDisposable
         Assert.Null(Store.Tokens(ChatId, 26, null));
         Assert.True(Store.HasAgents(ChatId));
         Assert.False(Store.HasAgents(ChildId));
+        // Each call names its model.
+        ModelCall(ChatId, 4, [30], 100_000, 200_000, 10_000, "gemini-4-neon");
+        ModelCall(ChatId, 5, [31], 100_000, 0, 0, "gemini-4-helium");
+        Assert.Equal(new TokenUse(200_000, 200_000, 10_000) { Cost = 0.3m + 0.03m + 0.15m + 0.15m }, Store.Tokens(ChatId, 26, null));
+        Assert.Equal((0.63m, true), (Store.Tokens(ChatId, 24, null)!.Cost, Store.Tokens(ChatId, 24, null)!.CostAtLeast));
     }
 
     [Theory]

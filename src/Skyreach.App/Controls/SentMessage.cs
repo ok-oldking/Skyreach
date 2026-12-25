@@ -212,10 +212,10 @@ public sealed class TaskReportCard : Border
         Child = WithRing(open, agent, 30);
     }
 
-    /// <summary>The ring is left of the arrow. It is a button of its own, so it lies over the one that opens the result and not in it.</summary>
+    /// <summary>The ring is left of the arrow. It lies over the button that opens the result and not in it, so it does not look like a part to click.</summary>
     private Control WithRing(Control card, ViewModels.UsageAgent? agent, double right) => agent == null ? card : new Panel
     {
-        Children = { card, new UsageRing { Agent = agent, Command = UsageCommand, Facts = Task is { } task ? Facts?.Invoke(task) : null, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 0, right, 0) } }
+        Children = { card, new UsageRing { Agent = agent, Looking = UsageCommand, Facts = Task is { } task ? Facts?.Invoke(task) : null, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 0, right, 0) } }
     };
 }
 

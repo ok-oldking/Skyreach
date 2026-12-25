@@ -397,23 +397,29 @@ summary in your language, its state, the app, the project and the time. An entry
 not taken effect. An amber dot on the pet means that a task needs you.
 Finished, failed and stopped tasks take one line below, such as “3 finished · 1 failed”. Click it to open or fold them. Its dot is red when one has failed and green otherwise.
 
-Point at the ring on an entry to see how many tokens the task used, with its new input, input from the cache and output. The card of a finished task in the conversation has the same ring. Every model call counts,
+Point at the ring on an entry to see how many tokens the task used, with its new input, input from the cache and output, and what they would cost at API prices. The card of a finished task in the conversation has the same ring. Every model call counts,
 so most of a large number is usually the same context read from the cache again. Only this task counts, not what its chat did before. “≥” means that some of the work is missing from the count, such as a Codex or
 Antigravity subagent or work that was cut off, and “–” that the agent did not tell, or that the task is from before Skyreach kept its count. While a task runs, the number is what it used so far.
 No agent tells which part of your subscription a single task took, so Skyreach does not show or guess that.
 
-**The whole conversation.** Point at the ring in the overlay header to see the tokens of the conversation with its tasks, how long it was active, and the tokens per hour. Active time is when you speak, when a reply is under
+**The estimated cost.** Beside the tokens is what they would cost through the API of the provider, in US dollars, such as “~$0.42”. A subscription is not charged this way, so it only compares tasks. New input, input read from the
+cache, input written to it and output each have the price of the model that ran the call, also with the higher price of a very long prompt and of a fast mode. “≥” means that tokens or prices of a part are missing. There is no
+cost when the model has no price in Skyreach's list or nobody recorded it, such as for tasks from before this version. Skyreach never guesses one. The prices are in `src/Skyreach.Core/Chat/ModelPrices.cs`, with their
+sources and the day they were checked, and are only updated with Skyreach. Extra fees, such as for a web search, are not included.
+
+**The whole conversation.** Point at the ring in the overlay header to see the tokens and the estimated cost of the conversation with its tasks, how long it was active, and the tokens per hour. Active time is when you speak, when a reply is under
 way and when a task of this conversation runs. What overlaps counts once, breaks of up to three minutes count too, and longer ones do not. Chats that Skyreach only follows for you are not part of it. A rate needs at least a
 minute. “≥” and “≈” mean that something could not be counted, such as tasks from before Skyreach kept their count. All of this comes from the files that the agents keep on your computer and from Skyreach's own clock.
 It uses no model and no tokens. Skyreach keeps the counts and times of tasks for 90 days in `chat-usage.json` in its settings folder, without any text.
 
 **Usage and limits.** The ring left of the arrow of a task is about the account of its agent, not about the task. It fills with the part that is used of the account's most used limit.
 The card of a finished task in the conversation has the same ring. It is blue below 75%, amber from 75% and red from 90% on, and dashed while the limits are unknown. Point at it for a bar for each limit of that
-agent, such as 5 hours and a week, with the percentage and how long it takes until it resets, or click it to open the panel with all limits of your Codex, Claude Code and Antigravity subscriptions: a bar for each time window that the provider names, usually 5 hours and a week, with the percentage used and left and how long it takes until it resets. A small ring marks
-the limit that the ring of that agent shows. Antigravity has separate limits for groups of models. The ring of the agent that runs the chat is always in the overlay header.
+agent: one for each time window that the provider names, usually 5 hours and a week, with the percentage used and left and how long it takes until it resets. A small ring marks the limit that the ring shows.
+The ring in the overlay header is about the agent that runs the chat. Point at it to see the limits of Codex, Claude Code and Antigravity below each other, also why one has none, such as “Not signed in”. Antigravity has
+separate limits for groups of models. The rings only show, and a click on them does nothing.
 
 Everything that uses these accounts counts, not only Skyreach. Skyreach asks the command line version of each agent, which takes a few seconds and uses no model. For the rings, it does so at most every ten minutes, or when a
-limit has reset, only for the agents whose rings you can see. The panel asks when you open it and the last answer is older than five minutes, or when you click **Refresh**. Accounts that pay by API key have no such limits.
+limit has reset, only for the agents whose rings you can see. Pointing at a ring asks again for the agents that it shows when the last answer is older than five minutes. Accounts that pay by API key have no such limits.
 
 Click an entry to read the task in full, in place of the conversation. While it runs, you see what the other chat has written so far, and new text
 appears within about a second. When it completes, the same view changes to the whole result, from its first line. You can scroll, select and copy it.

@@ -82,6 +82,76 @@ public partial class CompanionOverlayTests
         finally { window.Close(); }
     });
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task WhatFreeMicDoesIsASlimPillWhenItIsAlone(bool right) => OnStage(async s =>
+    {
+        var (vm, window) = (s.Vm, s.Window);
+        // An earlier conversation, of which nothing is shown now.
+        vm.Prompt = "Earlier";
+        vm.History.Add(new("user", "Earlier"));
+        vm.Prompt = "";
+        (vm.FreeMicOn, vm.FreeMicStatus) = (true, "Free mic · listening");
+        // What stays after connecting is no news.
+        (vm.Status, vm.StatusIsError, vm.ConnectionStatus) = ("Connected to Codex", false, "Connected to Codex");
+        var pet = s.PetAt;
+        await s.Point((pet.X + 40, pet.Y + 50));
+        Assert.True(vm.IsSmallView && window.IsPill);
+        var label = window.FindControl<Border>("SmallFreeMic")!;
+        Rect In(Control c) => new(c.TranslatePoint(default, window)!.Value, c.Bounds.Size);
+        // The words fill it: hardly higher than they are, in the middle, and as wide as they need.
+        Assert.InRange(s.Panel.Bounds.Height, 30, 42);
+        Assert.True(s.Panel.Bounds.Width < 280 && s.Panel.Bounds.Width - label.Bounds.Width < 40);
+        Assert.Equal(In(s.Panel).Center.Y, In(label).Center.Y, 1.0);
+        // Beside the pet and not above or below it.
+        Assert.InRange(In(s.Panel).Center.Y, In(s.Pet).Y + 20, In(s.Pet).Bottom - 20);
+        Assert.Equal(right, In(s.Panel).X < In(s.Pet).X);
+
+        // Around it is enough, above and below, and further away is not.
+        (int, int) At(double x, double y) { var p = s.Panel.PointToScreen(new Point(x, y)); return (p.X, p.Y); }
+        foreach (var y in new[] { -30, s.Panel.Bounds.Height + 30 })
+        {
+            await s.Point(At(100, y));
+            Assert.True(vm.IsExpanded);
+            await s.Leave();
+            await s.Point((pet.X + 40, pet.Y + 50));
+            Assert.True(window.IsPill);
+        }
+        await s.Point(At(100, -60));
+        Assert.False(vm.IsExpanded);
+        await s.Leave();
+        // A click opens it without a move.
+        await s.Point((pet.X + 40, pet.Y + 50));
+        var spot = s.Panel.TranslatePoint(new Point(100, 15), window)!.Value;
+        window.MouseDown(spot, MouseButton.Left);
+        window.MouseUp(spot, MouseButton.Left);
+        Assert.True(vm.IsExpanded);
+        Assert.False(window.IsPill);
+        await s.Leave();
+        Assert.Equal(pet, s.PetAt);
+
+        // With words or a notice, it is the usual box again.
+        await s.Point((pet.X + 40, pet.Y + 50));
+        Assert.True(window.IsPill);
+        vm.ReplyText = "An answer.";
+        await Drawn();
+        Assert.False(window.IsPill);
+        Assert.True(s.Panel.Bounds.Width >= 280 && s.Panel.Bounds.Height >= 88);
+        vm.ReplyText = "";
+        await Drawn();
+        Assert.True(window.IsPill);
+        vm.Status = "Nothing was heard";
+        await Drawn();
+        Assert.False(window.IsPill);
+        vm.Status = vm.ConnectionStatus;
+        await Drawn();
+        Assert.True(window.IsPill);
+        vm.FreeMicOn = false;
+        await Drawn();
+        Assert.False(window.IsPill);
+    }, right);
+
     [Fact]
     public Task TheListeningLabelIsAboveTheWordsOfTheSmallView() => Run(async (host, vm, _) =>
     {

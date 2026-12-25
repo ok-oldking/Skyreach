@@ -6,7 +6,7 @@ using static Skyreach.Core.Localization.Localizer;
 
 namespace Skyreach.App.ViewModels;
 
-/// <summary>One limit in the panel. What is used fills its bar, and the text tells what is used and what is left.</summary>
+/// <summary>One limit in a tip. What is used fills its bar, and the text tells what is used and what is left.</summary>
 /// <param name="Group">Set on the first limit of a group of models.</param>
 /// <param name="Used">In percent, or NaN when the window has started again since the limits were read.</param>
 /// <param name="InRing">The ring of the agent shows this one.</param>
@@ -30,42 +30,46 @@ public sealed partial class UsageAgent(string app, string name) : ObservableObje
     internal AgentLimits? Limits { get; set; }
     /// <summary>When the rings last had them read, in UTC.</summary>
     internal DateTime Asked { get; set; }
+    /// <summary>When a tip last had them read, in UTC.</summary>
+    internal DateTime Looked { get; set; }
     /// <summary>Its limits are being read, which <see cref="Note"/> says.</summary>
     internal bool IsReading { get; set; }
-    [ObservableProperty] private IReadOnlyList<UsageRow> _rows = [];
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsUnknown))] private IReadOnlyList<UsageRow> _rows = [];
     /// <summary>When the limits were read, that they are being read, or why there are none.</summary>
-    [ObservableProperty] private string _note = "";
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsUnknown))] private string _note = "";
+    /// <summary>There is neither a limit nor a reason why not.</summary>
+    public bool IsUnknown => Rows.Count == 0 && Note.Length == 0;
+    public string RingNote => T("The ring shows the most used limit of {0}.", name);
     /// <summary>In percent, or NaN while nothing is known.</summary>
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(RingIsHigh), nameof(RingIsCritical))] private double _ringUsed = double.NaN;
     /// <summary>The same in words, for screen readers.</summary>
-    [ObservableProperty] private string _ringTip = T("{0} account, not a single task", name) + "\n" + T("Its limits are not known yet. Click to see more.");
+    [ObservableProperty] private string _ringTip = T("{0} account, not a single task", name) + "\n" + T("Its limits are not known yet.");
     public bool RingIsHigh => High(RingUsed);
     public bool RingIsCritical => Critical(RingUsed);
 }
 
-/// <summary>The panel with the limits of the subscriptions. They belong to the accounts. The ring on a task is about the account of its agent, not about the task.</summary>
+/// <summary>The limits of the subscriptions. They belong to the accounts. The ring on a task is about the account of its agent, not about the task.</summary>
 public sealed partial class OverlayViewModel
 {
-    public const double UsageHeight = 440;
-    /// <summary>Less than <see cref="UsageHeight"/> when the screen has no room for it.</summary>
-    [ObservableProperty] private double _usageMaxHeight = UsageHeight;
-    [ObservableProperty] private bool _usageOpen;
     public IReadOnlyList<UsageAgent> UsageAgents { get; } = UsageLimits.Agents.Select(a => new UsageAgent(a.App, a.Name)).ToList();
 
-    /// <summary>The agent of the main chat. Its ring is always in the header. Its tip also tells about the whole conversation.</summary>
+    /// <summary>The agent of the main chat. Its ring is always in the header. Its tip tells about the whole conversation and about all agents.</summary>
     public UsageAgent? ChatUsage => UsageOf(_host.Chat.ProviderId switch { CodexAppServerBackend.Id => "codex", ClaudeCodeBackend.Id => "claude", var id => id });
     public bool ShowChatUsage => ChatUsage != null;
     private UsageAgent? UsageOf(string app) => UsageAgents.FirstOrDefault(a => a.App == app);
 
-    /// <summary>The panel shall show this one, also when it has to scroll.</summary>
-    public event Action<UsageAgent>? UsageRequested;
-
-    /// <summary>A click on the ring of an agent.</summary>
+    /// <summary>The tip of a ring opens. What it shows is read again unless that is recent.</summary>
     [RelayCommand]
-    private void ToggleUsage(UsageAgent? agent)
+    private void LookAtUsage(IReadOnlyList<UsageAgent> agents)
     {
-        UsageOpen = !UsageOpen;
-        if (UsageOpen && agent != null) UsageRequested?.Invoke(agent);
+        if (_usageIsMadeUp) return;
+        var now = DateTime.UtcNow;
+        // One that cannot be read is not asked again each time the mouse passes.
+        foreach (var agent in agents.Where(a => a.Limits?.Problem is not { Length: > 0 } || now - a.Looked > TimeSpan.FromMinutes(1)))
+        {
+            agent.Looked = now;
+            _ = ReadUsageAsync(agent);
+        }
     }
 
     /// <summary>How old what a ring shows may get while the user can see it.</summary>
@@ -86,44 +90,23 @@ public sealed partial class OverlayViewModel
             var startedAgain = agent.Limits?.Limits.Any(l => l.Resets > agent.Asked && l.Resets <= now) == true;
             if (now - agent.Asked < RingLifetime && !startedAgain) continue;
             agent.Asked = now;
-            _ = ReadUsageAsync(agent, again: false);
+            _ = ReadUsageAsync(agent);
         }
     }
 
-    /// <summary>Only one panel is above the conversation.</summary>
-    private void ClosePanels() => CompanionOpen = UsageOpen = false;
-
-    partial void OnCompanionOpenChanged(bool value)
-    {
-        if (value) UsageOpen = false;
-    }
-
-    partial void OnUsageOpenChanged(bool value)
-    {
-        if (!value) return;
-        CompanionOpen = false;
-        if (!_usageIsMadeUp) _ = ReadUsageAsync(again: false);
-    }
+    private void ClosePanels() => CompanionOpen = false;
 
     private bool _usageIsMadeUp;
     /// <summary>For the snapshots: show these without asking any agent.</summary>
-    internal void ShowUsagePanel(IReadOnlyList<AgentLimits> limits)
+    internal void ShowMadeUpUsage(IReadOnlyList<AgentLimits> limits)
     {
         _usageIsMadeUp = true;
         foreach (var agent in UsageAgents) ShowUsage(agent, limits.First(l => l.App == agent.App), DateTime.UtcNow);
-        UsageOpen = true;
     }
 
-    /// <summary>Ask the agents now, however recent the last answer is.</summary>
-    [RelayCommand]
-    private Task RefreshUsageAsync() => ReadUsageAsync(again: true);
-
-    // One that answers late does not hold up the others.
-    private Task ReadUsageAsync(bool again) => Task.WhenAll(UsageAgents.Select(agent => ReadUsageAsync(agent, again)));
-
-    private async Task ReadUsageAsync(UsageAgent agent, bool again)
+    private async Task ReadUsageAsync(UsageAgent agent)
     {
-        var reading = _host.Limits.ReadAsync(agent.App, again);
+        var reading = _host.Limits.ReadAsync(agent.App);
         if (!reading.IsCompleted)
         {
             if (_host.Limits.Known(agent.App) is { } known) ShowUsage(agent, known, DateTime.UtcNow);
@@ -155,18 +138,18 @@ public sealed partial class OverlayViewModel
             group = limit.Group;
             return row;
         }).ToList();
-        // An open tip or panel is only built again when it says something else.
+        // An open tip is only built again when it says something else.
         if (!rows.SequenceEqual(agent.Rows)) agent.Rows = rows;
         var asOf = T("As of {0}", limits.Read.ToLocalTime().ToString("t", CultureInfo.CurrentCulture));
         agent.Note = limits.Read == default ? "" : limits.Problem.Length == 0 ? asOf : limits.Limits.Count > 0 ? $"{T(limits.Problem)} {asOf}" : T(limits.Problem);
 
         agent.RingUsed = ring == null ? double.NaN : 100 - ring.Left;
         List<string> tip = [T("{0} account, not a single task", agent.Name)];
-        if (ring == null) tip.Add(limits.Problem.Length > 0 ? T(limits.Problem) : T("Its limits are not known yet. Click to see more."));
+        if (ring == null) tip.Add(limits.Problem.Length > 0 ? T(limits.Problem) : T("Its limits are not known yet."));
         else
         {
             tip.Add(string.Join(" · ", new[] { ring.Group, Window(ring.Minutes), UsedAndLeft(ring.Left), Resets(ring) }.Where(p => p.Length > 0)));
-            tip.Add(T("This is its most used limit. Click to see all.") + " " + agent.Note);
+            tip.Add(T("This is its most used limit.") + " " + agent.Note);
         }
         agent.RingTip = string.Join("\n", tip);
     }

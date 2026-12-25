@@ -8,13 +8,14 @@ using static Skyreach.Core.Localization.Localizer;
 namespace Skyreach.App.ViewModels;
 
 /// <summary>One line in the tip of a ring.</summary>
-public sealed record UsageFact(string Label, string Value);
+/// <param name="Cost">What it would cost at API prices, or "".</param>
+public sealed record UsageFact(string Label, string Value, string Cost = "");
 
 /// <summary>What the tip of a ring says above the limits of the account: about one task, or about the whole conversation.</summary>
 public sealed record UsageFacts(string Title, IReadOnlyList<UsageFact> Items, string Note)
 {
     /// <summary>For screen readers.</summary>
-    public string Text => string.Join("\n", [Title, .. Items.Select(i => $"{i.Label}: {i.Value}"), Note]);
+    public string Text => string.Join("\n", [Title, .. Items.Select(i => $"{i.Label}: {i.Value} {i.Cost}".TrimEnd()), Note]);
 }
 
 /// <summary>What the conversation used and how long it was active. Everything comes from files on this computer and from Skyreach's own clock, never from a model.</summary>
@@ -107,18 +108,21 @@ public sealed partial class OverlayViewModel
     internal static UsageFacts Facts(ChatStats stats)
     {
         string Number(TokenUse use) => (use.AtLeast ? "≥" : "") + Short(use.Total);
-        List<UsageFact> items = [new(T("Total tokens"), stats.Tokens is { } all ? Number(all) : "–")];
-        if (stats.Tasks is { } tasks) items.Add(new(T("Of which tasks"), Number(tasks)));
+        List<UsageFact> items = [new(T("Total tokens"), stats.Tokens is { } all ? Number(all) : "–", stats.Tokens is { } priced ? Cost(priced, ended: true) : "")];
+        if (stats.Tasks is { } tasks) items.Add(new(T("Of which tasks"), Number(tasks), Cost(tasks, ended: true)));
         items.Add(new(T("Active time"), (stats.Missing ? "≥" : "") + Duration(stats.Active)));
         // Without a part of the tokens and of the time, the rate is only close.
         items.Add(new(T("Tokens per hour"), stats.PerHour is { } rate ? (stats.Tokens!.AtLeast ? "≈" : "") + Short(rate) : "–"));
         var note = T("Active time is speaking, replies and running tasks, with breaks of up to {0} minutes.", (int)ActiveTime.Bridge.TotalMinutes);
-        if (stats.Tokens is { } use) note = Parts(use) + "\n" + note;
+        if (stats.Tokens is { } use) note = Parts(use) + "\n" + CostNote(use) + "\n" + note;
         if (stats.Missing) note += "\n" + T("Some tasks are from before Skyreach kept their count.");
         return new(T("This conversation"), items, note);
     }
 
     private static string Parts(TokenUse use) => T("{0} new input · {1} from cache · {2} output", Short(use.Input), Short(use.Cached), Short(use.Output));
+
+    private static string CostNote(TokenUse use) => use.Cost == null ? T("Cost unknown: the model or its API price is not known.")
+        : use.CostAtLeast ? T("Estimated at API prices, not what your subscription charges. A part has no known price.") : T("Estimated at API prices, not what your subscription charges.");
 
     private static string Duration(TimeSpan time) => time.TotalMinutes < 1 ? T("under 1 min") : time.TotalHours < 1 ? T("{0} min", (int)time.TotalMinutes) : T("{0} h {1} min", (int)time.TotalHours, time.Minutes);
 
@@ -126,7 +130,9 @@ public sealed partial class OverlayViewModel
     private static UsageFacts TaskFacts(TokenUse? use, string unknown, bool ended)
     {
         var (number, tip) = use == null ? (TaskItem.NoTokens, unknown) : Tokens(use, ended);
-        return new(T("This task"), [new(T("Tokens used"), number)], tip);
+        // While it runs, the model of a call may not be known yet.
+        if (use != null && (ended || use.Cost != null)) tip += "\n" + CostNote(use);
+        return new(T("This task"), [new(T("Tokens used"), number, use == null ? "" : Cost(use, ended))], tip);
     }
 
     /// <summary>For the snapshots.</summary>

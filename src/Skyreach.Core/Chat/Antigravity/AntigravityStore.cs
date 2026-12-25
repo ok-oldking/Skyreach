@@ -169,11 +169,12 @@ internal sealed class AntigravityStore(string root, string data)
     public TokenUse? Tokens(string id, long after, long? before)
     {
         var (use, missing) = (new TokenUse(0, 0, 0), false);
+        var written = Written(id);
         foreach (var data in SystemSqlite.Query(Conversation(id), "select data from gen_metadata order by idx", row => row.Bytes(0)))
         {
             if (!Field(data, 2, out var steps, out _) || !Number(ref steps, out var step) || (long)step <= after || (long)step >= (before ?? long.MaxValue)) continue;
             if (Field(data, 1, out var call, out _) && Field(call, 4, out var usage, out _) && Value(usage, 2) is { } input)
-                use += new TokenUse(input, Value(usage, 5) ?? 0, Value(usage, 3) ?? 0);
+                use += ModelPrices.Call(Text(data, 1, 19), input, Value(usage, 5) ?? 0, Value(usage, 3) ?? 0, at: written);
             else missing = true;
         }
         return (use with { AtLeast = missing }).OrNone();

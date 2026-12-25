@@ -89,7 +89,7 @@ public partial class OverlayWindow : Window
                 Dispatcher.UIThread.Post(TaskScroller.ScrollToEnd, DispatcherPriority.Background);
         };
         // Once the panel has its place and height.
-        vm.UsageRequested += agent => Dispatcher.UIThread.Post(() => UsageList.ContainerFromItem(agent)?.BringIntoView(), DispatcherPriority.Background);
+        foreach (var part in SmallView.Children.Concat(Notices.Children)) part.PropertyChanged += (_, e) => { if (e.Property == IsVisibleProperty) ShapeSmallView(); };
         vm.AutoHideRequested += ScheduleAutoHide;
         AddHandler(Controls.ReplyView.LinkClickedEvent, (_, e) => _host.Platform.Desktop.OpenUrl(e.Url));
         AddHandler(Controls.ChatPictures.ViewRequestedEvent, (_, e) => ImageViewerWindow.Open(this, e.Pictures, e.Index));
@@ -100,9 +100,10 @@ public partial class OverlayWindow : Window
         {
             if (e.PropertyName is nameof(OverlayViewModel.ModelState) or nameof(OverlayViewModel.ModelLoadError)) BuildModelMenu();
             else if (e.PropertyName == nameof(OverlayViewModel.ComposerHint)) UpdateKeycaps();
-            else if (e.PropertyName is nameof(OverlayViewModel.EndedOpen) or nameof(OverlayViewModel.HasTasks) or nameof(OverlayViewModel.ShowTasks) or nameof(OverlayViewModel.ShowEndedTasks) or nameof(OverlayViewModel.HasOpenTask) or nameof(OverlayViewModel.CompanionOpen) or nameof(OverlayViewModel.UsageOpen) && vm.IsExpanded) FitConversation();
+            else if (e.PropertyName is nameof(OverlayViewModel.EndedOpen) or nameof(OverlayViewModel.HasTasks) or nameof(OverlayViewModel.ShowTasks) or nameof(OverlayViewModel.ShowEndedTasks) or nameof(OverlayViewModel.HasOpenTask) or nameof(OverlayViewModel.CompanionOpen) && vm.IsExpanded) FitConversation();
             else if (e.PropertyName == nameof(OverlayViewModel.IsReplyPending) && vm.IsReplyPending) Transcript.ClearSelection();
             else if (e.PropertyName == nameof(OverlayViewModel.PetOnRight)) ShowSide();
+            else if (e.PropertyName == nameof(OverlayViewModel.FitsText)) ShapeSmallView();
             else if (e.PropertyName == nameof(OverlayViewModel.ReplyText)) ScrollReplyToEnd();
             else if (e.PropertyName == nameof(OverlayViewModel.Caption))
                 FollowVoice();
@@ -428,7 +429,12 @@ public partial class OverlayWindow : Window
         SetView(expanded: false, content: overPet || attention || now - _overPetAt < PetLinger);
     }
 
-    private const double SmallViewReach = 14;
+    /// <summary>How far around the small view the mouse opens the full one. A pill is slim, so it makes up for that.</summary>
+    private double SmallViewReach => IsPill ? 36 : 14;
+    internal bool IsPill => Panel.Classes.Contains("pill");
+
+    /// <summary>The small view has nothing to show but what free mic does.</summary>
+    private void ShapeSmallView() => Panel.Classes.Set("pill", _vm.FitsText && SmallFreeMic.IsVisible && SmallView.Children.Count(c => c.IsVisible) == 1 && !Notices.Children.Any(c => c.IsVisible));
     private static readonly TimeSpan PetLinger = TimeSpan.FromMilliseconds(700);
     private DateTime _overPetAt;
 
@@ -479,14 +485,10 @@ public partial class OverlayWindow : Window
     private void FitConversation()
     {
         // Active tasks come first: all of them are in view as long as the least of everything else fits as well.
-        _vm.UsageMaxHeight = LeastUsageHeight;
         _vm.EndedTasksMaxHeight = LeastEndedHeight;
         _vm.ActiveTasksMaxHeight = Math.Max(LeastTasksHeight, FullViewRoom() + _vm.ActiveTasksRoom - LeastReplyHeight);
         // The finished ones get what the conversation can spare.
         _vm.EndedTasksMaxHeight = Math.Clamp(LeastEndedHeight + FullViewRoom() - MinReplyHeight, LeastEndedHeight, OverlayViewModel.EndedTasksLimit);
-        // The panel with the limits scrolls when the tasks and the conversation need the room.
-        _vm.UsageMaxHeight = OverlayViewModel.UsageHeight;
-        if (_vm.UsageOpen) _vm.UsageMaxHeight = Math.Clamp(OverlayViewModel.UsageHeight + FullViewRoom() - MinReplyHeight, LeastUsageHeight, OverlayViewModel.UsageHeight);
         _vm.ReplyMaxHeight = FullReplyMaxHeight();
         // A height chosen with the top edge, else fit the conversation. A task gets the room that its text needs.
         var chosen = _vm.HasOpenTask ? 0 : _host?.Settings.ExpandedReplyHeight ?? 0;
@@ -496,7 +498,7 @@ public partial class OverlayWindow : Window
     /// <summary>The full view may grow up to the top of the screen.</summary>
     private double FullReplyMaxHeight() => Math.Max(_vm.ActiveTasks.Count > 0 ? LeastReplyHeight : MinReplyHeight, FullViewRoom());
 
-    private const double MinReplyHeight = 200, LeastUsageHeight = 220, LeastTasksHeight = 180, LeastEndedHeight = 84;
+    private const double MinReplyHeight = 200, LeastTasksHeight = 180, LeastEndedHeight = 84;
     /// <summary>What stays of the conversation when the active tasks need the room.</summary>
     private const double LeastReplyHeight = 120;
 

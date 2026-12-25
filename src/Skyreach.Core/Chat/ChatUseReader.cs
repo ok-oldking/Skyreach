@@ -99,6 +99,9 @@ public sealed class ChatUseReader
             _last!.Read();
             var parts = _earlier.Prepend(_last).ToList();
             var tokens = parts.Select(p => p.Tokens).FirstOrDefault(t => t != null);
+            // Each file knows the cost of its own calls.
+            var cost = parts.Aggregate(new TokenUse(0, 0, 0), (sum, part) => sum + part.Cost.Sum);
+            if (tokens != null && cost.Cost != null) tokens = tokens with { Cost = cost.Cost, CostAtLeast = cost.CostAtLeast || cost.Total < tokens.Total };
             return new(tokens != null && parts.Any(p => p.Agents) ? tokens with { AtLeast = true } : tokens, parts.SelectMany(p => p.Spans).ToList(), _ids);
         }
 
@@ -123,14 +126,16 @@ public sealed class ChatUseReader
             private readonly List<ActiveSpan> _spans = [];
             private DateTime? _started, _seen;
             public TokenUse? Tokens { get; private set; }
+            public CodexCost Cost { get; } = new();
             public bool Agents { get; private set; }
             public IEnumerable<ActiveSpan> Spans => _started is { } start && _seen is { } seen ? _spans.Append(new(start, seen)) : _spans;
 
             public void Read() => _file.Read(line =>
             {
                 if (!line.Contains("\"token_count\"", StringComparison.Ordinal) && !line.Contains("\"task_", StringComparison.Ordinal) && !line.Contains("\"turn_aborted\"", StringComparison.Ordinal)
-                    && !line.Contains("\"collab_", StringComparison.Ordinal) && !line.Contains("\"spawn_agent\"", StringComparison.Ordinal)) return;
+                    && !line.Contains("\"collab_", StringComparison.Ordinal) && !line.Contains("\"spawn_agent\"", StringComparison.Ordinal) && !CodexCost.TellsModel(line)) return;
                 var row = Row(line);
+                Cost.Note(row);
                 if (Time(row) is not { } time) return;
                 var data = row.Prop("payload");
                 var type = data.Str("type");
@@ -148,10 +153,9 @@ public sealed class ChatUseReader
                 else if (type == "token_count")
                 {
                     _seen = time;
-                    var total = data.Prop("info").Prop("total_token_usage");
-                    if (total.Num("input_tokens") is not { } input) return;
-                    var cached = (long)(total.Num("cached_input_tokens") ?? 0);
-                    Tokens = new TokenUse(Math.Max(0, (long)input - cached), cached, (long)(total.Num("output_tokens") ?? 0)).OrNone() ?? Tokens;
+                    if (CodexCost.Read(data.Prop("info").Prop("total_token_usage"), saved: true) is not { } total) return;
+                    Cost.Add(total, CodexCost.Read(data.Prop("info").Prop("last_token_usage"), saved: true));
+                    Tokens = new TokenUse(Math.Max(0, total[0] - total[1]), total[1], total[2]).OrNone() ?? Tokens;
                 }
                 else if (type.StartsWith("collab_", StringComparison.Ordinal) || data.Str("name") == "spawn_agent") Agents = true;
             });
