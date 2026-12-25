@@ -137,16 +137,22 @@ public sealed partial class WindowsDesktop : IDesktopIntegration
         return ok;
     }
 
-    public void OpenUrl(string url) => Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+    /// <summary>Opens something in the user's folder. A program that started in Skyreach's folder would lock it and block updates.</summary>
+    internal static ProcessStartInfo Shell(string target, string arguments = "") => new(target, arguments)
+    {
+        UseShellExecute = true, WorkingDirectory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)
+    };
+
+    public void OpenUrl(string url) => Process.Start(Shell(url));
 
     public void OpenFolder(string path)
     {
         Directory.CreateDirectory(path);
-        Process.Start(new ProcessStartInfo("explorer.exe", $"\"{path}\"") { UseShellExecute = true });
+        Process.Start(Shell("explorer.exe", $"\"{path}\""));
     }
 
     public void RevealFile(string path) =>
-        Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = true });
+        Process.Start(Shell("explorer.exe", $"/select,\"{path}\""));
 
     public bool StartWithSystem
     {

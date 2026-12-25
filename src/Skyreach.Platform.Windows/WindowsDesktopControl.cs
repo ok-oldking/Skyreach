@@ -435,7 +435,7 @@ public sealed class WindowsDesktopControl : IDesktopControl
         if (target.Length == 0) throw new DesktopException("Give an app, file, folder or address.");
         acting(target);
         var before = Windows().Select(w => w.Handle).ToHashSet();
-        try { Process.Start(new ProcessStartInfo(target) { UseShellExecute = true })?.Dispose(); }
+        try { Process.Start(WindowsDesktop.Shell(target))?.Dispose(); }
         catch (Exception error) when (error is System.ComponentModel.Win32Exception or FileNotFoundException)
         {
             throw new DesktopException($"Windows could not open it: {error.Message}");

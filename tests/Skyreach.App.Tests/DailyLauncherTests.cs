@@ -210,6 +210,37 @@ public sealed class DailyLauncherTests : IDisposable
     }
 
     [Fact]
+    public async Task AWindowLeftOpenAfterAFailureDoesNotBlockTheNextStart()
+    {
+        Refresh(1); // Nothing is installed, so there is nothing to start without -NoStart either.
+        var info = new ProcessStartInfo("powershell.exe") { CreateNoWindow = true, UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true };
+        foreach (var argument in new[] { "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", Path.Combine(Repo, "tools", "launch-daily.ps1"), "-Root", _root })
+            info.ArgumentList.Add(argument);
+        using var waiting = Process.Start(info)!;
+        try
+        {
+            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            string? line;
+            do line = await waiting.StandardOutput.ReadLineAsync(limit.Token);
+            while (line is not null && !line.Contains("There is no installed Skyreach"));
+            Assert.NotNull(line);
+            await Task.Delay(1_000, limit.Token); // It now waits for Enter.
+            Assert.False(waiting.HasExited);
+
+            Refresh(0);
+            var (code, output) = Launch();
+            Assert.True(code == 0, output);
+            Assert.Contains("Ready to start", output);
+            Assert.False(waiting.HasExited);
+        }
+        finally
+        {
+            waiting.StandardInput.Close();
+            if (!waiting.WaitForExit(10_000)) { waiting.Kill(true); waiting.WaitForExit(); }
+        }
+    }
+
+    [Fact]
     public void ARunningCopyIsLeftAlone()
     {
         Install(new string('a', 40));

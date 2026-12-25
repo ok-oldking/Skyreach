@@ -3,6 +3,10 @@
 The in-app updater shows the sections below for every version newer than the one installed, so each
 release needs a `## vX.Y.Z` heading here before it is tagged.
 
+## Unreleased
+
+- Programs that Skyreach opens for you now start in your user folder. Before, one that was still open could keep Skyreach from being updated.
+
 ## v0.3.0
 
 - You now have one conversation, and Skyreach looks after the chats behind it. Change the agent or the model with one button in the overlay header: the conversation stays, and a thin line shows where the other agent went on.

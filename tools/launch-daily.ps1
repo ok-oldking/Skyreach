@@ -17,8 +17,12 @@ $exe = Join-Path $app 'Skyreach.exe'
 $build = Join-Path $app 'BUILD.txt'
 . (Join-Path $PSScriptRoot 'daily-source.ps1')
 
-# Keeps a message readable when the script was started from a shortcut.
-function Wait-Reader { if (-not $NoStart) { [void](Read-Host 'Press Enter to close this window') } }
+# Keeps a message readable when the script was started from a shortcut. Releases the lock first: a window left open
+# must not stop the next start.
+function Wait-Reader {
+    if ($lock) { $lock.Dispose() }
+    if (-not $NoStart) { [void](Read-Host 'Press Enter to close this window') }
+}
 
 # True only when another process has the file open, not when access is denied.
 function Test-Locked([string]$path, [string]$mode) {
