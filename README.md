@@ -394,8 +394,8 @@ minute. “≥” and “≈” mean that something could not be counted, such a
 It uses no model and no tokens. Skyreach keeps the counts and times of tasks for 90 days in `chat-usage.json` in its settings folder, without any text.
 
 **Usage and limits.** The ring left of the arrow of a task is about the account of its agent, not about the task. It fills with the part that is used of the account's most used limit.
-The card of a finished task in the conversation has the same ring. It is blue below 75%, amber from 75% and red from 90% on, and dashed while the limits are unknown. Point at it for a bar with the percentage and
-reset time of each limit of that agent, such as 5 hours and a week, or click it to open the panel with all limits of your Codex, Claude Code and Antigravity subscriptions: a bar for each time window that the provider names, usually 5 hours and a week, with the percentage used and left and when it resets. A small ring marks
+The card of a finished task in the conversation has the same ring. It is blue below 75%, amber from 75% and red from 90% on, and dashed while the limits are unknown. Point at it for a bar for each limit of that
+agent, such as 5 hours and a week, with the percentage and how long it takes until it resets, or click it to open the panel with all limits of your Codex, Claude Code and Antigravity subscriptions: a bar for each time window that the provider names, usually 5 hours and a week, with the percentage used and left and how long it takes until it resets. A small ring marks
 the limit that the ring of that agent shows. Antigravity has separate limits for groups of models. The ring of the agent that runs the chat is always in the overlay header.
 
 Everything that uses these accounts counts, not only Skyreach. Skyreach asks the command line version of each agent, which takes a few seconds and uses no model. For the rings, it does so at most every ten minutes, or when a

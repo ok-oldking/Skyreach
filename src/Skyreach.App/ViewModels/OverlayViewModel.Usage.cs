@@ -30,6 +30,8 @@ public sealed partial class UsageAgent(string app, string name) : ObservableObje
     internal AgentLimits? Limits { get; set; }
     /// <summary>When the rings last had them read, in UTC.</summary>
     internal DateTime Asked { get; set; }
+    /// <summary>Its limits are being read, which <see cref="Note"/> says.</summary>
+    internal bool IsReading { get; set; }
     [ObservableProperty] private IReadOnlyList<UsageRow> _rows = [];
     /// <summary>When the limits were read, that they are being read, or why there are none.</summary>
     [ObservableProperty] private string _note = "";
@@ -73,6 +75,9 @@ public sealed partial class OverlayViewModel
     internal void KeepRingsFresh(DateTime now)
     {
         if (_usageIsMadeUp || !IsExpanded || !OverlayShown) return;
+        // The time until a reset gets shorter, also while nothing is read.
+        foreach (var agent in UsageAgents)
+            if (agent is { Limits: { } limits, IsReading: false }) ShowUsage(agent, limits, now);
         IEnumerable<UsageAgent?> seen = [ChatUsage, .. TasksOpen ? Tasks.Select(t => t.Usage) : []];
         // The reports in the conversation, which the details of a task cover.
         if (!HasOpenTask) seen = seen.Concat(History.Select(m => m.Task).Append(ShowPromptReport ? PromptTask : null).Select(r => UsageAgents.FirstOrDefault(a => a.Name == r?.App)));
@@ -123,8 +128,11 @@ public sealed partial class OverlayViewModel
         {
             if (_host.Limits.Known(agent.App) is { } known) ShowUsage(agent, known, DateTime.UtcNow);
             agent.Note = T("Reading…");
+            agent.IsReading = true;
         }
-        ShowUsage(agent, await reading, DateTime.UtcNow);
+        var limits = await reading;
+        agent.IsReading = false;
+        ShowUsage(agent, limits, DateTime.UtcNow);
     }
 
     /// <summary>After the language has changed.</summary>
@@ -137,16 +145,18 @@ public sealed partial class OverlayViewModel
     {
         agent.Limits = limits;
         bool Known(UsageLimit limit) => limit.Resets == null || limit.Resets > now;
-        string Resets(UsageLimit limit) => limit.Resets is not { } at ? "" : Known(limit) ? T("resets {0}", When(at.ToLocalTime(), now.ToLocalTime())) : T("has started again");
+        string Resets(UsageLimit limit) => limit.Resets is not { } at ? "" : ResetsIn(at - now);
         var ring = limits.Limits.Where(Known).MinBy(l => l.Left);
         var group = "";
-        agent.Rows = limits.Limits.Select(limit =>
+        var rows = limits.Limits.Select(limit =>
         {
             var row = new UsageRow(limit.Group == group ? "" : limit.Group, Window(limit.Minutes), Known(limit) ? 100 - limit.Left : double.NaN,
                 Known(limit) ? UsedAndLeft(limit.Left) : "–", Resets(limit), ReferenceEquals(limit, ring));
             group = limit.Group;
             return row;
         }).ToList();
+        // An open tip or panel is only built again when it says something else.
+        if (!rows.SequenceEqual(agent.Rows)) agent.Rows = rows;
         var asOf = T("As of {0}", limits.Read.ToLocalTime().ToString("t", CultureInfo.CurrentCulture));
         agent.Note = limits.Read == default ? "" : limits.Problem.Length == 0 ? asOf : limits.Limits.Count > 0 ? $"{T(limits.Problem)} {asOf}" : T(limits.Problem);
 
@@ -180,11 +190,14 @@ public sealed partial class OverlayViewModel
         _ => T("{0} min", minutes)
     };
 
-    private static string When(DateTime at, DateTime now)
+    /// <summary>How long until a limit starts again, in its two largest units and rounded down.</summary>
+    internal static string ResetsIn(TimeSpan left) => left <= TimeSpan.Zero ? T("already reset") : T("resets in {0}", left switch
     {
-        var time = at.ToString("t", CultureInfo.CurrentCulture);
-        // The names of days follow the language of Skyreach, and the clock follows Windows.
-        var names = CultureInfo.GetCultureInfo(Instance.Language == "zh" ? "zh-CN" : "en-US");
-        return at.Date == now.Date ? time : $"{at.ToString(at - now < TimeSpan.FromDays(6) ? "ddd" : "MMM d", names)} {time}";
-    }
+        { TotalMinutes: < 1 } => T("< 1m"),
+        { TotalHours: < 1 } => T("{0}m", left.Minutes),
+        { TotalDays: < 1, Minutes: 0 } => T("{0}h", left.Hours),
+        { TotalDays: < 1 } => T("{0}h {1}m", left.Hours, left.Minutes),
+        { Hours: 0 } => T("{0}d", left.Days),
+        _ => T("{0}d {1}h", left.Days, left.Hours)
+    });
 }

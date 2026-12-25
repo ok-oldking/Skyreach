@@ -285,7 +285,7 @@ public partial class CompanionOverlayTests
             Assert.Contains("30% used · 70% left", words);
             Assert.Contains("Week", words);
             Assert.Contains("80% used · 20% left", words);
-            Assert.Equal(2, words.Count(w => w.StartsWith("resets ")));
+            Assert.Equal(2, words.Count(w => w.StartsWith("resets in ")));
             ToolTip.SetIsOpen(ring, false);
         }
         finally
@@ -299,6 +299,37 @@ public partial class CompanionOverlayTests
         {
             for (var i = 0; i < 4; i++, await Task.Delay(20)) Dispatcher.UIThread.RunJobs();
         }
+    });
+
+    [Fact]
+    public Task AResetTellsHowLongItTakes() => Run((_, _, _) =>
+    {
+        (string Left, string English, string Chinese)[] cases =
+        [
+            ("-1.00:00:00", "already reset", "已重置"),
+            ("-00:00:01", "already reset", "已重置"),
+            ("00:00:00", "already reset", "已重置"),
+            ("00:00:01", "resets in < 1m", "不到 1 分钟后重置"),
+            ("00:00:59", "resets in < 1m", "不到 1 分钟后重置"),
+            ("00:01:00", "resets in 1m", "1 分钟后重置"),
+            ("00:59:59", "resets in 59m", "59 分钟后重置"),
+            ("01:00:00", "resets in 1h", "1 小时后重置"),
+            ("02:15:30", "resets in 2h 15m", "2 小时 15 分钟后重置"),
+            ("23:59:59", "resets in 23h 59m", "23 小时 59 分钟后重置"),
+            ("1.00:00:00", "resets in 1d", "1 天后重置"),
+            ("1.00:59:00", "resets in 1d", "1 天后重置"),
+            ("1.03:20:00", "resets in 1d 3h", "1 天 3 小时后重置"),
+            ("6.23:59:59", "resets in 6d 23h", "6 天 23 小时后重置")
+        ];
+        string[] Texts() => cases.Select(c => OverlayViewModel.ResetsIn(TimeSpan.Parse(c.Left, System.Globalization.CultureInfo.InvariantCulture))).ToArray();
+        Assert.Equal(cases.Select(c => c.English), Texts());
+        try
+        {
+            Skyreach.Core.Localization.Localizer.Instance.SetLanguage("zh");
+            Assert.Equal(cases.Select(c => c.Chinese), Texts());
+        }
+        finally { Skyreach.Core.Localization.Localizer.Instance.SetLanguage("en"); }
+        return Task.CompletedTask;
     });
 
     [Theory]
@@ -338,7 +369,13 @@ public partial class CompanionOverlayTests
         await UntilShown(() => vm.UsageAgents.All(a => a.Note.Length > 0 && a.Note != "Reading…"));
         var (codex, claude, antigravity) = (vm.UsageAgents[0], vm.UsageAgents[1], vm.UsageAgents[2]);
         Assert.Equal([("5 hours", "32% used · 68% left"), ("Week", ">99% used · <1% left")], codex.Rows.Select(r => (r.Window, r.Text)));
-        Assert.StartsWith("resets ", codex.Rows[0].Resets);
+        Assert.StartsWith("resets in 1h 5", codex.Rows[0].Resets);
+        // It goes on without reading again. The panel is not built again for the same words.
+        OverlayViewModel.ShowUsage(codex, codex.Limits!, soon.AddMinutes(-7.5));
+        var rows = codex.Rows;
+        Assert.Equal("resets in 7m", rows[0].Resets);
+        OverlayViewModel.ShowUsage(codex, codex.Limits!, soon.AddMinutes(-7.2));
+        Assert.Same(rows, codex.Rows);
         Assert.Equal((0, "Not installed"), (claude.Rows.Count, claude.Note));
         Assert.Equal([("Gemini", "5 hours"), ("", "Week"), ("Others", "Limit")], antigravity.Rows.Select(r => (r.Group, r.Window)));
         // Each ring is about the limit of its agent that is used most.
@@ -361,7 +398,7 @@ public partial class CompanionOverlayTests
 
         // The window has started again since, so the old number says nothing.
         OverlayViewModel.ShowUsage(codex, new("codex", [new("", 300, 3, soon)], DateTime.UtcNow, UsageLimits.Failed), soon.AddMinutes(1));
-        Assert.Equal(("–", "has started again", double.NaN), (codex.Rows[0].Text, codex.Rows[0].Resets, codex.Rows[0].Used));
+        Assert.Equal(("–", "already reset", double.NaN), (codex.Rows[0].Text, codex.Rows[0].Resets, codex.Rows[0].Used));
         Assert.StartsWith("Could not read the limits. As of ", codex.Note);
         Assert.Equal(double.NaN, codex.RingUsed);
 
