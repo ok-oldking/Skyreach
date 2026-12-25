@@ -162,6 +162,6 @@ internal sealed class ClaudeTurn(string id, IClaudeListener listener, string sen
         if (message.Str("id") == _before && _before.Length > 0) return;
         foreach (var part in message.Items("content"))
             if (part.Str("type") == "tool_use" && part.Str("name").StartsWith(ToolPrefix, StringComparison.Ordinal))
-                _calls[part.Str("id")] = (part.Str("name")[ToolPrefix.Length..], part.Prop("input").Clone());
+                _calls[part.Str("id")] = OnDemandTools.Unwrap(part.Str("name")[ToolPrefix.Length..], part.Prop("input").Clone());
     }
 }

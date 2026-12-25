@@ -828,7 +828,7 @@ public sealed class AntigravityChatTests : IDisposable
         {
             using var message = new HttpRequestMessage(HttpMethod.Post, url)
             {
-                Content = JsonContent.Create(new { jsonrpc = "2.0", id = 1, method, @params = new { name = "list_windows", arguments = new { } } })
+                Content = JsonContent.Create(new { jsonrpc = "2.0", id = 1, method, @params = method == "tools/call" ? OnDemandToolsTests.Call(OnDemandToolsTests.Pc, "list_windows", new { }) : new { } })
             };
             message.Headers.Authorization = AuthenticationHeaderValue.Parse(bearer);
             using var response = await client.SendAsync(message, Token);

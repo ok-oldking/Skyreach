@@ -260,7 +260,8 @@ public class SpeechSnapshotsTests
             return (await response.Content.ReadFromJsonAsync<JsonElement>()).Prop("result");
         }
         var tools = (await Rpc("tools/list", new { })).Items("tools").ToDictionary(t => t.Str("name"));
-        Assert.All(SnapshotTools.All.Keys, name => Assert.Contains(name, tools.Keys));
+        Assert.All([SnapshotTools.List, SnapshotTools.Get], name => Assert.Contains(name, tools.Keys));
+        Assert.Contains(SnapshotTools.Capture, host.Instructions(null));
         Assert.Empty(tools[SnapshotTools.Get].Prop("inputSchema").Items("required"));
         var enabled = JsonSerializer.SerializeToElement(host.Config()).Prop("mcp_servers").Prop("skyreach").Items("enabled_tools").Select(t => t.GetString());
         Assert.Contains(SnapshotTools.Get, enabled);

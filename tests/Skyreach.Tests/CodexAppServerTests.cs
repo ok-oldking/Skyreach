@@ -175,8 +175,8 @@ public partial class CodexAppServerTests
         Assert.Equal(!draft, server.Called("thread/fork"));
         Assert.Equal(draft ? "thread/start" : "thread/resume", configured.Method);
         var offered = configured.Params.Prop("config").Prop("mcp_servers").Prop("skyreach").Items("enabled_tools").Select(t => t.GetString()!);
-        Assert.Subset(offered.ToHashSet(), AppTools.All.Keys.ToHashSet());
-        Assert.Contains("needs_confirmation", configured.Params.Str("developerInstructions"));
+        Assert.Subset(offered.ToHashSet(), new HashSet<string> { "speak", "more_tools", "use_tool" });
+        Assert.Contains("- settings: app_status", configured.Params.Str("developerInstructions"));
     }
 
     [Theory]
@@ -277,7 +277,7 @@ public partial class CodexAppServerTests
             var sent = await SendAsync(allowed);
             Assert.Equal(allowed, chat.OffersDesktop);
             var servers = sent.Prop("config").Prop("mcp_servers");
-            Assert.Equal(allowed, servers.Prop("skyreach").Items("enabled_tools").Any(t => t.GetString() == "control_window"));
+            Assert.Equal(allowed, sent.Str("developerInstructions").Contains("control_window"));
             Assert.Equal(allowed ? ["ok-use", "skyreach"] : new[] { "skyreach" }, servers.EnumerateObject().Select(s => s.Name).Order());
             Assert.Equal(allowed, sent.Prop("config").Prop("plugins").ValueKind == JsonValueKind.Object);
             Assert.Equal(allowed, sent.Str("developerInstructions").Contains("control this PC"));
@@ -365,7 +365,7 @@ public partial class CodexAppServerTests
         var setup = Assert.Single(configured).Params;
         Assert.Contains("display_message", setup.Str("developerInstructions"));
         Assert.Contains("show_transcript", setup.Str("developerInstructions"));
-        Assert.Equal(9, setup.Prop("config").Prop("mcp_servers").Prop("skyreach").Items("enabled_tools").Count());
+        Assert.Equal(8, setup.Prop("config").Prop("mcp_servers").Prop("skyreach").Items("enabled_tools").Count());
         var output = !refused;
         if (audio) Assert.Equal((session.Id, "My question.\nTest"), Assert.Single(prompts));
         else Assert.Empty(prompts);

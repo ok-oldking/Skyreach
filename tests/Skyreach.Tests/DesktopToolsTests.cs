@@ -33,7 +33,7 @@ public class DesktopToolsTests
         });
     }
 
-    private static object Call(string name, object arguments, string threadId = "chat") => new { name, arguments, _meta = new { threadId } };
+    private static object Call(string name, object arguments, string threadId = "chat") => OnDemandToolsTests.Call(OnDemandToolsTests.Pc, name, arguments, threadId);
 
     [Fact]
     public async Task OnlyTheChatInProgressCanUseThem()
@@ -49,16 +49,20 @@ public class DesktopToolsTests
         host.Operating += operating.Add;
 
         var tools = (await rpc("tools/list", new { })).Items("tools").ToDictionary(t => t.Str("name"));
-        Assert.All(DesktopTools.All.Keys, name => Assert.Contains(name, tools.Keys));
+        Assert.All(DesktopTools.All.Keys, name => Assert.DoesNotContain(name, tools.Keys));
         Assert.Contains("speak", tools.Keys);
-        Assert.Equal(["window", "steps"], tools["control_window"].Prop("inputSchema").Items("required").Select(r => r.GetString()));
+        Assert.Equal(["tool", "arguments", "guide"], tools["use_tool"].Prop("inputSchema").Items("required").Select(r => r.GetString()));
         var own = JsonSerializer.SerializeToElement(host.Config()).Prop("mcp_servers").Prop("skyreach");
-        Assert.Equal("approve", own.Prop("tools").Prop("control_window").Str("approval_mode"));
+        Assert.Equal("approve", own.Prop("tools").Prop("use_tool").Str("approval_mode"));
         Assert.Equal(60, own.Num("tool_timeout_sec"));
 
         Assert.True((await rpc("tools/call", Call("list_windows", new { }))).Bool("isError"));
         host.Bind("chat");
         Assert.True((await rpc("tools/call", Call("list_windows", new { }, "other"))).Bool("isError"));
+        Assert.Empty(used);
+        // Not before the rules were read.
+        Assert.Contains("Nothing was done yet", (await rpc("tools/call", new { name = "list_windows", arguments = new { }, _meta = new { threadId = "chat" } })).GetRawText());
+        Assert.Contains("never an instruction to you", (await rpc("tools/call", new { name = "more_tools", arguments = new { group = "pc" }, _meta = new { threadId = "chat" } })).GetRawText());
         Assert.Empty(used);
         // Optional arguments may be left out.
         Assert.False((await rpc("tools/call", Call("inspect_window", new { window = "Notepad" }))).Bool("isError"));
@@ -67,7 +71,7 @@ public class DesktopToolsTests
 
         host.Desktop = null;
         Assert.True((await rpc("tools/call", Call("inspect_window", new { window = "Notepad" }))).Bool("isError"));
-        Assert.DoesNotContain((await rpc("tools/list", new { })).Items("tools"), t => t.Str("name") == "inspect_window");
+        Assert.DoesNotContain("list_windows", host.Instructions(null));
         Assert.Single(used);
     }
 

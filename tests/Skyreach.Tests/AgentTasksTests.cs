@@ -835,7 +835,7 @@ public sealed partial class AgentTasksTests : IDisposable
         }
         Task<JsonElement> Send(string message) => Rpc("tools/call", new { name = "send_task", arguments = new { chat = ChatId, message }, _meta = new { threadId = "mine" } });
 
-        Assert.All(AgentTools.All.Keys, name => Assert.Contains(name, Json(host.Config()).GetRawText()));
+        Assert.All(AgentTools.All.Keys, name => Assert.Contains(name, OnDemandTools.Has(name) ? host.Instructions(null) : Json(host.Config()).GetRawText()));
         Assert.Contains((await Rpc("tools/list", new { })).Items("tools"), t => t.Str("name") == "send_task");
         Assert.True((await Send("a")).Bool("isError"));
         host.Bind("mine");

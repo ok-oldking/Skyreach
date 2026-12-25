@@ -31,7 +31,7 @@ public class CompanionTests
         using var client = new HttpClient(new HttpClientHandler { UseProxy = false });
         Task<HttpResponseMessage> Rpc(string method, object parameters) => client.PostAsJsonAsync(host.Url, new { jsonrpc = "2.0", id = 1, method, @params = parameters });
         Task<HttpResponseMessage> Send(string thread, string name = AppTools.Status, object? args = null) =>
-            Rpc("tools/call", new { name, arguments = args ?? new { }, _meta = new { threadId = thread } });
+            Rpc("tools/call", OnDemandToolsTests.Call(host.Groups(), name, args ?? new { }, thread));
         Assert.Equal(HttpStatusCode.Unauthorized, (await Send("allowed")).StatusCode);
         var start = new ProcessStartInfo();
         host.ConfigureProcess(start);
@@ -44,8 +44,8 @@ public class CompanionTests
         async Task<JsonElement> Read(Task<HttpResponseMessage> call) => (await (await call).Content.ReadFromJsonAsync<JsonElement>()).Prop("result");
 
         var listed = (await Read(Rpc("tools/list", new { }))).Items("tools").ToList();
-        Assert.Equal([AppTools.Status, AppTools.List, AppTools.Change, AppTools.Act, AppTools.Remember], listed.Select(t => t.Str("name")));
-        Assert.Equal(["action"], listed[3].Prop("inputSchema").Items("required").Select(r => r.GetString()!));
+        Assert.Equal(["more_tools", "use_tool"], listed.Select(t => t.Str("name")));
+        Assert.Equal(["settings", "notes"], listed[0].Prop("inputSchema").Prop("properties").Prop("group").Items("enum").Select(r => r.GetString()!));
         Assert.True((await Read(Send("different"))).Prop("isError").GetBoolean());
         Assert.Empty(app.Calls);
         var content = (await Read(Send("allowed"))).Items("content").ToArray();

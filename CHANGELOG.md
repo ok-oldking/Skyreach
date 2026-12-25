@@ -9,6 +9,7 @@ release needs a `## vX.Y.Z` heading here before it is tagged.
 - Stopping a task now also ends the programs it left running in the background. Tasks are told to stop and report instead of waiting for a long time.
 - Side chats, which look something up while you go on talking, now use a fast model. **Settings → Other chats** lets you choose another one.
 - The chat now gets smaller pictures of your screen and asks for all details only when it needs them, such as for code. That saves some of your plan.
+- Every message now costs less: the chat reads the rules for settings, schedules, PC control, watching and projects only when it needs them. That cuts what Skyreach adds to each message by about 44%.
 - Programs that Skyreach opens for you now start in your user folder. Before, one that was still open could keep Skyreach from being updated.
 
 ## v0.3.0

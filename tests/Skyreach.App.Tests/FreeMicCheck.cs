@@ -36,7 +36,7 @@ public class FreeMicCheck
             var started = await server.CallAsync("thread/start", new
             {
                 cwd = folder.FullName, ephemeral = true, sandbox = "read-only", approvalPolicy = "never", config,
-                developerInstructions = CodexPresentation.Instructions
+                developerInstructions = host.Instructions(null)
             }, token);
             var threadId = started.Prop("thread").Str("id");
             host.Bind(threadId);

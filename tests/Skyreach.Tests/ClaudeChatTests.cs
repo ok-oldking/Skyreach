@@ -110,6 +110,14 @@ public sealed class ClaudeChatTests : IDisposable
             Result(id, answer, answer != "Skyreach accepted this output.");
         }
 
+        /// <summary>The same for a tool that is offered only through use_tool.</summary>
+        public void CallLater(string tool, string text)
+        {
+            var id = Guid.NewGuid().ToString();
+            Say("", calls: (id, "use_tool", new { tool, arguments = new { text }, guide = "x" }));
+            Result(id, "Skyreach accepted this output.", false);
+        }
+
         public bool End(string text = "") => Row(new { type = "result", subtype = "success", session_id = Id, result = text });
     }
 
@@ -518,7 +526,8 @@ public sealed class ClaudeChatTests : IDisposable
         Assert.Equal("ignored", _log.First());
         process = await SentAsync(backend, new(chat.Id, "What is this?", []) { Snapshots = "Pictures 4 to 6" });
         process.Init();
-        process.Call("start_proactive", "Watch the timer");
+        process.Call("more_tools", "watching", answer: "The rules");
+        process.CallLater("start_proactive", "Watch the timer");
         // A call that Skyreach refused has no effect.
         process.Call("display_message", "Refused", answer: "Tool unavailable or invalid arguments.");
         process.Say("A timer.");
@@ -707,7 +716,7 @@ public sealed class ClaudeChatTests : IDisposable
         {
             using var response = await client.PostAsJsonAsync(url, new
             {
-                jsonrpc = "2.0", id = 1, method = "tools/call", @params = new { name = "list_windows", arguments = new { }, _meta = new Dictionary<string, object> { ["claudecode/toolUseId"] = "a" } }
+                jsonrpc = "2.0", id = 1, method = "tools/call", @params = OnDemandToolsTests.Call(OnDemandToolsTests.Pc, "list_windows", new { })
             }, Token);
             return response.IsSuccessStatusCode ? (await response.Content.ReadFromJsonAsync<JsonElement>(Token)).Prop("result").Items("content").First().Str("text") : response.StatusCode.ToString();
         }

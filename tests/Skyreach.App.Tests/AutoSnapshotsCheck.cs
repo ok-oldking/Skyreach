@@ -66,7 +66,7 @@ public class AutoSnapshotsCheck
             var started = await server.CallAsync("thread/start", new
             {
                 cwd = folder.FullName, ephemeral = true, sandbox = "read-only", approvalPolicy = "never", config = host.Config(),
-                developerInstructions = CodexPresentation.Instructions + "\n\n" + SnapshotTools.Instructions
+                developerInstructions = host.Instructions(null)
             }, token);
             var threadId = started.Prop("thread").Str("id");
             host.Bind(threadId);

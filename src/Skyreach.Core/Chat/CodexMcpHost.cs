@@ -103,7 +103,7 @@ public sealed class CodexMcpHost(bool presentation = false, TimeSpan? lifetime =
     {
         var tools = new Dictionary<string, Tool>();
         if (!output) return tools;
-        tools.Add(CodexPresentation.StatusTool, new("Read whether Skyreach is watching a window, its focus and its recent hints.", new()));
+        tools.Add(CodexPresentation.StatusTool, new("", new()));
         foreach (var (name, spec) in CodexPresentation.Tools)
             tools.Add(name, new Tool(spec.Description, new()
             {
@@ -112,11 +112,22 @@ public sealed class CodexMcpHost(bool presentation = false, TimeSpan? lifetime =
         return tools;
     }
 
+    /// <summary>The tools that wait behind more_tools now.</summary>
+    internal IReadOnlyList<OnDemandTools.Group> Groups() => OnDemandTools.Of(presentation, Desktop != null, Agents != null, Snapshots != null, App != null);
+
+    /// <summary>The tools as the agent sees them in every message.</summary>
+    private Dictionary<string, (string Description, object Properties, IEnumerable<string> Required)> Offered()
+    {
+        var offered = _tools.Where(t => !OnDemandTools.Has(t.Key)).ToDictionary(t => t.Key, t => (t.Value.Description, (object)t.Value.Args, (IEnumerable<string>)t.Value.Args.Keys));
+        foreach (var (name, tool) in AgentTools.All.Where(_ => Agents != null).Concat(SnapshotTools.All.Where(_ => Snapshots != null)).Where(t => !OnDemandTools.Has(t.Key))
+            .Concat(OnDemandTools.Gateway(Groups())))
+            offered.Add(name, (tool.Description, tool.Properties, tool.Required));
+        return offered;
+    }
+
     internal Dictionary<string, object> Config()
     {
-        var names = _tools.Keys.Concat(Desktop != null ? DesktopTools.All.Keys : [])
-            .Concat(Agents != null ? AgentTools.All.Keys : []).Concat(Snapshots != null ? SnapshotTools.All.Keys : [])
-            .Concat(App != null ? AppTools.All.Keys : []).ToArray();
+        var names = Offered().Keys.ToArray();
         var config = CodexProjects.MainChatConfig.ToDictionary(k => k.Key, k => (object)k.Value);
         config["mcp_servers"] = new
         {
@@ -143,10 +154,9 @@ public sealed class CodexMcpHost(bool presentation = false, TimeSpan? lifetime =
     /// <summary>The user's prompt and how to use the tools that this chat has now.</summary>
     internal string Instructions(string? prompt, string agent = "Codex") =>
         string.Join("\n\n", new[] { prompt?.Trim(), presentation ? CodexPresentation.Instructions.Replace("Codex", agent) : null,
-            Desktop != null ? DesktopTools.Instructions.Replace("Codex", agent) : null,
             Agents != null ? AgentTools.BuildInstructions(Agents.ConfirmationMode) : null,
             Snapshots != null ? SnapshotTools.Instructions : null,
-            App != null ? AppTools.Instructions : null }.Where(s => !string.IsNullOrEmpty(s)));
+            OnDemandTools.Instructions(Groups()) }.Where(s => !string.IsNullOrEmpty(s)));
 
     public async Task StartAsync()
     {
@@ -187,13 +197,10 @@ public sealed class CodexMcpHost(bool presentation = false, TimeSpan? lifetime =
             var id = json.Prop("id");
             if (id.ValueKind == JsonValueKind.Undefined) { response.StatusCode = 202; return; }
             var args = json.Prop("params");
-            var desktop = Desktop;
-            if (desktop != null && json.Str("method") == "tools/call" && DesktopTools.All.ContainsKey(args.Str("name")))
+            var called = json.Str("method") == "tools/call" ? OnDemandTools.Unwrap(args.Str("name"), args.Prop("arguments")).Tool : "";
+            if (Desktop != null && DesktopTools.All.ContainsKey(called))
                 limit.CancelAfter(DesktopLimit + TimeSpan.FromSeconds(5));
-            var agents = Agents;
-            var snapshots = Snapshots;
-            var app = App;
-            if (agents != null && json.Str("method") == "tools/call" && AgentTools.All.ContainsKey(args.Str("name")))
+            if (Agents != null && AgentTools.All.ContainsKey(called))
                 limit.CancelAfter(TimeSpan.FromSeconds(AgentTools.TimeoutSeconds - 3));
             object? result = json.Str("method") switch
             {
@@ -204,16 +211,11 @@ public sealed class CodexMcpHost(bool presentation = false, TimeSpan? lifetime =
                     capabilities = new { tools = new { } }, serverInfo = new { name = "skyreach", version = "1.0" }
                 },
                 "ping" => new { },
-                "tools/list" => new { tools = _tools.Select(t => new
-                {
-                    name = t.Key, description = t.Value.Description,
-                    inputSchema = new { type = "object", properties = t.Value.Args, required = t.Value.Args.Keys, additionalProperties = false }
-                }).Concat<object>(DesktopTools.All.Where(_ => desktop != null).Concat(AgentTools.All.Where(_ => agents != null))
-                    .Concat(SnapshotTools.All.Where(_ => snapshots != null)).Concat(AppTools.All.Where(_ => app != null)).Select(t => new
+                "tools/list" => new { tools = Offered().Select(t => new
                 {
                     name = t.Key, description = t.Value.Description,
                     inputSchema = new { type = "object", properties = t.Value.Properties, required = t.Value.Required, additionalProperties = false }
-                })) },
+                }) },
                 "tools/call" => await InvokeAsync(args, fromProcess ? key : args.Prop("_meta").Str("threadId"), limit.Token),
                 _ => null
             };
@@ -234,7 +236,10 @@ public sealed class CodexMcpHost(bool presentation = false, TimeSpan? lifetime =
         var args = parameters.Prop("arguments");
         ToolResult answer = new("Tool unavailable or invalid arguments.", true);
         var bound = !string.IsNullOrEmpty(thread) && caller == thread;
-        if (bound && Desktop is { } desktop && DesktopTools.All.ContainsKey(name))
+        var held = bound ? OnDemandTools.Check(Groups(), name, args) : null;
+        (name, args) = OnDemandTools.Unwrap(name, args);
+        if (held != null) answer = held;
+        else if (bound && Desktop is { } desktop && DesktopTools.All.ContainsKey(name))
         {
             var stopped = Volatile.Read(ref _turn).Token;
             using var turn = CancellationTokenSource.CreateLinkedTokenSource(token, stopped);

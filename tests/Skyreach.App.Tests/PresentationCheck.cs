@@ -35,7 +35,7 @@ public class PresentationCheck
             var started = await server.CallAsync("thread/start", new
             {
                 cwd = folder.FullName, ephemeral = true, sandbox = "read-only", approvalPolicy = "never", config,
-                developerInstructions = CodexPresentation.Instructions
+                developerInstructions = host.Instructions(null)
             }, token);
             Assert.True(started.Prop("thread").Bool("ephemeral"));
             var threadId = started.Prop("thread").Str("id");

@@ -68,11 +68,10 @@ public class PresentationTests
             return (await response.Content.ReadFromJsonAsync<JsonElement>()).Prop("result");
         }
         Task<JsonElement> Call(string name, object arguments, string threadId = "active") =>
-            Rpc("tools/call", new { name, arguments, _meta = new { threadId } });
+            Rpc("tools/call", OnDemandTools.Has(name) && host.Groups().Any(g => g.Tools.ContainsKey(name)) ? OnDemandToolsTests.Call(host.Groups(), name, arguments, threadId) : new { name, arguments, _meta = new { threadId } });
 
         var list = (await Rpc("tools/list", new { })).Items("tools").Select(t => t.Str("name")).Order();
-        Assert.Equal(["display_message", "ignore_utterance", "notify", "proactive_status", "set_progress", "show_transcript", "speak",
-            "start_proactive", "stop_proactive"], list);
+        Assert.Equal(["display_message", "ignore_utterance", "more_tools", "notify", "set_progress", "show_transcript", "speak", "use_tool"], list);
         Assert.True((await Call("speak", new { text = "Early" })).Bool("isError"));
         host.Bind("active");
         Assert.True((await Call("notify", new { text = "Wrong" }, "other")).Bool("isError"));
@@ -90,7 +89,7 @@ public class PresentationTests
         // Only speech from an open microphone may be dropped.
         Assert.True((await Call("ignore_utterance", new { text = "Not for me" })).Bool("isError"));
         host.CanIgnore = true;
-        foreach (var name in list.Where(n => n != "proactive_status"))
+        foreach (var name in CodexPresentation.Tools.Keys)
         {
             var result = await Call(name, new { text = "你好" });
             Assert.False(result.Bool("isError"));

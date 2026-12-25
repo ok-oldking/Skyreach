@@ -166,8 +166,8 @@ internal sealed class AntigravityTurn(IAntigravityListener listener)
     {
         var (name, input) = (call.Str("name"), call.Prop("rawInput"));
         // Antigravity offers the tools of a server directly, or only through one tool of its own.
-        if (name == "call_mcp_tool" && input.Str("ServerName") == "skyreach") return (input.Str("ToolName"), input.Prop("Arguments"));
-        return name.StartsWith(ToolPrefix, StringComparison.Ordinal) ? (name[ToolPrefix.Length..], input) : null;
+        if (name == "call_mcp_tool" && input.Str("ServerName") == "skyreach") return OnDemandTools.Unwrap(input.Str("ToolName"), input.Prop("Arguments"));
+        return name.StartsWith(ToolPrefix, StringComparison.Ordinal) ? OnDemandTools.Unwrap(name[ToolPrefix.Length..], input) : null;
     }
 
     /// <param name="result">What Antigravity answers when the turn is over.</param>
