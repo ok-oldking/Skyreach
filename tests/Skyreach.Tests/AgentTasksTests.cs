@@ -669,7 +669,7 @@ public sealed partial class AgentTasksTests : IDisposable
     [InlineData(false)]
     public async Task OnlyAStoppedTaskTakesWhatItStartedWithIt(bool stop)
     {
-        var codex = new Codex(_wow) { RunsHere = true };
+        var codex = new Codex(_wow) { RunsHere = stop, Picked = !stop };
         await using var tasks = Tasks(codex);
         var id = Id(await Call(tasks, "send_task", new { chat = ChatId, message = "Fix it", when = "now" }));
         if (stop) await Call(tasks, "stop_task", new { id });
