@@ -348,7 +348,7 @@ public sealed class AntigravityTests : IDisposable
     }
 
     private AntigravityStore Store => AntigravityStore.OfCli(_gemini);
-    private AgentTasks Tasks() => new(_ => Task.FromResult<ICodexAppServer>(new NoCodex()), _state,
+    private AgentTasks Tasks() => new(_ => Task.FromResult<ICodexAppServer>(new NoCodex()), _state, new AfternoonClock(),
         new AntigravityTasks(Store, AntigravityStore.OfApp(_gemini), (folder, _) =>
         {
             var agent = new Agent(folder);

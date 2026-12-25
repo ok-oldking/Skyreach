@@ -2,6 +2,17 @@ using Skyreach.Core.Chat;
 
 namespace Skyreach.Tests;
 
+/// <summary>The real time in a zone where it is about 4 pm. A limit that “resets 3pm” is then always too far away to wait for.</summary>
+internal sealed class AfternoonClock : TimeProvider
+{
+    public override TimeZoneInfo LocalTimeZone { get; } = Zone(DateTime.UtcNow);
+    private static TimeZoneInfo Zone(DateTime now)
+    {
+        var ahead = 16 * 60 - (int)now.TimeOfDay.TotalMinutes;
+        return TimeZoneInfo.CreateCustomTimeZone("Afternoon", TimeSpan.FromMinutes(ahead < -12 * 60 ? ahead + 24 * 60 : ahead > 12 * 60 ? ahead - 24 * 60 : ahead), "Afternoon", "Afternoon");
+    }
+}
+
 /// <summary>A clock that a test sets, in a time zone of its own.</summary>
 internal sealed class TestClock(DateTimeOffset now, TimeZoneInfo? zone = null) : TimeProvider
 {

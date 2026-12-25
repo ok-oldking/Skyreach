@@ -79,7 +79,7 @@ public sealed class ClaudeTasksTests : IDisposable
 
     private AgentModels _catalog = Catalog();
 
-    private AgentTasks Tasks() => new(_ => Task.FromResult<ICodexAppServer>(new NoCodex()), _state, new ClaudeTasks(new ClaudeSessions(_config), () => "claude.exe",
+    private AgentTasks Tasks() => new(_ => Task.FromResult<ICodexAppServer>(new NoCodex()), _state, new AfternoonClock(), new ClaudeTasks(new ClaudeSessions(_config), () => "claude.exe",
         async (info, request, _, sent, update, token) =>
         {
             lock (_runs) _runs.Add((info, request));

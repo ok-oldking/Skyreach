@@ -9,7 +9,15 @@ namespace Skyreach.Tests;
 public sealed class CliProcessTests : IDisposable
 {
     private readonly DirectoryInfo _folder = Directory.CreateTempSubdirectory("skyreach cli-");
-    public void Dispose() => _folder.Delete(recursive: true);
+    public void Dispose()
+    {
+        // A process that has just ended can hold its folder for a moment longer.
+        for (var tries = 0; ; tries++, Thread.Sleep(100))
+        {
+            try { _folder.Delete(recursive: true); return; }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException && tries < 50) { }
+        }
+    }
 
     private ProcessStartInfo PowerShell(string script)
     {
