@@ -160,9 +160,12 @@ internal sealed class AppSettingsCatalog
                 Confirm = (before, after) => after.Values.AgentTasks && !before.Values.AgentTasks
                     ? "Turns on work in other chats. From the next message on, this chat can read the user's other Codex, Claude Code and Antigravity chats and send them tasks, which run there without asking for approval." : null
             },
-            Text("task_confirmation", AppTools.ChatGroup, "Whether tasks for other projects pause for confirmation or a 15-second countdown before launching. Applies to the next message.",
+            Text("task_confirmation", AppTools.ChatGroup, "Whether tasks for other projects pause for confirmation or a countdown before launching. Applies to the next message.",
                 nameof(AppSettings.TaskConfirmation), s => s.TaskConfirmation, (s, v) => s.TaskConfirmation = v,
-                () => [new(TaskConfirmation.Smart, "confirm larger tasks, 15s buffer for medium ones"), new(TaskConfirmation.Immediate, "always send immediately"), new(TaskConfirmation.Always, "always confirm before sending")])
+                () => [new(TaskConfirmation.Smart, "confirm larger tasks, countdown for medium ones"), new(TaskConfirmation.Immediate, "always send immediately"), new(TaskConfirmation.Always, "always confirm before sending")])
+                with { Apply = Chat },
+            Number("task_countdown_seconds", AppTools.ChatGroup, "How long a medium task counts down before it is sent, with task_confirmation smart. The countdown starts when the reply has been read aloud and pauses while the user speaks. Applies to the next countdown.",
+                nameof(AppSettings.TaskCountdownSeconds), TaskConfirmation.ShortestCountdown, TaskConfirmation.LongestCountdown, s => s.TaskCountdownSeconds, (s, v) => s.TaskCountdownSeconds = v)
                 with { Apply = Chat },
             Switch("auto_screenshots", AppTools.ChatGroup, "While the user speaks, keep pictures of the screen that you can look at with list_snapshots.", nameof(AppSettings.AutoScreenshots), s => s.AutoScreenshots, (s, v) => s.AutoScreenshots = v) with
             {

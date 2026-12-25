@@ -372,13 +372,19 @@ public sealed partial class OverlayViewModel : ObservableObject
     partial void OnIsReplyPendingChanged(bool value)
     {
         if (value) InterruptObservation();
+        PauseCountdowns();
         OnPropertyChanged(nameof(CanNavigate));
         UpdatePet();
     }
-    partial void OnIsReadingChanged(bool value) => UpdatePet();
+    partial void OnIsReadingChanged(bool value)
+    {
+        PauseCountdowns();
+        UpdatePet();
+    }
     partial void OnDictationChanged(DictationPhase value)
     {
         HoldPlayback();
+        PauseCountdowns();
         if (value != DictationPhase.Idle) InterruptObservation();
         OnPropertyChanged(nameof(CanNavigate));
         UpdatePet();
@@ -504,6 +510,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         _host.Voice.Started += _ => Post(() =>
         {
             if (!_host.Voice.IsPlaying) return;
+            _lastActivity = DateTime.UtcNow;
             IsReading = true;
             ReadingProgress = 0;
         });
@@ -522,6 +529,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         void OnReadingProgress(int reply, string text, double fraction)
         {
             _ownSpeech = new Spoken(text, DateTime.UtcNow);
+            NoteReading(text, fraction);
             // The subtitles belong to the newest reply. The rest of an earlier one is only heard.
             if (!IsReading || reply != _host.Voice.Reply) return;
             if (!_speakingAlert)
@@ -943,6 +951,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         else
         {
             ComposerText = recognized;
+            _spokenDraft = !_sendOnFinish;
             SetStatus(recognized.Length > 0 ? T(message) : T("Nothing was heard"));
         }
 

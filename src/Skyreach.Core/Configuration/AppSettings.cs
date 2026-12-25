@@ -51,8 +51,10 @@ public sealed class AppSettings
     public bool PcControl { get; set; } = true;
     /// <summary>Skyreach's chats may read other Codex, Claude Code and Antigravity chats and send them tasks.</summary>
     public bool AgentTasks { get; set; } = true;
-    /// <summary>Whether tasks in other chats pause for confirmation or a 15-second countdown before launching: "smart", "immediate" or "always".</summary>
+    /// <summary>Whether tasks in other chats pause for confirmation or a countdown before launching: "smart", "immediate" or "always".</summary>
     public string TaskConfirmation { get; set; } = Chat.TaskConfirmation.Smart;
+    /// <summary>How long a medium task counts down before it is sent.</summary>
+    public int TaskCountdownSeconds { get; set; } = Chat.TaskConfirmation.DefaultCountdown;
     /// <summary>
     /// The one model and thinking level of each agent, for Skyreach's own chat and for tasks. "" leaves them to the agent. A model is "tier:flagship",
     /// "tier:balanced" or "tier:economy", which follow new versions, or the ID of one that stays. Null when the user never chose. Then a new main chat
@@ -152,6 +154,7 @@ public sealed class AppSettings
         var d = new AppSettings();
         if (Language is not ("" or "en" or "zh")) Language = d.Language;
         TaskConfirmation = Chat.TaskConfirmation.Normalize(TaskConfirmation);
+        if (TaskCountdownSeconds is < Chat.TaskConfirmation.ShortestCountdown or > Chat.TaskConfirmation.LongestCountdown) TaskCountdownSeconds = d.TaskCountdownSeconds;
         if (PetIdleMode is not ("always" or "never" or "timed")) PetIdleMode = d.PetIdleMode;
         if (PetIdleSeconds is < 1 or > 3600) PetIdleSeconds = d.PetIdleSeconds;
         if (ExpandedReplyHeight is < 0 or > 10_000) ExpandedReplyHeight = 0;

@@ -154,7 +154,7 @@ public sealed class CodexMcpHost(bool presentation = false, TimeSpan? lifetime =
     /// <summary>The user's prompt and how to use the tools that this chat has now.</summary>
     internal string Instructions(string? prompt, string agent = "Codex") =>
         string.Join("\n\n", new[] { prompt?.Trim(), presentation ? CodexPresentation.Instructions.Replace("Codex", agent) : null,
-            Agents != null ? AgentTools.BuildInstructions(Agents.ConfirmationMode) : null,
+            Agents != null ? AgentTools.BuildInstructions(Agents.ConfirmationMode, Agents.CountdownSeconds) : null,
             Snapshots != null ? SnapshotTools.Instructions : null,
             OnDemandTools.Instructions(Groups()) }.Where(s => !string.IsNullOrEmpty(s)));
 

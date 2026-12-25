@@ -7,7 +7,7 @@ public enum AgentTaskStage
 {
     /// <summary>Awaiting the user's confirmation before launching the sub-agent.</summary>
     Draft,
-    /// <summary>Counting down (default 15 seconds) before auto-launching unless cancelled or amended.</summary>
+    /// <summary>Counting down, or waiting to, before auto-launching unless cancelled or amended.</summary>
     PendingDispatch,
     /// <summary>It is sent when another task is completed.</summary>
     WaitsForTask,
@@ -54,8 +54,12 @@ public sealed record AgentTaskView(string Id, string App, string AppName, string
     public AgentStep? Step { get; init; }
     /// <summary>Concise user-language summary / key points for a draft or countdown task.</summary>
     public string Notes { get; init; } = "";
-    /// <summary>When a buffered draft launches automatically, in UTC. Null otherwise.</summary>
+    /// <summary>When a buffered draft launches automatically, in UTC. Null otherwise, also while its countdown is held.</summary>
     public DateTime? DispatchAt { get; init; }
+    /// <summary>What is left of a countdown that does not run now. Null while it runs.</summary>
+    public TimeSpan? CountdownLeft { get; init; }
+    /// <summary>A held countdown was paused by the user. Otherwise it waits for the end of the reply.</summary>
+    public bool CountdownPaused { get; init; }
     /// <summary>True when the user can click Send / Send now to dispatch this draft directly.</summary>
     public bool CanSend { get; init; }
 }
@@ -149,7 +153,7 @@ public sealed partial class AgentTasks
         Continues = Before(task).Select(t => t.Id).ToList(), Tokens = Tokens(task), OwnTokens = task.Tokens ?? task.Relay?.Tokens, NeverSent = task.Delivery == Delivery.NotSent,
         Schedule = task.Scheduled?.Schedule ?? "", Here = task.Here != null, Step = StepOf(task),
         ResumeAt = task.ResumeAt, ResumeRetry = task.IsPostResetRetry ? task.ImmediateLimitRetries : 0,
-        Notes = task.DraftNotes, DispatchAt = task.DispatchAt, CanSend = !_denied && task is { Ended: null, IsDraft: true }
+        Notes = task.DraftNotes, DispatchAt = task.DispatchAt, CountdownLeft = task.DispatchAt == null ? task.Countdown : null, CountdownPaused = task.CountdownBegun || _countdownHold == CountdownHold.Speech, CanSend = !_denied && task is { Ended: null, IsDraft: true }
     };
 
     /// <summary>What a task does now. It is asked often, because nothing tells about each step.</summary>
@@ -177,7 +181,7 @@ public sealed partial class AgentTasks
         { Ended: "no longer followed" } => AgentTaskStage.NoLongerFollowed,
         { Ended: not null, Delivery: Delivery.Unconfirmed } => AgentTaskStage.Unconfirmed,
         { Ended: not null } => AgentTaskStage.Failed,
-        { IsDraft: true, DispatchAt: not null } => AgentTaskStage.PendingDispatch,
+        { IsDraft: true, Countdown: not null } => AgentTaskStage.PendingDispatch,
         { IsDraft: true } => AgentTaskStage.Draft,
         { ResumeAt: not null } => AgentTaskStage.WaitsForReset,
         { After: not null } => AgentTaskStage.WaitsForTask,

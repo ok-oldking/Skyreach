@@ -255,6 +255,7 @@ public sealed partial class OverlayViewModel
     partial void OnFreeMicHearingChanged(bool value)
     {
         HoldPlayback();
+        PauseCountdowns();
         UpdatePet();
     }
 
@@ -342,7 +343,11 @@ public sealed partial class OverlayViewModel
     private void KeepSpeech(string text, byte[]? audio)
     {
         if (audio != null) _ = KeepRecordingAsync(audio);
-        else ComposerText = (ComposerText + " " + text).Trim();
+        else
+        {
+            ComposerText = (ComposerText + " " + text).Trim();
+            _spokenDraft = true;
+        }
     }
 
     /// <summary>Add speech to the draft, after a recording that already waits there.</summary>

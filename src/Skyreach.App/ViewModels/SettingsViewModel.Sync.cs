@@ -55,6 +55,7 @@ public sealed partial class SettingsViewModel
                 ShowSchedules();
             }
             TaskConfirmation = Same(TaskConfirmation, S.TaskConfirmation, TaskConfirmations);
+            TaskCountdownSeconds = S.TaskCountdownSeconds;
             if (_shownModels != SavedModels)
             {
                 _shownModels = SavedModels;

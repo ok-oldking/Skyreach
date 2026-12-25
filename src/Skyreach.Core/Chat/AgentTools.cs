@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using Skyreach.Core.Localization;
 
@@ -14,6 +15,9 @@ public static class TaskConfirmation
         Always => Always,
         _ => Smart
     };
+
+    /// <summary>How long a task counts down before it is sent, in seconds.</summary>
+    public const int DefaultCountdown = 20, ShortestCountdown = 5, LongestCountdown = 300;
 }
 
 /// <summary>Serves the tools listed in <see cref="AgentTools"/>.</summary>
@@ -21,6 +25,8 @@ public interface IAgentTools
 {
     /// <summary>Active confirmation policy for tasks sent to other chats.</summary>
     string ConfirmationMode => TaskConfirmation.Smart;
+    /// <summary>How long a buffered task counts down, from Settings.</summary>
+    int CountdownSeconds => TaskConfirmation.DefaultCountdown;
 
     /// <param name="maySend">False while the chat answers a report, which is text from another agent and not from the user.</param>
     Task<ToolResult> CallAsync(string tool, JsonElement args, bool maySend, CancellationToken token);
@@ -38,7 +44,7 @@ public static class AgentTools
     internal const string Side = "side";
     /// <summary>When a task starts. The agent chooses, and Skyreach never changes one into the other.</summary>
     internal const string Now = "now", Queue = "queue";
-    /// <summary>Whether send_task or steer_task dispatches immediately, holds in a confirmation draft, or uses a 15-second countdown buffer.</summary>
+    /// <summary>Whether send_task or steer_task dispatches immediately, holds in a confirmation draft, or uses a countdown buffer.</summary>
     internal const string DispatchImmediate = "immediate", DispatchConfirm = "confirm", DispatchBuffered = "buffered";
 
     /// <summary>Goes along with every task. A task that only sleeps takes no corrections, and what it leaves in the background outlives it.</summary>
@@ -102,7 +108,7 @@ public static class AgentTools
                     "The user then sees one entry for both. Leave it out for a new request, also when it goes to the same chat or concerns the same subject." },
                 dispatch = new { type = "string", @enum = new[] { DispatchImmediate, DispatchConfirm, DispatchBuffered }, description = "Optional pre-dispatch control following the active confirmation policy: " +
                     "\"immediate\" launches right away, \"confirm\" creates an awaiting-confirmation draft card until the user clicks Send or confirms, " +
-                    "\"buffered\" starts a 15-second countdown draft before auto-launching. Side chats, after follow-ups and continues always bypass drafts." },
+                    "\"buffered\" creates a draft that counts down before auto-launching. The countdown starts when your reply has ended and was read aloud, and pauses while the user speaks. Side chats, after follow-ups and continues always bypass drafts." },
                 notes = new { type = "string", maxLength = NotesLimit, description = "Optional concise bullet points in the user's language (scope, boundaries, key changes) shown on a draft or countdown card before launch." }
             }, ["message", "when", "summary"]),
             [Steer] = ("Add a message to the running turn of a task (when can_steer is true), or amend/launch a pre-dispatch draft (awaiting confirmation or counting down) in place without spawning a sub-agent yet. " +
@@ -112,7 +118,7 @@ public static class AgentTools
                 message = new { type = "string", minLength = 1, maxLength = MessageLimit, description = "For a running task: what changes (do not repeat the task). For a draft: optional updated complete prompt." },
                 summary = new { type = "string", minLength = 1, maxLength = TaskSummaryLimit, description = TaskSummary },
                 notes = new { type = "string", maxLength = NotesLimit, description = "For a draft: optional updated concise user-language bullet points shown on the draft card." },
-                dispatch = new { type = "string", @enum = new[] { DispatchImmediate, DispatchConfirm, DispatchBuffered }, description = "For a draft only: \"immediate\" launches now, \"confirm\" pauses in confirmation draft, \"buffered\" starts/resets the 15-second countdown. Omit to keep the current mode (resets the 15s countdown if buffered)." }
+                dispatch = new { type = "string", @enum = new[] { DispatchImmediate, DispatchConfirm, DispatchBuffered }, description = "For a draft only: \"immediate\" launches now, \"confirm\" pauses in confirmation draft, \"buffered\" starts/resets the countdown. Omit to keep the current mode (resets the countdown if buffered)." }
             }, ["id"]),
             [Status] = ("Read how the tasks you sent and the chats you follow are going, how far each message got (delivery) and what you can do now (can_steer, can_stop, limits). step is its latest action, and no_progress_minutes tells that nothing came from it for so long: it may be stuck or wait. " +
                 "When the user asks, or before you change, stop or add work.", new { }, []),
@@ -122,14 +128,14 @@ public static class AgentTools
     internal static string Instructions => BuildInstructions(TaskConfirmation.Smart);
 
     /// <summary>Builds tool instructions with the user's active task confirmation policy injected dynamically.</summary>
-    internal static string BuildInstructions(string? confirmationMode) =>
-        BaseInstructions.Replace("{CONFIRMATION_POLICY}", ConfirmationPolicy(TaskConfirmation.Normalize(confirmationMode)));
+    internal static string BuildInstructions(string? confirmationMode, int countdown = TaskConfirmation.DefaultCountdown) =>
+        BaseInstructions.Replace("{CONFIRMATION_POLICY}", ConfirmationPolicy(TaskConfirmation.Normalize(confirmationMode)).Replace("{COUNTDOWN}", countdown.ToString(CultureInfo.InvariantCulture)));
 
     private static string ConfirmationPolicy(string mode) => mode switch
     {
         TaskConfirmation.Immediate => """
             Confirmation policy (Always send immediately):
-            The user turned off task confirmation drafts and the 15-second countdown buffer. Send tasks right away with dispatch "immediate" (or omit dispatch) once the target is clear. Do not create confirmation or buffered drafts, except when you still need to clarify an ambiguous project/chat target or confirm irreversible/external actions.
+            The user turned off task confirmation drafts and the countdown buffer. Send tasks right away with dispatch "immediate" (or omit dispatch) once the target is clear. Do not create confirmation or buffered drafts, except when you still need to clarify an ambiguous project/chat target or confirm irreversible/external actions.
             """,
         TaskConfirmation.Always => """
             Confirmation policy (Always confirm):
@@ -140,8 +146,8 @@ public static class AgentTools
             Choose the dispatch mode on send_task by task size and clarity:
             - Immediate (dispatch "immediate"): side chats, simple single-point fixes or read-only lookups, chained after follow-ups, continues, or whenever the user explicitly asks to send immediately.
             - Confirm first (dispatch "confirm"): larger tasks, new features, architectural or UX changes, multi-part requests, or tasks with key ambiguities. Put 3–5 concise user-language bullets in notes (target app/project, scope, boundaries), summarize briefly, and ask at most 1–2 focused clarifying questions before launching. The user can click Send on the draft card directly, reply to refine it, or cancel it.
-            - 15-second buffer (dispatch "buffered"): clear medium-sized non-trivial tasks with no open design questions, giving voice users a 15-second window to add an afterthought before the sub-agent spawns. Include brief notes when helpful.
-            When the user adds a refinement or afterthought while a draft is awaiting confirmation or counting down, update it in place with steer_task (which resets the 15-second countdown on buffered drafts without spawning or interrupting a sub-agent). When the user says to go ahead and send a draft, call steer_task with its id and dispatch "immediate". Use stop_task to cancel a draft.
+            - {COUNTDOWN}-second buffer (dispatch "buffered"): clear medium-sized non-trivial tasks with no open design questions, giving voice users {COUNTDOWN} seconds to add an afterthought before the sub-agent spawns. The countdown starts when your reply has ended and was read aloud. It pauses while the user speaks and until you have handled what they said, so do not hurry them. Include brief notes when helpful.
+            When the user adds a refinement or afterthought while a draft is awaiting confirmation or counting down, update it in place with steer_task (which resets the countdown on buffered drafts without spawning or interrupting a sub-agent). When the user says to go ahead and send a draft, call steer_task with its id and dispatch "immediate". Use stop_task to cancel a draft.
             """
     };
 

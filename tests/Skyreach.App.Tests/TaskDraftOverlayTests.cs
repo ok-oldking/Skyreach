@@ -38,7 +38,18 @@ public partial class CompanionOverlayTests
             var box = window.FindControl<ComboBox>("TaskConfirmationBox");
             Assert.NotNull(box);
             Assert.Equal("smart", settingsVm.TaskConfirmation?.Value);
-            Assert.Contains("15 seconds", settingsVm.TaskConfirmationHelp);
+            Assert.Contains("20 seconds", settingsVm.TaskConfirmationHelp);
+
+            // The length of the countdown stands beside it, and the chat can change it too
+            var length = window.FindControl<NumericUpDown>("TaskCountdownBox")!;
+            Assert.Equal((20m, 20), (length.Value, host.Agents.CountdownSeconds));
+            Assert.Equal("applied", (await Set(vm, "task_countdown_seconds", 30)).GetProperty("status").GetString());
+            await Until(() => length.Value == 30);
+            Assert.Equal((30, 30), (host.Settings.TaskCountdownSeconds, host.Agents.CountdownSeconds));
+            Assert.Contains("30 seconds", settingsVm.TaskConfirmationHelp);
+            length.Value = 25;
+            Assert.Equal((25, 25), (host.Settings.TaskCountdownSeconds, host.Agents.CountdownSeconds));
+            Assert.True(settingsVm.HasTaskCountdown);
 
             // Change via MCP tool -> updates config, AgentTasks, and open SettingsViewModel
             Assert.Equal("applied", (await Set(vm, "task_confirmation", "always")).GetProperty("status").GetString());
@@ -46,6 +57,7 @@ public partial class CompanionOverlayTests
             Assert.Equal(TaskConfirmation.Always, host.Agents.ConfirmationMode);
             await Until(() => settingsVm.TaskConfirmation?.Value == "always");
             Assert.Contains("pauses on a confirmation card", settingsVm.TaskConfirmationHelp);
+            Assert.False(settingsVm.HasTaskCountdown);
 
             // Change via Settings UI -> persists and updates AgentTasks
             settingsVm.TaskConfirmation = settingsVm.TaskConfirmations.Single(c => c.Value == "immediate");
@@ -146,6 +158,23 @@ public partial class CompanionOverlayTests
                 Assert.Equal("Sending in 9s", vm.ActiveTasks[1].Stage);
                 vm.ShowTaskList([draft, pending, ended], now.AddSeconds(15));
                 Assert.Equal("Sending now", vm.ActiveTasks[1].Stage);
+
+                // A held countdown says why, and both buttons stay
+                var paused = pending with { DispatchAt = null, CountdownLeft = TimeSpan.FromSeconds(7.2), CountdownPaused = true };
+                var waiting = paused with { CountdownLeft = TimeSpan.FromSeconds(20), CountdownPaused = false };
+                vm.ShowTaskList([draft, waiting, ended], now);
+                Assert.Equal("20s countdown starts after the reply", vm.ActiveTasks[1].Stage);
+                vm.ShowTaskList([draft, paused, ended], now.AddMinutes(5));
+                Assert.Equal(("Paused · 8s left", "Send now", "Cancel", true, true), (pendingItem.Stage, pendingItem.SendLabel, pendingItem.StopLabel, pendingItem.CanSend, pendingItem.CanStop));
+                await InChinese(async () =>
+                {
+                    await Task.CompletedTask;
+                    vm.ShowTaskList([draft, paused, ended], now);
+                    Assert.Equal("已暂停 · 剩 8 秒", vm.ActiveTasks[1].Stage);
+                    vm.ShowTaskList([draft, waiting, ended], now);
+                    Assert.Equal("回复结束后倒计时 20 秒", vm.ActiveTasks[1].Stage);
+                });
+                vm.ShowTaskList([draft, pending, ended], now.AddSeconds(15));
 
                 // Opening details on a draft auto-expands the prompt request
                 vm.ReadTask = _ => new("Full prompt for settings refactor", "", false, false);
@@ -250,6 +279,7 @@ public partial class CompanionOverlayTests
         public string App => "claude";
         public string Name => "Claude Code";
         public int Starts;
+        public string Project => project;
         public Task<List<OtherChat>> ChatsAsync(CancellationToken token) => Task.FromResult<List<OtherChat>>([new("claude", "c1", "Chat", project, DateTime.UtcNow)]);
         public Task<IReadOnlyList<ChatMessage>> HistoryAsync(OtherChat chat, CancellationToken token) => Task.FromResult<IReadOnlyList<ChatMessage>>([]);
         public Task<ChatRest?> RestAsync(OtherChat chat, CancellationToken token) => Task.FromResult<ChatRest?>(null);

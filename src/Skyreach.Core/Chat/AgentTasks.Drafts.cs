@@ -2,11 +2,74 @@ using Skyreach.Core.Diagnostics;
 
 namespace Skyreach.Core.Chat;
 
-/// <summary>Pre-dispatch confirmation drafts and 15-second countdown buffers before launching sub-agents.</summary>
+/// <summary>Why no countdown runs now.</summary>
+public enum CountdownHold
+{
+    None,
+    /// <summary>The chat still answers, or its answer is read aloud.</summary>
+    Reply,
+    /// <summary>The user speaks, or what they said is not with the chat yet.</summary>
+    Speech
+}
+
+/// <summary>Pre-dispatch confirmation drafts and countdown buffers before launching sub-agents.</summary>
 public sealed partial class AgentTasks
 {
-    /// <summary>Default countdown window for clear medium-sized tasks in Smart mode.</summary>
-    internal static TimeSpan DispatchBuffer = TimeSpan.FromSeconds(15);
+    /// <summary>What the agent has to know about the countdown to tell the user the truth.</summary>
+    private const string CountdownRule = "The countdown starts when your reply has ended and was read aloud, and it pauses while the user speaks. ";
+    /// <summary>What a countdown has at least when it goes on, so that nothing is sent right after the user has spoken.</summary>
+    internal static readonly TimeSpan LeastLeft = TimeSpan.FromSeconds(5);
+
+    private volatile int _countdownSeconds = TaskConfirmation.DefaultCountdown;
+    /// <summary>The length of a countdown, from Settings. One that has begun keeps its own.</summary>
+    public int CountdownSeconds
+    {
+        get => _countdownSeconds;
+        set => _countdownSeconds = Math.Clamp(value, TaskConfirmation.ShortestCountdown, TaskConfirmation.LongestCountdown);
+    }
+
+    // Guarded by _gate, like the countdowns, so that nothing is sent between the first word and the pause.
+    private CountdownHold _countdownHold;
+
+    /// <summary>Hold every countdown, or let them go on. The caller says it again at each check, so that no single missed event can leave them held.</summary>
+    public void HoldCountdowns(CountdownHold hold)
+    {
+        var affected = false;
+        lock (_gate)
+        {
+            if (_countdownHold == hold) return;
+            _countdownHold = hold;
+            var now = UtcNow;
+            foreach (var task in _tasks.Where(t => t is { Ended: null, IsDraft: true, Countdown: not null }))
+            {
+                affected = true;
+                if (hold == CountdownHold.None)
+                {
+                    if (task.CountdownBegun && task.Countdown < LeastLeft) task.Countdown = LeastLeft;
+                    RunCountdown(task, now);
+                }
+                else if (task.DispatchAt is { } at)
+                {
+                    task.Countdown = at > now ? at - now : TimeSpan.Zero;
+                    task.DispatchAt = null;
+                }
+            }
+        }
+        if (!affected) return;
+        Log.Info(hold == CountdownHold.None ? "Task countdowns run" : $"Task countdowns held ({hold})");
+        Changed?.Invoke();
+    }
+
+    /// <summary>Set the full length. It runs at once unless countdowns are held. Called under the gate.</summary>
+    private void SetCountdown(AgentTask task)
+    {
+        (task.Countdown, task.DispatchAt, task.CountdownBegun) = (TimeSpan.FromSeconds(CountdownSeconds), null, false);
+        if (_countdownHold == CountdownHold.None) RunCountdown(task, UtcNow);
+    }
+
+    private static void RunCountdown(AgentTask task, DateTime now) => (task.DispatchAt, task.CountdownBegun) = (now + task.Countdown, true);
+
+    private static void EndCountdown(AgentTask task) => (task.Countdown, task.DispatchAt, task.CountdownBegun) = (null, null, false);
 
     private volatile string _confirmationMode = TaskConfirmation.Smart;
 
@@ -28,10 +91,10 @@ public sealed partial class AgentTasks
         };
     }
 
-    /// <summary>True when at least one task is currently counting down to automatic dispatch.</summary>
+    /// <summary>True when at least one task counts down to automatic dispatch, also while that is held.</summary>
     public bool HasPendingDispatch
     {
-        get { lock (_gate) return _tasks.Any(t => t is { Ended: null, IsDraft: true, DispatchAt: not null }); }
+        get { lock (_gate) return _tasks.Any(t => t is { Ended: null, IsDraft: true, Countdown: not null }); }
     }
 
     /// <summary>
@@ -47,7 +110,7 @@ public sealed partial class AgentTasks
             task = _tasks.FirstOrDefault(t => t.Id == id && t is { Ended: null, IsDraft: true });
             if (task == null) return Task.FromResult(false);
             task.IsDraft = false;
-            task.DispatchAt = null;
+            EndCountdown(task);
             task.Delivery = Delivery.Sending;
             task.StartedAt = UtcNow;
         }
@@ -60,7 +123,7 @@ public sealed partial class AgentTasks
     }
 
     /// <summary>
-    /// Checks buffered drafts whose 15-second countdown has reached 0 and launches them automatically in C#.
+    /// Checks buffered drafts whose countdown has reached 0 and launches them automatically in C#.
     /// Pure C# — never invokes the main chat model.
     /// </summary>
     public void CheckPendingDispatches()
@@ -71,15 +134,16 @@ public sealed partial class AgentTasks
         {
             if (_closing) return;
             var nowUtc = UtcNow;
-            var pending = _tasks.Where(t => t is { Ended: null, IsDraft: true, DispatchAt: not null }).ToList();
+            var pending = _tasks.Where(t => t is { Ended: null, IsDraft: true, Countdown: not null }).ToList();
             if (pending.Count == 0) return;
 
             if (_denied)
             {
                 foreach (var task in pending)
                 {
-                    (task.IsDraft, task.DispatchAt, task.Problem, task.Delivery, task.EndedAt, task.Reported) =
-                        (false, null, NotAllowed, Delivery.NotSent, nowUtc, false);
+                    EndCountdown(task);
+                    (task.IsDraft, task.Problem, task.Delivery, task.EndedAt, task.Reported) =
+                        (false, NotAllowed, Delivery.NotSent, nowUtc, false);
                     task.Ended = "failed";
                     SettleFollowUps(task);
                     dropped.Add(task);
@@ -88,13 +152,12 @@ public sealed partial class AgentTasks
             else
             {
                 var running = _tasks.Count(t => t is { Ended: null, Followed: false, ResumeAt: null, IsDraft: false });
-                foreach (var task in pending.OrderBy(t => t.DispatchAt))
+                foreach (var task in pending.Where(t => t.DispatchAt <= nowUtc).OrderBy(t => t.DispatchAt))
                 {
-                    if (nowUtc < task.DispatchAt!.Value) continue;
                     if (running >= MostRunning) break;
                     running++;
                     task.IsDraft = false;
-                    task.DispatchAt = null;
+                    EndCountdown(task);
                     task.Delivery = Delivery.Sending;
                     task.StartedAt = nowUtc;
                     toStart.Add(task);
@@ -124,8 +187,9 @@ public sealed partial class AgentTasks
         lock (_gate)
         {
             if (task is not { IsDraft: true, Ended: null }) return false;
-            (task.IsDraft, task.DispatchAt, task.Problem, task.Delivery, task.EndedAt, task.Reported, task.Dismissed) =
-                (false, null, "Stopped", Delivery.NotSent, UtcNow, true, true);
+            EndCountdown(task);
+            (task.IsDraft, task.Problem, task.Delivery, task.EndedAt, task.Reported, task.Dismissed) =
+                (false, "Stopped", Delivery.NotSent, UtcNow, true, true);
             task.Ended = "stopped";
             SettleFollowUps(task);
         }
@@ -167,7 +231,7 @@ public sealed partial class AgentTasks
             {
                 if (_denied) return new(NotAllowed, true);
                 task.IsDraft = false;
-                task.DispatchAt = null;
+                EndCountdown(task);
                 task.Delivery = Delivery.Sending;
                 task.StartedAt = UtcNow;
                 task.Answering = true;
@@ -175,18 +239,19 @@ public sealed partial class AgentTasks
             }
             else if (dispatch == AgentTools.DispatchConfirm)
             {
-                task.DispatchAt = null;
+                EndCountdown(task);
             }
             else if (dispatch == AgentTools.DispatchBuffered)
             {
-                task.DispatchAt = _confirmationMode == TaskConfirmation.Always ? null : UtcNow + DispatchBuffer;
+                if (_confirmationMode == TaskConfirmation.Always) EndCountdown(task);
+                else SetCountdown(task);
             }
-            else if (task.DispatchAt != null)
+            else if (task.Countdown != null)
             {
-                // Amending a buffered draft resets the 15-second countdown without spawning a sub-agent.
-                task.DispatchAt = UtcNow + DispatchBuffer;
+                // Amending a buffered draft resets the countdown without spawning a sub-agent.
+                SetCountdown(task);
             }
-            buffered = task.DispatchAt != null;
+            buffered = task.Countdown != null;
         }
 
         Save();
@@ -202,8 +267,7 @@ public sealed partial class AgentTasks
         Log.Info($"Draft task {task.Id} updated in place buffered={buffered}");
         if (buffered)
         {
-            var seconds = Math.Max(1, (int)Math.Ceiling(DispatchBuffer.TotalSeconds));
-            return new($"Updated pending draft {task.Id}. Countdown reset to {seconds}s. Skyreach will launch it automatically unless cancelled or updated again.\n" + Details(task));
+            return new($"Updated pending draft {task.Id}. Countdown reset to {CountdownSeconds}s. {CountdownRule}Skyreach will launch it automatically unless cancelled or updated again.\n" + Details(task));
         }
         return new($"Updated draft {task.Id}. It is awaiting the user's confirmation. They can click Send on the task card or confirm in chat.\n" + Details(task));
     }

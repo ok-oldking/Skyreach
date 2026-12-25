@@ -517,6 +517,9 @@ unless you name another folder.
   app keeps the model set there, and the result says so. A chat that Skyreach ran with another model stays on it afterwards.
 - Codex reads the titles and recent messages of your other chats for this, also those of Claude Code. A result from another chat can never send a
   further task by itself.
+- **Confirming tasks.** **Settings → Other chats → Confirm tasks before sending** decides whether a task waits for you. With **Smart**, simple tasks start at once, larger ones wait for
+  your confirmation, and medium ones count down for 20 seconds, which you can change there or by voice. The countdown starts when the reply has been read
+  aloud. It pauses while you speak and until your message has been handled, so you can still change or cancel the task. **Send now** and **Cancel** always work.
 - Quitting Skyreach ends the tasks it runs itself, and it warns you first. Tasks in a chat that is open in another app go on, and Skyreach
   reports them after the next start.
 

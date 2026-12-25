@@ -53,6 +53,8 @@ public sealed partial class TaskItem(string id) : ObservableObject
     [ObservableProperty] private bool _isDraft;
     /// <summary>Counting down before auto-launching unless cancelled or amended.</summary>
     [ObservableProperty] private bool _isPendingDispatch;
+    /// <summary>The countdown does not run now, because the user speaks or the reply is not over.</summary>
+    [ObservableProperty] private bool _isCountdownHeld;
     /// <summary>User can click Send / Send now to dispatch directly in C#.</summary>
     [ObservableProperty] private bool _canSend;
     [ObservableProperty] private string _sendLabel = "";
@@ -109,6 +111,7 @@ public sealed partial class OverlayViewModel
 
     private void TickTasks()
     {
+        UpdateCountdownHold(DateTime.UtcNow);
         _host.Agents.CheckPendingDispatches();
         if (Tasks.Count > 0 && (HasPendingDispatch || ++_taskTicks % TaskRefreshSeconds == 0)) RefreshTasks();
         // What a task writes raises no event, so that a fast one does not keep the overlay busy.
@@ -202,6 +205,8 @@ public sealed partial class OverlayViewModel
         var state = task.Stage switch
         {
             AgentTaskStage.Draft => T("Awaiting confirmation"),
+            AgentTaskStage.PendingDispatch when task.CountdownLeft is { } left =>
+                T(task.CountdownPaused ? "Paused · {0}s left" : "{0}s countdown starts after the reply", Math.Max(1, (int)Math.Ceiling(left.TotalSeconds))),
             AgentTaskStage.PendingDispatch => task.DispatchAt is { } sendAt && sendAt > now
                 ? T("Sending in {0}s", Math.Max(1, (int)Math.Ceiling((sendAt - now).TotalSeconds)))
                 : T("Sending now"),
@@ -263,6 +268,7 @@ public sealed partial class OverlayViewModel
         item.IsWaitingForReset = task.Stage == AgentTaskStage.WaitsForReset;
         item.IsDraft = task.Stage == AgentTaskStage.Draft;
         item.IsPendingDispatch = task.Stage == AgentTaskStage.PendingDispatch;
+        item.IsCountdownHeld = task.CountdownLeft != null;
         item.CanSend = task.CanSend;
         item.SendLabel = task.Stage == AgentTaskStage.PendingDispatch ? T("Send now") : T("Send");
         item.IsRunning = task.Ended == null && !item.NeedsUser && task.Stage is not (AgentTaskStage.Draft or AgentTaskStage.PendingDispatch or AgentTaskStage.WaitsForTask or AgentTaskStage.WaitsForReset or AgentTaskStage.Queued);

@@ -242,6 +242,7 @@ public sealed class AppHost : IAsyncDisposable
         _undelivered = false;
         Agents.ChatApp = _provider.App;
         Agents.ConfirmationMode = Settings.TaskConfirmation;
+        Agents.CountdownSeconds = Settings.TaskCountdownSeconds;
         if (Chat is IToolChat tools)
         {
             tools.Desktop = Settings.PcControl ? Platform.Control : null;

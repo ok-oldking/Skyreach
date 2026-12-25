@@ -447,11 +447,19 @@
                 <StackPanel Spacing="4">
                   <TextBlock Classes="cardTitle" Text="{l:Tr 'Confirm tasks before sending'}" />
                   <TextBlock Classes="caption" TextWrapping="Wrap"
-                             Text="{l:Tr 'Choose whether tasks for other projects pause for your confirmation or a 15-second countdown before starting. Side chats and follow-up tasks start right away. Applies to your next message.'}" />
+                             Text="{l:Tr 'Choose whether tasks for other projects pause for your confirmation or a short countdown before starting. Side chats and follow-up tasks start right away. Applies to your next message.'}" />
                 </StackPanel>
                 <ComboBox x:Name="TaskConfirmationBox" HorizontalAlignment="Stretch" ItemsSource="{Binding TaskConfirmations}" SelectedItem="{Binding TaskConfirmation}"
                           AutomationProperties.Name="{l:Tr 'Confirm tasks before sending'}" />
                 <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding TaskConfirmationHelp}" />
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" IsVisible="{Binding HasTaskCountdown}">
+                  <StackPanel Spacing="4" VerticalAlignment="Center">
+                    <TextBlock Classes="label" Text="{l:Tr 'Countdown for medium tasks (seconds)'}" />
+                    <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'It starts when the reply has been read aloud, and pauses while you speak.'}" />
+                  </StackPanel>
+                  <NumericUpDown x:Name="TaskCountdownBox" AutomationProperties.Name="{l:Tr 'Countdown for medium tasks (seconds)'}" Grid.Column="1" Width="140" VerticalAlignment="Center"
+                                 Minimum="5" Maximum="300" Increment="5" FormatString="0" Value="{Binding TaskCountdownSeconds}" />
+                </Grid>
               </StackPanel>
             </Border>
             <Border x:Name="SchedulesCard" Classes="card">

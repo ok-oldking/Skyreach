@@ -98,12 +98,15 @@ public sealed partial class SettingsViewModel : ObservableObject
     public IReadOnlyList<Choice> PetIdleModes { get; } =
         [new("always", T("Always animate")), new("timed", T("Animate for a while, then rest")), new("never", T("Stay still"))];
     [ObservableProperty] private IReadOnlyList<Choice> _taskConfirmations = [];
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(TaskConfirmationHelp))] private Choice? _taskConfirmation;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(TaskConfirmationHelp), nameof(HasTaskCountdown))] private Choice? _taskConfirmation;
+    /// <summary>Only the smart choice sends anything after a countdown.</summary>
+    public bool HasTaskCountdown => TaskConfirmation?.Value == Core.Chat.TaskConfirmation.Smart;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(TaskConfirmationHelp))] private int _taskCountdownSeconds = Core.Chat.TaskConfirmation.DefaultCountdown;
     public string TaskConfirmationHelp => (TaskConfirmation?.Value ?? S.TaskConfirmation) switch
     {
         Core.Chat.TaskConfirmation.Immediate => T("All tasks are dispatched right away without a confirmation card or countdown."),
         Core.Chat.TaskConfirmation.Always => T("Every project task pauses on a confirmation card until you click Send or confirm in chat."),
-        _ => T("Simple fixes and lookups start immediately; medium tasks wait 15 seconds; larger or ambiguous tasks wait for your confirmation.")
+        _ => T("Simple fixes and lookups start immediately; medium tasks wait {0} seconds; larger or ambiguous tasks wait for your confirmation.", TaskCountdownSeconds)
     };
 
     public ObservableCollection<PetChoice> Pets { get; } = [];
@@ -239,6 +242,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         SelectedPet = Pets.FirstOrDefault(p => SameFolder(p.Pet.Directory, PetFolder)) ?? Pets.FirstOrDefault();
         PetIdleMode = PetIdleModes.FirstOrDefault(m => m.Value == S.PetIdleMode) ?? PetIdleModes[0];
         PetIdleSeconds = S.PetIdleSeconds;
+        TaskCountdownSeconds = S.TaskCountdownSeconds;
         LoadUpdates();
         (_shownReader, _shownInput, _shownModels, _shownAudioCpp) = (_host.PlayingBackend, S.SttBackend, SavedModels, SavedAudioCpp);
         _host.Store.Changed += OnStoreChanged;
@@ -472,6 +476,13 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         if (_loading || value is null) return;
         Save(s => s.TaskConfirmation = value.Value);
+        _host.RefreshChatSettings();
+    }
+
+    partial void OnTaskCountdownSecondsChanged(int value)
+    {
+        if (_loading) return;
+        Save(s => s.TaskCountdownSeconds = value);
         _host.RefreshChatSettings();
     }
 

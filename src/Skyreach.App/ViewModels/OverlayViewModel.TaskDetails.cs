@@ -109,6 +109,7 @@ public sealed partial class OverlayViewModel
         TaskTextLabel = content switch
         {
             { Text.Length: 0, Ended: false } when task.IsDraft => T("Awaiting your confirmation. Click Send in the task list to launch."),
+            { Text.Length: 0, Ended: false } when task.IsCountdownHeld => T("The countdown is held while you speak, and until the reply has ended and was read aloud. Click Send now or Cancel in the task list."),
             { Text.Length: 0, Ended: false } when task.IsPendingDispatch => T("Counting down before launch. Click Send now or Cancel in the task list."),
             { Text.Length: 0, Ended: false } when task.CanRun => T("It has not started. Run it now, or skip it, in the task list."),
             { Text.Length: 0, Ended: false } when task.IsWaitingForReset => T("Waiting for the usage limit to reset. It will resume automatically."),
