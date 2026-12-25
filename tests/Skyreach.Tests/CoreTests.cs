@@ -101,19 +101,42 @@ public class SettingsTests : IDisposable
         Assert.Equal(("Right Alt", "Right Ctrl", true), (reset.HotkeyTalk, reset.HotkeyFreeMic, reset.AutoHide));
     }
 
+    [Theory]
+    [InlineData("\"bottom_right\"", true)]
+    [InlineData("\"bottom_left\"", false)]
+    [InlineData("7", false)]
+    public void TheOldSettingForTheSideOfThePetIsReadOnce(string value, bool right)
+    {
+        var folder = Directory.CreateTempSubdirectory("skyreach-side-").FullName;
+        var path = Path.Combine(folder, "config.json");
+        try
+        {
+            File.WriteAllText(path, $$"""{"pet_position":{{value}},"window_geometry":[1,2,3,4],"language":"zh"}""");
+            var store = new SettingsStore(path);
+            Assert.Equal((right, "zh"), (store.Settings.PetWasOnRight, store.Settings.Language));
+            // Other changes can come before the overlay has used it.
+            store.Update(s => s.WindowGeometry = [5, 6, 7, 8]);
+            Assert.Equal(right, store.Settings.PetWasOnRight);
+            store.SaveNow();
+            Assert.DoesNotContain("pet_position", File.ReadAllText(path));
+            Assert.DoesNotContain("pet_was", File.ReadAllText(path));
+            Assert.False(new SettingsStore(path).Settings.PetWasOnRight);
+        }
+        finally { Directory.Delete(folder, recursive: true); }
+    }
+
     [Fact]
     public void ReplacesOutOfRangeValues()
     {
         var settings = new AppSettings
         {
-            Language = "fr", PetIdleMode = "sometimes", PetPosition = "top",
+            Language = "fr", PetIdleMode = "sometimes",
             WindowGeometry = [1, 2, 3], AudiocppSeed = -5,
         };
         settings.Normalize();
         var defaults = new AppSettings();
         Assert.Equal(defaults.Language, settings.Language);
         Assert.Equal(defaults.PetIdleMode, settings.PetIdleMode);
-        Assert.Equal("bottom_left", settings.PetPosition);
         Assert.Empty(settings.WindowGeometry);
         Assert.Equal(-1, settings.AudiocppSeed);
     }

@@ -148,12 +148,23 @@ public static class Snapshots
         await Settle();
         save("off-buttons");
         // The pet on the other side.
-        vm.PreviewPetOnRight = true;
+        overlay.ShowSide(right: true, top: false);
         await Settle();
         save("pet-right-full-narrow");
         overlay.Width = width;
         await Settle();
         save("pet-right-full");
+        // Near the top of the screen the views open downwards.
+        overlay.ShowSide(right: true, top: true);
+        await Settle();
+        save("pet-top-right-full");
+        overlay.ShowSide(right: false, top: true);
+        await Settle();
+        save("pet-top-full");
+        vm.IsExpanded = false;
+        await Settle();
+        save("pet-top");
+        overlay.ShowSide(right: true, top: false);
         (vm.FreeMicOn, vm.FreeMicStatus, vm.IsExpanded) = (true, Localizer.T("Free mic · listening"), false);
         await Settle();
         save("pet-right");
@@ -163,7 +174,7 @@ public static class Snapshots
         (vm.Prompt, vm.ReplyText, vm.ReplyHtml, vm.Status) = ("", "", "", vm.ConnectionStatus);
         await Settle();
         save("pill-right");
-        vm.PreviewPetOnRight = false;
+        overlay.ShowSide(right: false, top: false);
         await Settle();
         save("pill");
         (vm.FreeMicStatus, vm.FreeMicHearing) = (Localizer.T("Free mic · hearing you…"), true);
@@ -175,7 +186,7 @@ public static class Snapshots
         vm.FreeMicWaiting = false;
         vm.History.Clear();
         (vm.Prompt, vm.ReplyText, vm.ReplyHtml, vm.Status) = shown;
-        (vm.FreeMicOn, vm.IsExpanded, vm.PreviewPetOnRight) = (false, true, null);
+        (vm.FreeMicOn, vm.IsExpanded) = (false, true);
         (vm.AutoScreenshots, vm.ReadAloud, overlay.Width) = (screenshots, reading, width);
         await Settle();
     }

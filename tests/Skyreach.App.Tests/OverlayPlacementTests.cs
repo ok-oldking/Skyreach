@@ -5,6 +5,7 @@ using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Skyreach.App.Services;
 using Skyreach.App.ViewModels;
 using Skyreach.App.Views;
@@ -14,7 +15,7 @@ using Skyreach.Platform.Windows;
 
 namespace Skyreach.App.Tests;
 
-/// <summary>Where the overlay is on the screen, on both sides of the pet, and that it comes back when something hides it.</summary>
+/// <summary>Where the overlay is on the screen, on every side of the pet, and that it comes back when something hides it.</summary>
 public partial class CompanionOverlayTests
 {
     /// <summary>The real desktop, except for what it says about the overlay.</summary>
@@ -57,14 +58,25 @@ public partial class CompanionOverlayTests
         public async Task Point((int, int) at) { Cursor = at; await Look(); }
         public async Task Leave()
         {
-            await Point((Screen.Width / 2, 5));
+            // A view that was asked for stays until the mouse has been on it.
+            if (vm.IsExpanded) await Point((Rect.Center.X, Rect.Center.Y));
+            // Far from the view, wherever that is.
+            await Point((Screen.Width / 2, PetAt.Y < Screen.Height / 2 ? Screen.Height - 5 : 5));
             for (var i = 0; i < 100 && vm.IsContentVisible; i++) { await Task.Delay(20); window.UpdateView(); }
             await Drawn();
             Assert.False(vm.IsContentVisible);
         }
+        /// <summary>Drag the pet there, by its middle.</summary>
+        public async Task Put(int x, int y)
+        {
+            await Drag(Pet, new Point(46, 50), (Screen.Width / 2, Screen.Height / 2), (x, y));
+            await Leave();
+        }
         /// <summary>Press on a control, move the mouse on the screen in steps, and let go.</summary>
         public async Task Drag(Control grip, Point on, params (int X, int Y)[] to)
         {
+            // A click goes to what was drawn last, and the pet has another place in the window with another view.
+            await Until(() => window.InputHitTest(grip.TranslatePoint(on, window)!.Value) is Visual hit && (hit == grip || grip.IsVisualAncestorOf(hit)));
             var start = grip.PointToScreen(on);
             Cursor = (start.X, start.Y);
             window.MouseDown(grip.TranslatePoint(on, window)!.Value, MouseButton.Left);
@@ -80,13 +92,15 @@ public partial class CompanionOverlayTests
         }
     }
 
-    private Task OnStage(Func<Stage, Task> test, bool right = false, List<int>? geometry = null)
+    /// <param name="right">The pet is on the right half of the screen.</param>
+    /// <param name="top">It is near the top.</param>
+    private Task OnStage(Func<Stage, Task> test, bool right = false, List<int>? geometry = null, bool top = false, bool wasOnRight = false)
     {
         var desktop = (FakeDesktop)DispatchProxy.Create<IDesktopIntegration, FakeDesktop>();
         return Run(async (host, vm, _) =>
         {
             AddTheme();
-            host.Settings.PetPosition = right ? "bottom_right" : "bottom_left";
+            host.Settings.PetWasOnRight = wasOnRight;
             if (geometry != null) host.Settings.WindowGeometry = geometry;
             var window = new OverlayWindow(host, vm) { CheckEvery = TimeSpan.Zero };
             var stage = new Stage(host, vm, window, desktop);
@@ -97,6 +111,7 @@ public partial class CompanionOverlayTests
                 vm.IsConnected = true;
                 await Drawn();
                 await stage.Leave();
+                if (geometry == null && (right || top)) await stage.Put(stage.Screen.Width * (right ? 3 : 1) / 4, top ? 80 : stage.Screen.Height - 100);
                 await test(stage);
             }
             finally { vm.ComposerText = ""; window.Close(); }
@@ -104,13 +119,15 @@ public partial class CompanionOverlayTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public Task ThePetStaysWhileTheViewsOpenBesideIt(bool right) => OnStage(async s =>
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public Task ThePetStaysWhileTheViewsOpenBesideIt(bool right, bool top) => OnStage(async s =>
     {
         var pet = s.PetAt;
-        // The pet is alone, in a window hardly larger than it.
-        Assert.Equal(100, s.Window.Bounds.Width);
+        // The pet is alone, in a window that is hardly larger.
+        Assert.Equal(92, s.Window.Bounds.Width);
         s.IsOnScreen();
         await s.Point((pet.X + 40, pet.Y + 50));
         Assert.True(s.Vm.IsSmallView);
@@ -126,11 +143,28 @@ public partial class CompanionOverlayTests
         Assert.Equal(pet, s.PetAt);
         Assert.Equal(right, PanelLeft() < pet.X);
         s.IsOnScreen();
-        // More text makes it taller, and the pet stays.
+        // More text makes it taller, away from the pet, and the pet stays.
+        var before = s.Rect;
+        s.Vm.Prompt = "Question";
         s.Vm.ReplyText = string.Join("\n\n", Enumerable.Range(1, 60).Select(i => $"Line {i}"));
         await Drawn();
         Assert.Equal(pet, s.PetAt);
+        Assert.True(s.Rect.Height > before.Height + 50);
+        Assert.Equal(top ? before.Y : before.Bottom, top ? s.Rect.Y : s.Rect.Bottom);
+        Assert.Equal(top, s.Rect.Bottom > pet.Y + 200);
         s.IsOnScreen();
+
+        // The edge away from the pet sets the height.
+        var grip = s.Window.FindControl<Border>("TopGrip")!;
+        var from = grip.TranslatePoint(new Point(40, 4), s.Window)!.Value;
+        Assert.InRange(from.Y, top ? s.Window.Bounds.Height - 30 : 0, top ? s.Window.Bounds.Height : 30);
+        var height = s.Window.FindControl<Panel>("Conversation")!.Bounds.Height;
+        s.Window.MouseDown(from, MouseButton.Left);
+        s.Window.MouseMove(new Point(from.X, from.Y + (top ? -40 : 40)));
+        Assert.Equal(height - 40, s.Vm.ReplyHeight, 1.0);
+        s.Window.MouseUp(new Point(from.X, from.Y + (top ? -40 : 40)), MouseButton.Left);
+        await Drawn();
+        Assert.Equal(pet, s.PetAt);
         await s.Leave();
         Assert.Equal(pet, s.PetAt);
 
@@ -138,15 +172,15 @@ public partial class CompanionOverlayTests
         await s.Drag(s.Pet, new Point(40, 50));
         Assert.True(s.Vm.IsExpanded);
         Assert.Equal(pet, s.PetAt);
-    }, right);
+    }, right, top: top);
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public Task ThePetCannotLeaveTheScreenAndTheViewsFitBesideEveryPlace(bool right) => OnStage(async s =>
+    [Fact]
+    public Task ThePetCanBeAnywhereAndNoViewMovesIt() => OnStage(async s =>
     {
         var screen = s.Screen;
-        foreach (var (x, y) in new[] { (-400, -400), (screen.Right + 400, -400), (screen.Right + 400, screen.Bottom + 400), (-400, screen.Bottom + 400), (screen.Width / 2, screen.Height / 2) })
+        s.Vm.Prompt = "Question";
+        s.Vm.ReplyText = string.Join("\n\n", Enumerable.Range(1, 60).Select(i => $"Line {i}"));
+        foreach (var (x, y) in new[] { (-400, -400), (screen.Right + 400, -400), (screen.Right + 400, screen.Bottom + 400), (-400, screen.Bottom + 400), (screen.Width / 2 + 60, -400), (-400, screen.Height / 3), (screen.Width / 3, screen.Bottom - 80) })
         {
             // Hovering shows the small view, and the pet is dragged out of it.
             var at = s.PetAt;
@@ -156,26 +190,64 @@ public partial class CompanionOverlayTests
             s.IsOnScreen();
             var home = s.PetAt;
             // It gets all the way to the edges.
-            if (x < 0) Assert.InRange(s.Rect.X, 0, 0);
-            if (x > screen.Right) Assert.Equal(screen.Right, s.Rect.Right);
+            if (x < 0) Assert.Equal((0, 0), (s.Rect.X, home.X));
+            if (x > screen.Right) Assert.Equal((screen.Right, screen.Right - 92), (s.Rect.Right, home.X));
             if (y < 0) Assert.Equal(0, s.Rect.Y);
             if (y > screen.Bottom) Assert.Equal(screen.Bottom, s.Rect.Bottom);
 
-            // In a corner the views have to move the pet. They stay open while the mouse is where it was, and it goes back there.
             await s.Point((home.X + 40, home.Y + 50));
             Assert.True(s.Vm.IsSmallView);
             s.IsOnScreen();
-            for (var i = 0; i < 5; i++) await s.Look();
-            Assert.True(s.Vm.IsSmallView);
+            Assert.Equal(home, s.PetAt);
             s.Window.ShowFull();
             await Drawn();
             Assert.True(s.Vm.IsExpanded);
             s.IsOnScreen();
-            await s.Point((s.Rect.Center.X, s.Rect.Center.Y));
+            Assert.Equal(home, s.PetAt);
+            Assert.Equal(home.X + 46 > screen.Width / 2, s.Panel.PointToScreen(default).X < home.X);
             await s.Leave();
             Assert.Equal(home, s.PetAt);
         }
-    }, right);
+    });
+
+    [Fact]
+    public Task AnOpenViewKeepsItsSideUntilItCloses() => OnStage(async s =>
+    {
+        s.Vm.ComposerText = "Draft"; // Keeps the full view open.
+        s.Window.ShowFull();
+        await Drawn();
+        var header = s.Window.FindControl<Grid>("Header")!;
+        await s.Drag(header, new Point(1, 1), (s.Screen.Width - 200, 100), (s.Screen.Right + 500, -500));
+        // The window is in the corner, and the pet is still at its lower left.
+        Assert.Equal((s.Screen.Right, 0), (s.Rect.Right, s.Rect.Y));
+        var pet = s.PetAt;
+        Assert.True(s.Panel.PointToScreen(default).X > pet.X);
+        s.Vm.ComposerText = "";
+        await s.Leave();
+        Assert.Equal(pet, s.PetAt);
+        // Now with the pet where the drag left it.
+        await s.Point((pet.X + 40, pet.Y + 50));
+        Assert.Equal(pet, s.PetAt);
+        Assert.Equal(pet.X + 46 > s.Screen.Width / 2, s.Panel.PointToScreen(default).X < pet.X);
+    });
+
+    [Fact]
+    public Task AWideViewIsNarrowerWhereItHasLessRoomAndKeepsItsWidth() => OnStage(async s =>
+    {
+        s.Window.ShowFull();
+        await Drawn();
+        s.Window.Width = 1400;
+        await Drawn();
+        await s.Leave();
+        await s.Put(s.Screen.Width / 2 - 60, s.Screen.Height - 100);
+        var pet = s.PetAt;
+        s.Window.ShowFull();
+        await Drawn();
+        Assert.Equal(pet, s.PetAt);
+        Assert.InRange(s.Window.Width, s.Window.MinWidth, s.Screen.Width / 2 + 120);
+        await s.Leave();
+        await Until(() => s.Host.Settings.WindowGeometry is [_, _, 1400, _]);
+    });
 
     [Theory]
     [InlineData(false)]
@@ -215,58 +287,42 @@ public partial class CompanionOverlayTests
     }, right);
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public Task TheSavedPlaceComesBackAndIsMovedOntoTheScreen(bool right)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task TheSavedPlaceComesBackAndIsMovedOntoTheScreen(bool right, bool top)
     {
         List<int> saved = [];
         var pet = new PixelPoint();
-        return Steps();
-        async Task Steps()
+        await OnStage(async s =>
         {
-            await OnStage(async s =>
-            {
-                await s.Drag(s.Pet, new Point(40, 50), (right ? 900 : 300, 500));
-                await s.Leave();
-                pet = s.PetAt;
-                await Until(() => s.Host.Settings.WindowGeometry.Count == 4);
-                await Task.Delay(700);
-                saved = [.. s.Host.Settings.WindowGeometry];
-            }, right);
-            await OnStage(s => { Assert.Equal(pet, s.PetAt); return Task.CompletedTask; }, right, saved);
-            // From a screen that is gone.
-            foreach (var x in new[] { -9000, 9000 })
-                await OnStage(s => { s.IsOnScreen(); Assert.Equal(x < 0 ? s.Screen.X : s.Screen.Right, x < 0 ? s.Rect.X : s.Rect.Right); return Task.CompletedTask; }, right, [x, x, 700, 300]);
-        }
+            pet = s.PetAt;
+            await Until(() => s.Host.Settings.WindowGeometry.Count == 4);
+            await Task.Delay(700);
+            saved = [.. s.Host.Settings.WindowGeometry];
+            // Saving with an open view tells the same place.
+            s.Window.ShowFull();
+            await Task.Delay(700);
+            await Drawn();
+            var open = s.Host.Settings.WindowGeometry;
+            Assert.Equal((saved[0], saved[1] + saved[3], saved[2]), (open[0], open[1] + open[3], open[2]));
+        }, right, top: top);
+        await OnStage(s => { Assert.Equal(pet, s.PetAt); return Task.CompletedTask; }, geometry: saved);
+        // From a screen that is gone.
+        foreach (var x in new[] { -9000, 9000 })
+            await OnStage(s => { s.IsOnScreen(); Assert.Equal(x < 0 ? s.Screen.X : s.Screen.Right, x < 0 ? s.Rect.X : s.Rect.Right); return Task.CompletedTask; }, geometry: [x, x, 700, 300]);
     }
 
-    [Fact]
-    public Task ChangingTheSideKeepsThePetAndIsSaved() => OnStage(async s =>
+    [Theory]
+    [InlineData(false, 200)]
+    [InlineData(true, 200 + 700 - 92)]
+    public Task ThePlaceFromTheOldSettingIsWhereThePetWas(bool wasOnRight, int x) => OnStage(async s =>
     {
-        await s.Drag(s.Pet, new Point(40, 50), (s.Screen.Width / 2, s.Screen.Height - 200));
-        await s.Leave();
-        var pet = s.PetAt;
-        var settings = new SettingsViewModel(s.Host);
-        Assert.Equal("bottom_left", settings.PetPosition!.Value);
-        foreach (var side in new[] { "bottom_right", "bottom_left" })
-        {
-            settings.PetPosition = settings.PetPositions.Single(p => p.Value == side);
-            await Drawn();
-            Assert.Equal(side, s.Host.Settings.PetPosition);
-            Assert.Equal(pet, s.PetAt);
-            s.Window.ShowFull();
-            await Drawn();
-            Assert.Equal(pet, s.PetAt);
-            Assert.Equal(side == "bottom_right", s.Panel.PointToScreen(default).X < pet.X);
-            await s.Point((s.Rect.Center.X, s.Rect.Center.Y));
-            await s.Leave();
-        }
-        // The chat can do it, and an open settings window follows.
-        Assert.Equal("applied", (await Ask(s.Vm, AppTools.Change, new { changes = new[] { new { setting = "pet_position", value = "bottom_right" } } })).GetProperty("status").GetString());
-        await Drawn();
-        Assert.Equal(("bottom_right", true), (settings.PetPosition!.Value, s.Vm.PetOnRight));
-        settings.Detach();
-    });
+        Assert.Equal(x, s.PetAt.X);
+        Assert.False(s.Host.Settings.PetWasOnRight);
+        // It is saved in the new way at once, so the next start does not need the old setting.
+        await Until(() => s.Host.Settings.WindowGeometry[0] == x);
+    }, geometry: [200, 300, 700, 300], wasOnRight: wasOnRight);
 
     [Fact]
     public Task TheTrayAlwaysShowsTheOverlayInFrontAndOnTheScreen() => OnStage(async s =>
@@ -282,7 +338,6 @@ public partial class CompanionOverlayTests
         for (var i = 0; i < 3; i++) await s.Look();
         Assert.True(s.Vm.IsExpanded);
         // Once the mouse was there, it decides again.
-        await s.Point((s.Rect.Center.X, s.Rect.Center.Y));
         await s.Leave();
 
         s.Window.WindowState = WindowState.Minimized;

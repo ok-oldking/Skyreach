@@ -37,7 +37,6 @@ public sealed partial class SettingsViewModel
             CloseAction = Same(CloseAction, S.CloseAction, CloseActions);
             PetIdleMode = Same(PetIdleMode, S.PetIdleMode, PetIdleModes);
             PetIdleSeconds = S.PetIdleSeconds;
-            PetPosition = Same(PetPosition, S.PetPosition, PetPositions);
             var pet = PetFolder;
             if (SelectedPet is { } shown && !SameFolder(shown.Pet.Directory, pet)) SelectedPet = Pets.FirstOrDefault(p => SameFolder(p.Pet.Directory, pet)) ?? shown;
             CaptureCursor = S.CaptureCursor;

@@ -19,8 +19,7 @@ release needs a `## vX.Y.Z` heading here before it is tagged.
 - Point at the ring in the overlay header to see the limits of Codex, Claude Code and Antigravity together. The rings only show: a click no longer opens a panel.
 - When the small view has nothing but the state of free mic, it is a slim label instead of a large box. Being near it is still enough to open the full view.
 - The pet no longer gets lost behind a borderless game, off the screen or after Show desktop. The tray icon always opens the overlay on top of all windows, and Skyreach also puts it back there by itself.
-- The pet and the overlay can no longer be dragged off the screen, and the views always open completely on it. A pet in a corner makes room while a view is open and goes back afterwards.
-- The pet can be at the bottom right of the overlay, with the panel on its left: **Settings → Pet → Position**.
+- The pet and the overlay can no longer be dragged off the screen. The views open where there is room, so the pet does not move: to the left of a pet on the right half of the screen, to the right of one on the left half, and downwards near the top.
 - What Skyreach's own chat should always know about you is now in one file, `AGENTS.md` in Skyreach's settings folder. Codex, Claude Code and Antigravity share it. Edit it under **Settings → Memory** or in any editor.
   Your prompt and learned preferences move there by themselves, and a copy of the old values is kept.
 - Skyreach now learns from what you say, also when you speak. The chat notes lasting wishes, projects and names, and at the first start of a day the agent looks through your new messages once. Notes are saved without asking you.

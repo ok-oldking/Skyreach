@@ -114,9 +114,6 @@ public sealed partial class SettingsViewModel : ObservableObject
     public IReadOnlyList<Choice> PetIdleModes { get; } =
         [new("always", T("Always animate")), new("timed", T("Animate for a while, then rest")), new("never", T("Stay still"))];
 
-    public IReadOnlyList<Choice> PetPositions { get; } =
-        [new("bottom_left", T("Bottom left of the overlay")), new("bottom_right", T("Bottom right of the overlay"))];
-
     public ObservableCollection<PetChoice> Pets { get; } = [];
     public ObservableCollection<AudioCppModel> VoiceModels { get; } = [];
     public ObservableCollection<Choice> Gpus { get; } = [];
@@ -195,7 +192,6 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private string _logExportStatus = "";
     [ObservableProperty] private bool _logExportFailed;
     [ObservableProperty] private PetChoice? _selectedPet;
-    [ObservableProperty] private Choice? _petPosition;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsPetIdleTimed))] private Choice? _petIdleMode;
     [ObservableProperty] private int _petIdleSeconds;
 
@@ -249,7 +245,6 @@ public sealed partial class SettingsViewModel : ObservableObject
         SelectedPet = Pets.FirstOrDefault(p => SameFolder(p.Pet.Directory, PetFolder)) ?? Pets.FirstOrDefault();
         PetIdleMode = PetIdleModes.FirstOrDefault(m => m.Value == S.PetIdleMode) ?? PetIdleModes[0];
         PetIdleSeconds = S.PetIdleSeconds;
-        PetPosition = PetPositions.FirstOrDefault(p => p.Value == S.PetPosition) ?? PetPositions[0];
         LoadUpdates();
         (_shownReader, _shownInput, _shownTaskModels, _shownAudioCpp) = (_host.PlayingBackend, S.SttBackend, SavedTaskModels, SavedAudioCpp);
         _host.Store.Changed += OnStoreChanged;
@@ -640,7 +635,6 @@ public sealed partial class SettingsViewModel : ObservableObject
     partial void OnSeedChanged(decimal value) => Save(s => s.AudiocppSeed = (long)value);
     partial void OnSelectedPetChanged(PetChoice? value) { if (value is not null) Save(s => s.PetPath = value.Pet.Directory); }
     partial void OnPetIdleModeChanged(Choice? value) { if (value is not null) Save(s => s.PetIdleMode = value.Value); }
-    partial void OnPetPositionChanged(Choice? value) { if (value is not null) Save(s => s.PetPosition = value.Value); }
     partial void OnPetIdleSecondsChanged(int value) => Save(s => s.PetIdleSeconds = value);
 
     /// <summary>Global shortcuts pause while a new one is being recorded.</summary>

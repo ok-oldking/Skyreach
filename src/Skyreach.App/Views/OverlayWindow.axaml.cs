@@ -30,7 +30,9 @@ public partial class OverlayWindow : Window
     private bool _wasInside;
     private DateTime? _leftBehindAt;
     private DateTime _stillAt;
-    private double _contentWidth;
+    private double _contentWidth, _openedWidth = double.NaN;
+    /// <summary>The width of the views that the user chose, also while a view has less room or only the pet shows.</summary>
+    private double ChosenWidth => _contentWidth > 0 && (!_vm.IsContentVisible || Width == _openedWidth) ? _contentWidth : Width;
     private bool _placed;
     /// <summary>A grip drag: where it started, and the width and conversation height then.</summary>
     private sealed record ResizeDrag(PixelPoint Start, double Width, double Height, bool Horizontal, bool Vertical);
@@ -102,7 +104,6 @@ public partial class OverlayWindow : Window
             else if (e.PropertyName == nameof(OverlayViewModel.ComposerHint)) UpdateKeycaps();
             else if (e.PropertyName is nameof(OverlayViewModel.EndedOpen) or nameof(OverlayViewModel.HasTasks) or nameof(OverlayViewModel.ShowTasks) or nameof(OverlayViewModel.ShowEndedTasks) or nameof(OverlayViewModel.HasOpenTask) or nameof(OverlayViewModel.CompanionOpen) && vm.IsExpanded) FitConversation();
             else if (e.PropertyName == nameof(OverlayViewModel.IsReplyPending) && vm.IsReplyPending) Transcript.ClearSelection();
-            else if (e.PropertyName == nameof(OverlayViewModel.PetOnRight)) ShowSide();
             else if (e.PropertyName == nameof(OverlayViewModel.FitsText)) ShapeSmallView();
             else if (e.PropertyName == nameof(OverlayViewModel.ReplyText)) ScrollReplyToEnd();
             else if (e.PropertyName == nameof(OverlayViewModel.Caption))
@@ -111,7 +112,7 @@ public partial class OverlayWindow : Window
         Pet.CursorPosition = () => _host.Platform.Desktop.TryGetCursorPosition(out var x, out var y) ? (x, y) : null;
         WireDrag(Header);
         WireDrag(Pet);
-        ShowSide();
+        ShowSide(right: false, top: false, always: true);
         // Preserve room for the selector labels when the overlay is narrow.
         Header.SizeChanged += (_, e) =>
         {
@@ -151,8 +152,8 @@ public partial class OverlayWindow : Window
         };
         Composer.SizeChanged += (_, e) => { if (e.HeightChanged && vm.IsExpanded) FitConversation(); };
         // The window is not resizable by the system (that would stop it sizing to its content),
-        // so the grips resize it themselves: the right edge sets the width, the top edge the
-        // conversation's height (growing upward), the top-right corner both.
+        // so the grips resize it themselves. They are on the edges away from the pet (see ShowSide): one sets
+        // the width, one the conversation's height, and the corner between them both.
         WireResizeGrip(ResizeGrip, horizontal: true, vertical: false);
         WireResizeGrip(TopGrip, horizontal: false, vertical: true);
         WireResizeGrip(CornerGrip, horizontal: true, vertical: true);
@@ -457,14 +458,16 @@ public partial class OverlayWindow : Window
         // does not take the clicks meant for what is underneath.
         if (!content && _vm.IsContentVisible)
         {
-            _contentWidth = Width;
+            _contentWidth = ChosenWidth;
             MinWidth = 0;
             Width = PetOnlyWidth;
         }
         else if (content && !_vm.IsContentVisible)
         {
+            ChooseSides();
             MinWidth = 520;
-            Width = Math.Clamp(_contentWidth > 0 ? _contentWidth : 700, MinWidth, MaxWidth);
+            // Not wider than the room beside the pet, which would push the pet away. The chosen width stays for another place.
+            Width = _openedWidth = Math.Clamp(Math.Min(_contentWidth > 0 ? _contentWidth : 700, WidestView(MinWidth)), MinWidth, MaxWidth);
         }
         if (expanded)
         {
@@ -498,7 +501,7 @@ public partial class OverlayWindow : Window
     /// <summary>The full view may grow up to the top of the screen.</summary>
     private double FullReplyMaxHeight() => Math.Max(_vm.ActiveTasks.Count > 0 ? LeastReplyHeight : MinReplyHeight, FullViewRoom());
 
-    private const double MinReplyHeight = 200, LeastTasksHeight = 180, LeastEndedHeight = 84;
+    private const double ViewChrome = 228, MinReplyHeight = 200, LeastTasksHeight = 180, LeastEndedHeight = 84;
     /// <summary>What stays of the conversation when the active tasks need the room.</summary>
     private const double LeastReplyHeight = 120;
 
@@ -506,11 +509,10 @@ public partial class OverlayWindow : Window
     private double FullViewRoom()
     {
         if ((Screens.ScreenFromWindow(this) ?? Screens.Primary) is not { } screen) return 520;
-        // The view can be moved down to fit. Then this is still about where the pet belongs.
-        var bottom = KeepPosition || !_placed ? Position.Y + Bounds.Height * DesktopScaling : _anchor.Y;
-        var room = (bottom - screen.WorkingArea.Y) / DesktopScaling;
+        // The view can be moved to fit. Then this is still about where the pet belongs.
+        var room = (KeepPosition || !_placed ? Position.Y + Bounds.Height * DesktopScaling - screen.WorkingArea.Y : HeightFrom(_petOnTop, screen)) / DesktopScaling;
         // Header, status, composer and margins take about this much.
-        return room - 228 - _vm.ListRoom - Math.Max(0, Composer.Bounds.Height - 46);
+        return room - ViewChrome - _vm.ListRoom - Math.Max(0, Composer.Bounds.Height - 46);
     }
 
     /// <summary>In the small view, show the latest rows: the words being heard, or the reply while it streams.</summary>
@@ -564,8 +566,8 @@ public partial class OverlayWindow : Window
             if (drag.Horizontal)
                 Width = Math.Clamp(drag.Width + (_petOnRight ? drag.Start.X - at.X : at.X - drag.Start.X) / DesktopScaling, MinWidth, WidestView(drag.Width));
             if (drag.Vertical)
-                // Dragging up makes it taller; the bottom edge stays where it is.
-                _vm.ReplyHeight = Math.Clamp(drag.Height - (at.Y - drag.Start.Y) / DesktopScaling, 80, FullReplyMaxHeight());
+                // Dragging away from the pet makes it taller; the edge at the pet stays where it is.
+                _vm.ReplyHeight = Math.Clamp(drag.Height + (_petOnTop ? at.Y - drag.Start.Y : drag.Start.Y - at.Y) / DesktopScaling, 80, FullReplyMaxHeight());
         };
         grip.PointerReleased += (_, e) => EndResize(e.Pointer);
         grip.PointerCaptureLost += (_, _) => EndResize(null);
@@ -581,8 +583,8 @@ public partial class OverlayWindow : Window
         _geometryTimer.Start();
     }
 
-    /// <summary>A move of the overlay: where the mouse and the pet's corner of the window were, and what is dragged.</summary>
-    private sealed record MoveDrag((int X, int Y) Cursor, PixelPoint Corner, bool ByPet, bool WasExpanded);
+    /// <summary>A move of the overlay: where the mouse, the window and the pet were, and what is dragged.</summary>
+    private sealed record MoveDrag((int X, int Y) Cursor, PixelPoint Position, PixelPoint Home, bool ByPet, bool WasExpanded);
     private MoveDrag? _move;
     private bool _moved;
 
@@ -602,7 +604,7 @@ public partial class OverlayWindow : Window
                 return;
             }
             if (MousePosition() is not { } cursor) return;
-            (_move, _moved) = (new MoveDrag(cursor, CornerOf(Position), grip == Pet, _vm.IsExpanded), false);
+            (_move, _moved) = (new MoveDrag(cursor, Position, HomeOf(Position), grip == Pet, _vm.IsExpanded), false);
             e.Pointer.Capture(grip);
             e.Handled = true;
         };
@@ -633,10 +635,10 @@ public partial class OverlayWindow : Window
                 SetView(expanded: false, content: false);
             }
         }
-        var corner = new PixelPoint(move.Corner.X + dx, move.Corner.Y + dy);
+        PixelPoint Moved(PixelPoint from) => new(from.X + dx, from.Y + dy);
         // Onto another screen once the mouse is there.
         if (ScreenAt(new PixelPoint(cursor.X, cursor.Y)) is not { } screen) return;
-        _anchor = Inside(corner, move.ByPet ? PetOnlySize : WindowSize, screen.Bounds);
+        _home = move.ByPet ? Inside(Moved(move.Home), PetOnlySize, screen.Bounds) : HomeOf(Inside(Moved(move.Position), WindowSize, screen.Bounds));
         Place();
     }
 
@@ -821,25 +823,40 @@ public partial class OverlayWindow : Window
     // ------------------------------------------------------------------
     // Geometry
 
-    // The pet has a place on the screen, and the views open beside it. They only move it when they do not fit there,
-    // and it is back at its place when they close.
+    // The pet has a place on the screen, and the views open beside it, to the side and up or down where there is room. They only move
+    // the pet when they fit nowhere, and it is back at its place when they close.
 
-    private const double PetOnlyWidth = 100, PetOnlyHeight = 114;
-    // The pet's corner of the window in screen pixels: the bottom left one, or the bottom right one.
-    private PixelPoint _anchor;
+    // The pet fills the width of the window while it is alone, so it does not matter on which side of the panel it would be.
+    private const double PetOnlyWidth = 92, PetOnlyHeight = 114;
+    // The window with only the pet: its top left corner in screen pixels.
+    private PixelPoint _home;
     private PixelPoint _placedAt;
-    private bool _petOnRight;
+    // The corner of the views' window with the pet: at the bottom left unless one of these is set.
+    private bool _petOnRight, _petOnTop;
 
     private PixelSize InPixels(double width, double height) => new((int)Math.Ceiling(width * DesktopScaling), (int)Math.Ceiling(height * DesktopScaling));
     private PixelSize PetOnlySize => InPixels(PetOnlyWidth, PetOnlyHeight);
     private PixelSize WindowSize => InPixels(Bounds.Width, Bounds.Height);
-    private PixelPoint CornerOf(PixelPoint position) => new(position.X + (_petOnRight ? WindowSize.Width : 0), position.Y + WindowSize.Height);
+    /// <summary>Where the window with only the pet is, for the window as it is now at a position.</summary>
+    private PixelPoint HomeOf(PixelPoint position) =>
+        new(position.X + (_petOnRight ? WindowSize.Width - PetOnlySize.Width : 0), position.Y + (_petOnTop ? 0 : WindowSize.Height - PetOnlySize.Height));
 
     /// <summary>Where the pet is while no view is open.</summary>
-    private PixelRect PetHome()
+    private PixelRect PetHome() => new(new PixelPoint(_home.X, _home.Y + (int)(4 * DesktopScaling)), InPixels(Pet.Width, Pet.Height));
+
+    /// <summary>How high a view beside the pet can get, in pixels.</summary>
+    private int HeightFrom(bool top, Avalonia.Platform.Screen screen) => top ? screen.WorkingArea.Bottom - _home.Y : _home.Y + PetOnlySize.Height - screen.WorkingArea.Y;
+
+    /// <summary>
+    /// The views open towards the middle of the screen, and up unless that has too little room for a conversation. Only call it while no view is
+    /// open: the pet stays where it is, but an open panel would jump to its other side.
+    /// </summary>
+    private void ChooseSides()
     {
-        var size = InPixels(Pet.Width, Pet.Height);
-        return new PixelRect(new PixelPoint(_petOnRight ? _anchor.X - size.Width : _anchor.X, _anchor.Y - size.Height - (int)(10 * DesktopScaling)), size);
+        if (KeepPosition || !_placed || ScreenAt(PetHome().Center) is not { } screen) return;
+        var (up, down) = (HeightFrom(false, screen), HeightFrom(true, screen));
+        var usual = (ViewChrome + 320 + Math.Min(_vm.ListRoom, 300)) * DesktopScaling;
+        ShowSide(PetHome().Center.X > screen.Bounds.Center.X, top: up < usual && down > up);
     }
 
     /// <summary>The screen at a point, or the closest one.</summary>
@@ -853,24 +870,20 @@ public partial class OverlayWindow : Window
         return Screens.All.MinBy(s => Distance(s.Bounds, point)) ?? Screens.Primary;
     }
 
-    /// <summary>The pet's corner of a window, moved so that all of the window is on the screen.</summary>
-    private PixelPoint Inside(PixelPoint corner, PixelSize size, PixelRect screen)
-    {
-        var x = _petOnRight ? corner.X - size.Width : corner.X;
-        x = Math.Max(screen.X, Math.Min(x, screen.Right - size.Width));
-        var y = Math.Max(screen.Y, Math.Min(corner.Y - size.Height, screen.Bottom - size.Height));
-        return new(_petOnRight ? x + size.Width : x, y + size.Height);
-    }
+    /// <summary>The position of a window, moved so that all of the window is on the screen.</summary>
+    private static PixelPoint Inside(PixelPoint position, PixelSize size, PixelRect screen) =>
+        new(Math.Max(screen.X, Math.Min(position.X, screen.Right - size.Width)), Math.Max(screen.Y, Math.Min(position.Y, screen.Bottom - size.Height)));
 
-    /// <summary>Puts the window beside the place of the pet, all of it on the screen. It grows upwards.</summary>
+    /// <summary>Puts the window where the pet is at its place, all of it on the screen. It grows away from the pet.</summary>
     private void Place()
     {
         if (KeepPosition || !_placed || _closed || WindowState == WindowState.Minimized || Bounds.Height <= 0) return;
         if (ScreenAt(PetHome().Center) is not { } screen) return;
-        _anchor = Inside(_anchor, PetOnlySize, screen.Bounds);
+        var pet = PetOnlySize;
+        _home = Inside(_home, pet, screen.Bounds);
+        if (!_vm.IsContentVisible) ChooseSides();
         var size = WindowSize;
-        var corner = Inside(_anchor, size, screen.Bounds);
-        _placedAt = new PixelPoint(_petOnRight ? corner.X - size.Width : corner.X, corner.Y - size.Height);
+        _placedAt = Inside(new(_home.X + (_petOnRight ? pet.Width - size.Width : 0), _home.Y + (_petOnTop ? 0 : pet.Height - size.Height)), size, screen.Bounds);
         if (Position != _placedAt) Position = _placedAt;
     }
 
@@ -882,7 +895,7 @@ public partial class OverlayWindow : Window
         if (_host.Platform.Desktop.IsMinimized(Handle)) return;
         var rect = new PixelRect(Position, WindowSize);
         if (!Screens.All.Any(s => s.Bounds.Intersects(rect))) return;
-        _anchor = CornerOf(Position);
+        _home = HomeOf(Position);
         _placedAt = Position;
     }
 
@@ -890,39 +903,42 @@ public partial class OverlayWindow : Window
     private double WidestView(double now)
     {
         if (KeepPosition || ScreenAt(PetHome().Center) is not { } screen) return MaxWidth;
-        var room = (_petOnRight ? _anchor.X - screen.Bounds.X : screen.Bounds.Right - _anchor.X) / DesktopScaling;
+        var room = (_petOnRight ? _home.X + PetOnlySize.Width - screen.Bounds.X : screen.Bounds.Right - _home.X) / DesktopScaling;
         return Math.Clamp(Math.Max(room, now), MinWidth, MaxWidth);
     }
 
-    /// <summary>The pet at the lower left with the panel on its right, or the other way round.</summary>
-    private void ShowSide()
+    /// <summary>The corner of the pet, with the panel beside it and the grips on the edges away from it. The pet's place on the screen does not change.</summary>
+    internal void ShowSide(bool right, bool top, bool always = false)
     {
-        var right = _vm.PetOnRight;
-        if (right == _petOnRight) return;
-        // The pet itself stays, and the panel changes sides.
-        var pet = InPixels(Pet.Width, 0).Width;
-        _anchor = new(_anchor.X + (right ? pet : -pet), _anchor.Y);
-        _petOnRight = right;
+        if (!always && (right, top) == (_petOnRight, _petOnTop)) return;
+        (_petOnRight, _petOnTop) = (right, top);
+        var (outer, edge) = (right ? Avalonia.Layout.HorizontalAlignment.Left : Avalonia.Layout.HorizontalAlignment.Right, top ? Avalonia.Layout.VerticalAlignment.Bottom : Avalonia.Layout.VerticalAlignment.Top);
         Root.ColumnDefinitions = new ColumnDefinitions(right ? "*,Auto" : "Auto,*");
         Root.Margin = right ? new Thickness(14, 4, 0, 16) : new Thickness(0, 4, 14, 16);
+        Grid.SetColumn(Pet, right ? 1 : 0);
+        Pet.VerticalAlignment = top ? Avalonia.Layout.VerticalAlignment.Top : Avalonia.Layout.VerticalAlignment.Bottom;
         Pet.Margin = right ? new Thickness(-14, 0, 0, -6) : new Thickness(0, 0, -14, -6);
         foreach (var (dot, margin) in new[] { (WatchingDot, 6), (FreeMicDot, 20), (TaskDot, 34) })
         {
             Grid.SetColumn(dot, right ? 1 : 0);
             // At the same place on the pet.
-            dot.Margin = new Thickness(0, 0, margin + (right ? 14 : 0), 0);
+            dot.VerticalAlignment = Pet.VerticalAlignment;
+            dot.Margin = new Thickness(0, top ? Pet.Height - 6 - dot.Height : 0, margin + (right ? 14 : 0), 0);
         }
-        Grid.SetColumn(Pet, right ? 1 : 0);
         foreach (var part in new Control[] { Panel, TopGrip, CornerGrip, ResizeGrip }) Grid.SetColumn(part, right ? 0 : 1);
         Panel.Classes.Set("petOnRight", right);
-        CornerGrip.HorizontalAlignment = ResizeGrip.HorizontalAlignment = right ? Avalonia.Layout.HorizontalAlignment.Left : Avalonia.Layout.HorizontalAlignment.Right;
-        CornerGrip.Margin = right ? new Thickness(-4, 4, 0, 0) : new Thickness(0, 4, -4, 0);
-        ResizeGrip.Margin = right ? new Thickness(-4, 30, 0, 20) : new Thickness(0, 30, -4, 20);
-        CornerGrip.Cursor = new Cursor(right ? StandardCursorType.TopLeftCorner : StandardCursorType.TopRightCorner);
-        if (!_placed) return;
-        UpdateLayout();
-        Place();
-        _geometryTimer.Start();
+        CornerGrip.HorizontalAlignment = ResizeGrip.HorizontalAlignment = outer;
+        TopGrip.VerticalAlignment = CornerGrip.VerticalAlignment = edge;
+        TopGrip.Margin = top ? new Thickness(24, 0, 24, -4) : new Thickness(24, 4, 24, 0);
+        CornerGrip.Margin = new Thickness(right ? -4 : 0, top ? 0 : 4, right ? 0 : -4, top ? -4 : 0);
+        ResizeGrip.Margin = new Thickness(right ? -4 : 0, top ? 20 : 30, right ? 0 : -4, 20);
+        CornerGrip.Cursor = new Cursor((right, top) switch
+        {
+            (false, false) => StandardCursorType.TopRightCorner,
+            (true, false) => StandardCursorType.TopLeftCorner,
+            (false, true) => StandardCursorType.BottomRightCorner,
+            _ => StandardCursorType.BottomLeftCorner
+        });
     }
 
     private void RestoreGeometry()
@@ -930,17 +946,21 @@ public partial class OverlayWindow : Window
         if (_host.Settings.WindowGeometry is [var x, var y, var width, var height])
         {
             Width = Math.Clamp(width / DesktopScaling, MinWidth, MaxWidth);
-            // The place of the views' window when they fit beside the pet. Its height can differ now.
-            _anchor = new(_petOnRight ? x + width : x, y + height);
+            _home = new(x, y + height - PetOnlySize.Height);
+            // A version before the sides were automatic saved the window of a pet at its right end.
+            if (_host.Settings.PetWasOnRight) _home = new(x + width - PetOnlySize.Width, _home.Y);
+            _host.Settings.PetWasOnRight = false;
         }
         else
         {
             if (Screens.Primary is not { } screen) return;
             // First run: bottom centre of the primary screen, above the taskbar.
             var area = screen.WorkingArea;
-            var wide = (int)(Width * screen.Scaling);
-            _anchor = new(area.X + (area.Width + (_petOnRight ? wide : -wide)) / 2, area.Bottom - (int)(40 * screen.Scaling));
+            _home = new(area.X + (area.Width - (int)(Width * screen.Scaling)) / 2, area.Bottom - (int)(40 * screen.Scaling) - PetOnlySize.Height);
         }
+        ChooseSides();
+        // The old setting for the side is gone from the file with the next save, so the place has to be in it too.
+        _geometryTimer.Start();
         UpdateLayout();
         Place();
     }
@@ -948,10 +968,9 @@ public partial class OverlayWindow : Window
     private void SaveGeometry()
     {
         if (_host is null || !IsVisible || KeepPosition || !_placed || WindowState == WindowState.Minimized) return;
-        // With only the pet showing the window is narrowed; save the width of the views.
-        var width = InPixels(_vm.IsContentVisible || _contentWidth <= 0 ? Bounds.Width : _contentWidth, 0).Width;
-        var height = WindowSize.Height;
-        var geometry = new List<int> { _petOnRight ? _anchor.X - width : _anchor.X, _anchor.Y - height, width, height };
+        // The place of the pet, as the lower left corner of a window with the size of the views.
+        var (width, height) = (InPixels(ChosenWidth, 0).Width, WindowSize.Height);
+        var geometry = new List<int> { _home.X, _home.Y + PetOnlySize.Height - height, width, height };
         if (!geometry.SequenceEqual(_host.Settings.WindowGeometry)) _host.Store.Update(s => s.WindowGeometry = geometry);
     }
 }

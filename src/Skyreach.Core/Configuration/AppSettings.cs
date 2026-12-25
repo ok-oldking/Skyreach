@@ -103,8 +103,8 @@ public sealed class AppSettings
     /// <summary>"always", "never" or "timed".</summary>
     public string PetIdleMode { get; set; } = "always";
     public int PetIdleSeconds { get; set; } = 10;
-    /// <summary>The corner of the overlay with the pet: "bottom_left" or "bottom_right". The panel is on its other side.</summary>
-    public string PetPosition { get; set; } = "bottom_left";
+    /// <summary>An older version saved <see cref="WindowGeometry"/> with the pet at the right end, by a setting that is gone. The overlay converts it.</summary>
+    [JsonIgnore] public bool PetWasOnRight { get; set; }
 
     /// <summary>Who reads replies. Empty until the user chooses. Codex reads then, because Skyreach needs its sign-in anyway.</summary>
     public string PlayingBackend
@@ -158,7 +158,6 @@ public sealed class AppSettings
         var d = new AppSettings();
         if (Language is not ("" or "en" or "zh")) Language = d.Language;
         if (PetIdleMode is not ("always" or "never" or "timed")) PetIdleMode = d.PetIdleMode;
-        if (PetPosition is not ("bottom_left" or "bottom_right")) PetPosition = d.PetPosition;
         if (PetIdleSeconds is < 1 or > 3600) PetIdleSeconds = d.PetIdleSeconds;
         if (ExpandedReplyHeight is < 0 or > 10_000) ExpandedReplyHeight = 0;
         if (CloseAction is not ("ask" or "hide" or "quit")) CloseAction = d.CloseAction;
@@ -200,6 +199,7 @@ public sealed class AppSettings
         // Before the switch, "No screenshot" in the picker was the way to share nothing. That choice stays.
         if (Unknown?.TryGetValue("capture_source", out var source) == true && source.ValueKind == JsonValueKind.String && source.GetString() == "none")
             AutoScreenshots = false;
+        PetWasOnRight |= Unknown?.TryGetValue("pet_position", out var side) == true && side.ValueKind == JsonValueKind.String && side.GetString() == "bottom_right";
         ProactiveNotes = (ProactiveNotes ?? "").Trim();
         if (ProactiveNotes.Length > Chat.CodexPresentation.NotesLimit) ProactiveNotes = ProactiveNotes[..Chat.CodexPresentation.NotesLimit];
         Unmigrated ??= Guide.GuideMigration.Collect(Unknown);

@@ -613,14 +613,6 @@
             <Border Classes="card">
               <StackPanel Spacing="10">
                 <Grid ColumnDefinitions="*,Auto">
-                  <StackPanel Spacing="2" VerticalAlignment="Center">
-                    <TextBlock Classes="cardTitle" Text="{l:Tr 'Position'}" />
-                    <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'The panel opens to the other side of the pet.'}" />
-                  </StackPanel>
-                  <ComboBox x:Name="PetPositionBox" AutomationProperties.Name="{l:Tr 'Position'}" Grid.Column="1" Width="280" ItemsSource="{Binding PetPositions}" SelectedItem="{Binding PetPosition}" />
-                </Grid>
-                <Separator />
-                <Grid ColumnDefinitions="*,Auto">
                   <TextBlock Classes="cardTitle" Text="{l:Tr 'When nothing is happening'}" VerticalAlignment="Center" />
                   <ComboBox AutomationProperties.Name="{l:Tr 'When nothing is happening'}" Grid.Column="1" Width="280" ItemsSource="{Binding PetIdleModes}" SelectedItem="{Binding PetIdleMode}" />
                 </Grid>
