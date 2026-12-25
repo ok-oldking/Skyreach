@@ -101,6 +101,7 @@ public sealed partial class AgentTasks
         {
             "completed" => ScheduleRunState.Completed,
             "stopped" => ScheduleRunState.Stopped,
+            Unverified => ScheduleRunState.Uncertain,
             _ => task.Delivery == Delivery.Unconfirmed ? ScheduleRunState.Uncertain : ScheduleRunState.Failed
         };
         // Closing Skyreach during a run says nothing about the task.
@@ -112,8 +113,8 @@ public sealed partial class AgentTasks
     {
         if (task.Scheduled is not { } scheduled || Schedules.FindRun(scheduled.Run) is not { Run: { Ended: { } ended } run } || run.Task != task.Id) return;
         (task.Result, task.Problem, task.EndedAt, task.Rejoined) = (run.Result, run.Problem.Length > 0 ? run.Problem : null, ended.UtcDateTime, false);
-        task.Delivery = run.State == ScheduleRunState.Uncertain ? Delivery.Unconfirmed : Delivery.Active;
-        task.Ended = run.State switch { ScheduleRunState.Completed => "completed", ScheduleRunState.Stopped => "stopped", _ => "failed" };
+        task.Delivery = run.State == ScheduleRunState.Uncertain && run.Problem != NoAnswer ? Delivery.Unconfirmed : Delivery.Active;
+        task.Ended = run.State switch { ScheduleRunState.Completed => "completed", ScheduleRunState.Stopped => "stopped", ScheduleRunState.Uncertain when run.Problem == NoAnswer => Unverified, _ => "failed" };
     }
 
     // Skyreach's own chat

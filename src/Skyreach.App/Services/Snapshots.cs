@@ -438,7 +438,8 @@ public static class Snapshots
             Sample("1", AgentTaskStage.NeedsUser, "整理发布说明", "Write the release notes", 9, note: "Another app may be waiting for your approval in this chat. Check it there."),
             Sample("2", AgentTaskStage.Working, "修复登录页报错", "Fix the login page", 12, changes: new AgentTaskChange(chinese ? "保留旧按钮" : "Keep the old button", Delivery.NotSent)),
             Sample("3", AgentTaskStage.WaitsForTask, "审查修复", "Review the fix", 3, canStop: true),
-            Sample("4", AgentTaskStage.Failed, "统计测试数量", "Count the tests", 1, ended: true, problem: "The message was not delivered. stream disconnected before completion", canRetry: true)
+            Sample("4", AgentTaskStage.Failed, "统计测试数量", "Count the tests", 1, ended: true, problem: "The message was not delivered. stream disconnected before completion", canRetry: true),
+            Sample("5", AgentTaskStage.Unverified, "更新依赖", "Update the dependencies", 18, ended: true, problem: "It ended without a final answer, so it is not known whether the work is finished.")
         ], now);
         vm.EndedOpen = true;
     }

@@ -15,13 +15,12 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityStore 
     internal delegate Task<IAcp> Connect(string folder, CancellationToken token);
 
     internal const string Waits = "Look at this chat in Antigravity. It may be waiting for your approval.";
-    internal const string NoAnswer = "Antigravity ended the task without an answer.";
     internal const string Closed = "Antigravity was closed before the task finished.";
     internal const string Unsure = "Antigravity did not confirm the message. Look into the chat before you send the task again.";
     internal const string OfApp = "This chat belongs to the Antigravity app. Skyreach works with Antigravity's command line program, which cannot open it, so nothing was sent. " +
         "Start a new chat in the project with send_task and put what matters from this one into the message, or the user can import a copy with /resume in agy.";
     internal static TimeSpan Poll = TimeSpan.FromSeconds(1), GoneAfter = TimeSpan.FromSeconds(20), ArrivesWithin = TimeSpan.FromSeconds(30);
-    internal static TimeSpan TakenWithin = TimeSpan.FromSeconds(5), StopsWithin = TimeSpan.FromSeconds(5);
+    internal static TimeSpan TakenWithin = TimeSpan.FromSeconds(5), StopsWithin = TimeSpan.FromSeconds(5), SavesWithin = TimeSpan.FromSeconds(3);
     /// <summary>How long work in the background may still lead to another answer. A server that the agent started never ends.</summary>
     internal static TimeSpan BackgroundWithin = TimeSpan.FromMinutes(1);
     internal const string Leftover = "[Skyreach: something that this chat started, such as a command, is still running in the background.]";
@@ -97,14 +96,15 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityStore 
         var busy = activity.Working || activity.Background && DateTime.UtcNow - activity.Changed < BackgroundWithin;
         var now = of.Latest(chat.Id);
         if (now.Arrived is not { } step) return null;
-        var problem = Finished(now, busy) ? Problem(now) : Runs(of) ? busy ? null : NoAnswer : Closed;
+        var problem = Finished(now, busy) ? Problem(now) : Runs(of) ? busy ? null : AgentTasks.NoAnswer : Closed;
         var running = !Finished(now, busy) && problem == null;
         return new(Place(step - 1), running, now.Message, now.Answer, problem, running && now.WaitsForUser ? Waits : "");
     }, null, token);
 
     private static string Place(long step) => step.ToString(CultureInfo.InvariantCulture);
     private static bool Finished(AntigravityStore.Progress now, bool busy) => now.Ended && (now.Over || !busy);
-    private static string? Problem(AntigravityStore.Progress now) => now.Stopped ? "Stopped" : now.Answer.Length == 0 ? NoAnswer : null;
+    private static string? Problem(AntigravityStore.Progress now) => now.Stopped ? "Stopped" : Failure(now) ?? (now.Final ? null : AgentTasks.NoAnswer);
+    private static string? Failure(AntigravityStore.Progress? now) => now?.Failure is not { } reason ? null : reason.Length > 0 ? reason : AntigravityBackend.Failed;
 
     private static Task<T> ReadAsync<T>(Func<T> read, T missing, CancellationToken token) => Task.Run(() =>
     {
@@ -215,7 +215,7 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityStore 
                 if (chat == null)
                 {
                     var created = (await agent.CallAsync("session/new", new { cwd = folder, mcpServers = Array.Empty<object>() }, token)).Str("sessionId");
-                    if (!Guid.TryParse(created, out _)) throw new AgentError(NoAnswer);
+                    if (!Guid.TryParse(created, out _)) throw new AgentError("Antigravity did not start a chat.");
                     chat = created;
                     ours = owner._turns.GetOrAdd(chat, _ => new(1));
                     if (!ours.Wait(0, token)) ours = null;
@@ -233,7 +233,7 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityStore 
                     (_agent, _session, _failure) = (agent, chat, before);
                     _prompts.Add(Prompt(message));
                 }
-                var result = await FinishAsync(token);
+                var result = await FinishAsync(before, token);
                 // Nobody knows what the answer to a joined message covers, so the conversation is asked then.
                 if (_counted == null) Count(owner.Store, chat, before, null, _agents);
                 if (Run is { Id.Length: > 0 }) Used?.Invoke(new(Read(owner.Store, s => s.UsedModel(chat)) ?? ""));
@@ -277,7 +277,7 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityStore 
         private Task<JsonElement> Prompt(string message) => _agent!.CallAsync("session/prompt",
             new { sessionId = _session, prompt = new[] { new { type = "text", text = message } } }, CancellationToken.None);
 
-        private async Task<RelayResult> FinishAsync(CancellationToken token)
+        private async Task<RelayResult> FinishAsync(long before, CancellationToken token)
         {
             var giveUp = Task.Delay(AgentTasks.Patience, token);
             while (true)
@@ -294,7 +294,7 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityStore 
                     waiting.Cancel();
                     if (first == stranded)
                     {
-                        if (await stranded is { } failure && !WakeUp(newest, failure)) return new(true, TakeLimit() ?? AntigravityBackend.Failed, Answer());
+                        if (await stranded is { } failure && !WakeUp(newest, failure)) return new(true, TakeWarning() ?? Failure(Read(owner.Store, s => s.Latest(_session))) ?? AntigravityBackend.Failed, Answer());
                         continue;
                     }
                     if (first == giveUp)
@@ -323,19 +323,38 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityStore 
                     if (!joined && TokenUse.OfAntigravity(ended.Prop("usage")) is { } use) _counted = _agents ? use with { AtLeast = true } : use;
                     Begin();
                 }
-                // A model that really answered has used tokens.
-                var limit = ended.Prop("usage").ValueKind == JsonValueKind.Object ? null : TakeLimit();
-                var answer = Answer();
-                var problem = ended.Str("stopReason") switch
+                // That the request ended says nothing about the work: an error ends it in the same way, also after a lot of work. The conversation tells them apart.
+                var saved = await SavedEndAsync(before, token);
+                var warning = saved is { Final: true } ? null : TakeWarning();
+                var answer = saved is { Final: true } && !Answered ? saved.Answer : Answer();
+                var problem = ended.Str("stopReason") == "cancelled" ? "Stopped" : Failure(saved) ?? warning ?? ended.Str("stopReason") switch
                 {
-                    "cancelled" => "Stopped",
                     "refusal" => "Antigravity refused to go on with this task.",
                     "max_tokens" or "max_turn_requests" => "Antigravity stopped, because the task reached a limit.",
-                    _ => limit ?? (answer.Length == 0 ? NoAnswer : null)
+                    _ => saved is { Final: true } || Answered ? null : AgentTasks.NoAnswer
                 };
                 lock (_gate) return new(true, problem, answer + RefusedNote(_refused));
             }
         }
+
+        /// <summary>
+        /// What the conversation says about the end of this turn, or null. Antigravity can save it a moment after it ends the request, which only matters
+        /// when what it wrote does not look like an answer.
+        /// </summary>
+        private async Task<AntigravityStore.Progress?> SavedEndAsync(long before, CancellationToken token)
+        {
+            bool doubtful;
+            lock (_gate) doubtful = !Answered || _texts.Count > 0 && AntigravityTurn.Warned(_texts[^1].Text) != null;
+            for (var until = DateTime.UtcNow + SavesWithin; ; await Task.Delay(100, token))
+            {
+                var now = Read(owner.Store, s => s.Latest(_session));
+                if (now?.Arrived > before && (now.Final || now.Failure != null)) return now;
+                if (!doubtful || DateTime.UtcNow >= until) return null;
+            }
+        }
+
+        /// <summary>It wrote something after its last tool.</summary>
+        private bool Answered { get { lock (_gate) return _texts.Skip(_worked).Any(t => t.Text.Trim().Length > 0); } }
 
         /// <summary>An error ended the work before Antigravity took the message that was added last. False when it was asked to go on already.</summary>
         private bool WakeUp(Task newest, long failure)
@@ -407,14 +426,14 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityStore 
             get { lock (_gate) return _texts.Count == 0 ? _seen : string.Join("\n\n", _texts.Select(t => t.Text.Trim()).Where(t => t.Length > 0)); }
         }
 
-        /// <summary>What Antigravity wrote last, if that is only that a limit is used up. It is no part of the answer.</summary>
-        private string? TakeLimit()
+        /// <summary>What Antigravity wrote last, if that is only about an error. It is no part of the answer.</summary>
+        private string? TakeWarning()
         {
             lock (_gate)
             {
-                if (_texts.Count == 0 || AntigravityTurn.Limit(_texts[^1].Text) is not { } limit) return null;
+                if (_texts.Count == 0 || AntigravityTurn.Warned(_texts[^1].Text) is not { } warning) return null;
                 _texts.RemoveAt(_texts.Count - 1);
-                return limit;
+                return warning;
             }
         }
 
@@ -469,8 +488,8 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityStore 
             var now = await Task.Run(() => Read(owner.StoreOf(chat.Id), s => s.Read(chat.Id, before)), stop);
             _seen = now?.Written ?? "";
             if (now?.Arrived != null) CountSaved(owner.StoreOf(chat.Id), chat.Id, before, now);
-            return now is { Arrived: not null, Ended: true, Stopped: false, Answer.Length: > 0 } ? new(true, null, now.Answer, now.Message)
-                : new(true, AgentTasks.ClosedEarly, "", now?.Message ?? "");
+            if (now is { Arrived: not null, Ended: true, Stopped: false } && (now.Final || now.Failure != null)) return new(true, Failure(now), now.Answer, now.Message);
+            return new(true, AgentTasks.ClosedEarly, "", now?.Message ?? "");
         }, token);
 
         public Task<RelayResult> FollowAsync(OtherChat chat, string place, CancellationToken token) => TrackAsync(async stop =>

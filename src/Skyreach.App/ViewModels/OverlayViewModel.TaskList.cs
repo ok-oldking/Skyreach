@@ -133,7 +133,7 @@ public sealed partial class OverlayViewModel
 
     internal void ShowTaskList(IReadOnlyList<AgentTaskView> tasks, DateTime now)
     {
-        var shown = tasks.Where(t => t.Ended is not { } ended || now - ended < DoneLifetime || t.Id == OpenTask?.Id || t.Stage is AgentTaskStage.Failed or AgentTaskStage.Unconfirmed).ToList();
+        var shown = tasks.Where(t => t.Ended is not { } ended || now - ended < DoneLifetime || t.Id == OpenTask?.Id || t.Stage is AgentTaskStage.Failed or AgentTaskStage.Unconfirmed or AgentTaskStage.Unverified).ToList();
         for (var i = 0; i < shown.Count; i++)
         {
             var at = i;
@@ -166,7 +166,8 @@ public sealed partial class OverlayViewModel
         }.Where(p => p.Number > 0).Select(p => T(p.One, p.Number)).ToList();
         TaskSummary = T("Tasks") + " · " + string.Join(" · ", parts);
         var failed = Count(t => t.Stage == AgentTaskStage.Failed || t is { Stage: AgentTaskStage.Unconfirmed, Ended: not null });
-        EndedSummary = T("{0} finished", EndedTasks.Count) + (failed > 0 ? " · " + T("{0} failed", failed) : "");
+        var unverified = Count(t => t.Stage == AgentTaskStage.Unverified);
+        EndedSummary = T("{0} finished", EndedTasks.Count) + (failed > 0 ? " · " + T("{0} failed", failed) : "") + (unverified > 0 ? " · " + T("{0} not confirmed", unverified) : "");
         TaskNeedsUser = needs > 0;
         HasPendingDispatch = pending > 0;
         TaskFailed = failed > 0;
@@ -217,6 +218,7 @@ public sealed partial class OverlayViewModel
             AgentTaskStage.Missed => T("Missed"),
             AgentTaskStage.Unconfirmed => T("Delivery not certain"),
             AgentTaskStage.Completed => T("Done"),
+            AgentTaskStage.Unverified => T("Not confirmed"),
             AgentTaskStage.Stopped => T("Stopped"),
             AgentTaskStage.NoLongerFollowed => T("No longer followed"),
             _ => task.CanRetry ? T("Not delivered") : T("Failed")
@@ -241,7 +243,7 @@ public sealed partial class OverlayViewModel
                 : "{0} reached its usage limit. Will resume automatically at {1} unless you cancel.",
                 task.AppName, When(new DateTimeOffset(resetAt, TimeSpan.Zero), now)));
         if (task.Ended == null && task.Note.Length > 0) details.Add(UserErrors.Explain(task.Note, task.AppName));
-        if (task.Stage is AgentTaskStage.Failed or AgentTaskStage.Unconfirmed && task.Problem.Length > 0) details.Add(UserErrors.Explain(task.Problem, task.AppName));
+        if (task.Stage is AgentTaskStage.Failed or AgentTaskStage.Unconfirmed or AgentTaskStage.Unverified && task.Problem.Length > 0) details.Add(UserErrors.Explain(task.Problem, task.AppName));
         // Once the work is over, the report tells what became of a change.
         if (task.Ended == null)
             foreach (var change in task.Changes)
@@ -254,7 +256,7 @@ public sealed partial class OverlayViewModel
                     _ => T("Correction waits to be read: {0}", change.Text)
                 });
         item.Detail = string.Join("\n", details);
-        item.NeedsUser = task.Stage is AgentTaskStage.NeedsUser or AgentTaskStage.Missed or AgentTaskStage.Draft or AgentTaskStage.Quiet or AgentTaskStage.Unconfirmed || task.Ended == null && task.Changes.Any(c => c.State == Delivery.NotSent);
+        item.NeedsUser = task.Stage is AgentTaskStage.NeedsUser or AgentTaskStage.Missed or AgentTaskStage.Draft or AgentTaskStage.Quiet or AgentTaskStage.Unconfirmed or AgentTaskStage.Unverified || task.Ended == null && task.Changes.Any(c => c.State == Delivery.NotSent);
         item.HasFailed = task.Stage == AgentTaskStage.Failed;
         item.IsDone = task.Stage == AgentTaskStage.Completed;
         item.IsEnded = task.Ended != null;

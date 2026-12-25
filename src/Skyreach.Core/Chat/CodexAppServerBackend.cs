@@ -360,7 +360,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
     {
         var turn = await RunTurnAsync(threadId, message, [], token, clientId: clientId, now: now);
         if (token.IsCancellationRequested || turn.Error == TimedOut) _server?.EndAll();
-        return await WithTokensAsync(threadId, new(turn.Sent, turn.Error, turn.Answer, Unsure: turn.Unsure), token);
+        return await WithTokensAsync(threadId, new(turn.Sent, turn.Error ?? CodexThreads.Unanswered(turn.Answer), turn.Answer, Unsure: turn.Unsure), token);
     }
 
     /// <summary>Tells whether an app has the chat open. Null if that is unknown. Without it, every unfinished turn counts as running.</summary>
@@ -384,7 +384,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
             // Codex saves the message a moment after the turn starts.
             if (message.Length == 0)
                 message = CodexThreads.Asked((await ReadTurnsAsync(threadId, token, "summary", throughId: turn.Str("id"))).FirstOrDefault(t => t.Str("id") == turn.Str("id")));
-            return await WithTokensAsync(threadId, new(true, followed.Error, followed.Answer, message), token);
+            return await WithTokensAsync(threadId, new(true, followed.Error ?? CodexThreads.Unanswered(followed.Answer), followed.Answer, message), token);
         }
         finally
         {
@@ -416,7 +416,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
         Delivered?.Invoke(Delivery.Queued);
         var text = string.Join("\n", queued.Items("input").Select(i => i.Str("text")));
         var result = await WaitForTurnAsync(threadId, text, false, clientId, queued.Str("id"), recent.FirstOrDefault().Str("id"), token);
-        return await WithTokensAsync(threadId, new(result.Sent, result.Error, result.Answer, text), token);
+        return await WithTokensAsync(threadId, new(result.Sent, result.Error ?? CodexThreads.Unanswered(result.Answer), result.Answer, text), token);
     }
 
     public string? OpeningPrompt { get; set; }
@@ -2191,6 +2191,9 @@ internal static class CodexThreads
         "interrupted" => turn.Prop("completedAt").ValueKind is JsonValueKind.Null or JsonValueKind.Undefined,
         _ => false
     };
+
+    /// <summary>A turn that only ended is no work that was finished.</summary>
+    public static string? Unanswered(string answer) => answer.Trim().Length == 0 ? AgentTasks.NoAnswer : null;
 
     public static string? TurnError(JsonElement turn) => turn.Str("status") switch
     {

@@ -22,6 +22,7 @@ public sealed class AntigravityTests : IDisposable
     {
         AgentTasks.SettleWait = TimeSpan.FromSeconds(1);
         AntigravityTasks.TakenWithin = TimeSpan.FromMilliseconds(400);
+        AntigravityTasks.SavesWithin = TimeSpan.FromMilliseconds(300);
         AntigravityTasks.Poll = TimeSpan.FromMilliseconds(20);
         AntigravityQueue.Poll = TimeSpan.FromMilliseconds(20);
         AntigravityTasks.GoneAfter = TimeSpan.FromMilliseconds(200);
@@ -492,21 +493,90 @@ public sealed class AntigravityTests : IDisposable
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task AUsedUpLimitIsNoResult(bool answered)
+    [InlineData("nothing", true, "failed")]
+    [InlineData("nothing", false, "failed")]
+    [InlineData("error", true, "failed")]
+    [InlineData("answer", true, "completed")] // A model wrote about such an error.
+    public async Task AUsedUpLimitIsNoResult(string saved, bool usage, string state)
     {
         await using var tasks = Tasks();
         await Call(tasks, "send_task", new { chat = ChatId, message = "Fix it" });
         var agent = await AgentAsync();
-        agent.Says("1", "\n⚠ RESOURCE_EXHAUSTED (code 429): Your quota resets at 3pm.\n");
-        // A model that writes about such an error has used tokens.
-        if (answered) agent.End();
+        const string limit = "RESOURCE_EXHAUSTED (code 429): Your quota resets at 3pm.";
+        agent.Says("1", $"\n⚠ {limit}\n");
+        if (saved != "nothing") Asks(4, "Fix it");
+        if (saved == "answer") Says(5, $"⚠ {limit}");
+        if (saved == "error") Step(ChatId, 5, 17, 3, Failure(limit));
+        if (usage) agent.End();
         else agent.End(usage: null!);
         var report = AgentReport.Task((await ReportAsync(tasks)).Text)!;
-        Assert.Equal((answered ? "completed" : "failed", "Antigravity"), (report.State, report.App));
-        Assert.Equal(answered ? "" : "RESOURCE_EXHAUSTED (code 429): Your quota resets at 3pm.", report.Problem);
-        Assert.Equal(answered, report.Result.Contains("quota"));
+        Assert.Equal((state, "Antigravity"), (report.State, report.App));
+        Assert.Equal(state == "completed" ? "" : limit, report.Problem);
+        Assert.Equal(state == "completed", report.Result.Contains("quota"));
+    }
+
+    /// <summary>The error of a step as version 1.6.4 keeps it.</summary>
+    private static byte[] Failure(string reason, string details = "") => Field(24, Field(3, [.. Field(1, reason), .. Field(10, details)]));
+
+    /// <summary>What happened on 2026-12-25: after much work, and so with tokens, a quota ran out. Antigravity ended the request as it does after an answer, with only a warning as its last text.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)] // It says nothing in the stream, only in the conversation.
+    public async Task AQuotaThatRunsOutDuringTheWorkIsAFailureEverywhere(bool warns)
+    {
+        await using var tasks = Tasks();
+        var id = (await Call(tasks, "send_task", new { chat = ChatId, message = "Fix it" })).Text.Split(' ')[1];
+        var agent = await AgentAsync();
+        agent.Says("1", "I look at the detector.");
+        agent.Works();
+        Asks(4, "Fix it");
+        Says(5, "I look at the detector.");
+        Step(ChatId, 6, 132, 3, []);
+        Step(ChatId, 7, 17, 3, Failure("Individual quota reached. Resets in 41m41s.", "{\"quotaResetTimeStamp\":\"2099-12-25T16:16:41Z\"}"));
+        if (warns) agent.Says("2", "⚠ Individual quota reached. Resets in 41m41s.");
+        agent.End();
+        var report = AgentReport.Task((await ReportAsync(tasks)).Text)!;
+        const string reason = "Individual quota reached. Resets at 2099-12-25T16:16:41Z.";
+        Assert.Equal(("failed", reason, "I look at the detector."), (report.State, report.Problem, report.Result));
+        Assert.True(report.HasFailed);
+        var shown = tasks.Snapshot().Single(t => t.Id == id);
+        Assert.Equal((AgentTaskStage.Failed, reason), (shown.Stage, shown.Problem));
+        Assert.Contains("\"state\":\"failed\"", (await Call(tasks, "task_status", new { })).Text);
+        var turn = (await Read(tasks, follow: false)).Prop("latest_turn");
+        Assert.Equal(("failed", reason), (turn.Str("state"), turn.Str("problem")));
+        Assert.Equal(new DateTime(2099, 12, 25, 16, 16, 41, DateTimeKind.Utc), LimitReset.TryParseResetTime(reason, DateTimeOffset.UtcNow));
+    }
+
+    /// <summary>The program ends the request normally, but the last thing in the chat is a tool.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task WorkWithoutAFinalAnswerIsNotCalledDone(bool wrote)
+    {
+        await using var tasks = Tasks();
+        await Call(tasks, "send_task", new { chat = ChatId, message = "Fix it" });
+        var agent = await AgentAsync();
+        Asks(4, "Fix it");
+        if (wrote)
+        {
+            agent.Says("1", "Now I run the tests.");
+            Says(5, "Now I run the tests.");
+        }
+        agent.Works();
+        Step(ChatId, 6, 132, 3, []);
+        var follow = await Call(tasks, "send_task", new { project = _folder, app = "antigravity", message = "Release it", after = tasks.Snapshot().Single().Id });
+        Assert.False(follow.Error, follow.Text);
+        agent.End();
+        var text = (await ReportAsync(tasks)).Text;
+        var report = AgentReport.Task(text)!;
+        Assert.Equal((AgentTasks.Unverified, AgentTasks.NoAnswer, wrote ? "Now I run the tests." : ""), (report.State, report.Problem, report.Result));
+        Assert.Equal((false, false, true), (report.IsDone, report.HasFailed, report.IsUnverified));
+        Assert.Contains("The state is unverified", text);
+        Assert.Contains($"continues \"{report.Id}\"", text);
+        Assert.Contains(tasks.Snapshot(), t => t.Id == report.Id && t.Stage == AgentTaskStage.Unverified);
+        Assert.Equal(AgentTasks.Unverified, (await Read(tasks, follow: false)).Prop("latest_turn").Str("state"));
+        // Nothing builds on work that may be missing.
+        Assert.Equal(1, Started);
     }
 
     [Theory]

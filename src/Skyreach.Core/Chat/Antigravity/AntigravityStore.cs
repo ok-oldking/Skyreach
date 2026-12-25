@@ -1,11 +1,12 @@
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace Skyreach.Core.Chat.Antigravity;
 
 /// <summary>Read-only view of Antigravity's conversations. Its format is not documented, so anything unknown counts as missing.</summary>
 /// <param name="data">The folder of the program whose conversations these are. The app and the command line program share none.</param>
-internal sealed class AntigravityStore(string root, string data)
+internal sealed partial class AntigravityStore(string root, string data)
 {
     public const string App = "antigravity";
     // Step types and states in Antigravity's database.
@@ -16,7 +17,10 @@ internal sealed class AntigravityStore(string root, string data)
     /// <param name="Over">The next turn has started, so this one changes no more.</param>
     /// <param name="Written">All messages of the turn. The answer is only the last one.</param>
     /// <param name="Next">The step that starts the next turn, or null.</param>
-    internal sealed record Progress(long? Arrived, bool Ended, bool Stopped, bool WaitsForUser, string Answer, string Message, bool Over = false, string Written = "", long? Next = null);
+    /// <param name="Final">The last step is an answer. Text that more work follows is not, so without it nothing shows that the work was finished.</param>
+    /// <param name="Failure">Why the last step ended the turn with an error, or null when it did not.</param>
+    internal sealed record Progress(long? Arrived, bool Ended, bool Stopped, bool WaitsForUser, string Answer, string Message, bool Over = false, string Written = "", long? Next = null,
+        bool Final = false, string? Failure = null);
 
     /// <summary>Tests replace it to stay out of the user's Antigravity.</summary>
     internal static string LocalFolder { get; set; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gemini");
@@ -108,11 +112,21 @@ internal sealed class AntigravityStore(string root, string data)
 
     private static List<Step> Steps(string path, long after) => SystemSqlite.Query(path,
         "select idx, step_type, status, step_payload from steps where idx > ? order by idx", row => new Step(row.Number(0), row.Number(1), row.Number(2),
-            row.Number(1) switch { UserInput => HandoverNote.Remove(Text(row.Bytes(3), 19, 2)), Response => Text(row.Bytes(3), 20, 1), _ => "" }), after);
+            row.Number(1) switch { UserInput => HandoverNote.Remove(Text(row.Bytes(3), 19, 2)), Response => Text(row.Bytes(3), 20, 1), Failure => Reason(row.Bytes(3)), _ => "" }), after);
 
-    /// <summary>A message typed while Antigravity works joins that turn. One after its answer starts the next.</summary>
+    /// <summary>What an error said. It tells only how long a limit lasts from then on, so the time that comes with it takes that place: this can be read much later.</summary>
+    private static string Reason(byte[] payload)
+    {
+        var reason = Text(payload, 24, 3, 1);
+        return ResetStamp().Match(Text(payload, 24, 3)) is { Success: true } reset ? ResetIn().Replace(reason, $"Resets at {reset.Groups[1].Value}") : reason;
+    }
+
+    [GeneratedRegex("\"quotaResetTimeStamp\"\\s*:\\s*\"([0-9TZ:.+-]+)\"")] private static partial Regex ResetStamp();
+    [GeneratedRegex(@"Resets in (\d+(\.\d+)?[dhms]\s*)+", RegexOptions.IgnoreCase)] private static partial Regex ResetIn();
+
+    /// <summary>A message typed while Antigravity works joins that turn. One after its answer starts the next. Asking it to go on after an error starts none.</summary>
     private static bool Starts(List<Step> steps, int at) => steps[at].Type == UserInput && (at == 0
-        || steps[at - 1] is { Type: Response, State: Done, Text.Length: > 0 } or { Type: Failure } or { State: Cancelled or Interrupted });
+        || !AntigravityQueue.IsWake(steps[at].Text) && steps[at - 1] is { Type: Response, State: Done, Text.Length: > 0 } or { Type: Failure } or { State: Cancelled or Interrupted });
 
     private static Progress Turn(List<Step> steps, int at)
     {
@@ -125,7 +139,8 @@ internal sealed class AntigravityStore(string root, string data)
         var active = turn.Any(s => s.State == Waiting || !answered && s.State is (Pending or Running or Generating or Queued));
         return new(steps[at].Index, turn.Count > 0 && !active, turn.LastOrDefault()?.State is Cancelled or Interrupted, turn.Any(s => s.State == Waiting),
             turn.LastOrDefault(s => s is { Type: Response, Text.Length: > 0 })?.Text ?? "", steps[at].Text, end < steps.Count,
-            string.Join("\n\n", turn.Where(s => s is { Type: Response, Text.Length: > 0 }).Select(s => s.Text)), end < steps.Count ? steps[end].Index : null);
+            string.Join("\n\n", turn.Where(s => s is { Type: Response, Text.Length: > 0 }).Select(s => s.Text)), end < steps.Count ? steps[end].Index : null,
+            answered, turn.LastOrDefault() is { Type: Failure } failure ? failure.Text : null);
     }
 
     /// <summary>What became of the first message after a step.</summary>

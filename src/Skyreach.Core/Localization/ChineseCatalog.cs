@@ -68,6 +68,13 @@ public static class ChineseCatalog
         ["View result"] = "查看结果",
         ["Task finished"] = "任务已完成",
         ["Task stopped"] = "任务已停止",
+        ["Task ended without a final answer"] = "任务结束但没有最终答复",
+        ["Scheduled task ended without a final answer"] = "定时任务结束但没有最终答复",
+        ["Task ended without a final answer: {0}"] = "任务结束但没有最终答复：{0}",
+        ["Scheduled task ended without a final answer: {0}"] = "定时任务结束但没有最终答复：{0}",
+        ["It ended without a final answer, so it is not known whether the work is finished."] = "任务已结束，但没有给出最终答复，因此无法确定工作是否完成。",
+        ["Not confirmed"] = "未确认完成",
+        ["{0} not confirmed"] = "{0} 个未确认",
         ["Task failed"] = "任务失败",
         ["Back"] = "返回",
 

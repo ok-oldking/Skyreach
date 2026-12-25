@@ -21,7 +21,10 @@ public enum AgentTaskStage
     NeedsUser,
     /// <summary>A scheduled task is late, and the user decides whether it still runs.</summary>
     Missed,
-    Unconfirmed, Completed, Failed, Stopped, NoLongerFollowed
+    Unconfirmed, Completed,
+    /// <summary>It ended without a final answer and without an error, so nobody knows whether the work is finished.</summary>
+    Unverified,
+    Failed, Stopped, NoLongerFollowed
 }
 
 /// <summary>A message that was added to a task while it ran, such as a correction.</summary>
@@ -170,6 +173,7 @@ public sealed partial class AgentTasks
     {
         { Ended: "completed" } => AgentTaskStage.Completed,
         { Ended: "stopped" } => AgentTaskStage.Stopped,
+        { Ended: Unverified } => AgentTaskStage.Unverified,
         { Ended: "no longer followed" } => AgentTaskStage.NoLongerFollowed,
         { Ended: not null, Delivery: Delivery.Unconfirmed } => AgentTaskStage.Unconfirmed,
         { Ended: not null } => AgentTaskStage.Failed,

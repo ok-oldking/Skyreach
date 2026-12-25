@@ -26,14 +26,14 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
         var now = await Task.Run(ClaudeFollower.Latest(session).Read, token);
         if (!now.Arrived) return null;
         var live = sessions.Live(chat.Id);
-        var result = Outcome(now, live) ?? (live == null ? new(true, Closed, now.Answer) : live.Idle ? new(true, NoAnswer, now.Answer) : null);
+        var result = Outcome(now, live) ?? (live == null ? new(true, Closed, now.Answer) : live.Idle ? new(true, AgentTasks.NoAnswer, now.Answer) : null);
         return new(now.Place, result == null, now.Message, now.Answer, result?.Error, result == null && live?.Status == "waiting" ? Waits : "", now.Sent);
     }
 
     /// <summary>How the turn ended, or null while it goes on.</summary>
     private static RelayResult? Outcome(ClaudeFollower.Progress now, ClaudeLive? live) =>
         now.Interrupted ? new(true, "Stopped", now.Answer, now.Message)
-        : now.Ended && (now.Over || live is null or { Idle: true }) ? new(true, now.Failed ? now.Limit ?? ClaudeCli.Failed : null, now.Answer, now.Message) : null;
+        : now.Ended && (now.Over || live is null or { Idle: true }) ? new(true, now.Failed ? now.Limit ?? ClaudeCli.Failed : now.Answer.Length == 0 ? AgentTasks.NoAnswer : null, now.Answer, now.Message) : null;
 
     /// <summary>Hand a message to an open chat. Returns what went wrong, or null.</summary>
     internal delegate Task<string?> Deliver(string exe, string pipe, string message, Func<bool> arrived, CancellationToken token);
@@ -43,7 +43,6 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
     internal const string Unconfirmed = "Claude Code took the message, but it did not show up in the chat. Look into the chat before you send the task again. A chat that skips permission checks takes no messages from other apps while it is open.";
     internal const string Waits = "Look at this chat in Claude Code. It may be waiting for your approval.";
     internal const string Closed = "The chat was closed in Claude Code before the task finished.";
-    internal const string NoAnswer = "Claude Code ended this without a final answer.";
     internal static TimeSpan Poll = TimeSpan.FromSeconds(1), GoneAfter = TimeSpan.FromSeconds(20), ListFor = TimeSpan.FromSeconds(5);
 
     /// <summary>
@@ -243,7 +242,7 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
                     sent = true;
                     Delivered?.Invoke(Delivery.Active);
                 }, text => answer = text, token);
-                return new(true, null, answer + RefusedNote(input.Refused));
+                return new(true, answer.Trim().Length == 0 ? AgentTasks.NoAnswer : null, answer + RefusedNote(input.Refused));
             }
             catch (OperationCanceledException) { return new(sent, "Stopped", answer); }
             catch (Exception error) when (error is ClaudeError or IOException or JsonException or System.ComponentModel.Win32Exception)
@@ -354,7 +353,7 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
                 if (result != null && (ended >= 2 || now.Interrupted || now.Over)) return result;
                 if (live is { Idle: false }) gone = DateTime.MaxValue;
                 else if (gone == DateTime.MaxValue) gone = DateTime.UtcNow + GoneAfter; // Claude may be restarting it.
-                else if (DateTime.UtcNow > gone) return new(true, live == null ? Closed : NoAnswer, now.Answer, now.Message, Unsure: !now.Taken);
+                else if (DateTime.UtcNow > gone) return new(true, live == null ? Closed : AgentTasks.NoAnswer, now.Answer, now.Message, Unsure: !now.Taken);
                 await Task.Delay(Poll, token);
             }
             return new(true, AgentTasks.TooLong, reader.Read().Answer);

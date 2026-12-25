@@ -18,6 +18,9 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
     private const int KeptInterrupted = 20;
     private const int MostRunning = 20, ShownChats = 40;
     internal const string ClosedEarly = "Skyreach was closed before this task finished. Its chat shows how far it got.";
+    /// <summary>Nothing went wrong that anyone knows of, but nothing shows that the work was finished either.</summary>
+    internal const string NoAnswer = "It ended without a final answer, so it is not known whether the work is finished.";
+    internal const string Unverified = "unverified";
     private const string UnknownProject = "Unknown project. Use a folder from find_chats.";
     private static readonly TimeSpan InactiveAfter = TimeSpan.FromDays(21);
     private static readonly TimeSpan Forget = TimeSpan.FromDays(7);
@@ -545,12 +548,13 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
     {
         if (turns.Count == 0) return null;
         var (turn, running) = (turns[0], Running(chat, turns[0]));
-        return new(turn.Str("id"), running, CodexThreads.Asked(turn), CodexThreads.ReplyParts(turn.Items("items"), includeProgress: false).LastOrDefault() ?? "",
-            running ? null : CodexThreads.IsRunning(turn) ? AppClosed : CodexThreads.TurnError(turn),
+        var answer = CodexThreads.ReplyParts(turn.Items("items"), includeProgress: false).LastOrDefault() ?? "";
+        return new(turn.Str("id"), running, CodexThreads.Asked(turn), answer,
+            running ? null : CodexThreads.IsRunning(turn) ? AppClosed : CodexThreads.TurnError(turn) ?? CodexThreads.Unanswered(answer),
             Sent: string.Join(' ', turn.Items("items").Select(i => i.Str("clientId")).Where(i => i.Length > 0)));
     }
 
-    private static string Ending(string? problem) => problem switch { null => "completed", "Stopped" => "stopped", _ => "failed" };
+    private static string Ending(string? problem) => problem switch { null => "completed", "Stopped" => "stopped", NoAnswer => Unverified, _ => "failed" };
     /// <summary>A long command looks the same as a request that Skyreach cannot see, so this is no reason to say that the user is needed.</summary>
     private static string Waiting(string note) => note == CodexAppServerBackend.NoProgress ? "working, but no progress for a while" : "may be waiting for the user";
     private static string? NeedsUserNow(string note) => note == CodexAppServerBackend.NoProgress ? null : Optional(note);
@@ -858,7 +862,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         while (Continuation(task) is { } next) task = next;
         if (chat != task.Chat) return new($"Task {id} belongs to another chat. Nothing was sent. Use continues only with chat \"{task.Chat}\", or leave it out.", true);
         if (task.Ended == null) return new($"Task {task.Id} has not ended, so there is nothing to continue. Nothing was sent. To change it, use steer_task, or send_task without continues.", true);
-        if (task.Ended is not ("failed" or "stopped")) return new($"Task {task.Id} was not interrupted: {task.Ended}. Nothing was sent. What the user wants now is new work, so leave continues out.", true);
+        if (task.Ended is not ("failed" or "stopped" or Unverified)) return new($"Task {task.Id} was not interrupted: {task.Ended}. Nothing was sent. What the user wants now is new work, so leave continues out.", true);
         earlier = task;
         return null;
     }
@@ -1210,7 +1214,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         static AgentTask? Arrived(AgentTask task) => Before(task).FirstOrDefault(t => t.Delivery != Delivery.NotSent);
         bool IsKept(AgentTask task)
         {
-            if (task is not { Ended: "failed" or "stopped", EndedAt: not null, Reported: true, Followed: false, Here: null, Chat.Length: > 0 } || task.Delivery == Delivery.NotSent) return false;
+            if (task is not { Ended: "failed" or "stopped" or Unverified, EndedAt: not null, Reported: true, Followed: false, Here: null, Chat.Length: > 0 } || task.Delivery == Delivery.NotSent) return false;
             while (Continuation(task) is { } next) task = next;
             return task is not { Ended: "completed", Reported: true };
         }
@@ -1304,7 +1308,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                 && (task.Scheduled is not { } scheduled || Schedules.FindRun(scheduled.Run) is { Schedule.Paused: false });
         }
         return task == null ? NextQuestion() : AgentReport.Create(task.Id, task.Ended!, task.Title, task.Folder, task.Message + added, task.Result, task.Problem, task.Followed, task.Label, next, Optional(task.ModelNote), AppName(task.App),
-            task is { Followed: false, Ended: "failed" or "stopped", Delivery: not Delivery.NotSent } ? task.Chat : "", About(task.Scheduled), Moved(task), simple ? task.Say : null, task.Chat);
+            task is { Followed: false, Ended: "failed" or "stopped" or Unverified, Delivery: not Delivery.NotSent } ? task.Chat : "", About(task.Scheduled), Moved(task), simple ? task.Say : null, task.Chat);
     }
 
     public void Reported(string id)

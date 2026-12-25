@@ -64,8 +64,8 @@ public sealed partial class OverlayViewModel
     {
         var item = Tasks.FirstOrDefault(t => t.Id == report.Id) ?? new TaskItem(report.Id)
         {
-            AppName = report.App, Summary = report.Title, IsDone = report.IsDone, HasFailed = report.HasFailed, IsScheduled = report.IsScheduled,
-            State = string.Join(" · ", new[] { report.IsScheduled ? T("Scheduled") : "", report.IsHere ? T("Done in this conversation") : report.IsDone ? T("Done") : report.IsStopped ? T("Stopped") : T("Failed"), report.App, report.Project }.Where(p => p.Length > 0)),
+            AppName = report.App, Summary = report.Title, IsDone = report.IsDone, HasFailed = report.HasFailed, NeedsUser = report.IsUnverified, IsScheduled = report.IsScheduled,
+            State = string.Join(" · ", new[] { report.IsScheduled ? T("Scheduled") : "", report.IsHere ? T("Done in this conversation") : report.IsDone ? T("Done") : report.IsStopped ? T("Stopped") : report.IsUnverified ? T("Not confirmed") : T("Failed"), report.App, report.Project }.Where(p => p.Length > 0)),
             Detail = report.Problem.Length > 0 ? UserErrors.Explain(report.Problem, report.App) : ""
         };
         if (item.Tokens.Length == 0 && _log.TokensOf(report.Id) is { } use) item.Tokens = TokensAndCost(use, ended: true);

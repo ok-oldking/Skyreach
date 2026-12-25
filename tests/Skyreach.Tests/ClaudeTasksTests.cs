@@ -999,7 +999,7 @@ public sealed class ClaudeTasksTests : IDisposable
     [InlineData("done", "completed", "")]
     [InlineData("interrupted", "stopped", "Stopped")]
     [InlineData("closed", "failed", ClaudeTasks.Closed)]
-    [InlineData("quiet", "failed", ClaudeTasks.NoAnswer)]
+    [InlineData("quiet", AgentTasks.Unverified, AgentTasks.NoAnswer)]
     public async Task AnEndedTurnIsAnsweredAtOnce(string end, string state, string problem)
     {
         Asks("Run the tests", "t1");

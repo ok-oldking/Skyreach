@@ -98,7 +98,7 @@ public static class AgentTools
                     "\"queue\": wait behind the current work of this chat. It has no effect on that work. You decide this yourself, unless the user said when." },
                 after = new { type = "string", description = "The id of a task that has to be completed first. Only when the user asked for this next step now, such as \"when that is done, open a new chat and review it\". " +
                     "Skyreach saves the task and sends it once when the other one is completed, not when that fails or is stopped. The new chat does not get the other task's result, so say in the message where to find it." },
-                continues = new { type = "string", description = "The id of a task that failed or was stopped, when this message goes on with that same work in the same chat, such as after Skyreach was closed. " +
+                continues = new { type = "string", description = "The id of a task that failed, was stopped or is unverified, when this message goes on with that same work in the same chat, such as after Skyreach was closed. " +
                     "The user then sees one entry for both. Leave it out for a new request, also when it goes to the same chat or concerns the same subject." },
                 dispatch = new { type = "string", @enum = new[] { DispatchImmediate, DispatchConfirm, DispatchBuffered }, description = "Optional pre-dispatch control following the active confirmation policy: " +
                     "\"immediate\" launches right away, \"confirm\" creates an awaiting-confirmation draft card until the user clicks Send or confirms, " +
@@ -204,7 +204,7 @@ public static class AgentTools
         If a result says that an action was refused because of permissions, tell the user. Never send it again in another way.
         For a new task, use when "now" and let independent work run side by side. Use when "queue" if it needs the result of
         the work in that chat, or changes the same files. If a busy chat got nothing, decide with the choices in the answer.
-        When a task failed or was stopped and the user wants that same work to go on, use send_task with its chat and with continues set to
+        When a task failed, was stopped or is unverified and the user wants that same work to go on, use send_task with its chat and with continues set to
         its id. Then it stays one entry in the user's task list. task_status and the report show the id. Never set it for anything else:
         another request to the same chat is new work.
         If a task hits a usage limit with a known reset time, Skyreach holds it and resumes it automatically once the limit resets unless the
@@ -245,9 +245,11 @@ public sealed record AgentReport(string Id, string Text)
         {
             ("completed", null) => "Task finished: {0}",
             ("stopped", null) => "Task stopped: {0}",
+            (AgentTasks.Unverified, null) => "Task ended without a final answer: {0}",
             (_, null) => "Task failed: {0}",
             ("completed", _) => "Scheduled task finished: {0}",
             ("stopped", _) => "Scheduled task stopped: {0}",
+            (AgentTasks.Unverified, _) => "Scheduled task ended without a final answer: {0}",
             _ => "Scheduled task failed: {0}"
         }, name.Length == 0 || name == about ? about : Localizer.T("{0} ({1})", about, name));
         var cut = result.Length > ResultLimit;
@@ -266,7 +268,7 @@ public sealed record AgentReport(string Id, string Text)
             If model_note is there, tell the user in a few words that their choice of model or thinking level did not apply, and why.
             Do not send another task now. Suggest it if it makes sense.{1}
 
-            """.Replace("{1}", interrupted.Length == 0 ? "" : $"\nIf the user later asks to go on with this same work, use send_task with chat \"{interrupted}\" and continues \"{id}\".").Replace("{0}", followed ? "Work in another chat that the user asked you to follow has ended."
+            """.Replace("{1}", (state == AgentTasks.Unverified ? "\nThe state is unverified: it ended without a final answer, and result is only what it wrote on the way. Say that it is not known whether the work is finished, never that it is done." : "") + (interrupted.Length == 0 ? "" : $"\nIf the user later asks to go on with this same work, use send_task with chat \"{interrupted}\" and continues \"{id}\".")).Replace("{0}", followed ? "Work in another chat that the user asked you to follow has ended."
                 : schedule != null ? "A scheduled task of the user has ended. Say that it was scheduled. If schedule says that it is paused now, tell the user and offer to fix or resume it."
                 : "A task that you sent to another chat has ended.") + details.Replace("</skyreach_report", "<\\/skyreach_report") + Close)
         {
@@ -342,6 +344,7 @@ public sealed record TaskReport(string Id, string State, string Title, string Ap
     /// <summary>Skyreach's own chat does it now. Its reply follows.</summary>
     public bool IsHere => State == Here;
     internal const string Here = "started";
-    public bool HasFailed => !IsDone && !IsStopped && !IsHere;
+    public bool IsUnverified => State == AgentTasks.Unverified;
+    public bool HasFailed => !IsDone && !IsStopped && !IsHere && !IsUnverified;
     public bool IsScheduled { get; init; }
 }

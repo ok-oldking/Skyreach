@@ -5,6 +5,7 @@ release needs a `## vX.Y.Z` heading here before it is tagged.
 
 ## Unreleased
 
+- A task that an error or a used-up limit cut off is no longer shown as done. It says what went wrong, and a task that ended without a final answer now says **Not confirmed** instead.
 - The task list now shows what each task is doing, such as the command it runs, and tells you when nothing has come from it for 5 minutes.
 - Stopping a task now also ends the programs it left running in the background. Tasks are told to stop and report instead of waiting for a long time.
 - Side chats, which look something up while you go on talking, now use a fast model. **Settings → Other chats** lets you choose another one.

@@ -68,12 +68,15 @@ internal sealed class AntigravityTurn(IAntigravityListener listener)
         return Reason(text);
     }
 
-    /// <summary>What Antigravity wrote about a used-up limit instead of an answer, or null.</summary>
-    internal static string? Limit(string text)
+    /// <summary>What Antigravity wrote about an error instead of an answer, or null.</summary>
+    internal static string? Warned(string text)
     {
         text = text.Trim();
-        return text.Length > 0 && text[0] == Warning && UserErrors.IsLimit(text) ? Reason(text.Length > 300 ? text[..299] + "…" : text) : null;
+        return text.Length > 0 && text[0] == Warning ? Reason(text.Length > 300 ? text[..299] + "…" : text) : null;
     }
+
+    /// <summary>The same, but only about a used-up limit.</summary>
+    internal static string? Limit(string text) => UserErrors.IsLimit(text) ? Warned(text) : null;
 
     private static string Reason(string warning) => warning.TrimStart(Warning, '\uFE0F', ' ');
 
