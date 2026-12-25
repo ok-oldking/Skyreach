@@ -213,7 +213,9 @@ public sealed partial class AgentTasks
             Earlier = task,
             ResumeCount = task.ResumeCount + 1,
             ImmediateLimitRetries = task.ImmediateLimitRetries,
-            ResumeDelivered = task.ResumeDelivered
+            ResumeDelivered = task.ResumeDelivered,
+            MovedFrom = task.MovedFrom,
+            MoveTold = task.MoveTold
         };
         foreach (var follow in _tasks.Where(t => t.Ended == null && t.After == task.Id)) follow.After = next.Id;
         Add(next);

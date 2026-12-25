@@ -197,7 +197,7 @@ public sealed partial class OverlayViewModel
         {
             from.Resend = null;
             MarkHandover();
-            Hand(WithHandover(again with { SessionId = session.Id }));
+            Hand(WithNews(WithHandover(again with { SessionId = session.Id })));
             CaptionQuestion(again);
         }
         else
@@ -287,9 +287,9 @@ public sealed partial class OverlayViewModel
     {
         if (_host.Chat is not ICompactingChat chat || Session == null || !IsConnected || InSetup || _compacting || _handover != null || CanContinue || !IsSettled) return;
         var quiet = now - (_lastReply ?? chat.LastUsed ?? now);
-        if (quiet >= AppHost.CacheLasts)
+        if (quiet >= chat.CacheLasts)
         {
-            // The agent would read all of it again at the full price.
+            // The agent would read all of it again at the full price, also for shortening it.
             if (HasConversation && _sessionAnswers && chat.ContextTokens >= ChatLength.WorthNewSession) MoveOn(null);
         }
         else if (quiet >= ChatLength.Pause && _lastReply != null && !_compactionTried && _plan.IsDue(chat.ContextTokens, Settings.CompactChatAt))

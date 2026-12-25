@@ -15,6 +15,7 @@ public partial class CompanionOverlayTests
     {
         public int ContextTokens { get; set; }
         public DateTime? LastUsed { get; set; }
+        public TimeSpan CacheLasts { get; set; } = CacheLife.Claude;
         public int CompactAt { get; set; }
         public bool HasWorked { get; set; }
         public int Compactions, Opened;
@@ -247,6 +248,82 @@ public partial class CompanionOverlayTests
             vm.TickSession(DateTime.UtcNow.AddSeconds(40));
             Assert.Equal(2, chat.Compactions);
             Assert.Equal(0, chat.Opened);
+        }, provider: Fake(chat));
+    }
+
+    /// <summary>Shortening reads the whole chat, so it is only worth it while the agent still has it in its cache. How long that is depends on the provider.</summary>
+    [Theory]
+    [InlineData(5, 4, true)]
+    [InlineData(5, 6, false)]
+    [InlineData(40, 39, true)]
+    [InlineData(40, 41, false)]
+    [InlineData(60, 59, true)]
+    [InlineData(60, 61, false)]
+    [InlineData(180, 170, true)]
+    [InlineData(180, 181, false)]
+    public Task AChatIsShortenedInItsCacheAndLeftAfterIt(int lasts, int quiet, bool shortened)
+    {
+        var chat = new LongChat { IsConnecting = false, CacheLasts = TimeSpan.FromMinutes(lasts) };
+        return Run(async (_, vm, _) =>
+        {
+            await Opened(vm, chat, Talk);
+            Say(vm, "Question");
+            chat.Finish();
+            await Until(() => !vm.IsReplyPending);
+            chat.ContextTokens = 190_000;
+            vm.TickSession(DateTime.UtcNow.AddMinutes(quiet));
+            await Until(() => vm.IsIdle);
+            Assert.Equal(shortened ? (1, 0) : (0, 1), (chat.Compactions, chat.Opened));
+        }, provider: Fake(chat));
+    }
+
+    private static AgentReport Simple(string id, string say) => AgentReport.Create(id, "completed", "Fix it", @"D:\website", "Please fix it", "All 12 tests pass. Commit abc1234.", null,
+        app: "Codex", label: "Fix the login", say: say, chat: "chat-9");
+
+    /// <summary>One sentence is not worth a turn of the agent, which would read the whole conversation for it.</summary>
+    [Fact]
+    public Task ASimpleResultIsToldWithoutTheAgentWhichLearnsOfItWithTheNextMessage()
+    {
+        var chat = new LongChat { IsConnecting = false };
+        return Run(async (_, vm, _) =>
+        {
+            await Opened(vm, chat, Talk);
+            vm.Deliver(Simple("t1", "The login works again."));
+            vm.Deliver(Simple("t2", "The page is faster."));
+            Assert.Empty(chat.Sent);
+            Assert.Equal((false, true, "The page is faster."), (vm.IsReplyPending, vm.PromptIsReport, vm.ReplyText));
+            Assert.Contains(vm.History, m => m.Text == "The login works again.");
+            Assert.Contains(vm.History, m => m.IsReport);
+
+            Say(vm, "Thanks. Which commit?");
+            Assert.Equal("Thanks. Which commit?", chat.Sent[^1].Text);
+            var note = chat.Sent[^1].Handover!;
+            Assert.Contains("The user heard: The login works again.", note);
+            Assert.Contains("The user heard: The page is faster.", note);
+            Assert.Contains("Commit abc1234.", note);
+            Assert.Contains("id chat-9", note);
+            // It did not arrive, so it goes along again.
+            chat.Refuse();
+            await Until(() => !vm.IsReplyPending);
+            Say(vm, "Which commit?");
+            Assert.Contains("The user heard: The login works again.", chat.Sent[^1].Handover);
+            chat.Finish();
+            await Until(() => !vm.IsReplyPending);
+            Say(vm, "And now?");
+            Assert.Null(chat.Sent[^1].Handover);
+        }, provider: Fake(chat));
+    }
+
+    [Fact]
+    public Task AResultThatNeedsMoreGoesToTheAgent()
+    {
+        var chat = new LongChat { IsConnecting = false };
+        return Run(async (_, vm, _) =>
+        {
+            await Opened(vm, chat, Talk);
+            vm.Deliver(AgentReport.Create("t1", "failed", "Fix it", @"D:\website", "Please fix it", "", "The build fails.", app: "Codex"));
+            Assert.True(chat.Sent.Single().Report);
+            Assert.True(vm.IsReplyPending);
         }, provider: Fake(chat));
     }
 

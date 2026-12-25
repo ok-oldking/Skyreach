@@ -23,6 +23,10 @@ current Windows session. It leaves a stopped app closed. It asks a running daily
 300 seconds (`-IdleTimeoutSeconds`) until Skyreach is idle: no reply being written or read aloud, no delegated task,
 no waiting message, and no unsent draft, recording or screenshot. Chats that Skyreach only follows do not count.
 
+An agent that works on a task from Skyreach's own chat would wait for itself. Skyreach sets `SKYREACH_TASK` for these agents, and
+the script then prints `DEFERRED`, changes nothing and ends with exit code 0. The desktop shortcut builds the changes at the next start.
+Commands that such an agent runs through ok-use do not have the variable, so it has to check it in its own shell.
+
 If Skyreach is still busy then, the script takes the request back, replaces nothing and ends with **exit code 3**. Skyreach
 stays open. Run it again later, or let the refresh after the next commit do it. The same happens with a running build
 from before this check. Exit that one from the tray once. Skyreach is never closed by force. If startup fails in the first

@@ -39,6 +39,8 @@ internal sealed class ClaudeTurn(string id, IClaudeListener listener, string sen
     public string Model { get; private set; } = "";
     /// <summary>The size of the chat in tokens, or 0 while nothing told it.</summary>
     public int Context { get; private set; }
+    /// <summary>How long the cache of its last call lasts. Null while no call told it.</summary>
+    public TimeSpan? CacheLasts { get; private set; }
     /// <summary>What Claude Code says went wrong, such as a used-up limit.</summary>
     public string Problem { get; private set; } = "";
 
@@ -69,6 +71,7 @@ internal sealed class ClaudeTurn(string id, IClaudeListener listener, string sen
         if (row.Str("session_id") is { Length: > 0 } session && session != id) throw new ClaudeError(ClaudeCodeBackend.Changed);
         if (_order.IsEarlier(row)) return Finished;
         Context = ContextOf(row) ?? Context;
+        CacheLasts = CacheLife.OfClaude(row) ?? CacheLasts;
         // A subagent works for the answer, but does not write it.
         if (row.Str("parent_tool_use_id").Length > 0) return Finished;
         switch (row.Str("type"))

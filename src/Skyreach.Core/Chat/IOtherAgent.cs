@@ -83,6 +83,8 @@ internal interface IOtherAgent
     string? CannotStart(string folder);
     Task<List<OtherChat>> ChatsAsync(CancellationToken token);
     Task<IReadOnlyList<ChatMessage>> HistoryAsync(OtherChat chat, CancellationToken token);
+    /// <summary>Null when nothing tells, or when it was used just now.</summary>
+    Task<ChatRest?> RestAsync(OtherChat chat, CancellationToken token);
     bool Busy(string id);
     /// <summary>Whether the turn that runs in this chat takes a message, whoever started it.</summary>
     bool CanSteer(string id);

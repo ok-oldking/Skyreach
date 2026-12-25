@@ -15,6 +15,10 @@ asks to skip it. Do not refresh for read-only work or a failed build.
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File tools\refresh-daily.ps1 -RestartIfRunning
 ```
 
+First check `SKYREACH_TASK` in your own shell, before you use ok-use, because a command on the host does not have it. If it
+is set, Skyreach itself sent you this task and stays busy until you are done, so do not refresh, there or on the host. Say
+in your report that the daily shortcut builds the changes at the next start. The script also ends at once with `DEFERRED` then.
+
 Use the Windows host (ok-use for Claude Desktop) with the same privileges as the daily instance. If it is running,
 notify the user before the restart. Without `-Ref`, the script publishes the current working tree (including uncommitted
 changes) when dirty, or committed `HEAD` when clean, and restarts only the daily executable. If it was closed, leave it

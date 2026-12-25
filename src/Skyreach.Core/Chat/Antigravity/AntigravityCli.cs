@@ -95,6 +95,13 @@ internal sealed class AntigravityCli : IAcp
     public static Task<IAcp> StartAsync(string folder, CancellationToken token) =>
         StartAsync(Command(Find() ?? throw new AgentError(Missing), folder), token);
 
+    public static Task<IAcp> StartForTaskAsync(string folder, CancellationToken token)
+    {
+        var command = Command(Find() ?? throw new AgentError(Missing), folder);
+        command.Environment[CliProcess.TaskVariable] = "1";
+        return StartAsync(command, token);
+    }
+
     public static async Task<IAcp> StartAsync(ProcessStartInfo command, CancellationToken token)
     {
         AntigravityCli agent;

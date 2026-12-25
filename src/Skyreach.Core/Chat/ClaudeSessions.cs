@@ -125,10 +125,10 @@ internal sealed class ClaudeSessions(string config, PromptHistory? prompts = nul
     /// <summary>The model and level of the chat's last answer.</summary>
     public static ModelUse LastUse(ClaudeSession session, CancellationToken token) => Last(session, token).Use;
 
-    /// <summary>The same, with the size of the chat in tokens. 0 when nothing tells it.</summary>
-    public static (ModelUse Use, int Context) Last(ClaudeSession session, CancellationToken token)
+    /// <summary>The same, with the size of the chat in tokens, or 0 when nothing tells it, and how long its cache lasts.</summary>
+    public static (ModelUse Use, int Context, TimeSpan CacheLasts) Last(ClaudeSession session, CancellationToken token)
     {
-        var (last, context) = (new ModelUse(""), 0);
+        var (last, context, lasts) = (new ModelUse(""), 0, CacheLife.Claude);
         using var reader = new StreamReader(Open(session.File));
         while (reader.ReadLine() is { } line)
         {
@@ -138,12 +138,13 @@ internal sealed class ClaudeSessions(string config, PromptHistory? prompts = nul
             {
                 var row = JsonSerializer.Deserialize<JsonElement>(line);
                 context = ClaudeTurn.ContextOf(row) ?? context;
+                lasts = CacheLife.OfClaude(row) ?? lasts;
                 if (row.Str("type") == "assistant" && !row.Bool("isSidechain") && row.Prop("message").Str("model") is { Length: > 0 } model && model != "<synthetic>")
                     last = new(model, row.Str("effort"));
             }
             catch (JsonException) { }
         }
-        return (last, context);
+        return (last, context, lasts);
     }
 
     /// <summary>Only the chats of one folder. Claude Code keeps them together, under a name made from its path.</summary>
@@ -235,7 +236,7 @@ internal sealed class ClaudeSessions(string config, PromptHistory? prompts = nul
         if (content.ValueKind == JsonValueKind.String && content.GetString()!.StartsWith("<command-name>/rename<", StringComparison.Ordinal)) return "";
         IEnumerable<string> parts = content.ValueKind == JsonValueKind.String ? [content.GetString()!]
             : content.Items().Where(p => p.Str("type") == "text").Select(p => p.Str("text"));
-        return string.Join("\n", parts.Where(p => !p.TrimStart().StartsWith("<system-reminder>", StringComparison.Ordinal))).Trim();
+        return HandoverNote.Remove(string.Join("\n", parts.Where(p => !p.TrimStart().StartsWith("<system-reminder>", StringComparison.Ordinal))).Trim());
     }
 
     // Follow the current branch, ignoring abandoned responses, tool results and private thinking.

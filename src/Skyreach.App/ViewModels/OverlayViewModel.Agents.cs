@@ -78,16 +78,66 @@ public sealed partial class OverlayViewModel
     internal void DeliverReport()
     {
         if (_sendingReport != null || _host.Agents.NextReport() is not { } report) return;
-        if (Session is not { } session || IsBusy || _stopping || UserIsTalking || FollowUp != null
+        if (Session == null || IsBusy || _stopping || UserIsTalking || FollowUp != null
             || _afterReply.Count > 0 || AwaitingVoice)
         {
             TryReportLater(ReportRetry);
             return;
         }
+        Deliver(report);
+    }
+
+    internal void Deliver(AgentReport report)
+    {
+        if (report.Say is { } say)
+        {
+            Tell(report, say);
+            return;
+        }
         Log.Info($"Bringing back the result of task {report.Id}");
         _sendingReport = report;
         RevealRequested?.Invoke();
-        StartReply(new ChatRequest(session.Id, report.Text, []) { Report = true });
+        StartReply(new ChatRequest(Session!.Id, report.Text, []) { Report = true });
+    }
+
+    // Results that the agent of this chat has not seen. They go along with the next message.
+    private readonly List<string> _told = [];
+    private int _tellsWith;
+    // Schedules can bring many while nobody writes.
+    private const int MostTold = 8;
+
+    /// <summary>Show and read a simple result without asking the agent, which would have to read the whole chat for one sentence.</summary>
+    private void Tell(AgentReport report, string say)
+    {
+        Log.Info($"Telling the result of task {report.Id} without the agent");
+        RevealRequested?.Invoke();
+        ClosePanels();
+        InterruptObservation();
+        _steeredFrom = null;
+        NextReply();
+        ShowQuestion(new ChatRequest(_chatId, report.Text, []) { Report = true }, answered: true);
+        ReplyText = say;
+        // Codex reads replies from its own chat, and this one is not there.
+        if (_readCodexReply) _host.Voice.ReadCodexHint(say);
+        else if (_readLocalReply) _host.Voice.Update(say, final: true);
+        _readLocalReply = _readCodexReply = false;
+        _told.Add(report.News);
+        _host.Agents.Reported(report.Id);
+        if (!IsReading) AutoHideRequested?.Invoke(8_000);
+        TryReportLater(ReportRetry);
+    }
+
+    private ChatRequest WithNews(ChatRequest request)
+    {
+        _tellsWith = _told.Count;
+        return _told.Count == 0 ? request : request with { Handover = string.Join("\n\n", new[] { request.Handover, AgentReport.Told(_told.TakeLast(MostTold)) }.Where(t => t is { Length: > 0 })) };
+    }
+
+    /// <summary>The agent has the message, and what went along with it.</summary>
+    private void OnNewsDelivered()
+    {
+        _told.RemoveRange(0, Math.Min(_tellsWith, _told.Count));
+        _tellsWith = 0;
     }
 
     private void TryReportLater(TimeSpan delay)

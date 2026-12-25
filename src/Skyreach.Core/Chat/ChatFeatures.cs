@@ -22,6 +22,8 @@ public interface ICompactingChat
     int ContextTokens { get; }
     /// <summary>When the open chat was used last before Skyreach opened it, or null.</summary>
     DateTime? LastUsed { get; }
+    /// <summary>How long after that the agent still has the chat in its cache.</summary>
+    TimeSpan CacheLasts { get; }
     /// <summary>The size from which Skyreach shortens the chat between replies. The agent gets a higher limit for the middle of a long reply.</summary>
     int CompactAt { get; set; }
     /// <summary>Whether the agent did anything for the last message. If not, the message can be sent again.</summary>

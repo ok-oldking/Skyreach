@@ -138,11 +138,11 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelChoiceChat, ISt
     {
         // Direct navigation keeps the old chat until the replacement is ready.
         var history = chat == null ? [] : (transcript ?? ClaudeTranscript.Read(chat.File, _shutdown.Token)).History();
-        var (use, context) = chat == null ? (new(""), 0) : ClaudeSessions.Last(chat, _shutdown.Token);
+        var (use, context, lasts) = chat == null ? (new(""), 0, CacheLife.Claude) : ClaudeSessions.Last(chat, _shutdown.Token);
         Directory.CreateDirectory(_folder);
         if (_sessionId != null) ClearSession();
         (_conversation, _title, _used) = (chat?.Id, chat?.Title ?? "", use.Model);
-        (_context, LastUsed) = (context, chat?.Modified.ToUniversalTime());
+        (_context, LastUsed, CacheLasts) = (context, chat?.Modified.ToUniversalTime(), lasts);
         var session = _sessionId = Guid.NewGuid().ToString("N");
         var project = SkyreachProject();
         var label = $"{Name} · {project.Name}";
@@ -469,6 +469,7 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelChoiceChat, ISt
     private bool _ownLimit;
     public int ContextTokens => _context;
     public DateTime? LastUsed { get; private set; }
+    public TimeSpan CacheLasts { get; private set; } = CacheLife.Claude;
     public int CompactAt { get; set; } = ChatLength.Default;
     public bool HasWorked => _scope.HasWorked;
 
@@ -553,6 +554,7 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelChoiceChat, ISt
         }
         Detach();
         if (_reader is { Context: > 0 } read) _context = read.Context;
+        if (_reader?.CacheLasts is { } lasts) CacheLasts = lasts;
         (_presentation, _reply, _reader, _started) = (null, null, null, null);
         if (!_shutdown.IsCancellationRequested) SetOpen(!sent ? before : cut && _open is { } open ? open with { Cut = true } : null);
         lock (_gate) _turn = null;

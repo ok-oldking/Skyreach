@@ -159,13 +159,18 @@ public sealed class QuotaResumeTests : IDisposable
     {
         public string App => app;
         public string Name => name;
+        /// <summary>Without the note that Skyreach adds.</summary>
         public readonly ConcurrentQueue<string> ReceivedMessages = new();
+        public ChatRest? Rest;
+        public IReadOnlyList<ChatMessage> History = [];
+        public readonly ConcurrentQueue<string> Chats = new();
+        public Task<ChatRest?> RestAsync(OtherChat chat, CancellationToken token) => Task.FromResult(Rest);
         public readonly ConcurrentQueue<Func<CancellationToken, Task<RelayResult>>> Outcomes = new();
         public string? WrittenOnNext = "";
         public int Sends;
         public string? CannotStart(string f) => null;
         public Task<List<OtherChat>> ChatsAsync(CancellationToken token) => Task.FromResult<List<OtherChat>>([new(app, chatId, "Feature branch", folder, DateTime.UtcNow)]);
-        public Task<IReadOnlyList<ChatMessage>> HistoryAsync(OtherChat chat, CancellationToken token) => Task.FromResult<IReadOnlyList<ChatMessage>>([]);
+        public Task<IReadOnlyList<ChatMessage>> HistoryAsync(OtherChat chat, CancellationToken token) => Task.FromResult(History);
         public Task<AgentModels> ModelsAsync(CancellationToken token) => Task.FromResult(new AgentModels([], new Dictionary<string, AgentModel>(), []));
         public bool Busy(string id) => false;
         public bool CanSteer(string id) => false;
@@ -189,7 +194,8 @@ public sealed class QuotaResumeTests : IDisposable
             public async Task<RelayResult> SendAsync(OtherChat chat, string task, string message, bool now, CancellationToken token)
             {
                 Interlocked.Increment(ref owner.Sends);
-                owner.ReceivedMessages.Enqueue(message);
+                owner.ReceivedMessages.Enqueue(HandoverNote.Remove(message));
+                owner.Chats.Enqueue(chat.Id);
                 Written = owner.WrittenOnNext ?? "";
                 OwnsRunningTask = true;
                 RunsHere?.Invoke();
@@ -308,6 +314,33 @@ public sealed class QuotaResumeTests : IDisposable
         Assert.Contains("Task finished", report.Text);
         Assert.Contains("All done and verified.", report.Text);
         Assert.Equal(AgentTaskStage.Completed, Assert.Single(tasks.Snapshot()).Stage);
+    }
+
+    /// <summary>A long chat that has rested is left, but not when a limit cut its work off: the new chat would not know what was half done.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task InterruptedWorkStaysInItsChatAndUnsentWorkMayMove(bool delivered)
+    {
+        var clock = new TestClock(new DateTimeOffset(2026, 12, 25, 10, 0, 0, TimeSpan.Zero));
+        var claude = new FakeAgent("claude", "Claude Code", _project) { History = [new("user", "Before"), new("assistant", "Done before.")] };
+        claude.Outcomes.Enqueue(_ => Task.FromResult(new RelayResult(delivered, "You've hit your 5-hour limit · resets 10:30am (UTC)", "")));
+        claude.Outcomes.Enqueue(_ => Task.FromResult(new RelayResult(true, null, "All good.\nSKYREACH: done | It works.")));
+        await using var tasks = CreateTasks(claude, clock);
+        await Call(tasks, AgentTools.Send, new { chat = "chat-1", message = "Go on", when = "now", summary = "Go on" });
+        await UntilAsync(() => tasks.Snapshot().SingleOrDefault()?.Stage == AgentTaskStage.WaitsForReset);
+        claude.Rest = new(150_000, DateTime.UtcNow.AddHours(-5), CacheLife.Claude);
+        clock.Now += TimeSpan.FromMinutes(33);
+        tasks.CheckResumes();
+        clock.Now += TimeSpan.FromSeconds(16);
+        tasks.CheckResumes();
+        await UntilAsync(() => tasks.NextReport() != null);
+        Assert.Equal(["chat-1", delivered ? "chat-1" : "new-chat-1"], claude.Chats);
+        Assert.Equal(delivered ? AgentTasks.ResumePrompt : "Go on", claude.ReceivedMessages.Last());
+        var report = tasks.NextReport()!;
+        // The user has not heard of the new chat yet, so the agent tells it.
+        Assert.Equal((delivered ? "It works." : null, !delivered), (report.Say, report.Text.Contains("\"moved\":")));
+        Assert.DoesNotContain("SKYREACH:", report.Text);
     }
 
     [Fact]

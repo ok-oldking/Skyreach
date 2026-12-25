@@ -50,6 +50,12 @@ internal sealed partial class CliProcess : IDisposable
 
     private static readonly UTF8Encoding Utf8 = new(false);
 
+    /// <summary>
+    /// Set for an agent that works on a task from Skyreach's chat, and for all that it starts. Skyreach is busy until that work ends, so a script that waits
+    /// for an idle Skyreach would wait for itself: see tools/refresh-daily.ps1.
+    /// </summary>
+    internal const string TaskVariable = "SKYREACH_TASK";
+
     /// <summary>A hidden program whose input and output Skyreach handles.</summary>
     public static ProcessStartInfo Command(string exe, string folder, params ReadOnlySpan<string> arguments)
     {
@@ -60,6 +66,8 @@ internal sealed partial class CliProcess : IDisposable
             StandardInputEncoding = Utf8, StandardOutputEncoding = Utf8, StandardErrorEncoding = Utf8
         };
         foreach (var argument in arguments) info.ArgumentList.Add(argument);
+        // An agent can have started this Skyreach, for example to test it.
+        info.Environment.Remove(TaskVariable);
         return info;
     }
 

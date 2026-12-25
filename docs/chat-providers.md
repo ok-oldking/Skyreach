@@ -43,6 +43,11 @@ The user has one conversation, and `OverlayViewModel.Sessions.cs` moves it betwe
   meanwhile waits behind it. Codex uses `thread/compact/start`, Claude Code and Antigravity get `/compact` between messages. In the middle of a long reply, Codex
   (`model_auto_compact_token_limit`) and Claude Code (`--autocompact`) do it by themselves, a good deal later. Antigravity's `AGY_CLI_AUTO_COMPACT_OVERRIDE` is not
   used, because the agent then forgets the question that it should answer.
+- **The cache.** `CacheLife` has how long each provider keeps a chat: Claude 60 minutes, or 5 when the usage of its last call names only the short tier, Antigravity 40 minutes, Codex 3 hours.
+  A backend tells it with `ICompactingChat.CacheLasts`. A chat is only shortened while that time runs, because the agent has to read all of it for that. Later, a large one
+  is left for a new session with a note, which costs nothing before the next message.
+- **Tasks in other chats** follow the same times with `IOtherAgent.RestAsync`. A chat with more than 100,000 tokens that has rested longer gets no more tasks: `AgentTasks.Rest.cs` starts a new one with
+  `HandoverNote.ForTask`. Work that a usage limit cut off always goes on in its own chat.
 - **A new session.** `ChatProblem.EndsSession` tells which errors no further message can get past. A backend reports a missing chat with such an error, not by opening
   another one. `ChatRequest.Handover` is the note for the first message, by `HandoverNote`. A backend sends it once, apart from the user's words, and hides it in the history.
 - `SavedConversation` keeps the messages from before the last change in `conversation.json`, because the new session does not have them.

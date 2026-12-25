@@ -634,6 +634,7 @@ public sealed class AntigravityBackend : ILocalChatBackend, IModelChoiceChat, IS
     private volatile int _context;
     public int ContextTokens => _context;
     public DateTime? LastUsed { get; private set; }
+    public TimeSpan CacheLasts => CacheLife.Antigravity;
     /// <summary>
     /// Only between replies. Antigravity has a setting that shortens a chat in the middle of one, but then it forgets the question that it should answer.
     /// </summary>

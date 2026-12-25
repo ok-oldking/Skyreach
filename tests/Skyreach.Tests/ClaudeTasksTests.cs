@@ -259,7 +259,8 @@ public sealed class ClaudeTasksTests : IDisposable
         Assert.True(tasks.OwnsRunningTask);
         var (info, request) = _runs[0];
         var arguments = string.Join(' ', info.ArgumentList);
-        Assert.Equal((_folder, "修复测试"), (info.WorkingDirectory, request.Text));
+        Assert.Equal((_folder, "修复测试"), (info.WorkingDirectory, HandoverNote.Remove(request.Text)));
+        Assert.Equal("1", info.Environment["SKYREACH_TASK"]);
         Assert.DoesNotContain("修复测试", newChat ? "" : arguments);
         Assert.Contains("--permission-prompts none", arguments);
         Assert.Contains(newChat ? "--session-id" : $"--resume {ChatId}", arguments);
@@ -271,6 +272,61 @@ public sealed class ClaudeTasksTests : IDisposable
         Assert.Contains("All tests pass.", report.Text);
         Assert.Contains("\"completed\"", report.Text);
         Assert.False(tasks.OwnsRunningTask);
+    }
+
+    /// <summary>What the last call of the chat read and wrote, and how long ago that was.</summary>
+    private void Rested(int tokens, TimeSpan ago, string cache = "ephemeral_1h_input_tokens")
+    {
+        Write(new
+        {
+            type = "assistant", uuid = "2", parentUuid = "1", sessionId = ChatId,
+            message = new
+            {
+                role = "assistant", content = new[] { new { type = "text", text = "Fixed in abc1234." } }, stop_reason = "end_turn",
+                usage = new { input_tokens = 0, cache_read_input_tokens = tokens - 1_000, cache_creation_input_tokens = 1_000, output_tokens = 0, cache_creation = new Dictionary<string, int> { [cache] = 1_000 } }
+            }
+        });
+        File.SetLastWriteTimeUtc(_file, DateTime.UtcNow - ago);
+    }
+
+    [Theory]
+    [InlineData(150_000, 61, "ephemeral_1h_input_tokens", true)]
+    [InlineData(150_000, 58, "ephemeral_1h_input_tokens", false)] // Still in the cache.
+    [InlineData(150_000, 6, "ephemeral_5m_input_tokens", true)]
+    [InlineData(90_000, 600, "ephemeral_1h_input_tokens", false)] // Reading it again costs less than a new start.
+    public async Task ALongChatThatHasRestedGetsNoMoreTasks(int tokens, int minutes, string cache, bool moves)
+    {
+        Rested(tokens, TimeSpan.FromMinutes(minutes), cache);
+        await using var tasks = Tasks();
+        var sent = await Call(tasks, "send_task", new { chat = ChatId, message = "Now the other script" });
+        await Until(() => _runs.Count == 1);
+        var (info, request) = _runs[0];
+        var arguments = string.Join(' ', info.ArgumentList);
+        Assert.Equal(moves, arguments.Contains("--session-id"));
+        Assert.Equal(!moves, arguments.Contains($"--resume {ChatId}"));
+        Assert.Equal("Now the other script", HandoverNote.Remove(request.Text));
+        Assert.Equal(moves, request.Text.Contains("You: Fixed in abc1234."));
+        Assert.Equal(moves, request.Text.Contains(ChatId));
+        _answer.SetResult("Both work.\n\nSKYREACH: done | Both scripts work.");
+        var report = await ReportAsync(tasks);
+        Assert.Equal(moves, sent.Text.Contains("started a new chat") || report.Text.Contains("\"moved\":"));
+        Assert.Contains("\"result\": \"Both work.\"", report.Text);
+    }
+
+    [Theory]
+    [InlineData("It works.\nSKYREACH: done | All tests pass.", "All tests pass.")]
+    [InlineData("It works.\nSKYREACH: attention | One test fails.", null)]
+    [InlineData("It works.", null)]
+    public async Task OnlyASimpleResultIsToldWithoutTheAgent(string answer, string? say)
+    {
+        await using var tasks = Tasks();
+        await Call(tasks, "send_task", new { chat = ChatId, message = "Fix it" });
+        await Until(() => _runs.Count == 1);
+        _answer.SetResult(answer);
+        var report = await ReportAsync(tasks);
+        Assert.Equal(say, report.Say);
+        Assert.Contains("\"result\": \"It works.\"", report.Text);
+        Assert.Equal(say != null, report.News.Contains("It works."));
     }
 
     private static AgentModels Catalog(string opus = "claude-opus-5-6", bool fable = true) => AgentModels.Claude(new object?[]
@@ -647,7 +703,8 @@ public sealed class ClaudeTasksTests : IDisposable
         tasks.NeedsUser += (_, note) => needs = note;
         await Call(tasks, "send_task", new { chat = ChatId, message = "Fix “it”" });
         await Until(() => _delivered.Count == 1);
-        Assert.StartsWith("Fix “it”\n\n[Skyreach task ", _delivered[0].Message);
+        Assert.Contains("\n\n[Skyreach task ", _delivered[0].Message);
+        Assert.Equal("Fix “it”", ClaudeTasks.Unmarked(_delivered[0].Message));
         Assert.Equal(@"\\.\pipe\LOCAL\cc-msg-1", _delivered[0].Pipe);
         Says("Answer to an earlier question");
         Open("busy");

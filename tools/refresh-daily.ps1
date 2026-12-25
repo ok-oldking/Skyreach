@@ -4,6 +4,8 @@
 #   powershell.exe -NoProfile -ExecutionPolicy Bypass -File <repo>\tools\refresh-daily.ps1 [-Ref <commit>]
 # Manual runs leave running copies alone. -RestartIfRunning is for the post-task workflow. It waits up to
 # -IdleTimeoutSeconds until Skyreach has no open reply, task or message, and otherwise replaces nothing (exit code 3).
+# An agent that works on a task from Skyreach's chat has SKYREACH_TASK set. Skyreach is not idle before that task ends, so
+# with -RestartIfRunning the script ends at once with exit code 0 and leaves it to the next start from the shortcut.
 # See tools\daily-copy.md. Keep this file ASCII for Windows PowerShell 5.1.
 param(
     [string]$Ref = 'HEAD',
@@ -11,6 +13,12 @@ param(
     [switch]$RestartIfRunning,
     [ValidateRange(0, 86400)][int]$IdleTimeoutSeconds = 300
 )
+
+if ($RestartIfRunning -and $env:SKYREACH_TASK) {
+    Write-Host 'DEFERRED: this runs in a task of Skyreach, which stays busy until the task ends. Nothing was built or replaced.'
+    Write-Host 'The daily shortcut builds the changes at the next start. Do not run this again or wait for it.'
+    exit 0
+}
 
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot

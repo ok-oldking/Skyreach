@@ -369,6 +369,17 @@ public sealed class TaskSchedules
         Changed?.Invoke();
     }
 
+    /// <summary>A task went to a new chat, because this one was long and had rested. The next runs go there too.</summary>
+    internal void ChatMoved(string from, string to)
+    {
+        lock (_gate)
+        {
+            if (to.Length == 0 || !Load() || _all.All(s => s.Chat != from)) return;
+            Commit(_all.Select(s => s.Chat == from ? s with { Chat = to } : s).ToList(), always: true);
+        }
+        Changed?.Invoke();
+    }
+
     internal (TaskSchedule Schedule, ScheduleRun Run)? FindRun(string run)
     {
         foreach (var schedule in Known)

@@ -9,7 +9,10 @@ release needs a `## vX.Y.Z` heading here before it is tagged.
   The title and **New chat** are gone from the header. **Start fresh** and **Earlier chats** are under **More options**.
 - A long conversation is shortened by itself in a pause after a reply, with Codex, Claude Code and Antigravity. That keeps answers fast and saves some of your plan. You still see every message. **Settings → Chat → Shorten the conversation from** sets the size,
   from 180,000 to 220,000 tokens, and you can also ask the chat to change it.
-- When a chat was deleted, became too long, or contains a recording that the agent cannot read, the conversation goes on in a new one instead of failing. The same happens after an hour's rest when the chat is large.
+- When a chat was deleted, became too long, or contains a recording that the agent cannot read, the conversation goes on in a new one instead of failing. The same happens when a large chat has rested so long that its agent
+  would read all of it again: after an hour with Claude Code, 40 minutes with Antigravity and three hours with Codex.
+- Tasks in other chats use less of your plan. A long chat that has rested as long gets no more tasks: Skyreach starts a new one with a note about the latest work, and tells you. The agents are also asked to read only what they need.
+- When a task simply succeeded, Skyreach reads you the result itself and at once, without a reply of the chat. Failures, questions and longer results still go through the chat.
 - Skyreach can start tasks by itself, every day, on some days, at intervals, or once a day after it starts. Ask in the chat, such as “every workday at 9, have Claude Code review the open pull requests”. The chat chooses what you did not name,
   such as how late a run may still start, tells you everything it saved, and asks whether to change anything. When a run was missed because Skyreach was closed or the PC slept, it is made up for once, you are asked, or it is skipped, as fits the task.
   Each run is a normal task with its card, details and Stop button, marked as scheduled. **Settings → Other chats → Scheduled tasks** has the past runs and lets you run, pause, edit and delete. What a task should do is in a Markdown file of its own.

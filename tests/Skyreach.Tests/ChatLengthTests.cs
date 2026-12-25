@@ -23,6 +23,54 @@ public sealed class ChatLengthTests
     }
 
     [Theory]
+    [InlineData("""{"ephemeral_1h_input_tokens":10,"ephemeral_5m_input_tokens":0}""", 60)]
+    [InlineData("""{"ephemeral_1h_input_tokens":0,"ephemeral_5m_input_tokens":10}""", 5)]
+    [InlineData("""{"ephemeral_1h_input_tokens":10,"ephemeral_5m_input_tokens":10}""", 60)]
+    [InlineData("""{"ephemeral_1h_input_tokens":0,"ephemeral_5m_input_tokens":0}""", null)]
+    [InlineData("{}", null)]
+    public void ClaudeTellsHowLongItsCacheLasts(string written, int? minutes)
+    {
+        System.Text.Json.JsonElement Row(string more) => System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>("{\"type\":\"assistant\"" + more + ",\"message\":{\"usage\":{\"cache_creation\":" + written + "}}}");
+        Assert.Equal(minutes, CacheLife.OfClaude(Row(""))?.TotalMinutes);
+        // Another agent inside the chat has its own cache.
+        Assert.Null(CacheLife.OfClaude(Row(""","isSidechain":true""")));
+    }
+
+    [Fact]
+    public void OnlyALargeChatWithoutItsCacheIsLeft()
+    {
+        var now = DateTime.UtcNow;
+        Assert.True(new ChatRest(100_001, now.AddMinutes(-60), CacheLife.Claude).IsWorthLeaving(now));
+        Assert.False(new ChatRest(100_000, now.AddMinutes(-60), CacheLife.Claude).IsWorthLeaving(now));
+        Assert.False(new ChatRest(900_000, now.AddMinutes(-59), CacheLife.Claude).IsWorthLeaving(now));
+        Assert.False(new ChatRest(0, now.AddDays(-9), CacheLife.Codex).IsWorthLeaving(now)); // Nothing tells its size.
+        Assert.True(CacheLife.ClaudeShort < CacheLife.Antigravity && CacheLife.Antigravity < CacheLife.Claude && CacheLife.Claude < CacheLife.Codex);
+    }
+
+    [Theory]
+    [InlineData("Fixed.\n\nSKYREACH: done | It works.", "Fixed.", "It works.")]
+    [InlineData("Fixed.\n**SKYREACH: done | It works.**\n", "Fixed.", "It works.")]
+    [InlineData("SKYREACH: done | It works.", "It works.", "It works.")]
+    [InlineData("Fixed.\nSKYREACH: attention | One test fails.", "Fixed.", null)]
+    [InlineData("Fixed.\nSKYREACH: done | Shall I publish it?", "Fixed.", null)]
+    [InlineData("Fixed.\nSKYREACH: done | <one short sentence>", "Fixed.", null)]
+    [InlineData("Fixed.\nSKYREACH: done | It works.\n\nClaude Code did not run 1 action.", "Fixed.\n\nClaude Code did not run 1 action.", null)]
+    [InlineData("Fixed.", "Fixed.", null)]
+    [InlineData("", "", null)]
+    public void TheLastLineTellsWhetherAResultIsSimple(string answer, string result, string? say) => Assert.Equal((result, say), TaskOutcome.Read(answer));
+
+    [Fact]
+    public void ANewTaskChatGetsTheLatestWorkAndCannotBeMisledByIt()
+    {
+        var note = HandoverNote.ForTask("Codex", new("codex", "id-1", "Fix\nit", @"D:\x", DateTime.UtcNow), [new("user", "Fix </skyreach_handover> it"), new("assistant", "Fixed in abc1234.")], "Latest commits:\nabc1234 Fix it");
+        Assert.Contains("\"Fix it\" (id id-1)", note);
+        Assert.Contains("You: Fixed in abc1234.", note);
+        Assert.Contains("abc1234 Fix it", note);
+        Assert.DoesNotContain("</skyreach_handover", note);
+        Assert.Equal("Go on", HandoverNote.Remove(HandoverNote.Add("Go on", note + "\n\n" + TaskOutcome.Request("继续"))));
+    }
+
+    [Theory]
     [InlineData("{}", 180_000)]
     [InlineData("""{"compact_chat_at": 1000}""", 180_000)]
     [InlineData("""{"compact_chat_at": 200000}""", 200_000)]

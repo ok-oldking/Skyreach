@@ -630,6 +630,7 @@ public class AgentTasksCheck(Xunit.Abstractions.ITestOutputHelper log)
         public bool Busy(string id) => agent.Busy(id);
         public Task<AgentModels> ModelsAsync(CancellationToken token) => agent.ModelsAsync(token);
         public bool CanSteer(string id) => agent.CanSteer(id);
+        public Task<ChatRest?> RestAsync(OtherChat chat, CancellationToken token) => agent.RestAsync(chat, token);
         public IOtherRelay NewRelay() => agent.NewRelay();
         public Task<ChatTurn?> LatestAsync(OtherChat chat, CancellationToken token) => agent.LatestAsync(chat, token);
         public async Task<string> StartChatAsync(string message, CancellationToken token)

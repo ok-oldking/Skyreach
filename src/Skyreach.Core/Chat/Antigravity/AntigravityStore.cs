@@ -108,7 +108,7 @@ internal sealed class AntigravityStore(string root, string data)
 
     private static List<Step> Steps(string path, long after) => SystemSqlite.Query(path,
         "select idx, step_type, status, step_payload from steps where idx > ? order by idx", row => new Step(row.Number(0), row.Number(1), row.Number(2),
-            row.Number(1) switch { UserInput => Text(row.Bytes(3), 19, 2), Response => Text(row.Bytes(3), 20, 1), _ => "" }), after);
+            row.Number(1) switch { UserInput => HandoverNote.Remove(Text(row.Bytes(3), 19, 2)), Response => Text(row.Bytes(3), 20, 1), _ => "" }), after);
 
     /// <summary>A message typed while Antigravity works joins that turn. One after its answer starts the next.</summary>
     private static bool Starts(List<Step> steps, int at) => steps[at].Type == UserInput && (at == 0
@@ -179,6 +179,11 @@ internal sealed class AntigravityStore(string root, string data)
         }
         return (use with { AtLeast = missing }).OrNone();
     }
+
+    /// <summary>The size of the conversation in tokens after its last call, or 0 when nothing tells.</summary>
+    public int Context(string id) => SystemSqlite.Query(Conversation(id), "select data from gen_metadata order by idx desc limit 3", row => row.Bytes(0))
+        .Select(data => Field(data, 1, out var call, out _) && Field(call, 4, out var usage, out _) && Value(usage, 2) is { } input
+            ? (int)(input + (Value(usage, 5) ?? 0) + (Value(usage, 3) ?? 0)) : 0).FirstOrDefault(size => size > 0);
 
     /// <summary>When the agent worked: each step but the messages, from its beginning to its end.</summary>
     public IReadOnlyList<ActiveSpan> Active(string id) => SystemSqlite.Query(Conversation(id), $"select metadata from steps where step_type <> {UserInput} order by idx", row =>

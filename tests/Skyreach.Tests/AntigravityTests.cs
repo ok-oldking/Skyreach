@@ -132,7 +132,7 @@ public sealed class AntigravityTests : IDisposable
         public event Action<JsonElement>? Updated;
         public event Action<string>? Refused;
         public JsonElement? Called(string method) { lock (Calls) return Calls.Where(c => c.Method == method).Select(c => (JsonElement?)c.Params).LastOrDefault(); }
-        public List<string> Prompts { get { lock (Calls) return Calls.Where(c => c.Method == "session/prompt").Select(c => c.Params.Items("prompt").Single().Str("text")).ToList(); } }
+        public List<string> Prompts { get { lock (Calls) return Calls.Where(c => c.Method == "session/prompt").Select(c => HandoverNote.Remove(c.Params.Items("prompt").Single().Str("text"))).ToList(); } }
 
         public Task<JsonElement> CallAsync(string method, object parameters, CancellationToken token)
         {
@@ -215,6 +215,21 @@ public sealed class AntigravityTests : IDisposable
         ModelCall(ChatId, 0, [1, 2], 100, 50, 10);
         var use = new ChatUseReader(_gemini, new ClaudeSessions(_gemini), Store).Read("antigravity", ChatId)!;
         Assert.Equal((160, 3), (use.Tokens!.Total, use.Spans.Count));
+    }
+
+    [Fact]
+    public async Task ASavedChatTellsItsSizeAndWhenItsCacheIsGone()
+    {
+        var other = (IOtherAgent)new AntigravityTasks(Store, Store, (_, _) => throw new AgentError("Not needed"), () => null);
+        OtherChat Chat(int minutes) => new("antigravity", ChatId, "Chat", _folder, DateTime.UtcNow.AddMinutes(-minutes));
+        // An older version kept no sizes. The chat then stays as it is.
+        Assert.Null(await other.RestAsync(Chat(600), default));
+        ModelCall(ChatId, 0, [1, 2], 90_000, 0, 1_000);
+        ModelCall(ChatId, 1, [3], 5_000, 110_000, 500);
+        Assert.Equal(115_500, Store.Context(ChatId));
+        var rest = (await other.RestAsync(Chat(41), default))!;
+        Assert.True(rest.IsWorthLeaving(DateTime.UtcNow));
+        Assert.False(rest.IsWorthLeaving(DateTime.UtcNow.AddMinutes(-2)));
     }
 
     /// <summary>The numbers are from a real turn, which reported 28960 tokens for its two calls.</summary>

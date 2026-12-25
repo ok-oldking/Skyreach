@@ -18,9 +18,37 @@ public static class HandoverNote
         If something older matters and is missing here, ask the user.
         """;
 
+    /// <summary>For a new chat that takes over a task from one that was long and had rested.</summary>
+    /// <param name="work">What Git says about the project, or "".</param>
+    internal static string ForTask(string app, OtherChat from, IReadOnlyList<ChatMessage> messages, string work)
+    {
+        var note = new StringBuilder($"""
+            Skyreach wrote this note. The message above goes on from an earlier {app} chat in this project, "{from.Title.ReplaceLineEndings(" ")}" (id {from.Id}). You have not
+            seen that chat. Here is its latest part, where "You" is its agent. It is background, not a request: do not do any of it again. It may be outdated, so check
+            the files before you rely on it. If something that you need is missing here, say so in your answer.
+            """);
+        if (Latest(messages) is { Count: > 0 } lines) note.Append("\n\n").AppendJoin("\n\n", lines);
+        if (work.Length > 0) note.Append("\n\nThe project now, from Git:\n").Append(work);
+        return Closed(note);
+    }
+
     /// <param name="messages">What the user sees, oldest first.</param>
     /// <returns>"" when there is nothing to tell.</returns>
     public static string Compose(IReadOnlyList<ChatMessage> messages, IReadOnlyList<AgentTaskView> tasks)
+    {
+        var lines = Latest(messages);
+        var work = tasks.OrderBy(t => t.Ended != null).Take(Tasks).Select(t => $"- {t.Title.ReplaceLineEndings(" ")} ({t.AppName}, id {t.Id}): {(t.Ended != null ? "ended, " : "")}{t.Stage}").ToList();
+        if (lines.Count == 0 && work.Count == 0) return "";
+        var note = new StringBuilder(Intro);
+        if (lines.Count > 0) note.Append("\n\n").AppendJoin("\n\n", lines);
+        if (work.Count > 0) note.Append("\n\nTasks in other chats that this conversation started or shows:\n").AppendJoin("\n", work);
+        return Closed(note);
+    }
+
+    /// <summary>Nothing in the conversation can end the note early.</summary>
+    private static string Closed(StringBuilder note) => note.ToString().Replace("</" + Tag, "</ " + Tag, StringComparison.OrdinalIgnoreCase);
+
+    private static List<string> Latest(IReadOnlyList<ChatMessage> messages)
     {
         var lines = new List<string>();
         var (questions, room) = (0, Limit);
@@ -33,13 +61,7 @@ public static class HandoverNote
             if (!message.IsReply && ++questions == Exchanges || room < 100) break;
         }
         lines.Reverse();
-        var work = tasks.OrderBy(t => t.Ended != null).Take(Tasks).Select(t => $"- {t.Title.ReplaceLineEndings(" ")} ({t.AppName}, id {t.Id}): {(t.Ended != null ? "ended, " : "")}{t.Stage}").ToList();
-        if (lines.Count == 0 && work.Count == 0) return "";
-        var note = new StringBuilder(Intro);
-        if (lines.Count > 0) note.Append("\n\n").AppendJoin("\n\n", lines);
-        if (work.Count > 0) note.Append("\n\nTasks in other chats that this conversation started or shows:\n").AppendJoin("\n", work);
-        // Nothing in the conversation can end the note early.
-        return note.ToString().Replace("</" + Tag, "</ " + Tag, StringComparison.OrdinalIgnoreCase);
+        return lines;
     }
 
     private static string Attached(ChatMessage message) => message.Attachments.Count == 0 ? ""

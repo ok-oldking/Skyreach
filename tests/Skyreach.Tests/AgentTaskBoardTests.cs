@@ -272,7 +272,7 @@ public sealed partial class AgentTasksTests
         tasks.Reported(report.Id);
         connections.Single(c => c.Sent == "Review the fix in git").Status = "completed";
         Assert.Equal(second, (await ReportAsync(tasks)).Id);
-        Assert.Single(connections.SelectMany(c => c.Calls), c => c.Method == "thread/queue/add" && c.Params.Items("input").First().Str("text") == "Review the fix in git");
+        Assert.Single(connections.SelectMany(c => c.Calls), c => c.Method == "thread/queue/add" && HandoverNote.Remove(c.Params.Items("input").First().Str("text")) == "Review the fix in git");
         Assert.True((await Call(tasks, "send_task", NextIn(_wow, first))).Error);
     }
 

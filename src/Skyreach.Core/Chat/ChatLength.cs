@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using Skyreach.Core.Localization;
 
@@ -18,8 +19,10 @@ public static class ChatLength
     public const int Step = 10_000;
     /// <summary>So much has to be new since the last time.</summary>
     public const int Growth = 30_000;
-    /// <summary>After a long pause, the agent has to read the whole chat again without its cache. From this size on, a new session with a note is better.</summary>
+    /// <summary>Once its cache is gone (see <see cref="CacheLife"/>), the agent has to read the whole chat again. From this size on, a new session with a note is better.</summary>
     public const int WorthNewSession = 60_000;
+    /// <summary>The same for a task in another chat. A new one has to read the files of the project again, so it has to save more.</summary>
+    public const int WorthNewTaskChat = 100_000;
     /// <summary>The pause after a reply before a chat is shortened. The user often answers at once.</summary>
     public static readonly TimeSpan Pause = TimeSpan.FromSeconds(30);
     internal static readonly TimeSpan Patience = TimeSpan.FromMinutes(3);
@@ -30,6 +33,39 @@ public static class ChatLength
     internal static int CodexLimit(int at) => Math.Min(Fit(at) + 30_000, 235_000);
     /// <summary>Claude Code already starts 15k to 30k before the number that it gets.</summary>
     internal static int ClaudeLimit(int at) => Fit(at) + 60_000;
+}
+
+/// <summary>
+/// How long an agent's provider keeps what it has read of a chat. After that, the next message pays the full price for all of it, and shortening the
+/// chat would too, because the agent has to read it for that. The times were measured in 52,000 pairs of calls in December 2026.
+/// </summary>
+public static class CacheLife
+{
+    /// <summary>All calls up to 59.7 minutes hit, and none after 63.9 minutes.</summary>
+    public static readonly TimeSpan Claude = TimeSpan.FromMinutes(60);
+    /// <summary>Claude Code can also ask for the short time, for example once a plan is used up. The usage of each call tells which one it was.</summary>
+    public static readonly TimeSpan ClaudeShort = TimeSpan.FromMinutes(5);
+    /// <summary>The latest hit was after 33 minutes. None of 14 calls after 45 minutes had one.</summary>
+    public static readonly TimeSpan Antigravity = TimeSpan.FromMinutes(40);
+    /// <summary>84% still hit between 90 minutes and 3 hours, and 26% after that.</summary>
+    public static readonly TimeSpan Codex = TimeSpan.FromHours(3);
+
+    /// <summary>What a row of Claude Code, live or saved, tells about it. Null when it wrote nothing to the cache.</summary>
+    internal static TimeSpan? OfClaude(JsonElement row)
+    {
+        if (row.Str("type") != "assistant" || row.Bool("isSidechain") || row.Str("parent_tool_use_id").Length > 0) return null;
+        var written = row.Prop("message").Prop("usage").Prop("cache_creation");
+        return written.Num("ephemeral_1h_input_tokens") > 0 ? Claude : written.Num("ephemeral_5m_input_tokens") > 0 ? ClaudeShort : null;
+    }
+}
+
+/// <summary>What another message to a chat would cost.</summary>
+/// <param name="Context">Its size in tokens, or 0 when nothing tells.</param>
+/// <param name="LastUsed">In UTC.</param>
+internal sealed record ChatRest(int Context, DateTime LastUsed, TimeSpan CacheLasts)
+{
+    /// <summary>The agent would read a long chat again without its cache.</summary>
+    public bool IsWorthLeaving(DateTime now) => Context > ChatLength.WorthNewTaskChat && now - LastUsed >= CacheLasts;
 }
 
 /// <summary>Decides whether the open chat should be shortened now.</summary>

@@ -39,7 +39,7 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityStore 
     {
         var root = AntigravityStore.LocalFolder;
         if (AppPaths.ConfigDirectory == AppPaths.DefaultConfigDirectory(AppPaths.AppFolderName)) _ = Task.Run(() => TurnOffSidecar(root));
-        return new(AntigravityStore.OfCli(root), AntigravityStore.OfApp(root), AntigravityCli.StartAsync, AntigravityCli.Find);
+        return new(AntigravityStore.OfCli(root), AntigravityStore.OfApp(root), AntigravityCli.StartForTaskAsync, AntigravityCli.Find);
     }
 
     /// <summary>
@@ -79,6 +79,9 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityStore 
     private AntigravityStore StoreOf(string id) => store.Has(id) ? store : app;
     private bool Runs(AntigravityStore of) => _runs(of == store ? "agy" : "Antigravity");
     public Task<IReadOnlyList<ChatMessage>> HistoryAsync(OtherChat chat, CancellationToken token) => ReadAsync(() => StoreOf(chat.Id).History(chat.Id), [], token);
+
+    public Task<ChatRest?> RestAsync(OtherChat chat, CancellationToken token) =>
+        ReadAsync<ChatRest?>(() => new(StoreOf(chat.Id).Context(chat.Id), chat.Active.ToUniversalTime(), CacheLife.Antigravity), null, token);
 
     /// <summary>A program that was killed leaves its conversation marked as running.</summary>
     private bool Working(string id) => StoreOf(id) is var of && Read(of, s => (bool?)s.Busy(id)) == true && Runs(of);

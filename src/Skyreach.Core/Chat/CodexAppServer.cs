@@ -36,13 +36,14 @@ internal sealed class CodexAppServer : ICodexAppServer
         _reader = Task.Run(ReadAsync);
     }
 
-    public static async Task<CodexAppServer> StartAsync(CancellationToken token, CodexMcpHost? tools = null)
+    public static async Task<CodexAppServer> StartAsync(CancellationToken token, CodexMcpHost? tools = null, bool forTasks = false)
     {
         CliProcess process;
         try
         {
             var launch = CliProcess.Command(await CodexCli.FindAsync(token), "", "app-server");
             tools?.ConfigureProcess(launch);
+            if (forTasks) launch.Environment[CliProcess.TaskVariable] = "1";
             process = CliProcess.Start(launch);
         }
         catch (System.ComponentModel.Win32Exception error)

@@ -528,6 +528,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
     private volatile string _measured = "";
     public int ContextTokens => _current?.ThreadId is { } thread && thread == _measured ? _context : 0;
     public DateTime? LastUsed { get; private set; }
+    public TimeSpan CacheLasts => CacheLife.Codex;
     public int CompactAt { get; set; } = ChatLength.Default;
     public bool HasWorked => _scope.HasWorked;
     private const string LimitKey = "model_auto_compact_token_limit";

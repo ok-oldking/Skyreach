@@ -145,6 +145,7 @@ internal static class ClaudeCli
         foreach (var argument in (string[])["-p", "--no-chrome", "--input-format", "stream-json", "--output-format", "stream-json",
             "--verbose", "--replay-user-messages", "--permission-mode", FullAccess, "--permission-prompts", "none", newTitle == null ? "--resume" : "--session-id", id])
             info.ArgumentList.Add(argument);
+        info.Environment[CliProcess.TaskVariable] = "1";
         // Without a choice, a new chat gets what Claude Code is set to, and a continued one stays on what it was saved with.
         if (run is { Model.Length: > 0 })
         {

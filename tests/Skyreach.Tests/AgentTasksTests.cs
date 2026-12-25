@@ -39,7 +39,13 @@ public sealed partial class AgentTasksTests : IDisposable
     {
         public readonly ConcurrentQueue<(string Method, JsonElement Params)> Calls = new();
         public readonly List<object> Projects = [new { id = "p1", name = "WoW bot", roots = new[] { new { path = folder } }, updatedAt = Days(1) }];
+        /// <summary>What was sent, without the note that Skyreach adds.</summary>
         public volatile string? ClientId, Sent;
+        /// <summary>The same with the note.</summary>
+        public volatile string? Whole;
+        /// <summary>The file of the chat and when it was last used, in days ago.</summary>
+        public string? File;
+        public int UsedDaysAgo;
         public volatile string Status = "inProgress";
         public volatile bool Picked = true, Ended;
         public string Answer = "All tests pass.";
@@ -56,7 +62,7 @@ public sealed partial class AgentTasksTests : IDisposable
         private volatile string? _next, _nextId;
         public void StartNext()
         {
-            (Sent, ClientId, Status) = (_next, _nextId, "inProgress");
+            (Whole, Sent, ClientId, Status) = (_next, HandoverNote.Remove(_next!), _nextId, "inProgress");
             _next = _nextId = null;
         }
         public bool RunsHere;
@@ -81,7 +87,7 @@ public sealed partial class AgentTasksTests : IDisposable
             id = "turn-" + ClientId, status = Status, completedAt = Ended || Status == "completed" ? 1_800_000_000 : (long?)null,
             items = new object[]
             {
-                new { type = "userMessage", id = "u", clientId = ClientId, content = new[] { new { type = "text", text = Sent } } },
+                new { type = "userMessage", id = "u", clientId = ClientId, content = new[] { new { type = "text", text = Whole ?? Sent } } },
                 new { type = "agentMessage", id = "a", text = Answer }
             }
         };
@@ -95,7 +101,7 @@ public sealed partial class AgentTasksTests : IDisposable
             var id = data.Str("threadId");
             object Thread(string thread) => new
             {
-                id = thread, name = thread == OwnId ? "Skyreach chat" : "修复钓鱼脚本", cwd = thread == OwnId ? LocalProjects.CodexFolder : folder, updatedAt = Days(0), model = Model, reasoningEffort = Effort,
+                id = thread, name = thread == OwnId ? "Skyreach chat" : "修复钓鱼脚本", cwd = thread == OwnId ? LocalProjects.CodexFolder : folder, updatedAt = Days(thread == ChatId ? UsedDaysAgo : 0), path = thread == ChatId ? File : null, model = Model, reasoningEffort = Effort,
                 originator = thread == NewId ? "Skyreach" : null
             };
             object? result = method switch
@@ -131,7 +137,8 @@ public sealed partial class AgentTasksTests : IDisposable
                 (_next, _nextId) = (data.Items("input").First().Str("text"), data.Str("clientUserMessageId"));
                 return new { queuedSubmission = new { id = "q2" } };
             }
-            Sent = data.Items("input").First().Str("text");
+            Whole = data.Items("input").First().Str("text");
+            Sent = HandoverNote.Remove(Whole);
             ClientId = data.Str("clientUserMessageId");
             return new { queuedSubmission = new { id = "q1" } };
         }

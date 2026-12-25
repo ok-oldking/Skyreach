@@ -98,13 +98,12 @@ public sealed class AppHost : IAsyncDisposable
     // so they wait for a new chat or a long pause, after which the cache is gone anyway.
     private bool _undelivered;
     private DateTime _lastMessage = DateTime.UtcNow;
-    internal static readonly TimeSpan CacheLasts = TimeSpan.FromHours(1);
 
     /// <summary>A message is about to be sent. The user may have edited the file since the last one.</summary>
     public void PrepareMessage()
     {
         Guide.Reload();
-        if (_undelivered && DateTime.UtcNow - _lastMessage > CacheLasts) RefreshChatSettings();
+        if (_undelivered && DateTime.UtcNow - _lastMessage > (Chat is ICompactingChat chat ? chat.CacheLasts : CacheLife.Codex)) RefreshChatSettings();
         _lastMessage = DateTime.UtcNow;
     }
 

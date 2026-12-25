@@ -86,6 +86,13 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
     }
 
     public async Task<ClaudeSession?> GetAsync(string id, CancellationToken token) => (await ListAsync(token)).FirstOrDefault(s => s.Id == id);
+    async Task<ChatRest?> IOtherAgent.RestAsync(OtherChat chat, CancellationToken token)
+    {
+        // Reading a long chat takes a moment, and nothing expires sooner than this.
+        if (DateTime.UtcNow - chat.Active.ToUniversalTime() < CacheLife.ClaudeShort || await GetAsync(chat.Id, token) is not { } session) return null;
+        var (_, context, lasts) = await Task.Run(() => ClaudeSessions.Last(session, token), token);
+        return new(context, session.Modified.ToUniversalTime(), lasts);
+    }
     public Task<IReadOnlyList<ChatMessage>> HistoryAsync(ClaudeSession session, CancellationToken token) =>
         Task.Run(() => ClaudeSessions.History(session, token), token);
     internal ClaudeLive? Open(string id) => sessions.Live(id);
@@ -104,7 +111,7 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
         var end = at < 0 ? -1 : text.IndexOf(':', at);
         return end < 0 || end - at > 40 ? "" : text[(at + start.Length)..end];
     }
-    internal static string Unmarked(string text) => text.IndexOf("[Skyreach task ", StringComparison.Ordinal) is > 0 and var at ? text[..at].Trim() : text;
+    internal static string Unmarked(string text) => text.IndexOf("[Skyreach task ", StringComparison.Ordinal) is > 0 and var at ? HandoverNote.Remove(text[..at].Trim()) : text;
     private static string Mark(string message, string task) =>
         $"{message}\n\n{Marker(task)} the user sent this through Skyreach. Answer here in this chat. Skyreach reads the answer here, so do not send a message back.]";
 

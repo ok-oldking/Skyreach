@@ -429,6 +429,7 @@ public sealed partial class OverlayViewModel : ObservableObject
             _awaitingSend = false;
             if (!success && RetryInNewSession(_handingOver, message)) return;
             if (success && !_stopping) OnHandoverDelivered();
+            if (success) OnNewsDelivered();
             if (AgentReport.Visible(text) != text)
             {
                 OnReportSent(success);
@@ -696,6 +697,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         _typedWithAudio = null;
         OpenTask = null;
         History.Clear();
+        _told.Clear();
         Prompt = "";
         PromptIsReport = false;
         PromptTask = null;
@@ -1028,7 +1030,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         _host.PrepareMessage();
         _steeredFrom = null;
         NextReply();
-        request = WithHandover(request);
+        request = WithNews(WithHandover(request));
         ShowQuestion(request);
         ReplyActivity = T("Sending…");
         IsReplyPending = true;
@@ -1048,10 +1050,11 @@ public sealed partial class OverlayViewModel : ObservableObject
     public bool QuittingStopsTask => _host.Agents.OwnsRunningTask || IsReplyPending && _host.OwnsRunningTask;
 
     /// <summary>Show a new question with an empty answer, and get the voice ready.</summary>
-    private void ShowQuestion(ChatRequest request)
+    /// <param name="answered">Skyreach answers it itself, so nothing goes on in a new session yet.</param>
+    private void ShowQuestion(ChatRequest request, bool answered = false)
     {
         ArchiveCurrentExchange();
-        MarkHandover();
+        if (!answered) MarkHandover();
         LocalCaption = null;
         if (ConversationTitle == T("New conversation")) ConversationTitle = request.Title;
         Prompt = request.DisplayText;

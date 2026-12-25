@@ -20,6 +20,26 @@ public sealed partial class AgentTasksTests
         name = "Hourly review", instructions = "Review it", type = "interval", every_minutes = 60, project = project.Length > 0 ? project : _wow, app = project.Length > 0 ? null : "codex", grace_minutes = grace, late_policy = late
     };
 
+    /// <summary>The next run goes to the new chat too, or every one of them would start another.</summary>
+    [Fact]
+    public async Task AScheduleFollowsItsTaskToTheNewChat()
+    {
+        var file = Path.Combine(_state, "rollout.jsonl");
+        File.WriteAllText(file, JsonSerializer.Serialize(new { type = "event_msg", payload = new { type = "token_count", info = new { last_token_usage = new { total_tokens = 150_000 } } } }) + "\n");
+        var codex = new Codex(_wow) { File = file, UsedDaysAgo = 1, ClientId = "earlier", Sent = "Before", Status = "completed" };
+        await using var tasks = Scheduled(codex);
+        var saved = await Call(tasks, ScheduleTools.Save, new { name = "Hourly review", instructions = "Review it", type = "interval", every_minutes = 60, chat = ChatId, grace_minutes = 30, late_policy = "ask" });
+        Assert.False(saved.Error, saved.Text);
+        var id = JsonSerializer.Deserialize<JsonElement>(saved.Text).Prop("schedule").Str("id");
+        Assert.Equal(ChatId, tasks.Schedules.Find(id)!.Chat);
+        Tick(tasks, TimeSpan.FromMinutes(60));
+        await UntilAsync(() => codex.Sent == "Review it");
+        Assert.Equal(NewId, codex.Called("thread/queue/add")!.Value.Str("threadId"));
+        Assert.Contains("User: Before", codex.Whole);
+        await ReportAsync(tasks);
+        Assert.Equal(NewId, tasks.Schedules.Find(id)!.Chat);
+    }
+
     private static async Task<string> SaveAsync(AgentTasks tasks, object args)
     {
         var saved = await Call(tasks, ScheduleTools.Save, args);

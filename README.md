@@ -179,7 +179,8 @@ You talk to Skyreach in one conversation, and there is nothing to manage. It is 
   every agent. **Settings → Chat → Shorten the conversation from** goes up to 220,000, which keeps more detail and uses more of your plan. It does not happen again
   before 30,000 more tokens were added.
 - **When a chat cannot go on**, because it was deleted, is too long or contains a recording that the agent cannot read, Skyreach continues in a new one. It also
-  does that after an hour without a message when the chat has 60,000 tokens or more, because the agent would have to read all of it again at the full price.
+  does that after a long rest when the chat has 60,000 tokens or more, because the agent would have to read all of it again at the full price. How long depends on
+  how long the provider remembers a chat: an hour for Claude Code, 40 minutes for Antigravity and three hours for Codex.
   Your message is only sent again by itself when the agent had not done anything for it.
 
 A new chat gets a hidden note with the latest part of the conversation, at most six of your messages with their answers and 8,000 characters, and with the tasks in other
@@ -406,6 +407,11 @@ chat that fits decides, and a new chat uses the app that the project used last.
 3. **Report.** You can keep chatting. When the task ends, Skyreach brings the result to the open chat, once you are not
    talking and no reply is in progress. A card in the conversation says whether the task finished, failed or was stopped, with its title, app and
    project, and why it failed. Click the card to open the whole result.
+   When a task simply succeeded, Skyreach reads you its closing sentence itself, without asking the chat's model, which saves some of your plan. The chat learns of it with
+   your next message. Failures, questions and results that need more than a sentence still go through the chat.
+
+A long chat (more than 100,000 tokens) that has rested as long as described in [One conversation](#one-conversation) gets no more tasks, because its agent would have to read all of it again.
+Skyreach starts a new chat with a note about the latest work and says so. A task that a usage limit interrupted goes on in its own chat.
 
 **The task list.** Every task that runs, waits or needs you has its entry above the text box of the opened overlay, and nothing folds it away. Those that need you come first, then the running ones. An entry has a short
 summary in your language, its state, the app, the project and the time. An entry only offers what the app allows: stop the task, or try again after a message that was certainly not delivered. It also says when a task needs you or when a correction has
