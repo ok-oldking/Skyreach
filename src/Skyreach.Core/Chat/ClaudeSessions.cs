@@ -123,23 +123,27 @@ internal sealed class ClaudeSessions(string config, PromptHistory? prompts = nul
     }
 
     /// <summary>The model and level of the chat's last answer.</summary>
-    public static ModelUse LastUse(ClaudeSession session, CancellationToken token)
+    public static ModelUse LastUse(ClaudeSession session, CancellationToken token) => Last(session, token).Use;
+
+    /// <summary>The same, with the size of the chat in tokens. 0 when nothing tells it.</summary>
+    public static (ModelUse Use, int Context) Last(ClaudeSession session, CancellationToken token)
     {
-        var last = new ModelUse("");
+        var (last, context) = (new ModelUse(""), 0);
         using var reader = new StreamReader(Open(session.File));
         while (reader.ReadLine() is { } line)
         {
             token.ThrowIfCancellationRequested();
-            if (!line.Contains("\"assistant\"", StringComparison.Ordinal)) continue;
+            if (!line.Contains("\"assistant\"", StringComparison.Ordinal) && !line.Contains("\"compact_boundary\"", StringComparison.Ordinal)) continue;
             try
             {
                 var row = JsonSerializer.Deserialize<JsonElement>(line);
+                context = ClaudeTurn.ContextOf(row) ?? context;
                 if (row.Str("type") == "assistant" && !row.Bool("isSidechain") && row.Prop("message").Str("model") is { Length: > 0 } model && model != "<synthetic>")
                     last = new(model, row.Str("effort"));
             }
             catch (JsonException) { }
         }
-        return last;
+        return (last, context);
     }
 
     /// <summary>Only the chats of one folder. Claude Code keeps them together, under a name made from its path.</summary>

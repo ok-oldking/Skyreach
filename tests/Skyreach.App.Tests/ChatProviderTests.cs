@@ -29,7 +29,7 @@ public partial class CompanionOverlayTests
         public string DisplayName(string providerId) => "Plain";
         public void Start() { }
         public void RequestReconnect() { }
-        public void OpenChat(string providerId) => ChatOpened?.Invoke("new-chat");
+        public virtual void OpenChat(string providerId) => ChatOpened?.Invoke("new-chat");
         public void RequestSend(ChatRequest request) => Sent.Add(request);
         public void RequestStopReply() => Stops++;
         public void RequestRecentChats(string sessionId) { }
@@ -45,6 +45,11 @@ public partial class CompanionOverlayTests
         public void Stop() => ResponseFinished?.Invoke(false, "Stopped");
         public void End() => ResponseFinished?.Invoke(true, "");
         public void Refuse() => SendFinished?.Invoke(false, Sent[^1].Text, "Busy");
+        public void Refuse(string error) => SendFinished?.Invoke(false, Sent[^1].Text, error);
+        public void Accept() => SendFinished?.Invoke(true, Sent[^1].Text, "");
+        public void Break(string error) => ResponseFinished?.Invoke(false, error);
+        public void Name(string id) => ChatOpened?.Invoke(id);
+        public void FailToOpen(string error) => OpeningFailed?.Invoke(error);
         public void Finish()
         {
             SendFinished?.Invoke(true, Sent.LastOrDefault()?.Text ?? "", "");
@@ -236,10 +241,11 @@ public partial class CompanionOverlayTests
             menu.ShowAt(more);
             Dispatcher.UIThread.RunJobs();
             var items = menu.Items.OfType<MenuItem>().ToList();
-            Assert.Equal([true, true, false], items.Select(i => i.IsVisible));
-            Assert.Equal(host.Settings.AutoHide, items[0].IsChecked);
-            items[1].IsChecked = !vm.IsLocked;
-            Assert.Equal(items[1].IsChecked, vm.IsLocked);
+            Assert.Equal([true, true, true, true, false], items.Select(i => i.IsVisible));
+            Assert.Equal(["Start fresh", "Earlier chats"], items.Take(2).Select(i => i.Header));
+            Assert.Equal(host.Settings.AutoHide, items[2].IsChecked);
+            items[3].IsChecked = !vm.IsLocked;
+            Assert.Equal(items[3].IsChecked, vm.IsLocked);
             menu.Hide();
             Assert.False(window.FindControl<ToggleButton>("AutoScreenshotsSwitch")!.IsVisible);
             Assert.True(window.FindControl<Button>("FreeMicButton")!.IsVisible);

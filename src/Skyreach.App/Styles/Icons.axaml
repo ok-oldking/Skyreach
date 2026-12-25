@@ -16,7 +16,6 @@
   <!-- The line is cut out of the camera. -->
   <StreamGeometry x:Key="IconCameraOff">F0 M9 4h6l1.5 2H20a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h3.5z M12 9a4 4 0 1 0 0 8 4 4 0 0 0 0-8z M3.2 1.2 22.8 20.8 20.8 22.8 1.2 3.2z</StreamGeometry>
   <StreamGeometry x:Key="IconOpen">M14 3h7v7h-2V6.4l-8.3 8.3-1.4-1.4L17.6 5H14z M5 5h6v2H5v12h12v-6h2v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z</StreamGeometry>
-  <StreamGeometry x:Key="IconPlus">M11 4h2v7h7v2h-7v7h-2v-7H4v-2h7z</StreamGeometry>
   <StreamGeometry x:Key="IconSparkle">M12 2l2.1 5.9L20 10l-5.9 2.1L12 18l-2.1-5.9L4 10l5.9-2.1z M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9z</StreamGeometry>
   <StreamGeometry x:Key="IconFile">F0 M6 2h8l5 5v13a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z M13 3.8V8h4.2z M7.5 12h8v1.5h-8z M7.5 16h8v1.5h-8z</StreamGeometry>
   <StreamGeometry x:Key="IconClock">F0 M12 2a10 10 0 1 1 0 20 10 10 0 0 1 0-20z M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16z M11 7h2v4.6l3.4 2-1 1.7-4.4-2.6z</StreamGeometry>

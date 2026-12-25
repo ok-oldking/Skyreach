@@ -60,6 +60,8 @@ public partial class CompanionOverlayTests
         {
             // A view that was asked for stays until the mouse has been on it.
             if (vm.IsExpanded) await Point((Rect.Center.X, Rect.Center.Y));
+            // The mouse takes the tip of the button under it along.
+            window.MouseMove(new Point(-50, -50));
             // Far from the view, wherever that is.
             await Point((Screen.Width / 2, PetAt.Y < Screen.Height / 2 ? Screen.Height - 5 : 5));
             for (var i = 0; i < 100 && vm.IsContentVisible; i++) { await Task.Delay(20); window.UpdateView(); }

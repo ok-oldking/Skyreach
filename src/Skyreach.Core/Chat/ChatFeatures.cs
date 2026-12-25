@@ -15,6 +15,21 @@ public interface ISteeringChat
     event Action? AnswerRestarted;
 }
 
+/// <summary>Can make a long chat shorter: the agent sums it up and goes on with the summary. What the user sees stays as it is. See <see cref="ChatLength"/>.</summary>
+public interface ICompactingChat
+{
+    /// <summary>The size of the open chat in tokens, or 0 while it is not known.</summary>
+    int ContextTokens { get; }
+    /// <summary>When the open chat was used last before Skyreach opened it, or null.</summary>
+    DateTime? LastUsed { get; }
+    /// <summary>The size from which Skyreach shortens the chat between replies. The agent gets a higher limit for the middle of a long reply.</summary>
+    int CompactAt { get; set; }
+    /// <summary>Whether the agent did anything for the last message. If not, the message can be sent again.</summary>
+    bool HasWorked { get; }
+    /// <summary>False when nothing was changed. A message that is sent meanwhile waits for the end.</summary>
+    Task<bool> CompactAsync();
+}
+
 /// <summary>Finds the reply that was open when Skyreach last closed, and takes <see cref="ChatRequest.Continue"/>.</summary>
 public interface IRecoveringChat
 {

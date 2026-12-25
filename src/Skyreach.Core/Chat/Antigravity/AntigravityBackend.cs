@@ -11,7 +11,7 @@ namespace Skyreach.Core.Chat.Antigravity;
 /// seconds to start. It works without approvals, and gets Skyreach's tools. Skyreach only uses chats in its own folder.
 /// </summary>
 public sealed class AntigravityBackend : ILocalChatBackend, IModelChoiceChat, ISteeringChat, IRecoveringChat, IAudioChat, IEarlySpeechChat, IToolChat,
-    IProactiveChat, IReviewingChat, IAntigravityListener
+    IProactiveChat, IReviewingChat, ICompactingChat, IAntigravityListener
 {
     public const string Id = "antigravity";
     internal const string Name = "Antigravity";
@@ -22,10 +22,11 @@ public sealed class AntigravityBackend : ILocalChatBackend, IModelChoiceChat, IS
     internal const string Failed = "Antigravity could not finish the reply.";
     internal const string NoAnswer = "Antigravity ended the reply without an answer.";
     internal const string Changed = "The chat changed. Check the conversation before retrying.";
+    internal const string Gone = "Antigravity no longer has this chat.";
     internal const string ModelsUnread = "Could not check the chosen model with Antigravity, so nothing was sent. Try again, or choose Default under Model.";
     internal const string ModelGone = "Antigravity does not offer the chosen model now, so nothing was sent. Choose another one under Model.";
     internal const string Deaf = "This Antigravity model cannot hear recordings. Choose a Gemini model or switch to Sherpa in Settings → Recording.";
-    internal const string BadRecording = "Antigravity could not read the recording. Every further message in this chat would fail too, so start a new one.";
+    internal const string BadRecording = "Antigravity could not read the recording. Skyreach goes on in a new session. Please say it again.";
     internal const string RefusedAction = "Antigravity did not run something, because a rule in its settings asks for your approval. Change that rule, or continue this chat in a terminal with agy.";
 
     internal delegate Task<IAcp> Connect(string folder, CancellationToken token);
@@ -45,7 +46,7 @@ public sealed class AntigravityBackend : ILocalChatBackend, IModelChoiceChat, IS
 
     public AntigravityBackend() : this(AntigravityChats.Local(), AntigravityCli.Find, AntigravityCli.StartAsync) { }
     internal AntigravityBackend(IAntigravityChats chats, Func<string?> find, Connect connect, string? folder = null) =>
-        (_chats, _find, _connect, _folder) = (chats, find, connect, folder ?? LocalProjects.AntigravityFolder);
+        (_chats, _find, _connect, _folder, _compaction) = (chats, find, connect, folder ?? LocalProjects.AntigravityFolder, new(_gate, () => _turn != null, _shutdown.Token));
 
     public string ProviderId => Id;
     public string DisplayName(string providerId) => Name;
@@ -306,10 +307,16 @@ public sealed class AntigravityBackend : ILocalChatBackend, IModelChoiceChat, IS
     {
         // Direct navigation keeps the old chat until the replacement is ready.
         var transcript = new AntigravityTranscript();
+        _context = 0;
+        LastUsed = chat?.Active.ToUniversalTime();
         if (chat != null)
         {
             Attach(await ToolsAsync());
-            try { _used = (await OpenAsync(chat.Id, load: () => _updates = (transcript = new()).Accept, _shutdown.Token)).Model; }
+            try { _used = (await OpenAsync(chat.Id, load: () =>
+            {
+                transcript = new();
+                _updates = update => { Measure(update); transcript.Accept(update); };
+            }, _shutdown.Token)).Model; }
             finally
             {
                 _updates = null;
@@ -344,7 +351,7 @@ public sealed class AntigravityBackend : ILocalChatBackend, IModelChoiceChat, IS
     public void RequestRecentChats(string sessionId) => Enqueue(() =>
     {
         var chats = _chats.List(_folder).Take(50).Select(s => new RecentChat(s.Title, s.Id, s.Id == _conversation)).ToList();
-        RecentChatsLoaded?.Invoke(sessionId, chats, chats.Count == 0 ? "No recent chats" : "");
+        RecentChatsLoaded?.Invoke(sessionId, chats, chats.Count == 0 ? "No earlier chats" : "");
         return Task.CompletedTask;
     });
 
@@ -614,8 +621,58 @@ public sealed class AntigravityBackend : ILocalChatBackend, IModelChoiceChat, IS
 
     public void RequestStopReply()
     {
-        lock (_gate) _turn?.Stop.Cancel();
+        lock (_gate)
+        {
+            _turn?.Stop.Cancel();
+            _compaction.Stop();
+        }
     }
+
+    // The length of the chat
+
+    private readonly CompactionRun _compaction;
+    private volatile int _context;
+    public int ContextTokens => _context;
+    public DateTime? LastUsed { get; private set; }
+    /// <summary>
+    /// Only between replies. Antigravity has a setting that shortens a chat in the middle of one, but then it forgets the question that it should answer.
+    /// </summary>
+    public int CompactAt { get; set; } = ChatLength.Default;
+    public bool HasWorked => _scope.HasWorked;
+
+    private void Measure(JsonElement update)
+    {
+        if (update.Str("sessionUpdate") == "usage_update" && update.Num("used") is > 0 and var used) _context = (int)used;
+    }
+
+    public Task<bool> CompactAsync() => _compaction.StartAsync(_queue.Writer.TryWrite, async token =>
+    {
+        if (_conversation is not { } chat || _open != null || _link is not { Agent.HasEnded: false } open || open.Chat != chat) return false;
+        Attach(await ToolsAsync());
+        try
+        {
+            // The same process, with the same tools and instructions as for the last message.
+            var link = await OpenAsync(chat, load: null, token);
+            // It reports the size of the work itself. Only the next reply tells how long the chat is now.
+            _context = 0;
+            _updates = null;
+            var ended = "";
+            try
+            {
+                ended = (await CallAsync(link, "session/prompt", new { sessionId = chat, prompt = new[] { new { type = "text", text = AntigravityTranscript.Compact } } }, token, ChatLength.Patience)).Str("stopReason");
+            }
+            // Nobody knows how far it got, so the next message starts another process.
+            catch (OperationCanceledException) { await CloseLinkAsync(); }
+            // What Skyreach did itself is no reason to open the chat again.
+            link.Step = _chats.LastStep(chat);
+            return ended == "end_turn";
+        }
+        finally
+        {
+            _updates = null;
+            Detach();
+        }
+    });
 
     /// <summary>Hold it for everything that changes the answer: updates come from the reader of the process, added messages from anywhere.</summary>
     private readonly Lock _answer = new();
@@ -678,6 +735,7 @@ public sealed class AntigravityBackend : ILocalChatBackend, IModelChoiceChat, IS
     {
         static object Text(string text) => new { type = "text", text };
         var parts = new List<object>();
+        if (request.Handover is { Length: > 0 } handover) parts.Add(Text(ClaudeCli.Note(ClaudeCli.HandoverNote, handover)));
         if (request.Heard is { Length: > 0 } heard) parts.Add(Text(ClaudeCli.Note(ClaudeCli.HeardNote, heard)));
         if (request.Snapshots is { Length: > 0 } snapshots) parts.Add(Text(ClaudeCli.Note(ClaudeCli.SnapshotsNote, snapshots)));
         if (request.FreeMic) parts.Add(Text(ClaudeCli.OpenMicrophone));
@@ -694,7 +752,7 @@ public sealed class AntigravityBackend : ILocalChatBackend, IModelChoiceChat, IS
         token.ThrowIfCancellationRequested();
         var wanted = await ModelRunAsync(token);
         if (request.OggOpus != null && wanted is { Id.Length: > 0 } && !Hears(wanted.Id)) throw new AgentError(Deaf);
-        if (_conversation is { } saved && _link?.Chat != saved && _chats.List(_folder).All(c => c.Id != saved)) throw new AgentError(Changed);
+        if (_conversation is { } saved && _link?.Chat != saved && _chats.List(_folder).All(c => c.Id != saved)) throw new AgentError(Gone);
         Attach(await ToolsAsync());
         var warm = _link != null;
         var link = await OpenAsync(_conversation, load: null, token);
@@ -732,7 +790,11 @@ public sealed class AntigravityBackend : ILocalChatBackend, IModelChoiceChat, IS
             _scope = new(request.FreeMic);
             Expect(request);
         }
-        _updates = update => { lock (_answer) _reader?.Accept(update); };
+        _updates = update =>
+        {
+            Measure(update);
+            lock (_answer) _reader?.Accept(update);
+        };
         Log.Info($"Antigravity reply new={_conversation == null} warm={warm} model={wanted?.Label ?? "default"} audio={request.OggOpus != null} tools={_attached != null}");
         Task<JsonElement> prompt;
         lock (_gate)

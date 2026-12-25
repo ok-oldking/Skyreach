@@ -52,14 +52,15 @@ public partial class CompanionOverlayTests
             Assert.True(workspace.Synced > 0);
             Assert.True(vm.CanWatch && vm.HasAutoScreenshots);
             Assert.Same(vm.Snapshots, second.Snapshots);
-            Assert.Equal((null, "A draft", false), (vm.Session, vm.ComposerText, vm.HasConversation));
+            // The conversation stays on the screen.
+            Assert.Equal((null, "A draft", "Question", "Done."), (vm.Session, vm.ComposerText, vm.Prompt, vm.ReplyText));
 
             // What the old one still has to say belongs to a chat that is gone.
             first.Show(new ChatSession("late", "plain"));
             first.Answer("Late");
             second.Show(new ChatSession("b", "other"));
             await Until(() => vm.Session?.Id == "b");
-            Assert.Equal("", vm.ReplyText);
+            Assert.Equal("Done.", vm.ReplyText);
 
             vm.SendCommand.Execute(null);
             Assert.Equal("A draft", Assert.Single(second.Sent).Text);
@@ -84,6 +85,8 @@ public partial class CompanionOverlayTests
             s.PlayingBackend = "codex";
             s.SttBackend = "codex";
         });
+        // Nothing is open yet, so each agent opens the chat that it had last.
+        vm.Session = null;
         // No real agent is asked for its models.
         await host.Agents.DisposeAsync();
         host.Agents = new AgentTasks(_ => throw new CodexAppServerException("No Codex here"), Skyreach.Core.AppPaths.ConfigDirectory);

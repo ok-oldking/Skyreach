@@ -80,6 +80,7 @@ public sealed partial class OverlayViewModel : ObservableObject
             TickStatistics(DateTime.UtcNow);
             Control.RunWaiting();
             TickSchedules();
+            TickSession(DateTime.UtcNow);
         };
         _isLocked = host.Settings.WindowLocked;
         _autoHide = host.Settings.AutoHide;
@@ -88,7 +89,8 @@ public sealed partial class OverlayViewModel : ObservableObject
         WireChat(host.Chat);
         WireAgentTasks();
         host.ChatIsBusy = () => ChatIsBusy;
-        host.ChatChanging += () => OnChatSessionChanged(null);
+        host.ChatChanging += OnChatChanging;
+        host.ChatToOpen = ChatToOpen;
         host.ChatChanged += OnChatChanged;
         WireVoice();
         WireFreeMic();
@@ -226,7 +228,9 @@ public sealed partial class OverlayViewModel : ObservableObject
     [ObservableProperty] [NotifyCanExecuteChangedFor(nameof(SendCommand))]
     [NotifyPropertyChangedFor(nameof(IsListening), nameof(IsDictating), nameof(ComposerHint), nameof(ShowComposer), nameof(FitsText), nameof(Activity), nameof(ShowFreeMicStatus), nameof(ShowStatus))]
     private DictationPhase _dictation;
-    [ObservableProperty] private string _modelLabel = "";
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(AgentModelLabel))] private string _modelLabel = "";
+    /// <summary>Who answers, for the button that changes it.</summary>
+    public string AgentModelLabel => ModelLabel.Length == 0 || ModelLabel == T("Model") ? AgentName : $"{AgentName} · {ModelLabel}";
     [ObservableProperty] private string _conversationTitle = "";
     [ObservableProperty] private ModelPickerState _modelState = ModelPickerState.Empty;
     [ObservableProperty] private string _modelLoadError = "";
@@ -315,6 +319,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     private void RefreshLocalizedText()
     {
         if (Session?.Title == null) ConversationTitle = Retranslate(ConversationTitle);
+        ModelLabel = Retranslate(ModelLabel);
         Status = _shownError is { } error && UserErrors.IsLimit(error.Message) ? UserErrors.Explain(error.Message, error.Agent) : Retranslate(Status);
         ConnectionStatus = Retranslate(ConnectionStatus);
         ReplyActivity = Retranslate(ReplyActivity);
@@ -322,6 +327,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         ShowReadAloud();
         OnPropertyChanged(nameof(ComposerHint));
         OnPropertyChanged(nameof(ConnectionLabel));
+        OnPropertyChanged(nameof(AgentModelLabel));
         OnPropertyChanged(nameof(FreeMicTip));
         RefreshUsageTexts();
         if (HasTasks) RefreshTasks();
@@ -411,12 +417,18 @@ public sealed partial class OverlayViewModel : ObservableObject
         {
             if (id == Session?.Id && !string.IsNullOrWhiteSpace(title)) ConversationTitle = title;
         });
-        chat.OpeningFailed += message => Post(() => ShowError(message, agent: AgentName));
+        chat.OpeningFailed += message => Post(() =>
+        {
+            OnMoveFailed();
+            ShowError(message, agent: AgentName);
+        });
         chat.SendFinished += (success, text, message) => Post(() =>
         {
             var voice = _sendingVoice;
             _sendingVoice = null;
             _awaitingSend = false;
+            if (!success && RetryInNewSession(_handingOver, message)) return;
+            if (success && !_stopping) OnHandoverDelivered();
             if (AgentReport.Visible(text) != text)
             {
                 OnReportSent(success);
@@ -463,6 +475,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         chat.ResponseFinished += (success, message) => Post(() =>
         {
             if (_stopping) { FinishInterruption(); return; }
+            if (!success && LeaveBrokenSession(message)) return;
             if (_readLocalReply || _readCodexReply)
             {
                 if (!success) DropReply();
@@ -528,6 +541,8 @@ public sealed partial class OverlayViewModel : ObservableObject
             Session = session;
             return;
         }
+        if (TakeOver(session)) return;
+        ResetLength();
         EndScheduledRun("The chat was closed before the reply ended.", certain: false);
         OnChatLeft();
         CancelCaptions();
@@ -551,28 +566,35 @@ public sealed partial class OverlayViewModel : ObservableObject
         SetStatus("");
         ConversationTitle = string.IsNullOrWhiteSpace(session.Title) ? T("New conversation") : session.Title;
         ModelLabel = T("Model");
+        _sessionAnswers = session.History is { Count: > 0 };
         if (session.History is { Count: > 0 } messages)
         {
-            var end = messages.Count;
-            if (messages[end - 1].IsReply)
-            {
-                var reply = messages[--end];
-                ReplyText = reply.Text;
-                ReplyHtml = reply.Html;
-            }
-            if (end > 0 && !messages[end - 1].IsReply)
-            {
-                var question = messages[--end];
-                Prompt = question.Text;
-                PromptIsReport = question.IsReport;
-                PromptTask = question.Task;
-                PromptAttachments = question.Attachments;
-            }
-            foreach (var message in messages.Take(end)) History.Add(message);
-            OnPropertyChanged(nameof(HasConversation));
-            HistoryChanged?.Invoke();
+            ShowMessages(messages);
             _ = RestoreCaptionsAsync(messages, CaptionToken);
         }
+        else RestoreConversation(session);
+    }
+
+    private void ShowMessages(IReadOnlyList<ChatMessage> messages)
+    {
+        var end = messages.Count;
+        if (messages[end - 1].IsReply)
+        {
+            var reply = messages[--end];
+            ReplyText = reply.Text;
+            ReplyHtml = reply.Html;
+        }
+        if (end > 0 && messages[end - 1] is { IsReply: false, IsDivider: false })
+        {
+            var question = messages[--end];
+            Prompt = question.Text;
+            PromptIsReport = question.IsReport;
+            PromptTask = question.Task;
+            PromptAttachments = question.Attachments;
+        }
+        foreach (var message in messages.Take(end)) History.Add(message);
+        OnPropertyChanged(nameof(HasConversation));
+        HistoryChanged?.Invoke();
     }
 
     private CancellationToken CaptionToken => (_captions ??= new()).Token;
@@ -614,6 +636,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     public void OpenRecentChat(RecentChat chat)
     {
         if (Session is not { } session || !CanNavigate) return;
+        LeaveConversation();
         _host.RefreshChatSettings();
         _host.Chat.OpenRecentChat(session.Id, chat);
     }
@@ -663,6 +686,7 @@ public sealed partial class OverlayViewModel : ObservableObject
 
     private void ClearConversation()
     {
+        _lastRequest = null;
         _stopping = _awaitingSend = _ignored = false;
         _afterReply.Clear();
         _steeredFrom = null;
@@ -689,9 +713,21 @@ public sealed partial class OverlayViewModel : ObservableObject
         HistoryChanged?.Invoke();
     }
 
+    /// <summary>The user goes somewhere else, so nothing of the conversation on the screen comes along.</summary>
+    private void LeaveConversation()
+    {
+        _handover = null;
+        _moving = false;
+        SavedConversation.DropPending();
+        // Nothing would come to replace what is left from a session that is gone.
+        if (Session == null) ClearConversation();
+    }
+
+    /// <summary>Start fresh: an empty conversation that knows nothing of this one.</summary>
     [RelayCommand]
     private void NewChat()
     {
+        LeaveConversation();
         _host.RefreshChatSettings();
         _host.Chat.OpenChat(_host.Chat.ProviderId);
     }
@@ -982,19 +1018,30 @@ public sealed partial class OverlayViewModel : ObservableObject
 
     private void StartReply(ChatRequest request)
     {
+        if (_moving)
+        {
+            _afterReply.Enqueue(request);
+            return;
+        }
         ClosePanels();
         InterruptObservation();
         _host.PrepareMessage();
         _steeredFrom = null;
         NextReply();
+        request = WithHandover(request);
         ShowQuestion(request);
         ReplyActivity = T("Sending…");
         IsReplyPending = true;
+        Hand(request);
+        CaptionQuestion(request);
+    }
+
+    private void Hand(ChatRequest request)
+    {
         _awaitingSend = true;
         _sendingVoice = request.OggOpus == null ? null : request;
-        _handingOver = request;
+        _handingOver = _lastRequest = request;
         _host.Chat.RequestSend(request);
-        CaptionQuestion(request);
     }
 
     /// <summary>Quitting now would cut off the task Codex is working on for the user.</summary>
@@ -1004,6 +1051,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     private void ShowQuestion(ChatRequest request)
     {
         ArchiveCurrentExchange();
+        MarkHandover();
         LocalCaption = null;
         if (ConversationTitle == T("New conversation")) ConversationTitle = request.Title;
         Prompt = request.DisplayText;
@@ -1086,6 +1134,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     /// <summary>Send what waited for the reply, one message at a time.</summary>
     private void SendWaiting()
     {
+        if (_moving) return;
         if (!IsReplyPending && !_stopping && _afterReply.TryDequeue(out var next) && next.SessionId == Session?.Id) StartReply(next);
         else _ = SendFreeTurnsAsync();
     }
@@ -1140,6 +1189,10 @@ public sealed partial class OverlayViewModel : ObservableObject
         // Codex can ignore several messages with one call. Then the ones before get no reply either.
         var ignored = success && (_ignored || _droppedLast && _freeMicQuestion && ReplyText.Length == 0 && ReplyHtml.Length == 0 && SpokenText.Length == 0);
         if (success && IsReplyPending) KeepForReview(ignored);
+        _sessionAnswers |= success;
+        SettleHandover(ignored);
+        _lastRequest = null;
+        (_lastReply, _compactionTried) = (DateTime.UtcNow, false);
         EndScheduledRun(success ? null : message);
         IsReplyPending = false;
         ReplyActivity = "";

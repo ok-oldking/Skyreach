@@ -11,12 +11,13 @@ namespace Skyreach.Core.Chat;
 /// without approvals, and gets Skyreach's tools. It only uses chats in Skyreach's own folder.
 /// </summary>
 public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelChoiceChat, ISteeringChat, IRecoveringChat, IEarlySpeechChat, IToolChat,
-    IProactiveChat, IReviewingChat, IClaudeListener
+    IProactiveChat, IReviewingChat, ICompactingChat, IClaudeListener
 {
     public const string Id = "claude-code";
     internal const string Name = "Claude Code";
     public const string Busy = "Claude Code is busy in this chat. Wait for the reply to finish.";
     internal const string Changed = "The chat changed. Check the conversation before retrying.";
+    internal const string Gone = "Claude Code no longer has this chat.";
     internal const string ModelsUnread = "Could not check the chosen model with Claude Code, so nothing was sent. Try again, or choose Default under Model.";
     internal const string ModelGone = "Claude Code does not offer the chosen model now, so nothing was sent. Choose another one under Model.";
     internal const string OtherModel = "Claude Code answered with another model than the chosen one.";
@@ -42,7 +43,7 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelChoiceChat, ISt
 
     public ClaudeCodeBackend() : this(ClaudeSessions.Local(), ClaudeCli.Find) { }
     internal ClaudeCodeBackend(ClaudeSessions sessions, Func<string?> find, RunTurn? run = null, string? folder = null) =>
-        (_sessions, _find, _run, _folder) = (sessions, find, run ?? ClaudeCli.FollowAsync, folder ?? LocalProjects.DefaultFolder);
+        (_sessions, _find, _run, _folder, _compaction) = (sessions, find, run ?? ClaudeCli.FollowAsync, folder ?? LocalProjects.DefaultFolder, new(_gate, () => _turn != null, _shutdown.Token));
 
     public string ProviderId => Id;
     public string DisplayName(string providerId) => Name;
@@ -137,10 +138,11 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelChoiceChat, ISt
     {
         // Direct navigation keeps the old chat until the replacement is ready.
         var history = chat == null ? [] : (transcript ?? ClaudeTranscript.Read(chat.File, _shutdown.Token)).History();
-        var used = chat == null ? "" : ClaudeSessions.LastUse(chat, _shutdown.Token).Model;
+        var (use, context) = chat == null ? (new(""), 0) : ClaudeSessions.Last(chat, _shutdown.Token);
         Directory.CreateDirectory(_folder);
         if (_sessionId != null) ClearSession();
-        (_conversation, _title, _used) = (chat?.Id, chat?.Title ?? "", used);
+        (_conversation, _title, _used) = (chat?.Id, chat?.Title ?? "", use.Model);
+        (_context, LastUsed) = (context, chat?.Modified.ToUniversalTime());
         var session = _sessionId = Guid.NewGuid().ToString("N");
         var project = SkyreachProject();
         var label = $"{Name} · {project.Name}";
@@ -156,7 +158,7 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelChoiceChat, ISt
         try
         {
             var chats = List().Take(50).Select(s => new RecentChat(s.Title, s.Id, s.Id == _conversation)).ToList();
-            RecentChatsLoaded?.Invoke(sessionId, chats, chats.Count == 0 ? "No recent chats" : "");
+            RecentChatsLoaded?.Invoke(sessionId, chats, chats.Count == 0 ? "No earlier chats" : "");
         }
         catch (Exception error) when (error is not OperationCanceledException) { RecentChatsLoaded?.Invoke(sessionId, [], ErrorText(error)); }
         return Task.CompletedTask;
@@ -452,8 +454,52 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelChoiceChat, ISt
 
     public void RequestStopReply()
     {
-        lock (_gate) _turn?.Stop.Cancel();
+        lock (_gate)
+        {
+            _turn?.Stop.Cancel();
+            _compaction.Stop();
+        }
     }
+
+    // The length of the chat
+
+    private readonly CompactionRun _compaction;
+    private volatile int _context;
+    // An older Claude Code does not know the option.
+    private bool _ownLimit;
+    public int ContextTokens => _context;
+    public DateTime? LastUsed { get; private set; }
+    public int CompactAt { get; set; } = ChatLength.Default;
+    public bool HasWorked => _scope.HasWorked;
+
+    public Task<bool> CompactAsync() => _compaction.StartAsync(_queue.Writer.TryWrite, async token =>
+    {
+        if (_conversation is not { } chat || _open != null || _find() is not { } exe) return false;
+        // Another program that has it open would not see the summary.
+        if (_sessions.Live(chat) != null || List().All(s => s.Id != chat)) return false;
+        var run = await ModelRunAsync(token);
+        var (done, after) = (false, 0);
+        Attach(await ToolsAsync());
+        try
+        {
+            // With the same tools and instructions as a message, so that Claude Code reads the chat from its cache.
+            await WithCommandAsync(exe, chat, null, null, run, async command =>
+            {
+                var input = new ClaudeInput();
+                await _run(command, ClaudeCli.Input(new ChatRequest("", "/compact", [])), input, row =>
+                {
+                    if (row.Str("subtype") == "compact_boundary") (done, after) = (true, ClaudeTurn.ContextOf(row) ?? 0);
+                    if (row.Str("type") != "result") return false;
+                    done &= !row.Bool("is_error");
+                    input.Close();
+                    return true;
+                }, token);
+            }, token);
+        }
+        finally { Detach(); }
+        if (done) _context = after;
+        return done;
+    });
 
     // The turn that is running. The reader of its process and the worker never run at the same time.
     private ClaudeTurn? _reader;
@@ -506,6 +552,7 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelChoiceChat, ISt
             }
         }
         Detach();
+        if (_reader is { Context: > 0 } read) _context = read.Context;
         (_presentation, _reply, _reader, _started) = (null, null, null, null);
         if (!_shutdown.IsCancellationRequested) SetOpen(!sent ? before : cut && _open is { } open ? open with { Cut = true } : null);
         lock (_gate) _turn = null;
@@ -526,7 +573,7 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelChoiceChat, ISt
         string? copy = null;
         if (_conversation != null)
         {
-            if (!List().Any(s => s.Id == id)) throw new ClaudeError(Changed);
+            if (!List().Any(s => s.Id == id)) throw new ClaudeError(Gone);
             if (_sessions.Live(id) is { } live)
             {
                 if (!live.Idle) throw new ClaudeError(Busy);
@@ -536,17 +583,8 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelChoiceChat, ISt
         }
         var title = _title.Length > 0 ? _title : ClaudeSessions.Preview(request.Title);
         Attach(await ToolsAsync());
-        var tools = _attached;
-        Directory.CreateDirectory(_folder);
-        var instructions = Path.Combine(Path.GetTempPath(), $"skyreach-{Guid.NewGuid():N}.md");
-        try
+        await WithCommandAsync(exe, id, _conversation == null ? title : null, copy, _wanted, async command =>
         {
-            var text = tools?.Instructions(OpeningPrompt, Name) ?? OpeningPrompt?.Trim() ?? "";
-            try { if (text.Length > 0) await File.WriteAllTextAsync(instructions, text, token); }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { throw new ClaudeError(CannotWrite); }
-            var command = ClaudeCli.ChatCommand(exe, _folder, id, _conversation == null ? title : null, copy, _wanted, tools?.ClaudeConfig() ?? "",
-                text.Length > 0 ? instructions : "", WithoutTools());
-            tools?.BindProcess(command);
             var chat = copy ?? id;
             var message = Guid.NewGuid().ToString();
             var reader = _reader = new ClaudeTurn(chat, this, message);
@@ -570,8 +608,37 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelChoiceChat, ISt
             Expect(request);
             // Saved first. After a crash, the ID tells whether Claude Code got the message.
             SetOpen(new OpenReply(chat, message, RanHere: true, Report: request.Report));
-            Log.Info($"Claude Code reply new={command.ArgumentList.Contains("--name")} copy={copy != null} model={_wanted?.Label ?? "default"} tools={tools != null}");
+            Log.Info($"Claude Code reply new={command.ArgumentList.Contains("--name")} copy={copy != null} model={_wanted?.Label ?? "default"} tools={_attached != null}");
             await _run(command, ClaudeCli.Input(request, message), turn.Input!, reader.Accept, token);
+        }, token);
+    }
+
+    /// <summary>Runs one process of the chat with the tools and instructions of now.</summary>
+    private async Task WithCommandAsync(string exe, string id, string? newTitle, string? copy, ModelRun? model, Func<ProcessStartInfo, Task> run, CancellationToken token)
+    {
+        var tools = _attached;
+        Directory.CreateDirectory(_folder);
+        var instructions = Path.Combine(Path.GetTempPath(), $"skyreach-{Guid.NewGuid():N}.md");
+        try
+        {
+            var text = tools?.Instructions(OpeningPrompt, Name) ?? OpeningPrompt?.Trim() ?? "";
+            try { if (text.Length > 0) await File.WriteAllTextAsync(instructions, text, token); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { throw new ClaudeError(CannotWrite); }
+            ProcessStartInfo Command()
+            {
+                var command = ClaudeCli.ChatCommand(exe, _folder, id, newTitle, copy, model, tools?.ClaudeConfig() ?? "", text.Length > 0 ? instructions : "", WithoutTools(),
+                    _ownLimit ? 0 : ChatLength.ClaudeLimit(CompactAt));
+                tools?.BindProcess(command);
+                return command;
+            }
+            try { await run(Command()); }
+            // It ended before it read the message. Without the option, it may still be new enough for everything else.
+            catch (ClaudeError error) when (error.Message == ClaudeCli.TooOld && !_ownLimit)
+            {
+                _ownLimit = true;
+                Log.Info("This Claude Code has no option for the length of a chat.");
+                await run(Command());
+            }
         }
         finally
         {

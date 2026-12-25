@@ -234,6 +234,12 @@ public sealed partial class OverlayViewModel
     partial void OnSessionChanged(ChatSession? oldValue, ChatSession? newValue)
     {
         if (oldValue?.Id == newValue?.Id) return;
+        if (_keepsSpeech && newValue != null)
+        {
+            // The user may be speaking just now, and still sees the same conversation.
+            for (var i = 0; i < _freeTurns.Count; i++) _freeTurns[i] = _freeTurns[i] with { Session = newValue.Id };
+            return;
+        }
         _freeTurns.Clear();
         _host.Voice.ForgetHeard();
         SyncFreeMic(restart: true);

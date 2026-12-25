@@ -13,7 +13,7 @@ namespace Skyreach.Core.Chat;
 /// shows them live. When no app picks a message up, Skyreach runs it in its own app server.
 /// </summary>
 public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat, ISteeringChat, IRecoveringChat, IAudioChat, IEarlySpeechChat,
-    ICodexVoiceChat, IToolChat, IProactiveChat, IReviewingChat, IAgentRelay
+    ICodexVoiceChat, IToolChat, IProactiveChat, IReviewingChat, ICompactingChat, IAgentRelay
 {
     public const string Id = "codex-app";
     public string ProviderId => Id;
@@ -48,6 +48,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
     {
         _connect = async token => await CodexAppServer.StartAsync(token, _attached);
         IsOpen = CodexThreads.IsOpen;
+        _compaction = new(_gate, () => _turn != null, _shutdown.Token);
     }
 
     private CodexMcpHost? _attached;
@@ -171,6 +172,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
     private async Task<Dictionary<string, object>> ConfigAsync(CodexMcpHost tools, CancellationToken token)
     {
         var config = tools.Config();
+        config[LimitKey] = ChatLength.CodexLimit(CompactAt);
         if (tools.Desktop != null)
             DesktopTools.TurnOffOthers(config, (await CallAsync("config/read", new { }, token)).Prop("config"));
         return config;
@@ -229,7 +231,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
         return copy;
     }
 
-    internal CodexAppServerBackend(Func<CancellationToken, Task<ICodexAppServer>> connect) => _connect = connect;
+    internal CodexAppServerBackend(Func<CancellationToken, Task<ICodexAppServer>> connect) => (_connect, _compaction) = (connect, new(_gate, () => _turn != null, _shutdown.Token));
 
     // A task in another chat, for AgentTasks. Such a backend never opens a chat of its own.
 
@@ -273,7 +275,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
         var model = run.Model.Length > 0 ? run.Model : before.Model;
         var effort = run.Effort.Length > 0 ? run.Effort : run.Efforts.Contains(before.Effort) ? before.Effort : "";
         if (model.Length > 0) resume["model"] = model;
-        var config = Memory.ToDictionary(c => c.Key, c => (object)c.Value);
+        var config = PlainConfig();
         if (effort.Length > 0) config[EffortKey] = effort;
         resume["config"] = config;
         var opened = await OpenAsync("thread/resume", resume, token);
@@ -511,8 +513,59 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
         StatusChanged?.Invoke("Connecting to Codex…");
         var server = await _connect(_shutdown.Token);
         _legacyHistory = false;
-        server.Notified += (method, parameters) => _events.Writer.TryWrite((method, parameters));
+        server.Notified += (method, parameters) =>
+        {
+            if (method == "thread/tokenUsage/updated") Measure(parameters);
+            _events.Writer.TryWrite((method, parameters));
+        };
         return _server = server;
+    }
+
+    // The length of the chat
+
+    private readonly CompactionRun _compaction;
+    private volatile int _context;
+    private volatile string _measured = "";
+    public int ContextTokens => _current?.ThreadId is { } thread && thread == _measured ? _context : 0;
+    public DateTime? LastUsed { get; private set; }
+    public int CompactAt { get; set; } = ChatLength.Default;
+    public bool HasWorked => _scope.HasWorked;
+    private const string LimitKey = "model_auto_compact_token_limit";
+
+    /// <summary>What the last call read and wrote is what the next one has to read.</summary>
+    private void Measure(JsonElement data)
+    {
+        if (data.Prop("tokenUsage").Prop("last").Num("totalTokens") is > 0 and var size) (_context, _measured) = ((int)size, data.Str("threadId"));
+    }
+
+    public Task<bool> CompactAsync() => _compaction.StartAsync(_queue.Writer.TryWrite, async token =>
+    {
+        if (_current is not { ThreadId: { } thread, Fresh: false } || _open != null || _server == null || !await IsLoadedAsync(thread, token)) return false;
+        while (_events.Reader.TryRead(out _)) { }
+        var turn = "";
+        try
+        {
+            await CallAsync("thread/compact/start", new { threadId = thread }, token);
+            await foreach (var (method, data) in _events.Reader.ReadAllAsync(token))
+            {
+                if (data.Str("threadId") != thread) continue;
+                if (method == "turn/started") turn = data.Prop("turn").Str("id");
+                if (method == "turn/completed") return CodexThreads.TurnError(data.Prop("turn")) == null;
+            }
+        }
+        catch (OperationCanceledException) when (!_shutdown.IsCancellationRequested && turn.Length > 0)
+        {
+            await CallAsync("turn/interrupt", new { threadId = thread, turnId = turn });
+        }
+        return false;
+    });
+
+    /// <summary>The settings of a chat without Skyreach's tools. Tasks run in chats of the user, whose length is none of Skyreach's business.</summary>
+    private Dictionary<string, object> PlainConfig()
+    {
+        var config = Memory.ToDictionary(c => c.Key, c => (object)c.Value);
+        if (_current != null) config[LimitKey] = ChatLength.CodexLimit(CompactAt);
+        return config;
     }
 
     private async Task DropServerAsync()
@@ -608,6 +661,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
     {
         await AttachAsync(await OutputHostAsync());
         var conversation = await CreateWithFallbackAsync(prompt, _shutdown.Token);
+        LastUsed = null;
         Connect(conversation, []);
         ChatOpened?.Invoke(conversation.ThreadId!);
         SetOpen(null);
@@ -624,6 +678,8 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
         var history = _prompts.VisibleHistory(threadId, CodexThreads.History(turns.AsEnumerable().Reverse()));
         if (thread.Str("model") is { Length: > 0 } model) _model = model;
         else if (_choice != null) _model = "";
+        LastUsed = thread.Num("updatedAt") is { } updated ? DateTimeOffset.FromUnixTimeSeconds((long)updated).UtcDateTime : null;
+        if (_measured != threadId && thread.Str("path") is { Length: > 0 } path && await Task.Run(() => CodexTokens.ContextIn(path)) is > 0 and var size) (_context, _measured) = (size, threadId);
         // From here on, a new message has to wait for the reply that Skyreach is about to follow.
         CancellationTokenSource? following = null;
         if (found?.State == RecoveredReply.Following)
@@ -835,7 +891,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
         var project = this.SkyreachProject();
         var projectId = await CodexProjects.EnsureAsync(await ServerAsync(), project, token);
         var instructions = prompt?.Trim() ?? "";
-        var parameters = new Dictionary<string, object> { ["cwd"] = project.Id, ["config"] = CodexProjects.MainChatConfig };
+        var parameters = new Dictionary<string, object> { ["cwd"] = project.Id, ["config"] = new Dictionary<string, object>(CodexProjects.MainChatConfig.ToDictionary(c => c.Key, c => (object)c.Value)) { [LimitKey] = ChatLength.CodexLimit(CompactAt) } };
         if (tools != null)
         {
             parameters["config"] = await ConfigAsync(tools, token);
@@ -877,7 +933,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
             var threads = (await CallAsync("thread/list", new { limit = 50, cwd = LocalProjects.CodexFolder })).Items("data");
             var chats = threads.Where(CodexThreads.IsManaged).Select(thread => new RecentChat(CodexThreads.Title(thread),
                 thread.Str("id"), thread.Str("id") == _current?.ThreadId)).ToList();
-            RecentChatsLoaded?.Invoke(sessionId, chats, chats.Count == 0 ? "No recent chats" : "");
+            RecentChatsLoaded?.Invoke(sessionId, chats, chats.Count == 0 ? "No earlier chats" : "");
         }
         catch (Exception error) when (!_shutdown.IsCancellationRequested)
         {
@@ -1062,7 +1118,11 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
 
     public void RequestStopReply()
     {
-        lock (_gate) _turn?.Cancel();
+        lock (_gate)
+        {
+            _turn?.Cancel();
+            _compaction.Stop();
+        }
     }
 
     /// <summary>Skyreach's own app server runs a task now, so it ends when Skyreach does.</summary>
@@ -1236,7 +1296,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
             if (_attached != null) (_attached.CanIgnore, _attached.IsReport) = (request.FreeMic, request.Report);
             _onlyFreeMic = request.FreeMic;
             _scope = new(request.FreeMic);
-            return RunTurnAsync(threadId, request.Message, request.Pictures, token, request.OggOpus, report: request.Report);
+            return RunTurnAsync(threadId, request.Message, request.Pictures, token, request.OggOpus, report: request.Report, handover: request.Handover);
         }, token);
     }
 
@@ -1322,7 +1382,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
 
     /// <summary>Queues a message and follows its reply, in the app that has the chat open or in Skyreach's own app server.</summary>
     private async Task<TurnResult> RunTurnAsync(string threadId, string text, IReadOnlyList<byte[]> pictures,
-        CancellationToken token, byte[]? oggOpus = null, string? clientId = null, bool report = false, bool now = false)
+        CancellationToken token, byte[]? oggOpus = null, string? clientId = null, bool report = false, bool now = false, string? handover = null)
     {
         using var attachments = new CodexAttachments();
         clientId ??= Guid.NewGuid().ToString();
@@ -1332,7 +1392,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
         var adding = false;
         try
         {
-            var input = await attachments.InputAsync(text, pictures, oggOpus, token);
+            var input = await attachments.InputAsync(HandoverNote.Add(text, handover), pictures, oggOpus, token);
             var latest = (await ReadTurnsAsync(threadId, token)).FirstOrDefault();
             before = latest.Str("id");
             // Codex keeps showing a turn as running when its app was closed. Nothing would start the message after it.
@@ -1604,7 +1664,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
     {
         var resume = new Dictionary<string, object> { ["threadId"] = threadId, ["excludeTurns"] = true };
         if (KeepModel is { } kept) resume["model"] = kept;
-        resume["config"] = Memory;
+        resume["config"] = PlainConfig();
         // A preference may have changed since the last turn, including in a restored chat.
         if (_current != null && OpeningPrompt is { } prompt)
             resume["developerInstructions"] = prompt.Trim();
@@ -1616,7 +1676,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
                 var (_, model, effort) = await WantedAsync(threadId, next, token);
                 resume["model"] = model;
                 if (effort.Length > 0)
-                    resume["config"] = new Dictionary<string, object>(Memory.ToDictionary(c => c.Key, c => (object)c.Value)) { [EffortKey] = effort };
+                    resume["config"] = new Dictionary<string, object>(PlainConfig()) { [EffortKey] = effort };
             }
             try
             {
@@ -1974,7 +2034,7 @@ internal static class CodexThreads
     }
 
     public static string FullTitle(JsonElement thread) =>
-        AttachmentNote.WithoutNote(thread.Str("name") is { Length: > 0 } name ? name : thread.Str("preview")).ReplaceLineEndings(" ").Trim();
+        AttachmentNote.WithoutNote(HandoverNote.WithoutNote(thread.Str("name") is { Length: > 0 } name ? name : thread.Str("preview"))).ReplaceLineEndings(" ").Trim();
 
     /// <summary>Skyreach only lists and opens the chats of its own project.</summary>
     public static bool IsManaged(JsonElement thread) => LocalProjects.IsCodexFolder(thread.Str("cwd"));
@@ -2037,7 +2097,7 @@ internal static class CodexThreads
         return ignored;
     }
 
-    private static bool IsQuiet(JsonElement item) => item.Str("type") == "reasoning" || item.Str("type") == "mcpToolCall"
+    private static bool IsQuiet(JsonElement item) => item.Str("type") is "reasoning" or "contextCompaction" || item.Str("type") == "mcpToolCall"
         && item.Str("server") == "skyreach" && CodexPresentation.IsQuiet(item.Str("tool"));
 
     /// <summary>Codex does something for the user, other than to write.</summary>
@@ -2059,7 +2119,7 @@ internal static class CodexThreads
         item.Items("content").Any(c => c.Str("type") is "audio" or "localAudio");
 
     public static string UserText(JsonElement item) =>
-        string.Join("\n", item.Items("content").Where(c => c.Str("type") == "text").Select(c => c.Str("text"))).Trim();
+        HandoverNote.Remove(string.Join("\n", item.Items("content").Where(c => c.Str("type") == "text").Select(c => c.Str("text"))).Trim());
 
     /// <summary>All of the turn's messages to the user, including progress notes.</summary>
     public static string ReplyText(JsonElement turn, bool includeProgress = true) =>

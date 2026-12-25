@@ -152,7 +152,7 @@ Choose ModelScope, Hugging Face or hf-mirror in either place. The default is Mod
 for Simplified Chinese and Hugging Face otherwise. If a source lacks a file or fails
 verification, Skyreach tries the other sources and checks each file's SHA-256 before installation.
 
-### Connect and choose a conversation
+### Connect
 
 Skyreach needs Codex Desktop or the Codex CLI, with version 0.179.0 or later of the CLI, and your sign-in. To install the CLI yourself:
 
@@ -168,10 +168,26 @@ one counts from then on. It says whether Codex is missing, too old or not signed
 
 Skyreach's own chat can also run on [Claude Code](#use-claude-code) or [Antigravity](#use-antigravity). Codex is the default, and the text below describes it.
 
-Skyreach reopens the Codex conversation you last used in Skyreach. If there is no saved
-conversation or it is unavailable, Skyreach opens an empty draft in **Skyreach (Auto-managed)**.
-Click the conversation title for **Recent chats**. The list only shows the chats in this
-managed project, and Skyreach only opens those. Open chats from other folders in Codex.
+### One conversation
+
+You talk to Skyreach in one conversation, and there is nothing to manage. It is there again after a restart, and Skyreach looks after what is behind it:
+
+- **Change the agent or the model** with the button at the top left of the overlay. The conversation goes on. A thin line, such as “Continued with Claude Code”,
+  shows where the other agent took over.
+- **A long conversation is shortened by itself.** Agents answer more slowly and use more of your plan when a chat is long. In a pause after a reply, Skyreach
+  has the agent sum it up, which takes some seconds. You still see every message, and you can go on talking meanwhile. This happens from 180,000 tokens, with
+  every agent. **Settings → Chat → Shorten the conversation from** goes up to 220,000, which keeps more detail and uses more of your plan. It does not happen again
+  before 30,000 more tokens were added.
+- **When a chat cannot go on**, because it was deleted, is too long or contains a recording that the agent cannot read, Skyreach continues in a new one. It also
+  does that after an hour without a message when the chat has 60,000 tokens or more, because the agent would have to read all of it again at the full price.
+  Your message is only sent again by itself when the agent had not done anything for it.
+
+A new chat gets a hidden note with the latest part of the conversation, at most six of your messages with their answers and 8,000 characters, and with the tasks in other
+chats. It knows nothing older, although you still see it. When Skyreach restarts, it shows at most 40 of the messages from before the last change. In Codex Desktop, the
+note is visible at the end of your message.
+
+**More options → Start fresh** empties the conversation, and the agent starts without what was said. **More options → Earlier chats** opens another one. The list
+shows the chats of the current agent in the project **Skyreach (Auto-managed)**. Open chats from other folders in the agent's own app.
 
 When upgrading from ChatGPT Web, Skyreach keeps your prompt and learned preferences in its [`AGENTS.md`](#instructions-and-memory)
 and starts with a blank Codex draft. Existing Web conversations remain in ChatGPT.
@@ -195,7 +211,7 @@ your message, and only from the open chat. Skyreach does not write them to its l
 
 If another app has Skyreach's chat open, Skyreach cannot add to a reply there. It then continues in a
 copy of the chat with the same history, so that you can keep talking while Codex works. The original stays as it is, and
-both are under your recent chats. If the other app is still replying, your message waits for that reply first. What the
+both are under **Earlier chats**. If the other app is still replying, your message waits for that reply first. What the
 other app runs has that app's permissions.
 
 Quitting Skyreach stops a task that it runs, so Skyreach asks first. Hide it to let the task finish.
@@ -567,10 +583,7 @@ Skyreach moves your prompt to **My instructions** and your learned preferences t
 If the game runs as administrator, Windows hides its key presses from normal apps; run Skyreach
 as administrator too (Skyreach warns when this happens).
 
-### Start a Skyreach project chat
-
-Choose **New chat** in the overlay. Codex remembers its last saved chat.
-Chats from other folders stay in Codex and do not appear in **Recent chats**.
+### The Skyreach project
 
 **Codex** uses one local **Skyreach (Auto-managed)** project under `projects/codex` in
 Skyreach’s settings directory. Existing projects keep their original folder and history.
@@ -578,20 +591,16 @@ Skyreach’s settings directory. Existing projects keep their original folder an
 Skyreach gives [your instructions](#instructions-and-memory) to each chat itself. The project’s own `AGENTS.md` only says where they are, for a chat
 that you open there with another Codex app. Skyreach leaves an unrelated instructions file untouched.
 
-Skyreach enables Codex’s local memory when starting or resuming a thread through its app server.
-Codex shares this memory across local projects and can generate memories from eligible chats
-in the background. This does not import ChatGPT memories or change your global Codex settings.
-When another app handles a queued message, its own settings apply.
+Codex’s own local memory is off in Skyreach's chat, so that there is one place for what is known about you. This does not change your global
+Codex settings. When another app handles a queued message, its own settings apply.
 
 ### Use Codex
 
 Skyreach runs `codex app-server` of the newest Codex CLI on your PC and works with the local chats that all Codex apps share.
 1. Sign in to Codex. If needed, choose **Settings → Chat → Reconnect**.
-2. Choose **New chat** in the overlay, or click the conversation name
-   to reopen a chat. Skyreach loads the last 10 turns of a chat.
-3. Type a prompt or hold a talk shortcut. Check **Settings → Recording** to choose how speech is sent.
+2. Type a prompt or hold a talk shortcut. Check **Settings → Recording** to choose how speech is sent.
    Typed prompts take no pictures.
-4. **Model** in the overlay sets the model and thinking level of Skyreach's own chat. **Settings → Chat → Model for Skyreach’s own chat** changes the
+3. The button at the top left of the overlay sets the model and thinking level of Skyreach's own chat. **Settings → Chat → Model for Skyreach’s own chat** changes the
    same choice, which Skyreach keeps. It is separate from the models for tasks in other chats and does not change Codex's settings.
    It applies to your next message, in new and open chats. A reply that is running keeps its model, also for what you add to it.
    **Flagship**, **Balanced** and **Economy** follow the list that Codex gives for each message. A model you pick yourself stays.
@@ -625,10 +634,10 @@ The queue API is experimental in the Codex CLI, so a Codex update may change it.
 ### Use Claude Code
 
 1. Install the command line version of Claude Code and sign in with `claude auth login`.
-2. Choose **Claude Code** under **Settings → Chat → Agent for Skyreach's own chat**. The change needs no restart. While a message or a
+2. Choose **Claude Code** with the button at the top left of the overlay, or under **Settings → Chat → Agent for Skyreach's own chat**. The change needs no restart. While a message or a
    reply is under way, Skyreach keeps the agent and says so. You can switch back at any time.
 
-Each agent keeps its own last chat, recent chats and model. Your [instructions and notes](#instructions-and-memory), the shortcuts and the
+[The conversation goes on](#one-conversation) with the other agent. Each one has its own earlier chats and model. Your [instructions and notes](#instructions-and-memory), the shortcuts and the
 tasks in other chats stay. Claude Code’s own automatic memory is off in this chat, so that there is one place for what is known about you.
 
 Claude Code gets the same Skyreach tools as Codex: short spoken phrases and progress, automatic screenshots, PC control, watching a window
@@ -641,7 +650,7 @@ and work in your other chats. A message sent by voice joins a running reply, and
   (**Settings → Recording**). Free mic stays off without one.
 - **Reading aloud.** Codex Read Aloud only reads replies from Codex. If you chose it, a Windows voice reads instead. You can choose
   another local voice. Your choice for Codex comes back with Codex, unless you pick another voice.
-- **Model.** The model menu and **Settings → Chat** change the same choice, apart from the one for Codex and the ones for tasks (**Settings → Other chats**). With
+- **Model.** The button in the overlay and **Settings → Chat** change the same choice, apart from the one for Codex and the ones for tasks (**Settings → Other chats**). With
   **Default**, Claude Code's own settings decide.
 - **Chats that are open elsewhere.** If a chat is also open in a terminal, Skyreach continues in a copy with the same history. If it is
   still replying there, wait for it to finish.

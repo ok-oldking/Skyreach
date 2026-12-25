@@ -15,6 +15,9 @@ internal sealed partial class AntigravityTranscript
     internal static string Mark(string id, bool spoken, bool joined) => $"<skyreach_message id=\"{id}\"{(spoken ? " spoken" : "")}{(joined ? " joined" : "")}/>";
     [GeneratedRegex("""^<skyreach_message id="([^"]+)"( spoken)?( joined)?/>$""")] private static partial Regex Marked();
 
+    /// <summary>Has Antigravity shorten the chat. Skyreach sends it between messages, and the user never sees it.</summary>
+    internal const string Compact = "/compact";
+
     /// <summary>A message to Antigravity and what came after it.</summary>
     private sealed class Part(string id, string text, bool spoken, bool joined, bool freeMic)
     {
@@ -32,13 +35,19 @@ internal sealed partial class AntigravityTranscript
     private readonly List<Part> _parts = [];
     private readonly List<string> _asked = [];
     private bool _freeMic;
+    /// <summary>What comes next is about the shortening, until the next message.</summary>
+    private bool _shortening;
 
     public void Accept(JsonElement update)
     {
-        switch (update.Str("sessionUpdate"))
+        var kind = update.Str("sessionUpdate");
+        if (_shortening && kind != "user_message_chunk") return;
+        switch (kind)
         {
             case "user_message_chunk":
                 var text = update.Prop("content").Str("text");
+                if (text.Trim() == Compact) AskUnmarked();
+                _shortening = text.Trim() == Compact;
                 if (Marked().Match(text.Trim()) is { Success: true } mark) Ask(mark.Groups[1].Value, mark.Groups[2].Success, mark.Groups[3].Success);
                 else if (text.Trim() == ClaudeCli.OpenMicrophone) _freeMic = true;
                 else if (!IsHidden(text.TrimStart())) _asked.Add(text);
@@ -60,7 +69,7 @@ internal sealed partial class AntigravityTranscript
     }
 
     private static bool IsHidden(string text) => text.StartsWith($"<{ClaudeCli.HeardNote}>", StringComparison.Ordinal) || text.StartsWith($"<{ClaudeCli.SnapshotsNote}>", StringComparison.Ordinal)
-        || AntigravityQueue.IsWake(text);
+        || text.StartsWith($"<{ClaudeCli.HandoverNote}>", StringComparison.Ordinal) || text.Trim() == Compact || AntigravityQueue.IsWake(text);
 
     /// <summary>A message that the user wrote in a terminal has no mark.</summary>
     private void AskUnmarked() { if (_asked.Count > 0) Ask("", false, false); }

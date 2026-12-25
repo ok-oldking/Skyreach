@@ -210,6 +210,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             HotkeyError = T("“{0}” and “{1}” use the same key. Change one of them.", T("Hold to talk"), T("Free mic"));
         FreeMicHeadphones = S.FreeMicHeadphones;
         FreeMicMinLevel = S.FreeMicMinLevel;
+        CompactAt = S.CompactChatAt / 1000d;
         IsElevated = _host.Platform.Desktop.IsElevated;
         ChatAgent = ChatAgents.FirstOrDefault(a => a.Value == _host.Provider.Id);
         LoadGuide();

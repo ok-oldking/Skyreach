@@ -137,7 +137,7 @@ internal sealed class AppSettingsCatalog
             Hotkey(HotkeyFreeMic, "Turns free mic on and off.", "Free mic", nameof(AppSettings.HotkeyFreeMic), s => s.HotkeyFreeMic, (s, v) => s.HotkeyFreeMic = v),
 
             // Chat
-            new(ChatAgent, AppTools.ChatGroup, "The agent that runs Skyreach's main chat. Each one has its own chats and model. After a change, another agent answers the user, not you.")
+            new(ChatAgent, AppTools.ChatGroup, "The agent that runs Skyreach's main chat. Each one has its own model. After a change, another agent answers the user, not you. It gets the latest part of this conversation.")
             {
                 Properties = [nameof(AppSettings.DefaultProvider)], Choices = () => ChatProviders.All.Select(p => new SettingChoice(p.Id, p.Name)),
                 Read = d => d.Values.DefaultProvider, Write = (d, v) => Choose(v, ChatProviders.All.Select(p => new SettingChoice(p.Id, p.Name)), id => d.Values.DefaultProvider = id),
@@ -153,6 +153,8 @@ internal sealed class AppSettingsCatalog
                 Properties = [nameof(AppSettings.CodexChatEffort), nameof(AppSettings.ClaudeChatEffort), nameof(AppSettings.AntigravityChatEffort)],
                 Read = d => OwnModel(d.Values).Effort, Write = (d, v) => Model(d.Values, new(OwnModel(d.Values).Model, v.Trim())), Apply = ApplyModel
             },
+            Number("compact_chat_at", AppTools.ChatGroup, "The size in tokens from which Skyreach shortens this chat in a pause after a reply, with every agent. The chat keeps a summary, and the user still sees every message. The default is the lowest. Higher keeps more detail and uses more of the plan.",
+                nameof(AppSettings.CompactChatAt), ChatLength.Least, ChatLength.Most, s => s.CompactChatAt, (s, v) => s.CompactChatAt = v) with { Apply = Chat },
             Any("codex_task_model", "The model of tasks in Codex chats.", nameof(AppSettings.CodexTaskModel), s => s.CodexTaskModel, (s, v) => s.CodexTaskModel = v, Chat),
             Any("codex_task_effort", "The thinking level of tasks in Codex chats.", nameof(AppSettings.CodexTaskEffort), s => s.CodexTaskEffort, (s, v) => s.CodexTaskEffort = v, Chat),
             Any("claude_task_model", "The model of tasks in Claude Code chats.", nameof(AppSettings.ClaudeTaskModel), s => s.ClaudeTaskModel, (s, v) => s.ClaudeTaskModel = v, Chat),

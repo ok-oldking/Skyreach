@@ -233,6 +233,135 @@ public sealed class ClaudeChatTests : IDisposable
         Assert.Empty((await OpenedAsync()).History!);
     }
 
+    /// <summary>Like Claude Code, with the size of the chat after it.</summary>
+    private static void Compact(Process process, int after)
+    {
+        process.Init();
+        process.Row(new { type = "system", subtype = "compact_boundary", session_id = process.Id, compact_metadata = new { trigger = "manual", pre_tokens = 190_000, post_tokens = after } });
+        process.End();
+    }
+
+    private async Task AnswerAsync(Process process, string text)
+    {
+        process.Init();
+        process.Say(text);
+        process.End(text);
+        Exit(process);
+        Assert.Equal((true, ""), await _replies.Reader.ReadAsync(Token));
+    }
+
+    [Fact]
+    public async Task AChatIsShortenedBetweenMessagesAndAMessageWaitsForIt()
+    {
+        await using var backend = Start();
+        backend.CompactAt = 200_000;
+        var draft = await OpenedAsync();
+        // There is nothing to shorten yet.
+        Assert.False(await backend.CompactAsync());
+        var first = await SentAsync(backend, new(draft.Id, "Hello", []) { Handover = "What was said before." });
+        Assert.Equal("260000", Process.Value(first.Command, "--autocompact"));
+        Assert.Equal(["<skyreach_handover>\nWhat was said before.\n</skyreach_handover>", "Hello"], first.First.Prop("message").Items("content").Select(c => c.Str("text")));
+        first.Init();
+        Assert.False(backend.HasWorked);
+        first.Row(new { type = "assistant", session_id = first.Id, message = new { id = "u", model = "claude-opus-5-6", content = Array.Empty<object>(),
+            usage = new { input_tokens = 10, cache_read_input_tokens = 200_000, cache_creation_input_tokens = 900, output_tokens = 90 } } });
+        first.Say("Hi.");
+        first.End("Hi.");
+        Exit(first);
+        Assert.True((await _replies.Reader.ReadAsync(Token)).Success);
+        await UntilAsync(() => !backend.OwnsRunningTask);
+        Assert.Equal(201_000, backend.ContextTokens);
+
+        _log.Clear();
+        var shortened = backend.CompactAsync();
+        var compaction = await _processes.Reader.ReadAsync(Token);
+        Assert.Equal("/compact", compaction.First.Prop("message").Items("content").Single().Str("text"));
+        Assert.Equal(first.Id, Process.Value(compaction.Command, "--resume"));
+        // The same as for a message, or Claude Code would read all of it again without its cache.
+        Assert.Equal(first.Instructions, compaction.Instructions);
+        backend.RequestSend(new(draft.Id, "And now?", []));
+        await Task.Delay(100, Token);
+        Assert.False(_processes.Reader.TryRead(out _));
+        Compact(compaction, 4_000);
+        Exit(compaction);
+        Assert.True(await shortened);
+        Assert.Equal(4_000, backend.ContextTokens);
+        var next = await _processes.Reader.ReadAsync(Token);
+        Assert.Equal("And now?", next.First.Prop("message").Items("content").Single().Str("text"));
+        Assert.True((await _sends.Reader.ReadAsync(Token)).Success);
+        await AnswerAsync(next, "Later.");
+        Assert.Equal(["voice: Later."], _log);
+
+        // The user never sees the note or the command.
+        backend.RequestReconnect();
+        Assert.Equal(["Hello", "Hi.", "And now?", "Later."], (await OpenedAsync()).History!.Select(m => m.Text));
+    }
+
+    [Fact]
+    public async Task AMessageThatWasSentFirstIsNotKeptWaiting()
+    {
+        await using var backend = Start();
+        var chat = await OpenedAsync();
+        await AnswerAsync(await SentAsync(backend, new(chat.Id, "One", [])), "1");
+        await UntilAsync(() => !backend.OwnsRunningTask);
+        var shortened = backend.CompactAsync();
+        backend.RequestSend(new(chat.Id, "Two", []));
+        // The shortening may already have begun. If not, it is left out.
+        var next = await _processes.Reader.ReadAsync(Token);
+        var began = next.First.Prop("message").Items("content").Single().Str("text") == "/compact";
+        if (began)
+        {
+            Compact(next, 1000);
+            Exit(next);
+            next = await _processes.Reader.ReadAsync(Token);
+        }
+        await AnswerAsync(next, "2");
+        Assert.Equal(began, await shortened);
+        Assert.False(_processes.Reader.TryRead(out _));
+    }
+
+    [Fact]
+    public async Task AnOlderClaudeCodeWorksWithoutTheLimit()
+    {
+        var commands = new ConcurrentQueue<bool>();
+        await using var backend = new ClaudeCodeBackend(new ClaudeSessions(_root.FullName), () => "claude.exe", (command, first, more, accept, _) =>
+        {
+            commands.Enqueue(command.ArgumentList.Contains("--autocompact"));
+            if (commands.Last()) throw new ClaudeError(ClaudeCli.TooOld);
+            var process = new Process(command, first, more, accept, Chats);
+            process.Init();
+            process.Say("Hi.");
+            process.End("Hi.");
+            more.Settle();
+            return Task.CompletedTask;
+        }, Folder) { ReadModels = (_, _) => throw new ClaudeError(ClaudeCli.NoModels) };
+        backend.SessionChanged += s => { if (s != null) _sessions.Writer.TryWrite(s); };
+        backend.ResponseFinished += (ok, error) => _replies.Writer.TryWrite((ok, error));
+        backend.Start();
+        var chat = await OpenedAsync();
+        for (var i = 0; i < 2; i++)
+        {
+            backend.RequestSend(new(chat.Id, "Hello", []));
+            Assert.Equal((true, ""), await _replies.Reader.ReadAsync(Token));
+        }
+        Assert.Equal([true, false, false], commands);
+    }
+
+    [Fact]
+    public async Task AChatThatWasDeletedIsReportedAsGone()
+    {
+        await using var backend = Start();
+        var chat = await OpenedAsync();
+        var first = await SentAsync(backend, new(chat.Id, "One", []));
+        await AnswerAsync(first, "1");
+        while (_sends.Reader.TryRead(out _)) { }
+        File.Delete(Path.Combine(Chats, first.Id + ".jsonl"));
+        backend.RequestSend(new(chat.Id, "Two", []));
+        var (sent, error) = await _sends.Reader.ReadAsync(Token);
+        Assert.False(sent);
+        Assert.True(ChatProblem.EndsSession(error), error);
+    }
+
     [Fact]
     public async Task ANoticeAboutALostCommandIsNotTheReply()
     {

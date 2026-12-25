@@ -586,45 +586,31 @@
       <Grid x:Name="PanelContent" RowDefinitions="Auto,Auto,Auto,Auto" ClipToBounds="True">
 
         <Grid x:Name="Header" Grid.Row="0" Height="34" Background="Transparent"
-              IsVisible="{Binding IsExpanded}" ColumnDefinitions="Auto,*,Auto,Auto,Auto" ColumnSpacing="6">
+              IsVisible="{Binding IsExpanded}" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
             <Ellipse Classes="connection" Classes.connected="{Binding IsConnected}" Width="8" Height="8" Margin="4,0,0,0"
                      ToolTip.Tip="{Binding ConnectionStatus}" />
-            <Button Grid.Column="1" x:Name="RecentButton" Classes="chip" Background="Transparent"
-                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="5,0"
-                    ToolTip.Tip="{Binding ConversationTitle}" AutomationProperties.Name="{l:Tr 'Recent chats'}"
-                    IsEnabled="{Binding CanNavigate}">
+            <!-- The conversation goes on when the agent changes, so there is nothing else to choose here. -->
+            <Button Grid.Column="1" x:Name="AgentButton" Classes="chip" IsEnabled="{Binding CanNavigate}"
+                    HorizontalAlignment="Left" HorizontalContentAlignment="Stretch" Padding="10,0"
+                    ToolTip.Tip="{l:Tr 'Change the agent or the model'}" AutomationProperties.Name="{l:Tr 'Agent and model'}">
               <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
-                <PathIcon Data="{StaticResource IconChat}" Width="14" Height="14" Foreground="{StaticResource AccentBrush}" />
-                <TextBlock Grid.Column="1" Text="{Binding ConversationTitle}" TextTrimming="CharacterEllipsis"
-                           MaxLines="1" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" />
-                <PathIcon Grid.Column="2" Data="{StaticResource IconChevronDown}" Width="11" Height="11" />
-              </Grid>
-            </Button>
-            <Button Grid.Column="2" x:Name="ModelButton" MaxWidth="160" Classes="chip" IsEnabled="{Binding CanNavigate}"
-                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="10,0"
-                    ToolTip.Tip="{Binding ModelLabel}" AutomationProperties.Name="{l:Tr 'Model'}">
-              <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
-                <PathIcon x:Name="ModelIcon" Data="{StaticResource IconSparkle}" Width="12" Height="12" Foreground="{StaticResource AccentBrush}" />
-                <TextBlock Grid.Column="1" Text="{Binding ModelLabel}" TextTrimming="CharacterEllipsis" MaxLines="1" VerticalAlignment="Center" />
+                <PathIcon Data="{StaticResource IconSparkle}" Width="13" Height="13" Foreground="{StaticResource AccentBrush}" />
+                <TextBlock Grid.Column="1" Text="{Binding AgentModelLabel}" TextTrimming="CharacterEllipsis" MaxLines="1" FontWeight="SemiBold" VerticalAlignment="Center" />
                 <PathIcon Grid.Column="2" Data="{StaticResource IconChevronDown}" Width="10" Height="10" Foreground="{StaticResource MutedTextBrush}" />
               </Grid>
             </Button>
-            <Button Grid.Column="3" Classes="chip" Command="{Binding NewChatCommand}" IsEnabled="{Binding CanNavigate}"
-                    AutomationProperties.Name="{l:Tr 'New chat'}" ToolTip.Tip="{l:Tr 'Start a new chat'}"
-                    Background="#224CC9F0" Foreground="{StaticResource AccentBrush}">
-              <StackPanel Orientation="Horizontal" Spacing="6">
-                <PathIcon Data="{StaticResource IconPlus}" Width="12" Height="12" />
-                <TextBlock x:Name="NewChatLabel" Text="{l:Tr 'New chat'}" />
-              </StackPanel>
-            </Button>
-            <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
               <!-- The ring is about the agent of the chat, and its tip about the conversation and all agents. -->
               <c:UsageRing x:Name="ChatUsageRing" Agent="{Binding ChatUsage}" All="{Binding UsageAgents}" Facts="{Binding ChatFacts}" Looking="{Binding LookAtUsageCommand}" IsVisible="{Binding ShowChatUsage}" />
-              <!-- Rarely changed, so they do not take room from the title. -->
+              <!-- Rarely needed, so they do not take room in the header. -->
               <Button x:Name="MoreButton" Classes="icon" ToolTip.Tip="{l:Tr 'More options'}">
                 <PathIcon Data="{StaticResource IconSliders}" />
                 <Button.Flyout>
                   <MenuFlyout Placement="BottomEdgeAlignedRight">
+                    <MenuItem Header="{l:Tr 'Start fresh'}" Command="{Binding NewChatCommand}" IsEnabled="{Binding CanNavigate}"
+                              ToolTip.Tip="{l:Tr 'Empty the conversation. The agent starts without what was said here.'}" />
+                    <MenuItem x:Name="EarlierChats" Header="{l:Tr 'Earlier chats'}" IsEnabled="{Binding CanNavigate}" />
+                    <Separator />
                     <MenuItem Header="{l:Tr 'Hide the overlay when idle'}" ToggleType="CheckBox" IsChecked="{Binding AutoHide, Mode=TwoWay}" />
                     <MenuItem Header="{l:Tr 'Lock position'}" ToggleType="CheckBox" IsChecked="{Binding IsLocked, Mode=TwoWay}" />
                     <Separator />
@@ -800,6 +786,12 @@
                                             Facts="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).ReportFacts}"
                                             UsageCommand="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).LookAtUsageCommand}" />
                           <c:ReplyView IsVisible="{Binding IsReply}" Html="{Binding Html}" Text="{Binding Text}" />
+                          <!-- Where the conversation went on in a new session. -->
+                          <Grid Classes="divider" IsVisible="{Binding IsDivider}" ColumnDefinitions="*,Auto,*" ColumnSpacing="10" Margin="0,4">
+                            <Border Height="1" Background="{StaticResource MutedTextBrush}" Opacity="0.35" VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="1" Text="{Binding Text}" FontSize="12" Foreground="{StaticResource MutedTextBrush}" VerticalAlignment="Center" />
+                            <Border Grid.Column="2" Height="1" Background="{StaticResource MutedTextBrush}" Opacity="0.35" VerticalAlignment="Center" />
+                          </Grid>
                         </Panel>
                       </DataTemplate>
                     </ItemsControl.ItemTemplate>

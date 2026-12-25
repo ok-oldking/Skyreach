@@ -78,6 +78,7 @@ public static class Snapshots
                         Save(overlay, Path.Combine(folder, $"report-narrow-{language}.png"));
                         overlay.Width = width;
                     });
+                    await ShowHandoverAsync(overlay, vm, language == "zh", (visual, state) => Save(visual, Path.Combine(folder, $"handover-{state}{language}.png")));
                     await ShowSentAsync(vm, language == "zh", state => Save(overlay, Path.Combine(folder, $"sent-{state}{language}.png")));
                 }
                 if (language == "en")
@@ -253,6 +254,40 @@ public static class Snapshots
     }
 
     /// <summary>What the user sent: a short and a long message, and one with a picture.</summary>
+    /// <summary>A conversation that went on with another agent, in both widths, and the menus of the header.</summary>
+    private static async Task ShowHandoverAsync(OverlayWindow overlay, ViewModels.OverlayViewModel vm, bool chinese, Action<Visual, string> save)
+    {
+        var (prompt, text, html, label, width) = (vm.Prompt, vm.ReplyText, vm.ReplyHtml, vm.ModelLabel, overlay.Width);
+        var history = vm.History.ToList();
+        vm.History.Clear();
+        vm.History.Add(new ChatMessage("user", chinese ? "这个 Boss 怎么打？" : "How do I beat this boss?"));
+        vm.History.Add(new ChatMessage("assistant", chinese ? "等它抬起双手再翻滚。" : "Roll when it raises both arms."));
+        vm.History.Add(new ChatMessage(ChatMessage.DividerRole, Localizer.T("Continued with {0}", "Claude Code")));
+        vm.History.Add(new ChatMessage("user", chinese ? "然后呢？" : "And then?"));
+        vm.History.Add(new ChatMessage("assistant", chinese ? "打两下就退开。" : "Hit twice and step back."));
+        vm.History.Add(new ChatMessage(ChatMessage.DividerRole, Localizer.T("Continued in a new session")));
+        (vm.Prompt, vm.ReplyText, vm.ReplyHtml, vm.ModelLabel) = (chinese ? "第二阶段呢？" : "What about phase two?", chinese ? "留意横扫，从左边绕过去。" : "Watch for the sweep and go around its left side.", "", "GPT-6.2 Sol · High");
+        await Settle();
+        save(overlay, "");
+        overlay.Width = overlay.MinWidth;
+        await Settle();
+        save(overlay, "narrow-");
+        overlay.Width = width;
+        await Settle();
+        foreach (var name in new[] { "AgentButton", "MoreButton" })
+        {
+            var button = overlay.FindControl<Button>(name)!;
+            var menu = (MenuFlyout)button.Flyout!;
+            menu.ShowAt(button);
+            await Settle();
+            if (overlay.IsVisible && (menu.ItemsSource ?? menu.Items).OfType<MenuItem>().First().FindAncestorOfType<MenuFlyoutPresenter>() is { } shown) save(shown, name == "AgentButton" ? "agents-" : "more-");
+            menu.Hide();
+        }
+        vm.History.Clear();
+        foreach (var message in history) vm.History.Add(message);
+        (vm.Prompt, vm.ReplyText, vm.ReplyHtml, vm.ModelLabel) = (prompt, text, html, label);
+    }
+
     private static async Task ShowSentAsync(ViewModels.OverlayViewModel vm, bool chinese, Action<string> save)
     {
         var (prompt, text, html) = (vm.Prompt, vm.ReplyText, vm.ReplyHtml);

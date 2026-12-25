@@ -33,9 +33,13 @@ public sealed record ChatMessage(string Role, string Text, string Html = "")
     /// <summary>The role of a task report that Skyreach wrote. It opens a turn like a message from the user, but the user did not send it.</summary>
     public const string ReportRole = "report";
 
+    /// <summary>The role of a line that says where the conversation went on in a new session. Nobody wrote it.</summary>
+    public const string DividerRole = "divider";
+
     public bool IsUser => Role == "user";
     public bool IsReport => Role == ReportRole;
-    public bool IsReply => !IsUser && !IsReport;
+    public bool IsDivider => Role == DividerRole;
+    public bool IsReply => !IsUser && !IsReport && !IsDivider;
     /// <summary>Who wrote it, for an agent that reads the conversation.</summary>
     internal string Author => IsUser ? "user" : IsReport ? "skyreach" : "agent";
 

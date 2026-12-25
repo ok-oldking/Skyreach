@@ -167,14 +167,16 @@ public sealed class AppHost : IAsyncDisposable
 
     /// <summary>Whether something would be lost if the main chat were replaced now. The overlay knows.</summary>
     internal Func<bool>? ChatIsBusy { get; set; }
+    /// <summary>The chat that an agent opens when it takes over, by its ID. "" is a new one, and null the one that it had last. The overlay knows.</summary>
+    internal Func<ChatProvider, string?>? ChatToOpen { get; set; }
     /// <summary>The main chat is about to be replaced, and is still there.</summary>
     public event Action? ChatChanging;
     /// <summary>Another agent runs the main chat from now on.</summary>
     public event Action? ChatChanged;
 
     /// <summary>
-    /// Let another agent run the main chat. Each one goes on with its own chat and model. Tasks in other chats go on, and the new one
-    /// gets their results. False while a reply or a message is under way: nothing changed then.
+    /// Let another agent run the main chat. It goes on with the conversation on the screen, in a session of its own and with its
+    /// own model. Tasks in other chats go on, and the new one gets their results. False while a reply or a message is under way: nothing changed then.
     /// </summary>
     public bool SwitchProvider(ChatProvider provider)
     {
@@ -185,6 +187,7 @@ public sealed class AppHost : IAsyncDisposable
         var old = Chat;
         _provider = provider;
         Store.Update(s => s.DefaultProvider = provider.Id);
+        if (ChatToOpen?.Invoke(provider) is { } open) Store.Update(s => provider.SaveChat(s, open));
         Workspace = provider.CreateWorkspace(Store);
         IsConnected = false;
         Chat = CreateChat();
@@ -225,6 +228,7 @@ public sealed class AppHost : IAsyncDisposable
     public void RefreshChatSettings()
     {
         if (Chat is IModelChoiceChat models) models.Choose(_provider.SavedModel?.Invoke(Settings));
+        if (Chat is ICompactingChat compacting) compacting.CompactAt = Settings.CompactChatAt;
         Chat.OpeningPrompt = Guide.Compose();
         _undelivered = false;
         Agents.ChatApp = _provider.App;

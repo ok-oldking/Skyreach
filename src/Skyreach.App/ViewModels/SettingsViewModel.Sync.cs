@@ -47,6 +47,7 @@ public sealed partial class SettingsViewModel
                 HotkeyError = "";
             }
 
+            if ((int)Math.Round(CompactAt * 1000) != S.CompactChatAt) CompactAt = S.CompactChatAt / 1000d;
             PcControl = S.PcControl;
             AgentTasks = S.AgentTasks;
             if (_shownTaskModels != SavedTaskModels)

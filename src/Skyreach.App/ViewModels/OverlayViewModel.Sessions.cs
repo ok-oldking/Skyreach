@@ -1,0 +1,330 @@
+using Skyreach.App.Services;
+using Skyreach.Core.Chat;
+using Skyreach.Core.Diagnostics;
+using static Skyreach.Core.Localization.Localizer;
+
+namespace Skyreach.App.ViewModels;
+
+/// <summary>
+/// The user has one conversation. Behind it, Skyreach shortens the session of the agent in a pause, and goes on in a new session when another agent
+/// takes over, when a session cannot go on, or when it is long and has rested. The messages stay on the screen.
+/// </summary>
+public sealed partial class OverlayViewModel
+{
+    /// <summary>The conversation on the screen comes from a session before the open one.</summary>
+    /// <param name="provider">The agent that it ran with.</param>
+    /// <param name="chat">Its session, to go back to it, or "".</param>
+    private sealed class Handover(string provider, string chat)
+    {
+        public readonly string Provider = provider, Chat = chat;
+        /// <summary>What the agent gets with the next message. Null until it is needed.</summary>
+        public string? Note;
+        /// <summary>The line in the conversation is there.</summary>
+        public bool Marked;
+        /// <summary>The agent has the note.</summary>
+        public bool Delivered;
+        /// <summary>The message that the session before could not take.</summary>
+        public ChatRequest? Resend;
+    }
+
+    private Handover? _handover;
+    // The agent was asked for a new session. Until it is there, messages wait.
+    private bool _moving;
+    private bool _askedAgain;
+    // Another new session would not help if this one has never answered.
+    private bool _sessionAnswers;
+    private ChatRequest? _lastRequest;
+    private DateTime? _lastReply;
+    private readonly CompactionPlan _plan = new();
+    private bool _compacting, _compactionTried;
+
+    // Another agent takes over
+
+    /// <summary>Another agent runs the main chat from now on, or takes it back.</summary>
+    public void SelectAgent(ChatProvider provider)
+    {
+        if (!_host.SwitchProvider(provider)) ShowError("Wait until the reply and your message are finished, then change the agent.");
+    }
+
+    // For an empty conversation, whether the user had one open that they started on purpose.
+    private bool _staysEmpty;
+
+    private void OnChatChanging()
+    {
+        _staysEmpty = Session != null;
+        if (!HasConversation)
+        {
+            _handover = null;
+            OnChatSessionChanged(null);
+            return;
+        }
+        if (_handover is not { Marked: false }) _handover = new(_host.Provider.Id, _chatId);
+        _handover.Note = null;
+        LeaveSession();
+    }
+
+    /// <summary>The chat that an agent opens when it takes over. Null for the one that it had last.</summary>
+    private string? ChatToOpen(ChatProvider provider) =>
+        _handover is { } from ? from.Provider == provider.Id ? from.Chat : "" : _staysEmpty ? "" : null;
+
+    /// <summary>The session is closed, and the conversation stays.</summary>
+    private void LeaveSession()
+    {
+        EndScheduledRun("The chat was closed before the reply ended.", certain: false);
+        OnChatLeft();
+        ClearAlert();
+        StopPlayback(announce: false);
+        _stopping = _awaitingSend = _ignored = _moving = false;
+        _steeredFrom = null;
+        CanContinue = false;
+        ChatNotice = "";
+        ModelState = ModelPickerState.Empty;
+        ModelLabel = T("Model");
+        Session = null;
+        OnPropertyChanged(nameof(HasModelPicker));
+        SetStatus("");
+    }
+
+    // A new session of the same agent
+
+    /// <param name="resend">The message on the screen, if the session before did nothing for it.</param>
+    private void MoveOn(ChatRequest? resend)
+    {
+        Log.Info($"The conversation goes on in a new session, resend={resend != null}");
+        var messages = resend == null ? Conversation() : History.ToList();
+        _handover = new(_host.Provider.Id, "") { Resend = resend, Note = resend == null ? null : HandoverNote.Compose(messages, _host.Agents.Snapshot()) };
+        (_moving, _askedAgain, _sessionAnswers) = (true, false, false);
+        new SavedConversation(_host.Provider.Id, "", messages).Save();
+        _host.RefreshChatSettings();
+        _host.Chat.OpenChat(_host.Chat.ProviderId);
+    }
+
+    /// <summary>All that is on the screen, oldest first.</summary>
+    private List<ChatMessage> Conversation()
+    {
+        var messages = History.ToList();
+        if (HasPrompt) messages.Add(new ChatMessage(PromptIsReport ? ChatMessage.ReportRole : "user", DisplayPrompt) { Attachments = PromptAttachments, Task = PromptTask });
+        if (HasAnswer) messages.Add(new ChatMessage("assistant", ReplyText, ReplyHtml));
+        return messages;
+    }
+
+    /// <summary>The first message in a new session gets the note along.</summary>
+    private ChatRequest WithHandover(ChatRequest request)
+    {
+        if (_handover is not { } from) return request;
+        if (from.Delivered)
+        {
+            _handover = null;
+            return request;
+        }
+        from.Note ??= HandoverNote.Compose(Conversation(), _host.Agents.Snapshot());
+        return request with { Handover = from.Note };
+    }
+
+    /// <summary>Show where the conversation goes on. Before the first message there is nothing to see.</summary>
+    private void MarkHandover()
+    {
+        if (_handover is not { Marked: false } from) return;
+        from.Marked = true;
+        if (History.Count > 0)
+            History.Add(new ChatMessage(ChatMessage.DividerRole, from.Provider == _host.Provider.Id ? T("Continued in a new session") : T("Continued with {0}", _host.ChatName)));
+    }
+
+    private void OnHandoverDelivered()
+    {
+        if (_handover is not { } from) return;
+        from.Delivered = true;
+        SaveEarlierMessages();
+    }
+
+    /// <summary>The new session has its first message, and its ID can come before or after that.</summary>
+    private void SaveEarlierMessages()
+    {
+        if (_handover is not { Delivered: true } || _chatId.Length == 0) return;
+        var last = History.ToList().FindLastIndex(m => m.IsDivider);
+        if (last >= 0) new SavedConversation(_host.Provider.Id, _chatId, History.Take(last + 1).ToList()).Save();
+    }
+
+    /// <param name="ignored">The agent did not take the message as one, and Codex even deletes it. So the next one brings the note again.</param>
+    private void SettleHandover(bool ignored)
+    {
+        if (_handover is not { Delivered: true } from) return;
+        if (!ignored)
+        {
+            _handover = null;
+            return;
+        }
+        (from.Delivered, from.Marked) = (false, false);
+        if (History.LastOrDefault() is { IsDivider: true }) History.RemoveAt(History.Count - 1);
+    }
+
+    /// <summary>A session came or went while the conversation belongs to one before it. True when nothing else has to happen.</summary>
+    private bool TakeOver(ChatSession? session)
+    {
+        if (_handover is not { } from) return false;
+        if (session == null)
+        {
+            // While the same agent opens a new session, the old one stays until the new one is there.
+            if (!_moving && Session != null) LeaveSession();
+            return true;
+        }
+        if (session.History is { Count: > 0 })
+        {
+            if (!_moving && from.Provider == _host.Provider.Id && from.Chat.Length > 0)
+            {
+                // The user went back before saying anything.
+                _handover = null;
+                SavedConversation.DropPending();
+                Accept(session);
+                _sessionAnswers = true;
+                return true;
+            }
+            if (!_askedAgain)
+            {
+                // It reopened a chat of its own, for example one with a reply that was cut off.
+                (_askedAgain, _moving) = (true, true);
+                _host.Chat.OpenChat(_host.Chat.ProviderId);
+                return true;
+            }
+            _handover = null;
+            _moving = false;
+            StopPlayback(announce: false);
+            ClearConversation();
+            return false;
+        }
+        Accept(session);
+        if (from.Resend is { } again)
+        {
+            from.Resend = null;
+            MarkHandover();
+            Hand(WithHandover(again with { SessionId = session.Id }));
+            CaptionQuestion(again);
+        }
+        else
+        {
+            if (from.Provider != _host.Provider.Id) new SavedConversation(_host.Provider.Id, "", Conversation()).Save();
+            Avalonia.Threading.Dispatcher.UIThread.Post(SendWaiting);
+        }
+        return true;
+    }
+
+    private bool _keepsSpeech;
+
+    /// <summary>Put a new session under the conversation. What was said for the one before goes to this one.</summary>
+    private void Accept(ChatSession session)
+    {
+        OnChatLeft();
+        ResetLength();
+        _moving = false;
+        var before = Session?.Id;
+        _keepsSpeech = before != null;
+        Session = session;
+        _keepsSpeech = false;
+        if (_dictationTabId != null && _dictationTabId == before) _dictationTabId = session.Id;
+        var waiting = _afterReply.ToList();
+        _afterReply.Clear();
+        foreach (var request in waiting) _afterReply.Enqueue(request with { SessionId = session.Id });
+        ModelLoadError = "";
+        OnPropertyChanged(nameof(HasModelPicker));
+    }
+
+    private void ResetLength()
+    {
+        _plan.Reset();
+        (_lastReply, _compactionTried, _sessionAnswers) = (null, false, false);
+    }
+
+    /// <summary>The agent could not open a new session, so the one before goes on.</summary>
+    private void OnMoveFailed()
+    {
+        if (!_moving) return;
+        _moving = false;
+        var unsent = _handover?.Resend;
+        _handover = null;
+        SavedConversation.DropPending();
+        if (unsent != null)
+        {
+            IsReplyPending = false;
+            ReplyActivity = "";
+            EndScheduledRun("The chat could not be opened.", sent: false);
+            if (AgentReport.Visible(unsent.Text) != unsent.Text) OnReportSent(false);
+            else KeepAsDraft(unsent);
+        }
+        var waiting = _afterReply.ToList();
+        _afterReply.Clear();
+        foreach (var request in waiting.Where(r => !r.Report)) KeepAsDraft(request);
+        if (waiting.Any(r => r.Report)) OnReportSent(false);
+    }
+
+    // When a session cannot go on
+
+    /// <summary>The message did not reach the agent. True when it goes to a new session instead.</summary>
+    private bool RetryInNewSession(ChatRequest? request, string message)
+    {
+        if (request is null or { Continues: true } || _stopping || _moving || !CanMoveOn(message)) return false;
+        MoveOn(request);
+        ReplyActivity = T("Sending…");
+        return true;
+    }
+
+    private bool CanMoveOn(string message) => _sessionAnswers && Session != null && HasConversation && ChatProblem.EndsSession(message);
+
+    /// <summary>The agent had the message, and the reply ended with an error. True when the message goes to a new session, so nobody has to see it.</summary>
+    private bool LeaveBrokenSession(string message)
+    {
+        if (_stopping || _moving || !CanMoveOn(message)) return false;
+        // Whatever the agent did must not be done twice.
+        var again = !ChatProblem.IsBadRecording(message) && !HasAnswer && _steeredFrom == null && _host.Chat is ICompactingChat { HasWorked: false };
+        if (again && RetryInNewSession(_lastRequest, message)) return true;
+        MoveOn(null);
+        return false;
+    }
+
+    // The length of a session
+
+    /// <summary>Once a second.</summary>
+    internal void TickSession(DateTime now)
+    {
+        if (_host.Chat is not ICompactingChat chat || Session == null || !IsConnected || InSetup || _compacting || _handover != null || CanContinue || !IsSettled) return;
+        var quiet = now - (_lastReply ?? chat.LastUsed ?? now);
+        if (quiet >= AppHost.CacheLasts)
+        {
+            // The agent would read all of it again at the full price.
+            if (HasConversation && _sessionAnswers && chat.ContextTokens >= ChatLength.WorthNewSession) MoveOn(null);
+        }
+        else if (quiet >= ChatLength.Pause && _lastReply != null && !_compactionTried && _plan.IsDue(chat.ContextTokens, Settings.CompactChatAt))
+            _ = CompactAsync(chat);
+    }
+
+    /// <summary>Nobody has to know about it. A message that is sent meanwhile only takes some seconds longer.</summary>
+    private async Task CompactAsync(ICompactingChat chat)
+    {
+        _compacting = _compactionTried = true;
+        var before = chat.ContextTokens;
+        var done = false;
+        try { done = await chat.CompactAsync(); }
+        catch (Exception error) { Log.Warning($"Could not shorten the chat ({error.GetType().Name})."); }
+        if (chat != _host.Chat) return;
+        _compacting = false;
+        if (done) _plan.Done(chat.ContextTokens);
+        Log.Info($"Shortened the chat between replies: {done}, tokens before={before} after={chat.ContextTokens}");
+    }
+
+    // After a restart
+
+    private void RestoreConversation(ChatSession session)
+    {
+        if (session.History is { Count: > 0 } || SavedConversation.Read() is not { IsPending: true } saved || saved.Provider != _host.Provider.Id || saved.Messages.Count == 0) return;
+        ShowMessages(saved.Messages);
+        _handover = new(saved.Provider, "");
+    }
+
+    /// <summary>The open chat went on with a conversation, whose messages belong above its own.</summary>
+    private void ShowEarlierMessages()
+    {
+        if (_handover != null || !HasConversation || History.Any(m => m.IsDivider) || SavedConversation.Read() is not { IsPending: false } saved
+            || saved.Provider != _host.Provider.Id || saved.Chat != _chatId) return;
+        for (var i = 0; i < saved.Messages.Count; i++) History.Insert(i, saved.Messages[i]);
+        HistoryChanged?.Invoke();
+    }
+}

@@ -37,8 +37,23 @@ internal sealed class ClaudeTurn(string id, IClaudeListener listener, string sen
     public bool Finished { get; private set; }
     /// <summary>The model that wrote the last message, or the one it started with.</summary>
     public string Model { get; private set; } = "";
+    /// <summary>The size of the chat in tokens, or 0 while nothing told it.</summary>
+    public int Context { get; private set; }
     /// <summary>What Claude Code says went wrong, such as a used-up limit.</summary>
     public string Problem { get; private set; } = "";
+
+    /// <summary>The size of the chat after a row, live or saved. Null when the row does not tell.</summary>
+    internal static int? ContextOf(JsonElement row)
+    {
+        if (row.Bool("isSidechain") || row.Str("parent_tool_use_id").Length > 0) return null;
+        if (row.Str("subtype") == "compact_boundary")
+            return (int)(row.Prop("compact_metadata").Num("post_tokens") ?? row.Prop("compactMetadata").Num("postTokens") ?? 0);
+        var message = row.Prop("message");
+        if (row.Str("type") != "assistant" || message.Str("model") == "<synthetic>") return null;
+        long Count(string name) => (long)(message.Prop("usage").Num(name) ?? 0);
+        var size = Count("input_tokens") + Count("cache_read_input_tokens") + Count("cache_creation_input_tokens") + Count("output_tokens");
+        return size > 0 ? (int)size : null;
+    }
 
     /// <summary>What comes from here on answers a message that the user has just added.</summary>
     public void Restart()
@@ -53,6 +68,7 @@ internal sealed class ClaudeTurn(string id, IClaudeListener listener, string sen
     {
         if (row.Str("session_id") is { Length: > 0 } session && session != id) throw new ClaudeError(ClaudeCodeBackend.Changed);
         if (_order.IsEarlier(row)) return Finished;
+        Context = ContextOf(row) ?? Context;
         // A subagent works for the answer, but does not write it.
         if (row.Str("parent_tool_use_id").Length > 0) return Finished;
         switch (row.Str("type"))

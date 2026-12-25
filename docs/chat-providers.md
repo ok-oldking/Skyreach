@@ -31,8 +31,21 @@ sends are dropped (`OverlayViewModel.PostFrom`). Delegated tasks belong to `Agen
 | `ICodexVoiceChat` | A Windows voice stands in for Codex Read Aloud. Only Codex can have it |
 | `IToolChat` | The chat cannot control Skyreach, the PC or other chats, and gets no automatic screenshots. The switch is hidden and no picture is taken |
 | `IProactiveChat` | Skyreach cannot watch a window between messages |
+| `ICompactingChat` | Skyreach never shortens the chat, and does not know when a new session is better |
 | `IModelPicker` | No model picker |
 | `IModelChoiceChat` | The picker works, but its choice is not saved. Needs `SavedModel` and `SaveModel` in the `ChatProvider` |
+
+## Sessions behind the conversation
+
+The user has one conversation, and `OverlayViewModel.Sessions.cs` moves it between sessions.
+
+- **Shortening.** `ChatLength` has the numbers and `CompactionPlan` the decision. `CompactionRun` puts the work in the queue of the backend, so a message that is sent
+  meanwhile waits behind it. Codex uses `thread/compact/start`, Claude Code and Antigravity get `/compact` between messages. In the middle of a long reply, Codex
+  (`model_auto_compact_token_limit`) and Claude Code (`--autocompact`) do it by themselves, a good deal later. Antigravity's `AGY_CLI_AUTO_COMPACT_OVERRIDE` is not
+  used, because the agent then forgets the question that it should answer.
+- **A new session.** `ChatProblem.EndsSession` tells which errors no further message can get past. A backend reports a missing chat with such an error, not by opening
+  another one. `ChatRequest.Handover` is the note for the first message, by `HandoverNote`. A backend sends it once, apart from the user's words, and hides it in the history.
+- `SavedConversation` keeps the messages from before the last change in `conversation.json`, because the new session does not have them.
 
 ## Attachments
 

@@ -30,6 +30,19 @@ public sealed partial class SettingsViewModel
         : _host.Provider == ChatProviders.ClaudeCode ? T("This is the Claude Code that answers you in Skyreach. The model menu of the overlay changes the same choice. It applies to your next message, in new and open chats. A reply that is running keeps its model, also for what you add to it. With Default, Claude Code’s own settings decide. If Claude Code does not offer your choice, Skyreach sends nothing and tells you.")
         : T("This is the Codex that answers you in Skyreach. The model menu of the overlay changes the same choice. It applies to your next message, in new and open chats. A reply that is running keeps its model, also for what you add to it. With Default, an open chat stays on its model and Codex’s settings decide for new ones, unless you never chose a model here. Then a new chat goes on with the model of the chat before it. If Codex does not offer your choice, Skyreach sends nothing and tells you.");
 
+    public double LeastCompactAt => ChatLength.Least / 1000d;
+    public double MostCompactAt => ChatLength.Most / 1000d;
+    public double CompactStep => ChatLength.Step / 1000d;
+    /// <summary>In thousands of tokens.</summary>
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(CompactAtText))] private double _compactAt = ChatLength.Default / 1000d;
+    public string CompactAtText => T("{0}k tokens", (int)Math.Round(CompactAt));
+    partial void OnCompactAtChanged(double value)
+    {
+        if (_loading) return;
+        Save(s => s.CompactChatAt = ChatLength.Fit((int)Math.Round(value) * 1000));
+        _host.RefreshChatSettings();
+    }
+
     partial void OnChatAgentChanged(Choice? value)
     {
         if (_loading || value == null || ChatProviders.Find(value.Value) is not { } provider) return;

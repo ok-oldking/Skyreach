@@ -38,9 +38,8 @@ public partial class OverlayWindow : Window
     private sealed record ResizeDrag(PixelPoint Start, double Width, double Height, bool Horizontal, bool Vertical);
     private ResizeDrag? _resizeStart;
     private readonly MenuFlyout ModelMenu = new() { Placement = PlacementMode.BottomEdgeAlignedLeft };
-    private readonly ObservableCollection<MenuItem> _modelItems = [];
+    private readonly ObservableCollection<Control> _modelItems = [];
     private readonly ObservableCollection<MenuItem> _recentItems = [];
-    private readonly MenuFlyout RecentMenu = new() { Placement = PlacementMode.BottomEdgeAlignedLeft };
 
     public OverlayWindow()
     {
@@ -113,15 +112,6 @@ public partial class OverlayWindow : Window
         WireDrag(Header);
         WireDrag(Pet);
         ShowSide(right: false, top: false, always: true);
-        // Preserve room for the selector labels when the overlay is narrow.
-        Header.SizeChanged += (_, e) =>
-        {
-            var wide = e.NewSize.Width >= 570;
-            NewChatLabel.IsVisible = ModelIcon.IsVisible = wide;
-            // Leave room to type.
-            ModelButton.MaxWidth = wide ? 160 : 94;
-            ModelButton.Padding = new Thickness(wide ? 10 : 5, 0);
-        };
         // A click on the small view opens the full one, also when the mouse did not move. Its buttons take their own clicks.
         Panel.PointerPressed += (_, e) =>
         {
@@ -157,17 +147,20 @@ public partial class OverlayWindow : Window
         WireResizeGrip(ResizeGrip, horizontal: true, vertical: false);
         WireResizeGrip(TopGrip, horizontal: false, vertical: true);
         WireResizeGrip(CornerGrip, horizontal: true, vertical: true);
-        ModelButton.Flyout = ModelMenu;
+        AgentButton.Flyout = ModelMenu;
         ModelMenu.ItemsSource = _modelItems;
-        RecentButton.Flyout = RecentMenu;
-        RecentMenu.ItemsSource = _recentItems;
-        RecentMenu.Opening += (_, _) =>
+        EarlierChats.ItemsSource = _recentItems;
+        ((MenuFlyout)MoreButton.Flyout!).Opening += (_, _) =>
         {
-            BuildRecentMenu([], _vm.Session == null ? "Wait for the chat to be ready" : "Loading recent chats…");
+            BuildRecentMenu([], _vm.Session == null ? "Wait for the chat to be ready" : "Loading earlier chats…");
             _vm.RefreshRecentChats();
         };
         vm.RecentChatsLoaded += BuildRecentMenu;
-        ModelMenu.Opening += (_, _) => _vm.RefreshModelOptions();
+        ModelMenu.Opening += (_, _) =>
+        {
+            BuildModelMenu();
+            _vm.RefreshModelOptions();
+        };
         PositionChanged += (_, _) => { FollowPosition(); _geometryTimer.Start(); };
         // A screen was removed, or has another size or scaling.
         Screens.Changed += (_, _) => Dispatcher.UIThread.Post(Place);
@@ -406,7 +399,7 @@ public partial class OverlayWindow : Window
                 return;
             }
             if (now < _openUntil) return;
-            // The panel became smaller and moved away from under the mouse, for example after New chat.
+            // The panel became smaller and moved away from under the mouse, for example after Start fresh.
             if (_wasInside && !moved) _leftBehindAt = _stillAt = now;
             _wasInside = false;
             if (!moved) _stillAt = now;
@@ -447,7 +440,7 @@ public partial class OverlayWindow : Window
 
     /// <summary>Keep the full view while a menu is open or a message is being written.</summary>
     internal bool KeepFullView() =>
-        NotesInput.IsFocused || ModelMenu.IsOpen || RecentMenu.IsOpen || MoreButton.Flyout?.IsOpen == true || ImageViewerWindow.IsOpen
+        NotesInput.IsFocused || ModelMenu.IsOpen || MoreButton.Flyout?.IsOpen == true || ImageViewerWindow.IsOpen
         || _vm.HasRecording || _vm.HasAttachments || _vm.ComposerText.Trim().Length > 0;
 
     private void SetView(bool expanded, bool content)
@@ -765,10 +758,9 @@ public partial class OverlayWindow : Window
         _recentItems.Clear();
         if (chats.Count == 0)
         {
-            _recentItems.Add(new MenuItem { Header = T(status.Length > 0 ? status : "No recent chats"), IsEnabled = false });
+            _recentItems.Add(new MenuItem { Header = T(status.Length > 0 ? status : "No earlier chats"), IsEnabled = false });
             return;
         }
-        _recentItems.Add(new MenuItem { Header = T("Recent chats"), IsEnabled = false });
         foreach (var chat in chats)
         {
             var label = new TextBlock { Text = chat.Title, MaxWidth = 310, TextTrimming = Avalonia.Media.TextTrimming.CharacterEllipsis };
@@ -783,6 +775,15 @@ public partial class OverlayWindow : Window
     {
         if (ModelMenu is null) return;
         _modelItems.Clear();
+        _modelItems.Add(new MenuItem { Header = T("Agent"), IsEnabled = false });
+        foreach (var provider in ChatProviders.All)
+        {
+            var agent = new MenuItem { Header = provider.Name, ToggleType = MenuItemToggleType.Radio, GroupName = "agent", IsChecked = provider.Id == _host.Provider.Id };
+            agent.Click += (_, _) => _vm.SelectAgent(provider);
+            _modelItems.Add(agent);
+        }
+        _modelItems.Add(new Separator());
+        _modelItems.Add(new MenuItem { Header = T("Model"), IsEnabled = false });
         var state = _vm.ModelState;
         if (state.Models.Count == 0)
         {
@@ -796,6 +797,7 @@ public partial class OverlayWindow : Window
                 Header = model.Badge.Length > 0 ? $"{model.Label}  ·  {model.Badge}" : AgentModelPicker.Title(model),
                 IsEnabled = model.Available,
                 ToggleType = MenuItemToggleType.Radio,
+                GroupName = "model",
                 IsChecked = model.Id == state.SelectedModelId,
             };
             if (model.Description.Length > 0) ToolTip.SetTip(item, model.Description);

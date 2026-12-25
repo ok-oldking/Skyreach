@@ -65,6 +65,8 @@ public sealed class AppSettings
     /// <summary>The same for the main chat with Antigravity.</summary>
     public string? AntigravityChatModel { get; set; }
     public string AntigravityChatEffort { get; set; } = "";
+    /// <summary>The size, in tokens, from which Skyreach shortens its own chat in a pause, with every agent. See <see cref="Chat.ChatLength"/>.</summary>
+    public int CompactChatAt { get; set; } = Chat.ChatLength.Default;
     /// <summary>
     /// The model and thinking level of tasks in each app. "" leaves them to the app. A model is "tier:flagship", "tier:balanced" or "tier:economy",
     /// which follow new versions, or the ID of one that stays.
@@ -184,6 +186,7 @@ public sealed class AppSettings
         CodexChat ??= "";
         (CodexChatModel, CodexChatEffort) = (CodexChatModel?.Trim(), CodexChatEffort?.Trim() ?? "");
         if (CodexChatEffort.Length > 0) CodexChatModel ??= "";
+        CompactChatAt = Chat.ChatLength.Fit(CompactChatAt);
         ClaudeChat ??= "";
         (ClaudeChatModel, ClaudeChatEffort) = (ClaudeChatModel?.Trim(), ClaudeChatEffort?.Trim() ?? "");
         if (ClaudeChatEffort.Length > 0) ClaudeChatModel ??= "";

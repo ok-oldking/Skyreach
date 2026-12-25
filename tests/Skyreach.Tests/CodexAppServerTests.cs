@@ -524,6 +524,90 @@ public partial class CodexAppServerTests
     private static object Queued(string clientId, JsonElement data) =>
         new { queuedSubmission = new { id = "q1", clientUserMessageId = clientId, input = data.Prop("input") } };
 
+    private static async Task UntilAsync(Func<bool> condition)
+    {
+        using var limit = new CancellationTokenSource(Timeout);
+        while (!condition()) await Task.Delay(10, limit.Token);
+    }
+
+    [Fact]
+    public async Task AChatIsShortenedBetweenMessagesAndAMessageWaitsForIt()
+    {
+        var turns = new List<object>();
+        Server? server = null;
+        server = new Server((method, data) =>
+        {
+            switch (method)
+            {
+                case "thread/list": return new { data = new[] { Thread([]) } };
+                case "thread/read": return new { thread = Thread([.. turns]) };
+                case "thread/loaded/list": return new { data = new[] { "t1" } };
+                case "thread/queue/add":
+                    var client = data.Str("clientUserMessageId");
+                    turns.Add(Turn("completed", data.Prop("input").EnumerateArray().First().Str("text"), client, "Done"));
+                    server!.Notify("thread/tokenUsage/updated", new { threadId = "t1", turnId = client, tokenUsage = new { last = new { totalTokens = 190_000 }, total = new { totalTokens = 900_000 } } });
+                    // Another chat, such as a task.
+                    server.Notify("thread/tokenUsage/updated", new { threadId = "t2", turnId = "x", tokenUsage = new { last = new { totalTokens = 7 } } });
+                    server.Notify("thread/tokenUsage/updated", new { threadId = "t1", turnId = client, tokenUsage = new { last = new { totalTokens = 190_000 } } });
+                    return Queued(client, data);
+                default: return null;
+            }
+        });
+        var (chat, session) = await ConnectAsync(server, restore: "t1", prompt: "Be brief.");
+        await using var _ = chat;
+        chat.CompactAt = 200_000;
+        var replies = System.Threading.Channels.Channel.CreateUnbounded<bool>();
+        chat.ResponseFinished += (ok, _) => replies.Writer.TryWrite(ok);
+        async Task RepliedAsync() => Assert.True(await replies.Reader.ReadAsync().AsTask().WaitAsync(Timeout));
+        chat.RequestSend(new(session.Id, "Hello", []) { Handover = "What was said before." });
+        await RepliedAsync();
+        Assert.EndsWith("Hello\n<skyreach_handover>\nWhat was said before.\n</skyreach_handover>", server.Calls.Single(c => c.Method == "thread/queue/add").Params.Prop("input").EnumerateArray().First().Str("text"));
+        await UntilAsync(() => !chat.OwnsRunningTask);
+        Assert.Equal(190_000, chat.ContextTokens);
+
+        var shortened = chat.CompactAsync();
+        await UntilAsync(() => server.Called("thread/compact/start"));
+        chat.RequestSend(new(session.Id, "And now?", []));
+        server.Notify("turn/started", new { threadId = "t1", turn = new { id = "c" } });
+        server.Notify("turn/completed", new { threadId = "t2", turn = new { id = "x", status = "completed" } });
+        await Task.Delay(100);
+        Assert.Single(server.Calls, c => c.Method == "thread/queue/add");
+        Assert.False(shortened.IsCompleted);
+        server.Notify("thread/tokenUsage/updated", new { threadId = "t1", turnId = "c", tokenUsage = new { last = new { totalTokens = 30_000 } } });
+        server.Notify("turn/completed", new { threadId = "t1", turn = new { id = "c", status = "completed" } });
+        Assert.True(await shortened.WaitAsync(Timeout));
+        await RepliedAsync();
+        Assert.Equal(2, server.Calls.Count(c => c.Method == "thread/queue/add"));
+        Assert.Equal(["Hello", "Done", "And now?", "Done"], CodexThreads.History(Json(turns).EnumerateArray()).Select(m => m.Text));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("t1")]
+    public async Task CodexGetsItsLimitForNewAndReopenedChats(string restore)
+    {
+        string? client = null;
+        var server = new Server((method, data) => method switch
+        {
+            "thread/list" => new { data = new[] { Thread([]) } },
+            "thread/read" => new { thread = Thread(client == null ? [] : [Turn("completed", "Hi", client, "Done")]) },
+            "thread/queue/add" => Queued(client = data.Str("clientUserMessageId"), data),
+            _ => null
+        });
+        await using var chat = new CodexAppServerBackend(_ => Task.FromResult<ICodexAppServer>(server)) { EnablePresentation = true, RestoreChat = restore, CompactAt = 220_000 };
+        var opened = new TaskCompletionSource<ChatSession>(TaskCreationOptions.RunContinuationsAsynchronously);
+        chat.SessionChanged += s => { if (s != null) opened.TrySetResult(s); };
+        chat.Start();
+        var session = await opened.Task.WaitAsync(Timeout);
+        var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        chat.ResponseFinished += (ok, _) => done.TrySetResult(ok);
+        chat.RequestSend(new(session.Id, "Hi", []));
+        Assert.True(await done.Task.WaitAsync(Timeout));
+        var configs = server.Calls.Where(c => c.Method is "thread/start" or "thread/resume").Select(c => c.Params.Prop("config")).ToList();
+        Assert.NotEmpty(configs);
+        Assert.All(configs, c => Assert.Equal(235_000, c.Num("model_auto_compact_token_limit")));
+    }
+
     [Fact]
     public async Task TheTitleFollowsWhenCodexRenamesTheChat()
     {

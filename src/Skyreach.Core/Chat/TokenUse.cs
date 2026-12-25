@@ -125,6 +125,23 @@ internal sealed class CodexTokens
 
     private const int FirstLook = 4 * 1024 * 1024;
 
+    /// <summary>The size of a saved chat after its last call, or 0 when the end of its file does not tell.</summary>
+    public static int ContextIn(string path)
+    {
+        var size = 0;
+        try
+        {
+            new LineReader(path, Math.Max(0, new FileInfo(path).Length - FirstLook)).Read(line =>
+            {
+                if (!line.Contains("\"token_count\"", StringComparison.Ordinal)) return;
+                try { size = (int)(JsonSerializer.Deserialize<JsonElement>(line).Prop("payload").Prop("info").Prop("last_token_usage").Num("total_tokens") ?? size); }
+                catch (JsonException) { }
+            });
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        return size;
+    }
+
     /// <summary>
     /// Count a turn that another app ran, from the file in which Codex keeps the chat. The file can be very large and the turn is usually near its end,
     /// so more of it is only read when the start of the turn is not there. Null when the file does not have the turn.

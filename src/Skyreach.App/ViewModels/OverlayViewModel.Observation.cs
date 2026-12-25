@@ -225,7 +225,7 @@ public sealed partial class OverlayViewModel
     {
         static string Short(string text) => text.Length <= 400 ? text : text[..400] + "…";
         string Author(ChatMessage message) => message.IsUser ? "User: " : message.IsReport ? "Skyreach task notification: " : _host.ChatName + ": ";
-        return string.Join("\n", History.TakeLast(4).Select(m => Author(m) + Short(m.Text))
+        return string.Join("\n", History.Where(m => !m.IsDivider).TakeLast(4).Select(m => Author(m) + Short(m.Text))
             .Append(Prompt.Length > 0 ? (PromptIsReport ? "Skyreach task notification: " : "User: ") + Short(Prompt) : "")
             .Append(ReplyText.Length > 0 ? _host.ChatName + ": " + Short(ReplyText) : "").Where(l => l.Length > 0));
     }

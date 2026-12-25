@@ -107,8 +107,9 @@ internal static class ClaudeCli
     /// <param name="copyTo">Continue in a copy with this ID, or null.</param>
     /// <param name="mcp">Skyreach's tool server as JSON, or "".</param>
     /// <param name="instructions">A file, because a command line is visible to other programs.</param>
+    /// <param name="compactAt">The size in tokens at which Claude Code shortens the chat by itself, or 0 for its own limit.</param>
     internal static ProcessStartInfo ChatCommand(string exe, string folder, string id, string? newTitle, string? copyTo, ModelRun? run, string mcp,
-        string instructions, IReadOnlyCollection<string> withoutTools)
+        string instructions, IReadOnlyCollection<string> withoutTools, int compactAt = 0)
     {
         var info = WorkCommand(exe, folder, id, newTitle, run);
         // The main chat remembers in the user's AGENTS.md, which other agents share.
@@ -127,9 +128,12 @@ internal static class ClaudeCli
         }
         if (mcp.Length > 0) Add("--mcp-config", mcp);
         if (instructions.Length > 0) Add("--append-system-prompt-file", instructions);
+        if (compactAt > 0) Add(AutoCompact, compactAt.ToString(System.Globalization.CultureInfo.InvariantCulture));
         if (withoutTools.Count > 0) Add("--disallowedTools", string.Join(",", withoutTools));
         return info;
     }
+
+    internal const string AutoCompact = "--autocompact";
 
     /// <summary>
     /// Do a task with the chat's own tools and settings, without asking for approval. Rules that refuse something still apply, and
@@ -305,7 +309,7 @@ internal static class ClaudeCli
         }), sends);
     }
 
-    internal const string HeardNote = "skyreach_heard", SnapshotsNote = "skyreach_snapshots", FreeMicNote = "skyreach_free_mic";
+    internal const string HeardNote = "skyreach_heard", SnapshotsNote = "skyreach_snapshots", HandoverNote = Chat.HandoverNote.Tag, FreeMicNote = "skyreach_free_mic";
     /// <summary>The history needs it to tell a question from speech that was ignored together with other speech.</summary>
     internal static readonly string OpenMicrophone = Note(FreeMicNote, "The open microphone picked up this message.");
     internal static string Note(string name, string text) => $"<{name}>\n{text}\n</{name}>";
@@ -315,6 +319,7 @@ internal static class ClaudeCli
     {
         var content = new List<object>();
         // Kept apart from the user's own words, and hidden again in the history: see ClaudeTranscript.
+        if (request.Handover is { Length: > 0 } handover) content.Add(new { type = "text", text = Note(HandoverNote, handover) });
         if (request.Heard is { Length: > 0 } heard) content.Add(new { type = "text", text = Note(HeardNote, heard) });
         if (request.Snapshots is { Length: > 0 } snapshots) content.Add(new { type = "text", text = Note(SnapshotsNote, snapshots) });
         if (request.FreeMic) content.Add(new { type = "text", text = OpenMicrophone });

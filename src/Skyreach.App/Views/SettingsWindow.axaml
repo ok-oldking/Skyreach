@@ -203,7 +203,7 @@
               <StackPanel Spacing="8">
                 <TextBlock Classes="cardTitle" Text="{l:Tr 'Agent for Skyreach’s own chat'}" />
                 <TextBlock Classes="caption" TextWrapping="Wrap"
-                           Text="{l:Tr 'It answers you in Skyreach and does the work you ask for. Each agent keeps its own chats, model and sign-in.'}" />
+                           Text="{l:Tr 'It answers you in Skyreach and does the work you ask for. The conversation goes on when you change the agent. Each one keeps its own model and sign-in.'}" />
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                   <ComboBox x:Name="AgentBox" HorizontalAlignment="Stretch" AutomationProperties.Name="{l:Tr 'Agent for Skyreach’s own chat'}"
                             ItemsSource="{Binding ChatAgents}" SelectedItem="{Binding ChatAgent}" />
@@ -223,6 +223,19 @@
                              Text="{Binding ChatModelHelp}" />
                 </StackPanel>
                 <ContentControl Content="{Binding ChatModel}" ContentTemplate="{StaticResource ModelPicker}" />
+              </StackPanel>
+            </Border>
+            <Border Classes="card">
+              <StackPanel Spacing="8">
+                <TextBlock Classes="cardTitle" Text="{l:Tr 'Shorten the conversation from'}" />
+                <TextBlock Classes="caption" TextWrapping="Wrap"
+                           Text="{l:Tr 'When Skyreach’s own chat has grown to this size, the agent sums it up in a pause after a reply. You still see every message. It works the same with every agent. The lowest value is the default. A higher one keeps more detail, but uses more of your plan.'}" />
+                <Grid ColumnDefinitions="*,110" ColumnSpacing="12">
+                  <Slider x:Name="CompactAtSlider" Minimum="{Binding LeastCompactAt}" Maximum="{Binding MostCompactAt}" TickFrequency="{Binding CompactStep}"
+                          IsSnapToTickEnabled="True" SmallChange="{Binding CompactStep}" LargeChange="{Binding CompactStep}" Value="{Binding CompactAt}"
+                          AutomationProperties.Name="{l:Tr 'Shorten the conversation from'}" />
+                  <TextBlock Grid.Column="1" Text="{Binding CompactAtText}" VerticalAlignment="Center" HorizontalAlignment="Right" />
+                </Grid>
               </StackPanel>
             </Border>
             <Border Classes="card">

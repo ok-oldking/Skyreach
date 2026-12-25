@@ -25,7 +25,7 @@ public sealed partial class OverlayViewModel
     internal bool UserIsQuiet => !UserIsTalking && _freeTurns.Count == 0;
     /// <summary>No reply is written, read or about to start, so the chat, the voice or Skyreach itself can be changed.</summary>
     internal bool IsSettled => !IsBusy && !_stopping && !_awaitingSend && !AwaitingVoice && UserIsQuiet && FollowUp == null
-        && _afterReply.Count == 0 && _sendingReport == null;
+        && _afterReply.Count == 0 && _sendingReport == null && !_moving;
     /// <summary>The user has written or recorded something that is not sent.</summary>
     internal bool HasDraft => HasRecording || HasAttachments || !string.IsNullOrWhiteSpace(ComposerText);
 

@@ -22,17 +22,18 @@ public sealed partial class OverlayViewModel
 
     /// <summary>A message, a reply or a recording is under way, and would be lost with the chat it belongs to.</summary>
     private bool ChatIsBusy => IsReplyPending || _stopping || _awaitingSend || FollowUp != null || _afterReply.Count > 0 || _freeTurns.Count > 0
-        || _sendingReport != null || HasRecording || IsDictating;
+        || _sendingReport != null || HasRecording || IsDictating || _moving;
 
     /// <summary>Another agent runs the main chat. The old chat was closed before.</summary>
     private void OnChatChanged()
     {
         StopWatching();
         IsConnected = false;
+        _compacting = _askedAgain = false;
         ConnectionStatus = "";
         WireChat(_host.Chat);
         foreach (var name in new[] { nameof(IsCodex), nameof(CanWatch), nameof(HasAutoScreenshots), nameof(HasModelPicker),
-            nameof(AgentName), nameof(AutoScreenshotsTip), nameof(ComposerHint), nameof(FreeMicTip), nameof(ChatUsage), nameof(ShowChatUsage) }) OnPropertyChanged(name);
+            nameof(AgentName), nameof(AgentModelLabel), nameof(AutoScreenshotsTip), nameof(ComposerHint), nameof(FreeMicTip), nameof(ChatUsage), nameof(ShowChatUsage) }) OnPropertyChanged(name);
         ShowReadAloud();
         if (!HasStarted) return;
         _host.Chat.Start();

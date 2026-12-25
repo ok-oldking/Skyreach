@@ -14,6 +14,8 @@ public sealed record ChatRequest(string SessionId, string Text, IReadOnlyList<by
     public string? Heard { get; init; }
     /// <summary>In Auto screenshot mode, tells Codex which pictures Skyreach saved while the user spoke this. Never part of their message.</summary>
     public string? Snapshots { get; init; }
+    /// <summary>For the first message of a session that goes on with a conversation: see <see cref="HandoverNote"/>. Never part of their message.</summary>
+    public string? Handover { get; init; }
     /// <summary>Messages that join the turn while Claude Code runs it.</summary>
     internal ClaudeInput? More { get; init; }
     public string DisplayText => Report || Continues ? AgentReport.Visible(Text) : OggOpus == null ? Text : VoicePrompt(Text);

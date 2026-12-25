@@ -96,7 +96,7 @@ public sealed class AntigravityChatTests : IDisposable
                         _open.LastOrDefault()?.TrySetResult(Json(new { stopReason = "end_turn", usage = new { totalTokens = 5 } }));
                         _open.Add(prompt);
                     }
-                    return prompt.Task;
+                    return prompt.Task.WaitAsync(token);
             }
             return Task.FromResult(Json(new { sessionId = _chat, models = new { currentModelId = Model } }));
         }
@@ -131,6 +131,7 @@ public sealed class AntigravityChatTests : IDisposable
             Tell(new { sessionUpdate = "tool_call_update", toolCallId = id, name, status = "completed", rawInput = input, rawOutput = answer });
         }
         public void Work() => Updated?.Invoke(Json(new { sessionUpdate = "tool_call", toolCallId = $"call-{++_steps}", name = "run_command", status = "in_progress" }));
+        public void Use(int tokens) => Updated?.Invoke(Json(new { sessionUpdate = "usage_update", used = tokens, size = 1_000_000 }));
         public void Name(string title) => Updated?.Invoke(Json(new { sessionUpdate = "session_info_update", title }));
         /// <summary>An error ends the work. A message that joined stays in the queue, and its request gets no answer.</summary>
         public void Fail(string text = "Agent execution terminated due to error.")
@@ -284,6 +285,68 @@ public sealed class AntigravityChatTests : IDisposable
         Assert.Equal((id, true), (listed.Target, listed.IsCurrent));
         backend.OpenChat(backend.ProviderId);
         Assert.Empty((await OpenedAsync()).History!);
+    }
+
+    [Fact]
+    public async Task AChatIsShortenedBetweenMessagesAndAMessageWaitsForIt()
+    {
+        await using var backend = Start();
+        var chat = await OpenedAsync();
+        Assert.False(await backend.CompactAsync());
+        var process = await SentAsync(backend, new(chat.Id, "Hello", []) { Handover = "What was said before." });
+        Assert.Contains("What was said before.", process.Called("session/prompt").Single().Items("prompt").First().Str("text"));
+        process.Use(190_000);
+        process.Say("Hi.");
+        process.End();
+        await RepliedAsync(backend);
+        Assert.Equal(190_000, backend.ContextTokens);
+
+        _log.Clear();
+        var shortened = backend.CompactAsync();
+        await UntilAsync(() => process.Called("session/prompt").Count == 2);
+        Assert.Equal("/compact", process.Called("session/prompt")[1].Items("prompt").Single().Str("text"));
+        backend.RequestSend(new(chat.Id, "And now?", []));
+        await Task.Delay(100, Token);
+        Assert.Equal(2, process.Called("session/prompt").Count);
+        process.Say("Compacted.");
+        // The size of the work itself, not of the chat after it.
+        process.Use(191_000);
+        process.End();
+        Assert.True(await shortened);
+        Assert.Equal(0, backend.ContextTokens);
+        Assert.True((await _sends.Reader.ReadAsync(Token)).Success);
+        // Still the same process, and the chat was not opened again.
+        Assert.Equal((1, 0, 3), (Count, process.Called("session/resume").Count, process.Called("session/prompt").Count));
+        process.Use(12_000);
+        Assert.Equal(12_000, backend.ContextTokens);
+        process.Say("Later.");
+        process.End();
+        await RepliedAsync(backend);
+        Assert.Equal(("Later.", "voice: Later."), (_shown, Assert.Single(_log)));
+
+        backend.RequestReconnect();
+        Assert.Equal(["Hello", "Hi.", "And now?", "Later."], (await OpenedAsync()).History!.Select(m => m.Text));
+    }
+
+    [Fact]
+    public async Task StopEndsTheShorteningAndTheNextMessageStartsAnotherProcess()
+    {
+        await using var backend = Start();
+        var chat = await OpenedAsync();
+        var process = await SentAsync(backend, new(chat.Id, "Hello", []));
+        process.Say("Hi.");
+        process.End();
+        await RepliedAsync(backend);
+        process.IgnoresCancel = true;
+        var shortened = backend.CompactAsync();
+        await UntilAsync(() => process.Called("session/prompt").Count == 2);
+        backend.RequestStopReply();
+        Assert.False(await shortened);
+        var next = await SentAsync(backend, new(chat.Id, "And now?", []));
+        Assert.NotSame(process, next);
+        next.Say("Later.");
+        next.End();
+        Assert.True((await RepliedAsync(backend)).Success);
     }
 
     [Fact]

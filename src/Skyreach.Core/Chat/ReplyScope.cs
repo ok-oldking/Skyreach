@@ -23,6 +23,9 @@ public sealed class ReplyScope(bool freeMic)
     /// <summary>Text before further steps is not worth hearing. It can still be about ignored speech after another message joined.</summary>
     internal bool KeepsEarlyTextSilent => IsQuiet || OnlyNoise;
 
+    /// <summary>The agent used a tool for the user or answered.</summary>
+    internal bool HasWorked => _worked;
+
     /// <summary>Another message joined the reply.</summary>
     internal void Join(bool freeMic)
     {

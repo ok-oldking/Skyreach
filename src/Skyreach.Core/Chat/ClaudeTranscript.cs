@@ -113,7 +113,7 @@ internal sealed class ClaudeTranscript
     }
 
     // What Skyreach or Claude Code adds to a message.
-    private static readonly string[] Hidden = [$"<{ClaudeCli.HeardNote}>", $"<{ClaudeCli.SnapshotsNote}>", $"<{ClaudeCli.FreeMicNote}>", "<system-reminder>", "<command-", "<local-command-", "<task-notification>",
+    private static readonly string[] Hidden = [$"<{ClaudeCli.HeardNote}>", $"<{ClaudeCli.SnapshotsNote}>", $"<{ClaudeCli.FreeMicNote}>", $"<{ClaudeCli.HandoverNote}>", "<system-reminder>", "<command-", "<local-command-", "<task-notification>",
         "[Request interrupted by user"];
     private static bool IsHidden(string text) => Hidden.Any(h => text.StartsWith(h, StringComparison.Ordinal));
 

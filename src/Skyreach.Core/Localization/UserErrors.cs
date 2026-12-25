@@ -15,7 +15,7 @@ public static partial class UserErrors
         (Flagged(), "The provider refused this message, because it may break its usage policy. Say it differently and send it again."),
         (Limit(), LimitReached),
         (SignIn(), "You are not signed in. Sign in to Codex Desktop or with \"codex login\", then choose Reconnect in Settings → Chat."),
-        (TooLong(), "This chat is too long for the model. Start a new chat."),
+        (TooLong(), "This chat became too long for the model, so Skyreach goes on in a new session. Send your message again."),
         (NoModel(), "This model is not available for your account. Choose another one."),
         (Network(), "The connection was interrupted. Check your network, then send it again."),
         (Overloaded(), "The provider is busy at the moment. Try again in a minute."),
@@ -41,7 +41,7 @@ public static partial class UserErrors
     [GeneratedRegex("invalid prompt|flagged|usage policy|content policy|safety reasons|cyber_policy", RegexOptions.IgnoreCase)] private static partial Regex Flagged();
     [GeneratedRegex("(usage|session|weekly|daily|hourly|hour) limit|hit your (\\S+ )?limit|rate.?limit|quota|resource.?exhausted|out of (\\S+ )?(usage|credits)|credit balance is too low|too many requests|\\b429\\b", RegexOptions.IgnoreCase)] private static partial Regex Limit();
     [GeneratedRegex("unauthori[sz]ed|not (logged|signed) in|\\b401\\b|token (has )?expired|log ?in again|sign ?in again|refresh token", RegexOptions.IgnoreCase)] private static partial Regex SignIn();
-    [GeneratedRegex("context (window|length)|maximum context|too many tokens|context_length_exceeded", RegexOptions.IgnoreCase)] private static partial Regex TooLong();
+    [GeneratedRegex("context (window|length)|maximum context|too many tokens|context_length_exceeded|(prompt|conversation) is too long|input token count", RegexOptions.IgnoreCase)] private static partial Regex TooLong();
     [GeneratedRegex("model .{0,80}(not (supported|available|found)|does not exist)|unsupported model", RegexOptions.IgnoreCase)] private static partial Regex NoModel();
     [GeneratedRegex("stream (disconnected|closed|error)|error sending request|connection (lost|reset|refused|closed|failed)|network (error|is unreachable)|dns error|proxy", RegexOptions.IgnoreCase)] private static partial Regex Network();
     [GeneratedRegex("overloaded|at capacity|server_error|internal server error|service unavailable|\\b50[0234]\\b", RegexOptions.IgnoreCase)] private static partial Regex Overloaded();
@@ -75,6 +75,8 @@ public static partial class UserErrors
 
     /// <summary>An agent has used up its limit, and did not fail in another way.</summary>
     public static bool IsLimit(string message) => Limit().IsMatch(message) && !Flagged().IsMatch(message);
+    /// <summary>No further message fits into the chat.</summary>
+    public static bool IsTooLong(string message) => TooLong().IsMatch(message) && !IsLimit(message) && !Flagged().IsMatch(message);
     private static string? Named(string message) => new[] { "Codex", "Claude Code", "Antigravity" }.FirstOrDefault(name => message.Contains(name, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>Skyreach's own sentence that waits for a translation. It is no foreign error.</summary>
