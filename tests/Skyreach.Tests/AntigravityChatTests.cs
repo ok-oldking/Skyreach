@@ -120,6 +120,10 @@ public sealed class AntigravityChatTests : IDisposable
             var id = $"step-{++_steps}";
             foreach (var piece in text.Chunk(7)) Tell(new { sessionUpdate = "agent_message_chunk", messageId = id, content = new { type = "text", text = new string(piece) } });
         }
+        public void SayChunk(string text, string messageId) =>
+            Tell(new { sessionUpdate = "agent_message_chunk", messageId, content = new { type = "text", text } });
+        public void Think(string text = "Thinking...") =>
+            Updated?.Invoke(Json(new { sessionUpdate = "agent_thought_chunk", content = new { type = "text", text } }));
         public void Call(string tool, string text, string answer = "Skyreach accepted this output.", string server = "skyreach")
         {
             var id = $"call-{++_steps}";
@@ -926,6 +930,102 @@ public sealed class AntigravityChatTests : IDisposable
         Assert.Same(clean, VoiceMessage.WithoutEmptyEnd(clean));
         byte[] other = [1, 2, 3];
         Assert.Same(other, VoiceMessage.WithoutEmptyEnd(other));
+    }
+
+    [Theory]
+    [InlineData("step-late")]
+    [InlineData("")]
+    public async Task TrailingSummaryAfterJoinedMessageDoesNotLeakIntoEarlySpeech(string trailingMessageId)
+    {
+        var recording = VoiceMessage.Encode(Enumerable.Range(0, 16000).Select(i => MathF.Sin(i / 9f) / 2).ToArray())!;
+        await using var backend = Start();
+        var chat = await OpenedAsync();
+        var process = await SentAsync(backend, new(chat.Id, "Report task result.", []));
+        // Turn 1 presents via speak + display_message, then user joins a voice follow-up before Turn 1's 1-line summary arrives.
+        process.Call("speak", "First turn spoken answer.");
+        process.Call("display_message", "First turn full display.");
+        Assert.True(await backend.SteerAsync(new(chat.Id, "", [], recording, FreeMic: true)).WaitAsync(Token));
+
+        // Turn 1's trailing 1-line history summary arrives AFTER Restart(), with a new or empty messageId.
+        const string leakedSummary = "Turn one one-line history summary that must never be spoken.";
+        process.SayChunk(leakedSummary[..20], trailingMessageId);
+        process.SayChunk(leakedSummary[20..], trailingMessageId);
+
+        // Turn 2 starts with show_transcript, then calls speak + display_message + its own trailing summary.
+        process.Call("show_transcript", "Check the second thing too.");
+        process.Call("speak", "Second turn spoken answer.");
+        process.Call("display_message", "Second turn full display.");
+        process.Say("Turn two history summary.");
+        process.End();
+
+        Assert.True((await RepliedAsync(backend)).Success);
+        Assert.Equal("Second turn full display.", _shown);
+        Assert.DoesNotContain(_log, entry => entry.Contains(leakedSummary));
+        Assert.DoesNotContain(_log, entry => entry.StartsWith("early:"));
+        Assert.Contains("answer: Second turn spoken answer.", _log);
+        Assert.Contains("voice: Second turn spoken answer.", _log);
+    }
+
+    [Fact]
+    public async Task EmptyMessageIdAndLateTrailingSummaryAreBlockedAcrossJoinedTurns()
+    {
+        await using var backend = Start();
+        var chat = await OpenedAsync();
+
+        // 1. Mid-stream unnamed (empty messageId) message interrupted by SteerAsync must not leak remaining chunks into Turn 2.
+        var process = await SentAsync(backend, new(chat.Id, "First question.", []));
+        process.SayChunk("First half ", "");
+        Assert.True(await backend.SteerAsync(new(chat.Id, "Second question.", [])).WaitAsync(Token));
+        process.SayChunk("leaked second half.", "");
+        process.Think();
+        process.Work();
+        process.Say("Clean second answer.");
+        process.End();
+        Assert.True((await RepliedAsync(backend)).Success);
+        Assert.Equal("Clean second answer.", _shown);
+        Assert.DoesNotContain(_log, entry => entry.Contains("leaked second half"));
+        Assert.DoesNotContain(_log, entry => entry.StartsWith("early:"));
+
+        // 2. Late trailing summary after speak/display_message, followed by thought and plain-text Turn 2 answer (no tools in Turn 2).
+        _log.Clear();
+        await SentAsync(backend, new(chat.Id, "Third question.", []));
+        process.Call("speak", "Third spoken.");
+        process.Call("display_message", "Third displayed.");
+        Assert.True(await backend.SteerAsync(new(chat.Id, "Fourth question.", [])).WaitAsync(Token));
+        process.Say("Third trailing summary.");
+        process.Think();
+        process.Say("Fourth plain answer.");
+        process.End();
+        Assert.True((await RepliedAsync(backend)).Success);
+        Assert.Equal("Fourth plain answer.", _shown);
+        Assert.DoesNotContain(_log, entry => entry.Contains("Third trailing summary"));
+        Assert.Equal(["answer: Third spoken.", "restarted", "voice: Fourth plain answer."], _log);
+
+        // 3. Two rapid joins while Turn 1's trailing summary arrives between them must never flush the summary.
+        _log.Clear();
+        await SentAsync(backend, new(chat.Id, "Fifth question.", []));
+        process.Call("speak", "Fifth spoken.");
+        process.Call("display_message", "Fifth displayed.");
+        Assert.True(await backend.SteerAsync(new(chat.Id, "Sixth A.", [])).WaitAsync(Token));
+        process.Say("Fifth trailing summary.");
+        Assert.True(await backend.SteerAsync(new(chat.Id, "Sixth B.", [])).WaitAsync(Token));
+        process.Call("speak", "Sixth spoken.");
+        process.End();
+        Assert.True((await RepliedAsync(backend)).Success);
+        Assert.DoesNotContain(_log, entry => entry.Contains("Fifth trailing summary"));
+        Assert.Equal(["answer: Fifth spoken.", "restarted", "restarted", "answer: Sixth spoken.", "voice: Sixth spoken."], _log);
+
+        // 4. Regression guard: Turn 1 presents with no trailing summary, Turn 2 answers directly in plain text with no tools or thought.
+        _log.Clear();
+        await SentAsync(backend, new(chat.Id, "Seventh question.", []));
+        process.Call("speak", "Seventh spoken.");
+        process.Call("display_message", "Seventh displayed.");
+        Assert.True(await backend.SteerAsync(new(chat.Id, "Eighth question.", [])).WaitAsync(Token));
+        process.Say("Eighth direct answer.");
+        process.End();
+        Assert.True((await RepliedAsync(backend)).Success);
+        Assert.Equal("Eighth direct answer.", _shown);
+        Assert.Equal(["answer: Seventh spoken.", "restarted", "voice: Eighth direct answer."], _log);
     }
 
     public void Dispose()

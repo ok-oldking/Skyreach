@@ -72,7 +72,7 @@ public class PresentationTests
 
         var list = (await Rpc("tools/list", new { })).Items("tools").Select(t => t.Str("name")).Order();
         Assert.Equal(["display_message", "ignore_utterance", "notify", "proactive_status", "set_progress", "show_transcript", "speak",
-            "start_proactive", "stop_proactive", "update_proactive_notes"], list);
+            "start_proactive", "stop_proactive"], list);
         Assert.True((await Call("speak", new { text = "Early" })).Bool("isError"));
         host.Bind("active");
         Assert.True((await Call("notify", new { text = "Wrong" }, "other")).Bool("isError"));

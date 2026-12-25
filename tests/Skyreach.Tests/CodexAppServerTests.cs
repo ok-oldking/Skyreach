@@ -365,7 +365,7 @@ public partial class CodexAppServerTests
         var setup = Assert.Single(configured).Params;
         Assert.Contains("display_message", setup.Str("developerInstructions"));
         Assert.Contains("show_transcript", setup.Str("developerInstructions"));
-        Assert.Equal(10, setup.Prop("config").Prop("mcp_servers").Prop("skyreach").Items("enabled_tools").Count());
+        Assert.Equal(9, setup.Prop("config").Prop("mcp_servers").Prop("skyreach").Items("enabled_tools").Count());
         var output = !refused;
         if (audio) Assert.Equal((session.Id, "My question.\nTest"), Assert.Single(prompts));
         else Assert.Empty(prompts);

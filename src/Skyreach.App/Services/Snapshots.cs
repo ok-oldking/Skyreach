@@ -43,10 +43,6 @@ public static class Snapshots
                     await Settle();
                     Save(overlay, Path.Combine(folder, $"watching-{language}.png"));
                     vm.StopWatching();
-                    vm.CompanionOpen = true;
-                    await Settle();
-                    Save(overlay, Path.Combine(folder, $"companion-{language}.png"));
-                    vm.CompanionOpen = false;
                     await ShowSmallViewAsync(overlay, vm, language == "zh", state => Save(overlay, Path.Combine(folder, $"small-{state}-{language}.png")));
                     ShowUsage(vm);
                     ShowTasks(vm, language == "zh");
@@ -274,15 +270,12 @@ public static class Snapshots
         save(overlay, "narrow-");
         overlay.Width = width;
         await Settle();
-        foreach (var name in new[] { "AgentButton", "MoreButton" })
-        {
-            var button = overlay.FindControl<Button>(name)!;
-            var menu = (MenuFlyout)button.Flyout!;
-            menu.ShowAt(button);
-            await Settle();
-            if (overlay.IsVisible && (menu.ItemsSource ?? menu.Items).OfType<MenuItem>().First().FindAncestorOfType<MenuFlyoutPresenter>() is { } shown) save(shown, name == "AgentButton" ? "agents-" : "more-");
-            menu.Hide();
-        }
+        var button = overlay.FindControl<Button>("AgentButton")!;
+        var menu = (MenuFlyout)button.Flyout!;
+        menu.ShowAt(button);
+        await Settle();
+        if (overlay.IsVisible && (menu.ItemsSource ?? menu.Items).OfType<MenuItem>().First().FindAncestorOfType<MenuFlyoutPresenter>() is { } shown) save(shown, "agents-");
+        menu.Hide();
         vm.History.Clear();
         foreach (var message in history) vm.History.Add(message);
         (vm.Prompt, vm.ReplyText, vm.ReplyHtml, vm.ModelLabel) = (prompt, text, html, label);

@@ -261,4 +261,149 @@ public partial class CompanionOverlayTests
         }
         settings.Detach();
     });
+
+    [Theory]
+    [InlineData(700)]
+    [InlineData(520)]
+    public Task TopRightHeaderHasStandaloneIconTogglesWithoutMoreMenuOrWatchingNotes(int width) => Run(async (host, vm, _) =>
+    {
+        AddTheme();
+        var window = new OverlayWindow(host, vm) { KeepPosition = true, Width = width };
+        try
+        {
+            window.Show();
+            await Drawn();
+            Assert.Null(window.FindControl<Button>("MoreButton"));
+            Assert.Null(window.FindControl<MenuItem>("EarlierChats"));
+            Assert.Null(window.FindControl<TextBox>("NotesInput"));
+
+            var header = window.FindControl<Grid>("Header")!;
+            var agent = window.FindControl<Button>("AgentButton")!;
+            var pin = window.FindControl<ToggleButton>("PinButton")!;
+            var autoHide = window.FindControl<ToggleButton>("AutoHideButton")!;
+            var lockPos = window.FindControl<ToggleButton>("LockButton")!;
+            var settings = window.FindControl<Button>("SettingsButton")!;
+            var close = window.FindControl<Button>("CloseButton")!;
+
+            vm.ModelLabel = "GPT-5 · Thinking";
+            await Drawn();
+            var rightButtons = new Button[] { pin, autoHide, lockPos, settings, close };
+            Assert.All(rightButtons, b => Assert.True(b.IsEffectivelyVisible));
+            Assert.True(agent.Bounds.Width >= 120, $"AgentButton width too narrow: {agent.Bounds.Width}");
+
+            // Header buttons sit left-to-right without overlapping each other or the agent picker.
+            var agentRight = agent.TranslatePoint(new Point(agent.Bounds.Width, 0), header)!.Value.X;
+            var rightEdge = window.FindControl<Control>("ChatUsageRing") is { IsEffectivelyVisible: true } ring
+                ? ring.TranslatePoint(default, header)!.Value.X
+                : pin.TranslatePoint(default, header)!.Value.X;
+            Assert.True(agentRight <= rightEdge);
+            for (var i = 1; i < rightButtons.Length; i++)
+                Assert.True(rightButtons[i - 1].TranslatePoint(new Point(rightButtons[i - 1].Bounds.Width, 0), header)!.Value.X
+                    <= rightButtons[i].TranslatePoint(default, header)!.Value.X);
+
+            // Check English tooltips & accessible names, then Chinese localization.
+            Assert.Equal(("Keep expanded", "Hide the overlay when idle", "Lock position"),
+                ((string)ToolTip.GetTip(pin)!, (string)ToolTip.GetTip(autoHide)!, (string)ToolTip.GetTip(lockPos)!));
+            Assert.Equal(("Keep expanded", "Hide the overlay when idle", "Lock position"),
+                (AutomationProperties.GetName(pin), AutomationProperties.GetName(autoHide), AutomationProperties.GetName(lockPos)));
+
+            Skyreach.Core.Localization.Localizer.Instance.SetLanguage("zh");
+            await Drawn();
+            Assert.Equal(("固定展开", "空闲时隐藏悬浮窗", "锁定位置"),
+                ((string)ToolTip.GetTip(pin)!, (string)ToolTip.GetTip(autoHide)!, (string)ToolTip.GetTip(lockPos)!));
+            Assert.Equal(("固定展开", "空闲时隐藏悬浮窗", "锁定位置"),
+                (AutomationProperties.GetName(pin), AutomationProperties.GetName(autoHide), AutomationProperties.GetName(lockPos)));
+            Skyreach.Core.Localization.Localizer.Instance.SetLanguage("en");
+            await Drawn();
+
+            // Clicking each standalone toggle updates ViewModel, settings, and visual state.
+            void Click(Control control)
+            {
+                var at = control.TranslatePoint(new Point(control.Bounds.Width / 2, control.Bounds.Height / 2), window)!.Value;
+                window.MouseDown(at, MouseButton.Left);
+                window.MouseUp(at, MouseButton.Left);
+            }
+
+            Assert.False(vm.KeepExpanded);
+            Click(pin);
+            await Drawn();
+            Assert.True(vm.KeepExpanded && pin.IsChecked == true);
+
+            Assert.False(vm.AutoHide);
+            Click(autoHide);
+            await Drawn();
+            Assert.True(vm.AutoHide && autoHide.IsChecked == true && host.Settings.AutoHide);
+
+            Assert.False(vm.IsLocked);
+            Assert.Single(lockPos.GetVisualDescendants().OfType<PathIcon>(), i => i.IsVisible);
+            Click(lockPos);
+            await Drawn();
+            Assert.True(vm.IsLocked && lockPos.IsChecked == true && host.Settings.WindowLocked);
+            Assert.Single(lockPos.GetVisualDescendants().OfType<PathIcon>(), i => i.IsVisible);
+        }
+        finally
+        {
+            Skyreach.Core.Localization.Localizer.Instance.SetLanguage("en");
+            window.Close();
+        }
+    });
+
+    [Fact]
+    public Task PinButtonKeepsOverlayExpandedUntilUnpinnedOrHidden() => Run(async (host, vm, _) =>
+    {
+        AddTheme();
+        var (cursor, front) = (((int X, int Y)?)(5, 5), (nint)100);
+        var window = new OverlayWindow(host, vm) { CursorSource = () => cursor, ForegroundSource = () => front };
+        try
+        {
+            window.Show();
+            vm.IsConnected = true;
+            await Drawn();
+            var screen = window.Screens.Primary!.WorkingArea;
+            window.Position = new PixelPoint(300, screen.Bottom - 300);
+            var (pet, panel) = (window.FindControl<Control>("Pet")!, window.FindControl<Border>("Panel")!);
+            (int, int) At(Visual visual, double x, double y) { var p = visual.PointToScreen(new Point(x, y)); return (p.X, p.Y); }
+            async Task Move((int, int) to) { cursor = to; window.UpdateView(); await Drawn(); }
+
+            // Expand via the mouse moving from the pet to the panel.
+            await Move(At(pet, 40, 50));
+            await Move(At(panel, 150, 40));
+            Assert.True(vm.IsExpanded);
+
+            var pin = window.FindControl<ToggleButton>("PinButton")!;
+            var at = pin.TranslatePoint(new Point(pin.Bounds.Width / 2, pin.Bounds.Height / 2), window)!.Value;
+            await Move(At(pin, pin.Bounds.Width / 2, pin.Bounds.Height / 2));
+            window.MouseDown(at, MouseButton.Left);
+            window.MouseUp(at, MouseButton.Left);
+            await Drawn();
+            Assert.True(vm.KeepExpanded && window.KeepFullView());
+
+            // Auto-hide must not fire while pinned expanded.
+            vm.AutoHide = true;
+            Assert.False(vm.CanAutoHide);
+
+            // Moving mouse away and switching to another foreground window does not auto-collapse while pinned.
+            front = 200;
+            await Move((5, 5));
+            Assert.True(vm.IsExpanded);
+
+            // Unpinning allows auto-collapse when mouse is away.
+            await Move(At(pin, pin.Bounds.Width / 2, pin.Bounds.Height / 2));
+            window.MouseDown(at, MouseButton.Left);
+            window.MouseUp(at, MouseButton.Left);
+            await Drawn();
+            Assert.False(vm.KeepExpanded);
+            Assert.True(vm.CanAutoHide);
+            await Move((5, 5));
+            Assert.False(vm.IsExpanded);
+
+            // Explicitly hiding clears the pin state.
+            window.ShowFull();
+            await Drawn();
+            vm.KeepExpanded = true;
+            window.Hide();
+            Assert.False(vm.KeepExpanded);
+        }
+        finally { window.Close(); }
+    });
 }

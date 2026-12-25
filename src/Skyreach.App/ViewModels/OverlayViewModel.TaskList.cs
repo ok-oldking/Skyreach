@@ -74,13 +74,12 @@ public sealed partial class OverlayViewModel
     [ObservableProperty] private double _endedTasksMaxHeight = EndedTasksLimit;
     /// <summary>What the finished tasks would take, as measured by the window.</summary>
     internal double EndedTasksHeight { get; set; }
-    public const double CompanionHeight = 260;
     /// <summary>How high all active entries are, as the window measured them, and how much of that the screen has room for.</summary>
     internal double ActiveTasksHeight { get; set; }
     [ObservableProperty] private double _activeTasksMaxHeight = double.PositiveInfinity;
     internal double ActiveTasksRoom => ActiveTasks.Count == 0 ? 0 : Math.Min(ActiveTasksHeight, ActiveTasksMaxHeight) + (ShowTaskSummary ? 30 : 10);
     /// <summary>What the conversation has to leave free for the lists above and below it.</summary>
-    internal double ListRoom => ActiveTasksRoom + (EndedTasks.Count == 0 ? 0 : EndedOpen ? Math.Min(EndedTasksHeight, EndedTasksMaxHeight) + 40 : 32) + (CompanionOpen ? CompanionHeight + 8 : 0);
+    internal double ListRoom => ActiveTasksRoom + (EndedTasks.Count == 0 ? 0 : EndedOpen ? Math.Min(EndedTasksHeight, EndedTasksMaxHeight) + 40 : 32);
     public bool HasTasks => Tasks.Count > 0;
     /// <summary>The small view only tells about tasks when the user has to do something.</summary>
     public bool ShowTasks => ActiveTasks.Count > 0 && (IsExpanded || TaskNeedsUser);

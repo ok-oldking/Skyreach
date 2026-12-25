@@ -50,6 +50,10 @@
     <Setter Property="Background" Value="#334CC9F0" />
     <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
   </Style>
+  <Style Selector="ToggleButton.icon:checked:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="#474CC9F0" />
+    <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
+  </Style>
 
   <!-- The primary round action (send / mic while listening). -->
   <Style Selector="Button.primary">

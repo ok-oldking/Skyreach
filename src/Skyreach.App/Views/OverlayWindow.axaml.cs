@@ -39,7 +39,6 @@ public partial class OverlayWindow : Window
     private ResizeDrag? _resizeStart;
     private readonly MenuFlyout ModelMenu = new() { Placement = PlacementMode.BottomEdgeAlignedLeft };
     private readonly ObservableCollection<Control> _modelItems = [];
-    private readonly ObservableCollection<MenuItem> _recentItems = [];
 
     public OverlayWindow()
     {
@@ -101,7 +100,7 @@ public partial class OverlayWindow : Window
         {
             if (e.PropertyName is nameof(OverlayViewModel.ModelState) or nameof(OverlayViewModel.ModelLoadError)) BuildModelMenu();
             else if (e.PropertyName == nameof(OverlayViewModel.ComposerHint)) UpdateKeycaps();
-            else if (e.PropertyName is nameof(OverlayViewModel.EndedOpen) or nameof(OverlayViewModel.HasTasks) or nameof(OverlayViewModel.ShowTasks) or nameof(OverlayViewModel.ShowEndedTasks) or nameof(OverlayViewModel.HasOpenTask) or nameof(OverlayViewModel.CompanionOpen) && vm.IsExpanded) FitConversation();
+            else if (e.PropertyName is nameof(OverlayViewModel.EndedOpen) or nameof(OverlayViewModel.HasTasks) or nameof(OverlayViewModel.ShowTasks) or nameof(OverlayViewModel.ShowEndedTasks) or nameof(OverlayViewModel.HasOpenTask) && vm.IsExpanded) FitConversation();
             else if (e.PropertyName == nameof(OverlayViewModel.IsReplyPending) && vm.IsReplyPending) Transcript.ClearSelection();
             else if (e.PropertyName == nameof(OverlayViewModel.FitsText)) ShapeSmallView();
             else if (e.PropertyName == nameof(OverlayViewModel.ReplyText)) ScrollReplyToEnd();
@@ -149,13 +148,6 @@ public partial class OverlayWindow : Window
         WireResizeGrip(CornerGrip, horizontal: true, vertical: true);
         AgentButton.Flyout = ModelMenu;
         ModelMenu.ItemsSource = _modelItems;
-        EarlierChats.ItemsSource = _recentItems;
-        ((MenuFlyout)MoreButton.Flyout!).Opening += (_, _) =>
-        {
-            BuildRecentMenu([], _vm.Session == null ? "Wait for the chat to be ready" : "Loading earlier chats…");
-            _vm.RefreshRecentChats();
-        };
-        vm.RecentChatsLoaded += BuildRecentMenu;
         ModelMenu.Opening += (_, _) =>
         {
             BuildModelMenu();
@@ -233,6 +225,7 @@ public partial class OverlayWindow : Window
     public new void Hide()
     {
         _vm.StopWatching();
+        _vm.KeepExpanded = false;
         _focusTimer.Stop();
         base.Hide();
     }
@@ -383,7 +376,7 @@ public partial class OverlayWindow : Window
         if (_vm.IsExpanded)
         {
             // A click in the tray moves the focus once or twice itself.
-            if (switchedAway && now - _openedAt > TimeSpan.FromSeconds(1.5))
+            if (switchedAway && !_vm.KeepExpanded && now - _openedAt > TimeSpan.FromSeconds(1.5))
             {
                 _openUntil = default;
                 Log.Info("Another window became active; leaving the full view");
@@ -399,7 +392,7 @@ public partial class OverlayWindow : Window
                 return;
             }
             if (now < _openUntil) return;
-            // The panel became smaller and moved away from under the mouse, for example after Start fresh.
+            // The panel became smaller and moved away from under the mouse.
             if (_wasInside && !moved) _leftBehindAt = _stillAt = now;
             _wasInside = false;
             if (!moved) _stillAt = now;
@@ -438,9 +431,9 @@ public partial class OverlayWindow : Window
         return new PixelRect(rect.X - d, rect.Y - d, rect.Width + 2 * d, rect.Height + 2 * d);
     }
 
-    /// <summary>Keep the full view while a menu is open or a message is being written.</summary>
+    /// <summary>Keep the full view while pinned, while a menu is open, or while a message is being written.</summary>
     internal bool KeepFullView() =>
-        NotesInput.IsFocused || ModelMenu.IsOpen || MoreButton.Flyout?.IsOpen == true || ImageViewerWindow.IsOpen
+        _vm.KeepExpanded || ModelMenu.IsOpen || ImageViewerWindow.IsOpen
         || _vm.HasRecording || _vm.HasAttachments || _vm.ComposerText.Trim().Length > 0;
 
     private void SetView(bool expanded, bool content)
@@ -752,24 +745,6 @@ public partial class OverlayWindow : Window
 
     // ------------------------------------------------------------------
     // Menus
-
-    private void BuildRecentMenu(IReadOnlyList<RecentChat> chats, string status)
-    {
-        _recentItems.Clear();
-        if (chats.Count == 0)
-        {
-            _recentItems.Add(new MenuItem { Header = T(status.Length > 0 ? status : "No earlier chats"), IsEnabled = false });
-            return;
-        }
-        foreach (var chat in chats)
-        {
-            var label = new TextBlock { Text = chat.Title, MaxWidth = 310, TextTrimming = Avalonia.Media.TextTrimming.CharacterEllipsis };
-            var item = new MenuItem { Header = label, ToggleType = MenuItemToggleType.Radio, IsChecked = chat.IsCurrent };
-            ToolTip.SetTip(item, chat.Title);
-            item.Click += (_, _) => _vm.OpenRecentChat(chat);
-            _recentItems.Add(item);
-        }
-    }
 
     private void BuildModelMenu()
     {

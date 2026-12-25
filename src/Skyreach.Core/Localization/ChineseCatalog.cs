@@ -205,8 +205,6 @@ public static class ChineseCatalog
         ["Reading aloud. The rest is still being written…"] = "正在朗读，其余内容仍在生成…",
         ["You stopped this reply."] = "你已停止这条回复。",
         ["Continue from where you stopped."] = "从刚才停下的地方继续。",
-        ["More options"] = "更多选项",
-        ["Watching notes"] = "观察笔记",
         ["{0}% used · {1}% left"] = "已用 {0}% · 剩余 {1}%",
         ["{0} account, not a single task"] = "{0} 账号的限额，不是单个任务的用量",
         ["Its limits are not known yet."] = "还不知道它的限额。",
@@ -277,9 +275,6 @@ public static class ChineseCatalog
         ["speech recognition failed"] = "语音识别失败",
 
         // Watching a window
-        ["Ask by voice or text to have Skyreach watch the window you are in, and it offers short hints. Changed views of that window go to {0}, for up to one hour."] = "用语音或文字让 Skyreach 观察你正在使用的窗口，它会给出简短提示。窗口画面变化时会发送给 {0}，最长一小时。",
-        ["What {0} has learned about your hints"] = "{0} 了解到的提示偏好",
-        ["Nothing yet. Tell {0} which hints help and which do not, or write it here."] = "暂无内容。告诉 {0} 哪些提示有用、哪些没用，或直接写在这里。",
         ["Turn off"] = "关闭",
         ["Watching"] = "观察",
         ["Watching is on. Click Turn off or ask {0} to stop."] = "已开始观察。点击“关闭”或让 {0} 停止即可结束。",
@@ -290,13 +285,11 @@ public static class ChineseCatalog
         ["Watching · {0} · checked {1}"] = "正在观察 · {0} · {1} 已检查",
         ["Watching · waiting for you to come back"] = "观察已暂停 · 等你回来",
         ["Switch to the window you want help with, then ask {0} again."] = "请先切换到需要帮助的窗口，再让 {0} 重试。",
-        ["Back to chat"] = "返回对话",
         ["Dismiss alert"] = "关闭提醒",
 
         // Codex
         ["Chat"] = "对话",
         ["No automatic reading"] = "不自动朗读",
-        ["Empty the conversation. The agent starts without what was said here."] = "清空对话。智能体将不再知道这里说过的内容。",
         ["Change the agent or the model"] = "更换智能体或模型",
         ["Agent"] = "智能体",
         ["Agent and model"] = "智能体与模型",
@@ -307,7 +300,6 @@ public static class ChineseCatalog
         ["{0}k tokens"] = "{0}k tokens",
         ["Claude Code no longer has this chat."] = "Claude Code 已没有此对话。",
         ["Antigravity no longer has this chat."] = "Antigravity 已没有此对话。",
-        ["Start fresh"] = "重新开始",
         ["Connecting to Codex…"] = "正在连接 Codex…",
         ["Codex could not open the local project."] = "Codex 无法打开本地项目。",
         ["This chat is not in Skyreach's project."] = "此对话不在 Skyreach 的项目中。",
@@ -347,6 +339,7 @@ public static class ChineseCatalog
         ["None"] = "无",
         ["Model"] = "模型",
         ["Thinking"] = "思考",
+        ["Keep expanded"] = "固定展开",
         ["Hide the overlay when idle"] = "空闲时隐藏悬浮窗",
         ["Lock position"] = "锁定位置",
         ["Copy"] = "复制",
@@ -403,8 +396,6 @@ public static class ChineseCatalog
         ["Waiting for the reply…"] = "等待回复…",
         ["Reply stopped"] = "已停止回复",
         ["Loading models…"] = "正在读取模型…",
-        ["Earlier chats"] = "更早对话",
-        ["Loading earlier chats…"] = "正在加载更早的对话…",
         ["No earlier chats"] = "没有更早的对话",
 
         ["Show Skyreach"] = "显示 Skyreach",

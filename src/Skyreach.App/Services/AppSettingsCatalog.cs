@@ -85,7 +85,6 @@ internal sealed class AppSettingsCatalog
         [nameof(AppSettings.AntigravityChat)] = "Internal. open_chat opens a chat.",
         [nameof(AppSettings.MirrorCdk)] = "A secret. Only whether it is set is told.",
         [nameof(AppSettings.QuitWithSchedules)] = "Belongs to a question that Skyreach asks when it quits.",
-        [nameof(AppSettings.ProactiveNotes)] = "Has a tool of its own.",
         [nameof(AppSettings.AudiocppInstallation)] = "The agent edits the file, then reload_audiocpp.",
         [nameof(AppSettings.AudiocppModelPath)] = "The agent edits the file, then reload_audiocpp.",
         [nameof(AppSettings.AudiocppGpuIndex)] = "The agent edits the file, then reload_audiocpp.",

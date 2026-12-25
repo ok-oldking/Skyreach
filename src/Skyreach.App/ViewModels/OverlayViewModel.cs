@@ -111,7 +111,6 @@ public sealed partial class OverlayViewModel : ObservableObject
         {
             if (!_host.UsesDirectAudio) PendingAudio = null;
             SyncFreeMic();
-            OnPropertyChanged(nameof(ProactiveNotes));
             OnPropertyChanged(nameof(FreeMicTip));
             UpdateProactiveState();
             OnPropertyChanged(nameof(PetPath));
@@ -236,6 +235,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     [ObservableProperty] private string _modelLoadError = "";
     [ObservableProperty] private bool _isLocked;
     [ObservableProperty] private bool _autoHide;
+    [ObservableProperty] private bool _keepExpanded;
     [ObservableProperty] private string _petState = "idle";
     // The overlay has three views, chosen by where the mouse is (see OverlayWindow):
     // only the pet; the small view (a few subtitle rows of the reply); the full view
@@ -357,7 +357,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         AutoHideRequested?.Invoke(hideAfterMs);
     }
 
-    public bool CanAutoHide => !Watching && !SpeakFreely && _freeMicMissing == null && !IsBusy && !IsDictating && !StatusIsError;
+    public bool CanAutoHide => !KeepExpanded && !Watching && !SpeakFreely && _freeMicMissing == null && !IsBusy && !IsDictating && !StatusIsError;
 
     private void UpdatePet()
     {

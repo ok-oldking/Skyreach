@@ -33,6 +33,12 @@ internal sealed class AntigravityTurn(IAntigravityListener listener)
     private string _message = "";
     // What was being written when the user added a message belongs to the answer before it.
     private string _before = "";
+    private bool _writing;
+    // When a message with an empty messageId was in flight across Restart(), drop its remaining chunks.
+    private bool _skipUnnamed;
+    // After restarting a turn that already presented via tools, any text arriving before the next turn's
+    // thought, tool call or second message may be the earlier turn's trailing history summary.
+    private bool _trailing;
 
     /// <summary>Whether the turn led to anything at all.</summary>
     public bool Empty { get; private set; } = true;
@@ -40,11 +46,16 @@ internal sealed class AntigravityTurn(IAntigravityListener listener)
     public string Problem { get; private set; } = "";
 
     /// <summary>What comes from here on answers a message that the user has just added.</summary>
-    public void Restart()
+    /// <param name="presented">The earlier part already presented its answer via speak or display_message, so trailing summary text may still arrive.</param>
+    public void Restart(bool presented = false)
     {
+        if (_trailing) _text.Clear();
         // The answer before may be complete, although nothing ended it.
-        Flush(last: _calls.Count == 0);
+        else Flush(last: _calls.Count == 0);
         _before = _message;
+        _skipUnnamed = _writing && _message.Length == 0;
+        _writing = false;
+        _trailing |= presented;
         _calls.Clear();
     }
 
@@ -75,21 +86,48 @@ internal sealed class AntigravityTurn(IAntigravityListener listener)
                 break;
             case "agent_thought_chunk" or "plan":
                 listener.Started();
+                _skipUnnamed = false;
+                if (_trailing)
+                {
+                    if (_writing)
+                    {
+                        _text.Clear();
+                        if (_message.Length > 0) _before = _message;
+                    }
+                    _trailing = false;
+                }
+                _writing = false;
                 break;
             case "agent_message_chunk":
                 listener.Started();
                 var id = update.Str("messageId");
-                if (id.Length > 0 && id == _before) break;
-                if (id != _message) Flush(last: false);
+                if (id.Length > 0)
+                {
+                    _skipUnnamed = false;
+                    if (id == _before) break;
+                }
+                else if (_skipUnnamed) break;
+                if (_trailing && _writing && id != _message)
+                {
+                    // A new message started after a restart: what preceded it was the earlier turn's trailing summary.
+                    _text.Clear();
+                    _trailing = false;
+                }
+                else if (!_trailing && id != _message) Flush(last: false);
                 _message = id;
+                _writing = true;
                 _text.Append(update.Prop("content").Str("text"));
-                if (_text.ToString().Trim() is { Length: > 0 } text && text[0] != Warning) listener.Writing(text);
+                if (!_trailing && _text.ToString().Trim() is { Length: > 0 } text && text[0] != Warning) listener.Writing(text);
                 break;
             case "tool_call":
                 listener.Started();
                 Empty = false;
-                // What comes right before the call that ignores speech is only about that speech.
-                if (Own(update) is (CodexPresentation.IgnoreTool, _)) _text.Clear();
+                _skipUnnamed = false;
+                _writing = false;
+                // What comes right before ignoring speech, transcribing a new voice message, or any tool after
+                // restarting a turn that already presented is never early speech for this turn.
+                if (_trailing || Own(update) is (CodexPresentation.IgnoreTool or "show_transcript", _)) _text.Clear();
+                _trailing = false;
                 Flush(last: false);
                 _calls.Add(update.Str("toolCallId"));
                 Work(update);
@@ -143,6 +181,7 @@ internal sealed class AntigravityTurn(IAntigravityListener listener)
             _text.Clear();
             return;
         }
+        _trailing = false;
         Flush(last: true);
     }
 

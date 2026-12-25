@@ -94,7 +94,7 @@ public sealed partial class OverlayViewModel
         }
     }
 
-    private void ClosePanels() => CompanionOpen = false;
+    private void ClosePanels() { }
 
     private bool _usageIsMadeUp;
     /// <summary>For the snapshots: show these without asking any agent.</summary>

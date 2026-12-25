@@ -13,7 +13,6 @@ namespace Skyreach.App.ViewModels;
 /// <summary>
 /// Watches the window the user is in and offers short hints between messages. The user asks for it in chat, by voice or by
 /// typing, and changes or stops it in the same way. Turn off on the overlay always stops it.
-/// Codex keeps notes on which hints the user wants, so there is nothing to set up.
 /// </summary>
 public sealed partial class OverlayViewModel
 {
@@ -27,7 +26,6 @@ public sealed partial class OverlayViewModel
 
     private DateTime _lastHint;
 
-    [ObservableProperty] private bool _companionOpen;
     [ObservableProperty] private bool _watching;
     private static string TipWithKey(string tip, string key) => key.Length > 0 ? $"{tip} ({key})" : tip;
     [ObservableProperty] private string _watchStatus = "";
@@ -46,21 +44,9 @@ public sealed partial class OverlayViewModel
     private CancellationTokenSource? _check;
     private readonly SemaphoreSlim _captureGate = new(1);
 
-    /// <summary>What Codex learned about useful hints. The user can read, edit or clear it.</summary>
-    public string ProactiveNotes
-    {
-        get => Settings.ProactiveNotes;
-        set
-        {
-            if (value.Trim() == Settings.ProactiveNotes) return;
-            _host.Store.Update(s => s.ProactiveNotes = value);
-            UpdateProactiveState();
-        }
-    }
-
     private void UpdateProactiveState() => _proactiveState = JsonSerializer.Serialize(new
     {
-        on = Watching, window = _watchSource?.Title ?? "", focus = _focus, notes = Settings.ProactiveNotes, notes_enabled = Settings.LearnPreferences,
+        on = Watching, window = _watchSource?.Title ?? "", focus = _focus,
         recent_hints = _hints.Select(h => new { text = h.Text, time = h.Time.ToString("HH:mm"), dismissed = h.Dismissed })
     });
 
@@ -70,10 +56,6 @@ public sealed partial class OverlayViewModel
         {
             case "start_proactive": StartProactive(text); break;
             case "stop_proactive": TurnOffWatching(); break;
-            case CodexPresentation.NotesTool when Settings.LearnPreferences:
-                ProactiveNotes = text.Equals("none", StringComparison.OrdinalIgnoreCase) ? "" : text;
-                Log.Info($"Proactive notes updated characters={Settings.ProactiveNotes.Length}");
-                break;
         }
     }
 
@@ -293,7 +275,7 @@ public sealed partial class OverlayViewModel
                     if (!run.ShouldCheck(frame.Sample)) continue;
                     var instructions = _host.Guide.Compose();
                     var input = new Observation(_focus.Length > 0 ? _focus : GeneralGoal, instructions, run.PreviousAlert, frame,
-                        Settings.LearnPreferences ? Settings.ProactiveNotes : "", RecentConversation(),
+                        "", RecentConversation(),
                         string.Join("\n", _hints.Select(h => (h.Dismissed ? "(dismissed) " : "") + h.Text)),
                         (int)(DateTime.UtcNow - _lastHint).TotalMinutes);
                     check.CancelAfter(TimeSpan.FromSeconds(25));

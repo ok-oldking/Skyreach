@@ -449,16 +449,6 @@ public partial class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) 
         // Already off, so it must not start.
         Ask("stop_proactive", "Done");
         Assert.False(vm.Watching);
-
-        Ask(CodexPresentation.NotesTool, "- Only boss fights\n- No spoilers");
-        Assert.Equal("- Only boss fights\n- No spoilers", host.Settings.ProactiveNotes);
-        Assert.Equal(host.Settings.ProactiveNotes, State().Str("notes"));
-        host.Settings.LearnPreferences = false;
-        Ask(CodexPresentation.NotesTool, "Changed while learning is off");
-        Assert.Contains("No spoilers", vm.ProactiveNotes);
-        host.Settings.LearnPreferences = true;
-        Ask(CodexPresentation.NotesTool, "none");
-        Assert.Empty(vm.ProactiveNotes);
     });
 
     [Fact]

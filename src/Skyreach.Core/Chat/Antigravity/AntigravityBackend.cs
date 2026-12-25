@@ -969,7 +969,7 @@ public sealed class AntigravityBackend : ILocalChatBackend, IModelChoiceChat, IS
             {
                 // The turn may have ended meanwhile.
                 if (_reader is not { } reader) return true;
-                reader.Restart();
+                reader.Restart(_presentation?.HasPresented == true);
                 if (_answered) FinishAnswer(last: false);
                 AnswerRestarted?.Invoke();
                 _scope.Join(request.FreeMic);
@@ -1007,7 +1007,7 @@ public sealed class AntigravityBackend : ILocalChatBackend, IModelChoiceChat, IS
 
     void IAntigravityListener.Early(string markdown)
     {
-        if (_canSpeakEarly && !_scope.KeepsEarlyTextSilent && CodexReply.ForSpeech(markdown) is { Length: > 0 } speech) SpeechLineReady?.Invoke(speech, false);
+        if (_canSpeakEarly && _presentation?.HasPresented != true && !_scope.KeepsEarlyTextSilent && CodexReply.ForSpeech(markdown) is { Length: > 0 } speech) SpeechLineReady?.Invoke(speech, false);
         if (_presentation != null)
         {
             _presentation.Preview(markdown);

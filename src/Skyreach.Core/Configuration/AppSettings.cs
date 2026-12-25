@@ -37,8 +37,6 @@ public sealed class AppSettings
     public bool FreeMicHeadphones { get; set; }
     /// <summary>Free mic ignores quieter sound, in dB. The lowest value hears everything.</summary>
     public int FreeMicMinLevel { get; set; } = Voice.LevelGate.Default;
-    /// <summary>What the user taught Skyreach about proactive hints, kept up to date by Codex during chats.</summary>
-    public string ProactiveNotes { get; set; } = "";
 
     public bool AutoHide { get; set; }
     /// <summary>While the user speaks, keep pictures of the screen that Codex can look at. Nothing is attached to messages.</summary>
@@ -203,8 +201,6 @@ public sealed class AppSettings
         if (Unknown?.TryGetValue("capture_source", out var source) == true && source.ValueKind == JsonValueKind.String && source.GetString() == "none")
             AutoScreenshots = false;
         PetWasOnRight |= Unknown?.TryGetValue("pet_position", out var side) == true && side.ValueKind == JsonValueKind.String && side.GetString() == "bottom_right";
-        ProactiveNotes = (ProactiveNotes ?? "").Trim();
-        if (ProactiveNotes.Length > Chat.CodexPresentation.NotesLimit) ProactiveNotes = ProactiveNotes[..Chat.CodexPresentation.NotesLimit];
         Unmigrated ??= Guide.GuideMigration.Collect(Unknown);
         Unknown = null;
     }

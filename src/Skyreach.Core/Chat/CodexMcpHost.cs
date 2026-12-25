@@ -103,7 +103,7 @@ public sealed class CodexMcpHost(bool presentation = false, TimeSpan? lifetime =
     {
         var tools = new Dictionary<string, Tool>();
         if (!output) return tools;
-        tools.Add(CodexPresentation.StatusTool, new("Read whether Skyreach is watching a window, its focus, the lasting notes that guide it and its recent hints.", new()));
+        tools.Add(CodexPresentation.StatusTool, new("Read whether Skyreach is watching a window, its focus and its recent hints.", new()));
         foreach (var (name, spec) in CodexPresentation.Tools)
             tools.Add(name, new Tool(spec.Description, new()
             {

@@ -235,18 +235,13 @@ public partial class CompanionOverlayTests
         {
             Dispatcher.UIThread.RunJobs();
             await Task.Delay(100);
-            // The menu gets its bindings when it opens.
-            var more = window.FindControl<Button>("MoreButton")!;
-            var menu = (MenuFlyout)more.Flyout!;
-            menu.ShowAt(more);
-            Dispatcher.UIThread.RunJobs();
-            var items = menu.Items.OfType<MenuItem>().ToList();
-            Assert.Equal([true, true, true, true, false], items.Select(i => i.IsVisible));
-            Assert.Equal(["Start fresh", "Earlier chats"], items.Take(2).Select(i => i.Header));
-            Assert.Equal(host.Settings.AutoHide, items[2].IsChecked);
-            items[3].IsChecked = !vm.IsLocked;
-            Assert.Equal(items[3].IsChecked, vm.IsLocked);
-            menu.Hide();
+            Assert.Null(window.FindControl<Button>("MoreButton"));
+            Assert.Null(window.FindControl<TextBox>("NotesInput"));
+            var autoHide = window.FindControl<ToggleButton>("AutoHideButton")!;
+            var lockButton = window.FindControl<ToggleButton>("LockButton")!;
+            Assert.Equal(host.Settings.AutoHide, autoHide.IsChecked);
+            lockButton.IsChecked = !vm.IsLocked;
+            Assert.Equal(lockButton.IsChecked, vm.IsLocked);
             Assert.False(window.FindControl<ToggleButton>("AutoScreenshotsSwitch")!.IsVisible);
             Assert.True(window.FindControl<Button>("FreeMicButton")!.IsVisible);
         }
