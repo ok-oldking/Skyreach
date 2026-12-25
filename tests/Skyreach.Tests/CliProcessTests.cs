@@ -115,6 +115,32 @@ public sealed class CliProcessTests : IDisposable
             finally { orphan.Kill(); }
     }
 
+    /// <summary>What really happened: Codex and Claude Code run commands in pwsh, and Windows starts the one from the Microsoft Store outside the job.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task WhatAStoreProgramStartedEndsOnlyWithAStoppedAgent(bool stopped)
+    {
+        var pwsh = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Microsoft", "WindowsApps", "pwsh.exe");
+        if (!File.Exists(pwsh)) return;
+        Process child;
+        using (var process = CliProcess.Start(PowerShell($$"""
+            Set-Content store.ps1 '(Start-Process ping -ArgumentList "-n","90","127.0.0.1" -PassThru -WindowStyle Hidden).Id | Set-Content child.txt; Start-Sleep {{(stopped ? 60 : 1)}}'
+            $store = Start-Process '{{pwsh}}' -WindowStyle Hidden -PassThru -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'store.ps1'
+            while (-not (Test-Path child.txt) -or -not (Get-Content child.txt)) { Start-Sleep -Milliseconds 100 }
+            [Console]::Out.WriteLine((Get-Content child.txt))
+            $store.WaitForExit()
+            """), keepTree: true))
+        {
+            child = await OrphanOf(process);
+            if (stopped) process.Kill();
+            Assert.True(process.WaitForExit(15_000));
+        }
+        using (child)
+            try { Assert.Equal(stopped, child.WaitForExit(stopped ? 5000 : 500)); }
+            finally { if (!child.HasExited) child.Kill(); }
+    }
+
     /// <summary>What really happened: a loop that Git Bash had put into the background went on after its task was stopped.</summary>
     [Fact]
     public async Task StoppingAnAgentEndsABackgroundLoopOfGitBash()

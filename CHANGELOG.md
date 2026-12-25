@@ -9,6 +9,7 @@ release needs a `## vX.Y.Z` heading here before it is tagged.
 - A task that was cut off can now go on after a restart of Skyreach, also in a new chat, and stays one entry with everything it did before. When it is not certain that a message arrived, Skyreach looks into the chat before it sends anything again.
 - The task list now shows what each task is doing, such as the command it runs, and tells you when nothing has come from it for 5 minutes.
 - Stopping a task now also ends the programs it left running in the background. Tasks are told to stop and report instead of waiting for a long time.
+  That includes commands that Codex and Claude Code run in the PowerShell from the Microsoft Store, which used to go on.
 - Side chats, which look something up while you go on talking, now use a fast model. **Settings → Other chats** lets you choose another one.
 - The chat now gets smaller pictures of your screen and asks for all details only when it needs them, such as for code. That saves some of your plan.
 - Every message now costs less: the chat reads the rules for settings, schedules, PC control, watching and projects only when it needs them. That cuts what Skyreach adds to each message by about 44%.
