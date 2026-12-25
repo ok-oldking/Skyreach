@@ -98,7 +98,7 @@ public static class AgentTools
                     "\"queue\": wait behind the current work of this chat. It has no effect on that work. You decide this yourself, unless the user said when." },
                 after = new { type = "string", description = "The id of a task that has to be completed first. Only when the user asked for this next step now, such as \"when that is done, open a new chat and review it\". " +
                     "Skyreach saves the task and sends it once when the other one is completed, not when that fails or is stopped. The new chat does not get the other task's result, so say in the message where to find it." },
-                continues = new { type = "string", description = "The id of a task that failed, was stopped or is unverified, when this message goes on with that same work in the same chat, such as after Skyreach was closed. " +
+                continues = new { type = "string", description = "The id of a task that failed, was stopped or is unverified, when this message goes on with that same work, such as after Skyreach was closed. Give its chat, or its project to go on in a new chat when that one cannot. " +
                     "The user then sees one entry for both. Leave it out for a new request, also when it goes to the same chat or concerns the same subject." },
                 dispatch = new { type = "string", @enum = new[] { DispatchImmediate, DispatchConfirm, DispatchBuffered }, description = "Optional pre-dispatch control following the active confirmation policy: " +
                     "\"immediate\" launches right away, \"confirm\" creates an awaiting-confirmation draft card until the user clicks Send or confirms, " +

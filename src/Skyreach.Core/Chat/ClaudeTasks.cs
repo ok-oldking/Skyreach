@@ -30,6 +30,18 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
         return new(now.Place, result == null, now.Message, now.Answer, result?.Error, result == null && live?.Status == "waiting" ? Waits : "", now.Sent);
     }
 
+    async Task<(bool Known, ChatTurn? Turn)> IOtherAgent.FindAsync(OtherChat chat, string task, string place, string message, CancellationToken token)
+    {
+        if (await GetAsync(chat.Id, token) is not { } session) return (false, null);
+        var reader = Relay.At(place) is { } from ? ClaudeFollower.After(session, from) : new ClaudeFollower(session, Marker(task), 0);
+        var now = await Task.Run(reader.Read, token);
+        // Someone else may have written there since.
+        if (!now.Arrived || Relay.At(place) != null && message.Length > 0 && HandoverNote.Remove(now.Message).ReplaceLineEndings("\n").Trim() != message.ReplaceLineEndings("\n").Trim()) return (!Busy(chat.Id), null);
+        var live = sessions.Live(chat.Id);
+        var ended = Outcome(now, live) ?? (live is null or { Idle: true } ? new(true, live == null ? Closed : AgentTasks.NoAnswer, now.Answer) : null);
+        return (true, new(place, ended == null, now.Message, now.Answer, ended?.Error));
+    }
+
     /// <summary>How the turn ended, or null while it goes on.</summary>
     private static RelayResult? Outcome(ClaudeFollower.Progress now, ClaudeLive? live) =>
         now.Interrupted ? new(true, "Stopped", now.Answer, now.Message)
@@ -150,6 +162,7 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
 
         /// <summary>Marks a place that is a position in the transcript.</summary>
         private const string From = "@";
+        internal static long? At(string place) => place.StartsWith(From, StringComparison.Ordinal) && long.TryParse(place[From.Length..], out var from) ? from : null;
         private readonly CancellationTokenSource _disposed = new();
         private Task _running = Task.CompletedTask;
 
@@ -364,15 +377,19 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
         {
             if (ranHere)
             {
-                if (!place.StartsWith(From, StringComparison.Ordinal) || !long.TryParse(place[From.Length..], out var from)) return new(true, AgentTasks.ClosedEarly, "");
+                if (At(place) is not { } from) return new(true, AgentTasks.ClosedEarly, "");
                 var interrupted = ClaudeFollower.After(session, from);
-                var asked = (await Task.Run(interrupted.Read, stop)).Message;
+                var now = await Task.Run(interrupted.Read, stop);
                 _seen = interrupted.Written;
                 (_chat, _reader) = (session.Id, interrupted);
-                return new(true, AgentTasks.ClosedEarly, "", asked);
+                // Claude Code writes the message down before it works on it.
+                if (!now.Arrived) return new(false, AgentTasks.ClosedFirst, "");
+                // It may have been done before. What it had left running in the background ended with it, so its last answer is not final then.
+                if (now is { Ended: true, Interrupted: false } && Outcome(now, null) is { } ended) return ended is { Error: null } && interrupted.LeftWork ? ended with { Error = AgentTasks.NoAnswer } : ended;
+                return new(true, AgentTasks.ClosedEarly, "", now.Message);
             }
             var reader = new ClaudeFollower(session, Marker(task), 0);
-            return (await Task.Run(reader.Read, stop)).Arrived ? await FollowAsync(session, reader, stop) : new(false, "Skyreach was closed first.", "");
+            return (await Task.Run(reader.Read, stop)).Arrived ? await FollowAsync(session, reader, stop) : new(false, AgentTasks.ClosedFirst, "");
         }, token);
 
         public async ValueTask DisposeAsync()
@@ -411,6 +428,8 @@ internal sealed class ClaudeFollower
     private string _written = "";
     /// <summary>All messages of the turn so far. The answer is only the last one.</summary>
     public string Written { get { lock (_gate) return _written; } }
+    /// <summary>The turn started something in the background, which can bring another answer.</summary>
+    public bool LeftWork { get; private set; }
     public ClaudeTokens Tokens { get; } = new(saved: true);
     public AgentSteps Steps { get; } = new();
 
@@ -459,6 +478,7 @@ internal sealed class ClaudeFollower
         if (type == "user") AcceptUser(row);
         else if (type == "assistant" && _delivered)
         {
+            LeftWork |= row.Prop("message").Prop("content").Items().Any(p => p.Prop("input").Bool("run_in_background"));
             var text = ClaudeSessions.VisibleText(row);
             var reason = row.Prop("message").Str("stop_reason");
             // Reading the latest turn goes through the whole chat, and nobody asks for this then.

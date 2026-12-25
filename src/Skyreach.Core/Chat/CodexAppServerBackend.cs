@@ -412,7 +412,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
         }
         var queued = (await CallAsync("thread/queue/list", new { threadId }, token)).Items("data")
             .FirstOrDefault(s => s.Str("clientUserMessageId") == clientId);
-        if (queued.ValueKind != JsonValueKind.Object) return new(false, "Skyreach was closed first.", "");
+        if (queued.ValueKind != JsonValueKind.Object) return new(false, AgentTasks.ClosedFirst, "");
         Delivered?.Invoke(Delivery.Queued);
         var text = string.Join("\n", queued.Items("input").Select(i => i.Str("text")));
         var result = await WaitForTurnAsync(threadId, text, false, clientId, queued.Str("id"), recent.FirstOrDefault().Str("id"), token);

@@ -101,6 +101,18 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityStore 
         return new(Place(step - 1), running, now.Message, now.Answer, problem, running && now.WaitsForUser ? Waits : "");
     }, null, token);
 
+    public Task<(bool Known, ChatTurn? Turn)> FindAsync(OtherChat chat, string task, string place, string message, CancellationToken token) => ReadAsync<(bool, ChatTurn?)>(() =>
+    {
+        // It never got as far as sending it.
+        if (!long.TryParse(place, out var before)) return (true, null);
+        var now = StoreOf(chat.Id).Read(chat.Id, before);
+        // Someone else may have written there since.
+        var ours = now.Arrived != null && (message.Length == 0 || now.Message.ReplaceLineEndings("\n").Trim() == message.ReplaceLineEndings("\n").Trim());
+        if (!ours) return (!Busy(chat.Id), null);
+        var running = !Finished(now, Busy(chat.Id)) && Busy(chat.Id);
+        return (true, new(place, running, now.Message, now.Answer, running ? null : now.Ended ? Problem(now) : Closed));
+    }, (false, null), token);
+
     private static string Place(long step) => step.ToString(CultureInfo.InvariantCulture);
     private static bool Finished(AntigravityStore.Progress now, bool busy) => now.Ended && (now.Over || !busy);
     private static string? Problem(AntigravityStore.Progress now) => now.Stopped ? "Stopped" : Failure(now) ?? (now.Final ? null : AgentTasks.NoAnswer);
@@ -482,14 +494,16 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityStore 
 
         public Task<RelayResult> RejoinAsync(OtherChat chat, string task, string place, bool ranHere, CancellationToken token) => TrackAsync(async stop =>
         {
-            if (!long.TryParse(place, out var before)) return new(false, "Skyreach was closed first.", "");
+            if (!long.TryParse(place, out var before)) return new(false, AgentTasks.ClosedFirst, "");
             if (!ranHere) return await FollowAsync(chat.Id, before, stop);
             // The process ended with Skyreach, but it may have been done before.
             var now = await Task.Run(() => Read(owner.StoreOf(chat.Id), s => s.Read(chat.Id, before)), stop);
             _seen = now?.Written ?? "";
             if (now?.Arrived != null) CountSaved(owner.StoreOf(chat.Id), chat.Id, before, now);
             if (now is { Arrived: not null, Ended: true, Stopped: false } && (now.Final || now.Failure != null)) return new(true, Failure(now), now.Answer, now.Message);
-            return new(true, AgentTasks.ClosedEarly, "", now?.Message ?? "");
+            // What is not there now never arrived: nothing runs any more that could still write it.
+            if (now is { Arrived: null }) return new(false, AgentTasks.ClosedFirst, "");
+            return now == null ? new(false, AgentTasks.ClosedEarly, "", Unsure: true) : new(true, AgentTasks.ClosedEarly, "", now.Message);
         }, token);
 
         public Task<RelayResult> FollowAsync(OtherChat chat, string place, CancellationToken token) => TrackAsync(async stop =>

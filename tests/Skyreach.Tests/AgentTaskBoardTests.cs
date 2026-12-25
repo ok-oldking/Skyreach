@@ -205,7 +205,7 @@ public sealed partial class AgentTasksTests
         }
         await Refused("nope", new { chat = ChatId }, "Unknown task");
         var (failed, _) = await FailAsync(tasks, codex);
-        await Refused(failed, new { project = _wow }, "another chat");
+        await Refused(failed, new { project = _state }, "another project");
         var going = Id(await Call(tasks, "send_task", new { chat = ChatId, message = "Go on now", when = "now", summary = "继续", continues = failed }));
         await Refused(failed, new { chat = ChatId }, "has not ended");
         codex.Status = "completed";

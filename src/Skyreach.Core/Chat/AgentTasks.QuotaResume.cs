@@ -215,6 +215,7 @@ public sealed partial class AgentTasks
             ImmediateLimitRetries = task.ImmediateLimitRetries,
             ResumeDelivered = task.ResumeDelivered,
             MovedFrom = task.MovedFrom,
+            OldChat = task.OldChat,
             MoveTold = task.MoveTold
         };
         foreach (var follow in _tasks.Where(t => t.Ended == null && t.After == task.Id)) follow.After = next.Id;

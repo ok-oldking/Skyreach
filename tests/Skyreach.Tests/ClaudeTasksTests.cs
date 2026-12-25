@@ -766,6 +766,32 @@ public sealed class ClaudeTasksTests : IDisposable
         Assert.Single(_delivered);
     }
 
+    /// <summary>The hidden process ends with Skyreach, but the work can have been done just before.</summary>
+    [Theory]
+    [InlineData("answer", "completed")]
+    [InlineData("background", AgentTasks.Unverified)] // What it waits for ended with it.
+    [InlineData("tool", "failed")]
+    [InlineData("nothing", "failed")]
+    public async Task WorkThatWasDoneBeforeSkyreachClosedIsFoundInTheTranscript(string end, string state)
+    {
+        await using (var tasks = Tasks())
+        {
+            await Call(tasks, "send_task", new { chat = ChatId, message = "Fix it" });
+            await Until(() => _runs.Count == 1);
+        }
+        if (end != "nothing") Write(new { type = "user", uuid = "u9", sessionId = ChatId, message = new { role = "user", content = "Fix it" } });
+        if (end == "background") Write(new { type = "assistant", uuid = "b9", sessionId = ChatId, message = new { role = "assistant", stop_reason = "tool_use", content = new[] { new { type = "tool_use", name = "Bash", input = new { command = "build", run_in_background = true } } } } });
+        if (end != "nothing") Says("Fixed.", end == "tool" ? "tool_use" : "end_turn");
+        await using var after = Tasks();
+        after.Start();
+        var report = AgentReport.Task((await ReportAsync(after)).Text)!;
+        Assert.Equal(state, report.State);
+        Assert.Equal(end is "answer" or "background" ? "Fixed." : "", report.Result);
+        Assert.Contains(end switch { "tool" => AgentTasks.ClosedEarly, "nothing" => AgentTasks.ClosedFirst, "background" => AgentTasks.NoAnswer, _ => "" }, report.Problem);
+        Assert.Single(after.Snapshot());
+        Assert.Single(_runs);
+    }
+
     /// <summary>Skyreach is closed during a task, restarted, restarted again, and only then the user wants the work to go on.</summary>
     [Fact]
     public async Task InterruptedWorkStaysOneEntryAcrossRestarts()
@@ -818,8 +844,15 @@ public sealed class ClaudeTasksTests : IDisposable
             Assert.Contains("修复登录页", AgentReport.Visible(report.Text));
             Assert.Contains("Half done.", File.ReadAllText(history));
             tasks.Reported(report.Id);
-            // Completed work has nothing left to continue.
-            Assert.Equal("[]", File.ReadAllText(history));
+            // Completed work has nothing left to continue, so its texts go. Its IDs stay.
+            Assert.DoesNotContain("Half done.", File.ReadAllText(history));
+            Assert.Contains("not interrupted", (await Call(tasks, "send_task", new { chat = ChatId, message = "More", continues = first })).Text);
+        }
+        await using (var tasks = Tasks())
+        {
+            tasks.Start();
+            Assert.Empty(tasks.Snapshot());
+            Assert.Contains($"\"id\":\"{first}\"", (await Call(tasks, "task_status", new { })).Text);
             Assert.Contains("not interrupted", (await Call(tasks, "send_task", new { chat = ChatId, message = "More", continues = first })).Text);
         }
 

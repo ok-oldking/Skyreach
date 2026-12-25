@@ -92,6 +92,8 @@ internal interface IOtherAgent
     bool CanSteer(string id);
     /// <summary>Null without any turn.</summary>
     Task<ChatTurn?> LatestAsync(OtherChat chat, CancellationToken token);
+    /// <summary>The turn that got the message of a task, by what <see cref="IOtherRelay.Placed"/> told. Known is false when nothing can tell, and the turn is null when the message is certainly not there.</summary>
+    Task<(bool Known, ChatTurn? Turn)> FindAsync(OtherChat chat, string task, string place, string message, CancellationToken token) => Task.FromResult((false, (ChatTurn?)null));
     IOtherRelay NewRelay();
     /// <summary>The models that a task can choose now.</summary>
     Task<AgentModels> ModelsAsync(CancellationToken token) => throw new AgentError($"Skyreach cannot read the models of {Name}.");

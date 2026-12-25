@@ -350,7 +350,7 @@ public sealed class AntigravityTests : IDisposable
     }
 
     private AntigravityStore Store => AntigravityStore.OfCli(_gemini);
-    private AgentTasks Tasks() => new(_ => Task.FromResult<ICodexAppServer>(new NoCodex()), _state, new AfternoonClock(),
+    private AgentTasks Tasks(TimeProvider? clock = null) => new(_ => Task.FromResult<ICodexAppServer>(new NoCodex()), _state, clock ?? new AfternoonClock(),
         new AntigravityTasks(Store, AntigravityStore.OfApp(_gemini), (folder, _) =>
         {
             var agent = new Agent(folder);
@@ -664,6 +664,194 @@ public sealed class AntigravityTests : IDisposable
         Assert.Contains(answered ? "Fixed meanwhile" : AgentTasks.ClosedEarly, report.Text);
         Assert.Contains("\"task\": \"Fix it\"", report.Text);
         Assert.Equal(1, Started);
+    }
+
+    private const string Quota = "Individual quota reached. Resets in 41m41s.";
+    private static string ResetsAt(DateTimeOffset time) => $"{{\"quotaResetTimeStamp\":\"{time.UtcDateTime:yyyy-MM-ddTHH:mm:ssZ}\"}}";
+    private static string IdOf(ToolResult sent) => sent.Text.Split(' ')[1];
+
+    /// <summary>A quota ends the work, Skyreach is closed before it sees that, and later started several times.</summary>
+    [Fact]
+    public async Task WorkThatAQuotaCutOffGoesOnOnceAfterRestarts()
+    {
+        var clock = new TestClock(new DateTimeOffset(2026, 12, 25, 15, 35, 0, TimeSpan.Zero));
+        string first;
+        await using (var tasks = Tasks(clock))
+        {
+            first = IdOf(await Call(tasks, "send_task", new { chat = ChatId, message = "Fix it", summary = "修复检测" }));
+            var agent = await AgentAsync();
+            Asks(4, "Fix it");
+            agent.Says("1", "I look at the detector.");
+            agent.Works();
+            Says(5, "I look at the detector.");
+            Step(ChatId, 6, 132, 3, []);
+        }
+        Step(ChatId, 7, 17, 3, Failure(Quota, ResetsAt(clock.Now.AddMinutes(41))));
+        for (var start = 0; start < 2; start++)
+        {
+            await using var tasks = Tasks(clock);
+            tasks.Start();
+            await Until(() => tasks.Snapshot().SingleOrDefault()?.Stage == AgentTaskStage.WaitsForReset);
+            var waits = tasks.Snapshot().Single();
+            // Counted from when it happened, not from when it was read.
+            Assert.Equal((first, new DateTime(2026, 12, 25, 16, 18, 0, DateTimeKind.Utc)), (waits.Id, waits.ResumeAt));
+            Assert.Contains("I look at the detector.", tasks.Read(first)!.Text);
+            clock.Now += TimeSpan.FromMinutes(5);
+            tasks.CheckResumes();
+        }
+        Assert.Equal(1, Started);
+
+        clock.Now += TimeSpan.FromHours(1);
+        string second;
+        await using (var tasks = Tasks(clock))
+        {
+            tasks.Start();
+            clock.Now += TimeSpan.FromSeconds(16);
+            for (var i = 0; i < 3; i++) tasks.CheckResumes();
+            var agent = await AgentAsync(2);
+            Assert.Equal([AgentTasks.ResumePrompt], agent.Prompts);
+            agent.Says("1", "Going on.");
+            await Until(() => tasks.Snapshot().Single().Stage == AgentTaskStage.Working);
+            second = tasks.Snapshot().Single().Id;
+            Assert.Equal([first], tasks.Snapshot().Single().Continues);
+            Asks(8, AgentTasks.ResumePrompt);
+        }
+        // Closed again, and this time it had been done.
+        Says(9, "The detector is fixed.");
+        await using (var tasks = Tasks(clock))
+        {
+            tasks.Start();
+            var report = AgentReport.Task((await ReportAsync(tasks)).Text)!;
+            Assert.Equal((second, "completed", "The detector is fixed."), (report.Id, report.State, report.Result));
+            var shown = tasks.Snapshot().Single();
+            Assert.Equal(("修复检测", AgentTaskStage.Completed), (shown.Summary, shown.Stage));
+            Assert.Equal([first], shown.Continues);
+            tasks.CheckResumes();
+        }
+        Assert.Equal(2, Started);
+    }
+
+    /// <summary>The limit lasts too long to wait for, so the user decides after a restart, and here for a new chat.</summary>
+    [Fact]
+    public async Task InterruptedWorkGoesOnInANewChatAsOneEntryAfterARestart()
+    {
+        string first, second;
+        await using (var tasks = Tasks())
+        {
+            first = IdOf(await Call(tasks, "send_task", new { chat = ChatId, message = "Fix it", summary = "修复检测" }));
+            var agent = await AgentAsync();
+            Asks(4, "Fix it");
+            agent.Says("1", "I look at the detector.");
+            agent.Works();
+            Says(5, "I look at the detector.");
+            Step(ChatId, 6, 17, 3, Failure(Quota, ResetsAt(DateTimeOffset.UtcNow.AddDays(3))));
+            agent.End();
+            var report = await ReportAsync(tasks);
+            Assert.Equal("failed", AgentReport.Task(report.Text)!.State);
+            tasks.Reported(report.Id);
+        }
+        await using (var tasks = Tasks())
+        {
+            tasks.Start();
+            Assert.False(tasks.HasOpenTasks);
+            var known = JsonSerializer.Deserialize<JsonElement>((await Call(tasks, "task_status", new { })).Text).Items("tasks").Single();
+            Assert.Equal((first, "failed", ChatId, "I look at the detector."), (known.Str("id"), known.Str("state"), known.Str("chat_id"), known.Str("last_progress")));
+            Assert.Contains("Individual quota reached", known.Str("problem"));
+            var sent = await Call(tasks, "send_task", new { project = _folder, app = "antigravity", message = "Go on", summary = "继续", when = "now", continues = first });
+            Assert.False(sent.Error, sent.Text);
+            second = IdOf(sent);
+            var agent = await AgentAsync(2);
+            Assert.NotNull(agent.Called("session/new"));
+            // The new chat gets to know what happened in the old one.
+            Assert.Contains("I look at the detector.", agent.Called("session/prompt")!.Value.Items("prompt").Single().Str("text"));
+            AddChat(NewId, "New", "");
+            Step(NewId, 0, 14, 3, Field(19, Field(2, "Go on")));
+            agent.Says("1", "Half of it.");
+            Step(NewId, 1, 15, 3, Field(20, Field(1, "Half of it.")));
+            Step(NewId, 2, 132, 3, []);
+            await Until(() => tasks.Snapshot().Single().Stage == AgentTaskStage.Working);
+            Assert.Equal((second, "修复检测", NewId), (tasks.Snapshot().Single().Id, tasks.Snapshot().Single().Summary, tasks.Snapshot().Single().ChatId));
+        }
+        await using (var tasks = Tasks())
+        {
+            tasks.Start();
+            var report = await ReportAsync(tasks);
+            Assert.Contains(AgentTasks.ClosedEarly, report.Text);
+            tasks.Reported(report.Id);
+            var status = (await Call(tasks, "task_status", new { })).Text;
+            Assert.Contains($"\"earlier_chat_id\":\"{ChatId}\"", status);
+            // The agent still names the first task and its chat. The work is in the new one.
+            var third = IdOf(await Call(tasks, "send_task", new { chat = ChatId, message = "Finish it", summary = "完成", continues = first }));
+            var agent = await AgentAsync(3);
+            Assert.Equal(NewId, agent.Called("session/resume")?.Str("sessionId"));
+            var shown = tasks.Snapshot().Single();
+            Assert.Equal((third, "修复检测"), (shown.Id, shown.Summary));
+            Assert.Equal([first, second], shown.Continues.Reverse());
+            agent.Says("1", "Fixed.");
+            agent.End();
+            Assert.Equal("completed", AgentReport.Task((await ReportAsync(tasks)).Text)!.State);
+            Assert.Single(tasks.Snapshot());
+        }
+        Assert.Equal(3, Started);
+    }
+
+    /// <summary>Its program ends before any sign of the message. Whether that arrived shows only in the chat.</summary>
+    [Theory]
+    [InlineData("nothing", false)]
+    [InlineData("nothing", true)]
+    [InlineData("answered", false)]
+    [InlineData("answered", true)]
+    [InlineData("working", true)]
+    [InlineData("failed", true)]
+    public async Task WhatMayHaveArrivedIsLookedForBeforeAnythingIsSentAgain(string there, bool continues)
+    {
+        string first;
+        await using (var tasks = Tasks())
+        {
+            first = IdOf(await Call(tasks, "send_task", new { chat = ChatId, message = "Fix it", summary = "修复检测" }));
+            (await AgentAsync()).Crash();
+            var report = await ReportAsync(tasks);
+            tasks.Reported(report.Id);
+            Assert.Equal(AgentTaskStage.Unconfirmed, tasks.Snapshot().Single().Stage);
+        }
+        if (there != "nothing") Asks(4, "Fix it");
+        if (there == "answered") Says(5, "Fixed.");
+        if (there == "working") Status(ChatId, "RUNNING");
+        if (there == "failed") Step(ChatId, 5, 17, 3, Failure("It broke."));
+        await using var after = Tasks();
+        after.Start();
+        var again = await Call(after, "send_task", continues ? new { chat = ChatId, message = "Fix it", summary = "修复检测", when = "now", continues = first } : (object)new { chat = ChatId, message = "Fix it", when = "now" });
+        var sends = there is "nothing" or "failed";
+        Assert.Equal(!sends, again.Error);
+        if (!sends) Assert.Contains(there == "answered" ? "has answered it" : "works on it now", again.Text);
+        else await AgentAsync(2);
+        await Task.Delay(100);
+        Assert.Equal(sends ? 2 : 1, Started);
+        Assert.Equal(sends ? 1 : 0, after.Snapshot().Count);
+        // The same call once more changes nothing. Only what has its answer can be asked for again.
+        if (there == "answered") return;
+        await Call(after, "send_task", new { chat = ChatId, message = "Fix it", when = "now" });
+        Assert.Equal(sends ? 2 : 1, Started);
+    }
+
+    [Fact]
+    public async Task AMessageThatNeverLeftCanBeSentAgainAfterARestart()
+    {
+        await using (var tasks = Tasks())
+        {
+            await Call(tasks, "send_task", new { chat = ChatId, message = "Fix it" });
+            await AgentAsync();
+            Assert.Contains("Fix it", File.ReadAllText(Path.Combine(_state, "agent-tasks.json")));
+        }
+        await using var after = Tasks();
+        after.Start();
+        Assert.Contains(AgentTasks.ClosedFirst, (await ReportAsync(after)).Text);
+        var missed = after.Snapshot().Single();
+        Assert.True(missed.CanRetry);
+        Assert.True(await after.RetryAsync(missed.Id));
+        Assert.Equal(["Fix it"], (await AgentAsync(2)).Prompts);
+        Assert.Single(after.Snapshot());
+        Assert.Equal(2, Started);
     }
 
     [Fact]

@@ -15,22 +15,25 @@ public sealed partial class AgentTasks
         // Work that a usage limit cut off goes on where it was: a note cannot replace what its agent had in mind.
         var note = from.Length > 0 && !task.ResumeDelivered ? await LeaveAsync(task, token) : "";
         var moved = note.Length > 0;
+        // The user goes on with the work in a new chat, which has not seen the one before.
+        if (from.Length == 0 && Before(task).FirstOrDefault(t => t.Chat.Length > 0 && t.Delivery != Delivery.NotSent) is { } before)
+            (task.OldChat, note) = (before.Chat, await CarryAsync(task, before, token));
         var sent = false;
         if (moved)
         {
-            (task.MovedFrom, task.Chat) = (task.Title, "");
+            (task.MovedFrom, task.OldChat, task.Chat) = (task.Title, from, "");
             Log.Info($"Task {task.Id} goes to a new chat, because the old one is long and has rested app={task.App}");
         }
         try
         {
-            var message = HandoverNote.Add(task.Message, (moved ? note + "\n\n" : "") + TaskOutcome.Request(task.Label));
+            var message = HandoverNote.Add(task.Message, (note.Length > 0 ? note + "\n\n" : "") + TaskOutcome.Request(task.Label));
             var result = await DeliverAsync(task, message, token);
             sent = result.Sent || result.Unsure;
             if (moved && result.Sent) Schedules.ChatMoved(from, task.Chat);
             return result;
         }
         // Nothing has happened in the new one, so trying again starts from the old one.
-        finally { if (moved && !sent && !token.IsCancellationRequested && !_closing) (task.MovedFrom, task.Chat) = (null, from); }
+        finally { if (moved && !sent && !token.IsCancellationRequested && !_closing) (task.MovedFrom, task.OldChat, task.Chat) = (null, null, from); }
     }
 
     /// <summary>The note for a new chat, or "" when the task belongs into the one it was sent to.</summary>
