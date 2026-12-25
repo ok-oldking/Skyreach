@@ -15,7 +15,10 @@ public sealed partial class TaskItem(string id) : ObservableObject
     public string Id { get; internal set; } = id;
     internal string App = "", AppName = "", ChatId = "";
     [ObservableProperty] private string _summary = "";
-    /// <summary>The state, the app and project, and how long it takes.</summary>
+    /// <summary>The two parts of <see cref="State"/>: how it goes, which stands out, and the rest.</summary>
+    [ObservableProperty] private string _stage = "";
+    [ObservableProperty] private string _place = "";
+    /// <summary>The state, how long it takes, and the app and project.</summary>
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(FullState))] private string _state = "";
     /// <summary>What it has used, such as "184k". <see cref="NoTokens"/> when its agent did not tell, and empty while nothing can be said.</summary>
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(FullState))] private string _tokens = "";
@@ -29,6 +32,7 @@ public sealed partial class TaskItem(string id) : ObservableObject
     /// <summary>What the user should know or do. Empty when all is well.</summary>
     [ObservableProperty] private string _detail = "";
     [ObservableProperty] private bool _isRunning;
+    [ObservableProperty] private bool _isEnded;
     [ObservableProperty] private bool _needsUser;
     [ObservableProperty] private bool _isDone;
     [ObservableProperty] private bool _hasFailed;
@@ -50,22 +54,43 @@ public sealed partial class OverlayViewModel
     private const int TaskRefreshSeconds = 15;
 
     public ObservableCollection<TaskItem> Tasks { get; } = [];
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowChatUsage))] private bool _tasksOpen;
+    /// <summary>What still goes on or waits, with what needs the user first. It is always in the full view, and nothing can fold it.</summary>
+    public ObservableCollection<TaskItem> ActiveTasks { get; } = [];
+    /// <summary>What is over, however it ended. Only these can be folded.</summary>
+    public ObservableCollection<TaskItem> EndedTasks { get; } = [];
+    [ObservableProperty] private bool _endedOpen;
+    /// <summary>How <see cref="EndedOpen"/> was before the details of a task took the room.</summary>
+    private bool _endedWasOpen;
+    /// <summary>How many there are of each kind. A single entry tells that itself.</summary>
     [ObservableProperty] private string _taskSummary = "";
+    [ObservableProperty] private string _endedSummary = "";
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowTasks))] private bool _taskNeedsUser;
     [ObservableProperty] private bool _canClearTasks;
     [ObservableProperty] private bool _taskFailed;
     [ObservableProperty] private bool _tasksDone;
-    public const double TaskListHeight = 210;
+    internal const double EndedTasksLimit = 168;
+    [ObservableProperty] private double _endedTasksMaxHeight = EndedTasksLimit;
+    /// <summary>What the finished tasks would take, as measured by the window.</summary>
+    internal double EndedTasksHeight { get; set; }
     public const double CompanionHeight = 260;
+    /// <summary>How high all active entries are, as the window measured them, and how much of that the screen has room for.</summary>
+    internal double ActiveTasksHeight { get; set; }
+    [ObservableProperty] private double _activeTasksMaxHeight = double.PositiveInfinity;
+    internal double ActiveTasksRoom => ActiveTasks.Count == 0 ? 0 : Math.Min(ActiveTasksHeight, ActiveTasksMaxHeight) + (ShowTaskSummary ? 30 : 10);
     /// <summary>What the conversation has to leave free for the lists above and below it.</summary>
-    internal double ListRoom => (!HasTasks ? 0 : TasksOpen ? TaskListHeight + 36 : 32) + (CompanionOpen ? CompanionHeight + 8 : 0) + (UsageOpen ? UsageMaxHeight + 8 : 0);
+    internal double ListRoom => ActiveTasksRoom + (EndedTasks.Count == 0 ? 0 : EndedOpen ? Math.Min(EndedTasksHeight, EndedTasksMaxHeight) + 40 : 32) + (CompanionOpen ? CompanionHeight + 8 : 0) + (UsageOpen ? UsageMaxHeight + 8 : 0);
     public bool HasTasks => Tasks.Count > 0;
     /// <summary>The small view only tells about tasks when the user has to do something.</summary>
-    public bool ShowTasks => HasTasks && (IsExpanded || TaskNeedsUser);
+    public bool ShowTasks => ActiveTasks.Count > 0 && (IsExpanded || TaskNeedsUser);
+    public bool ShowTaskSummary => ActiveTasks.Count > 1;
+    public bool ShowEndedTasks => EndedTasks.Count > 0 && IsExpanded;
     private int _taskTicks;
 
-    partial void OnIsExpandedChanged(bool value) => OnPropertyChanged(nameof(ShowTasks));
+    partial void OnIsExpandedChanged(bool value)
+    {
+        OnPropertyChanged(nameof(ShowTasks));
+        OnPropertyChanged(nameof(ShowEndedTasks));
+    }
 
     private void TickTasks()
     {
@@ -96,6 +121,9 @@ public sealed partial class OverlayViewModel
             Fill(Tasks[i], shown[i], now);
         }
         while (Tasks.Count > shown.Count) Tasks.RemoveAt(Tasks.Count - 1);
+        var lines = shown.Zip(Tasks).ToList();
+        Arrange(ActiveTasks, lines.Where(l => l.First.Ended == null).OrderBy(l => l.First.Stage switch { AgentTaskStage.NeedsUser or AgentTaskStage.Missed => 0, AgentTaskStage.WaitsForTask or AgentTaskStage.Queued => 2, _ => 1 }).Select(l => l.Second).ToList());
+        Arrange(EndedTasks, lines.Where(l => l.First.Ended != null).Select(l => l.Second).ToList());
 
         int Count(Func<AgentTaskView, bool> which) => shown.Count(which);
         var needs = Count(t => t.Stage is AgentTaskStage.NeedsUser or AgentTaskStage.Missed);
@@ -103,20 +131,35 @@ public sealed partial class OverlayViewModel
         {
             (needs, "{0} need you"),
             (Count(t => t.Ended == null && t.Stage is not (AgentTaskStage.NeedsUser or AgentTaskStage.Missed or AgentTaskStage.WaitsForTask or AgentTaskStage.Queued)), "{0} running"),
-            (Count(t => t.Stage is AgentTaskStage.WaitsForTask or AgentTaskStage.Queued), "{0} waiting"),
-            (Count(t => t.Stage == AgentTaskStage.Failed || t is { Stage: AgentTaskStage.Unconfirmed, Ended: not null }), "{0} failed")
+            (Count(t => t.Stage is AgentTaskStage.WaitsForTask or AgentTaskStage.Queued), "{0} waiting")
         }.Where(p => p.Number > 0).Select(p => T(p.One, p.Number)).ToList();
-        TaskSummary = T("Tasks") + " · " + string.Join(" · ", parts.Count > 0 ? parts : [T("{0} finished", shown.Count)]);
+        TaskSummary = T("Tasks") + " · " + string.Join(" · ", parts);
+        var failed = Count(t => t.Stage == AgentTaskStage.Failed || t is { Stage: AgentTaskStage.Unconfirmed, Ended: not null });
+        EndedSummary = T("{0} finished", EndedTasks.Count) + (failed > 0 ? " · " + T("{0} failed", failed) : "");
         TaskNeedsUser = needs > 0;
-        TaskFailed = Count(t => t.Stage == AgentTaskStage.Failed) > 0;
-        TasksDone = shown.Count > 0 && shown.All(t => t.Stage == AgentTaskStage.Completed);
-        CanClearTasks = Count(t => t.Ended != null) > 1;
-        if (shown.Count == 0) TasksOpen = false;
+        TaskFailed = failed > 0;
+        TasksDone = EndedTasks.Count > 0 && EndedTasks.All(t => t.IsDone);
+        CanClearTasks = EndedTasks.Count > 1;
+        if (EndedTasks.Count == 0) EndedOpen = false;
         if (OpenTask != null && _reported == null && !Tasks.Contains(OpenTask)) OpenTask = null;
         RefreshOpenTask();
         OnPropertyChanged(nameof(HasTasks));
-        OnPropertyChanged(nameof(ShowChatUsage));
         OnPropertyChanged(nameof(ShowTasks));
+        OnPropertyChanged(nameof(ShowTaskSummary));
+        OnPropertyChanged(nameof(ShowEndedTasks));
+    }
+
+    /// <summary>In place, so that the entries that stay are not built again.</summary>
+    private static void Arrange(ObservableCollection<TaskItem> list, List<TaskItem> wanted)
+    {
+        for (var i = list.Count - 1; i >= 0; i--)
+            if (!wanted.Contains(list[i])) list.RemoveAt(i);
+        for (var i = 0; i < wanted.Count; i++)
+        {
+            var at = list.IndexOf(wanted[i]);
+            if (at < 0) list.Insert(i, wanted[i]);
+            else if (at != i) list.Move(at, i);
+        }
     }
 
     private void Fill(TaskItem item, AgentTaskView task, DateTime now)
@@ -141,7 +184,8 @@ public sealed partial class OverlayViewModel
         if (task.Schedule.Length > 0) state = T("Scheduled") + " · " + state;
         if (task.Continues.Count > 0) state += " · " + T("continued");
         var where = task.Project.Length > 0 ? $"{task.AppName} · {task.Project}" : task.AppName;
-        item.State = $"{state} · {where} · {Elapsed((task.Ended ?? now) - task.Since)}";
+        (item.Stage, item.Place) = (state, $" · {Elapsed((task.Ended ?? now) - task.Since)} · {where}");
+        item.State = item.Stage + item.Place;
         item.Tokens = task.Tokens is { } use ? Tokens(use, task.Ended != null).Text : task.Ended == null || task.NeverSent || task.Here ? "" : TaskItem.NoTokens;
         var facts = task.NeverSent ? null : TaskFacts(task.Tokens, task.Here ? T(CountsHere) : task.Ended == null ? T("Nothing is counted yet.") : T("{0} did not tell how many tokens this task used.", task.AppName), task.Ended != null);
         if (facts?.Text != item.Facts?.Text) item.Facts = facts;
@@ -165,6 +209,7 @@ public sealed partial class OverlayViewModel
         item.NeedsUser = task.Stage is AgentTaskStage.NeedsUser or AgentTaskStage.Missed or AgentTaskStage.Quiet or AgentTaskStage.Unconfirmed || task.Ended == null && task.Changes.Any(c => c.State == Delivery.NotSent);
         item.HasFailed = task.Stage == AgentTaskStage.Failed;
         item.IsDone = task.Stage == AgentTaskStage.Completed;
+        item.IsEnded = task.Ended != null;
         item.IsRunning = task.Ended == null && !item.NeedsUser && task.Stage is not (AgentTaskStage.WaitsForTask or AgentTaskStage.Queued);
         // Following is Skyreach's own part, so it can always end.
         item.CanStop = task.Ended == null && (task.CanStop || task.Followed);
@@ -205,7 +250,6 @@ public sealed partial class OverlayViewModel
         RefreshTasks();
         // A long command looks the same as a question. That is no reason to interrupt.
         if (!TaskNeedsUser) return;
-        TasksOpen = true;
         _announceUntil = DateTime.UtcNow + TimeSpan.FromSeconds(20);
         RevealRequested?.Invoke();
     }

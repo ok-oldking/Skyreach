@@ -51,12 +51,24 @@ public static class Snapshots
                     ShowTasks(vm, language == "zh");
                     await Settle();
                     Save(overlay, Path.Combine(folder, $"tasks-{language}.png"));
+                    // Folded, as it is until the user opens it.
+                    vm.EndedOpen = false;
+                    await Settle();
+                    Save(overlay, Path.Combine(folder, $"tasks-folded-{language}.png"));
+                    var usual = overlay.Width;
+                    overlay.Width = overlay.MinWidth;
+                    await Settle();
+                    Save(overlay, Path.Combine(folder, $"tasks-folded-narrow-{language}.png"));
+                    vm.EndedOpen = true;
+                    await Settle();
+                    Save(overlay, Path.Combine(folder, $"tasks-narrow-{language}.png"));
+                    overlay.Width = usual;
                     await ShowScheduledAsync(vm, language == "zh", state => Save(overlay, Path.Combine(folder, $"scheduled-{state}-{language}.png")));
                     await ShowTokensAsync(overlay, vm, language == "zh", state => Save(overlay, Path.Combine(folder, $"tokens{state}-{language}.png")), (tip, app) => Save(tip, Path.Combine(folder, $"ring-tip-{app}-{language}.png")));
                     ShowTasks(vm, language == "zh");
                     await ShowTaskDetailsAsync(overlay, vm, language == "zh", state => Save(overlay, Path.Combine(folder, $"task-{state}-{language}.png")));
                     vm.ShowTaskList([], DateTime.UtcNow);
-                    vm.TasksOpen = false;
+                    vm.EndedOpen = false;
                     await ShowReportsAsync(vm, language == "zh", state => Save(overlay, Path.Combine(folder, $"report-{state}{language}.png")), async () =>
                     {
                         var width = overlay.Width;
@@ -238,11 +250,11 @@ public static class Snapshots
             Sample("2", "codex", "Codex", AgentTaskStage.Working, "每天审查 PR", "Daily pull request review", 4, canStop: true),
             Sample("3", "antigravity", "Antigravity", AgentTaskStage.Completed, "整理昨天的提交", "Sum up yesterday's commits", 9, ended: true),
         ], now);
-        vm.TasksOpen = true;
+        vm.EndedOpen = true;
         await Settle();
         save("list");
         vm.ShowTaskList([], now);
-        vm.TasksOpen = false;
+        vm.EndedOpen = false;
         var (prompt, text, html, expanded) = (vm.Prompt, vm.ReplyText, vm.ReplyHtml, vm.IsExpanded);
         TaskReport Report(string state, string title, string app, string project) => new("", state, title, app, project, "Do it", "OK", "", false) { IsScheduled = true };
         var (review, drink) = chinese ? ("每天审查 PR", "提醒我喝水") : ("Daily pull request review", "Remind me to drink");
@@ -335,14 +347,14 @@ public static class Snapshots
         var now = DateTime.UtcNow;
         AgentTaskView Sample(string id, AgentTaskStage stage, string zh, string en, int minutes, bool ended = false, string note = "", string problem = "", bool canStop = false, bool canRetry = false, params AgentTaskChange[] changes) =>
             new(id, "codex", "Codex", "", "", "website", chinese ? zh : en, stage, note, problem, chinese ? "修复登录页报错" : "Fix the login page", now.AddMinutes(-minutes), ended ? now : null, false, canStop, canRetry, changes);
-        vm.TasksOpen = true;
+        vm.EndedOpen = true;
         vm.ShowTaskList([
             Sample("1", AgentTaskStage.NeedsUser, "整理发布说明", "Write the release notes", 9, note: "Another app may be waiting for your approval in this chat. Check it there."),
             Sample("2", AgentTaskStage.Working, "修复登录页报错", "Fix the login page", 12, changes: new AgentTaskChange(chinese ? "保留旧按钮" : "Keep the old button", Delivery.NotSent)),
             Sample("3", AgentTaskStage.WaitsForTask, "审查修复", "Review the fix", 3, canStop: true),
             Sample("4", AgentTaskStage.Failed, "统计测试数量", "Count the tests", 1, ended: true, problem: "The message was not delivered. stream disconnected before completion", canRetry: true)
         ], now);
-        vm.TasksOpen = true;
+        vm.EndedOpen = true;
     }
 
     /// <summary>What tasks used, in the tips of the rings, and the conversation in the header.</summary>
@@ -356,6 +368,7 @@ public static class Snapshots
             Sample("claude", "Claude Code", AgentTaskStage.Completed, "审查修复", "Review the fix", new(240_000, 2_100_000, 31_000, AtLeast: true)),
             Sample("antigravity", "Antigravity", AgentTaskStage.Completed, "统计测试数量", "Count the tests", null)
         ], now);
+        vm.EndedOpen = true;
         vm.ShowMadeUpFacts(new(new(1_240_000, 8_600_000, 96_000, AtLeast: true), new(261_000, 2_260_000, 34_400, AtLeast: true), new TimeSpan(2, 14, 0), false));
         await Settle();
         save("");

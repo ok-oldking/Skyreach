@@ -25,7 +25,6 @@ public partial class CompanionOverlayTests
         try
         {
             window.Show();
-            vm.TasksOpen = true;
             vm.ShowTaskList([
                 Task_("a", AgentTaskStage.Working) with { Tokens = new(21_000, 160_000, 3_400, AtLeast: true) },
                 Task_("b", AgentTaskStage.Completed, ended: true) with { Tokens = new(240_000, 2_100_000, 31_000, AtLeast: true) },
@@ -33,6 +32,7 @@ public partial class CompanionOverlayTests
                 Task_("d", AgentTaskStage.Working),
                 Task_("e", AgentTaskStage.Failed, ended: true) with { NeverSent = true }
             ], Now);
+            vm.EndedOpen = true;
             // While it runs, every count is only what there is so far.
             Assert.Equal(["184k", "≥2.4M", "–", "", ""], vm.Tasks.Select(t => t.Tokens));
             Assert.Contains("240k new input · 2.1M from cache · 31k output", vm.Tasks[1].Facts!.Note);
@@ -40,10 +40,10 @@ public partial class CompanionOverlayTests
             {
                 window.Width = width;
                 await Drawn();
-                // The entry stays clean. The number is in the tip of its ring.
-                var list = window.FindControl<ScrollViewer>("TaskList")!.GetVisualDescendants().ToList();
+                // The entry stays clean. The number is in the tip of its ring. Active tasks are first.
+                var list = window.FindControl<StackPanel>("Notices")!.GetVisualDescendants().ToList();
                 Assert.DoesNotContain(list.OfType<TextBlock>(), t => t.IsEffectivelyVisible && t.Text is "184k" or "≥2.4M" or "–");
-                Assert.Equal(["184k", "≥2.4M", "–", "–", null], list.OfType<UsageRing>().Select(r => r.Facts?.Items.Single().Value));
+                Assert.Equal(["184k", "–", "≥2.4M", "–", null], list.OfType<UsageRing>().Select(r => r.Facts?.Items.Single().Value));
             }
             // The details have no other place for the number, and say nothing about an unknown one.
             Assert.EndsWith(" · 184k", vm.Tasks[0].FullState);
@@ -90,7 +90,6 @@ public partial class CompanionOverlayTests
             vm.IsExpanded = true;
             Assert.True(vm.ShowChatUsage);
             Assert.Equal("Codex", vm.ChatUsage?.Name);
-            vm.TasksOpen = true;
             vm.ShowTaskList([Task_("a", AgentTaskStage.Working), Task_("b", AgentTaskStage.Working), Task_("c", AgentTaskStage.Working, app: "antigravity"), Task_("d", AgentTaskStage.Working, app: "other")], Now);
             // The ring in the header stays, for the whole conversation.
             Assert.True(vm.ShowChatUsage);
@@ -109,9 +108,9 @@ public partial class CompanionOverlayTests
             {
                 window.Width = width;
                 for (var i = 0; i < 4; i++, await Task.Delay(20)) Dispatcher.UIThread.RunJobs();
-                var rings = window.FindControl<ScrollViewer>("TaskList")!.GetVisualDescendants().OfType<Button>().Where(b => b.Classes.Contains("usage") && b.IsEffectivelyVisible).ToList();
+                var rings = window.FindControl<StackPanel>("Notices")!.GetVisualDescendants().OfType<Button>().Where(b => b.Classes.Contains("usage") && b.IsEffectivelyVisible).ToList();
                 Assert.Equal(3, rings.Count);
-                var buttons = window.FindControl<ScrollViewer>("TaskList")!.GetVisualDescendants().OfType<Button>().Where(b => b.Classes.Contains("task")).ToList();
+                var buttons = window.FindControl<StackPanel>("Notices")!.GetVisualDescendants().OfType<Button>().Where(b => b.Classes.Contains("task")).ToList();
                 for (var i = 0; i < rings.Count; i++) RingIsLeftOfTheArrow(rings[i], buttons[i], window);
                 // Only the ring. The words are for screen readers and in the tip.
                 Assert.All(rings, r => Assert.Empty(r.GetVisualDescendants().OfType<TextBlock>()));
@@ -127,8 +126,6 @@ public partial class CompanionOverlayTests
             vm.UsageMaxHeight = 120;
             for (var i = 0; i < 4; i++, await Task.Delay(20)) Dispatcher.UIThread.RunJobs();
             Assert.True(window.FindControl<ScrollViewer>("UsagePanel")!.Offset.Y > 0);
-            // The list is closed, so the ring of the chat's agent takes over in the header.
-            vm.TasksOpen = false;
             Dispatcher.UIThread.RunJobs();
             Assert.True(window.FindControl<UsageRing>("ChatUsageRing")!.IsEffectivelyVisible);
         }

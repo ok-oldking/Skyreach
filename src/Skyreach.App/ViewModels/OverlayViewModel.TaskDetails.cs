@@ -38,14 +38,20 @@ public sealed partial class OverlayViewModel
     /// <summary>Tests and snapshots replace it.</summary>
     internal Func<string, AgentTaskContent?>? ReadTask { get; set; }
 
+    /// <summary>Leaves the room to the text. The button below still opens the finished tasks, to go to another one. Active work stays where it is.</summary>
+    private void FoldEnded()
+    {
+        if (OpenTask == null) _endedWasOpen = EndedOpen;
+        EndedOpen = false;
+    }
+
     [RelayCommand]
     private void ShowTask(TaskItem task)
     {
         ClosePanels();
         _reported = null;
+        FoldEnded();
         OpenTask = task;
-        // Leaves the room to the text. The button below still opens the list, to go to another task.
-        TasksOpen = false;
         RefreshOpenTask(opened: true);
     }
 
@@ -65,8 +71,8 @@ public sealed partial class OverlayViewModel
         if (item.Tokens.Length == 0 && _log.TokensOf(report.Id) is { } use) item.Tokens = Tokens(use, ended: true).Text;
         ClosePanels();
         _reported = new(report.Request, report.Cut ? report.Result + "\n\n…" : report.Result, true, report.IsDone && report.Result.Length > 0);
+        FoldEnded();
         OpenTask = item;
-        TasksOpen = false;
         RefreshOpenTask(opened: true);
     }
 
@@ -79,8 +85,7 @@ public sealed partial class OverlayViewModel
     [RelayCommand]
     private void CloseTask()
     {
-        // Back to where it was opened: the list, or the report in the conversation.
-        TasksOpen = _reported == null && HasTasks;
+        EndedOpen = _endedWasOpen && EndedTasks.Count > 0;
         OpenTask = null;
         _reported = null;
     }

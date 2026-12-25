@@ -106,6 +106,7 @@ public static class ChineseCatalog
         ["Could not stop this task. Stop it in its app."] = "无法停止此任务，请在对应的应用中停止。",
         ["The task still could not be delivered. Its line shows why."] = "任务仍未送达，原因见任务列表。",
         ["Work that other chats do for you"] = "其他对话正在为你做的事",
+        ["Show or hide what is finished"] = "展开或收起已结束的任务",
         ["Clear finished"] = "清除已结束",
         ["Retry"] = "重试",
         ["It never arrived, so it can be sent again"] = "它没有送达，可以重新发送",

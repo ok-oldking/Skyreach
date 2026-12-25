@@ -38,6 +38,59 @@
     <SolidColorBrush x:Key="MenuFlyoutSubItemChevronForegroundPointerOver" Color="#F2F5FF" />
     <SolidColorBrush x:Key="MenuFlyoutSubItemChevronForegroundSubMenuOpened" Color="#4CC9F0" />
     <CornerRadius x:Key="OverlayCornerRadius">12</CornerRadius>
+    <!-- A task, in the active ones and in the finished ones. -->
+    <DataTemplate x:Key="TaskEntry" x:DataType="vm:TaskItem">
+      <Border Classes="task" Classes.running="{Binding IsRunning}" Classes.ended="{Binding IsEnded}" Classes.needsUser="{Binding NeedsUser}">
+        <Grid ColumnSpacing="8" RowDefinitions="Auto,Auto">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto" />
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="Auto" />
+          </Grid.ColumnDefinitions>
+          <Ellipse Classes="task" Classes.running="{Binding IsRunning}" Classes.needsUser="{Binding NeedsUser}"
+                   Classes.done="{Binding IsDone}" Classes.failed="{Binding HasFailed}" />
+            <Panel Grid.Column="1" VerticalAlignment="Center">
+              <Button Classes="task" ToolTip.Tip="{l:Tr 'Show details'}" AutomationProperties.Name="{Binding Summary}"
+                      Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).ShowTaskCommand}" CommandParameter="{Binding}">
+                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                  <StackPanel Spacing="1">
+                    <TextBlock Classes="taskTitle" Text="{Binding Summary}" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
+                    <Grid ColumnDefinitions="Auto,*">
+                      <PathIcon Data="{StaticResource IconClock}" Width="11" Height="11" Margin="0,3,4,0" VerticalAlignment="Top" Foreground="{StaticResource MutedTextBrush}"
+                                IsVisible="{Binding IsScheduled}" />
+                      <TextBlock Grid.Column="1" Classes="caption taskState" Classes.running="{Binding IsRunning}" Classes.ended="{Binding IsEnded}" ToolTip.Tip="{Binding State}">
+                        <Run Text="{Binding Stage}" Classes="stage" Classes.running="{Binding IsRunning}" Classes.needsUser="{Binding NeedsUser}" Classes.failed="{Binding HasFailed}" /><Run Text="{Binding Place}" />
+                      </TextBlock>
+                    </Grid>
+                  </StackPanel>
+                  <!-- Room for the ring, which lies over it. -->
+                  <Border Grid.Column="1" Width="30" Height="30" IsVisible="{Binding Usage, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                  <PathIcon Grid.Column="2" Data="{StaticResource IconChevronDown}" Width="10" Height="10" RenderTransform="rotate(-90deg)" VerticalAlignment="Center" />
+                </Grid>
+              </Button>
+              <!-- The account of its agent, left of the arrow. A button of its own, so it is not inside the other. -->
+              <c:UsageRing Agent="{Binding Usage}" Facts="{Binding Facts}" HorizontalAlignment="Right" Margin="0,0,18,0"
+                           Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).ToggleUsageCommand}" />
+            </Panel>
+            <SelectableTextBlock Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Text="{Binding Detail}" FontSize="12" TextWrapping="Wrap" MaxLines="5" Margin="0,4,8,0"
+                                 Foreground="{StaticResource WarningBrush}" IsVisible="{Binding Detail, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+          <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" HorizontalAlignment="Right" VerticalAlignment="Center">
+            <Button Classes="chip" Content="{l:Tr 'Run'}" IsVisible="{Binding CanRun}"
+                    Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).RunLateTaskCommand}" CommandParameter="{Binding}" />
+            <Button Classes="chip" Content="{l:Tr 'Skip'}" IsVisible="{Binding CanRun}"
+                    Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).SkipLateTaskCommand}" CommandParameter="{Binding}" />
+            <Button Classes="chip" Content="{l:Tr 'Retry'}" IsVisible="{Binding CanRetry}" ToolTip.Tip="{l:Tr 'It never arrived, so it can be sent again'}"
+                    Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).RetryTaskCommand}" CommandParameter="{Binding}" />
+            <Button Classes="chip" Content="{Binding StopLabel}" IsVisible="{Binding CanStop}"
+                    Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).StopTaskCommand}" CommandParameter="{Binding}" />
+            <Button Classes="icon" IsVisible="{Binding CanDismiss}" ToolTip.Tip="{l:Tr 'Remove from the list'}" AutomationProperties.Name="{l:Tr 'Remove from the list'}"
+                    Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).DismissTaskCommand}" CommandParameter="{Binding}">
+              <PathIcon Data="{StaticResource IconClose}" Width="10" Height="10" />
+            </Button>
+          </StackPanel>
+        </Grid>
+      </Border>
+    </DataTemplate>
   </Window.Resources>
 
   <Window.Styles>
@@ -213,8 +266,69 @@
     <Style Selector="Border.task">
       <Setter Property="Background" Value="#14FFFFFF" />
       <Setter Property="CornerRadius" Value="8" />
-      <Setter Property="Padding" Value="10,6,6,6" />
+      <Setter Property="Padding" Value="10,7,6,7" />
       <Setter Property="Margin" Value="0,2,8,2" />
+    </Style>
+    <!-- What runs stands out, and what is over steps back. -->
+    <Style Selector="Border.task.running">
+      <Setter Property="Background" Value="#1F4CC9F0" />
+    </Style>
+    <Style Selector="Border.task.ended">
+      <Setter Property="Background" Value="#0AFFFFFF" />
+      <Setter Property="Padding" Value="10,3,6,3" />
+    </Style>
+    <Style Selector="TextBlock.taskTitle">
+      <Setter Property="FontSize" Value="13" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="TextWrapping" Value="Wrap" />
+      <Setter Property="MaxLines" Value="2" />
+      <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+    </Style>
+    <Style Selector="Border.task.ended TextBlock.taskTitle">
+      <Setter Property="FontWeight" Value="Normal" />
+      <Setter Property="MaxLines" Value="1" />
+    </Style>
+    <!-- One line, with the time before the place, which may be cut. What waits or needs the user can say more. -->
+    <Style Selector="TextBlock.taskState">
+      <Setter Property="TextWrapping" Value="Wrap" />
+      <Setter Property="MaxLines" Value="2" />
+      <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+    </Style>
+    <Style Selector="TextBlock.taskState.running, TextBlock.taskState.ended">
+      <Setter Property="TextWrapping" Value="NoWrap" />
+      <Setter Property="MaxLines" Value="1" />
+    </Style>
+    <Style Selector="Run.stage.running">
+      <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
+    </Style>
+    <Style Selector="Run.stage.failed">
+      <Setter Property="Foreground" Value="{StaticResource DangerBrush}" />
+    </Style>
+    <Style Selector="Run.stage.needsUser">
+      <Setter Property="Foreground" Value="{StaticResource WarningBrush}" />
+    </Style>
+    <Style Selector="ToggleButton.fold">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Padding" Value="6,4" />
+      <Setter Property="MinHeight" Value="26" />
+      <Setter Property="CornerRadius" Value="8" />
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="Foreground" Value="{StaticResource MutedTextBrush}" />
+    </Style>
+    <Style Selector="ToggleButton.fold:checked /template/ ContentPresenter, ToggleButton.fold:pressed /template/ ContentPresenter">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Foreground" Value="{StaticResource MutedTextBrush}" />
+    </Style>
+    <Style Selector="ToggleButton.fold:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{StaticResource SurfaceHoverBrush}" />
+      <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
+    </Style>
+    <Style Selector="ToggleButton.fold PathIcon">
+      <Setter Property="RenderTransform" Value="rotate(-90deg)" />
+    </Style>
+    <Style Selector="ToggleButton.fold:checked PathIcon">
+      <Setter Property="RenderTransform" Value="none" />
     </Style>
     <Style Selector="Border.task.needsUser">
       <Setter Property="Background" Value="#1FF0A04B" />
@@ -679,91 +793,41 @@
 
         <!-- Reading progress and status. -->
         <StackPanel x:Name="Notices" Grid.Row="2" Spacing="4">
-          <!-- What other chats do for the user. It stays here until it is done. -->
-          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6" IsVisible="{Binding ShowTasks}">
-            <ToggleButton x:Name="TasksButton" Classes="chip" IsChecked="{Binding TasksOpen}" HorizontalAlignment="Left"
-                          ToolTip.Tip="{l:Tr 'Work that other chats do for you'}">
+          <!-- What other chats do for the user. It stays here until it is done, and there is no way to fold it. -->
+          <StackPanel IsVisible="{Binding ShowTasks}" Spacing="2" Margin="0,6,0,0">
+            <TextBlock x:Name="TaskCounts" Classes="caption" Text="{Binding TaskSummary}" Margin="2,0,8,0" IsVisible="{Binding ShowTaskSummary}" ToolTip.Tip="{l:Tr 'Work that other chats do for you'}" />
+            <!-- As high as its entries. It only scrolls when the screen has no room for them. -->
+            <ScrollViewer x:Name="ActiveTaskList" MaxHeight="{Binding ActiveTasksMaxHeight}" HorizontalScrollBarVisibility="Disabled">
+              <ItemsControl x:Name="ActiveTaskItems" ItemsSource="{Binding ActiveTasks}" ItemTemplate="{StaticResource TaskEntry}" />
+            </ScrollViewer>
+          </StackPanel>
+          <!-- What is over takes one line until the user opens it. -->
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6" Margin="0,0,8,0" IsVisible="{Binding ShowEndedTasks}">
+            <ToggleButton x:Name="EndedTasksButton" Classes="fold" IsChecked="{Binding EndedOpen}" HorizontalAlignment="Left" ToolTip.Tip="{l:Tr 'Show or hide what is finished'}">
               <StackPanel Orientation="Horizontal" Spacing="6">
-                <Ellipse Width="8" Height="8" Fill="{StaticResource WarningBrush}" VerticalAlignment="Center" IsVisible="{Binding TaskNeedsUser}" />
-                <Ellipse Width="8" Height="8" Fill="{StaticResource DangerBrush}" VerticalAlignment="Center" IsVisible="{Binding TaskFailed}" />
-                <Ellipse Width="8" Height="8" Fill="{StaticResource SuccessBrush}" VerticalAlignment="Center" IsVisible="{Binding TasksDone}" />
-                <TextBlock Text="{Binding TaskSummary}" VerticalAlignment="Center" />
                 <PathIcon Data="{StaticResource IconChevronDown}" Width="9" Height="9" />
+                <TextBlock Text="{Binding EndedSummary}" VerticalAlignment="Center" />
+                <Ellipse Width="7" Height="7" Fill="{StaticResource DangerBrush}" VerticalAlignment="Center" IsVisible="{Binding TaskFailed}" />
+                <Ellipse Width="7" Height="7" Fill="{StaticResource SuccessBrush}" VerticalAlignment="Center" IsVisible="{Binding TasksDone}" />
               </StackPanel>
             </ToggleButton>
             <Button Grid.Column="1" Classes="chip" Content="{l:Tr 'Clear finished'}" Command="{Binding ClearTasksCommand}">
               <Button.IsVisible>
                 <MultiBinding Converter="{x:Static BoolConverters.And}">
-                  <Binding Path="TasksOpen" />
+                  <Binding Path="EndedOpen" />
                   <Binding Path="CanClearTasks" />
                 </MultiBinding>
               </Button.IsVisible>
             </Button>
           </Grid>
-          <ScrollViewer x:Name="TaskList" MaxHeight="{x:Static vm:OverlayViewModel.TaskListHeight}" HorizontalScrollBarVisibility="Disabled">
+          <ScrollViewer x:Name="EndedTaskList" Margin="0,0,0,4" MaxHeight="{Binding EndedTasksMaxHeight}" HorizontalScrollBarVisibility="Disabled">
             <ScrollViewer.IsVisible>
               <MultiBinding Converter="{x:Static BoolConverters.And}">
-                <Binding Path="TasksOpen" />
-                <Binding Path="ShowTasks" />
+                <Binding Path="EndedOpen" />
+                <Binding Path="ShowEndedTasks" />
               </MultiBinding>
             </ScrollViewer.IsVisible>
-            <ItemsControl ItemsSource="{Binding Tasks}">
-              <ItemsControl.ItemTemplate>
-                <DataTemplate x:DataType="vm:TaskItem">
-                  <Border Classes="task" Classes.needsUser="{Binding NeedsUser}">
-                    <Grid ColumnSpacing="8">
-                      <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="*" />
-                        <!-- As wide as the usual buttons, so that the rings and arrows are below each other. -->
-                        <ColumnDefinition Width="Auto" MinWidth="46" />
-                      </Grid.ColumnDefinitions>
-                      <Ellipse Classes="task" Classes.running="{Binding IsRunning}" Classes.needsUser="{Binding NeedsUser}"
-                               Classes.done="{Binding IsDone}" Classes.failed="{Binding HasFailed}" />
-                      <StackPanel Grid.Column="1" Spacing="1">
-                        <Panel>
-                          <Button Classes="task" ToolTip.Tip="{l:Tr 'Show details'}" AutomationProperties.Name="{Binding Summary}"
-                                  Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).ShowTaskCommand}" CommandParameter="{Binding}">
-                            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
-                              <StackPanel Spacing="1">
-                                <TextBlock Text="{Binding Summary}" FontWeight="SemiBold" FontSize="13" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
-                                <Grid ColumnDefinitions="Auto,*">
-                                  <PathIcon Data="{StaticResource IconClock}" Width="11" Height="11" Margin="0,3,4,0" VerticalAlignment="Top" Foreground="{StaticResource MutedTextBrush}"
-                                            IsVisible="{Binding IsScheduled}" />
-                                  <TextBlock Grid.Column="1" Classes="caption" Text="{Binding State}" TextWrapping="Wrap" />
-                                </Grid>
-                              </StackPanel>
-                              <!-- Room for the ring, which lies over it. -->
-                              <Border Grid.Column="1" Width="30" Height="30" IsVisible="{Binding Usage, Converter={x:Static ObjectConverters.IsNotNull}}" />
-                              <PathIcon Grid.Column="2" Data="{StaticResource IconChevronDown}" Width="10" Height="10" RenderTransform="rotate(-90deg)" VerticalAlignment="Center" />
-                            </Grid>
-                          </Button>
-                          <!-- The account of its agent, left of the arrow. A button of its own, so it is not inside the other. -->
-                          <c:UsageRing Agent="{Binding Usage}" Facts="{Binding Facts}" HorizontalAlignment="Right" Margin="0,0,18,0"
-                                       Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).ToggleUsageCommand}" />
-                        </Panel>
-                        <SelectableTextBlock Text="{Binding Detail}" FontSize="12" TextWrapping="Wrap" MaxLines="5" Foreground="{StaticResource WarningBrush}"
-                                             IsVisible="{Binding Detail, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-                      </StackPanel>
-                      <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" HorizontalAlignment="Right" VerticalAlignment="Top">
-                        <Button Classes="chip" Content="{l:Tr 'Run'}" IsVisible="{Binding CanRun}"
-                                Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).RunLateTaskCommand}" CommandParameter="{Binding}" />
-                        <Button Classes="chip" Content="{l:Tr 'Skip'}" IsVisible="{Binding CanRun}"
-                                Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).SkipLateTaskCommand}" CommandParameter="{Binding}" />
-                        <Button Classes="chip" Content="{l:Tr 'Retry'}" IsVisible="{Binding CanRetry}" ToolTip.Tip="{l:Tr 'It never arrived, so it can be sent again'}"
-                                Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).RetryTaskCommand}" CommandParameter="{Binding}" />
-                        <Button Classes="chip" Content="{Binding StopLabel}" IsVisible="{Binding CanStop}"
-                                Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).StopTaskCommand}" CommandParameter="{Binding}" />
-                        <Button Classes="icon" IsVisible="{Binding CanDismiss}" ToolTip.Tip="{l:Tr 'Remove from the list'}" AutomationProperties.Name="{l:Tr 'Remove from the list'}"
-                                Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).DismissTaskCommand}" CommandParameter="{Binding}">
-                          <PathIcon Data="{StaticResource IconClose}" Width="10" Height="10" />
-                        </Button>
-                      </StackPanel>
-                    </Grid>
-                  </Border>
-                </DataTemplate>
-              </ItemsControl.ItemTemplate>
-            </ItemsControl>
+            <ItemsControl x:Name="EndedTaskItems" ItemsSource="{Binding EndedTasks}" ItemTemplate="{StaticResource TaskEntry}" />
           </ScrollViewer>
           <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6" IsVisible="{Binding Watching}">
             <Ellipse Width="8" Height="8" Fill="{StaticResource SuccessBrush}" VerticalAlignment="Center" />

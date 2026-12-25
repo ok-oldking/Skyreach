@@ -378,10 +378,10 @@ chat that fits decides, and a new chat uses the app that the project used last.
    talking and no reply is in progress. A card in the conversation says whether the task finished, failed or was stopped, with its title, app and
    project, and why it failed. Click the card to open the whole result.
 
-**The task list.** While there are tasks, the overlay shows a line such as “Tasks · 1 running”. Click it for one entry per task, with a short
+**The task list.** Every task that runs, waits or needs you has its entry above the text box of the opened overlay, and nothing folds it away. Those that need you come first, then the running ones. An entry has a short
 summary in your language, its state, the app, the project and the time. An entry only offers what the app allows: stop the task, or try again after a message that was certainly not delivered. It also says when a task needs you or when a correction has
 not taken effect. An amber dot on the pet means that a task needs you.
-The dot on the line itself is green when every task has finished and red when one has failed.
+Finished, failed and stopped tasks take one line below, such as “3 finished · 1 failed”. Click it to open or fold them. Its dot is red when one has failed and green otherwise.
 
 Point at the ring on an entry to see how many tokens the task used, with its new input, input from the cache and output. The card of a finished task in the conversation has the same ring. Every model call counts,
 so most of a large number is usually the same context read from the cache again. Only this task counts, not what its chat did before. “≥” means that some of the work is missing from the count, such as a Codex or

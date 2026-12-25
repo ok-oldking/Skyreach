@@ -9,6 +9,8 @@ release needs a `## vX.Y.Z` heading here before it is tagged.
   such as how late a run may still start, tells you everything it saved, and asks whether to change anything. When a run was missed because Skyreach was closed or the PC slept, it is made up for once, you are asked, or it is skipped, as fits the task.
   Each run is a normal task with its card, details and Stop button, marked as scheduled. **Settings → Other chats → Scheduled tasks** has the past runs and lets you run, pause, edit and delete. What a task should do is in a Markdown file of its own.
   Nothing runs while Skyreach is closed.
+- Tasks that run, wait or need you now always have their entry in the opened overlay, and can no longer be folded away. Only finished and failed ones fold, into one line of their own. The entries are easier to scan:
+  the state comes first and in color, what needs you is on top, and finished work is quieter.
 - What Skyreach's own chat should always know about you is now in one file, `AGENTS.md` in Skyreach's settings folder. Codex, Claude Code and Antigravity share it. Edit it under **Settings → Memory** or in any editor.
   Your prompt and learned preferences move there by themselves, and a copy of the old values is kept.
 - Skyreach now learns from what you say, also when you speak. The chat notes lasting wishes, projects and names, and at the first start of a day the agent looks through your new messages once. Notes are saved without asking you.

@@ -304,7 +304,6 @@ public sealed partial class OverlayViewModel : ObservableObject
         _ = Task.Run(PastedContent.DeleteOld);
         // What was left open when Skyreach closed is the first thing to know.
         RefreshTasks();
-        TasksOpen = HasTasks;
         _desktopTimer.Start();
         if (_host.UsesLocalVoice) _host.Voice.Preload();
         _host.PreloadSpeech();

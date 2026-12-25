@@ -100,7 +100,7 @@ public partial class OverlayWindow : Window
         {
             if (e.PropertyName is nameof(OverlayViewModel.ModelState) or nameof(OverlayViewModel.ModelLoadError)) BuildModelMenu();
             else if (e.PropertyName == nameof(OverlayViewModel.ComposerHint)) UpdateKeycaps();
-            else if (e.PropertyName is nameof(OverlayViewModel.TasksOpen) or nameof(OverlayViewModel.HasTasks) or nameof(OverlayViewModel.HasOpenTask) or nameof(OverlayViewModel.CompanionOpen) or nameof(OverlayViewModel.UsageOpen) && vm.IsExpanded) FitConversation();
+            else if (e.PropertyName is nameof(OverlayViewModel.EndedOpen) or nameof(OverlayViewModel.HasTasks) or nameof(OverlayViewModel.ShowTasks) or nameof(OverlayViewModel.ShowEndedTasks) or nameof(OverlayViewModel.HasOpenTask) or nameof(OverlayViewModel.CompanionOpen) or nameof(OverlayViewModel.UsageOpen) && vm.IsExpanded) FitConversation();
             else if (e.PropertyName == nameof(OverlayViewModel.IsReplyPending) && vm.IsReplyPending) Transcript.ClearSelection();
             else if (e.PropertyName == nameof(OverlayViewModel.ReplyText)) ScrollReplyToEnd();
             else if (e.PropertyName == nameof(OverlayViewModel.Caption))
@@ -128,6 +128,18 @@ public partial class OverlayWindow : Window
             await PasteAsync(Clipboard);
         };
         AddHandler(Controls.SentMessage.AttachmentClickedEvent, (_, e) => vm.ShowAttachment(e.Attachment));
+        ActiveTaskItems.SizeChanged += (_, e) =>
+        {
+            if (!e.HeightChanged) return;
+            vm.ActiveTasksHeight = e.NewSize.Height;
+            if (vm.IsExpanded) FitConversation();
+        };
+        EndedTaskItems.SizeChanged += (_, e) =>
+        {
+            if (!e.HeightChanged) return;
+            vm.EndedTasksHeight = e.NewSize.Height;
+            if (vm.IsExpanded) FitConversation();
+        };
         Composer.SizeChanged += (_, e) => { if (e.HeightChanged && vm.IsExpanded) FitConversation(); };
         // The window is not resizable by the system (that would stop it sizing to its content),
         // so the grips resize it themselves: the right edge sets the width, the top edge the
@@ -357,9 +369,15 @@ public partial class OverlayWindow : Window
 
     private void FitConversation()
     {
-        // The panel with the limits scrolls when the task list and the conversation need the room.
+        // Active tasks come first: all of them are in view as long as the least of everything else fits as well.
+        _vm.UsageMaxHeight = LeastUsageHeight;
+        _vm.EndedTasksMaxHeight = LeastEndedHeight;
+        _vm.ActiveTasksMaxHeight = Math.Max(LeastTasksHeight, FullViewRoom() + _vm.ActiveTasksRoom - LeastReplyHeight);
+        // The finished ones get what the conversation can spare.
+        _vm.EndedTasksMaxHeight = Math.Clamp(LeastEndedHeight + FullViewRoom() - MinReplyHeight, LeastEndedHeight, OverlayViewModel.EndedTasksLimit);
+        // The panel with the limits scrolls when the tasks and the conversation need the room.
         _vm.UsageMaxHeight = OverlayViewModel.UsageHeight;
-        if (_vm.UsageOpen) _vm.UsageMaxHeight = Math.Clamp(OverlayViewModel.UsageHeight + FullViewRoom() - MinReplyHeight, 220, OverlayViewModel.UsageHeight);
+        if (_vm.UsageOpen) _vm.UsageMaxHeight = Math.Clamp(OverlayViewModel.UsageHeight + FullViewRoom() - MinReplyHeight, LeastUsageHeight, OverlayViewModel.UsageHeight);
         _vm.ReplyMaxHeight = FullReplyMaxHeight();
         // A height chosen with the top edge, else fit the conversation. A task gets the room that its text needs.
         var chosen = _vm.HasOpenTask ? 0 : _host?.Settings.ExpandedReplyHeight ?? 0;
@@ -367,9 +385,11 @@ public partial class OverlayWindow : Window
     }
 
     /// <summary>The full view may grow up to the top of the screen.</summary>
-    private double FullReplyMaxHeight() => Math.Max(MinReplyHeight, FullViewRoom());
+    private double FullReplyMaxHeight() => Math.Max(_vm.ActiveTasks.Count > 0 ? LeastReplyHeight : MinReplyHeight, FullViewRoom());
 
-    private const double MinReplyHeight = 200;
+    private const double MinReplyHeight = 200, LeastUsageHeight = 220, LeastTasksHeight = 180, LeastEndedHeight = 84;
+    /// <summary>What stays of the conversation when the active tasks need the room.</summary>
+    private const double LeastReplyHeight = 120;
 
     /// <summary>What the screen leaves for the conversation. Can be too little, or less than nothing.</summary>
     private double FullViewRoom()
