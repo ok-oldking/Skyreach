@@ -825,15 +825,15 @@ public partial class OverlayWindow : Window
     private int HeightFrom(bool top, Avalonia.Platform.Screen screen) => top ? screen.WorkingArea.Bottom - _home.Y : _home.Y + PetOnlySize.Height - screen.WorkingArea.Y;
 
     /// <summary>
-    /// The views open towards the middle of the screen, and up unless that has too little room for a conversation. Only call it while no view is
-    /// open: the pet stays where it is, but an open panel would jump to its other side.
+    /// The views open to the right of the pet until its middle is past three quarters of the screen, and up unless that has too little room for a
+    /// conversation. Only call it while no view is open: the pet stays where it is, but an open panel would jump to its other side.
     /// </summary>
     private void ChooseSides()
     {
         if (KeepPosition || !_placed || ScreenAt(PetHome().Center) is not { } screen) return;
         var (up, down) = (HeightFrom(false, screen), HeightFrom(true, screen));
         var usual = (ViewChrome + 320 + Math.Min(_vm.ListRoom, 300)) * DesktopScaling;
-        ShowSide(PetHome().Center.X > screen.Bounds.Center.X, top: up < usual && down > up);
+        ShowSide(PetHome().Center.X > screen.Bounds.X + screen.Bounds.Width * 3 / 4, top: up < usual && down > up);
     }
 
     /// <summary>The screen at a point, or the closest one.</summary>

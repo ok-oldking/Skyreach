@@ -4,6 +4,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Skyreach.App.Services;
@@ -78,10 +79,23 @@ public partial class CompanionOverlayTests
         public async Task Drag(Control grip, Point on, params (int X, int Y)[] to)
         {
             // A click goes to what was drawn last, and the pet has another place in the window with another view.
-            await Until(() => window.InputHitTest(grip.TranslatePoint(on, window)!.Value) is Visual hit && (hit == grip || grip.IsVisualAncestorOf(hit)));
-            var start = grip.PointToScreen(on);
-            Cursor = (start.X, start.Y);
-            window.MouseDown(grip.TranslatePoint(on, window)!.Value, MouseButton.Left);
+            bool OnGrip(object? hit) => hit is Visual visual && (visual == grip || grip.IsVisualAncestorOf(visual));
+            // Even then a press can still go to the picture before that one, so make sure that it arrived.
+            var arrived = false;
+            void Pressed(object? sender, PointerPressedEventArgs e) => arrived = OnGrip(e.Source);
+            window.AddHandler(InputElement.PointerPressedEvent, Pressed, RoutingStrategies.Tunnel);
+            for (var i = 0; i < 10 && !arrived; i++)
+            {
+                await Until(() => OnGrip(window.InputHitTest(grip.TranslatePoint(on, window)!.Value)));
+                var start = grip.PointToScreen(on);
+                Cursor = (start.X, start.Y);
+                window.MouseDown(grip.TranslatePoint(on, window)!.Value, MouseButton.Left);
+                if (arrived) break;
+                window.MouseUp(grip.TranslatePoint(on, window)!.Value, MouseButton.Left);
+                await Drawn();
+            }
+            window.RemoveHandler(InputElement.PointerPressedEvent, Pressed);
+            Assert.True(arrived);
             foreach (var step in to)
             {
                 Cursor = step;
@@ -94,7 +108,7 @@ public partial class CompanionOverlayTests
         }
     }
 
-    /// <param name="right">The pet is on the right half of the screen.</param>
+    /// <param name="right">The pet is in the rightmost quarter of the screen.</param>
     /// <param name="top">It is near the top.</param>
     private Task OnStage(Func<Stage, Task> test, bool right = false, List<int>? geometry = null, bool top = false, bool wasOnRight = false)
     {
@@ -113,7 +127,7 @@ public partial class CompanionOverlayTests
                 vm.IsConnected = true;
                 await Drawn();
                 await stage.Leave();
-                if (geometry == null && (right || top)) await stage.Put(stage.Screen.Width * (right ? 3 : 1) / 4, top ? 80 : stage.Screen.Height - 100);
+                if (geometry == null && (right || top)) await stage.Put(stage.Screen.Width * (right ? 7 : 2) / 8, top ? 80 : stage.Screen.Height - 100);
                 await test(stage);
             }
             finally { vm.ComposerText = ""; window.Close(); }
@@ -206,7 +220,7 @@ public partial class CompanionOverlayTests
             Assert.True(s.Vm.IsExpanded);
             s.IsOnScreen();
             Assert.Equal(home, s.PetAt);
-            Assert.Equal(home.X + 46 > screen.Width / 2, s.Panel.PointToScreen(default).X < home.X);
+            Assert.Equal(home.X + 46 > screen.Width * 3 / 4, s.Panel.PointToScreen(default).X < home.X);
             await s.Leave();
             Assert.Equal(home, s.PetAt);
         }
@@ -217,6 +231,9 @@ public partial class CompanionOverlayTests
     {
         s.Vm.ComposerText = "Draft"; // Keeps the full view open.
         s.Window.ShowFull();
+        await Drawn();
+        // Narrow, so that the pet at its left gets into the rightmost quarter of the screen.
+        s.Window.Width = s.Window.MinWidth;
         await Drawn();
         var header = s.Window.FindControl<Grid>("Header")!;
         await s.Drag(header, new Point(1, 1), (s.Screen.Width - 200, 100), (s.Screen.Right + 500, -500));
@@ -230,7 +247,32 @@ public partial class CompanionOverlayTests
         // Now with the pet where the drag left it.
         await s.Point((pet.X + 40, pet.Y + 50));
         Assert.Equal(pet, s.PetAt);
-        Assert.Equal(pet.X + 46 > s.Screen.Width / 2, s.Panel.PointToScreen(default).X < pet.X);
+        Assert.True(pet.X + 46 > s.Screen.Width * 3 / 4);
+        Assert.True(s.Panel.PointToScreen(default).X < pet.X);
+    });
+
+    [Fact]
+    public Task TheViewsOpenToTheRightUntilThePetIsPastThreeQuartersOfTheScreen() => OnStage(async s =>
+    {
+        var limit = s.Screen.Width * 3 / 4;
+        foreach (var (middle, right) in new[] { (s.Screen.Width / 2 + 60, false), (limit - 3, false), (limit, false), (limit + 3, true), (limit - 3, false) })
+        {
+            await s.Put(middle, s.Screen.Height - 100);
+            var pet = s.PetAt;
+            Assert.Equal(middle, pet.X + 46);
+            await s.Point((pet.X + 40, pet.Y + 50));
+            Assert.True(s.Vm.IsSmallView);
+            Assert.Equal(right, s.Panel.PointToScreen(default).X < pet.X);
+            s.Window.ShowFull();
+            await Drawn();
+            Assert.True(s.Vm.IsExpanded);
+            Assert.Equal(right, s.Panel.PointToScreen(default).X < pet.X);
+            // The narrowest view still fits on this screen, so the pet did not have to make room.
+            Assert.Equal(pet, s.PetAt);
+            s.IsOnScreen();
+            await s.Leave();
+            Assert.Equal(pet, s.PetAt);
+        }
     });
 
     [Fact]

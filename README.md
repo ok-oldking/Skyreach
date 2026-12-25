@@ -42,9 +42,9 @@ send the new message in the same chat. The partial reply stays in the overlay. T
 ### Place the overlay
 
 Drag the pet, or an empty place of the opened overlay, to move it. All of it stays on the screen, and the pet can be anywhere on it, also in a
-corner. The pet stays where you put it, and the views open where there is room: to the left of a pet on the right half of the screen and to
-the right of one on the left half, upwards, or downwards near the top of the screen. An open view keeps its side until it closes. Only on a
-very small screen, where a view fits on no side, the pet makes room while the view is open and goes back afterwards.
+corner. The pet stays where you put it, and the views open beside it: to the left of a pet in the rightmost quarter of the screen and to the
+right of one anywhere else, upwards, or downwards near the top of the screen. An open view keeps its side until it closes. Where a view does
+not fit beside the pet, such as on a small screen, the pet makes room while the view is open and goes back afterwards.
 
 Click the tray icon, or choose **Show Skyreach** in its menu, to open the full view on top of all windows, also when the overlay was
 minimized. It stays for ten seconds or until you pointed at it. When a borderless game covers the overlay, Skyreach puts it back on top by
