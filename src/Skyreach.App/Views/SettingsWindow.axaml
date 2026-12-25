@@ -696,7 +696,7 @@
                 </Grid>
                 <Separator />
                 <TextBlock Classes="caption" TextWrapping="Wrap"
-                           Text="{l:Agent 'Turn automatic screenshots on or off with the Auto screenshots switch next to the message box. While they are on, Skyreach keeps pictures of the window you are in and of each screen while you speak, and {0} looks at them only when it needs to. Nothing is attached to your messages. Skyreach hides itself from its own screenshots.'}" />
+                           Text="{l:Agent 'Turn automatic screenshots on or off with the camera button next to the message box. While they are on, Skyreach keeps pictures of the window you are in and of each screen while you speak, and {0} looks at them only when it needs to. Nothing is attached to your messages. Skyreach hides itself from its own screenshots.'}" />
               </StackPanel>
             </Border>
           </StackPanel>

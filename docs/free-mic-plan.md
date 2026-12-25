@@ -55,8 +55,8 @@ complete conversation in the app.
 | Accepted utterance | Speech ended and the whole recording passes the filters below. | Interrupt pending generation once with `InterruptReply`, then send. |
 | Rejected | Any check fails. | Delete the audio and image. Restore the volume if playback was not stopped. Resume window checks. Show a short reason, such as “Ignored: speaker audio”. |
 
-Decide on shorter speech, such as “stop”, when it ends. The talk keys and the
-Stop button always work.
+Decide on shorter speech, such as “stop”, when it ends. The talk keys and a
+typed message always work.
 
 ### Filters
 

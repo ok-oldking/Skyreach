@@ -32,8 +32,8 @@ public sealed partial class OverlayViewModel
     }
 
     public string AutoScreenshotsTip => AutoScreenshots
-        ? T("Automatic screenshots are on: while you speak, Skyreach keeps pictures that {0} can look at when it needs them. Nothing is attached to your messages.", AgentName)
-        : T("Automatic screenshots are off: Skyreach takes no pictures.");
+        ? T("Automatic screenshots are on: while you speak, Skyreach keeps pictures that {0} can look at when it needs them. Nothing is attached to your messages. Click to turn them off.", AgentName)
+        : T("Automatic screenshots are off: Skyreach takes no pictures. Click to turn them on.");
 
     // The utterance of the hold-to-talk recording, while it lasts.
     private int? _dictationUtterance;

@@ -1,0 +1,194 @@
+using Avalonia;
+using Avalonia.Automation;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Headless;
+using Avalonia.Input;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+using Skyreach.App.Views;
+using Skyreach.Core.Configuration;
+using Skyreach.Core;
+
+namespace Skyreach.App.Tests;
+
+/// <summary>The small view with its way to the full one, and the buttons beside the message box.</summary>
+public partial class CompanionOverlayTests
+{
+    [Fact]
+    public Task TheSmallViewIsEasyToReachFromThePet() => Run(async (host, vm, _) =>
+    {
+        AddTheme();
+        var (cursor, front) = (((int X, int Y)?)(5, 5), (nint)0);
+        var window = new OverlayWindow(host, vm) { CursorSource = () => cursor, ForegroundSource = () => front };
+        try
+        {
+            window.Show();
+            vm.IsConnected = true;
+            (vm.FreeMicOn, vm.FreeMicStatus) = (true, "Free mic · listening");
+            await Drawn();
+            var screen = window.Screens.Primary!.WorkingArea;
+            window.Position = new PixelPoint(300, screen.Bottom - 300);
+            var (pet, panel) = (window.FindControl<Control>("Pet")!, window.FindControl<Border>("Panel")!);
+            (int, int) At(Visual visual, double x, double y) { var p = visual.PointToScreen(new Point(x, y)); return (p.X, p.Y); }
+            async Task Move((int, int) to) { cursor = to; window.UpdateView(); await Drawn(); }
+            async Task Leave()
+            {
+                await Move((5, 5));
+                for (var i = 0; i < 100 && vm.IsContentVisible; i++) { await Task.Delay(20); window.UpdateView(); }
+                await Drawn();
+                Assert.False(vm.IsContentVisible);
+            }
+
+            await Leave();
+            await Move(At(pet, 40, 50));
+            Assert.True(vm.IsSmallView);
+            // Nothing but the listening label and a hint, and still as large as the pet beside it.
+            Assert.True(panel.Bounds.Width >= 280 && panel.Bounds.Height >= 88, $"{panel.Bounds}");
+
+            // A moment beside both does not take the view away.
+            await Move(At(pet, 40, -60));
+            Assert.True(vm.IsSmallView);
+            // Just beside the panel is enough.
+            await Move(At(panel, 150, panel.Bounds.Height + 8));
+            Assert.True(vm.IsExpanded);
+            await Leave();
+
+            // Far from it is not.
+            await Move(At(pet, 40, 50));
+            await Move(At(panel, 150, panel.Bounds.Height + 60));
+            Assert.False(vm.IsExpanded);
+            await Leave();
+
+            // A click opens it, on the panel without a move, and on the pet.
+            await Move(At(pet, 40, 50));
+            Assert.True(vm.IsSmallView);
+            var spot = panel.TranslatePoint(new Point(150, 40), window)!.Value;
+            window.MouseDown(spot, MouseButton.Left);
+            window.MouseUp(spot, MouseButton.Left);
+            Assert.True(vm.IsExpanded);
+            await Leave();
+            foreach (var locked in new[] { false, true })
+            {
+                vm.IsLocked = locked;
+                await Move(At(pet, 40, 50));
+                spot = pet.TranslatePoint(new Point(40, 50), window)!.Value;
+                window.MouseDown(spot, MouseButton.Left);
+                window.MouseUp(spot, MouseButton.Left);
+                Assert.True(vm.IsExpanded);
+                await Leave();
+            }
+        }
+        finally { window.Close(); }
+    });
+
+    [Fact]
+    public Task TheListeningLabelIsAboveTheWordsOfTheSmallView() => Run(async (host, vm, _) =>
+    {
+        AddTheme();
+        var window = new OverlayWindow(host, vm) { KeepPosition = true };
+        try
+        {
+            window.Show();
+            (vm.FreeMicOn, vm.FreeMicStatus, vm.FreeMicHearing) = (true, "Free mic · hearing you…", true);
+            (vm.Prompt, vm.ReplyText, vm.IsReplyPending) = ("Question", "An answer.", true);
+            vm.IsExpanded = false;
+            await Drawn();
+            var (label, words) = (window.FindControl<Border>("SmallFreeMic")!, window.FindControl<TextBlock>("SubtitleText")!);
+            Rect In(Control c) => new(c.TranslatePoint(default, window)!.Value, c.Bounds.Size);
+            Assert.True(label.IsEffectivelyVisible && label.Classes.Contains("hearing"));
+            Assert.InRange(In(words).Y - In(label).Bottom, 4, 10);
+            Assert.Equal(In(label).X, In(words).X, 1.0);
+            int Shown() => window.GetVisualDescendants().OfType<TextBlock>().Count(t => t.Text == vm.FreeMicStatus && t.IsEffectivelyVisible);
+            Assert.Equal(1, Shown());
+            vm.IsExpanded = true;
+            await Drawn();
+            Assert.False(label.IsEffectivelyVisible);
+            Assert.Equal(1, Shown());
+        }
+        finally { vm.IsReplyPending = false; window.Close(); }
+    });
+
+    [Theory]
+    [InlineData(700)]
+    [InlineData(520)]
+    public Task TheButtonsBesideTheMessageBoxAreIconsWithTips(int width) => Run(async (host, vm, _) =>
+    {
+        AddTheme();
+        host.Settings.PlayingBackend = "codex";
+        var window = new OverlayWindow(host, vm) { KeepPosition = true, Width = width };
+        try
+        {
+            window.Show();
+            await Drawn();
+            var composer = window.FindControl<Border>("Composer")!;
+            var (camera, speaker) = (window.FindControl<ToggleButton>("AutoScreenshotsSwitch")!, window.FindControl<ToggleButton>("ReadAloudSwitch")!);
+            foreach (var button in new[] { camera, speaker })
+            {
+                Assert.True(button.IsChecked);
+                Assert.Empty(button.GetVisualDescendants().OfType<TextBlock>());
+                Assert.False(string.IsNullOrEmpty(AutomationProperties.GetName(button)));
+                Assert.EndsWith(button == camera ? "Click to turn them off." : "they only show as text.", (string)ToolTip.GetTip(button)!);
+                var at = button.TranslatePoint(new Point(17, 17), window)!.Value;
+                window.MouseDown(at, MouseButton.Left);
+                window.MouseUp(at, MouseButton.Left);
+                await Drawn();
+                Assert.False(button.IsChecked);
+                Assert.EndsWith(button == camera ? "Click to turn them on." : "Click to have them read aloud.", (string)ToolTip.GetTip(button)!);
+                Assert.Single(button.GetVisualDescendants().OfType<PathIcon>(), i => i.IsVisible);
+            }
+            Assert.Equal((false, "none"), (host.Settings.AutoScreenshots, host.Settings.PlayingBackend));
+
+            // During a reply there is the same button to send, and none to stop.
+            vm.IsReplyPending = true;
+            await Drawn();
+            var buttons = composer.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible && b.TemplatedParent == null).ToList();
+            Assert.Equal(["AutoScreenshotsSwitch", "ReadAloudSwitch", "FreeMicButton", "Mic", "SendButton"], buttons.Select(b => b.Name));
+            for (var i = 1; i < buttons.Count; i++)
+                Assert.True(buttons[i - 1].TranslatePoint(new Point(buttons[i - 1].Bounds.Width, 0), composer)!.Value.X <= buttons[i].TranslatePoint(default, composer)!.Value.X);
+            Assert.True(window.FindControl<TextBox>("Input")!.Bounds.Width >= 150);
+        }
+        finally { vm.IsReplyPending = false; window.Close(); }
+    });
+
+    [Fact]
+    public Task MutingStopsTheVoiceAndTurningItOnBringsTheSameOneBack() => Run(async (host, vm, _) =>
+    {
+        host.Settings.PlayingBackend = "codex";
+        host.ApplyVoiceSettings();
+        var reader = new PacedReader();
+        host.Voice.SetSynthesizer(null, reader);
+        vm.ReplyText = "Hello there.";
+        host.Voice.ReadCodexReply("Hello there.");
+        await reader.Reading.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await Until(() => vm.IsReading);
+
+        vm.ReadAloud = false;
+        Assert.False(vm.IsReading || host.Voice.IsPlaying || vm.ReadAloud);
+        Assert.Equal(("none", "Hello there."), (host.PlayingBackend, vm.Caption));
+        Assert.False(vm.StatusIsError);
+        // The choice is the one in the settings, and lasts.
+        host.Store.SaveNow();
+        Assert.Equal(("none", "codex"), (new SettingsStore(AppPaths.ConfigFile).Settings.PlayingBackend, new SettingsStore(AppPaths.ConfigFile).Settings.PreviousReader));
+        var settings = new Skyreach.App.ViewModels.SettingsViewModel(host);
+        Assert.True(settings.NoAutomaticReading);
+        vm.ReadAloud = true;
+        Assert.Equal("codex", host.PlayingBackend);
+        Assert.Equal("Replies are read aloud. Click to mute, and they only show as text.", vm.ReadAloudTip);
+
+        // The settings can turn it off as well.
+        host.Store.Update(s => s.PlayingBackend = "sherpa");
+        host.Store.Update(s => s.PlayingBackend = "none");
+        vm.ReadAloud = true;
+        Assert.Equal("sherpa", host.Settings.PlayingBackend);
+
+        // A voice that is gone.
+        host.Store.Update(s => (s.PlayingBackend, s.PreviousReader) = ("none", "windows"));
+        if (host.Platform.SystemVoices.Count == 0)
+        {
+            vm.ReadAloud = true;
+            Assert.Equal((false, "none", true), (vm.ReadAloud, host.Settings.PlayingBackend, vm.StatusIsError));
+        }
+        settings.Detach();
+    });
+}

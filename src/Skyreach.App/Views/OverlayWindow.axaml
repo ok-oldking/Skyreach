@@ -244,12 +244,39 @@
     <Style Selector="Border#Panel.fit">
       <Setter Property="HorizontalAlignment" Value="Left" />
       <Setter Property="VerticalAlignment" Value="Center" />
+      <!-- About as high as the pet, so the mouse gets from the pet to it in a straight line. -->
+      <Setter Property="MinWidth" Value="280" />
+      <Setter Property="MinHeight" Value="88" />
+    </Style>
+    <Style Selector="Border#Panel.fit Grid#PanelContent">
+      <Setter Property="VerticalAlignment" Value="Center" />
+      <Setter Property="Margin" Value="14,10,16,10" />
+    </Style>
+    <Style Selector="Border.freeMic">
+      <Setter Property="Background" Value="#1F4CC9F0" />
+      <Setter Property="CornerRadius" Value="12" />
+      <Setter Property="Padding" Value="9,4" />
+      <Setter Property="HorizontalAlignment" Value="Left" />
+      <Setter Property="TextElement.Foreground" Value="{StaticResource AccentBrush}" />
+    </Style>
+    <Style Selector="Border.freeMic PathIcon">
+      <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
+    </Style>
+    <Style Selector="Border.freeMic.hearing">
+      <Setter Property="Background" Value="#404CC9F0" />
+    </Style>
+    <Style Selector="Border.freeMic.waiting">
+      <Setter Property="Background" Value="#26F0A04B" />
+      <Setter Property="TextElement.Foreground" Value="{StaticResource WarningBrush}" />
+    </Style>
+    <Style Selector="Border.freeMic.waiting PathIcon">
+      <Setter Property="Foreground" Value="{StaticResource WarningBrush}" />
     </Style>
     <Style Selector="StackPanel#Notices">
       <Setter Property="Margin" Value="6" />
     </Style>
     <Style Selector="Border#Panel.fit StackPanel#Notices">
-      <Setter Property="Margin" Value="4,0" />
+      <Setter Property="Margin" Value="4,4,4,0" />
     </Style>
     <Style Selector="Border#Panel.codex c|ReplyView">
       <Setter Property="IsCodex" Value="True" />
@@ -402,7 +429,7 @@
       <Setter Property="Foreground" Value="{StaticResource MutedTextBrush}" />
     </Style>
     <Style Selector="Border#Panel.fit StackPanel#Notices TextBlock.caption, Border#Panel.fit StackPanel#Notices TextBlock.status">
-      <Setter Property="FontSize" Value="17" />
+      <Setter Property="FontSize" Value="15" />
     </Style>
     <Style Selector="TextBlock.status.error">
       <Setter Property="Foreground" Value="{StaticResource DangerBrush}" />
@@ -475,7 +502,16 @@
       <Setter Property="Background" Value="{StaticResource AccentBrush}" />
       <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
     </Style>
-    <Style Selector="Button.mode.hearing PathIcon">
+    <Style Selector="Border#Composer ToggleButton.icon">
+      <Setter Property="Width" Value="34" />
+      <Setter Property="Height" Value="34" />
+      <Setter Property="CornerRadius" Value="17" />
+    </Style>
+    <Style Selector="Border#Composer ToggleButton.icon PathIcon">
+      <Setter Property="Width" Value="17" />
+      <Setter Property="Height" Value="17" />
+    </Style>
+    <Style Selector="Button.mode.hearing PathIcon, Border.freeMic.hearing PathIcon">
       <Style.Animations>
         <Animation Duration="0:0:0.9" IterationCount="INFINITE">
           <KeyFrame Cue="0%"><Setter Property="Opacity" Value="1" /></KeyFrame>
@@ -524,7 +560,7 @@
              IsVisible="{Binding TaskNeedsUser}" />
 
     <Border x:Name="Panel" Classes.codex="{Binding IsCodex}" Classes.fit="{Binding FitsText}" Grid.Column="1" Margin="0,8,0,0" IsVisible="{Binding IsContentVisible}">
-      <Grid RowDefinitions="Auto,Auto,Auto,Auto" Margin="12,8,12,12" ClipToBounds="True">
+      <Grid x:Name="PanelContent" RowDefinitions="Auto,Auto,Auto,Auto" Margin="12,8,12,12" ClipToBounds="True">
 
         <Grid x:Name="Header" Grid.Row="0" Height="34" Background="Transparent"
               IsVisible="{Binding IsExpanded}" ColumnDefinitions="Auto,*,Auto,Auto,Auto" ColumnSpacing="6">
@@ -582,7 +618,14 @@
             </StackPanel>
         </Grid>
         <!-- Small view: a few subtitle rows of the reply, following the voice. -->
-        <StackPanel Grid.Row="1" Margin="4,2,4,0" Spacing="2" IsVisible="{Binding IsSmallView}">
+        <StackPanel x:Name="SmallView" Grid.Row="1" Margin="4,2,4,0" Spacing="6" IsVisible="{Binding IsSmallView}">
+          <!-- What free mic does, as a label above the words that it is about. -->
+          <Border x:Name="SmallFreeMic" Classes="freeMic" Classes.hearing="{Binding FreeMicHearing}" Classes.waiting="{Binding FreeMicWaiting}" IsVisible="{Binding ShowFreeMicStatus}">
+            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
+              <PathIcon Data="{StaticResource IconFreeMic}" Width="13" Height="13" VerticalAlignment="Center" />
+              <TextBlock Grid.Column="1" Text="{Binding FreeMicStatus}" FontSize="13" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+            </Grid>
+          </Border>
           <TextBlock FontSize="{x:Static vm:OverlayViewModel.SubtitleFontSize}" FontWeight="SemiBold" Text="{l:Tr 'Ask about what is on your screen'}"
                      IsVisible="{Binding !HasConversation}" />
           <TextBlock Text="{Binding SubtitlePrompt}" Foreground="{StaticResource MutedTextBrush}"
@@ -834,7 +877,14 @@
             <TextBlock Grid.Column="1" Text="{Binding WatchStatus}" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
             <Button Grid.Column="2" Classes="chip" Content="{l:Tr 'Turn off'}" Command="{Binding TurnOffWatchingCommand}" />
           </Grid>
-          <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6" IsVisible="{Binding ShowFreeMicStatus}">
+          <!-- The small view shows it above its words. -->
+          <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
+            <Grid.IsVisible>
+              <MultiBinding Converter="{x:Static BoolConverters.And}">
+                <Binding Path="ShowFreeMicStatus" />
+                <Binding Path="!IsSmallView" />
+              </MultiBinding>
+            </Grid.IsVisible>
             <Ellipse Width="8" Height="8" Fill="{StaticResource AccentBrush}" VerticalAlignment="Center" />
             <TextBlock Grid.Column="1" Text="{Binding FreeMicStatus}" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
           </Grid>
@@ -921,15 +971,21 @@
                 <TextBlock Text="{Binding ComposerHint}" Foreground="{StaticResource MutedTextBrush}" />
               </StackPanel>
             </Panel>
-            <ToggleButton x:Name="AutoScreenshotsSwitch" Grid.Row="1" Grid.Column="1" Classes="chip" Margin="2,0,6,7" VerticalAlignment="Bottom"
-                          IsVisible="{Binding HasAutoScreenshots}" IsChecked="{Binding AutoScreenshots}" ToolTip.Tip="{Binding AutoScreenshotsTip}"
-                          AutomationProperties.Name="{l:Tr 'Auto screenshots'}">
-              <StackPanel Orientation="Horizontal" Spacing="6">
-                <PathIcon Data="{StaticResource IconCamera}" Width="12" Height="12" />
-                <TextBlock Text="{l:Tr 'Auto screenshots'}" />
-              </StackPanel>
-            </ToggleButton>
             <StackPanel Grid.Row="1" Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Bottom" Margin="0,0,0,2">
+              <ToggleButton x:Name="AutoScreenshotsSwitch" Classes="icon" IsVisible="{Binding HasAutoScreenshots}" IsChecked="{Binding AutoScreenshots}"
+                            ToolTip.Tip="{Binding AutoScreenshotsTip}" AutomationProperties.Name="{l:Tr 'Auto screenshots'}">
+                <Panel>
+                  <PathIcon Data="{StaticResource IconCamera}" IsVisible="{Binding AutoScreenshots}" />
+                  <PathIcon Data="{StaticResource IconCameraOff}" IsVisible="{Binding !AutoScreenshots}" />
+                </Panel>
+              </ToggleButton>
+              <ToggleButton x:Name="ReadAloudSwitch" Classes="icon" IsChecked="{Binding ReadAloud}"
+                            ToolTip.Tip="{Binding ReadAloudTip}" AutomationProperties.Name="{l:Tr 'Read replies aloud'}">
+                <Panel>
+                  <PathIcon Data="{StaticResource IconSpeaker}" IsVisible="{Binding ReadAloud}" />
+                  <PathIcon Data="{StaticResource IconSpeakerOff}" IsVisible="{Binding !ReadAloud}" />
+                </Panel>
+              </ToggleButton>
               <Button x:Name="FreeMicButton" Classes="icon mode" Classes.active="{Binding FreeMicOn}" Classes.waiting="{Binding FreeMicWaiting}"
                       Classes.hearing="{Binding FreeMicHearing}" Command="{Binding ToggleFreeMicCommand}"
                       ToolTip.Tip="{Binding FreeMicTip}" AutomationProperties.Name="{l:Tr 'Free mic'}">
@@ -939,13 +995,8 @@
                       Command="{Binding ToggleDictationCommand}" ToolTip.Tip="{l:Tr 'Dictate (click again to stop)'}">
                 <PathIcon Data="{StaticResource IconMic}" Width="16" Height="16" />
               </Button>
-              <Button Classes="primary" Command="{Binding SendCommand}" IsVisible="{Binding !ShowStop}"
-                      ToolTip.Tip="{l:Tr 'Send'}" IsDefault="False">
+              <Button x:Name="SendButton" Classes="primary" Command="{Binding SendCommand}" ToolTip.Tip="{l:Tr 'Send'}" IsDefault="False">
                 <PathIcon Data="{StaticResource IconSend}" Width="15" Height="15" />
-              </Button>
-              <Button Classes="primary danger" Command="{Binding StopCommand}" IsVisible="{Binding ShowStop}"
-                      ToolTip.Tip="{l:Tr 'Stop the reply'}">
-                <PathIcon Data="{StaticResource IconStop}" Width="14" Height="14" />
               </Button>
             </StackPanel>
           </Grid>

@@ -118,6 +118,13 @@ public partial class OverlayWindow : Window
             ModelButton.Padding = new Thickness(wide ? 10 : 5, 0);
         };
         Pet.PointerPressed += BeginDrag;
+        // A click on the small view opens the full one, also when the mouse did not move. Its buttons take their own clicks.
+        Panel.PointerPressed += (_, e) =>
+        {
+            if (!vm.IsSmallView || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
+            e.Handled = true;
+            SetView(expanded: true, content: true);
+        };
         Pet.PointerReleased += (_, _) => Pet.DragAnimation = null;
         Input.GotFocus += (_, _) => Transcript.ClearSelection();
         // Before the box itself, which takes Enter for a new line.
@@ -283,12 +290,16 @@ public partial class OverlayWindow : Window
         if (_vm.AutoHide) ScheduleAutoHide(4_000);
     }
 
-    private void UpdateView()
+    /// <summary>Where the mouse is and which window is in front. Tests set their own.</summary>
+    internal Func<(int X, int Y)?>? CursorSource;
+    internal Func<nint>? ForegroundSource;
+
+    internal void UpdateView()
     {
         // A minimized window (Show desktop) reports no real position; changing views then
         // would move the bottom edge.
         if (!IsVisible || WindowState == WindowState.Minimized || _resizeStart is not null) return;
-        var cursor = _host.Platform.Desktop.TryGetCursorPosition(out var cx, out var cy) ? (cx, cy) : ((int, int)?)null;
+        var cursor = CursorSource != null ? CursorSource() : _host.Platform.Desktop.TryGetCursorPosition(out var cx, out var cy) ? (cx, cy) : ((int, int)?)null;
         var moved = cursor != _lastCursor;
         _lastCursor = cursor;
         var now = DateTime.UtcNow;
@@ -296,7 +307,7 @@ public partial class OverlayWindow : Window
         var attention = now < _attentionUntil;
         // Another app became active (Alt+Tab, a taskbar click): the overlay stays on top of
         // everything, so the full view must not cover the window the user switched to.
-        var foreground = _host.Platform.Desktop.ForegroundWindow();
+        var foreground = ForegroundSource?.Invoke() ?? _host.Platform.Desktop.ForegroundWindow();
         var switchedAway = foreground != _lastForeground && foreground != 0 && !OwnHandles().Contains(foreground);
         _lastForeground = foreground;
 
@@ -326,13 +337,25 @@ public partial class OverlayWindow : Window
         }
         var point = cursor is { } p ? new PixelPoint(p.Item1, p.Item2) : (PixelPoint?)null;
         var overPet = point is { } at && ScreenRect(Pet).Contains(at);
-        // Expand only when the mouse moves over the small view, not when the view appears under it.
-        if (point is { } over && !overPet && moved && _vm.IsContentVisible && ScreenRect(Panel).Contains(over))
+        if (overPet) _overPetAt = now;
+        // Expand only when the mouse moves over the small view, not when the view appears under it. Close to it is enough.
+        if (point is { } over && !overPet && moved && _vm.IsContentVisible && Grown(ScreenRect(Panel), SmallViewReach).Contains(over))
         {
             SetView(expanded: true, content: true);
             return;
         }
-        SetView(expanded: false, content: overPet || attention);
+        // On its way from the pet to the view, the mouse can be over neither for a moment.
+        SetView(expanded: false, content: overPet || attention || now - _overPetAt < PetLinger);
+    }
+
+    private const double SmallViewReach = 14;
+    private static readonly TimeSpan PetLinger = TimeSpan.FromMilliseconds(700);
+    private DateTime _overPetAt;
+
+    private PixelRect Grown(PixelRect rect, double by)
+    {
+        var d = (int)Math.Round(by * DesktopScaling);
+        return new PixelRect(rect.X - d, rect.Y - d, rect.Width + 2 * d, rect.Height + 2 * d);
     }
 
     /// <summary>Keep the full view while a menu is open or a message is being written.</summary>
@@ -471,12 +494,21 @@ public partial class OverlayWindow : Window
 
     private void BeginDrag(object? sender, PointerPressedEventArgs e)
     {
-        if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed || _vm.IsLocked) return;
+        if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
+        if (_vm.IsLocked)
+        {
+            if (sender == Pet) SetView(expanded: true, content: true);
+            return;
+        }
         // Only empty header space and the pet start a move; buttons handle their own clicks.
         if (sender == Header && e.Source is Visual source && source != Header) return;
         if (sender == Pet) Pet.DragAnimation = "running-right";
+        var from = Position;
+        // Returns when the button is up.
         BeginMoveDrag(e);
         Pet.DragAnimation = null;
+        // A click, not a drag.
+        if (sender == Pet && Position == from) SetView(expanded: true, content: true);
     }
 
     private void OnInputKeyDown(object? sender, KeyEventArgs e)

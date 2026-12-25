@@ -74,6 +74,7 @@ internal sealed class AppSettingsCatalog
     {
         [nameof(AppSettings.Version)] = "Internal.",
         [nameof(AppSettings.SetupCompleted)] = "Internal.",
+        [nameof(AppSettings.PreviousReader)] = "Remembered by playing_backend.",
         [nameof(AppSettings.Unmigrated)] = "Internal.",
         [nameof(AppSettings.Unknown)] = "Internal.",
         [nameof(AppSettings.WindowGeometry)] = "The user places the window with the mouse.",

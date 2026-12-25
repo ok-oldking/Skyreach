@@ -47,6 +47,7 @@ public static class Snapshots
                     await Settle();
                     Save(overlay, Path.Combine(folder, $"companion-{language}.png"));
                     vm.CompanionOpen = false;
+                    await ShowSmallViewAsync(overlay, vm, language == "zh", state => Save(overlay, Path.Combine(folder, $"small-{state}-{language}.png")));
                     await ShowUsageAsync(overlay, vm, state => Save(overlay, Path.Combine(folder, $"usage{state}-{language}.png")));
                     ShowTasks(vm, language == "zh");
                     await Settle();
@@ -117,6 +118,37 @@ public static class Snapshots
         }
         catch (Exception error) { Log.Error("Snapshot failed", error); }
         if (exitAfter) exit();
+    }
+
+    /// <summary>The small view with free mic, with nothing else and with a reply, and the message box without reading and screenshots.</summary>
+    private static async Task ShowSmallViewAsync(OverlayWindow overlay, ViewModels.OverlayViewModel vm, bool chinese, Action<string> save)
+    {
+        var (prompt, text, html, status, history) = (vm.Prompt, vm.ReplyText, vm.ReplyHtml, vm.Status, vm.History.ToList());
+        vm.History.Clear();
+        (vm.Prompt, vm.ReplyText, vm.ReplyHtml, vm.Status) = ("", "", "", "");
+        (vm.FreeMicOn, vm.FreeMicStatus, vm.IsExpanded) = (true, Localizer.T("Free mic · listening"), false);
+        await Settle();
+        save("listening");
+        (vm.FreeMicHearing, vm.FreeMicStatus) = (true, Localizer.T("Free mic · hearing you…"));
+        await Settle();
+        save("hearing");
+        vm.Prompt = chinese ? "这个 Boss 怎么打？" : "How do I beat this boss?";
+        vm.ReplyText = chinese ? "等 Boss 抬起双手再翻滚，然后打两下就退开。" : "Roll when the boss raises both arms, then hit twice and step back.";
+        await Settle();
+        save("hearing-reply");
+        (vm.FreeMicHearing, vm.FreeMicWaiting, vm.FreeMicStatus) = (false, true, Localizer.T("Free mic · paused while the speakers play"));
+        (vm.Prompt, vm.ReplyText, vm.IsReplyPending, vm.ReplyActivity) = (chinese ? "这个 Boss 怎么打？" : "How do I beat this boss?", "", true, Localizer.T("Waiting for the reply…"));
+        await Settle();
+        save("waiting-reply");
+        (vm.IsReplyPending, vm.ReplyActivity, vm.FreeMicWaiting, vm.FreeMicOn, vm.IsExpanded) = (false, "", false, false, true);
+        foreach (var message in history) vm.History.Add(message);
+        (vm.Prompt, vm.ReplyText, vm.ReplyHtml, vm.Status) = (prompt, text, html, status);
+        var (screenshots, reading, width) = (vm.AutoScreenshots, vm.ReadAloud, overlay.Width);
+        (vm.AutoScreenshots, vm.ReadAloud, overlay.Width) = (false, false, overlay.MinWidth);
+        await Settle();
+        save("off-buttons");
+        (vm.AutoScreenshots, vm.ReadAloud, overlay.Width) = (screenshots, reading, width);
+        await Settle();
     }
 
     /// <summary>The limits of made-up accounts, in every state, and in the narrowest overlay.</summary>

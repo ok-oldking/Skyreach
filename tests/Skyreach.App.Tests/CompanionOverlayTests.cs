@@ -210,15 +210,16 @@ public partial class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) 
             await Render();
             vm.ReplyText = "I'll check.";
             await Render();
-            Assert.InRange(panel.Bounds.Width, 60, 250);
-            Assert.InRange(panel.Bounds.Height, 30, 70);
+            // Short words keep a panel that the mouse finds easily.
+            Assert.InRange(panel.Bounds.Width, 280, 300);
+            Assert.InRange(panel.Bounds.Height, 88, 100);
 
             host.Voice.ReadCodexLine(text, answer: true);
             await reader.Reading.Task.WaitAsync(TimeSpan.FromSeconds(5));
             reader.Progress(text, 12.0 / text.Length);
             await Render();
             Assert.Equal("This is spoken", vm.Caption);
-            Assert.InRange(panel.Bounds.Width, 60, 250);
+            Assert.InRange(panel.Bounds.Width, 280, 300);
             Assert.Equal(0, subtitle.Offset.Y);
 
             var offsets = new List<double>();
@@ -262,7 +263,7 @@ public partial class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) 
         vm.AwaitingVoice = true;
         Assert.Equal("", vm.Caption);
         host.Voice.Stop();
-        vm.StopCommand.Execute(null);
+        vm.Stop();
         Assert.Equal("Answer.", vm.Caption);
         await Task.CompletedTask;
     });

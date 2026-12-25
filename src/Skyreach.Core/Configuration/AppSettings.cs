@@ -105,7 +105,18 @@ public sealed class AppSettings
     public int PetIdleSeconds { get; set; } = 10;
 
     /// <summary>Who reads replies. Empty until the user chooses. Codex reads then, because Skyreach needs its sign-in anyway.</summary>
-    public string PlayingBackend { get; set; } = "";
+    public string PlayingBackend
+    {
+        get => _playingBackend;
+        set
+        {
+            if (value == "none" && _playingBackend is not ("" or "none")) PreviousReader = _playingBackend;
+            _playingBackend = value;
+        }
+    }
+    private string _playingBackend = "";
+    /// <summary>Who read before the user turned reading off, for turning it on again.</summary>
+    public string PreviousReader { get; set; } = "";
     public string WindowsVoiceId { get; set; } = "";
     public int KokoroSpeaker { get; set; }
 
@@ -158,6 +169,7 @@ public sealed class AppSettings
         if (FreeMicMinLevel is < Voice.LevelGate.Off or > Voice.LevelGate.Highest) FreeMicMinLevel = d.FreeMicMinLevel;
         if (PlayingBackend == "web") PlayingBackend = "none";
         if (PlayingBackend is not ("codex" or "windows" or "sherpa" or "none" or "audiocpp")) PlayingBackend = d.PlayingBackend;
+        if (PreviousReader is not ("codex" or "windows" or "sherpa" or "audiocpp")) PreviousReader = "";
         WindowsVoiceId ??= "";
         if (KokoroSpeaker < 0 || KokoroSpeaker >= Voice.KokoroSpeech.SpeakerCount) KokoroSpeaker = 0;
         if (Chat.ChatProviders.Find(DefaultProvider) == null)

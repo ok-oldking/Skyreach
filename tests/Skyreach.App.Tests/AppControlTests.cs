@@ -164,7 +164,7 @@ public partial class CompanionOverlayTests
         vm.ExitRequested += () => quit++;
         vm.IsReplyPending = true;
         Assert.Equal("waits", (await Act(vm, AppTools.Quit, confirmed: true)).GetProperty("status").GetString());
-        vm.StopCommand.Execute(null);
+        vm.Stop();
         Assert.False(vm.Control.HasWaiting);
         Assert.Contains("The user stopped", (await Act(vm, AppTools.Quit, confirmed: true)).GetProperty("message").GetString());
         Assert.Equal(0, quit);

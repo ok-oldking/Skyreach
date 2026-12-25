@@ -12,6 +12,9 @@
   <StreamGeometry x:Key="IconSliders">M3 6h9v2H3z M17 6h4v2h-4z M12 4h4v6h-4z M3 16h4v2H3z M12 16h9v2h-9z M7 14h4v6H7z</StreamGeometry>
   <!-- A focus frame around an eye: Skyreach watches the window. -->
   <StreamGeometry x:Key="IconSpeaker">M3 9h4l5-4v14l-5-4H3z M15.5 8.5a5 5 0 0 1 0 7l-1.4-1.4a3 3 0 0 0 0-4.2z M18.4 5.6a9 9 0 0 1 0 12.8L17 17a7 7 0 0 0 0-10z</StreamGeometry>
+  <StreamGeometry x:Key="IconSpeakerOff">M3 9h4l5-4v14l-5-4H3z M16.1 8.2 18.5 10.6 20.9 8.2 22.3 9.6 19.9 12 22.3 14.4 20.9 15.8 18.5 13.4 16.1 15.8 14.7 14.4 17.1 12 14.7 9.6z</StreamGeometry>
+  <!-- The line is cut out of the camera. -->
+  <StreamGeometry x:Key="IconCameraOff">F0 M9 4h6l1.5 2H20a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h3.5z M12 9a4 4 0 1 0 0 8 4 4 0 0 0 0-8z M3.2 1.2 22.8 20.8 20.8 22.8 1.2 3.2z</StreamGeometry>
   <StreamGeometry x:Key="IconOpen">M14 3h7v7h-2V6.4l-8.3 8.3-1.4-1.4L17.6 5H14z M5 5h6v2H5v12h12v-6h2v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z</StreamGeometry>
   <StreamGeometry x:Key="IconPlus">M11 4h2v7h7v2h-7v7h-2v-7H4v-2h7z</StreamGeometry>
   <StreamGeometry x:Key="IconSparkle">M12 2l2.1 5.9L20 10l-5.9 2.1L12 18l-2.1-5.9L4 10l5.9-2.1z M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9z</StreamGeometry>

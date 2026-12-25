@@ -207,7 +207,7 @@ public partial class CompanionOverlayTests
             vm.ComposerText = "Something else";
             await vm.SendCommand.ExecuteAsync(null);
         }
-        else vm.StopCommand.Execute(null);
+        else vm.Stop();
         Assert.False(host.Voice.IsPlaying);
         var heard = speakers.Heard.Length;
         microphone.Pause();

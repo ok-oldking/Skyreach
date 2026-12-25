@@ -12,6 +12,9 @@ release needs a `## vX.Y.Z` heading here before it is tagged.
 - Tasks that run, wait or need you now always have their entry in the opened overlay, and can no longer be folded away. Only finished and failed ones fold, into one line of their own. The entries are easier to scan:
   the state comes first and in color, what needs you is on top, and finished work is quieter.
 - Free mic waits two seconds instead of one and a half before it sends what you said, so a short pause in the middle of a sentence cuts less off. After longer speech it still waits up to three seconds.
+- A speaker button beside the message box turns reading aloud off and on again. Muted, Skyreach is silent at once and replies only show as text. It comes back with the voice you chose.
+- Beside the message box, automatic screenshots are now a camera button with a tip instead of a text button, and the button that stopped a reply is gone. A new message still interrupts a reply, and tasks keep their own Stop.
+- The small view beside the pet is tidier: what free mic does is a label above the words. It is also easier to open. The panel is larger, near it is enough, it does not vanish on the way from the pet, and a click on it or on the pet opens the full view.
 - What Skyreach's own chat should always know about you is now in one file, `AGENTS.md` in Skyreach's settings folder. Codex, Claude Code and Antigravity share it. Edit it under **Settings → Memory** or in any editor.
   Your prompt and learned preferences move there by themselves, and a copy of the old values is kept.
 - Skyreach now learns from what you say, also when you speak. The chat notes lasting wishes, projects and names, and at the first start of a day the agent looks through your new messages once. Notes are saved without asking you.

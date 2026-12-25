@@ -36,7 +36,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     // What was typed along with the recording on the screen. Null without a recording.
     private string? _typedWithAudio;
     [ObservableProperty] [NotifyCanExecuteChangedFor(nameof(SendCommand))]
-    [NotifyPropertyChangedFor(nameof(HasRecording), nameof(ShowStop))]
+    [NotifyPropertyChangedFor(nameof(HasRecording))]
     private byte[]? _pendingAudio;
     public bool HasRecording => PendingAudio != null;
 
@@ -118,6 +118,7 @@ public sealed partial class OverlayViewModel : ObservableObject
             OnPropertyChanged(nameof(ComposerHint));
             OnPropertyChanged(nameof(AutoScreenshots));
             OnPropertyChanged(nameof(AutoScreenshotsTip));
+            ShowReadAloud();
             if (IsLocked != Settings.WindowLocked) IsLocked = Settings.WindowLocked;
             if (AutoHide != Settings.AutoHide) AutoHide = Settings.AutoHide;
         });
@@ -136,7 +137,6 @@ public sealed partial class OverlayViewModel : ObservableObject
 
     [ObservableProperty] [NotifyCanExecuteChangedFor(nameof(SendCommand))] private ChatSession? _session;
     [ObservableProperty] [NotifyCanExecuteChangedFor(nameof(SendCommand))]
-    [NotifyPropertyChangedFor(nameof(ShowStop))]
     private string _composerText = "";
     [ObservableProperty] private string _status = "";
     [ObservableProperty] private bool _statusIsError;
@@ -218,11 +218,11 @@ public sealed partial class OverlayViewModel : ObservableObject
 
     [ObservableProperty] private string _replyHtml = "";
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(Activity))] private string _replyActivity = "";
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsBusy), nameof(ShowStop), nameof(Activity))] private bool _isReplyPending;
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsBusy), nameof(ShowStop), nameof(Caption), nameof(HasReplyText), nameof(Activity))] private bool _isReading;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsBusy), nameof(Activity))] private bool _isReplyPending;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsBusy), nameof(Caption), nameof(HasReplyText), nameof(Activity))] private bool _isReading;
     [ObservableProperty] private double _readingProgress;
     [ObservableProperty] [NotifyCanExecuteChangedFor(nameof(SendCommand))]
-    [NotifyPropertyChangedFor(nameof(IsListening), nameof(IsDictating), nameof(ShowStop), nameof(ComposerHint), nameof(ShowComposer), nameof(FitsText), nameof(Activity), nameof(ShowFreeMicStatus))]
+    [NotifyPropertyChangedFor(nameof(IsListening), nameof(IsDictating), nameof(ComposerHint), nameof(ShowComposer), nameof(FitsText), nameof(Activity), nameof(ShowFreeMicStatus))]
     private DictationPhase _dictation;
     [ObservableProperty] private string _modelLabel = "";
     [ObservableProperty] private string _conversationTitle = "";
@@ -257,7 +257,6 @@ public sealed partial class OverlayViewModel : ObservableObject
     public int PetIdleSeconds => Settings.PetIdleSeconds;
 
     public bool IsBusy => IsReplyPending || IsReading;
-    public bool ShowStop => IsBusy && !IsDictating && !HasRecording && !HasAttachments && string.IsNullOrWhiteSpace(ComposerText);
     public bool IsListening => Dictation == DictationPhase.Listening;
     public bool IsDictating => Dictation != DictationPhase.Idle;
     private bool HasPrompt => Prompt.Length > 0 || PromptAttachments.Count > 0;
@@ -318,6 +317,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         ConnectionStatus = Retranslate(ConnectionStatus);
         ReplyActivity = Retranslate(ReplyActivity);
         OnPropertyChanged(nameof(AutoScreenshotsTip));
+        ShowReadAloud();
         OnPropertyChanged(nameof(ComposerHint));
         OnPropertyChanged(nameof(ConnectionLabel));
         OnPropertyChanged(nameof(FreeMicTip));
@@ -1186,9 +1186,8 @@ public sealed partial class OverlayViewModel : ObservableObject
         if (!IsReplyPending) AutoHideRequested?.Invoke(6_000);
     }
 
-    /// <summary>Stop the reply being written and any voice reading it.</summary>
-    [RelayCommand]
-    private void Stop()
+    /// <summary>Stop the reply being written and any voice reading it. The card of a scheduled task that runs in this chat does this.</summary>
+    internal void Stop()
     {
         Log.Info("Stop requested for the current reply");
         StopPlayback(announce: true);

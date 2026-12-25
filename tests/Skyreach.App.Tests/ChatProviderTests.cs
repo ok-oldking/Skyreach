@@ -349,7 +349,7 @@ public partial class CompanionOverlayTests
             vm.SendCommand.Execute(null);
             chat.Answer("The first half");
             await Until(() => vm.ReplyText.Length > 0);
-            vm.StopCommand.Execute(null);
+            vm.Stop();
             chat.Stop();
             await Until(() => vm.CanContinue);
             Assert.Equal("You stopped this reply.", vm.ChatNotice);
@@ -361,7 +361,7 @@ public partial class CompanionOverlayTests
             Assert.False(vm.CanContinue);
 
             // Without any answer there is nothing to continue.
-            vm.StopCommand.Execute(null);
+            vm.Stop();
             chat.Stop();
             await Until(() => !vm.IsReplyPending);
             Assert.False(vm.CanContinue);

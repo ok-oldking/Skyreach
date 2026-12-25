@@ -34,10 +34,9 @@ such as movement keys, do not matter. On keyboard layouts with AltGr, Right Alt 
 affected, but holding it for longer than 0.3 seconds starts a recording. Automatic screenshots have
 a button in the overlay. To have Skyreach [watch a window](#watching-a-window), ask for it.
 
-While a reply is in progress, type a follow-up to switch **Stop** to **Send**.
-Press **Enter** or click **Send** to interrupt the reply and send the new message in the
-same chat. The partial reply stays in the overlay. Clear the text to bring **Stop** back.
-If you stop a reply, **Continue** asks for the rest of it.
+While a reply is in progress, type a follow-up and press **Enter** or click **Send** to interrupt the reply and
+send the new message in the same chat. The partial reply stays in the overlay. To only silence the voice, click the
+**speaker button** next to the message box.
 **Shift+Enter** starts a new line. A long message in the conversation shows its first lines, and **Show all** opens the rest.
 
 ### Paste pictures, files and text
@@ -106,6 +105,8 @@ Paraformer. Download the replacement model if it has no check mark. NeMo Conform
 remains available while selected.
 
 New profiles default to **Codex Read Aloud** in **Settings → Reading aloud**.
+The **speaker button** next to the message box mutes reading at once, so replies only show as text, and turns it on again with
+the same voice from the next reply on. Muting is the same as choosing **No automatic reading** there.
 
 Codex Read Aloud speaks through a Codex voice session, using your Codex sign-in and
 no API key. Skyreach starts connecting when you send a message. OpenAI marks this Codex feature as experimental. It
@@ -174,7 +175,7 @@ Skyreach remembers your choice. A reply that is read aloud pauses while you spea
 then continues where it was. A new reply waits until you are done and the one before it has ended. What you say joins the
 task Codex is working on, without stopping it. If the task cannot take it, because another app runs it, your message is
 sent after the reply. Only
-**Stop** and a typed message end a task.
+a typed message ends a task.
 
 A message that joins a task also tells Codex which of its own words you had just heard, at most the last two sentences
 and the one you interrupted. So "let him test it" can refer to what was read aloud last. Codex gets them separately from
@@ -300,7 +301,7 @@ Ask Skyreach's own chat to change Skyreach: “Hide by yourself when I don't nee
 The question comes in the chat, and you answer there by typing or speaking. No window opens. The agent is told to ask, but Skyreach does not
 check that you answered. The result of a task in another chat can neither change Skyreach nor count as your answer.
 
-A change that would interrupt a reply applies when the reply ends. **Stop** also drops such changes. Turning a permission off works
+A change that would interrupt a reply applies when the reply ends. Turning a permission off works
 at once. Turning it on works from your next message. The chat cannot read your Mirror酱 CDK, only whether one is set.
 
 For **audio.cpp**, ask the chat to set it up. It installs the program and a model, writes the values into Skyreach's settings file and has Skyreach
@@ -311,7 +312,7 @@ A conversation owned by another app may continue with ordinary chat only. Try a 
 
 ### Automatic screenshots
 
-The **Auto screenshots** switch (自动截图) next to the message box is on by default, and Skyreach remembers when you turn it
+The **camera button** (自动截图) next to the message box turns them on or off. Its tip says which. It is on by default, and Skyreach remembers when you turn it
 off. Your messages carry no picture of the screen by themselves, only [what you paste](#paste-pictures-files-and-text). There is nothing to choose:
 Codex decides itself whether it needs to see your screen.
 
@@ -345,7 +346,7 @@ and write a shopping list” or “What does the error in this window say?”.
 | `open_app` | Opens an app, file, folder or web address. |
 
 Codex works in the background where it can, so you keep your mouse, keyboard and window. The overlay shows which window
-it is using. **Stop** ends it, and so does turning the setting off. The setting applies from your next message.
+it is using. Turning the setting off ends it at once. Turning it on applies from your next message.
 
 - What Codex reads from your windows goes to Codex. Text in a window or web page can try to mislead it. Codex is told to
   ask before it buys, sends or deletes something you did not ask for, but Skyreach does not enforce this.
@@ -582,7 +583,7 @@ Skyreach runs `codex app-server` of the newest Codex CLI on your PC and works wi
 
 **Who answers.** Skyreach writes the reply itself and streams its text. If another app has the chat open, Skyreach adds the message
 to the chat's Codex queue, and that app may answer it. Skyreach then shows progress notes and the final answer as they are saved.
-Stop withdraws a message that hasn't started, or stops a reply Skyreach is writing. It can't stop a reply that another app is
+A new typed message withdraws one that hasn't started, or stops a reply Skyreach is writing. It can't stop a reply that another app is
 writing. In that case Skyreach stops following the old reply and adds the new message to the queue.
 
 **Read aloud.** In managed chats, Codex can send a short first phrase through
@@ -590,8 +591,8 @@ writing. In that case Skyreach stops following the old reply and adds the new me
 as each call completes and queues later phrases on the same playback stream.
 It skips repeated sentences from earlier calls and limits speech to 800 characters
 per turn. Windows voices and Kokoro synthesize a sentence at a time. Supported
-audio.cpp models can stream audio within a sentence. Press **Stop** or start
-talking to discard queued speech and interrupt playback.
+audio.cpp models can stream audio within a sentence. Mute the voice with the
+speaker button to discard queued speech and interrupt playback.
 
 If Codex omits `speak`, Skyreach reads the displayed answer at the end of the turn,
 skipping tables and code. If the tools are unavailable, Skyreach can start reading
@@ -626,7 +627,7 @@ and work in your other chats. A message sent by voice joins a running reply, and
   **Default**, Claude Code's own settings decide.
 - **Chats that are open elsewhere.** If a chat is also open in a terminal, Skyreach continues in a copy with the same history. If it is
   still replying there, wait for it to finish.
-- **Each message starts Claude Code anew**, which takes a second or two. Skyreach sets no time limit for a reply. **Stop** ends it.
+- **Each message starts Claude Code anew**, which takes a second or two. Skyreach sets no time limit for a reply. A new message interrupts it.
 - Speech that was not meant for Skyreach is hidden in Skyreach but stays in Claude Code's own history.
 - Side chats and new projects for your other chats still need Codex.
 

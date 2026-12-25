@@ -345,7 +345,6 @@ public static class ChineseCatalog
         ["Hold"] = "按住",
         ["Dictate (click again to stop)"] = "语音输入（再次点击结束）",
         ["Send"] = "发送",
-        ["Stop the reply"] = "停止回复",
         ["Connected"] = "已连接",
         ["Not connected"] = "未连接",
         ["Starting the microphone…"] = "正在启动麦克风…",
@@ -418,11 +417,15 @@ public static class ChineseCatalog
         ["Turn free mic on or off"] = "开关自由麦克风",
         ["Free mic · listening"] = "自由麦克风 · 聆听中",
         ["Auto screenshots"] = "自动截图",
-        ["Automatic screenshots are on: while you speak, Skyreach keeps pictures that {0} can look at when it needs them. Nothing is attached to your messages."] =
-            "自动截图已开启：你说话时 Skyreach 会保存截图，{0} 需要时再查看。消息不会附带截图。",
-        ["Automatic screenshots are off: Skyreach takes no pictures."] = "自动截图已关闭：Skyreach 不会截图。",
-        ["Turn automatic screenshots on or off with the Auto screenshots switch next to the message box. While they are on, Skyreach keeps pictures of the window you are in and of each screen while you speak, and {0} looks at them only when it needs to. Nothing is attached to your messages. Skyreach hides itself from its own screenshots."] =
-            "用输入框旁的“自动截图”开关开启或关闭自动截图。开启时，你说话期间 Skyreach 会保存你所在窗口和每个屏幕的截图，{0} 只在需要时查看。消息不会附带截图。Skyreach 不会出现在自己的截图里。",
+        ["Automatic screenshots are on: while you speak, Skyreach keeps pictures that {0} can look at when it needs them. Nothing is attached to your messages. Click to turn them off."] =
+            "自动截图已开启：你说话时 Skyreach 会保存截图，{0} 需要时再查看。消息不会附带截图。点击关闭。",
+        ["Automatic screenshots are off: Skyreach takes no pictures. Click to turn them on."] = "自动截图已关闭：Skyreach 不会截图。点击开启。",
+        ["Read replies aloud"] = "朗读回复",
+        ["Replies are read aloud. Click to mute, and they only show as text."] = "正在朗读回复。点击静音，之后只显示文字。",
+        ["Muted: replies only show as text. Click to have them read aloud."] = "已静音：回复只显示文字。点击恢复朗读。",
+        ["No voice can read the replies. Choose one in Settings, Reading aloud."] = "没有可用的语音朗读回复。请在“设置 → 朗读”中选择一个。",
+        ["Turn automatic screenshots on or off with the camera button next to the message box. While they are on, Skyreach keeps pictures of the window you are in and of each screen while you speak, and {0} looks at them only when it needs to. Nothing is attached to your messages. Skyreach hides itself from its own screenshots."] =
+            "用输入框旁的相机按钮开启或关闭自动截图。开启时，你说话期间 Skyreach 会保存你所在窗口和每个屏幕的截图，{0} 只在需要时查看。消息不会附带截图。Skyreach 不会出现在自己的截图里。",
 
         ["Name"] = "名称",
         ["Sets the interface language."] = "设置界面语言。",

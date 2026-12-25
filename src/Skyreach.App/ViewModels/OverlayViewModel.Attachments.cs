@@ -25,7 +25,6 @@ public sealed partial class OverlayViewModel
     {
         if (Attachments.Count == 0) _pastedImages = _pastedTexts = 0;
         OnPropertyChanged(nameof(HasAttachments));
-        OnPropertyChanged(nameof(ShowStop));
         SendCommand.NotifyCanExecuteChanged();
     }
 
