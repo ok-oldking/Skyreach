@@ -174,7 +174,10 @@ public sealed partial class OverlayViewModel
     };
 
     /// <summary>How long until a limit starts again, in its two largest units and rounded down.</summary>
-    internal static string ResetsIn(TimeSpan left) => left <= TimeSpan.Zero ? T("already reset") : T("resets in {0}", left switch
+    internal static string ResetsIn(TimeSpan left) => left <= TimeSpan.Zero ? T("already reset") : T("resets in {0}", Countdown(left));
+
+    /// <summary>A countdown duration in its two largest units, rounded down.</summary>
+    internal static string Countdown(TimeSpan left) => left switch
     {
         { TotalMinutes: < 1 } => T("< 1m"),
         { TotalHours: < 1 } => T("{0}m", left.Minutes),
@@ -182,5 +185,5 @@ public sealed partial class OverlayViewModel
         { TotalDays: < 1 } => T("{0}h {1}m", left.Hours, left.Minutes),
         { Hours: 0 } => T("{0}d", left.Days),
         _ => T("{0}d {1}h", left.Days, left.Hours)
-    });
+    };
 }

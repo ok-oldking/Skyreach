@@ -7,6 +7,8 @@ public enum AgentTaskStage
 {
     /// <summary>It is sent when another task is completed.</summary>
     WaitsForTask,
+    /// <summary>It hit a usage limit and will resume automatically after the limit resets.</summary>
+    WaitsForReset,
     /// <summary>Skyreach was restarted and looks for its turn again.</summary>
     Reconnecting,
     Sending, Queued, Working,
@@ -37,6 +39,10 @@ public sealed record AgentTaskView(string Id, string App, string AppName, string
     public string Schedule { get; init; } = "";
     /// <summary>Skyreach's own chat does it, so its tokens are part of that conversation.</summary>
     public bool Here { get; init; }
+    /// <summary>When Skyreach will automatically resume this task after a usage limit reset, in UTC.</summary>
+    public DateTime? ResumeAt { get; init; }
+    /// <summary>Number of post-reset retries when waiting again after a limit hit.</summary>
+    public int ResumeRetry { get; init; }
 }
 
 /// <summary>What was asked and done before an interruption.</summary>
@@ -126,7 +132,8 @@ public sealed partial class AgentTasks
         task.Added.Select(a => new AgentTaskChange(FirstText(a.Summary, ClaudeSessions.Preview(a.Text)), a.State)).ToList())
     {
         Continues = Before(task).Select(t => t.Id).ToList(), Tokens = Tokens(task), OwnTokens = task.Tokens ?? task.Relay?.Tokens, NeverSent = task.Delivery == Delivery.NotSent,
-        Schedule = task.Scheduled?.Schedule ?? "", Here = task.Here != null
+        Schedule = task.Scheduled?.Schedule ?? "", Here = task.Here != null,
+        ResumeAt = task.ResumeAt, ResumeRetry = task.IsPostResetRetry ? task.ImmediateLimitRetries : 0
     };
 
     private static TokenUse? Tokens(AgentTask task)
@@ -145,6 +152,7 @@ public sealed partial class AgentTasks
         { Ended: "no longer followed" } => AgentTaskStage.NoLongerFollowed,
         { Ended: not null, Delivery: Delivery.Unconfirmed } => AgentTaskStage.Unconfirmed,
         { Ended: not null } => AgentTaskStage.Failed,
+        { ResumeAt: not null } => AgentTaskStage.WaitsForReset,
         { After: not null } => AgentTaskStage.WaitsForTask,
         { Note: CodexAppServerBackend.NoProgress } => AgentTaskStage.Quiet,
         { Note.Length: > 0 } => AgentTaskStage.NeedsUser,

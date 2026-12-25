@@ -25,7 +25,8 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
     internal static TimeSpan Patience = TimeSpan.FromHours(12);
 
     internal sealed record Saved(string Id, string Chat, string ClientId, DateTime Created, bool RanHere, string App = Codex, bool Followed = false,
-        string Summary = "", string Title = "", string Folder = "", string? After = null, string? Message = null, List<SavedAddition>? Added = null, ModelRun? Run = null, string? Continues = null, RunOf? Scheduled = null);
+        string Summary = "", string Title = "", string Folder = "", string? After = null, string? Message = null, List<SavedAddition>? Added = null, ModelRun? Run = null, string? Continues = null, RunOf? Scheduled = null,
+        DateTime? ResumeAt = null, int ResumeCount = 0, int ImmediateLimitRetries = 0, bool ResumeDelivered = false, bool IsPostResetRetry = false, string? Problem = null, string? Written = null, TokenUse? Tokens = null);
     /// <summary>
     /// A task that failed or was stopped, kept for a week so that a later one can continue it, also after a restart. It has the texts too, because
     /// the chat goes on in the same place, and what came before the interruption could no longer be told apart there.
@@ -103,20 +104,27 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         public bool Reported;
         /// <summary>What became of the tasks that waited for this one, for the report.</summary>
         public string? Next;
+        /// <summary>When Skyreach will automatically resume this task after a usage limit reset, in UTC.</summary>
+        public DateTime? ResumeAt;
+        public int ResumeCount;
+        public int ImmediateLimitRetries;
+        public bool ResumeDelivered;
+        public bool IsPostResetRetry;
         public IAgentRelay? Relay;
         public AgentTask With(IEnumerable<Addition> added)
         {
             Added.AddRange(added);
             return this;
         }
-        public string State => Ended ?? (After is { } first ? $"waiting for task {first}" : Note.Length > 0 ? Waiting(Note) : Followed || Relay is { OwnsRunningTask: true } or { RunsElsewhere: true } ? "working" : "waiting to start");
+        public string State => Ended ?? (ResumeAt is { } at ? $"waiting for usage limit reset (resumes at {at:O})" : After is { } first ? $"waiting for task {first}" : Note.Length > 0 ? Waiting(Note) : Followed || Relay is { OwnsRunningTask: true } or { RunsElsewhere: true } ? "working" : "waiting to start");
         public bool Works => Ended == null && Relay is { OwnsRunningTask: true } or { RunsElsewhere: true };
         public bool CanSteer => Works && Relay!.CanSteer;
         /// <summary>In another app only the user can stop it. While it is being handed over, nobody knows yet.</summary>
-        public bool CanStop => Ended == null && !Followed && (Here != null || After != null || Relay is { OwnsRunningTask: true } || Relay is not { RunsElsewhere: true } && Delivery != Delivery.Sending);
+        public bool CanStop => Ended == null && !Followed && (Here != null || After != null || ResumeAt != null || Relay is { OwnsRunningTask: true } || Relay is not { RunsElsewhere: true } && Delivery != Delivery.Sending);
     }
 
     private readonly Func<CancellationToken, Task<ICodexAppServer>> _connect;
+    private readonly TimeProvider _clock;
     private readonly IReadOnlyList<IOtherAgent> _others;
     /// <summary>See <see cref="CodexAppServerBackend.IsOpen"/>.</summary>
     internal Func<string, bool?>? IsOpen { get; init; }
@@ -148,6 +156,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
 
     internal AgentTasks(Func<CancellationToken, Task<ICodexAppServer>> connect, string directory, TimeProvider clock, params IOtherAgent[] others)
     {
+        _clock = clock;
         Schedules = new(directory, clock);
         Schedules.Changed += () => Changed?.Invoke();
         _others = others;
@@ -171,8 +180,8 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
     /// <summary>Go on waiting for the tasks from before Skyreach was closed.</summary>
     public void Start()
     {
-        var saved = (SavedFile.Read<List<Saved>>(_path) ?? []).Where(s => DateTime.UtcNow - s.Created <= Forget).ToList();
-        var interrupted = (SavedFile.Read<List<Interrupted>>(_interruptedPath) ?? []).Where(i => DateTime.UtcNow - i.EndedAt <= Forget && saved.All(s => s.Id != i.Id)).ToList();
+        var saved = (SavedFile.Read<List<Saved>>(_path) ?? []).Where(s => UtcNow - s.Created <= Forget).ToList();
+        var interrupted = (SavedFile.Read<List<Interrupted>>(_interruptedPath) ?? []).Where(i => UtcNow - i.EndedAt <= Forget && saved.All(s => s.Id != i.Id)).ToList();
         var past = interrupted.Select(i => new AgentTask(i.App, i.Id, i.Chat, "", i.Created)
         {
             Summary = i.Summary, Title = i.Title, Folder = i.Folder, Message = i.Message, Written = i.Written, Tokens = i.Tokens, Problem = i.Problem, Ended = i.Ended, EndedAt = i.EndedAt,
@@ -181,8 +190,11 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         var tasks = saved
             .Select(s => new AgentTask(s.App, s.Id, s.Chat, s.ClientId, s.Created)
             {
-                RanHere = s.RanHere, Followed = s.Followed, Rejoined = true, Summary = s.Summary, Title = s.Title, Folder = s.Folder, After = s.After, Message = s.Message ?? "", Run = s.Run,
-                Delivery = s.After == null ? Delivery.Sending : Delivery.Queued, Scheduled = s.Scheduled, ForSummary = s.Scheduled != null
+                RanHere = s.RanHere, Followed = s.Followed, Rejoined = s.ResumeAt == null, Summary = s.Summary, Title = s.Title, Folder = s.Folder, After = s.After, Message = s.Message ?? "", Run = s.Run,
+                Delivery = s.ResumeAt != null ? (s.ResumeDelivered ? Delivery.Active : Delivery.NotSent) : s.After == null ? Delivery.Sending : Delivery.Queued,
+                Scheduled = s.Scheduled, ForSummary = s.Scheduled != null,
+                ResumeAt = s.ResumeAt, ResumeCount = s.ResumeCount, ImmediateLimitRetries = s.ImmediateLimitRetries, ResumeDelivered = s.ResumeDelivered, IsPostResetRetry = s.IsPostResetRetry,
+                Problem = s.Problem, Written = s.Written, Tokens = s.Tokens
             }.With((s.Added ?? []).Select(a => new Addition("", a.Summary) { State = a.State }))).ToList();
         foreach (var task in tasks) TakeResult(task);
         lock (_gate)
@@ -192,12 +204,13 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                 if (first != null && first != id) _tasks.First(t => t.Id == id).Earlier = _tasks.FirstOrDefault(t => t.Id == first);
         }
         _summaryUntil = DateTime.UtcNow + SummaryWait;
+        StartQuotaResumes();
         Schedules.Start(run => tasks.FirstOrDefault(t => t.Scheduled?.Run == run)?.Id);
         // A task that waits is sent when the other one is completed. Without that one, nobody knows whether it ever was.
         List<AgentTask> lost;
         lock (_gate) lost = tasks.Where(t => t.After is { } first && _tasks.All(o => o.Id != first)).ToList();
         foreach (var task in lost) DropFollowUp(task, FirstUnknown, report: true);
-        foreach (var task in tasks.Where(t => t is { After: null, Ended: null }))
+        foreach (var task in tasks.Where(t => t is { After: null, ResumeAt: null, Ended: null }))
         {
             if (task.App != Codex)
             {
@@ -873,7 +886,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         if (other != null)
         {
             busy = found != null && other.Busy(chat);
-            task = new AgentTask(other.App, id, chat, "", DateTime.UtcNow)
+            task = new AgentTask(other.App, id, chat, "", UtcNow)
             {
                 Title = found?.Chat.Title ?? ClaudeSessions.Preview(message), Folder = found?.Chat.Folder ?? folder, Message = message, Now = now, Answering = after.Length == 0 && scheduled == null, Summary = summary, After = Optional(after), Scheduled = scheduled
             };
@@ -882,12 +895,12 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         {
             if (await ThreadAsync(chat, token) is not { } thread) return UnknownChat;
             busy = (await TurnsAsync(chat, 1, token)).FirstOrDefault() is { ValueKind: JsonValueKind.Object } last && Running(chat, last);
-            task = new AgentTask(Codex, id, chat, clientId, DateTime.UtcNow)
+            task = new AgentTask(Codex, id, chat, clientId, UtcNow)
             {
                 Title = CodexThreads.Title(thread), Folder = Clean(thread.Str("cwd")), Message = message, Now = now, Answering = after.Length == 0 && scheduled == null, Summary = summary, After = Optional(after), Scheduled = scheduled
             };
         }
-        else task = new AgentTask(Codex, id, "", clientId, DateTime.UtcNow) { Title = ClaudeSessions.Preview(message), Folder = folder, Message = message, Now = now, Answering = after.Length == 0 && scheduled == null, Summary = summary, After = Optional(after), Scheduled = scheduled };
+        else task = new AgentTask(Codex, id, "", clientId, UtcNow) { Title = ClaudeSessions.Preview(message), Folder = folder, Message = message, Now = now, Answering = after.Length == 0 && scheduled == null, Summary = summary, After = Optional(after), Scheduled = scheduled };
         lock (_gate)
         {
             if (_closing) return new("Skyreach is closing.", true);
@@ -924,9 +937,13 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         }
         Sending?.Invoke(task.Label);
         _ = RunAsync(task, stop => DeliverAsync(task, stop));
-        if (await SettleAsync(task, () => task.Delivery == Delivery.Active || !now && task.Delivery == Delivery.Queued, token) is { } failed)
+        if (await SettleAsync(task, () => task.Delivery == Delivery.Active || !now && task.Delivery == Delivery.Queued || task.ResumeAt != null, token) is { } failed)
             return failed == BecameBusy ? Busy(At(task.App, chat, other), task.Title, task.Folder)
                 : new($"Task {id} for \"{task.Title}\" ({AppName(task.App)}) failed. {failed}\n" + Details(task), true);
+
+        if (task.ResumeAt is { } resumeAt)
+            return new($"Task {id} hit {AppName(task.App)}'s usage limit. Skyreach will resume it automatically at {Time(new DateTimeOffset(resumeAt, TimeSpan.Zero))} unless the user cancels it with stop_task. " +
+                "Do not send it again. Tell the user in one sentence, then end your turn.\n" + Details(task));
 
         var where = side ? "" : $" \"{task.Title}\" ({AppName(task.App)}) in {task.Folder}";
         var delivery = task.Delivery;
@@ -958,7 +975,8 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             return JsonSerializer.Serialize(new
             {
                 id = task.Id, chat_id = Optional(task.Chat), state = task.State, delivery = Name(task.Delivery), can_steer = task.CanSteer, can_stop = task.CanStop,
-                limits = Limits(task), model = Optional(task.Run?.Label ?? ""), model_note = Optional(task.ModelNote), also_running_in_this_project = beside.Count > 0 ? beside : null
+                limits = Limits(task), resume_at = task.ResumeAt is { } at ? Time(new DateTimeOffset(at, TimeSpan.Zero)) : null,
+                model = Optional(task.Run?.Label ?? ""), model_note = Optional(task.ModelNote), also_running_in_this_project = beside.Count > 0 ? beside : null
             }, Compact);
         }
     }
@@ -1103,6 +1121,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         else if (!task.Followed && !result.Sent && result.Error != "Stopped" && result.Error != BecameBusy) task.Problem = "The message was not delivered. " + result.Error;
         else if (result is { Sent: true, Unsure: true }) task.Problem = result.Error + " The message was still waiting there, so it may never have been read.";
         task.Note = "";
+        if (await TryHoldForLimitResetAsync(task, result)) return;
         bool report;
         List<AgentTask> next;
         lock (_gate)
@@ -1113,7 +1132,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             var ending = task.Followed && task.Stop.IsCancellationRequested ? "no longer followed" : Ending(result.Error);
             // Stopped by the user in this chat, who does not need a report about it. What ended by itself before that does need one.
             if (task.Stop.IsCancellationRequested && (task.Followed || ending != "completed" && result.Error != CodexAppServerBackend.NotStopped)) task.Reported = true;
-            (task.EndedAt, task.Rejoined) = (DateTime.UtcNow, false);
+            (task.EndedAt, task.Rejoined) = (UtcNow, false);
             task.Ended = ending;
             task.Settling = task.Scheduled != null;
             report = task is { Reported: false, Answering: false };
@@ -1144,9 +1163,10 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                     t.Message, Written(t.Written ?? "", t.Result), Arrived(t)?.Id, t.Tokens, t.Scheduled)).ToList());
                 _savedInterrupted = ids;
             }
-            SavedFile.Write(_path, _tasks.Where(t => !t.Reported && t.Here == null && (t.Chat.Length > 0 || t.App != Codex || t.After != null)).Select(t =>
-                new Saved(t.Id, t.Chat, t.ClientId, t.Created, t.RanHere, t.App, t.Followed, t.Summary, t.Title == ClaudeSessions.Preview(t.Message) ? "" : t.Title, t.Folder, t.After, t.After == null ? null : t.Message,
-                    t.Added.Count == 0 ? null : t.Added.Where(a => a.Summary.Length > 0).Select(a => new SavedAddition(a.Summary, a.State)).ToList(), t.Run, Arrived(t)?.Id, t.Scheduled)).ToList());
+            SavedFile.Write(_path, _tasks.Where(t => !t.Reported && t.Here == null && (t.Chat.Length > 0 || t.App != Codex || t.After != null || t.ResumeAt != null)).Select(t =>
+                new Saved(t.Id, t.Chat, t.ClientId, t.Created, t.RanHere, t.App, t.Followed, t.Summary, t.Title == ClaudeSessions.Preview(t.Message) ? "" : t.Title, t.Folder, t.After, t.After == null && t.ResumeAt == null ? null : t.Message,
+                    t.Added.Count == 0 ? null : t.Added.Where(a => a.Summary.Length > 0).Select(a => new SavedAddition(a.Summary, a.State)).ToList(), t.Run, Arrived(t)?.Id, t.Scheduled,
+                    t.ResumeAt, t.ResumeCount, t.ImmediateLimitRetries, t.ResumeDelivered, t.IsPostResetRetry, t.ResumeAt != null ? t.Problem : null, t.ResumeAt != null ? t.Written : null, t.ResumeAt != null ? t.Tokens : null)).ToList());
             return true;
         }
 
@@ -1171,6 +1191,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                 {
                     id = t.Id, app = t.App, chat = t.Title, chat_id = Optional(t.Chat), project = t.Folder, state = t.State, delivery = t.Followed ? null : Name(t.Delivery),
                     can_steer = t.CanSteer, can_stop = t.CanStop, limits = Limits(t), sent_by_skyreach = !t.Followed, schedule = t.Scheduled?.Schedule, continues = t.Earlier?.Id, since = Ago(t.Created), summary = Optional(t.Summary), task = Short(t.Message),
+                    resume_at = t.ResumeAt is { } at ? Time(new DateTimeOffset(at, TimeSpan.Zero)) : null, auto_resumes = t.ResumeCount > 0 ? t.ResumeCount : (int?)null,
                     added = t.Added.Count > 0 ? t.Added.Select(a => new { message = Short(FirstText(a.Text, a.Summary)), delivery = Name(a.State) }) : null,
                     note = t.Note.Length > 0 ? t.Note : null, problem = t.Problem, model = Optional(t.Run?.Label ?? ""), model_note = Optional(t.ModelNote)
                 })
@@ -1185,6 +1206,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         if (task == null) return new("Unknown task.", true);
         if (task.Ended != null) return new($"This task already ended: {task.Ended}.");
         if (CancelFollowUp(task)) return new("Cancelled. Nothing was sent.");
+        if (CancelWaitingResume(task)) return new("Cancelled auto-resume. The task will not continue automatically.");
         if (task.Here is { } here)
         {
             here.Stop();

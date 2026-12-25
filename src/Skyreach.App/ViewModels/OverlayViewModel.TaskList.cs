@@ -43,6 +43,8 @@ public sealed partial class TaskItem(string id) : ObservableObject
     [ObservableProperty] private bool _isScheduled;
     /// <summary>It is late, and the user decides whether it runs.</summary>
     [ObservableProperty] private bool _canRun;
+    /// <summary>It hit a usage limit and waits to auto-resume after reset.</summary>
+    [ObservableProperty] private bool _isWaitingForReset;
     [ObservableProperty] private string _stopLabel = "";
 }
 
@@ -103,7 +105,7 @@ public sealed partial class OverlayViewModel
     {
         var (tasks, now) = (_host.Agents.Snapshot(), DateTime.UtcNow);
         // What has not started yet is no work, and what this conversation does itself is counted with it.
-        _log.Tasks(ChatKey, tasks.Where(t => !t.Here && !(t.NeverSent && t.Ended == null)).ToList(), now);
+        _log.Tasks(ChatKey, tasks.Where(t => !t.Here && t.Stage != AgentTaskStage.WaitsForReset && !(t.NeverSent && t.Ended == null)).ToList(), now);
         ShowTaskList(tasks, now);
     }
 
@@ -122,7 +124,7 @@ public sealed partial class OverlayViewModel
         }
         while (Tasks.Count > shown.Count) Tasks.RemoveAt(Tasks.Count - 1);
         var lines = shown.Zip(Tasks).ToList();
-        Arrange(ActiveTasks, lines.Where(l => l.First.Ended == null).OrderBy(l => l.First.Stage switch { AgentTaskStage.NeedsUser or AgentTaskStage.Missed => 0, AgentTaskStage.WaitsForTask or AgentTaskStage.Queued => 2, _ => 1 }).Select(l => l.Second).ToList());
+        Arrange(ActiveTasks, lines.Where(l => l.First.Ended == null).OrderBy(l => l.First.Stage switch { AgentTaskStage.NeedsUser or AgentTaskStage.Missed => 0, AgentTaskStage.WaitsForTask or AgentTaskStage.WaitsForReset or AgentTaskStage.Queued => 2, _ => 1 }).Select(l => l.Second).ToList());
         Arrange(EndedTasks, lines.Where(l => l.First.Ended != null).Select(l => l.Second).ToList());
 
         int Count(Func<AgentTaskView, bool> which) => shown.Count(which);
@@ -130,8 +132,8 @@ public sealed partial class OverlayViewModel
         var parts = new (int Number, string One)[]
         {
             (needs, "{0} need you"),
-            (Count(t => t.Ended == null && t.Stage is not (AgentTaskStage.NeedsUser or AgentTaskStage.Missed or AgentTaskStage.WaitsForTask or AgentTaskStage.Queued)), "{0} running"),
-            (Count(t => t.Stage is AgentTaskStage.WaitsForTask or AgentTaskStage.Queued), "{0} waiting")
+            (Count(t => t.Ended == null && t.Stage is not (AgentTaskStage.NeedsUser or AgentTaskStage.Missed or AgentTaskStage.WaitsForTask or AgentTaskStage.WaitsForReset or AgentTaskStage.Queued)), "{0} running"),
+            (Count(t => t.Stage is AgentTaskStage.WaitsForTask or AgentTaskStage.WaitsForReset or AgentTaskStage.Queued), "{0} waiting")
         }.Where(p => p.Number > 0).Select(p => T(p.One, p.Number)).ToList();
         TaskSummary = T("Tasks") + " · " + string.Join(" · ", parts);
         var failed = Count(t => t.Stage == AgentTaskStage.Failed || t is { Stage: AgentTaskStage.Unconfirmed, Ended: not null });
@@ -168,6 +170,9 @@ public sealed partial class OverlayViewModel
         var state = task.Stage switch
         {
             AgentTaskStage.WaitsForTask => T("Starts when “{0}” is done", Shorten(task.WaitsFor)),
+            AgentTaskStage.WaitsForReset => task.ResumeAt is { } resumeAt && resumeAt > now
+                ? T("Waiting for limit reset · resumes in {0}", Countdown(resumeAt - now))
+                : T("Resuming shortly"),
             AgentTaskStage.Reconnecting => T("Reconnecting"),
             AgentTaskStage.Sending => T("Being delivered"),
             AgentTaskStage.Queued => T("Queued, not in effect yet"),
@@ -192,6 +197,11 @@ public sealed partial class OverlayViewModel
         item.Usage = UsageOf(task.App);
         List<string> details = [];
         if (task.Stage == AgentTaskStage.Missed) details.Add(T("It was due {0} and did not run. Run it now, or skip it?", When(new DateTimeOffset(task.Since, TimeSpan.Zero), now)));
+        if (task.Stage == AgentTaskStage.WaitsForReset && task.ResumeAt is { } resetAt)
+            details.Add(T(task.ResumeRetry > 0
+                ? "{0} is still at its usage limit. Will retry automatically at {1} unless you cancel."
+                : "{0} reached its usage limit. Will resume automatically at {1} unless you cancel.",
+                task.AppName, When(new DateTimeOffset(resetAt, TimeSpan.Zero), now)));
         if (task.Ended == null && task.Note.Length > 0) details.Add(UserErrors.Explain(task.Note, task.AppName));
         if (task.Stage is AgentTaskStage.Failed or AgentTaskStage.Unconfirmed && task.Problem.Length > 0) details.Add(UserErrors.Explain(task.Problem, task.AppName));
         // Once the work is over, the report tells what became of a change.
@@ -210,13 +220,14 @@ public sealed partial class OverlayViewModel
         item.HasFailed = task.Stage == AgentTaskStage.Failed;
         item.IsDone = task.Stage == AgentTaskStage.Completed;
         item.IsEnded = task.Ended != null;
-        item.IsRunning = task.Ended == null && !item.NeedsUser && task.Stage is not (AgentTaskStage.WaitsForTask or AgentTaskStage.Queued);
+        item.IsWaitingForReset = task.Stage == AgentTaskStage.WaitsForReset;
+        item.IsRunning = task.Ended == null && !item.NeedsUser && task.Stage is not (AgentTaskStage.WaitsForTask or AgentTaskStage.WaitsForReset or AgentTaskStage.Queued);
         // Following is Skyreach's own part, so it can always end.
         item.CanStop = task.Ended == null && (task.CanStop || task.Followed);
         item.CanRetry = task.CanRetry;
         (item.IsScheduled, item.CanRun) = (task.Schedule.Length > 0, task.Stage == AgentTaskStage.Missed);
         item.CanDismiss = task.Ended != null;
-        item.StopLabel = task.Followed ? T("Stop following") : task.Stage == AgentTaskStage.WaitsForTask ? T("Cancel") : T("Stop");
+        item.StopLabel = task.Followed ? T("Stop following") : task.Stage is AgentTaskStage.WaitsForTask or AgentTaskStage.WaitsForReset ? T("Cancel") : T("Stop");
     }
 
     /// <summary>In one text, such as "184k · ~$0.42".</summary>
@@ -271,6 +282,7 @@ public sealed partial class OverlayViewModel
     {
         task.CanStop = false;
         if (!await _host.Agents.StopTaskAsync(task.Id)) ShowError("Could not stop this task. Stop it in its app.");
+        else ClearTaskNotice(task.Id);
         RefreshTasks();
     }
 

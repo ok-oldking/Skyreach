@@ -31,6 +31,7 @@ public sealed partial class AgentTasks
     /// </summary>
     public DueRun? CheckSchedules(bool userIsActive, bool chatIsFree)
     {
+        CheckResumes();
         bool room;
         lock (_gate)
         {

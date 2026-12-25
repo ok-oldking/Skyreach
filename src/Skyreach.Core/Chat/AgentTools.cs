@@ -143,6 +143,8 @@ public static class AgentTools
         When a task failed or was stopped and the user wants that same work to go on, use send_task with its chat and with continues set to
         its id. Then it stays one entry in the user's task list. task_status and the report show the id. Never set it for anything else:
         another request to the same chat is new work.
+        If a task hits a usage limit with a known reset time, Skyreach holds it and resumes it automatically once the limit resets unless the
+        user cancels it with stop_task, so do not send it again.
         Say only what the delivery proves. active: the other agent works with it. queued: it waits and has no effect yet.
         sending: not confirmed yet. unconfirmed: it may or may not have arrived, so never send it again, in any
         way, unless read_chat shows that it is not there. not_sent: nothing arrived.

@@ -109,9 +109,11 @@ public sealed partial class OverlayViewModel
         TaskTextLabel = content switch
         {
             { Text.Length: 0, Ended: false } when task.CanRun => T("It has not started. Run it now, or skip it, in the task list."),
+            { Text.Length: 0, Ended: false } when task.IsWaitingForReset => T("Waiting for the usage limit to reset. It will resume automatically."),
             { Text.Length: 0, Ended: false } => T("Nothing written yet. New progress appears here."),
             { Text.Length: 0 } => T("It ended without writing anything."),
             { IsResult: true } => T("Result"),
+            { Ended: false } when task.IsWaitingForReset => T("Progress before the usage limit"),
             { Ended: true } => T("Progress before it ended"),
             _ => T("Progress so far")
         };

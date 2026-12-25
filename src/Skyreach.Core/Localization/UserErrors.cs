@@ -31,6 +31,7 @@ public static partial class UserErrors
     /// <summary>What Skyreach puts before an error to say how far a message got.</summary>
     private static readonly string[] Openings =
     [
+        "Skyreach tried to resume after the usage limit reset, but it was still reached.",
         "The message was not delivered.",
         "It is not certain whether the message was delivered. Look into the chat before anything is sent again.",
         "Codex could not do this:",

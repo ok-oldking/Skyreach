@@ -35,6 +35,7 @@ public sealed class AppHost : IAsyncDisposable
         Localizer.Instance.SetLanguage(Settings.Language);
         Agents = new AgentTasks();
         Limits = new UsageLimits(token => Agents.CodexLimitsAsync(token));
+        Agents.UsageLimits = Limits;
         Chat = CreateChat();
         RefreshChatSettings();
         Voice = new LocalVoice(null, platform.Audio);
