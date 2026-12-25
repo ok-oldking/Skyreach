@@ -15,6 +15,9 @@ release needs a `## vX.Y.Z` heading here before it is tagged.
 - A speaker button beside the message box turns reading aloud off and on again. Muted, Skyreach is silent at once and replies only show as text. It comes back with the voice you chose.
 - Beside the message box, automatic screenshots are now a camera button with a tip instead of a text button, and the button that stopped a reply is gone. A new message still interrupts a reply, and tasks keep their own Stop.
 - The small view beside the pet is tidier: what free mic does is a label above the words. It is also easier to open. The panel is larger, near it is enough, it does not vanish on the way from the pet, and a click on it or on the pet opens the full view.
+- The pet no longer gets lost behind a borderless game, off the screen or after Show desktop. The tray icon always opens the overlay on top of all windows, and Skyreach also puts it back there by itself.
+- The pet and the overlay can no longer be dragged off the screen, and the views always open completely on it. A pet in a corner makes room while a view is open and goes back afterwards.
+- The pet can be at the bottom right of the overlay, with the panel on its left: **Settings → Pet → Position**.
 - What Skyreach's own chat should always know about you is now in one file, `AGENTS.md` in Skyreach's settings folder. Codex, Claude Code and Antigravity share it. Edit it under **Settings → Memory** or in any editor.
   Your prompt and learned preferences move there by themselves, and a copy of the old values is kept.
 - Skyreach now learns from what you say, also when you speak. The chat notes lasting wishes, projects and names, and at the first start of a day the agent looks through your new messages once. Notes are saved without asking you.

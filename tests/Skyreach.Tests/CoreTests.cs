@@ -106,13 +106,14 @@ public class SettingsTests : IDisposable
     {
         var settings = new AppSettings
         {
-            Language = "fr", PetIdleMode = "sometimes",
+            Language = "fr", PetIdleMode = "sometimes", PetPosition = "top",
             WindowGeometry = [1, 2, 3], AudiocppSeed = -5,
         };
         settings.Normalize();
         var defaults = new AppSettings();
         Assert.Equal(defaults.Language, settings.Language);
         Assert.Equal(defaults.PetIdleMode, settings.PetIdleMode);
+        Assert.Equal("bottom_left", settings.PetPosition);
         Assert.Empty(settings.WindowGeometry);
         Assert.Equal(-1, settings.AudiocppSeed);
     }

@@ -147,6 +147,17 @@ public static class Snapshots
         (vm.AutoScreenshots, vm.ReadAloud, overlay.Width) = (false, false, overlay.MinWidth);
         await Settle();
         save("off-buttons");
+        // The pet on the other side.
+        vm.PreviewPetOnRight = true;
+        await Settle();
+        save("pet-right-full-narrow");
+        overlay.Width = width;
+        await Settle();
+        save("pet-right-full");
+        (vm.FreeMicOn, vm.FreeMicStatus, vm.IsExpanded) = (true, Localizer.T("Free mic · listening"), false);
+        await Settle();
+        save("pet-right");
+        (vm.FreeMicOn, vm.IsExpanded, vm.PreviewPetOnRight) = (false, true, null);
         (vm.AutoScreenshots, vm.ReadAloud, overlay.Width) = (screenshots, reading, width);
         await Settle();
     }

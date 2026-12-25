@@ -189,7 +189,7 @@ public partial class App : Application
     {
         if (_overlay is null) return;
         if (_overlay.IsHeld) { OpenSetup(); return; }
-        _overlay.Reveal();
+        _overlay.ShowFull();
         _overlay.Activate();
     }
 

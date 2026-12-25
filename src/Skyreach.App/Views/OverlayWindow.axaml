@@ -248,6 +248,9 @@
       <Setter Property="MinWidth" Value="280" />
       <Setter Property="MinHeight" Value="88" />
     </Style>
+    <Style Selector="Border#Panel.fit.petOnRight">
+      <Setter Property="HorizontalAlignment" Value="Right" />
+    </Style>
     <Style Selector="Border#Panel.fit Grid#PanelContent">
       <Setter Property="VerticalAlignment" Value="Center" />
       <Setter Property="Margin" Value="14,10,16,10" />
@@ -540,22 +543,22 @@
     </Style>
   </Window.Styles>
 
-  <Grid ColumnDefinitions="Auto,*" Margin="0,4,14,16">
-    <!-- The pet sits outside the panel, at its lower left. Drag it to move the overlay. -->
+  <Grid x:Name="Root" ColumnDefinitions="Auto,*" Margin="0,4,14,16">
+    <!-- The pet sits outside the panel, at its lower left, or its lower right (see OverlayWindow.ShowSide). Drag it to move the overlay. -->
     <c:PetSprite x:Name="Pet" Grid.Column="0" Width="92" Height="100" VerticalAlignment="Bottom" Margin="0,0,-14,-6"
                  ZIndex="1" Cursor="Hand"
                  PetPath="{Binding PetPath}" State="{Binding PetState}"
                  IdleMode="{Binding PetIdleMode}" IdleSeconds="{Binding PetIdleSeconds}" />
     <!-- Shows that a window is being shared while only the pet is visible. -->
-    <Ellipse Width="12" Height="12" Fill="{StaticResource SuccessBrush}" Stroke="{StaticResource InkBrush}" StrokeThickness="2"
+    <Ellipse x:Name="WatchingDot" Width="12" Height="12" Fill="{StaticResource SuccessBrush}" Stroke="{StaticResource InkBrush}" StrokeThickness="2"
              HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,6,0" ZIndex="2" IsHitTestVisible="False"
              IsVisible="{Binding Watching}" />
     <!-- The microphone is open, or waits to open again. -->
-    <Ellipse Width="12" Height="12" Fill="{StaticResource AccentBrush}" Stroke="{StaticResource InkBrush}" StrokeThickness="2"
+    <Ellipse x:Name="FreeMicDot" Width="12" Height="12" Fill="{StaticResource AccentBrush}" Stroke="{StaticResource InkBrush}" StrokeThickness="2"
              HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,20,0" ZIndex="2" IsHitTestVisible="False"
              IsVisible="{Binding FreeMicOn}" />
     <!-- A task waits for the user. -->
-    <Ellipse Width="12" Height="12" Fill="{StaticResource WarningBrush}" Stroke="{StaticResource InkBrush}" StrokeThickness="2"
+    <Ellipse x:Name="TaskDot" Width="12" Height="12" Fill="{StaticResource WarningBrush}" Stroke="{StaticResource InkBrush}" StrokeThickness="2"
              HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,34,0" ZIndex="2" IsHitTestVisible="False"
              IsVisible="{Binding TaskNeedsUser}" />
 
@@ -1003,7 +1006,7 @@
         </Border>
       </Grid>
     </Border>
-    <!-- Drag the right edge to change the width. -->
+    <!-- Drag the edge away from the pet to change the width. -->
     <!-- Drag the top edge to make the conversation taller (double-click to fit it again), the corner for both. -->
     <Border x:Name="TopGrip" Grid.Column="1" IsVisible="{Binding IsExpanded}" Height="8" VerticalAlignment="Top" Margin="24,4,24,0"
             Background="Transparent" Cursor="SizeNorthSouth" ToolTip.Tip="{l:Tr 'Drag to resize; double-click to fit the reply'}" />

@@ -39,6 +39,19 @@ send the new message in the same chat. The partial reply stays in the overlay. T
 **speaker button** next to the message box.
 **Shift+Enter** starts a new line. A long message in the conversation shows its first lines, and **Show all** opens the rest.
 
+### Place the overlay
+
+Drag the pet, or an empty place of the opened overlay, to move it. All of it stays on the screen. Where the small or the full view does not
+fit beside the pet, the pet makes room while the view is open and goes back afterwards.
+
+**Settings → Pet → Position** puts the pet at the bottom left (the default) or the bottom right of the overlay. On the right, the views open
+to the left of the pet, which suits a pet at the right edge of the screen. You can also ask for it in the chat.
+
+Click the tray icon, or choose **Show Skyreach** in its menu, to open the full view on top of all windows, also when the overlay was
+minimized. It stays for ten seconds or until you pointed at it. When a borderless game covers the overlay, Skyreach puts it back on top by
+itself. After **Show desktop** (Win+D) it comes back once you continue in a window. A game in exclusive fullscreen mode can still
+hide it, so choose borderless there.
+
 ### Paste pictures, files and text
 
 Press **Ctrl+V** in the message box. What you pasted appears above the box, and its **×** removes it again. Send it with a question or

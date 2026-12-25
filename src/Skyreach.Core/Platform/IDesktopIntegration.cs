@@ -14,6 +14,14 @@ public interface IDesktopIntegration
     /// <summary>Keep a window from taking focus when clicked, so the game keeps keyboard input.</summary>
     void SetNoActivate(nint window, bool enabled);
 
+    /// <summary>Show a window above all others, also when it is minimized or lost its place. The keyboard focus stays where it is.</summary>
+    void BringToFront(nint window);
+    /// <summary>A window that should be on top is not: it lost that place, or a window as large as the screen is above it.</summary>
+    bool IsCovered(nint window);
+    /// <summary>The desktop itself or the taskbar, which is in front after Show desktop.</summary>
+    bool IsDesktop(nint window);
+    bool IsMinimized(nint window);
+
     /// <summary>Exclude a window from screenshots and screen sharing.</summary>
     void ExcludeFromCapture(nint window, bool enabled);
 

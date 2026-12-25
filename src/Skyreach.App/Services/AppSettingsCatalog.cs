@@ -128,6 +128,8 @@ internal sealed class AppSettingsCatalog
             Text("pet_idle_mode", AppTools.General, "Whether the pet moves while nothing is going on.", nameof(AppSettings.PetIdleMode), s => s.PetIdleMode, (s, v) => s.PetIdleMode = v,
                 () => [new("always", "always animate"), new("timed", "animate for pet_idle_seconds, then rest"), new("never", "stay still")]),
             Number("pet_idle_seconds", AppTools.General, "How long the pet moves with pet_idle_mode timed.", nameof(AppSettings.PetIdleSeconds), 1, 3600, s => s.PetIdleSeconds, (s, v) => s.PetIdleSeconds = v),
+            Text("pet_position", AppTools.General, "The corner of the overlay where the pet sits. The panel opens to its other side.", nameof(AppSettings.PetPosition), s => s.PetPosition, (s, v) => s.PetPosition = v,
+                () => [new("bottom_left", "bottom left, the panel opens to the right"), new("bottom_right", "bottom right, the panel opens to the left")]),
             Switch("capture_cursor", AppTools.General, "Show the mouse pointer in screenshots.", nameof(AppSettings.CaptureCursor), s => s.CaptureCursor, (s, v) => s.CaptureCursor = v),
             Switch("check_updates", AppTools.General, "Look for a newer Skyreach when the settings window opens.", nameof(AppSettings.CheckUpdates), s => s.CheckUpdates, (s, v) => s.CheckUpdates = v),
 

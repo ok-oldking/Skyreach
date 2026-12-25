@@ -6,7 +6,7 @@ using Microsoft.Win32;
 
 namespace Skyreach.Platform.Windows;
 
-public sealed class WindowsDesktop : IDesktopIntegration
+public sealed partial class WindowsDesktop : IDesktopIntegration
 {
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string RunValue = "Skyreach";

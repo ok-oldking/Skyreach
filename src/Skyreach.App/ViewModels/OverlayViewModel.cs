@@ -115,6 +115,7 @@ public sealed partial class OverlayViewModel : ObservableObject
             OnPropertyChanged(nameof(PetPath));
             OnPropertyChanged(nameof(PetIdleMode));
             OnPropertyChanged(nameof(PetIdleSeconds));
+            OnPropertyChanged(nameof(PetOnRight));
             OnPropertyChanged(nameof(ComposerHint));
             OnPropertyChanged(nameof(AutoScreenshots));
             OnPropertyChanged(nameof(AutoScreenshotsTip));
@@ -255,6 +256,9 @@ public sealed partial class OverlayViewModel : ObservableObject
     public string PetPath => Settings.PetPath;
     public string PetIdleMode => Settings.PetIdleMode;
     public int PetIdleSeconds => Settings.PetIdleSeconds;
+    public bool PetOnRight => PreviewPetOnRight ?? Settings.PetPosition == "bottom_right";
+    /// <summary>For pictures of the overlay, without a change of the setting.</summary>
+    internal bool? PreviewPetOnRight { get; set { field = value; OnPropertyChanged(nameof(PetOnRight)); } }
 
     public bool IsBusy => IsReplyPending || IsReading;
     public bool IsListening => Dictation == DictationPhase.Listening;

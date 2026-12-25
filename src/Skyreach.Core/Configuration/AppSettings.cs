@@ -103,6 +103,8 @@ public sealed class AppSettings
     /// <summary>"always", "never" or "timed".</summary>
     public string PetIdleMode { get; set; } = "always";
     public int PetIdleSeconds { get; set; } = 10;
+    /// <summary>The corner of the overlay with the pet: "bottom_left" or "bottom_right". The panel is on its other side.</summary>
+    public string PetPosition { get; set; } = "bottom_left";
 
     /// <summary>Who reads replies. Empty until the user chooses. Codex reads then, because Skyreach needs its sign-in anyway.</summary>
     public string PlayingBackend
@@ -156,6 +158,7 @@ public sealed class AppSettings
         var d = new AppSettings();
         if (Language is not ("" or "en" or "zh")) Language = d.Language;
         if (PetIdleMode is not ("always" or "never" or "timed")) PetIdleMode = d.PetIdleMode;
+        if (PetPosition is not ("bottom_left" or "bottom_right")) PetPosition = d.PetPosition;
         if (PetIdleSeconds is < 1 or > 3600) PetIdleSeconds = d.PetIdleSeconds;
         if (ExpandedReplyHeight is < 0 or > 10_000) ExpandedReplyHeight = 0;
         if (CloseAction is not ("ask" or "hide" or "quit")) CloseAction = d.CloseAction;
