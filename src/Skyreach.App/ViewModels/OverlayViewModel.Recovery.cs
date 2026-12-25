@@ -66,5 +66,5 @@ public sealed partial class OverlayViewModel
     /// Closing Skyreach now loses nothing: no reply, task, waiting message or draft. A daily refresh waits for this.
     /// </summary>
     public bool IsIdle => IsSettled && !HasDraft && _attaching.IsCompleted && !Control.HasWaiting && !_host.Updates.IsInstalling
-        && !_host.Agents.HasOpenTasks && !_host.OwnsRunningTask && !_host.Chat.IsConnecting;
+        && !_host.Agents.HasOpenTasks && !_host.Agents.Schedules.IsStarting && !_host.OwnsRunningTask && !_host.Chat.IsConnecting;
 }

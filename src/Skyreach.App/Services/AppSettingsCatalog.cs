@@ -82,6 +82,7 @@ internal sealed class AppSettingsCatalog
         [nameof(AppSettings.ClaudeChat)] = "Internal. open_chat opens a chat.",
         [nameof(AppSettings.AntigravityChat)] = "Internal. open_chat opens a chat.",
         [nameof(AppSettings.MirrorCdk)] = "A secret. Only whether it is set is told.",
+        [nameof(AppSettings.QuitWithSchedules)] = "Belongs to a question that Skyreach asks when it quits.",
         [nameof(AppSettings.ProactiveNotes)] = "Has a tool of its own.",
         [nameof(AppSettings.AudiocppInstallation)] = "The agent edits the file, then reload_audiocpp.",
         [nameof(AppSettings.AudiocppModelPath)] = "The agent edits the file, then reload_audiocpp.",
@@ -162,7 +163,7 @@ internal sealed class AppSettingsCatalog
                 Confirm = (before, after) => after.Values.PcControl && !before.Values.PcControl
                     ? "Turns on PC control. From the next message on, this chat can see and operate every window on this PC, without asking each time." : null
             },
-            Switch("agent_tasks", AppTools.ChatGroup, "Let this chat read the user's other Codex, Claude Code and Antigravity chats and give them work. On from the next message, off at once. Running tasks go on.",
+            Switch("agent_tasks", AppTools.ChatGroup, "Let this chat read the user's other Codex, Claude Code and Antigravity chats and give them work. Scheduled tasks need it too. On from the next message, off at once. Running tasks go on.",
                 nameof(AppSettings.AgentTasks), s => s.AgentTasks, (s, v) => s.AgentTasks = v) with
             {
                 ConfirmRule = "to turn it on", Apply = Chat,

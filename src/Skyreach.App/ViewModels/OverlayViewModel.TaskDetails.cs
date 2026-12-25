@@ -58,8 +58,8 @@ public sealed partial class OverlayViewModel
     {
         var item = Tasks.FirstOrDefault(t => t.Id == report.Id) ?? new TaskItem(report.Id)
         {
-            AppName = report.App, Summary = report.Title, IsDone = report.IsDone, HasFailed = report.HasFailed,
-            State = string.Join(" · ", new[] { report.IsDone ? T("Done") : report.IsStopped ? T("Stopped") : T("Failed"), report.App, report.Project }.Where(p => p.Length > 0)),
+            AppName = report.App, Summary = report.Title, IsDone = report.IsDone, HasFailed = report.HasFailed, IsScheduled = report.IsScheduled,
+            State = string.Join(" · ", new[] { report.IsScheduled ? T("Scheduled") : "", report.IsHere ? T("Done in this conversation") : report.IsDone ? T("Done") : report.IsStopped ? T("Stopped") : T("Failed"), report.App, report.Project }.Where(p => p.Length > 0)),
             Detail = report.Problem.Length > 0 ? UserErrors.Explain(report.Problem, report.App) : ""
         };
         if (item.Tokens.Length == 0 && _log.TokensOf(report.Id) is { } use) item.Tokens = Tokens(use, ended: true).Text;
@@ -103,6 +103,7 @@ public sealed partial class OverlayViewModel
         if (opened) TaskRequestOpen = false;
         TaskTextLabel = content switch
         {
+            { Text.Length: 0, Ended: false } when task.CanRun => T("It has not started. Run it now, or skip it, in the task list."),
             { Text.Length: 0, Ended: false } => T("Nothing written yet. New progress appears here."),
             { Text.Length: 0 } => T("It ended without writing anything."),
             { IsResult: true } => T("Result"),

@@ -476,6 +476,37 @@ unless you name another folder.
 - Quitting Skyreach ends the tasks it runs itself, and it warns you first. Tasks in a chat that is open in another app go on, and Skyreach
   reports them after the next start.
 
+### Scheduled tasks
+
+Skyreach can start tasks by itself while it is open. Ask in the chat, by text or voice: “Every workday at 9, have Claude Code review the open pull requests in ok-manager”, “Remind me to stretch every two hours”
+or “Once a day when I start the PC, sum up yesterday's commits”. This needs **Let … give work to your other chats** under **Settings → Other chats**, which is on by default.
+
+The chat saves the task at once. It chooses what you did not name so that it fits this task, tells you all of it, and asks whether to change anything:
+
+| Value | What it means |
+| --- | --- |
+| When | Every day or on some days at a time, again and again (at least every 15 minutes), or once a day after Skyreach starts |
+| Where | A new chat in a project with Codex, Claude Code or Antigravity, an existing chat, a side chat, or Skyreach's own chat, for example for reminders |
+| How late it may still start by itself | A daily review is just as good 8 hours later, a reminder to join a call is not |
+| What happens to a later run | It runs without asking, you are asked in the chat, or it is skipped |
+| When a late run is always skipped | For example after two days |
+| If Skyreach stays open overnight | For a task that runs after the start: when you first use the PC that day, right after midnight, or only after the next start |
+
+**Missed runs.** Nothing runs while Skyreach is closed or the PC sleeps, and Skyreach does not wake the PC or use the Windows Task Scheduler. It looks for missed runs when it starts and when the PC wakes. Several missed runs of one task
+are made up for once. When you are asked, answer in the chat, or click **Run** or **Skip** in the task list. A question without an answer ends when the next run is due. Turn on **Start with Windows** under **General**, so that Skyreach is there in time.
+When you quit while schedules are active, Skyreach reminds you, until you tick **Don’t ask again**.
+
+**Each run is a normal task.** It has an entry in the task list and a card in the conversation, with its details, the usage ring and Stop, and a clock and “Scheduled” mark it. Results from before a restart come together in one short summary.
+A run in Skyreach's own chat waits until nobody is talking. A run does not start while the one before it still goes on. After three failures in a row, the schedule is paused, and the report says so. A run is saved before it is sent. If Skyreach
+is closed at that moment, it says that the result is not certain and does not send it again.
+
+**Settings → Other chats → Scheduled tasks** shows each task with its next and last run and the past runs. You can run it now, pause, edit or delete it there. To give it to another project, chat or agent, ask in the chat. The result of a task
+can never create, change or start a schedule.
+
+**The instructions are Markdown files.** What a task should do is in a file of its own in `%APPDATA%\Skyreach\schedules`, such as `daily-review.md`. **Open instructions (.md)** opens it in your editor. The first heading is the name, and everything below
+it is sent as it is. Skyreach takes over what you save within seconds and reads the file again right before each run. The files are not in your projects, so they never appear in Git, and tasks without a project have one too. Times, state and past runs are
+in `schedules.json` beside the folder. The file of a deleted task moves to `schedules\deleted`.
+
 ### Instructions and memory
 
 Everything that Skyreach's own chat should always know about you is in one file, `AGENTS.md` in Skyreach's settings folder

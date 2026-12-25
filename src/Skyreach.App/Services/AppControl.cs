@@ -97,6 +97,7 @@ internal sealed class AppControl : IAppTools
         reading = new { engine = _host.PlayingBackend, reading_now = _vm.IsReading },
         watching_a_window = _vm.Watching,
         open_tasks = _host.Agents.HasOpenTasks,
+        active_schedules = _host.Agents.Schedules.All.Count(s => !s.Paused),
         downloads = Downloads().Select(d => new { model = d.ModelKey, percent = Math.Round((d.Progress?.Fraction ?? 0) * 100) }),
         update = new
         {
@@ -433,6 +434,7 @@ internal sealed class AppControl : IAppTools
     /// <summary>What ends with Skyreach.</summary>
     private IEnumerable<string> Lost()
     {
+        if (_host.Agents.Schedules.All.Count(s => !s.Paused) is > 0 and var schedules) yield return $"No scheduled task runs while Skyreach is closed. {schedules} {(schedules == 1 ? "is" : "are")} active.";
         if (_host.Agents.OwnsRunningTask) yield return "Cuts off tasks in other chats that Skyreach runs now.";
         if (_vm.HasDraft) yield return "Loses the message that the user has not sent yet.";
         if (Downloads().Any()) yield return $"Stops a download: {string.Join(", ", Downloads().Select(d => d.ModelKey))}. It goes on from there when it is started again.";

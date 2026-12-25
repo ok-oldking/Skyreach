@@ -159,17 +159,25 @@ public partial class App : Application
         // Only the tray can ask before the first setup is done, and there is no overlay for a question yet.
         if (_overlay.IsHeld) { Exit(); return; }
         var working = action != "hide" && _overlay.DataContext is OverlayViewModel { QuittingStopsTask: true };
-        if (action == "ask" || working)
+        // Quitting from the tray or without a question also ends these.
+        var asks = action == "ask";
+        var schedules = action != "hide" && !working && (asks || !_host.Settings.QuitWithSchedules) && _host.Settings.AgentTasks ? _host.Agents.Schedules.All.Count(s => !s.Paused) : 0;
+        if (asks || working || schedules > 0)
         {
             // The tray can ask to quit while the overlay is hidden, and a dialog needs a visible owner.
             _overlay.Reveal();
             _choosingClose = true;
             try
             {
-                var choice = await new Views.CloseChoiceWindow(working, _host.ChatName).ShowDialog<Views.CloseChoice?>(_overlay);
+                var choice = await new Views.CloseChoiceWindow(working, _host.ChatName, schedules, asks).ShowDialog<Views.CloseChoice?>(_overlay);
                 if (choice is null) return;
                 action = choice.Action;
-                if (choice.Remember) _host.Store.Update(s => s.CloseAction = action);
+                if (choice.Remember) _host.Store.Update(s =>
+                {
+                    if (asks) s.CloseAction = action;
+                    // The user has read it, also in the question.
+                    if (schedules > 0 && action == "quit") s.QuitWithSchedules = true;
+                });
             }
             finally { _choosingClose = false; }
         }

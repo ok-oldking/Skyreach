@@ -12,7 +12,10 @@ public enum AgentTaskStage
     Sending, Queued, Working,
     /// <summary>Nothing shows whether a long command runs or the user is needed.</summary>
     Quiet,
-    NeedsUser, Unconfirmed, Completed, Failed, Stopped, NoLongerFollowed
+    NeedsUser,
+    /// <summary>A scheduled task is late, and the user decides whether it still runs.</summary>
+    Missed,
+    Unconfirmed, Completed, Failed, Stopped, NoLongerFollowed
 }
 
 /// <summary>A message that was added to a task while it ran, such as a correction.</summary>
@@ -30,6 +33,10 @@ public sealed record AgentTaskView(string Id, string App, string AppName, string
     public TokenUse? OwnTokens { get; init; }
     /// <summary>The message never reached an agent, so nothing was used.</summary>
     public bool NeverSent { get; init; }
+    /// <summary>The schedule that started it, or "".</summary>
+    public string Schedule { get; init; } = "";
+    /// <summary>Skyreach's own chat does it, so its tokens are part of that conversation.</summary>
+    public bool Here { get; init; }
 }
 
 /// <summary>What was asked and done before an interruption.</summary>
@@ -71,8 +78,9 @@ public sealed partial class AgentTasks
     {
         lock (_gate)
         {
+            var scheduled = Waiting();
             var shown = _tasks.Where(t => !t.Dismissed && !t.Past && t.Problem != BecameBusy && Continuation(t) == null).ToList();
-            return shown.Where(t => t.Ended == null).Reverse().Concat(shown.Where(t => t.Ended != null).OrderByDescending(t => t.EndedAt).Take(ShownEnded)).Select(View).ToList();
+            return scheduled.Concat(shown.Where(t => t.Ended == null).Reverse().Concat(shown.Where(t => t.Ended != null).OrderByDescending(t => t.EndedAt).Take(ShownEnded)).Select(View)).ToList();
         }
     }
 
@@ -86,7 +94,7 @@ public sealed partial class AgentTasks
         lock (_gate)
         {
             task = _tasks.FirstOrDefault(t => t.Id == id);
-            if (task == null) return null;
+            if (task == null) return ReadWaiting(id);
             (request, result, ended) = (task.Message, task.Result, task.Ended);
             before = Before(task).Where(t => t.Delivery != Delivery.NotSent).Reverse().ToList();
         }
@@ -94,7 +102,7 @@ public sealed partial class AgentTasks
         if (before.Count > 0) earlier = before.Select(t => new AgentTaskAttempt(t.Message, Written(t.Written ?? "", t.Result), t.Problem ?? "")).ToList();
         if (ended == "completed" && result.Length > 0) return new(request, result, true, true) { Earlier = earlier };
         // Outside the lock, because a relay reports to this class while it holds its own.
-        var written = task.Written ?? task.Relay?.Written ?? "";
+        var written = task.Written ?? task.Here?.Written() ?? task.Relay?.Written ?? "";
         return new(request, ended == null ? Latest(written) : Written(written, result), ended != null, false) { Earlier = earlier };
     }
 
@@ -117,7 +125,8 @@ public sealed partial class AgentTasks
         task.StartedAt ?? task.Created, task.EndedAt, task.Followed, task.CanStop, CanRetry(task),
         task.Added.Select(a => new AgentTaskChange(FirstText(a.Summary, ClaudeSessions.Preview(a.Text)), a.State)).ToList())
     {
-        Continues = Before(task).Select(t => t.Id).ToList(), Tokens = Tokens(task), OwnTokens = task.Tokens ?? task.Relay?.Tokens, NeverSent = task.Delivery == Delivery.NotSent
+        Continues = Before(task).Select(t => t.Id).ToList(), Tokens = Tokens(task), OwnTokens = task.Tokens ?? task.Relay?.Tokens, NeverSent = task.Delivery == Delivery.NotSent,
+        Schedule = task.Scheduled?.Schedule ?? "", Here = task.Here != null
     };
 
     private static TokenUse? Tokens(AgentTask task)
@@ -153,6 +162,7 @@ public sealed partial class AgentTasks
     /// <summary>The user clicked Stop. False when Skyreach could not stop it.</summary>
     public async Task<bool> StopTaskAsync(string id, CancellationToken token = default)
     {
+        if (Schedules.FindRun(id) is { Run.State: ScheduleRunState.Queued } waiting) return Schedules.Skip(waiting.Schedule.Id) == null;
         var stopped = !(await StopAsync(id, token)).Error;
         Changed?.Invoke();
         return stopped;
@@ -168,6 +178,14 @@ public sealed partial class AgentTasks
             if (task == null || !CanRetry(task)) return false;
             // A second click finds nothing to send.
             task.Dismissed = true;
+        }
+        if (task.Scheduled is { } scheduled)
+        {
+            // A run of its own, with the instructions as they are now.
+            if (RunSchedule(scheduled.Schedule) == null) return true;
+            lock (_gate) task.Dismissed = false;
+            Changed?.Invoke();
+            return false;
         }
         var isNew = task.Chat.Length == 0;
         ToolResult? result = null;

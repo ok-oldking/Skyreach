@@ -35,6 +35,10 @@ public sealed partial class TaskItem(string id) : ObservableObject
     [ObservableProperty] private bool _canStop;
     [ObservableProperty] private bool _canRetry;
     [ObservableProperty] private bool _canDismiss;
+    /// <summary>Skyreach started it by a schedule.</summary>
+    [ObservableProperty] private bool _isScheduled;
+    /// <summary>It is late, and the user decides whether it runs.</summary>
+    [ObservableProperty] private bool _canRun;
     [ObservableProperty] private string _stopLabel = "";
 }
 
@@ -73,7 +77,8 @@ public sealed partial class OverlayViewModel
     internal void RefreshTasks()
     {
         var (tasks, now) = (_host.Agents.Snapshot(), DateTime.UtcNow);
-        _log.Tasks(ChatKey, tasks, now);
+        // What has not started yet is no work, and what this conversation does itself is counted with it.
+        _log.Tasks(ChatKey, tasks.Where(t => !t.Here && !(t.NeverSent && t.Ended == null)).ToList(), now);
         ShowTaskList(tasks, now);
     }
 
@@ -93,11 +98,11 @@ public sealed partial class OverlayViewModel
         while (Tasks.Count > shown.Count) Tasks.RemoveAt(Tasks.Count - 1);
 
         int Count(Func<AgentTaskView, bool> which) => shown.Count(which);
-        var needs = Count(t => t.Stage == AgentTaskStage.NeedsUser);
+        var needs = Count(t => t.Stage is AgentTaskStage.NeedsUser or AgentTaskStage.Missed);
         var parts = new (int Number, string One)[]
         {
             (needs, "{0} need you"),
-            (Count(t => t.Ended == null && t.Stage is not (AgentTaskStage.NeedsUser or AgentTaskStage.WaitsForTask or AgentTaskStage.Queued)), "{0} running"),
+            (Count(t => t.Ended == null && t.Stage is not (AgentTaskStage.NeedsUser or AgentTaskStage.Missed or AgentTaskStage.WaitsForTask or AgentTaskStage.Queued)), "{0} running"),
             (Count(t => t.Stage is AgentTaskStage.WaitsForTask or AgentTaskStage.Queued), "{0} waiting"),
             (Count(t => t.Stage == AgentTaskStage.Failed || t is { Stage: AgentTaskStage.Unconfirmed, Ended: not null }), "{0} failed")
         }.Where(p => p.Number > 0).Select(p => T(p.One, p.Number)).ToList();
@@ -126,20 +131,23 @@ public sealed partial class OverlayViewModel
             AgentTaskStage.Working => T("In progress"),
             AgentTaskStage.Quiet => T("In progress, but nothing new for a while"),
             AgentTaskStage.NeedsUser => T("Needs you"),
+            AgentTaskStage.Missed => T("Missed"),
             AgentTaskStage.Unconfirmed => T("Delivery not certain"),
             AgentTaskStage.Completed => T("Done"),
             AgentTaskStage.Stopped => T("Stopped"),
             AgentTaskStage.NoLongerFollowed => T("No longer followed"),
             _ => task.CanRetry ? T("Not delivered") : T("Failed")
         };
+        if (task.Schedule.Length > 0) state = T("Scheduled") + " · " + state;
         if (task.Continues.Count > 0) state += " · " + T("continued");
         var where = task.Project.Length > 0 ? $"{task.AppName} · {task.Project}" : task.AppName;
         item.State = $"{state} · {where} · {Elapsed((task.Ended ?? now) - task.Since)}";
-        item.Tokens = task.Tokens is { } use ? Tokens(use, task.Ended != null).Text : task.Ended == null || task.NeverSent ? "" : TaskItem.NoTokens;
-        var facts = task.NeverSent ? null : TaskFacts(task.Tokens, task.Ended == null ? T("Nothing is counted yet.") : T("{0} did not tell how many tokens this task used.", task.AppName), task.Ended != null);
+        item.Tokens = task.Tokens is { } use ? Tokens(use, task.Ended != null).Text : task.Ended == null || task.NeverSent || task.Here ? "" : TaskItem.NoTokens;
+        var facts = task.NeverSent ? null : TaskFacts(task.Tokens, task.Here ? T(CountsHere) : task.Ended == null ? T("Nothing is counted yet.") : T("{0} did not tell how many tokens this task used.", task.AppName), task.Ended != null);
         if (facts?.Text != item.Facts?.Text) item.Facts = facts;
         item.Usage = UsageOf(task.App);
         List<string> details = [];
+        if (task.Stage == AgentTaskStage.Missed) details.Add(T("It was due {0} and did not run. Run it now, or skip it?", When(new DateTimeOffset(task.Since, TimeSpan.Zero), now)));
         if (task.Ended == null && task.Note.Length > 0) details.Add(UserErrors.Explain(task.Note, task.AppName));
         if (task.Stage is AgentTaskStage.Failed or AgentTaskStage.Unconfirmed && task.Problem.Length > 0) details.Add(UserErrors.Explain(task.Problem, task.AppName));
         // Once the work is over, the report tells what became of a change.
@@ -154,13 +162,14 @@ public sealed partial class OverlayViewModel
                     _ => T("Correction waits to be read: {0}", change.Text)
                 });
         item.Detail = string.Join("\n", details);
-        item.NeedsUser = task.Stage is AgentTaskStage.NeedsUser or AgentTaskStage.Quiet or AgentTaskStage.Unconfirmed || task.Ended == null && task.Changes.Any(c => c.State == Delivery.NotSent);
+        item.NeedsUser = task.Stage is AgentTaskStage.NeedsUser or AgentTaskStage.Missed or AgentTaskStage.Quiet or AgentTaskStage.Unconfirmed || task.Ended == null && task.Changes.Any(c => c.State == Delivery.NotSent);
         item.HasFailed = task.Stage == AgentTaskStage.Failed;
         item.IsDone = task.Stage == AgentTaskStage.Completed;
         item.IsRunning = task.Ended == null && !item.NeedsUser && task.Stage is not (AgentTaskStage.WaitsForTask or AgentTaskStage.Queued);
         // Following is Skyreach's own part, so it can always end.
         item.CanStop = task.Ended == null && (task.CanStop || task.Followed);
         item.CanRetry = task.CanRetry;
+        (item.IsScheduled, item.CanRun) = (task.Schedule.Length > 0, task.Stage == AgentTaskStage.Missed);
         item.CanDismiss = task.Ended != null;
         item.StopLabel = task.Followed ? T("Stop following") : task.Stage == AgentTaskStage.WaitsForTask ? T("Cancel") : T("Stop");
     }
@@ -214,6 +223,18 @@ public sealed partial class OverlayViewModel
     {
         task.CanRetry = false;
         if (!await _host.Agents.RetryAsync(task.Id)) ShowError("The task still could not be delivered. Its line shows why.");
+        RefreshTasks();
+    }
+
+    [RelayCommand]
+    private void RunLateTask(TaskItem task) => AnswerLate(task, start: true);
+    [RelayCommand]
+    private void SkipLateTask(TaskItem task) => AnswerLate(task, start: false);
+
+    private void AnswerLate(TaskItem task, bool start)
+    {
+        task.CanRun = false;
+        if (_host.Agents.AnswerLate(task.Id, start) is { } problem) ShowError(problem, explain: false);
         RefreshTasks();
     }
 

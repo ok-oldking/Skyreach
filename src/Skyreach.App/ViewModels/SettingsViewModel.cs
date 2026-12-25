@@ -99,6 +99,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     public void SetTasksPageOpen(bool open)
     {
         foreach (var picker in TaskModels) picker.SetActive(open);
+        if (open) ShowSchedules();
     }
     private void SaveModel(Action<AppSettings> change)
     {
@@ -227,6 +228,8 @@ public sealed partial class SettingsViewModel : ObservableObject
         _host.KokoroDownload.Changed += OnKokoroDownloadChanged;
         _host.Voice.Completed += OnVoiceCompleted;
         _host.Guide.Changed += OnGuideChanged;
+        _host.Agents.Schedules.Changed += OnSchedulesChanged;
+        ShowSchedules();
         _host.ConnectionChanged += OnConnectionChanged;
         AudioCppFolder = S.AudiocppInstallation;
         LoadVoiceModels();
@@ -357,6 +360,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         _host.KokoroDownload.Changed -= OnKokoroDownloadChanged;
         _host.Voice.Completed -= OnVoiceCompleted;
         _host.Guide.Changed -= OnGuideChanged;
+        _host.Agents.Schedules.Changed -= OnSchedulesChanged;
         // The window has no question to ask when it closes, so what was written there is not lost.
         if (GuideEdited) SaveGuide();
         _host.ConnectionChanged -= OnConnectionChanged;
@@ -428,6 +432,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         {
             LoadSpeechSource();
             LoadKokoroSpeakers();
+            ShowSchedules();
         }
         finally { _loading = loading; }
         ChatModel.Show();
@@ -454,6 +459,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         if (_loading) return;
         Save(s => s.AgentTasks = value);
         _host.RefreshChatSettings();
+        ShowSchedules();
     }
 
     partial void OnStartWithWindowsChanged(bool value) { if (!_loading) _host.Platform.Desktop.StartWithSystem = value; }

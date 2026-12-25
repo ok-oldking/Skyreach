@@ -227,6 +227,7 @@ public sealed class AppHost : IAsyncDisposable
         if (Chat is IModelChoiceChat models) models.Choose(_provider.SavedModel?.Invoke(Settings));
         Chat.OpeningPrompt = Guide.Compose();
         _undelivered = false;
+        Agents.ChatApp = _provider.App;
         if (Chat is IToolChat tools)
         {
             tools.Desktop = Settings.PcControl ? Platform.Control : null;

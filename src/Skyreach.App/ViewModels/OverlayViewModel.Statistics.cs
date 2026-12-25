@@ -35,8 +35,10 @@ public sealed partial class OverlayViewModel
 
     [ObservableProperty] private UsageFacts? _chatFacts;
     /// <summary>For the card of a task that ended.</summary>
-    public Func<TaskReport, UsageFacts?> ReportFacts => report => TaskFacts(_log.TokensOf(report.Id) ?? MadeUpTokens?.Invoke(report),
+    public Func<TaskReport, UsageFacts?> ReportFacts => report => report.IsHere ? TaskFacts(null, T(CountsHere), ended: true) : TaskFacts(_log.TokensOf(report.Id) ?? MadeUpTokens?.Invoke(report),
         _log.Knows(report.Id) ? T("{0} did not tell how many tokens this task used.", report.App) : T("This task is from before Skyreach kept its count."), ended: true);
+
+    private const string CountsHere = "The conversation did this task, so its tokens are counted there.";
 
     private string ChatKey => _chatId.Length == 0 ? "" : KeyOf(_chatId);
     private string KeyOf(string chat) => _host.Provider.App + ":" + chat;
@@ -96,7 +98,7 @@ public sealed partial class OverlayViewModel
             ChatFacts = null;
             return;
         }
-        var reported = History.Select(m => m.Task).Append(PromptTask).OfType<TaskReport>().Select(r => r.Id).Where(id => id.Length > 0);
+        var reported = History.Select(m => m.Task).Append(PromptTask).OfType<TaskReport>().Where(r => !r.IsHere).Select(r => r.Id).Where(id => id.Length > 0);
         var facts = Facts(_log.Stats((_chatUse?.Ids ?? [_chatId]).Append(_chatId).Distinct().Select(KeyOf).ToList(), _chatUse, reported, now));
         // Nothing moves in an open tip unless a number changed.
         if (facts.Text != ChatFacts?.Text) ChatFacts = facts;

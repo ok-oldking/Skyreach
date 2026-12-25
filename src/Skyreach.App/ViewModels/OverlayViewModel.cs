@@ -79,6 +79,7 @@ public sealed partial class OverlayViewModel : ObservableObject
             KeepRingsFresh(DateTime.UtcNow);
             TickStatistics(DateTime.UtcNow);
             Control.RunWaiting();
+            TickSchedules();
         };
         _isLocked = host.Settings.WindowLocked;
         _autoHide = host.Settings.AutoHide;
@@ -526,6 +527,7 @@ public sealed partial class OverlayViewModel : ObservableObject
             Session = session;
             return;
         }
+        EndScheduledRun("The chat was closed before the reply ended.", certain: false);
         OnChatLeft();
         CancelCaptions();
         // Watching follows the window, not the chat, so it stays on.
@@ -1094,6 +1096,7 @@ public sealed partial class OverlayViewModel : ObservableObject
             ReplyActivity = T("Waiting for the reply…");
             return;
         }
+        EndScheduledRun(message, sent: false);
         IsReplyPending = false;
         ReplyActivity = "";
         _readLocalReply = _readCodexReply = false;
@@ -1136,6 +1139,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         // Codex can ignore several messages with one call. Then the ones before get no reply either.
         var ignored = success && (_ignored || _droppedLast && _freeMicQuestion && ReplyText.Length == 0 && ReplyHtml.Length == 0 && SpokenText.Length == 0);
         if (success && IsReplyPending) KeepForReview(ignored);
+        EndScheduledRun(success ? null : message);
         IsReplyPending = false;
         ReplyActivity = "";
         // Other utterances may have waited for this reply. Send them after it is settled here.
@@ -1225,6 +1229,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     private void FinishInterruption()
     {
         _stopping = false;
+        EndScheduledRun("Stopped");
         var request = FollowUp;
         FollowUp = null;
         if (request != null && request.SessionId == Session?.Id && (request.OggOpus == null || _host.UsesDirectAudio))

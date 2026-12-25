@@ -14,9 +14,17 @@ public partial class CloseChoiceWindow : Window
     public CloseChoiceWindow() : this(false) { }
 
     /// <param name="working">The agent works on a task that ends when Skyreach quits.</param>
-    public CloseChoiceWindow(bool working, string agent = "Codex")
+    /// <param name="schedules">So many scheduled tasks do not run while Skyreach is closed. 0 to say nothing about them.</param>
+    /// <param name="asks">The user has not chosen yet what the close button does.</param>
+    public CloseChoiceWindow(bool working, string agent = "Codex", int schedules = 0, bool asks = true)
     {
         InitializeComponent();
+        if (schedules > 0 && !working)
+        {
+            if (!asks) Heading.Text = Localizer.T("Scheduled tasks need Skyreach");
+            Explanation.Text = (asks ? Explanation.Text + " " : "") + Localizer.T("Active scheduled tasks: {0}. They do not run while Skyreach is closed. Hide it to the tray to keep them going.", schedules);
+            SettingsHint.IsVisible = asks;
+        }
         if (working)
         {
             Heading.Text = Localizer.T("{0} is still working", agent);

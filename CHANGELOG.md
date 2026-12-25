@@ -5,6 +5,10 @@ release needs a `## vX.Y.Z` heading here before it is tagged.
 
 ## Unreleased
 
+- Skyreach can start tasks by itself, every day, on some days, at intervals, or once a day after it starts. Ask in the chat, such as “every workday at 9, have Claude Code review the open pull requests”. The chat chooses what you did not name,
+  such as how late a run may still start, tells you everything it saved, and asks whether to change anything. When a run was missed because Skyreach was closed or the PC slept, it is made up for once, you are asked, or it is skipped, as fits the task.
+  Each run is a normal task with its card, details and Stop button, marked as scheduled. **Settings → Other chats → Scheduled tasks** has the past runs and lets you run, pause, edit and delete. What a task should do is in a Markdown file of its own.
+  Nothing runs while Skyreach is closed.
 - What Skyreach's own chat should always know about you is now in one file, `AGENTS.md` in Skyreach's settings folder. Codex, Claude Code and Antigravity share it. Edit it under **Settings → Memory** or in any editor.
   Your prompt and learned preferences move there by themselves, and a copy of the old values is kept.
 - Skyreach now learns from what you say, also when you speak. The chat notes lasting wishes, projects and names, and at the first start of a day the agent looks through your new messages once. Notes are saved without asking you.

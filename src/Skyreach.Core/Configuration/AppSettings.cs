@@ -94,6 +94,8 @@ public sealed class AppSettings
     public bool WindowLocked { get; set; }
     /// <summary>What the overlay's close button does: "ask", "hide" (to the tray) or "quit".</summary>
     public string CloseAction { get; set; } = "ask";
+    /// <summary>Quit without a warning that scheduled tasks do not run then.</summary>
+    public bool QuitWithSchedules { get; set; }
     /// <summary>The full view's conversation height (DIPs) set with its top edge; 0 fits the content.</summary>
     public int ExpandedReplyHeight { get; set; }
 

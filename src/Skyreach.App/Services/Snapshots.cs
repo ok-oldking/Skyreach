@@ -51,6 +51,7 @@ public static class Snapshots
                     ShowTasks(vm, language == "zh");
                     await Settle();
                     Save(overlay, Path.Combine(folder, $"tasks-{language}.png"));
+                    await ShowScheduledAsync(vm, language == "zh", state => Save(overlay, Path.Combine(folder, $"scheduled-{state}-{language}.png")));
                     await ShowTokensAsync(overlay, vm, language == "zh", state => Save(overlay, Path.Combine(folder, $"tokens{state}-{language}.png")), (tip, app) => Save(tip, Path.Combine(folder, $"ring-tip-{app}-{language}.png")));
                     ShowTasks(vm, language == "zh");
                     await ShowTaskDetailsAsync(overlay, vm, language == "zh", state => Save(overlay, Path.Combine(folder, $"task-{state}-{language}.png")));
@@ -74,6 +75,12 @@ public static class Snapshots
                     await Settle();
                     Save(dialog, Path.Combine(folder, "close-dialog-en.png"));
                     dialog.Close();
+                    var schedules = new CloseChoiceWindow(working: false, schedules: 2, asks: false) { WindowStartupLocation = WindowStartupLocation.Manual, ShowActivated = false };
+                    schedules.Position = new PixelPoint(-30000, -30000);
+                    schedules.Show();
+                    await Settle();
+                    Save(schedules, Path.Combine(folder, "close-schedules-en.png"));
+                    schedules.Close();
                     var warning = new CloseChoiceWindow(working: true) { WindowStartupLocation = WindowStartupLocation.Manual, ShowActivated = false };
                     warning.Position = new PixelPoint(-30000, -30000);
                     warning.Show();
@@ -90,6 +97,7 @@ public static class Snapshots
                     await Settle();
                     Save(settings, Path.Combine(folder, $"settings-{page}-{language}.png"));
                 }
+                await ShowSchedulesAsync(settings, language == "zh", state => Save(settings, Path.Combine(folder, $"schedules-{state}{language}.png")));
                 if (exitAfter || language == "en") settings.Close();
             }
             Localizer.Instance.SetLanguage("en");
@@ -217,6 +225,108 @@ public static class Snapshots
         }
         using var data = bitmap.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
         return data.ToArray();
+    }
+
+    /// <summary>Scheduled runs as lines of the task list and as cards of the conversation.</summary>
+    private static async Task ShowScheduledAsync(ViewModels.OverlayViewModel vm, bool chinese, Action<string> save)
+    {
+        var now = DateTime.UtcNow;
+        AgentTaskView Sample(string id, string app, string name, AgentTaskStage stage, string zh, string en, int minutes, bool ended = false, string problem = "", bool canStop = false, bool canRetry = false) =>
+            new(id, app, name, "", "", "ok-manager", chinese ? zh : en, stage, "", problem, "", now.AddMinutes(-minutes), ended ? now : null, false, canStop, canRetry, []) { Schedule = "s" + id, NeverSent = stage == AgentTaskStage.Missed };
+        vm.ShowTaskList([
+            Sample("1", "claude", "Claude Code", AgentTaskStage.Missed, "每周整理依赖更新", "Weekly look at dependency updates", 1500),
+            Sample("2", "codex", "Codex", AgentTaskStage.Working, "每天审查 PR", "Daily pull request review", 4, canStop: true),
+            Sample("3", "antigravity", "Antigravity", AgentTaskStage.Completed, "整理昨天的提交", "Sum up yesterday's commits", 9, ended: true),
+        ], now);
+        vm.TasksOpen = true;
+        await Settle();
+        save("list");
+        vm.ShowTaskList([], now);
+        vm.TasksOpen = false;
+        var (prompt, text, html, expanded) = (vm.Prompt, vm.ReplyText, vm.ReplyHtml, vm.IsExpanded);
+        TaskReport Report(string state, string title, string app, string project) => new("", state, title, app, project, "Do it", "OK", "", false) { IsScheduled = true };
+        var (review, drink) = chinese ? ("每天审查 PR", "提醒我喝水") : ("Daily pull request review", "Remind me to drink");
+        vm.IsExpanded = true;
+        vm.History.Add(new ChatMessage(ChatMessage.ReportRole, Localizer.T("Scheduled task finished: {0}", review)) { Task = Report("completed", review, "Codex", "ok-manager") });
+        vm.History.Add(new ChatMessage("assistant", chinese ? "两个 PR 可以合并，一个需要你决定。" : "Two pull requests can be merged, and one needs your decision."));
+        vm.History.Add(new ChatMessage(ChatMessage.ReportRole, Localizer.T("A scheduled task is late: {1}", 1, chinese ? "每周整理依赖更新" : "Weekly look at dependency updates")));
+        vm.History.Add(new ChatMessage("assistant", chinese ? "它本该昨天 09:00 运行。现在运行，还是跳过？" : "It was due yesterday at 09:00. Run it now, or skip it?"));
+        (vm.Prompt, vm.PromptIsReport, vm.PromptTask, vm.ReplyHtml) = (Localizer.T("Scheduled task: {0}", drink), true, Report("started", drink, "Codex", ""), "");
+        vm.ReplyText = chinese ? "该喝水了。" : "Time for a glass of water.";
+        await Settle();
+        save("cards");
+        vm.History.Clear();
+        (vm.Prompt, vm.PromptIsReport, vm.PromptTask, vm.ReplyText, vm.ReplyHtml, vm.IsExpanded) = (prompt, false, null, text, html, expanded);
+    }
+
+    /// <summary>The schedules in the settings, with made-up ones in a folder of their own.</summary>
+    private static async Task ShowSchedulesAsync(SettingsWindow settings, bool chinese, Action<string> save)
+    {
+        var folder = Directory.CreateTempSubdirectory("skyreach-schedules-");
+        var vm = (ViewModels.SettingsViewModel)settings.DataContext!;
+        try
+        {
+            var clock = new SampleClock();
+            var schedules = new TaskSchedules(folder.FullName, clock);
+            string Add(TaskSchedule schedule, string text)
+            {
+                schedules.Save(schedule, text, out var saved);
+                return saved.Id;
+            }
+            void End(ScheduleRunState state, string problem, string result)
+            {
+                clock.Now += TimeSpan.FromSeconds(16);
+                if (schedules.Check(new(true)) is { } due) schedules.End(due.Run.Id, state, problem, result);
+            }
+            schedules.Start(_ => null);
+            var time = TimeOnly.FromDateTime(DateTime.Now.AddHours(-3));
+            time = new(time.Hour, 0);
+            var review = Add(new() { Name = chinese ? "每天审查 PR" : "Daily pull request review", Kind = ScheduleKind.Weekly, Time = time, Project = @"C:\Sample\ok-manager", App = "claude", GraceMinutes = 480, Late = LatePolicy.Run, CatchUpMinutes = 2880,
+                Days = [DayOfWeek.Monday, DayOfWeek.Tuesday, DayOfWeek.Wednesday, DayOfWeek.Thursday, DayOfWeek.Friday] }, chinese ? "审查所有未合并的 PR，按紧急程度列出需要我决定的问题。不要合并任何内容。" : "Review all open pull requests. List what needs my decision, the most urgent first. Merge nothing.");
+            schedules.RunNow(review);
+            End(ScheduleRunState.Completed, "", chinese ? "两个 PR 可以合并，一个需要决定。" : "Two pull requests can be merged, and one needs a decision.");
+            schedules.RunNow(review);
+            End(ScheduleRunState.Failed, "The message was not delivered. stream disconnected before completion", "");
+            Add(new() { Name = chinese ? "早间新闻" : "Morning news", Kind = ScheduleKind.AfterStart, Project = "side", App = "codex" }, "News");
+            schedules.SetPaused(Add(new() { Name = chinese ? "提醒我喝水" : "Remind me to drink", Kind = ScheduleKind.Interval, EveryMinutes = 120, Project = TaskSchedule.Main, GraceMinutes = 15, Late = LatePolicy.Skip }, "Remind me."), true);
+            vm.SampleSchedules = schedules;
+            vm.ShowSchedules();
+            settings.ShowPage("tasks");
+            await Settle();
+            var card = settings.FindControl<Control>("SchedulesCard")!;
+            var scroller = card.FindAncestorOfType<ScrollViewer>()!;
+            async Task Show(double down)
+            {
+                await Settle();
+                scroller.Offset = new Vector(0, card.TranslatePoint(new Point(0, down), (Visual)scroller.Content!)!.Value.Y - 8);
+                await Settle();
+            }
+            await Show(0);
+            save("");
+            foreach (var part in card.GetVisualDescendants().OfType<Expander>().Where(e => e.IsEffectivelyVisible).ToList()) part.IsExpanded = true;
+            await Show(0);
+            save("history-");
+            foreach (var part in card.GetVisualDescendants().OfType<Expander>().ToList()) part.IsExpanded = false;
+            vm.EditScheduleCommand.Execute(vm.Schedules[0]);
+            await Show(120);
+            save("edit-");
+            vm.EditScheduleCommand.Execute(vm.Schedules[0]);
+            vm.Schedules[0].ConfirmsDelete = true;
+            await Show(0);
+            save("delete-");
+        }
+        finally
+        {
+            vm.SampleSchedules = null;
+            vm.ShowSchedules();
+            folder.Delete(recursive: true);
+        }
+    }
+
+    private sealed class SampleClock : TimeProvider
+    {
+        public DateTimeOffset Now = DateTimeOffset.UtcNow;
+        public override DateTimeOffset GetUtcNow() => Now;
     }
 
     /// <summary>One made-up task for each kind of line.</summary>

@@ -727,7 +727,11 @@
                             <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
                               <StackPanel Spacing="1">
                                 <TextBlock Text="{Binding Summary}" FontWeight="SemiBold" FontSize="13" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
-                                <TextBlock Classes="caption" Text="{Binding State}" TextWrapping="Wrap" />
+                                <Grid ColumnDefinitions="Auto,*">
+                                  <PathIcon Data="{StaticResource IconClock}" Width="11" Height="11" Margin="0,3,4,0" VerticalAlignment="Top" Foreground="{StaticResource MutedTextBrush}"
+                                            IsVisible="{Binding IsScheduled}" />
+                                  <TextBlock Grid.Column="1" Classes="caption" Text="{Binding State}" TextWrapping="Wrap" />
+                                </Grid>
                               </StackPanel>
                               <!-- Room for the ring, which lies over it. -->
                               <Border Grid.Column="1" Width="30" Height="30" IsVisible="{Binding Usage, Converter={x:Static ObjectConverters.IsNotNull}}" />
@@ -742,6 +746,10 @@
                                              IsVisible="{Binding Detail, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                       </StackPanel>
                       <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" HorizontalAlignment="Right" VerticalAlignment="Top">
+                        <Button Classes="chip" Content="{l:Tr 'Run'}" IsVisible="{Binding CanRun}"
+                                Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).RunLateTaskCommand}" CommandParameter="{Binding}" />
+                        <Button Classes="chip" Content="{l:Tr 'Skip'}" IsVisible="{Binding CanRun}"
+                                Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).SkipLateTaskCommand}" CommandParameter="{Binding}" />
                         <Button Classes="chip" Content="{l:Tr 'Retry'}" IsVisible="{Binding CanRetry}" ToolTip.Tip="{l:Tr 'It never arrived, so it can be sent again'}"
                                 Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).RetryTaskCommand}" CommandParameter="{Binding}" />
                         <Button Classes="chip" Content="{Binding StopLabel}" IsVisible="{Binding CanStop}"
