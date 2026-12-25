@@ -19,7 +19,8 @@ public sealed partial class TaskItem(string id) : ObservableObject
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(FullState))] private string _state = "";
     /// <summary>What it has used, such as "184k". <see cref="NoTokens"/> when its agent did not tell, and empty while nothing can be said.</summary>
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(FullState))] private string _tokens = "";
-    [ObservableProperty] private string _tokensTip = "";
+    /// <summary>The same for the tip of the ring. The entry itself does not show the number.</summary>
+    [ObservableProperty] private UsageFacts? _facts;
     internal const string NoTokens = "–";
     /// <summary>For the details, which have no other place for the tokens.</summary>
     public string FullState => Tokens.Length == 0 || Tokens == NoTokens ? State : $"{State} · {Tokens}";
@@ -69,7 +70,12 @@ public sealed partial class OverlayViewModel
         else if (IsExpanded) RefreshOpenTask();
     }
 
-    internal void RefreshTasks() => ShowTaskList(_host.Agents.Snapshot(), DateTime.UtcNow);
+    internal void RefreshTasks()
+    {
+        var (tasks, now) = (_host.Agents.Snapshot(), DateTime.UtcNow);
+        _log.Tasks(ChatKey, tasks, now);
+        ShowTaskList(tasks, now);
+    }
 
     internal void ShowTaskList(IReadOnlyList<AgentTaskView> tasks, DateTime now)
     {
@@ -129,7 +135,9 @@ public sealed partial class OverlayViewModel
         if (task.Continues.Count > 0) state += " · " + T("continued");
         var where = task.Project.Length > 0 ? $"{task.AppName} · {task.Project}" : task.AppName;
         item.State = $"{state} · {where} · {Elapsed((task.Ended ?? now) - task.Since)}";
-        (item.Tokens, item.TokensTip) = Tokens(task);
+        item.Tokens = task.Tokens is { } use ? Tokens(use, task.Ended != null).Text : task.Ended == null || task.NeverSent ? "" : TaskItem.NoTokens;
+        var facts = task.NeverSent ? null : TaskFacts(task.Tokens, task.Ended == null ? T("Nothing is counted yet.") : T("{0} did not tell how many tokens this task used.", task.AppName), task.Ended != null);
+        if (facts?.Text != item.Facts?.Text) item.Facts = facts;
         item.Usage = UsageOf(task.App);
         List<string> details = [];
         if (task.Ended == null && task.Note.Length > 0) details.Add(UserErrors.Explain(task.Note, task.AppName));
@@ -157,14 +165,12 @@ public sealed partial class OverlayViewModel
         item.StopLabel = task.Followed ? T("Stop following") : task.Stage == AgentTaskStage.WaitsForTask ? T("Cancel") : T("Stop");
     }
 
-    private static (string Text, string Tip) Tokens(AgentTaskView task)
+    /// <summary>The number and its tip.</summary>
+    internal static (string Text, string Tip) Tokens(TokenUse use, bool ended)
     {
-        if (task.Tokens is not { } use)
-            return task.Ended == null || task.NeverSent ? ("", "") : (TaskItem.NoTokens, T("{0} did not tell how many tokens this task used.", task.AppName));
-        var parts = T("{0} new input · {1} from cache · {2} output", Short(use.Input), Short(use.Cached), Short(use.Output));
         // While it runs, every count is only what there is so far.
-        var tip = task.Ended == null ? T("Tokens so far") : use.AtLeast ? T("At least this many tokens. Some of the work, such as a subagent or what was cut off, could not be counted.") : T("Tokens of this task");
-        return ((task.Ended != null && use.AtLeast ? "≥" : "") + Short(use.Total), tip + "\n" + parts);
+        var tip = !ended ? T("Tokens so far") : use.AtLeast ? T("At least this many tokens. Some of the work, such as a subagent or what was cut off, could not be counted.") : T("Tokens of this task");
+        return ((ended && use.AtLeast ? "≥" : "") + Short(use.Total), tip + "\n" + Parts(use));
     }
 
     /// <summary>A number of tokens in a few characters.</summary>

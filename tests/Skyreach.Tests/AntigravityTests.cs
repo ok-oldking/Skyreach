@@ -200,6 +200,23 @@ public sealed class AntigravityTests : IDisposable
     private void ModelCall(string id, int index, byte[] steps, int input, int cached, int output) => Execute(Conversation(id), "create table if not exists gen_metadata (idx integer primary key, data blob);" +
         $"insert or replace into gen_metadata values ({index}, x'{Convert.ToHexString([.. Field(2, steps), .. Field(1, Field(4, [.. Number(2, input), .. Number(3, output), .. Number(5, cached)]))])}')");
 
+    [Fact]
+    public void ASavedChatTellsWhenTheAgentWorked()
+    {
+        var start = new DateTime(2026, 1, 5, 10, 0, 0, DateTimeKind.Utc);
+        byte[] Time(int field, int seconds) => Field(field, Number(1, (int)new DateTimeOffset(start.AddSeconds(seconds)).ToUnixTimeSeconds()));
+        void Took(int index, params byte[] metadata) => Execute(Conversation(ChatId), $"update steps set metadata = x'{Convert.ToHexString(metadata)}' where idx = {index}");
+        Execute(Conversation(ChatId), "alter table steps add column metadata blob");
+        Took(0, [.. Time(1, 0), .. Time(8, 300)]); // How long a message waited is not work.
+        Took(1, [.. Time(1, 1), .. Time(8, 5)]);
+        Took(2, [.. Time(1, 5), .. Time(8, 65)]);
+        Took(3, Time(1, 65)); // Not over yet.
+        Assert.Equal([(1, 5), (5, 65), (65, 65)], Store.Active(ChatId).Select(s => ((int)(s.Start - start).TotalSeconds, (int)(s.End - start).TotalSeconds)));
+        ModelCall(ChatId, 0, [1, 2], 100, 50, 10);
+        var use = new ChatUseReader(_gemini, new ClaudeSessions(_gemini), Store).Read("antigravity", ChatId)!;
+        Assert.Equal((160, 3), (use.Tokens!.Total, use.Spans.Count));
+    }
+
     /// <summary>The numbers are from a real turn, which reported 28960 tokens for its two calls.</summary>
     [Fact]
     public void ASavedTurnCountsOnlyItsOwnModelCalls()

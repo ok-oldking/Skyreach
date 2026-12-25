@@ -16,12 +16,22 @@ public partial class UsageRing : UserControl
     /// <summary>Gets the agent.</summary>
     public ICommand? Command { get => GetValue(CommandProperty); set => SetValue(CommandProperty, value); }
 
+    public static readonly StyledProperty<UsageFacts?> FactsProperty = AvaloniaProperty.Register<UsageRing, UsageFacts?>(nameof(Facts));
+    /// <summary>What the tip says about the task or the conversation, above the account.</summary>
+    public UsageFacts? Facts { get => GetValue(FactsProperty); set => SetValue(FactsProperty, value); }
+
     public UsageRing() => InitializeComponent();
 
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
         if (change.Property == CommandProperty) Ring.Command = Command;
+        if (change.Property == FactsProperty)
+        {
+            Own.DataContext = Facts;
+            Own.IsVisible = Facts != null;
+            Avalonia.Automation.AutomationProperties.SetHelpText(Ring, Facts?.Text ?? "");
+        }
         if (change.Property != AgentProperty) return;
         Ring.DataContext = Ring.CommandParameter = Agent;
         Ring.IsVisible = Agent != null;

@@ -179,6 +179,14 @@ internal sealed class AntigravityStore(string root, string data)
         return (use with { AtLeast = missing }).OrNone();
     }
 
+    /// <summary>When the agent worked: each step but the messages, from its beginning to its end.</summary>
+    public IReadOnlyList<ActiveSpan> Active(string id) => SystemSqlite.Query(Conversation(id), $"select metadata from steps where step_type <> {UserInput} order by idx", row =>
+    {
+        var data = row.Bytes(0);
+        DateTime? At(int field) => Field(data, field, out var time, out _) && Value(time, 1) is > 0 and < 100_000_000_000 and var seconds ? DateTimeOffset.FromUnixTimeSeconds(seconds).UtcDateTime : null;
+        return At(1) is not { } start ? default : new ActiveSpan(start, At(8) is { } end && end > start ? end : start);
+    }).Where(s => s.Start != default).ToList();
+
     /// <summary>Subagents have conversations of their own.</summary>
     public bool HasAgents(string id) => SystemSqlite.Query(Summaries, "select parent_conversation_id from conversation_summaries where coalesce(parent_conversation_id, '') <> ''",
         row => row.Text(0)).Contains(id);

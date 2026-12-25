@@ -50,9 +50,9 @@ public sealed partial class OverlayViewModel
     [ObservableProperty] private bool _usageOpen;
     public IReadOnlyList<UsageAgent> UsageAgents { get; } = UsageLimits.Agents.Select(a => new UsageAgent(a.App, a.Name)).ToList();
 
-    /// <summary>The agent of the main chat. Its ring is in the header while no task shows one, so that the panel can always be opened.</summary>
+    /// <summary>The agent of the main chat. Its ring is always in the header. Its tip also tells about the whole conversation.</summary>
     public UsageAgent? ChatUsage => UsageOf(_host.Chat.ProviderId switch { CodexAppServerBackend.Id => "codex", ClaudeCodeBackend.Id => "claude", var id => id });
-    public bool ShowChatUsage => ChatUsage != null && !(HasTasks && TasksOpen);
+    public bool ShowChatUsage => ChatUsage != null;
     private UsageAgent? UsageOf(string app) => UsageAgents.FirstOrDefault(a => a.App == app);
 
     /// <summary>The panel shall show this one, also when it has to scroll.</summary>
@@ -73,7 +73,7 @@ public sealed partial class OverlayViewModel
     internal void KeepRingsFresh(DateTime now)
     {
         if (_usageIsMadeUp || !IsExpanded || !OverlayShown) return;
-        IEnumerable<UsageAgent?> seen = ShowChatUsage ? [ChatUsage] : Tasks.Select(t => t.Usage);
+        IEnumerable<UsageAgent?> seen = [ChatUsage, .. TasksOpen ? Tasks.Select(t => t.Usage) : []];
         // The reports in the conversation, which the details of a task cover.
         if (!HasOpenTask) seen = seen.Concat(History.Select(m => m.Task).Append(ShowPromptReport ? PromptTask : null).Select(r => UsageAgents.FirstOrDefault(a => a.Name == r?.App)));
         foreach (var agent in seen.OfType<UsageAgent>().Distinct())

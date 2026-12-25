@@ -78,6 +78,7 @@ public sealed partial class OverlayViewModel : ObservableObject
             CheckElevatedForeground();
             TickTasks();
             KeepRingsFresh(DateTime.UtcNow);
+            TickStatistics(DateTime.UtcNow);
             Control.RunWaiting();
         };
         _isLocked = host.Settings.WindowLocked;
@@ -99,6 +100,7 @@ public sealed partial class OverlayViewModel : ObservableObject
             StopFreeMic();
             ResetDictation();
             PendingAudio = null;
+            _log.Save(DateTime.UtcNow);
         };
         host.Platform.Hotkeys.Pressed += action => Dispatcher.UIThread.Post(() => OnHotkeyPressed(action));
         host.Platform.Hotkeys.Released += action => Dispatcher.UIThread.Post(() => OnHotkeyReleased(action));
@@ -395,6 +397,8 @@ public sealed partial class OverlayViewModel : ObservableObject
         });
         chat.ConnectionChanged += connected => Post(() => IsConnected = connected);
         chat.SessionChanged += session => Post(() => OnChatSessionChanged(session));
+        // For a chat that already exists, this comes after its session.
+        chat.ChatOpened += id => Post(() => OnChatNamed(id));
         chat.RecentChatsLoaded += (id, chats, error) => Post(() =>
         {
             if (id != Session?.Id) return;
@@ -523,6 +527,7 @@ public sealed partial class OverlayViewModel : ObservableObject
             Session = session;
             return;
         }
+        OnChatLeft();
         CancelCaptions();
         // Watching follows the window, not the chat, so it stays on.
         ClearAlert();

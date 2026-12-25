@@ -131,6 +131,9 @@ public sealed class TaskReportCard : Border
     /// <summary>The agents with rings. The card shows the one that did the task.</summary>
     public IReadOnlyList<ViewModels.UsageAgent>? Agents { get => GetValue(AgentsProperty); set => SetValue(AgentsProperty, value); }
     public System.Windows.Input.ICommand? UsageCommand { get => GetValue(UsageCommandProperty); set => SetValue(UsageCommandProperty, value); }
+    public static readonly StyledProperty<Func<TaskReport, ViewModels.UsageFacts?>?> FactsProperty = AvaloniaProperty.Register<TaskReportCard, Func<TaskReport, ViewModels.UsageFacts?>?>(nameof(Facts));
+    /// <summary>Tells what a task used, for the tip of the ring.</summary>
+    public Func<TaskReport, ViewModels.UsageFacts?>? Facts { get => GetValue(FactsProperty); set => SetValue(FactsProperty, value); }
     /// <summary>The whole report in one line, for one whose task is not known.</summary>
     public string? Heading { get => GetValue(HeadingProperty); set => SetValue(HeadingProperty, value); }
     public TaskReport? Task { get => GetValue(TaskProperty); set => SetValue(TaskProperty, value); }
@@ -150,7 +153,7 @@ public sealed class TaskReportCard : Border
     {
         base.OnPropertyChanged(change);
         if (change.Property == HeadingProperty || change.Property == TaskProperty || change.Property == CommandProperty
-            || change.Property == AgentsProperty || change.Property == UsageCommandProperty) Build();
+            || change.Property == AgentsProperty || change.Property == UsageCommandProperty || change.Property == FactsProperty) Build();
     }
 
     private void Build()
@@ -173,7 +176,7 @@ public sealed class TaskReportCard : Border
         Add("title", title, 3);
         Add("where", caption, 2);
         if (task is { Problem.Length: > 0 }) Add("problem", Skyreach.Core.Localization.UserErrors.Explain(task.Problem, task.App), 3);
-        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 10, Margin = new Thickness(10, 8) };
+        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto,Auto"), ColumnSpacing = 10, Margin = new Thickness(10, 8) };
         row.Children.Add(new Border
         {
             Classes = { "state" }, VerticalAlignment = VerticalAlignment.Center,
@@ -181,9 +184,18 @@ public sealed class TaskReportCard : Border
         });
         Grid.SetColumn(words, 1);
         row.Children.Add(words);
+        // An old report does not name its agent.
+        var agent = Agents?.FirstOrDefault(a => a.Name == task?.App);
+        if (agent != null)
+        {
+            // Room for the ring, which lies over it.
+            var room = new Border { Width = 30, Height = 30 };
+            Grid.SetColumn(room, 2);
+            row.Children.Add(room);
+        }
         if (!canOpen)
         {
-            Child = WithRing(row);
+            Child = WithRing(row, agent, 10);
             return;
         }
         var chevron = new PathIcon
@@ -191,22 +203,19 @@ public sealed class TaskReportCard : Border
             Data = Application.Current?.FindResource("IconChevronDown") as Geometry, Width = 10, Height = 10,
             RenderTransform = new RotateTransform(-90), VerticalAlignment = VerticalAlignment.Center
         };
-        Grid.SetColumn(chevron, 2);
+        Grid.SetColumn(chevron, 3);
         row.Children.Add(chevron);
         var open = new Button { Classes = { "report" }, CommandParameter = task, Command = Command, Content = row };
         ToolTip.SetTip(open, T(task!.IsDone && task.Result.Length > 0 ? "View result" : "Show details"));
         Avalonia.Automation.AutomationProperties.SetName(open, $"{title}, {caption}");
-        Child = WithRing(open);
+        Child = WithRing(open, agent, 30);
     }
 
-    /// <summary>The ring is a button of its own, beside the one that opens the result. An old report does not name its agent.</summary>
-    private Control WithRing(Control card)
+    /// <summary>The ring is left of the arrow. It is a button of its own, so it lies over the one that opens the result and not in it.</summary>
+    private Control WithRing(Control card, ViewModels.UsageAgent? agent, double right) => agent == null ? card : new Panel
     {
-        if (Agents?.FirstOrDefault(a => a.Name == Task?.App) is not { } agent) return card;
-        var ring = new UsageRing { Agent = agent, Command = UsageCommand, Margin = new Thickness(0, 0, 8, 0) };
-        Grid.SetColumn(ring, 1);
-        return new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Children = { card, ring } };
-    }
+        Children = { card, new UsageRing { Agent = agent, Command = UsageCommand, Facts = Task is { } task ? Facts?.Invoke(task) : null, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 0, right, 0) } }
+    };
 }
 
 internal static class TranscriptParent

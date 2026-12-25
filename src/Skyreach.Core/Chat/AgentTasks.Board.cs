@@ -26,6 +26,8 @@ public sealed record AgentTaskView(string Id, string App, string AppName, string
     public IReadOnlyList<string> Continues { get; init; } = [];
     /// <summary>What the work has used so far, with the interrupted tasks before it. Null when no agent told.</summary>
     public TokenUse? Tokens { get; init; }
+    /// <summary>The same without the interrupted tasks.</summary>
+    public TokenUse? OwnTokens { get; init; }
     /// <summary>The message never reached an agent, so nothing was used.</summary>
     public bool NeverSent { get; init; }
 }
@@ -115,7 +117,7 @@ public sealed partial class AgentTasks
         task.StartedAt ?? task.Created, task.EndedAt, task.Followed, task.CanStop, CanRetry(task),
         task.Added.Select(a => new AgentTaskChange(FirstText(a.Summary, ClaudeSessions.Preview(a.Text)), a.State)).ToList())
     {
-        Continues = Before(task).Select(t => t.Id).ToList(), Tokens = Tokens(task), NeverSent = task.Delivery == Delivery.NotSent
+        Continues = Before(task).Select(t => t.Id).ToList(), Tokens = Tokens(task), OwnTokens = task.Tokens ?? task.Relay?.Tokens, NeverSent = task.Delivery == Delivery.NotSent
     };
 
     private static TokenUse? Tokens(AgentTask task)

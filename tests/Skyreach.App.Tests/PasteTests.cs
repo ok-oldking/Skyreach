@@ -267,11 +267,12 @@ public partial class CompanionOverlayTests
         // The icon is in the middle of the card.
         var icon = card.GetVisualDescendants().OfType<PathIcon>().First();
         Assert.Equal(card.Bounds.Height / 2, icon.TranslatePoint(new Point(0, icon.Bounds.Height / 2), card)!.Value.Y, 1.0);
-        // The whole card is one button: its edge, its words and its icon. Only the ring at its right is another.
+        // The whole card is one button: its edge, its words and its icon. Only the ring left of its arrow is another.
         var open = card.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("report"));
         var ring = card.GetVisualDescendants().OfType<UsageRing>().Single();
-        Assert.Equal(card.Bounds.Height, open.Bounds.Height);
-        Assert.Equal(card.Bounds.Width, open.Bounds.Width + ring.Bounds.Width + ring.Margin.Right, 1.0);
+        Assert.Equal(card.Bounds.Size, open.Bounds.Size);
+        window.MouseMove(ring.TranslatePoint(new Point(15, 15), window)!.Value);
+        Assert.Equal((true, false), (ring.IsPointerOver, open.IsPointerOver));
         var title = card.GetVisualDescendants().OfType<SelectableTextBlock>().First();
         foreach (var at in new[] { new Point(3, card.Bounds.Height / 2), title.TranslatePoint(new Point(5, 5), card)!.Value, new Point(open.Bounds.Width - 3, card.Bounds.Height / 2) })
         {

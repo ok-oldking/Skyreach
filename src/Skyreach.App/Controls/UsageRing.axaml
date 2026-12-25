@@ -12,6 +12,21 @@
       <ToolTip MaxWidth="360" Padding="14,10,14,12" CornerRadius="12" Background="#FA0E1738" BorderBrush="#665A78B4" BorderThickness="1"
                Foreground="{StaticResource TextBrush}">
         <StackPanel Width="320" Spacing="4">
+          <StackPanel x:Name="Own" x:DataType="vm:UsageFacts" Spacing="4" IsVisible="False">
+            <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="14" />
+            <ItemsControl ItemsSource="{Binding Items}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:UsageFact">
+                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" Height="20">
+                    <TextBlock Text="{Binding Label}" FontSize="12" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="1" Text="{Binding Value}" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
+                  </Grid>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <TextBlock Classes="caption" Text="{Binding Note}" TextWrapping="Wrap" />
+            <Border Height="1" Background="#405A78B4" Margin="0,4" />
+          </StackPanel>
           <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
             <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="14" />
             <TextBlock Grid.Column="1" Classes="caption" Text="{Binding Note}" TextWrapping="Wrap" TextAlignment="Right" VerticalAlignment="Center" />

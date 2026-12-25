@@ -1,0 +1,137 @@
+using CommunityToolkit.Mvvm.ComponentModel;
+using Skyreach.Core.Chat;
+using Skyreach.Core;
+using Skyreach.Core.Configuration;
+using Skyreach.Core.Diagnostics;
+using static Skyreach.Core.Localization.Localizer;
+
+namespace Skyreach.App.ViewModels;
+
+/// <summary>One line in the tip of a ring.</summary>
+public sealed record UsageFact(string Label, string Value);
+
+/// <summary>What the tip of a ring says above the limits of the account: about one task, or about the whole conversation.</summary>
+public sealed record UsageFacts(string Title, IReadOnlyList<UsageFact> Items, string Note)
+{
+    /// <summary>For screen readers.</summary>
+    public string Text => string.Join("\n", [Title, .. Items.Select(i => $"{i.Label}: {i.Value}"), Note]);
+}
+
+/// <summary>What the conversation used and how long it was active. Everything comes from files on this computer and from Skyreach's own clock, never from a model.</summary>
+public sealed partial class OverlayViewModel
+{
+    private static readonly TimeSpan StatsEvery = TimeSpan.FromSeconds(10);
+    private readonly ChatLog _log = new(AppPaths.ConfigDirectory, DateTime.UtcNow);
+    private readonly ChatUseReader _chatUses = new();
+    /// <summary>Tests replace it. It gets the agent and the chat, and comes from another thread.</summary>
+    internal Func<string, string, ChatUse?>? ReadChatUse { get; set; }
+    /// <summary>The ID that the agent gave the open chat, or "" while it has none.</summary>
+    private string _chatId = "";
+    private readonly List<ActiveSpan> _unnamed = [];
+    private DateTime? _activeSince;
+    private ChatUse? _chatUse;
+    private DateTime _chatUseAsked;
+    private bool _readingChatUse, _factsAreMadeUp;
+
+    [ObservableProperty] private UsageFacts? _chatFacts;
+    /// <summary>For the card of a task that ended.</summary>
+    public Func<TaskReport, UsageFacts?> ReportFacts => report => TaskFacts(_log.TokensOf(report.Id) ?? MadeUpTokens?.Invoke(report),
+        _log.Knows(report.Id) ? T("{0} did not tell how many tokens this task used.", report.App) : T("This task is from before Skyreach kept its count."), ended: true);
+
+    private string ChatKey => _chatId.Length == 0 ? "" : KeyOf(_chatId);
+    private string KeyOf(string chat) => _host.Provider.App + ":" + chat;
+
+    internal void OnChatNamed(string id)
+    {
+        if (id == _chatId) return;
+        _chatId = id;
+        (_chatUse, _chatUseAsked) = (null, default);
+        foreach (var span in _unnamed) _log.Active(ChatKey, span);
+        _unnamed.Clear();
+    }
+
+    internal void OnChatLeft()
+    {
+        _chatId = "";
+        (_chatUse, _chatUseAsked, _activeSince) = (null, default, null);
+        _unnamed.Clear();
+        if (!_factsAreMadeUp) ChatFacts = null;
+    }
+
+    /// <summary>Once a second.</summary>
+    internal void TickStatistics(DateTime now)
+    {
+        if (!UserIsTalking && !IsBusy) _activeSince = null;
+        else
+        {
+            if (_activeSince is { } since && since < now)
+            {
+                if (_chatId.Length > 0) _log.Active(ChatKey, new(since, now));
+                else _unnamed.Add(new(since, now));
+            }
+            _activeSince = now;
+        }
+        if (_factsAreMadeUp || !IsExpanded || !OverlayShown) return;
+        if (_chatId.Length > 0 && !_readingChatUse && now - _chatUseAsked >= StatsEvery) _ = ReadChatUseAsync(now);
+        ShowChatFacts(now);
+    }
+
+    private async Task ReadChatUseAsync(DateTime now)
+    {
+        var (app, id, read) = (_host.Provider.App, _chatId, ReadChatUse ?? _chatUses.Read);
+        (_readingChatUse, _chatUseAsked) = (true, now);
+        ChatUse? use = null;
+        try { use = await Task.Run(() => read(app, id)); }
+        catch (Exception error) { Log.Warning($"Could not read what the chat used ({error.GetType().Name})."); }
+        finally { _readingChatUse = false; }
+        if (id != _chatId || app != _host.Provider.App) return;
+        _chatUse = use ?? _chatUse;
+        if (!_factsAreMadeUp) ShowChatFacts(DateTime.UtcNow);
+    }
+
+    private void ShowChatFacts(DateTime now)
+    {
+        if (_chatId.Length == 0)
+        {
+            ChatFacts = null;
+            return;
+        }
+        var reported = History.Select(m => m.Task).Append(PromptTask).OfType<TaskReport>().Select(r => r.Id).Where(id => id.Length > 0);
+        var facts = Facts(_log.Stats((_chatUse?.Ids ?? [_chatId]).Append(_chatId).Distinct().Select(KeyOf).ToList(), _chatUse, reported, now));
+        // Nothing moves in an open tip unless a number changed.
+        if (facts.Text != ChatFacts?.Text) ChatFacts = facts;
+    }
+
+    internal static UsageFacts Facts(ChatStats stats)
+    {
+        string Number(TokenUse use) => (use.AtLeast ? "≥" : "") + Short(use.Total);
+        List<UsageFact> items = [new(T("Total tokens"), stats.Tokens is { } all ? Number(all) : "–")];
+        if (stats.Tasks is { } tasks) items.Add(new(T("Of which tasks"), Number(tasks)));
+        items.Add(new(T("Active time"), (stats.Missing ? "≥" : "") + Duration(stats.Active)));
+        // Without a part of the tokens and of the time, the rate is only close.
+        items.Add(new(T("Tokens per hour"), stats.PerHour is { } rate ? (stats.Tokens!.AtLeast ? "≈" : "") + Short(rate) : "–"));
+        var note = T("Active time is speaking, replies and running tasks, with breaks of up to {0} minutes.", (int)ActiveTime.Bridge.TotalMinutes);
+        if (stats.Tokens is { } use) note = Parts(use) + "\n" + note;
+        if (stats.Missing) note += "\n" + T("Some tasks are from before Skyreach kept their count.");
+        return new(T("This conversation"), items, note);
+    }
+
+    private static string Parts(TokenUse use) => T("{0} new input · {1} from cache · {2} output", Short(use.Input), Short(use.Cached), Short(use.Output));
+
+    private static string Duration(TimeSpan time) => time.TotalMinutes < 1 ? T("under 1 min") : time.TotalHours < 1 ? T("{0} min", (int)time.TotalMinutes) : T("{0} h {1} min", (int)time.TotalHours, time.Minutes);
+
+    /// <param name="unknown">Why there is no number.</param>
+    private static UsageFacts TaskFacts(TokenUse? use, string unknown, bool ended)
+    {
+        var (number, tip) = use == null ? (TaskItem.NoTokens, unknown) : Tokens(use, ended);
+        return new(T("This task"), [new(T("Tokens used"), number)], tip);
+    }
+
+    /// <summary>For the snapshots.</summary>
+    internal void ShowMadeUpFacts(ChatStats? stats)
+    {
+        _factsAreMadeUp = stats != null;
+        ChatFacts = stats == null ? null : Facts(stats);
+    }
+    internal Func<TaskReport, TokenUse?>? MadeUpTokens { get; set; }
+}

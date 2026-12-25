@@ -147,6 +147,7 @@ public static class Snapshots
         var (prompt, text, html) = (vm.Prompt, vm.ReplyText, vm.ReplyHtml);
         var task = chinese ? "修复登录页报错（website）" : "Fix the login page (website)";
         TaskReport Report(string state, string problem, string app) => new("", state, chinese ? "修复登录页报错" : "Fix the login page", app, "website", task, "OK", problem, false);
+        vm.MadeUpTokens = report => report.App == "Codex" ? new(21_000, 160_000, 3_400) : null;
         vm.History.Add(new ChatMessage("user", Localizer.T("Task finished: {0}", task)));
         vm.History.Add(new ChatMessage("assistant", chinese ? "好的，我知道了。" : "Good to know."));
         vm.History.Add(new ChatMessage(ChatMessage.ReportRole, Localizer.T("Task failed: {0}", task)) { Task = Report("failed", "The app that ran this was closed before it finished.", "Claude Code") });
@@ -165,6 +166,7 @@ public static class Snapshots
         await Settle();
         save("");
         await narrow();
+        vm.MadeUpTokens = null;
         vm.IsExpanded = expanded;
         vm.History.Clear();
         vm.PromptIsReport = false;
@@ -233,7 +235,7 @@ public static class Snapshots
         vm.TasksOpen = true;
     }
 
-    /// <summary>What tasks used, beside the text and in the narrowest overlay.</summary>
+    /// <summary>What tasks used, in the tips of the rings, and the conversation in the header.</summary>
     private static async Task ShowTokensAsync(OverlayWindow overlay, ViewModels.OverlayViewModel vm, bool chinese, Action<string> save, Action<Visual, string> saveTip)
     {
         var now = DateTime.UtcNow;
@@ -244,13 +246,14 @@ public static class Snapshots
             Sample("claude", "Claude Code", AgentTaskStage.Completed, "审查修复", "Review the fix", new(240_000, 2_100_000, 31_000, AtLeast: true)),
             Sample("antigravity", "Antigravity", AgentTaskStage.Completed, "统计测试数量", "Count the tests", null)
         ], now);
+        vm.ShowMadeUpFacts(new(new(1_240_000, 8_600_000, 96_000, AtLeast: true), new(261_000, 2_260_000, 34_400, AtLeast: true), new TimeSpan(2, 14, 0), false));
         await Settle();
         save("");
         foreach (var ring in overlay.GetVisualDescendants().OfType<Button>().Where(b => b.Classes.Contains("usage") && b.IsEffectivelyVisible).ToList())
         {
             ToolTip.SetIsOpen(ring, true);
             await Settle();
-            saveTip((ToolTip)ToolTip.GetTip(ring)!, ((ViewModels.UsageAgent)ring.DataContext!).App);
+            saveTip((ToolTip)ToolTip.GetTip(ring)!, ring.FindAncestorOfType<Controls.UsageRing>()?.Name != null ? "chat" : ((ViewModels.UsageAgent)ring.DataContext!).App);
             ToolTip.SetIsOpen(ring, false);
         }
         var width = overlay.Width;
@@ -265,6 +268,7 @@ public static class Snapshots
         await Settle();
         save("-limits");
         vm.UsageOpen = false;
+        vm.ShowMadeUpFacts(null);
         await Settle();
     }
 
