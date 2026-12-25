@@ -28,6 +28,8 @@ internal interface IAgentRelay : IAsyncDisposable
     bool CanSteer { get; }
     /// <summary>What the agent has written in this turn so far, as Markdown. It stays after the turn has ended.</summary>
     string Written { get; }
+    /// <summary>What the turn does now, or null when nothing tells. Reading it takes no lock.</summary>
+    AgentStep? Step => null;
     /// <summary>The tokens of this turn so far, or null when the agent has not told. It stays after the turn has ended. Reading it takes no lock.</summary>
     TokenUse? Tokens { get; }
     /// <summary>

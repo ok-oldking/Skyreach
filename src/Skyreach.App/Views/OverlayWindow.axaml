@@ -62,6 +62,11 @@
                         <Run Text="{Binding Stage}" Classes="stage" Classes.running="{Binding IsRunning}" Classes.needsUser="{Binding NeedsUser}" Classes.pendingDispatch="{Binding IsPendingDispatch}" Classes.failed="{Binding HasFailed}" /><Run Text="{Binding Place}" />
                       </TextBlock>
                     </Grid>
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                      <TextBlock Classes="caption taskStep" Text="{Binding Step}" ToolTip.Tip="{Binding Step}" IsVisible="{Binding Step, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                      <TextBlock Grid.Column="1" Classes="caption taskStep stalled" Text="{Binding Stalled}" IsVisible="{Binding Stalled, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                                 ToolTip.Tip="{l:Tr 'It may run a long command, or it may be stuck. Open the details to see how far it got, or stop it.'}" />
+                    </Grid>
                   </StackPanel>
                   <!-- Room for the ring, which lies over it. -->
                   <Border Grid.Column="1" Width="30" Height="30" IsVisible="{Binding Usage, Converter={x:Static ObjectConverters.IsNotNull}}" />
@@ -360,6 +365,16 @@
     <Style Selector="TextBlock.taskState.running, TextBlock.taskState.ended">
       <Setter Property="TextWrapping" Value="NoWrap" />
       <Setter Property="MaxLines" Value="1" />
+    </Style>
+    <Style Selector="TextBlock.taskStep">
+      <Setter Property="TextWrapping" Value="NoWrap" />
+      <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+      <Setter Property="FontSize" Value="11" />
+      <Setter Property="Opacity" Value="0.8" />
+    </Style>
+    <Style Selector="TextBlock.taskStep.stalled">
+      <Setter Property="Foreground" Value="{StaticResource WarningBrush}" />
+      <Setter Property="Opacity" Value="1" />
     </Style>
     <Style Selector="Run.stage.running, Run.stage.pendingDispatch">
       <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />

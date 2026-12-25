@@ -1223,6 +1223,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                     can_steer = t.CanSteer, can_stop = t.CanStop, limits = Limits(t), sent_by_skyreach = !t.Followed, schedule = t.Scheduled?.Schedule, continues = t.Earlier?.Id, since = Ago(t.Created), summary = Optional(t.Summary), task = Short(t.Message),
                     resume_at = t.ResumeAt is { } at ? Time(new DateTimeOffset(at, TimeSpan.Zero)) : null, auto_resumes = t.ResumeCount > 0 ? t.ResumeCount : (int?)null,
                     added = t.Added.Count > 0 ? t.Added.Select(a => new { message = Short(FirstText(a.Text, a.Summary)), delivery = Name(a.State) }) : null,
+                    step = Optional(StepOf(t)?.Text ?? ""), no_progress_minutes = StepOf(t)?.Stalled(DateTime.UtcNow) is { } quiet ? (int)quiet.TotalMinutes : (int?)null,
                     note = t.Note.Length > 0 ? t.Note : null, problem = t.Problem, model = Optional(t.Run?.Label ?? ""), model_note = Optional(t.ModelNote)
                 })
             });

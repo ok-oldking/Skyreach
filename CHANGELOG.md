@@ -5,6 +5,8 @@ release needs a `## vX.Y.Z` heading here before it is tagged.
 
 ## Unreleased
 
+- The task list now shows what each task is doing, such as the command it runs, and tells you when nothing has come from it for 5 minutes.
+- Stopping a task now also ends the programs it left running in the background. Tasks are told to stop and report instead of waiting for a long time.
 - Programs that Skyreach opens for you now start in your user folder. Before, one that was still open could keep Skyreach from being updated.
 
 ## v0.3.0

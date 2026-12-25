@@ -31,6 +31,10 @@ public sealed partial class TaskItem(string id) : ObservableObject
     [ObservableProperty] private UsageAgent? _usage;
     /// <summary>What the user should know or do. Empty when all is well.</summary>
     [ObservableProperty] private string _detail = "";
+    /// <summary>What its agent does now, such as "Bash: dotnet test". Empty when nothing tells.</summary>
+    [ObservableProperty] private string _step = "";
+    /// <summary>How long nothing has come from its agent, once that is long.</summary>
+    [ObservableProperty] private string _stalled = "";
     [ObservableProperty] private bool _isRunning;
     [ObservableProperty] private bool _isEnded;
     [ObservableProperty] private bool _needsUser;
@@ -108,8 +112,16 @@ public sealed partial class OverlayViewModel
         _host.Agents.CheckPendingDispatches();
         if (Tasks.Count > 0 && (HasPendingDispatch || ++_taskTicks % TaskRefreshSeconds == 0)) RefreshTasks();
         // What a task writes raises no event, so that a fast one does not keep the overlay busy.
-        else if (IsExpanded) RefreshOpenTask();
+        else if (IsExpanded)
+        {
+            foreach (var task in ActiveTasks)
+                if (task.IsRunning) FillStep(task, _host.Agents.StepOf(task.Id), DateTime.UtcNow);
+            RefreshOpenTask();
+        }
     }
+
+    private static void FillStep(TaskItem item, AgentStep? step, DateTime now) =>
+        (item.Step, item.Stalled) = (step?.Text ?? "", step?.Stalled(now) is { } quiet ? T("no progress for {0}", Elapsed(quiet)) : "");
 
     internal void RefreshTasks()
     {
@@ -216,6 +228,7 @@ public sealed partial class OverlayViewModel
         (item.Stage, item.Place) = (state, isDraftStage ? $" · {where}" : $" · {Elapsed((task.Ended ?? now) - task.Since)} · {where}");
         item.State = item.Stage + item.Place;
         item.Notes = isDraftStage ? task.Notes : "";
+        FillStep(item, task.Stage == AgentTaskStage.Working ? task.Step : null, now);
         item.Tokens = task.Tokens is { } use ? TokensAndCost(use, task.Ended != null) : task.Ended == null || task.NeverSent || task.Here ? "" : TaskItem.NoTokens;
         var facts = task.NeverSent ? null : TaskFacts(task.Tokens, task.Here ? T(CountsHere) : task.Ended == null ? T("Nothing is counted yet.") : T("{0} did not tell how many tokens this task used.", task.AppName), task.Ended != null);
         if (facts?.Text != item.Facts?.Text) item.Facts = facts;

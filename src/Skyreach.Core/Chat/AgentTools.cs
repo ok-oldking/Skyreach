@@ -41,6 +41,10 @@ public static class AgentTools
     /// <summary>Whether send_task or steer_task dispatches immediately, holds in a confirmation draft, or uses a 15-second countdown buffer.</summary>
     internal const string DispatchImmediate = "immediate", DispatchConfirm = "confirm", DispatchBuffered = "buffered";
 
+    /// <summary>Goes along with every task. A task that only sleeps takes no corrections, and what it leaves in the background outlives it.</summary>
+    internal const string LongWaits = "Do not wait with long or repeated sleep commands, and leave no waiting loop running in the background (nohup, &, Start-Process). " +
+        "If something outside this chat takes more than a few minutes, such as a build server, a download or another person, stop and report what is done, what you wait for and how to check it.";
+
     private const string Folder = "A project's folder, exactly as find_chats returned it.";
     private const string App = "codex, claude (Claude Code) or antigravity.";
     private const string Chat = "A chat's id from find_chats.";
@@ -110,7 +114,7 @@ public static class AgentTools
                 notes = new { type = "string", maxLength = NotesLimit, description = "For a draft: optional updated concise user-language bullet points shown on the draft card." },
                 dispatch = new { type = "string", @enum = new[] { DispatchImmediate, DispatchConfirm, DispatchBuffered }, description = "For a draft only: \"immediate\" launches now, \"confirm\" pauses in confirmation draft, \"buffered\" starts/resets the 15-second countdown. Omit to keep the current mode (resets the 15s countdown if buffered)." }
             }, ["id"]),
-            [Status] = ("Read how the tasks you sent and the chats you follow are going, how far each message got (delivery) and what you can do now (can_steer, can_stop, limits). " +
+            [Status] = ("Read how the tasks you sent and the chats you follow are going, how far each message got (delivery) and what you can do now (can_steer, can_stop, limits). step is its latest action, and no_progress_minutes tells that nothing came from it for so long: it may be stuck or wait. " +
                 "When the user asks, or before you change, stop or add work.", new { }, []),
             [Stop] = ("Stop a task you sent, when can_stop is true, or stop following a chat. The work in a chat that you only follow goes on.", new { id = new { type = "string", description = "The task's id." } }, ["id"])
         }.Concat(ScheduleTools.All).ToDictionary(t => t.Key, t => t.Value);
@@ -167,7 +171,8 @@ public static class AgentTools
         facts it needs, the limits the user set and how to tell that it is done. Keep names, paths and error texts exact.
         When you already know them, give the exact files with line numbers, the commits and what was found before, so that the other agent
         does not search for them again. Never guess them. Ask it to read only the parts of files that it needs, and to stop and report
-        what it tried when two attempts at the same problem have failed.
+        what it tried when two attempts at the same problem have failed. Never ask it to wait or poll for something that takes long, such as with
+        sleep commands or a loop in the background: it takes no corrections meanwhile. Skyreach tells every task to stop and report instead.
         Correct speech recognition mistakes. Never add requirements, permissions or guesses that the user did not give.
         Side chats: this chat can write only one reply at a time, so a slow answer blocks the user. When a request about no
         project needs a search on the internet with several steps, or other research that takes more than about 20 seconds,

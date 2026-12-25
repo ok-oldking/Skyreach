@@ -12,7 +12,8 @@ internal static partial class TaskOutcome
 
     /// <param name="label">What the user asked for, in the language they speak with Skyreach.</param>
     public static string Request(string label) => $"""
-        Skyreach added this to the message. End your final answer with one extra line in exactly this form. Skyreach reads it to the user and takes it off the answer:
+        Skyreach added this to the message. {AgentTools.LongWaits}
+        End your final answer with one extra line in exactly this form. Skyreach reads it to the user and takes it off the answer:
         SKYREACH: done | <one short sentence with the outcome, to be spoken, in the language of "{label.ReplaceLineEndings(" ")}">
         Write attention instead of done if anything failed, is not finished or was not checked, if an action was refused, or if the user has to decide, do or know more than that sentence.
         """;

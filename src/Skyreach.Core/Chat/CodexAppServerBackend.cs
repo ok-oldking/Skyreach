@@ -359,6 +359,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
     internal async Task<RelayResult> RelayAsync(string threadId, string message, string clientId, CancellationToken token, bool now = false)
     {
         var turn = await RunTurnAsync(threadId, message, [], token, clientId: clientId, now: now);
+        if (token.IsCancellationRequested || turn.Error == TimedOut) _server?.EndAll();
         return await WithTokensAsync(threadId, new(turn.Sent, turn.Error, turn.Answer, Unsure: turn.Unsure), token);
     }
 
@@ -1741,6 +1742,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
                 if (data.Str("threadId") != threadId) continue;
                 var eventTurn = data.Str("turnId", data.Prop("turn").Str("id"));
                 if (turnId.Length > 0 && eventTurn.Length > 0 && eventTurn != turnId) continue;
+                _steps.Seen();
                 if (data.Str("itemId", data.Prop("item").Str("id")) is { Length: > 0 } itemId)
                 {
                     if (earlier.Contains(itemId)) continue;
@@ -1935,8 +1937,12 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
         }
     }
 
+    private readonly AgentSteps _steps = new();
+    AgentStep? IAgentRelay.Step => _steps.Now;
+
     private void NoteWork(JsonElement item)
     {
+        _steps.Codex(item);
         if (CodexThreads.IsWork(item)) _scope.Work(item.Str("id"));
     }
 
@@ -2008,6 +2014,8 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
 
     public async ValueTask DisposeAsync()
     {
+        // A task that is cut off, because Skyreach closes. Its background commands would go on alone.
+        if (_current == null && _ownTurn != null) _server?.EndAll();
         _shutdown.Cancel();
         _queue.Writer.TryComplete();
         if (_worker != null)

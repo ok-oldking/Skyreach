@@ -21,8 +21,10 @@ internal sealed partial class CliProcess : IDisposable
     /// <summary>For tying the program to Skyreach's lifetime.</summary>
     internal Process Process => _process;
 
-    private CliProcess(Process process, StreamWriter input, StreamReader output, StreamReader error) =>
-        (_process, StandardInput, StandardOutput, StandardError) = (process, input, output, error);
+    private readonly ProcessTree? _tree;
+
+    private CliProcess(Process process, StreamWriter input, StreamReader output, StreamReader error, ProcessTree? tree) =>
+        (_process, StandardInput, StandardOutput, StandardError, _tree) = (process, input, output, error, tree);
 
     public StreamWriter StandardInput { get; }
     public StreamReader StandardOutput { get; }
@@ -33,9 +35,10 @@ internal sealed partial class CliProcess : IDisposable
     public bool WaitForExit(int milliseconds) => _process.WaitForExit(milliseconds);
     public Task WaitForExitAsync(CancellationToken token = default) => _process.WaitForExitAsync(token);
 
-    /// <summary>End the program and everything it started.</summary>
+    /// <summary>End the program and everything it started. For an agent, that includes what it left in the background, also when it has ended itself.</summary>
     public void Kill()
     {
+        _tree?.End();
         try { _process.Kill(entireProcessTree: true); }
         catch (Exception error) when (error is InvalidOperationException or Win32Exception or AggregateException) { } // It has just ended.
     }
@@ -46,6 +49,7 @@ internal sealed partial class CliProcess : IDisposable
             try { stream.Dispose(); }
             catch (Exception error) when (error is IOException or InvalidOperationException) { } // Unsent input of a program that has ended.
         _process.Dispose();
+        _tree?.Dispose();
     }
 
     private static readonly UTF8Encoding Utf8 = new(false);
@@ -69,11 +73,13 @@ internal sealed partial class CliProcess : IDisposable
     }
 
     /// <summary>Throws a <see cref="Win32Exception"/> when the program cannot start, or not with normal rights.</summary>
-    public static CliProcess Start(ProcessStartInfo info)
+    /// <param name="keepTree">For an agent: keep track of everything it starts, so that nothing of it is left when it is stopped or Skyreach crashes.</param>
+    public static CliProcess Start(ProcessStartInfo info, bool keepTree = false)
     {
-        if (OperatingSystem.IsWindows() && Environment.IsPrivilegedProcess) return StartWithNormalRights(info);
+        if (OperatingSystem.IsWindows() && Environment.IsPrivilegedProcess) return StartWithNormalRights(info, keepTree);
         var process = Process.Start(info) ?? throw new Win32Exception("The program did not start.");
-        return new(process, process.StandardInput, process.StandardOutput, process.StandardError);
+        // It has only just begun to load, so it has started nothing yet.
+        return new(process, process.StandardInput, process.StandardOutput, process.StandardError, keepTree ? ProcessTree.Of(process.Handle) : null);
     }
 
     /// <summary>What a short command prints, such as its version. Null when it fails or takes too long.</summary>
@@ -107,7 +113,7 @@ internal sealed partial class CliProcess : IDisposable
     /// the help of another process. The new program waits until Skyreach has checked what it really got.
     /// </summary>
     [SupportedOSPlatform("windows")]
-    private static CliProcess StartWithNormalRights(ProcessStartInfo info)
+    private static CliProcess StartWithNormalRights(ProcessStartInfo info, bool keepTree)
     {
         using var token = NormalToken();
         var input = NewPipe(PipeDirection.Out);
@@ -116,16 +122,17 @@ internal sealed partial class CliProcess : IDisposable
         try
         {
             Process process;
+            ProcessTree? tree;
             // One at a time, or a program could keep the pipes of another one open.
             lock (Starting)
             {
                 using var childInput = OtherEnd(input);
                 using var childOutput = OtherEnd(output);
                 using var childError = OtherEnd(error);
-                process = Create(token, info, childInput, childOutput, childError);
+                (process, tree) = Create(token, info, childInput, childOutput, childError, keepTree);
             }
             return new(process, new(input.Stream, info.StandardInputEncoding ?? Utf8) { AutoFlush = true },
-                new(output.Stream, info.StandardOutputEncoding ?? Utf8), new(error.Stream, info.StandardErrorEncoding ?? Utf8));
+                new(output.Stream, info.StandardOutputEncoding ?? Utf8), new(error.Stream, info.StandardErrorEncoding ?? Utf8), tree);
         }
         catch
         {
@@ -203,7 +210,7 @@ internal sealed partial class CliProcess : IDisposable
         }
     }
 
-    private static unsafe Process Create(SafeAccessTokenHandle token, ProcessStartInfo info, SafeFileHandle input, SafeFileHandle output, SafeFileHandle error)
+    private static unsafe (Process, ProcessTree?) Create(SafeAccessTokenHandle token, ProcessStartInfo info, SafeFileHandle input, SafeFileHandle output, SafeFileHandle error, bool keepTree)
     {
         var handles = stackalloc nint[] { input.DangerousGetHandle(), output.DangerousGetHandle(), error.DangerousGetHandle() };
         nint size = 0;
@@ -211,6 +218,7 @@ internal sealed partial class CliProcess : IDisposable
         var attributes = Marshal.AllocHGlobal(size);
         ProcessInformation created = default;
         var listed = false;
+        ProcessTree? tree = null;
         try
         {
             if (!(listed = InitializeProcThreadAttributeList(attributes, 1, 0, ref size))
@@ -228,15 +236,17 @@ internal sealed partial class CliProcess : IDisposable
             if (!HasNormalRights(created.Process)) throw new Win32Exception(KeepsRights);
             var process = Process.GetProcessById(created.ProcessId);
             _ = process.SafeHandle; // Keeps the exit code readable.
+            if (keepTree) tree = ProcessTree.Of(created.Process);
             if (ResumeThread(created.Thread) == uint.MaxValue)
             {
                 process.Dispose();
                 throw Failed();
             }
-            return process;
+            return (process, tree);
         }
         catch
         {
+            tree?.Dispose();
             if (created.Process != 0) TerminateProcess(created.Process, 1);
             throw;
         }

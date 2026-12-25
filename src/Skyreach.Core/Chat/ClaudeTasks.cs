@@ -327,6 +327,7 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
         private volatile ClaudeFollower? _reader;
         private volatile string _seen = "";
         public string Written => _input?.Written ?? _seen;
+        public AgentStep? Step => (_input?.Steps ?? _reader?.Steps)?.Now;
         private volatile string? _chat;
         private volatile TokenUse? _tokens;
         public TokenUse? Tokens => _tokens ?? (_input?.Tokens ?? _reader?.Tokens)?.Use;
@@ -412,6 +413,7 @@ internal sealed class ClaudeFollower
     /// <summary>All messages of the turn so far. The answer is only the last one.</summary>
     public string Written { get { lock (_gate) return _written; } }
     public ClaudeTokens Tokens { get; } = new(saved: true);
+    public AgentSteps Steps { get; } = new();
 
     private ClaudeFollower(ClaudeSession session, string marker, string place, bool latest, long position) =>
         (_file, _marker, _place, _latest) = (new(session.File, position), marker, place, latest);
@@ -454,6 +456,7 @@ internal sealed class ClaudeFollower
             return;
         }
         if (type is "user" or "attachment" && ClaudeTasks.MarkedTask(line) is { Length: > 0 } sent) _now = _now with { Sent = _now.Sent + " " + sent };
+        if (_delivered && !_latest) Steps.Claude(row);
         if (type == "user") AcceptUser(row);
         else if (type == "assistant" && _delivered)
         {

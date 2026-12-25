@@ -9,6 +9,8 @@ internal interface ICodexAppServer : IAsyncDisposable
 {
     Task<JsonElement> CallAsync(string method, object parameters, CancellationToken token);
     event Action<string, JsonElement>? Notified;
+    /// <summary>The user stopped its work: when it closes, end everything that it started too, also what it left in the background.</summary>
+    void EndAll() { }
 }
 
 /// <summary>A failed app-server call. <see cref="Refused"/> means the server answered with an error and is still running.</summary>
@@ -44,7 +46,7 @@ internal sealed class CodexAppServer : ICodexAppServer
             var launch = CliProcess.Command(await CodexCli.FindAsync(token), "", "app-server");
             tools?.ConfigureProcess(launch);
             if (forTasks) launch.Environment[CliProcess.TaskVariable] = "1";
-            process = CliProcess.Start(launch);
+            process = CliProcess.Start(launch, keepTree: forTasks);
         }
         catch (System.ComponentModel.Win32Exception error)
         {
@@ -144,15 +146,20 @@ internal sealed class CodexAppServer : ICodexAppServer
         catch (Exception error) when (error is IOException or ObjectDisposedException) { }
     }
 
+    private volatile bool _endAll;
+    public void EndAll() => _endAll = true;
+
     public async ValueTask DisposeAsync()
     {
         try
         {
-            if (!_process.HasExited)
+            var ended = _process.HasExited;
+            if (!ended)
             {
                 _process.StandardInput.Close();
-                if (!_process.WaitForExit(1000)) _process.Kill();
+                ended = _process.WaitForExit(1000);
             }
+            if (!ended || _endAll) _process.Kill();
         }
         catch (Exception error) when (error is InvalidOperationException or IOException or System.ComponentModel.Win32Exception) { }
         await _reader.WaitAsync(TimeSpan.FromSeconds(2)).ContinueWith(_ => { });

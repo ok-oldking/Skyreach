@@ -49,6 +49,8 @@ public sealed partial class AgentTasksTests : IDisposable
         public volatile string Status = "inProgress";
         public volatile bool Picked = true, Ended;
         public string Answer = "All tests pass.";
+        public volatile bool EndedAll;
+        public void EndAll() => EndedAll = true;
         public string Source = "vscode";
         public string? Refuses;
         /// <summary>The connection breaks during this call, after Codex may have acted on it.</summary>
@@ -660,6 +662,24 @@ public sealed partial class AgentTasksTests : IDisposable
         Assert.Contains("not sent again", (await Call(tasks, "steer_task", new { id = Id(sent), message = "Keep the button" })).Text);
         Assert.Contains("not sent again", (await Call(tasks, "send_task", new { chat = ChatId, message = "Keep the button", when = "queue" })).Text);
         Assert.Single(codex.Calls, c => c.Method == "turn/steer");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task OnlyAStoppedTaskTakesWhatItStartedWithIt(bool stop)
+    {
+        var codex = new Codex(_wow) { RunsHere = true };
+        await using var tasks = Tasks(codex);
+        var id = Id(await Call(tasks, "send_task", new { chat = ChatId, message = "Fix it", when = "now" }));
+        if (stop) await Call(tasks, "stop_task", new { id });
+        else
+        {
+            codex.Status = "completed";
+            for (var i = 0; i < 100 && tasks.NextReport() == null; i++) await Task.Delay(50);
+            Assert.NotNull(tasks.NextReport());
+        }
+        Assert.Equal(stop, codex.EndedAll);
     }
 
     [Fact]

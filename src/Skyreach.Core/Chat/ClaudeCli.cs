@@ -95,9 +95,9 @@ internal static class ClaudeCli
         return info;
     }
 
-    internal static CliProcess Start(ProcessStartInfo info)
+    internal static CliProcess Start(ProcessStartInfo info, bool keepTree = false)
     {
-        try { return CliProcess.Start(info); }
+        try { return CliProcess.Start(info, keepTree); }
         catch (System.ComponentModel.Win32Exception error) { throw new ClaudeError(error.Message == CliProcess.KeepsRights ? error.Message : Failed); }
     }
 
@@ -348,6 +348,7 @@ internal static class ClaudeCli
         if (more != null) more.Tokens = stream.Tokens;
         await FollowAsync(info, Input(request, message), more, row =>
         {
+            more?.Steps.Claude(row);
             stream.Accept(row);
             if (more != null) (more.Model, more.Refused, more.Written) = (stream.Model, stream.Refused, stream.Written);
             return stream.Finished;
@@ -358,7 +359,7 @@ internal static class ClaudeCli
     internal static async Task FollowAsync(ProcessStartInfo info, string first, ClaudeInput? more, Func<JsonElement, bool> accept, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        using var process = Start(info);
+        using var process = Start(info, keepTree: true);
         var writing = Task.CompletedTask;
         try
         {
@@ -392,7 +393,8 @@ internal static class ClaudeCli
         finally
         {
             more?.Close();
-            if (!process.HasExited)
+            // A shell that it left in the background can outlive it.
+            if (!process.HasExited || token.IsCancellationRequested)
             {
                 process.Kill();
                 await process.WaitForExitAsync();
@@ -412,6 +414,9 @@ internal sealed class ClaudeInput
 
     /// <summary>The model that answered, or "".</summary>
     public string Model { get; set; } = "";
+
+    /// <summary>What the turn does.</summary>
+    public AgentSteps Steps { get; } = new();
 
     private volatile string _written = "";
     /// <summary>Counts while the turn runs.</summary>

@@ -47,6 +47,8 @@ public sealed record AgentTaskView(string Id, string App, string AppName, string
     public DateTime? ResumeAt { get; init; }
     /// <summary>Number of post-reset retries when waiting again after a limit hit.</summary>
     public int ResumeRetry { get; init; }
+    /// <summary>What it does while it works. Null when nothing tells.</summary>
+    public AgentStep? Step { get; init; }
     /// <summary>Concise user-language summary / key points for a draft or countdown task.</summary>
     public string Notes { get; init; } = "";
     /// <summary>When a buffered draft launches automatically, in UTC. Null otherwise.</summary>
@@ -142,10 +144,18 @@ public sealed partial class AgentTasks
         task.Added.Select(a => new AgentTaskChange(FirstText(a.Summary, ClaudeSessions.Preview(a.Text)), a.State)).ToList())
     {
         Continues = Before(task).Select(t => t.Id).ToList(), Tokens = Tokens(task), OwnTokens = task.Tokens ?? task.Relay?.Tokens, NeverSent = task.Delivery == Delivery.NotSent,
-        Schedule = task.Scheduled?.Schedule ?? "", Here = task.Here != null,
+        Schedule = task.Scheduled?.Schedule ?? "", Here = task.Here != null, Step = StepOf(task),
         ResumeAt = task.ResumeAt, ResumeRetry = task.IsPostResetRetry ? task.ImmediateLimitRetries : 0,
         Notes = task.DraftNotes, DispatchAt = task.DispatchAt, CanSend = !_denied && task is { Ended: null, IsDraft: true }
     };
+
+    /// <summary>What a task does now. It is asked often, because nothing tells about each step.</summary>
+    public AgentStep? StepOf(string id)
+    {
+        lock (_gate) return _tasks.FirstOrDefault(t => t.Id == id) is { } task ? StepOf(task) : null;
+    }
+
+    private static AgentStep? StepOf(AgentTask task) => task is { Works: true, Note: "" } ? task.Relay?.Step : null;
 
     private static TokenUse? Tokens(AgentTask task)
     {

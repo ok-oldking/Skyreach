@@ -128,7 +128,8 @@ public sealed class AntigravityTests : IDisposable
         public bool Silent;
         /// <summary>The turn is over by the time the message arrives, so it starts the next one.</summary>
         public bool TellsUsage;
-        public bool Disposed;
+        public bool Disposed, EndedAll;
+        public void EndAll() => EndedAll = true;
         public event Action<JsonElement>? Updated;
         public event Action<string>? Refused;
         public JsonElement? Called(string method) { lock (Calls) return Calls.Where(c => c.Method == method).Select(c => (JsonElement?)c.Params).LastOrDefault(); }
@@ -566,6 +567,7 @@ public sealed class AntigravityTests : IDisposable
         var agent = await AgentAsync();
         agent.Says("1", "On it.");
         Assert.Contains("Stopped it.", (await Call(tasks, "stop_task", new { id })).Text);
+        lock (_agents) Assert.True(_agents[^1].EndedAll);
         Assert.Null(tasks.NextReport());
         Assert.Equal(ChatId, agent.Called("session/cancel")!.Value.Str("sessionId"));
         Assert.True(agent.Disposed);

@@ -57,6 +57,40 @@ public partial class CompanionOverlayTests
     }));
 
     [Fact]
+    public Task ARunningTaskShowsItsStepAndWhenNothingComesAnyMore() => Run((host, vm, _) => InChinese(async () =>
+    {
+        AddTheme();
+        var window = new OverlayWindow(host, vm) { KeepPosition = true };
+        try
+        {
+            window.Show();
+            vm.IsExpanded = true;
+            await Drawn();
+            AgentTaskView At(string id, string text, int quiet, AgentTaskStage stage = AgentTaskStage.Working) => Task_(id, stage, canStop: true) with { Step = new(text, Now.AddMinutes(-quiet)) };
+            vm.ShowTaskList([At("a", "Bash: dotnet test tests/Skyreach.Tests --filter \"FullyQualifiedName~CliProcess\" --logger console", 4), At("b", "Bash: sleep 598", 7),
+                Task_("c", AgentTaskStage.Working, canStop: true), At("d", "Read: a.cs", 9, AgentTaskStage.NeedsUser)], Now);
+            Assert.Equal(["", "7 分钟没有进展", "", ""], vm.Tasks.OrderBy(t => t.Id).Select(t => t.Stalled));
+            Assert.Equal(["", ""], vm.Tasks.Where(t => t.Id is "c" or "d").Select(t => t.Step));
+            // It is a hint. The task still counts as running.
+            Assert.True(vm.Tasks.Single(t => t.Id == "b") is { IsRunning: true, NeedsUser: false });
+            await Drawn();
+            TextBlock[] Lines(string id) => window.GetVisualDescendants().OfType<TextBlock>().Where(t => t.Classes.Contains("taskStep") && t.IsEffectivelyVisible && t.DataContext is TaskItem item && item.Id == id).ToArray();
+            Assert.Equal((1, 2, 0), (Lines("a").Length, Lines("b").Length, Lines("c").Length));
+            Assert.All(Lines("a").Concat(Lines("b")), line => Assert.InRange(line.Bounds.Height, 1, 20));
+            if (Environment.GetEnvironmentVariable("SKYREACH_RENDER") is { Length: > 0 } folder)
+            {
+                using var frame = window.CaptureRenderedFrame()!;
+                frame.Save(Path.Combine(folder, "steps.png"), new Avalonia.Media.Imaging.PngBitmapEncoderOptions());
+            }
+        }
+        finally
+        {
+            vm.ShowTaskList([], Now);
+            window.Close();
+        }
+    }));
+
+    [Fact]
     public Task TheListIsUpdatedInPlaceAndTheSmallViewOnlyShowsWhatNeedsTheUser() => Run(async (_, vm, _) =>
     {
         await Task.CompletedTask;

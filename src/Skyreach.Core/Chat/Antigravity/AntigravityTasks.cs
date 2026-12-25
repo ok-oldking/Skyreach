@@ -251,6 +251,7 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityStore 
             finally
             {
                 lock (_gate) _agent = null;
+                if (token.IsCancellationRequested || _tookTooLong) agent?.EndAll();
                 if (agent != null) await agent.DisposeAsync();
                 _owns = false;
                 ours?.Release();
@@ -258,7 +259,9 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityStore 
         }
 
         private volatile TokenUse? _tokens, _counted;
-        private volatile bool _agents;
+        private volatile bool _agents, _tookTooLong;
+        private readonly AgentSteps _steps = new();
+        public AgentStep? Step => _steps.Now;
         public TokenUse? Tokens => _counted ?? _tokens;
 
         private void Count(AntigravityStore of, string id, long after, long? before, bool agents)
@@ -296,6 +299,7 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityStore 
                     }
                     if (first == giveUp)
                     {
+                        _tookTooLong = true;
                         await StopAsync(newest);
                         token.ThrowIfCancellationRequested();
                         return new(true, AgentTasks.TooLong, Answer());
@@ -366,6 +370,7 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityStore 
             lock (_gate)
             {
                 if (_prompts.Count == 0) return;
+                _steps.Antigravity(update);
                 switch (update.Str("sessionUpdate"))
                 {
                     case "agent_message_chunk":

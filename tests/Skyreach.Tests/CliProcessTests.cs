@@ -75,6 +75,69 @@ public sealed class CliProcessTests : IDisposable
         Assert.True(child.WaitForExit(5000));
     }
 
+    /// <summary>The program between them has ended, so nothing but the job still leads to the last one.</summary>
+    private const string Orphan = """
+        Set-Content middle.ps1 '(Start-Process ping -ArgumentList "-n","90","127.0.0.1" -PassThru -WindowStyle Hidden).Id | Set-Content orphan.txt'
+        $middle = Start-Process powershell -WindowStyle Hidden -PassThru -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'middle.ps1'
+        $middle.WaitForExit()
+        [Console]::Out.WriteLine((Get-Content orphan.txt))
+        """;
+
+    private static async Task<Process> OrphanOf(CliProcess process) =>
+        Process.GetProcessById(int.Parse((await process.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(30)))!));
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)] // It has ended itself.
+    public async Task StoppingAnAgentEndsWhatItLeftInTheBackground(bool runs)
+    {
+        using var process = CliProcess.Start(PowerShell(Orphan + (runs ? "\nStart-Sleep 60" : "")), keepTree: true);
+        using var orphan = await OrphanOf(process);
+        if (!runs) Assert.True(process.WaitForExit(10_000));
+        Assert.False(orphan.HasExited);
+        process.Kill();
+        Assert.True(orphan.WaitForExit(5000));
+        Assert.True(process.WaitForExit(5000));
+    }
+
+    /// <summary>An agent can start an app for the user, which stays open after the task.</summary>
+    [Fact]
+    public async Task WhatAnAgentStartedOutlivesItWhenNobodyStopsIt()
+    {
+        Process orphan;
+        using (var process = CliProcess.Start(PowerShell(Orphan), keepTree: true))
+        {
+            orphan = await OrphanOf(process);
+            Assert.True(process.WaitForExit(10_000));
+        }
+        using (orphan)
+            try { Assert.False(orphan.WaitForExit(500)); }
+            finally { orphan.Kill(); }
+    }
+
+    /// <summary>What really happened: a loop that Git Bash had put into the background went on after its task was stopped.</summary>
+    [Fact]
+    public async Task StoppingAnAgentEndsABackgroundLoopOfGitBash()
+    {
+        var bash = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Git", "bin", "bash.exe");
+        if (!File.Exists(bash)) return;
+        var beat = Path.Combine(_folder.FullName, "beat.txt");
+        using var process = CliProcess.Start(CliProcess.Command(bash, _folder.FullName, "-c",
+            "nohup bash -c 'while true; do echo x >> beat.txt; sleep 0.3; done' >/dev/null 2>&1 & disown; echo started; sleep 0.5"), keepTree: true);
+        Assert.Equal("started", await process.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(30)));
+        Assert.True(process.WaitForExit(10_000));
+        async Task<bool> Beats()
+        {
+            var before = new FileInfo(beat).Length;
+            await Task.Delay(1500);
+            return new FileInfo(beat).Length > before;
+        }
+        Assert.True(await Beats());
+        process.Kill();
+        await Task.Delay(300);
+        Assert.False(await Beats());
+    }
+
     [Fact]
     public async Task NeitherTheProgramNorWhatItStartsHasAdministratorRights()
     {

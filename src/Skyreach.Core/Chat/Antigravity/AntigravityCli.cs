@@ -24,6 +24,8 @@ internal interface IAcp : IAsyncDisposable
     bool TakesAudio => true;
     /// <summary>The process is gone.</summary>
     bool HasEnded => false;
+    /// <summary>The user stopped its work: when it closes, end everything that it started too, also what it left in the background.</summary>
+    void EndAll() { }
 }
 
 /// <summary>Antigravity's command line program, which speaks the Agent Client Protocol.</summary>
@@ -99,13 +101,13 @@ internal sealed class AntigravityCli : IAcp
     {
         var command = Command(Find() ?? throw new AgentError(Missing), folder);
         command.Environment[CliProcess.TaskVariable] = "1";
-        return StartAsync(command, token);
+        return StartAsync(command, token, keepTree: true);
     }
 
-    public static async Task<IAcp> StartAsync(ProcessStartInfo command, CancellationToken token)
+    public static async Task<IAcp> StartAsync(ProcessStartInfo command, CancellationToken token, bool keepTree = false)
     {
         AntigravityCli agent;
-        try { agent = new(CliProcess.Start(command)); }
+        try { agent = new(CliProcess.Start(command, keepTree)); }
         catch (System.ComponentModel.Win32Exception error) { throw new AgentError(error.Message == CliProcess.KeepsRights ? error.Message : TooOld); }
         try
         {
@@ -206,12 +208,15 @@ internal sealed class AntigravityCli : IAcp
         catch (IOException) { }
     }
 
+    private volatile bool _endAll;
+    public void EndAll() => _endAll = true;
+
     public async ValueTask DisposeAsync()
     {
         try
         {
             _process.StandardInput.Close();
-            if (!_process.WaitForExit(2000)) _process.Kill();
+            if (!_process.WaitForExit(2000) || _endAll) _process.Kill();
         }
         catch (Exception error) when (error is InvalidOperationException or IOException) { _process.Kill(); }
         await _reader.WaitAsync(TimeSpan.FromSeconds(2)).ContinueWith(_ => { }, TaskScheduler.Default);

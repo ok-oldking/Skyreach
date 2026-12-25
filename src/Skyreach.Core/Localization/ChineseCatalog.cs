@@ -128,6 +128,8 @@ public static class ChineseCatalog
         ["Correction waits to be read: {0}"] = "更正已送出，对方尚未读取：{0}",
         ["Stop following"] = "不再跟踪",
         ["Stop"] = "停止",
+        ["no progress for {0}"] = "{0}没有进展",
+        ["It may run a long command, or it may be stuck. Open the details to see how far it got, or stop it."] = "可能在运行耗时较长的命令，也可能卡住了。可以打开详情查看进度，或停止任务。",
         ["under 1 min"] = "不到 1 分钟",
         ["{0} min"] = "{0} 分钟",
         ["{0} h {1} min"] = "{0} 小时 {1} 分钟",
