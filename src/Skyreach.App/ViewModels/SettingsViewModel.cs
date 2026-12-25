@@ -68,7 +68,8 @@ public sealed partial class SettingsViewModel : ObservableObject
         [
             new("codex", "Codex", host.Agents, () => new(S.CodexTaskModel, S.CodexTaskEffort), c => SaveModel(s => (s.CodexTaskModel, s.CodexTaskEffort) = (c.Model, c.Effort))),
             new("claude", "Claude Code", host.Agents, () => new(S.ClaudeTaskModel, S.ClaudeTaskEffort), c => SaveModel(s => (s.ClaudeTaskModel, s.ClaudeTaskEffort) = (c.Model, c.Effort))),
-            new("antigravity", "Antigravity", host.Agents, () => new(S.AntigravityTaskModel, S.AntigravityTaskEffort), c => SaveModel(s => (s.AntigravityTaskModel, s.AntigravityTaskEffort) = (c.Model, c.Effort)))
+            new("antigravity", "Antigravity", host.Agents, () => new(S.AntigravityTaskModel, S.AntigravityTaskEffort), c => SaveModel(s => (s.AntigravityTaskModel, s.AntigravityTaskEffort) = (c.Model, c.Effort))),
+            new("codex", "Codex", host.Agents, () => new(S.SideChatModel, S.SideChatEffort), c => SaveModel(s => (s.SideChatModel, s.SideChatEffort) = (c.Model, c.Effort)), side: true)
         ];
         WindowsVoices = host.Platform.SystemVoices.Select(v => new Choice(v.Id, $"{v.Device} · {v.Language}")).ToList();
         _applyTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(600) };

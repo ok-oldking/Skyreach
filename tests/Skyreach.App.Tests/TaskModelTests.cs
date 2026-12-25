@@ -37,6 +37,13 @@ public partial class CompanionOverlayTests
             await UntilAsync(() => vm.ModelState.SelectedModelId == "tier:flagship" || host.ChatModel.Model == "tier:flagship");
             Assert.Equal(("tier:economy", "low"), (host.Settings.CodexTaskModel, host.Settings.CodexTaskEffort));
 
+            // Side chats have their own choice, which Codex runs.
+            var side = settings.TaskModels[3];
+            side.Show();
+            Assert.Equal(("Side chats", "Model for side chats", "tier:economy"), (side.Name, side.ModelLabel, side.Model!.Value));
+            side.Model = side.Models.Single(m => m.Value == "tier:balanced");
+            Assert.Equal(("tier:balanced", "tier:economy"), (host.Settings.SideChatModel, host.Settings.CodexTaskModel));
+
             settings.TaskModels[0].Show();
             settings.TaskModels[0].Model = settings.TaskModels[0].Models[0];
             Assert.Equal(("", "tier:flagship"), (host.Settings.CodexTaskModel, host.Settings.CodexChatModel));

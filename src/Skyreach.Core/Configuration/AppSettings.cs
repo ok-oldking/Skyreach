@@ -77,6 +77,9 @@ public sealed class AppSettings
     public string ClaudeTaskEffort { get; set; } = "";
     public string AntigravityTaskModel { get; set; } = "";
     public string AntigravityTaskEffort { get; set; } = "";
+    /// <summary>The same for the side chats, in which Skyreach's own chat looks something up. Codex runs them.</summary>
+    public string SideChatModel { get; set; } = Chat.AgentTasks.DefaultSideModel.Model;
+    public string SideChatEffort { get; set; } = "";
     /// <summary>The prompt and preferences of an older version, until <see cref="Guide.UserGuide"/> has them in AGENTS.md.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Dictionary<string, JsonElement>? Unmigrated { get; set; }
@@ -197,6 +200,7 @@ public sealed class AppSettings
         (CodexTaskModel, CodexTaskEffort) = (CodexTaskModel?.Trim() ?? "", CodexTaskEffort?.Trim() ?? "");
         (ClaudeTaskModel, ClaudeTaskEffort) = (ClaudeTaskModel?.Trim() ?? "", ClaudeTaskEffort?.Trim() ?? "");
         (AntigravityTaskModel, AntigravityTaskEffort) = (AntigravityTaskModel?.Trim() ?? "", AntigravityTaskEffort?.Trim() ?? "");
+        (SideChatModel, SideChatEffort) = (SideChatModel?.Trim() ?? "", SideChatEffort?.Trim() ?? "");
         if (WindowGeometry.Count is not (0 or 4)) WindowGeometry = new();
         // From here on both are set, and changing one never moves the other.
         (HotkeyTalk, HotkeyFreeMic) = (HotkeyTalk, HotkeyFreeMic);

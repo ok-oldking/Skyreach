@@ -71,6 +71,8 @@ public sealed partial class AgentTasksTests : IDisposable
         /// <summary>What an administrator still allows, or null for everything.</summary>
         public string? Sandbox;
         public string Model = "gpt-6.1-sol", Effort = "medium";
+        /// <summary>A model that is listed, but that no chat can start with.</summary>
+        public string Unknown = "";
         public string[] Offered = ["gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.10-sol", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-luna", "gpt-7-sol-preview"];
         /// <summary>As in Codex, a chat that is opened with only one of the two gets the global default for the other.</summary>
         private object Opened(JsonElement data, object? thread = null)
@@ -113,10 +115,11 @@ public sealed partial class AgentTasksTests : IDisposable
                 "project/create" => new { project = new { id = "p2", name = data.Str("name"), roots = data.Prop("roots") } },
                 "thread/read" when id is ChatId or OwnId or NewId => new { thread = Thread(id) },
                 "thread/read" => throw new CodexAppServerException("not found", refused: true),
+                "thread/start" when data.Str("model") is { Length: > 0 } wanted && wanted == Unknown => throw new CodexAppServerException("unknown model", refused: true),
                 "thread/start" when data.Str("model").Length + data.Prop("config").Str("model_reasoning_effort").Length > 0 => Opened(data, new { id = NewId, cwd = folder, source = Source }),
                 "thread/start" => new { thread = new { id = NewId, cwd = folder, source = Source }, reasoningEffort = "high" },
                 "thread/resume" when RunsHere => Opened(data),
-                "model/list" => new { data = Offered.Select(m => new { id = m, model = m, displayName = m.ToUpperInvariant(), supportedReasoningEfforts =
+                "model/list" => new { data = Offered.Select(m => new { id = m, model = m, displayName = m.ToUpperInvariant(), defaultReasoningEffort = "medium", supportedReasoningEfforts =
                     (m.Contains("luna") ? new[] { "low", "medium", "high" } : ["low", "medium", "high", "ultra"]).Select(e => new { reasoningEffort = e }) }) },
                 "thread/turns/list" when IdleLooks > 0 && IdleLooks-- > 0 => new { data = Array.Empty<object>() },
                 "thread/queue/delete" => new { deleted = !Keeps },
@@ -199,6 +202,32 @@ public sealed partial class AgentTasksTests : IDisposable
         await Call(tasks, "send_task", new { project = "side", message = "Look it up" });
         for (var until = DateTime.UtcNow + Timeout; codex.Calls.Count(c => c.Method == "thread/start") < 2 && DateTime.UtcNow < until;) await Task.Delay(20);
         Assert.Equal("", codex.Called("thread/start")!.Value.Str("model"));
+    }
+
+    [Theory]
+    [InlineData("tier:economy", "", "gpt-6-luna", "medium", false)]
+    [InlineData("tier:balanced", "ultra", "gpt-6.10-sol", "ultra", false)]
+    [InlineData("", "", "", "", false)]
+    // Without the model it works with what Codex is set to. The user reads why only after a choice of their own.
+    [InlineData("tier:economy", "", "", "", false, "gone")]
+    [InlineData("tier:economy", "", "", "", false, "refused")]
+    [InlineData("tier:economy", "low", "", "", true, "gone")]
+    [InlineData("gpt-6-luna", "low", "", "", true, "refused")]
+    public async Task ASideChatGetsItsFastModelOrWhatCodexIsSetTo(string model, string effort, string ranOn, string level, bool told, string trouble = "")
+    {
+        var codex = new Codex(_wow);
+        if (trouble == "gone") codex.Offered = codex.Offered.Where(m => !m.Contains("luna")).ToArray();
+        if (trouble == "refused") codex.Unknown = "gpt-6-luna";
+        await using var tasks = Tasks(codex);
+        // A choice for other Codex tasks is not one for side chats.
+        tasks.Choose("codex", new("tier:flagship", "high"));
+        tasks.Choose(AgentTasks.SideChats, new(model, effort));
+        Assert.False((await Call(tasks, "send_task", new { project = "side", message = "Look it up" })).Error);
+        await ReportOrDeliveredAsync(codex);
+        var start = codex.Called("thread/start")!.Value;
+        Assert.Equal((ranOn, level), (start.Str("model"), start.Prop("config").Str("model_reasoning_effort")));
+        Assert.Equal(trouble == "refused" ? 2 : 1, codex.Calls.Count(c => c.Method == "thread/start"));
+        Assert.Equal(told, (await Call(tasks, "task_status", new { })).Text.Contains("model_note"));
     }
 
     private static async Task ReportOrDeliveredAsync(Codex codex)

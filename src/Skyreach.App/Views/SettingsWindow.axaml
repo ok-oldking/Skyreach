@@ -424,7 +424,7 @@
                 <StackPanel Spacing="4">
                   <TextBlock Classes="cardTitle" Text="{l:Tr 'Models for tasks in other chats'}" />
                   <TextBlock Classes="caption" TextWrapping="Wrap"
-                             Text="{l:Tr 'Default leaves the model and thinking level to each agent. Flagship, Balanced and Economy follow new versions. A model you pick yourself stays. This applies to the next task, not to Skyreach’s own chat. A chat that is open in another app keeps what is set there, and Skyreach tells you when your choice did not apply.'}" />
+                             Text="{l:Tr 'Default leaves the model and thinking level to each agent. Flagship, Balanced and Economy follow new versions. A model you pick yourself stays. This applies to the next task, not to Skyreach’s own chat. A chat that is open in another app keeps what is set there, and Skyreach tells you when your choice did not apply. Side chats are quick lookups for Skyreach’s own chat. Codex runs them, at first with its fast Economy model.'}" />
                 </StackPanel>
                 <ItemsControl ItemsSource="{Binding TaskModels}" ItemTemplate="{StaticResource ModelPicker}" />
               </StackPanel>

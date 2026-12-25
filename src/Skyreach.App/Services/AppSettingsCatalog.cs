@@ -160,6 +160,8 @@ internal sealed class AppSettingsCatalog
             Any("claude_task_effort", "The thinking level of tasks in Claude Code chats.", nameof(AppSettings.ClaudeTaskEffort), s => s.ClaudeTaskEffort, (s, v) => s.ClaudeTaskEffort = v, Chat),
             Any("antigravity_task_model", "The model of tasks in Antigravity chats.", nameof(AppSettings.AntigravityTaskModel), s => s.AntigravityTaskModel, (s, v) => s.AntigravityTaskModel = v, Chat),
             Any("antigravity_task_effort", "The thinking level of tasks in Antigravity chats.", nameof(AppSettings.AntigravityTaskEffort), s => s.AntigravityTaskEffort, (s, v) => s.AntigravityTaskEffort = v, Chat),
+            Any("side_chat_model", "The model of side chats, which look something up for you. Codex runs them. Without this model, they use what Codex is set to.", nameof(AppSettings.SideChatModel), s => s.SideChatModel, (s, v) => s.SideChatModel = v, Chat),
+            Any("side_chat_effort", "The thinking level of side chats.", nameof(AppSettings.SideChatEffort), s => s.SideChatEffort, (s, v) => s.SideChatEffort = v, Chat),
             Switch("pc_control", AppTools.ChatGroup, "Let this chat see and operate the windows of this PC. On from the next message, off at once.", nameof(AppSettings.PcControl), s => s.PcControl, (s, v) => s.PcControl = v) with
             {
                 ConfirmRule = "to turn it on", Apply = Chat,
@@ -244,6 +246,7 @@ internal sealed class AppSettingsCatalog
         "codex_task_model" or "codex_task_effort" => ("codex", "codex_task_model", "codex_task_effort"),
         "claude_task_model" or "claude_task_effort" => ("claude", "claude_task_model", "claude_task_effort"),
         "antigravity_task_model" or "antigravity_task_effort" => ("antigravity", "antigravity_task_model", "antigravity_task_effort"),
+        "side_chat_model" or "side_chat_effort" => ("codex", "side_chat_model", "side_chat_effort"),
         _ => null
     };
 

@@ -1,4 +1,5 @@
 using Avalonia.Threading;
+using Skyreach.App.Services;
 using Skyreach.Core.Chat;
 using Skyreach.Core.Diagnostics;
 using Skyreach.Core.Platform;
@@ -71,6 +72,8 @@ public sealed partial class OverlayViewModel
             var last = vm._host.Platform.Desktop.RememberedWindow;
             return last == 0 ? null : Capture.ListSources(own).FirstOrDefault(s => s.Kind == CaptureKind.Window && s.Handle == last);
         }
+
+        public byte[] Compact(byte[] webp) => CompactPicture.Of(webp);
 
         public IReadOnlyList<CaptureSource> Sources() => Capture.ListSources(Own());
 

@@ -10,11 +10,11 @@ public sealed partial class SettingsViewModel
 {
     private bool _detached;
     private string _shownReader = "", _shownInput = "";
-    private (string, string, string, string, string, string) _shownTaskModels;
+    private (string, string, string, string, string, string, string, string) _shownTaskModels;
     private (string Folder, string Model, int Gpu, string Audio, string Text, long Seed) _shownAudioCpp;
 
-    private (string, string, string, string, string, string) SavedTaskModels =>
-        (S.CodexTaskModel, S.CodexTaskEffort, S.ClaudeTaskModel, S.ClaudeTaskEffort, S.AntigravityTaskModel, S.AntigravityTaskEffort);
+    private (string, string, string, string, string, string, string, string) SavedTaskModels =>
+        (S.CodexTaskModel, S.CodexTaskEffort, S.ClaudeTaskModel, S.ClaudeTaskEffort, S.AntigravityTaskModel, S.AntigravityTaskEffort, S.SideChatModel, S.SideChatEffort);
     private (string, string, int, string, string, long) SavedAudioCpp =>
         (S.AudiocppInstallation, S.AudiocppModelPath, S.AudiocppGpuIndex, S.AudiocppRefAudioPath, S.AudiocppPromptText, S.AudiocppSeed);
 

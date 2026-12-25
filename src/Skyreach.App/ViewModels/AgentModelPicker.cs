@@ -9,13 +9,13 @@ namespace Skyreach.App.ViewModels;
 
 /// <summary>
 /// The model and thinking level for the tasks in one app, or for Skyreach's own chat (<paramref name="own"/>). The app's own list decides what can be picked. What was saved stays saved and visible, also
-/// when the list no longer has it: only the user changes it.
+/// when the list no longer has it: only the user changes it. The one for side chats (<paramref name="side"/>) is a wish: without that model, they use another one.
 /// </summary>
-public sealed partial class AgentModelPicker(string app, string name, AgentTasks agents, Func<ModelChoice> saved, Action<ModelChoice> save, bool own = false) : ObservableObject
+public sealed partial class AgentModelPicker(string app, string name, AgentTasks agents, Func<ModelChoice> saved, Action<ModelChoice> save, bool own = false, bool side = false) : ObservableObject
 {
-    public string Name => name;
-    public string ModelLabel => own ? T("Model for Skyreach’s own chat") : T("Model for {0}", name);
-    public string EffortLabel => own ? T("Thinking level for Skyreach’s own chat") : T("Thinking level for {0}", name);
+    public string Name => side ? T("Side chats") : name;
+    public string ModelLabel => side ? T("Model for side chats") : own ? T("Model for Skyreach’s own chat") : T("Model for {0}", name);
+    public string EffortLabel => side ? T("Thinking level for side chats") : own ? T("Thinking level for Skyreach’s own chat") : T("Thinking level for {0}", name);
     [ObservableProperty] private IReadOnlyList<Choice> _models = [];
     [ObservableProperty] private Choice? _model;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(HasEfforts))] private IReadOnlyList<Choice> _efforts = [];
@@ -96,6 +96,7 @@ public sealed partial class AgentModelPicker(string app, string name, AgentTasks
     {
         var choice = saved();
         _showing = true;
+        OnPropertyChanged(nameof(Name));
         OnPropertyChanged(nameof(ModelLabel));
         OnPropertyChanged(nameof(EffortLabel));
         try
@@ -120,6 +121,7 @@ public sealed partial class AgentModelPicker(string app, string name, AgentTasks
             var unfit = _list != null && !missing && (choice.Effort.Length > 0 && !fitting!.Contains(choice.Effort) || choice.Effort.Length == 0 && _list.Find(choice.Model)?.NeedsEffort == true);
             Failed = _unread || missing || unfit;
             Status = Busy && _list == null ? T("Loading models…")
+                : (missing || unfit) && side ? T("{0} does not offer this choice now. Side chats use what {0} is set to until it does.", name)
                 : missing && own ? T("{0} does not offer this choice now. Messages are not sent until you pick another one.", name)
                 : unfit && own ? T("This model does not have the chosen thinking level. Messages are not sent until you pick another one.")
                 : missing ? T("{0} does not offer this choice now. Tasks are not sent until you pick another one.", name)

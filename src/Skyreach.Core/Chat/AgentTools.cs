@@ -178,7 +178,9 @@ public static class AgentTools
         project needs a search on the internet with several steps, or other research that takes more than about 20 seconds,
         call send_task with project "side", say in a few words that you are looking into it, and end your turn. Put everything
         the side chat needs into the message, name the language for the answer and ask for its sources. For several independent questions, send
-        one task each. They run at the same time. Answer yourself when you know the answer or one quick search settles it, and
+        one task each. They run at the same time. Side chats use a fast model, so also give them a quick lookup on the web or in documentation
+        that stands on its own: pages that you read yourself stay in this chat and make every later message cost more. Ask for a short answer then.
+        Answer yourself when you know the answer or one search with a short result settles it, and
         for anything that needs the user's screen, this chat's pictures or your other skyreach tools. When you search yourself, do one
         search, and a second one only when the first did not answer the question. Then answer with what you have and say what is
         uncertain. Search more only when the user asks for it.

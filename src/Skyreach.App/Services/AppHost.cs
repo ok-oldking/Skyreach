@@ -241,6 +241,7 @@ public sealed class AppHost : IAsyncDisposable
             Agents.Choose("codex", new(Settings.CodexTaskModel, Settings.CodexTaskEffort));
             Agents.Choose("claude", new(Settings.ClaudeTaskModel, Settings.ClaudeTaskEffort));
             Agents.Choose("antigravity", new(Settings.AntigravityTaskModel, Settings.AntigravityTaskEffort));
+            Agents.Choose(AgentTasks.SideChats, new(Settings.SideChatModel, Settings.SideChatEffort));
         }
         try
         {

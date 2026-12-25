@@ -15,6 +15,8 @@ public sealed partial class AgentTasks
 
     /// <summary>A tier follows a new version after this time at the latest.</summary>
     internal static TimeSpan ModelsKeep = TimeSpan.FromMinutes(10);
+    /// <summary>For <see cref="Choose"/>: the side chats of Skyreach's own chat. Codex runs them.</summary>
+    public const string SideChats = "side";
     private readonly ConcurrentDictionary<string, ModelList> _models = new();
     private readonly ConcurrentDictionary<string, ModelChoice> _choices = new();
 
@@ -48,8 +50,12 @@ public sealed partial class AgentTasks
     private async Task ChooseModelAsync(AgentTask task, CancellationToken token)
     {
         task.Run = null;
-        // A side chat is Skyreach's own and works with what Codex is set to.
-        if (IsOwn(task.Folder) || !_choices.TryGetValue(task.App, out var choice) || choice.IsDefault) return;
+        if (IsOwn(task.Folder))
+        {
+            await ChooseSideModelAsync(task, token);
+            return;
+        }
+        if (!_choices.TryGetValue(task.App, out var choice) || choice.IsDefault) return;
         AgentModels models;
         try { models = await ModelsAsync(task.App, false, token); }
         catch (Exception error) when (error is AgentError or ClaudeError or CodexAppServerException or IOException or System.ComponentModel.Win32Exception)
@@ -63,6 +69,34 @@ public sealed partial class AgentTasks
             throw new AgentError(problem);
         Log.Info($"Task {task.Id} model={(task.Run.Model.Length > 0 ? task.Run.Model : "default")} effort={(task.Run.Effort.Length > 0 ? task.Run.Effort : "default")}");
     }
+
+    /// <summary>
+    /// A side chat only looks something up, so it gets a fast model. Any model can do that, so without the chosen one it works with what Codex is set to.
+    /// </summary>
+    private async Task ChooseSideModelAsync(AgentTask task, CancellationToken token)
+    {
+        if (!_choices.TryGetValue(SideChats, out var choice) || choice.IsDefault) return;
+        try
+        {
+            var models = await ModelsAsync(Codex, false, token);
+            // Without a level, Codex would take the user's own one, which can be a slow one or missing in this model.
+            if (choice.Effort.Length == 0 && models.Find(choice.Model) is { DefaultEffort.Length: > 0 } model && model.Efforts.Contains(model.DefaultEffort)) choice = choice with { Effort = model.DefaultEffort };
+            task.Run = models.Resolve(choice, AppName(Codex));
+            Log.Info($"Side chat {task.Id} model={task.Run.Model} effort={task.Run.Effort}");
+        }
+        catch (Exception error) when (error is AgentError or CodexAppServerException or IOException or System.ComponentModel.Win32Exception) { SideWithoutChoice(task, error); }
+    }
+
+    private void SideWithoutChoice(AgentTask task, Exception error)
+    {
+        Log.Warning($"Side chat {task.Id} uses Codex's own model ({error.GetType().Name}).");
+        (task.Run, task.ModelNote) = (null, "");
+        // The user chose nothing here as long as it is what Skyreach starts with.
+        if (_choices.GetValueOrDefault(SideChats) != DefaultSideModel)
+            task.ModelNote = "The model or thinking level that the user chose for side chats does not work in Codex now, so this one used what Codex is set to. The user can change it in Skyreach's settings under Other chats.";
+    }
+
+    public static readonly ModelChoice DefaultSideModel = new(AgentModels.OfTier(AgentModels.Economy));
 
     private AgentModel? Listed(AgentTask task, string model) => _models.GetValueOrDefault(task.App)?.Models?.Models.FirstOrDefault(m => m.Id == model);
 

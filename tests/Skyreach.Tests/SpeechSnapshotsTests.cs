@@ -26,6 +26,8 @@ public class SpeechSnapshotsTests
 
         public bool Enabled => On;
         public CaptureSource? Foreground() => Front;
+        public byte[] Compact(byte[] webp) => Small ? Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(webp) + " small") : webp;
+        public bool Small;
         public IReadOnlyList<CaptureSource> Sources() => [Screen, Editor, Browser, Game];
 
         public Task<byte[]?[]> CaptureAsync(IReadOnlyList<CaptureSource> sources, CancellationToken token)
@@ -162,6 +164,30 @@ public class SpeechSnapshotsTests
         Assert.True((await snapshots.CallAsync(SnapshotTools.Capture, Args(new { window = "Paint" }), default)).Error);
         // Nothing of this is kept as speech pictures.
         Assert.Contains("No pictures yet", snapshots.List(null));
+    }
+
+    [Fact]
+    public async Task PicturesAreCompactUnlessTheAgentAsksForAllDetails()
+    {
+        var snapshots = new SpeechSnapshots(new Camera { Small = true });
+        var utterance = snapshots.Begin();
+        snapshots.End(utterance);
+        await snapshots.Finished(utterance);
+        foreach (var (tool, whole) in new[] { (SnapshotTools.Get, "Editor v0"), (SnapshotTools.Capture, "Editor v0") })
+        {
+            foreach (var args in new[] { Args(new { window = "Editor" }), Args(new { window = "Editor", detail = "low" }) })
+            {
+                var compact = await snapshots.CallAsync(tool, args, default);
+                Assert.Equal(whole + " small", Text(compact));
+                Assert.Contains("detail \"high\"", compact.Text);
+            }
+            var all = await snapshots.CallAsync(tool, Args(new { window = "Editor", detail = "high" }), default);
+            Assert.Equal(whole, Text(all));
+            Assert.DoesNotContain("compact", all.Text);
+            var wrong = await snapshots.CallAsync(tool, Args(new { window = "Editor", detail = "best" }), default);
+            Assert.True(wrong.Error);
+            Assert.Null(wrong.Image);
+        }
     }
 
     [Fact]

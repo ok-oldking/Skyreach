@@ -349,7 +349,8 @@ While the switch is on and you speak, with free mic or the talk key, Skyreach ke
 begin, then one every second until you stop. A set has the window you are in at that moment and each screen. When the
 overlay itself is in front, the window you were in before it counts. So Codex sees what you meant, even after you switched
 windows. Codex finds them with `list_snapshots` and reads one with `get_snapshot`. It can also take a new picture of any open
-window or screen with `capture_window`, which shows the present, not the moment you spoke. A message that joins a running
+window or screen with `capture_window`, which shows the present, not the moment you spoke. Both give it a compact copy, at most 1024 pixels
+wide or high, because every picture makes the chat longer. For code or small text it asks for all details. A message that joins a running
 task also tells Codex which pictures belong to it.
 
 The pictures stay in memory only, for your latest six utterances and at most 200 MB. They are lossy, about 100 KB each,
@@ -479,7 +480,8 @@ once can overwrite each other. The agent is told to avoid that, but nothing enfo
 internet, it can start a side chat in its own project and stay free for your next question. Several side chats run at the
 same time, and each brings its answer to the open chat when it is done. You find them under your recent
 chats. A side chat does not see the open chat, your screen or Skyreach's tools, and it ends when you quit Skyreach. Codex decides when to use one. You can
-also ask for it: “Look that up on the side”.
+also ask for it: “Look that up on the side”. Side chats use Codex's fast Economy model. **Settings → Other chats** lets you choose another one.
+If Codex does not offer the model, they use what Codex is set to.
 
 Up to 20 tasks run at once, counting side chats, and Skyreach follows up to 20 more chats. Ask how they are going, or ask to
 stop one. New projects go beside your other projects
@@ -499,7 +501,7 @@ unless you name another folder.
   continue them. Start a new chat, or import the old one with `/resume` in `agy` first. Skyreach reads chats from Antigravity's own files, whose
   format can change with an update.
 - **Models.** Under **Settings → Other chats → Models for tasks in other chats** you choose a model and a thinking level for each app. **Default**
-  names neither, so everything stays as each app decides. **Flagship**, **Balanced** and **Economy** show the model they stand for now and
+  names neither, so everything stays as each app decides. Side chats have their own choice, which starts with **Economy**. **Flagship**, **Balanced** and **Economy** show the model they stand for now and
   follow new versions within ten minutes. A model you pick yourself stays. This does not change any app's own settings or Skyreach's own chat,
   which has [its own choice](#use-codex).
 
@@ -509,7 +511,7 @@ unless you name another folder.
   | Codex | Astra | Sol | Luna | Codex lists new versions. Skyreach has to learn a product line with a new name. |
   | Antigravity | Neon | Carbon | Helium | The Antigravity CLI lists new versions. Skyreach has to learn a product line with a new name. |
 
-  The lists come from the programs themselves. If a choice is not offered or the model lacks the level, Skyreach sends nothing and says why.
+  The lists come from the programs themselves. If a choice is not offered or the model lacks the level, Skyreach sends nothing and says why. Only side chats go on without it.
   This also happens with a model that you once picked for the Antigravity app and that its CLI does not have. A chat that is open in another
   app keeps the model set there, and the result says so. A chat that Skyreach ran with another model stays on it afterwards.
 - Codex reads the titles and recent messages of your other chats for this, also those of Claude Code. A result from another chat can never send a

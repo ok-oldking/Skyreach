@@ -274,7 +274,14 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             var projectId = isSide
                 ? await UseAsync(server => CodexProjects.EnsureAsync(server, new ChatProject(task.Folder, ChatProject.ManagedName, "Codex"), token), token)
                 : (await ProjectsAsync(token)).FirstOrDefault(p => p.Folder.Equals(task.Folder, StringComparison.OrdinalIgnoreCase)).Id;
-            (var created, starter) = await StartCodexAsync(task, task.Folder, projectId, task.Title, token);
+            string created;
+            try { (created, starter) = await StartCodexAsync(task, task.Folder, projectId, task.Title, token); }
+            catch (Exception error) when (isSide && task.Run != null && error is AgentError or CodexAppServerException { Refused: true })
+            {
+                // Nothing was sent yet.
+                SideWithoutChoice(task, error);
+                (created, starter) = await StartCodexAsync(task, task.Folder, projectId, task.Title, token);
+            }
             if (_closing) return await DropAsync(starter);
             task.Chat = created;
             Save();
