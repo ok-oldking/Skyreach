@@ -3,42 +3,40 @@
 The in-app updater shows the sections below for every version newer than the one installed, so each
 release needs a `## vX.Y.Z` heading here before it is tagged.
 
-## Unreleased
+## v0.3.0
 
 - You now have one conversation, and Skyreach looks after the chats behind it. Change the agent or the model with one button in the overlay header: the conversation stays, and a thin line shows where the other agent went on.
-  The title and **New chat** are gone from the header. **Start fresh** and **Earlier chats** are under **More options**.
+  The title, **New chat** and the menu with more options are gone from the header. To start fresh or to open an earlier chat, ask the chat.
 - A long conversation is shortened by itself in a pause after a reply, with Codex, Claude Code and Antigravity. That keeps answers fast and saves some of your plan. You still see every message. **Settings → Chat → Shorten the conversation from** sets the size,
   from 180,000 to 220,000 tokens, and you can also ask the chat to change it.
 - When a chat was deleted, became too long, or contains a recording that the agent cannot read, the conversation goes on in a new one instead of failing. The same happens when a large chat has rested so long that its agent
   would read all of it again: after an hour with Claude Code, 40 minutes with Antigravity and three hours with Codex.
-- Tasks in other chats use less of your plan. A long chat that has rested as long gets no more tasks: Skyreach starts a new one with a note about the latest work, and tells you. The agents are also asked to read only what they need.
-- When a task simply succeeded, Skyreach reads you the result itself and at once, without a reply of the chat. Failures, questions and longer results still go through the chat.
-- Skyreach can start tasks by itself, every day, on some days, at intervals, or once a day after it starts. Ask in the chat, such as “every workday at 9, have Claude Code review the open pull requests”. The chat chooses what you did not name,
-  such as how late a run may still start, tells you everything it saved, and asks whether to change anything. When a run was missed because Skyreach was closed or the PC slept, it is made up for once, you are asked, or it is skipped, as fits the task.
-  Each run is a normal task with its card, details and Stop button, marked as scheduled. **Settings → Other chats → Scheduled tasks** has the past runs and lets you run, pause, edit and delete. What a task should do is in a Markdown file of its own.
+- Skyreach can start tasks by itself, every day, on some days, at intervals, or once a day after it starts. Ask in the chat, such as “every workday at 9, have Claude Code review the open pull requests”. The chat tells you everything it saved.
+  A run that was missed because Skyreach was closed or the PC slept is made up for once, you are asked, or it is skipped, as fits the task. **Settings → Other chats → Scheduled tasks** has the past runs and lets you run, pause, edit and delete.
   Nothing runs while Skyreach is closed.
-- Tasks that run, wait or need you now always have their entry in the opened overlay, and can no longer be folded away. Only finished and failed ones fold, into one line of their own. The entries are easier to scan:
-  the state comes first and in color, what needs you is on top, and finished work is quieter.
-- Free mic waits two seconds instead of one and a half before it sends what you said, so a short pause in the middle of a sentence cuts less off. After longer speech it still waits up to three seconds.
-- A speaker button beside the message box turns reading aloud off and on again. Muted, Skyreach is silent at once and replies only show as text. It comes back with the voice you chose.
-- Beside the message box, automatic screenshots are now a camera button with a tip instead of a text button, and the button that stopped a reply is gone. A new message still interrupts a reply, and tasks keep their own Stop.
-- The small view beside the pet is tidier: what free mic does is a label above the words. It is also easier to open. The panel is larger, near it is enough, it does not vanish on the way from the pet, and a click on it or on the pet opens the full view.
-- Beside the tokens of a task and of the whole conversation is now what they would cost at the API prices of the model that did the work, such as “~$0.42”. Skyreach works it out on your computer, without using a model, and shows no cost when it does not know the price.
-- Point at the ring in the overlay header to see the limits of Codex, Claude Code and Antigravity together. The rings only show: a click no longer opens a panel.
-- When the small view has nothing but the state of free mic, it is a slim label instead of a large box. Being near it is still enough to open the full view.
-- The pet no longer gets lost behind a borderless game, off the screen or after Show desktop. The tray icon always opens the overlay on top of all windows, and Skyreach also puts it back there by itself.
-- The pet and the overlay can no longer be dragged off the screen. The views open where there is room, so the pet does not move: to the left of a pet on the right half of the screen, to the right of one on the left half, and downwards near the top.
+- Larger or unclear tasks for your projects now wait for your **Send**, and medium ones start after 15 seconds unless you cancel or change them. Simple ones still start at once.
+  **Settings → Other chats → Confirm tasks before sending** can also send everything immediately or always ask.
+- A task that stops at a usage limit goes on by itself in the same chat after the limit resets, if that is within 12 hours. Its entry shows the time left, and you can cancel it.
+- Tasks in other chats use less of your plan. A large chat that has rested for long gets no more tasks: Skyreach starts a new one with a note about the latest work, and tells you. The agents are also asked to read only what they need.
+- When a task simply succeeded, Skyreach reads you the result itself and at once, without a reply of the chat. Failures, questions and longer results still go through the chat.
+- Tasks that run, wait or need you always have their entry in the opened overlay. Only finished and failed ones fold, into one line of their own. The state comes first and in color, and what needs you is on top.
+- Rings show how much of the account limits of Codex, Claude Code and Antigravity is used: one for the chat's agent in the overlay header, and one on each task. Their color changes at 75% and 90%. Point at one for a bar for each limit and the time until it resets;
+  the ring in the header shows all three agents.
+- The rings also tell how many tokens a task or the whole conversation used, and what they would cost at API prices, such as “~$0.42”. Skyreach works it out on your computer, without using a model. “≥” marks a count that is known to be incomplete.
+- When a usage limit is used up, the message always names the agent. That includes Codex reading replies aloud, which only said that it stopped, and tasks of Claude Code and Antigravity, which failed without the reason or were shown as finished.
 - What Skyreach's own chat should always know about you is now in one file, `AGENTS.md` in Skyreach's settings folder. Codex, Claude Code and Antigravity share it. Edit it under **Settings → Memory** or in any editor.
   Your prompt and learned preferences move there by themselves, and a copy of the old values is kept.
 - Skyreach now learns from what you say, also when you speak. The chat notes lasting wishes, projects and names, and at the first start of a day the agent looks through your new messages once. Notes are saved without asking you.
-  The settings show each change and can undo it, and what you delete is not learned again. This replaces the fixed rules that recognized only a few phrases.
+  The settings show each change and can undo it, and what you delete is not learned again. The separate **Watching notes** panel is gone.
 - The built-in guide for dictation and games is no longer mixed with your own text, so it stays up to date. You can turn it off.
-- Point at the ring of a task, in the list or on its card in the conversation, to see how many tokens it used, for Codex, Claude Code and Antigravity. “≥” marks a count that is known to be incomplete.
-- Point at the ring in the overlay header to see what the whole conversation used with its tasks, how long it was active, and its tokens per hour. Skyreach reads this from files on your computer, without using a model.
-- A ring left of the arrow of each task, and of its card in the conversation when it is finished, shows how much of its agent’s account limit is used, and its color changes at 75% and 90%. Point at it for a bar for each limit: what is used and left of your Codex, Claude Code
-  and Antigravity subscriptions, for each time window that the provider names, such as 5 hours and a week, and when it resets. The ring of the chat’s agent is always in the overlay header.
-- When a usage limit is used up, the message always names the agent: Codex, Claude Code or Antigravity. That includes Codex reading replies aloud, which only said that it stopped, and tasks of Claude Code and
-  Antigravity, which failed without the reason or were shown as finished.
+- The pet stays where you put it, and the views open beside it: to its right, or to its left once the pet is in the rightmost quarter of the screen, and downwards near the top. The pet and the overlay can no longer be dragged off the screen.
+- The pet no longer gets lost behind a borderless game, off the screen or after Show desktop. The tray icon always opens the overlay on top of all windows, and Skyreach also puts it back there by itself.
+- The overlay header has buttons to keep the full view open, to hide the overlay when idle and to lock its position.
+- The small view beside the pet is tidier and easier to open: being near it is enough, it does not vanish on the way from the pet, and a click on it or on the pet opens the full view. With nothing but the state of free mic to show, it is a slim label.
+- A speaker button beside the message box turns reading aloud off and on again. Muted, Skyreach is silent at once and replies only show as text. Automatic screenshots are now a camera button there,
+  and the button that stopped a reply is gone. A new message still interrupts a reply, and tasks keep their own Stop.
+- Free mic waits two seconds instead of one and a half before it sends what you said, so a short pause in the middle of a sentence cuts less off. After longer speech it still waits up to three seconds.
+- With Antigravity, the rest of an earlier answer is no longer read aloud when you add a message while it works.
 - The download is about 23% smaller. The bundled pets are saved with high-quality compression, and Skyreach carries only the parts of the Windows API library that it uses.
   Pets that you add yourself can still be PNG, GIF, JPEG or WebP files.
 
