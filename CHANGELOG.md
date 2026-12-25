@@ -5,6 +5,11 @@ release needs a `## vX.Y.Z` heading here before it is tagged.
 
 ## Unreleased
 
+- What Skyreach's own chat should always know about you is now in one file, `AGENTS.md` in Skyreach's settings folder. Codex, Claude Code and Antigravity share it. Edit it under **Settings → Memory** or in any editor.
+  Your prompt and learned preferences move there by themselves, and a copy of the old values is kept.
+- Skyreach now learns from what you say, also when you speak. The chat notes lasting wishes, projects and names, and at the first start of a day the agent looks through your new messages once. Notes are saved without asking you.
+  The settings show each change and can undo it, and what you delete is not learned again. This replaces the fixed rules that recognized only a few phrases.
+- The built-in guide for dictation and games is no longer mixed with your own text, so it stays up to date. You can turn it off.
 - Point at the ring of a task, in the list or on its card in the conversation, to see how many tokens it used, for Codex, Claude Code and Antigravity. “≥” marks a count that is known to be incomplete.
 - Point at the ring in the overlay header to see what the whole conversation used with its tasks, how long it was active, and its tokens per hour. Skyreach reads this from files on your computer, without using a model.
 - A ring left of the arrow of each task, and of its card in the conversation when it is finished, shows how much of its agent’s account limit is used, and its color changes at 75% and 90%. Point at it for a bar for each limit, or click it to open **Usage and limits**: what is used and left of your Codex, Claude Code

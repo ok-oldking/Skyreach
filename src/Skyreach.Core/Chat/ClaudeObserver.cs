@@ -5,7 +5,7 @@ using Skyreach.Core.Diagnostics;
 namespace Skyreach.Core.Chat;
 
 /// <summary>One private question per look. Claude Code saves nothing of it, and has no tools, settings or project instructions there.</summary>
-public sealed class ClaudeObserver : IWindowObserver
+public sealed class ClaudeObserver : IWindowObserver, IPrivateModel
 {
     internal const string Model = "sonnet";
     internal Func<string?> Find { get; init; } = ClaudeCli.Find;
@@ -13,35 +13,39 @@ public sealed class ClaudeObserver : IWindowObserver
 
     public string LastReason { get; private set; } = "";
 
-    internal static ProcessStartInfo Command(string exe)
+    internal static ProcessStartInfo Command(string exe, PrivateQuestion question)
     {
         var info = ClaudeCli.Hidden(exe, Path.GetTempPath());
         foreach (var argument in (string[])["-p", "--safe-mode", "--tools", "", "--strict-mcp-config", "--no-chrome", "--disable-slash-commands", "--no-session-persistence",
-            "--model", Model, "--effort", "low", "--json-schema", JsonSerializer.Serialize(WindowHints.Schema), "--system-prompt", WindowHints.Rules,
+            "--model", Model, "--effort", question.Careful ? "medium" : "low", "--json-schema", JsonSerializer.Serialize(question.Schema), "--system-prompt", question.Rules,
             "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"])
             info.ArgumentList.Add(argument);
         return info;
     }
 
-    internal static string Input(Observation observation) => JsonSerializer.Serialize(new
+    internal static string Input(PrivateQuestion question) => JsonSerializer.Serialize(new
     {
         type = "user", message = new
         {
-            role = "user", content = new object[]
+            role = "user", content = new object?[]
             {
-                new { type = "image", source = new { type = "base64", media_type = "image/png", data = observation.Frame.Png } },
-                new { type = "text", text = WindowHints.Describe(observation) }
-            }
+                question.Png == null ? null : new { type = "image", source = new { type = "base64", media_type = "image/png", data = question.Png } },
+                new { type = "text", text = question.Text }
+            }.OfType<object>()
         }
     });
 
     public async Task<string?> CheckAsync(Observation observation, CancellationToken token)
     {
-        var exe = Find() ?? throw new ClaudeError(ClaudeCli.Missing);
-        var result = await Ask(Command(exe), Input(observation), token);
-        if (result.Prop("structured_output") is not { ValueKind: JsonValueKind.Object } decision) throw new InvalidOperationException("Observation failed.");
-        (LastReason, var hint) = WindowHints.Read(decision);
+        (LastReason, var hint) = WindowHints.Read(await AskAsync(new PrivateQuestion(WindowHints.Rules, WindowHints.Describe(observation), WindowHints.Schema, observation.Frame.Png), token));
         return hint;
+    }
+
+    public async Task<JsonElement> AskAsync(PrivateQuestion question, CancellationToken token)
+    {
+        var exe = Find() ?? throw new ClaudeError(ClaudeCli.Missing);
+        var result = await Ask(Command(exe, question), Input(question), token);
+        return result.Prop("structured_output") is { ValueKind: JsonValueKind.Object } answer ? answer : throw new InvalidOperationException("Observation failed.");
     }
 
     private static async Task<JsonElement> AskAsync(ProcessStartInfo info, string question, CancellationToken token)
@@ -61,7 +65,7 @@ public sealed class ClaudeObserver : IWindowObserver
                 if (row.Str("type") != "result") continue;
                 if (!row.Bool("is_error")) return row;
                 if (ClaudeCli.LimitIn(row) is { } limit) throw new ClaudeError(limit);
-                Log.Warning($"Claude Code could not look at the window ({row.Str("subtype")}).");
+                Log.Warning($"A private question to Claude Code failed ({row.Str("subtype")}).");
                 break;
             }
             throw new ClaudeError(ClaudeCli.Failed);

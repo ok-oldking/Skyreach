@@ -33,9 +33,8 @@ public sealed partial class OverlayViewModel : ObservableObject
     private bool _dictationHeld;
     private bool _directAudio;
     private ChatRequest? _sendingVoice;
-    // A model-generated transcript can update the bubble, but cannot authorize a preference.
+    // What was typed along with the recording on the screen. Null without a recording.
     private string? _typedWithAudio;
-    private string PreferenceEvidence => _isReport ? "" : _typedWithAudio ?? Prompt;
     [ObservableProperty] [NotifyCanExecuteChangedFor(nameof(SendCommand))]
     [NotifyPropertyChangedFor(nameof(HasRecording), nameof(ShowStop))]
     private byte[]? _pendingAudio;
@@ -149,7 +148,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     /// <summary>Skyreach wrote the question on the screen itself, to bring back the result of a task.</summary>
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowPromptBubble), nameof(ShowPromptReport), nameof(SubtitlePrompt))]
     private bool _promptIsReport;
-    // Local captions are presentation only. Preference learning still uses the submitted prompt.
+    // Local captions are presentation only, unless the agent wrote no transcript.
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(DisplayPrompt), nameof(SubtitlePrompt))] private string? _localCaption;
     /// <summary>One line for what the reply does now. The message box already tells about a recording, so nothing is said twice.</summary>
     public string Activity => IsDictating || !IsReplyPending ? "" : IsReading && ReplyActivity == T("Waiting for the reply…") ? T("Reading aloud. The rest is still being written…") : ReplyActivity;
@@ -545,6 +544,7 @@ public sealed partial class OverlayViewModel : ObservableObject
             SetStatus("");
             return;
         }
+        _ = ReviewGuideAsync(session);
         SetStatus("");
         ConversationTitle = string.IsNullOrWhiteSpace(session.Title) ? T("New conversation") : session.Title;
         ModelLabel = T("Model");
@@ -981,6 +981,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     {
         ClosePanels();
         InterruptObservation();
+        _host.PrepareMessage();
         _steeredFrom = null;
         NextReply();
         ShowQuestion(request);
@@ -1100,6 +1101,33 @@ public sealed partial class OverlayViewModel : ObservableObject
         ShowError(message, 8_000, AgentName);
     }
 
+    /// <summary>The words of a message. A recording has none until the agent or the speech model on this PC wrote them down.</summary>
+    private static string WordsOf(string prompt, string? typedWithAudio, string? caption) =>
+        typedWithAudio == null || prompt != ChatRequest.VoicePrompt(typedWithAudio) ? prompt : caption ?? typedWithAudio;
+
+    /// <summary>Keep what the user said in this exchange for the daily review, with what they added while the agent worked.</summary>
+    private void KeepForReview(bool ignored)
+    {
+        var said = new List<string>();
+        if (!ignored && !_isReport) said.Add(WordsOf(Prompt, _typedWithAudio, LocalCaption));
+        for (var before = _steeredFrom; before != null; before = before.Before)
+            if (!before.IsReport) said.Add(WordsOf(before.Prompt, before.TypedWithAudio, before.Caption));
+        said.Reverse();
+        foreach (var words in said) _host.Guide.Heard(words, _host.Provider.App);
+    }
+
+    /// <summary>Set by the app itself, so that no test or demo asks a real model.</summary>
+    internal bool ReviewsGuide { get; set; }
+
+    /// <summary>The chat is open for the first time since Skyreach started. The review waits a little, so that a first question comes first.</summary>
+    private async Task ReviewGuideAsync(ChatSession session)
+    {
+        if (!ReviewsGuide) return;
+        ReviewsGuide = false;
+        await Task.Delay(TimeSpan.FromSeconds(15));
+        await _host.ReviewGuideAsync(session.Said ?? session.History?.Where(m => m.IsUser && m.Text != ChatRequest.VoicePrompt("")).Select(m => m.Text).ToList() ?? []);
+    }
+
     private bool HasAnswer => ReplyText.Length > 0 || ReplyHtml.Length > 0;
 
     internal void OnResponseFinished(bool success, string message)
@@ -1107,9 +1135,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         _awaitingSend = false;
         // Codex can ignore several messages with one call. Then the ones before get no reply either.
         var ignored = success && (_ignored || _droppedLast && _freeMicQuestion && ReplyText.Length == 0 && ReplyHtml.Length == 0 && SpokenText.Length == 0);
-        // Only learn from an exchange sent through this overlay, never from restored history.
-        if (success && !ignored && !_isReport && IsReplyPending && Session is { } session)
-            _host.Preferences.Observe(session, PreferenceEvidence);
+        if (success && IsReplyPending) KeepForReview(ignored);
         IsReplyPending = false;
         ReplyActivity = "";
         // Other utterances may have waited for this reply. Send them after it is settled here.

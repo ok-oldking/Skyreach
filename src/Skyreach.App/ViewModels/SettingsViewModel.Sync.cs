@@ -54,7 +54,7 @@ public sealed partial class SettingsViewModel
                 _shownTaskModels = SavedTaskModels;
                 foreach (var picker in TaskModels) picker.Show();
             }
-            if (PromptText != S.BasePrompt) PromptText = S.BasePrompt;
+            BuiltInGuide = S.BuiltInGuide;
             LearnPreferences = S.LearnPreferences;
 
             FreeMicHeadphones = S.FreeMicHeadphones;

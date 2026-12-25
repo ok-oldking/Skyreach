@@ -13,7 +13,7 @@ namespace Skyreach.Core.Chat;
 /// shows them live. When no app picks a message up, Skyreach runs it in its own app server.
 /// </summary>
 public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat, ISteeringChat, IRecoveringChat, IAudioChat, IEarlySpeechChat,
-    ICodexVoiceChat, IToolChat, IProactiveChat, IAgentRelay
+    ICodexVoiceChat, IToolChat, IProactiveChat, IReviewingChat, IAgentRelay
 {
     public const string Id = "codex-app";
     public string ProviderId => Id;
@@ -76,6 +76,9 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
     /// <summary>Read by Codex through the proactive_status tool, on a server thread.</summary>
     public Func<string>? ProactiveState { get; set; }
     public IWindowObserver CreateObserver(string folder) => new CodexObserver(folder);
+    public IPrivateModel CreatePrivateModel(string folder) => new CodexObserver(folder);
+    /// <summary>Tasks run in chats of the user, which keep Codex's own memory.</summary>
+    private IReadOnlyDictionary<string, bool> Memory => _current != null ? CodexProjects.MainChatConfig : CodexProjects.MemoryConfig;
 
     private async Task<CodexMcpHost?> OutputHostAsync()
     {
@@ -270,7 +273,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
         var model = run.Model.Length > 0 ? run.Model : before.Model;
         var effort = run.Effort.Length > 0 ? run.Effort : run.Efforts.Contains(before.Effort) ? before.Effort : "";
         if (model.Length > 0) resume["model"] = model;
-        var config = CodexProjects.MemoryConfig.ToDictionary(c => c.Key, c => (object)c.Value);
+        var config = Memory.ToDictionary(c => c.Key, c => (object)c.Value);
         if (effort.Length > 0) config[EffortKey] = effort;
         resume["config"] = config;
         var opened = await OpenAsync("thread/resume", resume, token);
@@ -825,7 +828,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
         var project = this.SkyreachProject();
         var projectId = await CodexProjects.EnsureAsync(await ServerAsync(), project, token);
         var instructions = prompt?.Trim() ?? "";
-        var parameters = new Dictionary<string, object> { ["cwd"] = project.Id, ["config"] = CodexProjects.MemoryConfig };
+        var parameters = new Dictionary<string, object> { ["cwd"] = project.Id, ["config"] = CodexProjects.MainChatConfig };
         if (tools != null)
         {
             parameters["config"] = await ConfigAsync(tools, token);
@@ -1594,7 +1597,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
     {
         var resume = new Dictionary<string, object> { ["threadId"] = threadId, ["excludeTurns"] = true };
         if (KeepModel is { } kept) resume["model"] = kept;
-        resume["config"] = CodexProjects.MemoryConfig;
+        resume["config"] = Memory;
         // A preference may have changed since the last turn, including in a restored chat.
         if (_current != null && OpeningPrompt is { } prompt)
             resume["developerInstructions"] = prompt.Trim();
@@ -1606,7 +1609,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
                 var (_, model, effort) = await WantedAsync(threadId, next, token);
                 resume["model"] = model;
                 if (effort.Length > 0)
-                    resume["config"] = new Dictionary<string, object>(CodexProjects.MemoryConfig.ToDictionary(c => c.Key, c => (object)c.Value)) { [EffortKey] = effort };
+                    resume["config"] = new Dictionary<string, object>(Memory.ToDictionary(c => c.Key, c => (object)c.Value)) { [EffortKey] = effort };
             }
             try
             {

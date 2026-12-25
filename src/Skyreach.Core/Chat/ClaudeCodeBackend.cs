@@ -11,7 +11,7 @@ namespace Skyreach.Core.Chat;
 /// without approvals, and gets Skyreach's tools. It only uses chats in Skyreach's own folder.
 /// </summary>
 public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelChoiceChat, ISteeringChat, IRecoveringChat, IEarlySpeechChat, IToolChat,
-    IProactiveChat, IClaudeListener
+    IProactiveChat, IReviewingChat, IClaudeListener
 {
     public const string Id = "claude-code";
     internal const string Name = "Claude Code";
@@ -292,6 +292,7 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelChoiceChat, ISt
     public Func<string>? ProactiveState { get; set; }
     public event Action<string, string>? ProactiveRequested;
     public IWindowObserver CreateObserver(string folder) => new ClaudeObserver();
+    public IPrivateModel CreatePrivateModel(string folder) => new ClaudeObserver();
 
     private CodexMcpHost? _output;
 

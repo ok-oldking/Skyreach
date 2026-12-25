@@ -117,7 +117,7 @@ public sealed class CodexMcpHost(bool presentation = false, TimeSpan? lifetime =
         var names = _tools.Keys.Concat(Desktop != null ? DesktopTools.All.Keys : [])
             .Concat(Agents != null ? AgentTools.All.Keys : []).Concat(Snapshots != null ? SnapshotTools.All.Keys : [])
             .Concat(App != null ? AppTools.All.Keys : []).ToArray();
-        var config = CodexProjects.MemoryConfig.ToDictionary(k => k.Key, k => (object)k.Value);
+        var config = CodexProjects.MainChatConfig.ToDictionary(k => k.Key, k => (object)k.Value);
         config["mcp_servers"] = new
         {
             skyreach = new

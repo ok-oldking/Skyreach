@@ -1,7 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Skyreach.Core.Diagnostics;
-using Skyreach.Core.Localization;
 
 namespace Skyreach.Core.Configuration;
 
@@ -46,8 +45,9 @@ public sealed class AppSettings
     public bool AutoScreenshots { get; set; } = true;
     public bool CaptureCursor { get; set; } = true;
 
-    /// <summary>Null follows the localized default. Empty explicitly disables instructions.</summary>
-    public string? Prompt { get; set; }
+    /// <summary>Skyreach's own guide for the main chat comes before the user's AGENTS.md. It follows the interface language.</summary>
+    public bool BuiltInGuide { get; set; } = true;
+    /// <summary>Keep and use notes about the user in AGENTS.md. Stored under its old name, so the user's choice stays.</summary>
     public bool LearnPreferences { get; set; } = true;
     /// <summary>Skyreach's chats may see and operate every window, without asking.</summary>
     public bool PcControl { get; set; } = true;
@@ -75,13 +75,9 @@ public sealed class AppSettings
     public string ClaudeTaskEffort { get; set; } = "";
     public string AntigravityTaskModel { get; set; } = "";
     public string AntigravityTaskEffort { get; set; } = "";
-    public string[] LearnedPreferences { get; set; } = [];
-    public ReviewedPreference[] ReviewedPreferences { get; set; } = [];
-    public string[] PendingPreferences { get; set; } = [];
-    [JsonIgnore] public string BasePrompt => Prompt ?? ChatPrompt.Default(Localizer.Resolve(Language));
-    [JsonIgnore] public string Instructions => PreferenceLearner.Compose(this);
+    /// <summary>The prompt and preferences of an older version, until <see cref="Guide.UserGuide"/> has them in AGENTS.md.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public JsonElement? LegacyPrompts { get; set; }
+    public Dictionary<string, JsonElement>? Unmigrated { get; set; }
 
     public string DefaultProvider { get; set; } = Chat.CodexAppServerBackend.Id;
     /// <summary>The Codex chat (thread ID) open when Skyreach last closed; reopened at launch.</summary>
@@ -181,9 +177,6 @@ public sealed class AppSettings
         (CodexTaskModel, CodexTaskEffort) = (CodexTaskModel?.Trim() ?? "", CodexTaskEffort?.Trim() ?? "");
         (ClaudeTaskModel, ClaudeTaskEffort) = (ClaudeTaskModel?.Trim() ?? "", ClaudeTaskEffort?.Trim() ?? "");
         (AntigravityTaskModel, AntigravityTaskEffort) = (AntigravityTaskModel?.Trim() ?? "", AntigravityTaskEffort?.Trim() ?? "");
-        ReviewedPreferences = (ReviewedPreferences ?? []).Where(p => p is { Valid: true }).Distinct().Take(12).ToArray();
-        LearnedPreferences = PreferenceLearner.Normalize(LearnedPreferences);
-        PendingPreferences = PreferenceLearner.Normalize(PendingPreferences);
         if (WindowGeometry.Count is not (0 or 4)) WindowGeometry = new();
         // From here on both are set, and changing one never moves the other.
         (HotkeyTalk, HotkeyFreeMic) = (HotkeyTalk, HotkeyFreeMic);
@@ -192,11 +185,7 @@ public sealed class AppSettings
             AutoScreenshots = false;
         ProactiveNotes = (ProactiveNotes ?? "").Trim();
         if (ProactiveNotes.Length > Chat.CodexPresentation.NotesLimit) ProactiveNotes = ProactiveNotes[..Chat.CodexPresentation.NotesLimit];
-        if (Unknown?.TryGetValue("prompts", out var previous) == true && previous.ValueKind == JsonValueKind.Object)
-        {
-            Prompt ??= ChatPrompt.Migrate(previous, Localizer.Resolve(Language));
-            LegacyPrompts ??= previous;
-        }
+        Unmigrated ??= Guide.GuideMigration.Collect(Unknown);
         Unknown = null;
     }
 }

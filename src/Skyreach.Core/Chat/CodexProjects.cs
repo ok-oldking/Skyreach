@@ -15,6 +15,13 @@ internal static class CodexProjects
         ["memories.generate_memories"] = true
     };
 
+    /// <summary>The main chat remembers in the user's AGENTS.md, which other agents share. A memory that only Codex sees would drift away from it.</summary>
+    internal static readonly IReadOnlyDictionary<string, bool> MainChatConfig = new Dictionary<string, bool>
+    {
+        ["memories.use_memories"] = false,
+        ["memories.generate_memories"] = false
+    };
+
     private static bool Unsupported(CodexAppServerException e) => e.Refused && (e.Code == -32601 ||
         e.Message.Contains("unknown variant", StringComparison.OrdinalIgnoreCase) ||
         e.Message.Contains("unknown method", StringComparison.OrdinalIgnoreCase) ||

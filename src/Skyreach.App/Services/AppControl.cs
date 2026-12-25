@@ -6,6 +6,7 @@ using Skyreach.App.ViewModels;
 using Skyreach.Core;
 using Skyreach.Core.Chat;
 using Skyreach.Core.Configuration;
+using Skyreach.Core.Guide;
 using Skyreach.Core.Diagnostics;
 using Skyreach.Core.Localization;
 using Skyreach.Core.Voice;
@@ -78,6 +79,7 @@ internal sealed class AppControl : IAppTools
         return tool switch
         {
             AppTools.Change => await ChangeAsync(args, confirmed, token),
+            AppTools.Remember => Remember(args),
             AppTools.Act => await ActAsync(args.Str("action"), args.Prop("arguments"), confirmed, token),
             _ => new("Unknown tool.", true)
         };
@@ -132,7 +134,7 @@ internal sealed class AppControl : IAppTools
                 installed = SpeechModels.IsInstalled(m), downloading = _host.SpeechModelFiles.IsDownloading(m) ? true : (bool?)null,
                 selected = SpeechModelService.Reads(m) ? _host.PlayingBackend == "sherpa" : m.Key == S.SttModel
             }) : null,
-            preferences = Wants(AppTools.ChatGroup) ? Preferences() : null,
+            user_guide = Wants(AppTools.ChatGroup) ? new { file = _host.Guide.Path, notes = Notes() } : null,
             audiocpp = Wants(AppTools.Reading) ? AudioCpp() : null,
             mirror_cdk = Wants(AppTools.General) ? S.MirrorCdk.Length > 0 ? "set" : "not set" : null
         });
@@ -152,7 +154,15 @@ internal sealed class AppControl : IAppTools
         };
     }
 
-    private IEnumerable<string> Preferences() => S.LearnedPreferences.Select(k => PreferenceLearner.Describe(k, Localizer.Instance.Language)).Concat(S.ReviewedPreferences.Select(p => p.ToString()));
+    private IEnumerable<object> Notes() => _host.Guide.Notes.Select(n => new { section = GuideDocument.Id(n.Section), note = n.Text });
+
+    private ToolResult Remember(JsonElement args)
+    {
+        var action = args.Str("action");
+        var problem = _host.Guide.FromAgent(action, args.Str("section"), args.Str("text"), args.Str("note"));
+        Log.Info($"The chat changes its notes action={(problem == null ? action : "refused")}");
+        return Answer(new { status = problem == null ? "applied" : "invalid", message = problem, notes = Notes() }, error: problem != null);
+    }
 
     private async Task<AgentModels?> ModelsAsync(string app, CancellationToken token)
     {
@@ -371,19 +381,6 @@ internal sealed class AppControl : IAppTools
             case AppTools.StopReading: _vm.StopReading(); return Done();
             case AppTools.ClearTasks: _vm.ClearTasksCommand.Execute(null); return Done("Tasks that still run stay in the list.");
 
-            case AppTools.AddPreference: return Add(args);
-            case AppTools.ForgetPreference: return Forget(args.Str("text"));
-            case AppTools.ClearPreferences:
-                var count = S.LearnedPreferences.Length + S.ReviewedPreferences.Length;
-                if (count == 0) return Refuse("invalid", "There are no saved preferences.");
-                if (!confirmed) return NeedsConfirmation([$"Forgets all {count} saved preferences: {string.Join("; ", Preferences())}"]);
-                _host.Preferences.Clear();
-                return Done("undo_preference_change brings them back until something else is changed or Skyreach is closed.");
-            case AppTools.UndoPreferences:
-                if (!_host.Preferences.CanUndo) return Refuse("invalid", "There is no change of the preferences to undo.");
-                _host.Preferences.Undo();
-                return Answer(new { status = "applied", preferences = Preferences() });
-
             case AppTools.DownloadModel: return Download(args.Str("model"), args.Bool("switch_to_it"), confirmed);
             case AppTools.CancelDownload: return CancelDownload(args.Str("model"));
             case AppTools.DeleteModel: return Delete(args.Str("model"), confirmed);
@@ -474,25 +471,6 @@ internal sealed class AppControl : IAppTools
             Log.Warning($"Could not list Skyreach's chats ({error.GetType().Name}: {error.Message}).");
             return null;
         }
-    }
-
-    private ToolResult Add(JsonElement args)
-    {
-        var item = new ReviewedPreference(args.Str("topic", "general"), args.Str("text").Trim());
-        if (!item.Valid) return Refuse("invalid", $"Give a topic ({string.Join(", ", ReviewedPreference.Topics)}) and a text of one line with at most {ReviewedPreference.Limit} characters.");
-        if (!S.LearnPreferences) return Refuse("invalid", "The user turned learn_preferences off. Turn it on first, if they want that.");
-        if (string.IsNullOrWhiteSpace(S.BasePrompt)) return Refuse("invalid", "Without a base prompt, preferences do not apply.");
-        _host.Preferences.Accept(item);
-        return Answer(new { status = "applied", preferences = Preferences() });
-    }
-
-    private ToolResult Forget(string text)
-    {
-        text = text.Trim();
-        if (S.ReviewedPreferences.FirstOrDefault(p => p.ToString() == text || p.Text == text) is { } item) _host.Preferences.Forget(item);
-        else if (S.LearnedPreferences.FirstOrDefault(k => PreferenceLearner.Describe(k, Localizer.Instance.Language) == text) is { } key) _host.Preferences.Forget(key);
-        else return Refuse("invalid", "There is no such preference. Use the text exactly as list_settings chat shows it.");
-        return Answer(new { status = "applied", preferences = Preferences() });
     }
 
     // Speech models

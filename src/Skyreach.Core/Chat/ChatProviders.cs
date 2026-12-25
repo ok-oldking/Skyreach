@@ -3,14 +3,14 @@ using Skyreach.Core.Configuration;
 
 namespace Skyreach.Core.Chat;
 
-/// <summary>The folder where Skyreach's own chats run, with the user's prompt as project instructions.</summary>
+/// <summary>The folder where Skyreach's own chats run. Its instruction file only points to the AGENTS.md that all agents share.</summary>
 public interface IChatWorkspace
 {
     string Folder { get; }
-    /// <summary>The file in <see cref="Folder"/> with the prompt.</summary>
-    string PromptFile { get; }
-    /// <summary>Write the prompt where the provider reads it. Throws an I/O error when that is not possible.</summary>
-    void SyncPrompt();
+    /// <summary>The file in <see cref="Folder"/> that the provider reads by itself.</summary>
+    string PointerFile { get; }
+    /// <summary>Have a chat that the user opens there without Skyreach find the shared file. Throws an I/O error when that is not possible.</summary>
+    void WritePointer();
 }
 
 /// <summary>An agent that can run Skyreach's main chat. What it can do is told by the interfaces its backend implements.</summary>

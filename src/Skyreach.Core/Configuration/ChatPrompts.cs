@@ -1,7 +1,6 @@
-using System.Text.Json;
-
 namespace Skyreach.Core.Configuration;
 
+/// <summary>Skyreach's own guide for the main chat. The user's AGENTS.md adds to it.</summary>
 public static class ChatPrompt
 {
     private const string English = """
@@ -25,27 +24,4 @@ public static class ChatPrompt
         """;
 
     public static string Default(string language) => language == "zh" ? Chinese : English;
-
-    internal static string? Migrate(JsonElement prompts, string language)
-    {
-        if (prompts.ValueKind != JsonValueKind.Object || !prompts.TryGetProperty(language, out var list)
-            || list.ValueKind != JsonValueKind.Object || !list.TryGetProperty("selected_id", out var selected)
-            || selected.ValueKind != JsonValueKind.String) return null;
-        var id = selected.GetString();
-        if (id == "none") return "";
-        if (string.IsNullOrEmpty(id) || id == "default" || !list.TryGetProperty("items", out var items)
-            || items.ValueKind != JsonValueKind.Array) return null;
-        foreach (var item in items.EnumerateArray())
-        {
-            if (item.ValueKind != JsonValueKind.Object || !item.TryGetProperty("id", out var key)
-                || key.ValueKind != JsonValueKind.String || key.GetString() != id
-                || !item.TryGetProperty("text", out var value) || value.ValueKind != JsonValueKind.String) continue;
-            var text = value.GetString()!;
-            foreach (var suffix in new[] { "For now, just say “Ready”.", "现在只需回复“准备好了”。" })
-                if (text.TrimEnd().EndsWith(suffix, StringComparison.Ordinal))
-                    return text.TrimEnd()[..^suffix.Length].TrimEnd();
-            return text;
-        }
-        return null;
-    }
 }

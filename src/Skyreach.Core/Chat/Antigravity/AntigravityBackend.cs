@@ -11,7 +11,7 @@ namespace Skyreach.Core.Chat.Antigravity;
 /// seconds to start. It works without approvals, and gets Skyreach's tools. Skyreach only uses chats in its own folder.
 /// </summary>
 public sealed class AntigravityBackend : ILocalChatBackend, IModelChoiceChat, ISteeringChat, IRecoveringChat, IAudioChat, IEarlySpeechChat, IToolChat,
-    IProactiveChat, IAntigravityListener
+    IProactiveChat, IReviewingChat, IAntigravityListener
 {
     public const string Id = "antigravity";
     internal const string Name = "Antigravity";
@@ -325,7 +325,7 @@ public sealed class AntigravityBackend : ILocalChatBackend, IModelChoiceChat, IS
         var label = $"{Name} · {project.Name}";
         ConnectionChanged?.Invoke(true);
         StatusChanged?.Invoke(label);
-        SessionChanged?.Invoke(new ChatSession(session, Id, transcript.History(), label, chat?.Title, project));
+        SessionChanged?.Invoke(new ChatSession(session, Id, transcript.History(), label, chat?.Title, project) { Said = transcript.Said() });
         ShowModel();
         if (chat != null) ChatOpened?.Invoke(chat.Id);
         else WarmUp();
@@ -486,6 +486,7 @@ public sealed class AntigravityBackend : ILocalChatBackend, IModelChoiceChat, IS
     public Func<string>? ProactiveState { get; set; }
     public event Action<string, string>? ProactiveRequested;
     public IWindowObserver CreateObserver(string folder) => new AntigravityObserver();
+    public IPrivateModel CreatePrivateModel(string folder) => new AntigravityObserver();
 
     private CodexMcpHost? _output;
 

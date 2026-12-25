@@ -782,7 +782,7 @@ public partial class CodexAppServerTests
         Assert.True(await done.Task.WaitAsync(Timeout));
         Assert.Equal("Hello", reply);
         var resume = Assert.Single(server.Calls, c => c.Method == "thread/resume").Params;
-        AssertLocalMemory(resume);
+        AssertNoMemoryOfItsOwn(resume);
         Assert.Equal("Updated instructions", resume.Str("developerInstructions"));
         var polls = server.Calls.Count(c => c.Method == "thread/turns/list" && c.Params.Str("itemsView") == "notLoaded");
         if (alreadyLoaded) Assert.Equal(2, polls); // Baseline and first queue check, no pickup delay.
@@ -1358,12 +1358,11 @@ public partial class CodexAppServerTests
         }
     }
 
-    private static void AssertLocalMemory(JsonElement parameters)
+    private static void AssertNoMemoryOfItsOwn(JsonElement parameters)
     {
         var config = parameters.Prop("config");
-        Assert.True(config.Prop("features.memories").GetBoolean());
-        Assert.True(config.Prop("memories.use_memories").GetBoolean());
-        Assert.True(config.Prop("memories.generate_memories").GetBoolean());
+        Assert.False(config.Prop("memories.use_memories").GetBoolean());
+        Assert.False(config.Prop("memories.generate_memories").GetBoolean());
     }
 
     [Theory]
@@ -1541,7 +1540,7 @@ public partial class CodexAppServerTests
         Assert.Equal("source", Assert.Single(created[0].Prop("metadata").EnumerateObject()).Name);
         var starts = server.Calls.Where(c => c.Method == "thread/start").Select(c => c.Params).ToList();
         Assert.Equal(3, starts.Count);
-        Assert.All(starts, AssertLocalMemory);
+        Assert.All(starts, AssertNoMemoryOfItsOwn);
         Assert.Equal("local-id", starts[0].Str("projectId"));
         Assert.Equal(first.Project.Id, starts[0].Str("cwd"));
         Assert.Equal("Give one hint.", starts[0].Str("developerInstructions"));
@@ -1567,7 +1566,7 @@ public partial class CodexAppServerTests
         var start = Assert.Single(server.Calls, c => c.Method == "thread/start").Params;
         Assert.Equal(project.Id, start.Str("cwd"));
         Assert.False(start.TryGetProperty("projectId", out _));
-        AssertLocalMemory(start);
+        AssertNoMemoryOfItsOwn(start);
     }
 
     [Theory]

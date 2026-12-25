@@ -214,11 +214,11 @@
               <Separator />
               <Grid ColumnDefinitions="*,Auto">
                 <StackPanel>
-                  <TextBlock Classes="cardTitle" Text="{l:Tr 'Learn preferences'}" />
+                  <TextBlock Classes="cardTitle" Text="{l:Tr 'Learn from your messages'}" />
                   <TextBlock Classes="caption" TextWrapping="Wrap"
-                             Text="{l:Tr 'Skyreach remembers lasting wishes from your messages, such as shorter answers, and follows them in later chats.'}" />
+                             Text="{l:Agent '{}{0} notes lasting wishes, projects and names for later chats. Once a day, when Skyreach starts, it also reviews your new messages. You can read, edit and undo everything in the settings.'}" />
                 </StackPanel>
-                <ToggleSwitch Grid.Column="1" OnContent="" OffContent="" IsChecked="{Binding LearnPreferences}" AutomationProperties.Name="{l:Tr 'Learn preferences'}" />
+                <ToggleSwitch Grid.Column="1" OnContent="" OffContent="" IsChecked="{Binding LearnPreferences}" AutomationProperties.Name="{l:Tr 'Learn from your messages'}" />
               </Grid>
             </StackPanel>
           </Border>

@@ -186,11 +186,6 @@ public sealed partial class OverlayViewModel
             return;
         }
         _host.RefreshChatSettings();
-        if (_host.PromptSyncFailed)
-        {
-            AnnounceProactive(T("Could not sync the prompt. Check the Skyreach project’s {0} file.", _host.Workspace.PromptFile), error: true);
-            return;
-        }
         ClearAlert();
         _focus = focus;
         _watchSource = source;
@@ -296,7 +291,7 @@ public sealed partial class OverlayViewModel
                     var frame = await ReadWindowAsync(capture, source, check.Token);
                     check.Token.ThrowIfCancellationRequested();
                     if (!run.ShouldCheck(frame.Sample)) continue;
-                    var instructions = Settings.Instructions;
+                    var instructions = _host.Guide.Compose();
                     var input = new Observation(_focus.Length > 0 ? _focus : GeneralGoal, instructions, run.PreviousAlert, frame,
                         Settings.LearnPreferences ? Settings.ProactiveNotes : "", RecentConversation(),
                         string.Join("\n", _hints.Select(h => (h.Dismissed ? "(dismissed) " : "") + h.Text)),
@@ -328,7 +323,7 @@ public sealed partial class OverlayViewModel
                     }
                     var current = await ReadWindowAsync(capture, source, check.Token);
                     check.Token.ThrowIfCancellationRequested();
-                    if (instructions != Settings.Instructions || IsBusy || UserIsTalking || ComposerText.Length > 0)
+                    if (instructions != _host.Guide.Compose() || IsBusy || UserIsTalking || ComposerText.Length > 0)
                     {
                         Report("hint dropped: the user is busy");
                         continue;

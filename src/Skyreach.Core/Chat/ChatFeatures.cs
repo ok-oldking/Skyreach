@@ -75,3 +75,9 @@ public interface IProactiveChat
     /// <summary>A private conversation that never appears in the chat.</summary>
     IWindowObserver CreateObserver(string folder);
 }
+
+/// <summary>Has a model that can go through the user's messages for lasting notes, outside of every chat.</summary>
+public interface IReviewingChat
+{
+    IPrivateModel CreatePrivateModel(string folder);
+}

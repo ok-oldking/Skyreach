@@ -24,7 +24,7 @@ public sealed record ChatRequest(string SessionId, string Text, IReadOnlyList<by
     /// <summary>One line that names the message, also when it only consists of attachments.</summary>
     public string Title => (DisplayText.Length > 0 ? DisplayText : Attachment.Names(Attachments)).ReplaceLineEndings(" ");
 
-    internal static string VoicePrompt(string text, string? transcript = null) =>
+    public static string VoicePrompt(string text, string? transcript = null) =>
         (transcript ?? Localization.Localizer.T("Voice message")) + (text.Length == 0 ? "" : "\n" + text);
 }
 

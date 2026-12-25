@@ -160,7 +160,7 @@ conversation or it is unavailable, Skyreach opens an empty draft in **Skyreach (
 Click the conversation title for **Recent chats**. The list only shows the chats in this
 managed project, and Skyreach only opens those. Open chats from other folders in Codex.
 
-When upgrading from ChatGPT Web, Skyreach keeps your prompt and learned preferences
+When upgrading from ChatGPT Web, Skyreach keeps your prompt and learned preferences in its [`AGENTS.md`](#instructions-and-memory)
 and starts with a blank Codex draft. Existing Web conversations remain in ChatGPT.
 Skyreach leaves browser profiles untouched.
 
@@ -237,7 +237,7 @@ tools to start, refocus or stop.
 Hints improve as you talk. When you say which hints help, how often you want them, or what
 you are working on, Codex updates its notes, up to 1,200 characters. Later sessions use the notes, your
 recent messages in the open chat and the hints you dismissed. To read, edit or clear the notes, open
-**Watching notes** from the **More options** menu in the overlay header. **Learn preferences** in Settings turns them off.
+**Watching notes** from the **More options** menu in the overlay header. **Learn from your messages** in Settings turns them off.
 
 Hints appear in the overlay for about 20 seconds and are read aloud by the voice you chose for replies.
 A green dot on the pet shows that a window is being watched.
@@ -290,10 +290,10 @@ Ask Skyreach's own chat to change Skyreach: “Hide by yourself when I don't nee
 | The chat does this at once | The chat asks you first |
 | --- | --- |
 | Show or hide the overlay, open settings, reconnect | Restart or quit Skyreach |
-| Change ordinary settings, and undo that | Change a global shortcut or the prompt |
+| Change ordinary settings, and undo that | Change a global shortcut |
 | Turn **PC control** or **work in other chats** off | Turn one of them on |
 | Choose an installed speech model or voice, cancel a download | Download or delete a speech model |
-| Add, forget or restore a preference | Clear all preferences |
+| Add, change, forget or restore a [note about you](#instructions-and-memory) | |
 | Start or open a chat, stop reading, free mic, watching | Change the Codex voice, which applies to your whole ChatGPT account |
 | Check for updates, export logs | Install an update |
 
@@ -476,37 +476,43 @@ unless you name another folder.
 - Quitting Skyreach ends the tasks it runs itself, and it warns you first. Tasks in a chat that is open in another app go on, and Skyreach
   reports them after the next start.
 
-### Edit the prompt
+### Instructions and memory
 
-**Settings → Prompt** contains one editable prompt shared across interface languages. The general-purpose default handles dictation silently, gives quick directions
-during gameplay and allows detailed answers for writing, programming and research.
-Edits save automatically. **Sync now** applies them immediately. **Restore default** uses
-the current interface language. Clearing the text disables instructions and learning.
+Everything that Skyreach's own chat should always know about you is in one file, `AGENTS.md` in Skyreach's settings folder
+(`%APPDATA%\Skyreach\AGENTS.md` on Windows). Codex, Claude Code and Antigravity share it, so nothing is lost when you switch. Edit it under
+**Settings → Memory** or in any editor. It has two parts:
 
-### Learned preferences
+- **My instructions** is yours. Skyreach never changes it.
+- **What Skyreach learned** holds short notes in four groups: preferences, projects and ways of working, names and terms, and recent work.
+  You can edit or delete any of them. Skyreach's daily review leaves the lines that you wrote alone.
 
-**Learn preferences** is on by default. Skyreach checks short English and Chinese requests
-after successful replies in the overlay’s managed chats. For example, “From now on, keep
-coding answers short” takes effect after one reply. Two requests for the same style also
-count, even across restarts. Skyreach skips one-off requests marked “this time”,
-interrupted exchanges and imported history.
+Skyreach adds a built-in guide for dictation, games and short answers. It follows the interface language and improves with updates, so it is
+not in the file. **Skyreach’s own guide** turns it off.
 
-The learner uses local rules for length, formatting, examples, sources, units and answer
-language. It can distinguish gaming, programming, research and comparisons. It stores up to
-12 learned and 12 pending preference IDs in settings. Automatic learning saves only
-these IDs. Preferences that you ask for in the chat are stored in words. Check **Settings → Prompt** to review
-the rules, forget one, clear them or undo the last change. Turning learning off keeps the
-saved preferences but stops applying them.
+Your edits, and what you undo, apply from your next message. A note that the chat makes itself is already part of that chat, and reaches the
+next one.
 
-Skyreach syncs your prompt and preferences to the managed workspace and uses the latest
-instructions when it starts or resumes a managed Codex thread. A chat already open
-in another client may need a new conversation to pick up changes.
+### What Skyreach learns
 
-### Prompt migration and sync
+**Learn from your messages** is on by default. Notes come from two places, and both are saved without asking you:
 
-When upgrading, Skyreach imports the selected prompt for the current language. It keeps the old
-library in `legacy_prompts` in `config.json` for recovery. The active setting is `prompt`.
-A custom prompt stays the same when you change the interface language.
+- **The chat.** Say “Remember that the website goes to Claude Code” or “Forget that”. The agent also notes a lasting wish or correction by itself.
+- **The daily review.** When Skyreach starts and no review was done that day, the agent of the main chat reads your new messages once in
+  the background, without tools, and updates the notes. Nothing runs later that day. It needs at least three new messages, and it uses a little of your
+  subscription. A wish that you stated needs one message, and anything the agent infers needs two. If a review fails, the next start tries again.
+
+Notes on recent work go away after 14 days, and all notes together stay under 4,000 characters. Skyreach refuses notes that look like a password or key.
+
+**What changed** on the same settings page lists the latest 30 changes with their source, and **Undo** takes back the latest one. A note that you
+delete or undo is not learned again.
+
+For the review, Skyreach keeps the text of your messages in `guide-messages.json` in its settings folder for up to 7 days, without
+pictures and recordings. Turning learning off deletes that file and stops using the notes, but keeps them in `AGENTS.md`.
+
+### When you upgrade
+
+Skyreach moves your prompt to **My instructions** and your learned preferences to the notes once. The old values are saved in
+`prompt-before-agents-md.json` in the settings folder. If you never changed the prompt, the built-in guide takes its place.
 
 If the game runs as administrator, Windows hides its key presses from normal apps; run Skyreach
 as administrator too (Skyreach warns when this happens).
@@ -519,10 +525,8 @@ Chats from other folders stay in Codex and do not appear in **Recent chats**.
 **Codex** uses one local **Skyreach (Auto-managed)** project under `projects/codex` in
 Skyreach’s settings directory. Existing projects keep their original folder and history.
 
-Skyreach syncs the prompt to the project’s `AGENTS.md` so new chats started there
-with another Codex app can use it too. Edit the text in Skyreach. Sync leaves an unrelated instructions file
-untouched and reports a conflict. Editing the prompt keeps the same project and does
-not send anything to existing chats.
+Skyreach gives [your instructions](#instructions-and-memory) to each chat itself. The project’s own `AGENTS.md` only says where they are, for a chat
+that you open there with another Codex app. Skyreach leaves an unrelated instructions file untouched.
 
 Skyreach enables Codex’s local memory when starting or resuming a thread through its app server.
 Codex shares this memory across local projects and can generate memories from eligible chats
@@ -574,8 +578,8 @@ The queue API is experimental in the Codex CLI, so a Codex update may change it.
 2. Choose **Claude Code** under **Settings → Chat → Agent for Skyreach's own chat**. The change needs no restart. While a message or a
    reply is under way, Skyreach keeps the agent and says so. You can switch back at any time.
 
-Each agent keeps its own last chat, recent chats and model. The prompt, your preferences, the shortcuts and the tasks in other chats stay. Claude
-Code reads the prompt from a managed `CLAUDE.md` in the same project folder.
+Each agent keeps its own last chat, recent chats and model. Your [instructions and notes](#instructions-and-memory), the shortcuts and the
+tasks in other chats stay. Claude Code’s own automatic memory is off in this chat, so that there is one place for what is known about you.
 
 Claude Code gets the same Skyreach tools as Codex: short spoken phrases and progress, automatic screenshots, PC control, watching a window
 and work in your other chats. A message sent by voice joins a running reply, and a reply that was cut off can be continued.
@@ -621,7 +625,7 @@ and work in your other chats. A message joins a running reply, also as a recordi
 - **Chats that are open elsewhere.** Skyreach reads a chat again if another program went on with it, and waits while a program is still
   replying there. A terminal that has the chat open does not see what Skyreach adds, so close it there first.
 - **Watching a window** uses a temporary Antigravity folder without your settings, which is deleted afterwards.
-- Its chats are in a project folder of their own, with the prompt in a managed `AGENTS.md`. Side chats and new projects for your other
+- Its chats are in a project folder of their own, with an `AGENTS.md` that only points to [your instructions](#instructions-and-memory). Side chats and new projects for your other
   chats still need Codex.
 
 ## Building
@@ -777,7 +781,7 @@ tests/Skyreach.Tests          xunit tests for Core
 assets/pets                 Bundled pets, copied next to the executable
 ```
 
-**Agent backends.** The overlay uses `ILocalChatBackend` for chat, history, prompt and
+**Agent backends.** The overlay uses `ILocalChatBackend` for chat, history, instructions and
 voice events. Model selection is optional through `IModelPicker`. `ChatProviders`
 lists the agents: Codex, Claude Code and Antigravity. See [docs/chat-providers.md](docs/chat-providers.md).
 

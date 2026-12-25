@@ -131,8 +131,8 @@ public partial class CompanionOverlayTests
     {
         public int Synced;
         public string Folder => "plain-folder";
-        public string PromptFile => "PLAIN.md";
-        public void SyncPrompt() => Synced++;
+        public string PointerFile => "PLAIN.md";
+        public void WritePointer() => Synced++;
     }
 
     private static ChatProvider Fake(PlainChat chat, PlainWorkspace? workspace = null, Dictionary<string, string>? saved = null) => new(chat.ProviderId)
@@ -183,6 +183,40 @@ public partial class CompanionOverlayTests
             // Codex Read Aloud cannot read this agent, and this PC has no voice to stand in.
             Assert.Equal(("none", "codex"), (host.PlayingBackend, host.Settings.PlayingBackend));
         }, services => services with { SystemVoices = [] }, Fake(chat, workspace, saved));
+    }
+
+    [Fact]
+    public Task SpeechAndAddedMessagesAreKeptForTheReviewButReportsAndIgnoredSpeechAreNot()
+    {
+        var chat = new SkilledChat();
+        return Run(async (host, vm, _) =>
+        {
+            host.Settings.SttBackend = "codex";
+            string[] Kept()
+            {
+                var file = Path.Combine(Path.GetDirectoryName(host.Guide.Path)!, "guide-messages.json");
+                return File.Exists(file) ? System.Text.Json.JsonDocument.Parse(File.ReadAllText(file)).RootElement.EnumerateArray().Select(m => m.GetProperty("Text").GetString()!).ToArray() : [];
+            }
+            await vm.SendKeepingDraftAsync("", audio: [1], freeMic: true);
+            chat.Hear("s", "From now on, be brief");
+            await Until(() => vm.Prompt == "From now on, be brief");
+            await vm.SendKeepingDraftAsync("And use metric", freeMic: true);
+            await Until(() => vm.Prompt == "And use metric");
+            chat.Finish();
+            await Until(() => !vm.IsReplyPending);
+            Assert.Equal(["From now on, be brief", "And use metric"], Kept());
+            // Nobody wrote this recording down.
+            await vm.SendKeepingDraftAsync("", audio: [1], freeMic: true);
+            chat.Finish();
+            await Until(() => !vm.IsReplyPending);
+            await vm.SendKeepingDraftAsync("The TV talks", freeMic: true);
+            chat.Ignore();
+            await Until(() => vm.StatusIsError || !vm.IsReplyPending || true);
+            Dispatcher.UIThread.RunJobs();
+            chat.Finish();
+            await Until(() => !vm.IsReplyPending);
+            Assert.Equal(2, Kept().Length);
+        }, provider: Fake(chat));
     }
 
     [Fact]

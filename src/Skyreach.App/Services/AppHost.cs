@@ -1,6 +1,7 @@
 using Skyreach.Core;
 using Skyreach.Core.Chat;
 using Skyreach.Core.Configuration;
+using Skyreach.Core.Guide;
 using Skyreach.Core.Diagnostics;
 using Skyreach.Core.Localization;
 using Skyreach.Core.Platform;
@@ -23,10 +24,14 @@ public sealed class AppHost : IAsyncDisposable
         Store = store;
         _provider = provider;
         Workspace = provider.CreateWorkspace(store);
-        Preferences = new PreferenceLearner(store);
+        Guide = new UserGuide(store);
         SpeechModelFiles = new SpeechModelService(this);
         Updates = new AppUpdates(() => Settings.MirrorCdk);
-        Preferences.Changed += () => RefreshChatSettings();
+        Guide.Changed += deliver =>
+        {
+            if (deliver) RefreshChatSettings();
+            else _undelivered = true;
+        };
         Localizer.Instance.SetLanguage(Settings.Language);
         Agents = new AgentTasks();
         Limits = new UsageLimits(token => Agents.CodexLimitsAsync(token));
@@ -86,8 +91,44 @@ public sealed class AppHost : IAsyncDisposable
     public PlatformServices Platform { get; }
     public SettingsStore Store { get; }
     public IChatWorkspace Workspace { get; private set; }
-    public PreferenceLearner Preferences { get; }
-    public bool PromptSyncFailed { get; private set; }
+    /// <summary>The user's AGENTS.md, which all agents of the main chat share.</summary>
+    public UserGuide Guide { get; }
+    // What the chat itself noted is already in the conversation. New instructions would make the agent read all of it again without its cache,
+    // so they wait for a new chat or a long pause, after which the cache is gone anyway.
+    private bool _undelivered;
+    private DateTime _lastMessage = DateTime.UtcNow;
+    internal static readonly TimeSpan CacheLasts = TimeSpan.FromHours(1);
+
+    /// <summary>A message is about to be sent. The user may have edited the file since the last one.</summary>
+    public void PrepareMessage()
+    {
+        Guide.Reload();
+        if (_undelivered && DateTime.UtcNow - _lastMessage > CacheLasts) RefreshChatSettings();
+        _lastMessage = DateTime.UtcNow;
+    }
+
+    private readonly CancellationTokenSource _review = new();
+    private Task _reviewing = Task.CompletedTask;
+
+    /// <summary>
+    /// Go through the user's new messages once if that has not been done today. Skyreach asks for this only when it starts. Nothing repeats it later.
+    /// </summary>
+    /// <param name="said">What the user said in the open chat, for the very first time.</param>
+    public Task ReviewGuideAsync(IReadOnlyList<string> said) => _reviewing.IsCompleted && Guide.ReviewIsDue && Chat is IReviewingChat chat
+        ? _reviewing = ReviewAsync(chat, said) : _reviewing;
+
+    private async Task ReviewAsync(IReviewingChat chat, IReadOnlyList<string> said)
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(_review.Token);
+        limit.CancelAfter(TimeSpan.FromMinutes(4));
+        try
+        {
+            await using var model = chat.CreatePrivateModel(Workspace.Folder);
+            await Guide.ReviewAsync(model, said, limit.Token);
+        }
+        catch (Exception error) { Log.Warning($"The review of the notes ended early ({error.GetType().Name})."); }
+    }
+
     public AppSettings Settings => Store.Settings;
     /// <summary>Skyreach's main chat. What it can do beyond that is told by the interfaces in ChatFeatures.cs.</summary>
     public ILocalChatBackend Chat { get; private set; }
@@ -174,10 +215,18 @@ public sealed class AppHost : IAsyncDisposable
         ChatModelChanged?.Invoke();
     }
 
+    /// <summary>The user turned learning on or off.</summary>
+    public void ApplyLearning()
+    {
+        if (!Settings.LearnPreferences) Guide.ForgetMessages();
+        RefreshChatSettings();
+    }
+
     public void RefreshChatSettings()
     {
         if (Chat is IModelChoiceChat models) models.Choose(_provider.SavedModel?.Invoke(Settings));
-        Chat.OpeningPrompt = Settings.Instructions;
+        Chat.OpeningPrompt = Guide.Compose();
+        _undelivered = false;
         if (Chat is IToolChat tools)
         {
             tools.Desktop = Settings.PcControl ? Platform.Control : null;
@@ -189,13 +238,12 @@ public sealed class AppHost : IAsyncDisposable
         }
         try
         {
-            Workspace.SyncPrompt();
-            PromptSyncFailed = false;
+            Workspace.WritePointer();
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            PromptSyncFailed = true;
-            Log.Warning($"Could not sync the {ChatName} project prompt ({error.Message}).");
+            // Only a chat that the user opens there without Skyreach needs it.
+            Log.Warning($"Could not write the instruction file of the {ChatName} project ({error.Message}).");
         }
     }
 
@@ -293,6 +341,8 @@ public sealed class AppHost : IAsyncDisposable
         Dictation.Stop(cancel: true);
         _speechRecognizer.Dispose();
         Store.SaveNow();
+        _review.Cancel();
+        await _reviewing;
         await Agents.DisposeAsync();
         await Chat.DisposeAsync();
         await Task.WhenAll(_retired);

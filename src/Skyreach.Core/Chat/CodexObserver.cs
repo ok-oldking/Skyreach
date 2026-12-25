@@ -5,7 +5,7 @@ using Skyreach.Core.Localization;
 namespace Skyreach.Core.Chat;
 
 /// <summary>One private, disposable model conversation. Never feeds the chat or speech streams.</summary>
-public sealed class CodexObserver(string folder) : IWindowObserver
+public sealed class CodexObserver(string folder) : IWindowObserver, IPrivateModel
 {
     internal Func<CancellationToken, Task<ICodexAppServer>> Connect { get; init; } =
         async token => await CodexAppServer.StartAsync(token);
@@ -13,12 +13,12 @@ public sealed class CodexObserver(string folder) : IWindowObserver
     public string LastReason { get; private set; } = "";
 
     private ICodexAppServer? _server;
-    private string? _instructions;
+    private string? _rules;
     private string? _thread;
     private readonly Channel<(string Method, JsonElement Data)> _events =
         Channel.CreateUnbounded<(string, JsonElement)>();
 
-    private async Task StartAsync(string instructions, CancellationToken token)
+    private async Task StartAsync(string rules, CancellationToken token)
     {
         await DisposeAsync();
         var server = _server = await Connect(token);
@@ -34,13 +34,13 @@ public sealed class CodexObserver(string folder) : IWindowObserver
         var result = await server.CallAsync("thread/start", new
         {
             cwd = folder, ephemeral = true, sandbox = "read-only", approvalPolicy = "never", config,
-            developerInstructions = instructions + WindowHints.Rules
+            developerInstructions = rules
         }, token);
         var thread = result.Prop("thread");
         if (thread.Prop("ephemeral").ValueKind != JsonValueKind.True || thread.Str("id").Length == 0)
             throw new InvalidOperationException("Ephemeral observation is unavailable.");
         _thread = thread.Str("id");
-        _instructions = instructions;
+        _rules = rules;
     }
 
     private void OnEvent(string method, JsonElement data)
@@ -51,21 +51,27 @@ public sealed class CodexObserver(string folder) : IWindowObserver
 
     public async Task<string?> CheckAsync(Observation observation, CancellationToken token)
     {
-        if (_server == null || _instructions != observation.Instructions)
-            await StartAsync(observation.Instructions, token);
+        (LastReason, var hint) = WindowHints.Read(await AskAsync(new(observation.Instructions + WindowHints.Rules, WindowHints.Describe(observation),
+            WindowHints.Schema, observation.Frame.Png), token));
+        return hint;
+    }
+
+    public async Task<JsonElement> AskAsync(PrivateQuestion question, CancellationToken token)
+    {
+        if (_server == null || _rules != question.Rules) await StartAsync(question.Rules, token);
         var server = _server!;
         while (_events.Reader.TryRead(out _)) { }
         var result = await server.CallAsync("turn/start", new
         {
-            threadId = _thread, effort = "low", input = Array.Empty<object>(), outputSchema = WindowHints.Schema,
+            threadId = _thread, effort = question.Careful ? "medium" : "low", input = Array.Empty<object>(), outputSchema = question.Schema,
             toolOutput = new
             {
                 name = "skyreach_observation", retain = false,
-                output = new object[]
+                output = new object?[]
                 {
-                    new { type = "input_text", text = WindowHints.Describe(observation) },
-                    new { type = "input_image", image_url = "data:image/png;base64," + Convert.ToBase64String(observation.Frame.Png) }
-                }
+                    new { type = "input_text", text = question.Text },
+                    question.Png == null ? null : new { type = "input_image", image_url = "data:image/png;base64," + Convert.ToBase64String(question.Png) }
+                }.OfType<object>()
             }
         }, token);
         var id = result.Prop("turn").Str("id");
@@ -83,10 +89,9 @@ public sealed class CodexObserver(string folder) : IWindowObserver
             if (data.Prop("turn").Str("status") != "completed" || final == null)
                 throw new InvalidOperationException(CodexThreads.TurnError(data.Prop("turn")) is { } error && UserErrors.IsLimit(error) ? error : "Observation failed.");
             using var parsed = JsonDocument.Parse(final);
-            (LastReason, var hint) = WindowHints.Read(parsed.RootElement);
-            return hint;
+            return parsed.RootElement.Clone();
         }
-        return null;
+        throw new InvalidOperationException("Observation failed.");
     }
 
     public async ValueTask DisposeAsync()

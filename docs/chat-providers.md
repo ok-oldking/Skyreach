@@ -11,7 +11,9 @@ under **Settings → Chat**. Giving tasks to Claude Code and Antigravity is sepa
 | `AgentSetup` | For the setup wizard: whether the program is installed, recent enough and signed in, the command that signs in, and the guide |
 | `ILocalChatBackend` | What every provider needs: connect, open, send, stop, history, text to read, and the lifecycle (`IsConnecting`, `OwnsRunningTask`) |
 | `ChatFeatures.cs` | One interface for each thing that only some providers can do |
-| `IChatWorkspace` | The folder of Skyreach's own chats and the user's prompt in the form the provider reads |
+| `IChatWorkspace` | The folder of Skyreach's own chats and a short file there, in the form the provider reads, that points to the user's `AGENTS.md` |
+| `UserGuide` | The one `AGENTS.md` with the user's instructions and notes. Skyreach passes its text as `OpeningPrompt`, because Codex never reads a project file again in a chat that has begun. |
+| `IReviewingChat` | Gives a private model without tools for the daily review of the notes |
 
 `AppHost` and `OverlayViewModel` ask for the interfaces, never for a certain backend. `OverlayViewModel.Features.cs` connects them.
 

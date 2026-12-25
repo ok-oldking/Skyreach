@@ -508,7 +508,7 @@ public partial class CompanionOverlayTests
             ((SyntheticMicrophone)host.Platform.Microphone).Recorded = await QuestionAsync(host, chinese, token);
             SpeechModels.Root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../..", ".cache", "models"));
             host.Settings.Language = chinese ? "zh" : "en";
-            host.Settings.Prompt = null;
+            host.Settings.BuiltInGuide = true;
             host.Settings.SttBackend = "codex";
             // The chat that the check makes is opened, not one of the user's.
             vm.Session = null;

@@ -40,7 +40,7 @@ public partial class CompanionOverlayTests
                     Console.WriteLine($"[{text}] {vm.ReplyText} {vm.Status}");
                     Assert.False(vm.StatusIsError, vm.Status);
                 }
-                host.Store.Update(s => (s.PcControl, s.AgentTasks, s.AutoScreenshots, s.Prompt) = (false, false, false, null));
+                host.Store.Update(s => (s.PcControl, s.AgentTasks, s.AutoScreenshots, s.LearnPreferences) = (false, false, false, false));
                 host.RefreshChatSettings();
                 vm.Session = null;
                 var quit = 0;

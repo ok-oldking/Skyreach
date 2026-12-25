@@ -34,78 +34,7 @@ public class PromptTests
     [InlineData("zh", "不复述听错的词", "进度更新", "括号", "游戏", "写作", "查进度只读")]
     public void DefaultAdaptsToTheTaskAndHandlesDictationSilently(string language, params string[] expected)
     {
-        var settings = new AppSettings { Language = language };
-        Assert.All(expected, phrase => Assert.Contains(phrase, settings.Instructions));
-        Assert.Equal(settings.BasePrompt, settings.Instructions);
-    }
-
-    [Theory]
-    [InlineData("custom", "请用中文回答。")]
-    [InlineData("none", "")]
-    [InlineData("default", null)]
-    [InlineData("missing", null)]
-    public void MigratesOneSelectionAndKeepsTheOldLibraryForRecovery(string selection, string? expected)
-    {
-        var folder = Directory.CreateTempSubdirectory("skyreach-prompts-");
-        try
-        {
-            var path = Path.Combine(folder.FullName, "config.json");
-            File.WriteAllText(path, """
-                {"language":"zh","default_provider":"gemini","chat_destination":"old","chat_window":"old",
-                 "prompts":{"zh":{"selected_id":"SELECT","items":[
-                    {"id":"default","name":"默认","text":"Previous default"},
-                    {"id":"custom","name":"Mine","text":"请用中文回答。现在只需回复“准备好了”。"}]},
-                  "en":{"selected_id":"a","items":[{"id":"a","name":"Another","text":"Keep this"}]}}}
-                """.Replace("SELECT", selection));
-            var store = new SettingsStore(path);
-            Assert.Equal(expected, store.Settings.Prompt);
-            Assert.Equal(expected ?? ChatPrompt.Default("zh"), store.Settings.Instructions);
-            store.Settings.Prompt = "First line\nSecond line";
-            store.Settings.Language = "en";
-            store.SaveNow();
-            var loaded = new SettingsStore(path);
-            Assert.Equal("First line\nSecond line", loaded.Settings.Instructions);
-            Assert.Equal(CodexAppServerBackend.Id, loaded.Settings.DefaultProvider);
-            Assert.Contains("Keep this", loaded.Settings.LegacyPrompts!.Value.ToString());
-            Assert.DoesNotContain("chat_destination", File.ReadAllText(path));
-            Assert.DoesNotContain("chat_window", File.ReadAllText(path));
-            loaded.Settings.Prompt = null;
-            loaded.SaveNow();
-            Assert.Equal(ChatPrompt.Default("en"), new SettingsStore(path).Settings.Instructions);
-        }
-        finally { folder.Delete(recursive: true); }
-    }
-
-    [Fact]
-    public void ThePromptFileFollowsEditsAcrossRestarts()
-    {
-        var folder = Directory.CreateTempSubdirectory("skyreach-prompts-");
-        try
-        {
-            var path = Path.Combine(folder.FullName, "config.json");
-            var root = Path.Combine(folder.FullName, "A B #默认", "Skyreach");
-            var file = Path.Combine(root, "AGENTS.md");
-            var store = new SettingsStore(path);
-            var first = new CodexWorkspace(store, root);
-            store.Settings.Prompt = "First instruction";
-            first.SyncPrompt();
-            store.SaveNow();
-            Assert.Contains("First instruction", File.ReadAllText(file));
-            var loaded = new SettingsStore(path);
-            var second = new CodexWorkspace(loaded, root);
-            second.SyncPrompt();
-            loaded.Settings.Prompt = "Second instruction";
-            second.SyncPrompt();
-            Assert.Contains("Second instruction", File.ReadAllText(file));
-            Assert.DoesNotContain("First instruction", File.ReadAllText(file));
-            loaded.Settings.Prompt = "";
-            second.SyncPrompt();
-            Assert.False(File.Exists(file));
-            File.WriteAllText(file, "Personal instructions");
-            Assert.Throws<IOException>(second.SyncPrompt);
-            Assert.Equal("Personal instructions", File.ReadAllText(file));
-        }
-        finally { folder.Delete(recursive: true); }
+        Assert.All(expected, phrase => Assert.Contains(phrase, ChatPrompt.Default(language)));
     }
 
     [Theory]
@@ -114,11 +43,10 @@ public class PromptTests
     [InlineData("codex-desktop")]
     public void OnlyCodexProfilesResumeTheirSavedThreadOnUpgrade(string provider)
     {
-        var settings = new AppSettings { DefaultProvider = provider, CodexChat = "saved", Prompt = "Keep it short.", PlayingBackend = "web" };
+        var settings = new AppSettings { DefaultProvider = provider, CodexChat = "saved", PlayingBackend = "web" };
         settings.Normalize();
         Assert.Equal(CodexAppServerBackend.Id, settings.DefaultProvider);
         Assert.Equal(provider == "codex-desktop" ? "saved" : "", settings.CodexChat);
-        Assert.Equal("Keep it short.", settings.Prompt);
         Assert.Equal("none", settings.PlayingBackend);
     }
 

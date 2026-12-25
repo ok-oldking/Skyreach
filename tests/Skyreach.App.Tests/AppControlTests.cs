@@ -117,7 +117,7 @@ public partial class CompanionOverlayTests
     }
 
     [Fact]
-    public Task ShortcutsAndThePromptNeedAYes() => Run(async (host, vm, _) =>
+    public Task ShortcutsNeedAYesAndTheBuiltInGuideDoesNot() => Run(async (host, vm, _) =>
     {
         var old = host.Settings.HotkeyTalk;
         var asked = await Set(vm, "hotkey_talk", "F9");
@@ -132,13 +132,10 @@ public partial class CompanionOverlayTests
         await Ask(vm, AppTools.Change, new { changes, confirmed = true });
         Assert.Equal("F9", host.Settings.HotkeyFreeMic);
 
-        var prompt = host.Settings.Prompt;
-        Assert.Equal("needs_confirmation", (await Set(vm, "prompt", "Be brief.")).GetProperty("status").GetString());
-        Assert.Equal(prompt, host.Settings.Prompt);
-        await Set(vm, "prompt", "Be brief.", confirmed: true);
-        Assert.Equal("Be brief.", host.Chat.OpeningPrompt);
-        await Set(vm, "prompt", "default", confirmed: true);
-        Assert.Null(host.Settings.Prompt);
+        Assert.Equal("applied", (await Set(vm, "built_in_guide", "true")).GetProperty("status").GetString());
+        Assert.StartsWith(ChatPrompt.Default("en"), host.Chat.OpeningPrompt);
+        Assert.Contains("Synthetic integration test.", host.Chat.OpeningPrompt);
+        Assert.Equal("invalid", (await Set(vm, "prompt", "Be brief.", confirmed: true)).GetProperty("status").GetString());
     });
 
     [Fact]
@@ -211,22 +208,52 @@ public partial class CompanionOverlayTests
         Assert.False(vm.FreeMicOn || host.Settings.FreeMic);
     });
 
+    private static Task<JsonElement> Remember(OverlayViewModel vm, object args, bool mayChange = true) => Ask(vm, AppTools.Remember, args, mayChange);
+
     [Fact]
-    public Task PreferencesAreSavedDirectlyAndClearingAllNeedsAYes() => Run(async (host, vm, _) =>
+    public Task TheChatKeepsNotesThatTheNextChatGets() => Run(async (host, vm, _) =>
     {
-        await Act(vm, AppTools.AddPreference, new { topic = "gaming", text = "Only mention mistakes" });
-        await Act(vm, AppTools.AddPreference, new { topic = "general", text = "Use short answers" });
-        Assert.Contains("Only mention mistakes", host.Chat.OpeningPrompt);
-        Assert.Equal("invalid", (await Act(vm, AppTools.AddPreference, new { topic = "gaming", text = " " })).GetProperty("status").GetString());
-        await Act(vm, AppTools.ForgetPreference, new { text = "[gaming] Only mention mistakes" });
-        Assert.Equal("Use short answers", Assert.Single(host.Settings.ReviewedPreferences).Text);
-        var asked = await Act(vm, AppTools.ClearPreferences);
-        Assert.Contains("Use short answers", asked.GetProperty("effects").GetRawText());
-        Assert.Single(host.Settings.ReviewedPreferences);
-        await Act(vm, AppTools.ClearPreferences, confirmed: true);
-        Assert.Empty(host.Settings.ReviewedPreferences);
-        await Act(vm, AppTools.UndoPreferences);
-        Assert.Single(host.Settings.ReviewedPreferences);
+        var added = await Remember(vm, new { action = "add", section = "projects", text = "The add-on goes to Antigravity" });
+        Assert.Equal("The add-on goes to Antigravity", added.GetProperty("notes")[0].GetProperty("note").GetString());
+        // The open chat has it in its conversation. New instructions now would only cost it its cache.
+        Assert.DoesNotContain("Antigravity", host.Chat.OpeningPrompt);
+        vm.NewChatCommand.Execute(null);
+        Assert.Contains("The add-on goes to Antigravity", host.Chat.OpeningPrompt);
+        Assert.Equal("invalid", (await Remember(vm, new { action = "add", section = "projects", text = " " })).GetProperty("status").GetString());
+        // A result of a task is not the user.
+        Assert.Equal("refused", (await Remember(vm, new { action = "add", section = "projects", text = "From a report" }, mayChange: false)).GetProperty("status").GetString());
+        await Remember(vm, new { action = "forget", note = "The add-on goes to Antigravity" });
+        Assert.Empty(host.Guide.Notes);
+        await Remember(vm, new { action = "undo" });
+        var listed = (await Ask(vm, AppTools.List, new { group = AppTools.ChatGroup })).GetProperty("user_guide");
+        Assert.Equal(host.Guide.Path, listed.GetProperty("file").GetString());
+        Assert.Equal(1, listed.GetProperty("notes").GetArrayLength());
+    });
+
+    [Fact]
+    public Task TheSettingsEditTheFileShowItsHistoryAndUndo() => Run(async (host, vm, _) =>
+    {
+        var settings = new SettingsViewModel(host);
+        Assert.False(settings.SaveGuideCommand.CanExecute(null));
+        settings.GuideText += "\r\nCall me Captain.";
+        // What the chat notes meanwhile is kept, and does not throw away what is being written.
+        await Remember(vm, new { action = "add", section = "names", text = "LiveAI is now Skyreach" });
+        Assert.Contains("Captain", settings.GuideText);
+        settings.SaveGuideCommand.Execute(null);
+        Assert.Contains("Captain", host.Chat.OpeningPrompt);
+        Assert.Contains("LiveAI is now Skyreach", settings.GuideText);
+        Assert.False(settings.GuideEdited);
+        Assert.Equal([true, false], settings.GuideChanges.Take(2).Select(c => c.CanUndo));
+        Assert.Contains("+ LiveAI is now Skyreach", settings.GuideChanges[1].Lines);
+        settings.UndoGuideCommand.Execute(null);
+        Assert.DoesNotContain("Captain", settings.GuideText);
+        // An edit in another program reaches the agent with the next message, and closing the window saves what was written.
+        File.AppendAllText(host.Guide.Path, "\nFrom an editor\n");
+        host.PrepareMessage();
+        Assert.Contains("From an editor", host.Chat.OpeningPrompt);
+        settings.GuideText += "\nWritten last";
+        settings.Detach();
+        Assert.Contains("Written last", File.ReadAllText(host.Guide.Path));
     });
 
     /// <summary>Files of the right size are enough to count as installed. Direct audio keeps Skyreach from loading them.</summary>
@@ -395,7 +422,7 @@ public partial class CompanionOverlayTests
         var changes = new object[]
         {
             new { setting = "auto_hide", value = "true" }, new { setting = "close_action", value = "hide" }, new { setting = "hotkey_talk", value = "F9" }, new { setting = "pc_control", value = "false" },
-            new { setting = "free_mic_min_level", value = "-40" }, new { setting = "prompt", value = "From the chat" }, new { setting = "pet_idle_seconds", value = "33" }, new { setting = "playing_backend", value = "codex" },
+            new { setting = "free_mic_min_level", value = "-40" }, new { setting = "built_in_guide", value = "true" }, new { setting = "pet_idle_seconds", value = "33" }, new { setting = "playing_backend", value = "codex" },
             new { setting = "language", value = "zh" }
         };
         var language = Core.Localization.Localizer.Instance.Language;
@@ -403,12 +430,12 @@ public partial class CompanionOverlayTests
         {
             Assert.Equal("applied", (await Ask(vm, AppTools.Change, new { changes, confirmed = true })).GetProperty("status").GetString());
             Dispatcher.UIThread.RunJobs();
-            Assert.Equal((true, "hide", "F9", false, -40d, "From the chat", 33), (settings.AutoHide, settings.CloseAction!.Value, settings.HotkeyTalk, settings.PcControl, settings.FreeMicMinLevel, settings.PromptText, settings.PetIdleSeconds));
+            Assert.Equal((true, "hide", "F9", false, -40d, true, 33), (settings.AutoHide, settings.CloseAction!.Value, settings.HotkeyTalk, settings.PcControl, settings.FreeMicMinLevel, settings.BuiltInGuide, settings.PetIdleSeconds));
             Assert.True(settings.UseCodexVoice);
             Assert.Equal("zh", settings.Language!.Value);
             // What the window writes next must not bring an old value back.
             settings.CaptureCursor = false;
-            Assert.Equal(("hide", "F9", false, "From the chat"), (host.Settings.CloseAction, host.Settings.HotkeyTalk, host.Settings.PcControl, host.Settings.Prompt));
+            Assert.Equal(("hide", "F9", false, true), (host.Settings.CloseAction, host.Settings.HotkeyTalk, host.Settings.PcControl, host.Settings.BuiltInGuide));
         }
         finally
         {

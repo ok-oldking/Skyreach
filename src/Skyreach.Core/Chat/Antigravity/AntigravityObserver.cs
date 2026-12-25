@@ -8,7 +8,7 @@ namespace Skyreach.Core.Chat.Antigravity;
 /// One private question per look. Antigravity saves every conversation, so it gets a temporary folder that is deleted afterwards. It has
 /// none of the user's settings, servers or rules there, and a look ends as soon as it wants to use a tool.
 /// </summary>
-internal sealed class AntigravityObserver : IWindowObserver
+internal sealed class AntigravityObserver : IWindowObserver, IPrivateModel
 {
     private const string Prefix = "Skyreach-watch-";
     internal Func<string, CancellationToken, Task<IAcp>> Connect { get; init; } = (data, token) =>
@@ -20,6 +20,12 @@ internal sealed class AntigravityObserver : IWindowObserver
     public string LastReason { get; private set; } = "";
 
     public async Task<string?> CheckAsync(Observation observation, CancellationToken token)
+    {
+        (LastReason, var hint) = WindowHints.Read(await AskAsync(new(WindowHints.Rules, WindowHints.Describe(observation), WindowHints.Schema, observation.Frame.Png), token));
+        return hint;
+    }
+
+    public async Task<JsonElement> AskAsync(PrivateQuestion question, CancellationToken token)
     {
         if (_agent is { HasEnded: true }) await DisposeAsync();
         if (_agent == null)
@@ -33,10 +39,10 @@ internal sealed class AntigravityObserver : IWindowObserver
         var opened = await agent.CallAsync("session/new", new Dictionary<string, object>
         {
             ["cwd"] = _folder!, ["mcpServers"] = Array.Empty<object>(),
-            ["_meta"] = new { antigravity = new { systemPrompt = new { append = WindowHints.Rules } } }
+            ["_meta"] = new { antigravity = new { systemPrompt = new { append = question.Rules } } }
         }, token);
         var session = opened.Str("sessionId");
-        if (Model(opened) is { } model) await agent.CallAsync("session/set_model", new { sessionId = session, modelId = model }, token);
+        if (Model(opened, question.Careful) is { } model) await agent.CallAsync("session/set_model", new { sessionId = session, modelId = model }, token);
 
         var answer = new StringBuilder();
         var acts = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -51,11 +57,11 @@ internal sealed class AntigravityObserver : IWindowObserver
         {
             var asked = agent.CallAsync("session/prompt", new
             {
-                sessionId = session, prompt = new object[]
+                sessionId = session, prompt = new object?[]
                 {
-                    new { type = "image", mimeType = "image/png", data = Convert.ToBase64String(observation.Frame.Png) },
-                    new { type = "text", text = WindowHints.Describe(observation) + "\n\nAnswer only with JSON of this schema, without a code block:\n" + JsonSerializer.Serialize(WindowHints.Schema) }
-                }
+                    question.Png == null ? null : new { type = "image", mimeType = "image/png", data = Convert.ToBase64String(question.Png) },
+                    new { type = "text", text = question.Text + "\n\nAnswer only with JSON of this schema, without a code block:\n" + JsonSerializer.Serialize(question.Schema) }
+                }.OfType<object>()
             }, token);
             if (await Task.WhenAny(asked, acts.Task) != asked) throw new InvalidOperationException("The observer wanted to use a tool.");
             await asked;
@@ -70,15 +76,14 @@ internal sealed class AntigravityObserver : IWindowObserver
         await agent.CallAsync("session/close", new { sessionId = session }, token);
         string text;
         lock (answer) text = answer.ToString();
-        (LastReason, var hint) = WindowHints.Read(Decision(text));
-        return hint;
+        return Decision(text);
     }
 
-    /// <summary>The fast model for focused work, with little thinking. Null leaves the choice to Antigravity.</summary>
-    internal static string? Model(JsonElement opened)
+    /// <summary>The fast model for focused work, with little thinking unless more is worth it. Null leaves the choice to Antigravity.</summary>
+    internal static string? Model(JsonElement opened, bool careful = false)
     {
         var fast = opened.Prop("models").Items("availableModels").Select(m => m.Str("modelId")).Where(m => m.StartsWith("gemini-", StringComparison.Ordinal) && m.Contains("helium")).ToList();
-        return fast.FirstOrDefault(m => m.EndsWith("-low", StringComparison.Ordinal)) ?? fast.FirstOrDefault();
+        return fast.FirstOrDefault(m => m.EndsWith(careful ? "-medium" : "-low", StringComparison.Ordinal)) ?? fast.FirstOrDefault();
     }
 
     private static JsonElement Decision(string text)

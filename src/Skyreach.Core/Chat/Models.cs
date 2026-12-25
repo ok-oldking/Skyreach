@@ -56,7 +56,11 @@ public sealed record ChatProject(string Id, string Name, string Source)
 
 /// <summary>A fresh session identifier prevents queued work reaching a different conversation.</summary>
 public sealed record ChatSession(string Id, string ProviderId, IReadOnlyList<ChatMessage>? History = null, string? Label = null,
-    string? Title = null, ChatProject? Project = null);
+    string? Title = null, ChatProject? Project = null)
+{
+    /// <summary>All that the user said in this chat, when the provider knows more than <see cref="History"/> shows. Without reports.</summary>
+    public IReadOnlyList<string>? Said { get; init; }
+}
 
 /// <summary>The target identifies a saved agent conversation.</summary>
 public sealed record RecentChat(string Title, string Target, bool IsCurrent);

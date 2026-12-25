@@ -12,7 +12,7 @@ app-server connection for chat and a separate disposable process for observation
 | Local server | `CodexMcpHost` runs Kestrel on a random loopback port. A process environment variable carries the token. Each tool call also needs the bound thread ID and an active Skyreach turn. |
 | Presentation | The MCP host validates each output and acknowledges accepted calls. Skyreach consumes the completed call on the matching turn. The rich answer and any direct-audio transcript are restored when reopening history. |
 | Observation | `WindowsScreenCapture.CaptureIsolated`, `ObservationRun` and `CodexObserver` implement window-only capture, throttling and ephemeral decision turns. |
-| Memory | `PreferenceLearner` preserves automatic fixed rules. The chat adds a free-form preference with `add_preference` when the user asks for it. |
+| Memory | `UserGuide` keeps one `AGENTS.md` for all agents. The chat adds, replaces, forgets and restores notes with the `remember` tool, and a review at the first start of a day adds what it missed. |
 | App control | `AppTools` defines `app_status`, `list_settings`, `change_settings` and `app_action`. `AppControl` runs them on the UI thread. See [App control](#app-control). |
 | Sessions | `CodexAppServerBackend` attaches tools on new or resumed threads. Work in other chats goes through [tasks](#tasks-in-other-chats). |
 
@@ -28,7 +28,7 @@ The last test sends a generated solid-color image through signed-in Codex.
 It cannot read the desktop.
 
 ```powershell
-dotnet test tests/Skyreach.Tests -c Release --filter "FullyQualifiedName~CompanionTests|FullyQualifiedName~CodexAppServerTests|FullyQualifiedName~PreferenceTests"
+dotnet test tests/Skyreach.Tests -c Release --filter "FullyQualifiedName~CompanionTests|FullyQualifiedName~CodexAppServerTests|FullyQualifiedName~GuideTests"
 dotnet test tests/Skyreach.App.Tests -c Release --environment SKYREACH_TEST_WINDOW=1 --filter "FullyQualifiedName~IsolatedCaptureCheck|FullyQualifiedName~CompanionOverlayTests|FullyQualifiedName~WatchingNever"
 dotnet test tests/Skyreach.App.Tests -c Release --environment SKYREACH_TEST_OBSERVER=1 --filter "FullyQualifiedName~SyntheticWindowNotifies"
 ```
@@ -51,7 +51,7 @@ Tested on Windows with Desktop's bundled Codex `0.179.0-alpha.5.1`, model `gpt-6
 | Wait for an event | A pending MCP call returned a delayed event. An empty wait timed out after two seconds. | A wait works during an active call. We did not establish a way for MCP alone to wake an idle thread. |
 | Ask the model to read memory, fetch an image and issue an alert via MCP | Two of three decisions were correct in 6.5–10.5 seconds. The first red frame returned unknown. The model used an updated preference without restarting. | Useful for on-demand tools. Extra calls add latency. Treat uncertainty as silence. |
 | Start an observation with `turn/start`, empty `input`, image and text in `toolOutput`, and an output schema | Eight of eight red/blue decisions across two runs were correct in 3.3–5.8 seconds each. This worked on a fresh thread and after prior turns ended, without another user message. | Send a single event with sufficient context. Only an accepted notification reaches the overlay or voice. |
-| Edit the managed project's `AGENTS.md` | In both runs the existing thread kept its original project code. A fresh thread loaded the changed code. | Version the base prompt. Pass current preferences and goals with each observation. |
+| Edit the managed project's `AGENTS.md` | In both runs the existing thread kept its original project code. A fresh thread loaded the changed code. | Version the base prompt. Pass current notes and goals with each observation. |
 | Run existing offline tests | 83 Codex backend, reply, prompt and preference tests passed. | Keep those paths working throughout the migration. |
 
 These small synthetic trials establish compatibility. They do not estimate accuracy on games, private desktop content or fast-moving applications. Even the faster path took seconds. Start with coaching and troubleshooting where a delayed hint can still help.
@@ -62,7 +62,7 @@ These small synthetic trials establish compatibility. They do not estimate accur
 2. **Codex calls Skyreach over MCP.** Begin with `get_status`, `memory_read` and `capture_screen` for the explicitly selected source. Add validated settings changes and session messaging in later milestones. Other projects require opt-in and keep their own instructions.
 3. **Skyreach initiates observation.** Sample locally while enabled, reject unchanged frames and wait for a meaningful change to settle. Keep only the latest candidate. Start one ephemeral observer thread in the same managed project, separate from normal chat. Send the goal, current preferences, last alert summary and selected image in one event. Avoid model calls for an unchanged screen. For a selected-window privacy guarantee, replace or validate the foreground rectangle capture in `WindowsScreenCapture`, which can include overlapping content.
 4. **Skyreach decides delivery.** Require a final structured decision with `silent` or `notify` and a short message. Keep partial model text, errors and silent decisions out of chat, speech and preference learning. Check the source, generation, age, duplicate history and cooldown again before display or speech. Drop stale results. A manual message takes priority. Stop must cancel capture, pending work and queued speech.
-5. **Keep memory boundaries clear.** Retain the single editable base prompt and local preference store. Sync durable guidance through `CodexWorkspace.SyncPrompt`. Recreate the observer on a base-prompt revision. Preserve ordinary chat history. Use current scoped preferences per event, avoiding stale duplicate instructions. Keep transient observations in memory only. Treat captured text as untrusted data. Disable native memory use and generation for observers, and keep their tool permissions minimal. Sending frames to Codex still transmits them for processing.
+5. **Keep memory boundaries clear.** Keep durable guidance and notes in the one `AGENTS.md` of `UserGuide`. Project folders only point to it. Recreate the observer on a base-prompt revision. Preserve ordinary chat history. Use current scoped preferences per event, avoiding stale duplicate instructions. Keep transient observations in memory only. Treat captured text as untrusted data. Disable native memory use and generation for observers, and keep their tool permissions minimal. Sending frames to Codex still transmits them for processing.
 
 ## Implementation sequence and completion checks
 
@@ -70,7 +70,7 @@ These small synthetic trials establish compatibility. They do not estimate accur
 |---|---|---|
 | 1. Hosted MCP | Add a host owned by `AppHost`, a grant registry and a narrow app service interface. Register the endpoint for Skyreach-owned Codex threads. Start with synthetic data. | The real host passes the fixture's auth, scope, timeout, revocation and restart scenarios. Normal chat works with MCP disabled. |
 | 2. Proactive chat | Extract turn handling from `CodexAppServerBackend` so observation has independent state and cancellation. Add a visible source, goal, Start, Pause and Stop, a usage budget and optional speech. | A synthetic changing window produces one alert, no output on a quiet frame and no output after stop. No automatic full-display fallback. Manual chat interrupts pending observations. |
-| 3. Prompt and memory | Preserve `PreferenceLearner` and its review, undo and clear controls. Let Codex propose scoped preferences from user-authored chat. Validate known preference IDs locally. Require review for new free-form memories. | Changing a preference affects the next event. Forget survives restart. Unmanaged sessions, screenshots, tool output and model replies cannot teach preferences. |
+| 3. Prompt and memory | Done with `UserGuide`: notes from user-authored chat are saved without approval, checked locally for evidence, length and secrets, and shown with a history and undo. | Changing a preference affects the next event. Forget survives restart. Unmanaged sessions, screenshots, tool output and model replies cannot teach preferences. |
 | 4. Settings and sessions | Offer a small settings allowlist with validation and undo. Add session listing and explicit target selection. Enqueue a message with a request ID and expose status separately. | No arbitrary configuration writes, secret reads or recursive calls. Later replaced by [App control](#app-control), which also covers permissions. Test only with disposable sessions. |
 | 5. Desktop compatibility | Test Desktop-owned queued turns, resume, restart and reconnect. Offer explicit registration for other projects only if needed. Keep the sidebar action manual. | Confirm the intended tool list and permissions on each path. Preserve the existing chat adapter wherever parity is missing. |
 
@@ -80,8 +80,8 @@ Before enabling real observation, test window changes, occlusion, minimized wind
 
 The user decided that no operation asks through a window or button of Skyreach. The chat asks instead.
 
-- **Direct:** ordinary settings, installed models and voices, chats, reading, the overlay, one preference, update checks, log export and turning a permission off.
-- **After a yes in the chat:** turning a permission on, shortcuts, the prompt, clearing all preferences, downloading or deleting a speech model,
+- **Direct:** ordinary settings, installed models and voices, chats, reading, the overlay, notes about the user, update checks, log export and turning a permission off.
+- **After a yes in the chat:** turning a permission on, shortcuts, downloading or deleting a speech model,
   the voice of the ChatGPT account, installing an update, restarting and quitting. The first call answers `needs_confirmation` with the effects and changes
   nothing. The agent tells the user, and repeats the call with `confirmed: true` after they agreed. Skyreach relies on the agent for this and does not
   check that a message of the user came in between.
@@ -266,7 +266,7 @@ python tools/probe-skyreach-mcp.py "$exe"
 python tools/probe-skyreach-mcp.py "$exe" --live
 python tools/probe-skyreach-mcp.py "$exe" --audio
 
-dotnet test tests/Skyreach.Tests -c Release --filter "FullyQualifiedName~CodexAppServerTests|FullyQualifiedName~PreferenceTests|FullyQualifiedName~PromptTests|FullyQualifiedName~CodexReplyTests"
+dotnet test tests/Skyreach.Tests -c Release --filter "FullyQualifiedName~CodexAppServerTests|FullyQualifiedName~GuideTests|FullyQualifiedName~PromptTests|FullyQualifiedName~CodexReplyTests"
 ```
 
 The reusable probe covers transport, tool restrictions, simulated settings and the direct observation path. The model-driven MCP comparison was a separate exploratory run. The probe checks the observed instruction caching behavior so a Codex change will surface for review.

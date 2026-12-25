@@ -68,19 +68,14 @@ internal sealed class AppSettingsCatalog
 {
     public const string StartWithWindows = "start_with_windows", CodexVoice = "codex_voice", ChatAgent = "chat_agent", ChatModel = "chat_model", ChatEffort = "chat_effort",
         SttModel = "stt_model", SttBackend = "stt_backend", PlayingBackend = "playing_backend", FreeMic = "free_mic", HotkeyTalk = "hotkey_talk", HotkeyFreeMic = "hotkey_free_mic";
-    private const int PromptLimit = 8000;
-    /// <summary>Restores Skyreach's own prompt, which follows the language.</summary>
-    private const string DefaultPrompt = "default";
 
     /// <summary>The properties that the chat does not get as settings, and why.</summary>
     public static readonly IReadOnlyDictionary<string, string> NotOffered = new Dictionary<string, string>
     {
         [nameof(AppSettings.Version)] = "Internal.",
         [nameof(AppSettings.SetupCompleted)] = "Internal.",
-        [nameof(AppSettings.LegacyPrompts)] = "Internal.",
+        [nameof(AppSettings.Unmigrated)] = "Internal.",
         [nameof(AppSettings.Unknown)] = "Internal.",
-        [nameof(AppSettings.BasePrompt)] = "Computed.",
-        [nameof(AppSettings.Instructions)] = "Computed.",
         [nameof(AppSettings.WindowGeometry)] = "The user places the window with the mouse.",
         [nameof(AppSettings.ExpandedReplyHeight)] = "The user sizes the window with the mouse.",
         [nameof(AppSettings.CodexChat)] = "Internal. open_chat opens a chat.",
@@ -88,9 +83,6 @@ internal sealed class AppSettingsCatalog
         [nameof(AppSettings.AntigravityChat)] = "Internal. open_chat opens a chat.",
         [nameof(AppSettings.MirrorCdk)] = "A secret. Only whether it is set is told.",
         [nameof(AppSettings.ProactiveNotes)] = "Has a tool of its own.",
-        [nameof(AppSettings.LearnedPreferences)] = "Has actions of its own.",
-        [nameof(AppSettings.ReviewedPreferences)] = "Has actions of its own.",
-        [nameof(AppSettings.PendingPreferences)] = "Internal.",
         [nameof(AppSettings.AudiocppInstallation)] = "The agent edits the file, then reload_audiocpp.",
         [nameof(AppSettings.AudiocppModelPath)] = "The agent edits the file, then reload_audiocpp.",
         [nameof(AppSettings.AudiocppGpuIndex)] = "The agent edits the file, then reload_audiocpp.",
@@ -181,22 +173,10 @@ internal sealed class AppSettingsCatalog
             {
                 Commit = d => { vm.AutoScreenshots = d.Values.AutoScreenshots; return true; }
             },
-            new("prompt", AppTools.ChatGroup, $"The base instructions for this chat, without the saved preferences. A new text replaces all of it. \"\" means none, \"{DefaultPrompt}\" is Skyreach's own.")
-            {
-                Properties = [nameof(AppSettings.Prompt)], ConfirmRule = "always", Apply = Chat,
-                Read = d => d.Values.BasePrompt,
-                Write = (d, v) =>
-                {
-                    if (v.Length > PromptLimit) return $"At most {PromptLimit} characters.";
-                    d.Values.Prompt = v == DefaultPrompt ? null : v;
-                    return null;
-                },
-                Confirm = (before, after) => before.Values.BasePrompt == after.Values.BasePrompt ? null
-                    : after.Values.Prompt == null ? "Replaces the whole base prompt of this chat with Skyreach's own."
-                    : after.Values.Prompt.Length == 0 ? "Removes the whole base prompt of this chat. Saved preferences do not apply without one."
-                    : "Replaces the whole base prompt of this chat with the new text."
-            },
-            Switch("learn_preferences", AppTools.ChatGroup, "Learn and use lasting preferences, such as short answers.", nameof(AppSettings.LearnPreferences), s => s.LearnPreferences, (s, v) => s.LearnPreferences = v) with { Apply = Chat },
+            Switch("built_in_guide", AppTools.ChatGroup, "Skyreach's own guide for this chat, such as leading with the answer and handling dictation. The user's AGENTS.md applies either way.",
+                nameof(AppSettings.BuiltInGuide), s => s.BuiltInGuide, (s, v) => s.BuiltInGuide = v) with { Apply = Chat },
+            Switch("learn_preferences", AppTools.ChatGroup, "Keep notes about the user in AGENTS.md, use them, and review new messages once a day when Skyreach starts. Turning it off keeps the notes.",
+                nameof(AppSettings.LearnPreferences), s => s.LearnPreferences, (s, v) => s.LearnPreferences = v) with { Apply = host.ApplyLearning },
 
             // Recording
             Switch(FreeMic, AppTools.Recording, "Free mic: the microphone stays open and the user just speaks.", nameof(AppSettings.FreeMic), s => s.FreeMic, (s, v) => s.FreeMic = v) with

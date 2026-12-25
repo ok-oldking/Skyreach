@@ -6,6 +6,7 @@ using Avalonia.Platform;
 using Skyreach.App.Services;
 using Skyreach.App.ViewModels;
 using Skyreach.App.Views;
+using Skyreach.Core.Chat;
 using Skyreach.Core.Configuration;
 using Skyreach.Core.Diagnostics;
 using Skyreach.Core.Platform;
@@ -90,8 +91,10 @@ public partial class App : Application
                 return;
             }
             ListenForDailyRefresh();
+            ManagedWorkspace.ReplaceCopies(store);
             var minimized = args.Contains("--minimized");
             var demo = args.Contains("--demo");
+            _overlayViewModel.ReviewsGuide = !demo;
             if (!demo && !store.Settings.SetupCompleted)
             {
                 // The wizard starts the rest once the user agreed to it.

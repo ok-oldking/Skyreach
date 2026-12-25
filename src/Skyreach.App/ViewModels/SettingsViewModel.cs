@@ -77,7 +77,6 @@ public sealed partial class SettingsViewModel : ObservableObject
             _applyTimer.Stop();
             _host.ApplySettings();
             RefreshVoiceStatus();
-            UpdatePromptStatus();
         };
         _levelTimer.Tick += (_, _) => ShowMicLevel();
         Load();
@@ -212,7 +211,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         FreeMicMinLevel = S.FreeMicMinLevel;
         IsElevated = _host.Platform.Desktop.IsElevated;
         ChatAgent = ChatAgents.FirstOrDefault(a => a.Value == _host.Provider.Id);
-        LoadPrompt();
+        LoadGuide();
         CaptureCursor = S.CaptureCursor;
         LoadSpeechModels();
         LoadSpeechSource();
@@ -227,7 +226,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         LoadKokoroSpeakers();
         _host.KokoroDownload.Changed += OnKokoroDownloadChanged;
         _host.Voice.Completed += OnVoiceCompleted;
-        _host.Preferences.Changed += RefreshPreferences;
+        _host.Guide.Changed += OnGuideChanged;
         _host.ConnectionChanged += OnConnectionChanged;
         AudioCppFolder = S.AudiocppInstallation;
         LoadVoiceModels();
@@ -357,7 +356,9 @@ public sealed partial class SettingsViewModel : ObservableObject
         _host.SpeechDownload.Changed -= OnSpeechDownloadChanged;
         _host.KokoroDownload.Changed -= OnKokoroDownloadChanged;
         _host.Voice.Completed -= OnVoiceCompleted;
-        _host.Preferences.Changed -= RefreshPreferences;
+        _host.Guide.Changed -= OnGuideChanged;
+        // The window has no question to ask when it closes, so what was written there is not lost.
+        if (GuideEdited) SaveGuide();
         _host.ConnectionChanged -= OnConnectionChanged;
         _applyTimer.Stop();
     }
@@ -437,7 +438,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         OnPropertyChanged(nameof(ConnectionHelp));
         OnPropertyChanged(nameof(ChatModelHelp));
         ChatAgentStatus = Retranslate(ChatAgentStatus);
-        LoadPrompt();
+        LoadGuide();
     }
     [ObservableProperty] private bool _pcControl;
     partial void OnPcControlChanged(bool value)

@@ -30,7 +30,7 @@ public sealed partial class OverlayViewModel
                 PromptTask = question.Task;
             }
             _typedWithAudio = null;
-            // Preferences are only learned from what the user says now.
+            // The review only gets what the user says now.
             _isReport = true;
             _freeMicQuestion = false;
             NextReply();

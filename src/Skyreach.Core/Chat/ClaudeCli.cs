@@ -111,6 +111,8 @@ internal static class ClaudeCli
         string instructions, IReadOnlyCollection<string> withoutTools)
     {
         var info = WorkCommand(exe, folder, id, newTitle, run);
+        // The main chat remembers in the user's AGENTS.md, which other agents share.
+        info.Environment["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1";
         // Otherwise a continued chat keeps the instructions that it started with.
         foreach (var argument in (string[])["--include-partial-messages", "--system-prompt-snapshot", "off"]) info.ArgumentList.Add(argument);
         void Add(string option, string value)

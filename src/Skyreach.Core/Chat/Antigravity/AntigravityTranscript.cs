@@ -141,6 +141,15 @@ internal sealed partial class AntigravityTranscript
         return messages;
     }
 
+    /// <summary>Every message in the words of the user, oldest first. Without reports, ignored speech and recordings that nobody wrote down.</summary>
+    public IReadOnlyList<string> Said()
+    {
+        AskUnmarked();
+        IgnoreTheRest();
+        return _parts.Where(p => !p.Ignored).Select(p => (Message: AgentReport.Message(p.Text), p.Transcript)).Where(p => p.Message.IsUser)
+            .Select(p => string.Join("\n", new[] { p.Transcript, p.Message.Text }.Where(t => !string.IsNullOrWhiteSpace(t)))).Where(t => t.Length > 0).ToList();
+    }
+
     /// <summary>What became of a message. Null when the chat went on after it, or when it was not meant for Antigravity, so it needs no attention.</summary>
     /// <param name="answered">The last turn of the chat came to its end.</param>
     public RecoveredReply? Find(string message, bool answered)

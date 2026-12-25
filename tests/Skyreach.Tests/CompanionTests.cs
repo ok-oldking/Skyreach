@@ -44,7 +44,7 @@ public class CompanionTests
         async Task<JsonElement> Read(Task<HttpResponseMessage> call) => (await (await call).Content.ReadFromJsonAsync<JsonElement>()).Prop("result");
 
         var listed = (await Read(Rpc("tools/list", new { }))).Items("tools").ToList();
-        Assert.Equal([AppTools.Status, AppTools.List, AppTools.Change, AppTools.Act], listed.Select(t => t.Str("name")));
+        Assert.Equal([AppTools.Status, AppTools.List, AppTools.Change, AppTools.Act, AppTools.Remember], listed.Select(t => t.Str("name")));
         Assert.Equal(["action"], listed[3].Prop("inputSchema").Items("required").Select(r => r.GetString()!));
         Assert.True((await Read(Send("different"))).Prop("isError").GetBoolean());
         Assert.Empty(app.Calls);
@@ -61,32 +61,6 @@ public class CompanionTests
         host.Bind(null);
         Assert.True((await Read(Send("allowed"))).Prop("isError").GetBoolean());
         Assert.Equal(2, app.Calls.Count);
-    }
-
-    [Fact]
-    public void PreferencesCanBeAddedForgottenAndBroughtBack()
-    {
-        var folder = Directory.CreateTempSubdirectory();
-        var path = Path.Combine(folder.FullName, "settings.json");
-        var store = new SettingsStore(path);
-        try
-        {
-            var learner = new PreferenceLearner(store);
-            var item = new ReviewedPreference("gaming", "Mention mistakes only");
-            Assert.True(item.Valid);
-            Assert.False(new ReviewedPreference("gaming", "two\nlines").Valid);
-            Assert.False(new ReviewedPreference("cooking", "Mention mistakes only").Valid);
-            learner.Accept(item);
-            store.SaveNow();
-            Assert.Contains("Mention mistakes only", new SettingsStore(path).Settings.Instructions);
-            learner.Forget(item);
-            Assert.DoesNotContain("Mention mistakes only", store.Settings.Instructions);
-            learner.Undo();
-            Assert.Contains(item, store.Settings.ReviewedPreferences);
-            learner.Clear();
-            Assert.Empty(store.Settings.ReviewedPreferences);
-        }
-        finally { store.SaveNow(); folder.Delete(true); }
     }
 
     [Fact]

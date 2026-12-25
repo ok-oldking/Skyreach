@@ -127,7 +127,8 @@ public partial class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) 
                 var store = new SettingsStore(AppPaths.ConfigFile);
                 store.Settings.DefaultProvider = CodexAppServerBackend.Id;
                 store.Settings.Language = "en";
-                store.Settings.Prompt = "Synthetic integration test. Follow the observation goal.";
+                File.WriteAllText(Path.Combine(folder.FullName, "AGENTS.md"), "Synthetic integration test. Follow the observation goal.");
+                store.Settings.BuiltInGuide = false;
                 store.Settings.CheckUpdates = false;
                 store.Settings.PlayingBackend = "none";
                 var fixture = new Synthetic();

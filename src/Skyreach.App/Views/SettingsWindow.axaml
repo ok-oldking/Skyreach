@@ -170,10 +170,10 @@
             <TextBlock Text="{l:Tr 'Other chats'}" VerticalAlignment="Center" />
           </StackPanel>
         </ListBoxItem>
-        <ListBoxItem x:Name="PromptPage" AutomationProperties.Name="{l:Tr 'Prompt'}">
+        <ListBoxItem x:Name="GuidePage" AutomationProperties.Name="{l:Tr 'Memory'}">
           <StackPanel Orientation="Horizontal" Spacing="12">
             <PathIcon Data="{StaticResource IconPencil}" Width="16" Height="16" />
-            <TextBlock Text="{l:Tr 'Prompt'}" VerticalAlignment="Center" />
+            <TextBlock Text="{l:Tr 'Memory'}" VerticalAlignment="Center" />
           </StackPanel>
         </ListBoxItem>
         <ListBoxItem x:Name="PetPage" AutomationProperties.Name="{l:Tr 'Pet'}">
@@ -408,51 +408,68 @@
         </ScrollViewer>
         <ScrollViewer Classes="page">
           <StackPanel Classes="page">
-            <TextBlock Classes="pageTitle" Text="{l:Tr 'Prompt'}" />
+            <TextBlock Classes="pageTitle" Text="{l:Tr 'Memory'}" />
             <TextBlock Classes="caption" TextWrapping="Wrap"
-                       Text="{l:Tr 'The same prompt applies across languages. Changes save automatically. Leave it blank to skip instructions.'}" />
+                       Text="{l:Tr 'Codex, Claude Code and Antigravity share this file in Skyreach’s own chat. Write lasting instructions at the top. Skyreach keeps its notes about you in the part below.'}" />
             <Border Classes="card">
               <StackPanel Spacing="12">
-                <TextBlock Classes="cardTitle" Text="{l:Tr 'Prompt text'}" />
-                <TextBox AutomationProperties.Name="{l:Tr 'Prompt text'}" Text="{Binding PromptText}"
-                         AcceptsReturn="True" TextWrapping="Wrap" Height="175"
+                <TextBlock Classes="cardTitle" Text="AGENTS.md" />
+                <TextBox AutomationProperties.Name="AGENTS.md" Text="{Binding GuideText}"
+                         AcceptsReturn="True" TextWrapping="Wrap" Height="300"
                          VerticalContentAlignment="Top" ScrollViewer.VerticalScrollBarVisibility="Auto" />
                 <WrapPanel Orientation="Horizontal">
-                  <Button Command="{Binding SyncPromptCommand}" Content="{l:Tr 'Sync now'}" Margin="0,0,8,6" />
-                  <Button Command="{Binding ResetPromptCommand}" Content="{l:Tr 'Restore default'}" Margin="0,0,8,6" />
+                  <Button Command="{Binding SaveGuideCommand}" Content="{l:Tr 'Save'}" Margin="0,0,8,6" />
+                  <Button Command="{Binding DiscardGuideCommand}" Content="{l:Tr 'Discard edits'}" Margin="0,0,8,6" />
+                  <Button Command="{Binding OpenGuideFileCommand}" Content="{l:Tr 'Show the file'}" Margin="0,0,8,6" />
                 </WrapPanel>
-                <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding PromptStatus}" />
-                <TextBlock Classes="caption" TextWrapping="Wrap"
-                           Text="{l:Agent 'New chats in the Skyreach project use this prompt, including chats that you start there in other {0} apps.'}" />
+                <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding GuideStatus}" IsVisible="{Binding GuideStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+              </StackPanel>
+            </Border>
+            <Border Classes="card">
+              <StackPanel Spacing="12">
+                <Grid ColumnDefinitions="*,Auto">
+                  <StackPanel Spacing="4">
+                    <TextBlock Classes="cardTitle" Text="{l:Tr 'Learn from your messages'}" />
+                    <TextBlock Classes="caption" TextWrapping="Wrap"
+                               Text="{l:Agent '{}{0} notes lasting wishes, projects and names while you chat. Once a day, when Skyreach starts, it also reviews your new messages, which uses some of your account limit. Notes are saved without asking. Messages for the review stay on this PC for up to a week.'}" />
+                  </StackPanel>
+                  <ToggleSwitch Grid.Column="1" IsChecked="{Binding LearnPreferences}" OnContent="" OffContent=""
+                                VerticalAlignment="Center" AutomationProperties.Name="{l:Tr 'Learn from your messages'}" />
+                </Grid>
+                <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding ReviewStatus}" />
+                <Separator />
+                <Grid ColumnDefinitions="*,Auto">
+                  <StackPanel Spacing="4">
+                    <TextBlock Classes="cardTitle" Text="{l:Tr 'Skyreach’s own guide'}" />
+                    <TextBlock Classes="caption" TextWrapping="Wrap"
+                               Text="{l:Tr 'Tells the agent to lead with the answer, handle dictation silently and be quick during games. It follows the interface language and comes before your file.'}" />
+                  </StackPanel>
+                  <ToggleSwitch Grid.Column="1" IsChecked="{Binding BuiltInGuide}" OnContent="" OffContent=""
+                                VerticalAlignment="Center" AutomationProperties.Name="{l:Tr 'Skyreach’s own guide'}" />
+                </Grid>
               </StackPanel>
             </Border>
             <Border Classes="card">
               <StackPanel Spacing="8">
-                <Grid ColumnDefinitions="*,Auto">
-                  <StackPanel Spacing="4">
-                    <TextBlock Classes="cardTitle" Text="{l:Tr 'Learn preferences'}" />
-                    <TextBlock Classes="caption" TextWrapping="Wrap"
-                               Text="{l:Tr 'Skyreach learns from repeated requests or lasting preferences you state in managed chats. Turning this off pauses learning and stops applying preferences.'}" />
-                  </StackPanel>
-                  <ToggleSwitch Grid.Column="1" IsChecked="{Binding LearnPreferences}" OnContent="" OffContent=""
-                                VerticalAlignment="Center" AutomationProperties.Name="{l:Tr 'Learn preferences'}" />
-                </Grid>
-                <TextBlock Classes="caption" TextWrapping="Wrap" IsVisible="{Binding !LearnedItems.Count}"
-                           Text="{l:Tr 'No preferences learned yet. Try saying “From now on, keep coding answers short.”'}" />
-                <ItemsControl ItemsSource="{Binding LearnedItems}" IsVisible="{Binding !!LearnedItems.Count}">
+                <TextBlock Classes="cardTitle" Text="{l:Tr 'What changed'}" />
+                <TextBlock Classes="caption" TextWrapping="Wrap" IsVisible="{Binding !GuideChanges.Count}" Text="{l:Tr 'Nothing yet.'}" />
+                <ItemsControl ItemsSource="{Binding GuideChanges}">
                   <ItemsControl.ItemTemplate>
-                    <DataTemplate x:DataType="vm:PreferenceItem">
-                      <Grid ColumnDefinitions="*,Auto" Margin="0,3">
-                        <TextBlock Text="{Binding Text}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,12,0" />
-                        <Button Grid.Column="1" Command="{Binding Forget}" Content="{l:Tr 'Forget'}" />
+                    <DataTemplate x:DataType="vm:GuideChangeItem">
+                      <Grid ColumnDefinitions="*,Auto" Margin="0,4">
+                        <StackPanel Spacing="2" Margin="0,0,12,0">
+                          <TextBlock Classes="caption" Text="{Binding Title}" TextWrapping="Wrap" />
+                          <ItemsControl ItemsSource="{Binding Lines}">
+                            <ItemsControl.ItemTemplate>
+                              <DataTemplate x:DataType="x:String"><TextBlock Text="{Binding}" TextWrapping="Wrap" /></DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                          </ItemsControl>
+                        </StackPanel>
+                        <Button Grid.Column="1" VerticalAlignment="Top" IsVisible="{Binding CanUndo}" Command="{Binding Undo}" Content="{l:Tr 'Undo'}" />
                       </Grid>
                     </DataTemplate>
                   </ItemsControl.ItemTemplate>
                 </ItemsControl>
-                <WrapPanel Orientation="Horizontal">
-                  <Button Command="{Binding ClearPreferencesCommand}" Content="{l:Tr 'Clear preferences'}" IsVisible="{Binding CanClearPreferences}" Margin="0,0,8,0" />
-                  <Button Command="{Binding UndoPreferenceChangeCommand}" Content="{l:Tr 'Undo last change'}" IsVisible="{Binding CanUndoPreferenceChange}" />
-                </WrapPanel>
               </StackPanel>
             </Border>
           </StackPanel>

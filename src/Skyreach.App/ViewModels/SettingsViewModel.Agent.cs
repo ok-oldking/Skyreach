@@ -58,6 +58,5 @@ public sealed partial class SettingsViewModel
         foreach (var name in new[] { nameof(AgentName), nameof(AgentTakesAudio), nameof(TranscribesHere), nameof(HasCodexVoice),
             nameof(ConnectionHelp), nameof(ChatModelHelp) }) OnPropertyChanged(name);
         ShowReader();
-        UpdatePromptStatus();
     }
 }

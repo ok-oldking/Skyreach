@@ -2,7 +2,10 @@ using Skyreach.Core.Configuration;
 
 namespace Skyreach.Core.Chat;
 
-/// <summary>Claude Code reads the user's prompt here as well when the user opens one of these chats without Skyreach.</summary>
+/// <summary>
+/// CLAUDE.md, because older versions of Claude Code read no AGENTS.md. It also keeps newer ones from loading the shared file a second time, which
+/// they would find in a folder above this one.
+/// </summary>
 public sealed class ClaudeWorkspace(SettingsStore store) : ManagedWorkspace(store, "CLAUDE.md")
 {
     private readonly string _folder = LocalProjects.DefaultFolder;
