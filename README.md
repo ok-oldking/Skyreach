@@ -279,7 +279,9 @@ always run with your normal rights, also when Skyreach runs as administrator. If
 not start them. A command that needs administrator rights therefore fails, and the agent tells you.
 
 Windows removes the sound of your default speakers from the microphone, so videos, games and Skyreach's own voice do
-not count as you speaking. If your microphone does not support this, free mic waits while anything plays. Select
+not count as you speaking. Some microphones report this although it has no effect, so Skyreach also compares what it hears with
+what the speakers play. It does this in memory on this PC and saves nothing. If your microphone does not support echo removal, or
+the comparison shows that it does not work, free mic waits while anything plays. Select
 **I use headphones** in **Settings → Recording** to keep it listening.
 
 Free mic ignores sound below **Minimum voice level** in **Settings → Recording**. The default of -50 dB only drops faint

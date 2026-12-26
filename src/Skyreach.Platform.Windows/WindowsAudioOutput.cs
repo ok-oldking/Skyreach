@@ -1,3 +1,4 @@
+using Skyreach.Core.Diagnostics;
 using Skyreach.Core.Platform;
 using NAudio.CoreAudioApi;
 using NAudio.Wave;
@@ -38,6 +39,71 @@ public sealed class WindowsAudioOutput : IAudioOutput
             {
                 _meter = null; // No speakers.
                 return false;
+            }
+        }
+    }
+
+    public IOutputMonitor? Monitor(Action<float[]> played) => new SpeakerMonitor(played);
+
+    /// <summary>Follows the default output. It opens again when that changes or stops.</summary>
+    private sealed class SpeakerMonitor : IOutputMonitor
+    {
+        private readonly Action<float[]> _played;
+        private readonly Lock _gate = new();
+        private readonly Timer _timer;
+        private IMicrophoneStream? _stream;
+        private volatile bool _ready;
+        private bool _disposed;
+        private string _error = "";
+
+        public SpeakerMonitor(Action<float[]> played)
+        {
+            _played = played;
+            _timer = new Timer(_ => Check());
+            Check();
+        }
+
+        public bool Ready => _ready;
+
+        private void Check()
+        {
+            lock (_gate)
+            {
+                if (_disposed) return;
+                try
+                {
+                    using var devices = new MMDeviceEnumerator();
+                    var device = devices.GetDefaultAudioEndpoint(DataFlow.Render, Role.Console);
+                    if (!_ready || _stream?.Device.Id != device.ID)
+                    {
+                        _ready = false;
+                        _stream?.Dispose();
+                        _stream = null;
+                        // Set first: the stream can stop before this returns.
+                        _ready = true;
+                        _stream = WindowsMicrophone.ListenToSpeakers(device, _played, _ => _ready = false);
+                        _error = "";
+                    }
+                }
+                catch (Exception error)
+                {
+                    // Without speakers there is nothing to follow. Say the same thing only once.
+                    _ready = false;
+                    if (_error != error.Message) Log.Warning($"Could not follow the speakers ({error.GetType().Name}: {error.Message})");
+                    _error = error.Message;
+                }
+                _timer.Change(1000, Timeout.Infinite);
+            }
+        }
+
+        public void Dispose()
+        {
+            lock (_gate)
+            {
+                _disposed = true;
+                _ready = false;
+                _timer.Dispose();
+                _stream?.Dispose();
             }
         }
     }

@@ -30,7 +30,7 @@ public interface IMicrophoneStream : IDisposable
     /// <summary>The device actually listening.</summary>
     MicrophoneDevice Device { get; }
 
-    /// <summary>The system removes the sound of the speakers from this stream.</summary>
+    /// <summary>The system says that it removes the sound of the speakers from this stream. Some devices report this and remove nothing.</summary>
     bool CancelsEcho { get; }
 }
 
