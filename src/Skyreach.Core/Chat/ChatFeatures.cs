@@ -57,6 +57,15 @@ public interface IEarlySpeechChat
     event Action<string, bool>? SpeechLineReady;
 }
 
+/// <summary>Tells what the agent says before its answer, so that it stays on the screen until the answer is there.</summary>
+public interface IInterimReplyChat
+{
+    /// <summary>True while <see cref="ILocalChatBackend.ResponseChanged"/> shows an early message and not the answer. Read it in that event.</summary>
+    bool ShowsEarlyMessage { get; }
+    /// <summary>A complete early message or spoken phrase.</summary>
+    event Action<ChatMessage>? InterimReply;
+}
+
 /// <summary>Its replies can be read with Codex Read Aloud, which finds them in Codex's own chat.</summary>
 public interface ICodexVoiceChat
 {

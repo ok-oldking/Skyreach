@@ -12,7 +12,7 @@ namespace Skyreach.Core.Chat;
 /// Messages go into the chat's queue, so an app that has the chat open runs them and
 /// shows them live. When no app picks a message up, Skyreach runs it in its own app server.
 /// </summary>
-public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat, ISteeringChat, IRecoveringChat, IAudioChat, IEarlySpeechChat,
+public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat, ISteeringChat, IRecoveringChat, IAudioChat, IEarlySpeechChat, IInterimReplyChat,
     ICodexVoiceChat, IToolChat, IProactiveChat, IReviewingChat, ICompactingChat, IAgentRelay
 {
     public const string Id = "codex-app";
@@ -71,6 +71,8 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
     public event Action? AnswerRestarted;
     /// <summary>False when <see cref="LocalVoiceUpdated"/> already includes the messages from before the answer.</summary>
     public bool SeparatesEarlyMessages => _presentation != null;
+    public bool ShowsEarlyMessage => _presentation?.IsPreview == true;
+    public event Action<ChatMessage>? InterimReply;
     public event Action<string, string>? VoicePromptUpdated;
     public bool EnablePresentation { get; init; }
     public event Action<string>? Notice;
@@ -1666,7 +1668,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
                 {
                     _ignoredSpeech = true;
                     UtteranceIgnored?.Invoke();
-                }, _scope);
+                }, _scope, message => InterimReply?.Invoke(message));
         }
         else _reply = new CodexReply(LocalVoiceUpdated);
     }
@@ -1871,7 +1873,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
                         {
                             replies.Remove(done.Str("id"));
                             order.Remove(done.Str("id"));
-                            _presentation.Preview(done.Str("text"));
+                            _presentation.Preview(done.Str("text"), complete: true);
                             break;
                         }
                         if (!replies.ContainsKey(done.Str("id"))) order.Add(done.Str("id"));
@@ -1979,7 +1981,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
             else if (CodexThreads.ReplyParts(messages, includeProgress: true).LastOrDefault() is { } latest && latest != said) SpeakEarly(said = latest);
             if (_presentation != null && CodexThreads.ReplyParts(messages, includeProgress: true).LastOrDefault() is { } early
                 && reply.Length == 0 && early != preview)
-                _presentation.Preview(preview = early);
+                _presentation.Preview(preview = early, complete: true);
             if (!CodexThreads.IsRunning(turn))
             {
                 var answer = CodexThreads.ReplyParts(messages, includeProgress: false).LastOrDefault();

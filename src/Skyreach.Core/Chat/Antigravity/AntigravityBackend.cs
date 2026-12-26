@@ -10,7 +10,7 @@ namespace Skyreach.Core.Chat.Antigravity;
 /// Skyreach's main chat with Antigravity's command line program (agy). One "agy acp" process stays ready for the open chat, because it needs
 /// seconds to start. It works without approvals, and gets Skyreach's tools. Skyreach only uses chats in its own folder.
 /// </summary>
-public sealed class AntigravityBackend : ILocalChatBackend, IModelChoiceChat, ISteeringChat, IRecoveringChat, IAudioChat, IEarlySpeechChat, IToolChat,
+public sealed class AntigravityBackend : ILocalChatBackend, IModelChoiceChat, ISteeringChat, IRecoveringChat, IAudioChat, IEarlySpeechChat, IInterimReplyChat, IToolChat,
     IProactiveChat, IReviewingChat, ICompactingChat, IAntigravityListener
 {
     public const string Id = "antigravity";
@@ -690,6 +690,8 @@ public sealed class AntigravityBackend : ILocalChatBackend, IModelChoiceChat, IS
 
     public event Action<string, bool>? SpeechLineReady;
     public bool SeparatesEarlyMessages => _presentation != null;
+    public bool ShowsEarlyMessage => _presentation?.IsPreview == true;
+    public event Action<ChatMessage>? InterimReply;
     public event Action? AnswerRestarted;
 
     private async Task SendAsync(ChatRequest request, Turn turn)
@@ -933,7 +935,7 @@ public sealed class AntigravityBackend : ILocalChatBackend, IModelChoiceChat, IS
         _presentation = new CodexPresentation(Display, LocalVoiceUpdated, value => Progress?.Invoke(value), value => Notice?.Invoke(value),
             request.OggOpus == null ? null : transcript => VoicePromptUpdated?.Invoke(request.SessionId, ChatRequest.VoicePrompt(typed, transcript)),
             line => { _canSpeakEarly = false; SpeechLineReady?.Invoke(line, true); },
-            (tool, value) => ProactiveRequested?.Invoke(tool, value), () => UtteranceIgnored?.Invoke(), _scope);
+            (tool, value) => ProactiveRequested?.Invoke(tool, value), () => UtteranceIgnored?.Invoke(), _scope, message => InterimReply?.Invoke(message));
     }
 
     /// <summary>
@@ -1013,7 +1015,7 @@ public sealed class AntigravityBackend : ILocalChatBackend, IModelChoiceChat, IS
         if (_canSpeakEarly && _presentation?.HasPresented != true && !_scope.KeepsEarlyTextSilent && CodexReply.ForSpeech(markdown) is { Length: > 0 } speech) SpeechLineReady?.Invoke(speech, false);
         if (_presentation != null)
         {
-            _presentation.Preview(markdown);
+            _presentation.Preview(markdown, complete: true);
             return;
         }
         Publish(markdown, streaming: true);

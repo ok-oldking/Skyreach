@@ -103,8 +103,8 @@ internal sealed class CodexReply(Action<string, bool>? voice)
         {
             if (link.IsImage && link.FirstChild == null) link.AppendChild(new LiteralInline(link.Url ?? ""));
             link.IsImage = false;
-            if (!Uri.TryCreate(link.Url, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
-                link.Url = "";
+            if (LinkTarget.Address(link.Url) is not { } address) link.Url = "";
+            else if (LinkTarget.LocalPath(link.Url) != null) link.Url = address;
         }
         return document;
     }

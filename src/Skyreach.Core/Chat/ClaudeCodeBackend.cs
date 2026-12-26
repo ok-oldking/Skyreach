@@ -10,7 +10,7 @@ namespace Skyreach.Core.Chat;
 /// Skyreach's main chat with the Claude Code command line. Each message runs in a process of its own, which continues the saved chat, works
 /// without approvals, and gets Skyreach's tools. It only uses chats in Skyreach's own folder.
 /// </summary>
-public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelChoiceChat, ISteeringChat, IRecoveringChat, IEarlySpeechChat, IToolChat,
+public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelChoiceChat, ISteeringChat, IRecoveringChat, IEarlySpeechChat, IInterimReplyChat, IToolChat,
     IProactiveChat, IReviewingChat, ICompactingChat, IClaudeListener
 {
     public const string Id = "claude-code";
@@ -517,6 +517,8 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelChoiceChat, ISt
 
     public event Action<string, bool>? SpeechLineReady;
     public bool SeparatesEarlyMessages => _presentation != null;
+    public bool ShowsEarlyMessage => _presentation?.IsPreview == true;
+    public event Action<ChatMessage>? InterimReply;
     public event Action? AnswerRestarted;
 
     private async Task SendAsync(ChatRequest request, Turn turn)
@@ -666,7 +668,7 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelChoiceChat, ISt
         (tools.CanIgnore, tools.IsReport) = (request.FreeMic, request.Report);
         _presentation = new CodexPresentation(Display, LocalVoiceUpdated, value => Progress?.Invoke(value), value => Notice?.Invoke(value), null,
             line => { _canSpeakEarly = false; SpeechLineReady?.Invoke(line, true); },
-            (tool, value) => ProactiveRequested?.Invoke(tool, value), () => UtteranceIgnored?.Invoke(), _scope);
+            (tool, value) => ProactiveRequested?.Invoke(tool, value), () => UtteranceIgnored?.Invoke(), _scope, message => InterimReply?.Invoke(message));
     }
 
     /// <summary>
@@ -734,7 +736,7 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelChoiceChat, ISt
         if (_canSpeakEarly && !_scope.KeepsEarlyTextSilent && CodexReply.ForSpeech(markdown) is { Length: > 0 } speech) SpeechLineReady?.Invoke(speech, false);
         if (_presentation != null)
         {
-            _presentation.Preview(markdown);
+            _presentation.Preview(markdown, complete: true);
             return;
         }
         Publish(markdown, streaming: true);

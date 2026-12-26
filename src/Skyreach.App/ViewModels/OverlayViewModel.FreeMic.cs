@@ -415,6 +415,7 @@ public sealed partial class OverlayViewModel
             PromptTask = before.Task;
             ReplyText = before.Text;
             ReplyHtml = before.Html;
+            RestoreInterim(before.Interim);
             OnPropertyChanged(nameof(ShowPromptBubble));
             if (FreeMicOn) OnUtteranceRejected(0, "not for Skyreach or unclear");
             return;
@@ -432,6 +433,7 @@ public sealed partial class OverlayViewModel
         ReturnAttachments(PromptAttachments);
         LocalCaption = null;
         Prompt = ReplyText = ReplyHtml = SpokenText = "";
+        NoteReply(early: false);
         PromptIsReport = false;
         PromptAttachments = [];
         PromptTask = null;

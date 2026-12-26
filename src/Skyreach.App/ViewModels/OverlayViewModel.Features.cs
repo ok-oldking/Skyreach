@@ -60,6 +60,7 @@ public sealed partial class OverlayViewModel
                 var separate = speech.SeparatesEarlyMessages;
                 Post(() => OnSpeechLine(line, answer, separate));
             };
+        if (chat is IInterimReplyChat interim) interim.InterimReply += message => Post(() => OnInterimReply(message));
         if (chat is ISteeringChat steering) steering.AnswerRestarted += () => Post(NextReply);
         if (chat is ICodexVoiceChat voice)
             voice.NativeReplyReady += reply => Post(() =>

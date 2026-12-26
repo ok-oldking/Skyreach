@@ -38,9 +38,13 @@
     <SolidColorBrush x:Key="MenuFlyoutSubItemChevronForegroundPointerOver" Color="#F2F5FF" />
     <SolidColorBrush x:Key="MenuFlyoutSubItemChevronForegroundSubMenuOpened" Color="#4CC9F0" />
     <CornerRadius x:Key="OverlayCornerRadius">12</CornerRadius>
+    <!-- What the agent says before its answer, a little fainter because the answer takes its place. -->
+    <DataTemplate x:Key="InterimReply" x:DataType="chat:ChatMessage">
+      <c:ReplyView Classes="interim" Html="{Binding Html}" Text="{Binding Text}" Opacity="0.8" />
+    </DataTemplate>
     <!-- A task, in the active ones and in the finished ones. -->
     <DataTemplate x:Key="TaskEntry" x:DataType="vm:TaskItem">
-      <Border Classes="task" Classes.running="{Binding IsRunning}" Classes.ended="{Binding IsEnded}" Classes.needsUser="{Binding NeedsUser}" Classes.pendingDispatch="{Binding IsPendingDispatch}">
+      <Border Classes="task" Classes.draft="{Binding IsDraft}" Classes.running="{Binding IsRunning}" Classes.ended="{Binding IsEnded}" Classes.needsUser="{Binding NeedsUser}" Classes.pendingDispatch="{Binding IsPendingDispatch}">
         <Grid ColumnSpacing="8" RowDefinitions="Auto,Auto,Auto">
           <Grid.ColumnDefinitions>
             <ColumnDefinition Width="Auto" />
@@ -99,7 +103,7 @@
                         <Grid ColumnDefinitions="*,6,120,6,Auto">
                           <ComboBox HorizontalAlignment="Stretch" ItemsSource="{Binding Models}" SelectedItem="{Binding Model}" AutomationProperties.Name="{Binding ModelLabel}" />
                           <ComboBox Grid.Column="2" HorizontalAlignment="Stretch" ItemsSource="{Binding Efforts}" SelectedItem="{Binding Effort}" IsEnabled="{Binding HasEfforts}" AutomationProperties.Name="{Binding EffortLabel}" />
-                          <Button Grid.Column="4" Content="{l:Tr 'Refresh'}" IsEnabled="{Binding !Busy}" Command="{Binding RefreshCommand}" />
+                          <Button Grid.Column="4" Classes="refreshModels" Content="{l:Tr 'Refresh'}" IsEnabled="{Binding !Busy}" Command="{Binding RefreshCommand}" />
                         </Grid>
                         <TextBlock Text="{Binding Status}" IsVisible="{Binding !!Status.Length}" TextWrapping="Wrap" FontSize="12" />
                       </StackPanel>
@@ -355,7 +359,7 @@
       <Setter Property="Margin" Value="0,2,8,2" />
     </Style>
     <!-- What runs stands out, and what is over steps back. -->
-    <Style Selector="Border.task.running, Border.task.pendingDispatch">
+    <Style Selector="Border.task.running">
       <Setter Property="Background" Value="#1F4CC9F0" />
     </Style>
     <Style Selector="Border.task.ended">
@@ -427,6 +431,15 @@
     </Style>
     <Style Selector="Border.task.needsUser">
       <Setter Property="Background" Value="#1FF0A04B" />
+    </Style>
+    <!-- What was not sent yet has the blue of the chat. The dot and the words tell what it waits for. -->
+    <Style Selector="Border.task.draft, Border.task.pendingDispatch">
+      <Setter Property="Background" Value="{StaticResource SurfaceHoverBrush}" />
+    </Style>
+    <Style Selector="Border.task ComboBox, Border.task Button.refreshModels">
+      <Setter Property="Background" Value="{StaticResource SurfaceHoverBrush}" />
+      <Setter Property="BorderBrush" Value="{StaticResource PanelBorderBrush}" />
+      <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
     </Style>
     <Style Selector="Button.chip.sendDraft">
       <Setter Property="Background" Value="#334CC9F0" />
@@ -820,10 +833,20 @@
                       </DataTemplate>
                     </ItemsControl.ItemTemplate>
                   </ItemsControl>
+                  <ItemsControl ItemsSource="{Binding EarlierInterimReplies}" IsVisible="{Binding !!EarlierInterimReplies.Count}" ItemTemplate="{StaticResource InterimReply}">
+                    <ItemsControl.ItemsPanel>
+                      <ItemsPanelTemplate><StackPanel Spacing="8" /></ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                  </ItemsControl>
                   <c:SentMessage IsVisible="{Binding ShowPromptBubble}" Text="{Binding DisplayPrompt}" Attachments="{Binding PromptAttachments}" Margin="0,0,0,2" />
                   <c:TaskReportCard IsVisible="{Binding ShowPromptReport}" Heading="{Binding Prompt}" Task="{Binding PromptTask}" Margin="0,0,6,2"
                                     Command="{Binding ShowReportCommand}" Agents="{Binding UsageAgents}" Facts="{Binding ReportFacts}" UsageCommand="{Binding LookAtUsageCommand}" />
-                  <c:ReplyView x:Name="Reply" Html="{Binding ReplyHtml}" Text="{Binding ReplyText}" />
+                  <ItemsControl ItemsSource="{Binding InterimReplies}" IsVisible="{Binding !!InterimReplies.Count}" ItemTemplate="{StaticResource InterimReply}">
+                    <ItemsControl.ItemsPanel>
+                      <ItemsPanelTemplate><StackPanel Spacing="8" /></ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                  </ItemsControl>
+                  <c:ReplyView x:Name="Reply" IsVisible="{Binding ShowReply}" Html="{Binding ReplyHtml}" Text="{Binding ReplyText}" />
                   <ItemsControl ItemsSource="{Binding Links}">
                     <ItemsControl.ItemsPanel>
                       <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
