@@ -46,6 +46,8 @@ public static class ScheduleTools
         [Run] = ("Run a scheduled task once now, whatever its times are, or answer for the user what happens to a late run that waits for them.", new
         {
             id = new { type = "string", description = "The schedule, from list_schedules." },
+            model = new { type = "string", description = "Optional send_task model for this run alone, outside the main chat." },
+            effort = new { type = "string", description = "Optional send_task thinking level for this run alone, outside the main chat." },
             action = new { type = "string", @enum = new[] { "run", "skip" }, description = "run: once now, or the late run. skip: drop the late run that waits. The next one comes as planned." }
         }, ["id", "action"])
     };

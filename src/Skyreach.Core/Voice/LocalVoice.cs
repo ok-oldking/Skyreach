@@ -1,4 +1,5 @@
-﻿using System.Threading.Channels;
+﻿using System.Diagnostics;
+using System.Threading.Channels;
 using Skyreach.Core.Diagnostics;
 using Skyreach.Core.Platform;
 
@@ -11,6 +12,10 @@ public interface ISpeechSynthesizer
     (bool Ok, string Message) Status();
     Task EnsureStartedAsync(CancellationToken ct);
     IAsyncEnumerable<float[]> SynthesizeAsync(string text, CancellationToken ct);
+    /// <summary>It can measure when each word was said, which <see cref="AlignAsync"/> does.</summary>
+    bool Aligns => false;
+    /// <summary>When each word of a text is heard in its audio.</summary>
+    Task<IReadOnlyList<SpokenWord>> AlignAsync(string text, float[] audio, CancellationToken ct) => throw new NotSupportedException();
 }
 
 public interface ISystemVoice : ISpeechSynthesizer
@@ -50,6 +55,8 @@ public sealed class LocalVoice : IDisposable
 
     public event Action<string>? Started;                 // status message
     public event Action<string, double>? Progress;         // full text, fraction
+    /// <summary>The most that <see cref="Progress"/> tells before the end. It is close enough to 1 that the last characters of a long reply are not shown early.</summary>
+    public const double AlmostRead = 0.9999;
     public event Action<bool, string>? Completed;         // success, message
 
     public LocalVoice(ISpeechSynthesizer? server, IAudioOutput output)
@@ -452,7 +459,7 @@ public sealed class LocalVoice : IDisposable
             {
                 if (ct.IsCancellationRequested) return;
                 _owner.Hear(this, text, (int)Math.Round(fraction * text.Length));
-                _owner.Progress?.Invoke(text, Math.Min(fraction, 0.99));
+                _owner.Progress?.Invoke(text, Math.Min(fraction, AlmostRead));
             }
 
             string? error;
@@ -491,11 +498,14 @@ public sealed class LocalVoice : IDisposable
                 }
             }
 
-            // Seconds of audio written and characters they cover, to report progress by playback.
-            var marks = new List<(double Seconds, int Characters)> { (0, 0) };
+            // The sentences so far, to report progress by playback. Also the lock for what is in it.
+            var timings = new List<SentenceTiming>();
             double writtenSeconds = 0;
             var sentenceEnd = 0;
-            var charactersPerSecond = 0.0;
+            var pace = new SentenceTiming.Voice();
+            var aligning = Task.CompletedTask;
+            var aligns = _server?.Aligns == true;
+            using var alignmentStop = CancellationTokenSource.CreateLinkedTokenSource(ct);
             using var progressStop = new CancellationTokenSource();
             Task? progressLoop = null;
             (bool Success, string Message) result = (false, "Playback stopped");
@@ -507,15 +517,13 @@ public sealed class LocalVoice : IDisposable
                 await foreach (var sentence in reader.ReadAllAsync(ct))
                 {
                     ct.ThrowIfCancellationRequested();
-                    lock (marks)
-                    {
-                        // Whitespace between sentences is not part of them.
-                        var from = _fullText.IndexOf(sentence, Math.Min(sentenceEnd, _fullText.Length), StringComparison.Ordinal);
-                        sentenceEnd = (from < 0 ? sentenceEnd : from) + sentence.Length;
-                        // Local voices do not report words, so estimate them within each sentence.
-                        charactersPerSecond = marks[^1].Seconds > 0 ? marks[^1].Characters / marks[^1].Seconds
-                            : sentence.Any(c => c >= 0x2E80) ? 4.5 : 14;
-                    }
+                    // Whitespace between sentences is not part of them.
+                    var from = _fullText.IndexOf(sentence, Math.Min(sentenceEnd, _fullText.Length), StringComparison.Ordinal);
+                    if (from < 0) from = sentenceEnd;
+                    sentenceEnd = from + sentence.Length;
+                    SentenceTiming? timing = null;
+                    var audio = aligns ? new List<float>() : null;
+                    var asked = Stopwatch.GetTimestamp();
                     await foreach (var chunk in _server.SynthesizeAsync(sentence, ct))
                     {
                         ct.ThrowIfCancellationRequested();
@@ -528,6 +536,7 @@ public sealed class LocalVoice : IDisposable
                             var playing = stream;
                             abort = ct.Register(AbortPlayback);
                             ct.ThrowIfCancellationRequested();
+                            Log.Info($"First audio after {Stopwatch.GetElapsedTime(asked).TotalMilliseconds:F0} ms");
                             _owner.Started?.Invoke($"Playing with {_server.Device}…");
                             progressLoop = Task.Run(async () =>
                             {
@@ -536,9 +545,9 @@ public sealed class LocalVoice : IDisposable
                                 while (await timer.WaitForNextTickAsync(progressStop.Token))
                                 {
                                     if (ct.IsCancellationRequested) break;
-                                    lock (marks) characters = Math.Max(characters, Heard(playing.PlayedSeconds));
+                                    lock (timings) characters = Math.Max(characters, Heard(playing.PlayedSeconds));
                                     _owner.Hear(this, _fullText, characters);
-                                    _owner.Progress?.Invoke(_fullText, Math.Min(characters / (double)Math.Max(1, _fullText.Length), 0.99));
+                                    _owner.Progress?.Invoke(_fullText, Math.Min(characters / (double)Math.Max(1, _fullText.Length), AlmostRead));
                                 }
                             }, CancellationToken.None);
                         }
@@ -547,10 +556,18 @@ public sealed class LocalVoice : IDisposable
                             ct.ThrowIfCancellationRequested();
                             stream.Write(chunk);
                         }
+                        lock (timings)
+                        {
+                            if (timing is null) timings.Add(timing = new SentenceTiming(sentence, from, writtenSeconds, stream.SampleRate, pace));
+                            timing.Add(chunk);
+                        }
                         writtenSeconds += chunk.Length / (double)stream.SampleRate;
+                        audio?.AddRange(chunk);
                     }
                     _spokenCharacters += sentence.Length;
-                    lock (marks) marks.Add((writtenSeconds, sentenceEnd));
+                    if (timing is null) continue;
+                    lock (timings) timing.Complete();
+                    if (audio != null) aligning = AlignAsync(aligning, timing, sentence, audio.ToArray());
                 }
                 ct.ThrowIfCancellationRequested();
                 if (stream is not null) await stream.DrainAsync(ct);
@@ -574,6 +591,8 @@ public sealed class LocalVoice : IDisposable
                 // arrives after Completed and marks the reply as still being read.
                 abort.Dispose();
                 progressStop.Cancel();
+                alignmentStop.Cancel();
+                await aligning;
                 if (progressLoop is not null)
                 {
                     try { await progressLoop; }
@@ -586,17 +605,33 @@ public sealed class LocalVoice : IDisposable
                 if (stream != null) _owner.Hear(this, _fullText, _fullText.Length);
                 _owner.Progress?.Invoke(_fullText, 1);
             }
-            Log.Info($"{result.Message} characters={_spokenCharacters}");
+            Log.Info($"{result.Message} characters={_spokenCharacters} sentences={timings.Count} measured={timings.Count(t => t.IsMeasured)}");
             Finish(result.Success, result.Message);
 
             int Heard(double played)
             {
-                var next = marks.FindIndex(m => m.Seconds > played);
-                if (next < 0) // This sentence is still being synthesized, so its length is unknown.
-                    // An estimate must not claim its end.
-                    return Math.Min(Math.Max(marks[^1].Characters, sentenceEnd - 1), marks[^1].Characters + (int)((played - marks[^1].Seconds) * charactersPerSecond));
-                var (start, end) = (marks[Math.Max(0, next - 1)], marks[next]);
-                return start.Characters + (int)((end.Characters - start.Characters) * (played - start.Seconds) / (end.Seconds - start.Seconds));
+                var sentence = timings.FindLast(t => t.Start < played);
+                return sentence is null ? 0 : sentence.From + sentence.CharactersAt(played - sentence.Start);
+            }
+
+            // Next to the synthesis, which must not wait for it. Until it is done, or when it fails, the estimate counts.
+            async Task AlignAsync(Task before, SentenceTiming timing, string sentence, float[] samples)
+            {
+                await before;
+                if (!aligns) return;
+                try
+                {
+                    var words = await _server!.AlignAsync(sentence, samples, alignmentStop.Token);
+                    bool fits;
+                    lock (timings) fits = timing.Use(words);
+                    if (!fits) Log.Warning($"The measured times do not fit the sentence words={words.Count} characters={sentence.Length}");
+                }
+                catch (OperationCanceledException) when (alignmentStop.IsCancellationRequested) { }
+                catch (Exception error) when (error is InvalidOperationException or TimeoutException or IOException or HttpRequestException or InvalidDataException)
+                {
+                    aligns = false;
+                    Log.Warning($"The times of the words are estimated, because measuring them failed: {error.Message}");
+                }
             }
         }
 

@@ -169,7 +169,7 @@ public class SettingsTests : IDisposable
         var store = new SettingsStore(path);
         Assert.Equal(("audiocpp", "", "", ""), (store.Settings.PlayingBackend, store.Settings.AudiocppModel, store.Settings.AudiocppGpu, store.Settings.AudiocppSpeaker));
         // These two mean the same as before.
-        Assert.Equal(("C:/me.wav", 5L), (store.Settings.AudiocppRefAudioPath, store.Settings.AudiocppSeed));
+        Assert.Equal(("C:/me.wav", 5L), (store.Settings.VoiceSamplePath, store.Settings.AudiocppSeed));
         store.SaveNow();
         Assert.DoesNotContain("audiocpp_installation", File.ReadAllText(path));
         Assert.DoesNotContain("audiocpp_gpu_index", File.ReadAllText(path));

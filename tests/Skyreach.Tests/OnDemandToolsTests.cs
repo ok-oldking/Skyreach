@@ -13,7 +13,7 @@ public class OnDemandToolsTests
     };
     /// <summary>PC control and nothing else, for a chat without automatic screenshots.</summary>
     internal static readonly IReadOnlyList<OnDemandTools.Group> Pc = OnDemandTools.Of(true, true, false, false, false);
-    private static readonly IReadOnlyList<OnDemandTools.Group> All = OnDemandTools.Of(true, true, true, true, true);
+    private static readonly IReadOnlyList<OnDemandTools.Group> All = OnDemandTools.Of(true, true, true, true, true, true);
 
     private static JsonElement Json(object value) => JsonSerializer.SerializeToElement(value);
     private static ToolResult? Check(string tool, object args, IReadOnlyList<OnDemandTools.Group>? groups = null) => OnDemandTools.Check(groups ?? All, tool, Json(args));
@@ -24,15 +24,15 @@ public class OnDemandToolsTests
     {
         string[] later =
         [
-            "app_action", "app_status", "capture_window", "change_settings", "control_window", "create_project", "delete_schedule", "inspect_window", "list_schedules", "list_settings", "list_windows",
-            "open_app", "proactive_status", "read_project", "remember", "remember_project", "run_schedule", "save_schedule", "screenshot", "start_proactive", "stop_proactive"
+            "app_action", "app_status", "capture_window", "change_settings", "control_window", "create_project", "delete_schedule", "inspect_window", "integrate_task", "list_schedules", "list_settings", "list_windows",
+            "obs_scale_filter", "open_app", "proactive_status", "read_history", "read_project", "remember", "remember_project", "run_schedule", "save_schedule", "screenshot", "search_history", "start_proactive", "stop_proactive"
         ];
         Assert.Equal(later, All.SelectMany(g => g.Tools.Keys).Order(StringComparer.Ordinal));
         string[] now =
         [
             "display_message", "find_chats", "get_snapshot", "ignore_utterance", "list_snapshots", "notify", "read_chat", "send_task", "set_progress", "show_transcript", "speak", "steer_task", "stop_task", "task_status"
         ];
-        var every = CodexPresentation.Tools.Keys.Concat(DesktopTools.All.Keys).Concat(AgentTools.All.Keys).Concat(SnapshotTools.All.Keys).Concat(AppTools.All.Keys);
+        var every = CodexPresentation.Tools.Keys.Concat(DesktopTools.All.Keys).Concat(AgentTools.All.Keys).Concat(SnapshotTools.All.Keys).Concat(AppTools.All.Keys).Concat(HistoryTools.All.Keys);
         Assert.Equal(now, every.Where(t => !OnDemandTools.Has(t)).Order(StringComparer.Ordinal));
         // The short index names every one of them, because other texts of Skyreach do too.
         var index = OnDemandTools.Instructions(All);
@@ -75,7 +75,7 @@ public class OnDemandToolsTests
                 }
             }
         }
-        Assert.Contains("settings, notes, schedules, projects, pc, watching", Check("more_tools", new { group = "nope" })!.Text);
+        Assert.Contains("settings, notes, history, schedules, projects, pc, watching", Check("more_tools", new { group = "nope" })!.Text);
         Assert.Null(Check("speak", new { text = "Hello" }));
         Assert.Contains("call it directly", Check("use_tool", new { tool = "speak", arguments = new { text = "Hello" }, guide = "x" })!.Text);
     }

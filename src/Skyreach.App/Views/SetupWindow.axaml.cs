@@ -19,6 +19,8 @@ public partial class SetupWindow : Window
             if (e.PropertyName == nameof(vm.Step)) Pages.Offset = default;
         };
         Closed += (_, _) => vm.Detach();
+        // The user may come back from the settings of Windows.
+        Activated += (_, _) => vm.VoiceClarity.Refresh();
         Opened += (_, _) =>
         {
             // A small screen shows less of a page at once, but always the buttons below it.

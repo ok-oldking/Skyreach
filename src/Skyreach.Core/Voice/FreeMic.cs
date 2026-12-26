@@ -73,6 +73,7 @@ public sealed class SpeechTurns
     private int _silence;
     private bool _possible;
     private bool _confirmed;
+    private int _lead;
 
     /// <summary>An utterance has started and not ended yet.</summary>
     public bool Active => _possible;
@@ -98,6 +99,7 @@ public sealed class SpeechTurns
             if (_speech >= PossibleFrames)
             {
                 _possible = true;
+                _lead = _frames.Count - _speech;
                 return (SpeechStage.Possible, null);
             }
             if (_frames.Count > LeadFrames + _speech) _frames.RemoveAt(0);
@@ -115,8 +117,20 @@ public sealed class SpeechTurns
         return default;
     }
 
+    /// <summary>The last utterance that ended, from its first to its last speech, and the samples of silence after it.</summary>
+    public (float[] Audio, int Silence) Last { get; private set; } = ([], 0);
+
+    /// <summary>The utterance so far, from its first to its last speech, at most the last ten seconds.</summary>
+    public (float[] Audio, int Silence) Spoken()
+    {
+        var until = _frames.Count - _silence;
+        var from = Math.Min(until, Math.Max(_lead, until - SpeakerEcho.Longest / FrameSize));
+        return (_frames[from..until].SelectMany(frame => frame).ToArray(), _silence * FrameSize);
+    }
+
     private float[] Take()
     {
+        Last = Spoken();
         var audio = new float[_frames.Count * FrameSize];
         for (var i = 0; i < _frames.Count; i++) _frames[i].CopyTo(audio, i * FrameSize);
         Reset();
@@ -181,6 +195,10 @@ public sealed class FreeMic : IDisposable
     /// <summary>Speaker sound reaches the microphone a little late and fades out slowly.</summary>
     private static readonly TimeSpan EchoTail = TimeSpan.FromMilliseconds(500);
 
+    /// <summary>This much speech that only came from the speakers shows that their sound is not removed.</summary>
+    private const int EchoProof = 16_000 * 3 / 2;
+    private const int EchoCheckEvery = 16_000 / 2;
+
     private readonly IMicrophone _microphone;
     private readonly IAudioOutput _output;
     private readonly Func<string, float[], string> _transcribe;
@@ -229,6 +247,9 @@ public sealed class FreeMic : IDisposable
     /// <summary>How loud the microphone is right now, in dB, or NaN while it is not listening.</summary>
     public double Level { get => Volatile.Read(ref _level); private set => Volatile.Write(ref _level, value); }
     private double _level = double.NaN;
+
+    /// <summary>Free mic has the microphone, or waits for it. <see cref="Level"/> is not known all this time.</summary>
+    public bool IsRunning { get { lock (_gate) return _run != null; } }
 
     public void Start(FreeMicOptions options)
     {
@@ -318,7 +339,12 @@ public sealed class FreeMic : IDisposable
                 {
                     // Half a minute at the usual 50 ms per block. A stalled detector must not use more and more memory.
                     var blocks = Channel.CreateBounded<float[]>(new BoundedChannelOptions(600) { SingleReader = true });
-                    void Samples(float[] block) { if (!blocks.Writer.TryWrite(block)) blocks.Writer.TryComplete(new IOException("The microphone audio could not be processed in time")); }
+                    var echo = new SpeakerEcho();
+                    void Samples(float[] block)
+                    {
+                        echo.Heard(block.Length);
+                        if (!blocks.Writer.TryWrite(block)) blocks.Writer.TryComplete(new IOException("The microphone audio could not be processed in time"));
+                    }
                     void Lost(bool gone) => blocks.Writer.TryComplete(gone ? new MicrophoneDisconnectedException() : new IOException(MicrophoneDisconnectedException.Text));
                     using var stream = again == null ? _microphone.Listen(options.Device, Samples, Lost) : _microphone.Listen(again, Samples, Lost);
                     if (cancel.IsCancellationRequested) return;
@@ -329,9 +355,10 @@ public sealed class FreeMic : IDisposable
                     lock (_gate)
                         if (!cancel.IsCancellationRequested) (_known, _missing) = ((options.Device, now), false);
                     var gated = !stream.CancelsEcho && !options.Headphones;
-                    Log.Info($"Free mic listening device={now.Name} cancels_echo={stream.CancelsEcho} waits_for_speakers={gated} returned={again != null}");
+                    using var monitor = gated || options.Headphones ? null : _output.Monitor(played => echo.Played(played));
+                    Log.Info($"Free mic listening device={now.Name} cancels_echo={stream.CancelsEcho} waits_for_speakers={gated} checks_echo={monitor != null} returned={again != null} voice_clarity={_microphone.VoiceClarity(now.Name).Status}");
                     Raise(() => Listening?.Invoke(now.Name));
-                    await ListenAsync(blocks.Reader, finished.Writer, detector, gated, Raise, cancel);
+                    await ListenAsync(blocks.Reader, finished.Writer, detector, options.Headphones ? null : echo, monitor, Raise, cancel);
                 }
                 finally { _open.Release(); }
             }
@@ -362,7 +389,7 @@ public sealed class FreeMic : IDisposable
     }
 
     private async Task ListenAsync(ChannelReader<float[]> blocks, ChannelWriter<(int, float[], bool)> finished, ISpeechDetector detector,
-        bool gated, Action<Action> raise, CancellationToken cancel)
+        SpeakerEcho? echo, IOutputMonitor? monitor, Action<Action> raise, CancellationToken cancel)
     {
         var turns = new SpeechTurns();
         var gate = new LevelGate();
@@ -371,14 +398,29 @@ public sealed class FreeMic : IDisposable
         var lastSound = 0L;
         var frame = new float[SpeechTurns.FrameSize];
         var filled = 0;
+        var position = 0L;
+        var nextCheck = 0L;
+        // Windows can say that it removes the sound of the speakers without doing it.
+        var leaks = false;
+        var echoes = 0;
+        bool IsEcho((float[] Audio, int Silence) speech, long end) => echo != null && monitor != null && echo.Explains(speech.Audio, end - speech.Silence);
+        void Leaks()
+        {
+            leaks = true;
+            Log.Warning("Free mic hears the speakers although Windows reports echo cancellation, so it waits while they play");
+        }
         try
         {
             await foreach (var block in blocks.ReadAllAsync(cancel))
             {
-                if (gated)
+                var start = position;
+                position += block.Length;
+                // Without headphones the sound of the speakers has to be removed, and this must be checked.
+                var blind = echo != null && (leaks || monitor is not { Ready: true });
+                if (blind || paused)
                 {
                     if (_output.IsAudible) lastSound = Stopwatch.GetTimestamp();
-                    var wait = lastSound != 0 && Stopwatch.GetElapsedTime(lastSound) < EchoTail;
+                    var wait = blind && lastSound != 0 && Stopwatch.GetElapsedTime(lastSound) < EchoTail;
                     if (wait != paused)
                     {
                         paused = wait;
@@ -404,6 +446,28 @@ public sealed class FreeMic : IDisposable
                     var (stage, audio) = turns.Add(frame, speech);
                     frame = new float[SpeechTurns.FrameSize];
                     filled = 0;
+                    var now = start + offset;
+                    if (stage is SpeechStage.Ended or SpeechStage.TooLong && IsEcho(turns.Last, now))
+                    {
+                        Log.Info($"Free mic utterance {id} seconds={audio!.Length / 16_000.0:F1} ignored: speaker audio");
+                        raise(() => Rejected?.Invoke(id, "speaker audio"));
+                        // Once can be the moment that echo cancellation needs to adapt.
+                        if (++echoes < 2) continue;
+                        Leaks();
+                        break;
+                    }
+                    if (stage == SpeechStage.Possible) nextCheck = now + EchoProof;
+                    else if (turns.Active && now >= nextCheck)
+                    {
+                        nextCheck = now + EchoCheckEvery;
+                        if (turns.Spoken() is var spoken && spoken.Audio.Length >= EchoProof && IsEcho(spoken, now))
+                        {
+                            Leaks();
+                            raise(() => Rejected?.Invoke(id, "speaker audio"));
+                            turns.Reset();
+                            break;
+                        }
+                    }
                     switch (stage)
                     {
                         case SpeechStage.Possible:

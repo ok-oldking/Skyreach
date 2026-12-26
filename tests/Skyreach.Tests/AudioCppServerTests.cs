@@ -162,6 +162,23 @@ public sealed class AudioCppServerTests : IDisposable
     }
 
     [SkippableFact]
+    public async Task TheAlignerIsLoadedNextToTheVoiceOnlyWhenItIsThere()
+    {
+        var settings = Install("voice.gguf");
+        using var speech = new AudioCppSpeechServer();
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(40));
+        foreach (var measures in new[] { false, true })
+        {
+            speech.Configure(settings with { Measures = measures });
+            await speech.EnsureStartedAsync(limit.Token);
+            Assert.Equal(measures, speech.Aligns);
+            var config = File.ReadAllText(Path.Combine(_folder.FullName, "config.txt"));
+            Assert.Equal(measures, config.Contains("\"task\": \"align\"") && config.Contains(AudioCppCatalog.Aligner.Files[0].Name));
+            Assert.Contains($"\"max_loaded_models\": {(measures ? 2 : 1)}", config);
+        }
+    }
+
+    [SkippableFact]
     public async Task VulkanRunsOnTheRealCardUnlessAnotherIsChosen()
     {
         var settings = Install("voice.gguf", "vulkan") with { ReferenceAudio = "C:\\sample.wav", ReferenceText = "Hi" };

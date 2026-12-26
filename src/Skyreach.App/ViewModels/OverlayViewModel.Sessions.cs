@@ -38,6 +38,35 @@ public sealed partial class OverlayViewModel
     private readonly CompactionPlan _plan = new();
     private bool _compacting, _compactionTried;
 
+    // Which sessions the conversation went through
+
+    /// <summary>What belongs to one conversation, whichever agent, model or account ran it.</summary>
+    internal ConversationLedger Lines { get; }
+    internal ConversationHistory Past { get; }
+    /// <summary>The conversation on the screen, or null while no session of it has an ID.</summary>
+    private string? _line;
+
+    private void ShowLine(string? line)
+    {
+        _line = line;
+        Past.Show(line, _host.Provider.App, _chatId);
+    }
+
+    /// <summary>The open session has its ID now.</summary>
+    private void NameLine() => ShowLine(Lines.Open(_line, _host.Provider.App, _chatId,
+        _handover is not { } from ? "copied" : from.Provider == _host.Provider.Id ? "new_session" : "switched", used: Session?.History is { Count: > 0 }));
+
+    private string Note(IReadOnlyList<ChatMessage> messages) =>
+        HandoverNote.Compose(messages, _host.Agents.Snapshot(), _host.Chat is IToolChat ? Lines.Get(_line)?.Parts.LastOrDefault(p => p.Used)?.Number ?? 0 : 0);
+
+    /// <summary>The other agent can take a while to open a session, or cannot open one at all. Skyreach may be closed before that.</summary>
+    private void KeepForSwitch()
+    {
+        if (_handover is { } from && from.Provider != _host.Provider.Id && HasConversation) SaveConversation("", Conversation());
+    }
+
+    private void SaveConversation(string chat, IReadOnlyList<ChatMessage> messages) => new SavedConversation(_host.Provider.Id, chat, messages) { Line = _line ?? "" }.Save();
+
     // Another agent takes over
 
     /// <summary>Another agent runs the main chat from now on, or takes it back.</summary>
@@ -92,9 +121,9 @@ public sealed partial class OverlayViewModel
     {
         Log.Info($"The conversation goes on in a new session, resend={resend != null}");
         var messages = resend == null ? Conversation() : History.ToList();
-        _handover = new(_host.Provider.Id, "") { Resend = resend, Note = resend == null ? null : HandoverNote.Compose(messages, _host.Agents.Snapshot()) };
+        _handover = new(_host.Provider.Id, "") { Resend = resend, Note = resend == null ? null : Note(messages) };
         (_moving, _askedAgain, _sessionAnswers) = (true, false, false);
-        new SavedConversation(_host.Provider.Id, "", messages).Save();
+        SaveConversation("", messages);
         _host.RefreshChatSettings();
         _host.Chat.OpenChat(_host.Chat.ProviderId);
     }
@@ -117,7 +146,7 @@ public sealed partial class OverlayViewModel
             _handover = null;
             return request;
         }
-        from.Note ??= HandoverNote.Compose(Conversation(), _host.Agents.Snapshot());
+        from.Note ??= Note(Conversation());
         return request with { Handover = from.Note };
     }
 
@@ -142,7 +171,7 @@ public sealed partial class OverlayViewModel
     {
         if (_handover is not { Delivered: true } || _chatId.Length == 0) return;
         var last = History.ToList().FindLastIndex(m => m.IsDivider);
-        if (last >= 0) new SavedConversation(_host.Provider.Id, _chatId, History.Take(last + 1).ToList()).Save();
+        if (last >= 0) SaveConversation(_chatId, History.Take(last + 1).ToList());
     }
 
     /// <param name="ignored">The agent did not take the message as one, and Codex even deletes it. So the next one brings the note again.</param>
@@ -175,6 +204,8 @@ public sealed partial class OverlayViewModel
                 // The user went back before saying anything.
                 _handover = null;
                 SavedConversation.DropPending();
+                // What is above the last line of an earlier change is not in this session.
+                if (History.ToList().FindLastIndex(m => m.IsDivider) is >= 0 and var last) SaveConversation(from.Chat, History.Take(last + 1).ToList());
                 Accept(session);
                 _sessionAnswers = true;
                 return true;
@@ -202,7 +233,7 @@ public sealed partial class OverlayViewModel
         }
         else
         {
-            if (from.Provider != _host.Provider.Id) new SavedConversation(_host.Provider.Id, "", Conversation()).Save();
+            if (from.Provider != _host.Provider.Id) SaveConversation("", Conversation());
             Avalonia.Threading.Dispatcher.UIThread.Post(SendWaiting);
         }
         return true;
@@ -306,7 +337,11 @@ public sealed partial class OverlayViewModel
         catch (Exception error) { Log.Warning($"Could not shorten the chat ({error.GetType().Name})."); }
         if (chat != _host.Chat) return;
         _compacting = false;
-        if (done) _plan.Done(chat.ContextTokens);
+        if (done)
+        {
+            _plan.Done(chat.ContextTokens);
+            Lines.Compact(_host.Provider.App, _chatId);
+        }
         Log.Info($"Shortened the chat between replies: {done}, tokens before={before} after={chat.ContextTokens}");
     }
 
@@ -316,6 +351,7 @@ public sealed partial class OverlayViewModel
     {
         if (session.History is { Count: > 0 } || SavedConversation.Read() is not { IsPending: true } saved || saved.Provider != _host.Provider.Id || saved.Messages.Count == 0) return;
         ShowMessages(saved.Messages);
+        ShowLine(Lines.Get(saved.Line)?.Id);
         _handover = new(saved.Provider, "");
     }
 

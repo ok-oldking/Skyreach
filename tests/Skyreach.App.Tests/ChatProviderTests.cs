@@ -101,6 +101,7 @@ public partial class CompanionOverlayTests
         public IDesktopControl? Desktop { get; set; }
         public IAgentTools? Agents { get; set; }
         public ISnapshotTools? Snapshots { get; set; }
+        public IHistoryTools? History { get; set; }
         public IAppTools? App { get; set; }
         public Func<string>? ProactiveState { get; set; }
         public void Recover(string session, RecoveredReply state, ChatMessage? question = null) => ReplyRecovered?.Invoke(session, state, question);

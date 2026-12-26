@@ -77,6 +77,12 @@ public partial class OverlayWindow : Window
             Transcript.ClearSelection();
             ReplyScroller.ScrollToEnd();
         }, DispatcherPriority.Background);
+        vm.InterimReplies.CollectionChanged += (_, e) =>
+        {
+            // A selection counts blocks, and the ones after these move up.
+            if (e.Action == System.Collections.Specialized.NotifyCollectionChangedAction.Reset) Transcript.ClearSelection();
+            else ScrollReplyToEnd();
+        };
         vm.TaskTextChanged += ScrollTaskDetails;
         TaskDetails.KeyDown += (_, e) =>
         {
@@ -94,7 +100,7 @@ public partial class OverlayWindow : Window
         // Once the panel has its place and height.
         foreach (var part in SmallView.Children.Concat(Notices.Children)) part.PropertyChanged += (_, e) => { if (e.Property == IsVisibleProperty) ShapeSmallView(); };
         vm.AutoHideRequested += ScheduleAutoHide;
-        AddHandler(Controls.ReplyView.LinkClickedEvent, (_, e) => _host.Platform.Desktop.OpenUrl(e.Url));
+        AddHandler(Controls.ReplyView.LinkClickedEvent, (_, e) => vm.OpenLink(e.Url));
         AddHandler(Controls.ChatPictures.ViewRequestedEvent, (_, e) => ImageViewerWindow.Open(this, e.Pictures, e.Index));
         // Give focus back to the app the user typed from, but only if the overlay still has it:
         // a send can take seconds, and the user may have switched windows meanwhile.

@@ -1,0 +1,267 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+using Skyreach.App.Controls;
+using Skyreach.App.ViewModels;
+using Skyreach.App.Views;
+using Skyreach.Core.Localization;
+using Skyreach.Core.Platform;
+using Skyreach.Core.Voice;
+
+namespace Skyreach.App.Tests;
+
+/// <summary>The waveform and the timer of the speech that is recorded now.</summary>
+public partial class CompanionOverlayTests
+{
+    private sealed class HandClock : TimeProvider
+    {
+        private long _now = 1;
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+        public override long GetTimestamp() => Volatile.Read(ref _now);
+        public void Advance(double seconds) => Interlocked.Add(ref _now, TimeSpan.FromSeconds(seconds).Ticks);
+    }
+
+    [Fact]
+    public Task HoldToTalkShowsTheWaveAndTheLengthOfEachRecording()
+    {
+        var chat = new SkilledChat();
+        return Run(async (host, vm, _) =>
+    {
+        host.Store.Update(s => (s.FreeMic, s.SttBackend) = (false, "codex"));
+        var microphone = (SyntheticMicrophone)host.Platform.Microphone;
+        var clock = new HandClock();
+        vm.RecordingClock = clock;
+        vm.Start();
+        var keys = (Hotkeys)host.Platform.Hotkeys;
+        for (var round = 0; round < 2; round++)
+        {
+            Assert.False(vm.IsTakingSpeech);
+            microphone.Level = -20;
+            keys.Press();
+            await Until(() => vm.IsListening && vm.IsTakingSpeech);
+            Assert.Equal("00:00", vm.RecordingTime);
+            // The newest bar moves at once. Nothing is left of the recording before.
+            Assert.All(vm.RecordingLevels.SkipLast(1), level => Assert.Equal(0, level));
+            clock.Advance(0.5);
+            await Until(() => vm.RecordingLevels[^1] > 0.7);
+            clock.Advance(0.4);
+            await Task.Delay(100);
+            Assert.Equal("00:00", vm.RecordingTime);
+            clock.Advance(0.2);
+            await Until(() => vm.RecordingTime == "00:01");
+            clock.Advance(64);
+            await Until(() => vm.RecordingTime == "01:05");
+            // Quiet again: what was loud moves on, and the newest bar is flat.
+            microphone.Level = double.NegativeInfinity;
+            await Task.Delay(300);
+            clock.Advance(0.3);
+            await Until(() => vm.RecordingLevels[^1] < 0.05 && vm.RecordingLevels[^8] > 0.5);
+            // The first is sent, the second dropped by a press that was too short.
+            if (round == 0) keys.Release();
+            else vm.CancelTalking();
+            await Until(() => !vm.IsTakingSpeech);
+            var last = vm.RecordingTime;
+            clock.Advance(30);
+            await Task.Delay(100);
+            Assert.Equal(last, vm.RecordingTime);
+            if (round == 0)
+            {
+                await Until(() => chat.Sent.Count == 1);
+                Assert.False(vm.IsTakingSpeech);
+                chat.Finish();
+            }
+            else keys.Release();
+            await Until(() => !vm.IsDictating && !vm.IsReplyPending);
+        }
+        Assert.Single(chat.Sent);
+    }, provider: Fake(chat));
+    }
+
+    [Fact]
+    public Task FreeMicShowsTheWaveAndTheLengthOfEachUtterance() => Run(async (host, vm, _) =>
+    {
+        var clock = new HandClock();
+        vm.RecordingClock = clock;
+        var microphone = await ListenFreelyAsync(host, vm);
+        var opened = 0;
+        for (var round = 0; round < 2; round++)
+        {
+            opened = microphone.Opened.Count;
+            // Listening alone does not count.
+            microphone.Pause(0.5);
+            clock.Advance(100);
+            await Task.Delay(100);
+            Assert.False(vm.IsTakingSpeech);
+
+            microphone.Speak(1);
+            await Until(() => vm.FreeMicHearing && vm.IsTakingSpeech);
+            Assert.Equal("00:00", vm.RecordingTime);
+            clock.Advance(0.1);
+            await Until(() => vm.RecordingLevels[^1] > 0.7);
+            clock.Advance(7);
+            await Until(() => vm.RecordingTime == "00:07");
+            microphone.Pause(0.3);
+            await Task.Delay(200);
+            clock.Advance(0.1);
+            await Until(() => vm.RecordingLevels[^1] < 0.05);
+            Assert.True(vm.IsTakingSpeech);
+            if (round == 0)
+            {
+                microphone.Pause();
+                await Until(() => !vm.FreeMicHearing);
+            }
+            // Holding the key begins a recording of its own.
+            else
+            {
+                ((Hotkeys)host.Platform.Hotkeys).Press();
+                await Until(() => vm.IsListening);
+                Assert.True(vm.IsTakingSpeech);
+                Assert.Equal("00:00", vm.RecordingTime);
+                vm.CancelTalking();
+                ((Hotkeys)host.Platform.Hotkeys).Release();
+            }
+            Assert.False(vm.IsTakingSpeech);
+        }
+        // Turning it off in the middle of a sentence ends the recording too.
+        await Until(() => vm.SpeakFreely);
+        // Not the stream from before the key.
+        await Until(() => microphone.Opened.Count > opened && microphone.Open == 1);
+        microphone.Speak(1);
+        await Until(() => vm.IsTakingSpeech);
+        vm.ToggleFreeMicCommand.Execute(null);
+        Assert.False(vm.IsTakingSpeech);
+    }, provider: Fake(new SkilledChat()));
+
+    [Theory]
+    [InlineData("en", 700)]
+    [InlineData("zh", 520)]
+    public Task TheOverlayHasRoomForTheRecording(string language, int width) => Run(async (host, vm, _) =>
+    {
+        AddTheme();
+        host.Settings.Language = language;
+        Localizer.Instance.SetLanguage(language);
+        var microphone = await ListenFreelyAsync(host, vm);
+        var window = new OverlayWindow(host, vm) { KeepPosition = true, Width = width };
+        try
+        {
+            window.Show();
+            RecordingMeter Shown() => Assert.Single(window.GetVisualDescendants().OfType<RecordingMeter>(), m => m.IsEffectivelyVisible);
+            void Fits()
+            {
+                var meter = Shown();
+                var panel = window.FindControl<Border>("Panel")!;
+                var at = meter.TranslatePoint(default, panel)!.Value;
+                Assert.True(meter.Bounds.Width > 140 && at.X > 0 && at.X + meter.Bounds.Width <= panel.Bounds.Width, $"{at} {meter.Bounds} {panel.Bounds}");
+            }
+            foreach (var expanded in new[] { true, false })
+            {
+                vm.IsExpanded = expanded;
+                await Drawn();
+                Assert.DoesNotContain(window.GetVisualDescendants().OfType<RecordingMeter>(), m => m.IsEffectivelyVisible);
+                microphone.Speak(0.5);
+                await Until(() => vm.IsTakingSpeech);
+                for (var i = 0; i < 12; i++) { if (i % 3 == 2) microphone.Pause(0.1); else microphone.Speak(0.1); await Task.Delay(90); }
+                await Drawn();
+                Fits();
+                Look(window, $"overlay-free-{language}-{(expanded ? "full" : "small")}");
+                microphone.Level = -25;
+                var opened = microphone.Opened.Count;
+                ((Hotkeys)host.Platform.Hotkeys).Press();
+                await Until(() => vm.IsListening);
+                for (var i = 0; i < 12; i++) { microphone.Level = -20 - i % 4 * 9; await Task.Delay(90); }
+                await Drawn();
+                Fits();
+                Assert.True(window.FindControl<TextBlock>("DictationHint")!.Bounds.Width > 80);
+                Look(window, $"overlay-held-{language}-{(expanded ? "full" : "small")}");
+                vm.CancelTalking();
+                ((Hotkeys)host.Platform.Hotkeys).Release();
+                await Until(() => vm.SpeakFreely && microphone.Opened.Count > opened && microphone.Open == 1);
+            }
+        }
+        finally
+        {
+            Localizer.Instance.SetLanguage("en");
+            window.Close();
+        }
+    }, provider: Fake(new SkilledChat()));
+
+    private sealed class AlwaysSpeech : ISpeechDetector
+    {
+        public bool IsSpeech(float[] frame) => true;
+        public void Reset() { }
+        public void Dispose() { }
+    }
+
+    /// <summary>The real microphone, 50 dB louder, so that the noise of a quiet room is on the scale and nobody has to speak.</summary>
+    private sealed class LoudMicrophone : IMicrophone
+    {
+        private readonly Skyreach.Platform.Windows.WindowsMicrophone _real = new();
+        public IReadOnlyList<string> InputDevices() => _real.InputDevices();
+        public VoiceClarityInfo VoiceClarity(string deviceName) => _real.VoiceClarity(deviceName);
+        public bool IsConnected(MicrophoneDevice device) => _real.IsConnected(device);
+        public IMicrophoneStream Listen(string deviceName, Action<float[]> samples, Action<bool> lost) =>
+            _real.Listen(deviceName, block => samples(block.Select(s => s * 316).ToArray()), lost);
+        public IMicrophoneRecording Start(string deviceName) => new Loud(_real.Start(deviceName));
+        private sealed class Loud(IMicrophoneRecording real) : IMicrophoneRecording
+        {
+            public string DeviceName => real.DeviceName;
+            public float Peak => real.Peak;
+            public double Level => real.Level + 50;
+            public float[] Stop() => real.Stop();
+            public void Dispose() => real.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// The real default microphone. Opt in with SKYREACH_TEST_MICROPHONE=1. The chat is a fake, every recording is dropped, and only levels are printed.
+    /// </summary>
+    [SkippableFact]
+    public async Task TheRealMicrophoneMovesTheLevelAndTheWave()
+    {
+        Skip.If(Environment.GetEnvironmentVariable("SKYREACH_TEST_MICROPHONE") != "1");
+        var chat = new SkilledChat();
+        var log = new List<string>();
+        await Run(async (host, vm, _) =>
+        {
+            host.Store.Update(s => (s.FreeMic, s.SttBackend, s.FreeMicMinLevel, s.FreeMicHeadphones) = (false, "codex", -60, true));
+            vm.Start();
+            async Task Watch(string name, Func<double> level, Func<string> time)
+            {
+                var seen = new List<double>();
+                for (var i = 0; i < 50; i++, await Task.Delay(50)) seen.Add(level());
+                log.Add($"{name}: {seen.Distinct().Count()} different levels from {seen.Min():F2} to {seen.Max():F2} time={time()}");
+                Assert.True(seen.Distinct().Count() > 10, log[^1]);
+            }
+            var settings = new SettingsViewModel(host);
+            settings.SetRecordingPageOpen(true);
+            await Until(() => settings.MicLevel > -60);
+            await Until(() => settings.VoiceClarity.Info.Device != null);
+            log.Add($"{settings.VoiceClarity.Info}");
+            Assert.False(host.FreeMic.IsRunning || host.Dictation.IsRecording);
+            await Watch("settings, free mic off", () => settings.MicLevel, () => "-");
+            settings.SetRecordingPageOpen(false);
+            settings.Detach();
+
+            ((Hotkeys)host.Platform.Hotkeys).Press();
+            await Until(() => vm.IsTakingSpeech);
+            await Watch("hold-to-talk", () => vm.RecordingLevels[^1], () => vm.RecordingTime);
+            Assert.InRange(vm.RecordingTime, "00:02", "00:04");
+            vm.CancelTalking();
+            await Until(() => !vm.IsTakingSpeech);
+            ((Hotkeys)host.Platform.Hotkeys).Release();
+            await Until(() => !vm.IsDictating);
+
+            vm.ToggleFreeMicCommand.Execute(null);
+            await Until(() => vm.IsTakingSpeech);
+            Assert.Equal("00:00", vm.RecordingTime);
+            await Watch("free mic", () => vm.RecordingLevels[^1], () => vm.RecordingTime);
+            Assert.InRange(vm.RecordingTime, "00:02", "00:04");
+            vm.StopFreeMic();
+            Assert.False(vm.IsTakingSpeech || host.FreeMic.IsRunning);
+            Assert.Empty(chat.Sent);
+        }, p => p with { Microphone = new LoudMicrophone(), SpeechDetector = () => new AlwaysSpeech() }, Fake(chat));
+        File.WriteAllLines(Path.Combine(Path.GetTempPath(), "skyreach-microphone-check.txt"), log);
+    }
+}

@@ -16,15 +16,28 @@ public partial class ReadingOptions : UserControl
     public ReadingOptions()
     {
         InitializeComponent();
-        BrowseReference.Click += async (_, _) =>
+        BrowseReference.Click += async (_, _) => { if (await ChooseSampleAsync() is { } path) Model!.ReferenceAudio = path; };
+        BrowseGptSovitsReference.Click += async (_, _) => { if (await ChooseSampleAsync() is { } path) Model!.ReferenceAudio = path; };
+
+        BrowseGptSovitsFolder.Click += async (_, _) =>
+        {
+            var folders = await TopLevel.GetTopLevel(this)!.StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = T("Choose the folder of GPT-SoVITS") });
+            if (folders.Count > 0 && folders[0].TryGetLocalPath() is { } path) Model!.GptSovitsFolder = path;
+        };
+        BrowseGptWeights.Click += async (_, _) => { if (await ChooseAsync(T("Choose the GPT weights"), T("GPT weights"), "*.ckpt") is { } path) Model!.GptWeights = path; };
+        BrowseSovitsWeights.Click += async (_, _) => { if (await ChooseAsync(T("Choose the SoVITS weights"), T("SoVITS weights"), "*.pth") is { } path) Model!.SovitsWeights = path; };
+
+        Task<string?> ChooseSampleAsync() => ChooseAsync(T("Choose a voice sample"), T("Audio"), "*.wav", "*.mp3", "*.flac", "*.ogg");
+
+        async Task<string?> ChooseAsync(string title, string kind, params string[] patterns)
         {
             var files = await TopLevel.GetTopLevel(this)!.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
             {
-                Title = T("Choose a voice sample"),
-                FileTypeFilter = [new FilePickerFileType(T("Audio")) { Patterns = ["*.wav", "*.mp3", "*.flac", "*.ogg"] }],
+                Title = title,
+                FileTypeFilter = [new FilePickerFileType(kind) { Patterns = patterns }],
             });
-            if (files.Count > 0 && files[0].TryGetLocalPath() is { } path) Model!.ReferenceAudio = path;
-        };
+            return files.Count > 0 ? files[0].TryGetLocalPath() : null;
+        }
     }
 
     protected override void OnDataContextChanged(EventArgs e)

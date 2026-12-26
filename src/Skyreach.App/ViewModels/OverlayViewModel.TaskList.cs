@@ -14,7 +14,34 @@ public sealed partial class TaskItem(string id) : ObservableObject
     /// <summary>It changes when another task continues this one. The line stays the same.</summary>
     public string Id { get; internal set; } = id;
     [ObservableProperty] private bool _canChooseAgent;
-    public IReadOnlyList<Choice> AgentChoices { get; } = UsageLimits.Agents.Select(a => new Choice(a.App, a.Name)).ToList();
+    [ObservableProperty] private IReadOnlyList<Choice> _agentChoices = [];
+    [ObservableProperty] private AgentModelPicker? _draftPicker;
+    [ObservableProperty] private string _modelSummary = "";
+    private (string Id, string App, ModelChoice Overrides, ModelChoice Effective)? _pickerKey;
+
+    internal void UpdatePicker(AgentTasks agents, AgentTaskView task)
+    {
+        var options = UsageLimits.Agents.Select(a => new Choice(a.App, (a.App == task.App ? "✓ " : "") + a.Name)).ToList();
+        if (!AgentChoices.SequenceEqual(options)) AgentChoices = options;
+        if (!task.CanSend)
+        {
+            _pickerKey = null;
+            DraftPicker = null;
+            return;
+        }
+        var key = (task.Id, task.App, task.Overrides, task.Effective);
+        if (_pickerKey == key) return;
+        _pickerKey = key;
+        var current = task.Effective;
+        DraftPicker = new(task.App, task.AppName, agents, () => current, choice =>
+        {
+            if (_pickerKey != key) return;
+            static string Patch(string before, string after) => before == after ? "" : after.Length == 0 ? "default" : after;
+            var patch = new ModelChoice(Patch(current.Model, choice.Model), Patch(current.Effort, choice.Effort));
+            if (agents.ChangeDraftModel(task.Id, task.App, patch)) current = choice;
+        }, draft: true);
+        _ = DraftPicker.LoadAsync();
+    }
     internal Action<string>? ChooseAgent;
     [RelayCommand] private void PickAgent(string app) => ChooseAgent?.Invoke(app);
     internal string App = "", AppName = "", ChatId = "";
@@ -40,6 +67,8 @@ public sealed partial class TaskItem(string id) : ObservableObject
     /// <summary>How long nothing has come from its agent, once that is long.</summary>
     [ObservableProperty] private string _stalled = "";
     [ObservableProperty] private bool _isRunning;
+    /// <summary>The agent works on it right now. A running task can also still be on its way, or be looked for after a restart.</summary>
+    [ObservableProperty] private bool _isWorking;
     [ObservableProperty] private bool _isEnded;
     [ObservableProperty] private bool _needsUser;
     [ObservableProperty] private bool _isDone;
@@ -236,9 +265,17 @@ public sealed partial class OverlayViewModel
         };
         if (task.Schedule.Length > 0) state = T("Scheduled") + " · " + state;
         if (task.Continues.Count > 0) state += " · " + T("continued");
-        var where = task.Project.Length > 0 ? $"{task.AppName} · {task.Project}" : task.AppName;
+        item.UpdatePicker(_host.Agents, task);
+        var model = task.Effective.Model.Length > 0 ? task.Effective.Model : T("Default");
+        var effort = task.Effective.Effort.Length > 0 ? AgentModelPicker.Level(task.Effective.Effort) : T("Default");
+        item.ModelSummary = $"{model} · {effort}";
+        var where = task.AppName;
+        if (!isDraftStage && !task.Here) where += $" · {item.ModelSummary}";
+        if (task.Project.Length > 0) where += $" · {task.Project}";
         if (isDraftStage && task.ChatId.Length > 0 && task.Title.Length > 0) where += $" · {Shorten(task.Title)}";
-        (item.Stage, item.Place) = (state, isDraftStage ? $" · {where}" : $" · {Elapsed((task.Ended ?? now) - task.Since)} · {where}");
+        // Once it is over, only the work counts, and no time is better than a wrong one.
+        var time = isDraftStage ? null : task.Ended == null ? now - task.Since : task.Ran;
+        (item.Stage, item.Place) = (state, time is { } spent ? $" · {Elapsed(spent)} · {where}" : $" · {where}");
         item.State = item.Stage + item.Place;
         item.CanChooseAgent = isDraftStage && task.CanSend && task.ChatId.Length == 0 && task.Project.Length > 0;
         item.ChooseAgent ??= app =>
@@ -254,6 +291,7 @@ public sealed partial class OverlayViewModel
         if (facts?.Text != item.Facts?.Text) item.Facts = facts;
         item.Usage = UsageOf(task.App);
         List<string> details = [];
+        if (task.ModelNote.Length > 0) details.Add(task.ModelNote);
         if (task.Stage == AgentTaskStage.Missed) details.Add(T("It was due {0} and did not run. Run it now, or skip it?", When(new DateTimeOffset(task.Since, TimeSpan.Zero), now)));
         if (task.Stage == AgentTaskStage.WaitsForReset && task.ResumeAt is { } resetAt)
             details.Add(T(task.ResumeRetry > 0
@@ -285,6 +323,7 @@ public sealed partial class OverlayViewModel
         item.CanSend = task.CanSend;
         item.SendLabel = task.Stage == AgentTaskStage.PendingDispatch ? T("Send now") : T("Send");
         item.IsRunning = task.Ended == null && !item.NeedsUser && task.Stage is not (AgentTaskStage.Draft or AgentTaskStage.PendingDispatch or AgentTaskStage.WaitsForTask or AgentTaskStage.WaitsForReset or AgentTaskStage.Queued);
+        item.IsWorking = item.IsRunning && task.Stage == AgentTaskStage.Working;
         // Following is Skyreach's own part, so it can always end.
         item.CanStop = task.Ended == null && (task.CanStop || task.Followed);
         item.CanRetry = task.CanRetry;

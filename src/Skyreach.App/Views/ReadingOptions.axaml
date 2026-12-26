@@ -27,6 +27,18 @@
             <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Starts speaking while the reply is still being written, and can clone a voice from a short recording.'}" />
           </StackPanel>
         </RadioButton>
+        <RadioButton x:Name="GptSovitsChoice" GroupName="voice" IsChecked="{Binding UseGptSovits}">
+          <StackPanel>
+            <TextBlock Text="{l:Tr 'A copied voice with GPT-SoVITS'}" />
+            <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'For a GPT-SoVITS that is already on this PC, in the package with a Python of its own. Skyreach does not install it.'}" />
+          </StackPanel>
+        </RadioButton>
+        <RadioButton x:Name="RemoteChoice" GroupName="voice" IsChecked="{Binding UseRemoteVoice}">
+          <StackPanel>
+            <TextBlock Text="{l:Tr 'A voice server (OpenAI-compatible)'}" />
+            <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'For a service or a computer with an address of the form /v1/audio/speech. Skyreach sends it the text of each reply.'}" />
+          </StackPanel>
+        </RadioButton>
         <Expander x:Name="MoreVoices" Header="{l:Tr 'More offline voices'}" HorizontalAlignment="Stretch">
           <StackPanel Spacing="10">
             <RadioButton GroupName="voice" IsVisible="{Binding HasWindowsVoices}" IsChecked="{Binding UseWindowsVoice}"
@@ -127,12 +139,25 @@
               </StackPanel>
             </StackPanel>
           </Grid>
+          <Grid x:Name="AlignerOptions" ColumnDefinitions="140,*" IsVisible="{Binding OffersAligner}">
+            <TextBlock Classes="label" VerticalAlignment="Top" TextWrapping="Wrap" Text="{l:Tr 'Exact subtitles'}" />
+            <StackPanel Grid.Column="1" Spacing="6">
+              <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Optional: measures when each character is said, so the subtitles follow the voice. Without it, Skyreach estimates that. Needs about 1.2 GB more graphics memory.'}" />
+              <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding AlignerStatus}" />
+              <ProgressBar Minimum="0" Maximum="100" Value="{Binding AlignerDownloadPercent}" IsVisible="{Binding IsDownloadingAligner}" />
+              <StackPanel Orientation="Horizontal" Spacing="8">
+                <Button x:Name="DownloadAligner" Command="{Binding DownloadAlignerCommand}" IsVisible="{Binding CanDownloadAligner}" Content="{l:Tr 'Download'}" />
+                <Button Command="{Binding CancelAlignerDownloadCommand}" IsVisible="{Binding IsDownloadingAligner}" Content="{l:Tr 'Cancel'}" />
+                <Button Command="{Binding DeleteAlignerCommand}" IsVisible="{Binding CanDeleteAligner}" Content="{l:Tr 'Delete'}" />
+              </StackPanel>
+            </StackPanel>
+          </Grid>
           <Grid ColumnDefinitions="140,*" IsVisible="{Binding !CopiesSample}">
             <TextBlock Classes="label" Text="{l:Tr 'Voice'}" />
             <ComboBox Grid.Column="1" AutomationProperties.Name="{l:Tr 'Voice'}" HorizontalAlignment="Stretch"
                       ItemsSource="{Binding VoiceSpeakers}" SelectedItem="{Binding VoiceSpeaker}" />
           </Grid>
-          <Grid ColumnDefinitions="140,*" RowDefinitions="Auto,Auto,Auto" IsVisible="{Binding CopiesSample}">
+          <Grid ColumnDefinitions="140,*" RowDefinitions="Auto,Auto,Auto,Auto" IsVisible="{Binding CopiesSample}">
             <TextBlock Classes="label" Text="{l:Tr 'Voice sample'}" />
             <Grid Grid.Column="1" ColumnDefinitions="*,Auto" Margin="0,4">
               <TextBox Text="{Binding ReferenceAudio}" PlaceholderText="{l:Tr 'Optional: a few seconds of the voice to copy'}" />
@@ -143,8 +168,67 @@
             <TextBlock Grid.Row="2" Classes="label" Text="{l:Tr 'Sample text'}" />
             <TextBox Grid.Row="2" Grid.Column="1" Margin="0,4" Text="{Binding ReferenceText}"
                      PlaceholderText="{l:Tr 'What is said in the voice sample'}" />
+            <TextBlock Grid.Row="3" Grid.Column="1" Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'audio.cpp and GPT-SoVITS share the sample and its text.'}" />
           </Grid>
         </StackPanel>
+        <StackPanel x:Name="GptSovitsOptions" Spacing="10" IsVisible="{Binding UseGptSovits}">
+          <Grid ColumnDefinitions="140,*" RowDefinitions="Auto,Auto">
+            <TextBlock Classes="label" Text="{l:Tr 'GPT-SoVITS folder'}" />
+            <Grid Grid.Column="1" ColumnDefinitions="*,Auto" Margin="0,4">
+              <TextBox x:Name="GptSovitsFolderBox" AutomationProperties.Name="{l:Tr 'GPT-SoVITS folder'}" Text="{Binding GptSovitsFolder}" PlaceholderText="{l:Tr 'The folder with go-webui.bat in it'}" />
+              <Button x:Name="BrowseGptSovitsFolder" Grid.Column="1" Margin="6,0,0,0" Content="{l:Tr 'Browse…'}" />
+            </Grid>
+            <TextBlock Grid.Row="1" Grid.Column="1" Classes="caption" TextWrapping="Wrap" Text="{Binding GptSovitsFolderStatus}" />
+          </Grid>
+          <Grid ColumnDefinitions="140,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto">
+            <TextBlock Classes="label" Text="{l:Tr 'Voice sample'}" />
+            <Grid Grid.Column="1" ColumnDefinitions="*,Auto" Margin="0,4">
+              <TextBox x:Name="GptSovitsReferenceBox" AutomationProperties.Name="{l:Tr 'Voice sample'}" Text="{Binding ReferenceAudio}" PlaceholderText="{l:Tr '3 to 10 seconds of the voice to copy'}" />
+              <Button x:Name="BrowseGptSovitsReference" Grid.Column="1" Margin="6,0,0,0" Content="{l:Tr 'Browse…'}" />
+            </Grid>
+            <TextBlock Grid.Row="1" Classes="label" Text="{l:Tr 'Sample text'}" />
+            <TextBox x:Name="GptSovitsTextBox" AutomationProperties.Name="{l:Tr 'Sample text'}" Grid.Row="1" Grid.Column="1" Margin="0,4" Text="{Binding ReferenceText}"
+                     PlaceholderText="{l:Tr 'What is said in the voice sample'}" />
+            <StackPanel Grid.Row="2" Grid.Column="1">
+              <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'audio.cpp and GPT-SoVITS share the sample and its text.'}" />
+              <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Only copy a voice when you have permission.'}" />
+            </StackPanel>
+            <TextBlock Grid.Row="3" Classes="label" Text="{l:Tr 'GPT weights'}" />
+            <Grid Grid.Row="3" Grid.Column="1" ColumnDefinitions="*,Auto" Margin="0,4">
+              <TextBox x:Name="GptWeightsBox" AutomationProperties.Name="{l:Tr 'GPT weights'}" Text="{Binding GptWeights}" PlaceholderText="{l:Tr 'The one that comes with GPT-SoVITS'}" />
+              <Button x:Name="BrowseGptWeights" Grid.Column="1" Margin="6,0,0,0" Content="{l:Tr 'Browse…'}" />
+            </Grid>
+            <TextBlock Grid.Row="4" Classes="label" Text="{l:Tr 'SoVITS weights'}" />
+            <Grid Grid.Row="4" Grid.Column="1" ColumnDefinitions="*,Auto" Margin="0,4">
+              <TextBox x:Name="SovitsWeightsBox" AutomationProperties.Name="{l:Tr 'SoVITS weights'}" Text="{Binding SovitsWeights}" PlaceholderText="{l:Tr 'The one that comes with GPT-SoVITS'}" />
+              <Button x:Name="BrowseSovitsWeights" Grid.Column="1" Margin="6,0,0,0" Content="{l:Tr 'Browse…'}" />
+            </Grid>
+            <StackPanel Grid.Row="5" Grid.Column="1" Spacing="6">
+              <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding WeightsStatus}" />
+              <Button Command="{Binding UseDefaultWeightsCommand}" IsVisible="{Binding HasWeights}" Content="{l:Tr 'Use the default model'}" />
+            </StackPanel>
+            <TextBlock Grid.Row="6" Classes="label" Text="{l:Tr 'Runs on'}" />
+            <ComboBox AutomationProperties.Name="{l:Tr 'Runs on'}" Grid.Row="6" Grid.Column="1" Margin="0,4" HorizontalAlignment="Stretch"
+                      ItemsSource="{Binding GptSovitsDevices}" SelectedItem="{Binding GptSovitsDevice}" />
+          </Grid>
+        </StackPanel>
+        <Grid x:Name="RemoteOptions" ColumnDefinitions="140,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto" IsVisible="{Binding UseRemoteVoice}">
+          <TextBlock Classes="label" Text="{l:Tr 'Address'}" />
+          <TextBox x:Name="RemoteUrlBox" AutomationProperties.Name="{l:Tr 'Address'}" Grid.Column="1" Margin="0,4" Text="{Binding RemoteUrl}" PlaceholderText="https://api.openai.com/v1" />
+          <TextBlock Grid.Row="1" Classes="label" Text="{l:Tr 'API key'}" />
+          <Grid Grid.Row="1" Grid.Column="1" ColumnDefinitions="*,Auto" Margin="0,4">
+            <TextBox x:Name="RemoteKeyBox" AutomationProperties.Name="{l:Tr 'API key'}" Text="{Binding RemoteKey}" PasswordChar="•" PlaceholderText="{Binding RemoteKeyHint}" />
+            <Button Grid.Column="1" Margin="6,0,0,0" Command="{Binding RemoveRemoteKeyCommand}" IsVisible="{Binding HasRemoteKey}" Content="{l:Tr 'Remove'}" />
+          </Grid>
+          <TextBlock Grid.Row="2" Classes="label" Text="{l:Tr 'Model'}" />
+          <TextBox x:Name="RemoteModelBox" AutomationProperties.Name="{l:Tr 'Model'}" Grid.Row="2" Grid.Column="1" Margin="0,4" Text="{Binding RemoteModel}" PlaceholderText="gpt-4o-mini-tts" />
+          <TextBlock Grid.Row="3" Classes="label" Text="{l:Tr 'Voice'}" />
+          <TextBox x:Name="RemoteVoiceBox" AutomationProperties.Name="{l:Tr 'Voice'}" Grid.Row="3" Grid.Column="1" Margin="0,4" Text="{Binding RemoteVoice}" PlaceholderText="alloy" />
+          <TextBlock Grid.Row="4" Classes="label" Text="{l:Tr 'Alignment model'}" />
+          <TextBox x:Name="RemoteAlignBox" AutomationProperties.Name="{l:Tr 'Alignment model'}" Grid.Row="4" Grid.Column="1" Margin="0,4" Text="{Binding RemoteAlignModel}" PlaceholderText="{l:Tr 'Optional: only for an audio.cpp server'}" />
+          <TextBlock Grid.Row="5" Grid.Column="1" Classes="caption" TextWrapping="Wrap"
+                     Text="{l:Tr 'The key is encrypted for your Windows account and only sent to this address. An alignment model such as Qwen3 Forced Aligner measures when each character is said. OpenAI has nothing like it, so the subtitles follow an estimate there.'}" />
+        </Grid>
         <Expander x:Name="AudioCppAdvanced" IsVisible="{Binding UseAudioCpp}" Header="{l:Tr 'Advanced'}" HorizontalAlignment="Stretch">
           <Grid ColumnDefinitions="140,*" RowDefinitions="Auto,Auto">
             <TextBlock Grid.Row="0" Classes="label" Text="{l:Tr 'Graphics card'}" />

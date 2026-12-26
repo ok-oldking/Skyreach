@@ -20,6 +20,34 @@ public interface IMicrophone
 
     /// <summary>Whether this device can be used now.</summary>
     bool IsConnected(MicrophoneDevice device) => InputDevices().Contains(device.Name);
+
+    /// <summary>
+    /// Whether the system's Voice Clarity effect is chosen for the named device, or for the default one when the name is empty.
+    /// Never throws, and never answers for another device. It opens no microphone, but takes a moment.
+    /// </summary>
+    VoiceClarityInfo VoiceClarity(string deviceName) => VoiceClarityInfo.Unknown;
+}
+
+/// <summary>
+/// What the user chose in Windows for a microphone. This is not the echo removal that a program requests for its own stream,
+/// and not the Voice Focus effect of some PCs. <see cref="On"/> does not prove that echo is gone.
+/// </summary>
+public enum VoiceClarityStatus
+{
+    /// <summary>Not known: an older Windows, no such microphone, or an error. It says nothing about the choice of the user.</summary>
+    Unknown,
+    /// <summary>This microphone cannot use it.</summary>
+    NotSupported,
+    /// <summary>It is available for this microphone, but not chosen.</summary>
+    Off,
+    On
+}
+
+/// <param name="Device">The microphone this is about, or null when it is not there.</param>
+/// <param name="SettingsPage">The address of the system's settings for this microphone.</param>
+public sealed record VoiceClarityInfo(VoiceClarityStatus Status, MicrophoneDevice? Device = null, string SettingsPage = "")
+{
+    public static readonly VoiceClarityInfo Unknown = new(VoiceClarityStatus.Unknown);
 }
 
 /// <param name="Id">The system's ID of the device. It can change when a device is plugged in elsewhere; the name then finds it.</param>
@@ -30,7 +58,7 @@ public interface IMicrophoneStream : IDisposable
     /// <summary>The device actually listening.</summary>
     MicrophoneDevice Device { get; }
 
-    /// <summary>The system removes the sound of the speakers from this stream.</summary>
+    /// <summary>The system says that it removes the sound of the speakers from this stream. Some devices report this and remove nothing.</summary>
     bool CancelsEcho { get; }
 }
 

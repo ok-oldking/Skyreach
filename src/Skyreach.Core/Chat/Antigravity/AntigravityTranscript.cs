@@ -19,8 +19,11 @@ internal sealed partial class AntigravityTranscript
     internal const string Compact = "/compact";
 
     /// <summary>A message to Antigravity and what came after it.</summary>
-    private sealed class Part(string id, string text, bool spoken, bool joined, bool freeMic)
+    private sealed class Part(string id, string text, bool spoken, bool joined, bool freeMic, DateTime? at)
     {
+        /// <summary>Only known from the database.</summary>
+        public readonly DateTime? At = at;
+        public DateTime? Answered;
         public readonly string Id = id, Text = text;
         public readonly bool Spoken = spoken;
         /// <summary>It was added to a reply that was running.</summary>
@@ -35,6 +38,7 @@ internal sealed partial class AntigravityTranscript
     private readonly List<Part> _parts = [];
     private readonly List<string> _asked = [];
     private bool _freeMic;
+    private DateTime? _now;
     /// <summary>What comes next is about the shortening, until the next message.</summary>
     private bool _shortening;
 
@@ -45,12 +49,7 @@ internal sealed partial class AntigravityTranscript
         switch (kind)
         {
             case "user_message_chunk":
-                var text = update.Prop("content").Str("text");
-                if (text.Trim() == Compact) AskUnmarked();
-                _shortening = text.Trim() == Compact;
-                if (Marked().Match(text.Trim()) is { Success: true } mark) Ask(mark.Groups[1].Value, mark.Groups[2].Success, mark.Groups[3].Success);
-                else if (text.Trim() == ClaudeCli.OpenMicrophone) _freeMic = true;
-                else if (!IsHidden(text.TrimStart())) _asked.Add(text);
+                Asked(update.Prop("content").Str("text"));
                 break;
             case "agent_message_chunk":
                 AskUnmarked();
@@ -68,6 +67,41 @@ internal sealed partial class AntigravityTranscript
         }
     }
 
+    private void Asked(string text)
+    {
+        if (text.Trim() == Compact) AskUnmarked();
+        _shortening = text.Trim() == Compact;
+        if (Marked().Match(text.Trim()) is { Success: true } mark) Ask(mark.Groups[1].Value, mark.Groups[2].Success, mark.Groups[3].Success);
+        else if (text.Trim() == ClaudeCli.OpenMicrophone) _freeMic = true;
+        else if (!IsHidden(text.TrimStart())) _asked.Add(text);
+    }
+
+    /// <summary>A message as the database has it.</summary>
+    internal void AcceptSaved(DateTime? at, IReadOnlyList<string> texts)
+    {
+        AskUnmarked();
+        _now = at;
+        foreach (var text in texts) Asked(text);
+        AskUnmarked();
+    }
+
+    /// <summary>A step of an answer as the database has it: what the agent wrote, and the calls of tools in it.</summary>
+    internal void AcceptSaved(DateTime? at, string text, IEnumerable<(string Name, string Input)> calls)
+    {
+        if (_shortening || _parts.LastOrDefault() is not { } part) return;
+        part.Answered = at ?? part.Answered;
+        if (text.Length > 0) part.Texts.Add(("", text));
+        foreach (var (name, input) in calls)
+        {
+            JsonElement arguments;
+            try { arguments = JsonSerializer.Deserialize<JsonElement>(input.Length > 0 ? input : "{}"); }
+            catch (JsonException) { continue; }
+            var own = AntigravityTurn.Own(JsonSerializer.SerializeToElement(new { name, rawInput = arguments }));
+            if (own is not var (tool, _) || !CodexPresentation.IsQuiet(tool)) part.Worked = true;
+            if (own is var (told, said) && CodexPresentation.Text(told, said) is { } output) Told(part, told, output);
+        }
+    }
+
     private static bool IsHidden(string text) => text.StartsWith($"<{ClaudeCli.HeardNote}>", StringComparison.Ordinal) || text.StartsWith($"<{ClaudeCli.SnapshotsNote}>", StringComparison.Ordinal)
         || text.StartsWith($"<{ClaudeCli.HandoverNote}>", StringComparison.Ordinal) || text.Trim() == Compact || AntigravityQueue.IsWake(text);
 
@@ -76,7 +110,7 @@ internal sealed partial class AntigravityTranscript
 
     private void Ask(string id, bool spoken, bool joined)
     {
-        _parts.Add(new(id, string.Join("\n", _asked).Trim(), spoken, joined, _freeMic));
+        _parts.Add(new(id, string.Join("\n", _asked).Trim(), spoken, joined, _freeMic, _now));
         _asked.Clear();
         _freeMic = false;
     }
@@ -119,7 +153,12 @@ internal sealed partial class AntigravityTranscript
         }
     }
 
-    public IReadOnlyList<ChatMessage> History()
+    public IReadOnlyList<ChatMessage> History() => Messages(Turns).Select(m => m.Message.IsReply ? CodexReply.Format(m.Message) : m.Message).ToList();
+
+    /// <summary>All of the chat.</summary>
+    public IReadOnlyList<PastMessage> Past() => Messages(int.MaxValue);
+
+    private List<PastMessage> Messages(int turns)
     {
         AskUnmarked();
         IgnoreTheRest();
@@ -136,16 +175,16 @@ internal sealed partial class AntigravityTranscript
             // Antigravity went on with the message before it.
             else if (going) shown[^1].Answers.Add(part);
         }
-        var messages = new List<ChatMessage>();
-        foreach (var (asked, answers) in shown.TakeLast(Turns))
+        var messages = new List<PastMessage>();
+        foreach (var (asked, answers) in shown.TakeLast(turns))
         {
             var message = AgentReport.Message(asked.Text);
-            messages.Add(asked.Spoken ? message.Spoken(asked.Transcript) : message);
+            messages.Add(new(asked.Id, asked.At, asked.Spoken ? message.Spoken(asked.Transcript) : message));
             var reply = answers.Select(p => p.Display).LastOrDefault(d => d != null)
                 ?? string.Join("\n\n", answers.SelectMany(p => p.Texts).Select(t => t.Text.Trim()).Where(t => t.Length > 0));
             // An answer that was cut off before its text was written may already have been heard.
             if (reply.Length == 0) reply = string.Join("\n", answers.SelectMany(p => p.Speech));
-            if (reply.Length > 0) messages.Add(CodexReply.Format(new ChatMessage("assistant", reply)));
+            if (reply.Length > 0) messages.Add(new(asked.Id, answers.Max(p => p.Answered) ?? asked.At, new ChatMessage("assistant", reply)));
         }
         return messages;
     }

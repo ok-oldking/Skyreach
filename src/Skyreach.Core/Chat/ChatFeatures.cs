@@ -57,6 +57,15 @@ public interface IEarlySpeechChat
     event Action<string, bool>? SpeechLineReady;
 }
 
+/// <summary>Tells what the agent says before its answer, so that it stays on the screen until the answer is there.</summary>
+public interface IInterimReplyChat
+{
+    /// <summary>True while <see cref="ILocalChatBackend.ResponseChanged"/> shows an early message and not the answer. Read it in that event.</summary>
+    bool ShowsEarlyMessage { get; }
+    /// <summary>A complete early message or spoken phrase.</summary>
+    event Action<ChatMessage>? InterimReply;
+}
+
 /// <summary>Its replies can be read with Codex Read Aloud, which finds them in Codex's own chat.</summary>
 public interface ICodexVoiceChat
 {
@@ -72,6 +81,8 @@ public interface IToolChat
     IAgentTools? Agents { get; set; }
     /// <summary>The pictures of Auto screenshot mode. Set once.</summary>
     ISnapshotTools? Snapshots { get; set; }
+    /// <summary>Looks up what was said earlier in the open conversation. Set once.</summary>
+    IHistoryTools? History { get; set; }
     /// <summary>Reads and controls Skyreach itself. Set once.</summary>
     IAppTools? App { get; set; }
     /// <summary>The title of the window the agent is about to operate.</summary>

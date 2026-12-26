@@ -1,8 +1,7 @@
 using System.Diagnostics;
-using System.Runtime.InteropServices;
-using System.Runtime.Versioning;
 using System.Text;
 using System.Text.RegularExpressions;
+using Skyreach.Core.Configuration;
 
 namespace Skyreach.Core.Chat;
 
@@ -169,45 +168,8 @@ public static partial class CodexAccounts
         try
         {
             var hex = File.ReadAllText(file).Trim();
-            return Unprotect(Convert.FromHexString(hex)) is { } plain ? Encoding.Unicode.GetString(plain) : null;
+            return UserSecret.Unprotect(Convert.FromHexString(hex)) is { } plain ? Encoding.Unicode.GetString(plain) : null;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or FormatException) { return null; }
     }
-
-    [SupportedOSPlatform("windows")]
-    private static unsafe byte[]? Unprotect(byte[] data)
-    {
-        fixed (byte* pointer = data)
-        {
-            var input = new Blob { Size = data.Length, Data = (nint)pointer };
-            if (!CryptUnprotectData(ref input, 0, 0, 0, 0, UiForbidden, out var output)) return null;
-            try
-            {
-                var plain = new byte[output.Size];
-                Marshal.Copy(output.Data, plain, 0, output.Size);
-                return plain;
-            }
-            finally
-            {
-                new Span<byte>((void*)output.Data, output.Size).Clear();
-                LocalFree(output.Data);
-            }
-        }
-    }
-
-    private const int UiForbidden = 1;
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct Blob
-    {
-        public int Size;
-        public nint Data;
-    }
-
-    [LibraryImport("crypt32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static partial bool CryptUnprotectData(ref Blob input, nint description, nint entropy, nint reserved, nint prompt, int flags, out Blob output);
-
-    [LibraryImport("kernel32.dll")]
-    private static partial nint LocalFree(nint memory);
 }

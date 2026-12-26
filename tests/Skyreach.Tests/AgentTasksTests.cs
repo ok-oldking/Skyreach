@@ -192,6 +192,39 @@ public sealed partial class AgentTasksTests : IDisposable
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
+    public async Task DraftOverridesReachOnlyTheSelectedAccount(bool buffered)
+    {
+        File.WriteAllText(Path.Combine(_root.CreateSubdirectory(".codex-zhongzhuan").FullName, "config.toml"), "");
+        using var accounts = CodexAccounts.UseForTest(_root.FullName, Path.Combine(_root.FullName, ".codex"));
+        var primary = new Codex(_wow);
+        var secondary = new Codex(_wow);
+        await using var tasks = new AgentTasks((account, _) => Task.FromResult<ICodexAppServer>(account.IsDefault ? primary : secondary), _state, TimeProvider.System);
+        const string alternate = "codex@zhongzhuan";
+        tasks.Choose("codex", new("gpt-6-luna", "low"));
+        tasks.Choose(alternate, new("gpt-6.2-sol", "medium"));
+        var result = await Call(tasks, "send_task", new { project = _wow, app = "codex", message = "Review", dispatch = buffered ? "buffered" : "confirm", effort = "high" });
+        Assert.False(result.Error, result.Text);
+        var draft = Assert.Single(tasks.Snapshot());
+        Assert.Equal(new ModelChoice("gpt-6-luna", "high"), draft.Effective);
+        Assert.True(tasks.ChangeDraftAgent(draft.Id, alternate));
+        Assert.Equal(tasks.Choice(alternate), Assert.Single(tasks.Snapshot()).Effective);
+        Assert.False(tasks.ChangeDraftModel(draft.Id, "codex", new("stale")));
+        Assert.True(tasks.ChangeDraftModel(draft.Id, alternate, new("gpt-6.3-astra")));
+        Assert.False((await Call(tasks, "steer_task", new { id = draft.Id, effort = "ultra", dispatch = "immediate" })).Error);
+        await ReportOrDeliveredAsync(secondary);
+        Assert.Null(primary.Called("thread/start"));
+        var start = secondary.Called("thread/start")!.Value;
+        Assert.Equal(("gpt-6.3-astra", "ultra"), (start.Str("model"), start.Prop("config").Str("model_reasoning_effort")));
+        Assert.Equal(new ModelChoice("gpt-6.2-sol", "medium"), tasks.Choice(alternate));
+        await Call(tasks, "send_task", new { project = _wow, app = "codex", message = "Next" });
+        await ReportOrDeliveredAsync(primary);
+        var next = primary.Called("thread/start")!.Value;
+        Assert.Equal(("gpt-6-luna", "low"), (next.Str("model"), next.Prop("config").Str("model_reasoning_effort")));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
     public async Task ANewCodexChatStartsWithTheChoiceOrWithoutAny(bool chosen)
     {
         var codex = new Codex(_wow);

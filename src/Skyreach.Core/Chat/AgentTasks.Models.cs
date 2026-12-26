@@ -44,6 +44,24 @@ public sealed partial class AgentTasks
         finally { list.Reading.Release(); }
     }
 
+    private static ModelChoice Merge(ModelChoice basis, ModelChoice patch)
+    {
+        static string Field(string value, string fallback) => value switch { "" => fallback, "default" => "", _ => value };
+        return new(Field(patch.Model, basis.Model), Field(patch.Effort, basis.Effort));
+    }
+
+    private ModelChoice Effective(AgentTask task) =>
+        Merge(Choice(IsOwn(task.Folder) ? SideChats : task.App), task.Overrides);
+
+    private ModelChoice DisplayChoice(AgentTask task)
+    {
+        var choice = task.Run is { } run ? new ModelChoice(run.Name, run.Effort)
+            : task.IsDraft || task.After != null || task.ResumeAt != null ? Effective(task) : new();
+        if (task.Actual is not { } use) return choice;
+        return new(use.Model.Length > 0 ? use.Model : choice.Model,
+            use.Effort.Length > 0 ? use.Effort : use.Kept.Length > 0 ? "" : choice.Effort);
+    }
+
     /// <summary>
     /// What this task has to run on, or null when nothing was chosen. Apps take an unknown model or level without an error and then use another one,
     /// so everything is checked with the app's own list first.
@@ -51,12 +69,13 @@ public sealed partial class AgentTasks
     private async Task ChooseModelAsync(AgentTask task, CancellationToken token)
     {
         task.Run = null;
-        if (IsOwn(task.Folder))
+        if (IsOwn(task.Folder) && task.Overrides.IsDefault)
         {
             await ChooseSideModelAsync(task, token);
             return;
         }
-        if (!_choices.TryGetValue(task.App, out var choice) || choice.IsDefault) return;
+        var choice = Effective(task);
+        if (choice.IsDefault) return;
         AgentModels models;
         try { models = await ModelsAsync(task.App, false, token); }
         catch (Exception error) when (error is AgentError or ClaudeError or CodexAppServerException or IOException or System.ComponentModel.Win32Exception)
@@ -118,7 +137,12 @@ public sealed partial class AgentTasks
     /// <summary>Compare what the app says it uses with the choice. A difference is always told, never hidden.</summary>
     private void Used(AgentTask task, ModelUse use)
     {
-        if (task.Run is not { } run) return;
+        task.Actual = use;
+        if (task.Run is not { } run)
+        {
+            Changed?.Invoke();
+            return;
+        }
         var sameModel = run.Id.Length == 0 || use.Model == run.Id;
         var sameEffort = run.Effort.Length == 0 || use.Effort == run.Effort || use is { Effort.Length: 0, Kept.Length: 0 };
         // Claude Code does not tell the level, and lowers one that the model lacks.
@@ -129,7 +153,7 @@ public sealed partial class AgentTasks
             var used = string.Join(" · ", new[] { use.Model.Length == 0 ? "" : Listed(task, use.Model)?.Name ?? use.Model, use.Effort }.Where(t => t.Length > 0));
             var reason = use.Kept.Length > 0 ? use.Kept : use.Model.Length == 0 ? $"{AppName(task.App)} did not say which model it used."
                 : !sameModel ? $"{AppName(task.App)} used another model than Skyreach asked for." : $"The model of this chat does not have the chosen thinking level, so {AppName(task.App)} used another one.";
-            note = $"The choice in Skyreach's settings was not confirmed for this task. {reason} Chosen: {run.Label}. " + (used.Length > 0 ? $"The chat uses: {used}." : "");
+            note = $"The model choice was not confirmed for this task. {reason} Chosen: {run.Label}. " + (used.Length > 0 ? $"The chat uses: {used}." : "");
             note = note.Trim();
             Log.Warning($"Task {task.Id} does not use the chosen model app={task.App} chosen={run.Id} {run.Effort} used={use.Model} {use.Effort}");
         }

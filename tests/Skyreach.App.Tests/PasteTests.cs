@@ -109,7 +109,7 @@ public partial class CompanionOverlayTests
         var request = chat.Sent[0];
         Assert.Equal((2, 5, ""), (request.Pictures.Count, request.Attachments.Count, request.Text));
         Assert.All(request.Pictures, p => Assert.Equal("WEBP", System.Text.Encoding.ASCII.GetString(p, 8, 4)));
-        using (var photo = SKBitmap.Decode(request.Pictures[0])) Assert.Equal((2000, 1000), (photo.Width, photo.Height));
+        using (var photo = SKBitmap.Decode(request.Pictures[0])) Assert.Equal((2560, 1280), (photo.Width, photo.Height));
         Assert.Contains("plan.pdf", request.Message);
         Assert.Empty(vm.Attachments);
         Assert.True(vm.ShowPromptBubble && vm.HasConversation);
@@ -238,7 +238,7 @@ public partial class CompanionOverlayTests
     public Task LongMessagesFoldAndReportsOpenTheirResult() => Pasting(async (window, vm, chat, _, _) =>
     {
         var text = string.Join("\n", Enumerable.Range(1, 30).Select(i => $"line {i}"));
-        var report = AgentReport.Create("gone", "completed", "Fix it", @"D:\website", "Please fix it", "## All fixed", null, app: "Codex").Text;
+        var report = AgentReport.Create("gone", "completed", "Fix it", @"D:\website", "Please fix it", "## All fixed", null, app: "Codex", used: new("gpt-6-luna", "high")).Text;
         chat.Show(new ChatSession("a", "plain", [new("user", text), new("assistant", "Fine."), AgentReport.Message(report), new("assistant", "It is fixed.")]));
         await Until(() => vm.Session?.Id == "a");
         window.UpdateLayout();
@@ -252,7 +252,7 @@ public partial class CompanionOverlayTests
 
         var card = window.GetVisualDescendants().OfType<TaskReportCard>().Single(c => c.IsEffectivelyVisible);
         Assert.Contains("done", card.Classes);
-        Assert.Equal(["Fix it", "Task finished · Codex · website"], card.GetVisualDescendants().OfType<SelectableTextBlock>().Select(b => b.Text));
+        Assert.Equal(["Fix it", "Task finished · Codex · gpt-6-luna · High · website"], card.GetVisualDescendants().OfType<SelectableTextBlock>().Select(b => b.Text));
         // Hit tests use the last frame.
         static async Task Settle()
         {

@@ -23,6 +23,11 @@ public sealed class WindowsDesktopControl : IDesktopControl
     {
         var timer = Stopwatch.StartNew();
         await _one.WaitAsync(token);
+        if (tool == DesktopTools.ObsScale)
+        {
+            try { return await ObsScaleFilter.CallAsync(args, acting, token); }
+            finally { _one.Release(); }
+        }
         // A window that hangs can hold a call for long. The answer must not wait for it, but the next call must.
         var work = Task.Run(() =>
         {

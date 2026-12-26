@@ -214,25 +214,41 @@ public sealed partial class AgentTasks
         return true;
     }
 
+    public bool ChangeDraftModel(string id, string app, ModelChoice overrides)
+    {
+        lock (_gate)
+        {
+            if (_closing || _denied || _tasks.FirstOrDefault(t => t.Id == id) is not { Ended: null, IsDraft: true } task ||
+                task.App != app) return false;
+            task.Overrides = Merge(task.Overrides, overrides);
+            if (task.Countdown != null) SetCountdown(task);
+        }
+        Save();
+        Changed?.Invoke();
+        return true;
+    }
+
     private ToolResult? ChangeAgent(AgentTask task, string app)
     {
         if (task.Chat.Length > 0 || IsOwn(task.Folder) || app.Length == 0)
             return new("Only a new project draft can change agent.", true);
         if (WrongApp(app) is { } wrong) return wrong;
         if (_others.FirstOrDefault(o => o.App == app)?.CannotStart(task.Folder) is { } reason) return new(reason, true);
+        if (task.Pc && !IsCodex(app)) return new("Desktop verification requires Codex.", true);
+        if (task.App != app) task.Overrides = new();
         task.App = app;
         task.ClientId = IsCodex(app) ? Guid.NewGuid().ToString() : "";
         task.Selection = Localizer.T("Your choice");
         return null;
     }
 
-    private async Task<ToolResult?> TrySteerDraftAsync(AgentTask task, string message, string summary, string notes, string dispatch, string app, CancellationToken token)
+    private async Task<ToolResult?> TrySteerDraftAsync(AgentTask task, string message, string summary, string notes, string dispatch, string app, ModelChoice overrides, CancellationToken token)
     {
         if (dispatch is not ("" or AgentTools.DispatchImmediate or AgentTools.DispatchConfirm or AgentTools.DispatchBuffered))
             return new($"dispatch has to be \"{AgentTools.DispatchImmediate}\", \"{AgentTools.DispatchConfirm}\" or \"{AgentTools.DispatchBuffered}\".", true);
         if (message.Length > AgentTools.MessageLimit) return new($"Write a message of at most {AgentTools.MessageLimit} characters.", true);
         if (notes.Length > AgentTools.NotesLimit) return new($"Write notes of at most {AgentTools.NotesLimit} characters.", true);
-        if (message.Length == 0 && summary.Length == 0 && notes.Length == 0 && dispatch.Length == 0 && app.Length == 0)
+        if (message.Length == 0 && summary.Length == 0 && notes.Length == 0 && dispatch.Length == 0 && app.Length == 0 && overrides.IsDefault)
             return new("Provide updated message, summary, notes, or dispatch for this draft.", true);
 
         bool launch = false;
@@ -242,6 +258,7 @@ public sealed partial class AgentTasks
             if (_closing) return new("Skyreach is closing.", true);
             if (task.Ended != null || !task.IsDraft) return null;
             if (app.Length > 0 && ChangeAgent(task, app) is { } error) return error;
+            task.Overrides = Merge(task.Overrides, overrides);
             if (message.Length > 0)
             {
                 if (task.Chat.Length == 0 && (task.Title.Length == 0 || task.Title == ClaudeSessions.Preview(task.Message)))
@@ -300,7 +317,7 @@ public sealed partial class AgentTasks
     {
         Sending?.Invoke(task.Label);
         _ = RunAsync(task, stop => DeliverAsync(task, stop));
-        if (await SettleAsync(task, () => task.Delivery == Delivery.Active || !task.Now && task.Delivery == Delivery.Queued || task.ResumeAt != null, token) is { } failed)
+        if (await SettleAsync(task, () => task.Delivery == Delivery.Active || !task.Now && task.Delivery == Delivery.Queued || task.ResumeAt != null || task.Ticket != null, token) is { } failed)
             return failed == BecameBusy ? Busy(At(task.App, task.Chat, other), task.Title, task.Folder)
                 : new($"Task {task.Id} for \"{task.Title}\" ({AppName(task.App)}) failed. {failed}\n" + Details(task), true);
 
@@ -310,13 +327,14 @@ public sealed partial class AgentTasks
 
         var where = side ? "" : $" \"{task.Title}\" ({AppName(task.App)}) in {task.Folder}";
         var delivery = task.Delivery;
-        var text = $"Task {task.Id} " + (side ? "runs in a side chat. " : "") + delivery switch
+        var text = $"Task {task.Id} " + (side ? "runs in a side chat. " : "") + (WaitsFor(task) is { } waits ? $"for{where} is {waits}. It has not started. Skyreach starts it by itself, also after a restart." : delivery switch
         {
             Delivery.Active => side ? "" : $"was delivered to{where}, and that chat has started on it.",
             Delivery.Queued when !task.Now => $"is queued in{where}. It has not started and changes nothing yet. It starts after that chat's current work.",
             Delivery.Queued => side ? "" : $"is in the queue of{where}. That chat has not started on it yet.",
             _ => side ? "" : $"is on its way to{where}. Its delivery is not confirmed yet."
-        };
+        });
+        if (IsApart(task)) text += $" It works in its own worktree on branch {task.Place!.Branch}, because other work goes on in this repository. The project's folder stays as it is until integrate_task.";
         if (Moved(task) is { } moved)
         {
             task.MoveTold = true;

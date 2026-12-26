@@ -166,7 +166,7 @@ public sealed class TaskReportCard : Border
         var title = task is { Title.Length: > 0 } ? task.Title : Heading ?? "";
         var state = T(task switch { null => "Skyreach task notification", { IsHere: true } => "Scheduled task", { IsScheduled: true, IsDone: true } => "Scheduled task finished",
             { IsScheduled: true, IsStopped: true } => "Scheduled task stopped", { IsScheduled: true, IsUnverified: true } => "Scheduled task ended without a final answer", { IsUnverified: true } => "Task ended without a final answer", { IsScheduled: true } => "Scheduled task failed", { IsDone: true } => "Task finished", { IsStopped: true } => "Task stopped", _ => "Task failed" });
-        var caption = string.Join(" · ", new[] { state, task?.App ?? "", task?.Project ?? "" }.Where(p => p.Length > 0));
+        var caption = string.Join(" · ", new[] { state, task?.App ?? "", task?.Model ?? "", ViewModels.AgentModelPicker.Level(task?.Effort ?? ""), task?.Project ?? "" }.Where(p => p.Length > 0));
         var canOpen = task != null && (task.Result.Length > 0 || task.Request.Length > 0);
         // On a card that opens something, a press on the words is a click. A selection of the conversation still includes them.
         var words = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = !canOpen };

@@ -138,6 +138,8 @@ internal sealed class AppControl : IAppTools
             }) : null,
             user_guide = Wants(AppTools.ChatGroup) ? new { file = _host.Guide.Path, notes = Notes() } : null,
             audiocpp = Wants(AppTools.Reading) ? AudioCpp() : null,
+            gpt_sovits = Wants(AppTools.Reading) ? AppHost.GptSovitsStatus(S) is var (sovitsReady, sovitsStatus) ? new { ready = sovitsReady, status = sovitsStatus } : null : null,
+            voice_server = Wants(AppTools.Reading) ? AppHost.RemoteStatus(S) is var (ready, status) ? new { ready, status, key = S.RemoteTtsKey.Length > 0 ? "set" : "not set" } : null : null,
             mirror_cdk = Wants(AppTools.General) ? S.MirrorCdk.Length > 0 ? "set" : "not set" : null
         });
     }
@@ -409,7 +411,7 @@ internal sealed class AppControl : IAppTools
                     : Started("The check goes on. app_status shows the result.");
             case AppTools.InstallUpdate: return InstallUpdate(confirmed);
             case AppTools.ExportLogs:
-                var export = Task.Run(() => LogExport.Export(AppPaths.LogDirectory, Version));
+                var export = Task.Run(() => LogExport.Export(AppPaths.LogDirectory, Version, _host.Platform.Desktop.DownloadsFolder));
                 if (!await EndsAsync(export, token))
                 {
                     _ = FinishExportAsync(export);

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using Skyreach.Core.Diagnostics;
 
@@ -146,18 +147,58 @@ public sealed class AppSettings
     /// <summary>Mirror酱 CDK. With one set, updates come from the mirror, which is reachable from China.</summary>
     public string MirrorCdk { get; set; } = "";
 
+    /// <summary>The recording whose voice is copied, by every engine that can do that. "" is none.</summary>
+    public string VoiceSamplePath { get => _voiceSamplePath ?? ""; set => _voiceSamplePath = value; }
+    /// <summary>What is said in it, word for word.</summary>
+    public string VoiceSampleText { get => _voiceSampleText ?? ""; set => _voiceSampleText = value; }
+    // Null until Normalize, when the file has only the samples that audio.cpp and GPT-SoVITS each had before.
+    private string? _voiceSamplePath, _voiceSampleText;
+
     /// <summary>A key of <see cref="Voice.AudioCppCatalog.Voices"/>, or "" until one was chosen.</summary>
     public string AudiocppModel { get; set; } = "";
     /// <summary>One of the model's own voices. "" is its first one.</summary>
     public string AudiocppSpeaker { get; set; } = "";
     /// <summary>The graphics card by name. "" is the best one.</summary>
     public string AudiocppGpu { get; set; } = "";
+    /// <summary>The sample from before <see cref="VoiceSamplePath"/>. Only kept, so that nothing is lost when the two engines had different ones.</summary>
     public string AudiocppRefAudioPath { get; set; } = "";
     public string AudiocppPromptText { get; set; } = "";
     public long AudiocppSeed { get; set; } = -1;
 
+    /// <summary>The same for GPT-SoVITS.</summary>
+    public string GsvRefAudioPath { get; set; } = "";
+    public string GsvPromptText { get; set; } = "";
+    /// <summary>Where the user has GPT-SoVITS. "" until it was chosen, also for settings from when Skyreach installed another engine itself.</summary>
+    public string GsvFolder { get; set; } = "";
+    /// <summary>The two files of a trained voice. "" for both is the model that comes with GPT-SoVITS.</summary>
+    public string GsvGptPath { get; set; } = "";
+    public string GsvSovitsPath { get; set; } = "";
+    /// <summary>The graphics card by name, or "cpu". "" is the best one that works.</summary>
+    public string GsvGpu { get; set; } = "";
+
+    /// <summary>A server with the speech API of OpenAI.</summary>
+    public string RemoteTtsUrl { get; set; } = "";
+    /// <summary>Encrypted for this Windows user and this server, see <see cref="Voice.RemoteSpeech.ProtectKey"/>. Never the key itself.</summary>
+    public string RemoteTtsKey { get; set; } = "";
+    public string RemoteTtsModel { get; set; } = "";
+    public string RemoteTtsVoice { get; set; } = "";
+    /// <summary>A model of the server that measures when each word is said, as audio.cpp has. "" estimates it.</summary>
+    public string RemoteTtsAlignModel { get; set; } = "";
+
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? Unknown { get; set; }
+
+    /// <summary>Take over the sample of the engine that reads, or else of the other one. A sample and its text stay together.</summary>
+    private void ShareVoiceSample()
+    {
+        if (_voiceSamplePath != null && _voiceSampleText != null) return;
+        List<(string Path, string Text)> samples = [(AudiocppRefAudioPath, AudiocppPromptText), (GsvRefAudioPath, GsvPromptText)];
+        if (PlayingBackend == "gsv" || PlayingBackend != "audiocpp" && PreviousReader == "gsv") samples.Reverse();
+        _voiceSamplePath ??= samples.Select(s => s.Path).FirstOrDefault(p => p.Trim().Length > 0) ?? "";
+        _voiceSampleText ??= samples.Where(s => SamePath(s.Path, _voiceSamplePath)).Select(s => s.Text).FirstOrDefault(t => t.Trim().Length > 0) ?? "";
+    }
+
+    internal static bool SamePath(string first, string second) => first.Trim().Replace('/', '\\').Equals(second.Trim().Replace('/', '\\'), StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Replace out-of-range values with defaults, as the Python app did.</summary>
     public void Normalize()
@@ -172,10 +213,14 @@ public sealed class AppSettings
         if (CloseAction is not ("ask" or "hide" or "quit")) CloseAction = d.CloseAction;
         MirrorCdk = (MirrorCdk ?? "").Trim();
         if (Voice.AudioCppCatalog.Voice(AudiocppModel ?? "") == null) AudiocppModel = "";
+        (GsvRefAudioPath, GsvPromptText, GsvGpu) = (GsvRefAudioPath ?? "", GsvPromptText ?? "", GsvGpu ?? "");
+        (GsvFolder, GsvGptPath, GsvSovitsPath) = ((GsvFolder ?? "").Trim(), GsvGptPath ?? "", GsvSovitsPath ?? "");
         AudiocppSpeaker ??= "";
         AudiocppGpu ??= "";
         AudiocppRefAudioPath ??= "";
         AudiocppPromptText ??= "";
+        (RemoteTtsUrl, RemoteTtsKey) = ((RemoteTtsUrl ?? "").Trim(), (RemoteTtsKey ?? "").Trim());
+        (RemoteTtsModel, RemoteTtsVoice, RemoteTtsAlignModel) = ((RemoteTtsModel ?? "").Trim(), (RemoteTtsVoice ?? "").Trim(), (RemoteTtsAlignModel ?? "").Trim());
         if (AudiocppSeed is < -1 or > int.MaxValue) AudiocppSeed = -1;
         if (SttBackend is not ("codex" or "sherpa")) SttBackend = d.SttBackend;
         SttModel = Voice.SpeechModels.Migrate(SttModel ?? "");
@@ -183,8 +228,9 @@ public sealed class AppSettings
         SttInputDevice ??= "";
         if (FreeMicMinLevel is < Voice.LevelGate.Off or > Voice.LevelGate.Highest) FreeMicMinLevel = d.FreeMicMinLevel;
         if (PlayingBackend == "web") PlayingBackend = "none";
-        if (PlayingBackend is not ("codex" or "windows" or "sherpa" or "none" or "audiocpp")) PlayingBackend = d.PlayingBackend;
-        if (PreviousReader is not ("codex" or "windows" or "sherpa" or "audiocpp")) PreviousReader = "";
+        if (PlayingBackend is not ("codex" or "windows" or "sherpa" or "none" or "audiocpp" or "gsv" or "remote")) PlayingBackend = d.PlayingBackend;
+        if (PreviousReader is not ("codex" or "windows" or "sherpa" or "audiocpp" or "gsv" or "remote")) PreviousReader = "";
+        ShareVoiceSample();
         WindowsVoiceId ??= "";
         if (KokoroSpeaker < 0 || KokoroSpeaker >= Voice.KokoroSpeech.SpeakerCount) KokoroSpeaker = 0;
         if (Chat.ChatProviders.Find(DefaultProvider) == null)
@@ -261,7 +307,8 @@ public sealed class SettingsStore
         _path = path ?? AppPaths.ConfigFile;
         var source = File.Exists(_path) ? _path : path is null && File.Exists(AppPaths.LegacyConfigFile) ? AppPaths.LegacyConfigFile : null;
         IsFirstRun = source is null;
-        Settings = Read(source) ?? new AppSettings();
+        var pending = ReadPending() is { } changes ? Read(source, changes) : null;
+        Settings = pending ?? Read(source) ?? new AppSettings();
         Settings.Normalize();
         if (source == AppPaths.LegacyConfigFile)
         {
@@ -270,17 +317,72 @@ public sealed class SettingsStore
             Log.Info($"Imported settings from {source}");
             SaveNow();
         }
+        if (pending is not null && SaveNow()) DeletePending();
     }
 
-    private static AppSettings? Read(string? path)
+    /// <summary>
+    /// Settings for the next start, with the keys of config.json. A running Skyreach writes back everything it has in memory, so what
+    /// another program puts into config.json is lost. This file is applied once, over the saved settings, and then deleted.
+    /// </summary>
+    private string PendingFile => System.IO.Path.ChangeExtension(_path, ".pending.json");
+
+    private JsonObject? ReadPending()
     {
-        if (path is null) return null;
+        if (!File.Exists(PendingFile)) return null;
+        try { return JsonNode.Parse(File.ReadAllText(PendingFile)) as JsonObject; }
+        catch (Exception error) when (error is IOException or JsonException or UnauthorizedAccessException)
+        {
+            Log.Warning($"The settings in {PendingFile} could not be read: {error.Message}");
+            return null;
+        }
+    }
+
+    /// <summary>Changes that were written for a version in which each engine had its own sample are meant for the one that all share now.</summary>
+    private static void ShareVoiceSample(JsonObject all, JsonObject changes)
+    {
+        const string path = "voice_sample_path", text = "voice_sample_text";
+        if (changes.ContainsKey(path) || changes.ContainsKey(text)) return;
+        var engines = new[] { (Reader: "audiocpp", Path: "audiocpp_ref_audio_path", Text: "audiocpp_prompt_text"), (Reader: "gsv", Path: "gsv_ref_audio_path", Text: "gsv_prompt_text") }
+            .Where(e => changes.ContainsKey(e.Path) || changes.ContainsKey(e.Text)).OrderByDescending(e => e.Reader == (string?)all["playing_backend"]).ToList();
+        if (engines.Count == 0) return;
+        var (_, oldPath, oldText) = engines[0];
+        if ((string?)all[path] is not { } shared)
+        {
+            // Nothing is shared yet, so the engine's own values are complete.
+            if ((string?)all[oldPath] is { Length: > 0 } sample) (all[path], all[text]) = (sample, (string?)all[oldText] ?? "");
+            return;
+        }
+        if (changes.ContainsKey(oldPath)) all[path] = (string?)changes[oldPath] ?? "";
+        if (changes.ContainsKey(oldText)) all[text] = (string?)changes[oldText] ?? "";
+        // The text of another recording would be wrong.
+        else if (!AppSettings.SamePath(shared, (string?)all[path] ?? "")) all[text] = "";
+    }
+
+    private void DeletePending()
+    {
+        try { File.Delete(PendingFile); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { Log.Warning($"{PendingFile} could not be deleted: {error.Message}"); }
+    }
+
+    private static AppSettings? Read(string? path, JsonObject? changes = null)
+    {
+        if (path is null && changes is null) return null;
         try
         {
-            using var stream = File.OpenRead(path);
-            return JsonSerializer.Deserialize<AppSettings>(stream, JsonOptions);
+            if (changes is null)
+            {
+                using var stream = File.OpenRead(path!);
+                return JsonSerializer.Deserialize<AppSettings>(stream, JsonOptions);
+            }
+            var options = new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true };
+            var all = path is null ? [] : JsonNode.Parse(File.ReadAllText(path), documentOptions: options)!.AsObject();
+            foreach (var (key, value) in changes) all[key] = value?.DeepClone();
+            ShareVoiceSample(all, changes);
+            var settings = all.Deserialize<AppSettings>(JsonOptions);
+            Log.Info($"Applied the settings that waited for this start: {string.Join(", ", changes.Select(c => c.Key))}");
+            return settings;
         }
-        catch (Exception error) when (error is IOException or JsonException or UnauthorizedAccessException)
+        catch (Exception error) when (error is IOException or JsonException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
         {
             Log.Warning($"Settings at {path} could not be read; using defaults: {error.Message}");
             return null;
@@ -302,7 +404,8 @@ public sealed class SettingsStore
         Changed?.Invoke();
     }
 
-    public void SaveNow()
+    /// <returns>Whether the file was written.</returns>
+    public bool SaveNow()
     {
         lock (_gate)
         {
@@ -312,10 +415,12 @@ public sealed class SettingsStore
                 var temporary = _path + ".tmp";
                 File.WriteAllText(temporary, JsonSerializer.Serialize(Settings, JsonOptions));
                 File.Move(temporary, _path, overwrite: true);
+                return true;
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
                 Log.Error("Unable to save settings", error);
+                return false;
             }
         }
     }

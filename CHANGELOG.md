@@ -3,6 +3,29 @@
 The in-app updater shows the sections below for every version newer than the one installed, so each
 release needs a `## vX.Y.Z` heading here before it is tagged.
 
+## v0.5.0
+
+- Free mic checks for speaker audio even when Windows reports that echo cancellation is on. If playback keeps leaking into the microphone, free mic pauses while the speakers play.
+- **Settings → Recording** shows the microphone level even with free mic off. Both setup and recording settings can point you to Windows Voice Clarity when your microphone supports it and it is off.
+- A waveform and timer show each recording as you speak, with free mic or hold-to-talk.
+- Task cards show the model and reasoning effort. You can choose both for a single task. The blue dot pulses while the agent works.
+- You can open local file links and copy commands from replies. Codex project tasks can use desktop controls for checks when you ask.
+- Skyreach can read and change an OBS scene item's scale filter without opening menus when the optional OBS bridge is installed.
+
+- Several tasks can now change the same Git repository at once without getting in each other's way, from any mix of Claude Code, Codex (also with several accounts) and Antigravity. The first works in the project's folder, and each independent one beside it in a worktree and branch of its own, next to the project in `.skyreach-worktrees`.
+  Follow-ups, reviews and handovers stay with the files of their task and wait for their turn, and only one task at a time uses the desktop. When you ask for it, Skyreach combines the changes with the current project, runs the project's own check and only then writes them there, without a commit. On a conflict it stops and changes nothing.
+- The chat can now look up what you said earlier in the same conversation, also after it was shortened, after a restart, or after another agent, model or Codex account took over. It reads the chats that your agents keep on this PC, and only when it needs them.
+  Skyreach itself only notes which chats belong together, never their text. **New chat** still starts without any of it.
+- The subtitles now follow a local voice more closely: they wait during pauses, meet it again at each comma, and allow for the delay of your speakers.
+  For audio.cpp, **Settings → Reading aloud → Exact subtitles** downloads a model (1.1 GiB) that measures when each character is said. Without it, the position is an estimate.
+- **GPT-SoVITS** can now read replies with a copied voice. Choose the folder of a GPT-SoVITS that is already on your PC, in the package with a Python of its own, in **Settings → Reading aloud**. Skyreach does not install it and changes nothing in its folder. A voice that you trained yourself can be used too: choose its GPT (.ckpt) and SoVITS (.pth) weights there.
+- audio.cpp and GPT-SoVITS share one voice sample and its text. If you had two different ones, the one of the engine that was reading is used, and `config.json` keeps the other.
+- **A voice server** can now read replies: enter the address, model and voice of any service with the speech API of OpenAI in **Settings → Reading aloud**. It plays while the sound is still arriving.
+  An API key is encrypted for your Windows account, is only sent to that address, and never over an unencrypted connection to another computer.
+- A finished task now shows how long its agent worked on it, without the time it waited in a queue or for a usage limit. Without a known start, such as after a restart of Skyreach, it shows no time.
+- The chat can now read small text on large screens. Automatic screenshots and pictures you paste keep more detail, and the chat can enlarge just the part it needs, which uses less of your plan than the whole picture.
+  Automatic screenshots are also forgotten an hour after you spoke.
+
 ## v0.4.0
 
 - **audio.cpp** and its voice models are now downloaded in Skyreach. **Settings → Reading aloud** shows your graphics card and the version for it, and offers four voice models that read Chinese and English.

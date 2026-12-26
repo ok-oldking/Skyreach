@@ -248,7 +248,7 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityStore 
                 var result = await FinishAsync(before, token);
                 // Nobody knows what the answer to a joined message covers, so the conversation is asked then.
                 if (_counted == null) Count(owner.Store, chat, before, null, _agents);
-                if (Run is { Id.Length: > 0 }) Used?.Invoke(new(Read(owner.Store, s => s.UsedModel(chat)) ?? ""));
+                Used?.Invoke(new(Read(owner.Store, s => s.UsedModel(chat)) ?? ""));
                 return result;
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { return new(Started, "Stopped", Answer()); }

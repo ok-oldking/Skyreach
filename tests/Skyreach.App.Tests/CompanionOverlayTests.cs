@@ -43,10 +43,12 @@ public partial class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) 
         }
 
         public CaptureSource? Shot;
-        public byte[] CaptureSnapshot(CaptureSource source, bool includeCursor)
+        /// <summary>The windows that the last pictures were to leave out.</summary>
+        public IReadOnlySet<nint>? Hidden;
+        public Task<byte[]?[]> CaptureSnapshotsAsync(IReadOnlyList<CaptureSource> sources, bool includeCursor, IReadOnlySet<nint> hidden, CancellationToken token)
         {
-            Shot = source;
-            return [1, 2, 3];
+            Hidden = hidden;
+            return Task.FromResult(sources.Select(source => { Shot = source; return (byte[]?)[1, 2, 3]; }).ToArray());
         }
 
         public CaptureSource? ForegroundSource(IReadOnlySet<nint> excluded) => Foreground;
@@ -99,11 +101,25 @@ public partial class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) 
             Broken = () => lost(false);
             Lost = () => { Connected = false; lost(true); };
             Samples = samples;
-            return this;
+            return new Listener(this);
+        }
+        private sealed class Listener : IMicrophoneStream
+        {
+            private readonly SyntheticMicrophone _microphone;
+            private int _closed;
+            public Listener(SyntheticMicrophone microphone) { _microphone = microphone; Interlocked.Increment(ref microphone.Open); }
+            public MicrophoneDevice Device => _microphone.Device;
+            public bool CancelsEcho => _microphone.CancelsEcho;
+            public void Dispose() { if (Interlocked.Exchange(ref _closed, 1) == 0) Interlocked.Decrement(ref _microphone.Open); }
         }
         public void Speak(double seconds) => Samples!(Enumerable.Range(0, (int)(seconds * 16_000)).Select(i => 0.25f * MathF.Sin(0.15f * i)).ToArray());
         public void Pause(double seconds = 2.2) => Samples!(new float[(int)(seconds * 16_000)]);
         public string DeviceName => "Synthetic";
+        /// <summary>How many streams are open now.</summary>
+        public int Open;
+        /// <summary>What the system says about Voice Clarity for a selection.</summary>
+        public Func<string, VoiceClarityInfo> Clarity = _ => VoiceClarityInfo.Unknown;
+        public VoiceClarityInfo VoiceClarity(string deviceName) => Clarity(deviceName);
         public float Peak => 0.25f;
         /// <summary>How loud a recording is now.</summary>
         public double Level { get; set; } = double.NaN;
@@ -938,6 +954,7 @@ public partial class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) 
         fixture.Foreground = fixture.Window;
         host.Settings.SttBackend = "codex";
         Assert.True(vm.AutoScreenshots);
+        vm.OwnWindows = () => new HashSet<nint> { 7, 8 };
         vm.IsReplyPending = true;
         var microphone = await StartFreeMicAsync(host, vm);
         // Speech of about two and a half seconds, as it comes from a microphone.
@@ -956,6 +973,7 @@ public partial class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) 
         Assert.Equal(["foreground", "screen"], onset.Select(p => p.View));
         Assert.Equal("Synthetic", onset[0].Title);
         Assert.Contains(pictures, p => p.Set >= 2);
+        Assert.Equal([7, 8], fixture.Hidden!.Order());
         // Nothing more after the speech ended.
         var count = vm.Snapshots.Of(1).Count;
         await Task.Delay(1500);

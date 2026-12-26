@@ -71,6 +71,8 @@ public sealed partial class OverlayViewModel : ObservableObject
         IdleTime = host.Platform.Desktop.IdleTime;
         Snapshots = new SpeechSnapshots(new AutoCamera(this));
         Control = new AppControl(host, this);
+        Lines = new ConversationLedger();
+        Past = new ConversationHistory(Lines, () => host.Agents);
         _desktopTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _desktopTimer.Tick += (_, _) =>
         {
@@ -389,6 +391,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         OnPropertyChanged(nameof(CanNavigate));
         UpdatePet();
         SyncFreeMic();
+        SyncRecording();
         if (value == DictationPhase.Idle) _ = SendFreeTurnsAsync();
     }
 
@@ -435,6 +438,7 @@ public sealed partial class OverlayViewModel : ObservableObject
             _sendingVoice = null;
             _awaitingSend = false;
             if (!success && RetryInNewSession(_handingOver, message)) return;
+            if (success && _chatId.Length > 0) Lines.Use(_host.Provider.App, _chatId);
             if (success && !_stopping) OnHandoverDelivered();
             if (success) OnNewsDelivered();
             if (AgentReport.Visible(text) != text)
@@ -458,13 +462,18 @@ public sealed partial class OverlayViewModel : ObservableObject
             SendWaiting();
         });
         WireFeatures(chat);
-        chat.ResponseChanged += (activity, text) => Post(() =>
+        chat.ResponseChanged += (activity, text) =>
         {
-            if (_stopping || _ignored) return;
-            ReplyActivity = T(activity);
-            if (text.Length > 0) AwaitVoice();
-            if (text.Length > 0 || ReplyText.Length == 0) ReplyText = text;
-        });
+            var early = chat is IInterimReplyChat { ShowsEarlyMessage: true };
+            Post(() =>
+            {
+                if (_stopping || _ignored) return;
+                ReplyActivity = T(activity);
+                if (text.Length > 0) AwaitVoice();
+                if (text.Length > 0 || ReplyText.Length == 0) ReplyText = text;
+                if (text.Length > 0) NoteReply(early);
+            });
+        };
         chat.LocalVoiceUpdated += (text, final) => Post(() =>
         {
             // The voice reports the text it is reading together with its position.
@@ -505,6 +514,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     private void WireVoice()
     {
         static void Post(Action action) => Dispatcher.UIThread.Post(action);
+        _recordingTimer.Tick += (_, _) => ShowRecording();
         _host.Dictation.Started += (success, message) => Post(() => OnDictationStarted(success, message));
         _host.Dictation.Finished += result => Post(() => OnDictationFinished(result));
         _host.Voice.Started += _ => Post(() =>
@@ -536,7 +546,7 @@ public sealed partial class OverlayViewModel : ObservableObject
             {
                 // Keep the length, so the position still fits.
                 SpokenText = text.Replace('\n', ' ').Replace('\r', ' ');
-                SpokenCharacters = fraction >= 0.99 ? text.Length : (int)Math.Round(fraction * text.Length);
+                SpokenCharacters = fraction >= LocalVoice.AlmostRead ? text.Length : (int)Math.Round(fraction * text.Length);
                 AwaitingVoice = false;
             }
             ReadingProgress = fraction;
@@ -696,6 +706,7 @@ public sealed partial class OverlayViewModel : ObservableObject
 
     private void ClearConversation()
     {
+        ShowLine(null);
         _lastRequest = null;
         _stopping = _awaitingSend = _ignored = false;
         _afterReply.Clear();
@@ -716,6 +727,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         CanContinue = false;
         ReplyText = "";
         ReplyHtml = "";
+        NoteReply(early: false);
         ReplyActivity = "";
         IsReplyPending = false;
         Links.Clear();
@@ -747,10 +759,11 @@ public sealed partial class OverlayViewModel : ObservableObject
     public event Action? HistoryChanged;
 
     /// <summary>Keep the finished exchange visible above the next one.</summary>
-    private void ArchiveCurrentExchange()
+    /// <param name="joined">The next message joined the same reply, so an early message on the screen is not its answer.</param>
+    private void ArchiveCurrentExchange(bool joined = false)
     {
         if (HasPrompt) History.Add(new ChatMessage(PromptIsReport ? ChatMessage.ReportRole : "user", DisplayPrompt) { Attachments = PromptAttachments, Task = PromptTask });
-        if (ReplyText.Length > 0 || ReplyHtml.Length > 0) History.Add(new ChatMessage("assistant", ReplyText, ReplyHtml));
+        if (HasAnswer && !(joined && _replyIsEarly)) History.Add(new ChatMessage("assistant", ReplyText, ReplyHtml));
         OnPropertyChanged(nameof(ShowPromptBubble));
     }
 
@@ -1061,9 +1074,10 @@ public sealed partial class OverlayViewModel : ObservableObject
 
     /// <summary>Show a new question with an empty answer, and get the voice ready.</summary>
     /// <param name="answered">Skyreach answers it itself, so nothing goes on in a new session yet.</param>
-    private void ShowQuestion(ChatRequest request, bool answered = false)
+    /// <param name="joined">It was added to the reply that is running.</param>
+    private void ShowQuestion(ChatRequest request, bool answered = false, bool joined = false)
     {
-        ArchiveCurrentExchange();
+        ArchiveCurrentExchange(joined);
         if (!answered) MarkHandover();
         LocalCaption = null;
         if (ConversationTitle == T("New conversation")) ConversationTitle = request.Title;
@@ -1091,6 +1105,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         CanContinue = _continueStopped = false;
         ReplyText = "";
         ReplyHtml = "";
+        NoteReply(early: false);
         Links.Clear();
         _ignored = false;
         SetStatus("");
@@ -1110,7 +1125,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     private readonly Queue<ChatRequest> _afterReply = new();
     internal IEnumerable<ChatRequest> WaitingMessages => _afterReply;
     private sealed record Exchange(int HistoryCount, string Prompt, string? Caption, string? TypedWithAudio, IReadOnlyList<Attachment> Attachments, TaskReport? Task, string Text, string Html,
-        bool FreeMic, bool IsReport, Exchange? Before);
+        bool FreeMic, bool IsReport, Interim Interim, Exchange? Before);
     // What was on the screen before the last added message, in case Codex ignores that message.
     private Exchange? _steeredFrom;
     // The question on the screen came from the open microphone.
@@ -1129,8 +1144,9 @@ public sealed partial class OverlayViewModel : ObservableObject
         if (_stopping && !added) KeepAsDraft(request);
         else if (added && !_stopping)
         {
-            _steeredFrom = new Exchange(History.Count, Prompt, LocalCaption, _typedWithAudio, PromptAttachments, PromptTask, ReplyText, ReplyHtml, _freeMicQuestion, PromptIsReport, _steeredFrom);
-            ShowQuestion(request);
+            _steeredFrom = new Exchange(History.Count, Prompt, LocalCaption, _typedWithAudio, PromptAttachments, PromptTask, ReplyText, ReplyHtml, _freeMicQuestion, PromptIsReport, TakeInterim(), _steeredFrom);
+            ShowQuestion(request, joined: true);
+            KeepInterim(_steeredFrom.Interim);
             if (IsReplyPending) ReplyActivity = T("Added to the current task…");
             CaptionQuestion(request);
             MessageAccepted?.Invoke(request);
@@ -1204,8 +1220,11 @@ public sealed partial class OverlayViewModel : ObservableObject
         if (success && IsReplyPending) KeepForReview(ignored);
         _sessionAnswers |= success;
         SettleHandover(ignored);
+        // The last message is the answer when no other one came. A reply that was stopped keeps what it said until the next question.
+        if (success && HasAnswer) NoteReply(early: false);
         _lastRequest = null;
         (_lastReply, _compactionTried) = (DateTime.UtcNow, false);
+        Lines.Use(_host.Provider.App, _chatId);
         EndScheduledRun(success ? null : message);
         IsReplyPending = false;
         ReplyActivity = "";
@@ -1377,5 +1396,25 @@ public sealed partial class OverlayViewModel : ObservableObject
         SetStatus(T("Reply complete"));
     }
 
-    public void OpenLink(ReplyLink link) => _host.Platform.Desktop.OpenUrl(link.Url);
+    public void OpenLink(ReplyLink link) => OpenLink(link.Url);
+
+    /// <summary>Open a link of a reply. A file that could run is only shown in its folder.</summary>
+    internal void OpenLink(string url)
+    {
+        if (LinkTarget.Address(url) is not { } address) return;
+        var desktop = _host.Platform.Desktop;
+        try
+        {
+            if (LinkTarget.LocalPath(address) is not { } path) desktop.OpenUrl(url);
+            else if (Directory.Exists(path)) desktop.OpenFolder(path);
+            else if (!File.Exists(path)) ShowError(T("“{0}” is no longer there.", Path.GetFileName(path)));
+            else if (LinkTarget.IsViewable(path)) desktop.OpenUrl(path);
+            else desktop.RevealFile(path);
+        }
+        catch (Exception error) when (error is System.ComponentModel.Win32Exception or IOException or UnauthorizedAccessException)
+        {
+            Log.Warning($"Could not open a link of a reply ({error.GetType().Name}).");
+            ShowError(error.Message);
+        }
+    }
 }

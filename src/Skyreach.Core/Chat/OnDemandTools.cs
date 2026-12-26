@@ -50,29 +50,32 @@ internal static class OnDemandTools
         "Also when a message of Skyreach asks about late runs.",
         ScheduleTools.Instructions, ScheduleTools.All);
     private static readonly Group Projects = new("projects",
-        "read_project (what a project is and its language), remember_project (save that for find_chats), create_project (only when the user asks for a new one).",
-        AgentTools.ProjectInstructions, Pick(AgentTools.All, AgentTools.ReadProject, AgentTools.Remember, AgentTools.Create));
+        "read_project (what a project is and its language), remember_project (save that for find_chats), create_project (only when the user asks for a new one), " +
+        "integrate_task (bring what a task did in its own worktree into the project, checked and without a commit).",
+        AgentTools.ProjectInstructions, Pick(AgentTools.All, AgentTools.ReadProject, AgentTools.Remember, AgentTools.Create, AgentTools.Integrate));
+    private static readonly Group History = new(HistoryTools.Group, HistoryTools.Index, HistoryTools.Rules, HistoryTools.All);
     private static readonly Group Watch = new("watching",
         "start_proactive, stop_proactive, proactive_status: Skyreach watches the window the user is in between messages and offers short hints. Start or stop only when the user's own latest message asks you to keep watching, " +
         "to remind or warn them about what happens on screen, or to coach them or chat along. While it is on, a wish about what it should do is a new focus.",
         CodexPresentation.WatchingInstructions, Watching);
     private static readonly Group Control = new("pc",
-        "list_windows, inspect_window, screenshot, control_window, open_app: see and control this PC. The user allows it for any window, without asking for permission. Use only these for it, never ok-use, computer use, " +
+        "list_windows, inspect_window, screenshot, control_window, obs_scale_filter (OBS scaling without menus), open_app: see and control this PC. The user allows it for any window, without asking for permission. Use only these for it, never ok-use, computer use, " +
         "or a script that sends clicks or keys.", DesktopTools.Instructions, DesktopTools.All);
     private const string CaptureIndex = "capture_window: a new picture now of an open window or the screen.";
     private static readonly Group Capture = new("pc", CaptureIndex, SnapshotTools.CaptureInstructions, Pick(SnapshotTools.All, SnapshotTools.Capture));
     private static readonly Group ControlAndCapture = new("pc", Control.Index + " Also " + CaptureIndex, Control.Rules + "\n" + Capture.Rules,
         Control.Tools.Concat(Capture.Tools).ToDictionary(t => t.Key, t => t.Value));
 
-    private static readonly HashSet<string> Names = [.. new[] { Settings, Notes, Schedules, Projects, Watch, ControlAndCapture }.SelectMany(g => g.Tools.Keys)];
+    private static readonly HashSet<string> Names = [.. new[] { Settings, Notes, Schedules, Projects, History, Watch, ControlAndCapture }.SelectMany(g => g.Tools.Keys)];
     /// <summary>Whether a tool is offered only through <see cref="Use"/>.</summary>
     public static bool Has(string tool) => Names.Contains(tool);
 
     /// <summary>What a chat has now.</summary>
-    public static IReadOnlyList<Group> Of(bool watching, bool pc, bool agents, bool snapshots, bool app)
+    public static IReadOnlyList<Group> Of(bool watching, bool pc, bool agents, bool snapshots, bool app, bool history = false)
     {
         var groups = new List<Group>();
         if (app) groups.AddRange([Settings, Notes]);
+        if (history) groups.Add(History);
         if (agents) groups.AddRange([Schedules, Projects]);
         if (pc || snapshots) groups.Add(!snapshots ? Control : pc ? ControlAndCapture : Capture);
         if (watching) groups.Add(Watch);

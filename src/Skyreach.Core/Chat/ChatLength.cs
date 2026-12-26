@@ -97,6 +97,9 @@ public static partial class ChatProblem
     /// <summary>Every further message to this chat would fail too: it is gone, too long, or has something in it that its model refuses.</summary>
     public static bool EndsSession(string message) => message is ClaudeCodeBackend.Gone or Antigravity.AntigravityBackend.Gone || IsBadRecording(message) || UserErrors.IsTooLong(message) || Missing().IsMatch(message);
 
+    /// <summary>The agent no longer has the chat.</summary>
+    internal static bool IsMissing(string message) => Missing().IsMatch(message);
+
     /// <summary>The recording itself is the reason, so it must not be sent again.</summary>
     public static bool IsBadRecording(string message) => message == Antigravity.AntigravityBackend.BadRecording;
 }

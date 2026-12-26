@@ -168,6 +168,9 @@ public sealed class QuotaResumeTests : IDisposable
         public readonly ConcurrentQueue<Func<CancellationToken, Task<RelayResult>>> Outcomes = new();
         public string? WrittenOnNext = "";
         public int Sends;
+        /// <summary>The chat is busy until this is done.</summary>
+        public Task? Free;
+        public Task<RelayResult>? Rejoined;
         public string? CannotStart(string f) => null;
         public Task<List<OtherChat>> ChatsAsync(CancellationToken token) => Task.FromResult<List<OtherChat>>([new(app, chatId, "Feature branch", folder, DateTime.UtcNow)]);
         public Task<IReadOnlyList<ChatMessage>> HistoryAsync(OtherChat chat, CancellationToken token) => Task.FromResult(History);
@@ -199,6 +202,11 @@ public sealed class QuotaResumeTests : IDisposable
                 Written = owner.WrittenOnNext ?? "";
                 OwnsRunningTask = true;
                 RunsHere?.Invoke();
+                if (owner.Free is { } free)
+                {
+                    Delivered?.Invoke(Delivery.Queued);
+                    await free.WaitAsync(token);
+                }
                 Delivered?.Invoke(Delivery.Active);
                 try
                 {
@@ -213,8 +221,12 @@ public sealed class QuotaResumeTests : IDisposable
                 return SendAsync(new(owner.App, "new-chat-1", title, folder, DateTime.UtcNow), task, message, true, token);
             }
 
-            public Task<RelayResult> RejoinAsync(OtherChat chat, string task, string place, bool ranHere, CancellationToken token) =>
-                Task.FromResult(new RelayResult(true, AgentTasks.ClosedEarly, ""));
+            public Task<RelayResult> RejoinAsync(OtherChat chat, string task, string place, bool ranHere, CancellationToken token)
+            {
+                if (owner.Rejoined is not { } rejoined) return Task.FromResult(new RelayResult(true, AgentTasks.ClosedEarly, ""));
+                Delivered?.Invoke(Delivery.Active);
+                return rejoined;
+            }
             public Task<RelayResult> FollowAsync(OtherChat chat, string place, CancellationToken token) =>
                 Task.FromResult(new RelayResult(false, AgentTasks.TurnGone, ""));
             public Task SteerAsync(string message, Action<Delivery> report, CancellationToken token) => Task.CompletedTask;
@@ -314,6 +326,72 @@ public sealed class QuotaResumeTests : IDisposable
         Assert.Contains("Task finished", report.Text);
         Assert.Contains("All done and verified.", report.Text);
         Assert.Equal(AgentTaskStage.Completed, Assert.Single(tasks.Snapshot()).Stage);
+    }
+
+    [Fact]
+    public async Task ATaskRanFromWhenItsAgentBeganUntilItEnded()
+    {
+        var clock = new TestClock(new DateTimeOffset(2026, 12, 25, 10, 0, 0, TimeSpan.Zero));
+        var (free, done) = (new TaskCompletionSource(), new TaskCompletionSource<RelayResult>());
+        var claude = new FakeAgent("claude", "Claude Code", _project) { Free = free.Task };
+        claude.Outcomes.Enqueue(_ => done.Task);
+        await using var tasks = CreateTasks(claude, clock);
+        await Call(tasks, AgentTools.Send, new { chat = "chat-1", message = "Go on", when = "queue", summary = "Go on" });
+        await UntilAsync(() => tasks.Snapshot().SingleOrDefault()?.Stage is AgentTaskStage.Queued or AgentTaskStage.Working);
+        clock.Now += TimeSpan.FromMinutes(40);
+        var notices = 0;
+        tasks.Changed += () => Interlocked.Increment(ref notices);
+        free.SetResult();
+        await UntilAsync(() => Volatile.Read(ref notices) > 0);
+        clock.Now += TimeSpan.FromMinutes(12);
+        Assert.Null(tasks.Snapshot().Single().Ran);
+        done.SetResult(new(true, null, "All good."));
+        await UntilAsync(() => tasks.Snapshot().Single().Ended != null);
+        clock.Now += TimeSpan.FromMinutes(20);
+        Assert.Equal((AgentTaskStage.Completed, TimeSpan.FromMinutes(12)), (tasks.Snapshot().Single().Stage, tasks.Snapshot().Single().Ran));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TheWaitForALimitIsNoWork(bool resumes)
+    {
+        var clock = new TestClock(new DateTimeOffset(2026, 12, 25, 10, 0, 0, TimeSpan.Zero));
+        var (limit, done) = (new TaskCompletionSource<RelayResult>(), new TaskCompletionSource<RelayResult>());
+        var claude = new FakeAgent("claude", "Claude Code", _project);
+        claude.Outcomes.Enqueue(_ => limit.Task);
+        claude.Outcomes.Enqueue(_ => done.Task);
+        await using var tasks = CreateTasks(claude, clock);
+        await Call(tasks, AgentTools.Send, new { chat = "chat-1", message = "Go on", when = "now", summary = "Go on" });
+        clock.Now += TimeSpan.FromMinutes(10);
+        limit.SetResult(new(true, "You've hit your 5-hour limit · resets 10:30am (UTC)", ""));
+        await UntilAsync(() => tasks.Snapshot().Single().Stage == AgentTaskStage.WaitsForReset);
+        clock.Now += TimeSpan.FromMinutes(23);
+        if (resumes)
+        {
+            tasks.CheckResumes();
+            clock.Now += TimeSpan.FromSeconds(16);
+            tasks.CheckResumes();
+            await UntilAsync(() => claude.Sends == 2 && tasks.Snapshot().Single().Stage == AgentTaskStage.Working);
+            clock.Now += TimeSpan.FromMinutes(5);
+            done.SetResult(new(true, null, "All good."));
+        }
+        else await tasks.StopTaskAsync(tasks.Snapshot().Single().Id);
+        await UntilAsync(() => tasks.Snapshot().Single().Ended != null);
+        Assert.Equal(TimeSpan.FromMinutes(resumes ? 15 : 10), tasks.Snapshot().Single().Ran);
+    }
+
+    [Fact]
+    public async Task ATaskFromBeforeARestartHasNoMadeUpTime()
+    {
+        var clock = new TestClock(new DateTimeOffset(2026, 12, 25, 10, 0, 0, TimeSpan.Zero));
+        var claude = new FakeAgent("claude", "Claude Code", _project) { Rejoined = Task.FromResult(new RelayResult(true, null, "All good.")) };
+        Directory.CreateDirectory(_state);
+        File.WriteAllText(Path.Combine(_state, "agent-tasks.json"), JsonSerializer.Serialize(new[] { new AgentTasks.Saved("abc12345", "chat-1", "0", clock.Now.UtcDateTime.AddHours(-3), false, "claude", Summary: "Go on") }));
+        await using var tasks = CreateTasks(claude, clock);
+        tasks.Start();
+        await UntilAsync(() => tasks.Snapshot().Single().Ended != null);
+        Assert.Equal((AgentTaskStage.Completed, null), (tasks.Snapshot().Single().Stage, tasks.Snapshot().Single().Ran));
     }
 
     /// <summary>A long chat that has rested is left, but not when a limit cut its work off: the new chat would not know what was half done.</summary>

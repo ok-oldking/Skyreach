@@ -16,6 +16,18 @@ public class FreeMicTests
         MicrophoneDevice IMicrophoneStream.Device => new("id", DeviceName);
         public bool CancelsEcho { get; init; } = true;
         public bool IsAudible => Audible;
+        public Action<float[]>? Played;
+        public volatile bool MonitorReady = true;
+        private sealed class Follower(Device device) : IOutputMonitor
+        {
+            public bool Ready => device.MonitorReady;
+            public void Dispose() => device.Played = null;
+        }
+        public IOutputMonitor? Monitor(Action<float[]> played)
+        {
+            Played = played;
+            return new Follower(this);
+        }
         public IReadOnlyList<string> InputDevices() => [DeviceName];
         public IMicrophoneRecording Start(string deviceName) => throw new NotSupportedException();
         public IAudioStream Open(int sampleRate) => throw new NotSupportedException();
@@ -65,6 +77,17 @@ public class FreeMicTests
         {
             var samples = Enumerable.Range(0, (int)(seconds * 16_000)).Select(i => speech ? volume * MathF.Sin(0.15f * i) : 0).ToArray();
             foreach (var block in samples.Chunk(seconds > 10 ? 7777 : 777)) _send(block);
+        }
+
+        /// <summary>The speakers play one sound while the microphone hears another, or the same a little later.</summary>
+        public void PlayOver(float[] speakers, float[] microphone)
+        {
+            for (var at = 0; at < microphone.Length; at += 800)
+            {
+                // Nothing arrives from silent speakers, while the end of their sound is still on its way.
+                if (at < speakers.Length) Device.Played!(speakers[at..Math.Min(at + 800, speakers.Length)]);
+                _send(microphone[at..Math.Min(at + 800, microphone.Length)]);
+            }
         }
 
         public async Task ExpectAsync(params string[] expected)
@@ -204,6 +227,119 @@ public class FreeMicTests
             free.Play(1, true);
             await free.ExpectAsync("possible 1", "confirmed 1");
         }
+    }
+
+    /// <summary>Tones that each get louder and quieter in their own way, as in speech.</summary>
+    internal static float[] Voice(int seed, double seconds)
+    {
+        var random = new Random(seed);
+        var sound = new float[(int)(seconds * 16_000)];
+        foreach (var tone in new[] { 260, 410, 620, 1010, 1580, 2510, 3990, 5900 })
+        {
+            double from = random.NextDouble(), to = random.NextDouble();
+            for (var i = 0; i < sound.Length; i++)
+            {
+                if (i % 1600 == 0) (from, to) = (to, random.NextDouble());
+                var level = from + (to - from) * (i % 1600) / 1600;
+                sound[i] += (float)(0.15 * level * level * Math.Sin(2 * Math.PI * tone * i / 16_000)) + 0.0001f * random.NextSingle();
+            }
+        }
+        // A steady hum, so that the synthetic detector hears speech in every frame.
+        for (var i = 0; i < sound.Length; i++) sound[i] += 0.3f * MathF.Sin(2 * MathF.PI * 80 * i / 16_000);
+        return sound;
+    }
+
+    internal static float[] Echo(float[] sound, double delay = 0.12, float volume = 0.7f)
+    {
+        var late = (int)(delay * 16_000);
+        return [.. new float[late], .. sound.Select(sample => volume * sample)];
+    }
+
+    [Fact]
+    public async Task SpeakerSoundThatWindowsDoesNotRemoveIsNeverSent()
+    {
+        using var test = new Session(new Device());
+        await test.StartAsync();
+        test.Play(1, false);
+        var video = Voice(1, 3);
+        test.Device.Audible = true;
+        test.PlayOver(video, Echo(video));
+        // Found out during the sentence, and from then on it waits for the speakers.
+        await test.ExpectAsync("possible 1", "confirmed 1", "rejected 1 speaker audio", "paused");
+        test.Play(1, true);
+        test.Device.Audible = false;
+        await Task.Delay(700);
+        test.Play(1, true);
+        test.Play(2.2, false);
+        await test.ExpectAsync("resumed", "possible 2", "confirmed 2", "ended 2", "accepted 2");
+        test.ExpectNothing();
+    }
+
+    [Fact]
+    public async Task AShortEchoIsDroppedAndASecondOneProvesIt()
+    {
+        using var test = new Session(new Device());
+        await test.StartAsync();
+        test.Play(1, false);
+        for (var id = 1; id <= 2; id++)
+        {
+            var words = Voice(id, 1);
+            test.PlayOver(words, Echo(words));
+            test.Play(2.2, false);
+            await test.ExpectAsync($"possible {id}", $"confirmed {id}", $"rejected {id} speaker audio");
+        }
+        test.Device.Audible = true;
+        test.Play(1, true);
+        await test.ExpectAsync("paused");
+        test.ExpectNothing();
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(6)]
+    public async Task APersonIsHeardWhileTheSpeakersPlaySomethingElse(double seconds)
+    {
+        using var test = new Session(new Device { Audible = true });
+        await test.StartAsync();
+        test.Play(1, false);
+        var video = Voice(1, seconds);
+        // Quiet speaker sound that was not removed is under the voice.
+        var both = Voice(2, seconds).Zip(Echo(video, volume: 0.1f), (person, speakers) => person + speakers).ToArray();
+        test.PlayOver(video, both);
+        test.Play(3.2, false);
+        await test.ExpectAsync("possible 1", "confirmed 1", "ended 1", "accepted 1");
+        test.ExpectNothing();
+    }
+
+    [Fact]
+    public async Task ItWaitsForTheSpeakersWhileTheirSoundCannotBeCompared()
+    {
+        using var test = new Session(new Device { Audible = true, MonitorReady = false });
+        await test.StartAsync();
+        test.Play(1, true);
+        await test.ExpectAsync("paused");
+        // Other sound may go on: it can be compared again.
+        test.Device.MonitorReady = true;
+        test.Play(1, true);
+        await test.ExpectAsync("resumed", "possible 1", "confirmed 1");
+    }
+
+    [Fact]
+    public void ThePlayedSoundStaysAlignedAfterALongSilence()
+    {
+        var echo = new SpeakerEcho();
+        echo.Heard(16_000 * 3600);
+        var video = Voice(1, 2);
+        foreach (var block in video.Chunk(800))
+        {
+            echo.Heard(block.Length);
+            echo.Played(block);
+        }
+        const long end = 16_000 * 3602;
+        var heard = Echo(video)[..video.Length][1920..];
+        Assert.True(echo.Explains(heard, end));
+        Assert.False(echo.Explains(Voice(2, 2), end));
+        Assert.False(echo.Explains(heard, end - 16_000 * 60));
     }
 
     [Fact]

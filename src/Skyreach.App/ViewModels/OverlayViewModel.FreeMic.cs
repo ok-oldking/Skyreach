@@ -254,6 +254,7 @@ public sealed partial class OverlayViewModel
 
     partial void OnFreeMicHearingChanged(bool value)
     {
+        SyncRecording();
         HoldPlayback();
         PauseCountdowns();
         UpdatePet();
@@ -290,6 +291,7 @@ public sealed partial class OverlayViewModel
         });
         _hearingId = id;
         FreeMicHearing = true;
+        SyncRecording();
         PauseObservation();
         ShowFreeMicState();
     }
@@ -415,6 +417,7 @@ public sealed partial class OverlayViewModel
             PromptTask = before.Task;
             ReplyText = before.Text;
             ReplyHtml = before.Html;
+            RestoreInterim(before.Interim);
             OnPropertyChanged(nameof(ShowPromptBubble));
             if (FreeMicOn) OnUtteranceRejected(0, "not for Skyreach or unclear");
             return;
@@ -432,6 +435,7 @@ public sealed partial class OverlayViewModel
         ReturnAttachments(PromptAttachments);
         LocalCaption = null;
         Prompt = ReplyText = ReplyHtml = SpokenText = "";
+        NoteReply(early: false);
         PromptIsReport = false;
         PromptAttachments = [];
         PromptTask = null;

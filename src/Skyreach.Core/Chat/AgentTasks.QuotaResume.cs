@@ -53,7 +53,7 @@ public sealed partial class AgentTasks
     /// </summary>
     private async Task<bool> TryHoldForLimitResetAsync(AgentTask task, RelayResult result)
     {
-        if (result.Error == null || result.Unsure || task.Followed || task.Here != null || task.Stop.IsCancellationRequested || _denied) return false;
+        if (result.Error == null || result.Unsure || task.Followed || task.Integrates.Length > 0 || task.Here != null || task.Stop.IsCancellationRequested || _denied) return false;
         var errorText = task.Problem ?? result.Error;
         if (!UserErrors.IsLimit(errorText)) return false;
         if (task.Message.Length == 0 && task.Chat.Length == 0) return false;
@@ -99,6 +99,7 @@ public sealed partial class AgentTasks
             task.IsPostResetRetry = plan.IsPostResetRetry;
             task.ImmediateLimitRetries = plan.IsPostResetRetry ? task.ImmediateLimitRetries + 1 : 0;
             task.Rejoined = false;
+            (task.RanUntilLimit, task.Began) = (UtcNow - task.Began, null);
             answering = task.Answering;
             retry = task.IsPostResetRetry ? task.ImmediateLimitRetries : 0;
             relay = task.Relay;
@@ -202,14 +203,14 @@ public sealed partial class AgentTasks
         task.Reported = true;
         var next = new AgentTask(task.App, Guid.NewGuid().ToString("N")[..8], task.Chat, IsCodex(task.App) ? Guid.NewGuid().ToString() : "", nowUtc)
         {
-            Title = task.Title,
+            Pc = task.Pc, Read = task.Read, Place = task.Place, Shares = task.Shares, Title = task.Title,
             Folder = task.Folder,
             Summary = task.Summary,
             Message = task.ResumeDelivered ? ResumePrompt : task.Message,
             Now = task.Chat.Length == 0,
             Delivery = Delivery.Sending,
             StartedAt = nowUtc,
-            Run = task.Run,
+            Run = task.Run, Overrides = task.Overrides,
             Earlier = task,
             ResumeCount = task.ResumeCount + 1,
             ImmediateLimitRetries = task.ImmediateLimitRetries,

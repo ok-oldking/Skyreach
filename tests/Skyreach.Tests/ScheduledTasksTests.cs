@@ -153,7 +153,8 @@ public sealed partial class AgentTasksTests
         Assert.Null(tasks.NextReport());
         // The turn that asks cannot answer for the user.
         Assert.True((await Call(tasks, ScheduleTools.Run, new { id, action = "run" }, maySend: false)).Error);
-        Assert.False((await Call(tasks, ScheduleTools.Run, new { id, action = "run" })).Error);
+        Assert.False((await Call(tasks, ScheduleTools.Run, new { id, action = "run", model = "gpt-6-luna", effort = "high" })).Error);
+        Assert.Equal(new ModelChoice("gpt-6-luna", "high"), tasks.Schedules.Find(id)!.Active!.Overrides);
         Assert.Equal(AgentTaskStage.Queued, Assert.Single(tasks.Snapshot()).Stage);
         Tick(tasks, TimeSpan.Zero);
         await ReportOrDeliveredAsync(codex);
