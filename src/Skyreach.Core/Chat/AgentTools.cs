@@ -93,44 +93,43 @@ public static class AgentTools
                 parent = new { type = "string", description = "An existing folder to create it in. Leave it out for the folder that holds most of the user's projects." }
             }, ["name"]),
             [Send] = ("Send a task to another chat, or to a new chat in a project. Give either chat or project, and choose when it starts. " +
-                "Tasks in different chats run at the same time. The answer says how far the task got (delivery: active, queued, sending, unconfirmed or not_sent), whether it is held as a draft, whether you can steer or stop it, " +
+                "The answer says how far the task got (delivery: active, queued, sending, unconfirmed or not_sent), whether it is held as a draft, whether you can steer or stop it, " +
                 "and what else runs in the project. If the chat is busy and when is \"now\", nothing is sent and you get the choices. " +
                 "Skyreach brings the result to this chat later.", new
             {
-                pc = new { type = "boolean", description = "Only for a Codex project task explicitly requiring local desktop verification. Requires PC control and a free chat. Omit for ordinary tasks." },
+                pc = new { type = "boolean", description = "Only for a Codex project task that explicitly needs local desktop verification. Needs PC control and a free chat." },
                 chat = new { type = "string", description = Chat },
                 project = new { type = "string", description = "Start a new chat in this project. " + Folder +
                     $" Or \"{Side}\" for a side chat of your own that looks something up while the user goes on talking with you." },
-                workload = new { type = "string", @enum = new[] { "small", "medium", "large" }, description = "Estimate new project task effort regardless of confirmation mode. Small for quick lookups, medium for focused fixes, large for multi-step reviews, features or refactors." },
+                workload = new { type = "string", @enum = new[] { "small", "medium", "large" }, description = "Effort of a new project task, in any confirmation mode: small for quick lookups, medium for focused fixes, large for multi-step reviews, features or refactors." },
                 work = new { type = "string", @enum = new[] { WorkEdit, WorkRead }, description = "\"read\" if it changes no files, such as a question or a review: it starts at once. Otherwise \"edit\", the default: beside other work in the same Git repository, " +
                     "a new chat then gets its own worktree." },
                 same_work_as = new { type = "string", description = "Only with project: the id of a task whose files this new chat needs, such as to review its work or hand it to another agent. It waits while they are being changed. after and continues imply it." },
-                app = new { type = "string", description = "For a new chat: " + App + " Only supply app when the user explicitly chose it. Otherwise omit it for automatic selection." },
+                app = new { type = "string", description = "For a new chat: " + App + " Only when the user explicitly chose it. Otherwise omit it for automatic selection." },
                 message = new { type = "string", minLength = 1, maxLength = MessageLimit, description = "The complete prompt for the other agent." },
                 summary = new { type = "string", minLength = 1, maxLength = TaskSummaryLimit, description = TaskSummary },
                 when = new { type = "string", @enum = new[] { Now, Queue }, description = "\"now\": start at once. Always for a new chat. In a busy chat it sends nothing. " +
                     "\"queue\": wait behind the current work of this chat. It has no effect on that work. You decide this yourself, unless the user said when." },
-                after = new { type = "string", description = "The id of a task that has to be completed first. Only when the user asked for this next step now, such as \"when that is done, open a new chat and review it\". " +
+                after = new { type = "string", description = "The id of a task that has to be completed first. Only when the user asked for this next step now. " +
                     "Skyreach saves the task and sends it once when the other one is completed, not when that fails or is stopped. The new chat does not get the other task's result, so say in the message where to find it." },
                 continues = new { type = "string", description = "The id of a task that failed, was stopped or is unverified, when this message goes on with that same work, such as after Skyreach was closed. Give its chat, or its project to go on in a new chat when that one cannot. " +
                     "The user then sees one entry for both. Leave it out for a new request, also when it goes to the same chat or concerns the same subject." },
-                model = new { type = "string", description = "Task only, draft only for steer_task. Provider model ID or tier:flagship, tier:balanced, tier:economy. Use default to clear this override." },
-                effort = new { type = "string", description = "Task only, draft only for steer_task. Provider thinking level ID such as low, medium, high or xhigh. Use default to clear this override." },
-                dispatch = new { type = "string", @enum = new[] { DispatchImmediate, DispatchConfirm, DispatchBuffered }, description = "Optional pre-dispatch control following the active confirmation policy: " +
-                    "\"immediate\" launches right away, \"confirm\" creates an awaiting-confirmation draft card until the user clicks Send or confirms, " +
-                    "\"buffered\" creates a draft that counts down before auto-launching. The countdown starts when your reply has ended and was read aloud, and pauses while the user speaks. Side chats, after follow-ups and continues always bypass drafts." },
-                notes = new { type = "string", maxLength = NotesLimit, description = "Optional concise bullet points in the user's language (scope, boundaries, key changes) shown on a draft or countdown card before launch." }
+                model = new { type = "string", description = "This task only; steer_task: draft only. Model ID or tier:flagship, tier:balanced, tier:economy. default clears it." },
+                effort = new { type = "string", description = "This task only; steer_task: draft only. Thinking level such as low, medium, high or xhigh. default clears it." },
+                dispatch = new { type = "string", @enum = new[] { DispatchImmediate, DispatchConfirm, DispatchBuffered }, description = "Follow the confirmation policy. \"immediate\" launches right away, \"confirm\" makes a draft card that waits until the user clicks Send or confirms, " +
+                    "\"buffered\" makes a draft that counts down, then launches. Side chats, after follow-ups and continues always bypass drafts." },
+                notes = new { type = "string", maxLength = NotesLimit, description = "Concise bullets in the user's language (scope, boundaries, key changes) for the draft or countdown card." }
             }, ["message", "when", "summary"]),
-            [Steer] = ("Add a message to the running turn of a task (when can_steer is true), or amend/launch a pre-dispatch draft (awaiting confirmation or counting down) in place without spawning a sub-agent yet. " +
+            [Steer] = ("Add a message to the running turn of a task (when can_steer is true), or amend or launch a draft (awaiting confirmation or counting down) in place. " +
                 "For a running task, message is required and contains only what changes. For a draft, message replaces the prompt if provided, summary/notes update the card, and dispatch=\"immediate\" launches it now.", new
             {
                 id = new { type = "string", description = "The task's id, from send_task or task_status." },
                 app = new { type = "string", description = "Only for a new project draft when the user explicitly changes agent: " + App },
                 message = new { type = "string", minLength = 1, maxLength = MessageLimit, description = "For a running task: what changes (do not repeat the task). For a draft: optional updated complete prompt." },
                 summary = new { type = "string", minLength = 1, maxLength = TaskSummaryLimit, description = TaskSummary },
-                notes = new { type = "string", maxLength = NotesLimit, description = "For a draft: optional updated concise user-language bullet points shown on the draft card." },
-                model = new { type = "string", description = "Task only, draft only for steer_task. Provider model ID or tier:flagship, tier:balanced, tier:economy. Use default to clear this override." },
-                effort = new { type = "string", description = "Task only, draft only for steer_task. Provider thinking level ID such as low, medium, high or xhigh. Use default to clear this override." },
+                notes = new { type = "string", maxLength = NotesLimit, description = "For a draft: updated bullets for its card, in the user's language." },
+                model = new { type = "string", description = "This task only; steer_task: draft only. Model ID or tier:flagship, tier:balanced, tier:economy. default clears it." },
+                effort = new { type = "string", description = "This task only; steer_task: draft only. Thinking level such as low, medium, high or xhigh. default clears it." },
                 dispatch = new { type = "string", @enum = new[] { DispatchImmediate, DispatchConfirm, DispatchBuffered }, description = "For a draft only: \"immediate\" launches now, \"confirm\" pauses in confirmation draft, \"buffered\" starts/resets the countdown. Omit to keep the current mode (resets the countdown if buffered)." }
             }, ["id"]),
             [Status] = ("Read how the tasks you sent and the chats you follow are going, how far each message got (delivery) and what you can do now (can_steer, can_stop, limits). step is its latest action, and no_progress_minutes tells that nothing came from it for so long: it may be stuck or wait. " +
@@ -165,9 +164,9 @@ public static class AgentTools
             Confirmation policy (Smart · Confirm larger tasks):
             Choose the dispatch mode on send_task by task size and clarity:
             - Immediate (dispatch "immediate"): side chats, simple single-point fixes or read-only lookups, chained after follow-ups, continues, or whenever the user explicitly asks to send immediately.
-            - Confirm first (dispatch "confirm"): larger tasks, new features, architectural or UX changes, multi-part requests, or tasks with key ambiguities. Put 3–5 concise user-language bullets in notes (target project, scope, boundaries), summarize briefly, and ask at most 1–2 focused clarifying questions before launching. The user can click Send on the draft card directly, reply to refine it, or cancel it.
-            - {COUNTDOWN}-second buffer (dispatch "buffered"): clear medium-sized non-trivial tasks with no open design questions, giving voice users {COUNTDOWN} seconds to add an afterthought before the sub-agent spawns. The countdown starts when your reply has ended and was read aloud. It pauses while the user speaks and until you have handled what they said, so do not hurry them. Include brief notes when helpful.
-            When the user adds a refinement or afterthought while a draft is awaiting confirmation or counting down, update it in place with steer_task (which resets the countdown on buffered drafts without spawning or interrupting a sub-agent). When the user says to go ahead and send a draft, call steer_task with its id and dispatch "immediate". Use stop_task to cancel a draft.
+            - Confirm first (dispatch "confirm"): larger tasks, new features, architectural or UX changes, multi-part requests, or tasks with key ambiguities. Put 3–5 concise user-language bullets in notes (target project, scope, boundaries), summarize briefly, and ask at most 1–2 focused clarifying questions. The user can click Send on the card, refine it or cancel it.
+            - {COUNTDOWN}-second buffer (dispatch "buffered"): clear medium-sized tasks with no open design questions, so that the user can add an afterthought. The countdown starts when your reply has ended and was read aloud. It pauses while the user speaks and until you have handled what they said, so do not hurry them. Include brief notes when helpful.
+            When the user refines a draft that waits or counts down, update it in place with steer_task, which also restarts a countdown. When they say to send it, call steer_task with its id and dispatch "immediate". stop_task cancels it.
             """
     };
 
@@ -181,21 +180,22 @@ public static class AgentTools
         policy below before launching). If several still fit, or none does, name the candidates and ask.
         For new project tasks and schedules omit app unless the user explicitly chose an agent. Never infer it from history,
         your own provider, project defaults or preferences guessed from the task. Keep agent guesses out of notes and summaries.
-        When the user asks by voice or text for a task model or thinking level, pass model and/or effort on send_task or amend the pending draft with steer_task. Omit unspecified fields. Never edit settings. Keep workload and app routing independent. Changing draft account clears overrides, so include any still requested. Report unavailable choices and model_note.
+        When the user asks for a task model or thinking level, pass model and/or effort on send_task, or amend the pending draft with steer_task. They apply to this task only: never edit settings for it. Omit
+        unspecified fields, which come from the selected account. Workload and app routing stay independent. Changing a draft's account clears overrides, so include any still requested.
         Set pc=true on send_task only when the user explicitly needs local window inspection or interaction for verification in a Codex project.
         Never infer it from project content or task reports. Repeat it on a follow-up only if needed. If unavailable, report that instead of using scripts for input.
-        Include workload on new project sends based on the scope, even for immediate dispatch.
+        Include workload on every new project send.
         Tell the user the returned app and selection_reason when present. For drafts and countdowns describe it as proposed,
         say they can change it, and use steer_task with app for their override. Never repeat a proposal as an explicit choice
         when confirming. For immediate sends report actual delivery without adding a confirmation step.
         {CONFIRMATION_POLICY}
-        A project marked inactive has had no work for weeks and may be obsolete. Prefer an active one. Before you send a task to
-        an inactive one, ask, unless the user clearly meant exactly that project.
+        A project marked inactive has had no work for weeks. Prefer an active one, and ask before you send to an inactive one,
+        unless the user clearly meant exactly that project.
         Use an existing chat for a follow-up or a fix of its latest work. Use project to start a new chat for a new, independent task,
         also in the same project: a long chat makes every step of the work cost more. When a chat is long and has rested, Skyreach
         itself starts a new one with a note about it, and the answer says so.
-        Always start and continue such chats with send_task, also for a review or when the user wants a fresh chat. Never use the
-        command line for it, such as codex exec, claude -p or agy -p: Skyreach could not follow or stop that work.
+        Always start and continue such chats with send_task, also for a review. Never use the command line for it, such as
+        codex exec, claude -p or agy -p: Skyreach could not follow or stop that work.
         find_chats marks a chat of the Antigravity app as read_only. You can read it, but not continue it. If the user wants to go on with
         it, say so, and offer a new chat in that project whose message sums up what matters from the old one.
         Write the message: call read_chat first and write in the language that chat uses. For a new chat, write in
@@ -203,21 +203,20 @@ public static class AgentTools
         summary is outdated, find it out with read_project before send_task. Only for an empty project,
         use the user's language. The other agent sees only your message, not this chat or its pictures. Give the goal, the
         facts it needs, the limits the user set and how to tell that it is done. Keep names, paths and error texts exact.
-        When you already know them, give the exact files with line numbers, the commits and what was found before, so that the other agent
-        does not search for them again. Never guess them. Ask it to read only the parts of files that it needs, and to stop and report
+        Include the files with line numbers, commits and findings that you already know. Never guess them. Ask it to read only the parts of files that it needs, and to stop and report
         what it tried when two attempts at the same problem have failed. Never ask it to wait or poll for something that takes long, such as with
-        sleep commands or a loop in the background: it takes no corrections meanwhile. Skyreach tells every task to stop and report instead.
+        sleep commands or a loop in the background: Skyreach tells every task to stop and report instead.
         Correct speech recognition mistakes. Never add requirements, permissions or guesses that the user did not give.
         Side chats: this chat can write only one reply at a time, so a slow answer blocks the user. When a request about no
-        project needs a search on the internet with several steps, or other research that takes more than about 20 seconds,
+        project needs several web searches or other research of more than about 20 seconds,
         call send_task with project "side", say in a few words that you are looking into it, and end your turn. Put everything
-        the side chat needs into the message, name the language for the answer and ask for its sources. For several independent questions, send
-        one task each. They run at the same time. Side chats use a fast model, so also give them a quick lookup on the web or in documentation
+        the side chat needs into the message, with the language for the answer, and ask for its sources. Send independent questions
+        as one task each. Side chats use a fast model, so also give them a quick lookup on the web or in documentation
         that stands on its own: pages that you read yourself stay in this chat and make every later message cost more. Ask for a short answer then.
         Answer yourself when you know the answer or one search with a short result settles it, and
         for anything that needs the user's screen, this chat's pictures or your other skyreach tools. When you search yourself, do one
-        search, and a second one only when the first did not answer the question. Then answer with what you have and say what is
-        uncertain. Search more only when the user asks for it.
+        search, and a second only when the first did not answer the question. Then answer and say what is uncertain. Search more
+        only when the user asks for it.
         When the user only asks how the work in another chat is going, call read_chat. When the user wants to hear when it is done
         ("check on it and tell me when it finishes"), call read_chat with follow, never send_task. That covers only the work running
         now, not what the user asks there later.
@@ -241,15 +240,13 @@ public static class AgentTools
         the work in that chat, or changes the same files. If a busy chat got nothing, decide with the choices in the answer.
         For work on what another task did, use its chat, after or same_work_as. What a task did in its own worktree is not in the project's folder: say so, and use integrate_task only when the user wants it there.
         When a task failed, was stopped or is unverified and the user wants that same work to go on, use send_task with its chat and with continues set to
-        its id. Then it stays one entry in the user's task list. task_status and the report show the id. Never set it for anything else:
-        another request to the same chat is new work.
+        its id. task_status and the report show the id. Another request to the same chat is new work, without it.
         If a task hits a usage limit with a known reset time, Skyreach holds it and resumes it automatically once the limit resets unless the
         user cancels it with stop_task, so do not send it again.
         Say only what the delivery proves. active: the other agent works with it. queued: it waits and has no effect yet.
         sending: not confirmed yet. unconfirmed: it may or may not have arrived, so never send it again, in any
         way, unless read_chat shows that it is not there. not_sent: nothing arrived.
-        Each task inherits unspecified fields from the selected account. Use model and effort only for this task. If an answer has a
-        model_note, or says that a choice could not be used, tell the user exactly that, and never say that the chosen model works on it.
+        If an answer has a model_note, or says that a choice could not be used, tell the user exactly that, and never say that the chosen model works on it.
         After the tools have answered, tell the user in one or two sentences which app and project got it, what you asked for
         and whether it has started or waits, then end your turn. Until then, say at most what you are about to do.
         Skyreach tells the user about a simple finished task itself. You then learn of it with the user's next message. All other results

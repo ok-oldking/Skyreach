@@ -162,7 +162,9 @@ public sealed class CodexMcpHost(bool presentation = false, TimeSpan? lifetime =
         string.Join("\n\n", new[] { prompt?.Trim(), presentation ? CodexPresentation.Instructions.Replace("Codex", agent) : null,
             Agents != null ? AgentTools.BuildInstructions(Agents.ConfirmationMode, Agents.CountdownSeconds) : null,
             Snapshots != null ? SnapshotTools.Instructions : null,
-            OnDemandTools.Instructions(Groups()) }.Where(s => !string.IsNullOrEmpty(s)));
+            OnDemandTools.Instructions(Groups()) }.Where(s => !string.IsNullOrEmpty(s)))
+            // A checkout with Windows line ends must not make every message longer.
+            .Replace("\r\n", "\n");
 
     public async Task StartAsync()
     {
