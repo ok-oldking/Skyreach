@@ -318,8 +318,13 @@
                     <TextBlock Grid.Row="1" Grid.Column="2" Text="{l:Tr 'Heard'}" IsVisible="{Binding MicLevelPasses}"
                                VerticalAlignment="Center" HorizontalAlignment="Right" />
                   </Grid>
-                  <TextBlock Classes="caption" TextWrapping="Wrap" IsVisible="{Binding MicLevelUnknown}"
-                             Text="{l:Tr 'Turn on free mic to see your level.'}" />
+                  <StackPanel Spacing="4" IsVisible="{Binding !!MicError.Length}">
+                    <TextBlock Classes="caption error" TextWrapping="Wrap" Text="{Binding MicError}" />
+                    <TextBlock Classes="caption" TextWrapping="Wrap"
+                               Text="{l:Tr 'Connect a microphone, and allow desktop apps to use it in Windows Settings → Privacy &amp; security → Microphone.'}" />
+                  </StackPanel>
+                  <TextBlock Classes="caption" TextWrapping="Wrap" IsVisible="{Binding MicLevelWaits}"
+                             Text="{l:Tr 'Free mic is waiting and does not listen now, so there is no level.'}" />
                   <TextBlock Classes="caption" TextWrapping="Wrap"
                              Text="{l:Tr 'Free mic ignores quieter sound, such as people farther away. Speak normally and set this a little below your level. Holding a key to talk always records.'}" />
                 </StackPanel>

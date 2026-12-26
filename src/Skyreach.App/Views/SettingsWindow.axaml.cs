@@ -14,17 +14,20 @@ public partial class SettingsWindow : Window
     public SettingsWindow(SettingsViewModel vm) : this()
     {
         DataContext = vm;
+        // A minimized window has no use for the microphone.
+        void ShowLevel() => vm.SetRecordingPageOpen(NavList.SelectedItem == RecordingPage && WindowState != WindowState.Minimized);
         void PageOpened()
         {
             vm.SetReadingPageOpen(NavList.SelectedItem == ReadingPage);
             vm.SetChatPageOpen(NavList.SelectedItem == ChatPage);
             vm.SetTasksPageOpen(NavList.SelectedItem == TasksPage);
-            vm.SetRecordingPageOpen(NavList.SelectedItem == RecordingPage);
+            ShowLevel();
             if (NavList.SelectedItem == GuidePage) vm.OpenGuidePage();
         }
         NavList.SelectionChanged += (_, e) => { if (e.Source == NavList) PageOpened(); };
         // The first page is selected already.
         Opened += (_, _) => PageOpened();
+        PropertyChanged += (_, e) => { if (e.Property == WindowStateProperty && IsVisible) ShowLevel(); };
         // The user may come back from the settings of Windows.
         Activated += (_, _) => vm.VoiceClarity.Refresh();
         // Their roles only tell Windows what they are, for its snap layouts. The clicks arrive here.

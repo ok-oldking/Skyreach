@@ -290,8 +290,9 @@ Skyreach only reads this choice and cannot change it. Windows keeps it for each 
 comparison above.
 
 Free mic ignores sound below **Minimum voice level** in **Settings → Recording**. The default of -50 dB only drops faint
-sound. Raise it to ignore people farther away, or move it all the way down to turn it off. While free mic listens, the bar
-below it shows how loud you are: speak normally and set the level a little below that. Hold-to-talk is not affected.
+sound. Raise it to ignore people farther away, or move it all the way down to turn it off. The bar below it shows how
+loud you are while the page is open, also when free mic is off: speak normally and set the level a little below that.
+Measuring the level neither turns on free mic nor records, saves or sends anything. Hold-to-talk is not affected.
 
 Other people near the microphone can still be heard:
 Skyreach does not recognize who is speaking. In managed chats, Codex can drop speech that was clearly not meant for it

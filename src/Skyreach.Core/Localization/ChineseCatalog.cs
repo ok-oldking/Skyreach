@@ -322,7 +322,7 @@ public static class ChineseCatalog
         ["Minimum voice level"] = "最低音量",
         ["Your level now"] = "当前音量",
         ["Heard"] = "可听到",
-        ["Turn on free mic to see your level."] = "开启自由麦克风后可查看当前音量。",
+        ["Free mic is waiting and does not listen now, so there is no level."] = "自由麦克风正在等待，目前没有聆听，因此没有音量显示。",
         ["Voice Clarity is off in Windows"] = "Windows 的“语音清晰度”未开启",
         ["Windows can reduce echo from your speakers, background noise and reverb in the sound of {0}. To use this, open its settings in Windows and choose Voice Clarity under audio enhancements."] = "Windows 可以减少 {0} 声音中的扬声器回声、背景噪音和混响。如需使用，请打开它的 Windows 设置，在“音频增强”中选择“语音清晰度”（Voice Clarity）。",
         ["Open microphone settings in Windows"] = "打开 Windows 麦克风设置",

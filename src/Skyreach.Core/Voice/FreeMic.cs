@@ -248,6 +248,9 @@ public sealed class FreeMic : IDisposable
     public double Level { get => Volatile.Read(ref _level); private set => Volatile.Write(ref _level, value); }
     private double _level = double.NaN;
 
+    /// <summary>Free mic has the microphone, or waits for it. <see cref="Level"/> is not known all this time.</summary>
+    public bool IsRunning { get { lock (_gate) return _run != null; } }
+
     public void Start(FreeMicOptions options)
     {
         CancellationTokenSource run;

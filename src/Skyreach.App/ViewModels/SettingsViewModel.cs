@@ -59,8 +59,9 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         _host = host;
         _forSetup = forSetup;
+        _meter = new(host.Platform.Microphone);
         VoiceClarity = new(host);
-        VoiceClarity.DeviceChanged += LoadMicrophones;
+        VoiceClarity.DeviceChanged += OnMicrophoneMoved;
         CodexVoices = new(new CodexAccountVoices().LoadAsync,
             host.Platform.Audio.PlayPreviewAsync);
         host.ChatChanged += OnChatChanged;
@@ -333,6 +334,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         SetChatPageOpen(false);
         _host.ChatChanged -= OnChatChanged;
         SetRecordingPageOpen(false);
+        _meter.Dispose();
         _host.SpeechDownload.Changed -= OnSpeechDownloadChanged;
         _host.KokoroDownload.Changed -= OnKokoroDownloadChanged;
         _host.AudioCppDownload.Changed -= OnAudioCppDownloadChanged;
@@ -519,27 +521,73 @@ public sealed partial class SettingsViewModel : ObservableObject
         ShowMicLevel();
     }
 
-    private readonly DispatcherTimer _levelTimer = new() { Interval = TimeSpan.FromMilliseconds(80) };
+    private readonly DispatcherTimer _levelTimer = new() { Interval = TimeSpan.FromMilliseconds(50) };
     /// <summary>How loud the microphone is now, on the scale of <see cref="FreeMicMinLevel"/>.</summary>
     [ObservableProperty] private double _micLevel = LevelGate.Off;
     [ObservableProperty] private bool _micLevelPasses;
-    [ObservableProperty] private bool _micLevelUnknown = true;
+    /// <summary>Why the microphone cannot be measured, or "".</summary>
+    [ObservableProperty] private string _micError = "";
+    /// <summary>Free mic has the microphone, but does not listen now.</summary>
+    [ObservableProperty] private bool _micLevelWaits;
+    private DateTime _lastLevel;
+    // Only shows the level. It works without free mic, and what it hears is dropped at once.
+    private readonly MicrophoneMeter _meter;
+    private bool _measuring;
+    private string? _measuredDevice;
+    private DateTime _nextTry;
     public VoiceClarityModel VoiceClarity { get; }
 
+    /// <summary>The microphone is measured only while the user can see its level.</summary>
     public void SetRecordingPageOpen(bool open)
     {
         if (_levelTimer.IsEnabled == open) return;
         _levelTimer.IsEnabled = open;
         VoiceClarity.SetActive(open);
-        if (open) ShowMicLevel();
+        _lastLevel = DateTime.UtcNow;
+        if (!open)
+        {
+            StopMeasuring();
+            MicError = "";
+        }
+        ShowMicLevel();
+    }
+
+    private void Measure()
+    {
+        // Free mic and a recording tell the level themselves.
+        if (!_levelTimer.IsEnabled || _host.FreeMic.IsRunning || _host.Dictation.IsRecording) { StopMeasuring(); return; }
+        if (_measuring) return;
+        _measuring = true;
+        _nextTry = DateTime.UtcNow.AddSeconds(3);
+        _measuredDevice = S.SttInputDevice;
+        _meter.Start(_measuredDevice);
+    }
+
+    private void StopMeasuring()
+    {
+        if (!_measuring) return;
+        _measuring = false;
+        _meter.Stop();
     }
 
     private void ShowMicLevel()
     {
-        var level = _host.FreeMic.Level;
-        MicLevelUnknown = double.IsNaN(level);
-        MicLevel = MicLevelUnknown ? LevelGate.Off : Math.Clamp(level, LevelGate.Off, LevelGate.Highest);
-        MicLevelPasses = !MicLevelUnknown && level >= FreeMicMinLevel;
+        Measure();
+        var level = _host.Dictation.IsRecording ? _host.Dictation.Level : _measuring ? _meter.Level : _host.FreeMic.Level;
+        var known = !double.IsNaN(level);
+        MicLevel = known ? Math.Clamp(level, LevelGate.Off, LevelGate.Highest) : LevelGate.Off;
+        MicLevelPasses = known && level >= FreeMicMinLevel;
+        if (known) _lastLevel = DateTime.UtcNow;
+        // Opening the microphone takes a moment too.
+        MicLevelWaits = !known && _host.FreeMic.IsRunning && DateTime.UtcNow - _lastLevel > TimeSpan.FromSeconds(1.5);
+        if (known || !_measuring) { MicError = ""; return; }
+        if (_meter.Error is not { Length: > 0 } error) return;
+        MicError = UserErrors.Explain(error);
+        // It may be plugged in or allowed meanwhile.
+        if (DateTime.UtcNow < _nextTry) return;
+        LoadMicrophones();
+        StopMeasuring();
+        Measure();
     }
 
     private void LoadMicrophones()
@@ -562,6 +610,13 @@ public sealed partial class SettingsViewModel : ObservableObject
         finally { _loading = loading; }
     }
 
+    private void OnMicrophoneMoved()
+    {
+        LoadMicrophones();
+        StopMeasuring();
+        ShowMicLevel();
+    }
+
     partial void OnCaptureCursorChanged(bool value) => Save(s => s.CaptureCursor = value);
     partial void OnSpeechModelChanged(Choice? value)
     {
@@ -578,6 +633,9 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         if (value is null) return;
         Save(s => s.SttInputDevice = value.Value);
+        if (_loading && value.Value == _measuredDevice || !_levelTimer.IsEnabled) return;
+        StopMeasuring();
+        ShowMicLevel();
         VoiceClarity.Refresh();
     }
     private void SelectInput(string backend)
