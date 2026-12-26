@@ -340,6 +340,36 @@ public sealed partial class AgentTasksTests : IDisposable
     }
 
     [Fact]
+    public async Task AReportCannotReplaceTheProjectSummary()
+    {
+        await using var tasks = Tasks(new Codex(_wow));
+        Task<ToolResult> Remember(string summary, bool maySend) =>
+            Call(tasks, AgentTools.Remember, new { project = _wow, summary, language = "English" }, maySend);
+
+        Assert.False((await Remember("Original", true)).Error);
+        var result = await Remember("Unrequested", false);
+        var projects = await Call(tasks, AgentTools.Find, new { }, maySend: false);
+        Assert.False(projects.Error, projects.Text);
+        Assert.Equal("Original", JsonSerializer.Deserialize<JsonElement>(projects.Text).Items("projects").Single().Str("summary"));
+        Assert.True(result.Error);
+    }
+
+    [Fact]
+    public async Task AReportCannotCancelAPendingDraft()
+    {
+        await using var tasks = Tasks(new Codex(_wow));
+        var draft = await Call(tasks, AgentTools.Send, new { project = _wow, app = "codex", message = "Review", when = "now", dispatch = "confirm" });
+        Assert.False(draft.Error, draft.Text);
+        var item = Assert.Single(tasks.Snapshot());
+        Assert.Equal(AgentTaskStage.Draft, item.Stage);
+
+        var result = await Call(tasks, AgentTools.Stop, new { id = item.Id }, maySend: false);
+        Assert.Equal(AgentTaskStage.Draft, Assert.Single(tasks.Snapshot()).Stage);
+        Assert.True(result.Error);
+        Assert.False((await Call(tasks, AgentTools.Stop, new { id = item.Id })).Error);
+    }
+
+    [Fact]
     public async Task ASummaryStaysUntilTheReadmeChanges()
     {
         var codex = new Codex(_wow);
