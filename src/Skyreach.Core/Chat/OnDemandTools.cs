@@ -58,7 +58,7 @@ internal static class OnDemandTools
         "to remind or warn them about what happens on screen, or to coach them or chat along. While it is on, a wish about what it should do is a new focus.",
         CodexPresentation.WatchingInstructions, Watching);
     private static readonly Group Control = new("pc",
-        "list_windows, inspect_window, screenshot, control_window, open_app: see and control this PC. The user allows it for any window, without asking for permission. Use only these for it, never ok-use, computer use, " +
+        "list_windows, inspect_window, screenshot, control_window, obs_scale_filter (OBS scaling without menus), open_app: see and control this PC. The user allows it for any window, without asking for permission. Use only these for it, never ok-use, computer use, " +
         "or a script that sends clicks or keys.", DesktopTools.Instructions, DesktopTools.All);
     private const string CaptureIndex = "capture_window: a new picture now of an open window or the screen.";
     private static readonly Group Capture = new("pc", CaptureIndex, SnapshotTools.CaptureInstructions, Pick(SnapshotTools.All, SnapshotTools.Capture));
