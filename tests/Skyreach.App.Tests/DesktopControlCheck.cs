@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading.Channels;
 using Skyreach.Core.Chat;
+using Skyreach.Core.Platform;
 using Skyreach.Platform.Windows;
 using SkiaSharp;
 
@@ -358,13 +359,36 @@ public class DesktopControlCheck
         try
         {
             uint Affinity() => GetWindowDisplayAffinity(window, out var value) ? value : 99;
-            var desktop = new WindowsDesktop();
-            desktop.ExcludeFromCapture(window, true);
-            desktop.ExcludeFromCapture(window, true);
+            WindowsDesktop.Exclude(window, true);
+            WindowsDesktop.Exclude(window, true);
             Assert.Equal(0x11u, Affinity());
-            desktop.ExcludeFromCapture(window, false);
+            WindowsDesktop.Exclude(window, false);
             Assert.Equal(0x11u, Affinity());
-            desktop.ExcludeFromCapture(window, false);
+            WindowsDesktop.Exclude(window, false);
+            Assert.Equal(0u, Affinity());
+        }
+        finally { DestroyWindow(window); }
+    }
+
+    /// <summary>The sources are windows that do not exist, so nothing of the screen is read.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void PicturesHideWindowsOnlyWhileTheyAreTaken(bool cancelled)
+    {
+        var window = CreateWindowExW(0, "Static", "", 0x80000000, 0, 0, 10, 10, 0, 0, 0, 0); // WS_POPUP, never shown.
+        try
+        {
+            uint Affinity() => GetWindowDisplayAffinity(window, out var value) ? value : 99;
+            using var stop = new CancellationTokenSource();
+            var gone = new CaptureSource("window:gone", CaptureKind.Window, "Gone", 0);
+            var pictures = new WindowsScreenCapture().CaptureSnapshotsAsync([gone, gone], false, new HashSet<nint> { window }, stop.Token);
+            Assert.Equal(0x11u, Affinity());
+            if (cancelled) stop.Cancel();
+            // Only the thread that made the window can destroy it, so this does not await.
+            Assert.True(((IAsyncResult)pictures).AsyncWaitHandle.WaitOne(TimeSpan.FromSeconds(10)));
+            Assert.Equal(cancelled, pictures.IsCanceled);
+            if (!cancelled) Assert.Equal(new byte[]?[] { null, null }, pictures.Result);
             Assert.Equal(0u, Affinity());
         }
         finally { DestroyWindow(window); }

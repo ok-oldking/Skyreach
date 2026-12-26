@@ -24,8 +24,11 @@ public interface IScreenCapture
     /// <summary>Displays first, then visible top-level windows other than <paramref name="excluded"/>.</summary>
     IReadOnlyList<CaptureSource> ListSources(IReadOnlySet<nint> excluded);
 
-    /// <summary>Capture as lossy WebP, scaled so the long edge is at most 1920 px. Small, because many are kept while the user speaks.</summary>
-    byte[] CaptureSnapshot(CaptureSource source, bool includeCursor);
+    /// <summary>
+    /// Pictures of all <paramref name="sources"/>, in their order, without the windows in <paramref name="hidden"/>. A failed one is null.
+    /// Lossy WebP, scaled so the long edge is at most 1920 px. Small, because many are kept while the user speaks.
+    /// </summary>
+    Task<byte[]?[]> CaptureSnapshotsAsync(IReadOnlyList<CaptureSource> sources, bool includeCursor, IReadOnlySet<nint> hidden, CancellationToken token);
 
     /// <summary>The window in front right now, as a capture source, if it is capturable.</summary>
     CaptureSource? ForegroundSource(IReadOnlySet<nint> excluded);

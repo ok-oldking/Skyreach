@@ -911,11 +911,11 @@ are polled on their own thread.
 | Interface | Windows implementation |
 | --- | --- |
 | `IHotkeyService` | `GetAsyncKeyState` polling every 25 ms (no keyboard hook, so games keep every key); 300 ms hold delay; a modifier on its own toggles free mic on a lone tap |
-| `IScreenCapture` | GDI `BitBlt` / `PrintWindow` with the cursor drawn in, scaled to 1920 px, lossless WebP via SkiaSharp |
+| `IScreenCapture` | GDI `BitBlt` / `PrintWindow` with the cursor drawn in, scaled to 1920 px, WebP via SkiaSharp; Skyreach's own windows are left out with `SetWindowDisplayAffinity` |
 | `IAudioOutput` | WASAPI through NAudio |
 | `ISystemVoice` | Windows.Media.SpeechSynthesis |
 | `IMicrophone` | 16 kHz mono capture for direct audio or local transcription |
-| `IDesktopIntegration` | Focus restore, capture exclusion, elevation check, Run key |
+| `IDesktopIntegration` | Focus restore, elevation check, Run key |
 
 ### Adding macOS or Linux
 

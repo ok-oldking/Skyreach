@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Skyreach.Core.Diagnostics;
 using Skyreach.Core.Platform;
 using SkiaSharp;
 
@@ -72,8 +73,31 @@ public sealed class WindowsScreenCapture : IScreenCapture, IWindowCapture
 
     private const int SnapshotQuality = 80;
 
+    public async Task<byte[]?[]> CaptureSnapshotsAsync(IReadOnlyList<CaptureSource> sources, bool includeCursor, IReadOnlySet<nint> hidden, CancellationToken token)
+    {
+        // They are hidden only for this moment, once for all pictures.
+        foreach (var window in hidden) WindowsDesktop.Exclude(window, true);
+        try
+        {
+            await Task.Delay(50, token).ConfigureAwait(false); // The compositor applies the exclusion on its next frame.
+            return await Task.Run(() => sources.Select(source =>
+            {
+                try { return CaptureSnapshot(source, includeCursor); }
+                catch (Exception error)
+                {
+                    Log.Warning($"Automatic screenshot of a {source.Kind} failed ({error.GetType().Name}).");
+                    return null;
+                }
+            }).ToArray(), token).ConfigureAwait(false);
+        }
+        finally
+        {
+            foreach (var window in hidden) WindowsDesktop.Exclude(window, false);
+        }
+    }
+
     /// <summary>Lossy, which is several times smaller and faster to encode.</summary>
-    public byte[] CaptureSnapshot(CaptureSource source, bool includeCursor)
+    private static byte[] CaptureSnapshot(CaptureSource source, bool includeCursor)
     {
         using var bitmap = source.Kind switch
         {

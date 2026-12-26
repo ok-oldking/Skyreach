@@ -73,8 +73,7 @@ public sealed partial class WindowsDesktop : IDesktopIntegration
     // Captures can overlap. The window shows up again after the last one.
     private static readonly Dictionary<nint, int> Excluded = [];
 
-    public void ExcludeFromCapture(nint window, bool enabled) => Exclude(window, enabled);
-
+    /// <summary>Keep a window out of screenshots and screen sharing, or end that.</summary>
     internal static void Exclude(nint window, bool enabled)
     {
         lock (Excluded)

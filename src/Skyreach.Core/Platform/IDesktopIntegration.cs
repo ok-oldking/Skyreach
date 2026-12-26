@@ -24,9 +24,6 @@ public interface IDesktopIntegration
     /// <summary>Draws a window now and returns when that is done. Otherwise its picture changes a moment later than its place.</summary>
     void DrawNow(nint window);
 
-    /// <summary>Exclude a window from screenshots and screen sharing.</summary>
-    void ExcludeFromCapture(nint window, bool enabled);
-
     /// <summary>Whether this process can read keys of elevated apps (games run as admin).</summary>
     bool IsElevated { get; }
     /// <summary>The foreground window if it belongs to an elevated process we cannot see keys from, else 0.</summary>
