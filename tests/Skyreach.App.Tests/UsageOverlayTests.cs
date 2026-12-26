@@ -5,6 +5,7 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Avalonia.Headless;
 using Avalonia.Input;
+using Avalonia.Media;
 using Skyreach.App.Controls;
 using Skyreach.App.ViewModels;
 using Skyreach.App.Views;
@@ -487,6 +488,17 @@ public partial class CompanionOverlayTests
             string[] Offered() => Buttons().Select(b => ((UsageAgent)b.DataContext!).Name).ToArray();
             string[] Titles() => vm.UsageAgents.Select(a => a.Title).ToArray();
 
+            void AssertNightPalette()
+            {
+                var panel = window.FindControl<Border>("Panel")!;
+                var composer = window.FindControl<Border>("Composer")!;
+                Assert.Equal(Color.Parse("#FA0E1738"), Assert.IsAssignableFrom<ISolidColorBrush>(header.Body.Background).Color);
+                Assert.True(panel.Background is ILinearGradientBrush, $"Unexpected panel background: {panel.Background}");
+                var gradient = (ILinearGradientBrush)panel.Background!;
+                Assert.Equal([Color.Parse("#F2111C42"), Color.Parse("#F2070E26")], gradient.GradientStops.Select(s => s.Color));
+                Assert.Equal(Color.Parse("#CC070E24"), Assert.IsAssignableFrom<ISolidColorBrush>(composer.Background).Color);
+            }
+
             // The mouse opens it, and it closes some time after the mouse has left.
             window.MouseMove(ring.TranslatePoint(new Point(15, 15), window)!.Value);
             await Until(() => header.IsOpen);
@@ -524,6 +536,7 @@ public partial class CompanionOverlayTests
             Assert.True(header.IsOpen);
             Assert.Equal(["Codex", "Claude Code (main chat)", "Antigravity"], Titles());
             Assert.Equal(["Codex", "Antigravity"], Offered());
+            AssertNightPalette();
             root.MouseMove(new Point(-50, -50));
             window.MouseMove(new Point(1, 1));
             await Until(() => !header.IsOpen);
@@ -540,6 +553,7 @@ public partial class CompanionOverlayTests
             Assert.Equal("codex", host.Provider.App);
             await Until(() => Buttons().FirstOrDefault()?.IsFocused == true && Offered()[0] == "Claude Code");
             Assert.True(header.IsOpen);
+            AssertNightPalette();
             root.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
             Assert.False(header.IsOpen);
             Assert.True(ring.IsFocused);

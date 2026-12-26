@@ -133,12 +133,6 @@
       <Setter Property="CornerRadius" Value="18" />
       <Setter Property="BoxShadow" Value="0 10 30 0 #99000000" />
     </Style>
-    <Style Selector="Border#Panel.codex">
-      <Setter Property="Background" Value="#171819" />
-      <Setter Property="BorderBrush" Value="#414244" />
-      <Setter Property="TextElement.FontFamily" Value="Segoe UI, Microsoft YaHei UI" />
-      <Setter Property="TextElement.Foreground" Value="White" />
-    </Style>
     <Style Selector="Border.message, Border.pasted">
       <Setter Property="Background" Value="#3D5F8FD9" />
       <Setter Property="CornerRadius" Value="14,14,4,14" />
@@ -322,14 +316,6 @@
     <Style Selector="Border#Panel.codex c|ReplyView">
       <Setter Property="IsCodex" Value="True" />
       <Setter Property="Spacing" Value="12" />
-    </Style>
-    <Style Selector="Border#Panel.codex Button.chip">
-      <Setter Property="Background" Value="#252628" />
-      <Setter Property="CornerRadius" Value="9" />
-    </Style>
-    <Style Selector="Border#Panel.codex Border#Composer">
-      <Setter Property="Background" Value="#232426" />
-      <Setter Property="BorderBrush" Value="#404144" />
     </Style>
     <Style Selector="Border.task">
       <Setter Property="Background" Value="#14FFFFFF" />
