@@ -308,10 +308,16 @@ public partial class CompanionOverlayTests
                 var ring = card.GetVisualDescendants().OfType<Skyreach.App.Controls.UsageRing>().Single();
                 var actions = card.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible && (b.Classes.Contains("chip") || b.Classes.Contains("icon"))).ToList();
                 Assert.NotEmpty(actions);
-                Assert.True(Left(ring) + ring.Bounds.Width <= Left(open) + open.Bounds.Width);
                 Assert.All(actions, a => Assert.InRange(Left(a), Left(open) + open.Bounds.Width, card.Bounds.Width - a.Bounds.Width));
-                // Everything on a card is on one line with its title.
-                Assert.All(actions, a => Assert.Equal(open.TranslatePoint(new Point(0, open.Bounds.Height / 2), card)!.Value.Y, a.TranslatePoint(new Point(0, a.Bounds.Height / 2), card)!.Value.Y, 1.5));
+                // From left to right: what can be done, the ring, the arrow. All on one line in the top right corner.
+                var controls = actions.SkipLast(1).Append<Control>(ring).Append(actions[^1]).ToList();
+                Assert.Contains("openTask", controls[^1].Classes);
+                Assert.Equal(card.DataContext is TaskItem { CanStop: true } ? "Stop" : "Retry", ((Button)controls[0]).Content);
+                for (var i = 1; i < controls.Count; i++) Assert.True(Left(controls[i - 1]) + controls[i - 1].Bounds.Width <= Left(controls[i]));
+                double Middle(Visual v) => v.TranslatePoint(new Point(0, v.Bounds.Height / 2), card)!.Value.Y;
+                Assert.All(controls, c => Assert.Equal(Middle(ring), Middle(c), 1.0));
+                Assert.Equal(card.Padding.Right, card.Bounds.Width - Left(controls[^1]) - controls[^1].Bounds.Width, 1.0);
+                Assert.Equal(card.Padding.Top, controls.Min(c => c.TranslatePoint(default, card)!.Value.Y), 1.5);
                 Assert.Single(card.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Classes.Contains("taskState")).TextLayout.TextLines);
             }
 
@@ -321,6 +327,79 @@ public partial class CompanionOverlayTests
             Assert.True(active.Extent.Height > active.Viewport.Height && active.Viewport.Height >= 170);
             Assert.Equal("Tasks · 20 running", vm.TaskSummary);
             Assert.True(vm.ReplyMaxHeight >= 120);
+        }
+        finally
+        {
+            vm.ComposerText = "";
+            vm.ShowTaskList([], Now);
+            window.Close();
+        }
+    });
+
+    [Fact]
+    public Task TheDotIsBesideTheFirstLineAndPulsesOnlyWhileTheAgentWorks() => Run(async (host, vm, _) =>
+    {
+        AddTheme();
+        var window = new OverlayWindow(host, vm) { KeepPosition = true, Width = 520 };
+        try
+        {
+            window.Show();
+            vm.ComposerText = "Draft";
+            (vm.IsContentVisible, vm.IsExpanded, window.Width) = (true, true, 520);
+            const string longTitle = "Fix the login page and add tests for a session that has expired while the user was away from the desk";
+            foreach (var (title, lines) in new[] { ("Fix it", 1), (longTitle, 2) })
+            {
+                vm.ShowTaskList([Task_("a", AgentTaskStage.Working, title, canStop: true)], Now);
+                await Drawn();
+                var card = window.FindControl<ScrollViewer>("ActiveTaskList")!.GetVisualDescendants().OfType<Border>().Single(b => b.Classes.Contains("task"));
+                var dot = card.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Ellipse>().Single(e => e.Classes.Contains("task"));
+                var text = card.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Classes.Contains("taskTitle") && t.Text == title);
+                Assert.Equal(lines, text.TextLayout.TextLines.Count);
+                Assert.Equal(text.TranslatePoint(new Point(0, text.TextLayout.TextLines[0].Height / 2), card)!.Value.Y, dot.TranslatePoint(new Point(0, dot.Bounds.Height / 2), card)!.Value.Y, 1.0);
+
+                async Task<double> LowestAsync()
+                {
+                    var lowest = 1.0;
+                    // A little more than half of the two seconds that it takes.
+                    for (var i = 0; i < 60; i++, await Task.Delay(20))
+                    {
+                        AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+                        Dispatcher.UIThread.RunJobs();
+                        lowest = Math.Min(lowest, dot.Opacity);
+                    }
+                    return lowest;
+                }
+                Assert.InRange(await LowestAsync(), 0.3, 0.7);
+                // The same card goes on through every other state, and stands still in each.
+                foreach (var stage in new[] { AgentTaskStage.Queued, AgentTaskStage.Sending, AgentTaskStage.Reconnecting, AgentTaskStage.NeedsUser, AgentTaskStage.WaitsForReset, AgentTaskStage.PendingDispatch })
+                {
+                    vm.ShowTaskList([Task_("a", stage, title, canStop: true)], Now);
+                    Dispatcher.UIThread.RunJobs();
+                    Assert.False(vm.Tasks[0].IsWorking);
+                    Assert.DoesNotContain("working", dot.Classes);
+                    AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+                    Dispatcher.UIThread.RunJobs();
+                    Assert.Equal(1, dot.Opacity);
+                }
+                Assert.Equal(1, await LowestAsync());
+                vm.ShowTaskList([Task_("a", AgentTaskStage.Working, title, canStop: true)], Now);
+                Assert.InRange(await LowestAsync(), 0.3, 0.7);
+                vm.ShowTaskList([Task_("a", AgentTaskStage.Completed, title, ended: true)], Now);
+                vm.EndedOpen = true;
+                await Drawn();
+                Assert.All(window.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Ellipse>().Where(e => e.Classes.Contains("task")), e => Assert.Equal(1, e.Opacity));
+            }
+
+            // The arrow opens the details, as the text does.
+            vm.ReadTask = _ => new AgentTaskContent("Fix it", "", false, false);
+            vm.ShowTaskList([Task_("a", AgentTaskStage.Working, "Fix it", canStop: true)], Now);
+            await Drawn();
+            var arrow = window.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("openTask") && b.IsEffectivelyVisible);
+            var at = arrow.TranslatePoint(new Point(arrow.Bounds.Width / 2, arrow.Bounds.Height / 2), window)!.Value;
+            window.MouseDown(at, MouseButton.Left);
+            window.MouseUp(at, MouseButton.Left);
+            await Drawn();
+            Assert.Equal("a", vm.OpenTask?.Id);
         }
         finally
         {

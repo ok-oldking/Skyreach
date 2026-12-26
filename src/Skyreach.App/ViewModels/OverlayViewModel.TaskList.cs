@@ -67,6 +67,8 @@ public sealed partial class TaskItem(string id) : ObservableObject
     /// <summary>How long nothing has come from its agent, once that is long.</summary>
     [ObservableProperty] private string _stalled = "";
     [ObservableProperty] private bool _isRunning;
+    /// <summary>The agent works on it right now. A running task can also still be on its way, or be looked for after a restart.</summary>
+    [ObservableProperty] private bool _isWorking;
     [ObservableProperty] private bool _isEnded;
     [ObservableProperty] private bool _needsUser;
     [ObservableProperty] private bool _isDone;
@@ -321,6 +323,7 @@ public sealed partial class OverlayViewModel
         item.CanSend = task.CanSend;
         item.SendLabel = task.Stage == AgentTaskStage.PendingDispatch ? T("Send now") : T("Send");
         item.IsRunning = task.Ended == null && !item.NeedsUser && task.Stage is not (AgentTaskStage.Draft or AgentTaskStage.PendingDispatch or AgentTaskStage.WaitsForTask or AgentTaskStage.WaitsForReset or AgentTaskStage.Queued);
+        item.IsWorking = item.IsRunning && task.Stage == AgentTaskStage.Working;
         // Following is Skyreach's own part, so it can always end.
         item.CanStop = task.Ended == null && (task.CanStop || task.Followed);
         item.CanRetry = task.CanRetry;
