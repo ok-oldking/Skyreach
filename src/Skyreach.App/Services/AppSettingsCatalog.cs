@@ -81,6 +81,8 @@ internal sealed class AppSettingsCatalog
         [nameof(AppSettings.WindowGeometry)] = "The user places the window with the mouse.",
         [nameof(AppSettings.ExpandedReplyHeight)] = "The user sizes the window with the mouse.",
         [nameof(AppSettings.CodexChat)] = "Internal. open_chat opens a chat.",
+        [nameof(AppSettings.CodexAccountChats)] = "Internal. open_chat opens a chat.",
+        [nameof(AppSettings.CodexAccountModels)] = "Exposed per Codex account as codex@<id>_model and codex@<id>_effort.",
         [nameof(AppSettings.ClaudeChat)] = "Internal. open_chat opens a chat.",
         [nameof(AppSettings.AntigravityChat)] = "Internal. open_chat opens a chat.",
         [nameof(AppSettings.MirrorCdk)] = "A secret. Only whether it is set is told.",
@@ -138,9 +140,15 @@ internal sealed class AppSettingsCatalog
             // Chat
             new(ChatAgent, AppTools.ChatGroup, "The agent that runs Skyreach's main chat. Each one keeps its own model. After a change, another agent answers the user, not you. It gets the latest part of this conversation.")
             {
-                Properties = [nameof(AppSettings.DefaultProvider)], Choices = () => ChatProviders.All.Select(p => new SettingChoice(p.Id, p.Name)),
-                Read = d => d.Values.DefaultProvider, Write = (d, v) => Choose(v, ChatProviders.All.Select(p => new SettingChoice(p.Id, p.Name)), id => d.Values.DefaultProvider = id),
-                Timing = Timing.AfterReply, Commit = d => host.SwitchProvider(ChatProviders.Find(d.Values.DefaultProvider)!)
+                Properties = [nameof(AppSettings.DefaultProvider), nameof(AppSettings.CodexAccount)], Choices = () => ChatProviders.All.Select(p => new SettingChoice(p.Id, p.Name)),
+                Read = d => ChatProviders.Find(d.Values.DefaultProvider, d.Values.CodexAccount)?.Id ?? d.Values.DefaultProvider,
+                Write = (d, v) => Choose(v, ChatProviders.All.Select(p => new SettingChoice(p.Id, p.Name)), id =>
+                {
+                    var picked = ChatProviders.Find(id)!;
+                    d.Values.DefaultProvider = picked.StorageId;
+                    if (picked.StorageId == CodexAppServerBackend.Id) d.Values.CodexAccount = picked.AccountId;
+                }),
+                Timing = Timing.AfterReply, Commit = d => host.SwitchProvider(ChatProviders.Find(d.Values.DefaultProvider, d.Values.CodexAccount)!)
             },
             .. ChatProviders.All.SelectMany(p => AgentModel(p, host.ApplyModels)),
             Number("compact_chat_at", AppTools.ChatGroup, "The size in tokens from which Skyreach shortens this chat in a pause after a reply, with every agent. The chat keeps a summary, and the user still sees every message. The default is the lowest. Higher keeps more detail and uses more of the plan.",
@@ -244,7 +252,7 @@ internal sealed class AppSettingsCatalog
         var s = draft.Values;
         if ((changed.Contains(HotkeyTalk) || changed.Contains(HotkeyFreeMic)) && _host.Platform.Hotkeys.Conflict(s.HotkeyTalk, s.HotkeyFreeMic))
             return $"{HotkeyTalk} \"{s.HotkeyTalk}\" and {HotkeyFreeMic} \"{s.HotkeyFreeMic}\" use the same key. One key cannot do both.";
-        var sameAgent = s.DefaultProvider == _host.Provider.Id;
+        var sameAgent = (ChatProviders.Find(s.DefaultProvider, s.CodexAccount)?.Id ?? s.DefaultProvider) == _host.Provider.Id;
         if (changed.Contains(SttBackend) && s.SttBackend == "codex" && sameAgent && _host.Chat is not IAudioChat)
             return $"{_host.ChatName} cannot hear recordings, so stt_backend has to stay sherpa.";
         var transcribes = s.SttBackend == "sherpa" || sameAgent && _host.Chat is not IAudioChat;

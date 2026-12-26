@@ -34,7 +34,7 @@ public sealed partial class AgentTasks
         try
         {
             if (!refresh && list.Models is { } known && DateTime.UtcNow - list.Read < ModelsKeep) return known;
-            var models = app == Codex ? await AgentModels.ReadCodexAsync((method, parameters) => QueryAsync(method, parameters, token))
+            var models = IsCodex(app) ? await AgentModels.ReadCodexAsync((method, parameters) => QueryAsync(app, method, parameters, token))
                 : await (_others.FirstOrDefault(o => o.App == app) ?? throw new AgentError("Skyreach does not support this app.")).ModelsAsync(token);
             (list.Models, list.Read) = (models, DateTime.UtcNow);
             Log.Info($"Models of {app}: {models.Models.Count}, tiers: {string.Join(", ", models.Tiers.Select(t => $"{t.Key}={t.Value.Id}"))}");
@@ -66,7 +66,7 @@ public sealed partial class AgentTasks
         }
         task.Run = models.Resolve(choice, AppName(task.App));
         // A level without a model has to fit the one that the chat has.
-        if (task.App == Codex && task.Chat.Length > 0 && Unfit(task, (await QueryAsync("thread/read", new { threadId = task.Chat, includeTurns = false }, token)).Prop("thread").Str("model")) is { } problem)
+        if (IsCodex(task.App) && task.Chat.Length > 0 && Unfit(task, (await QueryAsync(task.App, "thread/read", new { threadId = task.Chat, includeTurns = false }, token)).Prop("thread").Str("model")) is { } problem)
             throw new AgentError(problem);
         Log.Info($"Task {task.Id} model={(task.Run.Model.Length > 0 ? task.Run.Model : "default")} effort={(task.Run.Effort.Length > 0 ? task.Run.Effort : "default")}");
     }

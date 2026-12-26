@@ -59,12 +59,12 @@ public sealed partial class AgentTasks
         if (task.Chat.Length == 0) return (false, null);
         try
         {
-            if (task.App != Codex)
+            if (!IsCodex(task.App))
                 return await OtherChatAsync(task.Chat, token) is var (other, chat) ? await other.FindAsync(chat, task.Id, task.ClientId, task.Message, token) : (false, null);
-            var turns = (await QueryAsync("thread/turns/list", new { threadId = task.Chat, itemsView = "summary", limit = 50, sortDirection = "desc" }, token)).Items("data").ToList();
+            var turns = (await QueryAsync(task.App, "thread/turns/list", new { threadId = task.Chat, itemsView = "summary", limit = 50, sortDirection = "desc" }, token)).Items("data").ToList();
             if (turns.FirstOrDefault(t => t.Items("items").Any(i => i.Str("clientId") == task.ClientId)) is { ValueKind: System.Text.Json.JsonValueKind.Object } turn)
                 return (true, CodexTurn(task.Chat, [turn]));
-            var waits = (await QueryAsync("thread/queue/list", new { threadId = task.Chat }, token)).Items("data").Any(s => s.Str("clientUserMessageId") == task.ClientId);
+            var waits = (await QueryAsync(task.App, "thread/queue/list", new { threadId = task.Chat }, token)).Items("data").Any(s => s.Str("clientUserMessageId") == task.ClientId);
             return (true, waits ? new(task.ClientId, true, task.Message, "") : null);
         }
         catch (Exception error) when (error is CodexAppServerException or AgentError or ClaudeError or IOException or UnauthorizedAccessException)
@@ -80,7 +80,7 @@ public sealed partial class AgentTasks
         try
         {
             var chat = new OtherChat(from.App, from.Chat, from.Title, from.Folder, from.EndedAt ?? from.Created);
-            var messages = from.App == Codex ? CodexThreads.History((await TurnsAsync(from.Chat, 6, token)).AsEnumerable().Reverse())
+            var messages = IsCodex(from.App) ? CodexThreads.History((await TurnsAsync(from.App, from.Chat, 6, token)).AsEnumerable().Reverse())
                 : await OtherChatAsync(from.Chat, token) is var (other, found) ? await other.HistoryAsync(found, token) : [];
             return messages.Count == 0 ? "" : HandoverNote.ForTask(AppName(from.App), chat, messages, await GitAsync(task.Folder, token));
         }

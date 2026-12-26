@@ -52,7 +52,7 @@ public static class AgentTools
         "If something outside this chat takes more than a few minutes, such as a build server, a download or another person, stop and report what is done, what you wait for and how to check it.";
 
     private const string Folder = "A project's folder, exactly as find_chats returned it.";
-    private const string App = "codex, claude (Claude Code) or antigravity.";
+    private const string App = "codex (or codex@<account> for another configured Codex account, as returned by find_chats), claude (Claude Code) or antigravity.";
     private const string Chat = "A chat's id from find_chats.";
     private const string TaskSummary = "What the user asked for with this message, in a few words of the language the user speaks with you, such as \"修复登录页报错\". " +
         "The user sees it in the task list and above the result. Name the request, not the chat or project.";
@@ -116,7 +116,7 @@ public static class AgentTools
                 "For a running task, message is required and contains only what changes. For a draft, message replaces the prompt if provided, summary/notes update the card, and dispatch=\"immediate\" launches it now.", new
             {
                 id = new { type = "string", description = "The task's id, from send_task or task_status." },
-                app = new { type = "string", description = "Only for a new project draft when the user explicitly changes agent: codex, claude or antigravity." },
+                app = new { type = "string", description = "Only for a new project draft when the user explicitly changes agent: " + App },
                 message = new { type = "string", minLength = 1, maxLength = MessageLimit, description = "For a running task: what changes (do not repeat the task). For a draft: optional updated complete prompt." },
                 summary = new { type = "string", minLength = 1, maxLength = TaskSummaryLimit, description = TaskSummary },
                 notes = new { type = "string", maxLength = NotesLimit, description = "For a draft: optional updated concise user-language bullet points shown on the draft card." },

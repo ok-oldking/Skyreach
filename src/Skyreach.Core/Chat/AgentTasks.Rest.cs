@@ -45,15 +45,15 @@ public sealed partial class AgentTasks
             OtherChat from;
             string app;
             IReadOnlyList<ChatMessage> messages;
-            if (task.App == Codex)
+            if (IsCodex(task.App))
             {
-                var thread = (await QueryAsync("thread/read", new { threadId = task.Chat, includeTurns = false }, token)).Prop("thread");
+                var thread = (await QueryAsync(task.App, "thread/read", new { threadId = task.Chat, includeTurns = false }, token)).Prop("thread");
                 if (thread.Num("updatedAt") == null || thread.Str("path") is not { Length: > 0 } path) return "";
                 var used = Updated(thread).ToUniversalTime();
                 if (DateTime.UtcNow - used < CacheLife.Codex || !new ChatRest(await Task.Run(() => CodexTokens.ContextIn(path), token), used, CacheLife.Codex).IsWorthLeaving(DateTime.UtcNow)) return "";
-                var turns = await TurnsAsync(task.Chat, 6, token);
+                var turns = await TurnsAsync(task.App, task.Chat, 6, token);
                 if (turns.Count > 0 && Running(task.Chat, turns[0])) return "";
-                (app, from, messages) = ("Codex", new(Codex, task.Chat, task.Title, task.Folder, used), CodexThreads.History(turns.AsEnumerable().Reverse()));
+                (app, from, messages) = (AppName(task.App), new(task.App, task.Chat, task.Title, task.Folder, used), CodexThreads.History(turns.AsEnumerable().Reverse()));
             }
             else
             {

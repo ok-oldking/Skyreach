@@ -41,12 +41,14 @@ public sealed partial class AgentTasks
     private async Task<(string App, string Reason)> SelectAgentAsync(string folder, int demand, CancellationToken token)
     {
         if (!PreferQuota || UsageLimits is not { } reader) return (await LastAppAsync(folder, token), "");
-        var candidates = _others.Select(o => o.App).Prepend(Codex);
+        var candidates = CodexAccounts.All.Select(a => a.App).Concat(_others.Select(o => o.App));
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(LimitsLookupTimeout);
 
         async Task<(string App, double? Left, bool Estimated, string Problem)> Check(string app)
         {
+            if (CodexAccounts.Of(app) is { } codexAccount && !CodexAccounts.CanConfigure(codexAccount))
+                return (app, 0, false, Localizer.T("Unavailable"));
             if (_others.FirstOrDefault(o => o.App == app)?.CannotStart(folder) != null)
                 return (app, 0, false, Localizer.T("Unavailable"));
             var model = Choice(app);

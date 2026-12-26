@@ -16,7 +16,7 @@ namespace Skyreach.App.Services;
 public sealed class AppHost : IAsyncDisposable
 {
     public AppHost(PlatformServices platform, SettingsStore store)
-        : this(platform, store, ChatProviders.Find(store.Settings.DefaultProvider) ?? ChatProviders.Default) { }
+        : this(platform, store, ChatProviders.Find(store.Settings.DefaultProvider, store.Settings.CodexAccount) ?? ChatProviders.Default) { }
 
     internal AppHost(PlatformServices platform, SettingsStore store, ChatProvider provider)
     {
@@ -34,7 +34,7 @@ public sealed class AppHost : IAsyncDisposable
         };
         Localizer.Instance.SetLanguage(Settings.Language);
         Agents = new AgentTasks();
-        Limits = new UsageLimits(token => Agents.CodexLimitsAsync(token));
+        Limits = new UsageLimits((app, token) => Agents.CodexLimitsAsync(app, token));
         Agents.UsageLimits = Limits;
         Chat = CreateChat();
         RefreshChatSettings();
@@ -187,7 +187,11 @@ public sealed class AppHost : IAsyncDisposable
         ChatChanging?.Invoke();
         var old = Chat;
         _provider = provider;
-        Store.Update(s => s.DefaultProvider = provider.Id);
+        Store.Update(s =>
+        {
+            s.DefaultProvider = provider.StorageId;
+            if (provider.StorageId == CodexAppServerBackend.Id) s.CodexAccount = provider.AccountId;
+        });
         if (ChatToOpen?.Invoke(provider) is { } open) Store.Update(s => provider.SaveChat(s, open));
         Workspace = provider.CreateWorkspace(Store);
         IsConnected = false;

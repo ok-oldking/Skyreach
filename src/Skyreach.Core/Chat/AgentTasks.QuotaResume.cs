@@ -200,7 +200,7 @@ public sealed partial class AgentTasks
         task.Ended = "failed";
         task.EndedAt = nowUtc;
         task.Reported = true;
-        var next = new AgentTask(task.App, Guid.NewGuid().ToString("N")[..8], task.Chat, task.App == Codex ? Guid.NewGuid().ToString() : "", nowUtc)
+        var next = new AgentTask(task.App, Guid.NewGuid().ToString("N")[..8], task.Chat, IsCodex(task.App) ? Guid.NewGuid().ToString() : "", nowUtc)
         {
             Title = task.Title,
             Folder = task.Folder,

@@ -15,6 +15,8 @@ internal static class TestSetup
             AppPaths.ConfigDirectory = Path.Combine(Path.GetTempPath(), "skyreach-app-tests");
             // Switching agent tasks in a test would switch the user's sidecar.
             Skyreach.Core.Chat.Antigravity.AntigravityStore.LocalFolder = Path.Combine(AppPaths.ConfigDirectory, "no-antigravity");
+            Skyreach.Core.Chat.CodexAccounts.Profile = Path.Combine(AppPaths.ConfigDirectory, "no-codex-accounts");
+            Skyreach.Core.Chat.CodexAccounts.Reload();
         }
     }
 }

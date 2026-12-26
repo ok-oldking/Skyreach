@@ -79,6 +79,13 @@ public sealed class AppSettings
     public string DefaultProvider { get; set; } = Chat.CodexAppServerBackend.Id;
     /// <summary>The Codex chat (thread ID) open when Skyreach last closed; reopened at launch.</summary>
     public string CodexChat { get; set; } = "";
+    /// <summary>
+    /// The Codex account of the main chat: "" for the default one, which Codex itself uses, or the ID of another one in
+    /// <see cref="Chat.CodexAccounts"/>. Each account has its own chats, so the open chat of another one is in <see cref="CodexAccountChats"/>.
+    /// </summary>
+    public string CodexAccount { get; set; } = "";
+    public Dictionary<string, string> CodexAccountChats { get; set; } = new();
+    public Dictionary<string, Chat.ModelChoice> CodexAccountModels { get; set; } = new();
     /// <summary>The same for Claude Code (session ID).</summary>
     public string ClaudeChat { get; set; } = "";
     /// <summary>The same for Antigravity (conversation ID).</summary>
@@ -181,6 +188,9 @@ public sealed class AppSettings
             DefaultProvider = Chat.ChatProviders.Default.Id;
         }
         CodexChat ??= "";
+        CodexAccount = (CodexAccount ?? "").Trim().ToLowerInvariant();
+        CodexAccountChats ??= new();
+        CodexAccountModels ??= new();
         CompactChatAt = Chat.ChatLength.Fit(CompactChatAt);
         ClaudeChat ??= "";
         AntigravityChat ??= "";

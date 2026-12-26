@@ -14,6 +14,7 @@ public sealed partial class TaskItem(string id) : ObservableObject
     /// <summary>It changes when another task continues this one. The line stays the same.</summary>
     public string Id { get; internal set; } = id;
     [ObservableProperty] private bool _canChooseAgent;
+    public IReadOnlyList<Choice> AgentChoices { get; } = UsageLimits.Agents.Select(a => new Choice(a.App, a.Name)).ToList();
     internal Action<string>? ChooseAgent;
     [RelayCommand] private void PickAgent(string app) => ChooseAgent?.Invoke(app);
     internal string App = "", AppName = "", ChatId = "";

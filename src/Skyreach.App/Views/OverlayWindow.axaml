@@ -78,11 +78,18 @@
                            Looking="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).LookAtUsageCommand}" />
             </Panel>
             <StackPanel Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2">
-              <StackPanel Orientation="Horizontal" Spacing="4" IsVisible="{Binding CanChooseAgent}">
-                <Button Classes="chip" Content="Codex" Command="{Binding PickAgentCommand}" CommandParameter="codex" />
-                <Button Classes="chip" Content="Claude Code" Command="{Binding PickAgentCommand}" CommandParameter="claude" />
-                <Button Classes="chip" Content="Antigravity" Command="{Binding PickAgentCommand}" CommandParameter="antigravity" />
-              </StackPanel>
+              <ItemsControl ItemsSource="{Binding AgentChoices}" IsVisible="{Binding CanChooseAgent}">
+                <ItemsControl.ItemsPanel>
+                  <ItemsPanelTemplate>
+                    <WrapPanel Orientation="Horizontal" ItemSpacing="4" LineSpacing="4" />
+                  </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="vm:Choice">
+                    <Button Classes="chip" Content="{Binding Label}" Command="{Binding $parent[ItemsControl].((vm:TaskItem)DataContext).PickAgentCommand}" CommandParameter="{Binding Value}" />
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
               <SelectableTextBlock Text="{Binding Notes}" FontSize="12" LineHeight="17" TextWrapping="Wrap" MaxLines="6" Margin="0,4,8,0"
                                  Foreground="{StaticResource TextBrush}" Opacity="0.9" IsVisible="{Binding Notes, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
             </StackPanel>

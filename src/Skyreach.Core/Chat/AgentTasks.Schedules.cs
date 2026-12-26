@@ -393,7 +393,7 @@ public sealed partial class AgentTasks
         {
             if (await OtherChatAsync(chat, token) is { } other)
                 return other.Chat.CannotContinue is { } closed ? (null, closed) : (new(other.Agent.App, chat, other.Chat.Title, other.Chat.Folder), null);
-            return await ThreadAsync(chat, token) is { } thread ? (new(Codex, chat, CodexThreads.Title(thread), Clean(thread.Str("cwd"))), null) : (null, UnknownChat.Text);
+            return await ThreadAsync(chat, token) is var (codexApp, thread) ? (new(codexApp, chat, CodexThreads.Title(thread), Clean(thread.Str("cwd"))), null) : (null, UnknownChat.Text);
         }
         var folder = Clean(project);
         if (folder.Length == 0) return (null, "app only applies to a project. Give the project too.");

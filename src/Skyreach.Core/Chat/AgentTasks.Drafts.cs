@@ -221,7 +221,7 @@ public sealed partial class AgentTasks
         if (WrongApp(app) is { } wrong) return wrong;
         if (_others.FirstOrDefault(o => o.App == app)?.CannotStart(task.Folder) is { } reason) return new(reason, true);
         task.App = app;
-        task.ClientId = app == Codex ? Guid.NewGuid().ToString() : "";
+        task.ClientId = IsCodex(app) ? Guid.NewGuid().ToString() : "";
         task.Selection = Localizer.T("Your choice");
         return null;
     }

@@ -46,12 +46,14 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
 
     public CodexAppServerBackend()
     {
-        _connect = async token => await CodexAppServer.StartAsync(token, _attached);
+        _connect = async token => await CodexAppServer.StartAsync(token, _attached, account: Account);
         IsOpen = CodexThreads.IsOpen;
         _compaction = new(_gate, () => _turn != null, _shutdown.Token);
     }
 
     private CodexMcpHost? _attached;
+    /// <summary>The Codex account whose home and sign-in the chat uses. Null for the default one.</summary>
+    public CodexAccount? Account { get; init; }
     private CodexMcpHost? _outputHost;
     private CodexPresentation? _presentation;
     private ReplyScope _scope = new(freeMic: false);
@@ -2158,13 +2160,18 @@ internal static class CodexThreads
 
     /// <summary>
     /// Whether an app has this chat open. Codex locks a file for as long as it does, and Skyreach only looks at the lock.
-    /// Null if this Codex keeps no such files.
+    /// Null if this Codex keeps no such files. Chat IDs are unique, so each account's home is looked at.
     /// </summary>
     public static bool? IsOpen(string threadId)
     {
-        var home = Environment.GetEnvironmentVariable("CODEX_HOME");
-        if (string.IsNullOrWhiteSpace(home)) home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex");
-        return IsLocked(Path.Combine(home, "thread-writer-locks"), threadId);
+        bool? open = null;
+        foreach (var account in CodexAccounts.All)
+            switch (IsLocked(Path.Combine(account.Home, "thread-writer-locks"), threadId))
+            {
+                case true: return true;
+                case false: open = false; break;
+            }
+        return open;
     }
 
     internal static bool? IsLocked(string folder, string threadId)

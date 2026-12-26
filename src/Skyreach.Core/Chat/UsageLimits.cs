@@ -26,7 +26,8 @@ public sealed class UsageLimits
     public const string NoLimits = "This sign-in has no subscription limits to show.",
         NotInstalled = "Not installed", SignedOut = "Not signed in", Failed = "Could not read the limits.";
     internal static readonly TimeSpan Fresh = TimeSpan.FromMinutes(5);
-    public static IReadOnlyList<(string App, string Name)> Agents { get; } = [("codex", "Codex"), ("claude", "Claude Code"), (AntigravityStore.App, "Antigravity")];
+    public static IReadOnlyList<(string App, string Name)> Agents =>
+        [.. CodexAccounts.All.Select(a => (a.App, a.Name)), ("claude", "Claude Code"), (AntigravityStore.App, "Antigravity")];
 
     private readonly IReadOnlyDictionary<string, Func<CancellationToken, Task<IReadOnlyList<UsageLimit>>>> _readers;
     private readonly ConcurrentDictionary<string, AgentLimits> _known = new();
@@ -35,12 +36,27 @@ public sealed class UsageLimits
     internal Func<DateTime> Now { get; init; } = () => DateTime.UtcNow;
 
     /// <param name="codex">Asks Codex over a connection that may be open already.</param>
-    public UsageLimits(Func<CancellationToken, Task<JsonElement>> codex) : this(new Dictionary<string, Func<CancellationToken, Task<IReadOnlyList<UsageLimit>>>>
+    public UsageLimits(Func<CancellationToken, Task<JsonElement>> codex) : this((_, token) => codex(token)) { }
+
+    /// <param name="codex">Asks a Codex account ("codex" or "codex@id") over its connection.</param>
+    public UsageLimits(Func<string, CancellationToken, Task<JsonElement>> codex) : this(BuildReaders(codex)) { }
+
+    private static Dictionary<string, Func<CancellationToken, Task<IReadOnlyList<UsageLimit>>>> BuildReaders(Func<string, CancellationToken, Task<JsonElement>> codex)
     {
-        ["codex"] = async token => OfCodex(await codex(token)),
-        ["claude"] = async token => OfClaude(await ClaudeCli.UsageAsync(ClaudeCli.Find() ?? throw new AgentError(NotInstalled), token)),
-        [AntigravityStore.App] = async token => OfAntigravity(await AntigravityCli.UsageAsync(token))
-    }) { }
+        var readers = new Dictionary<string, Func<CancellationToken, Task<IReadOnlyList<UsageLimit>>>>
+        {
+            ["claude"] = async token => OfClaude(await ClaudeCli.UsageAsync(ClaudeCli.Find() ?? throw new AgentError(NotInstalled), token)),
+            [AntigravityStore.App] = async token => OfAntigravity(await AntigravityCli.UsageAsync(token))
+        };
+        foreach (var account in CodexAccounts.All)
+        {
+            var current = account;
+            readers[current.App] = current.ReportsUsage
+                ? async token => OfCodex(await codex(current.App, token))
+                : _ => Task.FromResult<IReadOnlyList<UsageLimit>>([]);
+        }
+        return readers;
+    }
 
     internal UsageLimits(IReadOnlyDictionary<string, Func<CancellationToken, Task<IReadOnlyList<UsageLimit>>>> readers) => _readers = readers;
 
@@ -65,8 +81,9 @@ public sealed class UsageLimits
         string problem;
         try
         {
+            if (!_readers.TryGetValue(app, out var reader)) return _known[app] = new(app, [], Now(), NoLimits);
             using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(40));
-            var limits = await _readers[app](limit.Token);
+            var limits = await reader(limit.Token);
             if (limits.Count > 0) return _known[app] = new(app, limits, Now());
             // What was known belongs to another sign-in.
             return _known[app] = new(app, [], Now(), NoLimits);

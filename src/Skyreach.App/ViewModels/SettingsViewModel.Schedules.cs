@@ -57,7 +57,7 @@ public sealed partial class ScheduleEditor : ObservableObject
     internal TaskSchedule Schedule { get; }
     public bool CanChooseAgent => !Schedule.IsMain && Schedule.Project != "side" && Schedule.Chat.Length == 0;
     public IReadOnlyList<Choice> Agents { get; } =
-        [new(TaskSchedule.Automatic, T("Automatic")), new("codex", "Codex"), new("claude", "Claude Code"), new("antigravity", "Antigravity")];
+        [new(TaskSchedule.Automatic, T("Automatic")), .. UsageLimits.Agents.Select(a => new Choice(a.App, a.Name))];
     [ObservableProperty] private Choice _agent;
     public IReadOnlyList<Choice> Kinds { get; } =
         [new("Daily", T("Every day")), new("Weekly", T("On some days of the week")), new("Interval", T("Again and again")), new("AfterStart", T("Once a day after Skyreach starts"))];

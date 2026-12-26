@@ -38,13 +38,15 @@ internal sealed class CodexAppServer : ICodexAppServer
         _reader = Task.Run(ReadAsync);
     }
 
-    public static async Task<CodexAppServer> StartAsync(CancellationToken token, CodexMcpHost? tools = null, bool forTasks = false)
+    /// <param name="account">Null or the default one for what Codex itself uses.</param>
+    public static async Task<CodexAppServer> StartAsync(CancellationToken token, CodexMcpHost? tools = null, bool forTasks = false, CodexAccount? account = null)
     {
         CliProcess process;
         try
         {
             var launch = CliProcess.Command(await CodexCli.FindAsync(token), "", "app-server");
             tools?.ConfigureProcess(launch);
+            CodexAccounts.Configure(launch, account);
             if (forTasks) launch.Environment[CliProcess.TaskVariable] = "1";
             process = CliProcess.Start(launch, keepTree: forTasks);
         }

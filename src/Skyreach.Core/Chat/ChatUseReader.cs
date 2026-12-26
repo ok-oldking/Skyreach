@@ -32,6 +32,7 @@ public sealed class ChatUseReader
             _read = app switch
             {
                 "codex" => new CodexChat(_codex, id).Read,
+                _ when CodexAccounts.Of(app) is { } account => new CodexChat(account.Home, id).Read,
                 "claude" => new ClaudeChat(_claude, id).Read,
                 "antigravity" => Antigravity(id),
                 _ => () => null

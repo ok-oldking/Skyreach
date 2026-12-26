@@ -29,6 +29,10 @@ public sealed record ChatProvider(string Id)
     public Action<AppSettings, ModelChoice>? SaveModel { get; init; }
     /// <summary>The name of this agent in <see cref="AgentTasks.ModelsAsync"/>, which lists its models.</summary>
     public required string App { get; init; }
+    /// <summary>Non-empty for a secondary Codex account (e.g. "zhongzhuan").</summary>
+    public string AccountId { get; init; } = "";
+    /// <summary>The provider ID persisted in <see cref="AppSettings.DefaultProvider"/>.</summary>
+    public string StorageId => AccountId.Length > 0 ? CodexAppServerBackend.Id : Id;
     /// <summary>How the user installs it and signs in, for the setup wizard. Null when there is nothing to check.</summary>
     public AgentSetup? Setup { get; init; }
 }
@@ -88,8 +92,39 @@ public static class ChatProviders
         SaveModel = (settings, choice) => (settings.AntigravityModel, settings.AntigravityEffort) = (choice.Model, choice.Effort)
     };
 
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<IReadOnlyList<CodexAccount>, IReadOnlyList<ChatProvider>> _byAccounts = new();
+
+    public static ChatProvider CodexOf(CodexAccount account) => account.IsDefault ? Codex : new(CodexAppServerBackend.Id + "@" + account.Id)
+    {
+        Name = account.Name,
+        App = account.App,
+        AccountId = account.Id,
+        Setup = AgentSetup.Codex,
+        CreateChat = store => new CodexAppServerBackend
+        {
+            Account = account,
+            RestoreChat = store.Settings.CodexAccountChats.GetValueOrDefault(account.Id, ""),
+            EnablePresentation = true,
+            RecoveryFile = Path.Combine(AppPaths.ConfigDirectory, $"open-reply-{account.Id}.json")
+        },
+        CreateWorkspace = store => new CodexWorkspace(store),
+        SavedChat = settings => settings.CodexAccountChats.GetValueOrDefault(account.Id, ""),
+        SaveChat = (settings, chat) =>
+        {
+            if (chat.Length > 0) settings.CodexAccountChats[account.Id] = chat;
+            else settings.CodexAccountChats.Remove(account.Id);
+        },
+        SavedModel = settings => settings.CodexAccountModels.GetValueOrDefault(account.Id),
+        SaveModel = (settings, choice) => settings.CodexAccountModels[account.Id] = choice
+    };
+
     public static ChatProvider Default => Codex;
-    public static IReadOnlyList<ChatProvider> All { get; } = [Codex, ClaudeCode, Antigravity];
+    public static IReadOnlyList<ChatProvider> All => _byAccounts.GetValue(CodexAccounts.All, accounts => [.. accounts.Select(CodexOf), ClaudeCode, Antigravity]);
     /// <summary>Null for a provider that this version does not offer.</summary>
     public static ChatProvider? Find(string? id) => All.FirstOrDefault(p => p.Id == id);
+    /// <summary>Resolves the saved main-chat provider, including a secondary Codex account when configured.</summary>
+    public static ChatProvider? Find(string? id, string? codexAccount) =>
+        id == CodexAppServerBackend.Id && !string.IsNullOrWhiteSpace(codexAccount)
+            ? All.FirstOrDefault(p => p.AccountId == codexAccount.Trim().ToLowerInvariant()) ?? Codex
+            : Find(id);
 }

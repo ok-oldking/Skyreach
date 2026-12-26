@@ -150,7 +150,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         public bool CanStop => Ended == null && !Followed && (IsDraft || Here != null || After != null || ResumeAt != null || Relay is { OwnsRunningTask: true } || Relay is not { RunsElsewhere: true } && Delivery != Delivery.Sending);
     }
 
-    private readonly Func<CancellationToken, Task<ICodexAppServer>> _connect;
+    private readonly Func<CodexAccount, CancellationToken, Task<ICodexAppServer>> _connect;
     private readonly TimeProvider _clock;
     private readonly IReadOnlyList<IOtherAgent> _others;
     /// <summary>See <see cref="CodexAppServerBackend.IsOpen"/>.</summary>
@@ -161,10 +161,15 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
     private readonly CancellationTokenSource _shutdown = new();
     private readonly Lock _gate = new();
     private readonly List<AgentTask> _tasks = [];
-    private readonly SemaphoreSlim _using = new(1);
-    private readonly Timer _idle;
-    private ICodexAppServer? _server;
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, CodexPool> _codex = new();
     private volatile bool _closing;
+
+    private sealed class CodexPool
+    {
+        public readonly SemaphoreSlim Using = new(1);
+        public ICodexAppServer? Server;
+        public Timer? Idle;
+    }
 
     /// <summary>What the task that is being sent is about.</summary>
     public event Action<string>? Sending;
@@ -174,14 +179,16 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
     public event Action? ReportReady;
 
     public AgentTasks()
-        : this(async token => await CodexAppServer.StartAsync(token, forTasks: true), AppPaths.ConfigDirectory, new ClaudeTasks(ClaudeSessions.Local(), ClaudeCli.Find), Antigravity.AntigravityTasks.Local())
+        : this(async (account, token) => await CodexAppServer.StartAsync(token, forTasks: true, account: account), AppPaths.ConfigDirectory, TimeProvider.System, new ClaudeTasks(ClaudeSessions.Local(), ClaudeCli.Find), Antigravity.AntigravityTasks.Local())
     {
         IsOpen = CodexThreads.IsOpen;
     }
 
-    internal AgentTasks(Func<CancellationToken, Task<ICodexAppServer>> connect, string directory, params IOtherAgent[] others) : this(connect, directory, TimeProvider.System, others) { }
+    internal AgentTasks(Func<CancellationToken, Task<ICodexAppServer>> connect, string directory, params IOtherAgent[] others) : this((_, token) => connect(token), directory, TimeProvider.System, others) { }
 
-    internal AgentTasks(Func<CancellationToken, Task<ICodexAppServer>> connect, string directory, TimeProvider clock, params IOtherAgent[] others)
+    internal AgentTasks(Func<CancellationToken, Task<ICodexAppServer>> connect, string directory, TimeProvider clock, params IOtherAgent[] others) : this((_, token) => connect(token), directory, clock, others) { }
+
+    internal AgentTasks(Func<CodexAccount, CancellationToken, Task<ICodexAppServer>> connect, string directory, TimeProvider clock, params IOtherAgent[] others)
     {
         _clock = clock;
         Schedules = new(directory, clock);
@@ -191,8 +198,10 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         _path = Path.Combine(directory, "agent-tasks.json");
         _interruptedPath = Path.Combine(directory, "interrupted-tasks.json");
         _summaries = new(Path.Combine(directory, "project-summaries.json"));
-        _idle = new Timer(_ => _ = CloseIdleAsync());
     }
+
+    private static bool IsCodex(string app) => CodexAccounts.IsCodex(app);
+    private static CodexAccount RequireCodex(string app) => CodexAccounts.Of(app) ?? throw new AgentError(CodexAccounts.Missing(app));
 
     private volatile bool _denied;
 
@@ -241,7 +250,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         foreach (var task in lost) DropFollowUp(task, FirstUnknown, report: true);
         foreach (var task in tasks.Where(t => t is { After: null, ResumeAt: null, IsDraft: false, Ended: null }))
         {
-            if (task.App != Codex)
+            if (!IsCodex(task.App))
             {
                 if (_others.FirstOrDefault(o => o.App == task.App) is { } other)
                     _ = RunAsync(task, async token =>
@@ -254,10 +263,11 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                     });
                 continue;
             }
+            if (CodexAccounts.Of(task.App) == null) continue;
             _ = RunAsync(task, async token =>
             {
                 var relay = NewRelay(task);
-                Describe(task, await QueryAsync("thread/read", new { threadId = task.Chat, includeTurns = false }, token));
+                Describe(task, await QueryAsync(task.App, "thread/read", new { threadId = task.Chat, includeTurns = false }, token));
                 return task.Followed ? await relay.FollowAsync(task.Chat, task.ClientId, token)
                     : await relay.RejoinAsync(task.Chat, task.ClientId, task.RanHere, token);
             });
@@ -268,9 +278,9 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
     {
         var isNew = task.Chat.Length == 0;
         var isSide = isNew && IsOwn(task.Folder);
-        if (!isSide && (isNew || task.App != Codex) && !Directory.Exists(task.Folder)) return new(false, "The project's folder no longer exists.", "");
+        if (!isSide && (isNew || !IsCodex(task.App)) && !Directory.Exists(task.Folder)) return new(false, "The project's folder no longer exists.", "");
         await ChooseModelAsync(task, token);
-        if (task.App != Codex)
+        if (!IsCodex(task.App))
         {
             if (_others.FirstOrDefault(o => o.App == task.App) is not { } other) return new(false, "Skyreach does not support this app.", "");
             var relay = OtherRelay(task, other);
@@ -282,13 +292,14 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             return (await other.ChatsAsync(token)).FirstOrDefault(c => c.Id == task.Chat) is { } chat
                 ? await relay.SendAsync(chat, task.Id, message, task.Now, token) : new(false, Gone, "");
         }
+        if (CodexAccounts.Of(task.App) == null) return new(false, CodexAccounts.Missing(task.App), "");
         CodexAppServerBackend? starter = null;
         string? projectId = null;
         if (isNew)
         {
             projectId = isSide
-                ? await UseAsync(server => CodexProjects.EnsureAsync(server, new ChatProject(task.Folder, ChatProject.ManagedName, "Codex"), token), token)
-                : (await ProjectsAsync(token)).FirstOrDefault(p => p.Folder.Equals(task.Folder, StringComparison.OrdinalIgnoreCase)).Id;
+                ? await UseAsync(task.App, server => CodexProjects.EnsureAsync(server, new ChatProject(task.Folder, ChatProject.ManagedName, "Codex"), token), token)
+                : (await ProjectsAsync(task.App, token)).FirstOrDefault(p => p.Folder.Equals(task.Folder, StringComparison.OrdinalIgnoreCase)).Id;
             string created;
             try { (created, starter) = await StartCodexAsync(task, task.Folder, projectId, task.Title, token); }
             catch (Exception error) when (isSide && task.Run != null && error is AgentError or CodexAppServerException { Refused: true })
@@ -356,23 +367,35 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
     // Finding
 
     /// <summary>What is left of the Codex subscription. The details of earned resets would take Codex another request.</summary>
-    public Task<JsonElement> CodexLimitsAsync(CancellationToken token) => QueryAsync("account/rateLimits/read", new { excludeResetCreditDetails = true }, token);
+    public Task<JsonElement> CodexLimitsAsync(CancellationToken token) => CodexLimitsAsync(Codex, token);
+
+    /// <summary>What is left of one Codex account's subscription ("codex" or "codex@id").</summary>
+    public Task<JsonElement> CodexLimitsAsync(string app, CancellationToken token) => QueryAsync(app, "account/rateLimits/read", new { excludeResetCreditDetails = true }, token);
 
     private Task<JsonElement> QueryAsync(string method, object parameters, CancellationToken token) =>
-        UseAsync(server => server.CallAsync(method, parameters, token), token);
+        QueryAsync(Codex, method, parameters, token);
 
-    private async Task<T> UseAsync<T>(Func<ICodexAppServer, Task<T>> ask, CancellationToken token)
+    private Task<JsonElement> QueryAsync(string app, string method, object parameters, CancellationToken token) =>
+        UseAsync(app, server => server.CallAsync(method, parameters, token), token);
+
+    private Task<T> UseAsync<T>(Func<ICodexAppServer, Task<T>> ask, CancellationToken token) =>
+        UseAsync(Codex, ask, token);
+
+    private async Task<T> UseAsync<T>(string app, Func<ICodexAppServer, Task<T>> ask, CancellationToken token)
     {
-        await _using.WaitAsync(token);
+        var account = RequireCodex(app);
+        var pool = _codex.GetOrAdd(account.App, _ => new CodexPool());
+        await pool.Using.WaitAsync(token);
         try
         {
-            for (var again = _server != null; ; again = false)
+            pool.Idle ??= new Timer(_ => _ = CloseIdleAsync(pool));
+            for (var again = pool.Server != null; ; again = false)
             {
-                _server ??= await _connect(_shutdown.Token).WaitAsync(token);
-                try { return await ask(_server); }
+                pool.Server ??= await _connect(account, _shutdown.Token).WaitAsync(token);
+                try { return await ask(pool.Server); }
                 catch (CodexAppServerException error) when (!error.Refused)
                 {
-                    await DropServerAsync();
+                    await DropServerAsync(pool);
                     // It may have ended since the last question.
                     if (!again) throw;
                 }
@@ -380,42 +403,42 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         }
         finally
         {
-            if (!_closing) _idle.Change(IdleAfter, Timeout.InfiniteTimeSpan);
-            _using.Release();
+            if (!_closing) pool.Idle?.Change(IdleAfter, Timeout.InfiniteTimeSpan);
+            pool.Using.Release();
         }
     }
 
-    private async Task DropServerAsync()
+    private static async Task DropServerAsync(CodexPool pool)
     {
-        var server = _server;
-        _server = null;
+        var server = pool.Server;
+        pool.Server = null;
         if (server != null) await server.DisposeAsync();
     }
 
-    private async Task CloseIdleAsync()
+    private static async Task CloseIdleAsync(CodexPool pool)
     {
-        if (!await _using.WaitAsync(0)) return;
-        try { await DropServerAsync(); }
-        finally { _using.Release(); }
+        if (!await pool.Using.WaitAsync(0)) return;
+        try { await DropServerAsync(pool); }
+        finally { pool.Using.Release(); }
     }
 
     private static string Clean(string folder) => folder.Length == 0 ? "" : Path.TrimEndingDirectorySeparator(folder);
     private static bool IsOwn(string folder) => LocalProjects.IsManaged(new ChatProject(folder, "", ""));
 
-    private async Task<List<JsonElement>> ThreadsAsync(string project, string search, int limit, CancellationToken token)
+    private async Task<List<JsonElement>> ThreadsAsync(string app, string project, string search, int limit, CancellationToken token)
     {
         var query = new Dictionary<string, object> { ["limit"] = limit, ["sortKey"] = "updated_at" };
         if (project.Length > 0) query["cwd"] = project;
         if (search.Length > 0) query["searchTerm"] = search;
-        return (await QueryAsync("thread/list", query, token)).Items("data")
+        return (await QueryAsync(app, "thread/list", query, token)).Items("data")
             .Where(t => Clean(t.Str("cwd")) is { Length: > 0 } folder && !IsOwn(folder)).ToList();
     }
 
-    private async Task<List<(string Id, string Name, string Folder, DateTime Active)>> ProjectsAsync(CancellationToken token)
+    private async Task<List<(string Id, string Name, string Folder, DateTime Active)>> ProjectsAsync(string app, CancellationToken token)
     {
         try
         {
-            return (await QueryAsync("project/list", new { limit = 200 }, token)).Items("data")
+            return (await QueryAsync(app, "project/list", new { limit = 200 }, token)).Items("data")
                 .SelectMany(p => p.Items("roots").Select(r => (Id: p.Str("id"), Name: p.Str("name"), Folder: Clean(r.Str("path")),
                     Active: DateTime.UnixEpoch.AddSeconds(p.Num("recencyAt") ?? p.Num("updatedAt") ?? 0))))
                 .Where(p => p.Folder.Length > 0 && !IsOwn(p.Folder)).ToList();
@@ -424,10 +447,24 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         catch (CodexAppServerException error) when (error.Refused) { return []; }
     }
 
+    private async Task<List<(string Id, string Name, string Folder, DateTime Active)>> ProjectsAsync(CancellationToken token)
+    {
+        var all = new List<(string Id, string Name, string Folder, DateTime Active)>();
+        foreach (var account in CodexAccounts.All)
+        {
+            try { all.AddRange(await ProjectsAsync(account.App, token)); }
+            catch (Exception error) when (!account.IsDefault && error is CodexAppServerException or AgentError or IOException)
+            {
+                Log.Warning($"Could not list projects of {account.App} ({error.GetType().Name}).");
+            }
+        }
+        return all;
+    }
+
     private async Task<bool> KnownAsync(string folder, CancellationToken token) =>
         folder.Length > 0 && Path.IsPathFullyQualified(folder) && !IsOwn(folder) && Directory.Exists(folder) &&
-        (Created(folder) || (await ProjectsAsync(token)).Any(p => p.Folder.Equals(folder, StringComparison.OrdinalIgnoreCase)) || (await ThreadsAsync(folder, "", 1, token)).Count > 0 ||
-            (await OtherChatsAsync("", folder, "", token)).Count > 0);
+        (Created(folder) || (await ProjectsAsync(token)).Any(p => p.Folder.Equals(folder, StringComparison.OrdinalIgnoreCase))
+            || (await ChatsAsync("", folder, "", 1, token)).Count > 0);
 
     private static readonly JsonSerializerOptions Compact = new()
     {
@@ -457,25 +494,46 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
 
     private async Task<List<OtherChat>> ChatsAsync(string app, string project, string search, int limit, CancellationToken token)
     {
-        var chats = app == Codex ? [] : await OtherChatsAsync(app, project, search, token);
-        if (app is "" or Codex)
-            chats = [.. chats, .. (await ThreadsAsync(project, search, limit, token))
-                .Select(t => new OtherChat(Codex, t.Str("id"), CodexThreads.Title(t), Clean(t.Str("cwd")), Updated(t)))];
+        var chats = IsCodex(app) ? [] : await OtherChatsAsync(app, project, search, token);
+        if (app.Length == 0)
+        {
+            foreach (var account in CodexAccounts.All)
+            {
+                try
+                {
+                    chats = [.. chats, .. (await ThreadsAsync(account.App, project, search, limit, token))
+                        .Select(t => new OtherChat(account.App, t.Str("id"), CodexThreads.Title(t), Clean(t.Str("cwd")), Updated(t)))];
+                }
+                catch (Exception error) when (!account.IsDefault && error is CodexAppServerException or AgentError or IOException)
+                {
+                    Log.Warning($"Could not list chats of {account.App} ({error.GetType().Name}).");
+                }
+            }
+        }
+        else if (IsCodex(app))
+        {
+            chats = [.. chats, .. (await ThreadsAsync(app, project, search, limit, token))
+                .Select(t => new OtherChat(app, t.Str("id"), CodexThreads.Title(t), Clean(t.Str("cwd")), Updated(t)))];
+        }
         return chats.OrderByDescending(c => c.Active).ToList();
     }
 
     /// <summary>The latest of Skyreach's own chats with one agent, for opening one of them. Tasks never see these.</summary>
     public async Task<IReadOnlyList<RecentChat>> OwnChatsAsync(string app, CancellationToken token)
     {
-        if (app == Codex)
-            return (await QueryAsync("thread/list", new { limit = 50, cwd = LocalProjects.CodexFolder }, token)).Items("data").Where(CodexThreads.IsManaged)
+        if (IsCodex(app))
+            return (await QueryAsync(app, "thread/list", new { limit = 50, cwd = LocalProjects.CodexFolder }, token)).Items("data").Where(CodexThreads.IsManaged)
                 .Select(t => new RecentChat(CodexThreads.Title(t), t.Str("id"), false)).ToList();
         if (_others.FirstOrDefault(o => o.App == app) is not { } other) return [];
         return (await other.ChatsAsync(token)).Where(c => c.CannotContinue == null && IsOwn(c.Folder)).OrderByDescending(c => c.Active).Take(50).Select(c => new RecentChat(c.Title, c.Id, false)).ToList();
     }
 
-    private ToolResult? WrongApp(string app) => app is "" or Codex || _others.Any(o => o.App == app) ? null
-        : new($"App has to be one of: {string.Join(", ", _others.Select(o => o.App).Prepend(Codex))}. Skyreach supports no other agents yet.", true);
+    private ToolResult? WrongApp(string app)
+    {
+        if (app.Length == 0 || _others.Any(o => o.App == app)) return null;
+        if (IsCodex(app)) return CodexAccounts.Of(app) != null ? null : new(CodexAccounts.Missing(app), true);
+        return new($"App has to be one of: {string.Join(", ", CodexAccounts.All.Select(a => a.App).Concat(_others.Select(o => o.App)))}. Skyreach supports no other agents yet.", true);
+    }
 
     private async Task<ToolResult> FindAsync(string app, string project, string search, CancellationToken token)
     {
@@ -483,7 +541,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         var threads = await ChatsAsync(app, Clean(project), search, 100, token);
         if (project.Length > 0 || search.Length > 0)
             return Answer(new { chats = threads.Take(ShownChats).Select(Row), more = threads.Count > ShownChats ? true : (bool?)null });
-        var names = (app is "" or Codex ? await ProjectsAsync(token) : []).DistinctBy(p => p.Folder, StringComparer.OrdinalIgnoreCase)
+        var names = (app.Length == 0 ? await ProjectsAsync(token) : IsCodex(app) ? await ProjectsAsync(app, token) : []).DistinctBy(p => p.Folder, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(p => p.Folder, StringComparer.OrdinalIgnoreCase);
         var latest = threads.GroupBy(t => t.Folder, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.Max(t => t.Active), StringComparer.OrdinalIgnoreCase);
@@ -506,15 +564,21 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         return Answer(new { projects, latest_chats = threads.Take(ShownChats).Select(Row) });
     }
 
-    private async Task<JsonElement?> ThreadAsync(string id, CancellationToken token)
+    private async Task<(string App, JsonElement Thread)?> ThreadAsync(string id, CancellationToken token)
     {
         if (!Guid.TryParse(id, out _)) return null;
-        try
+        foreach (var account in CodexAccounts.All)
         {
-            var thread = (await QueryAsync("thread/read", new { threadId = id, includeTurns = false }, token)).Prop("thread");
-            return thread.Str("id") == id && Clean(thread.Str("cwd")) is { Length: > 0 } folder && !IsOwn(folder) ? thread : null;
+            try
+            {
+                var thread = (await QueryAsync(account.App, "thread/read", new { threadId = id, includeTurns = false }, token)).Prop("thread");
+                if (thread.Str("id") == id && Clean(thread.Str("cwd")) is { Length: > 0 } folder && !IsOwn(folder))
+                    return (account.App, thread);
+            }
+            catch (CodexAppServerException error) when (error.Refused || !account.IsDefault) { }
+            catch (Exception error) when (!account.IsDefault && error is AgentError or IOException) { }
         }
-        catch (CodexAppServerException error) when (error.Refused) { return null; }
+        return null;
     }
 
     private async Task<(IOtherAgent Agent, OtherChat Chat)?> OtherChatAsync(string id, CancellationToken token)
@@ -526,11 +590,11 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
 
     private static readonly ToolResult UnknownChat = new("Unknown chat. Use an id from find_chats.", true);
 
-    private async Task<List<JsonElement>> TurnsAsync(string chat, int limit, CancellationToken token)
+    private async Task<List<JsonElement>> TurnsAsync(string app, string chat, int limit, CancellationToken token)
     {
         try
         {
-            return (await QueryAsync("thread/turns/list", new { threadId = chat, itemsView = "summary", limit, sortDirection = "desc" }, token)).Items("data").ToList();
+            return (await QueryAsync(app, "thread/turns/list", new { threadId = chat, itemsView = "summary", limit, sortDirection = "desc" }, token)).Items("data").ToList();
         }
         catch (CodexAppServerException error) when (error.Refused) { return []; }
     }
@@ -551,12 +615,12 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                 messages = history.TakeLast(6).Select(m => new { from = m.Author, text = Cut(m.Text) })
             });
         }
-        if (await ThreadAsync(id, token) is not { } thread) return UnknownChat;
-        var turns = await TurnsAsync(id, 3, token);
-        var running = turns.Count > 0 && Running(id, turns[0]) ? At(Codex, id, null) : null;
+        if (await ThreadAsync(id, token) is not var (codexApp, thread)) return UnknownChat;
+        var turns = await TurnsAsync(codexApp, id, 3, token);
+        var running = turns.Count > 0 && Running(id, turns[0]) ? At(codexApp, id, null) : null;
         return Answer(new
         {
-            app = Codex, title = CodexThreads.Title(thread), project = Clean(thread.Str("cwd")), active = Ago(Updated(thread)),
+            app = codexApp, title = CodexThreads.Title(thread), project = Clean(thread.Str("cwd")), active = Ago(Updated(thread)),
             working_now = running != null, can_steer = running?.CanSteer, can_stop = running?.CanStop, limits = running?.Limits,
             latest_turn = Shown(id, CodexTurn(id, turns)),
             messages = CodexThreads.History(turns.AsEnumerable().Reverse()).Select(m => new { from = m.Author, text = Cut(m.Text) })
@@ -606,10 +670,10 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
     {
         var found = await OtherChatAsync(id, token);
         ChatTurn? turn;
-        string title, folder;
-        if (found is var (other, chat)) (turn, title, folder) = (await other.LatestAsync(chat, token), chat.Title, chat.Folder);
-        else if (await ThreadAsync(id, token) is { } thread)
-            (turn, title, folder) = (CodexTurn(id, await TurnsAsync(id, 1, token)), CodexThreads.Title(thread), Clean(thread.Str("cwd")));
+        string app, title, folder;
+        if (found is var (other, chat)) (app, turn, title, folder) = (other.App, await other.LatestAsync(chat, token), chat.Title, chat.Folder);
+        else if (await ThreadAsync(id, token) is var (codexApp, thread))
+            (app, turn, title, folder) = (codexApp, CodexTurn(id, await TurnsAsync(codexApp, id, 1, token)), CodexThreads.Title(thread), Clean(thread.Str("cwd")));
         else return UnknownChat;
 
         ToolResult Following(AgentTask task, bool already) => Answer(new
@@ -635,7 +699,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             }
             else if (tracked is { Ended: null }) return Following(tracked, true);
             else if (_tasks.Count(t => t is { Ended: null, Followed: true }) >= MostRunning) return new($"Skyreach already follows {MostRunning} chats. Stop following one first.", true);
-            started = new AgentTask(found?.Agent.App ?? Codex, Guid.NewGuid().ToString("N")[..8], id, turn.Place, DateTime.UtcNow)
+            started = new AgentTask(app, Guid.NewGuid().ToString("N")[..8], id, turn.Place, DateTime.UtcNow)
             {
                 Title = title, Folder = folder, Message = turn.Message, Followed = true, Note = turn.Note
             };
@@ -731,7 +795,8 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
     /// <summary>The connection that created the chat also runs it. An app that is open lists it after its next start.</summary>
     private async Task<(string Chat, CodexAppServerBackend Relay)> StartCodexAsync(AgentTask task, string folder, string? projectId, string title, CancellationToken token)
     {
-        var starter = new CodexAppServerBackend(_connect) { Patience = Patience, IsOpen = IsOpen, Run = task.Run, Unfit = model => Unfit(task, model) };
+        var account = RequireCodex(task.App);
+        var starter = new CodexAppServerBackend(t => _connect(account, t)) { Account = account, Patience = Patience, IsOpen = IsOpen, Run = task.Run, Unfit = model => Unfit(task, model) };
         Action<ModelUse> used = use => Used(task, use);
         starter.Used += used;
         try
@@ -749,7 +814,8 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
 
     private CodexAppServerBackend NewRelay(AgentTask task, CodexAppServerBackend? started = null)
     {
-        var relay = started ?? new CodexAppServerBackend(_connect) { Patience = Patience, IsOpen = IsOpen };
+        var account = RequireCodex(task.App);
+        var relay = started ?? new CodexAppServerBackend(t => _connect(account, t)) { Account = account, Patience = Patience, IsOpen = IsOpen };
         relay.Run = task.Run;
         relay.Used += use => Used(task, use);
         relay.Notice += note => Note(task, note);
@@ -816,7 +882,10 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         return relay;
     }
 
-    private string AppName(string app) => app == TaskSchedule.Automatic ? Skyreach.Core.Localization.Localizer.T("Automatic") : _others.FirstOrDefault(o => o.App == app)?.Name ?? "Codex";
+    private string AppName(string app) => app == TaskSchedule.Automatic ? Skyreach.Core.Localization.Localizer.T("Automatic")
+        : _others.FirstOrDefault(o => o.App == app)?.Name
+        ?? CodexAccounts.Of(app)?.Name
+        ?? (app.StartsWith(CodexAccount.Prefix, StringComparison.Ordinal) ? $"Codex ({app[CodexAccount.Prefix.Length..]})" : "Codex");
 
     private static void Describe(AgentTask task, JsonElement read) =>
         (task.Title, task.Folder) = (CodexThreads.Title(read.Prop("thread")), Clean(read.Prop("thread").Str("cwd")));
@@ -842,7 +911,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         (true, true) => null,
         (true, false) => $"Skyreach does not run this turn, so only the user can stop it, where {AppName(app)} runs it.",
         (false, true) => "This turn takes no further messages now.",
-        _ => app == Codex ? "Another app or a terminal runs this turn, with the permissions set there. It lets Skyreach only queue messages behind it. Only the user can stop it there."
+        _ => IsCodex(app) ? "Another app or a terminal runs this turn, with the permissions set there. It lets Skyreach only queue messages behind it. Only the user can stop it there."
             : $"This turn takes no messages from Skyreach now, and only the user can stop it, where {AppName(app)} runs it."
     };
 
@@ -973,15 +1042,15 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         }
         else if (chat.Length > 0)
         {
-            if (await ThreadAsync(chat, token) is not { } thread) return UnknownChat;
-            busy = (await TurnsAsync(chat, 1, token)).FirstOrDefault() is { ValueKind: JsonValueKind.Object } last && Running(chat, last);
-            task = new AgentTask(Codex, id, chat, clientId, UtcNow)
+            if (await ThreadAsync(chat, token) is not var (codexApp, thread)) return UnknownChat;
+            busy = (await TurnsAsync(codexApp, chat, 1, token)).FirstOrDefault() is { ValueKind: JsonValueKind.Object } last && Running(chat, last);
+            task = new AgentTask(codexApp, id, chat, clientId, UtcNow)
             {
                 Title = CodexThreads.Title(thread), Folder = Clean(thread.Str("cwd")), Message = message, Now = now, Answering = answering, Summary = summary, After = Optional(after), Scheduled = scheduled,
                 IsDraft = isDraft, DraftNotes = notes, Delivery = isDraft ? Delivery.NotSent : Delivery.Sending
             };
         }
-        else task = new AgentTask(Codex, id, "", clientId, UtcNow)
+        else task = new AgentTask(app.Length > 0 ? app : Codex, id, "", clientId, UtcNow)
         {
             Title = ClaudeSessions.Preview(message), Folder = folder, Message = message, Now = now, Answering = answering, Summary = summary, After = Optional(after), Scheduled = scheduled,
             IsDraft = isDraft, DraftNotes = notes, Delivery = isDraft ? Delivery.NotSent : Delivery.Sending
@@ -1189,14 +1258,14 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             result = new(false, known ? error.Message : "Skyreach could not follow this task.", "", Unsure: !known && HandedOver());
         }
         // These agents get a message in one step that Skyreach cannot take back.
-        bool HandedOver() => task is { Followed: false, Relay: not null } && task.App != Codex && task.Delivery != Delivery.Queued;
+        bool HandedOver() => task is { Followed: false, Relay: not null } && !IsCodex(task.App) && task.Delivery != Delivery.Queued;
         // The saved ID lets the next start pick it up.
         if (_closing) return;
         if (result.Message.Length > 0) task.Message = result.Message;
         ((task.Result, task.Say), task.Problem) = (task.Followed ? (result.Answer, null) : TaskOutcome.Read(result.Answer), result.Error);
         // Codex names a new chat while it works.
-        if (task.App == Codex && task.Chat.Length > 0) try { Describe(task, await QueryAsync("thread/read", new { threadId = task.Chat, includeTurns = false }, _shutdown.Token)); }
-        catch (Exception error) when (error is CodexAppServerException or OperationCanceledException or ObjectDisposedException) { }
+        if (IsCodex(task.App) && task.Chat.Length > 0) try { Describe(task, await QueryAsync(task.App, "thread/read", new { threadId = task.Chat, includeTurns = false }, _shutdown.Token)); }
+        catch (Exception error) when (error is CodexAppServerException or AgentError or OperationCanceledException or ObjectDisposedException) { }
         if (_closing) return;
         if (result.Error != null) task.Written = TaskOutcome.Read(task.Relay?.Written ?? "").Result;
         // The model call that was cut off may never be counted.
@@ -1250,7 +1319,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                     IsDone(Newest(t.Id)!) ? "" : t.Message, IsDone(Newest(t.Id)!) ? "" : Written(t.Written ?? "", t.Result), Arrived(t)?.Id, t.Tokens, t.Scheduled, t.Delivery, Optional(t.ClientId), t.OldChat, t.MovedFrom)).ToList());
                 _savedInterrupted = ids;
             }
-            SavedFile.Write(_path, _tasks.Where(t => !t.Reported && t.Here == null && (t.Chat.Length > 0 || t.App != Codex || t.After != null || t.ResumeAt != null || t.IsDraft)).Select(t =>
+            SavedFile.Write(_path, _tasks.Where(t => !t.Reported && t.Here == null && (t.Chat.Length > 0 || !IsCodex(t.App) || t.After != null || t.ResumeAt != null || t.IsDraft)).Select(t =>
                 new Saved(t.Id, t.Chat, t.ClientId, t.Created, t.RanHere, t.App, t.Followed, t.Summary, t.Title == ClaudeSessions.Preview(t.Message) ? "" : t.Title, t.Folder, t.After, t.After == null && t.ResumeAt == null && !t.IsDraft && (t.Followed || t.Delivery is Delivery.Active or Delivery.NewTurn) ? null : Optional(t.Message),
                     t.Added.Count == 0 ? null : t.Added.Where(a => a.Summary.Length > 0).Select(a => new SavedAddition(a.Summary, a.State)).ToList(), t.Run, Arrived(t)?.Id, t.Scheduled,
                     t.ResumeAt, t.ResumeCount, t.ImmediateLimitRetries, t.ResumeDelivered, t.IsPostResetRetry, t.ResumeAt != null ? t.Problem : null, t.ResumeAt != null ? t.Written : null, t.ResumeAt != null ? t.Tokens : null,
@@ -1389,10 +1458,13 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             relays = _tasks.Where(t => t.Ended == null).Select(t => t.Relay).OfType<IAgentRelay>().ToList();
         }
         _shutdown.Cancel();
-        await _idle.DisposeAsync();
         await Task.WhenAll(relays.Select(r => r.DisposeAsync().AsTask()));
-        await _using.WaitAsync();
-        await DropServerAsync();
-        _using.Release();
+        foreach (var pool in _codex.Values)
+        {
+            if (pool.Idle != null) await pool.Idle.DisposeAsync();
+            await pool.Using.WaitAsync();
+            await DropServerAsync(pool);
+            pool.Using.Release();
+        }
     }
 }

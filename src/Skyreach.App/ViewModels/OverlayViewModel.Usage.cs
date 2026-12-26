@@ -69,7 +69,7 @@ public sealed partial class OverlayViewModel
     public IReadOnlyList<UsageAgent> UsageAgents { get; } = UsageLimits.Agents.Select(a => new UsageAgent(a.App, a.Name)).ToList();
 
     /// <summary>The agent of the main chat. Its ring is always in the header. Its tip tells about the whole conversation and about all agents.</summary>
-    public UsageAgent? ChatUsage => UsageOf(_host.Chat.ProviderId switch { CodexAppServerBackend.Id => "codex", ClaudeCodeBackend.Id => "claude", var id => id });
+    public UsageAgent? ChatUsage => UsageOf(_host.Provider.App);
     public bool ShowChatUsage => ChatUsage != null;
     private UsageAgent? UsageOf(string app) => UsageAgents.FirstOrDefault(a => a.App == app);
 
@@ -136,7 +136,7 @@ public sealed partial class OverlayViewModel
         foreach (var agent in UsageAgents)
         {
             agent.Announced = agent.App == "codex" ? announced : null;
-            ShowUsage(agent, limits.First(l => l.App == agent.App), DateTime.UtcNow);
+            ShowUsage(agent, limits.FirstOrDefault(l => l.App == agent.App) ?? new(agent.App, [], default, UsageLimits.NoLimits), DateTime.UtcNow);
         }
     }
 
