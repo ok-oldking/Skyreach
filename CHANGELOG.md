@@ -3,7 +3,14 @@
 The in-app updater shows the sections below for every version newer than the one installed, so each
 release needs a `## vX.Y.Z` heading here before it is tagged.
 
-## Unreleased
+## v0.5.0
+
+- Free mic checks for speaker audio even when Windows reports that echo cancellation is on. If playback keeps leaking into the microphone, free mic pauses while the speakers play.
+- **Settings → Recording** shows the microphone level even with free mic off. Both setup and recording settings can point you to Windows Voice Clarity when your microphone supports it and it is off.
+- A waveform and timer show each recording as you speak, with free mic or hold-to-talk.
+- Task cards show the model and reasoning effort. You can choose both for a single task. The blue dot pulses while the agent works.
+- You can open local file links and copy commands from replies. Codex project tasks can use desktop controls for checks when you ask.
+- Skyreach can read and change an OBS scene item's scale filter without opening menus when the optional OBS bridge is installed.
 
 - Several tasks can now change the same Git repository at once without getting in each other's way, from any mix of Claude Code, Codex (also with several accounts) and Antigravity. The first works in the project's folder, and each independent one beside it in a worktree and branch of its own, next to the project in `.skyreach-worktrees`.
   Follow-ups, reviews and handovers stay with the files of their task and wait for their turn, and only one task at a time uses the desktop. When you ask for it, Skyreach combines the changes with the current project, runs the project's own check and only then writes them there, without a commit. On a conflict it stops and changes nothing.
