@@ -17,7 +17,7 @@ namespace Skyreach.Core.Voice;
 /// <param name="GptWeights">A trained voice: its .ckpt file, with its .pth file in <paramref name="SovitsWeights"/>. "" for both is the model that comes with the engine.</param>
 public sealed record GsvSettings(bool Installed, string Card, string ReferenceAudio, string ReferenceText, string GptWeights = "", string SovitsWeights = "")
 {
-    public static GsvSettings Of(AppSettings s) => new(GsvCatalog.Installed, s.GsvGpu, s.GsvRefAudioPath, s.GsvPromptText, s.GsvGptPath, s.GsvSovitsPath);
+    public static GsvSettings Of(AppSettings s) => new(GsvCatalog.Installed, s.GsvGpu, s.VoiceSamplePath, s.VoiceSampleText, s.GsvGptPath, s.GsvSovitsPath);
 
     /// <summary>Why these weights cannot be used together, or null. Only loading them shows whether they fit the engine.</summary>
     public static string? WeightsProblem(string gpt, string sovits)

@@ -186,6 +186,53 @@ public sealed class GsvInstallerTests : IDisposable
         Assert.Equal("gsv", new SettingsStore(config).Settings.PlayingBackend);
     }
 
+    [Theory]
+    // The engine that reads decides, and a sample keeps its own text.
+    [InlineData("""{ "playing_backend": "audiocpp", "audiocpp_ref_audio_path": "C:/a.wav", "audiocpp_prompt_text": "a", "gsv_ref_audio_path": "C:/g.wav", "gsv_prompt_text": "g" }""", "C:/a.wav", "a")]
+    [InlineData("""{ "playing_backend": "gsv", "audiocpp_ref_audio_path": "C:/a.wav", "audiocpp_prompt_text": "a", "gsv_ref_audio_path": "C:/g.wav", "gsv_prompt_text": "" }""", "C:/g.wav", "")]
+    [InlineData("""{ "playing_backend": "none", "previous_reader": "gsv", "audiocpp_ref_audio_path": "C:/a.wav", "gsv_ref_audio_path": "C:/g.wav", "gsv_prompt_text": "g" }""", "C:/g.wav", "g")]
+    [InlineData("""{ "playing_backend": "gsv", "audiocpp_ref_audio_path": "C:/a.wav", "audiocpp_prompt_text": "a", "gsv_ref_audio_path": "", "gsv_prompt_text": "" }""", "C:/a.wav", "a")]
+    [InlineData("""{ "playing_backend": "gsv", "audiocpp_ref_audio_path": "C:/a.wav", "audiocpp_prompt_text": "a", "gsv_ref_audio_path": "C:\\A.wav" }""", "C:\\A.wav", "a")]
+    [InlineData("""{ "playing_backend": "windows", "audiocpp_ref_audio_path": null }""", "", "")]
+    // What is shared already stays, also when it was cleared.
+    [InlineData("""{ "playing_backend": "gsv", "voice_sample_path": "", "voice_sample_text": "", "gsv_ref_audio_path": "C:/g.wav", "gsv_prompt_text": "g" }""", "", "")]
+    public void TheSamplesFromBeforeBecomeOne(string json, string path, string text)
+    {
+        var config = Path.Combine(_folder, "config.json");
+        File.WriteAllText(config, json);
+        for (var start = 0; start < 2; start++)
+        {
+            var store = new SettingsStore(config);
+            Assert.Equal((path, text), (store.Settings.VoiceSamplePath, store.Settings.VoiceSampleText));
+            Assert.Equal((path, text), (GsvSettings.Of(store.Settings).ReferenceAudio, GsvSettings.Of(store.Settings).ReferenceText));
+            // Another engine later changes nothing, and the values from before are still in the file.
+            store.Settings.PlayingBackend = "audiocpp";
+            Assert.True(store.SaveNow());
+        }
+        if (json.Contains("C:/g.wav")) Assert.Contains("C:/g.wav", File.ReadAllText(config));
+        if (json.Contains("C:/a.wav")) Assert.Contains("C:/a.wav", File.ReadAllText(config));
+    }
+
+    [Theory]
+    [InlineData("""{ "audiocpp_ref_audio_path": "C:/a.wav", "audiocpp_prompt_text": "a" }""", """{ "gsv_ref_audio_path": "C:/g.wav", "gsv_prompt_text": "g" }""", "C:/g.wav", "g")]
+    [InlineData("""{ "voice_sample_path": "C:/s.wav", "voice_sample_text": "s" }""", """{ "gsv_ref_audio_path": "C:/g.wav", "gsv_prompt_text": "g" }""", "C:/g.wav", "g")]
+    [InlineData("""{ "voice_sample_path": "C:/s.wav", "voice_sample_text": "s" }""", """{ "gsv_ref_audio_path": "C:/g.wav" }""", "C:/g.wav", "")]
+    [InlineData("""{ "voice_sample_path": "C:/s.wav", "voice_sample_text": "s" }""", """{ "gsv_prompt_text": "g" }""", "C:/s.wav", "g")]
+    [InlineData("""{ "voice_sample_path": "C:/s.wav", "voice_sample_text": "s" }""", """{ "language": "zh" }""", "C:/s.wav", "s")]
+    [InlineData("""{ "audiocpp_ref_audio_path": "C:/a.wav" }""", """{ "voice_sample_path": "C:/n.wav", "voice_sample_text": "n", "gsv_ref_audio_path": "C:/g.wav" }""", "C:/n.wav", "n")]
+    public void AWaitingSampleOfOneEngineBecomesTheSharedOne(string saved, string waiting, string path, string text)
+    {
+        var (config, pending) = (Path.Combine(_folder, "config.json"), Path.Combine(_folder, "config.pending.json"));
+        File.WriteAllText(config, saved);
+        File.WriteAllText(pending, waiting);
+        for (var start = 0; start < 2; start++)
+        {
+            var settings = new SettingsStore(config).Settings;
+            Assert.Equal((path, text), (settings.VoiceSamplePath, settings.VoiceSampleText));
+            Assert.False(File.Exists(pending));
+        }
+    }
+
     /// <summary>Sends files with ranges, and can break off each answer.</summary>
     private sealed class FileServer : IDisposable
     {

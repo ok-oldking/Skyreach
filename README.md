@@ -163,7 +163,7 @@ there and next to the voice model; nothing is downloaded before that.
 | Higgs Audio v3 4B | 4.7 GiB | Clones a voice most closely. 8 GB or more. Its license allows no commercial use |
 | MOSS-TTS-Nano | 317 MiB | Clones a voice, also without a graphics card. Misreads words more often |
 
-All four read Chinese and English, also mixed. The three that clone need a **voice sample**, or each sentence can sound like somebody else.
+All four read Chinese and English, also mixed. The three that clone need a **voice sample**, which they share with GSV-TTS-Lite, or each sentence can sound like somebody else.
 With several graphics cards, Skyreach takes the one with the most memory; choose another one under **Advanced**.
 The program is stored in `%APPDATA%\Skyreach\audio.cpp` and the models in `%APPDATA%\Skyreach\models\tts`. **Delete** removes them.
 A folder with audio.cpp that you set up yourself is no longer used, and Skyreach leaves it as it is.

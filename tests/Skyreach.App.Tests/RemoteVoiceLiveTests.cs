@@ -98,7 +98,7 @@ public partial class CompanionOverlayTests
             try
             {
                 Assert.True(GsvCatalog.Installed);
-                (settings.GsvReferenceAudio, settings.GsvReferenceText) = (Get("SAMPLE"), Get("TEXT"));
+                (settings.ReferenceAudio, settings.ReferenceText) = (Get("SAMPLE"), Get("TEXT"));
                 if (Get("GPT").Length > 0) (settings.GsvGptWeights, settings.GsvSovitsWeights) = (Get("GPT"), Get("SOVITS"));
                 Assert.Equal((Get("GPT"), Get("SOVITS")), (host.Settings.GsvGptPath, host.Settings.GsvSovitsPath));
                 if (Get("CARD").Length > 0) host.Settings.GsvGpu = Get("CARD");

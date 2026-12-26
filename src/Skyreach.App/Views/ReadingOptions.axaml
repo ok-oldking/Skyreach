@@ -157,7 +157,7 @@
             <ComboBox Grid.Column="1" AutomationProperties.Name="{l:Tr 'Voice'}" HorizontalAlignment="Stretch"
                       ItemsSource="{Binding VoiceSpeakers}" SelectedItem="{Binding VoiceSpeaker}" />
           </Grid>
-          <Grid ColumnDefinitions="140,*" RowDefinitions="Auto,Auto,Auto" IsVisible="{Binding CopiesSample}">
+          <Grid ColumnDefinitions="140,*" RowDefinitions="Auto,Auto,Auto,Auto" IsVisible="{Binding CopiesSample}">
             <TextBlock Classes="label" Text="{l:Tr 'Voice sample'}" />
             <Grid Grid.Column="1" ColumnDefinitions="*,Auto" Margin="0,4">
               <TextBox Text="{Binding ReferenceAudio}" PlaceholderText="{l:Tr 'Optional: a few seconds of the voice to copy'}" />
@@ -168,6 +168,7 @@
             <TextBlock Grid.Row="2" Classes="label" Text="{l:Tr 'Sample text'}" />
             <TextBox Grid.Row="2" Grid.Column="1" Margin="0,4" Text="{Binding ReferenceText}"
                      PlaceholderText="{l:Tr 'What is said in the voice sample'}" />
+            <TextBlock Grid.Row="3" Grid.Column="1" Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'audio.cpp and GSV-TTS-Lite share the sample and its text.'}" />
           </Grid>
         </StackPanel>
         <StackPanel x:Name="GsvOptions" Spacing="10" IsVisible="{Binding UseGsv}">
@@ -205,13 +206,16 @@
           <Grid ColumnDefinitions="140,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto">
             <TextBlock Classes="label" Text="{l:Tr 'Voice sample'}" />
             <Grid Grid.Column="1" ColumnDefinitions="*,Auto" Margin="0,4">
-              <TextBox x:Name="GsvReferenceBox" AutomationProperties.Name="{l:Tr 'Voice sample'}" Text="{Binding GsvReferenceAudio}" PlaceholderText="{l:Tr '3 to 10 seconds of the voice to copy'}" />
+              <TextBox x:Name="GsvReferenceBox" AutomationProperties.Name="{l:Tr 'Voice sample'}" Text="{Binding ReferenceAudio}" PlaceholderText="{l:Tr '3 to 10 seconds of the voice to copy'}" />
               <Button x:Name="BrowseGsvReference" Grid.Column="1" Margin="6,0,0,0" Content="{l:Tr 'Browse…'}" />
             </Grid>
             <TextBlock Grid.Row="1" Classes="label" Text="{l:Tr 'Sample text'}" />
-            <TextBox x:Name="GsvTextBox" AutomationProperties.Name="{l:Tr 'Sample text'}" Grid.Row="1" Grid.Column="1" Margin="0,4" Text="{Binding GsvReferenceText}"
+            <TextBox x:Name="GsvTextBox" AutomationProperties.Name="{l:Tr 'Sample text'}" Grid.Row="1" Grid.Column="1" Margin="0,4" Text="{Binding ReferenceText}"
                      PlaceholderText="{l:Tr 'What is said in the voice sample'}" />
-            <TextBlock Grid.Row="2" Grid.Column="1" Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Only copy a voice when you have permission.'}" />
+            <StackPanel Grid.Row="2" Grid.Column="1">
+              <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'audio.cpp and GSV-TTS-Lite share the sample and its text.'}" />
+              <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Only copy a voice when you have permission.'}" />
+            </StackPanel>
             <TextBlock Grid.Row="3" Classes="label" Text="{l:Tr 'GPT weights'}" />
             <Grid Grid.Row="3" Grid.Column="1" ColumnDefinitions="*,Auto" Margin="0,4">
               <TextBox x:Name="GsvGptBox" AutomationProperties.Name="{l:Tr 'GPT weights'}" Text="{Binding GsvGptWeights}" PlaceholderText="{l:Tr 'The one that comes with GSV-TTS-Lite'}" />

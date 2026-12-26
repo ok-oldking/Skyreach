@@ -30,8 +30,6 @@ public sealed partial class SettingsViewModel
     [ObservableProperty] private Choice? _gsvTorchSource;
     [ObservableProperty] private IReadOnlyList<Choice> _gsvGpus = [];
     [ObservableProperty] private Choice? _gsvGpu;
-    [ObservableProperty] private string _gsvReferenceAudio = "";
-    [ObservableProperty] private string _gsvReferenceText = "";
 
     /// <summary>What the user entered. It is saved, and used, once both files fit together.</summary>
     [ObservableProperty] private string _gsvGptWeights = "";
@@ -42,7 +40,7 @@ public sealed partial class SettingsViewModel
     private (string, string)? _shownWeights;
     private bool _gsvKept;
     private (string, string, string, string, string, string, string, string, string) _shownGsv;
-    private (string, string, string, string, string, string, string, string, string) SavedGsv => (S.GsvGptPath, S.GsvSovitsPath, S.GsvRefAudioPath, S.GsvPromptText, S.GsvGpu, S.GsvPythonSource, S.GsvPackageSource, S.GsvTorchSource, Instance.Language);
+    private (string, string, string, string, string, string, string, string, string) SavedGsv => (S.GsvGptPath, S.GsvSovitsPath, S.VoiceSamplePath, S.VoiceSampleText, S.GsvGpu, S.GsvPythonSource, S.GsvPackageSource, S.GsvTorchSource, Instance.Language);
 
     private void ShowGsv()
     {
@@ -60,7 +58,7 @@ public sealed partial class SettingsViewModel
             var gpus = Files.GsvCards.Select(name => new Choice(name, name)).Prepend(new("", T("Automatic"))).ToList();
             if (gpus.All(g => g.Value != S.GsvGpu)) gpus.Add(new(S.GsvGpu, Files.Fit == null ? S.GsvGpu : T("{0} (not connected)", S.GsvGpu)));
             GsvGpu = (GsvGpus = gpus).First(g => g.Value == S.GsvGpu);
-            (GsvReferenceAudio, GsvReferenceText) = (S.GsvRefAudioPath, S.GsvPromptText);
+            (ReferenceAudio, ReferenceText) = (S.VoiceSamplePath, S.VoiceSampleText);
             // Half of a new pair stays until the saved one changes.
             if (_shownWeights != (S.GsvGptPath, S.GsvSovitsPath))
             {
@@ -159,8 +157,6 @@ public sealed partial class SettingsViewModel
 
     partial void OnGsvGptWeightsChanged(string value) => SaveGsvWeights();
     partial void OnGsvSovitsWeightsChanged(string value) => SaveGsvWeights();
-    partial void OnGsvReferenceAudioChanged(string value) => SaveGsv(s => s.GsvRefAudioPath = value.Trim());
-    partial void OnGsvReferenceTextChanged(string value) => SaveGsv(s => s.GsvPromptText = value);
     partial void OnGsvGpuChanged(Choice? value) { if (value is not null) SaveGsv(s => s.GsvGpu = value.Value); }
     partial void OnGsvPythonSourceChanged(Choice? value) { if (value is not null) SaveGsv(s => s.GsvPythonSource = value.Value); }
     partial void OnGsvPackageSourceChanged(Choice? value) { if (value is not null) SaveGsv(s => s.GsvPackageSource = value.Value); }

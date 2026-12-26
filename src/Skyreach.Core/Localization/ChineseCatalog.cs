@@ -702,6 +702,7 @@ public static class ChineseCatalog
         ["If a mirror lacks a file, Skyreach takes it from the next mirror and then from the original, and shows here where each part came from. Every file is checked."] =
             "如果某个镜像缺少文件，Skyreach 会依次改用其他镜像和官方源，并在上方显示各部分的实际来源。每个文件都会校验。",
         ["3 to 10 seconds of the voice to copy"] = "3 到 10 秒要模仿的声音",
+        ["audio.cpp and GSV-TTS-Lite share the sample and its text."] = "audio.cpp 和 GSV-TTS-Lite 共用这段参考音频和文本。",
         ["Only copy a voice when you have permission."] = "请仅在获得许可时模仿他人的声音。",
         ["Without a voice sample, each sentence can sound like somebody else."] = "没有参考音频时，每句话的声音可能都不一样。",
         ["The files are still in use. Try again in a moment."] = "文件仍在使用中，请稍后再试。",

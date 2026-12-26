@@ -147,17 +147,25 @@ public sealed class AppSettings
     /// <summary>Mirror酱 CDK. With one set, updates come from the mirror, which is reachable from China.</summary>
     public string MirrorCdk { get; set; } = "";
 
+    /// <summary>The recording whose voice is copied, by every engine that can do that. "" is none.</summary>
+    public string VoiceSamplePath { get => _voiceSamplePath ?? ""; set => _voiceSamplePath = value; }
+    /// <summary>What is said in it, word for word.</summary>
+    public string VoiceSampleText { get => _voiceSampleText ?? ""; set => _voiceSampleText = value; }
+    // Null until Normalize, when the file has only the samples that audio.cpp and GSV-TTS-Lite each had before.
+    private string? _voiceSamplePath, _voiceSampleText;
+
     /// <summary>A key of <see cref="Voice.AudioCppCatalog.Voices"/>, or "" until one was chosen.</summary>
     public string AudiocppModel { get; set; } = "";
     /// <summary>One of the model's own voices. "" is its first one.</summary>
     public string AudiocppSpeaker { get; set; } = "";
     /// <summary>The graphics card by name. "" is the best one.</summary>
     public string AudiocppGpu { get; set; } = "";
+    /// <summary>The sample from before <see cref="VoiceSamplePath"/>. Only kept, so that nothing is lost when the two engines had different ones.</summary>
     public string AudiocppRefAudioPath { get; set; } = "";
     public string AudiocppPromptText { get; set; } = "";
     public long AudiocppSeed { get; set; } = -1;
 
-    /// <summary>For GSV-TTS-Lite, apart from the ones for audio.cpp, because it needs the text and a short sample.</summary>
+    /// <summary>The same for GSV-TTS-Lite.</summary>
     public string GsvRefAudioPath { get; set; } = "";
     public string GsvPromptText { get; set; } = "";
     /// <summary>The two files of a trained voice. "" for both is the model that comes with GSV-TTS-Lite.</summary>
@@ -181,6 +189,18 @@ public sealed class AppSettings
 
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? Unknown { get; set; }
+
+    /// <summary>Take over the sample of the engine that reads, or else of the other one. A sample and its text stay together.</summary>
+    private void ShareVoiceSample()
+    {
+        if (_voiceSamplePath != null && _voiceSampleText != null) return;
+        List<(string Path, string Text)> samples = [(AudiocppRefAudioPath, AudiocppPromptText), (GsvRefAudioPath, GsvPromptText)];
+        if (PlayingBackend == "gsv" || PlayingBackend != "audiocpp" && PreviousReader == "gsv") samples.Reverse();
+        _voiceSamplePath ??= samples.Select(s => s.Path).FirstOrDefault(p => p.Trim().Length > 0) ?? "";
+        _voiceSampleText ??= samples.Where(s => SamePath(s.Path, _voiceSamplePath)).Select(s => s.Text).FirstOrDefault(t => t.Trim().Length > 0) ?? "";
+    }
+
+    internal static bool SamePath(string first, string second) => first.Trim().Replace('/', '\\').Equals(second.Trim().Replace('/', '\\'), StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Replace out-of-range values with defaults, as the Python app did.</summary>
     public void Normalize()
@@ -214,6 +234,7 @@ public sealed class AppSettings
         if (PlayingBackend == "web") PlayingBackend = "none";
         if (PlayingBackend is not ("codex" or "windows" or "sherpa" or "none" or "audiocpp" or "gsv" or "remote")) PlayingBackend = d.PlayingBackend;
         if (PreviousReader is not ("codex" or "windows" or "sherpa" or "audiocpp" or "gsv" or "remote")) PreviousReader = "";
+        ShareVoiceSample();
         WindowsVoiceId ??= "";
         if (KokoroSpeaker < 0 || KokoroSpeaker >= Voice.KokoroSpeech.SpeakerCount) KokoroSpeaker = 0;
         if (Chat.ChatProviders.Find(DefaultProvider) == null)
@@ -320,6 +341,27 @@ public sealed class SettingsStore
         }
     }
 
+    /// <summary>Changes that were written for a version in which each engine had its own sample are meant for the one that all share now.</summary>
+    private static void ShareVoiceSample(JsonObject all, JsonObject changes)
+    {
+        const string path = "voice_sample_path", text = "voice_sample_text";
+        if (changes.ContainsKey(path) || changes.ContainsKey(text)) return;
+        var engines = new[] { (Reader: "audiocpp", Path: "audiocpp_ref_audio_path", Text: "audiocpp_prompt_text"), (Reader: "gsv", Path: "gsv_ref_audio_path", Text: "gsv_prompt_text") }
+            .Where(e => changes.ContainsKey(e.Path) || changes.ContainsKey(e.Text)).OrderByDescending(e => e.Reader == (string?)all["playing_backend"]).ToList();
+        if (engines.Count == 0) return;
+        var (_, oldPath, oldText) = engines[0];
+        if ((string?)all[path] is not { } shared)
+        {
+            // Nothing is shared yet, so the engine's own values are complete.
+            if ((string?)all[oldPath] is { Length: > 0 } sample) (all[path], all[text]) = (sample, (string?)all[oldText] ?? "");
+            return;
+        }
+        if (changes.ContainsKey(oldPath)) all[path] = (string?)changes[oldPath] ?? "";
+        if (changes.ContainsKey(oldText)) all[text] = (string?)changes[oldText] ?? "";
+        // The text of another recording would be wrong.
+        else if (!AppSettings.SamePath(shared, (string?)all[path] ?? "")) all[text] = "";
+    }
+
     private void DeletePending()
     {
         try { File.Delete(PendingFile); }
@@ -339,6 +381,7 @@ public sealed class SettingsStore
             var options = new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true };
             var all = path is null ? [] : JsonNode.Parse(File.ReadAllText(path), documentOptions: options)!.AsObject();
             foreach (var (key, value) in changes) all[key] = value?.DeepClone();
+            ShareVoiceSample(all, changes);
             var settings = all.Deserialize<AppSettings>(JsonOptions);
             Log.Info($"Applied the settings that waited for this start: {string.Join(", ", changes.Select(c => c.Key))}");
             return settings;

@@ -46,6 +46,7 @@ public sealed partial class SettingsViewModel
     [ObservableProperty] private Choice? _voiceSpeaker;
     [ObservableProperty] private IReadOnlyList<Choice> _gpus = [];
     [ObservableProperty] private Choice? _gpu;
+    /// <summary>One sample for every engine that copies a voice.</summary>
     [ObservableProperty] private string _referenceAudio = "";
     [ObservableProperty] private string _referenceText = "";
     [ObservableProperty] private decimal _seed;
@@ -78,8 +79,7 @@ public sealed partial class SettingsViewModel
             if (gpus.All(g => g.Value != S.AudiocppGpu)) gpus.Add(new(S.AudiocppGpu, Files.Fit == null ? S.AudiocppGpu : T("{0} (not connected)", S.AudiocppGpu)));
             Gpus = gpus;
             Gpu = gpus.First(g => g.Value == S.AudiocppGpu);
-            ReferenceAudio = S.AudiocppRefAudioPath;
-            ReferenceText = S.AudiocppPromptText;
+            (ReferenceAudio, ReferenceText) = (S.VoiceSamplePath, S.VoiceSampleText);
             Seed = S.AudiocppSeed;
             ShowSpeakers();
         }
@@ -235,8 +235,17 @@ public sealed partial class SettingsViewModel
     partial void OnReferenceAudioChanged(string value)
     {
         NeedsSample = CopiesSample && value.Length == 0;
-        Save(s => s.AudiocppRefAudioPath = value);
+        SaveSample(s => s.VoiceSamplePath = Plain(value));
     }
-    partial void OnReferenceTextChanged(string value) => Save(s => s.AudiocppPromptText = value);
+    partial void OnReferenceTextChanged(string value) => SaveSample(s => s.VoiceSampleText = value);
+    private void SaveSample(Action<Skyreach.Core.Configuration.AppSettings> change)
+    {
+        if (_loading) return;
+        VoicePlayed = false;
+        Save(change);
+        // Both engines show it already.
+        (_shownAudioCpp, _shownGsv) = (SavedAudioCpp, SavedGsv);
+        if (UseGsv) RefreshVoiceStatus();
+    }
     partial void OnSeedChanged(decimal value) => Save(s => s.AudiocppSeed = (long)value);
 }

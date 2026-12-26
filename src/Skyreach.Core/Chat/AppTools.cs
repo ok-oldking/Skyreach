@@ -116,9 +116,10 @@ public static class AppTools
         still work, so say that. After quit, the user has to start Skyreach again themselves.
         audio.cpp reads aloud with a voice model on this PC. Skyreach downloads both itself: list_settings reading shows under audiocpp which version
         fits the graphics card and what is still missing. Get the version it recommends and one voice model with download_speech_model, both with switch_to_it.
-        They can load at the same time. Then the settings that start with audiocpp_ choose the voice. Never install audio.cpp in another way.
+        They can load at the same time. Then the settings that start with audiocpp_ choose the voice.
+        voice_sample_path and voice_sample_text are one recording and its text for every engine that copies a voice, audio.cpp and GSV-TTS-Lite. Change both together. Never install audio.cpp in another way.
         GSV-TTS-Lite, playing_backend gsv, copies a voice with GPT-SoVITS v2ProPlus on an NVIDIA card. Skyreach installs it too, with download_speech_model.
-        It needs gsv_ref_audio_path and gsv_prompt_text before it can read, so set these first. The two files of a trained voice are
+        It needs voice_sample_path and voice_sample_text before it can read, so set these first. The two files of a trained voice are
         gsv_gpt_path and gsv_sovits_path. Change both together, or set both to "" for the model that comes with it. Never install it, Python or PyTorch in another way.
         The Mirror酱 CDK is a secret. Never ask for it, look for it or repeat it. The user enters it in the settings window. The same goes for the API key of
         the voice server, playing_backend remote. The user also enters its address there.

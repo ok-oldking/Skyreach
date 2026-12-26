@@ -17,7 +17,7 @@ public partial class ReadingOptions : UserControl
     {
         InitializeComponent();
         BrowseReference.Click += async (_, _) => { if (await ChooseSampleAsync() is { } path) Model!.ReferenceAudio = path; };
-        BrowseGsvReference.Click += async (_, _) => { if (await ChooseSampleAsync() is { } path) Model!.GsvReferenceAudio = path; };
+        BrowseGsvReference.Click += async (_, _) => { if (await ChooseSampleAsync() is { } path) Model!.ReferenceAudio = path; };
 
         BrowseGsvGpt.Click += async (_, _) => { if (await ChooseAsync(T("Choose the GPT weights"), T("GPT weights"), "*.ckpt") is { } path) Model!.GsvGptWeights = path; };
         BrowseGsvSovits.Click += async (_, _) => { if (await ChooseAsync(T("Choose the SoVITS weights"), T("SoVITS weights"), "*.pth") is { } path) Model!.GsvSovitsWeights = path; };

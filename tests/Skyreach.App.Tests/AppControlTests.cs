@@ -409,7 +409,7 @@ public partial class CompanionOverlayTests
         Assert.True(host.UsesLocalVoice);
         Assert.Equal("applied", (await Set(vm, "audiocpp_gpu", "Test card")).GetProperty("status").GetString());
         Assert.Contains("no voices of its own", (await Set(vm, "audiocpp_speaker", "ryan")).GetRawText());
-        Assert.Contains("no such file", (await Set(vm, "audiocpp_ref_audio_path", "C:\\none.wav")).GetRawText());
+        Assert.Contains("no such file", (await Set(vm, "voice_sample_path", "C:\\none.wav")).GetRawText());
         foreach (var used in new[] { program, voice })
             Assert.Contains("in use", (await Act(vm, AppTools.DeleteModel, new { model = used }, confirmed: true)).GetRawText());
         await Set(vm, "playing_backend", "none");
@@ -534,12 +534,29 @@ public partial class CompanionOverlayTests
             Assert.False(settings.VoiceStatusOk || host.UsesLocalVoice);
             var sample = Path.Combine(GsvCatalog.Folder, "sample.wav");
             File.WriteAllText(sample, "");
-            settings.GsvReferenceAudio = sample;
+            settings.ReferenceAudio = sample;
             Assert.Equal("Enter what is said in the voice sample.", settings.VoiceStatus);
-            settings.GsvReferenceText = "你好";
+            settings.ReferenceText = "你好";
             Assert.True(settings.VoiceStatusOk && host.UsesLocalVoice);
-            // The sample for audio.cpp is another one.
-            Assert.Equal("", host.Settings.AudiocppRefAudioPath);
+            // audio.cpp gets the same sample, with weights and cards of its own. An edit there, in another window or by the chat shows everywhere.
+            Assert.Equal((sample, "你好"), (AppHost.CreateAudioSettings(host.Settings).ReferenceAudio, AppHost.CreateAudioSettings(host.Settings).ReferenceText));
+            var other = new SettingsViewModel(host);
+            settings.UseAudioCpp = true;
+            Assert.Equal((sample, "你好"), (settings.ReferenceAudio, settings.ReferenceText));
+            var second = Path.Combine(GsvCatalog.Folder, "second.wav");
+            File.WriteAllText(second, "");
+            (settings.ReferenceAudio, settings.ReferenceText) = (second, "再见");
+            Assert.Equal((second, "再见"), (GsvSettings.Of(host.Settings).ReferenceAudio, GsvSettings.Of(host.Settings).ReferenceText));
+            await Until(() => (other.ReferenceAudio, other.ReferenceText) == (second, "再见"));
+            other.Detach();
+            foreach (var reader in new[] { "windows", "none", "gsv" })
+            {
+                host.Store.Update(s => s.PlayingBackend = reader);
+                Assert.Equal((second, "再见"), (host.Settings.VoiceSamplePath, host.Settings.VoiceSampleText));
+            }
+            await Set(vm, "voice_sample_text", "你好");
+            await Until(() => settings.UseGsv && settings.ReferenceText == "你好");
+            Assert.True(host.UsesLocalVoice && settings.VoiceStatusOk);
 
             // Trained weights are saved as a pair. Until then the voice before goes on.
             string File_(string name) { var path = Path.Combine(GsvCatalog.Folder, name); File.WriteAllText(path, "PK"); return path; }

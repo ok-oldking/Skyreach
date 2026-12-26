@@ -76,6 +76,10 @@ internal sealed class AppSettingsCatalog
         [nameof(AppSettings.SetupCompleted)] = "Internal.",
         [nameof(AppSettings.PreviousReader)] = "Remembered by playing_backend.",
         [nameof(AppSettings.Unmigrated)] = "Internal.",
+        [nameof(AppSettings.AudiocppRefAudioPath)] = "From before voice_sample_path and voice_sample_text.",
+        [nameof(AppSettings.AudiocppPromptText)] = "From before voice_sample_path and voice_sample_text.",
+        [nameof(AppSettings.GsvRefAudioPath)] = "From before voice_sample_path and voice_sample_text.",
+        [nameof(AppSettings.GsvPromptText)] = "From before voice_sample_path and voice_sample_text.",
         [nameof(AppSettings.Unknown)] = "Internal.",
         [nameof(AppSettings.PetWasOnRight)] = "Internal.",
         [nameof(AppSettings.WindowGeometry)] = "The user places the window with the mouse.",
@@ -205,7 +209,7 @@ internal sealed class AppSettingsCatalog
 
             // Reading
             Text(PlayingBackend, AppTools.Reading, "Who reads replies aloud.", nameof(AppSettings.PlayingBackend), s => s.EffectivePlayingBackend(host.Platform.SystemVoices.Count > 0), (s, v) => s.PlayingBackend = v,
-                () => [new("codex", "Codex Read Aloud, only with Codex as the agent"), new("windows", "a Windows voice"), new("sherpa", "Kokoro on this PC"), new("audiocpp", "audio.cpp with audiocpp_model on this PC"), new("gsv", "GSV-TTS-Lite on this PC, which copies the voice of gsv_ref_audio_path"), new("remote", "the voice server that the user entered in the settings window"), new("none", "nobody")])
+                () => [new("codex", "Codex Read Aloud, only with Codex as the agent"), new("windows", "a Windows voice"), new("sherpa", "Kokoro on this PC"), new("audiocpp", "audio.cpp with audiocpp_model on this PC"), new("gsv", "GSV-TTS-Lite on this PC, which copies the voice of voice_sample_path"), new("remote", "the voice server that the user entered in the settings window"), new("none", "nobody")])
                 with { Timing = Timing.AfterReply, Apply = Reader },
             new("windows_voice", AppTools.Reading, "The voice for playing_backend windows.")
             {
@@ -224,41 +228,29 @@ internal sealed class AppSettingsCatalog
             {
                 Properties = [nameof(AppSettings.AudiocppSpeaker)], Choices = () => Speakers(host.Settings), Read = d => d.Values.AudiocppSpeaker,
                 Write = (d, v) => Speakers(d.Values).ToList() is var speakers && (speakers.Count > 0 || v.Trim().Length == 0) ? Choose(v, speakers.Prepend(new("")), id => d.Values.AudiocppSpeaker = id)
-                    : "This audiocpp_model has no voices of its own. It copies audiocpp_ref_audio_path.",
+                    : "This audiocpp_model has no voices of its own. It copies voice_sample_path.",
                 Timing = Timing.AfterReply, Apply = Reader
             },
-            new("audiocpp_ref_audio_path", AppTools.Reading, "The full path of a recording of a few seconds (wav, mp3, flac or ogg), whose voice an audiocpp_model without its own voices copies. \"\" means none; then each sentence can sound like somebody else.")
+            new("voice_sample_path", AppTools.Reading, "The full path of a recording of 3 to 10 seconds (wav, mp3, flac or ogg), whose voice is copied. GSV-TTS-Lite and an audiocpp_model without its own voices share it. \"\" means none; then GSV-TTS-Lite cannot read, and with audio.cpp each sentence can sound like somebody else.")
             {
-                Properties = [nameof(AppSettings.AudiocppRefAudioPath)], Read = d => d.Values.AudiocppRefAudioPath, Timing = Timing.AfterReply, Apply = Reader,
+                Properties = [nameof(AppSettings.VoiceSamplePath)], Read = d => d.Values.VoiceSamplePath, Timing = Timing.AfterReply, Apply = Reader,
                 Write = (d, v) =>
                 {
                     v = v.Trim();
                     if (v.Length > 0 && !(Path.IsPathFullyQualified(v) && File.Exists(v))) return "There is no such file.";
-                    d.Values.AudiocppRefAudioPath = v;
+                    d.Values.VoiceSamplePath = v;
                     return null;
                 }
             },
-            new("audiocpp_prompt_text", AppTools.Reading, "What is said in audiocpp_ref_audio_path, word for word. It makes the copy better.")
+            new("voice_sample_text", AppTools.Reading, "What is said in voice_sample_path, word for word. GSV-TTS-Lite needs it, and it makes the copy of audio.cpp better.")
             {
-                Properties = [nameof(AppSettings.AudiocppPromptText)], Read = d => d.Values.AudiocppPromptText, Write = (d, v) => { d.Values.AudiocppPromptText = v.Trim(); return null; },
+                Properties = [nameof(AppSettings.VoiceSampleText)], Read = d => d.Values.VoiceSampleText, Write = (d, v) => { d.Values.VoiceSampleText = v.Trim(); return null; },
                 Timing = Timing.AfterReply, Apply = Reader
             },
             Text("audiocpp_gpu", AppTools.Reading, "The graphics card for audio.cpp.", nameof(AppSettings.AudiocppGpu), s => s.AudiocppGpu, (s, v) => s.AudiocppGpu = v,
                 () => (host.SpeechModelFiles.Fit?.Cards ?? []).Select(name => new SettingChoice(name)).Prepend(new("", "the best one"))) with { Timing = Timing.AfterReply, Apply = Reader },
             Number("audiocpp_seed", AppTools.Reading, "The same number makes audio.cpp read the same text in the same way. -1 is a new one each time.", nameof(AppSettings.AudiocppSeed), -1, int.MaxValue,
                 s => (int)s.AudiocppSeed, (s, v) => s.AudiocppSeed = v) with { Timing = Timing.AfterReply, Apply = Reader },
-            new("gsv_ref_audio_path", AppTools.Reading, "The full path of a recording of 3 to 10 seconds (wav, mp3, flac or ogg), whose voice GSV-TTS-Lite copies. It needs one.")
-            {
-                Properties = [nameof(AppSettings.GsvRefAudioPath)], Read = d => d.Values.GsvRefAudioPath, Timing = Timing.AfterReply, Apply = Reader,
-                Write = (d, v) =>
-                {
-                    v = v.Trim();
-                    if (v.Length > 0 && !(Path.IsPathFullyQualified(v) && File.Exists(v))) return "There is no such file.";
-                    d.Values.GsvRefAudioPath = v;
-                    return null;
-                }
-            },
-            Free("gsv_prompt_text", "What is said in gsv_ref_audio_path, word for word. GSV-TTS-Lite needs it.", nameof(AppSettings.GsvPromptText), s => s.GsvPromptText, (s, v) => s.GsvPromptText = v),
             Free(GsvGpt, "The full path of the GPT weights (.ckpt) of a trained GPT-SoVITS voice, v2, v2Pro or v2ProPlus. Change it together with gsv_sovits_path. \"\" for both is the model that comes with GSV-TTS-Lite.",
                 nameof(AppSettings.GsvGptPath), s => s.GsvGptPath, (s, v) => s.GsvGptPath = v),
             Free(GsvSovits, "The full path of the SoVITS weights (.pth) of the same voice.", nameof(AppSettings.GsvSovitsPath), s => s.GsvSovitsPath, (s, v) => s.GsvSovitsPath = v),
@@ -326,7 +318,7 @@ internal sealed class AppSettingsCatalog
             "windows" when _host.Platform.SystemVoices.Count == 0 => "Windows has no voices.",
             "sherpa" when !SpeechModels.IsInstalled(KokoroSpeech.Model) => $"Kokoro is not installed. Use app_action {AppTools.DownloadModel} with model {KokoroSpeech.Model.Key} first.",
             "audiocpp" when AudioCppStatus(s) is { Ok: false } status => $"audio.cpp is not ready: {status.Message} list_settings reading has what fits this PC. Use app_action {AppTools.DownloadModel} for it.",
-            "gsv" when AppHost.GsvStatus(s) is { Ok: false } status => $"GSV-TTS-Lite is not ready: {status.Message} Use app_action {AppTools.DownloadModel} with model {GsvCatalog.Model.Key} to install it, and gsv_ref_audio_path and gsv_prompt_text for the voice.",
+            "gsv" when AppHost.GsvStatus(s) is { Ok: false } status => $"GSV-TTS-Lite is not ready: {status.Message} Use app_action {AppTools.DownloadModel} with model {GsvCatalog.Model.Key} to install it, and voice_sample_path and voice_sample_text for the voice.",
             "remote" when AppHost.RemoteStatus(s) is { Ok: false } status => $"The voice server is not ready: {status.Message} The user enters its address and key in Settings → Reading aloud.",
             _ => null
         };
