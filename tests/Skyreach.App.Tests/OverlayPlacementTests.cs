@@ -26,12 +26,14 @@ public partial class CompanionOverlayTests
         public int Raised;
         public bool Covered, Minimized;
         public nint Desktop = 77;
+        public Action? Drawing;
 
         protected override object? Invoke(MethodInfo? method, object?[]? args)
         {
             switch (method!.Name)
             {
                 case nameof(IDesktopIntegration.BringToFront): Raised++; return null;
+                case nameof(IDesktopIntegration.DrawNow): Drawing?.Invoke(); return null;
                 case nameof(IDesktopIntegration.IsCovered): return Covered;
                 case nameof(IDesktopIntegration.IsMinimized): return Minimized;
                 case nameof(IDesktopIntegration.IsDesktop): return (nint)args![0]! == Desktop;
@@ -76,7 +78,9 @@ public partial class CompanionOverlayTests
             await Leave();
         }
         /// <summary>Press on a control, move the mouse on the screen in steps, and let go.</summary>
-        public async Task Drag(Control grip, Point on, params (int X, int Y)[] to)
+        public Task Drag(Control grip, Point on, params (int X, int Y)[] to) => Drag(grip, on, to, null);
+        /// <param name="look">After each step.</param>
+        public async Task Drag(Control grip, Point on, (int X, int Y)[] to, Action? look, bool onScreen = true)
         {
             // A click goes to what was drawn last, and the pet has another place in the window with another view.
             bool OnGrip(object? hit) => hit is Visual visual && (visual == grip || grip.IsVisualAncestorOf(visual));
@@ -101,7 +105,8 @@ public partial class CompanionOverlayTests
                 Cursor = step;
                 window.MouseMove(grip.TranslatePoint(on, window)!.Value);
                 await Drawn();
-                IsOnScreen();
+                if (onScreen) IsOnScreen();
+                look?.Invoke();
             }
             window.MouseUp(grip.TranslatePoint(on, window)!.Value, MouseButton.Left);
             await Drawn();
@@ -249,6 +254,206 @@ public partial class CompanionOverlayTests
         Assert.Equal(pet, s.PetAt);
         Assert.True(pet.X + 46 > s.Screen.Width * 3 / 4);
         Assert.True(s.Panel.PointToScreen(default).X < pet.X);
+    });
+
+    /// <summary>A long conversation that stays open, and what must never happen while the pet is dragged.</summary>
+    private static async Task<Func<int>> OpenLongView(Stage s)
+    {
+        s.Vm.ComposerText = "Draft"; // Keeps the full view open.
+        s.Vm.Prompt = "Question";
+        s.Vm.ReplyText = string.Join("\n\n", Enumerable.Range(1, 60).Select(i => $"Line {i}"));
+        s.Window.ShowFull();
+        await Drawn();
+        var changes = 0;
+        s.Vm.PropertyChanged += (_, e) => { if (e.PropertyName is nameof(s.Vm.IsExpanded) or nameof(s.Vm.IsContentVisible)) changes++; };
+        return () => changes;
+    }
+
+    /// <summary>Where the window with the pet alone would be for a mouse on the middle of the pet, and with it the pet.</summary>
+    private static PixelPoint PetFor(Stage s, int x, int y) =>
+        new(Math.Clamp(x - 46, 0, s.Screen.Right - 92), Math.Clamp(y - 54, 0, s.Screen.Bottom - 114) + 4);
+
+    [Fact]
+    public Task TheWholeViewComesAlongWithThePetToEveryPlace() => OnStage(async s =>
+    {
+        var changes = await OpenLongView(s);
+        var (w, h) = (s.Screen.Width, s.Screen.Height);
+        foreach (var (x, y) in new[] { (w / 2, h / 2), (-300, h / 2), (w + 300, h / 2), (w / 2, -300), (w / 2, h + 300), (-300, -300), (w + 300, -300), (w + 300, h + 300), (-300, h + 300), (w / 2, h / 2) })
+        {
+            var from = s.PetAt;
+            var steps = Enumerable.Range(1, 8).Select(i => (from.X + 46 + (x - from.X - 46) * i / 8, from.Y + 50 + (y - from.Y - 50) * i / 8)).ToArray();
+            await s.Drag(s.Pet, new Point(46, 50), steps, () =>
+            {
+                Assert.True(s.Vm.IsExpanded && s.Panel.IsEffectivelyVisible && s.Window.Bounds.Width >= 520);
+                Assert.Equal(PetFor(s, s.Cursor.X, s.Cursor.Y), s.PetAt);
+            });
+            // Nothing jumps after the release, and the view is where it opens at this place.
+            var (rect, pet) = (s.Rect, s.PetAt);
+            s.IsOnScreen();
+            await Task.Delay(100);
+            await Drawn();
+            Assert.Equal((rect, pet), (s.Rect, s.PetAt));
+            Assert.Equal(PetFor(s, x, y), pet);
+            Assert.Equal(pet.X + 46 > w * 3 / 4, s.Panel.PointToScreen(default).X < pet.X);
+            Assert.Equal(0, changes());
+        }
+        // It closes and opens again at the same place.
+        var last = s.Rect;
+        s.Vm.ComposerText = "";
+        await s.Leave();
+        s.Window.ShowFull();
+        await Drawn();
+        Assert.Equal(last.X, s.Rect.X);
+        Assert.Equal(last.Bottom, s.Rect.Bottom);
+    });
+
+    [Fact]
+    public Task AShakingHandDoesNotFlipTheDraggedView() => OnStage(async s =>
+    {
+        await OpenLongView(s);
+        s.Window.Width = s.Window.MinWidth;
+        await Drawn();
+        var (limit, y) = (s.Screen.Width * 3 / 4, s.Screen.Height - 200);
+        var sides = new List<bool>();
+        void Note() => sides.Add(s.Panel.PointToScreen(default).X < s.PetAt.X);
+        await s.Drag(s.Pet, new Point(46, 50), [(limit - 200, y), (limit - 10, y), (limit + 40, y), (limit - 10, y), (limit + 10, y), (limit - 10, y), (limit - 60, y), (limit - 10, y)], Note);
+        Assert.Equal([false, false, true, true, true, true, false, false], sides);
+        // A wider view changes its side before it would get narrower, and keeps its width.
+        s.Window.Width = 900;
+        await Drawn();
+        sides.Clear();
+        await s.Drag(s.Pet, new Point(46, 50), [(s.Screen.Width / 2, y), (limit - 300, y), (limit - 100, y)], () => { Note(); Assert.Equal(900, s.Window.Bounds.Width); });
+        Assert.Equal([false, true, true], sides);
+    });
+
+    [Fact]
+    public Task TheNewPictureIsThereBeforeTheWindowJumps() => OnStage(async s =>
+    {
+        await OpenLongView(s);
+        s.Window.Width = s.Window.MinWidth;
+        await Drawn();
+        var y = s.Screen.Height - 200;
+        var order = new List<string>();
+        s.Desktop.Drawing = () => order.Add("picture");
+        s.Window.PositionChanged += (_, _) => order.Add("place");
+        var limit = s.Screen.Width * 3 / 4;
+        await s.Drag(s.Pet, new Point(46, 50), [(limit - 200, y), (limit - 100, y), (limit + 100, y)], () => { if (s.Cursor.X != limit + 100) order.Clear(); });
+        Assert.Equal(["picture", "place"], order.Take(2));
+        Assert.Single(order, "place");
+    });
+
+    [Fact]
+    public Task TheEndOfALongAnswerStaysInViewWithLessRoom() => OnStage(async s =>
+    {
+        await OpenLongView(s);
+        var scroller = s.Window.FindControl<ScrollViewer>("ReplyScroller")!;
+        var x = s.Screen.Width / 2;
+        await s.Drag(s.Pet, new Point(46, 50), (x, s.Screen.Height - 60));
+        scroller.ScrollToEnd();
+        await Drawn();
+        var height = s.Rect.Height;
+        await s.Drag(s.Pet, new Point(46, 50), [(x, s.Screen.Height - 200), (x, s.Screen.Height - 400)], () => Assert.Equal(scroller.Extent.Height - scroller.Viewport.Height, scroller.Offset.Y, 1.0));
+        Assert.True(s.Rect.Height < height - 200);
+    });
+
+    [Fact]
+    public Task TextThatArrivesWhileThePetIsHeldDoesNotMoveThePet() => OnStage(async s =>
+    {
+        await OpenLongView(s);
+        s.Vm.ReplyText = "Short";
+        await Drawn();
+        var at = (s.Screen.Width / 2, s.Screen.Height - 200);
+        var held = false;
+        await s.Drag(s.Pet, new Point(46, 50), [(s.Screen.Width / 2, s.Screen.Height / 2), at, at], () =>
+        {
+            Assert.Equal(PetFor(s, s.Cursor.X, s.Cursor.Y), s.PetAt);
+            if (s.Cursor != at || held) return;
+            held = true;
+            s.Vm.ReplyText = string.Join("\n\n", Enumerable.Range(1, 60).Select(i => $"Line {i}"));
+        });
+        Assert.Equal(PetFor(s, at.Item1, at.Item2), s.PetAt);
+        s.IsOnScreen();
+    });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task ThePetIsDraggedAloneWithoutTheFullView(bool small) => OnStage(async s =>
+    {
+        if (small) await s.Point((s.PetAt.X + 40, s.PetAt.Y + 50));
+        Assert.Equal(small, s.Vm.IsSmallView);
+        var (w, h) = (s.Screen.Width, s.Screen.Height);
+        await s.Drag(s.Pet, new Point(46, 50), [(w / 2, h / 2), (-300, h / 2), (w + 300, -300), (w / 2, h + 300)], () =>
+        {
+            Assert.False(s.Vm.IsContentVisible);
+            Assert.Equal((92.0, 114.0), (s.Window.Bounds.Width, s.Window.Bounds.Height));
+            Assert.Equal(PetFor(s, s.Cursor.X, s.Cursor.Y), s.PetAt);
+        });
+        Assert.False(s.Vm.IsExpanded);
+    });
+
+    /// <summary>What a window knows about its screens, with one more at the right of the only one in these tests.</summary>
+    public class TwoScreens : DispatchProxy
+    {
+        private object _real = null!;
+        private Avalonia.Platform.Screen[] _all = [];
+
+        public static PixelRect AddTo(Window window)
+        {
+            const BindingFlags any = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+            var field = typeof(Screens).GetFields(any).Single(f => f.FieldType.Name == "IScreenImpl");
+            var first = window.Screens.Primary!;
+            var second = (Avalonia.Platform.Screen)Activator.CreateInstance(first.GetType(), 2)!;
+            var bounds = new PixelRect(first.Bounds.Right, 200, 1600, 1000);
+            foreach (var (name, value) in new (string, object)[] { ("Bounds", bounds), ("WorkingArea", bounds), ("IsPrimary", false) })
+                typeof(Avalonia.Platform.Screen).GetProperty(name, any)!.GetSetMethod(true)!.Invoke(second, [value]);
+            var proxy = Create(field.FieldType, typeof(TwoScreens));
+            ((TwoScreens)proxy)._real = field.GetValue(window.Screens)!;
+            ((TwoScreens)proxy)._all = [first, second];
+            field.SetValue(window.Screens, proxy);
+            return bounds;
+        }
+
+        protected override object? Invoke(MethodInfo? method, object?[]? args) => method!.Name switch
+        {
+            "get_AllScreens" => _all,
+            "get_ScreenCount" => _all.Length,
+            _ => method.Invoke(_real, args)
+        };
+    }
+
+    [Fact]
+    public Task TheWholeViewComesAlongToAnotherScreen() => OnStage(async s =>
+    {
+        await OpenLongView(s);
+        var first = s.Screen;
+        var second = TwoScreens.AddTo(s.Window);
+        Assert.Equal(2, s.Window.Screens.All.Count);
+        foreach (var (x, y) in new[] { (second.X + 800, 700), (second.Right + 300, second.Bottom + 300), (second.Right + 300, -300), (second.X + 5, 700), (first.Width - 5, 700), (first.Width / 2, 700) })
+        {
+            var from = s.PetAt;
+            var on = x >= second.X ? second : first;
+            var steps = Enumerable.Range(1, 6).Select(i => (from.X + 46 + (x - from.X - 46) * i / 6, from.Y + 50 + (y - from.Y - 50) * i / 6)).ToArray();
+            await s.Drag(s.Pet, new Point(46, 50), steps, () =>
+            {
+                Assert.True(s.Vm.IsExpanded);
+                // All of it is on the screen with the mouse.
+                var screen = s.Cursor.X >= second.X ? second : first;
+                Assert.True(s.Rect.X >= screen.X && s.Rect.Y >= screen.Y && s.Rect.Right <= screen.Right && s.Rect.Bottom <= screen.Bottom, $"{s.Rect} on {screen}");
+            }, onScreen: false);
+            Assert.Equal(new PixelPoint(Math.Clamp(x - 46, on.X, on.Right - 92), Math.Clamp(y - 54, on.Y, on.Bottom - 114) + 4), s.PetAt);
+        }
+    });
+
+    [Fact]
+    public Task ALockedOverlayStaysWhenThePetIsDragged() => OnStage(async s =>
+    {
+        await OpenLongView(s);
+        s.Vm.IsLocked = true;
+        var before = s.Rect;
+        await s.Drag(s.Pet, new Point(46, 50), (s.Screen.Width / 2, 400), (50, 50));
+        Assert.Equal(before, s.Rect);
+        Assert.True(s.Vm.IsExpanded);
     });
 
     [Fact]

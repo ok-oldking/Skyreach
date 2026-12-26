@@ -64,6 +64,12 @@ public sealed partial class WindowsDesktop : IDesktopIntegration
         Native.SetWindowLongPtr(window, Native.GWL_EXSTYLE, (nint)style);
     }
 
+    public void DrawNow(nint window)
+    {
+        // Without a window this would be the whole desktop. Avalonia answers a paint request with a frame of its own and waits for it.
+        if (window != 0) Native.RedrawWindow(window, 0, 0, Native.RDW_INVALIDATE | Native.RDW_UPDATENOW);
+    }
+
     // Captures can overlap. The window shows up again after the last one.
     private static readonly Dictionary<nint, int> Excluded = [];
 

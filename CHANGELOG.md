@@ -5,6 +5,7 @@ release needs a `## vX.Y.Z` heading here before it is tagged.
 
 ## Unreleased
 
+- The whole conversation stays in view while you drag the overlay by the pet. Before, only the pet moved, and the rest came back afterwards.
 - A task that an error or a used-up limit cut off is no longer shown as done. It says what went wrong, and a task that ended without a final answer now says **Not confirmed** instead.
 - A task that was cut off can now go on after a restart of Skyreach, also in a new chat, and stays one entry with everything it did before. When it is not certain that a message arrived, Skyreach looks into the chat before it sends anything again.
 - The task list now shows what each task is doing, such as the command it runs, and tells you when nothing has come from it for 5 minutes.
