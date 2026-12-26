@@ -591,7 +591,8 @@
     </Style>
   </Window.Styles>
 
-  <Grid x:Name="Root" ColumnDefinitions="Auto,*" Margin="0,4,14,16">
+  <!-- At the top, because the window can be higher than this for a moment while the pet is dragged. -->
+  <Grid x:Name="Root" ColumnDefinitions="Auto,*" Margin="0,4,14,16" VerticalAlignment="Top">
     <!-- The pet sits outside the panel, at its lower left, or its lower right (see OverlayWindow.ShowSide). Drag it to move the overlay. -->
     <c:PetSprite x:Name="Pet" Grid.Column="0" Width="92" Height="100" VerticalAlignment="Bottom" Margin="0,0,-14,-6"
                  ZIndex="1" Cursor="Hand"
