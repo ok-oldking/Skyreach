@@ -139,6 +139,109 @@ public sealed class CodexAccountsTests : IDisposable
         Assert.Equal("", defaultLimits.Problem);
     }
 
+    [Theory]
+    [InlineData(false, "codex@secondary")]
+    [InlineData(true, "codex@secondary")]
+    [InlineData(false, "")]
+    [InlineData(true, "")]
+    public async Task AnExistingChatMustBelongToTheRequestedAccount(bool schedule, string requested)
+    {
+        CreateAccount("", "");
+        CreateAccount("secondary", "");
+        using var _ = CodexAccounts.UseForTest(_profile, Path.Combine(_profile, ".codex"));
+        var chat = Guid.NewGuid().ToString();
+        var primary = new FakeCodexServer(_project, Guid.NewGuid().ToString(), "Default chat");
+        var secondary = new FakeCodexServer(_project, chat, "Secondary chat");
+        await using var tasks = new AgentTasks((account, _) => Task.FromResult<ICodexAppServer>(account.IsDefault ? primary : secondary), _state, TimeProvider.System);
+
+        Task<ToolResult> Send(string app) => schedule
+            ? Call(tasks, ScheduleTools.Save, new { name = "Review", instructions = "Check", type = "interval", every_minutes = 60, grace_minutes = 30, late_policy = "ask", chat, app })
+            : Call(tasks, AgentTools.Send, new { chat, app, message = "Check", when = "now", dispatch = "confirm" });
+
+        var mismatch = await Send("codex");
+        Assert.True(mismatch.Error, mismatch.Text);
+        Assert.Empty(tasks.Snapshot());
+        Assert.Empty(tasks.Schedules.All);
+
+        var matched = await Send(requested);
+        Assert.False(matched.Error, matched.Text);
+        if (schedule) Assert.Equal("codex@secondary", Assert.Single(tasks.Schedules.All).App);
+        else Assert.Equal("codex@secondary", Assert.Single(tasks.Snapshot()).App);
+    }
+
+    [Theory]
+    [InlineData("confirm", "Check", "codex@secondary", "codex")]
+    [InlineData("immediate", "Check", "codex", "codex@secondary")]
+    [InlineData("immediate", "Different", "codex", "codex@secondary")]
+    [InlineData("immediate", "Check", "codex@secondary", "")]
+    public async Task SharedChatIdsDoNotShareDraftsOrBusyState(string dispatch, string message, string first, string second)
+    {
+        CreateAccount("", "");
+        CreateAccount("secondary", "");
+        using var _ = CodexAccounts.UseForTest(_profile, Path.Combine(_profile, ".codex"));
+        var chat = Guid.NewGuid().ToString();
+        var primary = new FakeCodexServer(_project, chat, "Default chat");
+        var secondary = new FakeCodexServer(_project, chat, "Secondary chat");
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        (first == "codex" ? primary : secondary).WaitForCompletion = release.Task;
+        await using var tasks = new AgentTasks((account, _) => Task.FromResult<ICodexAppServer>(account.IsDefault ? primary : secondary), _state, TimeProvider.System);
+        try
+        {
+            var a = await Call(tasks, AgentTools.Send, new { chat, app = first, message = "Check", when = "now", dispatch });
+            Assert.False(a.Error, a.Text);
+            var b = await Call(tasks, AgentTools.Send, new { chat, app = second, message, when = "now", dispatch = "confirm" });
+            Assert.False(b.Error, b.Text);
+            var expected = second.Length == 0 ? "codex" : second;
+            Assert.Contains(tasks.Snapshot(), t => t.App == expected && t.ChatId == chat && t.Stage == AgentTaskStage.Draft);
+            var repeat = await Call(tasks, AgentTools.Send, new { chat, app = expected, message, when = "now", dispatch = "confirm" });
+            Assert.False(repeat.Error, repeat.Text);
+            Assert.Equal(2, tasks.Snapshot().Count);
+        }
+        finally { release.TrySetResult(); }
+    }
+
+    [Fact]
+    public async Task IdenticalSchedulesForTwoAccountsAreDistinctAndRepeatable()
+    {
+        CreateAccount("", "");
+        CreateAccount("secondary", "");
+        using var _ = CodexAccounts.UseForTest(_profile, Path.Combine(_profile, ".codex"));
+        var chat = Guid.NewGuid().ToString();
+        var primary = new FakeCodexServer(_project, chat, "Default chat");
+        var secondary = new FakeCodexServer(_project, chat, "Secondary chat");
+        await using var tasks = new AgentTasks((account, _) => Task.FromResult<ICodexAppServer>(account.IsDefault ? primary : secondary), _state, TimeProvider.System);
+        async Task<string> Save(string app)
+        {
+            var saved = await Call(tasks, ScheduleTools.Save, new { name = "Review", instructions = "Check", type = "interval", every_minutes = 60, grace_minutes = 30, late_policy = "ask", chat, app });
+            Assert.False(saved.Error, saved.Text);
+            return Json(saved.Text).Prop("schedule").Str("id");
+        }
+        var a = await Save("codex");
+        var b = await Save("codex@secondary");
+        Assert.NotEqual(a, b);
+        Assert.Equal(b, await Save("codex@secondary"));
+        Assert.Equal(2, tasks.Schedules.All.Count);
+        Assert.Equal("codex@secondary", tasks.Schedules.Find(b)!.App);
+    }
+
+    [Fact]
+    public async Task ARunKeepsItsAccountWhenTwoProfilesHaveTheSameChatId()
+    {
+        CreateAccount("", "");
+        CreateAccount("secondary", "");
+        using var _ = CodexAccounts.UseForTest(_profile, Path.Combine(_profile, ".codex"));
+        var chat = Guid.NewGuid().ToString();
+        var primary = new FakeCodexServer(_project, chat, "Default chat");
+        var secondary = new FakeCodexServer(_project, chat, "Secondary chat");
+        await using var tasks = new AgentTasks((account, _) => Task.FromResult<ICodexAppServer>(account.IsDefault ? primary : secondary), _state, TimeProvider.System);
+        var schedule = new TaskSchedule { Id = "review", Name = "Review", Project = _project, App = "codex@secondary", Chat = chat };
+        var run = new ScheduleRun("run", DateTimeOffset.UtcNow, ScheduleRunState.Starting);
+        await tasks.StartAsync(new DueRun(schedule, run, "Check"), default);
+        var task = Assert.Single(tasks.Snapshot());
+        Assert.Equal("codex@secondary", task.App);
+        Assert.Equal(chat, task.ChatId);
+    }
+
     [Fact]
     public async Task AgentTasksRoutesSessionsAndDispatchesPerCodexAccount()
     {
@@ -286,6 +389,7 @@ public sealed class CodexAccountsTests : IDisposable
     private sealed class FakeCodexServer(string project, string threadId, string title) : ICodexAppServer
     {
         public int StartedThreads;
+        public Task? WaitForCompletion;
         public event Action<string, JsonElement>? Notified;
         public event Action<string>? Disconnected { add { } remove { } }
 
@@ -322,6 +426,7 @@ public sealed class CodexAccountsTests : IDisposable
                 {
                     await Task.Delay(10);
                     Notified?.Invoke("turn/started", Json(JsonSerializer.Serialize(new { threadId = tid, turn = new { id = "turn-1" } })));
+                    if (WaitForCompletion != null) await WaitForCompletion;
                     Notified?.Invoke("item/completed", Json(JsonSerializer.Serialize(new { threadId = tid, item = new { type = "agentMessage", text = "OK" } })));
                     Notified?.Invoke("turn/completed", Json(JsonSerializer.Serialize(new { threadId = tid, turn = new { id = "turn-1", status = "completed" } })));
                 });

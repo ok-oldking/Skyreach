@@ -54,7 +54,7 @@ public sealed partial class AgentTasks
         {
             answer = due.Message.Length == 0 ? new(TaskSchedules.NoText, true)
                 : due.Message.Length > AgentTools.MessageLimit ? new(TaskSchedules.TooLong, true)
-                : await Task.Run(() => SendAsync(schedule.IsAutomatic || schedule.Chat.Length > 0 || IsOwn(schedule.Project) || schedule.Project == AgentTools.Side ? "" : schedule.App, schedule.Chat, schedule.Chat.Length > 0 ? "" : schedule.Project, due.Message,
+                : await Task.Run(() => SendAsync(schedule.IsAutomatic || schedule.Project == AgentTools.Side ? "" : schedule.App, schedule.Chat, schedule.Chat.Length > 0 ? "" : schedule.Project, due.Message,
                     schedule.Chat.Length > 0 ? AgentTools.Queue : AgentTools.Now, schedule.Name, "", "", token, new(schedule.Id, run.Id), overrides: run.Overrides), token);
         }
         // The next start says that nobody knows how far it got.
@@ -371,7 +371,7 @@ public sealed partial class AgentTasks
             next = next with { App = found!.App, Chat = found.Chat, ChatTitle = found.ChatTitle, Project = found.Project };
         }
         // The same call again, for example because the first answer came too late.
-        if (old == null && Schedules.All.FirstOrDefault(s => s.Name == next.Name && s.Instructions == text?.ReplaceLineEndings("\n") && s.SameTimes(next) && (s.Project, s.Chat) == (next.Project, next.Chat)) is { } same)
+        if (old == null && Schedules.All.FirstOrDefault(s => s.Name == next.Name && s.Instructions == text?.ReplaceLineEndings("\n") && s.SameTimes(next) && (s.App, s.Project, s.Chat) == (next.App, next.Project, next.Chat)) is { } same)
             return Answer(new { status = "already_saved", schedule = Row(same, 0) });
         if (Schedules.Save(next, text, out var saved) is { } problem) return new(problem, true);
         if (Has("enabled") && Schedules.SetPaused(saved.Id, !args.Bool("enabled")) is { } unpaused) return new("The schedule was saved, but not paused or resumed. " + unpaused, true);
@@ -392,9 +392,10 @@ public sealed partial class AgentTasks
         if (project.Equals(AgentTools.Side, StringComparison.OrdinalIgnoreCase)) return app is not ("" or Codex) ? (null, "A side chat always uses Codex. Leave app out.") : (new(Codex, "", "", AgentTools.Side), null);
         if (chat.Length > 0)
         {
-            if (await OtherChatAsync(chat, token) is { } other)
+            if (app == TaskSchedule.Automatic) app = "";
+            if (await OtherChatAsync(chat, token, app) is { } other)
                 return other.Chat.CannotContinue is { } closed ? (null, closed) : (new(other.Agent.App, chat, other.Chat.Title, other.Chat.Folder), null);
-            return await ThreadAsync(chat, token) is var (codexApp, thread) ? (new(codexApp, chat, CodexThreads.Title(thread), Clean(thread.Str("cwd"))), null) : (null, UnknownChat.Text);
+            return await ThreadAsync(chat, token, app) is var (codexApp, thread) ? (new(codexApp, chat, CodexThreads.Title(thread), Clean(thread.Str("cwd"))), null) : (null, UnknownChat.Text);
         }
         var folder = Clean(project);
         if (folder.Length == 0) return (null, "app only applies to a project. Give the project too.");

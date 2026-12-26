@@ -30,12 +30,12 @@ public sealed partial class AgentTasks
     /// Nobody knew whether an earlier message arrived. Look into its chat before anything is sent for the same work, because it may be done or still going on.
     /// Returns why nothing may be sent now, or null.
     /// </summary>
-    private async Task<ToolResult?> ReconcileAsync(string continues, string chat, string folder, string message, CancellationToken token)
+    private async Task<ToolResult?> ReconcileAsync(string continues, string app, string chat, string folder, string message, CancellationToken token)
     {
         AgentTask? task;
         lock (_gate)
             task = Newest(continues) is { Ended: not null, Delivery: Delivery.Unconfirmed } last ? last : _tasks.LastOrDefault(t => t is { Ended: not null, Delivery: Delivery.Unconfirmed, Followed: false }
-                && Asks(t, message) && (chat.Length > 0 ? t.Chat == chat : t.Folder.Equals(folder, StringComparison.OrdinalIgnoreCase)));
+                && Asks(t, message) && (chat.Length > 0 ? t.App == app && t.Chat == chat : t.Folder.Equals(folder, StringComparison.OrdinalIgnoreCase)));
         if (task == null) return null;
         var (known, turn) = await FindAsync(task, token);
         Log.Info($"Task {task.Id} was not certain to have arrived: known={known} arrived={turn != null} running={turn?.Running}");

@@ -596,7 +596,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
     private object Row(OtherChat chat)
     {
         List<string> tasks;
-        lock (_gate) tasks = _tasks.Where(t => t.Ended == null && t.Chat == chat.Id).Select(t => t.Id).ToList();
+        lock (_gate) tasks = _tasks.Where(t => t.Ended == null && t.App == chat.App && t.Chat == chat.Id).Select(t => t.Id).ToList();
         return new { id = chat.Id, app = chat.App, title = chat.Title, project = chat.Folder, active = Ago(chat.Active), running_tasks = tasks.Count > 0 ? tasks : null, read_only = chat.CannotContinue != null ? true : (bool?)null };
     }
 
@@ -677,10 +677,10 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         return Answer(new { projects, latest_chats = threads.Take(ShownChats).Select(Row) });
     }
 
-    private async Task<(string App, JsonElement Thread)?> ThreadAsync(string id, CancellationToken token)
+    private async Task<(string App, JsonElement Thread)?> ThreadAsync(string id, CancellationToken token, string app = "")
     {
         if (!Guid.TryParse(id, out _)) return null;
-        foreach (var account in CodexAccounts.All)
+        foreach (var account in CodexAccounts.All.Where(a => app.Length == 0 || a.App == app))
         {
             try
             {
@@ -694,9 +694,9 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         return null;
     }
 
-    private async Task<(IOtherAgent Agent, OtherChat Chat)?> OtherChatAsync(string id, CancellationToken token)
+    private async Task<(IOtherAgent Agent, OtherChat Chat)?> OtherChatAsync(string id, CancellationToken token, string app = "")
     {
-        foreach (var other in _others)
+        foreach (var other in _others.Where(o => app.Length == 0 || o.App == app))
             if ((await other.ChatsAsync(token)).FirstOrDefault(c => c.Id == id) is { } chat && !IsOwn(chat.Folder)) return (other, chat);
         return null;
     }
@@ -1016,7 +1016,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
     {
         lock (_gate)
         {
-            var tasks = _tasks.Where(t => t.Ended == null && t.Chat == chat).ToList();
+            var tasks = _tasks.Where(t => t.Ended == null && t.App == app && t.Chat == chat).ToList();
             var task = tasks.FirstOrDefault(t => t.Works && !t.Followed) ?? tasks.FirstOrDefault(t => t.Works);
             var canSteer = task?.CanSteer ?? other?.CanSteer(chat) == true;
             var canStop = task?.CanStop == true;
@@ -1058,14 +1058,14 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
     }
 
     /// <summary>Call it inside the lock.</summary>
-    private ToolResult? Refused(string chat, string folder, string message)
+    private ToolResult? Refused(string app, string chat, string folder, string message)
     {
         var running = _tasks.Where(t => t is { Ended: null, Followed: false }).ToList();
-        if (running.FirstOrDefault(t => Asks(t, message) && (chat.Length > 0 ? t.Chat == chat : t.Folder.Equals(folder, StringComparison.OrdinalIgnoreCase))) is { } same)
+        if (running.FirstOrDefault(t => Asks(t, message) && (chat.Length > 0 ? t.App == app && t.Chat == chat : t.Folder.Equals(folder, StringComparison.OrdinalIgnoreCase))) is { } same)
             return new(same.IsDraft
                 ? $"A draft for this task already exists. Its id is {same.Id}. Use steer_task to update or send it, or stop_task to cancel it."
                 : $"This task was already sent. Its id is {same.Id}. Its delivery is {Name(same.Delivery)}.");
-        if (chat.Length > 0 && _tasks.FirstOrDefault(t => t.Ended == null && t.Chat == chat && t.Added.Any(a => a.Text == message && a.State != Delivery.NotSent)) is { } has)
+        if (chat.Length > 0 && _tasks.FirstOrDefault(t => t.Ended == null && t.App == app && t.Chat == chat && t.Added.Any(a => a.Text == message && a.State != Delivery.NotSent)) is { } has)
             return new($"This message was already added to task {has.Id}. It was not sent again. task_status shows how far it got.");
         return running.Count >= MostRunning ? new($"{MostRunning} tasks are running. Wait for one to finish or stop one.", true) : null;
     }
@@ -1131,17 +1131,32 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         lock (_gate)
         {
             chat = ChatNow(continues, chat);
-            if ((Refused(chat, folder, message) ?? CannotContinue(continues, chat, folder, out _) ?? CannotShare(sameWork, chat, folder)) is { } refused) return refused;
+            if ((CannotContinue(continues, chat, folder, out var earlier) ?? CannotShare(sameWork, chat, folder)) is { } refused) return refused;
+            if (chat.Length > 0 && earlier != null)
+            {
+                if (app.Length > 0 && app != earlier.App) return UnknownChat;
+                app = earlier.App;
+            }
             // A next step needs the files that the one before it leaves.
             if (sameWork.Length == 0 && chat.Length == 0 && _tasks.FirstOrDefault(t => t.Id == after) is { } before && before.Folder.Equals(folder, StringComparison.OrdinalIgnoreCase)) sameWork = after;
         }
-        if (await ReconcileAsync(continues, chat, folder, message, token) is { } there) return there;
+        // Two profiles can contain the same chat id. Resolve its owner before checking for duplicates.
+        var found = chat.Length > 0 ? await OtherChatAsync(chat, token, app) : null;
+        JsonElement thread = default;
+        if (chat.Length > 0)
+        {
+            if (found is { } match) app = match.Agent.App;
+            else if (await ThreadAsync(chat, token, app) is { } target) (app, thread) = target;
+            else return UnknownChat;
+        }
+        lock (_gate)
+            if (Refused(app, chat, folder, message) is { } duplicate) return duplicate;
+        if (await ReconcileAsync(continues, app, chat, folder, message, token) is { } there) return there;
 
         var id = Guid.NewGuid().ToString("N")[..8];
         var clientId = Guid.NewGuid().ToString();
         AgentTask task;
         var busy = false;
-        var found = chat.Length > 0 ? await OtherChatAsync(chat, token) : null;
         if (found != null && !Directory.Exists(found.Value.Chat.Folder)) return new("The folder of this chat no longer exists.", true);
         if (found?.Chat.CannotContinue is { } closed) return new(closed, true);
         var other = found?.Agent;
@@ -1171,7 +1186,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         }
         else if (chat.Length > 0)
         {
-            if (await ThreadAsync(chat, token) is not var (codexApp, thread)) return UnknownChat;
+            var codexApp = app;
             busy = (await TurnsAsync(codexApp, chat, 1, token)).FirstOrDefault() is { ValueKind: JsonValueKind.Object } last && Running(chat, last);
             task = new AgentTask(codexApp, id, chat, clientId, UtcNow)
             {
@@ -1191,11 +1206,11 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         {
             if (_closing) return new("Skyreach is closing.", true);
             // Another call may have sent something since the first look.
-            if ((Refused(chat, task.Folder, message) ?? CannotContinue(continues, chat, task.Folder, out task.Earlier)) is { } refused) return refused;
+            if ((Refused(task.App, chat, task.Folder, message) ?? CannotContinue(continues, chat, task.Folder, out task.Earlier)) is { } refused) return refused;
             task.Overrides = Merge(task.Earlier?.Overrides ?? new(), overrides ?? new());
-            if (chat.Length > 0 && after.Length == 0 && _tasks.Any(t => t.Chat == chat && t is { Pc: true, Ended: null, IsDraft: false, After: null, ResumeAt: null }))
+            if (chat.Length > 0 && after.Length == 0 && _tasks.Any(t => t.App == task.App && t.Chat == chat && t is { Pc: true, Ended: null, IsDraft: false, After: null, ResumeAt: null }))
                 return new("A desktop verification task owns this chat. Wait for it to finish before sending another task.", true);
-            busy |= chat.Length > 0 && _tasks.Any(t => t is { Ended: null, Followed: false, After: null, IsDraft: false } && t.Chat == chat);
+            busy |= chat.Length > 0 && _tasks.Any(t => t is { Ended: null, Followed: false, After: null, IsDraft: false } && t.App == task.App && t.Chat == chat);
             if (busy && pc && !now) return new("Desktop verification requires a free project chat.", true);
             if (after.Length > 0)
             {
@@ -1206,7 +1221,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             if (effectiveDispatch == AgentTools.DispatchBuffered) SetCountdown(task);
             if (!busy || !now) Add(task);
             // The change now goes this way, so it is no longer missing.
-            if (chat.Length > 0 && (!busy || !now) && !isDraft) foreach (var waiting in _tasks.Where(t => t.Chat == chat)) waiting.Added.RemoveAll(a => a.State == Delivery.NotSent);
+            if (chat.Length > 0 && (!busy || !now) && !isDraft) foreach (var waiting in _tasks.Where(t => t.App == task.App && t.Chat == chat)) waiting.Added.RemoveAll(a => a.State == Delivery.NotSent);
         }
         if (busy && now)
         {
