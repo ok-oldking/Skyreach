@@ -62,6 +62,29 @@ public sealed partial class AgentTasksTests
     }
 
     [Fact]
+    public async Task AutomaticScheduleChecksFiveHourAllowanceOnEachRun()
+    {
+        var codex = new Codex(_wow);
+        await using var tasks = Scheduled(codex);
+        double left = 6;
+        tasks.UsageLimits = new UsageLimits(new Dictionary<string, Func<CancellationToken, Task<IReadOnlyList<UsageLimit>>>>
+        {
+            ["codex"] = _ => Task.FromResult<IReadOnlyList<UsageLimit>>([new("", 300, left, null), new("", 10080, 99, null)])
+        }) { Now = () => _clock.Now.UtcDateTime };
+        var id = await SaveAsync(tasks, Sample(project: _wow));
+        Assert.True(tasks.Schedules.Find(id)!.IsAutomatic);
+        Tick(tasks, TimeSpan.FromMinutes(60));
+        await Until(() => tasks.Schedules.Find(id)!.Runs.Any(r => r.State == ScheduleRunState.Failed));
+        Assert.Contains("6%", tasks.Schedules.Find(id)!.Runs.Last().Problem);
+        left = 65;
+        Tick(tasks, TimeSpan.FromMinutes(60));
+        await ReportOrDeliveredAsync(codex);
+        Assert.Contains("Review it", codex.Sent);
+        Assert.True(tasks.Schedules.Find(id)!.IsAutomatic);
+        Assert.Contains(tasks.Snapshot(), t => t.App == "codex" && t.Selection.Contains("65%"));
+    }
+
+    [Fact]
     public async Task AScheduledRunIsATaskLikeAnyOther()
     {
         var codex = new Codex(_wow);

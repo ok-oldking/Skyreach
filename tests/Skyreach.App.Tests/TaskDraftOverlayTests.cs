@@ -35,6 +35,10 @@ public partial class CompanionOverlayTests
             window.Show();
             await Drawn();
 
+            Assert.True(settingsVm.PreferQuota);
+            settingsVm.PreferQuota = false;
+            Assert.False(host.Agents.PreferQuota);
+            Assert.False(host.Settings.PreferQuota);
             var box = window.FindControl<ComboBox>("TaskConfirmationBox");
             Assert.NotNull(box);
             Assert.Equal("smart", settingsVm.TaskConfirmation?.Value);
@@ -111,14 +115,17 @@ public partial class CompanionOverlayTests
                     Project = "skyreach",
                     CanSend = true,
                     NeverSent = true,
+                    Selection = "Most remaining quota (82%)",
                     DispatchAt = now.AddSeconds(15),
                     Notes = "- Add draft card tests"
                 };
                 var ended = Task_("done1", AgentTaskStage.Completed, "旧任务", ended: true);
 
-                // Small view MUST show draft & pending countdown cards automatically!
+                // Drafts and countdowns appear in the small view while hovered.
                 vm.IsExpanded = false;
                 vm.ShowTaskList([draft, pending, ended], now);
+                Assert.False(vm.ShowTasks);
+                vm.OverSmallView = true;
                 Assert.True(vm.ShowTasks);
                 Assert.True(vm.TaskNeedsUser);
                 Assert.True(vm.HasPendingDispatch);
@@ -151,7 +158,9 @@ public partial class CompanionOverlayTests
                 Assert.Equal(("p1", "Sending in 15s", "Send now", "Cancel", true, true),
                     (pendingItem.Id, pendingItem.Stage, pendingItem.SendLabel, pendingItem.StopLabel, pendingItem.CanSend, pendingItem.CanStop));
                 var pendingButtons = cards[1].GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible && b.Classes.Contains("chip")).Select(b => b.Content?.ToString() ?? "").ToArray();
-                Assert.Equal(["Send now", "Cancel"], pendingButtons);
+                Assert.Equal(["Codex", "Claude Code", "Antigravity", "Send now", "Cancel"], pendingButtons);
+                Assert.Contains("Proposed agent: Codex", pendingItem.Notes);
+                Assert.Contains("Most remaining quota (82%)", pendingItem.Notes);
 
                 // Live countdown updates smoothly as time passes
                 vm.ShowTaskList([draft, pending, ended], now.AddSeconds(6));
@@ -231,14 +240,18 @@ public partial class CompanionOverlayTests
                 var other = new UiFakeOther(project);
                 await using var agents = new AgentTasks(_ => Task.FromResult<ICodexAppServer>(new UiDummyCodex()), state, other)
                 {
-                    ConfirmationMode = TaskConfirmation.Smart
+                    ConfirmationMode = TaskConfirmation.Smart,
+                    UsageLimits = new UsageLimits(new Dictionary<string, Func<CancellationToken, Task<IReadOnlyList<UsageLimit>>>>
+                    {
+                        ["codex"] = _ => Task.FromResult<IReadOnlyList<UsageLimit>>([new("", 300, 87, null)]),
+                        ["claude"] = _ => Task.FromResult<IReadOnlyList<UsageLimit>>([new("", 300, 32, null)])
+                    })
                 };
                 host.Agents = agents;
 
                 var created = await agents.CallAsync(AgentTools.Send, JsonSerializer.SerializeToElement(new
                 {
                     project,
-                    app = "claude",
                     message = "Fix dark theme contrast",
                     when = "now",
                     summary = "修复暗色主题对比度",
@@ -252,6 +265,13 @@ public partial class CompanionOverlayTests
                 var card = Assert.Single(vm.ActiveTasks);
                 Assert.True(card.IsDraft && card.CanSend);
                 Assert.Equal(0, other.Starts);
+
+                Assert.Contains("Proposed agent: Codex", card.Notes);
+                Assert.True(card.CanChooseAgent);
+                card.PickAgentCommand.Execute("claude");
+                vm.RefreshTasks();
+                Assert.Contains("Proposed agent: Claude Code", card.Notes);
+                Assert.DoesNotContain("87%", card.Notes);
 
                 // Click Send on the card -> launches directly in C#, ZERO main-chat LLM messages!
                 await vm.SendDraftCommand.ExecuteAsync(card);

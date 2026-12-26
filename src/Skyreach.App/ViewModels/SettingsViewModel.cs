@@ -97,6 +97,14 @@ public sealed partial class SettingsViewModel : ObservableObject
         [new("ask", T("Ask every time")), new("hide", T("Hide to tray")), new("quit", T("Quit Skyreach"))];
     public IReadOnlyList<Choice> PetIdleModes { get; } =
         [new("always", T("Always animate")), new("timed", T("Animate for a while, then rest")), new("never", T("Stay still"))];
+    [ObservableProperty] private bool _preferQuota;
+    partial void OnPreferQuotaChanged(bool value)
+    {
+        if (_loading) return;
+        Save(s => s.PreferQuota = value);
+        _host.RefreshChatSettings();
+    }
+
     [ObservableProperty] private IReadOnlyList<Choice> _taskConfirmations = [];
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(TaskConfirmationHelp), nameof(HasTaskCountdown))] private Choice? _taskConfirmation;
     /// <summary>Only the smart choice sends anything after a countdown.</summary>
@@ -463,6 +471,7 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     private void LoadTaskConfirmations()
     {
+        PreferQuota = S.PreferQuota;
         TaskConfirmations =
         [
             new(Core.Chat.TaskConfirmation.Smart, T("Smart · Confirm larger tasks (default)")),

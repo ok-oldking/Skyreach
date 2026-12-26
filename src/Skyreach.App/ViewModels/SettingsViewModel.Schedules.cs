@@ -44,6 +44,7 @@ public sealed partial class ScheduleEditor : ObservableObject
     internal ScheduleEditor(TaskSchedule schedule)
     {
         Schedule = schedule;
+        _agent = Agents.FirstOrDefault(a => a.Value == schedule.App) ?? Agents[0];
         (_name, _instructions, _time) = (schedule.Name, schedule.Instructions, schedule.Time.ToString("HH:mm", CultureInfo.InvariantCulture));
         _kind = Kinds.First(k => k.Value == schedule.Kind.ToString());
         _leftOpen = LeftOpens.First(k => k.Value == schedule.LeftOpen.ToString());
@@ -54,6 +55,10 @@ public sealed partial class ScheduleEditor : ObservableObject
     }
 
     internal TaskSchedule Schedule { get; }
+    public bool CanChooseAgent => !Schedule.IsMain && Schedule.Project != "side" && Schedule.Chat.Length == 0;
+    public IReadOnlyList<Choice> Agents { get; } =
+        [new(TaskSchedule.Automatic, T("Automatic")), new("codex", "Codex"), new("claude", "Claude Code"), new("antigravity", "Antigravity")];
+    [ObservableProperty] private Choice _agent;
     public IReadOnlyList<Choice> Kinds { get; } =
         [new("Daily", T("Every day")), new("Weekly", T("On some days of the week")), new("Interval", T("Again and again")), new("AfterStart", T("Once a day after Skyreach starts"))];
     public IReadOnlyList<Choice> LeftOpens { get; } =
@@ -94,6 +99,7 @@ public sealed partial class ScheduleEditor : ObservableObject
         if (Error.Length > 0) return null;
         return Schedule with
         {
+            App = CanChooseAgent ? Agent.Value : Schedule.App,
             Name = Name.Trim(), Kind = Enum.Parse<ScheduleKind>(Kind.Value), Time = HasTime ? time : Schedule.Time, Days = IsWeekly ? days : Schedule.Days, EveryMinutes = IsInterval ? (int)(Every ?? 60) : Schedule.EveryMinutes,
             LeftOpen = Enum.Parse<LeftOpen>(LeftOpen.Value), GraceMinutes = (int)(Grace ?? 60), Late = Enum.Parse<LatePolicy>(Late.Value), CatchUpMinutes = (int)(CatchUp ?? 0) * 60
         };
@@ -139,7 +145,7 @@ public sealed partial class SettingsViewModel
         var schedules = Source;
         (item.Name, item.Timing, item.IsPaused) = (schedule.Name, Timing(schedule), schedule.Paused);
         item.Target = schedule.IsMain ? T("In Skyreach’s own chat") : schedule.Project == "side" ? T("In a side chat")
-            : string.Join(" · ", new[] { schedule.App switch { "claude" => "Claude Code", "antigravity" => "Antigravity", _ => "Codex" }, Path.GetFileName(schedule.Project), schedule.ChatTitle }.Where(t => t.Length > 0));
+            : string.Join(" · ", new[] { schedule.App switch { TaskSchedule.Automatic => T("Automatic"), "claude" => "Claude Code", "antigravity" => "Antigravity", _ => "Codex" }, Path.GetFileName(schedule.Project), schedule.ChatTitle }.Where(t => t.Length > 0));
         var active = schedule.Active;
         item.Next = schedule.Paused ? T("Paused") : active?.State == ScheduleRunState.Queued ? T("Starts in a moment") : active != null ? T("Running now")
             : schedules.Next(schedule) is { } next ? T("Next: {0}", OverlayViewModel.When(next, now)) : T("Next: on another day");

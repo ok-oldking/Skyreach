@@ -5,6 +5,7 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Avalonia.Headless;
 using Avalonia.Input;
+using Avalonia.Media;
 using Skyreach.App.Controls;
 using Skyreach.App.ViewModels;
 using Skyreach.App.Views;
@@ -399,6 +400,77 @@ public partial class CompanionOverlayTests
         }
     });
 
+    [Theory]
+    [InlineData("late")] // The popup touches the ring, and the ring hears last that the mouse has left it.
+    [InlineData("slow")] // The mouse needs longer than the popup lingers.
+    public Task ThePopupOfTheHeaderStaysWhileTheMouseMovesIntoIt(string way) => Run(async (host, vm, _) =>
+    {
+        AddTheme();
+        host.Limits = new(new[] { "codex", "claude", "antigravity" }.ToDictionary(a => a, _ => (Func<CancellationToken, Task<IReadOnlyList<UsageLimit>>>)(_ => Task.FromResult<IReadOnlyList<UsageLimit>>([]))));
+        PixelPoint mouse = default;
+        var window = new OverlayWindow(host, vm) { KeepPosition = true, CursorSource = () => (mouse.X, mouse.Y) };
+        try
+        {
+            window.Show();
+            vm.IsExpanded = true;
+            await Drawn();
+            var header = window.FindControl<UsageRing>("ChatUsageRing")!;
+            var ring = header.GetVisualDescendants().OfType<Border>().First(b => b.Classes.Contains("usage"));
+            void Move(PixelPoint to)
+            {
+                mouse = to;
+                window.MouseMove(window.PointToClient(to));
+                Dispatcher.UIThread.RunJobs();
+            }
+            async Task Wait(int milliseconds)
+            {
+                for (var until = DateTime.UtcNow.AddMilliseconds(milliseconds); DateTime.UtcNow < until; await Task.Delay(15)) Dispatcher.UIThread.RunJobs();
+            }
+
+            Move(ring.PointToScreen(new Point(15, 15)));
+            await Until(() => header.IsOpen);
+            await Drawn();
+            var button = header.Body.GetVisualDescendants().OfType<Button>().First(b => b.IsEffectivelyVisible);
+            var target = button.PointToScreen(new Point(10, 10));
+            var (top, bottom) = (header.Body.PointToScreen(default), header.Body.PointToScreen(new Point(0, header.Body.Bounds.Height)));
+            var (from, below) = (ring.PointToScreen(new Point(15, 15)), top.Y > ring.PointToScreen(default).Y);
+            if (way == "late")
+            {
+                Move(target);
+                ring.RaiseEvent(new PointerEventArgs(InputElement.PointerExitedEvent, ring, new Pointer(Pointer.GetNextFreeId(), PointerType.Mouse, true), window, default, 0, new PointerPointProperties(), KeyModifiers.None));
+            }
+            else
+            {
+                // Beside the ring and away from the popup, then closer in small steps.
+                var edge = below ? top.Y : bottom.Y;
+                for (var i = 12; i > 0; i--)
+                {
+                    Move(new PixelPoint(from.X - 60, edge + (below ? -1 : 1) * (2 + 3 * i)));
+                    await Wait(100);
+                    Assert.True(header.IsOpen);
+                }
+                Move(target);
+            }
+            await Wait(900);
+            Assert.True(header.IsOpen);
+            target = button.PointToScreen(new Point(10, 10));
+            Move(target);
+            window.MouseDown(window.PointToClient(target), MouseButton.Left);
+            window.MouseUp(window.PointToClient(target), MouseButton.Left);
+            Assert.Equal("claude", host.Provider.App);
+            await Wait(900);
+            Assert.True(header.IsOpen);
+
+            // Neither over the ring nor the popup, and not on the way. It lingers, and closes though the mouse goes on.
+            var away = window.PointToScreen(new Point(1, window.Bounds.Height - 1));
+            Move(away);
+            Assert.True(header.IsOpen);
+            await Wait(900);
+            Assert.False(header.IsOpen);
+        }
+        finally { window.Close(); }
+    });
+
     [Fact]
     public Task AnotherAgentTakesOverFromThePopupOfTheHeader() => Run(async (host, vm, _) =>
     {
@@ -415,6 +487,17 @@ public partial class CompanionOverlayTests
             Button[] Buttons() => header.Body.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible).ToArray();
             string[] Offered() => Buttons().Select(b => ((UsageAgent)b.DataContext!).Name).ToArray();
             string[] Titles() => vm.UsageAgents.Select(a => a.Title).ToArray();
+
+            void AssertNightPalette()
+            {
+                var panel = window.FindControl<Border>("Panel")!;
+                var composer = window.FindControl<Border>("Composer")!;
+                Assert.Equal(Color.Parse("#FA0E1738"), Assert.IsAssignableFrom<ISolidColorBrush>(header.Body.Background).Color);
+                Assert.True(panel.Background is ILinearGradientBrush, $"Unexpected panel background: {panel.Background}");
+                var gradient = (ILinearGradientBrush)panel.Background!;
+                Assert.Equal([Color.Parse("#F2111C42"), Color.Parse("#F2070E26")], gradient.GradientStops.Select(s => s.Color));
+                Assert.Equal(Color.Parse("#CC070E24"), Assert.IsAssignableFrom<ISolidColorBrush>(composer.Background).Color);
+            }
 
             // The mouse opens it, and it closes some time after the mouse has left.
             window.MouseMove(ring.TranslatePoint(new Point(15, 15), window)!.Value);
@@ -453,6 +536,7 @@ public partial class CompanionOverlayTests
             Assert.True(header.IsOpen);
             Assert.Equal(["Codex", "Claude Code (main chat)", "Antigravity"], Titles());
             Assert.Equal(["Codex", "Antigravity"], Offered());
+            AssertNightPalette();
             root.MouseMove(new Point(-50, -50));
             window.MouseMove(new Point(1, 1));
             await Until(() => !header.IsOpen);
@@ -469,6 +553,7 @@ public partial class CompanionOverlayTests
             Assert.Equal("codex", host.Provider.App);
             await Until(() => Buttons().FirstOrDefault()?.IsFocused == true && Offered()[0] == "Claude Code");
             Assert.True(header.IsOpen);
+            AssertNightPalette();
             root.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
             Assert.False(header.IsOpen);
             Assert.True(ring.IsFocused);

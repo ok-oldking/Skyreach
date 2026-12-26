@@ -91,6 +91,45 @@ public partial class CompanionOverlayTests
     }));
 
     [Fact]
+    public Task TaskUpdatesOutsideCannotReopenTheList() => OnStage(async s =>
+    {
+        var vm = s.Vm;
+        vm.IsConnected = false; // Attention keeps the small view up even after a rapid exit.
+        var list = s.Window.FindControl<ScrollViewer>("ActiveTaskList")!;
+        var outside = (s.Screen.Width / 2, 5);
+        var draft = Task_("d", AgentTaskStage.Draft, canStop: true);
+        var pending = draft with { Stage = AgentTaskStage.PendingDispatch, DispatchAt = Now.AddSeconds(15) };
+        for (var i = 0; i < 4; i++)
+        {
+            vm.ShowTaskList([draft], Now);
+            var pet = s.PetAt;
+            await s.Point((pet.X + 40, pet.Y + 50));
+            Assert.True(vm.IsSmallView && list.IsEffectivelyVisible);
+            if (i % 2 == 0)
+            {
+                var row = list.PointToScreen(new Point(list.Bounds.Width / 2, list.Bounds.Height / 2));
+                await s.Point((row.X, row.Y));
+                Assert.True(vm.IsExpanded && list.IsEffectivelyVisible);
+                row = list.PointToScreen(new Point(list.Bounds.Width / 2, list.Bounds.Height / 2));
+                await s.Point((row.X, row.Y));
+                vm.ShowTaskList([pending], Now);
+                Assert.True(vm.ShowTasks);
+            }
+            // Leave and update in the same UI turn, before the next layout pass.
+            s.Cursor = outside;
+            s.Window.UpdateView();
+            foreach (var task in new[] { pending, draft, draft with { Stage = AgentTaskStage.NeedsUser } })
+            {
+                vm.ShowTaskList([task], Now);
+                Assert.False(vm.ShowTasks);
+            }
+            await s.Look();
+            Assert.True(vm.IsSmallView);
+            Assert.False(list.IsEffectivelyVisible);
+        }
+    });
+
+    [Fact]
     public Task TheListIsUpdatedInPlaceAndTheSmallViewOnlyShowsWhatNeedsTheUser() => Run(async (_, vm, _) =>
     {
         await Task.CompletedTask;
@@ -103,6 +142,8 @@ public partial class CompanionOverlayTests
         // The order changes, and the line stays the same one.
         vm.ShowTaskList([Task_("b", AgentTaskStage.NeedsUser, note: "Look at this chat in Claude Code. It may be waiting for your approval."), Task_("a", AgentTaskStage.Working)], Now);
         Assert.Same(second, vm.Tasks[0]);
+        Assert.False(vm.ShowTasks);
+        vm.OverSmallView = true;
         Assert.True(vm.ShowTasks && vm.TaskNeedsUser);
         Assert.Contains("waiting for your approval", second.Detail);
         // A quiet turn may be a long command, so it is marked but does not interrupt.

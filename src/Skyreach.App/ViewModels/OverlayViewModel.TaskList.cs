@@ -13,6 +13,9 @@ public sealed partial class TaskItem(string id) : ObservableObject
 {
     /// <summary>It changes when another task continues this one. The line stays the same.</summary>
     public string Id { get; internal set; } = id;
+    [ObservableProperty] private bool _canChooseAgent;
+    internal Action<string>? ChooseAgent;
+    [RelayCommand] private void PickAgent(string app) => ChooseAgent?.Invoke(app);
     internal string App = "", AppName = "", ChatId = "";
     [ObservableProperty] private string _summary = "";
     /// <summary>The two parts of <see cref="State"/>: how it goes, which stands out, and the rest.</summary>
@@ -97,8 +100,10 @@ public sealed partial class OverlayViewModel
     /// <summary>What the conversation has to leave free for the lists above and below it.</summary>
     internal double ListRoom => ActiveTasksRoom + (EndedTasks.Count == 0 ? 0 : EndedOpen ? Math.Min(EndedTasksHeight, EndedTasksMaxHeight) + 40 : 32);
     public bool HasTasks => Tasks.Count > 0;
-    /// <summary>The small view only tells about tasks when the user has to do something or a countdown draft is pending.</summary>
-    public bool ShowTasks => ActiveTasks.Count > 0 && (IsExpanded || TaskNeedsUser || HasPendingDispatch);
+    // Attention and the pet-to-panel grace period can keep the small view visible
+    // after an exit. Task updates alone must never open its list.
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowTasks))] private bool _overSmallView;
+    public bool ShowTasks => ActiveTasks.Count > 0 && (IsExpanded || OverSmallView && (TaskNeedsUser || HasPendingDispatch));
     public bool ShowTaskSummary => ActiveTasks.Count > 1;
     public bool ShowEndedTasks => EndedTasks.Count > 0 && IsExpanded;
     private int _taskTicks;
@@ -234,7 +239,14 @@ public sealed partial class OverlayViewModel
         if (isDraftStage && task.ChatId.Length > 0 && task.Title.Length > 0) where += $" · {Shorten(task.Title)}";
         (item.Stage, item.Place) = (state, isDraftStage ? $" · {where}" : $" · {Elapsed((task.Ended ?? now) - task.Since)} · {where}");
         item.State = item.Stage + item.Place;
-        item.Notes = isDraftStage ? task.Notes : "";
+        item.CanChooseAgent = isDraftStage && task.CanSend && task.ChatId.Length == 0 && task.Project.Length > 0;
+        item.ChooseAgent ??= app =>
+        {
+            if (!_host.Agents.ChangeDraftAgent(item.Id, app)) ShowError("This agent is unavailable or the draft has already been sent.");
+        };
+        var selection = task.Selection.Length == 0 ? "" :
+            (isDraftStage ? T("Proposed agent: {0}", task.AppName) : T("Selected agent: {0}", task.AppName)) + " · " + task.Selection;
+        item.Notes = string.Join("\n", new[] { selection, isDraftStage ? task.Notes : "" }.Where(s => s.Length > 0));
         FillStep(item, task.Stage == AgentTaskStage.Working ? task.Step : null, now);
         item.Tokens = task.Tokens is { } use ? TokensAndCost(use, task.Ended != null) : task.Ended == null || task.NeverSent || task.Here ? "" : TaskItem.NoTokens;
         var facts = task.NeverSent ? null : TaskFacts(task.Tokens, task.Here ? T(CountsHere) : task.Ended == null ? T("Nothing is counted yet.") : T("{0} did not tell how many tokens this task used.", task.AppName), task.Ended != null);

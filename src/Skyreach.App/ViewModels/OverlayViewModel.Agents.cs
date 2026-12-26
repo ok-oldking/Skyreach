@@ -62,6 +62,8 @@ public sealed partial class OverlayViewModel
     internal static string FormatTaskNotice(TaskNotice notice, DateTime now)
     {
         var label = Shorten(notice.Label);
+        if (notice.Kind == TaskNoticeKind.Dispatched)
+            return T("Sent “{0}” to {1}. {2}", label, notice.AppName, notice.Selection);
         if (notice.Kind == TaskNoticeKind.Resumed)
             return T("Resumed “{0}” in {1} after the usage limit reset.", label, notice.AppName);
         var at = notice.ResumeAt is { } resumeAt ? When(new DateTimeOffset(resumeAt, TimeSpan.Zero), now) : T("soon");

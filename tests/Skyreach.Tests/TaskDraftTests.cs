@@ -530,6 +530,110 @@ public sealed class TaskDraftTests : IDisposable
         public void Advance(TimeSpan delta) => _now += delta;
     }
 
+    private static UsageLimits Quotas(double codex, double claude, double weekly = 100) =>
+        new(new Dictionary<string, Func<CancellationToken, Task<IReadOnlyList<UsageLimit>>>>
+        {
+            ["codex"] = _ => Task.FromResult<IReadOnlyList<UsageLimit>>([new("", 300, codex, null), new("", 10080, 99, null)]),
+            ["claude"] = _ => Task.FromResult<IReadOnlyList<UsageLimit>>([new("", 300, claude, null), new("", 10080, weekly, null)])
+        });
+
+    [Theory]
+    [InlineData("confirm")]
+    [InlineData("buffered")]
+    public async Task QuotaProposalCanBeOverriddenBeforeLaunch(string dispatch)
+    {
+        var other = new FakeOther(_project);
+        await using var tasks = new AgentTasks(_ => Task.FromResult<ICodexAppServer>(new DummyCodex()), _state, other)
+            { UsageLimits = Quotas(85, 2) };
+        var result = await Call(tasks, AgentTools.Send, new { project = _project, message = "Review", dispatch });
+        Assert.False(result.Error, result.Text);
+        var draft = Assert.Single(tasks.Snapshot());
+        Assert.Equal("codex", draft.App);
+        Assert.Contains("85%", draft.Selection);
+        Assert.Equal(0, other.Starts);
+        if (dispatch == "buffered") Assert.True(tasks.ChangeDraftAgent(draft.Id, "claude"));
+        else Assert.False((await Call(tasks, AgentTools.Steer, new { id = draft.Id, app = "claude" })).Error);
+        Assert.Equal("claude", Assert.Single(tasks.Snapshot()).App);
+        Assert.True(await tasks.SendDraftAsync(draft.Id));
+        await UntilAsync(() => other.Starts == 1);
+        Assert.False(tasks.ChangeDraftAgent(draft.Id, "codex"));
+    }
+
+    [Fact]
+    public async Task FiveHourBudgetRejectsHighestScoreBeforeRankingAndFallback()
+    {
+        var other = new FakeOther(_project);
+        await using var tasks = new AgentTasks(_ => Task.FromResult<ICodexAppServer>(new DummyCodex()), _state, other)
+            { UsageLimits = Quotas(12, 60, 9) };
+        var result = await Call(tasks, AgentTools.Send, new { project = _project, message = "Large review", dispatch = "confirm" });
+        Assert.False(result.Error, result.Text);
+        var draft = Assert.Single(tasks.Snapshot());
+        Assert.Equal("claude", draft.App);
+        Assert.Contains("12%", draft.Selection);
+        Assert.Contains("15%", draft.Selection);
+        tasks.UsageLimits = Quotas(12, 0);
+        var rejected = await Call(tasks, AgentTools.Send, new { project = _project, message = "Another review", dispatch = "confirm" });
+        Assert.True(rejected.Error);
+        Assert.Contains("12%", rejected.Text);
+        Assert.Single(tasks.Snapshot());
+        Assert.False((await Call(tasks, AgentTools.Send, new { project = _project, app = "codex", message = "Manual", dispatch = "confirm" })).Error);
+        tasks.PreferQuota = false;
+        Assert.False((await Call(tasks, AgentTools.Send, new { project = _project, message = "Legacy", dispatch = "confirm" })).Error);
+        Assert.Contains(tasks.Snapshot(), t => t.App == "claude" && t.Selection == "");
+    }
+
+    [Fact]
+    public async Task ImmediateAutomaticSendReportsSelectionAndDoesNotPause()
+    {
+        var other = new FakeOther(_project);
+        await using var tasks = new AgentTasks(_ => Task.FromResult<ICodexAppServer>(new DummyCodex()), _state, other)
+            { UsageLimits = Quotas(12, 70, 10) };
+        var result = await Call(tasks, AgentTools.Send, new { project = _project, message = "Review", workload = "large", dispatch = "immediate" });
+        Assert.False(result.Error, result.Text);
+        Assert.Contains("Claude Code", result.Text);
+        Assert.Contains("10%", result.Text);
+        Assert.Contains("selection_reason", result.Text);
+        Assert.Equal(1, other.Starts);
+    }
+
+    [Fact]
+    public async Task MissingQuotaFallbackCannotPickRejectedRecentAgent()
+    {
+        var other = new FakeOther(_project);
+        await using var tasks = new AgentTasks(_ => Task.FromResult<ICodexAppServer>(new DummyCodex()), _state, other)
+        {
+            UsageLimits = new UsageLimits(new Dictionary<string, Func<CancellationToken, Task<IReadOnlyList<UsageLimit>>>>
+            {
+                ["codex"] = _ => Task.FromResult<IReadOnlyList<UsageLimit>>([]),
+                ["claude"] = _ => Task.FromResult<IReadOnlyList<UsageLimit>>([new("", 300, 5, null)])
+            })
+        };
+        var result = await Call(tasks, AgentTools.Send, new { project = _project, message = "Review", dispatch = "confirm" });
+        Assert.False(result.Error, result.Text);
+        Assert.Contains("Fallback", result.Text);
+        Assert.Equal("codex", Assert.Single(tasks.Snapshot()).App);
+    }
+
+    [Fact]
+    public void PriorScheduleDurationRaisesDemand()
+    {
+        var start = DateTimeOffset.UtcNow;
+        var review = new TaskSchedule { Runs = [new ScheduleRun("run", start, ScheduleRunState.Completed)
+            { Started = start, Ended = start.AddMinutes(45) }] };
+        Assert.Equal(30, AgentTasks.FiveHourDemand("Review", "", review));
+        Assert.Equal(3, AgentTasks.FiveHourDemand("Lookup", "small", null));
+    }
+
+    [Fact]
+    public void GroupWindowsAndStaleReadings()
+    {
+        var now = DateTime.UtcNow;
+        var read = new AgentLimits("claude", [new("", 300, 70, null), new("Sonnet", 10080, 42, null), new("Opus", 10080, 0, null)], now);
+        Assert.Equal(42d, AgentTasks.Remaining(read, "claude-sonnet-4", now).Left);
+        Assert.Null(AgentTasks.Remaining(read, "sonnet", now.AddMinutes(6)).Left);
+        Assert.Null(AgentTasks.Remaining(read with { Problem = UsageLimits.Failed }, "sonnet", now).Left);
+    }
+
     private sealed class FakeOther(string project) : IOtherAgent
     {
         public string App => "claude";

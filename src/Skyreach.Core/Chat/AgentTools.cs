@@ -97,7 +97,8 @@ public static class AgentTools
                 chat = new { type = "string", description = Chat },
                 project = new { type = "string", description = "Start a new chat in this project. " + Folder +
                     $" Or \"{Side}\" for a side chat of your own that looks something up while the user goes on talking with you." },
-                app = new { type = "string", description = "For a new chat: " + App + " Leave it out for the app the project used last." },
+                workload = new { type = "string", @enum = new[] { "small", "medium", "large" }, description = "Estimate new project task effort regardless of confirmation mode. Small for quick lookups, medium for focused fixes, large for multi-step reviews, features or refactors." },
+                app = new { type = "string", description = "For a new chat: " + App + " Only supply app when the user explicitly chose it. Otherwise omit it for automatic selection." },
                 message = new { type = "string", minLength = 1, maxLength = MessageLimit, description = "The complete prompt for the other agent." },
                 summary = new { type = "string", minLength = 1, maxLength = TaskSummaryLimit, description = TaskSummary },
                 when = new { type = "string", @enum = new[] { Now, Queue }, description = "\"now\": start at once. Always for a new chat. In a busy chat it sends nothing. " +
@@ -115,6 +116,7 @@ public static class AgentTools
                 "For a running task, message is required and contains only what changes. For a draft, message replaces the prompt if provided, summary/notes update the card, and dispatch=\"immediate\" launches it now.", new
             {
                 id = new { type = "string", description = "The task's id, from send_task or task_status." },
+                app = new { type = "string", description = "Only for a new project draft when the user explicitly changes agent: codex, claude or antigravity." },
                 message = new { type = "string", minLength = 1, maxLength = MessageLimit, description = "For a running task: what changes (do not repeat the task). For a draft: optional updated complete prompt." },
                 summary = new { type = "string", minLength = 1, maxLength = TaskSummaryLimit, description = TaskSummary },
                 notes = new { type = "string", maxLength = NotesLimit, description = "For a draft: optional updated concise user-language bullet points shown on the draft card." },
@@ -139,13 +141,13 @@ public static class AgentTools
             """,
         TaskConfirmation.Always => """
             Confirmation policy (Always confirm):
-            Every non-side project task (except chained after follow-ups and continues) must pause in a confirmation draft before launching. Call send_task with dispatch "confirm" and concise user-language bullet points in notes (3–5 bullets covering target app/project, scope, and boundaries). Summarize those points briefly and ask at most 1–2 focused clarifying questions if needed. The user can click Send on the draft card directly (launching with zero extra chat turn), reply to refine it (update in place with steer_task), confirm verbally (dispatch with steer_task and dispatch "immediate"), or cancel it (stop_task). Side chats, after follow-ups and continues still launch immediately.
+            Every non-side project task (except chained after follow-ups and continues) must pause in a confirmation draft before launching. Call send_task with dispatch "confirm" and concise user-language bullet points in notes (3–5 bullets covering target project, scope, and boundaries). Summarize those points briefly and ask at most 1–2 focused clarifying questions if needed. The user can click Send on the draft card directly (launching with zero extra chat turn), reply to refine it (update in place with steer_task), confirm verbally (dispatch with steer_task and dispatch "immediate"), or cancel it (stop_task). Side chats, after follow-ups and continues still launch immediately.
             """,
         _ => """
             Confirmation policy (Smart · Confirm larger tasks):
             Choose the dispatch mode on send_task by task size and clarity:
             - Immediate (dispatch "immediate"): side chats, simple single-point fixes or read-only lookups, chained after follow-ups, continues, or whenever the user explicitly asks to send immediately.
-            - Confirm first (dispatch "confirm"): larger tasks, new features, architectural or UX changes, multi-part requests, or tasks with key ambiguities. Put 3–5 concise user-language bullets in notes (target app/project, scope, boundaries), summarize briefly, and ask at most 1–2 focused clarifying questions before launching. The user can click Send on the draft card directly, reply to refine it, or cancel it.
+            - Confirm first (dispatch "confirm"): larger tasks, new features, architectural or UX changes, multi-part requests, or tasks with key ambiguities. Put 3–5 concise user-language bullets in notes (target project, scope, boundaries), summarize briefly, and ask at most 1–2 focused clarifying questions before launching. The user can click Send on the draft card directly, reply to refine it, or cancel it.
             - {COUNTDOWN}-second buffer (dispatch "buffered"): clear medium-sized non-trivial tasks with no open design questions, giving voice users {COUNTDOWN} seconds to add an afterthought before the sub-agent spawns. The countdown starts when your reply has ended and was read aloud. It pauses while the user speaks and until you have handled what they said, so do not hurry them. Include brief notes when helpful.
             When the user adds a refinement or afterthought while a draft is awaiting confirmation or counting down, update it in place with steer_task (which resets the countdown on buffered drafts without spawning or interrupting a sub-agent). When the user says to go ahead and send a draft, call steer_task with its id and dispatch "immediate". Use stop_task to cancel a draft.
             """
@@ -159,6 +161,12 @@ public static class AgentTools
         recognition. Call find_chats and compare names, folders, summaries, chat titles and recent activity. If that does not
         settle it, look into the few likely projects that have no summary or an outdated one with read_project. If one target clearly fits, do not ask which project or chat to target (still follow the confirmation
         policy below before launching). If several still fit, or none does, name the candidates and ask.
+        For new project tasks and schedules omit app unless the user explicitly chose an agent. Never infer it from history,
+        your own provider, project defaults or preferences guessed from the task. Keep agent guesses out of notes and summaries.
+        Include workload on new project sends based on the scope, even for immediate dispatch.
+        Tell the user the returned app and selection_reason when present. For drafts and countdowns describe it as proposed,
+        say they can change it, and use steer_task with app for their override. Never repeat a proposal as an explicit choice
+        when confirming. For immediate sends report actual delivery without adding a confirmation step.
         {CONFIRMATION_POLICY}
         A project marked inactive has had no work for weeks and may be obsolete. Prefer an active one. Before you send a task to
         an inactive one, ask, unless the user clearly meant exactly that project.
