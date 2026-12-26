@@ -177,6 +177,9 @@ A sentence starts with the estimate and changes to the measured times once all o
 and does not depend on audio.cpp. Choose **A copied voice with GSV-TTS-Lite** and press **Download** (3.9 GiB; installing needs 14 GB of free disk space for a moment). Skyreach then puts together a private Python 3.12,
 PyTorch 2.11 for CUDA 12.8, GSV-TTS-Lite 0.4.8 and its model in `%APPDATA%\Skyreach\gsv-tts-lite`. Your own Python, pip, PATH and registry stay as they are. **Delete** removes all of it.
 Choose a **voice sample** of 3 to 10 seconds and enter word for word what is said in it. The engine has no voice of its own and cannot read without both.
+**GPT weights** (.ckpt) and **SoVITS weights** (.pth) are optional: the two files of a voice trained with GPT-SoVITS v2, v2Pro or v2ProPlus. They are used once both are chosen, without a restart. **Use the default model** goes back.
+
+A program that wants to change settings while Skyreach runs can write them to `config.pending.json` beside `config.json`, with the same keys. Skyreach applies them once at its next start and deletes the file.
 
 | Part | Mirrors, tried in this order for Simplified Chinese | Original, for every other language |
 |---|---|---|

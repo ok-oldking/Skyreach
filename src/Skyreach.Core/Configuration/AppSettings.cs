@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using Skyreach.Core.Diagnostics;
 
@@ -159,6 +160,9 @@ public sealed class AppSettings
     /// <summary>For GSV-TTS-Lite, apart from the ones for audio.cpp, because it needs the text and a short sample.</summary>
     public string GsvRefAudioPath { get; set; } = "";
     public string GsvPromptText { get; set; } = "";
+    /// <summary>The two files of a trained voice. "" for both is the model that comes with GSV-TTS-Lite.</summary>
+    public string GsvGptPath { get; set; } = "";
+    public string GsvSovitsPath { get; set; } = "";
     /// <summary>The graphics card by name. "" is the best one.</summary>
     public string GsvGpu { get; set; } = "";
     /// <summary>Keys of <see cref="Voice.GsvCatalog.SourcesOf"/>; empty picks by language.</summary>
@@ -192,6 +196,7 @@ public sealed class AppSettings
         MirrorCdk = (MirrorCdk ?? "").Trim();
         if (Voice.AudioCppCatalog.Voice(AudiocppModel ?? "") == null) AudiocppModel = "";
         (GsvRefAudioPath, GsvPromptText, GsvGpu) = (GsvRefAudioPath ?? "", GsvPromptText ?? "", GsvGpu ?? "");
+        (GsvGptPath, GsvSovitsPath) = (GsvGptPath ?? "", GsvSovitsPath ?? "");
         string Source(Voice.GsvPart part, string? key) => Voice.GsvCatalog.SourcesOf(part).Any(s => s.Key == key) ? key! : "";
         (GsvPythonSource, GsvPackageSource, GsvTorchSource) = (Source(Voice.GsvPart.Python, GsvPythonSource), Source(Voice.GsvPart.Packages, GsvPackageSource), Source(Voice.GsvPart.PyTorch, GsvTorchSource));
         AudiocppSpeaker ??= "";
@@ -285,7 +290,8 @@ public sealed class SettingsStore
         _path = path ?? AppPaths.ConfigFile;
         var source = File.Exists(_path) ? _path : path is null && File.Exists(AppPaths.LegacyConfigFile) ? AppPaths.LegacyConfigFile : null;
         IsFirstRun = source is null;
-        Settings = Read(source) ?? new AppSettings();
+        var pending = ReadPending() is { } changes ? Read(source, changes) : null;
+        Settings = pending ?? Read(source) ?? new AppSettings();
         Settings.Normalize();
         if (source == AppPaths.LegacyConfigFile)
         {
@@ -294,17 +300,50 @@ public sealed class SettingsStore
             Log.Info($"Imported settings from {source}");
             SaveNow();
         }
+        if (pending is not null && SaveNow()) DeletePending();
     }
 
-    private static AppSettings? Read(string? path)
+    /// <summary>
+    /// Settings for the next start, with the keys of config.json. A running Skyreach writes back everything it has in memory, so what
+    /// another program puts into config.json is lost. This file is applied once, over the saved settings, and then deleted.
+    /// </summary>
+    private string PendingFile => System.IO.Path.ChangeExtension(_path, ".pending.json");
+
+    private JsonObject? ReadPending()
     {
-        if (path is null) return null;
+        if (!File.Exists(PendingFile)) return null;
+        try { return JsonNode.Parse(File.ReadAllText(PendingFile)) as JsonObject; }
+        catch (Exception error) when (error is IOException or JsonException or UnauthorizedAccessException)
+        {
+            Log.Warning($"The settings in {PendingFile} could not be read: {error.Message}");
+            return null;
+        }
+    }
+
+    private void DeletePending()
+    {
+        try { File.Delete(PendingFile); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { Log.Warning($"{PendingFile} could not be deleted: {error.Message}"); }
+    }
+
+    private static AppSettings? Read(string? path, JsonObject? changes = null)
+    {
+        if (path is null && changes is null) return null;
         try
         {
-            using var stream = File.OpenRead(path);
-            return JsonSerializer.Deserialize<AppSettings>(stream, JsonOptions);
+            if (changes is null)
+            {
+                using var stream = File.OpenRead(path!);
+                return JsonSerializer.Deserialize<AppSettings>(stream, JsonOptions);
+            }
+            var options = new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true };
+            var all = path is null ? [] : JsonNode.Parse(File.ReadAllText(path), documentOptions: options)!.AsObject();
+            foreach (var (key, value) in changes) all[key] = value?.DeepClone();
+            var settings = all.Deserialize<AppSettings>(JsonOptions);
+            Log.Info($"Applied the settings that waited for this start: {string.Join(", ", changes.Select(c => c.Key))}");
+            return settings;
         }
-        catch (Exception error) when (error is IOException or JsonException or UnauthorizedAccessException)
+        catch (Exception error) when (error is IOException or JsonException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
         {
             Log.Warning($"Settings at {path} could not be read; using defaults: {error.Message}");
             return null;
@@ -326,7 +365,8 @@ public sealed class SettingsStore
         Changed?.Invoke();
     }
 
-    public void SaveNow()
+    /// <returns>Whether the file was written.</returns>
+    public bool SaveNow()
     {
         lock (_gate)
         {
@@ -336,10 +376,12 @@ public sealed class SettingsStore
                 var temporary = _path + ".tmp";
                 File.WriteAllText(temporary, JsonSerializer.Serialize(Settings, JsonOptions));
                 File.Move(temporary, _path, overwrite: true);
+                return true;
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
                 Log.Error("Unable to save settings", error);
+                return false;
             }
         }
     }

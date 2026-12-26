@@ -67,7 +67,7 @@ internal sealed record AppSetting(string Key, string Group, string Description)
 internal sealed class AppSettingsCatalog
 {
     public const string StartWithWindows = "start_with_windows", CodexVoice = "codex_voice", ChatAgent = "chat_agent",
-        SttModel = "stt_model", SttBackend = "stt_backend", PlayingBackend = "playing_backend", AudioCppModel = "audiocpp_model", FreeMic = "free_mic", HotkeyTalk = "hotkey_talk", HotkeyFreeMic = "hotkey_free_mic";
+        SttModel = "stt_model", SttBackend = "stt_backend", PlayingBackend = "playing_backend", AudioCppModel = "audiocpp_model", GsvGpt = "gsv_gpt_path", GsvSovits = "gsv_sovits_path", FreeMic = "free_mic", HotkeyTalk = "hotkey_talk", HotkeyFreeMic = "hotkey_free_mic";
 
     /// <summary>The properties that the chat does not get as settings, and why.</summary>
     public static readonly IReadOnlyDictionary<string, string> NotOffered = new Dictionary<string, string>
@@ -259,6 +259,9 @@ internal sealed class AppSettingsCatalog
                 }
             },
             Free("gsv_prompt_text", "What is said in gsv_ref_audio_path, word for word. GSV-TTS-Lite needs it.", nameof(AppSettings.GsvPromptText), s => s.GsvPromptText, (s, v) => s.GsvPromptText = v),
+            Free(GsvGpt, "The full path of the GPT weights (.ckpt) of a trained GPT-SoVITS voice, v2, v2Pro or v2ProPlus. Change it together with gsv_sovits_path. \"\" for both is the model that comes with GSV-TTS-Lite.",
+                nameof(AppSettings.GsvGptPath), s => s.GsvGptPath, (s, v) => s.GsvGptPath = v),
+            Free(GsvSovits, "The full path of the SoVITS weights (.pth) of the same voice.", nameof(AppSettings.GsvSovitsPath), s => s.GsvSovitsPath, (s, v) => s.GsvSovitsPath = v),
             Text("gsv_gpu", AppTools.Reading, "The graphics card for GSV-TTS-Lite.", nameof(AppSettings.GsvGpu), s => s.GsvGpu, (s, v) => s.GsvGpu = v,
                 () => host.SpeechModelFiles.GsvCards.Select(name => new SettingChoice(name)).Prepend(new("", "the best one"))) with { Timing = Timing.AfterReply, Apply = Reader },
             Source("gsv_python_source", GsvPart.Python, "Python", nameof(AppSettings.GsvPythonSource), s => s.GsvPythonSource, (s, v) => s.GsvPythonSource = v),
@@ -315,6 +318,7 @@ internal sealed class AppSettingsCatalog
             return $"The speech model {model.Label} is not installed. Use app_action {AppTools.DownloadModel} with model {model.Key} first, or choose an installed one.";
         if (changed.Contains(AudioCppModel) && AudioCppCatalog.Voice(s.AudiocppModel) is { } voice && !SpeechModels.IsInstalled(voice.Download))
             return $"The voice model {voice.Download.Label} is not installed. Use app_action {AppTools.DownloadModel} with model {voice.Key} first, or choose an installed one.";
+        if ((changed.Contains(GsvGpt) || changed.Contains(GsvSovits)) && GsvSettings.WeightsProblem(s.GsvGptPath, s.GsvSovitsPath) is { } weights) return weights;
         if (!changed.Contains(PlayingBackend)) return null;
         return s.PlayingBackend switch
         {

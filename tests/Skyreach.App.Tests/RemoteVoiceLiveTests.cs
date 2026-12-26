@@ -81,7 +81,7 @@ public partial class CompanionOverlayTests
 {
     /// <summary>
     /// Presses "Test the voice" with the real GSV-TTS-Lite and the real speakers, but with settings of its own. SKYREACH_GSV_HOME is the settings folder
-    /// where it is installed, SKYREACH_GSV_SAMPLE and SKYREACH_GSV_TEXT are the voice to copy, and SKYREACH_GSV_OUT is a folder for the times and a picture.
+    /// where it is installed, SKYREACH_GSV_SAMPLE and SKYREACH_GSV_TEXT are the voice to copy, SKYREACH_GSV_GPT and SKYREACH_GSV_SOVITS are its trained weights if it has any, and SKYREACH_GSV_OUT is a folder for the times and a picture.
     /// </summary>
     [SkippableFact]
     public async Task TheRealGsvTtsLiteIsHeardThroughTheVoiceTest()
@@ -99,6 +99,8 @@ public partial class CompanionOverlayTests
             {
                 Assert.True(GsvCatalog.Installed);
                 (settings.GsvReferenceAudio, settings.GsvReferenceText) = (Get("SAMPLE"), Get("TEXT"));
+                if (Get("GPT").Length > 0) (settings.GsvGptWeights, settings.GsvSovitsWeights) = (Get("GPT"), Get("SOVITS"));
+                Assert.Equal((Get("GPT"), Get("SOVITS")), (host.Settings.GsvGptPath, host.Settings.GsvSovitsPath));
                 if (Get("CARD").Length > 0) host.Settings.GsvGpu = Get("CARD");
                 host.Settings.Language = "zh";
                 settings.UseGsv = true;

@@ -14,9 +14,28 @@ namespace Skyreach.Core.Voice;
 /// <param name="Card">The graphics card by name. "" is the best one.</param>
 /// <param name="ReferenceAudio">Whose voice to copy. GPT-SoVITS has no voice of its own.</param>
 /// <param name="ReferenceText">What is said in it, which the engine needs.</param>
-public sealed record GsvSettings(bool Installed, string Card, string ReferenceAudio, string ReferenceText)
+/// <param name="GptWeights">A trained voice: its .ckpt file, with its .pth file in <paramref name="SovitsWeights"/>. "" for both is the model that comes with the engine.</param>
+public sealed record GsvSettings(bool Installed, string Card, string ReferenceAudio, string ReferenceText, string GptWeights = "", string SovitsWeights = "")
 {
-    public static GsvSettings Of(AppSettings s) => new(GsvCatalog.Installed, s.GsvGpu, s.GsvRefAudioPath, s.GsvPromptText);
+    public static GsvSettings Of(AppSettings s) => new(GsvCatalog.Installed, s.GsvGpu, s.GsvRefAudioPath, s.GsvPromptText, s.GsvGptPath, s.GsvSovitsPath);
+
+    /// <summary>Why these weights cannot be used together, or null. Only loading them shows whether they fit the engine.</summary>
+    public static string? WeightsProblem(string gpt, string sovits)
+    {
+        if (gpt.Length == 0 && sovits.Length == 0) return null;
+        if (gpt.Length == 0 || sovits.Length == 0) return "Choose both files of the voice, GPT (.ckpt) and SoVITS (.pth), or neither.";
+        if (!gpt.EndsWith(".ckpt", StringComparison.OrdinalIgnoreCase)) return "The GPT weights have to be a .ckpt file.";
+        if (!sovits.EndsWith(".pth", StringComparison.OrdinalIgnoreCase)) return "The SoVITS weights have to be a .pth file.";
+        if (new[] { gpt, sovits }.Any(path => !Path.IsPathFullyQualified(path) || !File.Exists(path))) return "The files of the voice are not there. Choose them again.";
+        try
+        {
+            using var file = new FileStream(sovits, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            // GPT-SoVITS marks the versions after v2 in the first two bytes. The engine has no v1, v3 and v4.
+            if (file.ReadByte() == '0' && file.ReadByte() is not ('1' or '5' or '6')) return "The SoVITS weights are of another version. GSV-TTS-Lite can use v2, v2Pro and v2ProPlus.";
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return "The files of the voice cannot be read."; }
+        return null;
+    }
 }
 
 /// <summary>Runs GSV-TTS-Lite in its private Python and plays each sentence while it is still being made.</summary>
@@ -35,8 +54,8 @@ public sealed class GsvSpeechServer : ISpeechSynthesizer, IDisposable
     private Task _reading = Task.CompletedTask;
     private string _card = "", _token = "";
     private int _port;
-    /// <summary>The sample that the server has analyzed.</summary>
-    private (string, string)? _warm;
+    /// <summary>The sample that the server has analyzed, and the weights that it has loaded.</summary>
+    private (string, string, string, string)? _warm;
 
     public GsvSettings Settings { get; private set; } = new(false, "", "", "");
     public int SampleRate { get; private set; }
@@ -52,6 +71,8 @@ public sealed class GsvSpeechServer : ISpeechSynthesizer, IDisposable
         { ReferenceAudio: "" } => (false, "Choose a voice sample of 3 to 10 seconds."),
         { ReferenceText: var text } when text.Trim().Length == 0 => (false, "Enter what is said in the voice sample."),
         { ReferenceAudio: var audio } when !File.Exists(audio) => (false, "The voice sample is not there any more. Choose another one."),
+        { GptWeights: var gpt, SovitsWeights: var sovits } when GsvSettings.WeightsProblem(gpt, sovits) is { } problem => (false, problem),
+        { GptWeights.Length: > 0 } => (true, "GPT-SoVITS, " + Path.GetFileNameWithoutExtension(Settings.SovitsWeights)),
         _ => (true, "GPT-SoVITS v2ProPlus"),
     };
 
@@ -63,13 +84,13 @@ public sealed class GsvSpeechServer : ISpeechSynthesizer, IDisposable
             var settings = Settings;
             if (Status() is { Ok: false, Message: var problem }) throw new InvalidOperationException(problem);
             if (_process is not { HasExited: false } || settings.Card != _card || _port == 0) await StartAsync(settings, ct);
-            var sample = (settings.ReferenceAudio, settings.ReferenceText);
+            var sample = (settings.ReferenceAudio, settings.ReferenceText, settings.GptWeights, settings.SovitsWeights);
             if (_warm == sample) return;
-            // The first request is slow: it analyzes the sample and loads what the language needs.
+            // The first request is slow: it loads the weights, analyzes the sample and loads what the language needs.
             var clock = Stopwatch.StartNew();
             await foreach (var _ in RequestAsync("你好。", settings, ct)) { }
             _warm = sample;
-            Log.Info($"GSV-TTS-Lite analyzed the voice sample in {clock.ElapsedMilliseconds} ms");
+            Log.Info($"GSV-TTS-Lite loaded {(settings.GptWeights.Length == 0 ? "its own weights" : $"{Path.GetFileName(settings.GptWeights)} and {Path.GetFileName(settings.SovitsWeights)}")} and analyzed the voice sample in {clock.ElapsedMilliseconds} ms");
         }
         finally { _gate.Release(); }
     }
@@ -166,7 +187,7 @@ public sealed class GsvSpeechServer : ISpeechSynthesizer, IDisposable
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
         using var request = new HttpRequestMessage(HttpMethod.Post, $"http://127.0.0.1:{_port}/speech")
         {
-            Content = new StringContent(new JsonObject { ["text"] = text, ["audio"] = Path.GetFullPath(settings.ReferenceAudio), ["audio_text"] = settings.ReferenceText.Trim() }.ToJsonString(), Encoding.UTF8, "application/json"),
+            Content = new StringContent(new JsonObject { ["text"] = text, ["audio"] = Path.GetFullPath(settings.ReferenceAudio), ["audio_text"] = settings.ReferenceText.Trim(), ["gpt"] = settings.GptWeights, ["sovits"] = settings.SovitsWeights }.ToJsonString(), Encoding.UTF8, "application/json"),
         };
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _token);
         using var response = await Wait(_http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, limit.Token));

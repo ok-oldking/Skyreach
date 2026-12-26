@@ -44,11 +44,40 @@ class Voice:
         # Without the caches for batches, because sentences come one by one.
         self.tts = TTS(models_dir=models, use_bert=True, use_flash_attn=self.flash, gpt_cache=[(1, 512), (1, 768), (1, 1024)])
         self.flash = self.tts.tts_config.use_flash_attn
-        self.tts.load_gpt_model()
-        self.tts.load_sovits_model()
+        self.weights = None
+        self.defaults = str(self.tts.default_gpt_path), str(self.tts.default_sovits_path)
         # Otherwise the first English word in a reply would take seconds. Japanese is loaded when it is needed.
         self.tts.init_language_module("zh", "en")
         self.sample = None
+
+    def load(self, gpt, sovits):
+        """The weights are loaded once, and again when others are chosen or a file has changed. "" is the model that comes with the engine."""
+        paths = gpt or self.defaults[0], sovits or self.defaults[1]
+        weights = [(path, os.stat(path).st_mtime_ns, os.stat(path).st_size) for path in paths]
+        if weights == self.weights:
+            return
+        tts = self.tts
+        before = dict(tts.gpt_models), dict(tts.sovits_models)
+        # The engine reads with the first model that it has.
+        tts.gpt_models.clear()
+        tts.sovits_models.clear()
+        path = paths[0]
+        try:
+            tts.load_gpt_model(path)
+            path = paths[1]
+            tts.load_sovits_model(path)
+        except Exception as error:
+            tts.gpt_models.clear()
+            tts.sovits_models.clear()
+            tts.gpt_models.update(before[0])
+            tts.sovits_models.update(before[1])
+            raise RuntimeError(f"{os.path.basename(path)} could not be loaded as weights of GPT-SoVITS v2, v2Pro or v2ProPlus: {type(error).__name__}: {error}") from error
+        tts.default_gpt_path, tts.default_sovits_path = paths
+        self.weights = weights
+        # What was analyzed belongs to the weights before.
+        self.sample = None
+        del before
+        self.torch.cuda.empty_cache()
 
     def use(self, audio, text):
         """The sample is analyzed once, and again when its file or its text has changed."""
@@ -63,7 +92,8 @@ class Voice:
         self.tts.cache_prompt_audio(audio, text)
         self.sample = sample
 
-    def speak(self, text, audio, sample_text):
+    def speak(self, text, audio, sample_text, gpt="", sovits=""):
+        self.load(gpt, sovits)
         self.use(audio, sample_text)
         clips = self.tts.infer_stream(audio, audio, sample_text, text, debug=False)
         try:
@@ -109,7 +139,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.fail(400, "wrong request")
             request = json.loads(self.rfile.read(size))
             try:
-                parts = self.voice.speak(request["text"], request["audio"], request["audio_text"])
+                parts = self.voice.speak(request["text"], request["audio"], request["audio_text"], request.get("gpt", ""), request.get("sovits", ""))
                 first = next(parts, b"")
             except Exception as error:
                 logging.exception("could not read")

@@ -19,12 +19,17 @@ public partial class ReadingOptions : UserControl
         BrowseReference.Click += async (_, _) => { if (await ChooseSampleAsync() is { } path) Model!.ReferenceAudio = path; };
         BrowseGsvReference.Click += async (_, _) => { if (await ChooseSampleAsync() is { } path) Model!.GsvReferenceAudio = path; };
 
-        async Task<string?> ChooseSampleAsync()
+        BrowseGsvGpt.Click += async (_, _) => { if (await ChooseAsync(T("Choose the GPT weights"), T("GPT weights"), "*.ckpt") is { } path) Model!.GsvGptWeights = path; };
+        BrowseGsvSovits.Click += async (_, _) => { if (await ChooseAsync(T("Choose the SoVITS weights"), T("SoVITS weights"), "*.pth") is { } path) Model!.GsvSovitsWeights = path; };
+
+        Task<string?> ChooseSampleAsync() => ChooseAsync(T("Choose a voice sample"), T("Audio"), "*.wav", "*.mp3", "*.flac", "*.ogg");
+
+        async Task<string?> ChooseAsync(string title, string kind, params string[] patterns)
         {
             var files = await TopLevel.GetTopLevel(this)!.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
             {
-                Title = T("Choose a voice sample"),
-                FileTypeFilter = [new FilePickerFileType(T("Audio")) { Patterns = ["*.wav", "*.mp3", "*.flac", "*.ogg"] }],
+                Title = title,
+                FileTypeFilter = [new FilePickerFileType(kind) { Patterns = patterns }],
             });
             return files.Count > 0 ? files[0].TryGetLocalPath() : null;
         }

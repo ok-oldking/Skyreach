@@ -7,7 +7,7 @@ namespace Skyreach.Tests;
 
 /// <summary>
 /// With the real GSV-TTS-Lite. SKYREACH_GSV_INSTALL=1 downloads and installs it into SKYREACH_GSV_HOME, a settings folder, or goes on with a download
-/// that stopped. SKYREACH_GSV_SAMPLE and SKYREACH_GSV_TEXT read with what is installed there.
+/// that stopped. SKYREACH_GSV_SAMPLE and SKYREACH_GSV_TEXT read with what is installed there, and SKYREACH_GSV_GPT and SKYREACH_GSV_SOVITS with trained weights.
 /// </summary>
 public sealed class GsvLiveTests(ITestOutputHelper output)
 {
@@ -59,6 +59,46 @@ public sealed class GsvLiveTests(ITestOutputHelper output)
     }
 
     [SkippableFact]
+    public Task OtherWeightsAreLoadedWithoutARestart()
+    {
+        Skip.If(Get("HOME").Length == 0 || Get("GPT").Length == 0 || Get("SOVITS").Length == 0, "Needs SKYREACH_GSV_HOME, _SAMPLE, _TEXT, _GPT and _SOVITS");
+        return In(Get("HOME"), async () =>
+        {
+            using var server = new GsvSpeechServer();
+            var custom = new GsvSettings(true, Get("CARD"), Get("SAMPLE"), Get("TEXT"), Get("GPT"), Get("SOVITS"));
+            int? process = null;
+            async Task Read(string name, GsvSettings settings)
+            {
+                server.Configure(settings);
+                var clock = Stopwatch.StartNew();
+                await server.EnsureStartedAsync(default);
+                var ready = clock.ElapsedMilliseconds;
+                var samples = new List<float>();
+                await foreach (var chunk in server.SynthesizeAsync("今天天气很好，我们一起去公园散步。", default)) samples.AddRange(chunk);
+                Assert.True(samples.Count > 1.5 * server.SampleRate && samples.Max(Math.Abs) > 0.05);
+                Assert.Equal(process ??= server.ProcessId, server.ProcessId);
+                output.WriteLine($"{name}: ready after {ready} ms, {samples.Count / (double)server.SampleRate:F1} s, card {await UsedMemory(Get("CARD"))} MiB");
+            }
+            await Read("default", custom with { GptWeights = "", SovitsWeights = "" });
+            await Read("custom", custom);
+
+            var folder = Directory.CreateTempSubdirectory("skyreach-weights-");
+            try
+            {
+                var wrong = Path.Combine(folder.FullName, "wrong.pth");
+                File.Copy(Get("GPT"), wrong);
+                server.Configure(custom with { SovitsWeights = wrong });
+                var error = await Assert.ThrowsAsync<InvalidOperationException>(() => server.EnsureStartedAsync(default));
+                Assert.Contains("wrong.pth could not be loaded", error.Message);
+                output.WriteLine(error.Message);
+            }
+            finally { folder.Delete(true); }
+            await Read("custom after an error", custom);
+            await Read("default again", custom with { GptWeights = "", SovitsWeights = "" });
+        });
+    }
+
+    [SkippableFact]
     public Task ItReadsChineseWhileTheSoundIsStillBeingMade()
     {
         Skip.If(Get("HOME").Length == 0 || Get("SAMPLE").Length == 0 || Get("TEXT").Length == 0, "Needs SKYREACH_GSV_HOME, SKYREACH_GSV_SAMPLE and SKYREACH_GSV_TEXT");
@@ -66,7 +106,7 @@ public sealed class GsvLiveTests(ITestOutputHelper output)
         {
             Skip.IfNot(GsvCatalog.Installed, "It is not installed");
             using var server = new GsvSpeechServer();
-            server.Configure(new(true, Get("CARD"), Get("SAMPLE"), Get("TEXT")));
+            server.Configure(new(true, Get("CARD"), Get("SAMPLE"), Get("TEXT"), Get("GPT"), Get("SOVITS")));
             var before = await UsedMemory(Get("CARD"));
             long peak = 0;
             using var stop = new CancellationTokenSource();
@@ -83,6 +123,7 @@ public sealed class GsvLiveTests(ITestOutputHelper output)
                 "Skyreach 现在可以用 GSV-TTS-Lite 朗读中文和 English。",
             ];
             var all = new List<float>();
+            var misheard = new List<string>();
             // A recognizer that is installed there tells whether the sound is really these words.
             var ears = SpeechModels.Get(SpeechModels.XAsr);
             var ear = Path.Combine(Get("HOME"), "models", "stt", ears.Key);
@@ -101,10 +142,11 @@ public sealed class GsvLiveTests(ITestOutputHelper output)
                 Assert.True(chunks > 1 && seconds > 1.5 && samples.Max(Math.Abs) > 0.05);
                 all.AddRange(samples);
                 if (recognizer == null) continue;
-                var heard = recognizer.Transcribe(ears.Key, samples.Where((_, i) => i % 2 == 0).ToArray());
+                // The recognizer misses words right at the start of a recording.
+                var heard = recognizer.Transcribe(ears.Key, [.. new float[8000], .. samples.Where((_, i) => i % 2 == 0), .. new float[8000]]);
                 output.WriteLine($"  heard: {heard}");
                 var words = sentence.Where(c => c is >= '一' and <= '鿿').ToList();
-                Assert.True(words.Count(heard.Contains) >= words.Count * 0.8, heard);
+                if (words.Count(heard.Contains) < words.Count * 0.8) misheard.Add(heard);
             }
 
             // One that is stopped halfway leaves nothing behind for the next.
@@ -121,6 +163,7 @@ public sealed class GsvLiveTests(ITestOutputHelper output)
             await watching;
             output.WriteLine($"memory of the card: {before} MiB before, {idle} MiB when ready (+{idle - before}), {peak} MiB at most (+{peak - before})");
             if (Get("OUT") is { Length: > 0 } file) await File.WriteAllBytesAsync(file, Wav.Encode(all.ToArray(), server.SampleRate));
+            Assert.Empty(misheard);
         });
     }
 }

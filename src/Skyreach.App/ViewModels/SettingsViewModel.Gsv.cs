@@ -33,9 +33,16 @@ public sealed partial class SettingsViewModel
     [ObservableProperty] private string _gsvReferenceAudio = "";
     [ObservableProperty] private string _gsvReferenceText = "";
 
+    /// <summary>What the user entered. It is saved, and used, once both files fit together.</summary>
+    [ObservableProperty] private string _gsvGptWeights = "";
+    [ObservableProperty] private string _gsvSovitsWeights = "";
+    [ObservableProperty] private string _gsvWeightsStatus = "";
+    [ObservableProperty] private bool _hasGsvWeights;
+
+    private (string, string)? _shownWeights;
     private bool _gsvKept;
-    private (string, string, string, string, string, string, string) _shownGsv;
-    private (string, string, string, string, string, string, string) SavedGsv => (S.GsvRefAudioPath, S.GsvPromptText, S.GsvGpu, S.GsvPythonSource, S.GsvPackageSource, S.GsvTorchSource, Instance.Language);
+    private (string, string, string, string, string, string, string, string, string) _shownGsv;
+    private (string, string, string, string, string, string, string, string, string) SavedGsv => (S.GsvGptPath, S.GsvSovitsPath, S.GsvRefAudioPath, S.GsvPromptText, S.GsvGpu, S.GsvPythonSource, S.GsvPackageSource, S.GsvTorchSource, Instance.Language);
 
     private void ShowGsv()
     {
@@ -54,6 +61,13 @@ public sealed partial class SettingsViewModel
             if (gpus.All(g => g.Value != S.GsvGpu)) gpus.Add(new(S.GsvGpu, Files.Fit == null ? S.GsvGpu : T("{0} (not connected)", S.GsvGpu)));
             GsvGpu = (GsvGpus = gpus).First(g => g.Value == S.GsvGpu);
             (GsvReferenceAudio, GsvReferenceText) = (S.GsvRefAudioPath, S.GsvPromptText);
+            // Half of a new pair stays until the saved one changes.
+            if (_shownWeights != (S.GsvGptPath, S.GsvSovitsPath))
+            {
+                _shownWeights = (S.GsvGptPath, S.GsvSovitsPath);
+                (GsvGptWeights, GsvSovitsWeights) = (S.GsvGptPath, S.GsvSovitsPath);
+            }
+            ShowGsvWeights();
             OnPropertyChanged(nameof(GsvDescription));
         }
         finally { _loading = loading; }
@@ -115,6 +129,36 @@ public sealed partial class SettingsViewModel
         if (UseGsv) RefreshVoiceStatus();
     }
 
+    /// <summary>A path as Explorer copies it has quotes.</summary>
+    private static string Plain(string path) => path.Trim().Trim('"').Trim();
+
+    private void ShowGsvWeights()
+    {
+        var (gpt, sovits) = (Plain(GsvGptWeights), Plain(GsvSovitsWeights));
+        HasGsvWeights = gpt.Length > 0 || sovits.Length > 0;
+        GsvWeightsStatus = GsvSettings.WeightsProblem(gpt, sovits) is { } problem ? T(problem)
+            : HasGsvWeights ? T("Reads with this voice.") : T("Reads with the model that comes with GSV-TTS-Lite.");
+    }
+
+    private void SaveGsvWeights()
+    {
+        if (_loading) return;
+        ShowGsvWeights();
+        var pair = (Plain(GsvGptWeights), Plain(GsvSovitsWeights));
+        if (pair == (S.GsvGptPath, S.GsvSovitsPath) || GsvSettings.WeightsProblem(pair.Item1, pair.Item2) != null) return;
+        _shownWeights = pair;
+        SaveGsv(s => (s.GsvGptPath, s.GsvSovitsPath) = pair);
+    }
+
+    [RelayCommand]
+    private void UseOwnGsvWeights()
+    {
+        GsvGptWeights = "";
+        GsvSovitsWeights = "";
+    }
+
+    partial void OnGsvGptWeightsChanged(string value) => SaveGsvWeights();
+    partial void OnGsvSovitsWeightsChanged(string value) => SaveGsvWeights();
     partial void OnGsvReferenceAudioChanged(string value) => SaveGsv(s => s.GsvRefAudioPath = value.Trim());
     partial void OnGsvReferenceTextChanged(string value) => SaveGsv(s => s.GsvPromptText = value);
     partial void OnGsvGpuChanged(Choice? value) { if (value is not null) SaveGsv(s => s.GsvGpu = value.Value); }

@@ -540,6 +540,21 @@ public partial class CompanionOverlayTests
             Assert.True(settings.VoiceStatusOk && host.UsesLocalVoice);
             // The sample for audio.cpp is another one.
             Assert.Equal("", host.Settings.AudiocppRefAudioPath);
+
+            // Trained weights are saved as a pair. Until then the voice before goes on.
+            string File_(string name) { var path = Path.Combine(GsvCatalog.Folder, name); File.WriteAllText(path, "PK"); return path; }
+            var (gpt, sovits) = (File_("a.ckpt"), File_("a.pth"));
+            settings.GsvGptWeights = gpt;
+            Assert.Contains("both files", settings.GsvWeightsStatus);
+            Assert.Equal("", host.Settings.GsvGptPath);
+            Assert.True(host.UsesLocalVoice);
+            settings.GsvSovitsWeights = $"\"{sovits}\"";
+            Assert.Equal((gpt, sovits), (host.Settings.GsvGptPath, host.Settings.GsvSovitsPath));
+            Assert.True(host.UsesLocalVoice && settings.VoiceStatusOk);
+            Assert.Contains("both files", (await Set(vm, "gsv_gpt_path", "")).GetRawText());
+            Assert.Equal(gpt, host.Settings.GsvGptPath);
+            settings.UseOwnGsvWeightsCommand.Execute(null);
+            Assert.Equal(("", "", false), (host.Settings.GsvGptPath, host.Settings.GsvSovitsPath, settings.HasGsvWeights));
             await settings.DeleteGsvCommand.ExecuteAsync(null);
             Assert.True(settings.CanDownloadGsv && !Directory.Exists(GsvCatalog.Folder));
         }

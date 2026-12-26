@@ -140,6 +140,52 @@ public sealed class GsvInstallerTests : IDisposable
         Assert.True(server.Status().Ok);
     }
 
+    [Fact]
+    public void WeightsAreUsedAsAPair()
+    {
+        string Write(string name, string start) { var path = Path.Combine(_folder, name); File.WriteAllText(path, start + "rest"); return path; }
+        var (gpt, pro, zip) = (Write("声音-e10.ckpt", "PK"), Write("声音_e10_s52.pth", "06"), Write("v2.pth", "PK"));
+        Assert.Null(GsvSettings.WeightsProblem("", ""));
+        Assert.Null(GsvSettings.WeightsProblem(gpt, pro));
+        Assert.Null(GsvSettings.WeightsProblem(gpt, zip));
+        Assert.Contains("both files", GsvSettings.WeightsProblem(gpt, ""));
+        Assert.Contains("both files", GsvSettings.WeightsProblem("", pro));
+        Assert.Contains(".ckpt", GsvSettings.WeightsProblem(pro, gpt));
+        Assert.Contains(".pth", GsvSettings.WeightsProblem(gpt, gpt));
+        Assert.Contains("not there", GsvSettings.WeightsProblem(gpt, pro.Replace("s52", "s53")));
+        Assert.Contains("another version", GsvSettings.WeightsProblem(gpt, Write("v4.pth", "04")));
+
+        using var server = new GsvSpeechServer();
+        server.Configure(new(true, "", zip, "你好", gpt, pro));
+        Assert.Equal((true, "GPT-SoVITS, 声音_e10_s52"), server.Status());
+        // Never the voice of somebody else instead.
+        File.Delete(pro);
+        Assert.False(server.Status().Ok);
+    }
+
+    [Fact]
+    public void SettingsThatWaitForTheNextStartAreAppliedOnce()
+    {
+        var (config, pending) = (Path.Combine(_folder, "config.json"), Path.Combine(_folder, "config.pending.json"));
+        File.WriteAllText(config, """{ "language": "zh", "playing_backend": "audiocpp", "audiocpp_seed": 7 }""");
+        var running = new SettingsStore(config);
+        File.WriteAllText(pending, """{ "playing_backend": "gsv", "gsv_gpt_path": "E:\\声音.ckpt", "gsv_sovits_path": "E:\\声音.pth" }""");
+        // A copy that still runs writes what it has in memory, and leaves the file alone.
+        running.Settings.AudiocppSeed = 8;
+        Assert.True(running.SaveNow() && File.Exists(pending));
+
+        for (var start = 0; start < 2; start++)
+        {
+            var settings = new SettingsStore(config).Settings;
+            Assert.Equal(("zh", "gsv", 8L, "E:\\声音.ckpt", "E:\\声音.pth"), (settings.Language, settings.PlayingBackend, (long)settings.AudiocppSeed, settings.GsvGptPath, settings.GsvSovitsPath));
+            Assert.False(File.Exists(pending));
+        }
+
+        // What cannot be read changes nothing.
+        File.WriteAllText(pending, "{ \"playing_backend\": ");
+        Assert.Equal("gsv", new SettingsStore(config).Settings.PlayingBackend);
+    }
+
     /// <summary>Sends files with ranges, and can break off each answer.</summary>
     private sealed class FileServer : IDisposable
     {
