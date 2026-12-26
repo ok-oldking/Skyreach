@@ -927,8 +927,16 @@ are polled on their own thread.
 3. Change `Skyreach.App`'s target framework from `net10.0-windows…` to a multi-target with
    per-OS project references.
 
-Core and the UI need no changes. `AppPaths` already uses each OS's conventional config folder,
-and `AudioCppCatalog` looks for `audiocpp_server` without `.exe`, but lists only Windows packages so far.
+`AppPaths` already uses each OS's conventional config folder. `PlatformBoundaryTests` keeps new Windows APIs out of Core and the UI.
+
+These parts of Core still work only on Windows, or do less elsewhere:
+
+- `CodexCli` looks for `codex.exe` and `codex.cmd`, and for the Codex Desktop package.
+- `UserSecret` (DPAPI) stores no API key elsewhere, and `CodexAccounts` cannot read a saved key.
+- `SystemSqlite` loads the SQLite of Windows, which the Antigravity chats need.
+- `ProcessTree` has no job objects elsewhere, so programs that an agent left in the background can go on.
+- `AudioCppCatalog` lists only Windows packages.
+- `AppUpdateService` expects a program named `Skyreach.exe`.
 
 ## Not ported yet
 
