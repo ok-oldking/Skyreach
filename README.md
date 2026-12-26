@@ -398,11 +398,12 @@ begin, then one every second until you stop. A set has the window you are in at 
 overlay itself is in front, the window you were in before it counts. So Codex sees what you meant, even after you switched
 windows. Codex finds them with `list_snapshots` and reads one with `get_snapshot`. It can also take a new picture of any open
 window or screen with `capture_window`, which shows the present, not the moment you spoke. Both give it a compact copy, at most 1024 pixels
-wide or high, because every picture makes the chat longer. For code or small text it asks for all details. A message that joins a running
+wide or high, because every picture makes the chat longer. For code or small text it asks for that part, or for the whole picture, at most 2560
+pixels wide or high. A message that joins a running
 task also tells Codex which pictures belong to it.
 
-The pictures stay in memory only, for your latest six utterances and at most 200 MB. They are lossy, about 100 KB each,
-and taking a set costs roughly a third of one processor core each second while you speak. Speech that free mic ignores
+The pictures stay in memory only, for your latest six utterances, at most an hour and at most 200 MB. They are lossy, about 400
+to 550 KB each on a 5K screen, and taking a set costs roughly a third of one processor core each second while you speak. Speech that free mic ignores
 keeps none. Turning the switch off stops any pictures being taken, forgets those kept, and Codex's picture tools then
 refuse. Earlier versions offered a screenshot picker; if you had chosen **No screenshot** there, the switch starts off.
 
@@ -921,7 +922,7 @@ are polled on their own thread.
 | Interface | Windows implementation |
 | --- | --- |
 | `IHotkeyService` | `GetAsyncKeyState` polling every 25 ms (no keyboard hook, so games keep every key); 300 ms hold delay; a modifier on its own toggles free mic on a lone tap |
-| `IScreenCapture` | GDI `BitBlt` / `PrintWindow` with the cursor drawn in, scaled to 1920 px, WebP via SkiaSharp; Skyreach's own windows are left out with `SetWindowDisplayAffinity` |
+| `IScreenCapture` | GDI `BitBlt` / `PrintWindow` with the cursor drawn in, scaled to 1920 px, or 2560 px for automatic screenshots, via SkiaSharp; Skyreach's own windows are left out with `SetWindowDisplayAffinity` |
 | `IAudioOutput` | WASAPI through NAudio |
 | `ISystemVoice` | Windows.Media.SpeechSynthesis |
 | `IMicrophone` | 16 kHz mono capture for direct audio or local transcription |

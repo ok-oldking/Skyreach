@@ -16,7 +16,8 @@ internal static class PastedContent
     internal const int LongText = 1500, LongTextLines = 12;
     /// <summary>A longer text is saved, and the agent reads as much of it as it needs.</summary>
     internal const int TextInMessage = 50_000;
-    private const int LongEdge = 2000, LosslessBytes = 2_500_000;
+    // Claude Code and Codex both take this size as it is. At 2000 px, small text of a 5K screenshot was lost.
+    private const int LongEdge = 2560, LosslessBytes = 2_500_000;
     private const long MaxPixels = 120_000_000;
     private static readonly TimeSpan Kept = TimeSpan.FromDays(30);
     private static readonly HashSet<string> Pictures = new(StringComparer.OrdinalIgnoreCase) { ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico" };

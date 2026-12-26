@@ -109,7 +109,7 @@ public partial class CompanionOverlayTests
         var request = chat.Sent[0];
         Assert.Equal((2, 5, ""), (request.Pictures.Count, request.Attachments.Count, request.Text));
         Assert.All(request.Pictures, p => Assert.Equal("WEBP", System.Text.Encoding.ASCII.GetString(p, 8, 4)));
-        using (var photo = SKBitmap.Decode(request.Pictures[0])) Assert.Equal((2000, 1000), (photo.Width, photo.Height));
+        using (var photo = SKBitmap.Decode(request.Pictures[0])) Assert.Equal((2560, 1280), (photo.Width, photo.Height));
         Assert.Contains("plan.pdf", request.Message);
         Assert.Empty(vm.Attachments);
         Assert.True(vm.ShowPromptBubble && vm.HasConversation);

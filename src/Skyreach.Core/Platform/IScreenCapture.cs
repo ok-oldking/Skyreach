@@ -26,7 +26,7 @@ public interface IScreenCapture
 
     /// <summary>
     /// Pictures of all <paramref name="sources"/>, in their order, without the windows in <paramref name="hidden"/>. A failed one is null.
-    /// Lossy WebP, scaled so the long edge is at most 1920 px. Small, because many are kept while the user speaks.
+    /// JPEG, scaled so the long edge is at most 2560 px. Small, because many are kept while the user speaks.
     /// </summary>
     Task<byte[]?[]> CaptureSnapshotsAsync(IReadOnlyList<CaptureSource> sources, bool includeCursor, IReadOnlySet<nint> hidden, CancellationToken token);
 

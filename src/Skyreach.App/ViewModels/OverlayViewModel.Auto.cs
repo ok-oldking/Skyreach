@@ -73,7 +73,9 @@ public sealed partial class OverlayViewModel
             return last == 0 ? null : Capture.ListSources(own).FirstOrDefault(s => s.Kind == CaptureKind.Window && s.Handle == last);
         }
 
-        public byte[] Compact(byte[] webp) => CompactPicture.Of(webp);
+        public byte[] Compact(byte[] picture) => CompactPicture.Of(picture);
+        public (int Width, int Height)? CompactSize(byte[] picture) => CompactPicture.Size(picture);
+        public byte[]? Part(byte[] picture, PictureArea area) => CompactPicture.Part(picture, area);
 
         public IReadOnlyList<CaptureSource> Sources() => Capture.ListSources(Own());
 

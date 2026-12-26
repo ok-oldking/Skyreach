@@ -16,6 +16,8 @@ release needs a `## vX.Y.Z` heading here before it is tagged.
 - **A voice server** can now read replies: enter the address, model and voice of any service with the speech API of OpenAI in **Settings → Reading aloud**. It plays while the sound is still arriving.
   An API key is encrypted for your Windows account, is only sent to that address, and never over an unencrypted connection to another computer.
 - A finished task now shows how long its agent worked on it, without the time it waited in a queue or for a usage limit. Without a known start, such as after a restart of Skyreach, it shows no time.
+- The chat can now read small text on large screens. Automatic screenshots and pictures you paste keep more detail, and the chat can enlarge just the part it needs, which uses less of your plan than the whole picture.
+  Automatic screenshots are also forgotten an hour after you spoke.
 
 ## v0.4.0
 
