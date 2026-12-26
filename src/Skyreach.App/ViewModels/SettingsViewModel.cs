@@ -232,6 +232,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         ShowSchedules();
         _host.ConnectionChanged += OnConnectionChanged;
         ShowAudioCpp();
+        ShowRemote();
         Pets.Clear();
         foreach (var pet in PetCatalog.Available()) Pets.Add(new PetChoice(pet));
         SelectedPet = Pets.FirstOrDefault(p => SameFolder(p.Pet.Directory, PetFolder)) ?? Pets.FirstOrDefault();
@@ -370,6 +371,11 @@ public sealed partial class SettingsViewModel : ObservableObject
             }
             else VoiceStatus = KokoroInstalled ? T("Ready · {0} backend", "CPU")
                 : download.Error.Length > 0 ? UserErrors.Explain(download.Error) : T("Download Kokoro once to read replies offline.");
+            return;
+        }
+        if (UseRemoteVoice)
+        {
+            RefreshRemote();
             return;
         }
         RefreshAudioCpp();
@@ -574,6 +580,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         OnPropertyChanged(nameof(UseWindowsVoice));
         OnPropertyChanged(nameof(UseSherpaVoice));
         OnPropertyChanged(nameof(UseAudioCpp));
+        OnPropertyChanged(nameof(UseRemoteVoice));
         OnPropertyChanged(nameof(NoAutomaticReading));
         CodexVoices.SetActive(_readingPageOpen && UseCodexVoice);
         RefreshVoiceStatus();

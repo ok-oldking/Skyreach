@@ -138,6 +138,7 @@ internal sealed class AppControl : IAppTools
             }) : null,
             user_guide = Wants(AppTools.ChatGroup) ? new { file = _host.Guide.Path, notes = Notes() } : null,
             audiocpp = Wants(AppTools.Reading) ? AudioCpp() : null,
+            voice_server = Wants(AppTools.Reading) ? AppHost.RemoteStatus(S) is var (ready, status) ? new { ready, status, key = S.RemoteTtsKey.Length > 0 ? "set" : "not set" } : null : null,
             mirror_cdk = Wants(AppTools.General) ? S.MirrorCdk.Length > 0 ? "set" : "not set" : null
         });
     }

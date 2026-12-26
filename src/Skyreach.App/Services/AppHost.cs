@@ -295,6 +295,7 @@ public sealed class AppHost : IAsyncDisposable
     {
         "windows" => WindowsVoice != null,
         "sherpa" => SpeechModels.IsInstalled(KokoroSpeech.Model),
+        "remote" => RemoteStatus(Settings).Ok,
         "audiocpp" => CreateAudioSettings(Settings) is { Build: not null, Voice: { } voice } && SpeechModels.IsInstalled(voice.Download),
         _ => false,
     };
@@ -307,8 +308,10 @@ public sealed class AppHost : IAsyncDisposable
             "windows" => WindowsVoice,
             "sherpa" => previous as KokoroSpeech ?? new KokoroSpeech(),
             "audiocpp" => previous as AudioCppSpeechServer ?? new AudioCppSpeechServer { ServerStarted = Platform.Desktop.EndWithApp },
+            "remote" => previous as RemoteSpeech ?? new RemoteSpeech(),
             _ => null,
         };
+        if (_reader is RemoteSpeech remote) remote.Configure(RemoteSpeechSettings.Of(Settings));
         if (_reader is KokoroSpeech kokoro) kokoro.Speaker = Settings.KokoroSpeaker;
         if (_reader is AudioCppSpeechServer server) server.Configure(CreateAudioSettings(Settings));
         Voice.SetSynthesizer(_reader, PlayingBackend == "codex" ? Platform.CodexReader : null);
@@ -318,6 +321,13 @@ public sealed class AppHost : IAsyncDisposable
 
     public static AudioCppSettings CreateAudioSettings(AppSettings settings) => new(AudioCppCatalog.Installed, AudioCppCatalog.Voice(settings.AudiocppModel),
         settings.AudiocppGpu, settings.AudiocppSpeaker, settings.AudiocppRefAudioPath, settings.AudiocppPromptText, settings.AudiocppSeed, AudioCppCatalog.Installed is { Backend: not "cpu" } && SpeechModels.IsInstalled(AudioCppCatalog.Aligner));
+
+    public static (bool Ok, string Message) RemoteStatus(AppSettings settings)
+    {
+        using var remote = new RemoteSpeech();
+        remote.Configure(RemoteSpeechSettings.Of(settings));
+        return remote.Status();
+    }
 
     /// <summary>End the audio.cpp server, also one that is loading or reading, so that its files can be deleted. <see cref="ApplyReader"/> brings the voice back.</summary>
     public async Task StopAudioCppAsync()

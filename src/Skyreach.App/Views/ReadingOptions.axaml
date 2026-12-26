@@ -27,6 +27,12 @@
             <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Starts speaking while the reply is still being written, and can clone a voice from a short recording.'}" />
           </StackPanel>
         </RadioButton>
+        <RadioButton x:Name="RemoteChoice" GroupName="voice" IsChecked="{Binding UseRemoteVoice}">
+          <StackPanel>
+            <TextBlock Text="{l:Tr 'A voice server (OpenAI-compatible)'}" />
+            <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'For a service or a computer with an address of the form /v1/audio/speech. Skyreach sends it the text of each reply.'}" />
+          </StackPanel>
+        </RadioButton>
         <Expander x:Name="MoreVoices" Header="{l:Tr 'More offline voices'}" HorizontalAlignment="Stretch">
           <StackPanel Spacing="10">
             <RadioButton GroupName="voice" IsVisible="{Binding HasWindowsVoices}" IsChecked="{Binding UseWindowsVoice}"
@@ -158,6 +164,23 @@
                      PlaceholderText="{l:Tr 'What is said in the voice sample'}" />
           </Grid>
         </StackPanel>
+        <Grid x:Name="RemoteOptions" ColumnDefinitions="140,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto" IsVisible="{Binding UseRemoteVoice}">
+          <TextBlock Classes="label" Text="{l:Tr 'Address'}" />
+          <TextBox x:Name="RemoteUrlBox" AutomationProperties.Name="{l:Tr 'Address'}" Grid.Column="1" Margin="0,4" Text="{Binding RemoteUrl}" PlaceholderText="https://api.openai.com/v1" />
+          <TextBlock Grid.Row="1" Classes="label" Text="{l:Tr 'API key'}" />
+          <Grid Grid.Row="1" Grid.Column="1" ColumnDefinitions="*,Auto" Margin="0,4">
+            <TextBox x:Name="RemoteKeyBox" AutomationProperties.Name="{l:Tr 'API key'}" Text="{Binding RemoteKey}" PasswordChar="•" PlaceholderText="{Binding RemoteKeyHint}" />
+            <Button Grid.Column="1" Margin="6,0,0,0" Command="{Binding RemoveRemoteKeyCommand}" IsVisible="{Binding HasRemoteKey}" Content="{l:Tr 'Remove'}" />
+          </Grid>
+          <TextBlock Grid.Row="2" Classes="label" Text="{l:Tr 'Model'}" />
+          <TextBox x:Name="RemoteModelBox" AutomationProperties.Name="{l:Tr 'Model'}" Grid.Row="2" Grid.Column="1" Margin="0,4" Text="{Binding RemoteModel}" PlaceholderText="gpt-4o-mini-tts" />
+          <TextBlock Grid.Row="3" Classes="label" Text="{l:Tr 'Voice'}" />
+          <TextBox x:Name="RemoteVoiceBox" AutomationProperties.Name="{l:Tr 'Voice'}" Grid.Row="3" Grid.Column="1" Margin="0,4" Text="{Binding RemoteVoice}" PlaceholderText="alloy" />
+          <TextBlock Grid.Row="4" Classes="label" Text="{l:Tr 'Alignment model'}" />
+          <TextBox x:Name="RemoteAlignBox" AutomationProperties.Name="{l:Tr 'Alignment model'}" Grid.Row="4" Grid.Column="1" Margin="0,4" Text="{Binding RemoteAlignModel}" PlaceholderText="{l:Tr 'Optional: only for an audio.cpp server'}" />
+          <TextBlock Grid.Row="5" Grid.Column="1" Classes="caption" TextWrapping="Wrap"
+                     Text="{l:Tr 'The key is encrypted for your Windows account and only sent to this address. An alignment model such as Qwen3 Forced Aligner measures when each character is said. OpenAI has nothing like it, so the subtitles follow an estimate there.'}" />
+        </Grid>
         <Expander x:Name="AudioCppAdvanced" IsVisible="{Binding UseAudioCpp}" Header="{l:Tr 'Advanced'}" HorizontalAlignment="Stretch">
           <Grid ColumnDefinitions="140,*" RowDefinitions="Auto,Auto">
             <TextBlock Grid.Row="0" Classes="label" Text="{l:Tr 'Graphics card'}" />

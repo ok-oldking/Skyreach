@@ -9,6 +9,8 @@ release needs a `## vX.Y.Z` heading here before it is tagged.
   Skyreach itself only notes which chats belong together, never their text. **New chat** still starts without any of it.
 - The subtitles now follow a local voice more closely: they wait during pauses, meet it again at each comma, and allow for the delay of your speakers.
   For audio.cpp, **Settings → Reading aloud → Exact subtitles** downloads a model (1.1 GiB) that measures when each character is said. Without it, the position is an estimate.
+- **A voice server** can now read replies: enter the address, model and voice of any service with the speech API of OpenAI in **Settings → Reading aloud**. It plays while the sound is still arriving.
+  An API key is encrypted for your Windows account, is only sent to that address, and never over an unencrypted connection to another computer.
 
 ## v0.4.0
 

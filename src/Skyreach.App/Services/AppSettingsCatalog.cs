@@ -86,6 +86,8 @@ internal sealed class AppSettingsCatalog
         [nameof(AppSettings.ClaudeChat)] = "Internal. open_chat opens a chat.",
         [nameof(AppSettings.AntigravityChat)] = "Internal. open_chat opens a chat.",
         [nameof(AppSettings.MirrorCdk)] = "A secret. Only whether it is set is told.",
+        [nameof(AppSettings.RemoteTtsKey)] = "A secret. Only whether it is set is told.",
+        [nameof(AppSettings.RemoteTtsUrl)] = "Decides who gets the text of every reply, so only the user enters it.",
         [nameof(AppSettings.QuitWithSchedules)] = "Belongs to a question that Skyreach asks when it quits."
     };
 
@@ -203,7 +205,7 @@ internal sealed class AppSettingsCatalog
 
             // Reading
             Text(PlayingBackend, AppTools.Reading, "Who reads replies aloud.", nameof(AppSettings.PlayingBackend), s => s.EffectivePlayingBackend(host.Platform.SystemVoices.Count > 0), (s, v) => s.PlayingBackend = v,
-                () => [new("codex", "Codex Read Aloud, only with Codex as the agent"), new("windows", "a Windows voice"), new("sherpa", "Kokoro on this PC"), new("audiocpp", "audio.cpp with audiocpp_model on this PC"), new("none", "nobody")])
+                () => [new("codex", "Codex Read Aloud, only with Codex as the agent"), new("windows", "a Windows voice"), new("sherpa", "Kokoro on this PC"), new("audiocpp", "audio.cpp with audiocpp_model on this PC"), new("remote", "the voice server that the user entered in the settings window"), new("none", "nobody")])
                 with { Timing = Timing.AfterReply, Apply = Reader },
             new("windows_voice", AppTools.Reading, "The voice for playing_backend windows.")
             {
@@ -245,6 +247,10 @@ internal sealed class AppSettingsCatalog
                 () => (host.SpeechModelFiles.Fit?.Cards ?? []).Select(name => new SettingChoice(name)).Prepend(new("", "the best one"))) with { Timing = Timing.AfterReply, Apply = Reader },
             Number("audiocpp_seed", AppTools.Reading, "The same number makes audio.cpp read the same text in the same way. -1 is a new one each time.", nameof(AppSettings.AudiocppSeed), -1, int.MaxValue,
                 s => (int)s.AudiocppSeed, (s, v) => s.AudiocppSeed = v) with { Timing = Timing.AfterReply, Apply = Reader },
+            Free("remote_tts_model", "The model of the voice server, for playing_backend remote.", nameof(AppSettings.RemoteTtsModel), s => s.RemoteTtsModel, (s, v) => s.RemoteTtsModel = v),
+            Free("remote_tts_voice", "The voice, by the name that the voice server uses. \"\" leaves it to the server.", nameof(AppSettings.RemoteTtsVoice), s => s.RemoteTtsVoice, (s, v) => s.RemoteTtsVoice = v),
+            Free("remote_tts_align_model", "A model of an audio.cpp voice server that measures when each word is said, for exact subtitles. \"\" estimates it.", nameof(AppSettings.RemoteTtsAlignModel),
+                s => s.RemoteTtsAlignModel, (s, v) => s.RemoteTtsAlignModel = v),
             new(CodexVoice, AppTools.Reading, "The voice of Codex Read Aloud. It belongs to the user's ChatGPT account. Call load_codex_voices first, which takes some seconds.")
             {
                 ConfirmRule = "always", Starts = true, Choices = () => codexVoices()?.Speakers.Select(v => new SettingChoice(v.Id, $"{v.Name}, {v.Accent}")) ?? [],
@@ -256,6 +262,11 @@ internal sealed class AppSettingsCatalog
                 Commit = d => { saveCodexVoice(d.CodexVoice); return true; }
             }
         ];
+
+        AppSetting Free(string key, string description, string property, Func<AppSettings, string> read, Action<AppSettings, string> write) => new(key, AppTools.Reading, description)
+        {
+            Properties = [property], Read = d => read(d.Values), Write = (d, v) => { write(d.Values, v.Trim()); return null; }, Timing = Timing.AfterReply, Apply = Reader
+        };
     }
 
     /// <summary>The app and the names of its model and level that a setting is about, or null.</summary>
@@ -291,6 +302,7 @@ internal sealed class AppSettingsCatalog
             "windows" when _host.Platform.SystemVoices.Count == 0 => "Windows has no voices.",
             "sherpa" when !SpeechModels.IsInstalled(KokoroSpeech.Model) => $"Kokoro is not installed. Use app_action {AppTools.DownloadModel} with model {KokoroSpeech.Model.Key} first.",
             "audiocpp" when AudioCppStatus(s) is { Ok: false } status => $"audio.cpp is not ready: {status.Message} list_settings reading has what fits this PC. Use app_action {AppTools.DownloadModel} for it.",
+            "remote" when AppHost.RemoteStatus(s) is { Ok: false } status => $"The voice server is not ready: {status.Message} The user enters its address and key in Settings → Reading aloud.",
             _ => null
         };
     }

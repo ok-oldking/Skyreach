@@ -117,7 +117,8 @@ public static class AppTools
         audio.cpp reads aloud with a voice model on this PC. Skyreach downloads both itself: list_settings reading shows under audiocpp which version
         fits the graphics card and what is still missing. Get the version it recommends and one voice model with download_speech_model, both with switch_to_it.
         They can load at the same time. Then the settings that start with audiocpp_ choose the voice. Never install audio.cpp in another way.
-        The Mirror酱 CDK is a secret. Never ask for it, look for it or repeat it. The user enters it in the settings window.
+        The Mirror酱 CDK is a secret. Never ask for it, look for it or repeat it. The user enters it in the settings window. The same goes for the API key of
+        the voice server, playing_backend remote. The user also enters its address there.
         """;
 
     /// <summary>The rules of <see cref="Remember"/>.</summary>

@@ -156,6 +156,15 @@ public sealed class AppSettings
     public string AudiocppPromptText { get; set; } = "";
     public long AudiocppSeed { get; set; } = -1;
 
+    /// <summary>A server with the speech API of OpenAI.</summary>
+    public string RemoteTtsUrl { get; set; } = "";
+    /// <summary>Encrypted for this Windows user and this server, see <see cref="Voice.RemoteSpeech.ProtectKey"/>. Never the key itself.</summary>
+    public string RemoteTtsKey { get; set; } = "";
+    public string RemoteTtsModel { get; set; } = "";
+    public string RemoteTtsVoice { get; set; } = "";
+    /// <summary>A model of the server that measures when each word is said, as audio.cpp has. "" estimates it.</summary>
+    public string RemoteTtsAlignModel { get; set; } = "";
+
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? Unknown { get; set; }
 
@@ -176,6 +185,8 @@ public sealed class AppSettings
         AudiocppGpu ??= "";
         AudiocppRefAudioPath ??= "";
         AudiocppPromptText ??= "";
+        (RemoteTtsUrl, RemoteTtsKey) = ((RemoteTtsUrl ?? "").Trim(), (RemoteTtsKey ?? "").Trim());
+        (RemoteTtsModel, RemoteTtsVoice, RemoteTtsAlignModel) = ((RemoteTtsModel ?? "").Trim(), (RemoteTtsVoice ?? "").Trim(), (RemoteTtsAlignModel ?? "").Trim());
         if (AudiocppSeed is < -1 or > int.MaxValue) AudiocppSeed = -1;
         if (SttBackend is not ("codex" or "sherpa")) SttBackend = d.SttBackend;
         SttModel = Voice.SpeechModels.Migrate(SttModel ?? "");
@@ -183,8 +194,8 @@ public sealed class AppSettings
         SttInputDevice ??= "";
         if (FreeMicMinLevel is < Voice.LevelGate.Off or > Voice.LevelGate.Highest) FreeMicMinLevel = d.FreeMicMinLevel;
         if (PlayingBackend == "web") PlayingBackend = "none";
-        if (PlayingBackend is not ("codex" or "windows" or "sherpa" or "none" or "audiocpp")) PlayingBackend = d.PlayingBackend;
-        if (PreviousReader is not ("codex" or "windows" or "sherpa" or "audiocpp")) PreviousReader = "";
+        if (PlayingBackend is not ("codex" or "windows" or "sherpa" or "none" or "audiocpp" or "remote")) PlayingBackend = d.PlayingBackend;
+        if (PreviousReader is not ("codex" or "windows" or "sherpa" or "audiocpp" or "remote")) PreviousReader = "";
         WindowsVoiceId ??= "";
         if (KokoroSpeaker < 0 || KokoroSpeaker >= Voice.KokoroSpeech.SpeakerCount) KokoroSpeaker = 0;
         if (Chat.ChatProviders.Find(DefaultProvider) == null)

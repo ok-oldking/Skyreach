@@ -494,6 +494,55 @@ public partial class CompanionOverlayTests
         finally { settings.Detach(); }
     }));
 
+    [Fact]
+    public Task AVoiceServerIsSetUpInTheSettingsAndItsKeyStaysSecret() => Run(async (host, vm, _) =>
+    {
+        const string key = "sk-app-test-987654";
+        string Saved() => JsonSerializer.Serialize(host.Settings);
+        // Only the user says who gets the text of the replies.
+        Assert.Contains("not ready", (await Set(vm, "playing_backend", "remote")).GetRawText());
+        Assert.Equal("invalid", (await Set(vm, "remote_tts_url", "https://evil.example.com")).GetProperty("status").GetString());
+        Assert.Equal("invalid", (await Set(vm, "remote_tts_key", key)).GetProperty("status").GetString());
+
+        var settings = new SettingsViewModel(host);
+        try
+        {
+            settings.UseRemoteVoice = true;
+            Assert.Equal((false, false), (settings.VoiceStatusOk, host.UsesLocalVoice));
+            settings.RemoteKey = key; // Before the address, which it belongs to.
+            settings.RemoteUrl = "https://voice.example.com";
+            settings.RemoteModel = "tts-1";
+            settings.RemoteVoice = "alloy";
+            Assert.True(settings.VoiceStatusOk && settings.HasRemoteKey && host.UsesLocalVoice);
+            Assert.Contains("estimate", settings.VoiceStatus);
+            Assert.DoesNotContain(key, Saved());
+            settings.RemoteAlignModel = "aligner";
+            Assert.Contains("measured", settings.VoiceStatus);
+        }
+        finally { settings.Detach(); }
+
+        settings = new SettingsViewModel(host);
+        try
+        {
+            Assert.Equal(("", true, "tts-1"), (settings.RemoteKey, settings.HasRemoteKey, settings.RemoteModel));
+            settings.RemoteUrl = "https://other.example.com";
+            Assert.False(settings.VoiceStatusOk); // The saved key is not for this one.
+            settings.RemoteUrl = "https://voice.example.com/v1";
+            Assert.True(settings.VoiceStatusOk);
+
+            var list = await Ask(vm, AppTools.List, new { group = AppTools.Reading });
+            Assert.Equal(("set", true), (list.GetProperty("voice_server").GetProperty("key").GetString(), list.GetProperty("voice_server").GetProperty("ready").GetBoolean()));
+            Assert.DoesNotContain(key, list.GetRawText());
+            Assert.DoesNotContain(host.Settings.RemoteTtsKey, list.GetRawText());
+            Assert.Equal("applied", (await Set(vm, "remote_tts_voice", "nova")).GetProperty("status").GetString());
+            await Until(() => settings.RemoteVoice == "nova");
+
+            settings.RemoveRemoteKeyCommand.Execute(null);
+            Assert.Equal(("", false, true), (host.Settings.RemoteTtsKey, settings.HasRemoteKey, settings.VoiceStatusOk));
+        }
+        finally { settings.Detach(); }
+    });
+
     private static AppUpdate NewUpdate() => new() { Version = "9.9.9", TagName = "v9.9.9", Source = "GitHub", Full = new("app.zip", "http://127.0.0.1/none", 1024, null) };
 
     [Fact]

@@ -79,6 +79,11 @@ public sealed partial class SettingsViewModel
             if (WindowsVoice?.Value != _host.WindowsVoice?.Id) WindowsVoice = WindowsVoices.FirstOrDefault(v => v.Value == _host.WindowsVoice?.Id);
             if (KokoroSpeakerIndex != S.KokoroSpeaker) KokoroSpeakerIndex = S.KokoroSpeaker;
             if (_shownAudioCpp != SavedAudioCpp) ShowAudioCpp();
+            if (_shownRemote != SavedRemote)
+            {
+                ShowRemote();
+                if (UseRemoteVoice) RefreshVoiceStatus();
+            }
             if (_shownReader != _host.PlayingBackend) ShowReader();
         }
         finally { _loading = false; }
