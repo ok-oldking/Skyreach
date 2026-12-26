@@ -57,13 +57,6 @@ public sealed partial class WindowsDesktop : IDesktopIntegration
 
     public nint ForegroundWindow() => Native.GetForegroundWindow();
 
-    public void SetNoActivate(nint window, bool enabled)
-    {
-        var style = (long)Native.GetWindowLongPtr(window, Native.GWL_EXSTYLE);
-        style = enabled ? style | Native.WS_EX_NOACTIVATE | Native.WS_EX_TOOLWINDOW : style & ~Native.WS_EX_NOACTIVATE;
-        Native.SetWindowLongPtr(window, Native.GWL_EXSTYLE, (nint)style);
-    }
-
     public void DrawNow(nint window)
     {
         // Without a window this would be the whole desktop. Avalonia answers a paint request with a frame of its own and waits for it.

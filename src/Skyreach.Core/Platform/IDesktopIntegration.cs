@@ -11,9 +11,6 @@ public interface IDesktopIntegration
     /// <summary>The window that has the keyboard focus now (0 if none).</summary>
     nint ForegroundWindow();
 
-    /// <summary>Keep a window from taking focus when clicked, so the game keeps keyboard input.</summary>
-    void SetNoActivate(nint window, bool enabled);
-
     /// <summary>Show a window above all others, also when it is minimized or lost its place. The keyboard focus stays where it is.</summary>
     void BringToFront(nint window);
     /// <summary>A window that should be on top is not: it lost that place, or a window as large as the screen is above it.</summary>
