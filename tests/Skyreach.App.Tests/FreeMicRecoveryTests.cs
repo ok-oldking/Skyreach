@@ -34,6 +34,22 @@ public partial class CompanionOverlayTests
         Assert.All(windows.InputDevices(), name => Assert.True(windows.IsConnected(new("moved to another port", name))));
     }
 
+    /// <summary>Only asks Windows. No microphone is opened and no setting changes.</summary>
+    [Fact]
+    public void WindowsTellsAboutVoiceClarityOfExactlyTheChosenMicrophone()
+    {
+        var windows = new Skyreach.Platform.Windows.WindowsMicrophone();
+        Assert.Equal(VoiceClarityInfo.Unknown, windows.VoiceClarity("No such microphone"));
+        foreach (var name in windows.InputDevices())
+        {
+            var info = windows.VoiceClarity(name);
+            Assert.Equal(name, info.Device!.Name);
+            Assert.Equal("ms-settings:sound-properties?endpointId=" + info.Device.Id, info.SettingsPage);
+            if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 26100)) Assert.NotEqual(VoiceClarityStatus.Unknown, info.Status);
+            else Assert.Equal(VoiceClarityStatus.Unknown, info.Status);
+        }
+    }
+
     [Fact]
     public Task FreeMicWaitsForItsMicrophoneAndContinues() => Run(async (host, vm, _) =>
     {

@@ -353,7 +353,7 @@ public sealed class FreeMic : IDisposable
                         if (!cancel.IsCancellationRequested) (_known, _missing) = ((options.Device, now), false);
                     var gated = !stream.CancelsEcho && !options.Headphones;
                     using var monitor = gated || options.Headphones ? null : _output.Monitor(played => echo.Played(played));
-                    Log.Info($"Free mic listening device={now.Name} cancels_echo={stream.CancelsEcho} waits_for_speakers={gated} checks_echo={monitor != null} returned={again != null}");
+                    Log.Info($"Free mic listening device={now.Name} cancels_echo={stream.CancelsEcho} waits_for_speakers={gated} checks_echo={monitor != null} returned={again != null} voice_clarity={_microphone.VoiceClarity(now.Name).Status}");
                     Raise(() => Listening?.Invoke(now.Name));
                     await ListenAsync(blocks.Reader, finished.Writer, detector, options.Headphones ? null : echo, monitor, Raise, cancel);
                 }

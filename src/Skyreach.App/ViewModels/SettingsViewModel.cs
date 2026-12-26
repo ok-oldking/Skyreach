@@ -59,6 +59,8 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         _host = host;
         _forSetup = forSetup;
+        VoiceClarity = new(host);
+        VoiceClarity.DeviceChanged += LoadMicrophones;
         CodexVoices = new(new CodexAccountVoices().LoadAsync,
             host.Platform.Audio.PlayPreviewAsync);
         host.ChatChanged += OnChatChanged;
@@ -214,12 +216,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         LoadSpeechModels();
         LoadSpeechSource();
         _host.SpeechDownload.Changed += OnSpeechDownloadChanged;
-        Microphones.Clear();
-        Microphones.Add(new Choice("", T("Windows default")));
-        foreach (var name in _host.Dictation.InputDevices()) Microphones.Add(new Choice(name, name));
-        if (S.SttInputDevice.Length > 0 && Microphones.All(m => m.Value != S.SttInputDevice))
-            Microphones.Add(new Choice(S.SttInputDevice, T("{0} (not connected)", S.SttInputDevice)));
-        Microphone = Microphones.FirstOrDefault(m => m.Value == S.SttInputDevice) ?? Microphones[0];
+        LoadMicrophones();
         WindowsVoice = WindowsVoices.FirstOrDefault(v => v.Value == _host.WindowsVoice?.Id);
         LoadKokoroSpeakers();
         _host.KokoroDownload.Changed += OnKokoroDownloadChanged;
@@ -527,10 +524,13 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private double _micLevel = LevelGate.Off;
     [ObservableProperty] private bool _micLevelPasses;
     [ObservableProperty] private bool _micLevelUnknown = true;
+    public VoiceClarityModel VoiceClarity { get; }
 
     public void SetRecordingPageOpen(bool open)
     {
+        if (_levelTimer.IsEnabled == open) return;
         _levelTimer.IsEnabled = open;
+        VoiceClarity.SetActive(open);
         if (open) ShowMicLevel();
     }
 
@@ -540,6 +540,26 @@ public sealed partial class SettingsViewModel : ObservableObject
         MicLevelUnknown = double.IsNaN(level);
         MicLevel = MicLevelUnknown ? LevelGate.Off : Math.Clamp(level, LevelGate.Off, LevelGate.Highest);
         MicLevelPasses = !MicLevelUnknown && level >= FreeMicMinLevel;
+    }
+
+    private void LoadMicrophones()
+    {
+        var loading = _loading;
+        _loading = true;
+        try
+        {
+            var names = _host.Dictation.InputDevices();
+            var choices = names.Select(name => new Choice(name, name)).Prepend(new("", T("Windows default"))).ToList();
+            if (S.SttInputDevice.Length > 0 && !names.Contains(S.SttInputDevice)) choices.Add(new(S.SttInputDevice, T("{0} (not connected)", S.SttInputDevice)));
+            // An open list stays open when nothing changed.
+            if (!choices.SequenceEqual(Microphones))
+            {
+                Microphones.Clear();
+                foreach (var choice in choices) Microphones.Add(choice);
+            }
+            Microphone = Microphones.First(m => m.Value == S.SttInputDevice);
+        }
+        finally { _loading = loading; }
     }
 
     partial void OnCaptureCursorChanged(bool value) => Save(s => s.CaptureCursor = value);
@@ -554,7 +574,12 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         if (value is not null && value.Value != _host.SpeechDownloadSource) Save(s => s.SttDownloadSource = value.Value);
     }
-    partial void OnMicrophoneChanged(Choice? value) { if (value is not null) Save(s => s.SttInputDevice = value.Value); }
+    partial void OnMicrophoneChanged(Choice? value)
+    {
+        if (value is null) return;
+        Save(s => s.SttInputDevice = value.Value);
+        VoiceClarity.Refresh();
+    }
     private void SelectInput(string backend)
     {
         if (_loading || backend == S.SttBackend) return;

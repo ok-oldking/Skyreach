@@ -245,6 +245,7 @@
                 <TextBlock Classes="caption" TextWrapping="Wrap"
                            Text="{l:Tr 'Connect a microphone, and allow desktop apps to use it in Windows Settings → Privacy &amp; security → Microphone.'}" />
               </StackPanel>
+              <v:VoiceClarityHint DataContext="{Binding VoiceClarity}" />
             </StackPanel>
           </Border>
           <Border Classes="card" IsVisible="{Binding NeedsSpeechModel}">

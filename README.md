@@ -284,6 +284,11 @@ what the speakers play. It does this in memory on this PC and saves nothing. If 
 the comparison shows that it does not work, free mic waits while anything plays. Select
 **I use headphones** in **Settings → Recording** to keep it listening.
 
+Windows 11 24H2 and later have an effect called Voice Clarity, which reduces echo, noise and reverb of microphones that support it.
+If it is off for your microphone, **Settings → Recording** and the setup say so, with a button to its settings in Windows.
+Skyreach only reads this choice and cannot change it. Windows keeps it for each microphone and USB port. It does not replace the
+comparison above.
+
 Free mic ignores sound below **Minimum voice level** in **Settings → Recording**. The default of -50 dB only drops faint
 sound. Raise it to ignore people farther away, or move it all the way down to turn it off. While free mic listens, the bar
 below it shows how loud you are: speak normally and set the level a little below that. Hold-to-talk is not affected.

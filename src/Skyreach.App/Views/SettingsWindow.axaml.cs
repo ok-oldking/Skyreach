@@ -25,6 +25,8 @@ public partial class SettingsWindow : Window
         NavList.SelectionChanged += (_, e) => { if (e.Source == NavList) PageOpened(); };
         // The first page is selected already.
         Opened += (_, _) => PageOpened();
+        // The user may come back from the settings of Windows.
+        Activated += (_, _) => vm.VoiceClarity.Refresh();
         // Their roles only tell Windows what they are, for its snap layouts. The clicks arrive here.
         MinimizeButton.Click += (_, _) => WindowState = WindowState.Minimized;
         MaximizeButton.Click += (_, _) => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;

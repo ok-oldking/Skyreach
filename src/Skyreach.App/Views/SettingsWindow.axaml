@@ -303,6 +303,7 @@
                   <ComboBox AutomationProperties.Name="{l:Tr 'Microphone'}" Grid.Column="1" HorizontalAlignment="Stretch"
                             ItemsSource="{Binding Microphones}" SelectedItem="{Binding Microphone}" />
                 </Grid>
+                <v:VoiceClarityHint DataContext="{Binding VoiceClarity}" />
                 <Separator />
                 <StackPanel Spacing="6">
                   <TextBlock Classes="cardTitle" Text="{l:Tr 'Free mic'}" />

@@ -44,6 +44,25 @@ public sealed class WindowsMicrophone : IMicrophone
         catch (COMException) { return false; }
     }
 
+    public VoiceClarityInfo VoiceClarity(string deviceName)
+    {
+        MicrophoneDevice? found = null;
+        var page = "";
+        try
+        {
+            using var enumerator = new MMDeviceEnumerator();
+            var device = deviceName.Length > 0
+                ? enumerator.EnumerateAudioEndPoints(DataFlow.Capture, DeviceState.Active).FirstOrDefault(d => d.FriendlyName == deviceName)
+                : enumerator.GetDefaultAudioEndpoint(DataFlow.Capture, Role.Console);
+            if (device == null) return VoiceClarityInfo.Unknown;
+            found = new(device.ID, device.FriendlyName);
+            page = "ms-settings:sound-properties?endpointId=" + device.ID;
+            return new(VoiceClarityPack.Read(device.ID), found, page);
+        }
+        // Also while no microphone is connected or the audio service restarts.
+        catch (Exception) { return new(VoiceClarityStatus.Unknown, found, page); }
+    }
+
     /// <summary>This device or null, never another one.</summary>
     private static MMDevice? Find(MicrophoneDevice device)
     {
