@@ -29,7 +29,7 @@ public static class ScheduleTools
                 $"\"{AgentTools.Side}\": a side chat of your own, for research without a project. \"{TaskSchedule.Main}\": this chat itself, for a reminder or for what needs the user's screen or your other skyreach tools. " +
                 "A run in this chat waits until nobody talks, and it cannot send tasks or change settings or schedules." },
             chat = new { type = "string", description = "Instead of project: each run goes on in this chat, by its id from find_chats. Only when the runs build on each other." },
-            app = new { type = "string", description = "With a project folder: codex, claude (Claude Code) or antigravity. Leave it out for the app that the project used last." },
+            app = new { type = "string", description = "With a project folder: codex, claude (Claude Code) or antigravity. Omit unless the user explicitly chooses an agent. New schedules follow the automatic assignment setting. Use auto to restore automatic selection on each run." },
             grace_minutes = new { type = "integer", minimum = 1, maximum = 10080, description = "daily, weekly, interval: a run that is late by up to this starts by itself without a question. How late is still as good as on time for this task? " +
                 "A daily code or pull request review is just as useful 8 hours later (480 or more), a morning summary perhaps 2 to 3 hours (180), a reminder to join a call only a few minutes (5)." },
             late_policy = new { type = "string", @enum = new[] { "run", "ask", "skip" }, description = "daily, weekly, interval: what happens to a run that is later than grace_minutes, because Skyreach was closed or the PC slept. " +

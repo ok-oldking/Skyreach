@@ -13,6 +13,9 @@ public sealed partial class TaskItem(string id) : ObservableObject
 {
     /// <summary>It changes when another task continues this one. The line stays the same.</summary>
     public string Id { get; internal set; } = id;
+    [ObservableProperty] private bool _canChooseAgent;
+    internal Action<string>? ChooseAgent;
+    [RelayCommand] private void PickAgent(string app) => ChooseAgent?.Invoke(app);
     internal string App = "", AppName = "", ChatId = "";
     [ObservableProperty] private string _summary = "";
     /// <summary>The two parts of <see cref="State"/>: how it goes, which stands out, and the rest.</summary>
@@ -234,7 +237,14 @@ public sealed partial class OverlayViewModel
         if (isDraftStage && task.ChatId.Length > 0 && task.Title.Length > 0) where += $" · {Shorten(task.Title)}";
         (item.Stage, item.Place) = (state, isDraftStage ? $" · {where}" : $" · {Elapsed((task.Ended ?? now) - task.Since)} · {where}");
         item.State = item.Stage + item.Place;
-        item.Notes = isDraftStage ? task.Notes : "";
+        item.CanChooseAgent = isDraftStage && task.CanSend && task.ChatId.Length == 0 && task.Project.Length > 0;
+        item.ChooseAgent ??= app =>
+        {
+            if (!_host.Agents.ChangeDraftAgent(item.Id, app)) ShowError("This agent is unavailable or the draft has already been sent.");
+        };
+        var selection = task.Selection.Length == 0 ? "" :
+            (isDraftStage ? T("Proposed agent: {0}", task.AppName) : T("Selected agent: {0}", task.AppName)) + " · " + task.Selection;
+        item.Notes = string.Join("\n", new[] { selection, isDraftStage ? task.Notes : "" }.Where(s => s.Length > 0));
         FillStep(item, task.Stage == AgentTaskStage.Working ? task.Step : null, now);
         item.Tokens = task.Tokens is { } use ? TokensAndCost(use, task.Ended != null) : task.Ended == null || task.NeverSent || task.Here ? "" : TaskItem.NoTokens;
         var facts = task.NeverSent ? null : TaskFacts(task.Tokens, task.Here ? T(CountsHere) : task.Ended == null ? T("Nothing is counted yet.") : T("{0} did not tell how many tokens this task used.", task.AppName), task.Ended != null);

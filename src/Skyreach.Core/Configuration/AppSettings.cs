@@ -51,6 +51,7 @@ public sealed class AppSettings
     public bool PcControl { get; set; } = true;
     /// <summary>Skyreach's chats may read other Codex, Claude Code and Antigravity chats and send them tasks.</summary>
     public bool AgentTasks { get; set; } = true;
+    public bool PreferQuota { get; set; } = true;
     /// <summary>Whether tasks in other chats pause for confirmation or a countdown before launching: "smart", "immediate" or "always".</summary>
     public string TaskConfirmation { get; set; } = Chat.TaskConfirmation.Smart;
     /// <summary>How long a medium task counts down before it is sent.</summary>

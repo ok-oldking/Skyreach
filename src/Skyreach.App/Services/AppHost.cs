@@ -241,6 +241,7 @@ public sealed class AppHost : IAsyncDisposable
         Chat.OpeningPrompt = Guide.Compose();
         _undelivered = false;
         Agents.ChatApp = _provider.App;
+        Agents.PreferQuota = Settings.PreferQuota;
         Agents.ConfirmationMode = Settings.TaskConfirmation;
         Agents.CountdownSeconds = Settings.TaskCountdownSeconds;
         if (Chat is IToolChat tools)

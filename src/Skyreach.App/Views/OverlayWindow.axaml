@@ -77,8 +77,15 @@
               <c:UsageRing Agent="{Binding Usage}" Facts="{Binding Facts}" HorizontalAlignment="Right" Margin="0,0,18,0"
                            Looking="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).LookAtUsageCommand}" />
             </Panel>
-            <SelectableTextBlock Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Text="{Binding Notes}" FontSize="12" LineHeight="17" TextWrapping="Wrap" MaxLines="6" Margin="0,4,8,0"
+            <StackPanel Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2">
+              <StackPanel Orientation="Horizontal" Spacing="4" IsVisible="{Binding CanChooseAgent}">
+                <Button Classes="chip" Content="Codex" Command="{Binding PickAgentCommand}" CommandParameter="codex" />
+                <Button Classes="chip" Content="Claude Code" Command="{Binding PickAgentCommand}" CommandParameter="claude" />
+                <Button Classes="chip" Content="Antigravity" Command="{Binding PickAgentCommand}" CommandParameter="antigravity" />
+              </StackPanel>
+              <SelectableTextBlock Text="{Binding Notes}" FontSize="12" LineHeight="17" TextWrapping="Wrap" MaxLines="6" Margin="0,4,8,0"
                                  Foreground="{StaticResource TextBrush}" Opacity="0.9" IsVisible="{Binding Notes, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+            </StackPanel>
             <SelectableTextBlock Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="2" Text="{Binding Detail}" FontSize="12" TextWrapping="Wrap" MaxLines="5" Margin="0,4,8,0"
                                  Foreground="{StaticResource WarningBrush}" IsVisible="{Binding Detail, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
           <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" HorizontalAlignment="Right" VerticalAlignment="Center">
