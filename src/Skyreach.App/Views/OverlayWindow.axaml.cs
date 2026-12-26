@@ -398,7 +398,9 @@ public partial class OverlayWindow : Window
             if (_wasInside && !moved) _leftBehindAt = _stillAt = now;
             _wasInside = false;
             if (!moved) _stillAt = now;
-            if (_leftBehindAt is { } since && now - since < TimeSpan.FromSeconds(20) && now - _stillAt < TimeSpan.FromSeconds(3)) return;
+            // Task rows resize as work changes. Do not hold a list open outside
+            // the hover area for the conversation's resize grace period.
+            if (!_vm.HasTasks && _leftBehindAt is { } since && now - since < TimeSpan.FromSeconds(20) && now - _stillAt < TimeSpan.FromSeconds(3)) return;
             _leftBehindAt = null;
             SetView(expanded: false, content: attention);
             if (_vm.AutoHide) ScheduleAutoHide(attention ? 5_000 : 0);
@@ -414,6 +416,7 @@ public partial class OverlayWindow : Window
             SetView(expanded: true, content: true);
             return;
         }
+        _vm.OverSmallView = overPet || point is { } here && _vm.IsContentVisible && ScreenRect(Panel).Contains(here);
         // On its way from the pet to the view, the mouse can be over neither for a moment.
         SetView(expanded: false, content: overPet || attention || now - _overPetAt < PetLinger);
     }
@@ -441,6 +444,7 @@ public partial class OverlayWindow : Window
     private void SetView(bool expanded, bool content)
     {
         content |= expanded;
+        if (expanded || !content) _vm.OverSmallView = false;
         if (!expanded) ChatUsageRing.Close();
         if (expanded == _vm.IsExpanded && content == _vm.IsContentVisible) return;
         // With only the pet showing, narrow the window to it so the empty space beside it

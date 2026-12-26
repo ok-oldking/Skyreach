@@ -121,9 +121,11 @@ public partial class CompanionOverlayTests
                 };
                 var ended = Task_("done1", AgentTaskStage.Completed, "旧任务", ended: true);
 
-                // Small view MUST show draft & pending countdown cards automatically!
+                // Drafts and countdowns appear in the small view while hovered.
                 vm.IsExpanded = false;
                 vm.ShowTaskList([draft, pending, ended], now);
+                Assert.False(vm.ShowTasks);
+                vm.OverSmallView = true;
                 Assert.True(vm.ShowTasks);
                 Assert.True(vm.TaskNeedsUser);
                 Assert.True(vm.HasPendingDispatch);

@@ -100,8 +100,10 @@ public sealed partial class OverlayViewModel
     /// <summary>What the conversation has to leave free for the lists above and below it.</summary>
     internal double ListRoom => ActiveTasksRoom + (EndedTasks.Count == 0 ? 0 : EndedOpen ? Math.Min(EndedTasksHeight, EndedTasksMaxHeight) + 40 : 32);
     public bool HasTasks => Tasks.Count > 0;
-    /// <summary>The small view only tells about tasks when the user has to do something or a countdown draft is pending.</summary>
-    public bool ShowTasks => ActiveTasks.Count > 0 && (IsExpanded || TaskNeedsUser || HasPendingDispatch);
+    // Attention and the pet-to-panel grace period can keep the small view visible
+    // after an exit. Task updates alone must never open its list.
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowTasks))] private bool _overSmallView;
+    public bool ShowTasks => ActiveTasks.Count > 0 && (IsExpanded || OverSmallView && (TaskNeedsUser || HasPendingDispatch));
     public bool ShowTaskSummary => ActiveTasks.Count > 1;
     public bool ShowEndedTasks => EndedTasks.Count > 0 && IsExpanded;
     private int _taskTicks;
