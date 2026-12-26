@@ -11,6 +11,7 @@ public sealed partial class AgentTasks
 {
     private async Task<RelayResult> DeliverAsync(AgentTask task, CancellationToken token)
     {
+        task.Turn = await TakeTurnAsync(task, token);
         var from = task.Chat;
         // Work that a usage limit cut off goes on where it was: a note cannot replace what its agent had in mind.
         var note = from.Length > 0 && !task.ResumeDelivered ? await LeaveAsync(task, token) : "";
@@ -26,7 +27,7 @@ public sealed partial class AgentTasks
         }
         try
         {
-            var message = HandoverNote.Add(task.Message, (note.Length > 0 ? note + "\n\n" : "") + TaskOutcome.Request(task.Label));
+            var message = HandoverNote.Add(task.Message, (note.Length > 0 ? note + "\n\n" : "") + PlaceNote(task) + TaskOutcome.Request(task.Label));
             var result = await DeliverAsync(task, message, token);
             sent = result.Sent || result.Unsure;
             if (moved && result.Sent) Schedules.ChatMoved(from, task.Chat);
@@ -63,7 +64,7 @@ public sealed partial class AgentTasks
                 (app, from, messages) = (other.Name, chat, await other.HistoryAsync(chat, token));
             }
             // Without anything to tell, the new chat would not know what the message is about.
-            return messages.Count == 0 ? "" : HandoverNote.ForTask(app, from, messages, await GitAsync(task.Folder, token));
+            return messages.Count == 0 ? "" : HandoverNote.ForTask(app, from, messages, await GitAsync(FolderOf(task), token));
         }
         catch (Exception error) when (error is CodexAppServerException or AgentError or ClaudeError or IOException or UnauthorizedAccessException or JsonException)
         {

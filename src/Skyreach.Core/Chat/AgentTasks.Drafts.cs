@@ -317,7 +317,7 @@ public sealed partial class AgentTasks
     {
         Sending?.Invoke(task.Label);
         _ = RunAsync(task, stop => DeliverAsync(task, stop));
-        if (await SettleAsync(task, () => task.Delivery == Delivery.Active || !task.Now && task.Delivery == Delivery.Queued || task.ResumeAt != null, token) is { } failed)
+        if (await SettleAsync(task, () => task.Delivery == Delivery.Active || !task.Now && task.Delivery == Delivery.Queued || task.ResumeAt != null || task.Ticket != null, token) is { } failed)
             return failed == BecameBusy ? Busy(At(task.App, task.Chat, other), task.Title, task.Folder)
                 : new($"Task {task.Id} for \"{task.Title}\" ({AppName(task.App)}) failed. {failed}\n" + Details(task), true);
 
@@ -327,13 +327,14 @@ public sealed partial class AgentTasks
 
         var where = side ? "" : $" \"{task.Title}\" ({AppName(task.App)}) in {task.Folder}";
         var delivery = task.Delivery;
-        var text = $"Task {task.Id} " + (side ? "runs in a side chat. " : "") + delivery switch
+        var text = $"Task {task.Id} " + (side ? "runs in a side chat. " : "") + (WaitsFor(task) is { } waits ? $"for{where} is {waits}. It has not started. Skyreach starts it by itself, also after a restart." : delivery switch
         {
             Delivery.Active => side ? "" : $"was delivered to{where}, and that chat has started on it.",
             Delivery.Queued when !task.Now => $"is queued in{where}. It has not started and changes nothing yet. It starts after that chat's current work.",
             Delivery.Queued => side ? "" : $"is in the queue of{where}. That chat has not started on it yet.",
             _ => side ? "" : $"is on its way to{where}. Its delivery is not confirmed yet."
-        };
+        });
+        if (IsApart(task)) text += $" It works in its own worktree on branch {task.Place!.Branch}, because other work goes on in this repository. The project's folder stays as it is until integrate_task.";
         if (Moved(task) is { } moved)
         {
             task.MoveTold = true;

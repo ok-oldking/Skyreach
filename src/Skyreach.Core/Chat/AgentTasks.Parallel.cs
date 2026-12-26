@@ -1,0 +1,244 @@
+using Skyreach.Core.Diagnostics;
+
+namespace Skyreach.Core.Chat;
+
+/// <summary>
+/// Several tasks in one Git repository at once, from any mix of agents and accounts. The first one that changes files works in the project's folder. Each independent one
+/// beside it gets a worktree and a branch of its own. What goes on with a task stays where that one worked and waits for its turn there. Only <see cref="AgentTools.Integrate"/> brings
+/// the changes of a worktree into the project.
+/// </summary>
+public sealed partial class AgentTasks
+{
+    internal const string ClosedIntegrating = "Skyreach was closed before the changes were integrated. Nothing was discarded. Integrate them again.";
+    private const string DesktopKey = "desktop";
+    private readonly RepoWorktrees _worktrees;
+    private readonly WorkQueue<AgentTask> _queue = new((a, b) => a.Chat.Length > 0 && a.Chat == b.Chat);
+
+    private static string FolderOf(AgentTask task) => task.Place?.Folder ?? task.Folder;
+
+    /// <summary>
+    /// Finds out where a task works, once, and waits until it may start there and on the desktop. The ticket holds both until it is disposed.
+    /// </summary>
+    private async Task<IDisposable?> TakeTurnAsync(AgentTask task, CancellationToken token)
+    {
+        var claims = new List<WorkQueue<AgentTask>.Claim>();
+        if (task.Pc) claims.Add(new(DesktopKey));
+        if (task.Followed || IsOwn(task.Folder) || !Directory.Exists(task.Folder)) return claims.Count == 0 ? null : await WaitAsync(task, _queue.Enter(task, claims), token);
+
+        var place = task.Place;
+        if (place == null && task.Chat.Length == 0)
+        {
+            AgentTask? with;
+            lock (_gate)
+            {
+                place = Before(task).Select(t => t.Place).FirstOrDefault(p => p != null);
+                with = task.Shares.Length == 0 ? null : _tasks.FirstOrDefault(t => t.Id == task.Shares);
+            }
+            // It was sent only a moment ago.
+            while (place == null && with is { Ended: null, Place: null, Read: false }) await Task.Delay(50, token);
+            place ??= with?.Place;
+        }
+        if (task.Read && place == null) return claims.Count == 0 ? null : await WaitAsync(task, _queue.Enter(task, claims), token);
+
+        var repo = place != null ? null : await RepoWorktrees.FindAsync(task.Folder, token);
+        if (place == null && repo == null) return claims.Count == 0 ? null : await WaitAsync(task, _queue.Enter(task, claims), token);
+
+        WorkQueue<AgentTask>.Ticket ticket;
+        var gate = _worktrees.Gate(place?.Repo ?? repo!.Common);
+        await gate.WaitAsync(token);
+        try
+        {
+            if (place == null && repo is { HasCommits: true } && task.Chat.Length == 0 && await IsOccupiedAsync(task, repo.Top, token))
+                try { place = (await _worktrees.CreateAsync(repo, task.Id, task.Folder, StartOf(task, repo.Top), token)).Place; }
+                catch (AgentError error)
+                {
+                    // Taking turns in the project's folder is safe as well.
+                    Log.Warning($"Task {task.Id} gets no worktree and waits for the project's folder instead. {error.Message}");
+                }
+            task.Place = place ??= new(repo!.Common, repo.Top, task.Folder);
+            claims.Add(new(place.Top, task.Read));
+            // Inside the gate, so that the next task sees it.
+            ticket = _queue.Enter(task, claims);
+        }
+        finally { gate.Release(); }
+        Log.Info($"Task {task.Id} app={task.App} worktree={place.IsOwn} read={task.Read} waits={!ticket.Granted}");
+        await WaitAsync(task, ticket, token);
+        try
+        {
+            if (!place.IsOwn && !task.Read && (place.Base == null || task.ResumeCount == 0)) await RememberStartAsync(task, place, token);
+            Save();
+            return ticket;
+        }
+        catch
+        {
+            ticket.Dispose();
+            throw;
+        }
+    }
+
+    private async Task<WorkQueue<AgentTask>.Ticket> WaitAsync(AgentTask task, WorkQueue<AgentTask>.Ticket ticket, CancellationToken token)
+    {
+        try
+        {
+            if (ticket.Granted) return ticket;
+            lock (_gate) (task.Ticket, task.Delivery) = (ticket, Delivery.Queued);
+            Save();
+            Changed?.Invoke();
+            await ticket.WaitAsync(token);
+            // The one before it ended only because Skyreach is closing. This one is saved and starts next time.
+            if (_closing) throw new OperationCanceledException();
+            lock (_gate) (task.Ticket, task.Delivery) = (null, Delivery.Sending);
+            Save();
+            Changed?.Invoke();
+            return ticket;
+        }
+        catch
+        {
+            ticket.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>A worktree for another task then starts without the half-done changes of this one.</summary>
+    private async Task RememberStartAsync(AgentTask task, WorkPlace place, CancellationToken token)
+    {
+        var gate = _worktrees.Gate(place.Repo);
+        await gate.WaitAsync(token);
+        try { task.Place = place with { Base = (await RepoWorktrees.SnapshotAsync(place.Top, "start/" + HashOf(place.Top.ToUpperInvariant()), token)).Commit }; }
+        catch (AgentError error) { Log.Warning($"Could not take a snapshot before task {task.Id}. {error.Message}"); }
+        finally { gate.Release(); }
+    }
+
+    private string? StartOf(AgentTask task, string top)
+    {
+        lock (_gate)
+            return _tasks.Where(t => t != task && t is { Ended: null, Read: false, Place: { IsOwn: false, Base: not null } } && t.Place.Top.Equals(top, StringComparison.OrdinalIgnoreCase))
+                .OrderBy(t => t.StartedAt ?? t.Created).FirstOrDefault()?.Place?.Base;
+    }
+
+    private async Task<bool> IsOccupiedAsync(AgentTask task, string top, CancellationToken token)
+    {
+        if (_queue.IsTaken(top)) return true;
+        lock (_gate)
+            // One that waits for its usage limit has left its work half done there.
+            if (_tasks.Any(t => t != task && t is { Ended: null, Read: false } && (t.ResumeAt != null && t.Place is { IsOwn: false } at && at.Top.Equals(top, StringComparison.OrdinalIgnoreCase)
+                || t is { Followed: true, Place: null } && IsIn(t.Folder, top)))) return true;
+        return await OutsiderAsync(top, token) != null;
+    }
+
+    private static bool IsIn(string folder, string top) => RepoWorktrees.TopOf(folder)?.Equals(top, StringComparison.OrdinalIgnoreCase) == true;
+
+    /// <summary>A chat that the user runs in this checkout in an app or a terminal, or null.</summary>
+    private async Task<string?> OutsiderAsync(string top, CancellationToken token)
+    {
+        HashSet<string> own;
+        lock (_gate) own = _tasks.Where(t => t is { Ended: null, Followed: false, Chat.Length: > 0 }).Select(t => t.Chat).ToHashSet();
+        var since = DateTime.UtcNow.AddDays(-1);
+        foreach (var other in _others)
+            try
+            {
+                if ((await other.ChatsAsync(token)).FirstOrDefault(c => c.Active.ToUniversalTime() > since && !own.Contains(c.Id) && IsIn(c.Folder, top) && other.Busy(c.Id)) is { } busy) return $"{other.Name}: {busy.Title}";
+            }
+            catch (Exception error) when (error is AgentError or ClaudeError or IOException or UnauthorizedAccessException) { Log.Warning($"Could not look for running chats of {other.App} ({error.GetType().Name})."); }
+        foreach (var account in CodexAccounts.All)
+            try
+            {
+                foreach (var thread in (await ThreadsAsync(account.App, "", "", 20, token)).Where(t => Updated(t) > since && !own.Contains(t.Str("id")) && IsIn(Clean(t.Str("cwd")), top)).Take(5))
+                    if (IsOpen?.Invoke(thread.Str("id")) != false && (await TurnsAsync(account.App, thread.Str("id"), 1, token)).FirstOrDefault() is { ValueKind: System.Text.Json.JsonValueKind.Object } turn && Running(thread.Str("id"), turn))
+                        return $"{account.Name}: {CodexThreads.Title(thread)}";
+            }
+            catch (Exception error) when (error is CodexAppServerException or AgentError or IOException) { Log.Warning($"Could not look for running chats of {account.App} ({error.GetType().Name})."); }
+        return null;
+    }
+
+    /// <summary>What the agent has to know about where it works, for its first message there.</summary>
+    private static string PlaceNote(AgentTask task) => task switch
+    {
+        { Read: true } => "This task only reads. Do not change, create or delete files of the project, and do not change its Git state. Other tasks may be changing files at the same time.\n\n",
+        { Place: { IsOwn: true } place } => $"""
+            Skyreach gave this task a Git worktree of its own, because other tasks work in the same repository now. Work only in {place.Top}, on its branch {place.Branch}. Never change
+            files in the project's own folder {task.Folder} or in another worktree, also when the message names paths there: use the same path in your worktree. Do not switch
+            branches, merge, rebase, push or remove the worktree. What was uncommitted in the project when the worktree was made is here as uncommitted changes too: it is not yours, so keep it. Files
+            that Git ignores, such as installed packages, build output and local secrets, are not here. Committing follows the same rules and permissions as in the project, and only goes to this branch.
+            Skyreach brings your changes into the project later, with or without a commit, when the user wants it. Say in your answer what you changed and checked, and that it is not in the project's folder yet.
+
+
+            """,
+        _ => ""
+    };
+
+    /// <summary>Its changes are in a worktree that the project does not have yet.</summary>
+    private static bool IsApart(AgentTask task) => task is { Read: false, Followed: false, Integrates: "", Place.IsOwn: true };
+    private static string? Apart(AgentTask task) => IsApart(task)
+        ? $"This task worked in its own worktree {task.Place!.Top} on branch {task.Place.Branch}. Its changes are not in the project's folder. When the user wants them there, use integrate_task with id {task.Id}." : null;
+
+    private string? WaitsFor(AgentTask task) => task.Ticket?.Blocker is not { } first ? null
+        : $"waiting for task {first.Id} (\"{first.Label}\") to finish with the same {(task.Pc && first.Pc ? "desktop" : "files")}";
+
+    private ToolResult? CannotShare(string id, string chat, string folder)
+    {
+        if (id.Length == 0) return null;
+        if (chat.Length > 0) return new("A chat always works in its own folder. Leave same_work_as out, or give project instead of chat.", true);
+        if (_tasks.FirstOrDefault(t => t.Id == id) is not { } task) return new("Unknown task in same_work_as. Nothing was sent. Use an id from task_status.", true);
+        if (!task.Folder.Equals(folder, StringComparison.OrdinalIgnoreCase)) return new($"Task {id} belongs to another project. Nothing was sent.", true);
+        if (task is { Ended: null, IsDraft: true } or { Ended: null, After: not null }) return new($"Task {id} has not started. Nothing was sent. Use after with its id instead.", true);
+        return null;
+    }
+
+    // Integrating
+
+    private ToolResult Integrate(string id, string verify, string conflicts)
+    {
+        if (verify.Length is 0 or > 1000) return new("Give the project's own build or test command in verify. Read its README or AGENTS.md if you do not know it.", true);
+        if (conflicts is not ("" or AgentTools.ConflictStop or AgentTools.ConflictMark)) return new($"conflicts has to be \"{AgentTools.ConflictStop}\" or \"{AgentTools.ConflictMark}\".", true);
+        AgentTask task;
+        lock (_gate)
+        {
+            if (_closing) return new("Skyreach is closing.", true);
+            if (_denied) return new(NotAllowed, true);
+            if (_tasks.FirstOrDefault(t => t.Id == id) is not { } source) return new("Unknown task. Use an id from task_status.", true);
+            if (source.Place is not { IsOwn: true } place || _worktrees.Of(place.Top) is not { } work)
+                return new(source.Ended == null && source.Place == null ? $"Task {id} has not started yet." : $"Task {id} has no worktree of its own. What it changed is already in {source.Folder}.", true);
+            if (_tasks.FirstOrDefault(t => t.Ended == null && t.Integrates.Length > 0 && t.Folder.Equals(work.Project, StringComparison.OrdinalIgnoreCase) && _tasks.FirstOrDefault(s => s.Id == t.Integrates)?.Place?.Top == place.Top) is { } same)
+                return new($"Task {same.Id} already integrates this.");
+            var wasRunning = _tasks.Any(t => t is { Ended: null, Read: false, Integrates: "" } && t.Place?.Top == place.Top);
+            task = new AgentTask(source.App, Guid.NewGuid().ToString("N")[..8], "", "", UtcNow)
+            {
+                Title = source.Title, Folder = work.Project, Summary = source.Label, Integrates = id, Delivery = Delivery.Active
+            };
+            Add(task);
+            _ = RunAsync(task, token => IntegrateAsync(task, work, verify, conflicts == AgentTools.ConflictMark, wasRunning, token));
+        }
+        Save();
+        Changed?.Invoke();
+        return new($"Task {task.Id} integrates the changes of task {id}. It waits until nothing else changes that worktree or the project's folder, combines both, runs the check, and only then writes to the project. " +
+            "Nothing is committed or pushed. Skyreach brings the result to this chat later. Tell the user in one sentence, then end your turn.\n" + Details(task));
+    }
+
+    private async Task<RelayResult> IntegrateAsync(AgentTask task, TaskWorktree work, string verify, bool mark, bool wasRunning, CancellationToken token)
+    {
+        RelayResult Failed(string problem) => new(true, problem, "");
+        // One at a time for each project, because each needs the project's own checkout.
+        using var ticket = _queue.Enter(task, new(work.Top), new(work.ProjectTop));
+        lock (_gate) task.Ticket = ticket;
+        Changed?.Invoke();
+        await ticket.WaitAsync(token);
+        if (_closing) throw new OperationCanceledException();
+        lock (_gate)
+        {
+            task.Ticket = null;
+            var last = _tasks.LastOrDefault(t => t != task && t is { Read: false, Integrates: "", IsDraft: false, After: null } && t.Place?.Top == work.Top);
+            if (last is { Ended: null }) return Failed($"Task {last.Id} still has to go on in this worktree. Nothing was integrated.");
+            if (wasRunning && last?.Ended is not (null or "completed")) return Failed($"Task {last!.Id} did not complete its work: {last.Ended}. Nothing was integrated.");
+        }
+        if (await OutsiderAsync(work.ProjectTop, token) is { } outsider)
+            return Failed($"Another chat is working in the project's folder now ({outsider}). Nothing was integrated. Try again when it is done.");
+        try
+        {
+            var result = await _worktrees.IntegrateAsync(work, verify, mark, step => { task.Step = step; Changed?.Invoke(); }, token);
+            Log.Info($"Task {task.Id} integration applied={result.Applied}");
+            return result.Applied ? new(true, null, result.Text) : Failed(result.Problem!);
+        }
+        catch (AgentError error) { return Failed(error.Message); }
+    }
+}

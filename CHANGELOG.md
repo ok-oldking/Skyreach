@@ -5,6 +5,8 @@ release needs a `## vX.Y.Z` heading here before it is tagged.
 
 ## Unreleased
 
+- Several tasks can now change the same Git repository at once without getting in each other's way, from any mix of Claude Code, Codex (also with several accounts) and Antigravity. The first works in the project's folder, and each independent one beside it in a worktree and branch of its own, next to the project in `.skyreach-worktrees`.
+  Follow-ups, reviews and handovers stay with the files of their task and wait for their turn, and only one task at a time uses the desktop. When you ask for it, Skyreach combines the changes with the current project, runs the project's own check and only then writes them there, without a commit. On a conflict it stops and changes nothing.
 - The chat can now look up what you said earlier in the same conversation, also after it was shortened, after a restart, or after another agent, model or Codex account took over. It reads the chats that your agents keep on this PC, and only when it needs them.
   Skyreach itself only notes which chats belong together, never their text. **New chat** still starts without any of it.
 - The subtitles now follow a local voice more closely: they wait during pauses, meet it again at each comma, and allow for the delay of your speakers.
