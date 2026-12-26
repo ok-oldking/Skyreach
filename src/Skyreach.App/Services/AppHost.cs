@@ -159,6 +159,7 @@ public sealed class AppHost : IAsyncDisposable
     {
         var provider = _provider;
         var chat = provider.CreateChat(Store);
+        if (chat is ITranscriptChat transcripts) transcripts.Transcribe = (recording, token) => CaptionAsync(new VoiceCaption(recording, ""), token);
         chat.ConnectionChanged += connected =>
         {
             // One that was replaced may still have something to say.

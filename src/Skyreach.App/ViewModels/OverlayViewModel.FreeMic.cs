@@ -386,7 +386,7 @@ public sealed partial class OverlayViewModel
                 // This runs again when the earlier message or hold-to-talk is done.
                 if (FollowUp != null || _stopping || _awaitingSend || IsDictating || _afterReply.Count > 0) return;
                 _freeTurns.Remove(turn);
-                if (turn.Session == Session?.Id) await SendKeepingDraftAsync(said.Text, said.OggOpus, freeMic: true, turn.Heard, SnapshotNote(turn.Snapshots));
+                if (turn.Session == Session?.Id) await SendKeepingDraftAsync(said.Text, said.OggOpus, freeMic: true, turn.Heard, SnapshotNote(turn.Snapshots), said.Transcript);
             }
         }
         finally

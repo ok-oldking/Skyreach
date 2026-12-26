@@ -78,9 +78,9 @@ public sealed partial class OverlayViewModel
 
     /// <summary>Leaves the words in the message box alone. The user can type while this is being sent. Only free mic takes along what was pasted.</summary>
     internal async Task SendKeepingDraftAsync(string text, byte[]? audio = null, bool freeMic = false, string? heard = null,
-        string? snapshots = null)
+        string? snapshots = null, string? transcript = null)
     {
-        await SendAsync(text, fromDictation: true, audio, freeMic, keepDraft: true, heard, snapshots);
+        await SendAsync(text, fromDictation: true, audio, freeMic, keepDraft: true, heard, snapshots, transcript);
     }
 
     private void NoWindow()

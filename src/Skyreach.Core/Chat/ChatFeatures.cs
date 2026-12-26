@@ -48,6 +48,13 @@ public interface IAudioChat
     event Action<string, string>? VoicePromptUpdated;
 }
 
+/// <summary>Sends words along with a recording when the recording may get lost on its way.</summary>
+public interface ITranscriptChat
+{
+    /// <summary>Transcribes an Ogg Opus recording on this PC. Null when that is not possible.</summary>
+    Func<byte[], CancellationToken, Task<string?>>? Transcribe { get; set; }
+}
+
 /// <summary>Tells what to say before the reply is complete.</summary>
 public interface IEarlySpeechChat
 {

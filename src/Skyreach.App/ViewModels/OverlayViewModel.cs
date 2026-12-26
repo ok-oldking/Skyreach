@@ -1000,7 +1000,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         && (HasRecording || HasAttachments || !_attaching.IsCompleted || !string.IsNullOrWhiteSpace(ComposerText));
 
     private async Task SendAsync(string text, bool fromDictation, byte[]? audio = null,
-        bool freeMic = false, bool keepDraft = false, string? heard = null, string? snapshots = null)
+        bool freeMic = false, bool keepDraft = false, string? heard = null, string? snapshots = null, string? transcript = null)
     {
         text = text.Trim();
         if (Session is not { } tab) { ShowError("Wait for the chat to be ready"); return; }
@@ -1021,7 +1021,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         var attachments = attach ? TakeAttachments() : [];
         var request = new ChatRequest(tab.Id, text, attachments.Select(a => a.Picture).OfType<byte[]>().ToList(), audio, freeMic)
         {
-            Heard = heard, Snapshots = snapshots, Attachments = attachments
+            Heard = heard, Snapshots = snapshots, Transcript = transcript, Attachments = attachments
         };
         if (!fromDictation) PendingAudio = null;
         if (!keepDraft && (!fromDictation || audio == null)) ComposerText = "";

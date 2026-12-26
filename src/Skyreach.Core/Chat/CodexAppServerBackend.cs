@@ -12,7 +12,7 @@ namespace Skyreach.Core.Chat;
 /// Messages go into the chat's queue, so an app that has the chat open runs them and
 /// shows them live. When no app picks a message up, Skyreach runs it in its own app server.
 /// </summary>
-public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat, ISteeringChat, IRecoveringChat, IAudioChat, IEarlySpeechChat, IInterimReplyChat,
+public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat, ISteeringChat, IRecoveringChat, IAudioChat, IEarlySpeechChat, IInterimReplyChat, ITranscriptChat,
     ICodexVoiceChat, IToolChat, IProactiveChat, IReviewingChat, ICompactingChat, IAgentRelay
 {
     public const string Id = "codex-app";
@@ -1218,7 +1218,8 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
                 await Task.Delay(50, _shutdown.Token);
             }
             if (request.SessionId != _sessionId || request.OggOpus != null && !await SupportsAudioAsync(_model, _shutdown.Token)) return false;
-            var input = await files.InputAsync(request.Message, request.Pictures, request.OggOpus, _shutdown.Token);
+            var recording = await RecordingNoteAsync(request, _shutdown.Token);
+            var input = await files.InputAsync(RecordingNote.Add(request.Message, recording), request.Pictures, request.OggOpus, _shutdown.Token);
             lock (_gate)
             {
                 if (_turn != turn) return false;
@@ -1263,6 +1264,26 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
         }
         catch (OperationCanceledException) { return false; }
         finally { if (!kept) files.Dispose(); }
+    }
+
+    public Func<byte[], CancellationToken, Task<string?>>? Transcribe { get; set; }
+    internal static TimeSpan TranscribeWait = TimeSpan.FromSeconds(15);
+
+    /// <summary>
+    /// Another provider can list a model with audio input, drop the recording and still answer. The agent then sees an empty message and repeats
+    /// its last answer. So the words go along, or at least the fact that there is a recording. Null when nothing has to.
+    /// </summary>
+    private async Task<string?> RecordingNoteAsync(ChatRequest request, CancellationToken token)
+    {
+        if (request.OggOpus is not { } recording || Account is null or { Provider: "" or "openai" }) return null;
+        var words = request.Transcript;
+        if (string.IsNullOrWhiteSpace(words) && Transcribe is { } transcribe)
+        {
+            try { words = await transcribe(recording, token).WaitAsync(TranscribeWait, token); }
+            catch (Exception error) when (!token.IsCancellationRequested) { Log.Warning($"Could not transcribe a recording for {Account.App} ({error.GetType().Name})."); }
+        }
+        Log.Info($"A recording goes to {Account.App} with a note, transcript characters={words?.Trim().Length ?? 0}");
+        return RecordingNote.Compose(words);
     }
 
     private async Task<bool> SupportsAudioAsync(string selected, CancellationToken token)
@@ -1346,12 +1367,13 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
         {
             return new TurnResult(false, ErrorText(error));
         }
+        var recording = await RecordingNoteAsync(request, token);
         return await AnswerAsync(threadId, request.SessionId, conversation.Title.Length == 0, () =>
         {
             if (_attached != null) (_attached.CanIgnore, _attached.IsReport) = (request.FreeMic, request.Report);
             _onlyFreeMic = request.FreeMic;
             _scope = new(request.FreeMic);
-            return RunTurnAsync(threadId, request.Message, request.Pictures, token, request.OggOpus, report: request.Report, handover: request.Handover);
+            return RunTurnAsync(threadId, request.Message, request.Pictures, token, request.OggOpus, report: request.Report, handover: request.Handover, recording: recording);
         }, token);
     }
 
@@ -1437,7 +1459,8 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
 
     /// <summary>Queues a message and follows its reply, in the app that has the chat open or in Skyreach's own app server.</summary>
     private async Task<TurnResult> RunTurnAsync(string threadId, string text, IReadOnlyList<byte[]> pictures,
-        CancellationToken token, byte[]? oggOpus = null, string? clientId = null, bool report = false, bool now = false, string? handover = null)
+        CancellationToken token, byte[]? oggOpus = null, string? clientId = null, bool report = false, bool now = false, string? handover = null,
+        string? recording = null)
     {
         using var attachments = new CodexAttachments();
         clientId ??= Guid.NewGuid().ToString();
@@ -1447,7 +1470,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
         var adding = false;
         try
         {
-            var input = await attachments.InputAsync(HandoverNote.Add(text, handover), pictures, oggOpus, token);
+            var input = await attachments.InputAsync(HandoverNote.Add(RecordingNote.Add(text, recording), handover), pictures, oggOpus, token);
             var latest = (await ReadTurnsAsync(threadId, token)).FirstOrDefault();
             before = latest.Str("id");
             // Codex keeps showing a turn as running when its app was closed. Nothing would start the message after it.
@@ -2110,7 +2133,7 @@ internal static class CodexThreads
     }
 
     public static string FullTitle(JsonElement thread) =>
-        AttachmentNote.WithoutNote(HandoverNote.WithoutNote(thread.Str("name") is { Length: > 0 } name ? name : thread.Str("preview"))).ReplaceLineEndings(" ").Trim();
+        AttachmentNote.WithoutNote(RecordingNote.WithoutNote(HandoverNote.WithoutNote(thread.Str("name") is { Length: > 0 } name ? name : thread.Str("preview")))).ReplaceLineEndings(" ").Trim();
 
     /// <summary>Skyreach only lists and opens the chats of its own project.</summary>
     public static bool IsManaged(JsonElement thread) => LocalProjects.IsCodexFolder(thread.Str("cwd"));
@@ -2195,7 +2218,7 @@ internal static class CodexThreads
         item.Items("content").Any(c => c.Str("type") is "audio" or "localAudio");
 
     public static string UserText(JsonElement item) =>
-        HandoverNote.Remove(string.Join("\n", item.Items("content").Where(c => c.Str("type") == "text").Select(c => c.Str("text"))).Trim());
+        RecordingNote.Remove(HandoverNote.Remove(string.Join("\n", item.Items("content").Where(c => c.Str("type") == "text").Select(c => c.Str("text"))).Trim()));
 
     /// <summary>All of the turn's messages to the user, including progress notes.</summary>
     public static string ReplyText(JsonElement turn, bool includeProgress = true) =>

@@ -174,7 +174,7 @@ public sealed class LevelGate
 /// <summary>Something the user said, ready to send as audio or as text.</summary>
 /// <param name="CutOff">The speech reached the limit of three minutes, so its end is missing.</param>
 /// <param name="Unchecked">The local check failed and this could be Skyreach's own voice, so only the user may send it.</param>
-public sealed record Utterance(int Id, string Text, byte[]? OggOpus, bool CutOff = false, bool Unchecked = false);
+public sealed record Utterance(int Id, string Text, byte[]? OggOpus, bool CutOff = false, bool Unchecked = false, string? Transcript = null);
 
 /// <param name="Model">The local model that writes the text to send, or null to send audio.</param>
 /// <param name="CheckModel">An installed local model that checks audio before it is sent, if there is one.</param>
@@ -518,7 +518,7 @@ public sealed class FreeMic : IDisposable
                 Log.Info($"Free mic utterance {id} seconds={audio.Length / 16_000.0:F1} characters={text?.Length} " +
                          $"{(reason == null ? own ? "kept as a draft" : "accepted" : "ignored: " + reason)} latency_ms={Stopwatch.GetElapsedTime(started).TotalMilliseconds:F0}");
                 if (reason != null) raise(() => Rejected?.Invoke(id, reason));
-                else raise(() => Accepted?.Invoke(new Utterance(id, options.Model != null ? text! : "", opus, cutOff, own)));
+                else raise(() => Accepted?.Invoke(new Utterance(id, options.Model != null ? text! : "", opus, cutOff, own, options.Model == null ? text : null)));
             }
             catch (Exception error)
             {

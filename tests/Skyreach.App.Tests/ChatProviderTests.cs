@@ -81,8 +81,9 @@ public partial class CompanionOverlayTests
         public event Action<bool, string>? ModelSelected;
     }
 
-    private sealed class SkilledChat : PlainChat, ISteeringChat, IRecoveringChat, IAudioChat, IToolChat, IProactiveChat
+    private sealed class SkilledChat : PlainChat, ISteeringChat, IRecoveringChat, IAudioChat, ITranscriptChat, IToolChat, IProactiveChat
     {
+        public Func<byte[], CancellationToken, Task<string?>>? Transcribe { get; set; }
         public readonly List<ChatRequest> Steered = [];
         public readonly SilentObserver Observer = new();
         public string? ObservedFolder;
@@ -427,12 +428,17 @@ public partial class CompanionOverlayTests
             Assert.Null(chat.Agents);
 
             await vm.SendKeepingDraftAsync("", audio: [1, 2]);
-            Assert.Equal([1, 2], Assert.Single(chat.Sent).OggOpus!);
+            var spoken = Assert.Single(chat.Sent);
+            Assert.Equal([1, 2], spoken.OggOpus!);
+            Assert.Null(spoken.Transcript);
+            // Not a recording, so there are no words either. That must not throw.
+            Assert.Null(await chat.Transcribe!([1, 2], CancellationToken.None));
             chat.Hear("s", "What I said");
             await Until(() => vm.Prompt == "What I said");
             chat.Operate("Notepad");
             await Until(() => vm.ReplyActivity == "Controlling Notepad…");
-            await vm.SendKeepingDraftAsync("More", freeMic: true);
+            await vm.SendKeepingDraftAsync("More", freeMic: true, transcript: "Understood here");
+            Assert.Equal("Understood here", Assert.Single(chat.Steered).Transcript);
             Assert.Equal("More", Assert.Single(chat.Steered).Text);
             Assert.Empty(vm.WaitingMessages);
             chat.Finish();

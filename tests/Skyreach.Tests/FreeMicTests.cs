@@ -191,6 +191,7 @@ public class FreeMicTests
             await test.ExpectAsync("possible 1", "confirmed 1", "ended 1", "accepted 1");
             Assert.Equal("Where is the exit?", test.Last!.Text);
             Assert.Null(test.Last.OggOpus);
+            Assert.Null(test.Last.Transcript);
         }
         using (var test = new Session(new Device()))
         {
@@ -200,6 +201,13 @@ public class FreeMicTests
             test.Play(1, true);
             test.Play(2.2, false);
             await test.ExpectAsync("possible 1", "confirmed 1", "ended 1", "rejected 1 Skyreach's own voice");
+            // What the check understood goes along, for an agent that may not get the recording.
+            test.Transcript = "What about the other door?";
+            test.Play(1, true);
+            test.Play(2.2, false);
+            await test.ExpectAsync("possible 2", "confirmed 2", "ended 2", "accepted 2");
+            Assert.Equal(("", "What about the other door?"), (test.Last!.Text, test.Last.Transcript));
+            Assert.NotNull(test.Last.OggOpus);
         }
     }
 
