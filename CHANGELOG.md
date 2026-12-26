@@ -16,6 +16,8 @@ release needs a `## vX.Y.Z` heading here before it is tagged.
 - The chat now gets smaller pictures of your screen and asks for all details only when it needs them, such as for code. That saves some of your plan.
 - Every message now costs less: the chat reads the rules for settings, schedules, PC control, watching and projects only when it needs them. That cuts what Skyreach adds to each message by about 44%.
 - Programs that Skyreach opens for you now start in your user folder. Before, one that was still open could keep Skyreach from being updated.
+- When OpenAI has officially announced a global reset of the Codex limits, the limits that would reset later by themselves show its time, marked as a **global reset**. The announcements come from codex-resets.com, which is linked there.
+  Claude Code and Antigravity have no source for coming resets yet and show their own times.
 
 ## v0.3.0
 

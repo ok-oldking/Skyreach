@@ -445,6 +445,12 @@ While a reply or your message is under way, the agent does not change and the po
 Everything that uses these accounts counts, not only Skyreach. Skyreach asks the command line version of each agent, which takes a few seconds and uses no model. For the rings, it does so at most every ten minutes, or when a
 limit has reset, only for the agents whose rings you can see. Pointing at a ring asks again for the agents that it shows when the last answer is older than five minutes. Accounts that pay by API key have no such limits.
 
+**Global resets.** When OpenAI has officially announced a time at which it resets the Codex limits of everyone, each Codex limit that would reset later by itself shows that time in blue, such as “global reset in 23h 12m”. A limit that
+resets earlier by itself keeps its own time. The announced time can be the latest one, and a global reset does not always include every account, so it is not certain for yours. A reset that you redeem yourself does not count, and neither does a forecast.
+The announcements come from [codex-resets.com](https://codex-resets.com), a website of the community, and a link to it is below the limits. While it is there, the tip of a task's ring stays open for the mouse as well.
+Skyreach asks the website when it reads the limits of Codex, keeps an answer for five minutes, and sends nothing about you or your account. When it does not answer, you see the usual times. Claude Code and Antigravity always show their own times:
+claude-resets.com, which collects their announcements, does not tell when a coming reset happens. A task that waits for a limit goes by the time of the provider.
+
 Click an entry to read the task in full, in place of the conversation. While it runs, you see what the other chat has written so far, and new text
 appears within about a second. When it completes, the same view changes to the whole result, from its first line. You can scroll, select and copy it.
 The message that was sent is folded under the title. Click the title or the arrow beside it to show or hide it. A long message scrolls in its own box.

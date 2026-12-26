@@ -14,7 +14,7 @@
           <TextBlock Text="{Binding Window}" FontSize="12" VerticalAlignment="Center" />
           <c:UsageMeter Grid.Column="1" Classes.high="{Binding IsHigh}" Classes.critical="{Binding IsCritical}" Width="11" Height="11" Thickness="2" Margin="6,1,0,0"
                         VerticalAlignment="Center" Used="{Binding Used}" IsVisible="{Binding InRing}" />
-          <TextBlock Grid.Column="2" Classes="caption" Text="{Binding Resets}" TextTrimming="CharacterEllipsis" TextAlignment="Right" VerticalAlignment="Center" Margin="8,0,10,0" />
+          <TextBlock Grid.Column="2" Classes="caption" Classes.accent="{Binding IsGlobal}" Text="{Binding Resets}" TextTrimming="CharacterEllipsis" TextAlignment="Right" VerticalAlignment="Center" Margin="8,0,10,0" />
           <TextBlock Grid.Column="3" Text="{Binding Text}" FontSize="12" VerticalAlignment="Center" />
         </Grid>
         <c:UsageMeter IsBar="True" Classes.high="{Binding IsHigh}" Classes.critical="{Binding IsCritical}" Used="{Binding Used}" Height="4" Margin="0,1,0,4" />

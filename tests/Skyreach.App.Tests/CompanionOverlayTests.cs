@@ -10,6 +10,7 @@ using Skyreach.Core.Configuration;
 using Skyreach.Core.Platform;
 using Skyreach.Platform.Windows;
 using Skyreach.Core.Voice;
+using Skyreach.Tests;
 using NAudio.Wave;
 using Avalonia;
 using Avalonia.Controls;
@@ -133,7 +134,10 @@ public partial class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) 
                 store.Settings.PlayingBackend = "none";
                 var fixture = new Synthetic();
                 var services = WindowsDesktop.CreateServices() with { CodexReader = null, Capture = fixture, Microphone = new SyntheticMicrophone(), Hotkeys = new Hotkeys(), SpeechDetector = () => new LevelDetector() };
-                await using var host = new AppHost(change?.Invoke(services) ?? services, store, provider ?? ChatProviders.Default);
+                await using var host = new AppHost(change?.Invoke(services) ?? services, store, provider ?? ChatProviders.Default)
+                {
+                    GlobalResets = new(new HttpClient(new ResetSite(() => throw new HttpRequestException("There is no network in this test."))))
+                };
                 var vm = new OverlayViewModel(host)
                 {
                     Session = new ChatSession("s", host.Chat.ProviderId),
