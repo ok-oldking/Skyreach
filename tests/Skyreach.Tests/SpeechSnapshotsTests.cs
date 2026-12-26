@@ -23,6 +23,7 @@ public class SpeechSnapshotsTests
         public readonly Stopwatch Clock = Stopwatch.StartNew();
         public readonly List<(TimeSpan At, string[] Titles)> Sets = [];
         public int Version;
+        public Task<byte[]?[]>? Pending;
 
         public bool Enabled => On;
         public CaptureSource? Foreground() => Front;
@@ -33,6 +34,7 @@ public class SpeechSnapshotsTests
         public Task<byte[]?[]> CaptureAsync(IReadOnlyList<CaptureSource> sources, CancellationToken token)
         {
             lock (Sets) Sets.Add((Clock.Elapsed, sources.Select(s => s.Title).ToArray()));
+            if (Pending != null) return Pending;
             return Task.FromResult(sources.Select(s => (byte[]?)Encoding.UTF8.GetBytes($"{s.Title} v{Version}")).ToArray());
         }
     }
@@ -188,6 +190,31 @@ public class SpeechSnapshotsTests
             Assert.True(wrong.Error);
             Assert.Null(wrong.Image);
         }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TurningOffDiscardsAnInFlightCapture(bool turnBackOn)
+    {
+        var frame = new TaskCompletionSource<byte[]?[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var camera = new Camera { Pending = frame.Task };
+        var snapshots = new SpeechSnapshots(camera);
+        var args = Args(new { window = "screen" });
+        var capture = snapshots.CallAsync(SnapshotTools.Capture, args, default);
+        Assert.False(capture.IsCompleted);
+
+        camera.On = false;
+        snapshots.Clear();
+        camera.On = turnBackOn;
+        frame.SetResult([[1, 2]]);
+        var result = await capture;
+        Assert.Null(result.Image);
+        Assert.True(result.Error);
+
+        camera.On = true;
+        camera.Pending = null;
+        Assert.Equal("Whole screen v0", Text(await snapshots.CallAsync(SnapshotTools.Capture, args, default)));
     }
 
     [Fact]
