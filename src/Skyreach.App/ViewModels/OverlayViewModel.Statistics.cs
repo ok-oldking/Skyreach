@@ -51,6 +51,7 @@ public sealed partial class OverlayViewModel
         (_chatUse, _chatUseAsked) = (null, default);
         foreach (var span in _unnamed) _log.Active(ChatKey, span);
         _unnamed.Clear();
+        NameLine();
         SaveEarlierMessages();
         ShowEarlierMessages();
     }

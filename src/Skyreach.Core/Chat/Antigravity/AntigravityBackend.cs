@@ -485,6 +485,7 @@ public sealed class AntigravityBackend : ILocalChatBackend, IModelChoiceChat, IS
         }
     }
     public ISnapshotTools? Snapshots { get; set; }
+    public IHistoryTools? History { get; set; }
     public IAppTools? App { get; set; }
     public event Action<string>? Operating;
     public event Action<string>? Progress;
@@ -525,6 +526,7 @@ public sealed class AntigravityBackend : ILocalChatBackend, IModelChoiceChat, IS
         host.Agents = Agents;
         if (Agents == null) host.Agents = null;
         host.Snapshots = Snapshots;
+        host.History = History;
         host.App = App;
         host.Operating += OnOperating;
     }

@@ -8,8 +8,11 @@ internal sealed class ClaudeTranscript
     private const int Turns = 10;
 
     /// <summary>A message to Claude and what came after it.</summary>
-    private sealed class Part(string id, string text, bool joined, bool freeMic)
+    private sealed class Part(string id, string text, bool joined, bool freeMic, DateTime? at)
     {
+        public readonly DateTime? At = at;
+        /// <summary>When Claude last wrote something to it.</summary>
+        public DateTime? Answered;
         public readonly string Id = id, Text = text;
         /// <summary>It was added to a reply that was running.</summary>
         public readonly bool Joined = joined;
@@ -58,7 +61,7 @@ internal sealed class ClaudeTranscript
         if (IsJoined(row))
         {
             var added = row.Prop("attachment");
-            if (UserText(added.Prop("prompt")) is { Length: > 0 } joined) _parts.Add(new(added.Str("source_uuid", id), joined, joined: true, IsFreeMic(added.Prop("prompt"))));
+            if (UserText(added.Prop("prompt")) is { Length: > 0 } joined) _parts.Add(new(added.Str("source_uuid", id), joined, joined: true, IsFreeMic(added.Prop("prompt")), Time(row)));
             return;
         }
         var content = row.Prop("message").Prop("content");
@@ -75,10 +78,11 @@ internal sealed class ClaudeTranscript
                             case "speak" when !part.Speech.Contains(output): part.Speech.Add(output); break;
                             case CodexPresentation.IgnoreTool: Ignore(part); break;
                         }
-                if (UserText(content) is { Length: > 0 } text) _parts.Add(new(id, text, joined: false, IsFreeMic(content)));
+                if (UserText(content) is { Length: > 0 } text) _parts.Add(new(id, text, joined: false, IsFreeMic(content), Time(row)));
                 break;
             case "assistant" when part != null && !ClaudeSessions.IsFiller(row):
                 var message = row.Prop("message");
+                part.Answered = Time(row) ?? part.Answered;
                 part.Ended = message.Str("stop_reason") is not ("" or "tool_use" or "pause_turn");
                 part.Worked |= content.Items().Any(ClaudeTurn.IsWork);
                 foreach (var item in content.Items())
@@ -102,6 +106,9 @@ internal sealed class ClaudeTranscript
             if (!_parts[i].Joined) return;
         }
     }
+
+    private static DateTime? Time(JsonElement row) => DateTime.TryParse(row.Str("timestamp"), System.Globalization.CultureInfo.InvariantCulture,
+        System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out var time) ? time : null;
 
     private static bool IsFreeMic(JsonElement content) => content.Items().Any(p => p.Str("text") == ClaudeCli.OpenMicrophone);
 
@@ -133,7 +140,12 @@ internal sealed class ClaudeTranscript
         }
     }
 
-    public IReadOnlyList<ChatMessage> History()
+    public IReadOnlyList<ChatMessage> History() => Messages(Turns).Select(m => m.Message.IsReply ? CodexReply.Format(m.Message) : m.Message).ToList();
+
+    /// <summary>All of the chat, also what Claude Code has shortened.</summary>
+    public IReadOnlyList<PastMessage> Past() => Messages(int.MaxValue);
+
+    private List<PastMessage> Messages(int turns)
     {
         IgnoreTheRest();
         var shown = new List<(string? Asked, Part Answer, List<Part> Later)>();
@@ -149,15 +161,15 @@ internal sealed class ClaudeTranscript
             // Claude went on with the message before it.
             else if (going) shown[^1].Later.Add(part);
         }
-        var messages = new List<ChatMessage>();
-        foreach (var (asked, answer, later) in shown.TakeLast(Turns))
+        var messages = new List<PastMessage>();
+        foreach (var (asked, answer, later) in shown.TakeLast(turns))
         {
-            messages.Add(AgentReport.Message(asked!));
+            messages.Add(new(answer.Id, answer.At, AgentReport.Message(asked!)));
             List<Part> all = [answer, .. later];
             var reply = all.Select(p => p.Display).LastOrDefault(d => d != null) ?? string.Join("\n\n", all.SelectMany(p => p.Texts));
             // An answer that was cut off before its text was written may already have been heard.
             if (reply.Length == 0) reply = string.Join("\n", all.SelectMany(p => p.Speech));
-            if (reply.Length > 0) messages.Add(CodexReply.Format(new ChatMessage("assistant", reply)));
+            if (reply.Length > 0) messages.Add(new(answer.Id, all.Max(p => p.Answered) ?? answer.At, new ChatMessage("assistant", reply)));
         }
         return messages;
     }

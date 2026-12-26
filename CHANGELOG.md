@@ -3,6 +3,11 @@
 The in-app updater shows the sections below for every version newer than the one installed, so each
 release needs a `## vX.Y.Z` heading here before it is tagged.
 
+## Unreleased
+
+- The chat can now look up what you said earlier in the same conversation, also after it was shortened, after a restart, or after another agent, model or Codex account took over. It reads the chats that your agents keep on this PC, and only when it needs them.
+  Skyreach itself only notes which chats belong together, never their text. **New chat** still starts without any of it.
+
 ## v0.4.0
 
 - **audio.cpp** and its voice models are now downloaded in Skyreach. **Settings → Reading aloud** shows your graphics card and the version for it, and offers four voice models that read Chinese and English.

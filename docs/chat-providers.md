@@ -52,6 +52,10 @@ The user has one conversation, and `OverlayViewModel.Sessions.cs` moves it betwe
 - **A new session.** `ChatProblem.EndsSession` tells which errors no further message can get past. A backend reports a missing chat with such an error, not by opening
   another one. `ChatRequest.Handover` is the note for the first message, by `HandoverNote`. A backend sends it once, apart from the user's words, and hides it in the history.
 - `SavedConversation` keeps the messages from before the last change in `conversation.json`, because the new session does not have them.
+- **The earlier conversation.** `ConversationLedger` (`conversations.json`) lists the sessions of each conversation, with the agent or Codex account that has them, and no text. All of it is the history of
+  one user: an account only tells where a session is. A new session joins the conversation when it goes on with it, as a handover or a copy. New chat starts another one, and a known chat stays in its own.
+- `search_history` and `read_history` (`HistoryTools`, group `history` of `more_tools`) let the agent look things up. `ConversationHistory` limits them to the conversation on the screen, and `PastChats`
+  reads the record of each agent. A new provider needs a reader there. What cannot be read is listed as `not_read`, never as an empty result.
 
 ## Attachments
 

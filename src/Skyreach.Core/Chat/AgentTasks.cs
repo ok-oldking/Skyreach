@@ -601,6 +601,10 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         catch (CodexAppServerException error) when (error.Refused) { return []; }
     }
 
+    /// <summary>One page of a main chat of Skyreach with everything in it, newest turn first. For <see cref="PastChats"/>, which only reads.</summary>
+    internal Task<JsonElement> OwnTurnsAsync(string app, string chat, string? cursor, CancellationToken token) =>
+        QueryAsync(app, "thread/turns/list", new { threadId = chat, itemsView = "full", limit = 10, sortDirection = "desc", cursor }, token);
+
     private static string Cut(string text) => text.Length > 1200 ? text[..1200] + "…" : text;
 
     private async Task<ToolResult> ReadChatAsync(string id, CancellationToken token)

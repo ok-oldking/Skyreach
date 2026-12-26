@@ -72,6 +72,8 @@ public interface IToolChat
     IAgentTools? Agents { get; set; }
     /// <summary>The pictures of Auto screenshot mode. Set once.</summary>
     ISnapshotTools? Snapshots { get; set; }
+    /// <summary>Looks up what was said earlier in the open conversation. Set once.</summary>
+    IHistoryTools? History { get; set; }
     /// <summary>Reads and controls Skyreach itself. Set once.</summary>
     IAppTools? App { get; set; }
     /// <summary>The title of the window the agent is about to operate.</summary>

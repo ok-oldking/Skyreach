@@ -108,6 +108,33 @@ public sealed class AntigravityTests : IDisposable
         return [8, 1, .. Number(number << 3 | 2), .. Number(value.Length), .. value];
     }
 
+    [Fact]
+    public async Task AllOfASkyreachChatIsReadWithWhatTheOverlayShowed()
+    {
+        var id = Guid.NewGuid().ToString();
+        AddChat(id, "Main", "");
+        Execute(Conversation(id), "alter table steps add column metadata blob");
+        void Add(int index, int type, byte[] payload) => Execute(Conversation(id), $"insert into steps values ({index}, {type}, 3, x'{Convert.ToHexString(payload)}', x'{Convert.ToHexString(Field(1, Number(1, 1_800_000_000 + index)))}')");
+        byte[] Asked(params string[] parts) => Field(19, [.. Field(2, string.Concat(parts)), .. parts.SelectMany(p => Field(3, Field(1, p)))]);
+        byte[] Called(string tool, string input) => Field(7, [.. Field(2, tool), .. Field(3, input)]);
+        for (var i = 0; i < 12; i++)
+        {
+            Add(i * 3, 14, Asked("<skyreach_handover>\nsecret note\n</skyreach_handover>", $"问题 {i}", $"<skyreach_message id=\"m{i}\"/>"));
+            Add(i * 3 + 1, 15, Field(20, Called("mcp_skyreach_display_message", $$"""{"text":"完整答案 {{i}}"}""")));
+            Add(i * 3 + 2, 15, Field(20, Field(1, "One line.")));
+        }
+        Add(36, 14, Asked("/compact"));
+        Add(37, 15, Field(20, Field(1, "Shortened")));
+        Add(38, 14, Asked("Last", "<skyreach_message id=\"z\"/>"));
+        var past = await new PastChats((_, _, _, _) => throw new InvalidOperationException(), antigravity: AntigravityStore.OfCli(_gemini)).ReadAsync("antigravity", id, CancellationToken.None);
+        Assert.Equal((PastState.Read, 25), (past.State, past.Messages.Count));
+        Assert.Equal(["问题 0", "完整答案 0"], past.Messages.Take(2).Select(m => m.Message.Text));
+        Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(1_800_000_002).UtcDateTime, past.Messages[1].At);
+        Assert.Equal("Last", past.Messages[^1].Message.Text);
+        // A format that this version does not know is no empty history.
+        Assert.Equal(PastState.Unreadable, (await new PastChats((_, _, _, _) => throw new InvalidOperationException(), antigravity: AntigravityStore.OfCli(_gemini)).ReadAsync("antigravity", ChatId, CancellationToken.None)).State);
+    }
+
     /// <summary>A conversation of the app. The command line program lists it too, but cannot open it.</summary>
     private void AddAppChat()
     {

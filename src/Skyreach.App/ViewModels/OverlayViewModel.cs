@@ -71,6 +71,8 @@ public sealed partial class OverlayViewModel : ObservableObject
         IdleTime = host.Platform.Desktop.IdleTime;
         Snapshots = new SpeechSnapshots(new AutoCamera(this));
         Control = new AppControl(host, this);
+        Lines = new ConversationLedger();
+        Past = new ConversationHistory(Lines, () => host.Agents);
         _desktopTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _desktopTimer.Tick += (_, _) =>
         {
@@ -435,6 +437,7 @@ public sealed partial class OverlayViewModel : ObservableObject
             _sendingVoice = null;
             _awaitingSend = false;
             if (!success && RetryInNewSession(_handingOver, message)) return;
+            if (success && _chatId.Length > 0) Lines.Use(_host.Provider.App, _chatId);
             if (success && !_stopping) OnHandoverDelivered();
             if (success) OnNewsDelivered();
             if (AgentReport.Visible(text) != text)
@@ -696,6 +699,7 @@ public sealed partial class OverlayViewModel : ObservableObject
 
     private void ClearConversation()
     {
+        ShowLine(null);
         _lastRequest = null;
         _stopping = _awaitingSend = _ignored = false;
         _afterReply.Clear();
@@ -1206,6 +1210,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         SettleHandover(ignored);
         _lastRequest = null;
         (_lastReply, _compactionTried) = (DateTime.UtcNow, false);
+        Lines.Use(_host.Provider.App, _chatId);
         EndScheduledRun(success ? null : message);
         IsReplyPending = false;
         ReplyActivity = "";

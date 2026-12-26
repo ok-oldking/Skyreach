@@ -106,6 +106,96 @@ public partial class CompanionOverlayTests
         }, provider: one);
     }
 
+    private sealed class ToolChat : LongChat, IToolChat
+    {
+        public Skyreach.Core.Platform.IDesktopControl? Desktop { get; set; }
+        public IAgentTools? Agents { get; set; }
+        public ISnapshotTools? Snapshots { get; set; }
+        public IHistoryTools? History { get; set; }
+        public IAppTools? App { get; set; }
+#pragma warning disable CS0067
+        public event Action<string>? Operating;
+        public event Action<string>? Progress;
+        public event Action<string>? Notice;
+        public event Action? UtteranceIgnored;
+#pragma warning restore CS0067
+    }
+
+    [Fact]
+    public Task OneConversationIsOneLineAcrossAccountsUntilTheUserStartsANewChat()
+    {
+        var (own, relay) = (new ToolChat { ContextTokens = 200_000, IsConnecting = false }, new ToolChat { IsConnecting = false });
+        var (one, two) = (Fake(own), Fake(relay) with { Id = "codex@relay", App = "codex@relay" });
+        return Run(async (host, vm, _) =>
+        {
+            string[] Parts() => new ConversationLedger().Get(vm.Lines.Open(null, host.Provider.App, host.Provider == two ? "chat-b" : "chat-a", "", false))!.Parts.Select(p => $"{p.App} {p.Chat} {p.Reason}").ToArray();
+            await Opened(vm, own, Talk);
+            Assert.Same(vm.Past, own.History);
+            Say(vm, "Question");
+            own.Finish();
+            await Until(() => !vm.IsReplyPending);
+            vm.TickSession(DateTime.UtcNow.AddSeconds(40));
+            await Until(() => vm.IsIdle);
+            Assert.Equal(1, own.Compactions);
+
+            Assert.True(host.SwitchProvider(two));
+            Assert.Same(vm.Past, relay.History);
+            // Skyreach could be closed before the other account answers.
+            var kept = SavedConversation.Read()!;
+            Assert.Equal((two.Id, true, 4), (kept.Provider, kept.IsPending, kept.Messages.Count));
+            Assert.NotNull(new ConversationLedger().Get(kept.Line)!.Parts.Single().Compacted);
+            relay.Show(new ChatSession("s2", two.Id));
+            await Until(() => vm.Session?.Id == "s2");
+            Say(vm, "And now?");
+            Assert.Contains("ended in its session 1", relay.Sent[^1].Handover);
+            relay.Accept();
+            relay.Name("chat-b");
+            relay.Finish();
+            await Until(() => !vm.IsReplyPending);
+            Assert.Equal(["codex chat-a start", "codex@relay chat-b switched"], Parts());
+
+            // The app went away and came back to the same chat.
+            relay.Show(new ChatSession("s3", two.Id, Talk));
+            await Until(() => vm.Session?.Id == "s3");
+            relay.Name("chat-b");
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(2, Parts().Length);
+            // Another app has the chat open, so it goes on in a copy.
+            relay.Name("chat-copy");
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal("codex@relay chat-copy copied", Parts()[^1]);
+
+            vm.NewChatCommand.Execute(null);
+            await Until(() => vm.Session?.Id == "new-1");
+            relay.Name("chat-new");
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(3, Parts().Length);
+            var line = vm.Lines.Open(null, two.App, "chat-new", "", false);
+            Assert.Equal("chat-new", Assert.Single(vm.Lines.Get(line)!.Parts).Chat);
+        }, provider: one);
+    }
+
+    [Fact]
+    public Task AnUnfinishedChangeOfTheAccountGoesOnAfterARestart()
+    {
+        var chat = new ToolChat { IsConnecting = false };
+        return Run(async (_, vm, _) =>
+        {
+            var line = vm.Lines.Open(null, "codex@old", "restart-a", "copied", used: true);
+            new SavedConversation("plain", "", Talk) { Line = line }.Save();
+            vm.IsConnected = true;
+            chat.Show(new ChatSession("b", "plain"));
+            await Until(() => vm.Session?.Id == "b");
+            Say(vm, "Go on");
+            Assert.Contains("ended in its session 1", chat.Sent[^1].Handover);
+            chat.Accept();
+            chat.Name("restart-b");
+            chat.Finish();
+            await Until(() => !vm.IsReplyPending);
+            Assert.Equal(["restart-a", "restart-b"], new ConversationLedger().Get(line)!.Parts.Select(p => p.Chat));
+        }, provider: Fake(chat));
+    }
+
     [Fact]
     public Task WhatWasSaidBeforeIsBackAfterARestart()
     {

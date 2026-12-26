@@ -52,6 +52,7 @@ internal static class OnDemandTools
     private static readonly Group Projects = new("projects",
         "read_project (what a project is and its language), remember_project (save that for find_chats), create_project (only when the user asks for a new one).",
         AgentTools.ProjectInstructions, Pick(AgentTools.All, AgentTools.ReadProject, AgentTools.Remember, AgentTools.Create));
+    private static readonly Group History = new(HistoryTools.Group, HistoryTools.Index, HistoryTools.Rules, HistoryTools.All);
     private static readonly Group Watch = new("watching",
         "start_proactive, stop_proactive, proactive_status: Skyreach watches the window the user is in between messages and offers short hints. Start or stop only when the user's own latest message asks you to keep watching, " +
         "to remind or warn them about what happens on screen, or to coach them or chat along. While it is on, a wish about what it should do is a new focus.",
@@ -64,15 +65,16 @@ internal static class OnDemandTools
     private static readonly Group ControlAndCapture = new("pc", Control.Index + " Also " + CaptureIndex, Control.Rules + "\n" + Capture.Rules,
         Control.Tools.Concat(Capture.Tools).ToDictionary(t => t.Key, t => t.Value));
 
-    private static readonly HashSet<string> Names = [.. new[] { Settings, Notes, Schedules, Projects, Watch, ControlAndCapture }.SelectMany(g => g.Tools.Keys)];
+    private static readonly HashSet<string> Names = [.. new[] { Settings, Notes, Schedules, Projects, History, Watch, ControlAndCapture }.SelectMany(g => g.Tools.Keys)];
     /// <summary>Whether a tool is offered only through <see cref="Use"/>.</summary>
     public static bool Has(string tool) => Names.Contains(tool);
 
     /// <summary>What a chat has now.</summary>
-    public static IReadOnlyList<Group> Of(bool watching, bool pc, bool agents, bool snapshots, bool app)
+    public static IReadOnlyList<Group> Of(bool watching, bool pc, bool agents, bool snapshots, bool app, bool history = false)
     {
         var groups = new List<Group>();
         if (app) groups.AddRange([Settings, Notes]);
+        if (history) groups.Add(History);
         if (agents) groups.AddRange([Schedules, Projects]);
         if (pc || snapshots) groups.Add(!snapshots ? Control : pc ? ControlAndCapture : Capture);
         if (watching) groups.Add(Watch);

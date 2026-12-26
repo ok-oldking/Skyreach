@@ -139,6 +139,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
 
     /// <summary>The pictures of Auto screenshot mode. Set once, because the tools themselves answer whether Auto is on.</summary>
     public ISnapshotTools? Snapshots { get; set; }
+    public IHistoryTools? History { get; set; }
     public IAppTools? App { get; set; }
 
     /// <summary>The title of the window Codex is about to operate.</summary>
@@ -153,7 +154,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
         // The setting may have been off for a moment, which took the control away from the host.
         if (_attached == host && _desktopOffered == (desktop != null) && host?.Desktop == desktop
             && _agentsOffered == (agents != null) && host?.Agents == agents && host?.Snapshots == (host != null ? Snapshots : null)
-            && host?.App == (host != null ? App : null)) return false;
+            && host?.History == (host != null ? History : null) && host?.App == (host != null ? App : null)) return false;
         await DropServerAsync();
         if (_attached != null) _attached.Operating -= OnOperating;
         _attached = host;
@@ -166,6 +167,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
         host.Agents = agents;
         if (Agents == null) host.Agents = null;
         host.Snapshots = Snapshots;
+        host.History = History;
         host.App = App;
         host.Operating += OnOperating;
         return true;

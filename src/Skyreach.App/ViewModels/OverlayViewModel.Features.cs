@@ -32,6 +32,7 @@ public sealed partial class OverlayViewModel
         _compacting = _askedAgain = false;
         ConnectionStatus = "";
         WireChat(_host.Chat);
+        KeepForSwitch();
         foreach (var name in new[] { nameof(IsCodex), nameof(CanWatch), nameof(HasAutoScreenshots), nameof(HasModelPicker),
             nameof(AgentName), nameof(AgentModelLabel), nameof(AutoScreenshotsTip), nameof(ComposerHint), nameof(FreeMicTip), nameof(ChatUsage), nameof(ShowChatUsage) }) OnPropertyChanged(name);
         ShowMainAgent();
@@ -85,6 +86,7 @@ public sealed partial class OverlayViewModel
         void Post(Action action) => PostFrom(chat, action);
         tools.Snapshots = Snapshots;
         tools.App = Control;
+        tools.History = Past;
         tools.UtteranceIgnored += () => Post(OnUtteranceIgnored);
         tools.Progress += text => Post(() =>
         {
