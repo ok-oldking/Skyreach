@@ -262,6 +262,8 @@ public sealed partial class AgentTasksTests : IDisposable
         tasks.Choose(AgentTasks.SideChats, new(model, effort));
         Assert.False((await Call(tasks, "send_task", new { project = "side", message = "Look it up" })).Error);
         await ReportOrDeliveredAsync(codex);
+        // It has no project whose changes it could commit.
+        Assert.DoesNotContain(CommitNote.Text, Assert.IsType<string>(codex.Whole));
         var start = codex.Called("thread/start")!.Value;
         Assert.Equal((ranOn, level), (start.Str("model"), start.Prop("config").Str("model_reasoning_effort")));
         Assert.Equal(trouble == "refused" ? 2 : 1, codex.Calls.Count(c => c.Method == "thread/start"));

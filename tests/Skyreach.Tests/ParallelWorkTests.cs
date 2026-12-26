@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Skyreach.Core.Chat;
 using Skyreach.Core.Platform;
 
@@ -219,6 +220,29 @@ public sealed class ParallelWorkTests : IDisposable
     }
 
     [Fact]
+    public async Task EveryAgentIsToldToCommitWhatItChecked()
+    {
+        await using var tasks = Tasks();
+        var apps = new[] { "claude", "antigravity", "codex", Second };
+        var ids = new List<string>();
+        foreach (var app in apps) ids.Add(await NewAsync(tasks, app, "Edit with " + app));
+        var runs = new List<Run>();
+        foreach (var app in apps) runs.Add(await StartedAsync("Edit with " + app));
+        // The first one works in the project, the others in worktrees of their own.
+        Assert.Contains(runs, r => r.Folder == _project);
+        Assert.Contains(runs, r => r.Folder != _project);
+        foreach (var run in runs) run.Finish();
+        await ReportAsync(tasks, ids[0]);
+        // A chat that goes on gets it again: its first message can be long gone.
+        await SendAsync(tasks, new { chat = runs[0].Chat, message = "And this", when = "now", summary = "And this" });
+        runs.Add(await StartedAsync("And this"));
+        Assert.All(runs, r => Assert.Single(Regex.Matches(r.Whole, Regex.Escape(CommitNote.Text))));
+        // The line for Skyreach stays the last thing that the agent reads.
+        Assert.All(runs, r => Assert.True(r.Whole.IndexOf(CommitNote.Text, StringComparison.Ordinal) < r.Whole.IndexOf("SKYREACH:", StringComparison.Ordinal)));
+        runs[^1].Finish();
+    }
+
+    [Fact]
     public async Task ReadingStartsAtOnceInTheProject()
     {
         await using var tasks = Tasks();
@@ -229,6 +253,7 @@ public sealed class ParallelWorkTests : IDisposable
         Assert.False(edit.Done.Task.IsCompleted);
         Assert.Equal(_project, read.Folder);
         Assert.Contains("only reads", read.Whole);
+        Assert.DoesNotContain(CommitNote.Text, read.Whole);
         Assert.False(Directory.Exists(Path.Combine(Path.GetDirectoryName(_project)!, RepoWorktrees.Holder)));
         edit.Finish();
         read.Finish();
