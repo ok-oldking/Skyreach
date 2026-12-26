@@ -59,8 +59,9 @@ static bool match(Handle, Handle item, void *context)
     return true;
 }
 
+// libobs passes the context first and the scene second, unlike in its item callbacks.
 // Keep the scene locked from lookup through readback. Never retain a borrowed item.
-static void update(Handle scene, void *context)
+static void update(void *context, Handle scene)
 {
     auto &q = *static_cast<Lookup *>(context);
     obs_scene_enum_items(scene, match, context);
