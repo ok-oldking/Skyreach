@@ -632,6 +632,9 @@ public static class ChineseCatalog
         ["A local voice with audio.cpp"] = "使用 audio.cpp 本地语音",
         ["Starts speaking while the reply is still being written, and can clone a voice from a short recording."] = "回复还在生成时就开始朗读，并可用一小段录音克隆声音。",
         ["Browse…"] = "浏览…",
+        ["Exact subtitles"] = "精确字幕",
+        ["Optional: measures when each character is said, so the subtitles follow the voice. Without it, Skyreach estimates that. Needs about 1.2 GB more graphics memory."] =
+            "可选：测出每个字的朗读时间，让字幕逐字跟随声音。不下载时由 Skyreach 估算。需要多约 1.2 GB 显存。",
         ["Voice model"] = "语音模型",
         ["Graphics card"] = "显卡",
         ["Program"] = "程序",

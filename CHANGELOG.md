@@ -7,6 +7,8 @@ release needs a `## vX.Y.Z` heading here before it is tagged.
 
 - The chat can now look up what you said earlier in the same conversation, also after it was shortened, after a restart, or after another agent, model or Codex account took over. It reads the chats that your agents keep on this PC, and only when it needs them.
   Skyreach itself only notes which chats belong together, never their text. **New chat** still starts without any of it.
+- The subtitles now follow a local voice more closely: they wait during pauses, meet it again at each comma, and allow for the delay of your speakers.
+  For audio.cpp, **Settings → Reading aloud → Exact subtitles** downloads a model (1.1 GiB) that measures when each character is said. Without it, the position is an estimate.
 
 ## v0.4.0
 

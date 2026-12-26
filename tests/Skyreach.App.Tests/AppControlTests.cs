@@ -432,7 +432,7 @@ public partial class CompanionOverlayTests
         HasCard(host, "6.1");
         var started = new List<string>();
         var ready = new TaskCompletionSource();
-        host.AudioCppDownload.Install = host.AudioCppVoiceDownload.Install = async (model, _, progress, cancel) =>
+        host.AudioCppDownload.Install = host.AudioCppVoiceDownload.Install = host.AudioCppAlignerDownload.Install = async (model, _, progress, cancel) =>
         {
             started.Add(model.Key);
             progress!.Report(new(model.Size / 2, model.Size, SpeechModelSource.GitHub));
@@ -464,6 +464,14 @@ public partial class CompanionOverlayTests
             await Until(() => settings.VoiceStatusOk);
             Assert.True(host.UsesLocalVoice && settings.CanDeleteProgram && settings.CanDeleteVoice && !settings.CanDownloadVoice);
             Assert.StartsWith("✓", settings.VoiceModel!.Label);
+
+            // The aligner is an extra, and the voice uses it as soon as it is there.
+            Assert.True(settings.OffersAligner && settings.CanDownloadAligner && !AppHost.CreateAudioSettings(host.Settings).Measures);
+            settings.DownloadAlignerCommand.Execute(null);
+            await Until(() => settings.CanDeleteAligner);
+            Assert.True(AppHost.CreateAudioSettings(host.Settings).Measures);
+            await settings.DeleteAlignerCommand.ExecuteAsync(null);
+            Assert.True(settings.CanDownloadAligner && settings.VoiceStatusOk && !AppHost.CreateAudioSettings(host.Settings).Measures);
 
             settings.VoiceSpeaker = settings.VoiceSpeakers.Single(s => s.Value == "ryan");
             Assert.Equal("ryan", host.Settings.AudiocppSpeaker);

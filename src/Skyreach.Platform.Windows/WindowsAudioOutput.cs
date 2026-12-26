@@ -87,11 +87,18 @@ public sealed class WindowsAudioOutput : IAudioOutput
         await done.Task.WaitAsync(TimeSpan.FromSeconds(30), cancel);
     }
 
-    private sealed class Stream : IAudioStream
+    private sealed class Stream : IAudioStream, ISampleProvider
     {
         private readonly BufferedWaveProvider _buffer;
         private readonly WasapiOut _output;
+        private readonly Pauser _source;
+        private readonly Lock _gate = new();
+        /// <summary>What the sound device took and has not played yet: until which second of its own, and how much of the audio that was.</summary>
+        private readonly Queue<(double End, double Audio)> _taken = new();
+        private (double End, double Audio) _before;
+        private long _delivered;
         private long _writtenBytes;
+        private double _heard;
         private bool _disposed;
 
         public Stream(int sampleRate, WindowsAudioOutput owner)
@@ -104,7 +111,8 @@ public sealed class WindowsAudioOutput : IAudioOutput
                 ReadFully = true,
             };
             _output = new WasapiOut(AudioClientShareMode.Shared, useEventSync: true, latency: 100);
-            _output.Init(new Pauser(_buffer.ToSampleProvider(), owner));
+            _source = new Pauser(_buffer.ToSampleProvider(), owner);
+            _output.Init(this);
             _output.Play();
         }
 
@@ -112,15 +120,51 @@ public sealed class WindowsAudioOutput : IAudioOutput
 
         public double BufferedSeconds => _buffer.BufferedDuration.TotalSeconds;
 
-        public double PlayedSeconds => Math.Max(0, _writtenBytes / 4.0 / SampleRate - BufferedSeconds);
+        private double Taken => _writtenBytes / 4.0 / SampleRate - BufferedSeconds;
+
+        WaveFormat ISampleProvider.WaveFormat => _source.WaveFormat;
+        int ISampleProvider.Read(float[] buffer, int offset, int count)
+        {
+            lock (_gate)
+            {
+                var read = _source.Read(buffer, offset, count);
+                _delivered += read;
+                // It also takes silence, during a pause and while the next audio is still to come.
+                _taken.Enqueue((_delivered / (double)SampleRate, Taken));
+                return read;
+            }
+        }
+
+        /// <summary>What left the buffer is heard a moment later, after the sound device played what it had before.</summary>
+        public double PlayedSeconds
+        {
+            get
+            {
+                if (_disposed) return _heard;
+                double? position = null;
+                try { position = _output.GetPosition() / (double)_output.OutputWaveFormat.AverageBytesPerSecond; }
+                catch (Exception error) when (error is System.Runtime.InteropServices.COMException or InvalidOperationException or NullReferenceException) { }
+                lock (_gate)
+                {
+                    // A device that cannot tell must not hold the text back.
+                    if (position is not { } now || _delivered / (double)SampleRate - now > 1) return _heard = Math.Max(_heard, Taken);
+                    while (_taken.TryPeek(out var part) && part.End <= now) _before = _taken.Dequeue();
+                    var heard = _taken.TryPeek(out var next) ? _before.Audio + (next.Audio - _before.Audio) * (now - _before.End) / (next.End - _before.End) : _before.Audio;
+                    return _heard = Math.Max(_heard, heard);
+                }
+            }
+        }
 
         public void Write(ReadOnlySpan<float> samples)
         {
             if (_disposed || samples.IsEmpty) return;
             var bytes = new byte[samples.Length * 4];
             System.Runtime.InteropServices.MemoryMarshal.AsBytes(samples).CopyTo(bytes);
-            _buffer.AddSamples(bytes, 0, bytes.Length);
-            _writtenBytes += bytes.Length;
+            lock (_gate)
+            {
+                _buffer.AddSamples(bytes, 0, bytes.Length);
+                _writtenBytes += bytes.Length;
+            }
         }
 
         public async Task DrainAsync(CancellationToken cancellationToken)

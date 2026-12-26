@@ -83,6 +83,7 @@ public sealed class AppHost : IAsyncDisposable
     // Two, because both are needed and both are large.
     public SpeechModelDownload AudioCppDownload { get; } = new();
     public SpeechModelDownload AudioCppVoiceDownload { get; } = new();
+    public SpeechModelDownload AudioCppAlignerDownload { get; } = new();
     public SpeechModelService SpeechModelFiles { get; }
     public AppUpdates Updates { get; }
 
@@ -316,7 +317,7 @@ public sealed class AppHost : IAsyncDisposable
     }
 
     public static AudioCppSettings CreateAudioSettings(AppSettings settings) => new(AudioCppCatalog.Installed, AudioCppCatalog.Voice(settings.AudiocppModel),
-        settings.AudiocppGpu, settings.AudiocppSpeaker, settings.AudiocppRefAudioPath, settings.AudiocppPromptText, settings.AudiocppSeed);
+        settings.AudiocppGpu, settings.AudiocppSpeaker, settings.AudiocppRefAudioPath, settings.AudiocppPromptText, settings.AudiocppSeed, AudioCppCatalog.Installed is { Backend: not "cpu" } && SpeechModels.IsInstalled(AudioCppCatalog.Aligner));
 
     /// <summary>End the audio.cpp server, also one that is loading or reading, so that its files can be deleted. <see cref="ApplyReader"/> brings the voice back.</summary>
     public async Task StopAudioCppAsync()
@@ -367,6 +368,7 @@ public sealed class AppHost : IAsyncDisposable
         KokoroDownload.Cancel();
         AudioCppDownload.Cancel();
         AudioCppVoiceDownload.Cancel();
+        AudioCppAlignerDownload.Cancel();
         (_reader as IDisposable)?.Dispose();
         DetectorDownload.Cancel();
         FreeMic.Dispose();

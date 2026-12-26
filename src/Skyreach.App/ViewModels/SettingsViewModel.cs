@@ -225,6 +225,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         _host.KokoroDownload.Changed += OnKokoroDownloadChanged;
         _host.AudioCppDownload.Changed += OnAudioCppDownloadChanged;
         _host.AudioCppVoiceDownload.Changed += OnAudioCppDownloadChanged;
+        _host.AudioCppAlignerDownload.Changed += OnAudioCppDownloadChanged;
         _host.Voice.Completed += OnVoiceCompleted;
         _host.Guide.Changed += OnGuideChanged;
         _host.Agents.Schedules.Changed += OnSchedulesChanged;
@@ -337,6 +338,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         _host.KokoroDownload.Changed -= OnKokoroDownloadChanged;
         _host.AudioCppDownload.Changed -= OnAudioCppDownloadChanged;
         _host.AudioCppVoiceDownload.Changed -= OnAudioCppDownloadChanged;
+        _host.AudioCppAlignerDownload.Changed -= OnAudioCppDownloadChanged;
         _host.Voice.Completed -= OnVoiceCompleted;
         _host.Guide.Changed -= OnGuideChanged;
         _host.Agents.Schedules.Changed -= OnSchedulesChanged;

@@ -168,6 +168,11 @@ With several graphics cards, Skyreach takes the one with the most memory; choose
 The program is stored in `%APPDATA%\Skyreach\audio.cpp` and the models in `%APPDATA%\Skyreach\models\tts`. **Delete** removes them.
 A folder with audio.cpp that you set up yourself is no longer used, and Skyreach leaves it as it is.
 
+**Exact subtitles.** No voice reports when it says which word, so the subtitles normally follow an estimate: pauses in the sound are matched with the punctuation, and the characters
+between them share the time. With Chinese speech from Qwen3-TTS, that was about 0.15 seconds off on average, and over a second at worst. Press **Download** next to **Exact subtitles**
+(Qwen3 Forced Aligner, 1.1 GiB) to measure the times in the sound instead. Its times come in steps of 0.08 seconds. It takes about 0.05 seconds for each sentence on an RTX 4070 Ti and 1.2 GB of graphics memory.
+A sentence starts with the estimate and changes to the measured times once all of its sound is there. It is not offered for the CPU version.
+
 **Recording** and **Reading aloud** share one **Download from** preference for all models. The audio.cpp program always comes from GitHub.
 Choose ModelScope, Hugging Face or hf-mirror in either place. The default is ModelScope
 for Simplified Chinese and Hugging Face otherwise. If a source lacks a file or fails
@@ -868,7 +873,7 @@ src/
   Skyreach.Core               net10.0, no OS-specific code
     Chat/                   Agent interfaces, Codex app server, Claude Code and Antigravity command lines and MCP tools
     Updates/                In-app update: GitHub and Mirror酱 sources, range reads, applying
-    Voice/                  Ogg Opus encoding, sherpa-onnx recognition and synthesis, audio.cpp server, streaming LocalVoice
+    Voice/                  Ogg Opus encoding, sherpa-onnx recognition and synthesis, audio.cpp server, times of words, streaming LocalVoice
     Configuration/          AppSettings (same snake_case keys as the Python config.json)
     Localization/           English source strings, Simplified Chinese catalog
     Pets/                   Codex-format pets (pet.json + 1536-px sprite sheet)

@@ -127,6 +127,19 @@
               </StackPanel>
             </StackPanel>
           </Grid>
+          <Grid x:Name="AlignerOptions" ColumnDefinitions="140,*" IsVisible="{Binding OffersAligner}">
+            <TextBlock Classes="label" VerticalAlignment="Top" TextWrapping="Wrap" Text="{l:Tr 'Exact subtitles'}" />
+            <StackPanel Grid.Column="1" Spacing="6">
+              <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Optional: measures when each character is said, so the subtitles follow the voice. Without it, Skyreach estimates that. Needs about 1.2 GB more graphics memory.'}" />
+              <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding AlignerStatus}" />
+              <ProgressBar Minimum="0" Maximum="100" Value="{Binding AlignerDownloadPercent}" IsVisible="{Binding IsDownloadingAligner}" />
+              <StackPanel Orientation="Horizontal" Spacing="8">
+                <Button x:Name="DownloadAligner" Command="{Binding DownloadAlignerCommand}" IsVisible="{Binding CanDownloadAligner}" Content="{l:Tr 'Download'}" />
+                <Button Command="{Binding CancelAlignerDownloadCommand}" IsVisible="{Binding IsDownloadingAligner}" Content="{l:Tr 'Cancel'}" />
+                <Button Command="{Binding DeleteAlignerCommand}" IsVisible="{Binding CanDeleteAligner}" Content="{l:Tr 'Delete'}" />
+              </StackPanel>
+            </StackPanel>
+          </Grid>
           <Grid ColumnDefinitions="140,*" IsVisible="{Binding !CopiesSample}">
             <TextBlock Classes="label" Text="{l:Tr 'Voice'}" />
             <ComboBox Grid.Column="1" AutomationProperties.Name="{l:Tr 'Voice'}" HorizontalAlignment="Stretch"

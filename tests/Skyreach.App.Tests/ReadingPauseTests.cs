@@ -278,7 +278,7 @@ public partial class CompanionOverlayTests
         stream.Write(new float[24_000]);
         await Until(() => stream.PlayedSeconds > 0.1);
         output.Paused = true;
-        await Task.Delay(100);
+        await Task.Delay(300); // The sound device still plays what it took before the pause.
         var played = stream.PlayedSeconds;
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var drained = stream.DrainAsync(limit.Token);

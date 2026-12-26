@@ -539,7 +539,7 @@ public sealed partial class OverlayViewModel : ObservableObject
             {
                 // Keep the length, so the position still fits.
                 SpokenText = text.Replace('\n', ' ').Replace('\r', ' ');
-                SpokenCharacters = fraction >= 0.99 ? text.Length : (int)Math.Round(fraction * text.Length);
+                SpokenCharacters = fraction >= LocalVoice.AlmostRead ? text.Length : (int)Math.Round(fraction * text.Length);
                 AwaitingVoice = false;
             }
             ReadingProgress = fraction;

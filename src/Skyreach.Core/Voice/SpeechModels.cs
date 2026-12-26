@@ -6,7 +6,7 @@ using Skyreach.Core.Diagnostics;
 
 namespace Skyreach.Core.Voice;
 
-public enum SpeechModelKind { ZipformerTransducer, Paraformer, NemoCtc, NemoTransducer, Kokoro, Detector, AudioCppProgram, AudioCppVoice }
+public enum SpeechModelKind { ZipformerTransducer, Paraformer, NemoCtc, NemoTransducer, Kokoro, Detector, AudioCppProgram, AudioCppVoice, AudioCppAligner }
 
 public sealed record SpeechModelFile(string Name, long Size, string Sha256);
 
@@ -146,7 +146,7 @@ public static class SpeechModels
         : XAsr;
 
     /// <summary>It is for reading aloud, not for recognizing speech.</summary>
-    public static bool Reads(SpeechModel model) => model.Kind is SpeechModelKind.Kokoro or SpeechModelKind.AudioCppProgram or SpeechModelKind.AudioCppVoice;
+    public static bool Reads(SpeechModel model) => model.Kind is SpeechModelKind.Kokoro or SpeechModelKind.AudioCppProgram or SpeechModelKind.AudioCppVoice or SpeechModelKind.AudioCppAligner;
 
     public static string Directory(SpeechModel model) =>
         model.Kind == SpeechModelKind.AudioCppProgram ? Path.Combine(AudioCppCatalog.ProgramsDirectory, model.Key)

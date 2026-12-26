@@ -32,6 +32,13 @@ public sealed partial class SettingsViewModel
     [ObservableProperty] private bool _canDeleteVoice;
     [ObservableProperty] private bool _isDownloadingVoice;
     [ObservableProperty] private double _voiceDownloadPercent;
+    /// <summary>The aligner, for subtitles that follow the voice exactly. On the processor it would slow the voice down.</summary>
+    [ObservableProperty] private bool _offersAligner;
+    [ObservableProperty] private string _alignerStatus = "";
+    [ObservableProperty] private bool _canDownloadAligner;
+    [ObservableProperty] private bool _canDeleteAligner;
+    [ObservableProperty] private bool _isDownloadingAligner;
+    [ObservableProperty] private double _alignerDownloadPercent;
     /// <summary>The model copies the voice of a sample. Otherwise it has its own voices.</summary>
     [ObservableProperty] private bool _copiesSample;
     [ObservableProperty] private bool _needsSample;
@@ -44,8 +51,8 @@ public sealed partial class SettingsViewModel
     [ObservableProperty] private decimal _seed;
 
     private bool _lookedForCards;
-    /// <summary>Windows did not let go of the program or of the voice model.</summary>
-    private bool _programKept, _voiceKept;
+    /// <summary>Windows did not let go of the program or of a model.</summary>
+    private bool _programKept, _voiceKept, _alignerKept;
 
     /// <summary>Only once audio.cpp is shown, because it starts a program.</summary>
     private async Task FindGraphicsCardsAsync()
@@ -128,6 +135,19 @@ public sealed partial class SettingsViewModel
             : voiceDownload.ModelKey == voice.Key && voiceDownload.Error.Length > 0 ? UserErrors.Explain(voiceDownload.Error)
             : T("Not downloaded yet ({0}).", voice.Download.SizeLabel);
 
+        var aligner = _host.AudioCppAlignerDownload;
+        var alignerInstalled = SpeechModels.IsInstalled(AudioCppCatalog.Aligner);
+        IsDownloadingAligner = aligner.IsRunning;
+        AlignerDownloadPercent = (aligner.Progress?.Fraction ?? 0) * 100;
+        CanDownloadAligner = !IsDownloadingAligner && !alignerInstalled;
+        CanDeleteAligner = !IsDownloadingAligner && alignerInstalled;
+        OffersAligner = (installed ?? fit?.Build) is { Backend: not "cpu" } || IsDownloadingAligner || alignerInstalled;
+        AlignerStatus = IsDownloadingAligner ? DownloadText(AudioCppCatalog.Aligner.Label, aligner.Progress!)
+            : _alignerKept ? T("The files are still in use. Try again in a moment.")
+            : alignerInstalled ? T("Ready. Stored in {0}", SpeechModels.Directory(AudioCppCatalog.Aligner))
+            : aligner.Error.Length > 0 ? UserErrors.Explain(aligner.Error)
+            : T("Not downloaded yet ({0}).", AudioCppCatalog.Aligner.SizeLabel);
+
         VoiceStatusOk = installed != null && voiceInstalled;
         // What is shown as ready has to read the next reply too, also when the chat downloaded it.
         if (VoiceStatusOk && S.AudiocppModel.Length == 0) ChooseShownVoice();
@@ -172,6 +192,21 @@ public sealed partial class SettingsViewModel
         StopVoiceTest();
         _voiceKept = !await Files.DeleteAsync(ShownVoice.Download);
         if (!_detached) ShowAudioCpp();
+    }
+
+    [RelayCommand]
+    private void DownloadAligner()
+    {
+        _alignerKept = false;
+        Files.Download(AudioCppCatalog.Aligner);
+    }
+    [RelayCommand] private void CancelAlignerDownload() => _host.AudioCppAlignerDownload.Cancel();
+    [RelayCommand]
+    private async Task DeleteAlignerAsync()
+    {
+        StopVoiceTest();
+        _alignerKept = !await Files.DeleteAsync(AudioCppCatalog.Aligner);
+        if (!_detached) RefreshVoiceStatus();
     }
 
     /// <summary>A model that was only suggested so far becomes the user's choice when they use it.</summary>

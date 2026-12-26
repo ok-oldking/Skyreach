@@ -40,6 +40,7 @@ public sealed class SpeechModelService(AppHost host)
         SpeechModelKind.Kokoro => host.KokoroDownload,
         SpeechModelKind.AudioCppProgram => host.AudioCppDownload,
         SpeechModelKind.AudioCppVoice => host.AudioCppVoiceDownload,
+        SpeechModelKind.AudioCppAligner => host.AudioCppAlignerDownload,
         _ => host.SpeechDownload
     };
     public bool IsDownloading(SpeechModel model) => DownloadOf(model) is { IsRunning: true } download && download.ModelKey == model.Key;
