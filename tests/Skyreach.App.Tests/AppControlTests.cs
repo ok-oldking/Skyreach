@@ -51,7 +51,7 @@ public partial class CompanionOverlayTests
         Assert.DoesNotContain("secret-cdk", list.GetRawText());
         Assert.Equal("set", list.GetProperty("mirror_cdk").GetString());
         Assert.Contains(list.GetProperty("speech_models").EnumerateArray(), m => m.GetProperty("model").GetString() == SpeechModels.XAsr);
-        Assert.Equal(AppPaths.ConfigFile, list.GetProperty("audiocpp").GetProperty("config_file").GetString());
+        Assert.False(list.GetProperty("audiocpp").GetProperty("ready").GetBoolean());
         var draft = new SettingsDraft(new AppSettings());
         foreach (var setting in list.GetProperty("settings").EnumerateArray())
         {
@@ -71,7 +71,7 @@ public partial class CompanionOverlayTests
         Assert.Equal(("timed", 25, true), (host.Settings.PetIdleMode, host.Settings.PetIdleSeconds, host.Settings.AutoHide));
         await Until(() => vm.AutoHide);
 
-        foreach (var wrong in new object[] { new { setting = "pet_idle_seconds", value = "0" }, new { setting = "mirror_cdk", value = "x" }, new { setting = "audiocpp_seed", value = "1" }, new { setting = "auto_hide", value = "maybe" } })
+        foreach (var wrong in new object[] { new { setting = "pet_idle_seconds", value = "0" }, new { setting = "mirror_cdk", value = "x" }, new { setting = "audiocpp_installation", value = "C:/x" }, new { setting = "auto_hide", value = "maybe" } })
         {
             var refused = await Ask(vm, AppTools.Change, new { changes = new[] { new { setting = "pet_idle_mode", value = "never" }, wrong } });
             Assert.Equal("invalid", refused.GetProperty("status").GetString());
@@ -373,23 +373,118 @@ public partial class CompanionOverlayTests
         Assert.Equal("cove", saved);
     });
 
-    [Fact]
-    public Task TheAgentSetsUpAudioCppInTheFile() => Run(async (host, vm, _) =>
+    /// <summary>Enough to count as installed, with an empty program that cannot start.</summary>
+    private static Task PretendAudioCpp(SpeechModel model)
     {
-        host.Store.SaveNow();
-        var file = System.Text.Json.Nodes.JsonNode.Parse(await File.ReadAllTextAsync(host.Store.Path))!;
-        file["audiocpp_installation"] = "C:\\none";
-        file["agent_tasks"] = false;
-        await File.WriteAllTextAsync(host.Store.Path, file.ToJsonString());
-        var loaded = await Act(vm, AppTools.ReloadAudioCpp);
-        Assert.Equal("C:\\none", loaded.GetProperty("audiocpp").GetProperty("values").GetProperty("audiocpp_installation").GetString());
-        Assert.False(loaded.GetProperty("audiocpp").GetProperty("ready").GetBoolean());
-        Assert.True(host.Settings.AgentTasks);
+        Pretend(model);
+        if (model.Kind != SpeechModelKind.AudioCppProgram) return Task.CompletedTask;
+        foreach (var name in new[] { AudioCppCatalog.ServerName, "manifest.json" }) File.WriteAllText(Path.Combine(SpeechModels.Directory(model), name), "");
+        return Task.CompletedTask;
+    }
+
+    private static void HasCard(AppHost host, string compute) => host.SpeechModelFiles.NvidiaCards =
+        () => Task.FromResult<IReadOnlyList<NvidiaCard>>([new(0, "Test card", Version.Parse(compute), new(600, 0), 8L << 30)]);
+
+    [Fact]
+    public Task TheChatDownloadsAudioCppWithAVoiceAndUsesThem() => Run((host, vm, _) => WithModels(async () =>
+    {
+        HasCard(host, "8.9");
+        host.AudioCppDownload.Install = host.AudioCppVoiceDownload.Install = (model, _, _, _) => PretendAudioCpp(model);
+        var state = (await Ask(vm, AppTools.List, new { group = AppTools.Reading })).GetProperty("audiocpp");
+        var (program, voice) = (state.GetProperty("recommended_version").GetString()!, AudioCppCatalog.Moss.Key);
+        Assert.Equal((AudioCppCatalog.Cuda13.Download.Key, "Test card"), (program, state.GetProperty("graphics_cards")[0].GetString()));
         Assert.Contains("not ready", (await Set(vm, "playing_backend", "audiocpp")).GetRawText());
-        await File.WriteAllTextAsync(host.Store.Path, "{");
-        Assert.Equal("failed", (await Act(vm, AppTools.ReloadAudioCpp)).GetProperty("status").GetString());
-        Assert.Equal("C:\\none", host.Settings.AudiocppInstallation);
-    });
+        Assert.Contains("not installed", (await Set(vm, "audiocpp_model", voice)).GetRawText());
+        // Only what fits this PC is there.
+        Assert.Equal("invalid", (await Act(vm, AppTools.DownloadModel, new { model = AudioCppCatalog.Cuda12.Download.Key }, confirmed: true)).GetProperty("status").GetString());
+        var asked = await Act(vm, AppTools.DownloadModel, new { model = program, switch_to_it = true });
+        Assert.Contains("825 MiB, from GitHub", asked.GetProperty("effects")[0].GetString());
+
+        // The voice is there first: it is chosen, and reading starts with the program.
+        await Act(vm, AppTools.DownloadModel, new { model = voice, switch_to_it = true }, confirmed: true);
+        await Until(() => host.Settings.AudiocppModel == voice && !host.AudioCppVoiceDownload.IsRunning);
+        Assert.Equal("none", host.PlayingBackend);
+        await Act(vm, AppTools.DownloadModel, new { model = program, switch_to_it = true }, confirmed: true);
+        await Until(() => host.PlayingBackend == "audiocpp" && !host.AudioCppDownload.IsRunning);
+        Assert.True(host.UsesLocalVoice);
+        Assert.Equal("applied", (await Set(vm, "audiocpp_gpu", "Test card")).GetProperty("status").GetString());
+        Assert.Contains("no voices of its own", (await Set(vm, "audiocpp_speaker", "ryan")).GetRawText());
+        Assert.Contains("no such file", (await Set(vm, "audiocpp_ref_audio_path", "C:\\none.wav")).GetRawText());
+        foreach (var used in new[] { program, voice })
+            Assert.Contains("in use", (await Act(vm, AppTools.DeleteModel, new { model = used }, confirmed: true)).GetRawText());
+        await Set(vm, "playing_backend", "none");
+        foreach (var free in new[] { program, voice })
+            Assert.Equal("applied", (await Act(vm, AppTools.DeleteModel, new { model = free }, confirmed: true)).GetProperty("status").GetString());
+        Assert.Null(AudioCppCatalog.Installed);
+
+        // The other way round, with no voice chosen before.
+        host.Store.Update(s => s.AudiocppModel = "");
+        await Act(vm, AppTools.DownloadModel, new { model = program, switch_to_it = true }, confirmed: true);
+        await Until(() => AudioCppCatalog.Installed != null && !host.AudioCppDownload.IsRunning);
+        Assert.Equal("none", host.PlayingBackend);
+        await Act(vm, AppTools.DownloadModel, new { model = voice, switch_to_it = true }, confirmed: true);
+        await Until(() => host.PlayingBackend == "audiocpp" && host.Settings.AudiocppModel == voice);
+    }));
+
+    [Fact]
+    public Task TheSettingsPageGoesFromNothingToAVoiceThatCanBeTested() => Run((host, _, _) => WithModels(async () =>
+    {
+        HasCard(host, "6.1");
+        var started = new List<string>();
+        var ready = new TaskCompletionSource();
+        host.AudioCppDownload.Install = host.AudioCppVoiceDownload.Install = async (model, _, progress, cancel) =>
+        {
+            started.Add(model.Key);
+            progress!.Report(new(model.Size / 2, model.Size, SpeechModelSource.GitHub));
+            await ready.Task.WaitAsync(cancel);
+            await PretendAudioCpp(model);
+        };
+        var settings = new SettingsViewModel(host);
+        try
+        {
+            Assert.Null(host.SpeechModelFiles.Fit);
+            settings.UseAudioCpp = true;
+            await Until(() => settings.CanDownloadProgram);
+            Assert.Contains("Test card", settings.ProgramText);
+            Assert.Contains("CUDA 12.4", settings.ProgramText);
+            Assert.Equal((AudioCppCatalog.Qwen.Key, false, false), (settings.VoiceModel!.Value, settings.CopiesSample, settings.VoiceStatusOk));
+            // Nothing starts and nothing is chosen without a click.
+            Assert.Empty(started);
+            Assert.Equal("", host.Settings.AudiocppModel);
+
+            settings.DownloadProgramCommand.Execute(null);
+            settings.DownloadVoiceCommand.Execute(null);
+            Assert.Equal(AudioCppCatalog.Qwen.Key, host.Settings.AudiocppModel);
+            await Until(() => settings.ProgramStatus.Contains("GitHub") && settings.ProgramDownloadPercent == 50 && settings.IsDownloadingVoice);
+            settings.CancelProgramDownloadCommand.Execute(null);
+            await Until(() => settings.CanDownloadProgram);
+            Assert.Equal("Download cancelled", settings.ProgramStatus);
+            settings.DownloadProgramCommand.Execute(null);
+            ready.SetResult();
+            await Until(() => settings.VoiceStatusOk);
+            Assert.True(host.UsesLocalVoice && settings.CanDeleteProgram && settings.CanDeleteVoice && !settings.CanDownloadVoice);
+            Assert.StartsWith("✓", settings.VoiceModel!.Label);
+
+            settings.VoiceSpeaker = settings.VoiceSpeakers.Single(s => s.Value == "ryan");
+            Assert.Equal("ryan", host.Settings.AudiocppSpeaker);
+            settings.VoiceModel = settings.VoiceModels.Single(m => m.Value == AudioCppCatalog.Higgs.Key);
+            Assert.True(settings.CopiesSample && settings.NeedsSample && settings.CanDownloadVoice && !settings.VoiceStatusOk);
+
+            // Another card: the program goes on working until the better one is there, which then replaces it.
+            HasCard(host, "12.0");
+            await host.SpeechModelFiles.FindFitAsync();
+            settings.VoiceModel = settings.VoiceModels.Single(m => m.Value == AudioCppCatalog.Qwen.Key);
+            Assert.True(settings.VoiceStatusOk && settings.CanDownloadProgram && settings.CanDeleteProgram);
+            settings.DownloadProgramCommand.Execute(null);
+            await Until(() => AudioCppCatalog.Installed == AudioCppCatalog.Cuda13 && !settings.CanDownloadProgram && !settings.IsDownloadingProgram);
+            Assert.False(Directory.Exists(SpeechModels.Directory(AudioCppCatalog.Cuda12.Download)));
+
+            await settings.DeleteVoiceCommand.ExecuteAsync(null);
+            await settings.DeleteProgramCommand.ExecuteAsync(null);
+            Assert.True(!settings.VoiceStatusOk && settings.CanDownloadProgram && settings.CanDownloadVoice);
+        }
+        finally { settings.Detach(); }
+    }));
 
     private static AppUpdate NewUpdate() => new() { Version = "9.9.9", TagName = "v9.9.9", Source = "GitHub", Full = new("app.zip", "http://127.0.0.1/none", 1024, null) };
 

@@ -155,6 +155,32 @@ public class SettingsTests : IDisposable
     }
 
     [Fact]
+    public void AFolderThatWasChosenForAudioCppIsDroppedAndLeftAlone()
+    {
+        var own = Path.Combine(_folder, "my audio.cpp");
+        Directory.CreateDirectory(own);
+        var model = Path.Combine(own, "voice.gguf");
+        File.WriteAllText(model, "mine");
+        var path = Path.Combine(_folder, "older-audio.json");
+        File.WriteAllText(path, JsonSerializer.Serialize(new
+        {
+            playing_backend = "audiocpp", audiocpp_installation = own, audiocpp_model_path = model, audiocpp_gpu_index = 1, audiocpp_ref_audio_path = "C:/me.wav", audiocpp_seed = 5
+        }));
+        var store = new SettingsStore(path);
+        Assert.Equal(("audiocpp", "", "", ""), (store.Settings.PlayingBackend, store.Settings.AudiocppModel, store.Settings.AudiocppGpu, store.Settings.AudiocppSpeaker));
+        // These two mean the same as before.
+        Assert.Equal(("C:/me.wav", 5L), (store.Settings.AudiocppRefAudioPath, store.Settings.AudiocppSeed));
+        store.SaveNow();
+        Assert.DoesNotContain("audiocpp_installation", File.ReadAllText(path));
+        Assert.DoesNotContain("audiocpp_gpu_index", File.ReadAllText(path));
+        Assert.Equal("mine", File.ReadAllText(model));
+
+        File.WriteAllText(path, """{ "audiocpp_model": "gone", "audiocpp_speaker": null, "audiocpp_gpu": null }""");
+        var odd = new SettingsStore(path).Settings;
+        Assert.Equal(("", "", ""), (odd.AudiocppModel, odd.AudiocppSpeaker, odd.AudiocppGpu));
+    }
+
+    [Fact]
     public void SavesAndReadsBack()
     {
         var path = Path.Combine(_folder, "nested", "config.json");

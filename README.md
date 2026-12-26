@@ -15,7 +15,7 @@ On the first start, a setup wizard opens:
 2. **Permissions.** Decide about automatic screenshots, free mic and the other things Skyreach may do. Skyreach starts no agent, shortcut or microphone before
    you choose **Agree and continue**. If you close the wizard before that, Skyreach quits and asks again next time.
 3. **Reading aloud.** Choose who reads replies: Codex Read Aloud, a Windows voice, Kokoro, audio.cpp or nobody. **Test the voice** plays a sample. These are the
-   options of **Settings → Reading aloud**. Voices that need a download or a folder can be set up here too.
+   options of **Settings → Reading aloud**. Voices that need a download can be set up here too.
 4. **Microphone.** Ask “What can you do?” aloud. With free mic on, just speak and pause. With it off, hold the talk key that the page shows, speak and
    release it. Moving bars show how loud you are; if they stay flat, choose another microphone. As soon as the agent takes the
    question, the wizard closes and the answer appears in the overlay. You can also skip this.
@@ -145,9 +145,29 @@ For replies that mix Mandarin and English, choose **sherpa-onnx · Kokoro INT8**
 click **Download** once (168 MiB). It runs offline on the CPU. Pick a voice by name,
 sex and accent, then try the bilingual preview. Skyreach gives the 100 numbered Mandarin
 voices display names and keeps Kokoro's names for Maple, Sol and Vale.
-**audio.cpp** remains available for voice cloning.
+**audio.cpp** reads with larger voice models, and can clone a voice. Skyreach shows your graphics card and the version of audio.cpp for it. Press **Download**
+there and next to the voice model; nothing is downloaded before that.
 
-**Recording** and **Reading aloud** share one **Download from** preference for sherpa-onnx.
+| Graphics card | Version | Download |
+|---|---|---|
+| NVIDIA GTX 16, RTX 20 to RTX 50, with driver 580 or newer | CUDA 13.3 | 825 MiB |
+| NVIDIA GTX 10, or an RTX 20 to RTX 40 with a driver from 551.61 | CUDA 12.4 | 1.0 GiB |
+| AMD, Intel and others with a Vulkan 1.2 driver | Vulkan | 57 MiB |
+| None of these | CPU | 40 MiB |
+
+| Voice model | Download | Good for |
+|---|---|---|
+| Qwen3-TTS 1.7B | 2.6 GiB | Seven voices of its own, no sample needed. Graphics card with 4 GB or more |
+| VoxCPM2 | 2.8 GiB | Clones a voice, fast and clear. 6 GB or more |
+| Higgs Audio v3 4B | 4.7 GiB | Clones a voice most closely. 8 GB or more. Its license allows no commercial use |
+| MOSS-TTS-Nano | 317 MiB | Clones a voice, also without a graphics card. Misreads words more often |
+
+All four read Chinese and English, also mixed. The three that clone need a **voice sample**, or each sentence can sound like somebody else.
+With several graphics cards, Skyreach takes the one with the most memory; choose another one under **Advanced**.
+The program is stored in `%APPDATA%\Skyreach\audio.cpp` and the models in `%APPDATA%\Skyreach\models\tts`. **Delete** removes them.
+A folder with audio.cpp that you set up yourself is no longer used, and Skyreach leaves it as it is.
+
+**Recording** and **Reading aloud** share one **Download from** preference for all models. The audio.cpp program always comes from GitHub.
 Choose ModelScope, Hugging Face or hf-mirror in either place. The default is ModelScope
 for Simplified Chinese and Hugging Face otherwise. If a source lacks a file or fails
 verification, Skyreach tries the other sources and checks each file's SHA-256 before installation.
@@ -332,8 +352,8 @@ check that you answered. The result of a task in another chat can neither change
 A change that would interrupt a reply applies when the reply ends. Turning a permission off works
 at once. Turning it on works from your next message. The chat cannot read your Mirror酱 CDK, only whether one is set.
 
-For **audio.cpp**, ask the chat to set it up. It installs the program and a model, writes the values into Skyreach's settings file and has Skyreach
-load them. Skyreach always starts the audio.cpp server with your normal rights, also when Skyreach runs as administrator.
+For **audio.cpp**, ask the chat to set it up. It asks you before it downloads the version for your graphics card and a voice model, the same ones as in
+**Settings → Reading aloud**. Skyreach always starts the audio.cpp server with your normal rights, also when Skyreach runs as administrator.
 
 Skyreach hosts MCP on a random loopback port and configures its own connection per chat. It leaves the global configuration of the agents alone.
 A conversation owned by another app may continue with ordinary chat only. Try a fresh Skyreach chat in that case.
@@ -883,7 +903,7 @@ are polled on their own thread.
    per-OS project references.
 
 Core and the UI need no changes. `AppPaths` already uses each OS's conventional config folder,
-and `AudioCppInstallation` already looks for `audiocpp_server` without `.exe`.
+and `AudioCppCatalog` looks for `audiocpp_server` without `.exe`, but lists only Windows packages so far.
 
 ## Not ported yet
 

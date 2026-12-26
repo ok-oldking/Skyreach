@@ -63,33 +63,6 @@ public class CompanionTests
         Assert.Equal(2, app.Calls.Count);
     }
 
-    [Fact]
-    public void ReloadTakesOnlyTheAudioCppValuesFromTheFile()
-    {
-        var folder = Directory.CreateTempSubdirectory();
-        var path = Path.Combine(folder.FullName, "config.json");
-        var store = new SettingsStore(path);
-        try
-        {
-            store.Update(s => { s.AudiocppSeed = 5; s.PetIdleSeconds = 20; });
-            store.SaveNow();
-            var saved = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))!;
-            (saved["audiocpp_installation"], saved["audiocpp_gpu_index"], saved["audiocpp_seed"]) = ("C:/audio", 2, 7);
-            (saved["pc_control"], saved["pet_idle_seconds"], saved["mirror_cdk"]) = (false, 99, "stolen");
-            File.WriteAllText(path, saved.ToJsonString());
-            store.ReloadAudioCpp();
-            var now = store.Settings;
-            Assert.Equal(("C:/audio", 2, 7L), (now.AudiocppInstallation, now.AudiocppGpuIndex, now.AudiocppSeed));
-            Assert.Equal((true, 20, ""), (now.PcControl, now.PetIdleSeconds, now.MirrorCdk));
-
-            // A file that cannot be read changes nothing.
-            File.WriteAllText(path, "{ broken");
-            Assert.ThrowsAny<JsonException>(store.ReloadAudioCpp);
-            Assert.Equal("C:/audio", now.AudiocppInstallation);
-        }
-        finally { store.SaveNow(); folder.Delete(true); }
-    }
-
     private sealed class TestClock : TimeProvider
     {
         public DateTimeOffset Now = DateTimeOffset.UnixEpoch;

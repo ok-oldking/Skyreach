@@ -118,8 +118,6 @@ public sealed partial class SettingsViewModel : ObservableObject
     };
 
     public ObservableCollection<PetChoice> Pets { get; } = [];
-    public ObservableCollection<AudioCppModel> VoiceModels { get; } = [];
-    public ObservableCollection<Choice> Gpus { get; } = [];
     public ObservableCollection<Choice> SpeechModelChoices { get; } = [];
     [ObservableProperty] private IReadOnlyList<Choice> _speechSources = [];
     public ObservableCollection<Choice> Microphones { get; } = [];
@@ -181,12 +179,6 @@ public sealed partial class SettingsViewModel : ObservableObject
         _host.Voice.Reset();
         RefreshVoiceStatus();
     }
-    [ObservableProperty] private string _audioCppFolder = "";
-    [ObservableProperty] private AudioCppModel? _voiceModel;
-    [ObservableProperty] private Choice? _gpu;
-    [ObservableProperty] private string _referenceAudio = "";
-    [ObservableProperty] private string _referenceText = "";
-    [ObservableProperty] private decimal _seed;
     [ObservableProperty] private string _voiceStatus = "";
     [ObservableProperty] private bool _voiceStatusOk;
 
@@ -231,20 +223,14 @@ public sealed partial class SettingsViewModel : ObservableObject
         WindowsVoice = WindowsVoices.FirstOrDefault(v => v.Value == _host.WindowsVoice?.Id);
         LoadKokoroSpeakers();
         _host.KokoroDownload.Changed += OnKokoroDownloadChanged;
+        _host.AudioCppDownload.Changed += OnAudioCppDownloadChanged;
+        _host.AudioCppVoiceDownload.Changed += OnAudioCppDownloadChanged;
         _host.Voice.Completed += OnVoiceCompleted;
         _host.Guide.Changed += OnGuideChanged;
         _host.Agents.Schedules.Changed += OnSchedulesChanged;
         ShowSchedules();
         _host.ConnectionChanged += OnConnectionChanged;
-        AudioCppFolder = S.AudiocppInstallation;
-        LoadVoiceModels();
-        Gpus.Clear();
-        foreach (var (index, name) in AudioCppInstallation.NvidiaGpus()) Gpus.Add(new Choice(index.ToString(), $"{index}: {name}"));
-        if (Gpus.Count == 0) Gpus.Add(new Choice("0", T("Default device")));
-        Gpu = Gpus.FirstOrDefault(g => g.Value == S.AudiocppGpuIndex.ToString()) ?? Gpus[0];
-        ReferenceAudio = S.AudiocppRefAudioPath;
-        ReferenceText = S.AudiocppPromptText;
-        Seed = S.AudiocppSeed;
+        ShowAudioCpp();
         Pets.Clear();
         foreach (var pet in PetCatalog.Available()) Pets.Add(new PetChoice(pet));
         SelectedPet = Pets.FirstOrDefault(p => SameFolder(p.Pet.Directory, PetFolder)) ?? Pets.FirstOrDefault();
@@ -256,15 +242,6 @@ public sealed partial class SettingsViewModel : ObservableObject
         _host.Store.Changed += OnStoreChanged;
         _loading = false;
         RefreshVoiceStatus();
-    }
-
-    private void LoadVoiceModels()
-    {
-        VoiceModels.Clear();
-        try { foreach (var model in AudioCppInstallation.ListModels(AudioCppFolder)) VoiceModels.Add(model); }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { Log.Warning($"Could not list voice models: {error.Message}"); }
-        VoiceModel = VoiceModels.FirstOrDefault(m => string.Equals(m.Path, S.AudiocppModelPath, StringComparison.OrdinalIgnoreCase))
-            ?? VoiceModels.FirstOrDefault();
     }
 
     // ------------------------------------------------------------------
@@ -300,12 +277,8 @@ public sealed partial class SettingsViewModel : ObservableObject
         SpeechSource = SpeechSources.First(c => c.Value == _host.SpeechDownloadSource);
     }
 
-    internal static string DownloadText(string model, SpeechDownloadProgress progress)
-    {
-        var source = SpeechModelSource.All.First(s => s.Key == progress.Source);
-        return T("Downloading {0} from {1}: {2:F0} of {3:F0} MiB", model, T(source.Label),
-            progress.Downloaded / 1048576d, progress.Total / 1048576d);
-    }
+    internal static string DownloadText(string model, SpeechDownloadProgress progress) =>
+        T("Downloading {0} from {1}: {2:F0} of {3:F0} MiB", model, T(SpeechModelSource.LabelOf(progress.Source)), progress.Downloaded / 1048576d, progress.Total / 1048576d);
 
     private void RefreshSpeechModel()
     {
@@ -343,11 +316,11 @@ public sealed partial class SettingsViewModel : ObservableObject
     private void CancelSpeechDownload() => _host.SpeechDownload.Cancel();
 
     [RelayCommand(CanExecute = nameof(CanChangeSpeechModel))]
-    private void DeleteSpeechModel()
+    private async Task DeleteSpeechModelAsync()
     {
         if (SpeechModel is not { } choice) return;
-        _host.SpeechModelFiles.Delete(SpeechModels.Get(choice.Value));
-        LoadSpeechModels();
+        await _host.SpeechModelFiles.DeleteAsync(SpeechModels.Get(choice.Value));
+        if (!_detached) LoadSpeechModels();
     }
 
     /// <summary>Stop listening to the download when the window closes.</summary>
@@ -362,6 +335,8 @@ public sealed partial class SettingsViewModel : ObservableObject
         SetRecordingPageOpen(false);
         _host.SpeechDownload.Changed -= OnSpeechDownloadChanged;
         _host.KokoroDownload.Changed -= OnKokoroDownloadChanged;
+        _host.AudioCppDownload.Changed -= OnAudioCppDownloadChanged;
+        _host.AudioCppVoiceDownload.Changed -= OnAudioCppDownloadChanged;
         _host.Voice.Completed -= OnVoiceCompleted;
         _host.Guide.Changed -= OnGuideChanged;
         _host.Agents.Schedules.Changed -= OnSchedulesChanged;
@@ -395,20 +370,7 @@ public sealed partial class SettingsViewModel : ObservableObject
                 : download.Error.Length > 0 ? UserErrors.Explain(download.Error) : T("Download Kokoro once to read replies offline.");
             return;
         }
-        var server = AudioCppInstallation.FindServer(AudioCppFolder);
-        if (server is null)
-        {
-            VoiceStatusOk = false;
-            VoiceStatus = AudioCppFolder.Length == 0 ? T("Choose the folder where audio.cpp is installed.")
-                : T("audiocpp_server was not found in this folder.");
-            return;
-        }
-        var missing = AudioCppInstallation.MissingCudaRuntime(Path.GetDirectoryName(server)!);
-        if (missing is not null) { VoiceStatusOk = false; VoiceStatus = T("The CUDA runtime {0} is missing.", missing); return; }
-        if (VoiceModels.Count == 0) { VoiceStatusOk = false; VoiceStatus = T("No voice models (.gguf) were found in this folder."); return; }
-        if (!_host.UsesLocalVoice) { VoiceStatusOk = false; VoiceStatus = T("Set up audio.cpp and a voice model first."); return; }
-        VoiceStatusOk = true;
-        VoiceStatus = T("Ready · {0} backend", AudioCppInstallation.Backend(Path.GetDirectoryName(server)!));
+        RefreshAudioCpp();
     }
 
     private void Save(Action<AppSettings> change)
@@ -449,6 +411,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         OnPropertyChanged(nameof(ConnectionHelp));
         ChatAgentStatus = Retranslate(ChatAgentStatus);
         LoadGuide();
+        ShowAudioCpp();
     }
     [ObservableProperty] private bool _pcControl;
     partial void OnPcControlChanged(bool value)
@@ -649,23 +612,6 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     [RelayCommand]
     private void CancelKokoroDownload() => _host.KokoroDownload.Cancel();
-    partial void OnAudioCppFolderChanged(string value)
-    {
-        Save(s => s.AudiocppInstallation = value);
-        if (_loading) return;
-        LoadVoiceModels();
-        RefreshVoiceStatus();
-    }
-    partial void OnVoiceModelChanged(AudioCppModel? value)
-    {
-        if (value is null) return;
-        VoicePlayed = false;
-        Save(s => s.AudiocppModelPath = value.Path);
-    }
-    partial void OnGpuChanged(Choice? value) { if (value is not null && int.TryParse(value.Value, out var index)) Save(s => s.AudiocppGpuIndex = index); }
-    partial void OnReferenceAudioChanged(string value) => Save(s => s.AudiocppRefAudioPath = value);
-    partial void OnReferenceTextChanged(string value) => Save(s => s.AudiocppPromptText = value);
-    partial void OnSeedChanged(decimal value) => Save(s => s.AudiocppSeed = (long)value);
     partial void OnSelectedPetChanged(PetChoice? value) { if (value is not null) Save(s => s.PetPath = value.Pet.Directory); }
     partial void OnPetIdleModeChanged(Choice? value) { if (value is not null) Save(s => s.PetIdleMode = value.Value); }
     partial void OnPetIdleSecondsChanged(int value) => Save(s => s.PetIdleSeconds = value);
@@ -743,6 +689,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         _applyTimer.Stop();
         _host.ApplySettings();
         if (!_host.UsesLocalVoice) { RefreshVoiceStatus(); return; }
+        if (UseAudioCpp) ChooseShownVoice();
         VoiceStatus = UseAudioCpp ? T("Loading the voice model… the first time can take a minute.") : "";
         _host.Voice.Reset();
         VoicePlayed = false;

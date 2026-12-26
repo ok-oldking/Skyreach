@@ -45,7 +45,7 @@ internal sealed class WindowsVoice(VoiceInformation voice) : ISystemVoice
             using var input = wav.AsStreamForRead();
             using var buffer = new MemoryStream();
             await input.CopyToAsync(buffer, ct);
-            (samples, SampleRate) = Wav.Decode(buffer.ToArray());
+            (samples, SampleRate, _) = Wav.Decode(buffer.ToArray());
         }
         catch (Exception error) when (error is not OperationCanceledException)
         {

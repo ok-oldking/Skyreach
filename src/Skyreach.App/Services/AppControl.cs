@@ -112,12 +112,13 @@ internal sealed class AppControl : IAppTools
         recently_ended = _results.Select(r => new { action = r.Name, result = r.Text, minutes_ago = (int)(DateTime.UtcNow - r.Time).TotalMinutes })
     };
 
-    private IEnumerable<SpeechModelDownload> Downloads() => new[] { _host.SpeechDownload, _host.KokoroDownload, _host.DetectorDownload }.Where(d => d.IsRunning);
+    private IEnumerable<SpeechModelDownload> Downloads() => new[] { _host.SpeechDownload, _host.KokoroDownload, _host.AudioCppDownload, _host.AudioCppVoiceDownload, _host.DetectorDownload }.Where(d => d.IsRunning);
 
     private async Task<ToolResult> ListAsync(string group, CancellationToken token)
     {
         if (group.Length > 0 && !AppTools.Groups.Contains(group)) return Refuse("invalid", $"The groups are {string.Join(", ", AppTools.Groups)}.");
         bool Wants(string name) => group.Length == 0 || group == name;
+        if (Wants(AppTools.Reading)) await _host.SpeechModelFiles.FindFitAsync();
         var now = Current();
         // Reading them can start each agent once, so only when the chat settings are what this is about.
         var models = group == AppTools.ChatGroup ? await ModelChoicesAsync(token) : [];
@@ -131,9 +132,9 @@ internal sealed class AppControl : IAppTools
             }),
             speech_models = Wants(AppTools.Recording) || Wants(AppTools.Reading) ? _host.SpeechModelFiles.All.Where(m => Wants(SpeechModelService.Reads(m) ? AppTools.Reading : AppTools.Recording)).Select(m => new
             {
-                model = m.Key, name = m.Label, use = SpeechModelService.Reads(m) ? "reading" : "speech recognition", languages = m.Languages, size = m.SizeLabel,
+                model = m.Key, name = m.Label, use = SpeechModelService.Reads(m) ? "reading" : "speech recognition", languages = m.Languages.Length > 0 ? m.Languages : null, size = m.SizeLabel,
                 installed = SpeechModels.IsInstalled(m), downloading = _host.SpeechModelFiles.IsDownloading(m) ? true : (bool?)null,
-                selected = SpeechModelService.Reads(m) ? _host.PlayingBackend == "sherpa" : m.Key == S.SttModel
+                note = AudioCppCatalog.Voice(m.Key)?.Note, selected = _host.SpeechModelFiles.IsSelected(m)
             }) : null,
             user_guide = Wants(AppTools.ChatGroup) ? new { file = _host.Guide.Path, notes = Notes() } : null,
             audiocpp = Wants(AppTools.Reading) ? AudioCpp() : null,
@@ -144,14 +145,12 @@ internal sealed class AppControl : IAppTools
     private object AudioCpp()
     {
         var (ready, message) = AppSettingsCatalog.AudioCppStatus(S);
+        var fit = _host.SpeechModelFiles.Fit!;
         return new
         {
-            ready, status = message, config_file = _host.Store.Path,
-            values = new
-            {
-                audiocpp_installation = S.AudiocppInstallation, audiocpp_model_path = S.AudiocppModelPath, audiocpp_gpu_index = S.AudiocppGpuIndex,
-                audiocpp_ref_audio_path = S.AudiocppRefAudioPath, audiocpp_prompt_text = S.AudiocppPromptText, audiocpp_seed = S.AudiocppSeed
-            }
+            ready, status = message, graphics_cards = fit.Cards, recommended_version = fit.Build.Download.Key, version_for = fit.Build.Label,
+            installed_version = AudioCppCatalog.Installed?.Download.Key, recommended_voice = fit.Suggested.Key,
+            hint = fit.OldDriver ? "The NVIDIA driver is too old for a faster version. The user can update it." : null
         };
     }
 
@@ -382,14 +381,13 @@ internal sealed class AppControl : IAppTools
             case AppTools.StopReading: _vm.StopReading(); return Done();
             case AppTools.ClearTasks: _vm.ClearTasksCommand.Execute(null); return Done("Tasks that still run stay in the list.");
 
-            case AppTools.DownloadModel: return Download(args.Str("model"), args.Bool("switch_to_it"), confirmed);
+            case AppTools.DownloadModel: return await DownloadAsync(args.Str("model"), args.Bool("switch_to_it"), confirmed);
             case AppTools.CancelDownload: return CancelDownload(args.Str("model"));
-            case AppTools.DeleteModel: return Delete(args.Str("model"), confirmed);
+            case AppTools.DeleteModel: return await DeleteAsync(args.Str("model"), confirmed);
             case AppTools.LoadCodexVoices:
                 var loading = LoadCodexVoicesAsync(null);
                 if (await EndsAsync(loading, token)) return _codexVoices != null ? Done("list_settings reading has the voices now.") : Refuse("failed", _results.LastOrDefault()?.Text ?? "The voices could not be loaded.");
                 return Started("The voices are being loaded. list_settings reading has them in some seconds.");
-            case AppTools.ReloadAudioCpp: return ReloadAudioCpp();
 
             case AppTools.UndoSettings:
                 if (_undo is not { } undo) return Refuse("invalid", "There is no change of the settings to undo.");
@@ -479,19 +477,23 @@ internal sealed class AppControl : IAppTools
 
     private const string NoModel = "There is no such model. list_settings has the models under recording and reading.";
 
-    private ToolResult Download(string key, bool use, bool confirmed)
+    private async Task<ToolResult> DownloadAsync(string key, bool use, bool confirmed)
     {
+        await _host.SpeechModelFiles.FindFitAsync();
         if (_host.SpeechModelFiles.Find(key) is not { } model) return Refuse("invalid", NoModel);
         var reads = SpeechModelService.Reads(model);
-        var setting = reads ? AppSettingsCatalog.PlayingBackend : AppSettingsCatalog.SttModel;
-        var value = reads ? "sherpa" : model.Key;
-        if (SpeechModels.IsInstalled(model)) return Refuse("invalid", $"{model.Label} is already installed. Use change_settings with {setting} {value} to use it.");
+        // In this order, so that a voice for audio.cpp is chosen even while the program is still missing.
+        (string Setting, string Value)[] choices = !reads ? [(AppSettingsCatalog.SttModel, model.Key)]
+            : model.Kind == SpeechModelKind.AudioCppVoice ? [(AppSettingsCatalog.AudioCppModel, model.Key), (AppSettingsCatalog.PlayingBackend, "audiocpp")]
+            : [(AppSettingsCatalog.PlayingBackend, SpeechModelService.ReaderOf(model))];
+        if (SpeechModels.IsInstalled(model)) return Refuse("invalid", $"{model.Label} is already installed. Use change_settings with {string.Join(" and ", choices.Select(c => $"{c.Setting} {c.Value}"))} to use it.");
         var download = _host.SpeechModelFiles.DownloadOf(model);
         if (download.IsRunning) return Refuse("busy", $"{download.ModelKey} is being downloaded. Wait for it, or use {AppTools.CancelDownload}.");
         if (!confirmed)
-            return NeedsConfirmation([$"Downloads {model.Label} for {(reads ? "reading aloud" : "speech recognition")}, {model.SizeLabel}, starting with {SpeechModelSource.All.First(s => s.Key == _host.SpeechDownloadSource).Label}." +
+            return NeedsConfirmation([$"Downloads {model.Label} for {(reads ? "reading aloud" : "speech recognition")}, {model.SizeLabel}, {(model.GitHubRelease == null ? $"starting with {SpeechModelSource.LabelOf(_host.SpeechDownloadSource)}" : "from GitHub")}.{(AudioCppCatalog.Voice(model.Key) is { } voice ? $" {voice.Note}" : "")}" +
                 (use ? " Skyreach then switches to it. Until then, everything stays as it is." : "")]);
-        var chosen = Catalog.Find(setting)!.Read(Current(withWaiting: true));
+        string Chosen() => string.Join("|", choices.Select(c => Catalog.Find(c.Setting)!.Read(Current(withWaiting: true))));
+        var chosen = Chosen();
         void End(string text) => Dispatcher.UIThread.Post(() => Remember($"{AppTools.DownloadModel} {model.Key}", text));
         var ended = false;
         void Watch()
@@ -506,11 +508,14 @@ internal sealed class AppControl : IAppTools
         if (!_host.SpeechModelFiles.Download(model, () => Dispatcher.UIThread.Post(() =>
         {
             if (!use) { End("Installed."); return; }
-            if (Catalog.Find(setting)!.Read(Current(withWaiting: true)) != chosen) { End("Installed. Not switched to it, because something else was chosen meanwhile."); return; }
-            var (before, after) = (Current(withWaiting: true), Current(withWaiting: true));
-            Catalog.Find(setting)!.Write(after, value);
-            if (Catalog.Check(after, new HashSet<string> { setting }) is { } problem) { End($"Installed. Not switched to it: {problem}"); return; }
-            Commit([Catalog.Find(setting)!], before, after, confirmed: true);
+            if (Chosen() != chosen) { End("Installed. Not switched to it, because something else was chosen meanwhile."); return; }
+            foreach (var (setting, value) in choices)
+            {
+                var (before, after) = (Current(withWaiting: true), Current(withWaiting: true));
+                Catalog.Find(setting)!.Write(after, value);
+                if (Catalog.Check(after, new HashSet<string> { setting }) is { } problem) { End($"Installed. Not switched to it: {problem}"); return; }
+                Commit([Catalog.Find(setting)!], before, after, confirmed: true);
+            }
             End("Installed. Skyreach switches to it as soon as nobody speaks.");
         })))
         {
@@ -528,18 +533,18 @@ internal sealed class AppControl : IAppTools
         return Done("What was downloaded so far is kept for the next try.");
     }
 
-    private ToolResult Delete(string key, bool confirmed)
+    private async Task<ToolResult> DeleteAsync(string key, bool confirmed)
     {
         var files = _host.SpeechModelFiles;
         if (files.Find(key) is not { } model) return Refuse("invalid", NoModel);
         if (files.IsDownloading(model)) return Refuse("busy", $"It is being downloaded. Use {AppTools.CancelDownload} first.");
         if (!SpeechModels.IsInstalled(model)) return Refuse("invalid", $"{model.Label} is not installed.");
-        if (files.InUse(model) || _waiting.Any(w => w.Setting?.Key == AppSettingsCatalog.SttModel && w.Draft!.Values.SttModel == model.Key || w.Setting?.Key == AppSettingsCatalog.PlayingBackend && w.Draft!.Values.PlayingBackend == "sherpa" && SpeechModelService.Reads(model)))
+        if (files.InUse(model) || _waiting.Any(w => w.Setting?.Key == AppSettingsCatalog.SttModel && w.Draft!.Values.SttModel == model.Key || w.Setting?.Key == AppSettingsCatalog.PlayingBackend && SpeechModelService.Reads(model) && w.Draft!.Values.PlayingBackend == SpeechModelService.ReaderOf(model)))
             return Refuse("invalid", $"{model.Label} is in use. Change {(SpeechModelService.Reads(model) ? AppSettingsCatalog.PlayingBackend : AppSettingsCatalog.SttModel)} first.");
         if (!confirmed)
             return NeedsConfirmation([$"Deletes {model.Label} from this PC and frees {model.SizeLabel}. Using it again needs a new download." +
                 (model.Key == S.SttModel ? " It is the selected model, so voice messages show no text of their own without it." : "")]);
-        return files.Delete(model) ? Done() : Refuse("failed", "Windows did not let go of the files. Try again later.");
+        return await files.DeleteAsync(model) ? Done() : Refuse("failed", "Windows did not let go of the files. Try again later.");
     }
 
     private async Task LoadCodexVoicesAsync(string? select)
@@ -558,30 +563,6 @@ internal sealed class AppControl : IAppTools
             Remember(name, "Failed. Codex did not answer, or is not signed in.");
         }
         finally { _loadingVoices = false; }
-    }
-
-    private ToolResult ReloadAudioCpp()
-    {
-        try { _host.Store.ReloadAudioCpp(); }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
-        {
-            return Refuse("failed", $"Skyreach could not read {_host.Store.Path}, so it keeps the values it had: {error.Message}");
-        }
-        var waits = false;
-        // The server starts again with the new values when the next reply is read.
-        if (_host.PlayingBackend == "audiocpp")
-        {
-            var reader = Catalog.Find(AppSettingsCatalog.PlayingBackend)!;
-            _waiting.RemoveAll(w => w.Name == AppTools.ReloadAudioCpp);
-            if (_vm.IsSettled) reader.Apply!();
-            else { _waiting.Add(new(AppTools.ReloadAudioCpp, Timing.AfterReply, () => { reader.Apply!(); return true; })); waits = true; }
-        }
-        return Answer(new
-        {
-            status = waits ? "waits" : "applied", audiocpp = AudioCpp(),
-            message = (waits ? "The values are loaded. They apply to reading when this reply has ended. " : "The values are loaded. ") +
-                "If they are not what you wrote, Skyreach saved its settings in between. Write them again and call this at once."
-        });
     }
 
     private ToolResult InstallUpdate(bool confirmed)

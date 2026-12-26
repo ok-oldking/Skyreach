@@ -67,7 +67,7 @@ internal sealed record AppSetting(string Key, string Group, string Description)
 internal sealed class AppSettingsCatalog
 {
     public const string StartWithWindows = "start_with_windows", CodexVoice = "codex_voice", ChatAgent = "chat_agent",
-        SttModel = "stt_model", SttBackend = "stt_backend", PlayingBackend = "playing_backend", FreeMic = "free_mic", HotkeyTalk = "hotkey_talk", HotkeyFreeMic = "hotkey_free_mic";
+        SttModel = "stt_model", SttBackend = "stt_backend", PlayingBackend = "playing_backend", AudioCppModel = "audiocpp_model", FreeMic = "free_mic", HotkeyTalk = "hotkey_talk", HotkeyFreeMic = "hotkey_free_mic";
 
     /// <summary>The properties that the chat does not get as settings, and why.</summary>
     public static readonly IReadOnlyDictionary<string, string> NotOffered = new Dictionary<string, string>
@@ -84,13 +84,7 @@ internal sealed class AppSettingsCatalog
         [nameof(AppSettings.ClaudeChat)] = "Internal. open_chat opens a chat.",
         [nameof(AppSettings.AntigravityChat)] = "Internal. open_chat opens a chat.",
         [nameof(AppSettings.MirrorCdk)] = "A secret. Only whether it is set is told.",
-        [nameof(AppSettings.QuitWithSchedules)] = "Belongs to a question that Skyreach asks when it quits.",
-        [nameof(AppSettings.AudiocppInstallation)] = "The agent edits the file, then reload_audiocpp.",
-        [nameof(AppSettings.AudiocppModelPath)] = "The agent edits the file, then reload_audiocpp.",
-        [nameof(AppSettings.AudiocppGpuIndex)] = "The agent edits the file, then reload_audiocpp.",
-        [nameof(AppSettings.AudiocppRefAudioPath)] = "The agent edits the file, then reload_audiocpp.",
-        [nameof(AppSettings.AudiocppPromptText)] = "The agent edits the file, then reload_audiocpp.",
-        [nameof(AppSettings.AudiocppSeed)] = "The agent edits the file, then reload_audiocpp."
+        [nameof(AppSettings.QuitWithSchedules)] = "Belongs to a question that Skyreach asks when it quits."
     };
 
     public IReadOnlyList<AppSetting> All { get; }
@@ -201,7 +195,7 @@ internal sealed class AppSettingsCatalog
 
             // Reading
             Text(PlayingBackend, AppTools.Reading, "Who reads replies aloud.", nameof(AppSettings.PlayingBackend), s => s.EffectivePlayingBackend(host.Platform.SystemVoices.Count > 0), (s, v) => s.PlayingBackend = v,
-                () => [new("codex", "Codex Read Aloud, only with Codex as the agent"), new("windows", "a Windows voice"), new("sherpa", "Kokoro on this PC"), new("audiocpp", "the user's own audio.cpp"), new("none", "nobody")])
+                () => [new("codex", "Codex Read Aloud, only with Codex as the agent"), new("windows", "a Windows voice"), new("sherpa", "Kokoro on this PC"), new("audiocpp", "audio.cpp with audiocpp_model on this PC"), new("none", "nobody")])
                 with { Timing = Timing.AfterReply, Apply = Reader },
             new("windows_voice", AppTools.Reading, "The voice for playing_backend windows.")
             {
@@ -214,6 +208,35 @@ internal sealed class AppSettingsCatalog
                 Properties = [nameof(AppSettings.KokoroSpeaker)], Choices = () => KokoroSpeaker.All.Select(v => new SettingChoice(v.Code, $"{v.Name}{(v.ChineseName is { } name ? $" {name}" : "")}, {(v.IsFemale ? "female" : "male")}, {v.Language}")),
                 Read = d => KokoroSpeaker.All[d.Values.KokoroSpeaker].Code, Write = WriteSpeaker, Timing = Timing.AfterReply, Apply = Reader
             },
+            Text(AudioCppModel, AppTools.Reading, "The voice model for playing_backend audiocpp. It has to be installed.", nameof(AppSettings.AudiocppModel), s => s.AudiocppModel, (s, v) => s.AudiocppModel = v,
+                () => AudioCppCatalog.Voices.Select(v => new SettingChoice(v.Key, v.Download.Label)).Prepend(new("", "none chosen yet"))) with { Timing = Timing.AfterReply, Apply = Reader },
+            new("audiocpp_speaker", AppTools.Reading, "The voice, for an audiocpp_model that has its own voices. \"\" is its first one.")
+            {
+                Properties = [nameof(AppSettings.AudiocppSpeaker)], Choices = () => Speakers(host.Settings), Read = d => d.Values.AudiocppSpeaker,
+                Write = (d, v) => Speakers(d.Values).ToList() is var speakers && (speakers.Count > 0 || v.Trim().Length == 0) ? Choose(v, speakers.Prepend(new("")), id => d.Values.AudiocppSpeaker = id)
+                    : "This audiocpp_model has no voices of its own. It copies audiocpp_ref_audio_path.",
+                Timing = Timing.AfterReply, Apply = Reader
+            },
+            new("audiocpp_ref_audio_path", AppTools.Reading, "The full path of a recording of a few seconds (wav, mp3, flac or ogg), whose voice an audiocpp_model without its own voices copies. \"\" means none; then each sentence can sound like somebody else.")
+            {
+                Properties = [nameof(AppSettings.AudiocppRefAudioPath)], Read = d => d.Values.AudiocppRefAudioPath, Timing = Timing.AfterReply, Apply = Reader,
+                Write = (d, v) =>
+                {
+                    v = v.Trim();
+                    if (v.Length > 0 && !(Path.IsPathFullyQualified(v) && File.Exists(v))) return "There is no such file.";
+                    d.Values.AudiocppRefAudioPath = v;
+                    return null;
+                }
+            },
+            new("audiocpp_prompt_text", AppTools.Reading, "What is said in audiocpp_ref_audio_path, word for word. It makes the copy better.")
+            {
+                Properties = [nameof(AppSettings.AudiocppPromptText)], Read = d => d.Values.AudiocppPromptText, Write = (d, v) => { d.Values.AudiocppPromptText = v.Trim(); return null; },
+                Timing = Timing.AfterReply, Apply = Reader
+            },
+            Text("audiocpp_gpu", AppTools.Reading, "The graphics card for audio.cpp.", nameof(AppSettings.AudiocppGpu), s => s.AudiocppGpu, (s, v) => s.AudiocppGpu = v,
+                () => (host.SpeechModelFiles.Fit?.Cards ?? []).Select(name => new SettingChoice(name)).Prepend(new("", "the best one"))) with { Timing = Timing.AfterReply, Apply = Reader },
+            Number("audiocpp_seed", AppTools.Reading, "The same number makes audio.cpp read the same text in the same way. -1 is a new one each time.", nameof(AppSettings.AudiocppSeed), -1, int.MaxValue,
+                s => (int)s.AudiocppSeed, (s, v) => s.AudiocppSeed = v) with { Timing = Timing.AfterReply, Apply = Reader },
             new(CodexVoice, AppTools.Reading, "The voice of Codex Read Aloud. It belongs to the user's ChatGPT account. Call load_codex_voices first, which takes some seconds.")
             {
                 ConfirmRule = "always", Starts = true, Choices = () => codexVoices()?.Speakers.Select(v => new SettingChoice(v.Id, $"{v.Name}, {v.Accent}")) ?? [],
@@ -251,13 +274,15 @@ internal sealed class AppSettingsCatalog
         if ((changed.Contains(SttModel) || changed.Contains(SttBackend) && s.SttBackend == "sherpa" || changed.Contains(FreeMic) && s.FreeMic && transcribes)
             && SpeechModels.Get(s.SttModel) is var model && !SpeechModels.IsInstalled(model))
             return $"The speech model {model.Label} is not installed. Use app_action {AppTools.DownloadModel} with model {model.Key} first, or choose an installed one.";
+        if (changed.Contains(AudioCppModel) && AudioCppCatalog.Voice(s.AudiocppModel) is { } voice && !SpeechModels.IsInstalled(voice.Download))
+            return $"The voice model {voice.Download.Label} is not installed. Use app_action {AppTools.DownloadModel} with model {voice.Key} first, or choose an installed one.";
         if (!changed.Contains(PlayingBackend)) return null;
         return s.PlayingBackend switch
         {
             "codex" when sameAgent && _host.Chat is not ICodexVoiceChat => $"Codex Read Aloud only reads what Codex wrote. The agent is {_host.ChatName}.",
             "windows" when _host.Platform.SystemVoices.Count == 0 => "Windows has no voices.",
             "sherpa" when !SpeechModels.IsInstalled(KokoroSpeech.Model) => $"Kokoro is not installed. Use app_action {AppTools.DownloadModel} with model {KokoroSpeech.Model.Key} first.",
-            "audiocpp" when AudioCppStatus(s) is { Ok: false } status => $"audio.cpp is not ready: {status.Message}",
+            "audiocpp" when AudioCppStatus(s) is { Ok: false } status => $"audio.cpp is not ready: {status.Message} list_settings reading has what fits this PC. Use app_action {AppTools.DownloadModel} for it.",
             _ => null
         };
     }
@@ -265,9 +290,12 @@ internal sealed class AppSettingsCatalog
     public static (bool Ok, string Message) AudioCppStatus(AppSettings s)
     {
         using var server = new AudioCppSpeechServer();
-        server.Configure(new(s.AudiocppInstallation, s.AudiocppModelPath, s.AudiocppGpuIndex, s.AudiocppRefAudioPath, s.AudiocppPromptText, s.AudiocppSeed));
+        server.Configure(AppHost.CreateAudioSettings(s));
         return server.Status();
     }
+
+    private static IEnumerable<SettingChoice> Speakers(AppSettings s) => (AudioCppCatalog.Voice(s.AudiocppModel)?.Speakers ?? [])
+        .Select(v => new SettingChoice(v.Id, $"{v.Name}, {(v.IsFemale ? "female" : "male")}, {v.Language}"));
 
     // Kinds of settings
 
