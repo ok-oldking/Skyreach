@@ -50,6 +50,8 @@ internal static partial class Native
     [LibraryImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] public static partial nint GetWindowLongPtr(nint hwnd, int index);
     [LibraryImport("user32.dll", EntryPoint = "SetWindowLongPtrW")] public static partial nint SetWindowLongPtr(nint hwnd, int index, nint value);
     [LibraryImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] public static partial bool SetWindowDisplayAffinity(nint hwnd, uint affinity);
+    public const uint RDW_INVALIDATE = 1, RDW_UPDATENOW = 0x100;
+    [LibraryImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] public static partial bool RedrawWindow(nint hwnd, nint rect, nint region, uint flags);
     [LibraryImport("user32.dll")] public static partial nint GetDC(nint hwnd);
     [LibraryImport("user32.dll")] public static partial nint GetWindowDC(nint hwnd);
     [LibraryImport("user32.dll")] public static partial int ReleaseDC(nint hwnd, nint hdc);

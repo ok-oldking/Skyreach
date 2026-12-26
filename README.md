@@ -43,8 +43,9 @@ send the new message in the same chat. The partial reply stays in the overlay. T
 
 Drag the pet, or an empty place of the opened overlay, to move it. All of it stays on the screen, and the pet can be anywhere on it, also in a
 corner. The pet stays where you put it, and the views open beside it: to the left of a pet in the rightmost quarter of the screen and to the
-right of one anywhere else, upwards, or downwards near the top of the screen. An open view keeps its side until it closes. Where a view does
-not fit beside the pet, such as on a small screen, the pet makes room while the view is open and goes back afterwards.
+right of one anywhere else, upwards, or downwards near the top of the screen. The full view comes along while you drag the pet, and changes its
+side on the way where it has to. Otherwise an open view keeps its side until it closes. Where a view does not fit beside the pet, such as on a
+small screen, the pet makes room while the view is open and goes back afterwards.
 
 Click the tray icon, or choose **Show Skyreach** in its menu, to open the full view on top of all windows, also when the overlay was
 minimized. It stays for ten seconds or until you pointed at it. When a borderless game covers the overlay, Skyreach puts it back on top by
@@ -463,6 +464,12 @@ While a reply or your message is under way, the agent does not change and the po
 
 Everything that uses these accounts counts, not only Skyreach. Skyreach asks the command line version of each agent, which takes a few seconds and uses no model. For the rings, it does so at most every ten minutes, or when a
 limit has reset, only for the agents whose rings you can see. Pointing at a ring asks again for the agents that it shows when the last answer is older than five minutes. Accounts that pay by API key have no such limits.
+
+**Global resets.** When OpenAI has officially announced a time at which it resets the Codex limits of everyone, each Codex limit that would reset later by itself shows that time in blue, such as “global reset in 23h 12m”. A limit that
+resets earlier by itself keeps its own time. The announced time can be the latest one, and a global reset does not always include every account, so it is not certain for yours. A reset that you redeem yourself does not count, and neither does a forecast.
+The announcements come from [codex-resets.com](https://codex-resets.com), a website of the community, and a link to it is below the limits. While it is there, the tip of a task's ring stays open for the mouse as well.
+Skyreach asks the website when it reads the limits of Codex, keeps an answer for five minutes, and sends nothing about you or your account. When it does not answer, you see the usual times. Claude Code and Antigravity always show their own times:
+claude-resets.com, which collects their announcements, does not tell when a coming reset happens. A task that waits for a limit goes by the time of the provider.
 
 Click an entry to read the task in full, in place of the conversation. While it runs, you see what the other chat has written so far, and new text
 appears within about a second. When it completes, the same view changes to the whole result, from its first line. You can scroll, select and copy it.

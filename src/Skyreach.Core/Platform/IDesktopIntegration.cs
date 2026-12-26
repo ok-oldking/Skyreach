@@ -21,6 +21,8 @@ public interface IDesktopIntegration
     /// <summary>The desktop itself or the taskbar, which is in front after Show desktop.</summary>
     bool IsDesktop(nint window);
     bool IsMinimized(nint window);
+    /// <summary>Draws a window now and returns when that is done. Otherwise its picture changes a moment later than its place.</summary>
+    void DrawNow(nint window);
 
     /// <summary>Exclude a window from screenshots and screen sharing.</summary>
     void ExcludeFromCapture(nint window, bool enabled);

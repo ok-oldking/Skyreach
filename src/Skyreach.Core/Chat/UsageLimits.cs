@@ -89,7 +89,7 @@ public sealed class UsageLimits
 
     private static UsageLimit Used(string group, double minutes, double used, DateTime? resets) => new(group, (int)minutes, Math.Clamp(100 - used, 0, 100), resets);
 
-    private static DateTime? Time(string text) =>
+    internal static DateTime? Time(string text) =>
         DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var time) ? time.UtcDateTime : null;
 
     /// <summary>The answer to "account/rateLimits/read". Which windows there are, and how long they are, depends on the plan.</summary>

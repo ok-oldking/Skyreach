@@ -142,6 +142,7 @@ public sealed class AppHost : IAsyncDisposable
     /// <summary>Tasks that Skyreach's chat gave to other chats. They go on when the setting is turned off.</summary>
     public AgentTasks Agents { get; internal set; }
     public UsageLimits Limits { get; internal set; }
+    public GlobalResets GlobalResets { get; internal set; } = new();
     /// <summary>The main chat reached its provider. Settings show it as well.</summary>
     public bool IsConnected { get; private set; }
     /// <summary>Comes from any thread.</summary>

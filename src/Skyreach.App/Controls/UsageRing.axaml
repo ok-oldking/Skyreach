@@ -1,11 +1,24 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:Skyreach.App.ViewModels"
+             xmlns:chat="using:Skyreach.Core.Chat"
              xmlns:c="using:Skyreach.App.Controls"
              xmlns:l="using:Skyreach.App.Infrastructure"
              x:Class="Skyreach.App.Controls.UsageRing"
              VerticalAlignment="Center">
   <UserControl.Resources>
+    <!-- Below the limits that show the time of a global reset. The website wants to be named with a link. -->
+    <DataTemplate x:Key="GlobalReset" x:DataType="chat:GlobalReset">
+      <StackPanel Margin="0,2,0,0">
+        <TextBlock Classes="caption" Text="{l:Tr 'A global reset was officially announced. It may come earlier or later, and may not include every account.'}" TextWrapping="Wrap" />
+        <StackPanel Orientation="Horizontal" Spacing="4">
+          <TextBlock Classes="caption" Text="{l:Tr 'Source:'}" VerticalAlignment="Center" />
+          <Button Classes="link" AutomationProperties.Name="{Binding Site}">
+            <TextBlock Text="{Binding Site}" />
+          </Button>
+        </StackPanel>
+      </StackPanel>
+    </DataTemplate>
     <!-- One agent, with a wide bar for each limit. -->
     <DataTemplate x:Key="OneAccount" x:DataType="vm:UsageAgent">
       <StackPanel Spacing="4">
@@ -15,6 +28,7 @@
         </Grid>
         <TextBlock Classes="caption" Text="{l:Tr 'Limits of the account, not of a single task'}" TextWrapping="Wrap" />
         <c:UsageRows />
+        <ContentControl Content="{Binding GlobalReset}" ContentTemplate="{StaticResource GlobalReset}" IsVisible="{Binding GlobalReset, Converter={x:Static ObjectConverters.IsNotNull}}" />
         <TextBlock Text="{l:Tr 'Its limits are not known yet.'}" FontSize="12" TextWrapping="Wrap" IsVisible="{Binding IsUnknown}" />
       </StackPanel>
     </DataTemplate>
@@ -34,20 +48,28 @@
               <StackPanel>
                 <TextBlock Classes="caption" Text="{Binding Group}" TextTrimming="CharacterEllipsis" Margin="0,2,0,0"
                            IsVisible="{Binding Group, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-                <Grid ColumnDefinitions="52,*,126,124" ColumnSpacing="8" Height="20">
+                <Grid ColumnSpacing="8" Height="20">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="52" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="126" />
+                    <!-- Wider in all rows when one shows a global reset. -->
+                    <ColumnDefinition Width="Auto" MinWidth="124" SharedSizeGroup="Resets" />
+                  </Grid.ColumnDefinitions>
                   <TextBlock Text="{Binding Window}" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                   <c:UsageMeter Grid.Column="1" IsBar="True" Classes.high="{Binding IsHigh}" Classes.critical="{Binding IsCritical}" Used="{Binding Used}" Height="5" VerticalAlignment="Center" />
                   <TextBlock Grid.Column="2" Text="{Binding Text}" FontSize="12" TextAlignment="Right" VerticalAlignment="Center" />
-                  <TextBlock Grid.Column="3" Classes="caption" Text="{Binding Resets}" TextAlignment="Right" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                  <TextBlock Grid.Column="3" Classes="caption" Classes.accent="{Binding IsGlobal}" Text="{Binding Resets}" TextAlignment="Right" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                 </Grid>
               </StackPanel>
             </DataTemplate>
           </ItemsControl.ItemTemplate>
         </ItemsControl>
+        <ContentControl Content="{Binding GlobalReset}" ContentTemplate="{StaticResource GlobalReset}" IsVisible="{Binding GlobalReset, Converter={x:Static ObjectConverters.IsNotNull}}" />
       </StackPanel>
     </DataTemplate>
   </UserControl.Resources>
-  <!-- For the mouse to point at. Only the popup of the header's ring has something to click, so that ring also takes the keyboard. -->
+  <!-- For the mouse to point at. With something to click in its popup, it also takes the keyboard. -->
   <Border x:Name="Ring" x:DataType="vm:UsageAgent" Classes="usage" IsVisible="False" AutomationProperties.Name="{Binding RingTip}"
           AutomationProperties.AccessibilityView="Content" AutomationProperties.ControlTypeOverride="Image"
           ToolTip.ShowDelay="200" ToolTip.Placement="Top" ToolTip.VerticalOffset="-4">
@@ -79,7 +101,7 @@
             <Border Height="1" Background="#405A78B4" Margin="0,4" />
           </StackPanel>
           <TextBlock x:Name="ProblemText" Classes="caption error" TextWrapping="Wrap" IsVisible="False" />
-          <ItemsControl x:Name="Accounts" />
+          <ItemsControl x:Name="Accounts" Grid.IsSharedSizeScope="True" />
           <TextBlock Classes="caption" Text="{Binding RingNote}" TextWrapping="Wrap" IsVisible="{Binding Rows.Count}" />
         </StackPanel>
       </ToolTip>

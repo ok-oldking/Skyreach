@@ -10,7 +10,8 @@ namespace Skyreach.App.ViewModels;
 /// <param name="Group">Set on the first limit of a group of models.</param>
 /// <param name="Used">In percent, or NaN when the window has started again since the limits were read.</param>
 /// <param name="InRing">The ring of the agent shows this one.</param>
-public sealed record UsageRow(string Group, string Window, double Used, string Text, string Resets, bool InRing)
+/// <param name="IsGlobal">It would start again later by itself, so it shows the time of the announced global reset.</param>
+public sealed record UsageRow(string Group, string Window, double Used, string Text, string Resets, bool InRing, bool IsGlobal)
 {
     public bool IsHigh => UsageAgent.High(Used);
     public bool IsCritical => UsageAgent.Critical(Used);
@@ -39,6 +40,7 @@ public sealed partial class UsageAgent(string app, string name) : ObservableObje
     }
     /// <summary>What the texts were made from.</summary>
     internal AgentLimits? Limits { get; set; }
+    internal GlobalReset? Announced { get; set; }
     /// <summary>When the rings last had them read, in UTC.</summary>
     internal DateTime Asked { get; set; }
     /// <summary>When a tip last had them read, in UTC.</summary>
@@ -48,6 +50,8 @@ public sealed partial class UsageAgent(string app, string name) : ObservableObje
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsUnknown))] private IReadOnlyList<UsageRow> _rows = [];
     /// <summary>When the limits were read, that they are being read, or why there are none.</summary>
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsUnknown))] private string _note = "";
+    /// <summary>The announced global reset while a row shows its time, or null.</summary>
+    [ObservableProperty] private GlobalReset? _globalReset;
     /// <summary>There is neither a limit nor a reason why not.</summary>
     public bool IsUnknown => Rows.Count == 0 && Note.Length == 0;
     public string RingNote => T("The ring shows the most used limit of {0}.", name);
@@ -126,10 +130,14 @@ public sealed partial class OverlayViewModel
 
     private bool _usageIsMadeUp;
     /// <summary>For the snapshots: show these without asking any agent.</summary>
-    internal void ShowMadeUpUsage(IReadOnlyList<AgentLimits> limits)
+    internal void ShowMadeUpUsage(IReadOnlyList<AgentLimits> limits, GlobalReset? announced = null)
     {
         _usageIsMadeUp = true;
-        foreach (var agent in UsageAgents) ShowUsage(agent, limits.First(l => l.App == agent.App), DateTime.UtcNow);
+        foreach (var agent in UsageAgents)
+        {
+            agent.Announced = agent.App == "codex" ? announced : null;
+            ShowUsage(agent, limits.First(l => l.App == agent.App), DateTime.UtcNow);
+        }
     }
 
     private async Task ReadUsageAsync(UsageAgent agent)
@@ -144,6 +152,10 @@ public sealed partial class OverlayViewModel
         var limits = await reading;
         agent.IsReading = false;
         ShowUsage(agent, limits, DateTime.UtcNow);
+        // Without a limit, a global reset would change nothing here. The limits do not wait for a slow website.
+        if (limits.Limits.Count == 0) return;
+        agent.Announced = await _host.GlobalResets.ReadAsync(agent.App);
+        if (!agent.IsReading) ShowUsage(agent, agent.Limits!, DateTime.UtcNow);
     }
 
     /// <summary>After the language has changed.</summary>
@@ -161,18 +173,22 @@ public sealed partial class OverlayViewModel
     {
         agent.Limits = limits;
         bool Known(UsageLimit limit) => limit.Resets == null || limit.Resets > now;
-        string Resets(UsageLimit limit) => limit.Resets is not { } at ? "" : ResetsIn(at - now);
+        var global = agent.Announced is { } announced && announced.At > now ? announced : null;
+        // One that resets earlier by itself keeps its own time.
+        bool IsGlobal(UsageLimit limit) => limit.Resets > global?.At;
+        string Resets(UsageLimit limit) => IsGlobal(limit) ? T("global reset in {0}", Countdown(global!.At - now)) : limit.Resets is not { } at ? "" : ResetsIn(at - now);
         var ring = limits.Limits.Where(Known).MinBy(l => l.Left);
         var group = "";
         var rows = limits.Limits.Select(limit =>
         {
             var row = new UsageRow(limit.Group == group ? "" : limit.Group, Window(limit.Minutes), Known(limit) ? 100 - limit.Left : double.NaN,
-                Known(limit) ? UsedAndLeft(limit.Left) : "–", Resets(limit), ReferenceEquals(limit, ring));
+                Known(limit) ? UsedAndLeft(limit.Left) : "–", Resets(limit), ReferenceEquals(limit, ring), IsGlobal(limit));
             group = limit.Group;
             return row;
         }).ToList();
         // An open tip is only built again when it says something else.
         if (!rows.SequenceEqual(agent.Rows)) agent.Rows = rows;
+        agent.GlobalReset = rows.Any(r => r.IsGlobal) ? global : null;
         var asOf = T("As of {0}", limits.Read.ToLocalTime().ToString("t", CultureInfo.CurrentCulture));
         agent.Note = limits.Read == default ? "" : limits.Problem.Length == 0 ? asOf : limits.Limits.Count > 0 ? $"{T(limits.Problem)} {asOf}" : T(limits.Problem);
 
@@ -183,6 +199,7 @@ public sealed partial class OverlayViewModel
         {
             tip.Add(string.Join(" · ", new[] { ring.Group, Window(ring.Minutes), UsedAndLeft(ring.Left), Resets(ring) }.Where(p => p.Length > 0)));
             tip.Add(T("This is its most used limit.") + " " + agent.Note);
+            if (IsGlobal(ring)) tip.Add(string.Join(" ", T("A global reset was officially announced. It may come earlier or later, and may not include every account."), T("Source:"), global!.Site));
         }
         agent.RingTip = string.Join("\n", tip);
     }
