@@ -54,6 +54,7 @@ public sealed partial class SettingsViewModel
                 AgentTasks = S.AgentTasks;
                 ShowSchedules();
             }
+            PreferQuota = S.PreferQuota;
             TaskConfirmation = Same(TaskConfirmation, S.TaskConfirmation, TaskConfirmations);
             TaskCountdownSeconds = S.TaskCountdownSeconds;
             if (_shownModels != SavedModels)

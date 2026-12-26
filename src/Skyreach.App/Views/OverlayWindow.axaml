@@ -77,8 +77,15 @@
               <c:UsageRing Agent="{Binding Usage}" Facts="{Binding Facts}" HorizontalAlignment="Right" Margin="0,0,18,0"
                            Looking="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).LookAtUsageCommand}" />
             </Panel>
-            <SelectableTextBlock Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Text="{Binding Notes}" FontSize="12" LineHeight="17" TextWrapping="Wrap" MaxLines="6" Margin="0,4,8,0"
+            <StackPanel Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2">
+              <StackPanel Orientation="Horizontal" Spacing="4" IsVisible="{Binding CanChooseAgent}">
+                <Button Classes="chip" Content="Codex" Command="{Binding PickAgentCommand}" CommandParameter="codex" />
+                <Button Classes="chip" Content="Claude Code" Command="{Binding PickAgentCommand}" CommandParameter="claude" />
+                <Button Classes="chip" Content="Antigravity" Command="{Binding PickAgentCommand}" CommandParameter="antigravity" />
+              </StackPanel>
+              <SelectableTextBlock Text="{Binding Notes}" FontSize="12" LineHeight="17" TextWrapping="Wrap" MaxLines="6" Margin="0,4,8,0"
                                  Foreground="{StaticResource TextBrush}" Opacity="0.9" IsVisible="{Binding Notes, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+            </StackPanel>
             <SelectableTextBlock Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="2" Text="{Binding Detail}" FontSize="12" TextWrapping="Wrap" MaxLines="5" Margin="0,4,8,0"
                                  Foreground="{StaticResource WarningBrush}" IsVisible="{Binding Detail, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
           <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" HorizontalAlignment="Right" VerticalAlignment="Center">
@@ -132,12 +139,6 @@
       <Setter Property="BorderThickness" Value="1" />
       <Setter Property="CornerRadius" Value="18" />
       <Setter Property="BoxShadow" Value="0 10 30 0 #99000000" />
-    </Style>
-    <Style Selector="Border#Panel.codex">
-      <Setter Property="Background" Value="#171819" />
-      <Setter Property="BorderBrush" Value="#414244" />
-      <Setter Property="TextElement.FontFamily" Value="Segoe UI, Microsoft YaHei UI" />
-      <Setter Property="TextElement.Foreground" Value="White" />
     </Style>
     <Style Selector="Border.message, Border.pasted">
       <Setter Property="Background" Value="#3D5F8FD9" />
@@ -322,14 +323,6 @@
     <Style Selector="Border#Panel.codex c|ReplyView">
       <Setter Property="IsCodex" Value="True" />
       <Setter Property="Spacing" Value="12" />
-    </Style>
-    <Style Selector="Border#Panel.codex Button.chip">
-      <Setter Property="Background" Value="#252628" />
-      <Setter Property="CornerRadius" Value="9" />
-    </Style>
-    <Style Selector="Border#Panel.codex Border#Composer">
-      <Setter Property="Background" Value="#232426" />
-      <Setter Property="BorderBrush" Value="#404144" />
     </Style>
     <Style Selector="Border.task">
       <Setter Property="Background" Value="#14FFFFFF" />

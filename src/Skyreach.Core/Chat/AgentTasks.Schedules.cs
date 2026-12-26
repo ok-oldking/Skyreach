@@ -54,7 +54,7 @@ public sealed partial class AgentTasks
         {
             answer = due.Message.Length == 0 ? new(TaskSchedules.NoText, true)
                 : due.Message.Length > AgentTools.MessageLimit ? new(TaskSchedules.TooLong, true)
-                : await Task.Run(() => SendAsync(schedule.Chat.Length > 0 || IsOwn(schedule.Project) || schedule.Project == AgentTools.Side ? "" : schedule.App, schedule.Chat, schedule.Chat.Length > 0 ? "" : schedule.Project, due.Message,
+                : await Task.Run(() => SendAsync(schedule.IsAutomatic || schedule.Chat.Length > 0 || IsOwn(schedule.Project) || schedule.Project == AgentTools.Side ? "" : schedule.App, schedule.Chat, schedule.Chat.Length > 0 ? "" : schedule.Project, due.Message,
                     schedule.Chat.Length > 0 ? AgentTools.Queue : AgentTools.Now, schedule.Name, "", "", token, new(schedule.Id, run.Id)), token);
         }
         // The next start says that nobody knows how far it got.
@@ -274,7 +274,7 @@ public sealed partial class AgentTasks
         time = s.Kind is ScheduleKind.Daily or ScheduleKind.Weekly ? s.Time.ToString("HH:mm", CultureInfo.InvariantCulture) : null,
         days = s.Kind == ScheduleKind.Weekly ? s.Days.Select(d => DayNames[(int)d]) : null, every_minutes = s.Kind == ScheduleKind.Interval ? s.EveryMinutes : (int?)null,
         if_left_open = s.Kind == ScheduleKind.AfterStart ? s.LeftOpen switch { LeftOpen.Midnight => "midnight", LeftOpen.NextStart => "next_start", _ => "first_use" } : null,
-        app = s.IsMain ? "this chat" : AppName(s.App), project = s.Chat.Length > 0 ? null : s.Project, chat = Optional(s.Chat), chat_title = Optional(s.ChatTitle),
+        app = s.IsMain ? "this chat" : s.IsAutomatic ? TaskSchedule.Automatic : AppName(s.App), project = s.Chat.Length > 0 ? null : s.Project, chat = Optional(s.Chat), chat_title = Optional(s.ChatTitle),
         grace_minutes = s.IsTimed ? s.GraceMinutes : (int?)null, late_policy = s.IsTimed ? s.Late.ToString().ToLowerInvariant() : null, catch_up_hours = s.IsTimed ? s.CatchUpMinutes / 60 : (int?)null,
         next_run = s.Paused ? null : Schedules.Next(s) is { } next ? Time(next) : s.LeftOpen switch
         {
@@ -362,7 +362,10 @@ public sealed partial class AgentTasks
         if (Has("chat") || Has("project") || Has("app"))
         {
             if (Has("chat") && Has("project")) return Wrong("Give either chat or project.");
-            var (found, wrong) = await TargetAsync(args.Str("app").Trim(), args.Str("chat").Trim(), Has("project") ? args.Str("project").Trim() : Has("chat") ? "" : old?.Chat.Length > 0 ? "" : old?.Project ?? "", token);
+            var requested = args.Str("app").Trim();
+            if (!Has("app") && old is { Chat.Length: 0 } && old.Project.Equals(args.Str("project").Trim(), StringComparison.OrdinalIgnoreCase))
+                requested = old.App;
+            var (found, wrong) = await TargetAsync(requested, args.Str("chat").Trim(), Has("project") ? args.Str("project").Trim() : Has("chat") ? "" : old?.Chat.Length > 0 ? "" : old?.Project ?? "", token);
             if (wrong != null) return Wrong(wrong);
             next = next with { App = found!.App, Chat = found.Chat, ChatTitle = found.ChatTitle, Project = found.Project };
         }
@@ -383,7 +386,7 @@ public sealed partial class AgentTasks
     /// <summary>Check where the runs go, so that a mistake shows now and not at night.</summary>
     private async Task<(Target? Found, string? Wrong)> TargetAsync(string app, string chat, string project, CancellationToken token)
     {
-        if (WrongApp(app) is { } unknown) return (null, unknown.Text);
+        if (app != TaskSchedule.Automatic && WrongApp(app) is { } unknown) return (null, unknown.Text);
         if (project.Equals(TaskSchedule.Main, StringComparison.OrdinalIgnoreCase)) return app.Length > 0 ? (null, "This chat always uses its own agent. Leave app out.") : (new("", "", "", TaskSchedule.Main), null);
         if (project.Equals(AgentTools.Side, StringComparison.OrdinalIgnoreCase)) return app is not ("" or Codex) ? (null, "A side chat always uses Codex. Leave app out.") : (new(Codex, "", "", AgentTools.Side), null);
         if (chat.Length > 0)
@@ -395,7 +398,7 @@ public sealed partial class AgentTasks
         var folder = Clean(project);
         if (folder.Length == 0) return (null, "app only applies to a project. Give the project too.");
         if (!await KnownAsync(folder, token)) return (null, UnknownProject);
-        if (app.Length == 0) app = await LastAppAsync(folder, token);
+        if (app.Length == 0) app = PreferQuota ? TaskSchedule.Automatic : await LastAppAsync(folder, token);
         return _others.FirstOrDefault(o => o.App == app)?.CannotStart(folder) is { } reason ? (null, reason) : (new(app, "", "", folder), null);
     }
 }

@@ -4,10 +4,10 @@ using Skyreach.Core.Localization;
 namespace Skyreach.Core.Chat;
 
 /// <summary>What Skyreach tells the user locally about a task waiting for or resuming after a usage limit reset.</summary>
-public enum TaskNoticeKind { WaitingForReset, Resumed }
+public enum TaskNoticeKind { WaitingForReset, Resumed, Dispatched }
 
 /// <summary>A local notification for the overlay, shown without invoking the main chat model.</summary>
-public sealed record TaskNotice(string TaskId, string App, string AppName, string Label, TaskNoticeKind Kind, DateTime? ResumeAt = null, int Retry = 0);
+public sealed record TaskNotice(string TaskId, string App, string AppName, string Label, TaskNoticeKind Kind, DateTime? ResumeAt = null, int Retry = 0, string Selection = "");
 
 /// <summary>Automatic hold-and-resume when a delegated task hits a provider usage/quota limit.</summary>
 public sealed partial class AgentTasks

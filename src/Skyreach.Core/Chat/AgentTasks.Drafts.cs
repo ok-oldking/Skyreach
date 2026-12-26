@@ -1,4 +1,5 @@
 using Skyreach.Core.Diagnostics;
+using Skyreach.Core.Localization;
 
 namespace Skyreach.Core.Chat;
 
@@ -199,17 +200,39 @@ public sealed partial class AgentTasks
         return true;
     }
 
-    /// <summary>
-    /// Updates or dispatches a pre-dispatch draft in place without spawning or interrupting a sub-agent.
-    /// Returns null if the task is no longer a draft (e.g. launched concurrently) so normal steering can handle it.
-    /// </summary>
-    private async Task<ToolResult?> TrySteerDraftAsync(AgentTask task, string message, string summary, string notes, string dispatch, CancellationToken token)
+    /// <summary>Override the proposal before a confirmation or countdown claims the draft.</summary>
+    public bool ChangeDraftAgent(string id, string app)
+    {
+        lock (_gate)
+        {
+            if (_closing || _denied || _tasks.FirstOrDefault(t => t.Id == id) is not { Ended: null, IsDraft: true } task ||
+                ChangeAgent(task, app) != null) return false;
+            if (task.Countdown != null) SetCountdown(task);
+        }
+        Save();
+        Changed?.Invoke();
+        return true;
+    }
+
+    private ToolResult? ChangeAgent(AgentTask task, string app)
+    {
+        if (task.Chat.Length > 0 || IsOwn(task.Folder) || app.Length == 0)
+            return new("Only a new project draft can change agent.", true);
+        if (WrongApp(app) is { } wrong) return wrong;
+        if (_others.FirstOrDefault(o => o.App == app)?.CannotStart(task.Folder) is { } reason) return new(reason, true);
+        task.App = app;
+        task.ClientId = app == Codex ? Guid.NewGuid().ToString() : "";
+        task.Selection = Localizer.T("Your choice");
+        return null;
+    }
+
+    private async Task<ToolResult?> TrySteerDraftAsync(AgentTask task, string message, string summary, string notes, string dispatch, string app, CancellationToken token)
     {
         if (dispatch is not ("" or AgentTools.DispatchImmediate or AgentTools.DispatchConfirm or AgentTools.DispatchBuffered))
             return new($"dispatch has to be \"{AgentTools.DispatchImmediate}\", \"{AgentTools.DispatchConfirm}\" or \"{AgentTools.DispatchBuffered}\".", true);
         if (message.Length > AgentTools.MessageLimit) return new($"Write a message of at most {AgentTools.MessageLimit} characters.", true);
         if (notes.Length > AgentTools.NotesLimit) return new($"Write notes of at most {AgentTools.NotesLimit} characters.", true);
-        if (message.Length == 0 && summary.Length == 0 && notes.Length == 0 && dispatch.Length == 0)
+        if (message.Length == 0 && summary.Length == 0 && notes.Length == 0 && dispatch.Length == 0 && app.Length == 0)
             return new("Provide updated message, summary, notes, or dispatch for this draft.", true);
 
         bool launch = false;
@@ -218,6 +241,7 @@ public sealed partial class AgentTasks
         {
             if (_closing) return new("Skyreach is closing.", true);
             if (task.Ended != null || !task.IsDraft) return null;
+            if (app.Length > 0 && ChangeAgent(task, app) is { } error) return error;
             if (message.Length > 0)
             {
                 if (task.Chat.Length == 0 && (task.Title.Length == 0 || task.Title == ClaudeSessions.Preview(task.Message)))
@@ -298,6 +322,7 @@ public sealed partial class AgentTasks
             task.MoveTold = true;
             text += " " + moved + " Tell the user that in a few words. For what follows on this work, use the new chat.";
         }
+        if (task.Selection.Length > 0) text += $" Tell the user why {AppName(task.App)} was selected ({task.Selection}).";
         return new(text.TrimEnd() + " Skyreach brings the result to this chat later. " + (side
             ? "Tell the user in a few words that you are looking into it, then end your turn, so they can go on talking."
             : "Tell the user where it went, what you asked for and whether it has started or waits, then end your turn.") + "\n" + Details(task));

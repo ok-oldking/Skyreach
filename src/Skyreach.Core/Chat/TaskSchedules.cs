@@ -68,6 +68,8 @@ public sealed record TaskSchedule
     /// <summary>Goes on in this chat. Empty for a new one each time.</summary>
     public string Chat { get; init; } = "";
     public string ChatTitle { get; init; } = "";
+    public const string Automatic = "auto";
+    [JsonIgnore] public bool IsAutomatic => App == Automatic;
     public string App { get; init; } = "";
 
     /// <summary>A run that is not later than this starts without a question.</summary>
