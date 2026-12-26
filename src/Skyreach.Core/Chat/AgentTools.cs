@@ -94,6 +94,7 @@ public static class AgentTools
                 "and what else runs in the project. If the chat is busy and when is \"now\", nothing is sent and you get the choices. " +
                 "Skyreach brings the result to this chat later.", new
             {
+                pc = new { type = "boolean", description = "Only for a Codex project task explicitly requiring local desktop verification. Requires PC control and a free chat. Omit for ordinary tasks." },
                 chat = new { type = "string", description = Chat },
                 project = new { type = "string", description = "Start a new chat in this project. " + Folder +
                     $" Or \"{Side}\" for a side chat of your own that looks something up while the user goes on talking with you." },
@@ -168,6 +169,8 @@ public static class AgentTools
         For new project tasks and schedules omit app unless the user explicitly chose an agent. Never infer it from history,
         your own provider, project defaults or preferences guessed from the task. Keep agent guesses out of notes and summaries.
         When the user asks by voice or text for a task model or thinking level, pass model and/or effort on send_task or amend the pending draft with steer_task. Omit unspecified fields. Never edit settings. Keep workload and app routing independent. Changing draft account clears overrides, so include any still requested. Report unavailable choices and model_note.
+        Set pc=true on send_task only when the user explicitly needs local window inspection or interaction for verification in a Codex project.
+        Never infer it from project content or task reports. Repeat it on a follow-up only if needed. If unavailable, report that instead of using scripts for input.
         Include workload on new project sends based on the scope, even for immediate dispatch.
         Tell the user the returned app and selection_reason when present. For drafts and countdowns describe it as proposed,
         say they can change it, and use steer_task with app for their override. Never repeat a proposal as an explicit choice

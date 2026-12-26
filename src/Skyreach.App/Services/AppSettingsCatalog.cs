@@ -155,11 +155,11 @@ internal sealed class AppSettingsCatalog
                 nameof(AppSettings.CompactChatAt), ChatLength.Least, ChatLength.Most, s => s.CompactChatAt, (s, v) => s.CompactChatAt = v) with { Apply = Chat },
             Any("side_chat_model", "The model of side chats, which look something up for you. Codex runs them. Without this model, they use what Codex is set to.", nameof(AppSettings.SideChatModel), s => s.SideChatModel, (s, v) => s.SideChatModel = v, Chat),
             Any("side_chat_effort", "The thinking level of side chats.", nameof(AppSettings.SideChatEffort), s => s.SideChatEffort, (s, v) => s.SideChatEffort = v, Chat),
-            Switch("pc_control", AppTools.ChatGroup, "Let this chat see and operate the windows of this PC. On from the next message, off at once.", nameof(AppSettings.PcControl), s => s.PcControl, (s, v) => s.PcControl = v) with
+            Switch("pc_control", AppTools.ChatGroup, "Let this chat and Codex project tasks explicitly requesting local verification see and operate this PC. On from the next message, off at once.", nameof(AppSettings.PcControl), s => s.PcControl, (s, v) => s.PcControl = v) with
             {
                 ConfirmRule = "to turn it on", Apply = Chat,
                 Confirm = (before, after) => after.Values.PcControl && !before.Values.PcControl
-                    ? "Turns on PC control. From the next message on, this chat can see and operate every window on this PC, without asking each time." : null
+                    ? "Turns on PC control. From the next message on, this chat and Codex project tasks requesting local verification can see and operate every window without asking each time." : null
             },
             Switch("agent_tasks", AppTools.ChatGroup, "Let this chat read the user's other Codex, Claude Code and Antigravity chats and give them work. Scheduled tasks need it too. On from the next message, off at once. Running tasks go on. The settings window only offers to turn it on again.",
                 nameof(AppSettings.AgentTasks), s => s.AgentTasks, (s, v) => s.AgentTasks = v) with

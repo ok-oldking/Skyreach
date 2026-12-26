@@ -23,7 +23,7 @@ public sealed record ToolResult(string Text, bool Error = false, byte[]? Image =
 /// <param name="lifetime">How long the server takes calls. One hour unless told otherwise.</param>
 public sealed class CodexMcpHost(bool presentation = false, TimeSpan? lifetime = null) : IAsyncDisposable
 {
-    private const string TokenVariable = "SKYREACH_MCP_KEY";
+    internal const string TokenVariable = "SKYREACH_MCP_KEY";
     private readonly string _key = NewKey();
     private static string NewKey() => Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
     private readonly CancellationTokenSource _lifetime = new(lifetime ?? TimeSpan.FromHours(1));
@@ -128,15 +128,18 @@ public sealed class CodexMcpHost(bool presentation = false, TimeSpan? lifetime =
         return offered;
     }
 
-    internal Dictionary<string, object> Config()
+    // A project task must see the gateway before its message is submitted.
+    internal TaskCompletionSource Listed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    internal Dictionary<string, object> Config(bool projectTask = false)
     {
         var names = Offered().Keys.ToArray();
-        var config = CodexProjects.MainChatConfig.ToDictionary(k => k.Key, k => (object)k.Value);
+        var config = (projectTask ? CodexProjects.MemoryConfig : CodexProjects.MainChatConfig).ToDictionary(k => k.Key, k => (object)k.Value);
         config["mcp_servers"] = new
         {
             skyreach = new
             {
-                url = Url, bearer_token_env_var = TokenVariable,
+                url = Url, required = projectTask, bearer_token_env_var = TokenVariable,
                 enabled_tools = names,
                 tools = names.ToDictionary(name => name, _ => new { approval_mode = "approve" }),
                 tool_timeout_sec = Desktop != null ? DesktopTools.TimeoutSeconds : Agents != null || History != null ? AgentTools.TimeoutSeconds : 10
@@ -227,6 +230,7 @@ public sealed class CodexMcpHost(bool presentation = false, TimeSpan? lifetime =
                 ? new { jsonrpc = "2.0", id, error = new { code = -32601, message = "Method not found" } }
                 : new { jsonrpc = "2.0", id, result };
             await response.WriteAsJsonAsync(envelope, limit.Token);
+            if (json.Str("method") == "tools/list" && Desktop != null) Listed.TrySetResult();
         }
         catch (JsonException) { response.StatusCode = 400; }
         catch (OperationCanceledException) { context.Abort(); }

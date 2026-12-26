@@ -249,6 +249,7 @@ public sealed class AppHost : IAsyncDisposable
         if (Chat is ICompactingChat compacting) compacting.CompactAt = Settings.CompactChatAt;
         Chat.OpeningPrompt = Guide.Compose();
         _undelivered = false;
+        Agents.Desktop = Settings.PcControl && Settings.AgentTasks ? Platform.Control : null;
         Agents.ChatApp = _provider.App;
         Agents.PreferQuota = Settings.PreferQuota;
         Agents.ConfirmationMode = Settings.TaskConfirmation;

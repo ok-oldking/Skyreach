@@ -507,8 +507,8 @@ public static class ChineseCatalog
         ["Name"] = "名称",
         ["Sets the interface language."] = "设置界面语言。",
         ["Let {0} control this PC"] = "允许 {0} 控制这台电脑",
-        ["{0} can see and operate every window on this PC without asking you, mostly in the background. What it reads goes to {0}. This replaces ok-use and {0}’s computer use in Skyreach’s own chats. It applies to your next message. Turn it off to stop it at once."] =
-            "{0} 可以查看和操作这台电脑上的所有窗口，无需询问你，且大多在后台进行。它读取的内容会发送给 {0}。在 Skyreach 自己的对话中，这会取代 ok-use 和 {0} 自带的电脑操作功能。从下一条消息起生效，关闭后立即停止。",
+        ["{0} can see and operate every window on this PC without asking you, mostly in the background. Codex project tasks can also use this access when you request local desktop verification. What it reads goes to {0}. This replaces ok-use and {0}’s computer use in Skyreach’s own chats. It applies to your next message. Turn it off to stop it at once."] =
+            "{0} 可以查看和操作这台电脑上的所有窗口，无需询问你，且大多在后台进行。你要求在本机验证桌面操作时，Codex 项目任务也能使用此权限。它读取的内容会发送给 {0}。在 Skyreach 自己的对话中，这会取代 ok-use 和 {0} 自带的电脑操作功能。从下一条消息起生效，关闭后立即停止。",
         ["Work runs without approvals"] = "执行时不再请求批准",
         ["{0} and the tasks it gives to other chats run any command on this PC without asking you. They have your normal rights, not those of an administrator. Rules of your organization still apply."] = "{0} 以及它派给其他对话的任务会在这台电脑上直接运行任何命令，不会询问你。它们使用你的普通权限，而非管理员权限。你所在组织的规则仍然有效。",
         ["Sending a task to {0}…"] = "正在向 {0} 发送任务…",
@@ -866,7 +866,7 @@ public static class ChineseCatalog
         ["Automatic screenshots"] = "自动截图",
         ["While you speak, Skyreach takes pictures of the window you are in and of your screens. {0} looks at them when it needs to."] = "你说话时，Skyreach 会截取你正在使用的窗口和各个屏幕。{0} 会在需要时查看。",
         ["The microphone stays open, so you can just speak. Each time you pause, your words are sent to {0}. It opens once you agree. If you turn this off, hold {1} to talk."] = "麦克风保持开启，直接说话即可。每次停顿后，你的话会发送给 {0}。在你同意后才会开启。如果关闭此项，请按住 {1} 说话。",
-        ["{0} can see and operate every window on this PC without asking you, mostly in the background."] = "{0} 可以查看和操作这台电脑上的所有窗口，不会询问你，大多在后台进行。",
+        ["{0} can see and operate every window on this PC without asking you, mostly in the background. Codex project tasks can also use this access when you request local desktop verification."] = "{0} 可以查看和操作这台电脑上的所有窗口，不会询问你，大多在后台进行。你要求在本机验证桌面操作时，Codex 项目任务也能使用此权限。",
         ["3 · Reading aloud"] = "3 · 朗读",
         ["Hear the replies"] = "听听回复",
         ["Skyreach can read replies aloud. Choose a voice and test it. You can change it later in Settings → Reading aloud."] = "Skyreach 可以朗读回复。请选择一个声音并试听。以后可以在“设置 → 朗读”中更改。",

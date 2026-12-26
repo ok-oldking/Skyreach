@@ -51,6 +51,9 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
         _compaction = new(_gate, () => _turn != null, _shutdown.Token);
     }
 
+    internal CodexMcpHost? TaskTools { get; init; }
+    internal bool RejoiningPc { get; set; }
+    private string? _taskThread;
     private CodexMcpHost? _attached;
     /// <summary>The Codex account whose home and sign-in the chat uses. Null for the default one.</summary>
     public CodexAccount? Account { get; init; }
@@ -175,8 +178,8 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
 
     private async Task<Dictionary<string, object>> ConfigAsync(CodexMcpHost tools, CancellationToken token)
     {
-        var config = tools.Config();
-        config[LimitKey] = ChatLength.CodexLimit(CompactAt);
+        var config = tools.Config(projectTask: TaskTools != null);
+        if (TaskTools == null) config[LimitKey] = ChatLength.CodexLimit(CompactAt);
         if (tools.Desktop != null)
             DesktopTools.TurnOffOthers(config, (await CallAsync("config/read", new { }, token)).Prop("config"));
         return config;
@@ -279,7 +282,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
         var model = run.Model.Length > 0 ? run.Model : before.Model;
         var effort = run.Effort.Length > 0 ? run.Effort : run.Efforts.Contains(before.Effort) ? before.Effort : "";
         if (model.Length > 0) resume["model"] = model;
-        var config = PlainConfig();
+        var config = resume.GetValueOrDefault("config") as Dictionary<string, object> ?? PlainConfig();
         if (effort.Length > 0) config[EffortKey] = effort;
         resume["config"] = config;
         var opened = await OpenAsync("thread/resume", resume, token);
@@ -308,10 +311,12 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
     {
         var parameters = new Dictionary<string, object> { ["cwd"] = folder };
         if (Run is { Model.Length: > 0 } model) parameters["model"] = model.Model;
-        if (Run is { Effort.Length: > 0 } level) parameters["config"] = new Dictionary<string, object> { [EffortKey] = level.Effort };
+        if (TaskTools == null && Run is { Effort.Length: > 0 } level) parameters["config"] = new Dictionary<string, object> { [EffortKey] = level.Effort };
+        if (TaskTools != null) await ConfigureTaskAsync(parameters, token);
         if (!string.IsNullOrEmpty(projectId)) parameters["projectId"] = projectId;
         var started = await OpenAsync("thread/start", parameters, token);
         if (started.Prop("thread").Str("id") is not { Length: > 0 } threadId) throw new CodexAppServerException(CodexProjects.OpenFailed, refused: true);
+        if (TaskTools != null) _taskThread = threadId;
         if (Run != null || Used != null)
         {
             // Nothing is saved yet, so a chat that cannot run as chosen is gone with this connection.
@@ -358,6 +363,42 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
     }
 
     private volatile bool _taskSteered;
+
+    private const string NoTaskTools = "Codex did not discover Skyreach's PC tools. Use a fresh project chat with PC control enabled.";
+
+    private async Task ConfigureTaskAsync(Dictionary<string, object> parameters, CancellationToken token)
+    {
+        if (TaskTools?.Desktop == null) throw new CodexAppServerException(NoTaskTools, refused: true);
+        var config = await ConfigAsync(TaskTools, token);
+        if (Run is { Effort.Length: > 0 } level) config[EffortKey] = level.Effort;
+        parameters["config"] = config;
+        parameters["developerInstructions"] = TaskTools.Instructions(
+            "Use the pc group only for the requested local verification. If unavailable, report it and never substitute scripted input.");
+    }
+
+    // Acquire the writer before queue/add. Another app cannot supply this task's private gateway.
+    private async Task PrepareTaskAsync(string threadId, CancellationToken token)
+    {
+        if (_taskThread == null)
+        {
+            var resume = new Dictionary<string, object> { ["threadId"] = threadId, ["excludeTurns"] = true };
+            await ConfigureTaskAsync(resume, token);
+            if (Run is { } run) await ResumeWithChoiceAsync(threadId, resume, run, token);
+            else
+            {
+                var opened = await OpenAsync("thread/resume", resume, token);
+                _applied = true;
+                Used?.Invoke(new(opened.Str("model"), opened.Str("reasoningEffort")));
+            }
+            _taskThread = threadId;
+        }
+        var host = TaskTools!;
+        try { await host.Listed.Task.WaitAsync(TimeSpan.FromSeconds(8), token); }
+        catch (TimeoutException) { throw new CodexAppServerException(NoTaskTools, refused: true); }
+        if (_taskThread != threadId || host.Desktop == null || host.Expiry.IsCancellationRequested)
+            throw new CodexAppServerException(NoTaskTools, refused: true);
+        host.Bind(threadId);
+    }
 
     /// <param name="now">Send nothing when the chat is busy. Otherwise the message waits in its queue.</param>
     internal async Task<RelayResult> RelayAsync(string threadId, string message, string clientId, CancellationToken token, bool now = false)
@@ -417,6 +458,12 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
         var queued = (await CallAsync("thread/queue/list", new { threadId }, token)).Items("data")
             .FirstOrDefault(s => s.Str("clientUserMessageId") == clientId);
         if (queued.ValueKind != JsonValueKind.Object) return new(false, AgentTasks.ClosedFirst, "");
+        // Never start a stale queued desktop request with the ordinary, unprivileged recovery connection.
+        if (RejoiningPc)
+        {
+            var removed = queued.Str("id") is { Length: > 0 } id && await StopAsync(threadId, id);
+            return new(false, "The private desktop session ended when Skyreach closed.", "", Unsure: !removed);
+        }
         Delivered?.Invoke(Delivery.Queued);
         var text = string.Join("\n", queued.Items("input").Select(i => i.Str("text")));
         var result = await WaitForTurnAsync(threadId, text, false, clientId, queued.Str("id"), recent.FirstOrDefault().Str("id"), token);
@@ -1404,7 +1451,16 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
             // Codex keeps showing a turn as running when its app was closed. Nothing would start the message after it.
             var closed = _current == null && IsOpen?.Invoke(threadId) == false;
             if (closed && CodexThreads.IsRunning(latest)) _deadTurn = before;
-            if (now && !closed && (IsRunning(latest) || await HasQueueAsync(threadId, token))) return new TurnResult(false, AgentTasks.BecameBusy);
+            if ((now && !closed || TaskTools != null && _taskThread == null) &&
+                (IsRunning(latest) || await HasQueueAsync(threadId, token))) return new TurnResult(false, AgentTasks.BecameBusy);
+            if (TaskTools != null)
+            {
+                try { await PrepareTaskAsync(threadId, token); }
+                catch (CodexAppServerException error) when (IsOpenElsewhere(error))
+                {
+                    return new TurnResult(false, "Another app owns this chat. Desktop verification needs a free Codex project chat.");
+                }
+            }
             // Adding or resuming can start this submission before either RPC returns.
             while (_events.Reader.TryRead(out _)) { }
             _steered.Clear();
@@ -1657,7 +1713,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
     private async Task<bool> HasQueueAsync(string threadId, CancellationToken token)
     {
         try { return (await CallAsync("thread/queue/list", new { threadId }, token)).Items("data").Any(); }
-        catch (CodexAppServerException error) when (error.Refused) { return false; }
+        catch (CodexAppServerException error) when (error.Refused && TaskTools == null) { return false; }
     }
 
     private async Task<bool> QueuedAsync(string threadId, string? submission, CancellationToken token)
@@ -1674,7 +1730,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
         // A preference may have changed since the last turn, including in a restored chat.
         if (_current != null && OpeningPrompt is { } prompt)
             resume["developerInstructions"] = prompt.Trim();
-        if (_attached == null)
+        if (_attached == null && TaskTools == null)
         {
             if (_current != null && _sending is { } next)
             {

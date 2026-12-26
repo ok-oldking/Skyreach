@@ -203,7 +203,7 @@
                 <StackPanel>
                   <TextBlock Classes="cardTitle" Text="{l:Agent 'Let {0} control this PC'}" />
                   <TextBlock Classes="caption" TextWrapping="Wrap"
-                             Text="{l:Agent '{}{0} can see and operate every window on this PC without asking you, mostly in the background.'}" />
+                             Text="{l:Agent '{}{0} can see and operate every window on this PC without asking you, mostly in the background. Codex project tasks can also use this access when you request local desktop verification.'}" />
                 </StackPanel>
                 <ToggleSwitch Grid.Column="1" OnContent="" OffContent="" IsChecked="{Binding PcControl}" AutomationProperties.Name="{l:Agent 'Let {0} control this PC'}" />
               </Grid>

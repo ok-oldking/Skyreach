@@ -203,7 +203,7 @@ public sealed partial class AgentTasks
         task.Reported = true;
         var next = new AgentTask(task.App, Guid.NewGuid().ToString("N")[..8], task.Chat, IsCodex(task.App) ? Guid.NewGuid().ToString() : "", nowUtc)
         {
-            Title = task.Title,
+            Pc = task.Pc, Title = task.Title,
             Folder = task.Folder,
             Summary = task.Summary,
             Message = task.ResumeDelivered ? ResumePrompt : task.Message,
