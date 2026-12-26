@@ -126,7 +126,7 @@ public sealed partial class AgentTasks
     {
         var task = new AgentTask(ChatApp, Guid.NewGuid().ToString("N")[..8], chat, "", DateTime.UtcNow)
         {
-            Title = title, Folder = LocalProjects.CodexFolder, Summary = due.Schedule.Name, Message = due.Message, Delivery = Delivery.Active, Here = new(stop, written), Scheduled = new(due.Schedule.Id, due.Run.Id)
+            Title = title, Folder = LocalProjects.CodexFolder, Summary = due.Schedule.Name, Message = due.Message, Delivery = Delivery.Active, Began = DateTime.UtcNow, Here = new(stop, written), Scheduled = new(due.Schedule.Id, due.Run.Id)
         };
         lock (_gate) Add(task);
         Schedules.Began(due.Run.Id, task.Id);

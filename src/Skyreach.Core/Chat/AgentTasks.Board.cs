@@ -44,6 +44,8 @@ public sealed record AgentTaskView(string Id, string App, string AppName, string
     public TokenUse? Tokens { get; init; }
     /// <summary>The same without the interrupted tasks.</summary>
     public TokenUse? OwnTokens { get; init; }
+    /// <summary>How long the agents worked on it, with the interrupted tasks before it and without any wait in a queue. Null while it runs, and when a part of it is not known.</summary>
+    public TimeSpan? Ran { get; init; }
     /// <summary>The message never reached an agent, so nothing was used.</summary>
     public bool NeverSent { get; init; }
     /// <summary>The schedule that started it, or "".</summary>
@@ -154,7 +156,7 @@ public sealed partial class AgentTasks
         task.StartedAt ?? task.Created, task.EndedAt, task.Followed, task.CanStop, CanRetry(task),
         task.Added.Select(a => new AgentTaskChange(FirstText(a.Summary, ClaudeSessions.Preview(a.Text)), a.State)).ToList())
     {
-        Continues = Before(task).Select(t => t.Id).ToList(), Tokens = Tokens(task), OwnTokens = task.Tokens ?? task.Relay?.Tokens, NeverSent = task.Delivery == Delivery.NotSent,
+        Continues = Before(task).Select(t => t.Id).ToList(), Tokens = Tokens(task), OwnTokens = task.Tokens ?? task.Relay?.Tokens, NeverSent = task.Delivery == Delivery.NotSent, Ran = Ran(task),
         Schedule = task.Scheduled?.Schedule ?? "", Here = task.Here != null, Step = StepOf(task),
         ResumeAt = task.ResumeAt, ResumeRetry = task.IsPostResetRetry ? task.ImmediateLimitRetries : 0,
         Overrides = task.Overrides, Effective = DisplayChoice(task), ModelNote = task.ModelNote,
@@ -176,6 +178,14 @@ public sealed partial class AgentTasks
         if (known.Count == 0) return null;
         var sum = known.Aggregate((a, b) => a + b);
         return known.Count < parts.Count ? sum with { AtLeast = true } : sum;
+    }
+
+    private static TimeSpan? Ran(AgentTask task)
+    {
+        if (task.Ended == null) return null;
+        var parts = Before(task).Append(task).Where(t => t.Delivery != Delivery.NotSent).Select(t => t.RanUntilLimit ?? t.EndedAt - t.Began).ToList();
+        // The clock of the PC may have been set back meanwhile.
+        return parts.Count == 0 || parts.Any(p => p is not { } time || time < TimeSpan.Zero) ? null : parts.Aggregate((a, b) => a + b);
     }
 
     private static AgentTaskStage Stage(AgentTask task) => task switch

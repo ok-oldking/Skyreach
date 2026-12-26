@@ -78,6 +78,12 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         public DateTime? EndedAt;
         /// <summary>When a task that waited for another one was sent.</summary>
         public DateTime? StartedAt;
+        /// <summary>When the agent began to work on it, after every queue. Null when nobody knows.</summary>
+        public DateTime? Began;
+        /// <summary>How long it had run when a usage limit held it. The wait after that is no work.</summary>
+        public TimeSpan? RanUntilLimit;
+        /// <summary>It was sent before the last start, and may have begun or even ended while Skyreach was closed.</summary>
+        public bool SentBefore;
         /// <summary>The user took it off the list.</summary>
         public bool Dismissed;
         /// <summary>Never empty, so that the user always knows what a line is about.</summary>
@@ -236,6 +242,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                 ResumeAt = s.ResumeAt, ResumeCount = s.ResumeCount, ImmediateLimitRetries = s.ImmediateLimitRetries, ResumeDelivered = s.ResumeDelivered, IsPostResetRetry = s.IsPostResetRetry,
                 Problem = s.Problem, Written = s.Written, Tokens = s.Tokens, OldChat = s.OldChat, MovedFrom = s.MovedFrom, Hash = s.Hash ?? ""
             }.With((s.Added ?? []).Select(a => new Addition("", a.Summary) { State = a.State }))).ToList();
+        foreach (var task in tasks) task.SentBefore = task is { Rejoined: true, After: null };
         foreach (var task in tasks) TakeResult(task);
         lock (_gate)
         {
@@ -845,6 +852,9 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             arrived = task.Ended == null && task.Delivery != Delivery.Active && state == Delivery.Active;
             if (task.Ended == null && task.Delivery != Delivery.Active) task.Delivery = state;
             task.Rejoined = false;
+            // It still waits, so its beginning is yet to come.
+            if (state == Delivery.Queued) task.SentBefore = false;
+            if (arrived && task is { Followed: false, SentBefore: false }) task.Began = UtcNow;
         }
         if (arrived)
         {

@@ -14,6 +14,7 @@ release needs a `## vX.Y.Z` heading here before it is tagged.
   With Simplified Chinese, Python, the packages, PyTorch and the model come from mirrors in China, starting with Tencent Cloud and ModelScope. You can choose the source of each part, and see where it really came from.
 - **A voice server** can now read replies: enter the address, model and voice of any service with the speech API of OpenAI in **Settings → Reading aloud**. It plays while the sound is still arriving.
   An API key is encrypted for your Windows account, is only sent to that address, and never over an unencrypted connection to another computer.
+- A finished task now shows how long its agent worked on it, without the time it waited in a queue or for a usage limit. Without a known start, such as after a restart of Skyreach, it shows no time.
 
 ## v0.4.0
 

@@ -271,7 +271,9 @@ public sealed partial class OverlayViewModel
         if (!isDraftStage && !task.Here) where += $" · {item.ModelSummary}";
         if (task.Project.Length > 0) where += $" · {task.Project}";
         if (isDraftStage && task.ChatId.Length > 0 && task.Title.Length > 0) where += $" · {Shorten(task.Title)}";
-        (item.Stage, item.Place) = (state, isDraftStage ? $" · {where}" : $" · {Elapsed((task.Ended ?? now) - task.Since)} · {where}");
+        // Once it is over, only the work counts, and no time is better than a wrong one.
+        var time = isDraftStage ? null : task.Ended == null ? now - task.Since : task.Ran;
+        (item.Stage, item.Place) = (state, time is { } spent ? $" · {Elapsed(spent)} · {where}" : $" · {where}");
         item.State = item.Stage + item.Place;
         item.CanChooseAgent = isDraftStage && task.CanSend && task.ChatId.Length == 0 && task.Project.Length > 0;
         item.ChooseAgent ??= app =>

@@ -21,7 +21,7 @@ public partial class CompanionOverlayTests
     private static AgentTaskView Task_(string id, AgentTaskStage stage, string summary = "修复登录页", string note = "", string problem = "", bool ended = false,
         bool canStop = false, bool canRetry = false, string app = "codex", bool followed = false, params AgentTaskChange[] changes) =>
         new(id, app, app == "codex" ? "Codex" : "Antigravity", Guid.NewGuid().ToString(), "chat", "web", summary, stage, note, problem, "准备发布", Now.AddMinutes(-75),
-            ended ? Now.AddMinutes(-5) : null, followed, canStop, canRetry, changes);
+            ended ? Now.AddMinutes(-5) : null, followed, canStop, canRetry, changes) { Ran = ended ? TimeSpan.FromMinutes(70) : null };
 
     private static async Task InChinese(Func<Task> test)
     {
@@ -55,6 +55,39 @@ public partial class CompanionOverlayTests
         Assert.Equal("消息未送达。 连接中断。请检查网络后重新发送。", failed.Detail);
         Assert.Equal((true, true, true), (failed.CanRetry, failed.CanDismiss, failed.HasFailed));
     }));
+
+    [Fact]
+    public Task AFinishedTaskShowsHowLongItRan() => Run(async (host, vm, _) =>
+    {
+        AddTheme();
+        var window = new OverlayWindow(host, vm) { KeepPosition = true };
+        window.Show();
+        vm.IsExpanded = true;
+        // It was sent 70 minutes before its end, and most of that was the queue.
+        AgentTaskView[] tasks = [Task_("a", AgentTaskStage.Completed, ended: true) with { Ran = TimeSpan.FromMinutes(12.9) }, Task_("b", AgentTaskStage.Completed, ended: true) with { Ran = null },
+            Task_("c", AgentTaskStage.Completed, ended: true) with { Ran = TimeSpan.FromSeconds(20) }];
+        try
+        {
+            foreach (var later in new[] { 0, 30 })
+            {
+                vm.ShowTaskList(tasks, Now.AddMinutes(later));
+                vm.EndedOpen = true;
+                Dispatcher.UIThread.RunJobs();
+                Assert.StartsWith("Done · 12 min · Codex", vm.Tasks[0].State);
+                Assert.StartsWith("Done · Codex", vm.Tasks[1].State);
+                Assert.StartsWith("Done · under 1 min · Codex", vm.Tasks[2].State);
+                var shown = window.GetVisualDescendants().OfType<TextBlock>().Where(t => t.IsEffectivelyVisible).Select(t => t.Inlines?.Text ?? t.Text ?? "").ToList();
+                Assert.Contains(shown, t => t.Contains("Done · 12 min · Codex"));
+            }
+            await InChinese(async () =>
+            {
+                await Task.CompletedTask;
+                vm.ShowTaskList(tasks, Now);
+                Assert.StartsWith("已完成 · 12 分钟 · Codex", vm.Tasks[0].State);
+            });
+        }
+        finally { vm.ShowTaskList([], Now); window.Close(); }
+    });
 
     [Fact]
     public Task ARunningTaskShowsItsStepAndWhenNothingComesAnyMore() => Run((host, vm, _) => InChinese(async () =>
