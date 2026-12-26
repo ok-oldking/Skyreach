@@ -98,7 +98,7 @@ public static class AgentTools
                 project = new { type = "string", description = "Start a new chat in this project. " + Folder +
                     $" Or \"{Side}\" for a side chat of your own that looks something up while the user goes on talking with you." },
                 workload = new { type = "string", @enum = new[] { "small", "medium", "large" }, description = "Estimate new project task effort regardless of confirmation mode. Small for quick lookups, medium for focused fixes, large for multi-step reviews, features or refactors." },
-                app = new { type = "string", description = "For a new chat: " + App + " Only supply app when the user explicitly chose it. Otherwise omit it for automatic selection." },
+                app = new { type = "string", description = App + " Only supply app when the user explicitly chose it. An existing chat must belong to that app. Omit it for automatic selection." },
                 message = new { type = "string", minLength = 1, maxLength = MessageLimit, description = "The complete prompt for the other agent." },
                 summary = new { type = "string", minLength = 1, maxLength = TaskSummaryLimit, description = TaskSummary },
                 when = new { type = "string", @enum = new[] { Now, Queue }, description = "\"now\": start at once. Always for a new chat. In a busy chat it sends nothing. " +

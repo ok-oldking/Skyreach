@@ -54,7 +54,7 @@ public sealed partial class AgentTasks
         {
             answer = due.Message.Length == 0 ? new(TaskSchedules.NoText, true)
                 : due.Message.Length > AgentTools.MessageLimit ? new(TaskSchedules.TooLong, true)
-                : await Task.Run(() => SendAsync(schedule.IsAutomatic || schedule.Chat.Length > 0 || IsOwn(schedule.Project) || schedule.Project == AgentTools.Side ? "" : schedule.App, schedule.Chat, schedule.Chat.Length > 0 ? "" : schedule.Project, due.Message,
+                : await Task.Run(() => SendAsync(schedule.IsAutomatic || schedule.Project == AgentTools.Side ? "" : schedule.App, schedule.Chat, schedule.Chat.Length > 0 ? "" : schedule.Project, due.Message,
                     schedule.Chat.Length > 0 ? AgentTools.Queue : AgentTools.Now, schedule.Name, "", "", token, new(schedule.Id, run.Id)), token);
         }
         // The next start says that nobody knows how far it got.
@@ -391,9 +391,10 @@ public sealed partial class AgentTasks
         if (project.Equals(AgentTools.Side, StringComparison.OrdinalIgnoreCase)) return app is not ("" or Codex) ? (null, "A side chat always uses Codex. Leave app out.") : (new(Codex, "", "", AgentTools.Side), null);
         if (chat.Length > 0)
         {
-            if (await OtherChatAsync(chat, token) is { } other)
+            if (app == TaskSchedule.Automatic) app = "";
+            if (await OtherChatAsync(chat, token, app) is { } other)
                 return other.Chat.CannotContinue is { } closed ? (null, closed) : (new(other.Agent.App, chat, other.Chat.Title, other.Chat.Folder), null);
-            return await ThreadAsync(chat, token) is var (codexApp, thread) ? (new(codexApp, chat, CodexThreads.Title(thread), Clean(thread.Str("cwd"))), null) : (null, UnknownChat.Text);
+            return await ThreadAsync(chat, token, app) is var (codexApp, thread) ? (new(codexApp, chat, CodexThreads.Title(thread), Clean(thread.Str("cwd"))), null) : (null, UnknownChat.Text);
         }
         var folder = Clean(project);
         if (folder.Length == 0) return (null, "app only applies to a project. Give the project too.");

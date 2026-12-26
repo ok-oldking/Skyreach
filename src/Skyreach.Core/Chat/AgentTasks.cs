@@ -564,10 +564,10 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         return Answer(new { projects, latest_chats = threads.Take(ShownChats).Select(Row) });
     }
 
-    private async Task<(string App, JsonElement Thread)?> ThreadAsync(string id, CancellationToken token)
+    private async Task<(string App, JsonElement Thread)?> ThreadAsync(string id, CancellationToken token, string app = "")
     {
         if (!Guid.TryParse(id, out _)) return null;
-        foreach (var account in CodexAccounts.All)
+        foreach (var account in CodexAccounts.All.Where(a => app.Length == 0 || a.App == app))
         {
             try
             {
@@ -581,9 +581,9 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         return null;
     }
 
-    private async Task<(IOtherAgent Agent, OtherChat Chat)?> OtherChatAsync(string id, CancellationToken token)
+    private async Task<(IOtherAgent Agent, OtherChat Chat)?> OtherChatAsync(string id, CancellationToken token, string app = "")
     {
-        foreach (var other in _others)
+        foreach (var other in _others.Where(o => app.Length == 0 || o.App == app))
             if ((await other.ChatsAsync(token)).FirstOrDefault(c => c.Id == id) is { } chat && !IsOwn(chat.Folder)) return (other, chat);
         return null;
     }
@@ -1012,7 +1012,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         var clientId = Guid.NewGuid().ToString();
         AgentTask task;
         var busy = false;
-        var found = chat.Length > 0 ? await OtherChatAsync(chat, token) : null;
+        var found = chat.Length > 0 ? await OtherChatAsync(chat, token, app) : null;
         if (found != null && !Directory.Exists(found.Value.Chat.Folder)) return new("The folder of this chat no longer exists.", true);
         if (found?.Chat.CannotContinue is { } closed) return new(closed, true);
         var other = found?.Agent;
@@ -1042,7 +1042,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         }
         else if (chat.Length > 0)
         {
-            if (await ThreadAsync(chat, token) is not var (codexApp, thread)) return UnknownChat;
+            if (await ThreadAsync(chat, token, app) is not var (codexApp, thread)) return UnknownChat;
             busy = (await TurnsAsync(codexApp, chat, 1, token)).FirstOrDefault() is { ValueKind: JsonValueKind.Object } last && Running(chat, last);
             task = new AgentTask(codexApp, id, chat, clientId, UtcNow)
             {
