@@ -198,14 +198,14 @@ public static class Snapshots
     }
 
     /// <summary>The limits of made-up accounts, in every state.</summary>
-    private static void ShowUsage(ViewModels.OverlayViewModel vm)
+    private static void ShowUsage(ViewModels.OverlayViewModel vm, GlobalReset? announced = null)
     {
         var now = DateTime.UtcNow;
         vm.ShowMadeUpUsage([
             new("codex", [new("", 300, 36, now.AddHours(2.3)), new("", 10080, 41, now.AddDays(3))], now),
             new("claude", [new("", 300, 0.4, now.AddMinutes(-1)), new("", 10080, 10, now.AddDays(5.4))], now.AddHours(-1), UsageLimits.Failed),
             new("antigravity", [new("Gemini Models", 300, 100, null), new("Gemini Models", 10080, 21, now.AddDays(6.5)), new("Claude and GPT models", 300, 100, null), new("Claude and GPT models", 10080, 88, now.AddDays(6.5))], now)
-        ]);
+        ], announced);
     }
 
     /// <summary>The pages of the setup wizard, with made-up agents.</summary>
@@ -480,6 +480,11 @@ public static class Snapshots
             saveTip((ToolTip)ToolTip.GetTip(ring)!, ((ViewModels.UsageAgent)ring.DataContext!).App);
             ToolTip.SetIsOpen(ring, false);
         }
+        // With a global reset, the ring of a task has a popup too.
+        ShowUsage(vm, new(now.AddHours(23.99), GlobalResets.Site, GlobalResets.Url));
+        await Settle();
+        foreach (var ring in overlay.GetVisualDescendants().OfType<Controls.UsageRing>().Where(r => r is { IsEffectivelyVisible: true, Agent.App: "codex" }).ToList())
+            await SaveSheetAsync(ring, ring.TakeOver != null ? "chat-global" : "codex-global");
         // Without any limits: not read yet, no program, and no sign-in.
         vm.ShowMadeUpUsage([new("codex", [], default), new("claude", [], now, UsageLimits.NotInstalled), new("antigravity", [], now, UsageLimits.SignedOut)]);
         await SaveSheetAsync(overlay.FindControl<Controls.UsageRing>("ChatUsageRing")!, "chat-empty");

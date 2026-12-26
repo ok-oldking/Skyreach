@@ -153,8 +153,8 @@ public partial class OverlayWindow : Window
             BuildModelMenu();
             _vm.RefreshModelOptions();
         };
-        Deactivated += (_, _) => ChatUsageRing.Close();
-        ChatUsageRing.Cursor = MousePosition;
+        Deactivated += (_, _) => Controls.UsageRing.Current?.Close();
+        SetValue(Controls.UsageRing.MouseProperty, MousePosition);
         PositionChanged += (_, _) => { FollowPosition(); _geometryTimer.Start(); };
         // A screen was removed, or has another size or scaling.
         Screens.Changed += (_, _) => Dispatcher.UIThread.Post(Place);
@@ -324,7 +324,7 @@ public partial class OverlayWindow : Window
     private void TryAutoHide()
     {
         if (!_vm.AutoHide || !IsVisible) return;
-        if (!_vm.CanAutoHide || IsPointerOver || ChatUsageRing.IsOpen || IsActive || ImageViewerWindow.IsOpen) { ScheduleAutoHide(3_000); return; }
+        if (!_vm.CanAutoHide || IsPointerOver || Controls.UsageRing.Current != null || IsActive || ImageViewerWindow.IsOpen) { ScheduleAutoHide(3_000); return; }
         Hide();
     }
 
@@ -435,13 +435,13 @@ public partial class OverlayWindow : Window
 
     /// <summary>Keep the full view while pinned, while a menu or the usage popup is open, or while a message is being written.</summary>
     internal bool KeepFullView() =>
-        _vm.KeepExpanded || ModelMenu.IsOpen || ChatUsageRing.IsOpen || ImageViewerWindow.IsOpen
+        _vm.KeepExpanded || ModelMenu.IsOpen || Controls.UsageRing.Current != null || ImageViewerWindow.IsOpen
         || _vm.HasRecording || _vm.HasAttachments || _vm.ComposerText.Trim().Length > 0;
 
     private void SetView(bool expanded, bool content)
     {
         content |= expanded;
-        if (!expanded) ChatUsageRing.Close();
+        if (!expanded) Controls.UsageRing.Current?.Close();
         if (expanded == _vm.IsExpanded && content == _vm.IsContentVisible) return;
         // With only the pet showing, narrow the window to it so the empty space beside it
         // does not take the clicks meant for what is underneath.
