@@ -700,10 +700,11 @@
         <StackPanel x:Name="SmallView" Grid.Row="1" Spacing="6" IsVisible="{Binding IsSmallView}">
           <!-- What free mic does, as a label above the words that it is about. -->
           <Border x:Name="SmallFreeMic" Classes="freeMic" Classes.hearing="{Binding FreeMicHearing}" Classes.waiting="{Binding FreeMicWaiting}" IsVisible="{Binding ShowFreeMicStatus}">
-            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
+            <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="6">
               <PathIcon Data="{StaticResource IconFreeMic}" Width="13" Height="13" VerticalAlignment="Center" />
               <TextBlock Grid.Column="1" Text="{Binding FreeMicStatus}" FontSize="13" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-              <PathIcon Grid.Column="2" x:Name="SmallMore" Data="{StaticResource IconChevronDown}" Width="9" Height="9" Margin="6,0,0,0" RenderTransform="rotate(180deg)" VerticalAlignment="Center" />
+              <c:RecordingMeter Grid.Column="2" />
+              <PathIcon Grid.Column="3" x:Name="SmallMore" Data="{StaticResource IconChevronDown}" Width="9" Height="9" Margin="6,0,0,0" RenderTransform="rotate(180deg)" VerticalAlignment="Center" />
             </Grid>
           </Border>
           <TextBlock FontSize="{x:Static vm:OverlayViewModel.SubtitleFontSize}" FontWeight="SemiBold" Text="{l:Tr 'Ask about what is on your screen'}"
@@ -931,7 +932,7 @@
             <Button Grid.Column="2" Classes="chip" Content="{l:Tr 'Turn off'}" Command="{Binding TurnOffWatchingCommand}" />
           </Grid>
           <!-- The small view shows it above its words. -->
-          <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
+          <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
             <Grid.IsVisible>
               <MultiBinding Converter="{x:Static BoolConverters.And}">
                 <Binding Path="ShowFreeMicStatus" />
@@ -940,6 +941,7 @@
             </Grid.IsVisible>
             <Ellipse Width="8" Height="8" Fill="{StaticResource AccentBrush}" VerticalAlignment="Center" />
             <TextBlock Grid.Column="1" Text="{Binding FreeMicStatus}" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+            <c:RecordingMeter Grid.Column="2" />
           </Grid>
           <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding WatchAlert, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
             <SelectableTextBlock Text="{Binding WatchAlert}" Foreground="{StaticResource AccentBrush}" TextWrapping="Wrap" />
@@ -1018,11 +1020,15 @@
             <Panel Grid.Row="1">
               <TextBox x:Name="Input" Text="{Binding ComposerText}" PlaceholderText="{Binding ComposerHint}" AcceptsReturn="True" TextWrapping="Wrap" MaxHeight="130"
                        IsVisible="{Binding !IsDictating}" />
-              <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center" Margin="6,0"
-                          IsVisible="{Binding IsDictating}">
+              <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10" VerticalAlignment="Center" Margin="6,0"
+                    IsVisible="{Binding IsDictating}">
                 <Border Classes="pulse" Width="10" Height="10" CornerRadius="5" Background="{StaticResource DangerBrush}" />
-                <TextBlock Text="{Binding ComposerHint}" Foreground="{StaticResource MutedTextBrush}" />
-              </StackPanel>
+                <!-- One above the other, so that a narrow overlay still says how to stop. -->
+                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                  <TextBlock x:Name="DictationHint" Text="{Binding ComposerHint}" FontSize="11" Foreground="{StaticResource MutedTextBrush}" TextTrimming="CharacterEllipsis" />
+                  <c:RecordingMeter HorizontalAlignment="Left" />
+                </StackPanel>
+              </Grid>
             </Panel>
             <StackPanel Grid.Row="1" Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Bottom" Margin="0,0,0,2">
               <ToggleButton x:Name="AutoScreenshotsSwitch" Classes="icon" IsVisible="{Binding HasAutoScreenshots}" IsChecked="{Binding AutoScreenshots}"

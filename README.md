@@ -304,6 +304,9 @@ The first start downloads a small speech detector (Silero VAD, 0.6 MiB, from Git
 that is not speech never leaves it. If a dictation model is installed, Skyreach also uses it to drop filler sounds
 and its own words.
 
+While you speak, with free mic or the talk key, the overlay shows a waveform of your voice and the length of this recording. It
+starts from 00:00 for each one and does not count the time in which free mic only listens.
+
 The button is blue while free mic listens, solid and pulsing while it hears you, and amber while it waits. The
 status is in its tooltip. Skyreach closes the microphone while the
 overlay is hidden or minimized, and after ten minutes without speech, mouse, keyboard or controller input. It opens

@@ -70,7 +70,7 @@ public partial class CompanionOverlayTests
                 Assert.Equal("", settings.MicError);
 
                 // It only measures.
-                Assert.False(vm.FreeMicOn || vm.FreeMicHearing || vm.HasRecording || host.Settings.FreeMic || host.FreeMic.IsRunning);
+                Assert.False(vm.FreeMicOn || vm.FreeMicHearing || vm.IsTakingSpeech || vm.HasRecording || host.Settings.FreeMic || host.FreeMic.IsRunning);
                 Assert.Empty(chat.Sent);
 
                 window.WindowState = WindowState.Minimized;

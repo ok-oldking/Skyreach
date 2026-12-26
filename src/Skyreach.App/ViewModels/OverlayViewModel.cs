@@ -391,6 +391,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         OnPropertyChanged(nameof(CanNavigate));
         UpdatePet();
         SyncFreeMic();
+        SyncRecording();
         if (value == DictationPhase.Idle) _ = SendFreeTurnsAsync();
     }
 
@@ -513,6 +514,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     private void WireVoice()
     {
         static void Post(Action action) => Dispatcher.UIThread.Post(action);
+        _recordingTimer.Tick += (_, _) => ShowRecording();
         _host.Dictation.Started += (success, message) => Post(() => OnDictationStarted(success, message));
         _host.Dictation.Finished += result => Post(() => OnDictationFinished(result));
         _host.Voice.Started += _ => Post(() =>

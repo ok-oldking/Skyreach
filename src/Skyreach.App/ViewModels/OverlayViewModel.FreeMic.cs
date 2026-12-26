@@ -254,6 +254,7 @@ public sealed partial class OverlayViewModel
 
     partial void OnFreeMicHearingChanged(bool value)
     {
+        SyncRecording();
         HoldPlayback();
         PauseCountdowns();
         UpdatePet();
@@ -290,6 +291,7 @@ public sealed partial class OverlayViewModel
         });
         _hearingId = id;
         FreeMicHearing = true;
+        SyncRecording();
         PauseObservation();
         ShowFreeMicState();
     }

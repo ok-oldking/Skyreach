@@ -321,6 +321,7 @@ public static class ChineseCatalog
         ["Off"] = "关闭",
         ["Minimum voice level"] = "最低音量",
         ["Your level now"] = "当前音量",
+        ["Length of the recording"] = "录音时长",
         ["Heard"] = "可听到",
         ["Free mic is waiting and does not listen now, so there is no level."] = "自由麦克风正在等待，目前没有聆听，因此没有音量显示。",
         ["Voice Clarity is off in Windows"] = "Windows 的“语音清晰度”未开启",
