@@ -915,7 +915,7 @@ are polled on their own thread.
 | `IAudioOutput` | WASAPI through NAudio |
 | `ISystemVoice` | Windows.Media.SpeechSynthesis |
 | `IMicrophone` | 16 kHz mono capture for direct audio or local transcription |
-| `IDesktopIntegration` | Focus restore, elevation check, Run key |
+| `IDesktopIntegration` | Focus restore, elevation check, Run key, Downloads folder |
 
 ### Adding macOS or Linux
 

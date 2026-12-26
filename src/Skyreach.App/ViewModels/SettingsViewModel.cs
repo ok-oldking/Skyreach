@@ -661,7 +661,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         LogExportStatus = T("Packing the latest day's logs…");
         try
         {
-            var result = await Task.Run(() => LogExport.Export(AppPaths.LogDirectory, Version));
+            var result = await Task.Run(() => LogExport.Export(AppPaths.LogDirectory, Version, _host.Platform.Desktop.DownloadsFolder));
             LogExportStatus = T("Exported {0} ({1:F2} MB)", Path.GetFileName(result.ArchivePath), result.SizeBytes / (1024.0 * 1024.0));
             Log.Info($"Exported the logs to {result.ArchivePath}");
             _host.Platform.Desktop.RevealFile(result.ArchivePath);

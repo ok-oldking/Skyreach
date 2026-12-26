@@ -152,6 +152,22 @@ public sealed partial class WindowsDesktop : IDesktopIntegration
     public void RevealFile(string path) =>
         Process.Start(Shell("explorer.exe", $"/select,\"{path}\""));
 
+    public string DownloadsFolder
+    {
+        get
+        {
+            try
+            {
+                using var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders");
+                if (key?.GetValue("{374DE290-123F-4565-9164-39C4925E467B}") is string raw && raw.Trim().Length > 0)
+                    return Environment.ExpandEnvironmentVariables(raw).Trim();
+            }
+            catch (Exception) { /* Fall back to the profile's Downloads. */ }
+            var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            return profile.Length == 0 ? "" : Path.Combine(profile, "Downloads");
+        }
+    }
+
     public bool StartWithSystem
     {
         get

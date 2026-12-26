@@ -410,7 +410,7 @@ internal sealed class AppControl : IAppTools
                     : Started("The check goes on. app_status shows the result.");
             case AppTools.InstallUpdate: return InstallUpdate(confirmed);
             case AppTools.ExportLogs:
-                var export = Task.Run(() => LogExport.Export(AppPaths.LogDirectory, Version));
+                var export = Task.Run(() => LogExport.Export(AppPaths.LogDirectory, Version, _host.Platform.Desktop.DownloadsFolder));
                 if (!await EndsAsync(export, token))
                 {
                     _ = FinishExportAsync(export);

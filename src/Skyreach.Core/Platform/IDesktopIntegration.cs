@@ -37,6 +37,8 @@ public interface IDesktopIntegration
     void OpenFolder(string path);
     /// <summary>Open the file's folder with the file selected.</summary>
     void RevealFile(string path);
+    /// <summary>The user's Downloads folder, which they can have moved. It may not exist.</summary>
+    string DownloadsFolder { get; }
 
     bool StartWithSystem { get; set; }
 

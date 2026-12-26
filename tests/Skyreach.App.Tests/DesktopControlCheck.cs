@@ -370,6 +370,17 @@ public class DesktopControlCheck
         finally { DestroyWindow(window); }
     }
 
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    private static extern int SHGetKnownFolderPath(in Guid folder, uint flags, nint token, out nint path);
+
+    [Fact]
+    public void FindsTheDownloadsFolderThatWindowsUses()
+    {
+        Assert.Equal(0, SHGetKnownFolderPath(new Guid("374DE290-123F-4565-9164-39C4925E467B"), 0x4000, 0, out var path)); // KF_FLAG_DONT_VERIFY
+        try { Assert.Equal(Marshal.PtrToStringUni(path), new WindowsDesktop().DownloadsFolder, ignoreCase: true); }
+        finally { Marshal.FreeCoTaskMem(path); }
+    }
+
     /// <summary>The sources are windows that do not exist, so nothing of the screen is read.</summary>
     [Theory]
     [InlineData(false)]
