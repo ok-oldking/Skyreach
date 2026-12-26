@@ -655,6 +655,8 @@ public partial class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) 
     private static async Task<SyntheticMicrophone> StartFreeMicAsync(AppHost host, OverlayViewModel vm)
     {
         var microphone = (SyntheticMicrophone)host.Platform.Microphone;
+        // What an earlier stream left here would count as the new one, which opens a little later.
+        microphone.Samples = null;
         ((Hotkeys)host.Platform.Hotkeys).Tap(HotkeyAction.ToggleFreeMic);
         await Until(() => vm.FreeMicOn && microphone.Samples != null);
         return microphone;
