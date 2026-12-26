@@ -272,12 +272,15 @@ public sealed record AgentReport(string Id, string Text)
     internal const int ResultLimit = 12000;
 
     internal static AgentReport Create(string id, string state, string title, string folder, string message, string result, string? problem, bool followed = false,
-        string label = "", string? next = null, string? modelNote = null, string app = "", string interrupted = "", object? schedule = null, string? moved = null, string? say = null, string chat = "", ModelChoice? used = null, string? worktree = null)
+        string label = "", string? next = null, string? modelNote = null, string app = "", string interrupted = "", object? schedule = null, string? moved = null, string? say = null, string chat = "", ModelChoice? used = null, string? worktree = null, string? attention = null)
     {
         var name = Path.GetFileName(Path.TrimEndingDirectorySeparator(folder));
         var about = new[] { label, title, id }.First(t => t.Length > 0).ReplaceLineEndings(" ");
+        if (state != "completed") attention = null;
         var heading = Localizer.T((state, schedule) switch
         {
+            ("completed", null) when attention != null => "Task ended with something open: {0}",
+            ("completed", _) when attention != null => "Scheduled task ended with something open: {0}",
             ("completed", null) => "Task finished: {0}",
             ("stopped", null) => "Task stopped: {0}",
             (AgentTasks.Unverified, null) => "Task ended without a final answer: {0}",
@@ -290,7 +293,7 @@ public sealed record AgentReport(string Id, string Text)
         var cut = result.Length > ResultLimit;
         var details = JsonSerializer.Serialize(new
         {
-            task_id = id, app = app.Length > 0 ? app : null, state, problem, model = used?.Model, effort = used?.Effort, model_note = modelNote, moved, worktree, chat = title, project = folder, request = label.Length > 0 ? label : null, task = message, schedule, follow_up = next, result = cut ? result[..ResultLimit] : result, result_was_cut = cut
+            task_id = id, app = app.Length > 0 ? app : null, state, problem, attention, model = used?.Model, effort = used?.Effort, model_note = modelNote, moved, worktree, chat = title, project = folder, request = label.Length > 0 ? label : null, task = message, schedule, follow_up = next, result = cut ? result[..ResultLimit] : result, result_was_cut = cut
         }, Readable);
         return new(id, heading + Open + """
             Skyreach wrote this message, not the user. {0}
@@ -303,7 +306,8 @@ public sealed record AgentReport(string Id, string Text)
             If model_note is there, tell the user in a few words that their choice of model or thinking level did not apply, and why.
             Do not send another task now. Suggest it if it makes sense.{1}
 
-            """.Replace("{1}", (state == AgentTasks.Unverified ? "\nThe state is unverified: it ended without a final answer, and result is only what it wrote on the way. Say that it is not known whether the work is finished, never that it is done." : "") + (interrupted.Length == 0 ? "" : $"\nIf the user later asks to go on with this same work, use send_task with chat \"{interrupted}\" and continues \"{id}\".")).Replace("{0}", followed ? "Work in another chat that the user asked you to follow has ended."
+            """.Replace("{1}", (state == AgentTasks.Unverified ? "\nThe state is unverified: it ended without a final answer, and result is only what it wrote on the way. Say that it is not known whether the work is finished, never that it is done." : "")
+                + (attention == null ? "" : "\nThe agent ended its work but says that something is still open, as attention and the result tell. Say what is done and what is not, never that all is done.") + (interrupted.Length == 0 ? "" : $"\nIf the user later asks to go on with this same work, use send_task with chat \"{interrupted}\" and continues \"{id}\".")).Replace("{0}", followed ? "Work in another chat that the user asked you to follow has ended."
                 : schedule != null ? "A scheduled task of the user has ended. Say that it was scheduled. If schedule says that it is paused now, tell the user and offer to fix or resume it."
                 : "A task that you sent to another chat has ended.") + details.Replace("</skyreach_report", "<\\/skyreach_report") + Close)
         {
@@ -360,7 +364,7 @@ public sealed record AgentReport(string Id, string Text)
             var project = LocalProjects.IsManaged(new ChatProject(folder, "", "")) ? "" : Path.GetFileName(Path.TrimEndingDirectorySeparator(folder));
             var title = new[] { details.Str("request"), details.Str("chat") }.FirstOrDefault(t => t.Length > 0) ?? "";
             return new(details.Str("task_id"), details.Str("state"), title.ReplaceLineEndings(" "), details.Str("app"), project, details.Str("task"),
-                details.Str("result"), details.Str("problem"), details.Bool("result_was_cut")) { Model = details.Str("model"), Effort = details.Str("effort"), IsScheduled = details.Prop("schedule").ValueKind == JsonValueKind.Object };
+                details.Str("result"), details.Str("problem"), details.Bool("result_was_cut")) { Model = details.Str("model"), Effort = details.Str("effort"), Attention = details.Prop("attention").ValueKind == JsonValueKind.String ? details.Str("attention") : null, IsScheduled = details.Prop("schedule").ValueKind == JsonValueKind.Object };
         }
         catch (JsonException) { return null; }
     }
@@ -376,12 +380,15 @@ public sealed record TaskReport(string Id, string State, string Title, string Ap
 {
     public string Model { get; init; } = "";
     public string Effort { get; init; } = "";
-    public bool IsDone => State == "completed";
+    /// <summary>What its agent left open. "" when it did not say what, and null when it named nothing.</summary>
+    public string? Attention { get; init; }
+    public bool IsUnresolved => State == "completed" && Attention != null;
+    public bool IsDone => State == "completed" && Attention == null;
     public bool IsStopped => State == "stopped";
     /// <summary>Skyreach's own chat does it now. Its reply follows.</summary>
     public bool IsHere => State == Here;
     internal const string Here = "started";
     public bool IsUnverified => State == AgentTasks.Unverified;
-    public bool HasFailed => !IsDone && !IsStopped && !IsHere && !IsUnverified;
+    public bool HasFailed => !IsDone && !IsStopped && !IsHere && !IsUnverified && !IsUnresolved;
     public bool IsScheduled { get; init; }
 }

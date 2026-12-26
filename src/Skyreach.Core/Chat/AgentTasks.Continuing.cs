@@ -11,6 +11,34 @@ public sealed partial class AgentTasks
     private static string HashOf(string message) => message.Length == 0 ? "" : Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(message)))[..16];
     private static bool Asks(AgentTask task, string message) => task.Message.Length > 0 ? task.Message == message : task.Hash.Length > 0 && task.Hash == HashOf(message);
 
+    /// <summary>What a call of send_task asks for, as far as it tells a repeated call from a new one.</summary>
+    /// <param name="App">The agent or account that the caller named, or "" when Skyreach chooses.</param>
+    private sealed record Request(string App, string Chat, string Folder, string Message, string After, string Shares, bool Read);
+
+    /// <summary>Whether a task came from this same request. Call it inside the lock.</summary>
+    private bool IsFrom(AgentTask task, Request request)
+    {
+        if (!Asks(task, request.Message)) return false;
+        // Once it has started, a repeated call can no longer name the task that it waited for.
+        var started = task.Awaited.Length > 0 && task.After == null && request.After.Length == 0;
+        if (!started && task.Awaited != request.After) return false;
+        // A chat has its own agent and folder, and never needs the same message twice.
+        if (request.Chat.Length > 0) return task.Chat == request.Chat;
+        return task.Folder.Equals(request.Folder, StringComparison.OrdinalIgnoreCase) && (request.App.Length == 0 || task.App == request.App) && task.Read == request.Read
+            && (Files(task.Shares) == Files(request.Shares) || started && request.Shares.Length == 0 && task.Shares == task.Awaited);
+
+        // Trying a message again that never arrived names the first try, but means the files that one was for.
+        string Files(string shares)
+        {
+            for (var steps = 0; steps < _tasks.Count && _tasks.FirstOrDefault(t => t.Id == shares) is { Ended: not null, Delivery: Delivery.NotSent } first && Asks(first, request.Message); steps++) shares = first.Shares;
+            return shares;
+        }
+    }
+
+    private static ToolResult AlreadySent(AgentTask task) => new(task.IsDraft
+        ? $"A draft for this task already exists. Its id is {task.Id}. Use steer_task to update or send it, or stop_task to cancel it."
+        : $"This task was already sent. Its id is {task.Id}. Its delivery is {Name(task.Delivery)}.");
+
     /// <summary>The last task of the same work, which is the one to go on from. Call it inside the lock.</summary>
     private AgentTask? Newest(string id)
     {
@@ -30,12 +58,11 @@ public sealed partial class AgentTasks
     /// Nobody knew whether an earlier message arrived. Look into its chat before anything is sent for the same work, because it may be done or still going on.
     /// Returns why nothing may be sent now, or null.
     /// </summary>
-    private async Task<ToolResult?> ReconcileAsync(string continues, string chat, string folder, string message, CancellationToken token)
+    private async Task<ToolResult?> ReconcileAsync(string continues, Request request, CancellationToken token)
     {
         AgentTask? task;
         lock (_gate)
-            task = Newest(continues) is { Ended: not null, Delivery: Delivery.Unconfirmed } last ? last : _tasks.LastOrDefault(t => t is { Ended: not null, Delivery: Delivery.Unconfirmed, Followed: false }
-                && Asks(t, message) && (chat.Length > 0 ? t.Chat == chat : t.Folder.Equals(folder, StringComparison.OrdinalIgnoreCase)));
+            task = Newest(continues) is { Ended: not null, Delivery: Delivery.Unconfirmed } last ? last : _tasks.LastOrDefault(t => t is { Ended: not null, Delivery: Delivery.Unconfirmed, Followed: false } && IsFrom(t, request));
         if (task == null) return null;
         var (known, turn) = await FindAsync(task, token);
         Log.Info($"Task {task.Id} was not certain to have arrived: known={known} arrived={turn != null} running={turn?.Running}");

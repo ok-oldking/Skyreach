@@ -165,7 +165,8 @@ public sealed class TaskReportCard : Border
         var icon = task switch { null => "IconInfo", { IsDone: true } => "IconCheck", { IsStopped: true } => "IconStop", { IsHere: true } => "IconClock", _ => "IconAlert" };
         var title = task is { Title.Length: > 0 } ? task.Title : Heading ?? "";
         var state = T(task switch { null => "Skyreach task notification", { IsHere: true } => "Scheduled task", { IsScheduled: true, IsDone: true } => "Scheduled task finished",
-            { IsScheduled: true, IsStopped: true } => "Scheduled task stopped", { IsScheduled: true, IsUnverified: true } => "Scheduled task ended without a final answer", { IsUnverified: true } => "Task ended without a final answer", { IsScheduled: true } => "Scheduled task failed", { IsDone: true } => "Task finished", { IsStopped: true } => "Task stopped", _ => "Task failed" });
+            { IsScheduled: true, IsStopped: true } => "Scheduled task stopped", { IsScheduled: true, IsUnverified: true } => "Scheduled task ended without a final answer", { IsUnverified: true } => "Task ended without a final answer",
+            { IsScheduled: true, IsUnresolved: true } => "Scheduled task ended with something open", { IsUnresolved: true } => "Task ended with something open", { IsScheduled: true } => "Scheduled task failed", { IsDone: true } => "Task finished", { IsStopped: true } => "Task stopped", _ => "Task failed" });
         var caption = string.Join(" · ", new[] { state, task?.App ?? "", task?.Model ?? "", ViewModels.AgentModelPicker.Level(task?.Effort ?? ""), task?.Project ?? "" }.Where(p => p.Length > 0));
         var canOpen = task != null && (task.Result.Length > 0 || task.Request.Length > 0);
         // On a card that opens something, a press on the words is a click. A selection of the conversation still includes them.
@@ -177,6 +178,7 @@ public sealed class TaskReportCard : Border
         Add("title", title, 3);
         Add("where", caption, 2);
         if (task is { Problem.Length: > 0 }) Add("problem", Skyreach.Core.Localization.UserErrors.Explain(task.Problem, task.App), 3);
+        if (task is { IsUnresolved: true, Attention.Length: > 0 }) Add("problem", task.Attention, 3);
         var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto,Auto"), ColumnSpacing = 10, Margin = new Thickness(10, 8) };
         row.Children.Add(new Border
         {
@@ -207,7 +209,7 @@ public sealed class TaskReportCard : Border
         Grid.SetColumn(chevron, 3);
         row.Children.Add(chevron);
         var open = new Button { Classes = { "report" }, CommandParameter = task, Command = Command, Content = row };
-        ToolTip.SetTip(open, T(task!.IsDone && task.Result.Length > 0 ? "View result" : "Show details"));
+        ToolTip.SetTip(open, T((task!.IsDone || task.IsUnresolved) && task.Result.Length > 0 ? "View result" : "Show details"));
         Avalonia.Automation.AutomationProperties.SetName(open, $"{title}, {caption}");
         Child = WithRing(open, agent, 30);
     }

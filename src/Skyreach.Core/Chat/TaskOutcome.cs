@@ -20,10 +20,13 @@ internal static partial class TaskOutcome
 
     [GeneratedRegex(@"^[ \t>*_`]*SKYREACH:[ \t]*(done|attention)[ \t]*\|[ \t]*(.*?)[ \t*_`\r]*$", RegexOptions.IgnoreCase | RegexOptions.Multiline)] private static partial Regex Line();
 
-    /// <summary>The answer without the line, and the sentence for the user. Null when the result is not simple.</summary>
-    public static (string Result, string? Say) Read(string answer)
+    /// <summary>
+    /// The answer without the line, and the sentence for the user, which is null when the result is not simple. Attention is the sentence of an agent that said that something
+    /// is still open, "" when it did not say what, and null otherwise.
+    /// </summary>
+    public static (string Result, string? Say, string? Attention) Read(string answer)
     {
-        if (Line().Matches(answer) is not { Count: > 0 } lines) return (answer, null);
+        if (Line().Matches(answer) is not { Count: > 0 } lines) return (answer, null, null);
         var last = lines[^1];
         var after = answer[(last.Index + last.Length)..];
         var said = last.Groups[2].Value.Trim();
@@ -31,6 +34,13 @@ internal static partial class TaskOutcome
         // What follows was added by Skyreach, such as that an action was refused.
         var simple = after.Trim().Length == 0 && last.Groups[1].Value.Equals("done", StringComparison.OrdinalIgnoreCase)
             && said.Length is > 0 and <= Longest && said[0] != '<' && said[^1] is not ('?' or '？');
-        return (result.Length > 0 ? result : said, simple ? said : null);
+        var open = !last.Groups[1].Value.Equals("attention", StringComparison.OrdinalIgnoreCase) ? null : said.Length == 0 || said[0] == '<' ? "" : Cut(said);
+        return (result.Length > 0 ? result : said, simple ? said : null, open);
+    }
+
+    private static string Cut(string text)
+    {
+        if (text.Length <= Longest) return text;
+        return text[..(char.IsHighSurrogate(text[Longest - 1]) ? Longest - 1 : Longest)] + "…";
     }
 }

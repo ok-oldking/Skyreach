@@ -105,13 +105,14 @@ public sealed partial class AgentTasks
             _ => task.Delivery == Delivery.Unconfirmed ? ScheduleRunState.Uncertain : ScheduleRunState.Failed
         };
         // Closing Skyreach during a run says nothing about the task.
-        Schedules.End(scheduled.Run, state, task.Problem ?? "", task.Result.Length > 0 ? task.Result : task.Written ?? "", counts: task.Problem is not { } why || !why.Contains(ClosedEarly) && !why.Contains(AppClosed));
+        Schedules.End(scheduled.Run, state, task.Problem ?? "", task.Result.Length > 0 ? task.Result : task.Written ?? "", counts: task.Problem is not { } why || !why.Contains(ClosedEarly) && !why.Contains(AppClosed), attention: task.IsOpen ? task.Attention : null);
     }
 
     /// <summary>A run that had ended before the last start, but whose result the chat does not have. It is known, so nobody has to look for it again.</summary>
     private void TakeResult(AgentTask task)
     {
         if (task.Scheduled is not { } scheduled || Schedules.FindRun(scheduled.Run) is not { Run: { Ended: { } ended } run } || run.Task != task.Id) return;
+        task.Attention = run.Attention;
         (task.Result, task.Problem, task.EndedAt, task.Rejoined) = (run.Result, run.Problem.Length > 0 ? run.Problem : null, ended.UtcDateTime, false);
         task.Delivery = run.State == ScheduleRunState.Uncertain && run.Problem != NoAnswer ? Delivery.Unconfirmed : Delivery.Active;
         task.Ended = run.State switch { ScheduleRunState.Completed => "completed", ScheduleRunState.Stopped => "stopped", ScheduleRunState.Uncertain when run.Problem == NoAnswer => Unverified, _ => "failed" };
@@ -222,7 +223,7 @@ public sealed partial class AgentTasks
         {
             runs = ended.Select(t => new
             {
-                task_id = t.Id, name = t.Label, app = AppName(t.App), project = t.Folder, state = t.Ended, problem = t.Problem, schedule = About(t.Scheduled),
+                task_id = t.Id, name = t.Label, app = AppName(t.App), project = t.Folder, state = t.Ended, problem = t.Problem, attention = t.IsOpen ? t.Attention : null, schedule = About(t.Scheduled),
                 result = t.Result.Length > share ? t.Result[..share] : t.Result, result_was_cut = t.Result.Length > share ? true : (bool?)null
             })
         });
@@ -371,7 +372,9 @@ public sealed partial class AgentTasks
             next = next with { App = found!.App, Chat = found.Chat, ChatTitle = found.ChatTitle, Project = found.Project };
         }
         // The same call again, for example because the first answer came too late.
-        if (old == null && Schedules.All.FirstOrDefault(s => s.Name == next.Name && s.Instructions == text?.ReplaceLineEndings("\n") && s.SameTimes(next) && (s.Project, s.Chat) == (next.Project, next.Chat)) is { } same)
+        if (old == null && Schedules.All.FirstOrDefault(s => s.Name == next.Name && s.Instructions == text?.ReplaceLineEndings("\n") && s.SameTimes(next) && (s.Project, s.Chat) == (next.Project, next.Chat)
+                // Which agent an omitted one means can change between two calls.
+                && (s.App == next.App || args.Str("app").Trim().Length == 0)) is { } same)
             return Answer(new { status = "already_saved", schedule = Row(same, 0) });
         if (Schedules.Save(next, text, out var saved) is { } problem) return new(problem, true);
         if (Has("enabled") && Schedules.SetPaused(saved.Id, !args.Bool("enabled")) is { } unpaused) return new("The schedule was saved, but not paused or resumed. " + unpaused, true);

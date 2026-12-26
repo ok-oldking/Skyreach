@@ -505,6 +505,180 @@ public sealed class ParallelWorkTests : IDisposable
         two.Finish();
     }
 
+    private string Plain(params string[] parts)
+    {
+        var folder = _root.CreateSubdirectory(Path.Combine(["plain", .. parts])).FullName;
+        _codex.Projects.Add(folder);
+        return folder;
+    }
+
+    private static Task<string> EditAsync(AgentTasks tasks, string project, string app, string message) => SendAsync(tasks, new { project, app, message, when = "now", summary = message });
+
+    [Fact]
+    public async Task WithoutGitEveryAgentTakesTurnsAlsoAboveAndBelowAndAfterARestart()
+    {
+        var (parent, child, sibling) = (Plain("site"), Plain("site", "web"), Plain("site-2"));
+        await using (var tasks = Tasks())
+        {
+            await EditAsync(tasks, child, "claude", "Child");
+            var first = await StartedAsync("Child");
+            Assert.Equal(child, first.Folder);
+            await EditAsync(tasks, child, "codex", "Same");
+            await EditAsync(tasks, parent, Second, "Parent");
+            await EditAsync(tasks, child, "antigravity", "Below");
+            // A folder whose name only begins the same is another one, and reading never waits.
+            await EditAsync(tasks, sibling, "codex", "Sibling");
+            await SendAsync(tasks, new { project = child, app = "codex", message = "Look", when = "now", summary = "Look", work = "read" });
+            (await StartedAsync("Sibling")).Finish();
+            (await StartedAsync("Look")).Finish();
+            await Task.Delay(300);
+            Assert.DoesNotContain(_runs, r => r.Message is "Same" or "Parent" or "Below");
+        }
+        await using var later = Tasks();
+        later.Start();
+        await Task.Delay(300);
+        Assert.DoesNotContain(_runs, r => r.Message is "Same" or "Parent" or "Below");
+        _runs.First(r => r.Message == "Child").Finish();
+        // A restart does not keep the order of those that wait, but still only one of them works at a time.
+        for (var i = 0; i < 3; i++)
+        {
+            await UntilAsync(() => _runs.Any(r => !r.Done.Task.IsCompleted), "the next one starts");
+            await Task.Delay(200);
+            Assert.Single(_runs, r => !r.Done.Task.IsCompleted).Finish();
+        }
+        Assert.Equal(1, _runs.Count(r => r.Message == "Same") * _runs.Count(r => r.Message == "Parent") * _runs.Count(r => r.Message == "Below"));
+    }
+
+    [Fact]
+    public async Task ARepositoryWaitsForWorkInThePlainFolderAboveItButItsWorktreesDoNot()
+    {
+        var above = Path.GetDirectoryName(_project)!;
+        _codex.Projects.Add(above);
+        await using var tasks = Tasks();
+        await NewAsync(tasks, "claude", "Main");
+        var main = await StartedAsync("Main");
+        await EditAsync(tasks, above, "codex", "Above");
+        await NewAsync(tasks, "antigravity", "Apart");
+        var apart = await StartedAsync("Apart");
+        Assert.NotEqual(_project, apart.Folder);
+        await Task.Delay(300);
+        Assert.DoesNotContain(_runs, r => r.Message == "Above");
+        main.Finish();
+        var run = await StartedAsync("Above");
+        Assert.False(apart.Done.Task.IsCompleted);
+        await SendAsync(tasks, new { chat = "claude-old", message = "In the project", when = "now", summary = "In the project" });
+        await Task.Delay(300);
+        Assert.DoesNotContain(_runs, r => r.Message == "In the project");
+        run.Finish();
+        (await StartedAsync("In the project")).Finish();
+        apart.Finish();
+    }
+
+    [Fact]
+    public void AFolderHasOneSpellingAlsoThroughAJunction()
+    {
+        var real = Plain("Real", "part");
+        Assert.Equal(real, RepoWorktrees.RealPath(Path.Combine(real, "..", "part") + Path.DirectorySeparatorChar), ignoreCase: true);
+        var root = Path.GetPathRoot(real)!;
+        Assert.True(RepoWorktrees.IsUnder(real, root));
+        Assert.False(RepoWorktrees.IsUnder(real + "2", real));
+        if (!OperatingSystem.IsWindows()) return;
+        var link = Path.Combine(_root.FullName, "link");
+        using (var made = Process.Start(new ProcessStartInfo("cmd.exe", ["/d", "/c", "mklink", "/J", link, Path.GetDirectoryName(real)!]) { CreateNoWindow = true, RedirectStandardOutput = true })!) made.WaitForExit();
+        try { Assert.Equal(real, RepoWorktrees.RealPath(Path.Combine(link, "part")), ignoreCase: true); }
+        // Only the link, before the test's folder goes with all that is in it.
+        finally { Directory.Delete(link); }
+    }
+
+    [Fact]
+    public async Task TheSameRequestGoesToEachAgentThatWasNamedButOnlyOnce()
+    {
+        await using var tasks = Tasks();
+        const string Same = "Build the feature";
+        string[] apps = ["claude", "codex", Second, "antigravity"];
+        object Args(string? app) => new { project = _project, app, message = Same, when = "now", summary = Same };
+        var ids = new List<string>();
+        foreach (var app in apps) ids.Add(await SendAsync(tasks, Args(app)));
+        await UntilAsync(() => _runs.Count(r => r.Message == Same) == 4, "all four start");
+        Assert.Equal(apps.Order(), _runs.Select(r => r.App).Order());
+        Assert.Equal(4, _runs.Select(r => r.Folder).Distinct().Count());
+        for (var i = 0; i < apps.Length; i++)
+        {
+            var again = (await Call(tasks, AgentTools.Send, Args(apps[i]))).Text;
+            Assert.Contains("already sent", again);
+            Assert.Contains(ids[i], again);
+        }
+        // Whoever leaves the choice to Skyreach only wants it done.
+        Assert.Contains("already sent", (await Call(tasks, AgentTools.Send, Args(null))).Text);
+        await Task.Delay(200);
+        Assert.Equal(4, _runs.Count);
+        foreach (var run in _runs) run.Finish();
+    }
+
+    [Fact]
+    public async Task ARequestThatSkyreachRoutedItselfIsSentOnceAlsoWhenBothCallsComeAtOnce()
+    {
+        await using var tasks = Tasks();
+        object args = new { project = _project, message = "Fix it", when = "now", summary = "Fix it" };
+        var sent = await Task.WhenAll(Call(tasks, AgentTools.Send, args), Call(tasks, AgentTools.Send, args));
+        Assert.Single(sent, r => r.Text.Contains("already sent"));
+        var run = await StartedAsync("Fix it");
+        await Task.Delay(200);
+        Assert.Single(_runs);
+        run.Finish();
+    }
+
+    [Fact]
+    public async Task TheSameReviewOfTwoWorktreesIsTwoRequests()
+    {
+        await using var tasks = Tasks();
+        await NewAsync(tasks, "claude", "Main");
+        var main = await StartedAsync("Main");
+        var (x, y) = (await NewAsync(tasks, "claude", "X"), await NewAsync(tasks, "claude", "Y"));
+        var (runX, runY) = (await StartedAsync("X"), await StartedAsync("Y"));
+        const string Review = "Review this";
+        object Sharing(string id, string work = "read") => new { project = _project, app = "codex", message = Review, when = "now", summary = Review, same_work_as = id, work };
+        await SendAsync(tasks, Sharing(x));
+        await SendAsync(tasks, Sharing(y));
+        Assert.Contains("already sent", (await Call(tasks, AgentTools.Send, Sharing(x))).Text);
+        // Changing what it finds is other work than only reading.
+        await SendAsync(tasks, Sharing(x, "edit"));
+        await SendAsync(tasks, new { project = _project, app = "codex", message = Review, when = "now", summary = Review, work = "read" });
+        await UntilAsync(() => _runs.Any(r => r.Message == Review && r.Folder == _project), "review of the project");
+        runX.Finish();
+        runY.Finish();
+        await UntilAsync(() => _runs.Any(r => r.Message == Review && r.Folder == runY.Folder) && _runs.Any(r => r.Message == Review && r.Folder == runX.Folder), "both reviews");
+        foreach (var run in _runs.Where(r => r.Message == Review)) run.Finish();
+        await UntilAsync(() => _runs.Count(r => r.Message == Review) == 4, "the edit");
+        foreach (var run in _runs) run.Finish();
+        main.Finish();
+    }
+
+    [Fact]
+    public async Task TheSameNextStepOfTwoTasksIsSentTwiceAndARepeatedCallIsKnownAfterItsStart()
+    {
+        await using var tasks = Tasks();
+        var (a, b) = (await NewAsync(tasks, "claude", "A"), await NewAsync(tasks, "claude", "B"));
+        var (runA, runB) = (await StartedAsync("A"), await StartedAsync("B"));
+        object Next(string? after) => new { project = _project, app = "codex", message = "Check it", when = "now", summary = "Check it", after };
+        await SendAsync(tasks, Next(a));
+        await SendAsync(tasks, Next(b));
+        Assert.Contains("already sent", (await Call(tasks, AgentTools.Send, Next(a))).Text);
+        runA.Finish();
+        var next = await StartedAsync("Check it");
+        Assert.Equal(runA.Folder, next.Folder);
+        await ReportAsync(tasks, a);
+        // The first call may have been answered too late, and the caller then tries it again with or without after.
+        foreach (var after in new[] { a, null }) Assert.Contains("already sent", (await Call(tasks, AgentTools.Send, Next(after))).Text);
+        // Another agent was not asked yet, so the caller hears that it is too late for after.
+        Assert.Contains("already ended", (await Call(tasks, AgentTools.Send, new { project = _project, app = "antigravity", message = "Check it", when = "now", summary = "Check it", after = a })).Text);
+        next.Finish();
+        runB.Finish();
+        await UntilAsync(() => _runs.Any(r => r.Message == "Check it" && r.Folder == runB.Folder), "the step after B");
+        Assert.Equal(2, _runs.Count(r => r.Message == "Check it"));
+        foreach (var run in _runs) run.Finish();
+    }
+
     private sealed class Run(string app, string chat, string folder, string whole)
     {
         public string App => app;

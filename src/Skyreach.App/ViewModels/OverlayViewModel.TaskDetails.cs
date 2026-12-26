@@ -64,13 +64,13 @@ public sealed partial class OverlayViewModel
     {
         var item = Tasks.FirstOrDefault(t => t.Id == report.Id) ?? new TaskItem(report.Id)
         {
-            AppName = report.App, Summary = report.Title, IsDone = report.IsDone, HasFailed = report.HasFailed, NeedsUser = report.IsUnverified, IsScheduled = report.IsScheduled,
-            State = string.Join(" · ", new[] { report.IsScheduled ? T("Scheduled") : "", report.IsHere ? T("Done in this conversation") : report.IsDone ? T("Done") : report.IsStopped ? T("Stopped") : report.IsUnverified ? T("Not confirmed") : T("Failed"), report.App, report.Project }.Where(p => p.Length > 0)),
-            Detail = report.Problem.Length > 0 ? UserErrors.Explain(report.Problem, report.App) : ""
+            AppName = report.App, Summary = report.Title, IsDone = report.IsDone, HasFailed = report.HasFailed, NeedsUser = report.IsUnverified || report.IsUnresolved, IsScheduled = report.IsScheduled,
+            State = string.Join(" · ", new[] { report.IsScheduled ? T("Scheduled") : "", report.IsHere ? T("Done in this conversation") : report.IsDone ? T("Done") : report.IsStopped ? T("Stopped") : report.IsUnverified ? T("Not confirmed") : report.IsUnresolved ? T("Ended, something is open") : T("Failed"), report.App, report.Project }.Where(p => p.Length > 0)),
+            Detail = report.Problem.Length > 0 ? UserErrors.Explain(report.Problem, report.App) : report is { IsUnresolved: true, Attention.Length: > 0 } ? T("The agent reports: {0}", report.Attention) : ""
         };
         if (item.Tokens.Length == 0 && _log.TokensOf(report.Id) is { } use) item.Tokens = TokensAndCost(use, ended: true);
         ClosePanels();
-        _reported = new(report.Request, report.Cut ? report.Result + "\n\n…" : report.Result, true, report.IsDone && report.Result.Length > 0);
+        _reported = new(report.Request, report.Cut ? report.Result + "\n\n…" : report.Result, true, (report.IsDone || report.IsUnresolved) && report.Result.Length > 0);
         FoldEnded();
         OpenTask = item;
         RefreshOpenTask(opened: true);

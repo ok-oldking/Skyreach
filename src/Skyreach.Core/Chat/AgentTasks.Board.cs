@@ -22,6 +22,8 @@ public enum AgentTaskStage
     /// <summary>A scheduled task is late, and the user decides whether it still runs.</summary>
     Missed,
     Unconfirmed, Completed,
+    /// <summary>It ended with an answer, but its agent said that something is still open.</summary>
+    Unresolved,
     /// <summary>It ended without a final answer and without an error, so nobody knows whether the work is finished.</summary>
     Unverified,
     Failed, Stopped, NoLongerFollowed
@@ -37,6 +39,8 @@ public sealed record AgentTaskView(string Id, string App, string AppName, string
     public ModelChoice Overrides { get; init; } = new();
     public ModelChoice Effective { get; init; } = new();
     public string ModelNote { get; init; } = "";
+    /// <summary>What is still open, in the words of its agent. "" when it did not say what. Only for <see cref="AgentTaskStage.Unresolved"/>.</summary>
+    public string Attention { get; init; } = "";
     public string Selection { get; init; } = "";
     /// <summary>The interrupted tasks that this one continues. They have no line of their own any more.</summary>
     public IReadOnlyList<string> Continues { get; init; } = [];
@@ -104,14 +108,14 @@ public sealed partial class AgentTasks
     public event Action? Changed;
 
     /// <summary>What still runs first, then what ended last. A task that a busy chat did not take is left out: the agent sent it another way.
-    /// So is a task that another one continues: the user sees one line for the same work.</summary>
+    /// So is a task that another one continues: the user sees one line for the same work. One with something open stays, however many ended later and also after a restart.</summary>
     public IReadOnlyList<AgentTaskView> Snapshot()
     {
         lock (_gate)
         {
             var scheduled = Waiting();
-            var shown = _tasks.Where(t => !t.Dismissed && !t.Past && t.Problem != BecameBusy && Continuation(t) == null).ToList();
-            return scheduled.Concat(shown.Where(t => t.Ended == null).Reverse().Concat(shown.Where(t => t.Ended != null).OrderByDescending(t => t.EndedAt).Take(ShownEnded)).Select(View)).ToList();
+            var shown = _tasks.Where(t => !t.Dismissed && (!t.Past || t.IsOpen) && t.Problem != BecameBusy && Continuation(t) == null).ToList();
+            return scheduled.Concat(shown.Where(t => t.Ended == null).Reverse().Concat(shown.Where(t => t.Ended != null).OrderByDescending(t => t.EndedAt).Where((t, i) => i < ShownEnded || t.IsOpen)).Select(View)).ToList();
         }
     }
 
@@ -159,7 +163,7 @@ public sealed partial class AgentTasks
         Continues = Before(task).Select(t => t.Id).ToList(), Tokens = Tokens(task), OwnTokens = task.Tokens ?? task.Relay?.Tokens, NeverSent = task.Delivery == Delivery.NotSent, Ran = Ran(task),
         Schedule = task.Scheduled?.Schedule ?? "", Here = task.Here != null, Step = StepOf(task),
         ResumeAt = task.ResumeAt, ResumeRetry = task.IsPostResetRetry ? task.ImmediateLimitRetries : 0,
-        Overrides = task.Overrides, Effective = DisplayChoice(task), ModelNote = task.ModelNote,
+        Overrides = task.Overrides, Effective = DisplayChoice(task), ModelNote = task.ModelNote, Attention = task.IsOpen ? task.Attention! : "",
         Selection = task.Selection, Notes = task.DraftNotes, DispatchAt = task.DispatchAt, CountdownLeft = task.DispatchAt == null ? task.Countdown : null, CountdownPaused = task.CountdownBegun || _countdownHold == CountdownHold.Speech, CanSend = !_denied && task is { Ended: null, IsDraft: true }
     };
 
@@ -190,6 +194,7 @@ public sealed partial class AgentTasks
 
     private static AgentTaskStage Stage(AgentTask task) => task switch
     {
+        { IsOpen: true } => AgentTaskStage.Unresolved,
         { Ended: "completed" } => AgentTaskStage.Completed,
         { Ended: "stopped" } => AgentTaskStage.Stopped,
         { Ended: Unverified } => AgentTaskStage.Unverified,
@@ -247,7 +252,9 @@ public sealed partial class AgentTasks
         {
             result = await SendAsync(isNew && !IsOwn(task.Folder) ? task.App : "", task.Chat, !isNew ? "" : IsOwn(task.Folder) ? AgentTools.Side : task.Folder,
                 task.Message, task.Pc || isNew || task.Now ? AgentTools.Now : AgentTools.Queue, task.Summary, "", task.Earlier == null ? "" : task.Id, token, bypassDraft: true, overrides: task.Overrides, pc: task.Pc,
-                work: task.Read ? AgentTools.WorkRead : "", sameWork: !isNew ? "" : task.Place != null ? task.Id : task.Shares);
+                work: task.Read ? AgentTools.WorkRead : "", sameWork: !isNew ? "" : task.Place != null ? task.Id : task.Shares,
+                // Skyreach chose the agent, so the same request may have gone to another one since.
+                asked: task.Selection.Length > 0 ? "" : null);
         }
         catch (Exception error) when (error is CodexAppServerException or OperationCanceledException or IOException or AgentError or ClaudeError)
         {
@@ -267,7 +274,12 @@ public sealed partial class AgentTasks
     public void Dismiss(string id)
     {
         lock (_gate)
-            if (_tasks.FirstOrDefault(t => t.Id == id && t.Ended != null) is { } task) task.Dismissed = true;
+            if (_tasks.FirstOrDefault(t => t.Id == id && t.Ended != null) is { } task)
+            {
+                task.Dismissed = true;
+                // It would come back with the next start.
+                if (task.IsOpen) Save();
+            }
         Changed?.Invoke();
     }
 

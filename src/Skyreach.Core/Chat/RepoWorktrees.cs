@@ -11,7 +11,8 @@ namespace Skyreach.Core.Chat;
 /// <param name="Folder">Where the agent starts: the project's folder in that checkout.</param>
 /// <param name="Branch">The task's own branch, or "" in the project's own checkout.</param>
 /// <param name="Base">A snapshot of the checkout from before the task.</param>
-internal sealed record WorkPlace(string Repo, string Top, string Folder, string Branch = "", string? Base = null)
+/// <param name="Plain">A folder without Git. Repo and Top are its real path then.</param>
+internal sealed record WorkPlace(string Repo, string Top, string Folder, string Branch = "", string? Base = null, bool Plain = false)
 {
     [System.Text.Json.Serialization.JsonIgnore] public bool IsOwn => Branch.Length > 0;
 }
@@ -82,8 +83,27 @@ internal sealed class RepoWorktrees
         lock (_gate) SavedFile.Write(_path, _known);
     }
 
-    private static bool IsUnder(string folder, string top) => folder.Equals(top, StringComparison.OrdinalIgnoreCase)
-        || folder.StartsWith(Path.TrimEndingDirectorySeparator(top) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+    internal static bool IsUnder(string folder, string top) => folder.Equals(top, StringComparison.OrdinalIgnoreCase)
+        // The root of a drive keeps its separator.
+        || folder.StartsWith(Path.EndsInDirectorySeparator(top) ? top : top + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>One spelling for each folder: absolute, without a separator at its end, and with links and junctions followed.</summary>
+    internal static string RealPath(string folder)
+    {
+        var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
+        try
+        {
+            var root = Path.GetPathRoot(full)!;
+            var at = root;
+            foreach (var part in full[root.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
+            {
+                at = Path.Combine(at, part);
+                if (new DirectoryInfo(at).ResolveLinkTarget(returnFinalTarget: true) is { } target) at = target.FullName;
+            }
+            return Path.TrimEndingDirectorySeparator(at);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return full; }
+    }
 
     /// <summary>The top of the checkout that a folder is in, or null without Git. Starts no program.</summary>
     public static string? TopOf(string folder)

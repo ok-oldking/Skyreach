@@ -114,6 +114,42 @@ public sealed partial class AgentTasksTests
     }
 
     [Fact]
+    public async Task TheSameScheduleForAnotherAgentIsAnotherScheduleAndARepeatedOneIsNot()
+    {
+        var home = _root.CreateSubdirectory("accounts");
+        foreach (var name in new[] { ".codex", ".codex-second" }) File.WriteAllText(Path.Combine(home.CreateSubdirectory(name).FullName, "config.toml"), "");
+        using var accounts = CodexAccounts.UseForTest(home.FullName, Path.Combine(home.FullName, ".codex"));
+        await using var tasks = Scheduled(new Codex(_wow));
+        object For(string? app) => new { name = "Review", instructions = "Review it", type = "interval", every_minutes = 60, project = _wow, app, grace_minutes = 30, late_policy = "ask" };
+        var first = await SaveAsync(tasks, For("codex"));
+        var second = await SaveAsync(tasks, For("codex@second"));
+        Assert.NotEqual(first, second);
+        Assert.Equal((first, second), (await SaveAsync(tasks, For("codex")), await SaveAsync(tasks, For("codex@second"))));
+        Assert.Contains(await SaveAsync(tasks, For(null)), new[] { first, second });
+        Assert.Equal(["codex", "codex@second"], tasks.Schedules.All.Select(s => s.App).Order());
+    }
+
+    [Fact]
+    public async Task WhatAScheduledRunLeftOpenIsKnownAfterARestartBeforeItsReport()
+    {
+        var codex = new Codex(_wow) { Answer = "Checked.\nSKYREACH: attention | One review waits." };
+        string id;
+        await using (var tasks = Scheduled(codex))
+        {
+            id = await SaveAsync(tasks, Sample());
+            Tick(tasks, TimeSpan.FromMinutes(60));
+            await ReportOrDeliveredAsync(codex);
+            codex.Status = "completed";
+            await ReportAsync(tasks);
+            Assert.Equal("One review waits.", tasks.Schedules.Find(id)!.Runs[^1].Attention);
+        }
+        await using var later = Scheduled(codex);
+        var shown = later.Snapshot().Single(t => t.Ended != null);
+        Assert.Equal((AgentTaskStage.Unresolved, "One review waits."), (shown.Stage, shown.Attention));
+        Assert.StartsWith("Scheduled task ended with something open", (await ReportAsync(later)).Text);
+    }
+
+    [Fact]
     public async Task ARunThatCannotStartHasACardAReportAndARetry()
     {
         var codex = new Codex(_wow) { Refuses = "thread/start" };

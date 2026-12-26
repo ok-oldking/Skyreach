@@ -216,7 +216,7 @@ public sealed partial class AgentTasksTests : IDisposable
         var start = secondary.Called("thread/start")!.Value;
         Assert.Equal(("gpt-6.3-astra", "ultra"), (start.Str("model"), start.Prop("config").Str("model_reasoning_effort")));
         Assert.Equal(new ModelChoice("gpt-6.2-sol", "medium"), tasks.Choice(alternate));
-        await Call(tasks, "send_task", new { project = _wow, app = "codex", message = "Next" });
+        await Call(tasks, "send_task", new { project = _wow, app = "codex", message = "Next", work = "read" });
         await ReportOrDeliveredAsync(primary);
         var next = primary.Called("thread/start")!.Value;
         Assert.Equal(("gpt-6-luna", "low"), (next.Str("model"), next.Prop("config").Str("model_reasoning_effort")));
@@ -553,7 +553,8 @@ public sealed partial class AgentTasksTests : IDisposable
         var one = connections.Single(c => c.Sent == "task 7");
         (one.Answer, one.Status) = ("Result of 7", "completed");
         Assert.Contains("Result of 7", (await ReportAsync(tasks)).Text);
-        Assert.False((await Call(tasks, "send_task", new { project = folders[0], message = "last" })).Error);
+        // Nothing else changes files there now.
+        Assert.False((await Call(tasks, "send_task", new { project = folders[7], message = "last" })).Error);
         await UntilAsync(() => connections.Any(c => c.Sent == "last"));
     }
 
@@ -564,7 +565,7 @@ public sealed partial class AgentTasksTests : IDisposable
         await using var tasks = Many(connections);
         var first = Id(await Call(tasks, "send_task", new { project = _wow, message = "one" }));
         // The agent decides whether they fit together, so it has to know.
-        Assert.Contains(first, (await Call(tasks, "send_task", new { project = _wow, message = "two" })).Text);
+        Assert.Contains(first, (await Call(tasks, "send_task", new { project = _wow, message = "two", work = "read" })).Text);
         await UntilAsync(() => connections.Count(c => c.Sent != null) == 2);
         foreach (var message in new[] { "two", "one" })
         {

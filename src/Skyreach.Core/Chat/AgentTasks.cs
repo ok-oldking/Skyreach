@@ -32,14 +32,14 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         string Summary = "", string Title = "", string Folder = "", string? After = null, string? Message = null, List<SavedAddition>? Added = null, ModelRun? Run = null, string? Continues = null, RunOf? Scheduled = null,
         DateTime? ResumeAt = null, int ResumeCount = 0, int ImmediateLimitRetries = 0, bool ResumeDelivered = false, bool IsPostResetRetry = false, string? Problem = null, string? Written = null, TokenUse? Tokens = null,
         bool IsDraft = false, string? DraftNotes = null, string? OldChat = null, string? MovedFrom = null, string? Hash = null, string? Selection = null, ModelChoice? Overrides = null, ModelUse? Actual = null, bool Pc = false,
-        bool Read = false, string? Shares = null, WorkPlace? Place = null, bool Waits = false, string? Integrates = null);
+        bool Read = false, string? Shares = null, WorkPlace? Place = null, bool Waits = false, string? Integrates = null, string? Awaited = null);
     /// <summary>
     /// A task that failed or was stopped, kept for a week so that a later one can continue it, also after a restart. It has the texts too, because
     /// the chat goes on in the same place, and what came before the interruption could no longer be told apart there. One that was completed is here
-    /// without its texts, so that its ID and its chat are still known.
+    /// without its texts, so that its ID and its chat are still known. It keeps them while something is open that the user has not taken away.
     /// </summary>
     internal sealed record Interrupted(string Id, string App, string Chat, DateTime Created, DateTime EndedAt, string Ended, string Problem, string Summary, string Title, string Folder,
-        string Message, string Written, string? Continues, TokenUse? Tokens = null, RunOf? Scheduled = null, Delivery Delivery = Delivery.Active, string? ClientId = null, string? OldChat = null, string? MovedFrom = null, ModelChoice? Overrides = null, ModelUse? Actual = null, bool Pc = false, bool Read = false, WorkPlace? Place = null);
+        string Message, string Written, string? Continues, TokenUse? Tokens = null, RunOf? Scheduled = null, Delivery Delivery = Delivery.Active, string? ClientId = null, string? OldChat = null, string? MovedFrom = null, ModelChoice? Overrides = null, ModelUse? Actual = null, bool Pc = false, bool Read = false, WorkPlace? Place = null, string? Attention = null);
     internal sealed record SavedAddition(string Summary, Delivery State);
     internal const string Codex = "codex", Gone = "The chat no longer exists.", TurnGone = "This turn is no longer in the chat.",
         TooLong = "The task took too long.", AppClosed = "The app that ran this was closed before it finished.",
@@ -97,6 +97,10 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         public string? Written;
         /// <summary>What the user hears about a simple result, or null when the agent of Skyreach's chat has to tell it.</summary>
         public string? Say;
+        /// <summary>What is still open, as the agent of a completed task said. "" when it did not say what, and null when it said nothing of that kind.</summary>
+        public string? Attention;
+        /// <summary>It is over, but the work is not. The user sees it until they take it away.</summary>
+        public bool IsOpen => Ended == "completed" && Attention != null;
         /// <summary>The title of the chat that it was sent to, when that one had rested and a new one got the task.</summary>
         public volatile string? MovedFrom;
         /// <summary>The chat that the work was in before it went on in this one.</summary>
@@ -114,6 +118,8 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         public bool Read;
         /// <summary>The task whose files this one works on, or "".</summary>
         public string Shares = "";
+        /// <summary>The task that this one was sent to follow, or "". Unlike <see cref="After"/>, it stays when that one is completed.</summary>
+        public string Awaited = "";
         /// <summary>Where it works in a Git repository. It stays the same for all that goes on with the task.</summary>
         public volatile WorkPlace? Place;
         /// <summary>Its place in the queue, while it waits for its turn.</summary>
@@ -282,13 +288,14 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         var interrupted = (SavedFile.Read<List<Interrupted>>(_interruptedPath) ?? []).Where(i => UtcNow - i.EndedAt <= Forget && saved.All(s => s.Id != i.Id)).OrderBy(i => i.EndedAt).ToList();
         var past = interrupted.Select(i => new AgentTask(i.App, i.Id, i.Chat, i.ClientId ?? "", i.Created)
         {
+            Attention = i.Attention, Result = i.Attention != null ? i.Written : "",
             Pc = i.Pc, Read = i.Read, Place = i.Place, Summary = i.Summary, Title = i.Title, Folder = i.Folder, Message = i.Message, Written = i.Written, Tokens = i.Tokens, Problem = i.Problem, Ended = i.Ended, EndedAt = i.EndedAt,
             Overrides = i.Overrides ?? new(), Actual = i.Actual, Delivery = i.Delivery, Reported = true, Past = true, Scheduled = i.Scheduled, OldChat = i.OldChat, MovedFrom = i.MovedFrom, MoveTold = true
         }).ToList();
         var tasks = saved
             .Select(s => new AgentTask(s.App, s.Id, s.Chat, s.ClientId, s.Created)
             {
-                Read = s.Read, Shares = s.Shares ?? "", Place = s.Place, Integrates = s.Integrates ?? "",
+                Read = s.Read, Shares = s.Shares ?? "", Awaited = s.Awaited ?? "", Place = s.Place, Integrates = s.Integrates ?? "",
                 Pc = s.Pc, RanHere = s.RanHere, Followed = s.Followed, Rejoined = s.ResumeAt == null && !s.IsDraft && !s.Waits, Summary = s.Summary, Title = s.Title, Folder = s.Folder, After = s.After, Message = s.Message ?? "", Run = s.Run, Overrides = s.Overrides ?? new(), Actual = s.Actual,
                 // Stale countdown drafts never auto-fire after an app restart: there is no countdown, so they await explicit Send or Cancel.
                 Selection = s.Selection ?? "", IsDraft = s.IsDraft, DraftNotes = s.DraftNotes ?? "",
@@ -322,7 +329,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                 _ = RunAsync(task, stop => DeliverAsync(task, stop));
                 continue;
             }
-            List<WorkQueue<AgentTask>.Claim> claims = task.Followed ? [] : [.. task.Pc ? [new(DesktopKey)] : Array.Empty<WorkQueue<AgentTask>.Claim>(), .. task.Place is { } at ? [new(at.Top, task.Read)] : Array.Empty<WorkQueue<AgentTask>.Claim>()];
+            var claims = task.Followed ? [] : ClaimsOf(task, task.Place);
             var ticket = claims.Count == 0 ? null : _queue.Enter(task, claims);
             if (!IsCodex(task.App))
             {
@@ -858,7 +865,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
     {
         _tasks.Add(task);
         // What is completed has nothing left to go on with.
-        if (_tasks.Count > 80 && (_tasks.FirstOrDefault(t => t is { Reported: true, Ended: "completed" }) ?? _tasks.FirstOrDefault(t => t.Reported)) is { } old) _tasks.Remove(old);
+        if (_tasks.Count > 80 && (_tasks.FirstOrDefault(t => t is { Reported: true, Ended: "completed" } && (!t.IsOpen || t.Dismissed)) ?? _tasks.FirstOrDefault(t => t.Reported)) is { } old) _tasks.Remove(old);
     }
 
     private async Task<ToolResult> ReadProjectAsync(string project, CancellationToken token)
@@ -1058,13 +1065,11 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
     }
 
     /// <summary>Call it inside the lock.</summary>
-    private ToolResult? Refused(string chat, string folder, string message)
+    private ToolResult? Refused(Request request)
     {
+        var (chat, message) = (request.Chat, request.Message);
         var running = _tasks.Where(t => t is { Ended: null, Followed: false }).ToList();
-        if (running.FirstOrDefault(t => Asks(t, message) && (chat.Length > 0 ? t.Chat == chat : t.Folder.Equals(folder, StringComparison.OrdinalIgnoreCase))) is { } same)
-            return new(same.IsDraft
-                ? $"A draft for this task already exists. Its id is {same.Id}. Use steer_task to update or send it, or stop_task to cancel it."
-                : $"This task was already sent. Its id is {same.Id}. Its delivery is {Name(same.Delivery)}.");
+        if (running.FirstOrDefault(t => IsFrom(t, request)) is { } same) return AlreadySent(same);
         if (chat.Length > 0 && _tasks.FirstOrDefault(t => t.Ended == null && t.Chat == chat && t.Added.Any(a => a.Text == message && a.State != Delivery.NotSent)) is { } has)
             return new($"This message was already added to task {has.Id}. It was not sent again. task_status shows how far it got.");
         return running.Count >= MostRunning ? new($"{MostRunning} tasks are running. Wait for one to finish or stop one.", true) : null;
@@ -1097,8 +1102,10 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         for (var earlier = task.Earlier; earlier != null; earlier = earlier.Earlier) yield return earlier;
     }
 
-    private async Task<ToolResult> SendAsync(string app, string chat, string project, string message, string when, string summary, string after, string continues, CancellationToken token, RunOf? scheduled = null, string dispatch = "", string notes = "", bool bypassDraft = false, string workload = "", ModelChoice? overrides = null, bool pc = false, string work = "", string sameWork = "")
+    private async Task<ToolResult> SendAsync(string app, string chat, string project, string message, string when, string summary, string after, string continues, CancellationToken token, RunOf? scheduled = null, string dispatch = "", string notes = "", bool bypassDraft = false, string workload = "", ModelChoice? overrides = null, bool pc = false, string work = "", string sameWork = "", string? asked = null)
     {
+        // What the caller named, before Skyreach chooses.
+        asked ??= app;
         summary = ClaudeSessions.Preview(summary);
         if (WrongApp(app) is { } wrong) return wrong;
         if (when is not ("" or AgentTools.Now or AgentTools.Queue)) return new($"when has to be \"{AgentTools.Now}\" or \"{AgentTools.Queue}\".", true);
@@ -1110,6 +1117,9 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         if (after.Length > 0)
             lock (_gate)
                 if (_tasks.FirstOrDefault(t => t.Id == after) is not { } first) return new("Unknown task in after. Use an id from task_status.", true);
+                else if (first.Ended != null && _tasks.FirstOrDefault(t => t is { Ended: null, Followed: false } && t.Awaited == after && Asks(t, message)
+                    && (chat.Length > 0 ? t.Chat == chat : t.Folder.Equals(_worktrees.ProjectOf(Clean(project)), StringComparison.OrdinalIgnoreCase)
+                        && (asked.Length == 0 || t.App == asked) && t.Read == (work == AgentTools.WorkRead))) is { } sent) return AlreadySent(sent);
                 else if (first.Ended != null) return new($"Task {after} has already ended: {first.Ended}. Nothing was sent. If the user's condition is met, send this task without after.", true);
         // What waits for another task also waits for the chat it goes to. Nobody could decide about a busy chat then.
         var now = when != AgentTools.Queue && (after.Length == 0 || chat.Length == 0);
@@ -1128,14 +1138,17 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         var folder = _worktrees.ProjectOf(Clean(project));
         var effectiveDispatch = ResolveDispatch(dispatch, side, after, continues, scheduled, bypassDraft);
         var isDraft = effectiveDispatch != AgentTools.DispatchImmediate;
+        Request request;
         lock (_gate)
         {
             chat = ChatNow(continues, chat);
-            if ((Refused(chat, folder, message) ?? CannotContinue(continues, chat, folder, out _) ?? CannotShare(sameWork, chat, folder)) is { } refused) return refused;
             // A next step needs the files that the one before it leaves.
-            if (sameWork.Length == 0 && chat.Length == 0 && _tasks.FirstOrDefault(t => t.Id == after) is { } before && before.Folder.Equals(folder, StringComparison.OrdinalIgnoreCase)) sameWork = after;
+            var shares = sameWork.Length == 0 && chat.Length == 0 && _tasks.FirstOrDefault(t => t.Id == after) is { } before && before.Folder.Equals(folder, StringComparison.OrdinalIgnoreCase) ? after : sameWork;
+            request = new(asked, chat, folder, message, after, shares, work == AgentTools.WorkRead);
+            if ((Refused(request) ?? CannotContinue(continues, chat, folder, out _) ?? CannotShare(sameWork, chat, folder)) is { } refused) return refused;
+            sameWork = shares;
         }
-        if (await ReconcileAsync(continues, chat, folder, message, token) is { } there) return there;
+        if (await ReconcileAsync(continues, request, token) is { } there) return there;
 
         var id = Guid.NewGuid().ToString("N")[..8];
         var clientId = Guid.NewGuid().ToString();
@@ -1185,13 +1198,13 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             IsDraft = isDraft, DraftNotes = notes, Delivery = isDraft ? Delivery.NotSent : Delivery.Sending
         };
         if (pc && (!IsCodex(task.App) || IsOwn(task.Folder))) return new("Desktop verification is only available in Codex project chats.", true);
-        (task.Pc, task.Read, task.Shares) = (pc, work == AgentTools.WorkRead, sameWork);
+        (task.Pc, task.Read, task.Shares, task.Awaited) = (pc, work == AgentTools.WorkRead, sameWork, after);
         task.Selection = selection;
         lock (_gate)
         {
             if (_closing) return new("Skyreach is closing.", true);
             // Another call may have sent something since the first look.
-            if ((Refused(chat, task.Folder, message) ?? CannotContinue(continues, chat, task.Folder, out task.Earlier)) is { } refused) return refused;
+            if ((Refused(request) ?? CannotContinue(continues, chat, task.Folder, out task.Earlier)) is { } refused) return refused;
             task.Overrides = Merge(task.Earlier?.Overrides ?? new(), overrides ?? new());
             if (chat.Length > 0 && after.Length == 0 && _tasks.Any(t => t.Chat == chat && t is { Pc: true, Ended: null, IsDraft: false, After: null, ResumeAt: null }))
                 return new("A desktop verification task owns this chat. Wait for it to finish before sending another task.", true);
@@ -1405,7 +1418,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         // The saved ID lets the next start pick it up.
         if (_closing) return;
         if (result.Message.Length > 0) task.Message = result.Message;
-        ((task.Result, task.Say), task.Problem) = (task.Followed ? (result.Answer, null) : TaskOutcome.Read(result.Answer), result.Error);
+        ((task.Result, task.Say, task.Attention), task.Problem) = (task.Followed ? (result.Answer, null, null) : TaskOutcome.Read(result.Answer), result.Error);
         // Codex names a new chat while it works.
         if (IsCodex(task.App) && task.Chat.Length > 0) try { Describe(task, await QueryAsync(task.App, "thread/read", new { threadId = task.Chat, includeTurns = false }, _shutdown.Token)); }
         catch (Exception error) when (error is CodexAppServerException or AgentError or OperationCanceledException or ObjectDisposedException) { }
@@ -1454,12 +1467,12 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             if (_closing) return false;
             // First, so that what continues one of these always finds it.
             var kept = _tasks.Where(IsKept).ToLookup(t => IsDone(Newest(t.Id)!));
-            var interrupted = kept[false].OrderByDescending(t => t.EndedAt).Take(KeptInterrupted).Concat(kept[true].OrderByDescending(t => t.EndedAt).Take(KeptDone)).ToList();
+            var interrupted = kept[false].OrderByDescending(t => t.EndedAt).Take(KeptInterrupted).Concat(kept[true].OrderByDescending(t => t.EndedAt).Where((t, i) => i < KeptDone || StaysOpen(t))).ToList();
             // They hardly ever change, and their texts can be long.
-            if (string.Join(' ', interrupted.Select(t => t.Id + (int)t.Delivery + IsDone(Newest(t.Id)!))) is var ids && ids != _savedInterrupted)
+            if (string.Join(' ', interrupted.Select(t => t.Id + (int)t.Delivery + IsDone(Newest(t.Id)!) + StaysOpen(t))) is var ids && ids != _savedInterrupted)
             {
                 SavedFile.Write(_interruptedPath, interrupted.Select(t => new Interrupted(t.Id, t.App, t.Chat, t.Created, t.EndedAt!.Value, t.Ended!, t.Problem ?? "", t.Summary, t.Title, t.Folder,
-                    IsDone(Newest(t.Id)!) ? "" : t.Message, IsDone(Newest(t.Id)!) ? "" : Written(t.Written ?? "", t.Result), Arrived(t)?.Id, t.Tokens, t.Scheduled, t.Delivery, Optional(t.ClientId), t.OldChat, t.MovedFrom, t.Overrides.IsDefault ? null : t.Overrides, t.Actual, t.Pc, t.Read, t.Place)).ToList());
+                    HasTexts(t) ? t.Message : "", HasTexts(t) ? Written(t.Written ?? "", t.Result) : "", Arrived(t)?.Id, t.Tokens, t.Scheduled, t.Delivery, Optional(t.ClientId), t.OldChat, t.MovedFrom, t.Overrides.IsDefault ? null : t.Overrides, t.Actual, t.Pc, t.Read, t.Place, StaysOpen(t) ? t.Attention : null)).ToList());
                 _savedInterrupted = ids;
             }
             SavedFile.Write(_path, _tasks.Where(t => !t.Reported && t.Here == null && (t.Chat.Length > 0 || !IsCodex(t.App) || t.After != null || t.ResumeAt != null || t.IsDraft || t.Ticket != null || t.Integrates.Length > 0)).Select(t =>
@@ -1467,7 +1480,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                     t.Added.Count == 0 ? null : t.Added.Where(a => a.Summary.Length > 0).Select(a => new SavedAddition(a.Summary, a.State)).ToList(), t.Run, Arrived(t)?.Id, t.Scheduled,
                     t.ResumeAt, t.ResumeCount, t.ImmediateLimitRetries, t.ResumeDelivered, t.IsPostResetRetry, t.ResumeAt != null ? t.Problem : null, t.ResumeAt != null ? t.Written : null, t.ResumeAt != null ? t.Tokens : null,
                     t.IsDraft, Optional(t.DraftNotes), t.OldChat, t.MovedFrom, Optional(t.Message.Length > 0 ? HashOf(t.Message) : t.Hash), Optional(t.Selection), t.Overrides.IsDefault ? null : t.Overrides, t.Actual, t.Pc,
-                    t.Read, Optional(t.Shares), t.Place, t.Ticket != null, Optional(t.Integrates))).ToList());
+                    t.Read, Optional(t.Shares), t.Place, t.Ticket != null, Optional(t.Integrates), Optional(t.Awaited))).ToList());
             return true;
         }
 
@@ -1477,6 +1490,8 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         {
             return task is { Ended: "failed" or "stopped" or "completed" or Unverified, EndedAt: not null, Reported: true, Followed: false, Here: null, Chat.Length: > 0 } && task.Delivery != Delivery.NotSent;
         }
+        static bool StaysOpen(AgentTask task) => task is { IsOpen: true, Dismissed: false };
+        bool HasTexts(AgentTask task) => !IsDone(Newest(task.Id)!) || StaysOpen(task);
         static bool IsDone(AgentTask newest) => newest is { Ended: "completed", Reported: true };
     }
 
@@ -1496,7 +1511,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                     resume_at = t.ResumeAt is { } at ? Time(new DateTimeOffset(at, TimeSpan.Zero)) : null, auto_resumes = t.ResumeCount > 0 ? t.ResumeCount : (int?)null,
                     added = t.Added.Count > 0 ? t.Added.Select(a => new { message = Short(FirstText(a.Text, a.Summary)), delivery = Name(a.State) }) : null,
                     step = Optional(StepOf(t)?.Text ?? ""), no_progress_minutes = StepOf(t)?.Stalled(DateTime.UtcNow) is { } quiet ? (int)quiet.TotalMinutes : (int?)null,
-                    note = t.Note.Length > 0 ? t.Note : null, problem = t.Problem, model = Optional(t.Run?.Label ?? ""), requested = t.Overrides.IsDefault ? null : t.Overrides, actual = t.Actual, model_note = Optional(t.ModelNote)
+                    note = t.Note.Length > 0 ? t.Note : null, problem = t.Problem, attention = t.IsOpen ? t.Attention : null, model = Optional(t.Run?.Label ?? ""), requested = t.Overrides.IsDefault ? null : t.Overrides, actual = t.Actual, model_note = Optional(t.ModelNote)
                 })
             });
         }
@@ -1571,7 +1586,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                 && (task.Scheduled is not { } scheduled || Schedules.FindRun(scheduled.Run) is { Schedule.Paused: false });
         }
         return task == null ? NextQuestion() : AgentReport.Create(task.Id, task.Ended!, task.Title, task.Folder, task.Message + added, task.Result, task.Problem, task.Followed, task.Label, next, Optional(task.ModelNote), AppName(task.App),
-            task is { Followed: false, Ended: "failed" or "stopped" or Unverified, Delivery: not Delivery.NotSent } ? task.Chat : "", About(task.Scheduled), Moved(task), simple ? task.Say : null, task.Chat, DisplayChoice(task), Apart(task));
+            task is { Followed: false, Ended: "failed" or "stopped" or Unverified, Delivery: not Delivery.NotSent } ? task.Chat : "", About(task.Scheduled), Moved(task), simple ? task.Say : null, task.Chat, DisplayChoice(task), Apart(task), task.IsOpen ? task.Attention : null);
     }
 
     public void Reported(string id)

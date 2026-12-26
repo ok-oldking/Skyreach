@@ -57,6 +57,27 @@ public partial class CompanionOverlayTests
     }));
 
     [Fact]
+    public Task WhatATaskLeftOpenIsNoGreenDoneAndOutlivesTheHour() => Run((_, vm, _) => InChinese(async () =>
+    {
+        await Task.CompletedTask;
+        vm.IsExpanded = true;
+        AgentTaskView[] tasks = [Task_("a", AgentTaskStage.Unresolved, ended: true) with { Attention = "测试通过，但推送被拒绝" }, Task_("b", AgentTaskStage.Unresolved, ended: true), Task_("c", AgentTaskStage.Completed, ended: true)];
+        vm.ShowTaskList(tasks, Now);
+        Assert.Equal("3 个已结束 · 2 个有待处理事项", vm.EndedSummary);
+        Assert.False(vm.TasksDone);
+        vm.ShowTaskList(tasks, Now.AddDays(2));
+        Assert.Equal(["a", "b"], vm.EndedTasks.Select(t => t.Id));
+        var item = vm.EndedTasks[0];
+        Assert.StartsWith("已结束，仍有待处理事项", item.State);
+        Assert.Equal("代理报告：测试通过，但推送被拒绝", item.Detail);
+        Assert.Equal("", vm.EndedTasks[1].Detail);
+        Assert.Equal((false, true, false, true), (item.IsDone, item.NeedsUser, item.HasFailed, item.CanDismiss));
+        // It is over, so it does not open the small view by itself.
+        Assert.False(vm.TaskNeedsUser);
+        vm.ShowTaskList([], Now);
+    }));
+
+    [Fact]
     public Task AFinishedTaskShowsHowLongItRan() => Run(async (host, vm, _) =>
     {
         AddTheme();

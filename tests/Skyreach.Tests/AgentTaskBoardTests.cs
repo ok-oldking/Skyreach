@@ -265,6 +265,67 @@ public sealed partial class AgentTasksTests
         Assert.Equal("Fix it", Assert.Single(tasks.Read(again.Id)!.Earlier).Request);
     }
 
+    // What is still open after a task
+
+    private const string Open = "Tests pass, but the push was denied.";
+
+    [Theory]
+    [InlineData("Tests pass.\nSKYREACH: attention | " + Open, Open)]
+    [InlineData("Tests pass.\nSKYREACH: attention |", "")]
+    public async Task WhatIsStillOpenStaysAlsoAfterARestartUntilTheUserTakesItAway(string answer, string open)
+    {
+        var codex = new Codex(_wow) { Answer = answer };
+        string id;
+        await using (var tasks = Tasks(codex))
+        {
+            id = Id(await Call(tasks, "send_task", new { chat = ChatId, message = "Publish it", when = "now", summary = Asked }));
+            codex.Status = "completed";
+            var report = await ReportAsync(tasks);
+            // The agent of the chat tells it, never Skyreach alone.
+            Assert.Null(report.Say);
+            var card = AgentReport.Task(report.Text)!;
+            Assert.Equal((open, true, false, false), (card.Attention, card.IsUnresolved, card.IsDone, card.HasFailed));
+            var ended = tasks.Snapshot().Single();
+            Assert.Equal((AgentTaskStage.Unresolved, open), (ended.Stage, ended.Attention));
+        }
+        // Once from before the report and once from after it.
+        await using (var tasks = Tasks(codex))
+        {
+            tasks.Start();
+            await UntilAsync(() => tasks.Snapshot() is [{ Stage: AgentTaskStage.Unresolved }]);
+            tasks.Reported((await ReportAsync(tasks)).Id);
+        }
+        await using (var tasks = Tasks(codex))
+        {
+            tasks.Start();
+            var shown = tasks.Snapshot().Single();
+            Assert.Equal((id, AgentTaskStage.Unresolved, open, Asked), (shown.Id, shown.Stage, shown.Attention, shown.Summary));
+            Assert.Equal(("Tests pass.", true), (tasks.Read(id)!.Text, tasks.Read(id)!.IsResult));
+            Assert.Null(tasks.NextReport());
+            tasks.Dismiss(id);
+            Assert.Empty(tasks.Snapshot());
+        }
+        Assert.DoesNotContain("Tests pass", File.ReadAllText(Path.Combine(_state, "interrupted-tasks.json")));
+        await using var last = Tasks(codex);
+        last.Start();
+        Assert.Empty(last.Snapshot());
+    }
+
+    [Fact]
+    public async Task ANextStepStillFollowsATaskThatLeftSomethingOpen()
+    {
+        var connections = new ConcurrentQueue<Codex>();
+        await using var tasks = Many(connections);
+        var first = Id(await Call(tasks, "send_task", new { project = _wow, message = "Fix it", when = "now", summary = Asked }));
+        await UntilAsync(() => connections.Any(c => c.Sent == "Fix it"));
+        await Call(tasks, "send_task", NextIn(_wow, first));
+        var codex = connections.Single(c => c.Sent == "Fix it");
+        codex.Answer = "Fixed.\nSKYREACH: attention | " + Open;
+        codex.Status = "completed";
+        await UntilAsync(() => connections.Any(c => c.Sent == "Review the fix in git"));
+        Assert.Equal(AgentTaskStage.Unresolved, tasks.Snapshot().Single(t => t.Id == first).Stage);
+    }
+
     // Tasks that wait for another one
 
     private static object NextIn(string project, string after) => new { project, message = "Review the fix in git", when = "now", summary = "审查修复", after };

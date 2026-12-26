@@ -391,7 +391,7 @@ public sealed class ClaudeTasksTests : IDisposable
         tasks.Choose("claude", new("claude-opus-5-6", "low"));
         await Call(tasks, "send_task", new { project = _folder, app = "claude", message = "First", model = "tier:economy", effort = "high" });
         await Until(() => _runs.Count == 1);
-        await Call(tasks, "send_task", new { project = _folder, app = "claude", message = "Next" });
+        await Call(tasks, "send_task", new { project = _folder, app = "claude", message = "Next", work = "read" });
         await Until(() => _runs.Count == 2);
         var first = string.Join(' ', _runs[0].Info.ArgumentList);
         var next = string.Join(' ', _runs[1].Info.ArgumentList);
@@ -409,7 +409,7 @@ public sealed class ClaudeTasksTests : IDisposable
         {
             tasks.Choose("claude", choice);
             var before = _runs.Count;
-            await Call(tasks, "send_task", new { project = _folder, message = "Go " + before });
+            await Call(tasks, "send_task", new { project = _folder, message = "Go " + before, work = "read" });
             await Until(() => _runs.Count > before);
             var arguments = _runs[before].Info.ArgumentList;
             return arguments[arguments.IndexOf("--model") + 1];

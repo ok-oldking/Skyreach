@@ -4,7 +4,7 @@ namespace Skyreach.Core.Chat;
 
 /// <summary>
 /// Several tasks in one Git repository at once, from any mix of agents and accounts. The first one that changes files works in the project's folder. Each independent one
-/// beside it gets a worktree and a branch of its own. What goes on with a task stays where that one worked and waits for its turn there. Only <see cref="AgentTools.Integrate"/> brings
+/// beside it gets a worktree and a branch of its own. Without Git, those that change files take turns, also when one works in a folder above or below the other. What goes on with a task stays where that one worked and waits for its turn there. Only <see cref="AgentTools.Integrate"/> brings
 /// the changes of a worktree into the project.
 /// </summary>
 public sealed partial class AgentTasks
@@ -16,13 +16,21 @@ public sealed partial class AgentTasks
 
     private static string FolderOf(AgentTask task) => task.Place?.Folder ?? task.Folder;
 
+    /// <summary>What a task holds in the queue while it works in this place. Nobody else works in a worktree that Skyreach made, so no folder above it matters.</summary>
+    private static List<WorkQueue<AgentTask>.Claim> ClaimsOf(AgentTask task, WorkPlace? place)
+    {
+        var claims = new List<WorkQueue<AgentTask>.Claim>();
+        if (task.Pc) claims.Add(new(DesktopKey));
+        if (place != null) claims.Add(new(place.Top, task.Read, place.IsOwn ? "" : RepoWorktrees.RealPath(place.Top), place.Plain));
+        return claims;
+    }
+
     /// <summary>
     /// Finds out where a task works, once, and waits until it may start there and on the desktop. The ticket holds both until it is disposed.
     /// </summary>
     private async Task<IDisposable?> TakeTurnAsync(AgentTask task, CancellationToken token)
     {
-        var claims = new List<WorkQueue<AgentTask>.Claim>();
-        if (task.Pc) claims.Add(new(DesktopKey));
+        var claims = ClaimsOf(task, null);
         if (task.Followed || IsOwn(task.Folder) || !Directory.Exists(task.Folder)) return claims.Count == 0 ? null : await WaitAsync(task, _queue.Enter(task, claims), token);
 
         var place = task.Place;
@@ -41,7 +49,12 @@ public sealed partial class AgentTasks
         if (task.Read && place == null) return claims.Count == 0 ? null : await WaitAsync(task, _queue.Enter(task, claims), token);
 
         var repo = place != null ? null : await RepoWorktrees.FindAsync(task.Folder, token);
-        if (place == null && repo == null) return claims.Count == 0 ? null : await WaitAsync(task, _queue.Enter(task, claims), token);
+        if (place == null && repo == null)
+        {
+            // Nothing can bring two versions of a file together here.
+            var folder = RepoWorktrees.RealPath(task.Folder);
+            place = new(folder, folder, task.Folder, Plain: true);
+        }
 
         WorkQueue<AgentTask>.Ticket ticket;
         var gate = _worktrees.Gate(place?.Repo ?? repo!.Common);
@@ -56,16 +69,15 @@ public sealed partial class AgentTasks
                     Log.Warning($"Task {task.Id} gets no worktree and waits for the project's folder instead. {error.Message}");
                 }
             task.Place = place ??= new(repo!.Common, repo.Top, task.Folder);
-            claims.Add(new(place.Top, task.Read));
             // Inside the gate, so that the next task sees it.
-            ticket = _queue.Enter(task, claims);
+            ticket = _queue.Enter(task, ClaimsOf(task, place));
         }
         finally { gate.Release(); }
         Log.Info($"Task {task.Id} app={task.App} worktree={place.IsOwn} read={task.Read} waits={!ticket.Granted}");
         await WaitAsync(task, ticket, token);
         try
         {
-            if (!place.IsOwn && !task.Read && (place.Base == null || task.ResumeCount == 0)) await RememberStartAsync(task, place, token);
+            if (place is { IsOwn: false, Plain: false } && !task.Read && (place.Base == null || task.ResumeCount == 0)) await RememberStartAsync(task, place, token);
             Save();
             return ticket;
         }
@@ -219,7 +231,7 @@ public sealed partial class AgentTasks
     {
         RelayResult Failed(string problem) => new(true, problem, "");
         // One at a time for each project, because each needs the project's own checkout.
-        using var ticket = _queue.Enter(task, new(work.Top), new(work.ProjectTop));
+        using var ticket = _queue.Enter(task, new(work.Top), new(work.ProjectTop, Path: RepoWorktrees.RealPath(work.ProjectTop)));
         lock (_gate) task.Ticket = ticket;
         Changed?.Invoke();
         await ticket.WaitAsync(token);

@@ -99,7 +99,7 @@ public sealed partial class TaskItem(string id) : ObservableObject
 /// <summary>The work that other chats do for the user. It stays visible until it is done, whatever the open chat shows.</summary>
 public sealed partial class OverlayViewModel
 {
-    /// <summary>What went well needs no attention for long. What failed stays until the user takes it away.</summary>
+    /// <summary>What went well needs no attention for long. What failed or left something open stays until the user takes it away.</summary>
     private static readonly TimeSpan DoneLifetime = TimeSpan.FromHours(1);
     private const int TaskRefreshSeconds = 15;
 
@@ -171,7 +171,7 @@ public sealed partial class OverlayViewModel
 
     internal void ShowTaskList(IReadOnlyList<AgentTaskView> tasks, DateTime now)
     {
-        var shown = tasks.Where(t => t.Ended is not { } ended || now - ended < DoneLifetime || t.Id == OpenTask?.Id || t.Stage is AgentTaskStage.Failed or AgentTaskStage.Unconfirmed or AgentTaskStage.Unverified).ToList();
+        var shown = tasks.Where(t => t.Ended is not { } ended || now - ended < DoneLifetime || t.Id == OpenTask?.Id || t.Stage is AgentTaskStage.Failed or AgentTaskStage.Unconfirmed or AgentTaskStage.Unverified or AgentTaskStage.Unresolved).ToList();
         for (var i = 0; i < shown.Count; i++)
         {
             var at = i;
@@ -205,7 +205,8 @@ public sealed partial class OverlayViewModel
         TaskSummary = T("Tasks") + " · " + string.Join(" · ", parts);
         var failed = Count(t => t.Stage == AgentTaskStage.Failed || t is { Stage: AgentTaskStage.Unconfirmed, Ended: not null });
         var unverified = Count(t => t.Stage == AgentTaskStage.Unverified);
-        EndedSummary = T("{0} finished", EndedTasks.Count) + (failed > 0 ? " · " + T("{0} failed", failed) : "") + (unverified > 0 ? " · " + T("{0} not confirmed", unverified) : "");
+        var unresolved = Count(t => t.Stage == AgentTaskStage.Unresolved);
+        EndedSummary = T("{0} finished", EndedTasks.Count) + (failed > 0 ? " · " + T("{0} failed", failed) : "") + (unverified > 0 ? " · " + T("{0} not confirmed", unverified) : "") + (unresolved > 0 ? " · " + T("{0} with something open", unresolved) : "");
         TaskNeedsUser = needs > 0;
         HasPendingDispatch = pending > 0;
         TaskFailed = failed > 0;
@@ -259,6 +260,7 @@ public sealed partial class OverlayViewModel
             AgentTaskStage.Unconfirmed => T("Delivery not certain"),
             AgentTaskStage.Completed => T("Done"),
             AgentTaskStage.Unverified => T("Not confirmed"),
+            AgentTaskStage.Unresolved => T("Ended, something is open"),
             AgentTaskStage.Stopped => T("Stopped"),
             AgentTaskStage.NoLongerFollowed => T("No longer followed"),
             _ => task.CanRetry ? T("Not delivered") : T("Failed")
@@ -300,6 +302,7 @@ public sealed partial class OverlayViewModel
                 task.AppName, When(new DateTimeOffset(resetAt, TimeSpan.Zero), now)));
         if (task.Ended == null && task.Note.Length > 0) details.Add(UserErrors.Explain(task.Note, task.AppName));
         if (task.Stage is AgentTaskStage.Failed or AgentTaskStage.Unconfirmed or AgentTaskStage.Unverified && task.Problem.Length > 0) details.Add(UserErrors.Explain(task.Problem, task.AppName));
+        if (task.Attention.Length > 0) details.Add(T("The agent reports: {0}", task.Attention));
         // Once the work is over, the report tells what became of a change.
         if (task.Ended == null)
             foreach (var change in task.Changes)
@@ -312,7 +315,7 @@ public sealed partial class OverlayViewModel
                     _ => T("Correction waits to be read: {0}", change.Text)
                 });
         item.Detail = string.Join("\n", details);
-        item.NeedsUser = task.Stage is AgentTaskStage.NeedsUser or AgentTaskStage.Missed or AgentTaskStage.Draft or AgentTaskStage.Quiet or AgentTaskStage.Unconfirmed or AgentTaskStage.Unverified || task.Ended == null && task.Changes.Any(c => c.State == Delivery.NotSent);
+        item.NeedsUser = task.Stage is AgentTaskStage.NeedsUser or AgentTaskStage.Missed or AgentTaskStage.Draft or AgentTaskStage.Quiet or AgentTaskStage.Unconfirmed or AgentTaskStage.Unverified or AgentTaskStage.Unresolved || task.Ended == null && task.Changes.Any(c => c.State == Delivery.NotSent);
         item.HasFailed = task.Stage == AgentTaskStage.Failed;
         item.IsDone = task.Stage == AgentTaskStage.Completed;
         item.IsEnded = task.Ended != null;

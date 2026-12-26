@@ -74,6 +74,13 @@ public static class ChineseCatalog
         ["It ended without a final answer, so it is not known whether the work is finished."] = "任务已结束，但没有给出最终答复，因此无法确定工作是否完成。",
         ["Not confirmed"] = "未确认完成",
         ["{0} not confirmed"] = "{0} 个未确认",
+        ["Ended, something is open"] = "已结束，仍有待处理事项",
+        ["{0} with something open"] = "{0} 个有待处理事项",
+        ["The agent reports: {0}"] = "代理报告：{0}",
+        ["Task ended with something open"] = "任务已结束，仍有待处理事项",
+        ["Scheduled task ended with something open"] = "定时任务已结束，仍有待处理事项",
+        ["Task ended with something open: {0}"] = "任务已结束，仍有待处理事项：{0}",
+        ["Scheduled task ended with something open: {0}"] = "定时任务已结束，仍有待处理事项：{0}",
         ["Task failed"] = "任务失败",
         ["Back"] = "返回",
 

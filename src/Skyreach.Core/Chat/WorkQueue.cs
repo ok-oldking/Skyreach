@@ -8,7 +8,9 @@ namespace Skyreach.Core.Chat;
 internal sealed class WorkQueue<T>(Func<T, T, bool> together) where T : class
 {
     /// <param name="Shared">It only reads, so others that only read can use it too.</param>
-    internal sealed record Claim(string Key, bool Shared = false);
+    /// <param name="Path">The real path of a checkout or folder, or "" for what no other folder can overlap.</param>
+    /// <param name="Tree">Everything in the folder, whatever is below it, so it also conflicts with what lies above or below.</param>
+    internal sealed record Claim(string Key, bool Shared = false, string Path = "", bool Tree = false);
 
     private readonly Lock _gate = new();
     private readonly List<Ticket> _tickets = [];
@@ -57,5 +59,6 @@ internal sealed class WorkQueue<T>(Func<T, T, bool> together) where T : class
     private Ticket? Before(Ticket ticket) => _tickets.TakeWhile(t => t != ticket).FirstOrDefault(t => Conflict(t, ticket));
 
     private bool Conflict(Ticket a, Ticket b) => !together(a.Owner, b.Owner)
-        && a.Claims.Any(x => b.Claims.Any(y => !(x.Shared && y.Shared) && x.Key.Equals(y.Key, StringComparison.OrdinalIgnoreCase)));
+        && a.Claims.Any(x => b.Claims.Any(y => !(x.Shared && y.Shared) && (x.Key.Equals(y.Key, StringComparison.OrdinalIgnoreCase)
+            || (x.Tree || y.Tree) && x.Path.Length > 0 && y.Path.Length > 0 && (RepoWorktrees.IsUnder(x.Path, y.Path) || RepoWorktrees.IsUnder(y.Path, x.Path)))));
 }
