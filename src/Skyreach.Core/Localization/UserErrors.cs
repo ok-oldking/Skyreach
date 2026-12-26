@@ -51,7 +51,7 @@ public static partial class UserErrors
     [GeneratedRegex("Codex app server", RegexOptions.IgnoreCase)] private static partial Regex NoServer();
     [GeneratedRegex("^Speech recognition failed")] private static partial Regex Recognition();
     [GeneratedRegex("^The speech model .* has not been downloaded")] private static partial Regex NoSpeechModel();
-    [GeneratedRegex("^(audio\\.cpp|GSV-TTS-Lite( could not read this)?:|Kokoro:|Could not load Kokoro)")] private static partial Regex Voice();
+    [GeneratedRegex("^(audio\\.cpp|GPT-SoVITS( could not read this)?:|Kokoro:|Could not load Kokoro)")] private static partial Regex Voice();
     [GeneratedRegex("^(The Codex voice session|Codex did not open a voice chat|Codex answered the reply|The call |The voice service)")] private static partial Regex CodexVoice();
     [GeneratedRegex("^(Could not download |The download )|failed its SHA-256 check")] private static partial Regex Download();
     [GeneratedRegex("^Could not start the microphone:", RegexOptions.IgnoreCase)] private static partial Regex Microphone();

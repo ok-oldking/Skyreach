@@ -17,10 +17,15 @@ public partial class ReadingOptions : UserControl
     {
         InitializeComponent();
         BrowseReference.Click += async (_, _) => { if (await ChooseSampleAsync() is { } path) Model!.ReferenceAudio = path; };
-        BrowseGsvReference.Click += async (_, _) => { if (await ChooseSampleAsync() is { } path) Model!.ReferenceAudio = path; };
+        BrowseGptSovitsReference.Click += async (_, _) => { if (await ChooseSampleAsync() is { } path) Model!.ReferenceAudio = path; };
 
-        BrowseGsvGpt.Click += async (_, _) => { if (await ChooseAsync(T("Choose the GPT weights"), T("GPT weights"), "*.ckpt") is { } path) Model!.GsvGptWeights = path; };
-        BrowseGsvSovits.Click += async (_, _) => { if (await ChooseAsync(T("Choose the SoVITS weights"), T("SoVITS weights"), "*.pth") is { } path) Model!.GsvSovitsWeights = path; };
+        BrowseGptSovitsFolder.Click += async (_, _) =>
+        {
+            var folders = await TopLevel.GetTopLevel(this)!.StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = T("Choose the folder of GPT-SoVITS") });
+            if (folders.Count > 0 && folders[0].TryGetLocalPath() is { } path) Model!.GptSovitsFolder = path;
+        };
+        BrowseGptWeights.Click += async (_, _) => { if (await ChooseAsync(T("Choose the GPT weights"), T("GPT weights"), "*.ckpt") is { } path) Model!.GptWeights = path; };
+        BrowseSovitsWeights.Click += async (_, _) => { if (await ChooseAsync(T("Choose the SoVITS weights"), T("SoVITS weights"), "*.pth") is { } path) Model!.SovitsWeights = path; };
 
         Task<string?> ChooseSampleAsync() => ChooseAsync(T("Choose a voice sample"), T("Audio"), "*.wav", "*.mp3", "*.flac", "*.ogg");
 

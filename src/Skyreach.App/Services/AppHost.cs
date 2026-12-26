@@ -25,7 +25,6 @@ public sealed class AppHost : IAsyncDisposable
         _provider = provider;
         Workspace = provider.CreateWorkspace(store);
         Guide = new UserGuide(store);
-        GsvDownload = new((progress, cancel) => GsvInstaller.InstallAsync(GsvSources, progress, cancel));
         SpeechModelFiles = new SpeechModelService(this);
         Updates = new AppUpdates(() => Settings.MirrorCdk);
         Guide.Changed += deliver =>
@@ -85,9 +84,6 @@ public sealed class AppHost : IAsyncDisposable
     public SpeechModelDownload AudioCppDownload { get; } = new();
     public SpeechModelDownload AudioCppVoiceDownload { get; } = new();
     public SpeechModelDownload AudioCppAlignerDownload { get; } = new();
-    public SpeechModelDownload GsvDownload { get; }
-    /// <summary>The sources for the parts of GSV-TTS-Lite: the chosen ones, or those for the language.</summary>
-    public GsvSources GsvSources => GsvSources.From(Settings, Localizer.Instance.Language);
     public SpeechModelService SpeechModelFiles { get; }
     public AppUpdates Updates { get; }
 
@@ -300,7 +296,7 @@ public sealed class AppHost : IAsyncDisposable
         "windows" => WindowsVoice != null,
         "sherpa" => SpeechModels.IsInstalled(KokoroSpeech.Model),
         "remote" => RemoteStatus(Settings).Ok,
-        "gsv" => GsvStatus(Settings).Ok,
+        "gsv" => GptSovitsStatus(Settings).Ok,
         "audiocpp" => CreateAudioSettings(Settings) is { Build: not null, Voice: { } voice } && SpeechModels.IsInstalled(voice.Download),
         _ => false,
     };
@@ -314,12 +310,12 @@ public sealed class AppHost : IAsyncDisposable
             "sherpa" => previous as KokoroSpeech ?? new KokoroSpeech(),
             "audiocpp" => previous as AudioCppSpeechServer ?? new AudioCppSpeechServer { ServerStarted = Platform.Desktop.EndWithApp },
             "remote" => previous as RemoteSpeech ?? new RemoteSpeech(),
-            "gsv" => previous as GsvSpeechServer ?? new GsvSpeechServer { ServerStarted = Platform.Desktop.EndWithApp },
+            "gsv" => previous as GptSovitsSpeechServer ?? new GptSovitsSpeechServer { ServerStarted = Platform.Desktop.EndWithApp },
             _ => null,
         };
         if (_reader is RemoteSpeech remote) remote.Configure(RemoteSpeechSettings.Of(Settings));
         if (_reader is KokoroSpeech kokoro) kokoro.Speaker = Settings.KokoroSpeaker;
-        if (_reader is GsvSpeechServer gsv) gsv.Configure(GsvSettings.Of(Settings));
+        if (_reader is GptSovitsSpeechServer sovits) sovits.Configure(GptSovitsSettings.Of(Settings));
         if (_reader is AudioCppSpeechServer server) server.Configure(CreateAudioSettings(Settings));
         Voice.SetSynthesizer(_reader, PlayingBackend == "codex" ? Platform.CodexReader : null);
         // Releasing a GPU server or an in-flight native model can take a few seconds.
@@ -329,10 +325,10 @@ public sealed class AppHost : IAsyncDisposable
     public static AudioCppSettings CreateAudioSettings(AppSettings settings) => new(AudioCppCatalog.Installed, AudioCppCatalog.Voice(settings.AudiocppModel),
         settings.AudiocppGpu, settings.AudiocppSpeaker, settings.VoiceSamplePath, settings.VoiceSampleText.Trim(), settings.AudiocppSeed, AudioCppCatalog.Installed is { Backend: not "cpu" } && SpeechModels.IsInstalled(AudioCppCatalog.Aligner));
 
-    public static (bool Ok, string Message) GsvStatus(AppSettings settings)
+    public static (bool Ok, string Message) GptSovitsStatus(AppSettings settings)
     {
-        using var server = new GsvSpeechServer();
-        server.Configure(GsvSettings.Of(settings));
+        using var server = new GptSovitsSpeechServer();
+        server.Configure(GptSovitsSettings.Of(settings));
         return server.Status();
     }
 
@@ -347,14 +343,6 @@ public sealed class AppHost : IAsyncDisposable
     public async Task StopAudioCppAsync()
     {
         if (_reader is not AudioCppSpeechServer server) return;
-        Voice.SetSynthesizer(null);
-        await server.StopAsync();
-    }
-
-    /// <summary>The same for the server of GSV-TTS-Lite.</summary>
-    public async Task StopGsvAsync()
-    {
-        if (_reader is not GsvSpeechServer server) return;
         Voice.SetSynthesizer(null);
         await server.StopAsync();
     }
@@ -401,7 +389,6 @@ public sealed class AppHost : IAsyncDisposable
         AudioCppDownload.Cancel();
         AudioCppVoiceDownload.Cancel();
         AudioCppAlignerDownload.Cancel();
-        GsvDownload.Cancel();
         (_reader as IDisposable)?.Dispose();
         DetectorDownload.Cancel();
         FreeMic.Dispose();

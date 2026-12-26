@@ -117,10 +117,11 @@ public static class AppTools
         audio.cpp reads aloud with a voice model on this PC. Skyreach downloads both itself: list_settings reading shows under audiocpp which version
         fits the graphics card and what is still missing. Get the version it recommends and one voice model with download_speech_model, both with switch_to_it.
         They can load at the same time. Then the settings that start with audiocpp_ choose the voice.
-        voice_sample_path and voice_sample_text are one recording and its text for every engine that copies a voice, audio.cpp and GSV-TTS-Lite. Change both together. Never install audio.cpp in another way.
-        GSV-TTS-Lite, playing_backend gsv, copies a voice with GPT-SoVITS v2ProPlus on an NVIDIA card. Skyreach installs it too, with download_speech_model.
-        It needs voice_sample_path and voice_sample_text before it can read, so set these first. The two files of a trained voice are
-        gsv_gpt_path and gsv_sovits_path. Change both together, or set both to "" for the model that comes with it. Never install it, Python or PyTorch in another way.
+        voice_sample_path and voice_sample_text are one recording and its text for every engine that copies a voice, audio.cpp and GPT-SoVITS. Change both together. Never install audio.cpp in another way.
+        GPT-SoVITS, playing_backend gsv, copies a voice with a GPT-SoVITS that the user already has: the package for Windows with a Python of its own in runtime.
+        Skyreach does not install it. Set gsv_folder to its folder, the one with go-webui.bat, and voice_sample_path and voice_sample_text, then playing_backend. The two files of a
+        trained voice are gsv_gpt_path and gsv_sovits_path. Change both together, or set both to "" for the model that comes with it. When the user asks you to install
+        GPT-SoVITS itself, that is a task like any other and no setting. Never do it on your own.
         The Mirror酱 CDK is a secret. Never ask for it, look for it or repeat it. The user enters it in the settings window. The same goes for the API key of
         the voice server, playing_backend remote. The user also enters its address there.
         """;

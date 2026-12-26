@@ -151,7 +151,7 @@ public sealed class AppSettings
     public string VoiceSamplePath { get => _voiceSamplePath ?? ""; set => _voiceSamplePath = value; }
     /// <summary>What is said in it, word for word.</summary>
     public string VoiceSampleText { get => _voiceSampleText ?? ""; set => _voiceSampleText = value; }
-    // Null until Normalize, when the file has only the samples that audio.cpp and GSV-TTS-Lite each had before.
+    // Null until Normalize, when the file has only the samples that audio.cpp and GPT-SoVITS each had before.
     private string? _voiceSamplePath, _voiceSampleText;
 
     /// <summary>A key of <see cref="Voice.AudioCppCatalog.Voices"/>, or "" until one was chosen.</summary>
@@ -165,18 +165,16 @@ public sealed class AppSettings
     public string AudiocppPromptText { get; set; } = "";
     public long AudiocppSeed { get; set; } = -1;
 
-    /// <summary>The same for GSV-TTS-Lite.</summary>
+    /// <summary>The same for GPT-SoVITS.</summary>
     public string GsvRefAudioPath { get; set; } = "";
     public string GsvPromptText { get; set; } = "";
-    /// <summary>The two files of a trained voice. "" for both is the model that comes with GSV-TTS-Lite.</summary>
+    /// <summary>Where the user has GPT-SoVITS. "" until it was chosen, also for settings from when Skyreach installed another engine itself.</summary>
+    public string GsvFolder { get; set; } = "";
+    /// <summary>The two files of a trained voice. "" for both is the model that comes with GPT-SoVITS.</summary>
     public string GsvGptPath { get; set; } = "";
     public string GsvSovitsPath { get; set; } = "";
-    /// <summary>The graphics card by name. "" is the best one.</summary>
+    /// <summary>The graphics card by name, or "cpu". "" is the best one that works.</summary>
     public string GsvGpu { get; set; } = "";
-    /// <summary>Keys of <see cref="Voice.GsvCatalog.SourcesOf"/>; empty picks by language.</summary>
-    public string GsvPythonSource { get; set; } = "";
-    public string GsvPackageSource { get; set; } = "";
-    public string GsvTorchSource { get; set; } = "";
 
     /// <summary>A server with the speech API of OpenAI.</summary>
     public string RemoteTtsUrl { get; set; } = "";
@@ -216,9 +214,7 @@ public sealed class AppSettings
         MirrorCdk = (MirrorCdk ?? "").Trim();
         if (Voice.AudioCppCatalog.Voice(AudiocppModel ?? "") == null) AudiocppModel = "";
         (GsvRefAudioPath, GsvPromptText, GsvGpu) = (GsvRefAudioPath ?? "", GsvPromptText ?? "", GsvGpu ?? "");
-        (GsvGptPath, GsvSovitsPath) = (GsvGptPath ?? "", GsvSovitsPath ?? "");
-        string Source(Voice.GsvPart part, string? key) => Voice.GsvCatalog.SourcesOf(part).Any(s => s.Key == key) ? key! : "";
-        (GsvPythonSource, GsvPackageSource, GsvTorchSource) = (Source(Voice.GsvPart.Python, GsvPythonSource), Source(Voice.GsvPart.Packages, GsvPackageSource), Source(Voice.GsvPart.PyTorch, GsvTorchSource));
+        (GsvFolder, GsvGptPath, GsvSovitsPath) = ((GsvFolder ?? "").Trim(), GsvGptPath ?? "", GsvSovitsPath ?? "");
         AudiocppSpeaker ??= "";
         AudiocppGpu ??= "";
         AudiocppRefAudioPath ??= "";

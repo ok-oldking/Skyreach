@@ -67,7 +67,7 @@ internal sealed record AppSetting(string Key, string Group, string Description)
 internal sealed class AppSettingsCatalog
 {
     public const string StartWithWindows = "start_with_windows", CodexVoice = "codex_voice", ChatAgent = "chat_agent",
-        SttModel = "stt_model", SttBackend = "stt_backend", PlayingBackend = "playing_backend", AudioCppModel = "audiocpp_model", GsvGpt = "gsv_gpt_path", GsvSovits = "gsv_sovits_path", FreeMic = "free_mic", HotkeyTalk = "hotkey_talk", HotkeyFreeMic = "hotkey_free_mic";
+        SttModel = "stt_model", SttBackend = "stt_backend", PlayingBackend = "playing_backend", AudioCppModel = "audiocpp_model", GsvFolder = "gsv_folder", GsvGpt = "gsv_gpt_path", GsvSovits = "gsv_sovits_path", FreeMic = "free_mic", HotkeyTalk = "hotkey_talk", HotkeyFreeMic = "hotkey_free_mic";
 
     /// <summary>The properties that the chat does not get as settings, and why.</summary>
     public static readonly IReadOnlyDictionary<string, string> NotOffered = new Dictionary<string, string>
@@ -209,7 +209,7 @@ internal sealed class AppSettingsCatalog
 
             // Reading
             Text(PlayingBackend, AppTools.Reading, "Who reads replies aloud.", nameof(AppSettings.PlayingBackend), s => s.EffectivePlayingBackend(host.Platform.SystemVoices.Count > 0), (s, v) => s.PlayingBackend = v,
-                () => [new("codex", "Codex Read Aloud, only with Codex as the agent"), new("windows", "a Windows voice"), new("sherpa", "Kokoro on this PC"), new("audiocpp", "audio.cpp with audiocpp_model on this PC"), new("gsv", "GSV-TTS-Lite on this PC, which copies the voice of voice_sample_path"), new("remote", "the voice server that the user entered in the settings window"), new("none", "nobody")])
+                () => [new("codex", "Codex Read Aloud, only with Codex as the agent"), new("windows", "a Windows voice"), new("sherpa", "Kokoro on this PC"), new("audiocpp", "audio.cpp with audiocpp_model on this PC"), new("gsv", "GPT-SoVITS in gsv_folder on this PC, which copies the voice of voice_sample_path"), new("remote", "the voice server that the user entered in the settings window"), new("none", "nobody")])
                 with { Timing = Timing.AfterReply, Apply = Reader },
             new("windows_voice", AppTools.Reading, "The voice for playing_backend windows.")
             {
@@ -231,7 +231,7 @@ internal sealed class AppSettingsCatalog
                     : "This audiocpp_model has no voices of its own. It copies voice_sample_path.",
                 Timing = Timing.AfterReply, Apply = Reader
             },
-            new("voice_sample_path", AppTools.Reading, "The full path of a recording of 3 to 10 seconds (wav, mp3, flac or ogg), whose voice is copied. GSV-TTS-Lite and an audiocpp_model without its own voices share it. \"\" means none; then GSV-TTS-Lite cannot read, and with audio.cpp each sentence can sound like somebody else.")
+            new("voice_sample_path", AppTools.Reading, "The full path of a recording of 3 to 10 seconds (wav, mp3, flac or ogg), whose voice is copied. GPT-SoVITS and an audiocpp_model without its own voices share it. \"\" means none; then GPT-SoVITS cannot read, and with audio.cpp each sentence can sound like somebody else.")
             {
                 Properties = [nameof(AppSettings.VoiceSamplePath)], Read = d => d.Values.VoiceSamplePath, Timing = Timing.AfterReply, Apply = Reader,
                 Write = (d, v) =>
@@ -242,7 +242,7 @@ internal sealed class AppSettingsCatalog
                     return null;
                 }
             },
-            new("voice_sample_text", AppTools.Reading, "What is said in voice_sample_path, word for word. GSV-TTS-Lite needs it, and it makes the copy of audio.cpp better.")
+            new("voice_sample_text", AppTools.Reading, "What is said in voice_sample_path, word for word. GPT-SoVITS needs it, and it makes the copy of audio.cpp better.")
             {
                 Properties = [nameof(AppSettings.VoiceSampleText)], Read = d => d.Values.VoiceSampleText, Write = (d, v) => { d.Values.VoiceSampleText = v.Trim(); return null; },
                 Timing = Timing.AfterReply, Apply = Reader
@@ -251,14 +251,23 @@ internal sealed class AppSettingsCatalog
                 () => (host.SpeechModelFiles.Fit?.Cards ?? []).Select(name => new SettingChoice(name)).Prepend(new("", "the best one"))) with { Timing = Timing.AfterReply, Apply = Reader },
             Number("audiocpp_seed", AppTools.Reading, "The same number makes audio.cpp read the same text in the same way. -1 is a new one each time.", nameof(AppSettings.AudiocppSeed), -1, int.MaxValue,
                 s => (int)s.AudiocppSeed, (s, v) => s.AudiocppSeed = v) with { Timing = Timing.AfterReply, Apply = Reader },
-            Free(GsvGpt, "The full path of the GPT weights (.ckpt) of a trained GPT-SoVITS voice, v2, v2Pro or v2ProPlus. Change it together with gsv_sovits_path. \"\" for both is the model that comes with GSV-TTS-Lite.",
+            new(GsvFolder, AppTools.Reading, "The full path of the folder of a GPT-SoVITS that is already on this PC, the one with go-webui.bat and runtime\\python.exe. Skyreach runs the Python in it. \"\" is none.")
+            {
+                Properties = [nameof(AppSettings.GsvFolder)], ConfirmRule = "to choose a folder", Read = d => d.Values.GsvFolder, Timing = Timing.AfterReply, Apply = Reader,
+                Write = (d, v) =>
+                {
+                    v = v.Trim();
+                    if (v.Length > 0 && GptSovitsSettings.FolderProblem(v) is { } problem) return problem;
+                    d.Values.GsvFolder = v;
+                    return null;
+                },
+                Confirm = (before, after) => after.Values.GsvFolder.Length == 0 || before.Values.GsvFolder == after.Values.GsvFolder ? null : $"Skyreach runs the GPT-SoVITS in {after.Values.GsvFolder}, with the Python there, to read replies aloud."
+            },
+            Free(GsvGpt, "The full path of the GPT weights (.ckpt) of a trained GPT-SoVITS voice. Change it together with gsv_sovits_path. \"\" for both is the model that comes with GPT-SoVITS.",
                 nameof(AppSettings.GsvGptPath), s => s.GsvGptPath, (s, v) => s.GsvGptPath = v),
             Free(GsvSovits, "The full path of the SoVITS weights (.pth) of the same voice.", nameof(AppSettings.GsvSovitsPath), s => s.GsvSovitsPath, (s, v) => s.GsvSovitsPath = v),
-            Text("gsv_gpu", AppTools.Reading, "The graphics card for GSV-TTS-Lite.", nameof(AppSettings.GsvGpu), s => s.GsvGpu, (s, v) => s.GsvGpu = v,
-                () => host.SpeechModelFiles.GsvCards.Select(name => new SettingChoice(name)).Prepend(new("", "the best one"))) with { Timing = Timing.AfterReply, Apply = Reader },
-            Source("gsv_python_source", GsvPart.Python, "Python", nameof(AppSettings.GsvPythonSource), s => s.GsvPythonSource, (s, v) => s.GsvPythonSource = v),
-            Source("gsv_package_source", GsvPart.Packages, "the Python packages", nameof(AppSettings.GsvPackageSource), s => s.GsvPackageSource, (s, v) => s.GsvPackageSource = v),
-            Source("gsv_torch_source", GsvPart.PyTorch, "PyTorch with CUDA", nameof(AppSettings.GsvTorchSource), s => s.GsvTorchSource, (s, v) => s.GsvTorchSource = v),
+            Text("gsv_gpu", AppTools.Reading, "What GPT-SoVITS runs on.", nameof(AppSettings.GsvGpu), s => s.GsvGpu, (s, v) => s.GsvGpu = v,
+                () => host.SpeechModelFiles.NvidiaNames.Select(name => new SettingChoice(name)).Prepend(new("", "the best graphics card that works")).Append(new(GptSovitsSettings.Processor, "the processor"))) with { Timing = Timing.AfterReply, Apply = Reader },
             Free("remote_tts_model", "The model of the voice server, for playing_backend remote.", nameof(AppSettings.RemoteTtsModel), s => s.RemoteTtsModel, (s, v) => s.RemoteTtsModel = v),
             Free("remote_tts_voice", "The voice, by the name that the voice server uses. \"\" leaves it to the server.", nameof(AppSettings.RemoteTtsVoice), s => s.RemoteTtsVoice, (s, v) => s.RemoteTtsVoice = v),
             Free("remote_tts_align_model", "A model of an audio.cpp voice server that measures when each word is said, for exact subtitles. \"\" estimates it.", nameof(AppSettings.RemoteTtsAlignModel),
@@ -275,9 +284,6 @@ internal sealed class AppSettingsCatalog
             }
         ];
 
-        static AppSetting Source(string key, GsvPart part, string what, string property, Func<AppSettings, string> read, Action<AppSettings, string> write) => Text(key, AppTools.Reading,
-            $"Where GSV-TTS-Lite downloads {what} from first. Its voice model follows stt_download_source.", property, read, write,
-            () => GsvCatalog.SourcesOf(part).Select(s => new SettingChoice(s.Key, s.Label)).Prepend(new("", "chosen by language")));
         AppSetting Free(string key, string description, string property, Func<AppSettings, string> read, Action<AppSettings, string> write) => new(key, AppTools.Reading, description)
         {
             Properties = [property], Read = d => read(d.Values), Write = (d, v) => { write(d.Values, v.Trim()); return null; }, Timing = Timing.AfterReply, Apply = Reader
@@ -310,7 +316,7 @@ internal sealed class AppSettingsCatalog
             return $"The speech model {model.Label} is not installed. Use app_action {AppTools.DownloadModel} with model {model.Key} first, or choose an installed one.";
         if (changed.Contains(AudioCppModel) && AudioCppCatalog.Voice(s.AudiocppModel) is { } voice && !SpeechModels.IsInstalled(voice.Download))
             return $"The voice model {voice.Download.Label} is not installed. Use app_action {AppTools.DownloadModel} with model {voice.Key} first, or choose an installed one.";
-        if ((changed.Contains(GsvGpt) || changed.Contains(GsvSovits)) && GsvSettings.WeightsProblem(s.GsvGptPath, s.GsvSovitsPath) is { } weights) return weights;
+        if ((changed.Contains(GsvGpt) || changed.Contains(GsvSovits)) && GptSovitsSettings.WeightsProblem(s.GsvGptPath, s.GsvSovitsPath) is { } weights) return weights;
         if (!changed.Contains(PlayingBackend)) return null;
         return s.PlayingBackend switch
         {
@@ -318,7 +324,7 @@ internal sealed class AppSettingsCatalog
             "windows" when _host.Platform.SystemVoices.Count == 0 => "Windows has no voices.",
             "sherpa" when !SpeechModels.IsInstalled(KokoroSpeech.Model) => $"Kokoro is not installed. Use app_action {AppTools.DownloadModel} with model {KokoroSpeech.Model.Key} first.",
             "audiocpp" when AudioCppStatus(s) is { Ok: false } status => $"audio.cpp is not ready: {status.Message} list_settings reading has what fits this PC. Use app_action {AppTools.DownloadModel} for it.",
-            "gsv" when AppHost.GsvStatus(s) is { Ok: false } status => $"GSV-TTS-Lite is not ready: {status.Message} Use app_action {AppTools.DownloadModel} with model {GsvCatalog.Model.Key} to install it, and voice_sample_path and voice_sample_text for the voice.",
+            "gsv" when AppHost.GptSovitsStatus(s) is { Ok: false } status => $"GPT-SoVITS is not ready: {status.Message} It needs gsv_folder, voice_sample_path and voice_sample_text.",
             "remote" when AppHost.RemoteStatus(s) is { Ok: false } status => $"The voice server is not ready: {status.Message} The user enters its address and key in Settings → Reading aloud.",
             _ => null
         };

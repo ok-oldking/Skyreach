@@ -9,9 +9,8 @@ release needs a `## vX.Y.Z` heading here before it is tagged.
   Skyreach itself only notes which chats belong together, never their text. **New chat** still starts without any of it.
 - The subtitles now follow a local voice more closely: they wait during pauses, meet it again at each comma, and allow for the delay of your speakers.
   For audio.cpp, **Settings → Reading aloud → Exact subtitles** downloads a model (1.1 GiB) that measures when each character is said. Without it, the position is an estimate.
-- **GSV-TTS-Lite** can now read replies with a copied voice (GPT-SoVITS v2ProPlus) on NVIDIA cards from GTX 16 and RTX 20 on. **Settings → Reading aloud** installs it with a Python of its own, 3.9 GiB in all, and changes nothing else on your PC. A voice that you trained yourself can be used too: choose its GPT (.ckpt) and SoVITS (.pth) weights there.
-- audio.cpp and GSV-TTS-Lite now share one voice sample and its text. If you had two different ones, the one of the engine that was reading is used, and `config.json` keeps the other.
-  With Simplified Chinese, Python, the packages, PyTorch and the model come from mirrors in China, starting with Tencent Cloud and ModelScope. You can choose the source of each part, and see where it really came from.
+- **GPT-SoVITS** can now read replies with a copied voice. Choose the folder of a GPT-SoVITS that is already on your PC, in the package with a Python of its own, in **Settings → Reading aloud**. Skyreach does not install it and changes nothing in its folder. A voice that you trained yourself can be used too: choose its GPT (.ckpt) and SoVITS (.pth) weights there.
+- audio.cpp and GPT-SoVITS share one voice sample and its text. If you had two different ones, the one of the engine that was reading is used, and `config.json` keeps the other.
 - **A voice server** can now read replies: enter the address, model and voice of any service with the speech API of OpenAI in **Settings → Reading aloud**. It plays while the sound is still arriving.
   An API key is encrypted for your Windows account, is only sent to that address, and never over an unencrypted connection to another computer.
 - A finished task now shows how long its agent worked on it, without the time it waited in a queue or for a usage limit. Without a known start, such as after a restart of Skyreach, it shows no time.

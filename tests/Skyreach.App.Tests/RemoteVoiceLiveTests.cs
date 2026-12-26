@@ -80,32 +80,28 @@ public sealed class RemoteVoiceLiveTests(ITestOutputHelper output)
 public partial class CompanionOverlayTests
 {
     /// <summary>
-    /// Presses "Test the voice" with the real GSV-TTS-Lite and the real speakers, but with settings of its own. SKYREACH_GSV_HOME is the settings folder
-    /// where it is installed, SKYREACH_GSV_SAMPLE and SKYREACH_GSV_TEXT are the voice to copy, SKYREACH_GSV_GPT and SKYREACH_GSV_SOVITS are its trained weights if it has any, and SKYREACH_GSV_OUT is a folder for the times and a picture.
+    /// Presses "Test the voice" with a real GPT-SoVITS and the real speakers, but with settings of its own. SKYREACH_GSV_FOLDER is where it is, SKYREACH_GSV_SAMPLE and SKYREACH_GSV_TEXT are the voice to copy, SKYREACH_GSV_GPT and SKYREACH_GSV_SOVITS are its trained weights if it has any, and SKYREACH_GSV_OUT is a folder for the times and a picture.
     /// </summary>
     [SkippableFact]
-    public async Task TheRealGsvTtsLiteIsHeardThroughTheVoiceTest()
+    public async Task TheRealGptSovitsIsHeardThroughTheVoiceTest()
     {
         static string Get(string name) => Environment.GetEnvironmentVariable("SKYREACH_GSV_" + name) ?? "";
-        Skip.If(Get("HOME").Length == 0 || Get("SAMPLE").Length == 0 || Get("TEXT").Length == 0, "Needs SKYREACH_GSV_HOME, SKYREACH_GSV_SAMPLE and SKYREACH_GSV_TEXT");
+        Skip.If(Get("FOLDER").Length == 0 || Get("SAMPLE").Length == 0 || Get("TEXT").Length == 0, "Needs SKYREACH_GSV_FOLDER, SKYREACH_GSV_SAMPLE and SKYREACH_GSV_TEXT");
         var speakers = new Skyreach.Platform.Windows.WindowsAudioOutput();
         await Run((host, _, _) => InChinese(async () =>
         {
             AddTheme();
-            var folder = Skyreach.Core.AppPaths.ConfigDirectory;
-            Skyreach.Core.AppPaths.ConfigDirectory = Get("HOME");
             var settings = new Skyreach.App.ViewModels.SettingsViewModel(host);
             try
             {
-                Assert.True(GsvCatalog.Installed);
+                settings.GptSovitsFolder = Get("FOLDER");
                 (settings.ReferenceAudio, settings.ReferenceText) = (Get("SAMPLE"), Get("TEXT"));
-                if (Get("GPT").Length > 0) (settings.GsvGptWeights, settings.GsvSovitsWeights) = (Get("GPT"), Get("SOVITS"));
+                if (Get("GPT").Length > 0) (settings.GptWeights, settings.SovitsWeights) = (Get("GPT"), Get("SOVITS"));
                 Assert.Equal((Get("GPT"), Get("SOVITS")), (host.Settings.GsvGptPath, host.Settings.GsvSovitsPath));
-                if (Get("CARD").Length > 0) host.Settings.GsvGpu = Get("CARD");
+                if (Get("DEVICE").Length > 0) host.Settings.GsvGpu = Get("DEVICE");
                 host.Settings.Language = "zh";
-                settings.UseGsv = true;
+                settings.UseGptSovits = true;
                 Assert.True(settings.VoiceStatusOk, settings.VoiceStatus);
-                Assert.StartsWith("PyTorch 来自", settings.GsvOrigin.Split(" · ")[2]);
                 if (Get("OUT").Length > 0)
                 {
                     var window = new Avalonia.Controls.Window { Width = 760, Height = 1500, Content = new Avalonia.Controls.ScrollViewer { Content = new Skyreach.App.Views.ReadingOptions { DataContext = settings } } };
@@ -128,8 +124,6 @@ public partial class CompanionOverlayTests
             {
                 settings.Detach();
                 host.Voice.SetSynthesizer(null);
-                await host.StopGsvAsync();
-                Skyreach.Core.AppPaths.ConfigDirectory = folder;
             }
         }), services => services with { Audio = speakers });
     }

@@ -27,10 +27,10 @@
             <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Starts speaking while the reply is still being written, and can clone a voice from a short recording.'}" />
           </StackPanel>
         </RadioButton>
-        <RadioButton x:Name="GsvChoice" GroupName="voice" IsChecked="{Binding UseGsv}">
+        <RadioButton x:Name="GptSovitsChoice" GroupName="voice" IsChecked="{Binding UseGptSovits}">
           <StackPanel>
-            <TextBlock Text="{l:Tr 'A copied voice with GSV-TTS-Lite'}" />
-            <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding GsvDescription}" />
+            <TextBlock Text="{l:Tr 'A copied voice with GPT-SoVITS'}" />
+            <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'For a GPT-SoVITS that is already on this PC, in the package with a Python of its own. Skyreach does not install it.'}" />
           </StackPanel>
         </RadioButton>
         <RadioButton x:Name="RemoteChoice" GroupName="voice" IsChecked="{Binding UseRemoteVoice}">
@@ -168,71 +168,48 @@
             <TextBlock Grid.Row="2" Classes="label" Text="{l:Tr 'Sample text'}" />
             <TextBox Grid.Row="2" Grid.Column="1" Margin="0,4" Text="{Binding ReferenceText}"
                      PlaceholderText="{l:Tr 'What is said in the voice sample'}" />
-            <TextBlock Grid.Row="3" Grid.Column="1" Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'audio.cpp and GSV-TTS-Lite share the sample and its text.'}" />
+            <TextBlock Grid.Row="3" Grid.Column="1" Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'audio.cpp and GPT-SoVITS share the sample and its text.'}" />
           </Grid>
         </StackPanel>
-        <StackPanel x:Name="GsvOptions" Spacing="10" IsVisible="{Binding UseGsv}">
-          <Grid ColumnDefinitions="140,*">
-            <TextBlock Classes="label" VerticalAlignment="Top" Text="{l:Tr 'Program'}" />
-            <StackPanel Grid.Column="1" Spacing="6">
-              <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding GsvStatus}" />
-              <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding GsvOrigin}" IsVisible="{Binding GsvOrigin, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-              <ProgressBar Minimum="0" Maximum="100" Value="{Binding GsvDownloadPercent}" IsIndeterminate="{Binding IsUnpackingGsv}" IsVisible="{Binding IsDownloadingGsv}" />
-              <StackPanel Orientation="Horizontal" Spacing="8">
-                <Button x:Name="DownloadGsv" Classes="accent" Command="{Binding DownloadGsvCommand}" IsVisible="{Binding CanDownloadGsv}" Content="{l:Tr 'Download'}" />
-                <Button Command="{Binding CancelGsvDownloadCommand}" IsVisible="{Binding IsDownloadingGsv}" Content="{l:Tr 'Cancel'}" />
-                <Button Command="{Binding DeleteGsvCommand}" IsVisible="{Binding CanDeleteGsv}" Content="{l:Tr 'Delete'}" />
-              </StackPanel>
-            </StackPanel>
-          </Grid>
-          <Expander x:Name="GsvSources" Header="{l:Tr 'Download sources'}" HorizontalAlignment="Stretch">
-            <Grid ColumnDefinitions="140,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto" IsEnabled="{Binding !IsDownloadingGsv}">
-              <TextBlock Classes="label" Text="Python" />
-              <ComboBox AutomationProperties.Name="Python" Grid.Column="1" Margin="0,4" HorizontalAlignment="Stretch"
-                        ItemsSource="{Binding GsvPythonSources}" SelectedItem="{Binding GsvPythonSource}" />
-              <TextBlock Grid.Row="1" Classes="label" Text="{l:Tr 'Packages'}" />
-              <ComboBox AutomationProperties.Name="{l:Tr 'Packages'}" Grid.Row="1" Grid.Column="1" Margin="0,4" HorizontalAlignment="Stretch"
-                        ItemsSource="{Binding GsvPackageSources}" SelectedItem="{Binding GsvPackageSource}" />
-              <TextBlock Grid.Row="2" Classes="label" Text="PyTorch (CUDA 12.8)" />
-              <ComboBox AutomationProperties.Name="PyTorch (CUDA 12.8)" Grid.Row="2" Grid.Column="1" Margin="0,4" HorizontalAlignment="Stretch"
-                        ItemsSource="{Binding GsvTorchSources}" SelectedItem="{Binding GsvTorchSource}" />
-              <TextBlock Grid.Row="3" Classes="label" Text="{l:Tr 'Voice model'}" />
-              <ComboBox AutomationProperties.Name="{l:Tr 'Voice model'}" Grid.Row="3" Grid.Column="1" Margin="0,4" HorizontalAlignment="Stretch"
-                        ItemsSource="{Binding SpeechSources}" SelectedItem="{Binding SpeechSource}" />
-              <TextBlock Grid.Row="4" Grid.Column="1" Classes="caption" TextWrapping="Wrap"
-                         Text="{l:Tr 'If a mirror lacks a file, Skyreach takes it from the next mirror and then from the original, and shows here where each part came from. Every file is checked.'}" />
+        <StackPanel x:Name="GptSovitsOptions" Spacing="10" IsVisible="{Binding UseGptSovits}">
+          <Grid ColumnDefinitions="140,*" RowDefinitions="Auto,Auto">
+            <TextBlock Classes="label" Text="{l:Tr 'GPT-SoVITS folder'}" />
+            <Grid Grid.Column="1" ColumnDefinitions="*,Auto" Margin="0,4">
+              <TextBox x:Name="GptSovitsFolderBox" AutomationProperties.Name="{l:Tr 'GPT-SoVITS folder'}" Text="{Binding GptSovitsFolder}" PlaceholderText="{l:Tr 'The folder with go-webui.bat in it'}" />
+              <Button x:Name="BrowseGptSovitsFolder" Grid.Column="1" Margin="6,0,0,0" Content="{l:Tr 'Browse…'}" />
             </Grid>
-          </Expander>
+            <TextBlock Grid.Row="1" Grid.Column="1" Classes="caption" TextWrapping="Wrap" Text="{Binding GptSovitsFolderStatus}" />
+          </Grid>
           <Grid ColumnDefinitions="140,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto">
             <TextBlock Classes="label" Text="{l:Tr 'Voice sample'}" />
             <Grid Grid.Column="1" ColumnDefinitions="*,Auto" Margin="0,4">
-              <TextBox x:Name="GsvReferenceBox" AutomationProperties.Name="{l:Tr 'Voice sample'}" Text="{Binding ReferenceAudio}" PlaceholderText="{l:Tr '3 to 10 seconds of the voice to copy'}" />
-              <Button x:Name="BrowseGsvReference" Grid.Column="1" Margin="6,0,0,0" Content="{l:Tr 'Browse…'}" />
+              <TextBox x:Name="GptSovitsReferenceBox" AutomationProperties.Name="{l:Tr 'Voice sample'}" Text="{Binding ReferenceAudio}" PlaceholderText="{l:Tr '3 to 10 seconds of the voice to copy'}" />
+              <Button x:Name="BrowseGptSovitsReference" Grid.Column="1" Margin="6,0,0,0" Content="{l:Tr 'Browse…'}" />
             </Grid>
             <TextBlock Grid.Row="1" Classes="label" Text="{l:Tr 'Sample text'}" />
-            <TextBox x:Name="GsvTextBox" AutomationProperties.Name="{l:Tr 'Sample text'}" Grid.Row="1" Grid.Column="1" Margin="0,4" Text="{Binding ReferenceText}"
+            <TextBox x:Name="GptSovitsTextBox" AutomationProperties.Name="{l:Tr 'Sample text'}" Grid.Row="1" Grid.Column="1" Margin="0,4" Text="{Binding ReferenceText}"
                      PlaceholderText="{l:Tr 'What is said in the voice sample'}" />
             <StackPanel Grid.Row="2" Grid.Column="1">
-              <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'audio.cpp and GSV-TTS-Lite share the sample and its text.'}" />
+              <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'audio.cpp and GPT-SoVITS share the sample and its text.'}" />
               <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Only copy a voice when you have permission.'}" />
             </StackPanel>
             <TextBlock Grid.Row="3" Classes="label" Text="{l:Tr 'GPT weights'}" />
             <Grid Grid.Row="3" Grid.Column="1" ColumnDefinitions="*,Auto" Margin="0,4">
-              <TextBox x:Name="GsvGptBox" AutomationProperties.Name="{l:Tr 'GPT weights'}" Text="{Binding GsvGptWeights}" PlaceholderText="{l:Tr 'The one that comes with GSV-TTS-Lite'}" />
-              <Button x:Name="BrowseGsvGpt" Grid.Column="1" Margin="6,0,0,0" Content="{l:Tr 'Browse…'}" />
+              <TextBox x:Name="GptWeightsBox" AutomationProperties.Name="{l:Tr 'GPT weights'}" Text="{Binding GptWeights}" PlaceholderText="{l:Tr 'The one that comes with GPT-SoVITS'}" />
+              <Button x:Name="BrowseGptWeights" Grid.Column="1" Margin="6,0,0,0" Content="{l:Tr 'Browse…'}" />
             </Grid>
             <TextBlock Grid.Row="4" Classes="label" Text="{l:Tr 'SoVITS weights'}" />
             <Grid Grid.Row="4" Grid.Column="1" ColumnDefinitions="*,Auto" Margin="0,4">
-              <TextBox x:Name="GsvSovitsBox" AutomationProperties.Name="{l:Tr 'SoVITS weights'}" Text="{Binding GsvSovitsWeights}" PlaceholderText="{l:Tr 'The one that comes with GSV-TTS-Lite'}" />
-              <Button x:Name="BrowseGsvSovits" Grid.Column="1" Margin="6,0,0,0" Content="{l:Tr 'Browse…'}" />
+              <TextBox x:Name="SovitsWeightsBox" AutomationProperties.Name="{l:Tr 'SoVITS weights'}" Text="{Binding SovitsWeights}" PlaceholderText="{l:Tr 'The one that comes with GPT-SoVITS'}" />
+              <Button x:Name="BrowseSovitsWeights" Grid.Column="1" Margin="6,0,0,0" Content="{l:Tr 'Browse…'}" />
             </Grid>
             <StackPanel Grid.Row="5" Grid.Column="1" Spacing="6">
-              <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding GsvWeightsStatus}" />
-              <Button Command="{Binding UseOwnGsvWeightsCommand}" IsVisible="{Binding HasGsvWeights}" Content="{l:Tr 'Use the default model'}" />
+              <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding WeightsStatus}" />
+              <Button Command="{Binding UseDefaultWeightsCommand}" IsVisible="{Binding HasWeights}" Content="{l:Tr 'Use the default model'}" />
             </StackPanel>
-            <TextBlock Grid.Row="6" Classes="label" Text="{l:Tr 'Graphics card'}" />
-            <ComboBox AutomationProperties.Name="{l:Tr 'Graphics card'}" Grid.Row="6" Grid.Column="1" Margin="0,4" HorizontalAlignment="Stretch"
-                      ItemsSource="{Binding GsvGpus}" SelectedItem="{Binding GsvGpu}" />
+            <TextBlock Grid.Row="6" Classes="label" Text="{l:Tr 'Runs on'}" />
+            <ComboBox AutomationProperties.Name="{l:Tr 'Runs on'}" Grid.Row="6" Grid.Column="1" Margin="0,4" HorizontalAlignment="Stretch"
+                      ItemsSource="{Binding GptSovitsDevices}" SelectedItem="{Binding GptSovitsDevice}" />
           </Grid>
         </StackPanel>
         <Grid x:Name="RemoteOptions" ColumnDefinitions="140,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto" IsVisible="{Binding UseRemoteVoice}">

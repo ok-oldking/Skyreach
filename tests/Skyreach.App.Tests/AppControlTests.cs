@@ -495,58 +495,48 @@ public partial class CompanionOverlayTests
     }));
 
     [Fact]
-    public Task GsvTtsLiteIsInstalledWithTheSourcesForTheLanguageAndNeedsASample() => Run((host, vm, _) => WithModels(async () =>
+    public Task GptSovitsIsUsedFromTheFolderThatTheUserChoosesAndNeedsASample() => Run((host, vm, _) => WithModels(async () =>
     {
-        HasCard(host, "6.1");
-        host.GsvDownload.Install = (model, _, progress, _) =>
-        {
-            progress!.Report(new(model.Size / 2, model.Size, host.GsvSources.PyTorch) { Step = nameof(GsvPart.PyTorch) });
-            Directory.CreateDirectory(Path.Combine(GsvCatalog.Folder, "python"));
-            File.WriteAllText(GsvCatalog.PythonExe(GsvCatalog.Folder), "");
-            File.WriteAllText(Path.Combine(GsvCatalog.Folder, "manifest.json"), JsonSerializer.Serialize(new { model = model.Key, sources = new { PyTorch = new[] { "tencent", "official" } } }));
-            return Task.CompletedTask;
-        };
+        HasCard(host, "12.0");
+        var folder = Path.Combine(AppPaths.ConfigDirectory, "GPT-SoVITS");
+        string File_(string name) { var path = Path.Combine(folder, name); Directory.CreateDirectory(Path.GetDirectoryName(path)!); File.WriteAllText(path, "PK"); return path; }
+        foreach (var name in new[] { "runtime/python.exe", "GPT_SoVITS/TTS_infer_pack/TTS.py", "GPT_SoVITS/pretrained_models/chinese-hubert-base/config.json", "GPT_SoVITS/pretrained_models/chinese-roberta-wwm-ext-large/config.json" }) File_(name);
         var settings = new SettingsViewModel(host);
         try
         {
-            settings.UseGsv = true;
-            await Until(() => settings.GsvStatus.Contains("GTX 16"));
-            Assert.False(settings.CanDownloadGsv);
-            Assert.Contains("GTX 16", (await Act(vm, AppTools.DownloadModel, new { model = GsvCatalog.Model.Key }, confirmed: true)).GetRawText());
-            HasCard(host, "12.0");
-            await host.SpeechModelFiles.FindFitAsync();
-
-            // The language of the app chooses the sources, until the user does.
-            Assert.Equal(("official", "official", "official"), (settings.GsvPythonSource!.Value, settings.GsvPackageSource!.Value, settings.GsvTorchSource!.Value));
-            settings.Language = settings.Languages.Single(l => l.Value == "zh");
-            Assert.Equal(("tencent", "tencent", "tencent"), (settings.GsvPythonSource!.Value, settings.GsvPackageSource!.Value, settings.GsvTorchSource!.Value));
-            Assert.Equal("腾讯云", settings.GsvTorchSource.Label);
-            Assert.Equal("", host.Settings.GsvTorchSource);
-            settings.GsvTorchSource = settings.GsvTorchSources.Single(s => s.Value == "nju");
-            settings.Language = settings.Languages.Single(l => l.Value == "en");
-            Assert.Equal(("official", "nju"), (settings.GsvPackageSource!.Value, settings.GsvTorchSource!.Value));
-            Assert.Contains("PyTorch starting with Nanjing University", (await Act(vm, AppTools.DownloadModel, new { model = GsvCatalog.Model.Key })).GetProperty("effects")[0].GetString());
-
-            Assert.True(settings.CanDownloadGsv);
-            settings.DownloadGsvCommand.Execute(null);
-            await Until(() => GsvCatalog.Installed && settings.CanDeleteGsv && !settings.IsDownloadingGsv);
-            Assert.Contains("PyTorch from Tencent Cloud, pytorch.org", settings.GsvOrigin);
+            settings.UseGptSovits = true;
+            Assert.Equal("Choose the folder of your GPT-SoVITS.", settings.VoiceStatus);
+            await Until(() => settings.GptSovitsDevices.Select(d => d.Value).SequenceEqual(["", "Test card", "cpu"]));
+            // Only a folder that can be used is saved.
+            settings.GptSovitsFolder = AppPaths.ConfigDirectory;
+            Assert.Contains("not a folder of GPT-SoVITS", settings.GptSovitsFolderStatus);
+            Assert.Equal("", host.Settings.GsvFolder);
+            settings.GptSovitsFolder = $"\"{folder}\"";
+            Assert.Equal(folder, host.Settings.GsvFolder);
             Assert.False(settings.VoiceStatusOk || host.UsesLocalVoice);
-            var sample = Path.Combine(GsvCatalog.Folder, "sample.wav");
-            File.WriteAllText(sample, "");
+            var sample = File_("sample.wav");
             settings.ReferenceAudio = sample;
             Assert.Equal("Enter what is said in the voice sample.", settings.VoiceStatus);
             settings.ReferenceText = "你好";
             Assert.True(settings.VoiceStatusOk && host.UsesLocalVoice);
+
+            // The chat can choose the folder too, once the user agreed to what runs there.
+            await Set(vm, "gsv_folder", "");
+            await Until(() => settings.GptSovitsFolder == "" && !settings.VoiceStatusOk);
+            Assert.Contains("not a folder of GPT-SoVITS", (await Set(vm, "gsv_folder", AppPaths.ConfigDirectory)).GetRawText());
+            Assert.Contains(folder.Replace("\\", "\\\\"), (await Set(vm, "gsv_folder", folder)).GetProperty("effects")[0].GetRawText());
+            Assert.Equal("", host.Settings.GsvFolder);
+            await Ask(vm, AppTools.Change, new { changes = new[] { new { setting = "gsv_folder", value = folder } }, confirmed = true });
+            await Until(() => settings.GptSovitsFolder == folder && settings.VoiceStatusOk);
+
             // audio.cpp gets the same sample, with weights and cards of its own. An edit there, in another window or by the chat shows everywhere.
             Assert.Equal((sample, "你好"), (AppHost.CreateAudioSettings(host.Settings).ReferenceAudio, AppHost.CreateAudioSettings(host.Settings).ReferenceText));
             var other = new SettingsViewModel(host);
             settings.UseAudioCpp = true;
             Assert.Equal((sample, "你好"), (settings.ReferenceAudio, settings.ReferenceText));
-            var second = Path.Combine(GsvCatalog.Folder, "second.wav");
-            File.WriteAllText(second, "");
+            var second = File_("second.wav");
             (settings.ReferenceAudio, settings.ReferenceText) = (second, "再见");
-            Assert.Equal((second, "再见"), (GsvSettings.Of(host.Settings).ReferenceAudio, GsvSettings.Of(host.Settings).ReferenceText));
+            Assert.Equal((second, "再见"), (GptSovitsSettings.Of(host.Settings).ReferenceAudio, GptSovitsSettings.Of(host.Settings).ReferenceText));
             await Until(() => (other.ReferenceAudio, other.ReferenceText) == (second, "再见"));
             other.Detach();
             foreach (var reader in new[] { "windows", "none", "gsv" })
@@ -555,25 +545,22 @@ public partial class CompanionOverlayTests
                 Assert.Equal((second, "再见"), (host.Settings.VoiceSamplePath, host.Settings.VoiceSampleText));
             }
             await Set(vm, "voice_sample_text", "你好");
-            await Until(() => settings.UseGsv && settings.ReferenceText == "你好");
+            await Until(() => settings.UseGptSovits && settings.ReferenceText == "你好");
             Assert.True(host.UsesLocalVoice && settings.VoiceStatusOk);
 
             // Trained weights are saved as a pair. Until then the voice before goes on.
-            string File_(string name) { var path = Path.Combine(GsvCatalog.Folder, name); File.WriteAllText(path, "PK"); return path; }
             var (gpt, sovits) = (File_("a.ckpt"), File_("a.pth"));
-            settings.GsvGptWeights = gpt;
-            Assert.Contains("both files", settings.GsvWeightsStatus);
+            settings.GptWeights = gpt;
+            Assert.Contains("both files", settings.WeightsStatus);
             Assert.Equal("", host.Settings.GsvGptPath);
             Assert.True(host.UsesLocalVoice);
-            settings.GsvSovitsWeights = $"\"{sovits}\"";
+            settings.SovitsWeights = $"\"{sovits}\"";
             Assert.Equal((gpt, sovits), (host.Settings.GsvGptPath, host.Settings.GsvSovitsPath));
             Assert.True(host.UsesLocalVoice && settings.VoiceStatusOk);
             Assert.Contains("both files", (await Set(vm, "gsv_gpt_path", "")).GetRawText());
             Assert.Equal(gpt, host.Settings.GsvGptPath);
-            settings.UseOwnGsvWeightsCommand.Execute(null);
-            Assert.Equal(("", "", false), (host.Settings.GsvGptPath, host.Settings.GsvSovitsPath, settings.HasGsvWeights));
-            await settings.DeleteGsvCommand.ExecuteAsync(null);
-            Assert.True(settings.CanDownloadGsv && !Directory.Exists(GsvCatalog.Folder));
+            settings.UseDefaultWeightsCommand.Execute(null);
+            Assert.Equal(("", "", false), (host.Settings.GsvGptPath, host.Settings.GsvSovitsPath, settings.HasWeights));
         }
         finally { settings.Detach(); }
     }));

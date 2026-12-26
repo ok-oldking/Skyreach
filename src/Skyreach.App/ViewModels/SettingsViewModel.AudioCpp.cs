@@ -61,7 +61,7 @@ public sealed partial class SettingsViewModel
         _lookedForCards = true;
         await Files.FindFitAsync();
         if (_detached) return;
-        ShowGsv();
+        ShowGptSovits();
         ShowAudioCpp();
     }
 
@@ -244,8 +244,8 @@ public sealed partial class SettingsViewModel
         VoicePlayed = false;
         Save(change);
         // Both engines show it already.
-        (_shownAudioCpp, _shownGsv) = (SavedAudioCpp, SavedGsv);
-        if (UseGsv) RefreshVoiceStatus();
+        (_shownAudioCpp, _shownGptSovits) = (SavedAudioCpp, SavedGptSovits);
+        if (UseGptSovits) RefreshVoiceStatus();
     }
     partial void OnSeedChanged(decimal value) => Save(s => s.AudiocppSeed = (long)value);
 }

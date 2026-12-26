@@ -11,37 +11,54 @@ using Skyreach.Core.Diagnostics;
 
 namespace Skyreach.Core.Voice;
 
-/// <param name="Card">The graphics card by name. "" is the best one.</param>
+/// <param name="Folder">Where the user has GPT-SoVITS, in the package that comes with a Python of its own. "" until it was chosen.</param>
+/// <param name="Device">"" is the best graphics card, or the processor without one that works. <see cref="Processor"/>, or a card by name.</param>
 /// <param name="ReferenceAudio">Whose voice to copy. GPT-SoVITS has no voice of its own.</param>
-/// <param name="ReferenceText">What is said in it, which the engine needs.</param>
-/// <param name="GptWeights">A trained voice: its .ckpt file, with its .pth file in <paramref name="SovitsWeights"/>. "" for both is the model that comes with the engine.</param>
-public sealed record GsvSettings(bool Installed, string Card, string ReferenceAudio, string ReferenceText, string GptWeights = "", string SovitsWeights = "")
+/// <param name="ReferenceText">What is said in it.</param>
+/// <param name="GptWeights">A trained voice: its .ckpt file, with its .pth file in <paramref name="SovitsWeights"/>. "" for both is the model that comes with the installation.</param>
+public sealed record GptSovitsSettings(string Folder, string Device, string ReferenceAudio, string ReferenceText, string GptWeights = "", string SovitsWeights = "")
 {
-    public static GsvSettings Of(AppSettings s) => new(GsvCatalog.Installed, s.GsvGpu, s.VoiceSamplePath, s.VoiceSampleText, s.GsvGptPath, s.GsvSovitsPath);
+    public const string Processor = "cpu";
 
-    /// <summary>Why these weights cannot be used together, or null. Only loading them shows whether they fit the engine.</summary>
+    public static GptSovitsSettings Of(AppSettings s) => new(s.GsvFolder, s.GsvGpu, s.VoiceSamplePath, s.VoiceSampleText, s.GsvGptPath, s.GsvSovitsPath);
+
+    public static string PythonExe(string folder) => Path.Combine(folder, "runtime", "python.exe");
+
+    /// <summary>Why Skyreach cannot read with the GPT-SoVITS in this folder, or null. Only starting it shows whether it works.</summary>
+    public static string? FolderProblem(string folder)
+    {
+        if (folder.Length == 0) return "Choose the folder of your GPT-SoVITS.";
+        if (!Path.IsPathFullyQualified(folder) || !Directory.Exists(folder)) return "The folder of GPT-SoVITS is not there. Choose it again.";
+        if (!File.Exists(Path.Combine(folder, "GPT_SoVITS", "TTS_infer_pack", "TTS.py"))) return "This is not a folder of GPT-SoVITS. Choose the one with go-webui.bat in it.";
+        if (!File.Exists(PythonExe(folder))) return "This GPT-SoVITS has no Python of its own (runtime\\python.exe). Skyreach needs the package for Windows that includes it.";
+        var models = Path.Combine(folder, "GPT_SoVITS", "pretrained_models");
+        return new[] { "chinese-hubert-base", "chinese-roberta-wwm-ext-large" }.All(name => Directory.Exists(Path.Combine(models, name))) ? null
+            : "This GPT-SoVITS lacks its pretrained models. Unpack the complete package again.";
+    }
+
+    /// <summary>The NVIDIA cards by the names that the settings use, the best one first. Which of them the installation can use depends on its PyTorch.</summary>
+    public static IReadOnlyList<(string Name, NvidiaCard Card)> Cards(IEnumerable<NvidiaCard> all) =>
+        AudioCppCatalog.Numbered(all, c => c.Name).OrderByDescending(c => c.Item.Memory).ToList();
+
+    /// <summary>Why these weights cannot be used together, or null. Only loading them shows whether they fit the installation.</summary>
     public static string? WeightsProblem(string gpt, string sovits)
     {
         if (gpt.Length == 0 && sovits.Length == 0) return null;
         if (gpt.Length == 0 || sovits.Length == 0) return "Choose both files of the voice, GPT (.ckpt) and SoVITS (.pth), or neither.";
         if (!gpt.EndsWith(".ckpt", StringComparison.OrdinalIgnoreCase)) return "The GPT weights have to be a .ckpt file.";
         if (!sovits.EndsWith(".pth", StringComparison.OrdinalIgnoreCase)) return "The SoVITS weights have to be a .pth file.";
-        if (new[] { gpt, sovits }.Any(path => !Path.IsPathFullyQualified(path) || !File.Exists(path))) return "The files of the voice are not there. Choose them again.";
-        try
-        {
-            using var file = new FileStream(sovits, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            // GPT-SoVITS marks the versions after v2 in the first two bytes. The engine has no v1, v3 and v4.
-            if (file.ReadByte() == '0' && file.ReadByte() is not ('1' or '5' or '6')) return "The SoVITS weights are of another version. GSV-TTS-Lite can use v2, v2Pro and v2ProPlus.";
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return "The files of the voice cannot be read."; }
-        return null;
+        return new[] { gpt, sovits }.Any(path => !Path.IsPathFullyQualified(path) || !File.Exists(path)) ? "The files of the voice are not there. Choose them again." : null;
     }
 }
 
-/// <summary>Runs GSV-TTS-Lite in its private Python and plays each sentence while it is still being made.</summary>
-public sealed class GsvSpeechServer : ISpeechSynthesizer, IDisposable
+/// <summary>
+/// Runs the GPT-SoVITS that the user has installed, in the Python that comes with it. Skyreach neither installs it nor writes into its folder.
+/// </summary>
+public sealed class GptSovitsSpeechServer : ISpeechSynthesizer, IDisposable
 {
-    private static readonly TimeSpan StartupTimeout = TimeSpan.FromMinutes(5), AudioTimeout = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan StartupTimeout = TimeSpan.FromMinutes(5), AudioTimeout = TimeSpan.FromMinutes(3);
+    /// <summary>What the server puts before the line that is for Skyreach.</summary>
+    private const string Answer = "SKYREACH ";
 
     /// <summary>Called with each server process right after it starts (the platform ends it with the app).</summary>
     public Action<Process>? ServerStarted { get; init; }
@@ -52,28 +69,30 @@ public sealed class GsvSpeechServer : ISpeechSynthesizer, IDisposable
     private readonly Queue<string> _errors = new();
     private CliProcess? _process;
     private Task _reading = Task.CompletedTask;
-    private string _card = "", _token = "";
+    private string _token = "";
+    /// <summary>The folder and the device that the server was started with.</summary>
+    private (string, string) _started;
     private int _port;
     /// <summary>The sample that the server has analyzed, and the weights that it has loaded.</summary>
     private (string, string, string, string)? _warm;
 
-    public GsvSettings Settings { get; private set; } = new(false, "", "", "");
+    public GptSovitsSettings Settings { get; private set; } = new("", "", "", "");
     public int SampleRate { get; private set; }
     public string Device { get; private set; } = "";
     /// <summary>For measurements and tests.</summary>
     internal int? ProcessId => _process is { HasExited: false } process ? process.Id : null;
 
-    public void Configure(GsvSettings settings) => Settings = settings;
+    public void Configure(GptSovitsSettings settings) => Settings = settings;
 
     public (bool Ok, string Message) Status() => Settings switch
     {
-        { Installed: false } => (false, "Download GSV-TTS-Lite to use this voice."),
+        { Folder: var folder } when GptSovitsSettings.FolderProblem(folder) is { } problem => (false, problem),
         { ReferenceAudio: "" } => (false, "Choose a voice sample of 3 to 10 seconds."),
         { ReferenceText: var text } when text.Trim().Length == 0 => (false, "Enter what is said in the voice sample."),
         { ReferenceAudio: var audio } when !File.Exists(audio) => (false, "The voice sample is not there any more. Choose another one."),
-        { GptWeights: var gpt, SovitsWeights: var sovits } when GsvSettings.WeightsProblem(gpt, sovits) is { } problem => (false, problem),
+        { GptWeights: var gpt, SovitsWeights: var sovits } when GptSovitsSettings.WeightsProblem(gpt, sovits) is { } problem => (false, problem),
         { GptWeights.Length: > 0 } => (true, "GPT-SoVITS, " + Path.GetFileNameWithoutExtension(Settings.SovitsWeights)),
-        _ => (true, "GPT-SoVITS v2ProPlus"),
+        _ => (true, "GPT-SoVITS"),
     };
 
     public async Task EnsureStartedAsync(CancellationToken ct)
@@ -83,42 +102,44 @@ public sealed class GsvSpeechServer : ISpeechSynthesizer, IDisposable
         {
             var settings = Settings;
             if (Status() is { Ok: false, Message: var problem }) throw new InvalidOperationException(problem);
-            if (_process is not { HasExited: false } || settings.Card != _card || _port == 0) await StartAsync(settings, ct);
+            if (_process is not { HasExited: false } || _started != (settings.Folder, settings.Device) || _port == 0) await StartAsync(settings, ct);
             var sample = (settings.ReferenceAudio, settings.ReferenceText, settings.GptWeights, settings.SovitsWeights);
             if (_warm == sample) return;
             // The first request is slow: it loads the weights, analyzes the sample and loads what the language needs.
             var clock = Stopwatch.StartNew();
-            await foreach (var _ in RequestAsync("你好。", settings, ct)) { }
+            await foreach (var _ in RequestAsync("你好。", settings, StartupTimeout, ct)) { }
             _warm = sample;
-            Log.Info($"GSV-TTS-Lite loaded {(settings.GptWeights.Length == 0 ? "its own weights" : $"{Path.GetFileName(settings.GptWeights)} and {Path.GetFileName(settings.SovitsWeights)}")} and analyzed the voice sample in {clock.ElapsedMilliseconds} ms");
+            Log.Info($"GPT-SoVITS loaded {(settings.GptWeights.Length == 0 ? "its own weights" : $"{Path.GetFileName(settings.GptWeights)} and {Path.GetFileName(settings.SovitsWeights)}")} and analyzed the voice sample in {clock.ElapsedMilliseconds} ms");
         }
         finally { _gate.Release(); }
     }
 
-    private async Task StartAsync(GsvSettings settings, CancellationToken ct)
+    private async Task StartAsync(GptSovitsSettings settings, CancellationToken ct)
     {
         Stop();
         var clock = Stopwatch.StartNew();
-        var cards = GsvCatalog.Cards(await NvidiaCard.ListAsync());
-        if (cards.Count == 0) throw new InvalidOperationException("GSV-TTS-Lite needs an NVIDIA graphics card from GTX 16 or RTX 20 on, with a current driver.");
-        var (name, card) = cards.FirstOrDefault(c => c.Name.Equals(settings.Card, StringComparison.OrdinalIgnoreCase)) is { Name: not null } match ? match : cards[0];
-        if (settings.Card.Length > 0 && !name.Equals(settings.Card, StringComparison.OrdinalIgnoreCase)) Log.Warning($"The graphics card {settings.Card} is not there; using {name}");
+        var cards = settings.Device == GptSovitsSettings.Processor ? [] : GptSovitsSettings.Cards(await NvidiaCard.ListAsync());
+        var (name, card) = cards.FirstOrDefault(c => c.Name.Equals(settings.Device, StringComparison.OrdinalIgnoreCase));
+        var chosen = card != null;
+        if (!chosen && settings.Device is not ("" or GptSovitsSettings.Processor)) Log.Warning($"The graphics card {settings.Device} is not there; using {(cards.Count > 0 ? cards[0].Name : "the processor")}");
+        if (!chosen && cards.Count > 0) (name, card) = cards[0];
 
-        GsvInstaller.WriteServer(GsvCatalog.Folder);
-        var start = GsvInstaller.Command(GsvCatalog.Folder, "-u", GsvInstaller.ServerFile(GsvCatalog.Folder), "--models", Path.Combine(GsvCatalog.Folder, "models"));
+        var start = Command(settings.Folder);
         // Number GPUs like nvidia-smi and show the server only the chosen one.
         start.Environment["CUDA_DEVICE_ORDER"] = "PCI_BUS_ID";
-        start.Environment["CUDA_VISIBLE_DEVICES"] = card.Index.ToString();
+        start.Environment["CUDA_VISIBLE_DEVICES"] = card?.Index.ToString() ?? "-1";
+        // A card that nobody chose may turn out not to work. Then the processor reads.
+        start.Environment["SKYREACH_GSV_DEVICE"] = card == null ? "cpu" : chosen ? "cuda" : "";
         start.Environment["SKYREACH_GSV_TOKEN"] = _token = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
         lock (_errors) _errors.Clear();
-        Log.Info($"Starting GSV-TTS-Lite {GsvCatalog.Version} on {name}");
+        Log.Info($"Starting GPT-SoVITS in {settings.Folder} on {name ?? "the processor"}");
         var process = _process = CliProcess.Start(start);
         ServerStarted?.Invoke(process.Process);
         var ready = new TaskCompletionSource<JsonNode>(TaskCreationOptions.RunContinuationsAsynchronously);
         _reading = Task.WhenAll(ReadAsync(process.StandardOutput, line =>
         {
-            if (!line.StartsWith(GsvInstaller.Answer, StringComparison.Ordinal)) return;
-            try { ready.TrySetResult(JsonNode.Parse(line[GsvInstaller.Answer.Length..])!); } catch (JsonException) { }
+            if (!line.StartsWith(Answer, StringComparison.Ordinal)) return;
+            try { ready.TrySetResult(JsonNode.Parse(line[Answer.Length..])!); } catch (JsonException) { }
         }), ReadAsync(process.StandardError, line =>
         {
             lock (_errors)
@@ -129,6 +150,12 @@ public sealed class GsvSpeechServer : ISpeechSynthesizer, IDisposable
         }));
         try
         {
+            try
+            {
+                await process.StandardInput.WriteAsync(Script);
+                process.StandardInput.Close();
+            }
+            catch (IOException) { } // It has ended already, and says why below.
             using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
             limit.CancelAfter(StartupTimeout);
             if (await Task.WhenAny(ready.Task, _reading, Task.Delay(Timeout.Infinite, limit.Token)) is var first && first == _reading)
@@ -136,14 +163,38 @@ public sealed class GsvSpeechServer : ISpeechSynthesizer, IDisposable
             ct.ThrowIfCancellationRequested();
             if (first != ready.Task) throw new TimeoutException(Failed($"loading took longer than {StartupTimeout.TotalMinutes:0} minutes"));
             var answer = await ready.Task;
-            (_port, SampleRate, Device, _card) = ((int)answer["port"]!, (int)answer["rate"]!, name, settings.Card);
-            Log.Info($"GSV-TTS-Lite is ready on {name} after {clock.ElapsedMilliseconds} ms{((bool?)answer["flash_attention"] == true ? " with Flash Attention" : "")}");
+            Device = (string?)answer["device"] == GptSovitsSettings.Processor ? "CPU" : name!;
+            if (card != null && Device == "CPU") Log.Warning($"The PyTorch of this GPT-SoVITS cannot use {name}; using the processor");
+            (_port, _started) = ((int)answer["port"]!, (settings.Folder, settings.Device));
+            Log.Info($"GPT-SoVITS is ready on {Device} after {clock.ElapsedMilliseconds} ms");
         }
         catch
         {
             Stop();
             throw;
         }
+    }
+
+    private static string Script
+    {
+        get
+        {
+            using var reader = new StreamReader(typeof(GptSovitsSpeechServer).Assembly.GetManifestResourceStream("gpt-sovits-server.py")!);
+            return reader.ReadToEnd();
+        }
+    }
+
+    /// <summary>The Python of the installation, which sees no other Python and leaves no file behind. It gets the server through its input.</summary>
+    internal static ProcessStartInfo Command(string folder)
+    {
+        var info = CliProcess.Command(GptSovitsSettings.PythonExe(folder), folder, "-I", "-B", "-X", "utf8", "-u", "-c", "import sys; exec(compile(sys.stdin.buffer.read(), 'skyreach', 'exec'))");
+        foreach (var name in info.Environment.Keys.Where(k => k.StartsWith("PYTHON", StringComparison.OrdinalIgnoreCase) || k.StartsWith("CUDA_", StringComparison.OrdinalIgnoreCase)).ToList())
+            info.Environment.Remove(name);
+        // Its ffmpeg is there, and its own start file does the same.
+        info.Environment["PATH"] = Path.Combine(folder, "runtime") + Path.PathSeparator + info.Environment["PATH"];
+        // The models are here, so nothing has to ask Hugging Face.
+        info.Environment["HF_HUB_OFFLINE"] = info.Environment["TRANSFORMERS_OFFLINE"] = "1";
+        return info;
     }
 
     private static async Task ReadAsync(StreamReader output, Action<string> line)
@@ -154,7 +205,7 @@ public sealed class GsvSpeechServer : ISpeechSynthesizer, IDisposable
 
     private string Failed(string what)
     {
-        lock (_errors) return $"GSV-TTS-Lite: {what}{(_errors.Count > 0 ? $": {string.Join(" | ", _errors)}" : "")}";
+        lock (_errors) return $"GPT-SoVITS: {what}{(_errors.Count > 0 ? $": {string.Join(" | ", _errors)}" : "")}";
     }
 
     public async IAsyncEnumerable<float[]> SynthesizeAsync(string text, [EnumeratorCancellation] CancellationToken ct)
@@ -165,14 +216,14 @@ public sealed class GsvSpeechServer : ISpeechSynthesizer, IDisposable
         {
             await EnsureStartedAsync(ct);
             var produced = false;
-            await using var chunks = RequestAsync(cleaned, Settings, ct).GetAsyncEnumerator(ct);
+            await using var chunks = RequestAsync(cleaned, Settings, AudioTimeout, ct).GetAsyncEnumerator(ct);
             while (true)
             {
                 try { if (!await chunks.MoveNextAsync()) yield break; }
                 // Only when the server is gone, and never for audio that was already handed to the player.
                 catch (Exception error) when (attempt == 0 && !produced && !ct.IsCancellationRequested && error is HttpRequestException or IOException)
                 {
-                    Log.Warning($"Restarting GSV-TTS-Lite and retrying the sentence: {error.Message}");
+                    Log.Warning($"Restarting GPT-SoVITS and retrying the sentence: {error.Message}");
                     await StopAsync();
                     break;
                 }
@@ -182,7 +233,7 @@ public sealed class GsvSpeechServer : ISpeechSynthesizer, IDisposable
         }
     }
 
-    private async IAsyncEnumerable<float[]> RequestAsync(string text, GsvSettings settings, [EnumeratorCancellation] CancellationToken ct)
+    private async IAsyncEnumerable<float[]> RequestAsync(string text, GptSovitsSettings settings, TimeSpan patience, [EnumeratorCancellation] CancellationToken ct)
     {
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
         using var request = new HttpRequestMessage(HttpMethod.Post, $"http://127.0.0.1:{_port}/speech")
@@ -195,8 +246,9 @@ public sealed class GsvSpeechServer : ISpeechSynthesizer, IDisposable
         {
             var detail = await response.Content.ReadAsStringAsync(ct);
             try { detail = JsonNode.Parse(detail)?["error"]?["message"]?.ToString() ?? detail; } catch (JsonException) { }
-            throw new InvalidOperationException($"GSV-TTS-Lite could not read this: {detail}");
+            throw new InvalidOperationException($"GPT-SoVITS could not read this: {detail}");
         }
+        if (response.Headers.TryGetValues("X-Sample-Rate", out var rates) && int.TryParse(rates.First(), out var rate) && rate > 0) SampleRate = rate;
         await using var stream = await response.Content.ReadAsStreamAsync(ct);
         await using var parts = Wav.ReadPcmAsync(stream, 1, [], long.MaxValue, limit.Token).GetAsyncEnumerator(limit.Token);
         while (await Wait(parts.MoveNextAsync().AsTask())) yield return parts.Current;
@@ -204,9 +256,9 @@ public sealed class GsvSpeechServer : ISpeechSynthesizer, IDisposable
         // The timeout is for each part, however long the whole takes.
         async Task<T> Wait<T>(Task<T> part)
         {
-            limit.CancelAfter(AudioTimeout);
+            limit.CancelAfter(patience);
             try { return await part; }
-            catch (OperationCanceledException) when (!ct.IsCancellationRequested) { throw new TimeoutException($"GSV-TTS-Lite: no audio arrived within {AudioTimeout.TotalSeconds:0} seconds."); }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested) { throw new TimeoutException($"GPT-SoVITS: no audio arrived within {patience.TotalSeconds:0} seconds."); }
             finally { limit.CancelAfter(Timeout.InfiniteTimeSpan); }
         }
     }
@@ -228,7 +280,7 @@ public sealed class GsvSpeechServer : ISpeechSynthesizer, IDisposable
         process.Dispose();
     }
 
-    /// <summary>End the server, so that its files can be deleted.</summary>
+    /// <summary>End the server.</summary>
     public async Task StopAsync()
     {
         await _gate.WaitAsync();

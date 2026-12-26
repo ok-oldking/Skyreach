@@ -226,14 +226,13 @@ public sealed partial class SettingsViewModel : ObservableObject
         _host.AudioCppDownload.Changed += OnAudioCppDownloadChanged;
         _host.AudioCppVoiceDownload.Changed += OnAudioCppDownloadChanged;
         _host.AudioCppAlignerDownload.Changed += OnAudioCppDownloadChanged;
-        _host.GsvDownload.Changed += OnGsvDownloadChanged;
         _host.Voice.Completed += OnVoiceCompleted;
         _host.Guide.Changed += OnGuideChanged;
         _host.Agents.Schedules.Changed += OnSchedulesChanged;
         ShowSchedules();
         _host.ConnectionChanged += OnConnectionChanged;
         ShowAudioCpp();
-        ShowGsv();
+        ShowGptSovits();
         ShowRemote();
         Pets.Clear();
         foreach (var pet in PetCatalog.Available()) Pets.Add(new PetChoice(pet));
@@ -342,7 +341,6 @@ public sealed partial class SettingsViewModel : ObservableObject
         _host.AudioCppDownload.Changed -= OnAudioCppDownloadChanged;
         _host.AudioCppVoiceDownload.Changed -= OnAudioCppDownloadChanged;
         _host.AudioCppAlignerDownload.Changed -= OnAudioCppDownloadChanged;
-        _host.GsvDownload.Changed -= OnGsvDownloadChanged;
         _host.Voice.Completed -= OnVoiceCompleted;
         _host.Guide.Changed -= OnGuideChanged;
         _host.Agents.Schedules.Changed -= OnSchedulesChanged;
@@ -381,9 +379,9 @@ public sealed partial class SettingsViewModel : ObservableObject
             RefreshRemote();
             return;
         }
-        if (UseGsv)
+        if (UseGptSovits)
         {
-            RefreshGsv();
+            RefreshGptSovits();
             return;
         }
         RefreshAudioCpp();
@@ -427,7 +425,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         OnPropertyChanged(nameof(ConnectionHelp));
         ChatAgentStatus = Retranslate(ChatAgentStatus);
         LoadGuide();
-        ShowGsv();
+        ShowGptSovits();
         ShowAudioCpp();
     }
     [ObservableProperty] private bool _pcControl;
@@ -589,7 +587,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         OnPropertyChanged(nameof(UseWindowsVoice));
         OnPropertyChanged(nameof(UseSherpaVoice));
         OnPropertyChanged(nameof(UseAudioCpp));
-        OnPropertyChanged(nameof(UseGsv));
+        OnPropertyChanged(nameof(UseGptSovits));
         OnPropertyChanged(nameof(UseRemoteVoice));
         OnPropertyChanged(nameof(NoAutomaticReading));
         CodexVoices.SetActive(_readingPageOpen && UseCodexVoice);
@@ -709,7 +707,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         _host.ApplySettings();
         if (!_host.UsesLocalVoice) { RefreshVoiceStatus(); return; }
         if (UseAudioCpp) ChooseShownVoice();
-        VoiceStatus = UseAudioCpp || UseGsv ? T("Loading the voice model… the first time can take a minute.") : "";
+        VoiceStatus = UseAudioCpp || UseGptSovits ? T("Loading the voice model… the first time can take a minute.") : "";
         _host.Voice.Reset();
         VoicePlayed = false;
         _testingVoice = true;
