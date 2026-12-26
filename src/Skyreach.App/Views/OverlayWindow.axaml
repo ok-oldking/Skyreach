@@ -90,6 +90,23 @@
                   </DataTemplate>
                 </ItemsControl.ItemTemplate>
               </ItemsControl>
+              <StackPanel IsVisible="{Binding CanSend}" Spacing="4" Margin="0,4,8,0">
+                <TextBlock Text="{Binding ModelSummary}" FontSize="12" TextWrapping="Wrap" />
+                <ContentControl Content="{Binding DraftPicker}" HorizontalContentAlignment="Stretch">
+                  <ContentControl.ContentTemplate>
+                    <DataTemplate x:DataType="vm:AgentModelPicker">
+                      <StackPanel Spacing="4">
+                        <Grid ColumnDefinitions="*,6,120,6,Auto">
+                          <ComboBox HorizontalAlignment="Stretch" ItemsSource="{Binding Models}" SelectedItem="{Binding Model}" AutomationProperties.Name="{Binding ModelLabel}" />
+                          <ComboBox Grid.Column="2" HorizontalAlignment="Stretch" ItemsSource="{Binding Efforts}" SelectedItem="{Binding Effort}" IsEnabled="{Binding HasEfforts}" AutomationProperties.Name="{Binding EffortLabel}" />
+                          <Button Grid.Column="4" Content="{l:Tr 'Refresh'}" IsEnabled="{Binding !Busy}" Command="{Binding RefreshCommand}" />
+                        </Grid>
+                        <TextBlock Text="{Binding Status}" IsVisible="{Binding !!Status.Length}" TextWrapping="Wrap" FontSize="12" />
+                      </StackPanel>
+                    </DataTemplate>
+                  </ContentControl.ContentTemplate>
+                </ContentControl>
+              </StackPanel>
               <SelectableTextBlock Text="{Binding Notes}" FontSize="12" LineHeight="17" TextWrapping="Wrap" MaxLines="6" Margin="0,4,8,0"
                                  Foreground="{StaticResource TextBrush}" Opacity="0.9" IsVisible="{Binding Notes, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
             </StackPanel>

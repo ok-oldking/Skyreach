@@ -261,7 +261,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
     /// <summary>Another app runs the task, so say what it runs on if a choice was made.</summary>
     private async Task TellKeptModelAsync(string threadId, CancellationToken token)
     {
-        if (Run == null || _applied) return;
+        if (Used == null || _applied) return;
         ModelUse use;
         try { use = await ReadUseAsync(threadId, token); }
         catch (CodexAppServerException) { use = new(""); }
@@ -310,7 +310,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
         if (!string.IsNullOrEmpty(projectId)) parameters["projectId"] = projectId;
         var started = await OpenAsync("thread/start", parameters, token);
         if (started.Prop("thread").Str("id") is not { Length: > 0 } threadId) throw new CodexAppServerException(CodexProjects.OpenFailed, refused: true);
-        if (Run != null)
+        if (Run != null || Used != null)
         {
             // Nothing is saved yet, so a chat that cannot run as chosen is gone with this connection.
             if (started.Str("model") is { Length: > 0 } chosen && Unfit?.Invoke(chosen) is { } problem) throw new AgentError(problem);
@@ -1685,7 +1685,12 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
             try
             {
                 if (Run is { } run) await ResumeWithChoiceAsync(threadId, resume, run, token);
-                else await OpenAsync("thread/resume", resume, token);
+                else
+                {
+                    var opened = await OpenAsync("thread/resume", resume, token);
+                    _applied = true;
+                    Used?.Invoke(new(opened.Str("model"), opened.Str("reasoningEffort")));
+                }
             }
             // Codex already has the message, so take it back.
             catch (CodexAppServerException error) when (error.Message == NoFullAccess)

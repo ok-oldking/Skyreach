@@ -11,7 +11,7 @@ namespace Skyreach.App.ViewModels;
 /// The model and thinking level of one agent, for Skyreach's own chat and for tasks. The agent's own list decides what can be picked. What was saved stays saved and visible, also
 /// when the list no longer has it: only the user changes it. The one for side chats (<paramref name="side"/>) is a wish: without that model, they use another one.
 /// </summary>
-public sealed partial class AgentModelPicker(string app, string name, AgentTasks agents, Func<ModelChoice> saved, Action<ModelChoice> save, bool side = false) : ObservableObject
+public sealed partial class AgentModelPicker(string app, string name, AgentTasks agents, Func<ModelChoice> saved, Action<ModelChoice> save, bool side = false, bool draft = false) : ObservableObject
 {
     public string ModelLabel => side ? T("Model for side chats") : T("Model for {0}", name);
     public string EffortLabel => side ? T("Thinking level for side chats") : T("Thinking level for {0}", name);
@@ -54,12 +54,14 @@ public sealed partial class AgentModelPicker(string app, string name, AgentTasks
     }
 
     [RelayCommand]
-    public async Task RefreshAsync()
+    public Task RefreshAsync() => LoadAsync(true);
+
+    internal async Task LoadAsync(bool refresh = false)
     {
         if (Busy) return;
         Busy = true;
         Show();
-        try { Take(await Task.Run(() => agents.ModelsAsync(app, refresh: true, CancellationToken.None))); }
+        try { Take(await Task.Run(() => agents.ModelsAsync(app, refresh, CancellationToken.None))); }
         catch (Exception error)
         {
             Log.Warning($"Could not read the models of {app} ({error.GetType().Name}): {error.Message}");
@@ -119,6 +121,7 @@ public sealed partial class AgentModelPicker(string app, string name, AgentTasks
             var unfit = _list != null && !missing && (choice.Effort.Length > 0 && !fitting!.Contains(choice.Effort) || choice.Effort.Length == 0 && _list.Find(choice.Model)?.NeedsEffort == true);
             Failed = _unread || missing || unfit;
             Status = Busy && _list == null ? T("Loading models…")
+                : draft && (missing || unfit) ? T("{0} (not available)", missing ? choice.Model : Effort.Label)
                 : (missing || unfit) && side ? T("{0} does not offer this choice now. Side chats use what {0} is set to until it does.", name)
                 : missing ? T("{0} does not offer this choice now. It gets no messages or tasks until you pick another one.", name)
                 : unfit ? T("This model does not have the chosen thinking level. The agent gets no messages or tasks until you pick another one.")

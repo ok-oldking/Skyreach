@@ -34,6 +34,9 @@ public sealed record AgentTaskChange(string Text, Delivery State);
 public sealed record AgentTaskView(string Id, string App, string AppName, string ChatId, string Title, string Project, string Summary, AgentTaskStage Stage,
     string Note, string Problem, string WaitsFor, DateTime Since, DateTime? Ended, bool Followed, bool CanStop, bool CanRetry, IReadOnlyList<AgentTaskChange> Changes)
 {
+    public ModelChoice Overrides { get; init; } = new();
+    public ModelChoice Effective { get; init; } = new();
+    public string ModelNote { get; init; } = "";
     public string Selection { get; init; } = "";
     /// <summary>The interrupted tasks that this one continues. They have no line of their own any more.</summary>
     public IReadOnlyList<string> Continues { get; init; } = [];
@@ -154,6 +157,7 @@ public sealed partial class AgentTasks
         Continues = Before(task).Select(t => t.Id).ToList(), Tokens = Tokens(task), OwnTokens = task.Tokens ?? task.Relay?.Tokens, NeverSent = task.Delivery == Delivery.NotSent,
         Schedule = task.Scheduled?.Schedule ?? "", Here = task.Here != null, Step = StepOf(task),
         ResumeAt = task.ResumeAt, ResumeRetry = task.IsPostResetRetry ? task.ImmediateLimitRetries : 0,
+        Overrides = task.Overrides, Effective = DisplayChoice(task), ModelNote = task.ModelNote,
         Selection = task.Selection, Notes = task.DraftNotes, DispatchAt = task.DispatchAt, CountdownLeft = task.DispatchAt == null ? task.Countdown : null, CountdownPaused = task.CountdownBegun || _countdownHold == CountdownHold.Speech, CanSend = !_denied && task is { Ended: null, IsDraft: true }
     };
 
@@ -232,7 +236,7 @@ public sealed partial class AgentTasks
         try
         {
             result = await SendAsync(isNew && !IsOwn(task.Folder) ? task.App : "", task.Chat, !isNew ? "" : IsOwn(task.Folder) ? AgentTools.Side : task.Folder,
-                task.Message, isNew || task.Now ? AgentTools.Now : AgentTools.Queue, task.Summary, "", task.Earlier == null ? "" : task.Id, token, bypassDraft: true);
+                task.Message, isNew || task.Now ? AgentTools.Now : AgentTools.Queue, task.Summary, "", task.Earlier == null ? "" : task.Id, token, bypassDraft: true, overrides: task.Overrides);
         }
         catch (Exception error) when (error is CodexAppServerException or OperationCanceledException or IOException or AgentError or ClaudeError)
         {

@@ -265,7 +265,7 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
             }
             finally
             {
-                if (Run != null && input.Model.Length > 0) Used?.Invoke(new(input.Model));
+                if (input.Model.Length > 0) Used?.Invoke(new(input.Model));
                 input.Settle();
                 _owns = false;
             }

@@ -309,12 +309,13 @@ public sealed class AntigravityTests : IDisposable
     [InlineData("gemini-4-neon", "xhigh", "gemini-4-neon-xhigh", "gemini-4-neon-xhigh", false, false)]
     [InlineData("gemini-4-neon", "xhigh", "gemini-4-neon-xhigh", "gemini-4-helium-high", true, true)] // It used another one after all.
     [InlineData("", "", "", "gemini-4-helium-high", true, false)]
-    public async Task ItGetsTheChosenModelAndSkyreachChecksWhatItUsed(string model, string effort, string passed, string used, bool newChat, bool told)
+    [InlineData("gemini-4-neon", "xhigh", "gemini-4-neon-xhigh", "gemini-4-neon-xhigh", true, false, true)]
+    public async Task ItGetsTheChosenModelAndSkyreachChecksWhatItUsed(string model, string effort, string passed, string used, bool newChat, bool told, bool temporary = false)
     {
         await using var tasks = Tasks();
-        tasks.Choose("antigravity", new(model, effort));
+        if (!temporary) tasks.Choose("antigravity", new(model, effort));
         if (newChat) AddChat(NewId, "New", "");
-        var sent = await Call(tasks, "send_task", newChat ? new { project = _folder, app = "antigravity", message = "Go" } : (object)new { chat = ChatId, message = "Go" });
+        var sent = await Call(tasks, "send_task", newChat ? new { project = _folder, app = "antigravity", message = "Go", model = temporary ? model : "", effort = temporary ? effort : "" } : (object)new { chat = ChatId, message = "Go" });
         Assert.False(sent.Error, sent.Text);
         var agent = await AgentAsync();
         Assert.Equal(passed, agent.Called("session/set_model")?.Str("modelId") ?? "");

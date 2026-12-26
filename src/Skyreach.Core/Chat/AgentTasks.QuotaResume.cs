@@ -209,7 +209,7 @@ public sealed partial class AgentTasks
             Now = task.Chat.Length == 0,
             Delivery = Delivery.Sending,
             StartedAt = nowUtc,
-            Run = task.Run,
+            Run = task.Run, Overrides = task.Overrides,
             Earlier = task,
             ResumeCount = task.ResumeCount + 1,
             ImmediateLimitRetries = task.ImmediateLimitRetries,

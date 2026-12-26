@@ -385,6 +385,23 @@ public sealed class ClaudeTasksTests : IDisposable
     }
 
     [Fact]
+    public async Task TaskChoicesNeverChangeTheNextClaudeCommand()
+    {
+        await using var tasks = Tasks();
+        tasks.Choose("claude", new("claude-opus-5-6", "low"));
+        await Call(tasks, "send_task", new { project = _folder, app = "claude", message = "First", model = "tier:economy", effort = "high" });
+        await Until(() => _runs.Count == 1);
+        await Call(tasks, "send_task", new { project = _folder, app = "claude", message = "Next" });
+        await Until(() => _runs.Count == 2);
+        var first = string.Join(' ', _runs[0].Info.ArgumentList);
+        var next = string.Join(' ', _runs[1].Info.ArgumentList);
+        Assert.Contains("--model claude-sonnet-5-6", first);
+        Assert.Contains("--effort high", first);
+        Assert.Contains("--model claude-opus-5-6", next);
+        Assert.Contains("--effort low", next);
+    }
+
+    [Fact]
     public async Task ATierFollowsANewVersionAndAPickedModelStays()
     {
         await using var tasks = Tasks();

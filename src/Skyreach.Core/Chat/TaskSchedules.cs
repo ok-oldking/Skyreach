@@ -25,6 +25,7 @@ public enum ScheduleRunState
 /// <summary>One time that a schedule was due, or that the user ran it.</summary>
 public sealed record ScheduleRun(string Id, DateTimeOffset Due, ScheduleRunState State)
 {
+    public ModelChoice? Overrides { get; init; }
     /// <summary>The user asked for it, so it is never too late.</summary>
     public bool ByUser { get; init; }
     public DateTimeOffset? Started { get; init; }
@@ -410,9 +411,11 @@ public sealed class TaskSchedules
     // What the user decides. Each returns what went wrong, or null.
 
     /// <summary>Run it once now, also while it is paused, or the late run that the user was asked about.</summary>
-    public string? RunNow(string id) => Edit(id, s => s.Active != null ? (null, StillRunning)
-        : s.Asking is { } asking ? (Change(s, asking.Id, r => r with { State = ScheduleRunState.Queued, ByUser = true }), null)
-        : (Add(s, new ScheduleRun(NewId(), Now, ScheduleRunState.Queued) { ByUser = true }), null));
+    public string? RunNow(string id, ModelChoice? overrides = null) => Edit(id, s =>
+        s.IsMain && overrides != null ? (null, "This schedule runs in the main chat and uses its model and thinking level.")
+        : s.Active != null ? (null, StillRunning)
+        : s.Asking is { } asking ? (Change(s, asking.Id, r => r with { State = ScheduleRunState.Queued, ByUser = true, Overrides = overrides }), null)
+        : (Add(s, new ScheduleRun(NewId(), Now, ScheduleRunState.Queued) { ByUser = true, Overrides = overrides }), null));
 
     /// <summary>Drop a late run that waits for an answer, or one that has not been sent yet.</summary>
     public string? Skip(string id) => Edit(id, s => s.Runs.LastOrDefault(r => r.State is ScheduleRunState.Asking or ScheduleRunState.Queued) is { } waiting

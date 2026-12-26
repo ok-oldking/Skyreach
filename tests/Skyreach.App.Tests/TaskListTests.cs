@@ -36,14 +36,14 @@ public partial class CompanionOverlayTests
         await Task.CompletedTask;
         vm.IsExpanded = true;
         vm.ShowTaskList([
-            Task_("a", AgentTaskStage.Working, changes: new AgentTaskChange("版本改为 4.0", Delivery.NotSent)),
+            Task_("a", AgentTaskStage.Working, changes: new AgentTaskChange("版本改为 4.0", Delivery.NotSent)) with { Effective = new("gpt-6-luna", "high") },
             Task_("b", AgentTaskStage.WaitsForTask, canStop: true),
             Task_("c", AgentTaskStage.Working, app: "antigravity", canStop: true),
             Task_("d", AgentTaskStage.Failed, problem: "The message was not delivered. stream disconnected before completion", ended: true, canRetry: true)
         ], Now);
         Assert.Equal(("任务 · 2 个进行中 · 1 个等待中", "1 个已结束 · 1 个未成功"), (vm.TaskSummary, vm.EndedSummary));
         var (desktop, waiting, own, failed) = (vm.Tasks[0], vm.Tasks[1], vm.Tasks[2], vm.Tasks[3]);
-        Assert.Equal("进行中 · 1 小时 15 分钟 · Codex · web", desktop.State);
+        Assert.Equal("进行中 · 1 小时 15 分钟 · Codex · gpt-6-luna · 高 · web", desktop.State);
         // Another app runs it, so Skyreach offers no button that would not work.
         Assert.Equal("更正尚未生效：版本改为 4.0\n只有你能在 Codex 中停止它。", desktop.Detail);
         Assert.Equal((false, false, false, true), (desktop.CanStop, desktop.CanRetry, desktop.CanDismiss, desktop.NeedsUser));

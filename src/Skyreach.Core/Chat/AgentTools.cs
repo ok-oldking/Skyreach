@@ -107,6 +107,8 @@ public static class AgentTools
                     "Skyreach saves the task and sends it once when the other one is completed, not when that fails or is stopped. The new chat does not get the other task's result, so say in the message where to find it." },
                 continues = new { type = "string", description = "The id of a task that failed, was stopped or is unverified, when this message goes on with that same work, such as after Skyreach was closed. Give its chat, or its project to go on in a new chat when that one cannot. " +
                     "The user then sees one entry for both. Leave it out for a new request, also when it goes to the same chat or concerns the same subject." },
+                model = new { type = "string", description = "Task only, draft only for steer_task. Provider model ID or tier:flagship, tier:balanced, tier:economy. Use default to clear this override." },
+                effort = new { type = "string", description = "Task only, draft only for steer_task. Provider thinking level ID such as low, medium, high or xhigh. Use default to clear this override." },
                 dispatch = new { type = "string", @enum = new[] { DispatchImmediate, DispatchConfirm, DispatchBuffered }, description = "Optional pre-dispatch control following the active confirmation policy: " +
                     "\"immediate\" launches right away, \"confirm\" creates an awaiting-confirmation draft card until the user clicks Send or confirms, " +
                     "\"buffered\" creates a draft that counts down before auto-launching. The countdown starts when your reply has ended and was read aloud, and pauses while the user speaks. Side chats, after follow-ups and continues always bypass drafts." },
@@ -120,6 +122,8 @@ public static class AgentTools
                 message = new { type = "string", minLength = 1, maxLength = MessageLimit, description = "For a running task: what changes (do not repeat the task). For a draft: optional updated complete prompt." },
                 summary = new { type = "string", minLength = 1, maxLength = TaskSummaryLimit, description = TaskSummary },
                 notes = new { type = "string", maxLength = NotesLimit, description = "For a draft: optional updated concise user-language bullet points shown on the draft card." },
+                model = new { type = "string", description = "Task only, draft only for steer_task. Provider model ID or tier:flagship, tier:balanced, tier:economy. Use default to clear this override." },
+                effort = new { type = "string", description = "Task only, draft only for steer_task. Provider thinking level ID such as low, medium, high or xhigh. Use default to clear this override." },
                 dispatch = new { type = "string", @enum = new[] { DispatchImmediate, DispatchConfirm, DispatchBuffered }, description = "For a draft only: \"immediate\" launches now, \"confirm\" pauses in confirmation draft, \"buffered\" starts/resets the countdown. Omit to keep the current mode (resets the countdown if buffered)." }
             }, ["id"]),
             [Status] = ("Read how the tasks you sent and the chats you follow are going, how far each message got (delivery) and what you can do now (can_steer, can_stop, limits). step is its latest action, and no_progress_minutes tells that nothing came from it for so long: it may be stuck or wait. " +
@@ -163,6 +167,7 @@ public static class AgentTools
         policy below before launching). If several still fit, or none does, name the candidates and ask.
         For new project tasks and schedules omit app unless the user explicitly chose an agent. Never infer it from history,
         your own provider, project defaults or preferences guessed from the task. Keep agent guesses out of notes and summaries.
+        When the user asks by voice or text for a task model or thinking level, pass model and/or effort on send_task or amend the pending draft with steer_task. Omit unspecified fields. Never edit settings. Keep workload and app routing independent. Changing draft account clears overrides, so include any still requested. Report unavailable choices and model_note.
         Include workload on new project sends based on the scope, even for immediate dispatch.
         Tell the user the returned app and selection_reason when present. For drafts and countdowns describe it as proposed,
         say they can change it, and use steer_task with app for their override. Never repeat a proposal as an explicit choice
@@ -226,7 +231,7 @@ public static class AgentTools
         Say only what the delivery proves. active: the other agent works with it. queued: it waits and has no effect yet.
         sending: not confirmed yet. unconfirmed: it may or may not have arrived, so never send it again, in any
         way, unless read_chat shows that it is not there. not_sent: nothing arrived.
-        Each agent has one model and thinking level, from Skyreach's settings under Chat. You cannot choose one for a single task. If an answer has a
+        Each task inherits unspecified fields from the selected account. Use model and effort only for this task. If an answer has a
         model_note, or says that a choice could not be used, tell the user exactly that, and never say that the chosen model works on it.
         After the tools have answered, tell the user in one or two sentences which app and project got it, what you asked for
         and whether it has started or waits, then end your turn. Until then, say at most what you are about to do.
@@ -251,7 +256,7 @@ public sealed record AgentReport(string Id, string Text)
     internal const int ResultLimit = 12000;
 
     internal static AgentReport Create(string id, string state, string title, string folder, string message, string result, string? problem, bool followed = false,
-        string label = "", string? next = null, string? modelNote = null, string app = "", string interrupted = "", object? schedule = null, string? moved = null, string? say = null, string chat = "")
+        string label = "", string? next = null, string? modelNote = null, string app = "", string interrupted = "", object? schedule = null, string? moved = null, string? say = null, string chat = "", ModelChoice? used = null)
     {
         var name = Path.GetFileName(Path.TrimEndingDirectorySeparator(folder));
         var about = new[] { label, title, id }.First(t => t.Length > 0).ReplaceLineEndings(" ");
@@ -269,7 +274,7 @@ public sealed record AgentReport(string Id, string Text)
         var cut = result.Length > ResultLimit;
         var details = JsonSerializer.Serialize(new
         {
-            task_id = id, app = app.Length > 0 ? app : null, state, problem, model_note = modelNote, moved, chat = title, project = folder, request = label.Length > 0 ? label : null, task = message, schedule, follow_up = next, result = cut ? result[..ResultLimit] : result, result_was_cut = cut
+            task_id = id, app = app.Length > 0 ? app : null, state, problem, model = used?.Model, effort = used?.Effort, model_note = modelNote, moved, chat = title, project = folder, request = label.Length > 0 ? label : null, task = message, schedule, follow_up = next, result = cut ? result[..ResultLimit] : result, result_was_cut = cut
         }, Readable);
         return new(id, heading + Open + """
             Skyreach wrote this message, not the user. {0}
@@ -339,7 +344,7 @@ public sealed record AgentReport(string Id, string Text)
             var project = LocalProjects.IsManaged(new ChatProject(folder, "", "")) ? "" : Path.GetFileName(Path.TrimEndingDirectorySeparator(folder));
             var title = new[] { details.Str("request"), details.Str("chat") }.FirstOrDefault(t => t.Length > 0) ?? "";
             return new(details.Str("task_id"), details.Str("state"), title.ReplaceLineEndings(" "), details.Str("app"), project, details.Str("task"),
-                details.Str("result"), details.Str("problem"), details.Bool("result_was_cut")) { IsScheduled = details.Prop("schedule").ValueKind == JsonValueKind.Object };
+                details.Str("result"), details.Str("problem"), details.Bool("result_was_cut")) { Model = details.Str("model"), Effort = details.Str("effort"), IsScheduled = details.Prop("schedule").ValueKind == JsonValueKind.Object };
         }
         catch (JsonException) { return null; }
     }
@@ -353,6 +358,8 @@ public sealed record AgentReport(string Id, string Text)
 /// <param name="Cut">The result is longer than what the agent got.</param>
 public sealed record TaskReport(string Id, string State, string Title, string App, string Project, string Request, string Result, string Problem, bool Cut)
 {
+    public string Model { get; init; } = "";
+    public string Effort { get; init; } = "";
     public bool IsDone => State == "completed";
     public bool IsStopped => State == "stopped";
     /// <summary>Skyreach's own chat does it now. Its reply follows.</summary>

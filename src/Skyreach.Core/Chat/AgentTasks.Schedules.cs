@@ -55,7 +55,7 @@ public sealed partial class AgentTasks
             answer = due.Message.Length == 0 ? new(TaskSchedules.NoText, true)
                 : due.Message.Length > AgentTools.MessageLimit ? new(TaskSchedules.TooLong, true)
                 : await Task.Run(() => SendAsync(schedule.IsAutomatic || schedule.Chat.Length > 0 || IsOwn(schedule.Project) || schedule.Project == AgentTools.Side ? "" : schedule.App, schedule.Chat, schedule.Chat.Length > 0 ? "" : schedule.Project, due.Message,
-                    schedule.Chat.Length > 0 ? AgentTools.Queue : AgentTools.Now, schedule.Name, "", "", token, new(schedule.Id, run.Id)), token);
+                    schedule.Chat.Length > 0 ? AgentTools.Queue : AgentTools.Now, schedule.Name, "", "", token, new(schedule.Id, run.Id), overrides: run.Overrides), token);
         }
         // The next start says that nobody knows how far it got.
         catch (OperationCanceledException) when (_closing) { return; }
@@ -74,7 +74,7 @@ public sealed partial class AgentTasks
             {
                 failed = new AgentTask(schedule.App.Length > 0 ? schedule.App : Codex, Guid.NewGuid().ToString("N")[..8], schedule.Chat, "", DateTime.UtcNow)
                 {
-                    Title = schedule.ChatTitle, Folder = schedule.Chat.Length > 0 || schedule.Project != AgentTools.Side ? schedule.Project : LocalProjects.CodexFolder, Summary = schedule.Name, Message = due.Message,
+                    Title = schedule.ChatTitle, Folder = schedule.Chat.Length > 0 || schedule.Project != AgentTools.Side ? schedule.Project : LocalProjects.CodexFolder, Summary = schedule.Name, Message = due.Message, Overrides = run.Overrides ?? new(),
                     Problem = answer.Text, Delivery = Delivery.NotSent, EndedAt = DateTime.UtcNow, Ended = "failed", Scheduled = new(schedule.Id, run.Id), Settling = true
                 };
                 Add(failed);
@@ -168,7 +168,7 @@ public sealed partial class AgentTasks
         var app = s.IsMain ? ChatApp : s.App.Length > 0 ? s.App : Codex;
         return new AgentTaskView(r.Id, app, AppName(app), "", s.Name, s.IsMain || s.Project == AgentTools.Side ? "" : Path.GetFileName(s.Project), s.Name,
             r.State == ScheduleRunState.Asking ? AgentTaskStage.Missed : r.State == ScheduleRunState.Queued ? AgentTaskStage.Queued : AgentTaskStage.Sending,
-            "", "", "", r.Due.UtcDateTime, null, false, r.State == ScheduleRunState.Queued, false, []) { Schedule = s.Id, NeverSent = true };
+            "", "", "", r.Due.UtcDateTime, null, false, r.State == ScheduleRunState.Queued, false, []) { Schedule = s.Id, NeverSent = true, Effective = Merge(Choice(app), r.Overrides ?? new()) };
     })).ToList();
 
     private AgentTaskContent? ReadWaiting(string run) => Schedules.FindRun(run) is { } found ? new(found.Schedule.Instructions, "", false, false) : null;
@@ -258,7 +258,8 @@ public sealed partial class AgentTasks
                 return Schedules.Delete(id) is { } problem ? new(problem, true) : new($"Deleted the schedule \"{name}\". Its instructions are kept in {Path.Combine(Schedules.Folder, "deleted")}. Tell the user in one sentence.");
             case ScheduleTools.Run:
                 if (args.Str("action") is not (("run" or "skip") and var action)) return new("action has to be \"run\" or \"skip\".", true);
-                if ((action == "run" ? RunSchedule(id) : Schedules.Skip(id)) is { } wrong) return new(wrong, true);
+                var choice = new ModelChoice(args.Str("model").Trim(), args.Str("effort").Trim());
+                if ((action == "run" ? _denied ? TurnedOff : Schedules.RunNow(id, choice.IsDefault ? null : choice) : Schedules.Skip(id)) is { } wrong) return new(wrong, true);
                 return new(action == "skip" ? "Skipped. The next run comes as planned."
                     : Schedules.Find(id)!.IsMain ? "It starts in this chat when this reply has ended." : "It starts within a few seconds, and its result comes to this chat later. Do not send it again. Tell the user in one sentence, then end your turn.");
             default: return await SaveScheduleAsync(id, args, token);
