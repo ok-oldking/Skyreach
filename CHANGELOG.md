@@ -3,17 +3,23 @@
 The in-app updater shows the sections below for every version newer than the one installed, so each
 release needs a `## vX.Y.Z` heading here before it is tagged.
 
-## Unreleased
+## v0.4.0
 
 - **audio.cpp** and its voice models are now downloaded in Skyreach. **Settings → Reading aloud** shows your graphics card and the version for it, and offers four voice models that read Chinese and English.
   This replaces the folder that you had to choose. If you used audio.cpp before, download it there once. Your old folder is left as it is, and you can delete it yourself.
+- Skyreach can work with several Codex accounts. Each folder `.codex-<name>` in your user folder that has a Codex setup of its own is offered as another agent, for the main chat and for tasks, with its own chats, model and limits.
+  An account that pays by API key reports no limits, so Skyreach says that what is left is not known.
+- A new project task for which you name no agent now goes to the one with the most of its limits left. Scheduled tasks that choose their agent themselves do the same.
+  Turn off **Settings → Other chats → Prefer the agent with the most remaining quota** to use the most recent agent of the project instead.
+- Codex, Claude Code and Antigravity now have one model each, for the main chat and for tasks. What you picked before is kept. The popup of the ring at the top also lets another agent take over the chat, and stays open while you move the mouse into it.
+- The countdown before a medium task is now 20 seconds. It starts when the reply has been read aloud and pauses while you speak. **Settings → Other chats** or a word in the chat changes its length.
 - The whole conversation stays in view while you drag the overlay by the pet. Before, only the pet moved, and the rest came back afterwards.
 - A task that an error or a used-up limit cut off is no longer shown as done. It says what went wrong, and a task that ended without a final answer now says **Not confirmed** instead.
 - A task that was cut off can now go on after a restart of Skyreach, also in a new chat, and stays one entry with everything it did before. When it is not certain that a message arrived, Skyreach looks into the chat before it sends anything again.
 - The task list now shows what each task is doing, such as the command it runs, and tells you when nothing has come from it for 5 minutes.
 - Stopping a task now also ends the programs it left running in the background. Tasks are told to stop and report instead of waiting for a long time.
   That includes commands that Codex and Claude Code run in the PowerShell from the Microsoft Store, which used to go on.
-- Side chats, which look something up while you go on talking, now use a fast model. **Settings → Other chats** lets you choose another one.
+- Side chats, which look something up while you go on talking, now use a fast model. **Settings → Chat** lets you choose another one.
   If your account cannot use that model, the side chat runs on what Codex is set to.
 - The chat now gets smaller pictures of your screen and asks for all details only when it needs them, such as for code. That saves some of your plan.
 - Every message now costs less: the chat reads the rules for settings, schedules, PC control, watching and projects only when it needs them. That cuts what Skyreach adds to each message by about 44%.
