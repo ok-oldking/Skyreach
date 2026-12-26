@@ -16,7 +16,8 @@ public sealed class GpuFailureException(string message) : Exception(message);
 /// <param name="Build">The installed program, or null.</param>
 /// <param name="Card">The graphics card by name. "" is the best one.</param>
 /// <param name="Speaker">One of the model's own voices, for a model that has some.</param>
-public sealed record AudioCppSettings(AudioCppBuild? Build, AudioCppVoice? Voice, string Card, string Speaker, string ReferenceAudio, string ReferenceText, long Seed);
+/// <param name="Measures">Also load the aligner, which measures when each word is said.</param>
+public sealed record AudioCppSettings(AudioCppBuild? Build, AudioCppVoice? Voice, string Card, string Speaker, string ReferenceAudio, string ReferenceText, long Seed, bool Measures = false);
 
 /// <summary>
 /// Runs the audiocpp_server that Skyreach downloaded, with a config for the chosen model,
@@ -25,7 +26,7 @@ public sealed record AudioCppSettings(AudioCppBuild? Build, AudioCppVoice? Voice
 /// </summary>
 public sealed class AudioCppSpeechServer : ISpeechSynthesizer, IDisposable
 {
-    private const string ModelId = "skyreach";
+    private const string ModelId = "skyreach", AlignerId = "skyreach-align";
 
     /// <summary>Called with each server process right after it starts (the platform ends it with the app).</summary>
     public Action<Process>? ServerStarted { get; init; }
@@ -44,6 +45,7 @@ public sealed class AudioCppSpeechServer : ISpeechSynthesizer, IDisposable
     /// <summary>The model that the server has loaded. The settings may name another one already.</summary>
     private AudioCppVoice? _voice;
     private int _channels = 1;
+    public bool Aligns { get; private set; }
 
     public AudioCppSettings Settings { get; private set; } = new(null, null, "", "", "", "", -1);
     public int SampleRate { get; private set; }
@@ -66,7 +68,7 @@ public sealed class AudioCppSpeechServer : ISpeechSynthesizer, IDisposable
         try
         {
             var settings = Settings;
-            var key = $"{settings.Build?.Download.Key}|{settings.Voice?.Key}|{settings.Card}";
+            var key = $"{settings.Build?.Download.Key}|{settings.Voice?.Key}|{settings.Card}|{settings.Measures}";
             if (_process is not { HasExited: false } || key != _serverKey) await StartAsync(settings, key, ct);
             // Whoever started it may have given up while the model was loading.
             if (!_ready) await WarmAsync(ct);
@@ -84,7 +86,7 @@ public sealed class AudioCppSpeechServer : ISpeechSynthesizer, IDisposable
         var server = Path.Combine(folder, AudioCppCatalog.ServerName);
         var card = await FindCardAsync(build, settings.Card, ct);
         _port = FreePort();
-        var start = CliProcess.Command(server, folder, "--config", WriteConfig(voice, build.Backend, build.Backend == "vulkan" ? card?.Index ?? 0 : 0), "--no-ui");
+        var start = CliProcess.Command(server, folder, "--config", WriteConfig(voice, settings.Measures, build.Backend, build.Backend == "vulkan" ? card?.Index ?? 0 : 0), "--no-ui");
         if (build.Backend == "cuda" && card is { } chosen)
         {
             // Number GPUs like nvidia-smi and show the server only the chosen one.
@@ -100,7 +102,7 @@ public sealed class AudioCppSpeechServer : ISpeechSynthesizer, IDisposable
         _process = CliProcess.Start(start);
         ServerStarted?.Invoke(_process.Process);
         _output = Task.WhenAll(RememberOutputAsync(_process.StandardOutput), RememberOutputAsync(_process.StandardError));
-        (_serverKey, _voice, Device) = (key, voice, card?.Name ?? build.Label);
+        (_serverKey, _voice, Device, Aligns) = (key, voice, card?.Name ?? build.Label, settings.Measures);
     }
 
     private async Task WarmAsync(CancellationToken ct)
@@ -215,7 +217,7 @@ public sealed class AudioCppSpeechServer : ISpeechSynthesizer, IDisposable
 
     private string ConfigPath => Path.Combine(Path.GetTempPath(), "skyreach-audiocpp", $"server-{_port}.json");
 
-    private string WriteConfig(AudioCppVoice voice, string backend, int device)
+    private string WriteConfig(AudioCppVoice voice, bool measures, string backend, int device)
     {
         var entry = new JsonObject
         {
@@ -225,6 +227,16 @@ public sealed class AudioCppSpeechServer : ISpeechSynthesizer, IDisposable
             ["task"] = "tts",
             ["mode"] = "streaming",
         };
+        var models = new JsonArray(entry);
+        if (measures)
+            models.Add(new JsonObject
+            {
+                ["id"] = AlignerId,
+                ["family"] = "qwen3_forced_aligner",
+                ["path"] = Path.Combine(SpeechModels.Directory(AudioCppCatalog.Aligner), AudioCppCatalog.Aligner.Files[0].Name),
+                ["task"] = "align",
+                ["mode"] = "offline",
+            });
         var config = new JsonObject
         {
             ["host"] = "127.0.0.1",
@@ -232,9 +244,9 @@ public sealed class AudioCppSpeechServer : ISpeechSynthesizer, IDisposable
             ["backend"] = backend,
             ["device"] = device,
             ["lazy_load"] = false,
-            ["max_loaded_models"] = 1,
+            ["max_loaded_models"] = models.Count,
             ["ui"] = false,
-            ["models"] = new JsonArray(entry),
+            ["models"] = models,
         };
         Directory.CreateDirectory(Path.GetDirectoryName(ConfigPath)!);
         File.WriteAllText(ConfigPath, config.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
@@ -312,6 +324,10 @@ public sealed class AudioCppSpeechServer : ISpeechSynthesizer, IDisposable
         }
     }
 
+    public Task<IReadOnlyList<SpokenWord>> AlignAsync(string text, float[] audio, CancellationToken ct) => _ready
+        ? SpeechAlignment.AlignAsync((content, token) => _http.PostAsync($"http://127.0.0.1:{_port}/v1/audio/alignments", content, token), AlignerId, text, audio, SampleRate, ct)
+        : throw new InvalidOperationException("the server has stopped");
+
     internal static bool ShouldRetry(Exception error, int attempt, bool produced, CancellationToken ct)
     {
         // Never replay audio already handed to the player.
@@ -348,25 +364,7 @@ public sealed class AudioCppSpeechServer : ISpeechSynthesizer, IDisposable
         using (response)
         {
             await using var stream = await response.Content.ReadAsStreamAsync(ct);
-            var frame = 2 * _channels;
-            var buffer = new byte[16384];
-            var held = 0;
-            int read;
-            while ((read = await stream.ReadAsync(buffer.AsMemory(held), ct)) > 0)
-            {
-                // A chunk can end inside a sample.
-                var bytes = held + read;
-                var samples = new float[bytes / frame];
-                for (var i = 0; i < samples.Length; i++)
-                {
-                    float sum = 0;
-                    for (var c = 0; c < _channels; c++) sum += BitConverter.ToInt16(buffer, i * frame + c * 2) / 32768f;
-                    samples[i] = sum / _channels;
-                }
-                held = bytes % frame;
-                buffer.AsSpan(bytes - held, held).CopyTo(buffer);
-                if (samples.Length > 0) yield return samples;
-            }
+            await foreach (var samples in Wav.ReadPcmAsync(stream, _channels, [], long.MaxValue, ct)) yield return samples;
         }
     }
 
@@ -375,7 +373,7 @@ public sealed class AudioCppSpeechServer : ISpeechSynthesizer, IDisposable
         var process = _process;
         _process = null;
         _serverKey = "";
-        _ready = false;
+        _ready = Aligns = false;
         SampleRate = 0;
         Device = "";
         if (process is not null)
@@ -461,5 +459,84 @@ public static class Wav
             else reader.BaseStream.Seek(size + (size & 1), SeekOrigin.Current);
         }
         throw new InvalidDataException("The WAV file has no audio data");
+    }
+
+    /// <summary>A mono file with 16 bits.</summary>
+    public static byte[] Encode(ReadOnlySpan<float> samples, int rate)
+    {
+        var file = new MemoryStream(44 + samples.Length * 2);
+        using var writer = new BinaryWriter(file);
+        writer.Write("RIFF"u8); writer.Write(36 + samples.Length * 2); writer.Write("WAVEfmt "u8); writer.Write(16);
+        writer.Write((short)1); writer.Write((short)1); writer.Write(rate); writer.Write(rate * 2); writer.Write((short)2); writer.Write((short)16);
+        writer.Write("data"u8); writer.Write(samples.Length * 2);
+        foreach (var sample in samples) writer.Write((short)Math.Clamp(sample * 32767, short.MinValue, short.MaxValue));
+        return file.ToArray();
+    }
+
+    /// <summary>
+    /// The audio of a response that is still arriving: WAV, or else raw PCM with 16 bits, which has no header. Then the rate and the channels are 0.
+    /// </summary>
+    public static async Task<(int SampleRate, int Channels, Func<int, IAsyncEnumerable<float[]>> Chunks)> OpenAsync(Stream stream, CancellationToken ct)
+    {
+        var head = new byte[12];
+        var read = await stream.ReadAtLeastAsync(head, head.Length, throwOnEndOfStream: false, ct);
+        if (read < head.Length || !head.AsSpan(0, 4).SequenceEqual("RIFF"u8) || !head.AsSpan(8).SequenceEqual("WAVE"u8))
+        {
+            foreach (var other in new[] { "ID3", "OggS", "fLaC" })
+                if (head.AsSpan().StartsWith(Encoding.ASCII.GetBytes(other))) throw new InvalidDataException("Remote voice: the server sent a compressed file instead of PCM or WAV.");
+            return (0, 0, channels => ReadPcmAsync(stream, channels, head[..read], long.MaxValue, ct));
+        }
+        int rate = 0, channels = 0;
+        while (true)
+        {
+            await stream.ReadExactlyAsync(head.AsMemory(0, 8), ct);
+            var size = BitConverter.ToUInt32(head, 4);
+            if (head.AsSpan(0, 4).SequenceEqual("data"u8))
+            {
+                if (rate <= 0 || channels <= 0) throw new InvalidDataException("The WAV file does not tell its format");
+                // The size is a placeholder when the server did not know it yet.
+                return (rate, channels, _ => ReadPcmAsync(stream, channels, [], size is 0 or > int.MaxValue ? long.MaxValue : size, ct));
+            }
+            if (size > 1 << 20) throw new InvalidDataException("Not a WAV file");
+            var part = new byte[size + (size & 1)];
+            await stream.ReadExactlyAsync(part, ct);
+            if (!head.AsSpan(0, 4).SequenceEqual("fmt "u8) || size < 16) continue;
+            (channels, rate) = (BitConverter.ToInt16(part, 2), BitConverter.ToInt32(part, 4));
+            if (BitConverter.ToInt16(part, 14) is not 16 and var bits) throw new InvalidDataException($"Unsupported {bits}-bit WAV audio");
+        }
+    }
+
+    /// <summary>Mono samples as they arrive.</summary>
+    /// <param name="first">Bytes that were read already.</param>
+    /// <param name="length">How many bytes belong to the audio.</param>
+    internal static async IAsyncEnumerable<float[]> ReadPcmAsync(Stream stream, int channels, byte[] first, long length, [EnumeratorCancellation] CancellationToken ct)
+    {
+        var frame = 2 * channels;
+        var buffer = new byte[16384];
+        first.CopyTo(buffer, 0);
+        var (held, read) = (0, first.Length);
+        if (read == 0) read = await NextAsync();
+        for (; read > 0; read = await NextAsync())
+        {
+            // A chunk can end inside a sample.
+            var bytes = held + read;
+            var samples = new float[bytes / frame];
+            for (var i = 0; i < samples.Length; i++)
+            {
+                float sum = 0;
+                for (var c = 0; c < channels; c++) sum += BitConverter.ToInt16(buffer, i * frame + c * 2) / 32768f;
+                samples[i] = sum / channels;
+            }
+            held = bytes % frame;
+            buffer.AsSpan(bytes - held, held).CopyTo(buffer);
+            if (samples.Length > 0) yield return samples;
+        }
+
+        async ValueTask<int> NextAsync()
+        {
+            var count = await stream.ReadAsync(buffer.AsMemory(held, (int)Math.Min(buffer.Length - held, length)), ct);
+            length -= count;
+            return count;
+        }
     }
 }

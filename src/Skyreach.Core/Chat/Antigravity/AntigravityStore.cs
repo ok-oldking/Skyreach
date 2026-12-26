@@ -173,6 +173,33 @@ internal sealed partial class AntigravityStore(string root, string data)
         return messages;
     }
 
+    /// <summary>All of a conversation of Skyreach, as the overlay showed it.</summary>
+    public IReadOnlyList<PastMessage> Past(string id)
+    {
+        var transcript = new AntigravityTranscript();
+        foreach (var (type, data, time) in SystemSqlite.Query(Conversation(id), $"select step_type, step_payload, metadata from steps where step_type in ({UserInput}, {Response}) order by idx",
+            row => (row.Number(0), row.Bytes(1), row.Bytes(2))))
+        {
+            DateTime? at = Field(time, 1, out var start, out _) && Value(start, 1) is > 0 and < 100_000_000_000 and var seconds ? DateTimeOffset.FromUnixTimeSeconds(seconds).UtcDateTime : null;
+            if (!Field(data, type == UserInput ? 19 : 20, out var step, out _)) continue;
+            if (type == UserInput)
+            {
+                // Each part of the message, or all of them as one text.
+                var parts = new List<string>();
+                for (var rest = step; Field(rest, 3, out var part, out rest);)
+                    if (Text(part, 1) is { Length: > 0 } text) parts.Add(text);
+                transcript.AcceptSaved(at, parts.Count > 0 ? parts : [Text(step, 2)]);
+            }
+            else
+            {
+                var calls = new List<(string, string)>();
+                for (var rest = step; Field(rest, 7, out var call, out rest);) calls.Add((Text(call, 2), Text(call, 3)));
+                transcript.AcceptSaved(at, Text(step, 1), calls);
+            }
+        }
+        return transcript.Past();
+    }
+
     /// <summary>The model of the chat's last answer, or "". Antigravity keeps it only in the last of these rows.</summary>
     public string UsedModel(string id) => SystemSqlite.Query(Conversation(id), "select data from gen_metadata order by idx desc limit 3", row => Text(row.Bytes(0), 3, 28))
         .FirstOrDefault(m => m.Length > 0) ?? "";

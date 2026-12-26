@@ -423,6 +423,7 @@ public partial class CodexAppServerTests
         Assert.False(server.Called("thread/queue/start"));
         var input = server.Calls.Single(c => c.Method == "thread/queue/add").Params.Prop("input").Items().ToList();
         Assert.Equal(["text", "localImage"], input.Select(i => i.Str("type")));
+        Assert.Equal("original", input[1].Str("detail"));
         await chat.DisposeAsync();
     }
 

@@ -7,6 +7,8 @@ namespace Skyreach.Core.Chat;
 /// <param name="Chat">The agent's ID of the new session, or "" while it has no message.</param>
 public sealed record SavedConversation(string Provider, string Chat, IReadOnlyList<ChatMessage> Messages)
 {
+    /// <summary>The ID of the conversation in <see cref="ConversationLedger"/>, or "".</summary>
+    public string Line { get; init; } = "";
     private const int Limit = 40;
     private static string File => Path.Combine(AppPaths.ConfigDirectory, "conversation.json");
 

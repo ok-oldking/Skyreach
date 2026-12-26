@@ -82,7 +82,7 @@ public sealed partial class AgentTasks
             var chat = new OtherChat(from.App, from.Chat, from.Title, from.Folder, from.EndedAt ?? from.Created);
             var messages = IsCodex(from.App) ? CodexThreads.History((await TurnsAsync(from.App, from.Chat, 6, token)).AsEnumerable().Reverse())
                 : await OtherChatAsync(from.Chat, token) is var (other, found) ? await other.HistoryAsync(found, token) : [];
-            return messages.Count == 0 ? "" : HandoverNote.ForTask(AppName(from.App), chat, messages, await GitAsync(task.Folder, token));
+            return messages.Count == 0 ? "" : HandoverNote.ForTask(AppName(from.App), chat, messages, await GitAsync(FolderOf(task), token));
         }
         catch (Exception error) when (error is CodexAppServerException or AgentError or ClaudeError or IOException or UnauthorizedAccessException)
         {

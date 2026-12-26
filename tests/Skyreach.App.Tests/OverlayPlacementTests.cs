@@ -36,6 +36,7 @@ public partial class CompanionOverlayTests
                 case nameof(IDesktopIntegration.BringToFront): Raised++; return null;
                 case nameof(IDesktopIntegration.DrawNow): Drawing?.Invoke(); return null;
                 case nameof(IDesktopIntegration.OpenUrl): Opened.Add((string)args![0]!); return null;
+                case nameof(IDesktopIntegration.RevealFile): Opened.Add("in folder: " + args![0]); return null;
                 case nameof(IDesktopIntegration.IsCovered): return Covered;
                 case nameof(IDesktopIntegration.IsMinimized): return Minimized;
                 case nameof(IDesktopIntegration.IsDesktop): return (nint)args![0]! == Desktop;

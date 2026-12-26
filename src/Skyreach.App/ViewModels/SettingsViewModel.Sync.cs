@@ -16,7 +16,7 @@ public sealed partial class SettingsViewModel
     private (string?, string, string?, string, string?, string, string, string) SavedModels =>
         (S.CodexModel, S.CodexEffort, S.ClaudeModel, S.ClaudeEffort, S.AntigravityModel, S.AntigravityEffort, S.SideChatModel, S.SideChatEffort);
     private (string, string, string, string, string, long) SavedAudioCpp =>
-        (S.AudiocppModel, S.AudiocppSpeaker, S.AudiocppGpu, S.AudiocppRefAudioPath, S.AudiocppPromptText, S.AudiocppSeed);
+        (S.AudiocppModel, S.AudiocppSpeaker, S.AudiocppGpu, S.VoiceSamplePath, S.VoiceSampleText, S.AudiocppSeed);
 
     private void OnStoreChanged() => Dispatcher.UIThread.Post(Sync);
 
@@ -79,6 +79,16 @@ public sealed partial class SettingsViewModel
             if (WindowsVoice?.Value != _host.WindowsVoice?.Id) WindowsVoice = WindowsVoices.FirstOrDefault(v => v.Value == _host.WindowsVoice?.Id);
             if (KokoroSpeakerIndex != S.KokoroSpeaker) KokoroSpeakerIndex = S.KokoroSpeaker;
             if (_shownAudioCpp != SavedAudioCpp) ShowAudioCpp();
+            if (_shownGptSovits != SavedGptSovits)
+            {
+                ShowGptSovits();
+                if (UseGptSovits) RefreshVoiceStatus();
+            }
+            if (_shownRemote != SavedRemote)
+            {
+                ShowRemote();
+                if (UseRemoteVoice) RefreshVoiceStatus();
+            }
             if (_shownReader != _host.PlayingBackend) ShowReader();
         }
         finally { _loading = false; }

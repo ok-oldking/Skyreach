@@ -28,6 +28,17 @@ public sealed class FreeMicRecoveryTests : IDisposable
                 var sound = Enumerable.Range(0, (int)(seconds * 16_000)).Select(i => speech ? 0.3f * MathF.Sin(0.15f * i) : 0).ToArray();
                 foreach (var block in sound.Chunk(800)) samples(block);
             }
+            public void SendEcho(int seed)
+            {
+                var video = FreeMicTests.Voice(seed, 1);
+                var played = new Queue<float[]>(video.Chunk(800));
+                foreach (var heard in FreeMicTests.Echo(video).Chunk(800))
+                {
+                    if (played.TryDequeue(out var block)) all.Played!(block);
+                    samples(heard);
+                }
+                Send(2.2, false);
+            }
             public void Fail(bool gone) => lost(gone);
             public void Unplug()
             {
@@ -66,6 +77,19 @@ public sealed class FreeMicRecoveryTests : IDisposable
         public void Plug(string name) { lock (Opened) Active.Add(name); }
 
         public bool IsAudible => false;
+        public Action<float[]>? Played;
+        public int Monitors;
+        private sealed class Follower(Devices all) : IOutputMonitor
+        {
+            public bool Ready => true;
+            public void Dispose() => all.Monitors--;
+        }
+        public IOutputMonitor? Monitor(Action<float[]> played)
+        {
+            Played = played;
+            Monitors++;
+            return new Follower(this);
+        }
         public IAudioStream Open(int sampleRate) => throw new NotSupportedException();
         public bool IsSpeech(float[] frame) => frame.Max() > 0.1f;
         public void Reset() { }
@@ -131,6 +155,26 @@ public sealed class FreeMicRecoveryTests : IDisposable
         Current.Send(1, true);
         Current.Send(2, false);
         await ExpectAsync("possible 1", "accepted 1");
+    }
+
+    [Fact]
+    public async Task SpeakerSoundIsRecognizedAfterTheMicrophoneMovedToAnotherPort()
+    {
+        Start();
+        await ExpectAsync("listening Main");
+        // The new stream has a clock of its own.
+        Current.Send(7, false);
+        Current.Unplug();
+        await ExpectAsync("disconnected Main");
+        _devices.Plug("Main");
+        await ExpectAsync("listening Main");
+        Current.Send(1, false);
+        Current.SendEcho(1);
+        await ExpectAsync("possible 1", "rejected 1 speaker audio");
+        Current.Send(1, true);
+        Current.Send(2.2, false);
+        await ExpectAsync("possible 2", "accepted 2");
+        Assert.Equal(1, _devices.Monitors);
     }
 
     [Fact]

@@ -69,6 +69,7 @@ internal sealed partial class CliProcess : IDisposable
         foreach (var argument in arguments) info.ArgumentList.Add(argument);
         // An agent can have started this Skyreach, for example to test it.
         info.Environment.Remove(TaskVariable);
+        info.Environment.Remove(CodexMcpHost.TokenVariable);
         return info;
     }
 

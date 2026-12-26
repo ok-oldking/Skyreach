@@ -34,6 +34,9 @@ public sealed record AgentTaskChange(string Text, Delivery State);
 public sealed record AgentTaskView(string Id, string App, string AppName, string ChatId, string Title, string Project, string Summary, AgentTaskStage Stage,
     string Note, string Problem, string WaitsFor, DateTime Since, DateTime? Ended, bool Followed, bool CanStop, bool CanRetry, IReadOnlyList<AgentTaskChange> Changes)
 {
+    public ModelChoice Overrides { get; init; } = new();
+    public ModelChoice Effective { get; init; } = new();
+    public string ModelNote { get; init; } = "";
     public string Selection { get; init; } = "";
     /// <summary>The interrupted tasks that this one continues. They have no line of their own any more.</summary>
     public IReadOnlyList<string> Continues { get; init; } = [];
@@ -41,6 +44,8 @@ public sealed record AgentTaskView(string Id, string App, string AppName, string
     public TokenUse? Tokens { get; init; }
     /// <summary>The same without the interrupted tasks.</summary>
     public TokenUse? OwnTokens { get; init; }
+    /// <summary>How long the agents worked on it, with the interrupted tasks before it and without any wait in a queue. Null while it runs, and when a part of it is not known.</summary>
+    public TimeSpan? Ran { get; init; }
     /// <summary>The message never reached an agent, so nothing was used.</summary>
     public bool NeverSent { get; init; }
     /// <summary>The schedule that started it, or "".</summary>
@@ -151,9 +156,10 @@ public sealed partial class AgentTasks
         task.StartedAt ?? task.Created, task.EndedAt, task.Followed, task.CanStop, CanRetry(task),
         task.Added.Select(a => new AgentTaskChange(FirstText(a.Summary, ClaudeSessions.Preview(a.Text)), a.State)).ToList())
     {
-        Continues = Before(task).Select(t => t.Id).ToList(), Tokens = Tokens(task), OwnTokens = task.Tokens ?? task.Relay?.Tokens, NeverSent = task.Delivery == Delivery.NotSent,
+        Continues = Before(task).Select(t => t.Id).ToList(), Tokens = Tokens(task), OwnTokens = task.Tokens ?? task.Relay?.Tokens, NeverSent = task.Delivery == Delivery.NotSent, Ran = Ran(task),
         Schedule = task.Scheduled?.Schedule ?? "", Here = task.Here != null, Step = StepOf(task),
         ResumeAt = task.ResumeAt, ResumeRetry = task.IsPostResetRetry ? task.ImmediateLimitRetries : 0,
+        Overrides = task.Overrides, Effective = DisplayChoice(task), ModelNote = task.ModelNote,
         Selection = task.Selection, Notes = task.DraftNotes, DispatchAt = task.DispatchAt, CountdownLeft = task.DispatchAt == null ? task.Countdown : null, CountdownPaused = task.CountdownBegun || _countdownHold == CountdownHold.Speech, CanSend = !_denied && task is { Ended: null, IsDraft: true }
     };
 
@@ -172,6 +178,14 @@ public sealed partial class AgentTasks
         if (known.Count == 0) return null;
         var sum = known.Aggregate((a, b) => a + b);
         return known.Count < parts.Count ? sum with { AtLeast = true } : sum;
+    }
+
+    private static TimeSpan? Ran(AgentTask task)
+    {
+        if (task.Ended == null) return null;
+        var parts = Before(task).Append(task).Where(t => t.Delivery != Delivery.NotSent).Select(t => t.RanUntilLimit ?? t.EndedAt - t.Began).ToList();
+        // The clock of the PC may have been set back meanwhile.
+        return parts.Count == 0 || parts.Any(p => p is not { } time || time < TimeSpan.Zero) ? null : parts.Aggregate((a, b) => a + b);
     }
 
     private static AgentTaskStage Stage(AgentTask task) => task switch
@@ -232,7 +246,8 @@ public sealed partial class AgentTasks
         try
         {
             result = await SendAsync(isNew && !IsOwn(task.Folder) ? task.App : "", task.Chat, !isNew ? "" : IsOwn(task.Folder) ? AgentTools.Side : task.Folder,
-                task.Message, isNew || task.Now ? AgentTools.Now : AgentTools.Queue, task.Summary, "", task.Earlier == null ? "" : task.Id, token, bypassDraft: true);
+                task.Message, task.Pc || isNew || task.Now ? AgentTools.Now : AgentTools.Queue, task.Summary, "", task.Earlier == null ? "" : task.Id, token, bypassDraft: true, overrides: task.Overrides, pc: task.Pc,
+                work: task.Read ? AgentTools.WorkRead : "", sameWork: !isNew ? "" : task.Place != null ? task.Id : task.Shares);
         }
         catch (Exception error) when (error is CodexAppServerException or OperationCanceledException or IOException or AgentError or ClaudeError)
         {

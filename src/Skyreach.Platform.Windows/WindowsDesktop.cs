@@ -57,13 +57,6 @@ public sealed partial class WindowsDesktop : IDesktopIntegration
 
     public nint ForegroundWindow() => Native.GetForegroundWindow();
 
-    public void SetNoActivate(nint window, bool enabled)
-    {
-        var style = (long)Native.GetWindowLongPtr(window, Native.GWL_EXSTYLE);
-        style = enabled ? style | Native.WS_EX_NOACTIVATE | Native.WS_EX_TOOLWINDOW : style & ~Native.WS_EX_NOACTIVATE;
-        Native.SetWindowLongPtr(window, Native.GWL_EXSTYLE, (nint)style);
-    }
-
     public void DrawNow(nint window)
     {
         // Without a window this would be the whole desktop. Avalonia answers a paint request with a frame of its own and waits for it.
@@ -73,8 +66,7 @@ public sealed partial class WindowsDesktop : IDesktopIntegration
     // Captures can overlap. The window shows up again after the last one.
     private static readonly Dictionary<nint, int> Excluded = [];
 
-    public void ExcludeFromCapture(nint window, bool enabled) => Exclude(window, enabled);
-
+    /// <summary>Keep a window out of screenshots and screen sharing, or end that.</summary>
     internal static void Exclude(nint window, bool enabled)
     {
         lock (Excluded)
@@ -159,6 +151,22 @@ public sealed partial class WindowsDesktop : IDesktopIntegration
 
     public void RevealFile(string path) =>
         Process.Start(Shell("explorer.exe", $"/select,\"{path}\""));
+
+    public string DownloadsFolder
+    {
+        get
+        {
+            try
+            {
+                using var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders");
+                if (key?.GetValue("{374DE290-123F-4565-9164-39C4925E467B}") is string raw && raw.Trim().Length > 0)
+                    return Environment.ExpandEnvironmentVariables(raw).Trim();
+            }
+            catch (Exception) { /* Fall back to the profile's Downloads. */ }
+            var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            return profile.Length == 0 ? "" : Path.Combine(profile, "Downloads");
+        }
+    }
 
     public bool StartWithSystem
     {

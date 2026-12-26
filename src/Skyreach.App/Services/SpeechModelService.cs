@@ -16,6 +16,8 @@ public sealed class SpeechModelService(AppHost host)
 
     /// <summary>What fits the graphics cards of this PC. Null until <see cref="FindFitAsync"/> has looked.</summary>
     public AudioCppFit? Fit { get; private set; }
+    /// <summary>The cards that GPT-SoVITS can be given, the best one first.</summary>
+    public IReadOnlyList<string> NvidiaNames { get; private set; } = [];
     /// <summary>Replaced in tests, which have other cards.</summary>
     internal Func<Task<IReadOnlyList<NvidiaCard>>> NvidiaCards = NvidiaCard.ListAsync;
 
@@ -24,6 +26,7 @@ public sealed class SpeechModelService(AppHost host)
         var nvidia = NvidiaCards();
         var cards = await Task.Run(host.Platform.Desktop.GraphicsCards);
         var fit = AudioCppCatalog.Choose(cards, await nvidia);
+        NvidiaNames = GptSovitsSettings.Cards(await nvidia).Select(c => c.Name).ToList();
         if (Fit?.Build != fit.Build) Log.Info($"audio.cpp {fit.Build.Label} fits the graphics cards: {string.Join(", ", cards.Select(c => $"{c.Name} (Vulkan {c.Vulkan?.ToString() ?? "none"}{(c.IsReal ? "" : ", virtual")})"))}");
         return Fit = fit;
     }
@@ -34,12 +37,13 @@ public sealed class SpeechModelService(AppHost host)
 
     public static bool Reads(SpeechModel model) => SpeechModels.Reads(model);
     /// <summary>The value of the playing_backend setting that reads with it.</summary>
-    public static string ReaderOf(SpeechModel model) => model.Kind == SpeechModelKind.Kokoro ? "sherpa" : "audiocpp";
+    public static string ReaderOf(SpeechModel model) => model.Kind switch { SpeechModelKind.Kokoro => "sherpa", _ => "audiocpp" };
     public SpeechModelDownload DownloadOf(SpeechModel model) => model.Kind switch
     {
         SpeechModelKind.Kokoro => host.KokoroDownload,
         SpeechModelKind.AudioCppProgram => host.AudioCppDownload,
         SpeechModelKind.AudioCppVoice => host.AudioCppVoiceDownload,
+        SpeechModelKind.AudioCppAligner => host.AudioCppAlignerDownload,
         _ => host.SpeechDownload
     };
     public bool IsDownloading(SpeechModel model) => DownloadOf(model) is { IsRunning: true } download && download.ModelKey == model.Key;

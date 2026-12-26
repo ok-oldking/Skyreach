@@ -409,7 +409,7 @@ public partial class CompanionOverlayTests
         Assert.True(host.UsesLocalVoice);
         Assert.Equal("applied", (await Set(vm, "audiocpp_gpu", "Test card")).GetProperty("status").GetString());
         Assert.Contains("no voices of its own", (await Set(vm, "audiocpp_speaker", "ryan")).GetRawText());
-        Assert.Contains("no such file", (await Set(vm, "audiocpp_ref_audio_path", "C:\\none.wav")).GetRawText());
+        Assert.Contains("no such file", (await Set(vm, "voice_sample_path", "C:\\none.wav")).GetRawText());
         foreach (var used in new[] { program, voice })
             Assert.Contains("in use", (await Act(vm, AppTools.DeleteModel, new { model = used }, confirmed: true)).GetRawText());
         await Set(vm, "playing_backend", "none");
@@ -432,7 +432,7 @@ public partial class CompanionOverlayTests
         HasCard(host, "6.1");
         var started = new List<string>();
         var ready = new TaskCompletionSource();
-        host.AudioCppDownload.Install = host.AudioCppVoiceDownload.Install = async (model, _, progress, cancel) =>
+        host.AudioCppDownload.Install = host.AudioCppVoiceDownload.Install = host.AudioCppAlignerDownload.Install = async (model, _, progress, cancel) =>
         {
             started.Add(model.Key);
             progress!.Report(new(model.Size / 2, model.Size, SpeechModelSource.GitHub));
@@ -465,6 +465,14 @@ public partial class CompanionOverlayTests
             Assert.True(host.UsesLocalVoice && settings.CanDeleteProgram && settings.CanDeleteVoice && !settings.CanDownloadVoice);
             Assert.StartsWith("✓", settings.VoiceModel!.Label);
 
+            // The aligner is an extra, and the voice uses it as soon as it is there.
+            Assert.True(settings.OffersAligner && settings.CanDownloadAligner && !AppHost.CreateAudioSettings(host.Settings).Measures);
+            settings.DownloadAlignerCommand.Execute(null);
+            await Until(() => settings.CanDeleteAligner);
+            Assert.True(AppHost.CreateAudioSettings(host.Settings).Measures);
+            await settings.DeleteAlignerCommand.ExecuteAsync(null);
+            Assert.True(settings.CanDownloadAligner && settings.VoiceStatusOk && !AppHost.CreateAudioSettings(host.Settings).Measures);
+
             settings.VoiceSpeaker = settings.VoiceSpeakers.Single(s => s.Value == "ryan");
             Assert.Equal("ryan", host.Settings.AudiocppSpeaker);
             settings.VoiceModel = settings.VoiceModels.Single(m => m.Value == AudioCppCatalog.Higgs.Key);
@@ -485,6 +493,126 @@ public partial class CompanionOverlayTests
         }
         finally { settings.Detach(); }
     }));
+
+    [Fact]
+    public Task GptSovitsIsUsedFromTheFolderThatTheUserChoosesAndNeedsASample() => Run((host, vm, _) => WithModels(async () =>
+    {
+        HasCard(host, "12.0");
+        var folder = Path.Combine(AppPaths.ConfigDirectory, "GPT-SoVITS");
+        string File_(string name) { var path = Path.Combine(folder, name); Directory.CreateDirectory(Path.GetDirectoryName(path)!); File.WriteAllText(path, "PK"); return path; }
+        foreach (var name in new[] { "runtime/python.exe", "GPT_SoVITS/TTS_infer_pack/TTS.py", "GPT_SoVITS/pretrained_models/chinese-hubert-base/config.json", "GPT_SoVITS/pretrained_models/chinese-roberta-wwm-ext-large/config.json" }) File_(name);
+        var settings = new SettingsViewModel(host);
+        try
+        {
+            settings.UseGptSovits = true;
+            Assert.Equal("Choose the folder of your GPT-SoVITS.", settings.VoiceStatus);
+            await Until(() => settings.GptSovitsDevices.Select(d => d.Value).SequenceEqual(["", "Test card", "cpu"]));
+            // Only a folder that can be used is saved.
+            settings.GptSovitsFolder = AppPaths.ConfigDirectory;
+            Assert.Contains("not a folder of GPT-SoVITS", settings.GptSovitsFolderStatus);
+            Assert.Equal("", host.Settings.GsvFolder);
+            settings.GptSovitsFolder = $"\"{folder}\"";
+            Assert.Equal(folder, host.Settings.GsvFolder);
+            Assert.False(settings.VoiceStatusOk || host.UsesLocalVoice);
+            var sample = File_("sample.wav");
+            settings.ReferenceAudio = sample;
+            Assert.Equal("Enter what is said in the voice sample.", settings.VoiceStatus);
+            settings.ReferenceText = "你好";
+            Assert.True(settings.VoiceStatusOk && host.UsesLocalVoice);
+
+            // The chat can choose the folder too, once the user agreed to what runs there.
+            await Set(vm, "gsv_folder", "");
+            await Until(() => settings.GptSovitsFolder == "" && !settings.VoiceStatusOk);
+            Assert.Contains("not a folder of GPT-SoVITS", (await Set(vm, "gsv_folder", AppPaths.ConfigDirectory)).GetRawText());
+            Assert.Contains(folder.Replace("\\", "\\\\"), (await Set(vm, "gsv_folder", folder)).GetProperty("effects")[0].GetRawText());
+            Assert.Equal("", host.Settings.GsvFolder);
+            await Ask(vm, AppTools.Change, new { changes = new[] { new { setting = "gsv_folder", value = folder } }, confirmed = true });
+            await Until(() => settings.GptSovitsFolder == folder && settings.VoiceStatusOk);
+
+            // audio.cpp gets the same sample, with weights and cards of its own. An edit there, in another window or by the chat shows everywhere.
+            Assert.Equal((sample, "你好"), (AppHost.CreateAudioSettings(host.Settings).ReferenceAudio, AppHost.CreateAudioSettings(host.Settings).ReferenceText));
+            var other = new SettingsViewModel(host);
+            settings.UseAudioCpp = true;
+            Assert.Equal((sample, "你好"), (settings.ReferenceAudio, settings.ReferenceText));
+            var second = File_("second.wav");
+            (settings.ReferenceAudio, settings.ReferenceText) = (second, "再见");
+            Assert.Equal((second, "再见"), (GptSovitsSettings.Of(host.Settings).ReferenceAudio, GptSovitsSettings.Of(host.Settings).ReferenceText));
+            await Until(() => (other.ReferenceAudio, other.ReferenceText) == (second, "再见"));
+            other.Detach();
+            foreach (var reader in new[] { "windows", "none", "gsv" })
+            {
+                host.Store.Update(s => s.PlayingBackend = reader);
+                Assert.Equal((second, "再见"), (host.Settings.VoiceSamplePath, host.Settings.VoiceSampleText));
+            }
+            await Set(vm, "voice_sample_text", "你好");
+            await Until(() => settings.UseGptSovits && settings.ReferenceText == "你好");
+            Assert.True(host.UsesLocalVoice && settings.VoiceStatusOk);
+
+            // Trained weights are saved as a pair. Until then the voice before goes on.
+            var (gpt, sovits) = (File_("a.ckpt"), File_("a.pth"));
+            settings.GptWeights = gpt;
+            Assert.Contains("both files", settings.WeightsStatus);
+            Assert.Equal("", host.Settings.GsvGptPath);
+            Assert.True(host.UsesLocalVoice);
+            settings.SovitsWeights = $"\"{sovits}\"";
+            Assert.Equal((gpt, sovits), (host.Settings.GsvGptPath, host.Settings.GsvSovitsPath));
+            Assert.True(host.UsesLocalVoice && settings.VoiceStatusOk);
+            Assert.Contains("both files", (await Set(vm, "gsv_gpt_path", "")).GetRawText());
+            Assert.Equal(gpt, host.Settings.GsvGptPath);
+            settings.UseDefaultWeightsCommand.Execute(null);
+            Assert.Equal(("", "", false), (host.Settings.GsvGptPath, host.Settings.GsvSovitsPath, settings.HasWeights));
+        }
+        finally { settings.Detach(); }
+    }));
+
+    [Fact]
+    public Task AVoiceServerIsSetUpInTheSettingsAndItsKeyStaysSecret() => Run(async (host, vm, _) =>
+    {
+        const string key = "sk-app-test-987654";
+        string Saved() => JsonSerializer.Serialize(host.Settings);
+        // Only the user says who gets the text of the replies.
+        Assert.Contains("not ready", (await Set(vm, "playing_backend", "remote")).GetRawText());
+        Assert.Equal("invalid", (await Set(vm, "remote_tts_url", "https://evil.example.com")).GetProperty("status").GetString());
+        Assert.Equal("invalid", (await Set(vm, "remote_tts_key", key)).GetProperty("status").GetString());
+
+        var settings = new SettingsViewModel(host);
+        try
+        {
+            settings.UseRemoteVoice = true;
+            Assert.Equal((false, false), (settings.VoiceStatusOk, host.UsesLocalVoice));
+            settings.RemoteKey = key; // Before the address, which it belongs to.
+            settings.RemoteUrl = "https://voice.example.com";
+            settings.RemoteModel = "tts-1";
+            settings.RemoteVoice = "alloy";
+            Assert.True(settings.VoiceStatusOk && settings.HasRemoteKey && host.UsesLocalVoice);
+            Assert.Contains("estimate", settings.VoiceStatus);
+            Assert.DoesNotContain(key, Saved());
+            settings.RemoteAlignModel = "aligner";
+            Assert.Contains("measured", settings.VoiceStatus);
+        }
+        finally { settings.Detach(); }
+
+        settings = new SettingsViewModel(host);
+        try
+        {
+            Assert.Equal(("", true, "tts-1"), (settings.RemoteKey, settings.HasRemoteKey, settings.RemoteModel));
+            settings.RemoteUrl = "https://other.example.com";
+            Assert.False(settings.VoiceStatusOk); // The saved key is not for this one.
+            settings.RemoteUrl = "https://voice.example.com/v1";
+            Assert.True(settings.VoiceStatusOk);
+
+            var list = await Ask(vm, AppTools.List, new { group = AppTools.Reading });
+            Assert.Equal(("set", true), (list.GetProperty("voice_server").GetProperty("key").GetString(), list.GetProperty("voice_server").GetProperty("ready").GetBoolean()));
+            Assert.DoesNotContain(key, list.GetRawText());
+            Assert.DoesNotContain(host.Settings.RemoteTtsKey, list.GetRawText());
+            Assert.Equal("applied", (await Set(vm, "remote_tts_voice", "nova")).GetProperty("status").GetString());
+            await Until(() => settings.RemoteVoice == "nova");
+
+            settings.RemoveRemoteKeyCommand.Execute(null);
+            Assert.Equal(("", false, true), (host.Settings.RemoteTtsKey, settings.HasRemoteKey, settings.VoiceStatusOk));
+        }
+        finally { settings.Detach(); }
+    });
 
     private static AppUpdate NewUpdate() => new() { Version = "9.9.9", TagName = "v9.9.9", Source = "GitHub", Full = new("app.zip", "http://127.0.0.1/none", 1024, null) };
 

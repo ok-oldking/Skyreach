@@ -176,6 +176,27 @@ public sealed partial class AgentTasksTests
     }
 
     [Fact]
+    public async Task OnlyAContinuationInheritsTheInterruptedChoiceAfterRestart()
+    {
+        var codex = new Codex(_wow);
+        string id;
+        await using (var tasks = Tasks(codex))
+        {
+            tasks.Start();
+            id = Id(await Call(tasks, "send_task", new { chat = ChatId, message = "First", model = "gpt-6-luna", effort = "high" }));
+            codex.Status = "failed";
+            tasks.Reported((await ReportAsync(tasks)).Id);
+        }
+        var next = new Codex(_wow);
+        await using var restarted = Tasks(next);
+        restarted.Start();
+        var result = await Call(restarted, "send_task", new { chat = ChatId, message = "Continue", continues = id, effort = "low" });
+        Assert.False(result.Error, result.Text);
+        Assert.Equal(new ModelChoice("gpt-6-luna", "low"), Assert.Single(restarted.Snapshot()).Overrides);
+        Assert.True(restarted.Choice("codex").IsDefault);
+    }
+
+    [Fact]
     public async Task AnotherRequestToTheSameChatIsItsOwnEntry()
     {
         var codex = new Codex(_wow);

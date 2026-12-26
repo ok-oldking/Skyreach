@@ -11,9 +11,6 @@ public interface IDesktopIntegration
     /// <summary>The window that has the keyboard focus now (0 if none).</summary>
     nint ForegroundWindow();
 
-    /// <summary>Keep a window from taking focus when clicked, so the game keeps keyboard input.</summary>
-    void SetNoActivate(nint window, bool enabled);
-
     /// <summary>Show a window above all others, also when it is minimized or lost its place. The keyboard focus stays where it is.</summary>
     void BringToFront(nint window);
     /// <summary>A window that should be on top is not: it lost that place, or a window as large as the screen is above it.</summary>
@@ -23,9 +20,6 @@ public interface IDesktopIntegration
     bool IsMinimized(nint window);
     /// <summary>Draws a window now and returns when that is done. Otherwise its picture changes a moment later than its place.</summary>
     void DrawNow(nint window);
-
-    /// <summary>Exclude a window from screenshots and screen sharing.</summary>
-    void ExcludeFromCapture(nint window, bool enabled);
 
     /// <summary>Whether this process can read keys of elevated apps (games run as admin).</summary>
     bool IsElevated { get; }
@@ -43,6 +37,8 @@ public interface IDesktopIntegration
     void OpenFolder(string path);
     /// <summary>Open the file's folder with the file selected.</summary>
     void RevealFile(string path);
+    /// <summary>The user's Downloads folder, which they can have moved. It may not exist.</summary>
+    string DownloadsFolder { get; }
 
     bool StartWithSystem { get; set; }
 

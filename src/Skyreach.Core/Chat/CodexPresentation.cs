@@ -6,7 +6,7 @@ namespace Skyreach.Core.Chat;
 /// <summary>Output tools have no access to Skyreach settings, windows, or other conversations.</summary>
 public sealed class CodexPresentation(Action<ChatMessage> display, Action<string, bool>? voice,
     Action<string> progress, Action<string> notify, Action<string>? transcript = null, Action<string>? line = null,
-    Action<string, string>? proactive = null, Action? ignored = null, ReplyScope? scope = null)
+    Action<string, string>? proactive = null, Action? ignored = null, ReplyScope? scope = null, Action<ChatMessage>? interim = null)
 {
     private readonly ReplyScope _scope = scope ?? new(freeMic: false);
 
@@ -16,16 +16,16 @@ public sealed class CodexPresentation(Action<ChatMessage> display, Action<string
         spoken words in their original language. Do not translate, paraphrase, or include typed text.
         Then answer the request normally. Do not repeat the transcript in the answer unless asked.
         When the answer needs tools, files, the internet or more than a few seconds of thought, first call speak with one
-        short sentence that says what you are looking into. Do this before any other work, so that the user is not left waiting.
+        short sentence that says what you are looking into. Do this before any other work.
         For longer work use set_progress for brief public updates about what you are doing. Never expose private reasoning.
         Call speak as soon as the first useful sentence is ready, before writing the longer display_message.
-        Speak the most important point first. For a short reply, one call is enough. For longer replies, append
-        new short phrases with further speak calls in order. Never repeat earlier speech or read code or tables.
+        Speak the most important point first. One call is enough for a short reply. For a longer one, append
+        new short phrases with further calls. Never repeat earlier speech or read code or tables.
         Keep links, URLs and citation labels in display_message only. Omit them from speech and the final summary.
         Keep the entire spoken answer under 800 characters. Give time-sensitive advice immediately.
         Use display_message for the full readable answer, including Markdown, code or tables where helpful.
         Use notify only for a time-sensitive alert the user needs during this turn. It cannot schedule future alerts.
-        Do not say the same thing three times: speech gives the point, display_message the details, and the final chat message is
+        Do not repeat yourself: speech gives the point, display_message the details, and the final chat message is
         one line for Codex history. If display_message fails or is unavailable,
         give the complete answer in the final message instead. Never narrate tool calls or ask for permission to present.
 
@@ -122,6 +122,15 @@ public sealed class CodexPresentation(Action<ChatMessage> display, Action<string
     private bool _finished;
     private string _fallback = "";
 
+    /// <summary>What <c>display</c> shows is an early message, which the answer will replace.</summary>
+    internal bool IsPreview { get; private set; }
+
+    private void Show(ChatMessage message, bool preview = false)
+    {
+        IsPreview = preview;
+        display(message);
+    }
+
     /// <summary>True once this turn has presented spoken or displayed output through Skyreach tools.</summary>
     internal bool HasPresented => _spoken.Length > 0 || _display != null;
 
@@ -159,7 +168,7 @@ public sealed class CodexPresentation(Action<ChatMessage> display, Action<string
             case "display_message":
                 _display = text;
                 _scope.Answer(unread: _spoken.Length == 0 ? text : "");
-                display(CodexReply.Format(new ChatMessage("assistant", text)));
+                Show(CodexReply.Format(new ChatMessage("assistant", text)));
                 break;
         }
     }
@@ -181,20 +190,24 @@ public sealed class CodexPresentation(Action<ChatMessage> display, Action<string
         // Keep the reader open until Finish, including during gaps between calls.
         voice?.Invoke(_spoken + "\n\n", false);
         line?.Invoke(phrase);
+        if (_display == null && _fallback.Length == 0) interim?.Invoke(new ChatMessage("assistant", phrase));
     }
 
     /// <summary>Show an early message on screen until the answer replaces it.</summary>
-    public void Preview(string markdown)
+    /// <param name="complete">Nothing more comes of this message, so it can stay when the next one is shown.</param>
+    public void Preview(string markdown, bool complete = false)
     {
         if (_finished || _scope.IsQuiet || _display != null || _fallback.Length > 0 || markdown.Length == 0) return;
-        display(CodexReply.Format(new ChatMessage("assistant", markdown)));
+        var message = CodexReply.Format(new ChatMessage("assistant", markdown));
+        Show(message, preview: true);
+        if (complete) interim?.Invoke(message);
     }
 
     public void Update(string markdown)
     {
         if (_finished || _scope.IsQuiet || _display != null) return;
         _fallback = markdown;
-        display(CodexReply.Format(new ChatMessage("assistant", markdown)));
+        Show(CodexReply.Format(new ChatMessage("assistant", markdown)));
     }
 
     /// <param name="last">The whole reply is over, not only the answer before a message that joined it.</param>
@@ -211,7 +224,7 @@ public sealed class CodexPresentation(Action<ChatMessage> display, Action<string
         if (!_scope.IsQuiet && (markdown.Length > 0 || _spoken.Length > 0)) _scope.Answer();
         if (_spoken.Length > 0)
         {
-            if (markdown.Length == 0) display(new ChatMessage("assistant", _spoken));
+            if (markdown.Length == 0) Show(new ChatMessage("assistant", _spoken));
             voice?.Invoke(_spoken, true);
             return;
         }

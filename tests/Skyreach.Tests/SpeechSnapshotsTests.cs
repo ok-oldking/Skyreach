@@ -29,6 +29,8 @@ public class SpeechSnapshotsTests
         public CaptureSource? Foreground() => Front;
         public byte[] Compact(byte[] webp) => Small ? Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(webp) + " small") : webp;
         public bool Small;
+        public (int Width, int Height)? CompactSize(byte[] picture) => (100, 50);
+        public byte[]? Part(byte[] picture, PictureArea area) => area.X >= 100 ? null : [0xFF, 0xD8, (byte)area.X, (byte)area.Y, (byte)area.Width, (byte)area.Height];
         public IReadOnlyList<CaptureSource> Sources() => [Screen, Editor, Browser, Game];
 
         public Task<byte[]?[]> CaptureAsync(IReadOnlyList<CaptureSource> sources, CancellationToken token)
@@ -39,7 +41,7 @@ public class SpeechSnapshotsTests
         }
     }
 
-    private static string Text(Snapshot picture) => Encoding.UTF8.GetString(picture.Webp);
+    private static string Text(Snapshot picture) => Encoding.UTF8.GetString(picture.Image);
     private static string Text(ToolResult result) => Encoding.UTF8.GetString(result.Image!);
 
     private static JsonElement Args(object args) => JsonSerializer.SerializeToElement(args);
@@ -131,7 +133,7 @@ public class SpeechSnapshotsTests
         Assert.Equal("Editor v0", Text(await snapshots.CallAsync(SnapshotTools.Get, Args(new { utterance, second = 3.5 }), default)));
         Assert.Equal("Editor v1", Text(await snapshots.CallAsync(SnapshotTools.Get, Args(new { utterance, second = 4 }), default)));
         // Unchanged pictures share their bytes.
-        Assert.Same(pictures[0].Webp, pictures.First(p => p.View == "foreground" && p.Set == 3).Webp);
+        Assert.Same(pictures[0].Image, pictures.First(p => p.View == "foreground" && p.Set == 3).Image);
         Assert.Contains("0-4s \"Editor\" (2 different pictures)", snapshots.List(utterance));
         Assert.Contains("spoke 4", snapshots.List(utterance));
     }
@@ -185,7 +187,7 @@ public class SpeechSnapshotsTests
             }
             var all = await snapshots.CallAsync(tool, Args(new { window = "Editor", detail = "high" }), default);
             Assert.Equal(whole, Text(all));
-            Assert.DoesNotContain("compact", all.Text);
+            Assert.DoesNotContain("compact copy", all.Text);
             var wrong = await snapshots.CallAsync(tool, Args(new { window = "Editor", detail = "best" }), default);
             Assert.True(wrong.Error);
             Assert.Null(wrong.Image);
@@ -215,6 +217,52 @@ public class SpeechSnapshotsTests
         camera.On = true;
         camera.Pending = null;
         Assert.Equal("Whole screen v0", Text(await snapshots.CallAsync(SnapshotTools.Capture, args, default)));
+    }
+
+    [Fact]
+    public async Task TheAgentGetsAPartWithAllDetails()
+    {
+        var snapshots = new SpeechSnapshots(new Camera { Small = true });
+        var utterance = snapshots.Begin();
+        snapshots.End(utterance);
+        await snapshots.Finished(utterance);
+        foreach (var tool in new[] { SnapshotTools.Get, SnapshotTools.Capture })
+        {
+            Assert.Contains("100 x 50", (await snapshots.CallAsync(tool, Args(new { window = "Editor" }), default)).Text);
+            foreach (var detail in new[] { "low", "high" })
+            {
+                var part = await snapshots.CallAsync(tool, Args(new { window = "Editor", detail, region = new[] { 10, 20, 30, 15 } }), default);
+                Assert.False(part.Error);
+                Assert.Equal([0xFF, 0xD8, 10, 20, 30, 15], part.Image!);
+                Assert.Equal("image/jpeg", part.ImageType);
+                Assert.Contains("[10, 20, 30, 15]", part.Text);
+            }
+            var outside = await snapshots.CallAsync(tool, Args(new { window = "Editor", region = new[] { 100, 0, 5, 5 } }), default);
+            Assert.True(outside.Error);
+            Assert.Null(outside.Image);
+            foreach (var region in new object[] { new[] { 1, 2, 3 }, new[] { -1, 0, 5, 5 }, new[] { 0, 0, 0, 5 }, "all", new object[] { "a", 0, 5, 5 } })
+            {
+                var wrong = await snapshots.CallAsync(tool, Args(new { window = "Editor", region }), default);
+                Assert.True(wrong.Error);
+                Assert.Null(wrong.Image);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task PicturesAreForgottenAfterAWhile()
+    {
+        var snapshots = new SpeechSnapshots(new Camera()) { KeptFor = TimeSpan.FromMilliseconds(300) };
+        var spoken = snapshots.Begin();
+        var speaking = snapshots.Begin();
+        snapshots.End(spoken);
+        while (snapshots.Of(spoken).Count == 0) await Task.Delay(5);
+        for (var i = 0; i < 400 && snapshots.Of(spoken).Count > 0; i++) await Task.Delay(10);
+        Assert.Empty(snapshots.Of(spoken));
+        Assert.True((await snapshots.CallAsync(SnapshotTools.Get, Args(new { utterance = spoken }), default)).Error);
+        // The time counts from the end of speech, so what the user is still saying stays.
+        Assert.NotEmpty(snapshots.Of(speaking));
+        snapshots.End(speaking);
     }
 
     [Fact]

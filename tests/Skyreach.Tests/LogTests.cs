@@ -46,6 +46,22 @@ public class LogTests : IDisposable
         Assert.True(result.SizeBytes > 0);
         Assert.Equal(DateOnly.FromDateTime(now), result.Day);
         Assert.Equal(1, result.FileCount);
+        Assert.False(result.InTempFolder);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("missing")]
+    public void ExportsToTheTempFolderWithoutTheOther(string folder)
+    {
+        Touch(DateTime.Now, "today");
+        var result = LogExport.Export(_folder, $"test-{Guid.NewGuid():N}", folder.Length == 0 ? "" : Path.Combine(_folder, folder));
+        try
+        {
+            Assert.True(result.InTempFolder);
+            Assert.Equal(Path.TrimEndingDirectorySeparator(Path.GetTempPath()), Path.GetDirectoryName(result.ArchivePath));
+        }
+        finally { File.Delete(result.ArchivePath); }
     }
 
     [Fact]

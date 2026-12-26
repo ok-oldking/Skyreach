@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading.Channels;
 using Skyreach.Core.Chat;
+using Skyreach.Core.Platform;
 using Skyreach.Platform.Windows;
 using SkiaSharp;
 
@@ -358,13 +359,47 @@ public class DesktopControlCheck
         try
         {
             uint Affinity() => GetWindowDisplayAffinity(window, out var value) ? value : 99;
-            var desktop = new WindowsDesktop();
-            desktop.ExcludeFromCapture(window, true);
-            desktop.ExcludeFromCapture(window, true);
+            WindowsDesktop.Exclude(window, true);
+            WindowsDesktop.Exclude(window, true);
             Assert.Equal(0x11u, Affinity());
-            desktop.ExcludeFromCapture(window, false);
+            WindowsDesktop.Exclude(window, false);
             Assert.Equal(0x11u, Affinity());
-            desktop.ExcludeFromCapture(window, false);
+            WindowsDesktop.Exclude(window, false);
+            Assert.Equal(0u, Affinity());
+        }
+        finally { DestroyWindow(window); }
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    private static extern int SHGetKnownFolderPath(in Guid folder, uint flags, nint token, out nint path);
+
+    [Fact]
+    public void FindsTheDownloadsFolderThatWindowsUses()
+    {
+        Assert.Equal(0, SHGetKnownFolderPath(new Guid("374DE290-123F-4565-9164-39C4925E467B"), 0x4000, 0, out var path)); // KF_FLAG_DONT_VERIFY
+        try { Assert.Equal(Marshal.PtrToStringUni(path), new WindowsDesktop().DownloadsFolder, ignoreCase: true); }
+        finally { Marshal.FreeCoTaskMem(path); }
+    }
+
+    /// <summary>The sources are windows that do not exist, so nothing of the screen is read.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void PicturesHideWindowsOnlyWhileTheyAreTaken(bool cancelled)
+    {
+        var window = CreateWindowExW(0, "Static", "", 0x80000000, 0, 0, 10, 10, 0, 0, 0, 0); // WS_POPUP, never shown.
+        try
+        {
+            uint Affinity() => GetWindowDisplayAffinity(window, out var value) ? value : 99;
+            using var stop = new CancellationTokenSource();
+            var gone = new CaptureSource("window:gone", CaptureKind.Window, "Gone", 0);
+            var pictures = new WindowsScreenCapture().CaptureSnapshotsAsync([gone, gone], false, new HashSet<nint> { window }, stop.Token);
+            Assert.Equal(0x11u, Affinity());
+            if (cancelled) stop.Cancel();
+            // Only the thread that made the window can destroy it, so this does not await.
+            Assert.True(((IAsyncResult)pictures).AsyncWaitHandle.WaitOne(TimeSpan.FromSeconds(10)));
+            Assert.Equal(cancelled, pictures.IsCanceled);
+            if (!cancelled) Assert.Equal(new byte[]?[] { null, null }, pictures.Result);
             Assert.Equal(0u, Affinity());
         }
         finally { DestroyWindow(window); }

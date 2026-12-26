@@ -11,6 +11,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
+using Skyreach.Core.Chat;
 using static Skyreach.Core.Localization.Localizer;
 using Avalonia.VisualTree;
 
@@ -79,7 +80,13 @@ public sealed partial class ReplyView : StackPanel
         if (key == _rendered) return;
         _rendered = key;
         Children.Clear();
-        if (html.Length > 0) RenderBlocks(Parse(html).Children, Children);
+        _copyable.Clear();
+        if (html.Length > 0)
+        {
+            var root = Parse(html);
+            FindCommands(root);
+            RenderBlocks(root.Children, Children);
+        }
         else RenderPlainText(Text ?? "");
         // The space above a heading separates it from the section before it. The first one has none.
         if (IsCompact && Children.FirstOrDefault() is { Tag: "h1" or "h2" or "h3" or "h4" or "h5" or "h6" } first) first.Margin = default;
@@ -160,6 +167,36 @@ public sealed partial class ReplyView : StackPanel
         }
         return root;
     }
+
+    // Inline code with a button to copy it.
+    private readonly HashSet<Node> _copyable = [];
+
+    // A command such as "/target Name", but not a path such as "/usr/bin".
+    [GeneratedRegex(@"^/[a-zA-Z][\w-]*(\s|$)")]
+    private static partial Regex SlashCommand();
+
+    /// <summary>Find the inline code that the user probably wants to copy: code alone on its line, and slash commands anywhere in the text.</summary>
+    private void FindCommands(Node parent)
+    {
+        for (var i = 0; i < parent.Children.Count; i++)
+        {
+            var node = parent.Children[i];
+            if (node.Tag is "pre" or "a" or "table" or "h1" or "h2" or "h3" or "h4" or "h5" or "h6") continue;
+            if (node.Tag != "code") FindCommands(node);
+            else if (RawText(node).Trim() is { Length: > 0 } code && (SlashCommand().IsMatch(code) || IsAlone(parent, i))) _copyable.Add(node);
+        }
+    }
+
+    private static bool IsAlone(Node parent, int index)
+    {
+        if (parent.Tag != "#root" && !parent.IsBlock) return false;
+        static bool Ends(Node node) => node.Tag == "br" || !node.IsText && node.IsBlock;
+        static bool IsBlank(Node node) => node.IsText && string.IsNullOrWhiteSpace(node.Text);
+        return parent.Children.Take(index).Reverse().TakeWhile(n => !Ends(n)).All(IsBlank)
+            && parent.Children.Skip(index + 1).TakeWhile(n => !Ends(n)).All(IsBlank);
+    }
+
+    private static string RawText(Node node) => node.Text ?? string.Concat(node.Children.Select(RawText));
 
     // ------------------------------------------------------------------
     // Blocks
@@ -619,14 +656,11 @@ public sealed partial class ReplyView : StackPanel
         public static InlineStyle Normal { get; } = new(false, false, false, false, false);
     }
 
-    /// <summary>The text of a link, carrying the web address it opens.</summary>
+    /// <summary>The text of a link, carrying the address it opens.</summary>
     internal sealed class LinkRun(string text, string url) : Run(text)
     {
         public string Url { get; } = url;
     }
-
-    private static string? WebUrl(string? href) =>
-        Uri.TryCreate(href, UriKind.Absolute, out var url) && url.Scheme is "http" or "https" ? url.AbsoluteUri : null;
 
     private List<Inline> CollectInlines(IEnumerable<Node> nodes, InlineStyle style)
     {
@@ -660,7 +694,7 @@ public sealed partial class ReplyView : StackPanel
             "strong" or "b" => style with { Bold = true },
             "em" or "i" => style with { Italic = true },
             "code" or "kbd" or "samp" => style with { Code = true },
-            "a" => style with { Link = true, Href = WebUrl(node.Attributes.GetValueOrDefault("href")) ?? style.Href },
+            "a" => style with { Link = true, Href = LinkTarget.Address(node.Attributes.GetValueOrDefault("href")) ?? style.Href },
             "del" or "s" => style with { Strike = true },
             _ => style,
         };
@@ -673,6 +707,13 @@ public sealed partial class ReplyView : StackPanel
                 foreach (var grandChild in child.Children) AddInlines(grandChild, inlines, inner);
             }
             else AddInlines(child, inlines, inner);
+        if (!_copyable.Contains(node)) return;
+        var copy = CopyButton(RawText(node).Trim());
+        copy.Classes.Add("copyInline");
+        (copy.Width, copy.Height, copy.Margin) = (22, 20, new Thickness(3, 0, 1, 0));
+        // On the middle of the letters. A margin would make the line higher.
+        copy.RenderTransform = new TranslateTransform(0, 4);
+        inlines.Add(new InlineUIContainer(copy) { BaselineAlignment = BaselineAlignment.Center });
     }
 
     private Inline Styled(Run run, InlineStyle style)

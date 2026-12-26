@@ -37,6 +37,8 @@ public static partial class UserErrors
         "Codex could not do this:",
         "Antigravity refused the message."
     ];
+    /// <summary>What <see cref="Voice.RemoteSpeech"/> puts before its errors.</summary>
+    private const string RemoteVoice = "Remote voice: ";
     private const string WaitedThere = "The message was still waiting there, so it may never have been read.";
 
     [GeneratedRegex("invalid prompt|flagged|usage policy|content policy|safety reasons|cyber_policy", RegexOptions.IgnoreCase)] private static partial Regex Flagged();
@@ -49,7 +51,7 @@ public static partial class UserErrors
     [GeneratedRegex("Codex app server", RegexOptions.IgnoreCase)] private static partial Regex NoServer();
     [GeneratedRegex("^Speech recognition failed")] private static partial Regex Recognition();
     [GeneratedRegex("^The speech model .* has not been downloaded")] private static partial Regex NoSpeechModel();
-    [GeneratedRegex("^(audio\\.cpp|Kokoro:|Could not load Kokoro)")] private static partial Regex Voice();
+    [GeneratedRegex("^(audio\\.cpp|GPT-SoVITS( could not read this)?:|Kokoro:|Could not load Kokoro)")] private static partial Regex Voice();
     [GeneratedRegex("^(The Codex voice session|Codex did not open a voice chat|Codex answered the reply|The call |The voice service)")] private static partial Regex CodexVoice();
     [GeneratedRegex("^(Could not download |The download )|failed its SHA-256 check")] private static partial Regex Download();
     [GeneratedRegex("^Could not start the microphone:", RegexOptions.IgnoreCase)] private static partial Regex Microphone();
@@ -63,6 +65,9 @@ public static partial class UserErrors
         var translated = Localizer.T(message);
         // What is in the catalog is a text of Skyreach, in every language.
         if (translated != message || HasChinese(message) || ChineseCatalog.Strings.ContainsKey(message)) return translated;
+        if (message.IndexOf(RemoteVoice, StringComparison.Ordinal) is >= 0 and var at)
+            return message.Contains("the key was refused", StringComparison.Ordinal) ? Localizer.T("The voice server refused the API key. Check it in Settings → Reading aloud.")
+                : Localizer.T("The voice server could not read this. Check it in Settings → Reading aloud. It said: {0}", message[(at + RemoteVoice.Length)..]);
         foreach (var opening in Openings)
             if (message.StartsWith(opening, StringComparison.Ordinal))
                 return (Localizer.T(opening) + " " + Explain(message[opening.Length..], agent)).Trim();

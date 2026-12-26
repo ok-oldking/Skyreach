@@ -214,11 +214,13 @@ public partial class CompanionOverlayTests
     {
         double Left(Visual v) => v.TranslatePoint(default, window)!.Value.X;
         double Right(Visual v) => Left(v) + v.Bounds.Width;
+        // The report card is one button with its arrow. A task has a button for it beside the ring.
+        var card = open.Classes.Contains("task") ? open.FindAncestorOfType<Border>()!.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("openTask")) : open;
         // The arrow is turned, so its own corner is not its left.
-        var arrow = open.GetVisualDescendants().OfType<PathIcon>().Last();
+        var arrow = card.GetVisualDescendants().OfType<PathIcon>().Last();
         var middle = arrow.TranslatePoint(new Point(arrow.Bounds.Width / 2, arrow.Bounds.Height / 2), window)!.Value.X;
         Assert.True(Right(ring) <= middle - arrow.Bounds.Width / 2);
-        Assert.InRange(Right(open) - middle, 0, 20);
+        Assert.InRange(Right(card) - middle, 0, 20);
         Assert.All(open.GetVisualDescendants().Where(v => v is TextBlock && v.IsEffectivelyVisible), t => Assert.True(Right(t) <= Left(ring)));
     }
 

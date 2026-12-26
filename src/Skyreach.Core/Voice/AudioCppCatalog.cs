@@ -117,6 +117,10 @@ public static class AudioCppCatalog
         "moss-tts-nano-100m-bf16.gguf", 332_428_384, "ea44b602f3fbd6e18d505c48533035bf2db604e929117abcd05d2d77b8f786c8"), "moss_tts_nano",
         "Copies the voice of a sample. Small and fast enough without a graphics card, but it misreads words more often.", []);
     public static IReadOnlyList<AudioCppVoice> Voices { get; } = [Qwen, VoxCpm, Higgs, Moss];
+    /// <summary>Measures when each word is said. From the time before Hugging Face changed the file, because ModelScope still has that one.</summary>
+    public static SpeechModel Aligner { get; } = Model("qwen3-forced-aligner-0.6b", "Qwen3 Forced Aligner", "Qwen3-ForcedAligner-0.6B-GGUF",
+        "qwen3-forced-aligner-0.6b-q8_0.gguf", 1_129_969_856, "bf4fec616f77a20d89a649cd1c97bda269644eeb3cf906d1f7488a52d71f7cb2")
+        with { Kind = SpeechModelKind.AudioCppAligner, HuggingFaceRevision = "32c1ce1fea57a513eb9386aa62408d47b1cf7ab2" };
     public static AudioCppVoice? Voice(string key) => Voices.FirstOrDefault(v => v.Key == key);
 
     /// <summary>What Vulkan needs to run audio.cpp.</summary>

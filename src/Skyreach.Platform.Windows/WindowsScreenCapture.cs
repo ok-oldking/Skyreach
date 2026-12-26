@@ -1,10 +1,11 @@
 using System.Runtime.InteropServices;
+using Skyreach.Core.Diagnostics;
 using Skyreach.Core.Platform;
 using SkiaSharp;
 
 namespace Skyreach.Platform.Windows;
 
-/// <summary>GDI capture of displays and windows, encoded as lossless WebP for upload.</summary>
+/// <summary>GDI capture of displays and windows, encoded for upload.</summary>
 public sealed class WindowsScreenCapture : IScreenCapture, IWindowCapture
 {
     private const int MaxEdge = 1920;
@@ -70,28 +71,77 @@ public sealed class WindowsScreenCapture : IScreenCapture, IWindowCapture
         return displays;
     }
 
+    // Measured on 5120 x 2160: at 1920 px, models misread text of up to 18 px; at 2560 px they read it. JPEG takes a third of the time of WebP to encode.
+    internal const int SnapshotEdge = 2560;
     private const int SnapshotQuality = 80;
 
+    public async Task<byte[]?[]> CaptureSnapshotsAsync(IReadOnlyList<CaptureSource> sources, bool includeCursor, IReadOnlySet<nint> hidden, CancellationToken token)
+    {
+        // They are hidden only for this moment, once for all pictures.
+        foreach (var window in hidden) WindowsDesktop.Exclude(window, true);
+        try
+        {
+            await Task.Delay(50, token).ConfigureAwait(false); // The compositor applies the exclusion on its next frame.
+            // A full-screen window in front shows the same pixels as its screen, so both share one picture.
+            var taken = new Dictionary<Native.RECT, byte[]>();
+            return await Task.Run(() => sources.Select(source =>
+            {
+                try
+                {
+                    var area = ScreenArea(source);
+                    if (area is { } known && taken.TryGetValue(known, out var same)) return same;
+                    var picture = CaptureSnapshot(source, includeCursor);
+                    if (area is { } read) taken[read] = picture;
+                    return picture;
+                }
+                catch (Exception error)
+                {
+                    Log.Warning($"Automatic screenshot of a {source.Kind} failed ({error.GetType().Name}).");
+                    return null;
+                }
+            }).ToArray(), token).ConfigureAwait(false);
+        }
+        finally
+        {
+            foreach (var window in hidden) WindowsDesktop.Exclude(window, false);
+        }
+    }
+
+    /// <summary>The part of the desktop that a picture of the source is read from, or null when the window draws itself.</summary>
+    private static Native.RECT? ScreenArea(CaptureSource source) =>
+        source.Kind == CaptureKind.Display ? DisplayRect(source)
+        : Native.GetForegroundWindow() == source.Handle && Native.GetWindowRect(source.Handle, out var rect) ? rect : null;
+
     /// <summary>Lossy, which is several times smaller and faster to encode.</summary>
-    public byte[] CaptureSnapshot(CaptureSource source, bool includeCursor)
+    private static byte[] CaptureSnapshot(CaptureSource source, bool includeCursor)
     {
         using var bitmap = source.Kind switch
         {
             CaptureKind.Display => CaptureDisplay(source, includeCursor),
             _ => CaptureWindow(source, includeCursor),
         };
-        using var scaled = Scale(bitmap);
-        using var data = scaled.Encode(SKEncodedImageFormat.Webp, SnapshotQuality)
+        return EncodeSnapshot(bitmap);
+    }
+
+    internal static byte[] EncodeSnapshot(SKBitmap bitmap)
+    {
+        using var scaled = Scale(bitmap, SnapshotEdge);
+        using var data = scaled.Encode(SKEncodedImageFormat.Jpeg, SnapshotQuality)
             ?? throw new InvalidOperationException("The screenshot could not be encoded");
         return data.ToArray();
     }
 
-    private static SKBitmap CaptureDisplay(CaptureSource source, bool includeCursor)
+    private static Native.RECT DisplayRect(CaptureSource source)
     {
         var displays = Displays();
         var index = int.TryParse(source.Key.AsSpan("display:".Length), out var n) ? n - 1 : 0;
         if (index < 0 || index >= displays.Count) index = 0;
-        var rect = displays[index].Rect;
+        return displays[index].Rect;
+    }
+
+    private static SKBitmap CaptureDisplay(CaptureSource source, bool includeCursor)
+    {
+        var rect = DisplayRect(source);
         return CaptureBitmap(0, rect.Left, rect.Top, rect.Width, rect.Height, renderFull: false,
             includeCursor ? (rect.Left, rect.Top) : null);
     }
@@ -264,11 +314,11 @@ public sealed class WindowsScreenCapture : IScreenCapture, IWindowCapture
         finally { Native.DestroyCursor(cursor); }
     }
 
-    private static SKBitmap Scale(SKBitmap bitmap)
+    private static SKBitmap Scale(SKBitmap bitmap, int edge = MaxEdge)
     {
         var longest = Math.Max(bitmap.Width, bitmap.Height);
-        if (longest <= MaxEdge) return bitmap.Copy();
-        var factor = MaxEdge / (double)longest;
+        if (longest <= edge) return bitmap.Copy();
+        var factor = edge / (double)longest;
         var info = new SKImageInfo((int)Math.Round(bitmap.Width * factor), (int)Math.Round(bitmap.Height * factor), SKColorType.Bgra8888, SKAlphaType.Opaque);
         return bitmap.Resize(info, new SKSamplingOptions(SKCubicResampler.Mitchell));
     }

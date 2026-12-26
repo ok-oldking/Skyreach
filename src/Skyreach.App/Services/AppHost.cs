@@ -83,6 +83,7 @@ public sealed class AppHost : IAsyncDisposable
     // Two, because both are needed and both are large.
     public SpeechModelDownload AudioCppDownload { get; } = new();
     public SpeechModelDownload AudioCppVoiceDownload { get; } = new();
+    public SpeechModelDownload AudioCppAlignerDownload { get; } = new();
     public SpeechModelService SpeechModelFiles { get; }
     public AppUpdates Updates { get; }
 
@@ -248,6 +249,7 @@ public sealed class AppHost : IAsyncDisposable
         if (Chat is ICompactingChat compacting) compacting.CompactAt = Settings.CompactChatAt;
         Chat.OpeningPrompt = Guide.Compose();
         _undelivered = false;
+        Agents.Desktop = Settings.PcControl && Settings.AgentTasks ? Platform.Control : null;
         Agents.ChatApp = _provider.App;
         Agents.PreferQuota = Settings.PreferQuota;
         Agents.ConfirmationMode = Settings.TaskConfirmation;
@@ -294,6 +296,8 @@ public sealed class AppHost : IAsyncDisposable
     {
         "windows" => WindowsVoice != null,
         "sherpa" => SpeechModels.IsInstalled(KokoroSpeech.Model),
+        "remote" => RemoteStatus(Settings).Ok,
+        "gsv" => GptSovitsStatus(Settings).Ok,
         "audiocpp" => CreateAudioSettings(Settings) is { Build: not null, Voice: { } voice } && SpeechModels.IsInstalled(voice.Download),
         _ => false,
     };
@@ -306,9 +310,13 @@ public sealed class AppHost : IAsyncDisposable
             "windows" => WindowsVoice,
             "sherpa" => previous as KokoroSpeech ?? new KokoroSpeech(),
             "audiocpp" => previous as AudioCppSpeechServer ?? new AudioCppSpeechServer { ServerStarted = Platform.Desktop.EndWithApp },
+            "remote" => previous as RemoteSpeech ?? new RemoteSpeech(),
+            "gsv" => previous as GptSovitsSpeechServer ?? new GptSovitsSpeechServer { ServerStarted = Platform.Desktop.EndWithApp },
             _ => null,
         };
+        if (_reader is RemoteSpeech remote) remote.Configure(RemoteSpeechSettings.Of(Settings));
         if (_reader is KokoroSpeech kokoro) kokoro.Speaker = Settings.KokoroSpeaker;
+        if (_reader is GptSovitsSpeechServer sovits) sovits.Configure(GptSovitsSettings.Of(Settings));
         if (_reader is AudioCppSpeechServer server) server.Configure(CreateAudioSettings(Settings));
         Voice.SetSynthesizer(_reader, PlayingBackend == "codex" ? Platform.CodexReader : null);
         // Releasing a GPU server or an in-flight native model can take a few seconds.
@@ -316,7 +324,21 @@ public sealed class AppHost : IAsyncDisposable
     }
 
     public static AudioCppSettings CreateAudioSettings(AppSettings settings) => new(AudioCppCatalog.Installed, AudioCppCatalog.Voice(settings.AudiocppModel),
-        settings.AudiocppGpu, settings.AudiocppSpeaker, settings.AudiocppRefAudioPath, settings.AudiocppPromptText, settings.AudiocppSeed);
+        settings.AudiocppGpu, settings.AudiocppSpeaker, settings.VoiceSamplePath, settings.VoiceSampleText.Trim(), settings.AudiocppSeed, AudioCppCatalog.Installed is { Backend: not "cpu" } && SpeechModels.IsInstalled(AudioCppCatalog.Aligner));
+
+    public static (bool Ok, string Message) GptSovitsStatus(AppSettings settings)
+    {
+        using var server = new GptSovitsSpeechServer();
+        server.Configure(GptSovitsSettings.Of(settings));
+        return server.Status();
+    }
+
+    public static (bool Ok, string Message) RemoteStatus(AppSettings settings)
+    {
+        using var remote = new RemoteSpeech();
+        remote.Configure(RemoteSpeechSettings.Of(settings));
+        return remote.Status();
+    }
 
     /// <summary>End the audio.cpp server, also one that is loading or reading, so that its files can be deleted. <see cref="ApplyReader"/> brings the voice back.</summary>
     public async Task StopAudioCppAsync()
@@ -367,6 +389,7 @@ public sealed class AppHost : IAsyncDisposable
         KokoroDownload.Cancel();
         AudioCppDownload.Cancel();
         AudioCppVoiceDownload.Cancel();
+        AudioCppAlignerDownload.Cancel();
         (_reader as IDisposable)?.Dispose();
         DetectorDownload.Cancel();
         FreeMic.Dispose();

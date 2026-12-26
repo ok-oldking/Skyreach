@@ -67,7 +67,7 @@ internal sealed record AppSetting(string Key, string Group, string Description)
 internal sealed class AppSettingsCatalog
 {
     public const string StartWithWindows = "start_with_windows", CodexVoice = "codex_voice", ChatAgent = "chat_agent",
-        SttModel = "stt_model", SttBackend = "stt_backend", PlayingBackend = "playing_backend", AudioCppModel = "audiocpp_model", FreeMic = "free_mic", HotkeyTalk = "hotkey_talk", HotkeyFreeMic = "hotkey_free_mic";
+        SttModel = "stt_model", SttBackend = "stt_backend", PlayingBackend = "playing_backend", AudioCppModel = "audiocpp_model", GsvFolder = "gsv_folder", GsvGpt = "gsv_gpt_path", GsvSovits = "gsv_sovits_path", FreeMic = "free_mic", HotkeyTalk = "hotkey_talk", HotkeyFreeMic = "hotkey_free_mic";
 
     /// <summary>The properties that the chat does not get as settings, and why.</summary>
     public static readonly IReadOnlyDictionary<string, string> NotOffered = new Dictionary<string, string>
@@ -76,6 +76,10 @@ internal sealed class AppSettingsCatalog
         [nameof(AppSettings.SetupCompleted)] = "Internal.",
         [nameof(AppSettings.PreviousReader)] = "Remembered by playing_backend.",
         [nameof(AppSettings.Unmigrated)] = "Internal.",
+        [nameof(AppSettings.AudiocppRefAudioPath)] = "From before voice_sample_path and voice_sample_text.",
+        [nameof(AppSettings.AudiocppPromptText)] = "From before voice_sample_path and voice_sample_text.",
+        [nameof(AppSettings.GsvRefAudioPath)] = "From before voice_sample_path and voice_sample_text.",
+        [nameof(AppSettings.GsvPromptText)] = "From before voice_sample_path and voice_sample_text.",
         [nameof(AppSettings.Unknown)] = "Internal.",
         [nameof(AppSettings.PetWasOnRight)] = "Internal.",
         [nameof(AppSettings.WindowGeometry)] = "The user places the window with the mouse.",
@@ -86,6 +90,8 @@ internal sealed class AppSettingsCatalog
         [nameof(AppSettings.ClaudeChat)] = "Internal. open_chat opens a chat.",
         [nameof(AppSettings.AntigravityChat)] = "Internal. open_chat opens a chat.",
         [nameof(AppSettings.MirrorCdk)] = "A secret. Only whether it is set is told.",
+        [nameof(AppSettings.RemoteTtsKey)] = "A secret. Only whether it is set is told.",
+        [nameof(AppSettings.RemoteTtsUrl)] = "Decides who gets the text of every reply, so only the user enters it.",
         [nameof(AppSettings.QuitWithSchedules)] = "Belongs to a question that Skyreach asks when it quits."
     };
 
@@ -149,11 +155,11 @@ internal sealed class AppSettingsCatalog
                 nameof(AppSettings.CompactChatAt), ChatLength.Least, ChatLength.Most, s => s.CompactChatAt, (s, v) => s.CompactChatAt = v) with { Apply = Chat },
             Any("side_chat_model", "The model of side chats, which look something up for you. Codex runs them. Without this model, they use what Codex is set to.", nameof(AppSettings.SideChatModel), s => s.SideChatModel, (s, v) => s.SideChatModel = v, Chat),
             Any("side_chat_effort", "The thinking level of side chats.", nameof(AppSettings.SideChatEffort), s => s.SideChatEffort, (s, v) => s.SideChatEffort = v, Chat),
-            Switch("pc_control", AppTools.ChatGroup, "Let this chat see and operate the windows of this PC. On from the next message, off at once.", nameof(AppSettings.PcControl), s => s.PcControl, (s, v) => s.PcControl = v) with
+            Switch("pc_control", AppTools.ChatGroup, "Let this chat and Codex project tasks explicitly requesting local verification see and operate this PC. On from the next message, off at once.", nameof(AppSettings.PcControl), s => s.PcControl, (s, v) => s.PcControl = v) with
             {
                 ConfirmRule = "to turn it on", Apply = Chat,
                 Confirm = (before, after) => after.Values.PcControl && !before.Values.PcControl
-                    ? "Turns on PC control. From the next message on, this chat can see and operate every window on this PC, without asking each time." : null
+                    ? "Turns on PC control. From the next message on, this chat and Codex project tasks requesting local verification can see and operate every window without asking each time." : null
             },
             Switch("agent_tasks", AppTools.ChatGroup, "Let this chat read the user's other Codex, Claude Code and Antigravity chats and give them work. Scheduled tasks need it too. On from the next message, off at once. Running tasks go on. The settings window only offers to turn it on again.",
                 nameof(AppSettings.AgentTasks), s => s.AgentTasks, (s, v) => s.AgentTasks = v) with
@@ -203,7 +209,7 @@ internal sealed class AppSettingsCatalog
 
             // Reading
             Text(PlayingBackend, AppTools.Reading, "Who reads replies aloud.", nameof(AppSettings.PlayingBackend), s => s.EffectivePlayingBackend(host.Platform.SystemVoices.Count > 0), (s, v) => s.PlayingBackend = v,
-                () => [new("codex", "Codex Read Aloud, only with Codex as the agent"), new("windows", "a Windows voice"), new("sherpa", "Kokoro on this PC"), new("audiocpp", "audio.cpp with audiocpp_model on this PC"), new("none", "nobody")])
+                () => [new("codex", "Codex Read Aloud, only with Codex as the agent"), new("windows", "a Windows voice"), new("sherpa", "Kokoro on this PC"), new("audiocpp", "audio.cpp with audiocpp_model on this PC"), new("gsv", "GPT-SoVITS in gsv_folder on this PC, which copies the voice of voice_sample_path"), new("remote", "the voice server that the user entered in the settings window"), new("none", "nobody")])
                 with { Timing = Timing.AfterReply, Apply = Reader },
             new("windows_voice", AppTools.Reading, "The voice for playing_backend windows.")
             {
@@ -222,29 +228,50 @@ internal sealed class AppSettingsCatalog
             {
                 Properties = [nameof(AppSettings.AudiocppSpeaker)], Choices = () => Speakers(host.Settings), Read = d => d.Values.AudiocppSpeaker,
                 Write = (d, v) => Speakers(d.Values).ToList() is var speakers && (speakers.Count > 0 || v.Trim().Length == 0) ? Choose(v, speakers.Prepend(new("")), id => d.Values.AudiocppSpeaker = id)
-                    : "This audiocpp_model has no voices of its own. It copies audiocpp_ref_audio_path.",
+                    : "This audiocpp_model has no voices of its own. It copies voice_sample_path.",
                 Timing = Timing.AfterReply, Apply = Reader
             },
-            new("audiocpp_ref_audio_path", AppTools.Reading, "The full path of a recording of a few seconds (wav, mp3, flac or ogg), whose voice an audiocpp_model without its own voices copies. \"\" means none; then each sentence can sound like somebody else.")
+            new("voice_sample_path", AppTools.Reading, "The full path of a recording of 3 to 10 seconds (wav, mp3, flac or ogg), whose voice is copied. GPT-SoVITS and an audiocpp_model without its own voices share it. \"\" means none; then GPT-SoVITS cannot read, and with audio.cpp each sentence can sound like somebody else.")
             {
-                Properties = [nameof(AppSettings.AudiocppRefAudioPath)], Read = d => d.Values.AudiocppRefAudioPath, Timing = Timing.AfterReply, Apply = Reader,
+                Properties = [nameof(AppSettings.VoiceSamplePath)], Read = d => d.Values.VoiceSamplePath, Timing = Timing.AfterReply, Apply = Reader,
                 Write = (d, v) =>
                 {
                     v = v.Trim();
                     if (v.Length > 0 && !(Path.IsPathFullyQualified(v) && File.Exists(v))) return "There is no such file.";
-                    d.Values.AudiocppRefAudioPath = v;
+                    d.Values.VoiceSamplePath = v;
                     return null;
                 }
             },
-            new("audiocpp_prompt_text", AppTools.Reading, "What is said in audiocpp_ref_audio_path, word for word. It makes the copy better.")
+            new("voice_sample_text", AppTools.Reading, "What is said in voice_sample_path, word for word. GPT-SoVITS needs it, and it makes the copy of audio.cpp better.")
             {
-                Properties = [nameof(AppSettings.AudiocppPromptText)], Read = d => d.Values.AudiocppPromptText, Write = (d, v) => { d.Values.AudiocppPromptText = v.Trim(); return null; },
+                Properties = [nameof(AppSettings.VoiceSampleText)], Read = d => d.Values.VoiceSampleText, Write = (d, v) => { d.Values.VoiceSampleText = v.Trim(); return null; },
                 Timing = Timing.AfterReply, Apply = Reader
             },
             Text("audiocpp_gpu", AppTools.Reading, "The graphics card for audio.cpp.", nameof(AppSettings.AudiocppGpu), s => s.AudiocppGpu, (s, v) => s.AudiocppGpu = v,
                 () => (host.SpeechModelFiles.Fit?.Cards ?? []).Select(name => new SettingChoice(name)).Prepend(new("", "the best one"))) with { Timing = Timing.AfterReply, Apply = Reader },
             Number("audiocpp_seed", AppTools.Reading, "The same number makes audio.cpp read the same text in the same way. -1 is a new one each time.", nameof(AppSettings.AudiocppSeed), -1, int.MaxValue,
                 s => (int)s.AudiocppSeed, (s, v) => s.AudiocppSeed = v) with { Timing = Timing.AfterReply, Apply = Reader },
+            new(GsvFolder, AppTools.Reading, "The full path of the folder of a GPT-SoVITS that is already on this PC, the one with go-webui.bat and runtime\\python.exe. Skyreach runs the Python in it. \"\" is none.")
+            {
+                Properties = [nameof(AppSettings.GsvFolder)], ConfirmRule = "to choose a folder", Read = d => d.Values.GsvFolder, Timing = Timing.AfterReply, Apply = Reader,
+                Write = (d, v) =>
+                {
+                    v = v.Trim();
+                    if (v.Length > 0 && GptSovitsSettings.FolderProblem(v) is { } problem) return problem;
+                    d.Values.GsvFolder = v;
+                    return null;
+                },
+                Confirm = (before, after) => after.Values.GsvFolder.Length == 0 || before.Values.GsvFolder == after.Values.GsvFolder ? null : $"Skyreach runs the GPT-SoVITS in {after.Values.GsvFolder}, with the Python there, to read replies aloud."
+            },
+            Free(GsvGpt, "The full path of the GPT weights (.ckpt) of a trained GPT-SoVITS voice. Change it together with gsv_sovits_path. \"\" for both is the model that comes with GPT-SoVITS.",
+                nameof(AppSettings.GsvGptPath), s => s.GsvGptPath, (s, v) => s.GsvGptPath = v),
+            Free(GsvSovits, "The full path of the SoVITS weights (.pth) of the same voice.", nameof(AppSettings.GsvSovitsPath), s => s.GsvSovitsPath, (s, v) => s.GsvSovitsPath = v),
+            Text("gsv_gpu", AppTools.Reading, "What GPT-SoVITS runs on.", nameof(AppSettings.GsvGpu), s => s.GsvGpu, (s, v) => s.GsvGpu = v,
+                () => host.SpeechModelFiles.NvidiaNames.Select(name => new SettingChoice(name)).Prepend(new("", "the best graphics card that works")).Append(new(GptSovitsSettings.Processor, "the processor"))) with { Timing = Timing.AfterReply, Apply = Reader },
+            Free("remote_tts_model", "The model of the voice server, for playing_backend remote.", nameof(AppSettings.RemoteTtsModel), s => s.RemoteTtsModel, (s, v) => s.RemoteTtsModel = v),
+            Free("remote_tts_voice", "The voice, by the name that the voice server uses. \"\" leaves it to the server.", nameof(AppSettings.RemoteTtsVoice), s => s.RemoteTtsVoice, (s, v) => s.RemoteTtsVoice = v),
+            Free("remote_tts_align_model", "A model of an audio.cpp voice server that measures when each word is said, for exact subtitles. \"\" estimates it.", nameof(AppSettings.RemoteTtsAlignModel),
+                s => s.RemoteTtsAlignModel, (s, v) => s.RemoteTtsAlignModel = v),
             new(CodexVoice, AppTools.Reading, "The voice of Codex Read Aloud. It belongs to the user's ChatGPT account. Call load_codex_voices first, which takes some seconds.")
             {
                 ConfirmRule = "always", Starts = true, Choices = () => codexVoices()?.Speakers.Select(v => new SettingChoice(v.Id, $"{v.Name}, {v.Accent}")) ?? [],
@@ -256,6 +283,11 @@ internal sealed class AppSettingsCatalog
                 Commit = d => { saveCodexVoice(d.CodexVoice); return true; }
             }
         ];
+
+        AppSetting Free(string key, string description, string property, Func<AppSettings, string> read, Action<AppSettings, string> write) => new(key, AppTools.Reading, description)
+        {
+            Properties = [property], Read = d => read(d.Values), Write = (d, v) => { write(d.Values, v.Trim()); return null; }, Timing = Timing.AfterReply, Apply = Reader
+        };
     }
 
     /// <summary>The app and the names of its model and level that a setting is about, or null.</summary>
@@ -284,6 +316,7 @@ internal sealed class AppSettingsCatalog
             return $"The speech model {model.Label} is not installed. Use app_action {AppTools.DownloadModel} with model {model.Key} first, or choose an installed one.";
         if (changed.Contains(AudioCppModel) && AudioCppCatalog.Voice(s.AudiocppModel) is { } voice && !SpeechModels.IsInstalled(voice.Download))
             return $"The voice model {voice.Download.Label} is not installed. Use app_action {AppTools.DownloadModel} with model {voice.Key} first, or choose an installed one.";
+        if ((changed.Contains(GsvGpt) || changed.Contains(GsvSovits)) && GptSovitsSettings.WeightsProblem(s.GsvGptPath, s.GsvSovitsPath) is { } weights) return weights;
         if (!changed.Contains(PlayingBackend)) return null;
         return s.PlayingBackend switch
         {
@@ -291,6 +324,8 @@ internal sealed class AppSettingsCatalog
             "windows" when _host.Platform.SystemVoices.Count == 0 => "Windows has no voices.",
             "sherpa" when !SpeechModels.IsInstalled(KokoroSpeech.Model) => $"Kokoro is not installed. Use app_action {AppTools.DownloadModel} with model {KokoroSpeech.Model.Key} first.",
             "audiocpp" when AudioCppStatus(s) is { Ok: false } status => $"audio.cpp is not ready: {status.Message} list_settings reading has what fits this PC. Use app_action {AppTools.DownloadModel} for it.",
+            "gsv" when AppHost.GptSovitsStatus(s) is { Ok: false } status => $"GPT-SoVITS is not ready: {status.Message} It needs gsv_folder, voice_sample_path and voice_sample_text.",
+            "remote" when AppHost.RemoteStatus(s) is { Ok: false } status => $"The voice server is not ready: {status.Message} The user enters its address and key in Settings → Reading aloud.",
             _ => null
         };
     }

@@ -13,7 +13,8 @@ internal sealed class CodexAttachments : IDisposable
         if (text.Length > 0) input.Add(new { type = "text", text });
         if (oggOpus != null) input.Add(new { type = "localAudio", path = await WriteAsync(oggOpus, ".ogg", token) });
         foreach (var webp in pictures)
-            input.Add(new { type = "localImage", path = await WriteAsync(webp, ".webp", token) });
+            // Otherwise Codex makes it smaller than 2048 px, and small text is lost.
+            input.Add(new { type = "localImage", detail = "original", path = await WriteAsync(webp, ".webp", token) });
         return input;
     }
 

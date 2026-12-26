@@ -14,7 +14,7 @@ On the first start, a setup wizard opens:
 1. **Agent.** Choose Codex, Claude Code or Antigravity. The wizard shows which ones are installed and signed in, and links to the guide of one that is not.
 2. **Permissions.** Decide about automatic screenshots, free mic and the other things Skyreach may do. Skyreach starts no agent, shortcut or microphone before
    you choose **Agree and continue**. If you close the wizard before that, Skyreach quits and asks again next time.
-3. **Reading aloud.** Choose who reads replies: Codex Read Aloud, a Windows voice, Kokoro, audio.cpp or nobody. **Test the voice** plays a sample. These are the
+3. **Reading aloud.** Choose who reads replies: Codex Read Aloud, a Windows voice, Kokoro, audio.cpp, GPT-SoVITS, a voice server or nobody. **Test the voice** plays a sample. These are the
    options of **Settings → Reading aloud**. Voices that need a download can be set up here too.
 4. **Microphone.** Ask “What can you do?” aloud. With free mic on, just speak and pause. With it off, hold the talk key that the page shows, speak and
    release it. Moving bars show how loud you are; if they stay flat, choose another microphone. As soon as the agent takes the
@@ -163,10 +163,38 @@ there and next to the voice model; nothing is downloaded before that.
 | Higgs Audio v3 4B | 4.7 GiB | Clones a voice most closely. 8 GB or more. Its license allows no commercial use |
 | MOSS-TTS-Nano | 317 MiB | Clones a voice, also without a graphics card. Misreads words more often |
 
-All four read Chinese and English, also mixed. The three that clone need a **voice sample**, or each sentence can sound like somebody else.
+All four read Chinese and English, also mixed. The three that clone need a **voice sample**, which they share with GPT-SoVITS, or each sentence can sound like somebody else.
 With several graphics cards, Skyreach takes the one with the most memory; choose another one under **Advanced**.
 The program is stored in `%APPDATA%\Skyreach\audio.cpp` and the models in `%APPDATA%\Skyreach\models\tts`. **Delete** removes them.
 A folder with audio.cpp that you set up yourself is no longer used, and Skyreach leaves it as it is.
+
+**Exact subtitles.** No voice reports when it says which word, so the subtitles normally follow an estimate: pauses in the sound are matched with the punctuation, and the characters
+between them share the time. With Chinese speech from Qwen3-TTS, that was about 0.15 seconds off on average, and over a second at worst. Press **Download** next to **Exact subtitles**
+(Qwen3 Forced Aligner, 1.1 GiB) to measure the times in the sound instead. Its times come in steps of 0.08 seconds. It takes about 0.05 seconds for each sentence on an RTX 4070 Ti and 1.2 GB of graphics memory.
+A sentence starts with the estimate and changes to the measured times once all of its sound is there. It is not offered for the CPU version.
+
+**GPT-SoVITS** copies a voice and reads Chinese, English and Japanese. Skyreach uses a GPT-SoVITS that is already on your PC and does not install one: it has to be the package for Windows
+that is unpacked and started with `go-webui.bat`, with a Python of its own in `runtime`. Choose **A copied voice with GPT-SoVITS** and then its **GPT-SoVITS folder**.
+Skyreach starts the Python there itself while it reads, so the web page of GPT-SoVITS need not run, and changes nothing in that folder.
+Choose a **voice sample** of 3 to 10 seconds and enter word for word what is said in it. GPT-SoVITS has no voice of its own and cannot read without both.
+**GPT weights** (.ckpt) and **SoVITS weights** (.pth) are optional: the two files of a voice that you trained, of any version that your GPT-SoVITS supports. They are used once both are chosen, without a restart. **Use the default model** goes back.
+**Runs on** is the NVIDIA card with the most memory, or the processor when its PyTorch cannot use that card. Each sentence starts to play once it is complete, so the processor takes a few seconds for each.
+Subtitles follow an estimate with this voice. If you want to have GPT-SoVITS installed, you can ask the chat for it like for any other task.
+
+A program that wants to change settings while Skyreach runs can write them to `config.pending.json` beside `config.json`, with the same keys. Skyreach applies them once at its next start and deletes the file.
+
+**A voice server** reads with any service that has the speech API of OpenAI (`POST /v1/audio/speech`), or with a server of your own such as audio.cpp on another computer.
+
+| Field | Meaning |
+|---|---|
+| Address | Such as `https://api.openai.com/v1`. The full address of the speech endpoint works too |
+| API key | Optional. Encrypted for your Windows account and only usable for this address. It is sent over https or to this PC, never over http to another computer |
+| Model, Voice | The names that the server uses, such as `gpt-4o-mini-tts` and `alloy` |
+| Alignment model | Optional, only for an audio.cpp server that has one: measures the times for exact subtitles through `/v1/audio/alignments` |
+
+The server gets the text of everything that is read aloud, one sentence at a time. Nothing is sent before there is something to read. Skyreach asks for raw PCM and plays it as it arrives.
+A server that refuses that is asked for WAV; one that sends a sentence only when it is finished then speaks later. MP3 and server-sent events are not supported.
+If the server does not tell the sample rate of its PCM, Skyreach asks once for the word "Hello." as WAV to find out. The chat can choose the model and the voice, but not the address or the key.
 
 **Recording** and **Reading aloud** share one **Download from** preference for all models. The audio.cpp program always comes from GitHub.
 Choose ModelScope, Hugging Face or hf-mirror in either place. The default is ModelScope
@@ -251,12 +279,20 @@ always run with your normal rights, also when Skyreach runs as administrator. If
 not start them. A command that needs administrator rights therefore fails, and the agent tells you.
 
 Windows removes the sound of your default speakers from the microphone, so videos, games and Skyreach's own voice do
-not count as you speaking. If your microphone does not support this, free mic waits while anything plays. Select
+not count as you speaking. Some microphones report this although it has no effect, so Skyreach also compares what it hears with
+what the speakers play. It does this in memory on this PC and saves nothing. If your microphone does not support echo removal, or
+the comparison shows that it does not work, free mic waits while anything plays. Select
 **I use headphones** in **Settings → Recording** to keep it listening.
 
+Windows 11 24H2 and later have an effect called Voice Clarity, which reduces echo, noise and reverb of microphones that support it.
+If it is off for your microphone, **Settings → Recording** and the setup say so, with a button to its settings in Windows.
+Skyreach only reads this choice and cannot change it. Windows keeps it for each microphone and USB port. It does not replace the
+comparison above.
+
 Free mic ignores sound below **Minimum voice level** in **Settings → Recording**. The default of -50 dB only drops faint
-sound. Raise it to ignore people farther away, or move it all the way down to turn it off. While free mic listens, the bar
-below it shows how loud you are: speak normally and set the level a little below that. Hold-to-talk is not affected.
+sound. Raise it to ignore people farther away, or move it all the way down to turn it off. The bar below it shows how
+loud you are while the page is open, also when free mic is off: speak normally and set the level a little below that.
+Measuring the level neither turns on free mic nor records, saves or sends anything. Hold-to-talk is not affected.
 
 Other people near the microphone can still be heard:
 Skyreach does not recognize who is speaking. In managed chats, Codex can drop speech that was clearly not meant for it
@@ -267,6 +303,9 @@ Every message sent this way uses a Codex turn, and it is sent as audio or text a
 The first start downloads a small speech detector (Silero VAD, 0.6 MiB, from GitHub). It runs on this PC, and sound
 that is not speech never leaves it. If a dictation model is installed, Skyreach also uses it to drop filler sounds
 and its own words.
+
+While you speak, with free mic or the talk key, the overlay shows a waveform of your voice and the length of this recording. It
+starts from 00:00 for each one and does not count the time in which free mic only listens.
 
 The button is blue while free mic listens, solid and pulsing while it hears you, and amber while it waits. The
 status is in its tooltip. Skyreach closes the microphone while the
@@ -370,11 +409,12 @@ begin, then one every second until you stop. A set has the window you are in at 
 overlay itself is in front, the window you were in before it counts. So Codex sees what you meant, even after you switched
 windows. Codex finds them with `list_snapshots` and reads one with `get_snapshot`. It can also take a new picture of any open
 window or screen with `capture_window`, which shows the present, not the moment you spoke. Both give it a compact copy, at most 1024 pixels
-wide or high, because every picture makes the chat longer. For code or small text it asks for all details. A message that joins a running
+wide or high, because every picture makes the chat longer. For code or small text it asks for that part, or for the whole picture, at most 2560
+pixels wide or high. A message that joins a running
 task also tells Codex which pictures belong to it.
 
-The pictures stay in memory only, for your latest six utterances and at most 200 MB. They are lossy, about 100 KB each,
-and taking a set costs roughly a third of one processor core each second while you speak. Speech that free mic ignores
+The pictures stay in memory only, for your latest six utterances, at most an hour and at most 200 MB. They are lossy, about 400
+to 550 KB each on a 5K screen, and taking a set costs roughly a third of one processor core each second while you speak. Speech that free mic ignores
 keeps none. Turning the switch off stops any pictures being taken, forgets those kept, and Codex's picture tools then
 refuse. Earlier versions offered a screenshot picker; if you had chosen **No screenshot** there, the switch starts off.
 
@@ -657,7 +697,7 @@ writing. In that case Skyreach stops following the old reply and adds the new me
 as each call completes and queues later phrases on the same playback stream.
 It skips repeated sentences from earlier calls and limits speech to 800 characters
 per turn. Windows voices and Kokoro synthesize a sentence at a time. Supported
-audio.cpp models can stream audio within a sentence. Mute the voice with the
+audio.cpp models and voice servers can stream audio within a sentence. Mute the voice with the
 speaker button to discard queued speech and interrupt playback.
 
 If Codex omits `speak`, Skyreach reads the displayed answer at the end of the turn,
@@ -868,7 +908,7 @@ src/
   Skyreach.Core               net10.0, no OS-specific code
     Chat/                   Agent interfaces, Codex app server, Claude Code and Antigravity command lines and MCP tools
     Updates/                In-app update: GitHub and Mirror酱 sources, range reads, applying
-    Voice/                  Ogg Opus encoding, sherpa-onnx recognition and synthesis, audio.cpp server, streaming LocalVoice
+    Voice/                  Ogg Opus encoding, sherpa-onnx recognition and synthesis, audio.cpp server, voice servers, times of words, streaming LocalVoice
     Configuration/          AppSettings (same snake_case keys as the Python config.json)
     Localization/           English source strings, Simplified Chinese catalog
     Pets/                   Codex-format pets (pet.json + 1536-px sprite sheet)
@@ -893,11 +933,11 @@ are polled on their own thread.
 | Interface | Windows implementation |
 | --- | --- |
 | `IHotkeyService` | `GetAsyncKeyState` polling every 25 ms (no keyboard hook, so games keep every key); 300 ms hold delay; a modifier on its own toggles free mic on a lone tap |
-| `IScreenCapture` | GDI `BitBlt` / `PrintWindow` with the cursor drawn in, scaled to 1920 px, lossless WebP via SkiaSharp |
+| `IScreenCapture` | GDI `BitBlt` / `PrintWindow` with the cursor drawn in, scaled to 1920 px, or 2560 px for automatic screenshots, via SkiaSharp; Skyreach's own windows are left out with `SetWindowDisplayAffinity` |
 | `IAudioOutput` | WASAPI through NAudio |
 | `ISystemVoice` | Windows.Media.SpeechSynthesis |
 | `IMicrophone` | 16 kHz mono capture for direct audio or local transcription |
-| `IDesktopIntegration` | Focus restore, capture exclusion, elevation check, Run key |
+| `IDesktopIntegration` | Focus restore, elevation check, Run key, Downloads folder |
 
 ### Adding macOS or Linux
 
@@ -909,8 +949,16 @@ are polled on their own thread.
 3. Change `Skyreach.App`'s target framework from `net10.0-windows…` to a multi-target with
    per-OS project references.
 
-Core and the UI need no changes. `AppPaths` already uses each OS's conventional config folder,
-and `AudioCppCatalog` looks for `audiocpp_server` without `.exe`, but lists only Windows packages so far.
+`AppPaths` already uses each OS's conventional config folder. `PlatformBoundaryTests` keeps new Windows APIs out of Core and the UI.
+
+These parts of Core still work only on Windows, or do less elsewhere:
+
+- `CodexCli` looks for `codex.exe` and `codex.cmd`, and for the Codex Desktop package.
+- `UserSecret` (DPAPI) stores no API key elsewhere, and `CodexAccounts` cannot read a saved key.
+- `SystemSqlite` loads the SQLite of Windows, which the Antigravity chats need.
+- `ProcessTree` has no job objects elsewhere, so programs that an agent left in the background can go on.
+- `AudioCppCatalog` lists only Windows packages.
+- `AppUpdateService` expects a program named `Skyreach.exe`.
 
 ## Not ported yet
 

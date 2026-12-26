@@ -48,7 +48,6 @@ internal static partial class Native
     [LibraryImport("user32.dll")] public static partial nint MonitorFromWindow(nint hwnd, uint flags);
     [LibraryImport("user32.dll", EntryPoint = "GetMonitorInfoW")] [return: MarshalAs(UnmanagedType.Bool)] public static partial bool GetMonitorInfo(nint monitor, ref MONITORINFO info);
     [LibraryImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] public static partial nint GetWindowLongPtr(nint hwnd, int index);
-    [LibraryImport("user32.dll", EntryPoint = "SetWindowLongPtrW")] public static partial nint SetWindowLongPtr(nint hwnd, int index, nint value);
     [LibraryImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] public static partial bool SetWindowDisplayAffinity(nint hwnd, uint affinity);
     public const uint RDW_INVALIDATE = 1, RDW_UPDATENOW = 0x100;
     [LibraryImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] public static partial bool RedrawWindow(nint hwnd, nint rect, nint region, uint flags);
@@ -80,8 +79,6 @@ internal static partial class Native
     [LibraryImport("advapi32.dll")] [return: MarshalAs(UnmanagedType.Bool)] public static partial bool GetTokenInformation(nint token, int infoClass, out int info, int length, out int returned);
 
     public const int GWL_EXSTYLE = -20;
-    public const long WS_EX_NOACTIVATE = 0x08000000;
-    public const long WS_EX_TOOLWINDOW = 0x00000080;
     public const uint WDA_NONE = 0, WDA_EXCLUDEFROMCAPTURE = 0x11;
     public const uint MONITOR_DEFAULTTONEAREST = 2;
     public const uint PW_RENDERFULLCONTENT = 2;

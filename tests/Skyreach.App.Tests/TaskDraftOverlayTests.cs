@@ -98,6 +98,9 @@ public partial class CompanionOverlayTests
             try
             {
                 window.Show();
+                using var state = new TempState();
+                await using var agents = new AgentTasks(_ => Task.FromResult<ICodexAppServer>(new UiDummyCodex()), state.Directory.FullName);
+                host.Agents = agents;
                 var now = new DateTime(2026, 12, 25, 12, 0, 0, DateTimeKind.Utc);
                 var draft = Task_("d1", AgentTaskStage.Draft, "重构设置页", canStop: true, app: "claude") with
                 {
@@ -158,7 +161,8 @@ public partial class CompanionOverlayTests
                 Assert.Equal(("p1", "Sending in 15s", "Send now", "Cancel", true, true),
                     (pendingItem.Id, pendingItem.Stage, pendingItem.SendLabel, pendingItem.StopLabel, pendingItem.CanSend, pendingItem.CanStop));
                 var pendingButtons = cards[1].GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible && b.Classes.Contains("chip")).Select(b => b.Content?.ToString() ?? "").ToArray();
-                Assert.Equal(["Codex", "Claude Code", "Antigravity", "Send now", "Cancel"], pendingButtons);
+                Assert.Equal(UsageLimits.Agents.Select(a => a.App == "codex" ? "✓ Codex" : a.Name).Concat(["Send now", "Cancel"]), pendingButtons);
+                Assert.Equal(2, cards[1].GetVisualDescendants().OfType<ComboBox>().Count(b => b.IsEffectivelyVisible));
                 Assert.Contains("Proposed agent: Codex", pendingItem.Notes);
                 Assert.Contains("Most remaining quota (82%)", pendingItem.Notes);
 
@@ -268,9 +272,16 @@ public partial class CompanionOverlayTests
 
                 Assert.Contains("Proposed agent: Codex", card.Notes);
                 Assert.True(card.CanChooseAgent);
+                Assert.Equal("✓ Codex", card.AgentChoices.Single(c => c.Value == "codex").Label);
+                Assert.NotNull(card.DraftPicker);
+                card.DraftPicker.Model = new Choice("tier:economy", "Economy");
+                vm.RefreshTasks();
+                Assert.Contains("tier:economy", card.ModelSummary);
                 card.PickAgentCommand.Execute("claude");
                 vm.RefreshTasks();
                 Assert.Contains("Proposed agent: Claude Code", card.Notes);
+                Assert.Equal("✓ Claude Code", card.AgentChoices.Single(c => c.Value == "claude").Label);
+                Assert.DoesNotContain("tier:economy", card.ModelSummary);
                 Assert.DoesNotContain("87%", card.Notes);
 
                 // Click Send on the card -> launches directly in C#, ZERO main-chat LLM messages!
@@ -285,6 +296,12 @@ public partial class CompanionOverlayTests
                 Directory.Delete(state, recursive: true);
             }
         }, provider: Fake(chat));
+    }
+
+    private sealed class TempState : IDisposable
+    {
+        public DirectoryInfo Directory { get; } = System.IO.Directory.CreateTempSubdirectory();
+        public void Dispose() => Directory.Delete(true);
     }
 
     private sealed class UiDummyCodex : ICodexAppServer

@@ -73,34 +73,13 @@ public sealed partial class OverlayViewModel
             return last == 0 ? null : Capture.ListSources(own).FirstOrDefault(s => s.Kind == CaptureKind.Window && s.Handle == last);
         }
 
-        public byte[] Compact(byte[] webp) => CompactPicture.Of(webp);
+        public byte[] Compact(byte[] picture) => CompactPicture.Of(picture);
+        public (int Width, int Height)? CompactSize(byte[] picture) => CompactPicture.Size(picture);
+        public byte[]? Part(byte[] picture, PictureArea area) => CompactPicture.Part(picture, area);
 
         public IReadOnlyList<CaptureSource> Sources() => Capture.ListSources(Own());
 
-        public async Task<byte[]?[]> CaptureAsync(IReadOnlyList<CaptureSource> sources, CancellationToken token)
-        {
-            var cursor = vm.Settings.CaptureCursor;
-            var own = Own();
-            var desktop = vm._host.Platform.Desktop;
-            // Skyreach's windows are hidden from the pictures only for this moment.
-            foreach (var window in own) desktop.ExcludeFromCapture(window, true);
-            try
-            {
-                await Task.Delay(50, token);
-                return await Task.Run(() => sources.Select(source =>
-                {
-                    try { return Capture.CaptureSnapshot(source, cursor); }
-                    catch (Exception error)
-                    {
-                        Log.Warning($"Automatic screenshot of a {source.Kind} failed ({error.GetType().Name}).");
-                        return null;
-                    }
-                }).ToArray(), token);
-            }
-            finally
-            {
-                foreach (var window in own) desktop.ExcludeFromCapture(window, false);
-            }
-        }
+        public Task<byte[]?[]> CaptureAsync(IReadOnlyList<CaptureSource> sources, CancellationToken token) =>
+            Capture.CaptureSnapshotsAsync(sources, vm.Settings.CaptureCursor, Own(), token);
     }
 }

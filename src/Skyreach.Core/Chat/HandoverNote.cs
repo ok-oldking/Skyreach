@@ -15,8 +15,10 @@ public static class HandoverNote
     private const string Intro = """
         Skyreach wrote this note. The conversation goes on in a new session, and you have not seen what came before. Here is its latest part. The user
         still sees all of it and expects you to know it. It is background, not a new request: do not do any of it again, and do not mention this note.
-        If something older matters and is missing here, ask the user.
         """;
+    private const string AskUser = "If something older matters and is missing here, ask the user.";
+    private static string LookUp(int session) => $"Skyreach can look up all of the earlier conversation, which ended in its session {session}. If something older matters and is missing here, use the group " +
+        $"\"{HistoryTools.Group}\" of {OnDemandTools.More}. Ask the user only when it is not there.";
 
     /// <summary>For a new chat that takes over a task from one that was long and had rested.</summary>
     /// <param name="work">What Git says about the project, or "".</param>
@@ -33,13 +35,14 @@ public static class HandoverNote
     }
 
     /// <param name="messages">What the user sees, oldest first.</param>
+    /// <param name="session">The number of the last session in <see cref="ConversationLedger"/>, or 0 when the agent cannot look anything up.</param>
     /// <returns>"" when there is nothing to tell.</returns>
-    public static string Compose(IReadOnlyList<ChatMessage> messages, IReadOnlyList<AgentTaskView> tasks)
+    public static string Compose(IReadOnlyList<ChatMessage> messages, IReadOnlyList<AgentTaskView> tasks, int session = 0)
     {
         var lines = Latest(messages);
         var work = tasks.OrderBy(t => t.Ended != null).Take(Tasks).Select(t => $"- {t.Title.ReplaceLineEndings(" ")} ({t.AppName}, id {t.Id}): {(t.Ended != null ? "ended, " : "")}{t.Stage}").ToList();
         if (lines.Count == 0 && work.Count == 0) return "";
-        var note = new StringBuilder(Intro);
+        var note = new StringBuilder(Intro).Append('\n').Append(session > 0 ? LookUp(session) : AskUser);
         if (lines.Count > 0) note.Append("\n\n").AppendJoin("\n\n", lines);
         if (work.Count > 0) note.Append("\n\nTasks in other chats that this conversation started or shows:\n").AppendJoin("\n", work);
         return Closed(note);

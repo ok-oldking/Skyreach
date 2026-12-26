@@ -40,6 +40,8 @@ public sealed partial class SetupViewModel : ObservableObject
         foreach (var agent in Agents) agent.PropertyChanged += OnAgentChanged;
         (Screenshots, FreeMic, PcControl, LearnPreferences) = (S.AutoScreenshots, S.FreeMic, S.PcControl, S.LearnPreferences);
         _levelTimer.Tick += (_, _) => ShowLevel();
+        VoiceClarity = new(host);
+        VoiceClarity.DeviceChanged += OnMicrophoneMoved;
         _chat.PropertyChanged += OnChatPropertyChanged;
         _chat.MessageAccepted += OnMessageAccepted;
         _host.SpeechDownload.Changed += OnDownloadChanged;
@@ -221,6 +223,7 @@ public sealed partial class SetupViewModel : ObservableObject
     // ------------------------------------------------------------------
     // The microphone and the question
 
+    public VoiceClarityModel VoiceClarity { get; }
     public ObservableCollection<Choice> Microphones { get; } = [];
     [ObservableProperty] private Choice? _microphone;
     private bool _loadingMicrophones;
@@ -249,12 +252,14 @@ public sealed partial class SetupViewModel : ObservableObject
         _chat.BeginSetupTest();
         Measure();
         _levelTimer.Start();
+        VoiceClarity.SetActive(true);
         ShowTest();
     }
 
     private void LeaveTest()
     {
         _levelTimer.Stop();
+        VoiceClarity.SetActive(false);
         _chat.CancelTalking();
         StopMeasuring();
         _chat.PendingAudio ??= _otherRecording;
@@ -278,6 +283,15 @@ public sealed partial class SetupViewModel : ObservableObject
         _host.Store.Update(s => s.SttInputDevice = value.Value);
         MicError = "";
         _chat.ListenInSetup();
+        StopMeasuring();
+        Measure();
+        VoiceClarity.Refresh();
+    }
+
+    /// <summary>Free mic keeps the microphone it has. Only the level is measured at the new one.</summary>
+    private void OnMicrophoneMoved()
+    {
+        LoadMicrophones();
         StopMeasuring();
         Measure();
     }
