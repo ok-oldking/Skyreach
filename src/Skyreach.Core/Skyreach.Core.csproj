@@ -18,6 +18,8 @@
     <PackageReference Include="SharpCompress" Version="0.50.12" />
   </ItemGroup>
   <ItemGroup>
+    <EmbeddedResource Include="Voice/Gsv/packages.txt" LogicalName="gsv-packages.txt" />
+    <EmbeddedResource Include="Voice/Gsv/server.py" LogicalName="gsv-server.py" />
     <InternalsVisibleTo Include="Skyreach.Tests" />
     <InternalsVisibleTo Include="Skyreach.App.Tests" />
   </ItemGroup>

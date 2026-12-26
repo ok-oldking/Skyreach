@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
+using Avalonia.Headless;
+using Avalonia.VisualTree;
 using Skyreach.Core.Voice;
 using Skyreach.Platform.Windows;
 using Xunit.Abstractions;
@@ -72,5 +74,61 @@ public sealed class RemoteVoiceLiveTests(ITestOutputHelper output)
         var late = onsets.Select(o => shown[o.Character - 1] - begin - o.At).Order().ToList();
         output.WriteLine($"first sound after {audible * 1000:F0} ms; {late.Count} characters are shown {late.Average() * 1000:F0} ms after their sound on average, median {late[late.Count / 2] * 1000:F0}, from {late[0] * 1000:F0} to {late[^1] * 1000:F0} ms");
         Assert.InRange(late[late.Count / 2], -0.15, 0.2);
+    }
+}
+
+public partial class CompanionOverlayTests
+{
+    /// <summary>
+    /// Presses "Test the voice" with the real GSV-TTS-Lite and the real speakers, but with settings of its own. SKYREACH_GSV_HOME is the settings folder
+    /// where it is installed, SKYREACH_GSV_SAMPLE and SKYREACH_GSV_TEXT are the voice to copy, and SKYREACH_GSV_OUT is a folder for the times and a picture.
+    /// </summary>
+    [SkippableFact]
+    public async Task TheRealGsvTtsLiteIsHeardThroughTheVoiceTest()
+    {
+        static string Get(string name) => Environment.GetEnvironmentVariable("SKYREACH_GSV_" + name) ?? "";
+        Skip.If(Get("HOME").Length == 0 || Get("SAMPLE").Length == 0 || Get("TEXT").Length == 0, "Needs SKYREACH_GSV_HOME, SKYREACH_GSV_SAMPLE and SKYREACH_GSV_TEXT");
+        var speakers = new Skyreach.Platform.Windows.WindowsAudioOutput();
+        await Run((host, _, _) => InChinese(async () =>
+        {
+            AddTheme();
+            var folder = Skyreach.Core.AppPaths.ConfigDirectory;
+            Skyreach.Core.AppPaths.ConfigDirectory = Get("HOME");
+            var settings = new Skyreach.App.ViewModels.SettingsViewModel(host);
+            try
+            {
+                Assert.True(GsvCatalog.Installed);
+                (settings.GsvReferenceAudio, settings.GsvReferenceText) = (Get("SAMPLE"), Get("TEXT"));
+                if (Get("CARD").Length > 0) host.Settings.GsvGpu = Get("CARD");
+                host.Settings.Language = "zh";
+                settings.UseGsv = true;
+                Assert.True(settings.VoiceStatusOk, settings.VoiceStatus);
+                Assert.StartsWith("PyTorch 来自", settings.GsvOrigin.Split(" · ")[2]);
+                if (Get("OUT").Length > 0)
+                {
+                    var window = new Avalonia.Controls.Window { Width = 760, Height = 1500, Content = new Avalonia.Controls.ScrollViewer { Content = new Skyreach.App.Views.ReadingOptions { DataContext = settings } } };
+                    window.Show();
+                    foreach (var expander in window.GetVisualDescendants().OfType<Avalonia.Controls.Expander>()) expander.IsExpanded = true;
+                    await Task.Delay(500);
+                    using (var frame = window.CaptureRenderedFrame()!) frame.Save(Path.Combine(Get("OUT"), "reading-zh.png"));
+                    window.Close();
+                }
+                foreach (var round in new[] { "cold", "warm" })
+                {
+                    var clock = Stopwatch.StartNew();
+                    settings.TestVoiceCommand.Execute(null);
+                    while (!settings.VoicePlayed && clock.Elapsed.TotalSeconds < 90) await Task.Delay(10);
+                    if (Get("OUT").Length > 0) File.AppendAllText(Path.Combine(Get("OUT"), "voice-test.txt"), $"{round}: played to the end after {clock.Elapsed.TotalSeconds:F2} s. {settings.VoiceStatus}\n");
+                    Assert.True(settings.VoicePlayed, settings.VoiceStatus);
+                }
+            }
+            finally
+            {
+                settings.Detach();
+                host.Voice.SetSynthesizer(null);
+                await host.StopGsvAsync();
+                Skyreach.Core.AppPaths.ConfigDirectory = folder;
+            }
+        }), services => services with { Audio = speakers });
     }
 }

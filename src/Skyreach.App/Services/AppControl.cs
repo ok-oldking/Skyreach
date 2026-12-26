@@ -112,7 +112,7 @@ internal sealed class AppControl : IAppTools
         recently_ended = _results.Select(r => new { action = r.Name, result = r.Text, minutes_ago = (int)(DateTime.UtcNow - r.Time).TotalMinutes })
     };
 
-    private IEnumerable<SpeechModelDownload> Downloads() => new[] { _host.SpeechDownload, _host.KokoroDownload, _host.AudioCppDownload, _host.AudioCppVoiceDownload, _host.DetectorDownload }.Where(d => d.IsRunning);
+    private IEnumerable<SpeechModelDownload> Downloads() => new[] { _host.SpeechDownload, _host.KokoroDownload, _host.AudioCppDownload, _host.AudioCppVoiceDownload, _host.GsvDownload, _host.DetectorDownload }.Where(d => d.IsRunning);
 
     private async Task<ToolResult> ListAsync(string group, CancellationToken token)
     {
@@ -138,6 +138,7 @@ internal sealed class AppControl : IAppTools
             }) : null,
             user_guide = Wants(AppTools.ChatGroup) ? new { file = _host.Guide.Path, notes = Notes() } : null,
             audiocpp = Wants(AppTools.Reading) ? AudioCpp() : null,
+            gsv_tts_lite = Wants(AppTools.Reading) ? AppHost.GsvStatus(S) is var (gsvReady, gsvStatus) ? new { ready = gsvReady, status = gsvStatus, model = GsvCatalog.Model.Key, graphics_cards = _host.SpeechModelFiles.GsvCards } : null : null,
             voice_server = Wants(AppTools.Reading) ? AppHost.RemoteStatus(S) is var (ready, status) ? new { ready, status, key = S.RemoteTtsKey.Length > 0 ? "set" : "not set" } : null : null,
             mirror_cdk = Wants(AppTools.General) ? S.MirrorCdk.Length > 0 ? "set" : "not set" : null
         });
@@ -476,6 +477,8 @@ internal sealed class AppControl : IAppTools
 
     // Speech models
 
+    private string GsvOrigins() => $"with a Python of its own: {string.Join(", ", Enum.GetValues<GsvPart>().Select(p => $"{p} starting with {GsvCatalog.LabelOf(p, _host.GsvSources.Of(p))}"))}, and {GsvCatalog.SpaceToInstall >> 30} GB of free disk space needed to install";
+
     private const string NoModel = "There is no such model. list_settings has the models under recording and reading.";
 
     private async Task<ToolResult> DownloadAsync(string key, bool use, bool confirmed)
@@ -488,10 +491,11 @@ internal sealed class AppControl : IAppTools
             : model.Kind == SpeechModelKind.AudioCppVoice ? [(AppSettingsCatalog.AudioCppModel, model.Key), (AppSettingsCatalog.PlayingBackend, "audiocpp")]
             : [(AppSettingsCatalog.PlayingBackend, SpeechModelService.ReaderOf(model))];
         if (SpeechModels.IsInstalled(model)) return Refuse("invalid", $"{model.Label} is already installed. Use change_settings with {string.Join(" and ", choices.Select(c => $"{c.Setting} {c.Value}"))} to use it.");
+        if (model.Kind == SpeechModelKind.Gsv && _host.SpeechModelFiles.GsvCards.Count == 0) return Refuse("invalid", $"GSV-TTS-Lite needs an NVIDIA graphics card from GTX 16 or RTX 20 on, with driver {GsvCatalog.LeastDriver} or newer.");
         var download = _host.SpeechModelFiles.DownloadOf(model);
         if (download.IsRunning) return Refuse("busy", $"{download.ModelKey} is being downloaded. Wait for it, or use {AppTools.CancelDownload}.");
         if (!confirmed)
-            return NeedsConfirmation([$"Downloads {model.Label} for {(reads ? "reading aloud" : "speech recognition")}, {model.SizeLabel}, {(model.GitHubRelease == null ? $"starting with {SpeechModelSource.LabelOf(_host.SpeechDownloadSource)}" : "from GitHub")}.{(AudioCppCatalog.Voice(model.Key) is { } voice ? $" {voice.Note}" : "")}" +
+            return NeedsConfirmation([$"Downloads {model.Label} for {(reads ? "reading aloud" : "speech recognition")}, {model.SizeLabel}, {(model.Kind == SpeechModelKind.Gsv ? GsvOrigins() : model.GitHubRelease == null ? $"starting with {SpeechModelSource.LabelOf(_host.SpeechDownloadSource)}" : "from GitHub")}.{(AudioCppCatalog.Voice(model.Key) is { } voice ? $" {voice.Note}" : "")}" +
                 (use ? " Skyreach then switches to it. Until then, everything stays as it is." : "")]);
         string Chosen() => string.Join("|", choices.Select(c => Catalog.Find(c.Setting)!.Read(Current(withWaiting: true))));
         var chosen = Chosen();

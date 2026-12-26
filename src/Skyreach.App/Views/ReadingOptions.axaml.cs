@@ -16,15 +16,18 @@ public partial class ReadingOptions : UserControl
     public ReadingOptions()
     {
         InitializeComponent();
-        BrowseReference.Click += async (_, _) =>
+        BrowseReference.Click += async (_, _) => { if (await ChooseSampleAsync() is { } path) Model!.ReferenceAudio = path; };
+        BrowseGsvReference.Click += async (_, _) => { if (await ChooseSampleAsync() is { } path) Model!.GsvReferenceAudio = path; };
+
+        async Task<string?> ChooseSampleAsync()
         {
             var files = await TopLevel.GetTopLevel(this)!.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
             {
                 Title = T("Choose a voice sample"),
                 FileTypeFilter = [new FilePickerFileType(T("Audio")) { Patterns = ["*.wav", "*.mp3", "*.flac", "*.ogg"] }],
             });
-            if (files.Count > 0 && files[0].TryGetLocalPath() is { } path) Model!.ReferenceAudio = path;
-        };
+            return files.Count > 0 ? files[0].TryGetLocalPath() : null;
+        }
     }
 
     protected override void OnDataContextChanged(EventArgs e)

@@ -156,6 +156,16 @@ public sealed class AppSettings
     public string AudiocppPromptText { get; set; } = "";
     public long AudiocppSeed { get; set; } = -1;
 
+    /// <summary>For GSV-TTS-Lite, apart from the ones for audio.cpp, because it needs the text and a short sample.</summary>
+    public string GsvRefAudioPath { get; set; } = "";
+    public string GsvPromptText { get; set; } = "";
+    /// <summary>The graphics card by name. "" is the best one.</summary>
+    public string GsvGpu { get; set; } = "";
+    /// <summary>Keys of <see cref="Voice.GsvCatalog.SourcesOf"/>; empty picks by language.</summary>
+    public string GsvPythonSource { get; set; } = "";
+    public string GsvPackageSource { get; set; } = "";
+    public string GsvTorchSource { get; set; } = "";
+
     /// <summary>A server with the speech API of OpenAI.</summary>
     public string RemoteTtsUrl { get; set; } = "";
     /// <summary>Encrypted for this Windows user and this server, see <see cref="Voice.RemoteSpeech.ProtectKey"/>. Never the key itself.</summary>
@@ -181,6 +191,9 @@ public sealed class AppSettings
         if (CloseAction is not ("ask" or "hide" or "quit")) CloseAction = d.CloseAction;
         MirrorCdk = (MirrorCdk ?? "").Trim();
         if (Voice.AudioCppCatalog.Voice(AudiocppModel ?? "") == null) AudiocppModel = "";
+        (GsvRefAudioPath, GsvPromptText, GsvGpu) = (GsvRefAudioPath ?? "", GsvPromptText ?? "", GsvGpu ?? "");
+        string Source(Voice.GsvPart part, string? key) => Voice.GsvCatalog.SourcesOf(part).Any(s => s.Key == key) ? key! : "";
+        (GsvPythonSource, GsvPackageSource, GsvTorchSource) = (Source(Voice.GsvPart.Python, GsvPythonSource), Source(Voice.GsvPart.Packages, GsvPackageSource), Source(Voice.GsvPart.PyTorch, GsvTorchSource));
         AudiocppSpeaker ??= "";
         AudiocppGpu ??= "";
         AudiocppRefAudioPath ??= "";
@@ -194,8 +207,8 @@ public sealed class AppSettings
         SttInputDevice ??= "";
         if (FreeMicMinLevel is < Voice.LevelGate.Off or > Voice.LevelGate.Highest) FreeMicMinLevel = d.FreeMicMinLevel;
         if (PlayingBackend == "web") PlayingBackend = "none";
-        if (PlayingBackend is not ("codex" or "windows" or "sherpa" or "none" or "audiocpp" or "remote")) PlayingBackend = d.PlayingBackend;
-        if (PreviousReader is not ("codex" or "windows" or "sherpa" or "audiocpp" or "remote")) PreviousReader = "";
+        if (PlayingBackend is not ("codex" or "windows" or "sherpa" or "none" or "audiocpp" or "gsv" or "remote")) PlayingBackend = d.PlayingBackend;
+        if (PreviousReader is not ("codex" or "windows" or "sherpa" or "audiocpp" or "gsv" or "remote")) PreviousReader = "";
         WindowsVoiceId ??= "";
         if (KokoroSpeaker < 0 || KokoroSpeaker >= Voice.KokoroSpeech.SpeakerCount) KokoroSpeaker = 0;
         if (Chat.ChatProviders.Find(DefaultProvider) == null)

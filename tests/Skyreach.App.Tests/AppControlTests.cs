@@ -495,6 +495,58 @@ public partial class CompanionOverlayTests
     }));
 
     [Fact]
+    public Task GsvTtsLiteIsInstalledWithTheSourcesForTheLanguageAndNeedsASample() => Run((host, vm, _) => WithModels(async () =>
+    {
+        HasCard(host, "6.1");
+        host.GsvDownload.Install = (model, _, progress, _) =>
+        {
+            progress!.Report(new(model.Size / 2, model.Size, host.GsvSources.PyTorch) { Step = nameof(GsvPart.PyTorch) });
+            Directory.CreateDirectory(Path.Combine(GsvCatalog.Folder, "python"));
+            File.WriteAllText(GsvCatalog.PythonExe(GsvCatalog.Folder), "");
+            File.WriteAllText(Path.Combine(GsvCatalog.Folder, "manifest.json"), JsonSerializer.Serialize(new { model = model.Key, sources = new { PyTorch = new[] { "tencent", "official" } } }));
+            return Task.CompletedTask;
+        };
+        var settings = new SettingsViewModel(host);
+        try
+        {
+            settings.UseGsv = true;
+            await Until(() => settings.GsvStatus.Contains("GTX 16"));
+            Assert.False(settings.CanDownloadGsv);
+            Assert.Contains("GTX 16", (await Act(vm, AppTools.DownloadModel, new { model = GsvCatalog.Model.Key }, confirmed: true)).GetRawText());
+            HasCard(host, "12.0");
+            await host.SpeechModelFiles.FindFitAsync();
+
+            // The language of the app chooses the sources, until the user does.
+            Assert.Equal(("official", "official", "official"), (settings.GsvPythonSource!.Value, settings.GsvPackageSource!.Value, settings.GsvTorchSource!.Value));
+            settings.Language = settings.Languages.Single(l => l.Value == "zh");
+            Assert.Equal(("tencent", "tencent", "tencent"), (settings.GsvPythonSource!.Value, settings.GsvPackageSource!.Value, settings.GsvTorchSource!.Value));
+            Assert.Equal("腾讯云", settings.GsvTorchSource.Label);
+            Assert.Equal("", host.Settings.GsvTorchSource);
+            settings.GsvTorchSource = settings.GsvTorchSources.Single(s => s.Value == "nju");
+            settings.Language = settings.Languages.Single(l => l.Value == "en");
+            Assert.Equal(("official", "nju"), (settings.GsvPackageSource!.Value, settings.GsvTorchSource!.Value));
+            Assert.Contains("PyTorch starting with Nanjing University", (await Act(vm, AppTools.DownloadModel, new { model = GsvCatalog.Model.Key })).GetProperty("effects")[0].GetString());
+
+            Assert.True(settings.CanDownloadGsv);
+            settings.DownloadGsvCommand.Execute(null);
+            await Until(() => GsvCatalog.Installed && settings.CanDeleteGsv && !settings.IsDownloadingGsv);
+            Assert.Contains("PyTorch from Tencent Cloud, pytorch.org", settings.GsvOrigin);
+            Assert.False(settings.VoiceStatusOk || host.UsesLocalVoice);
+            var sample = Path.Combine(GsvCatalog.Folder, "sample.wav");
+            File.WriteAllText(sample, "");
+            settings.GsvReferenceAudio = sample;
+            Assert.Equal("Enter what is said in the voice sample.", settings.VoiceStatus);
+            settings.GsvReferenceText = "你好";
+            Assert.True(settings.VoiceStatusOk && host.UsesLocalVoice);
+            // The sample for audio.cpp is another one.
+            Assert.Equal("", host.Settings.AudiocppRefAudioPath);
+            await settings.DeleteGsvCommand.ExecuteAsync(null);
+            Assert.True(settings.CanDownloadGsv && !Directory.Exists(GsvCatalog.Folder));
+        }
+        finally { settings.Detach(); }
+    }));
+
+    [Fact]
     public Task AVoiceServerIsSetUpInTheSettingsAndItsKeyStaysSecret() => Run(async (host, vm, _) =>
     {
         const string key = "sk-app-test-987654";

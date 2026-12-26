@@ -6,7 +6,7 @@ using Skyreach.Core.Diagnostics;
 
 namespace Skyreach.Core.Voice;
 
-public enum SpeechModelKind { ZipformerTransducer, Paraformer, NemoCtc, NemoTransducer, Kokoro, Detector, AudioCppProgram, AudioCppVoice, AudioCppAligner }
+public enum SpeechModelKind { ZipformerTransducer, Paraformer, NemoCtc, NemoTransducer, Kokoro, Detector, AudioCppProgram, AudioCppVoice, AudioCppAligner, Gsv }
 
 public sealed record SpeechModelFile(string Name, long Size, string Sha256);
 
@@ -146,15 +146,16 @@ public static class SpeechModels
         : XAsr;
 
     /// <summary>It is for reading aloud, not for recognizing speech.</summary>
-    public static bool Reads(SpeechModel model) => model.Kind is SpeechModelKind.Kokoro or SpeechModelKind.AudioCppProgram or SpeechModelKind.AudioCppVoice or SpeechModelKind.AudioCppAligner;
+    public static bool Reads(SpeechModel model) => model.Kind is SpeechModelKind.Kokoro or SpeechModelKind.AudioCppProgram or SpeechModelKind.AudioCppVoice or SpeechModelKind.AudioCppAligner or SpeechModelKind.Gsv;
 
     public static string Directory(SpeechModel model) =>
         model.Kind == SpeechModelKind.AudioCppProgram ? Path.Combine(AudioCppCatalog.ProgramsDirectory, model.Key)
+        : model.Kind == SpeechModelKind.Gsv ? GsvCatalog.Folder
         : Reads(model) ? Path.Combine(AppPaths.ConfigDirectory, "models", "tts", model.Key)
         : Path.Combine(Root, model.Key);
 
     /// <summary>Every file is present at its expected size (hashes are checked when downloading).</summary>
-    public static bool IsInstalled(SpeechModel model) => model.Kind == SpeechModelKind.AudioCppProgram
+    public static bool IsInstalled(SpeechModel model) => model.Kind == SpeechModelKind.Gsv ? GsvCatalog.Installed : model.Kind == SpeechModelKind.AudioCppProgram
         // Its files are archives, which are gone once they are unpacked.
         ? File.Exists(Path.Combine(Directory(model), SpeechModelInstaller.Manifest)) && File.Exists(Path.Combine(Directory(model), AudioCppCatalog.ServerName))
         : model.Files.All(f => new FileInfo(Path.Combine(Directory(model), f.Name)) is { Exists: true } info && info.Length == f.Size);
@@ -171,6 +172,8 @@ public static class SpeechModels
 /// <summary>Progress of a model download: bytes so far of the total, and which source is in use.</summary>
 public sealed record SpeechDownloadProgress(long Downloaded, long Total, string Source, bool Unpacking = false)
 {
+    /// <summary>What is being done, where a download has several parts.</summary>
+    public string Step { get; init; } = "";
     public double Fraction => Total > 0 ? Math.Clamp(Downloaded / (double)Total, 0, 1) : 0;
 }
 
@@ -339,6 +342,10 @@ public sealed class SpeechModelDownload
     private CancellationTokenSource? _cancel;
     /// <summary>Replaced in tests, which download nothing.</summary>
     internal Func<SpeechModel, string, IProgress<SpeechDownloadProgress>?, CancellationToken, Task> Install = SpeechModelInstaller.InstallAsync;
+
+    public SpeechModelDownload() { }
+    /// <summary>For something that is put together in its own way.</summary>
+    public SpeechModelDownload(Func<IProgress<SpeechDownloadProgress>?, CancellationToken, Task> install) => Install = (_, _, progress, cancel) => install(progress, cancel);
 
     public event Action? Changed;
 

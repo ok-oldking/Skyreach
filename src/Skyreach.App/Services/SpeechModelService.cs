@@ -8,7 +8,7 @@ namespace Skyreach.App.Services;
 public sealed class SpeechModelService(AppHost host)
 {
     /// <summary>What a user can choose, for speech recognition and for reading.</summary>
-    public IReadOnlyList<SpeechModel> All => [.. SpeechModels.Choices(host.Settings.SttModel), KokoroSpeech.Model, .. Programs(), .. AudioCppCatalog.Voices.Select(v => v.Download)];
+    public IReadOnlyList<SpeechModel> All => [.. SpeechModels.Choices(host.Settings.SttModel), KokoroSpeech.Model, .. Programs(), .. AudioCppCatalog.Voices.Select(v => v.Download), GsvCatalog.Model];
     public SpeechModel? Find(string key) => All.Concat(SpeechModels.All).FirstOrDefault(m => m.Key == key.Trim());
 
     /// <summary>The audio.cpp program that fits, and the installed one if that is another.</summary>
@@ -16,6 +16,8 @@ public sealed class SpeechModelService(AppHost host)
 
     /// <summary>What fits the graphics cards of this PC. Null until <see cref="FindFitAsync"/> has looked.</summary>
     public AudioCppFit? Fit { get; private set; }
+    /// <summary>The cards that can run GSV-TTS-Lite, the best one first.</summary>
+    public IReadOnlyList<string> GsvCards { get; private set; } = [];
     /// <summary>Replaced in tests, which have other cards.</summary>
     internal Func<Task<IReadOnlyList<NvidiaCard>>> NvidiaCards = NvidiaCard.ListAsync;
 
@@ -24,6 +26,7 @@ public sealed class SpeechModelService(AppHost host)
         var nvidia = NvidiaCards();
         var cards = await Task.Run(host.Platform.Desktop.GraphicsCards);
         var fit = AudioCppCatalog.Choose(cards, await nvidia);
+        GsvCards = GsvCatalog.Cards(await nvidia).Select(c => c.Name).ToList();
         if (Fit?.Build != fit.Build) Log.Info($"audio.cpp {fit.Build.Label} fits the graphics cards: {string.Join(", ", cards.Select(c => $"{c.Name} (Vulkan {c.Vulkan?.ToString() ?? "none"}{(c.IsReal ? "" : ", virtual")})"))}");
         return Fit = fit;
     }
@@ -34,13 +37,14 @@ public sealed class SpeechModelService(AppHost host)
 
     public static bool Reads(SpeechModel model) => SpeechModels.Reads(model);
     /// <summary>The value of the playing_backend setting that reads with it.</summary>
-    public static string ReaderOf(SpeechModel model) => model.Kind == SpeechModelKind.Kokoro ? "sherpa" : "audiocpp";
+    public static string ReaderOf(SpeechModel model) => model.Kind switch { SpeechModelKind.Kokoro => "sherpa", SpeechModelKind.Gsv => "gsv", _ => "audiocpp" };
     public SpeechModelDownload DownloadOf(SpeechModel model) => model.Kind switch
     {
         SpeechModelKind.Kokoro => host.KokoroDownload,
         SpeechModelKind.AudioCppProgram => host.AudioCppDownload,
         SpeechModelKind.AudioCppVoice => host.AudioCppVoiceDownload,
         SpeechModelKind.AudioCppAligner => host.AudioCppAlignerDownload,
+        SpeechModelKind.Gsv => host.GsvDownload,
         _ => host.SpeechDownload
     };
     public bool IsDownloading(SpeechModel model) => DownloadOf(model) is { IsRunning: true } download && download.ModelKey == model.Key;
@@ -62,6 +66,7 @@ public sealed class SpeechModelService(AppHost host)
         {
             if (host.Settings.SttModel == model.Key) host.PreloadSpeech();
             if (ReaderOf(model) == "audiocpp" && Reads(model)) Dispatcher.UIThread.Invoke(() => UseAudioCppAsync(model)).GetAwaiter().GetResult();
+            if (model.Kind == SpeechModelKind.Gsv) Dispatcher.UIThread.Invoke(() => { if (host.PlayingBackend == "gsv") host.ApplyReader(); });
             installed?.Invoke();
         });
         return true;
@@ -80,12 +85,17 @@ public sealed class SpeechModelService(AppHost host)
     /// <summary>Returns false when Windows did not let go of the files.</summary>
     public async Task<bool> DeleteAsync(SpeechModel model)
     {
-        var stops = InUse(model) && ReaderOf(model) == "audiocpp";
+        var stops = InUse(model) && ReaderOf(model) is "audiocpp" or "gsv";
         try
         {
             if (!Reads(model)) host.Dictation.Unload(model.Key);
-            if (stops) await host.StopAudioCppAsync();
-            await Task.Run(() => SpeechModels.Delete(model));
+            if (stops) await (model.Kind == SpeechModelKind.Gsv ? host.StopGsvAsync() : host.StopAudioCppAsync());
+            await Task.Run(() =>
+            {
+                SpeechModels.Delete(model);
+                // What a cancelled download left behind is large.
+                if (model.Kind == SpeechModelKind.Gsv && Directory.Exists(GsvCatalog.Staging)) Directory.Delete(GsvCatalog.Staging, recursive: true);
+            });
             Log.Info($"Deleted speech model {model.Key}");
             return true;
         }

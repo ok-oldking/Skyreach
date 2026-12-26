@@ -59,7 +59,9 @@ public sealed partial class SettingsViewModel
     {
         _lookedForCards = true;
         await Files.FindFitAsync();
-        if (!_detached) ShowAudioCpp();
+        if (_detached) return;
+        ShowGsv();
+        ShowAudioCpp();
     }
 
     private void ShowAudioCpp()

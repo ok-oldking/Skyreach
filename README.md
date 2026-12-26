@@ -14,7 +14,7 @@ On the first start, a setup wizard opens:
 1. **Agent.** Choose Codex, Claude Code or Antigravity. The wizard shows which ones are installed and signed in, and links to the guide of one that is not.
 2. **Permissions.** Decide about automatic screenshots, free mic and the other things Skyreach may do. Skyreach starts no agent, shortcut or microphone before
    you choose **Agree and continue**. If you close the wizard before that, Skyreach quits and asks again next time.
-3. **Reading aloud.** Choose who reads replies: Codex Read Aloud, a Windows voice, Kokoro, audio.cpp, a voice server or nobody. **Test the voice** plays a sample. These are the
+3. **Reading aloud.** Choose who reads replies: Codex Read Aloud, a Windows voice, Kokoro, audio.cpp, GSV-TTS-Lite, a voice server or nobody. **Test the voice** plays a sample. These are the
    options of **Settings → Reading aloud**. Voices that need a download can be set up here too.
 4. **Microphone.** Ask “What can you do?” aloud. With free mic on, just speak and pause. With it off, hold the talk key that the page shows, speak and
    release it. Moving bars show how loud you are; if they stay flat, choose another microphone. As soon as the agent takes the
@@ -172,6 +172,23 @@ A folder with audio.cpp that you set up yourself is no longer used, and Skyreach
 between them share the time. With Chinese speech from Qwen3-TTS, that was about 0.15 seconds off on average, and over a second at worst. Press **Download** next to **Exact subtitles**
 (Qwen3 Forced Aligner, 1.1 GiB) to measure the times in the sound instead. Its times come in steps of 0.08 seconds. It takes about 0.05 seconds for each sentence on an RTX 4070 Ti and 1.2 GB of graphics memory.
 A sentence starts with the estimate and changes to the measured times once all of its sound is there. It is not offered for the CPU version.
+
+**GSV-TTS-Lite** copies a voice with GPT-SoVITS v2ProPlus and reads Chinese, English and Japanese. It needs an NVIDIA card from GTX 16 or RTX 20 on, with driver 528.33 or newer,
+and does not depend on audio.cpp. Choose **A copied voice with GSV-TTS-Lite** and press **Download** (3.9 GiB; installing needs 14 GB of free disk space for a moment). Skyreach then puts together a private Python 3.12,
+PyTorch 2.11 for CUDA 12.8, GSV-TTS-Lite 0.4.8 and its model in `%APPDATA%\Skyreach\gsv-tts-lite`. Your own Python, pip, PATH and registry stay as they are. **Delete** removes all of it.
+Choose a **voice sample** of 3 to 10 seconds and enter word for word what is said in it. The engine has no voice of its own and cannot read without both.
+
+| Part | Mirrors, tried in this order for Simplified Chinese | Original, for every other language |
+|---|---|---|
+| Python (official NuGet package) | Tencent Cloud | nuget.org |
+| Packages | Tencent Cloud, Alibaba Cloud | PyPI |
+| PyTorch with CUDA 12.8 | Tencent Cloud, Nanjing University, Alibaba Cloud | pytorch.org |
+| Voice model | ModelScope, hf-mirror.com | Hugging Face, and GitHub for one file |
+
+The language of Skyreach decides, not the one of Windows. **Download sources** changes each part. A mirror that lacks a file or sends another one is followed by the next, and at last by the original.
+Whoever starts with the original is never sent to a mirror. Every file has a fixed version and SHA-256. The settings show where each part really came from. A download that stopped goes on where it was.
+Before the voice counts as installed, PyTorch has to calculate something on the card. Flash Attention is optional and not installed; the engine uses it if you add `flash_attn` to the private Python yourself.
+Subtitles follow an estimate with this voice. Models that you trained yourself cannot be chosen yet.
 
 **A voice server** reads with any service that has the speech API of OpenAI (`POST /v1/audio/speech`), or with a server of your own such as audio.cpp on another computer.
 
