@@ -46,6 +46,9 @@ public interface IDesktopIntegration
 
     bool StartWithSystem { get; set; }
 
+    /// <summary>The display adapters that are present now, with virtual ones. Can take a moment.</summary>
+    IReadOnlyList<Voice.GraphicsCard> GraphicsCards();
+
     /// <summary>
     /// End a helper process (the audio.cpp server) together with Skyreach, also when Skyreach
     /// crashes or is killed, so it does not keep holding GPU memory.

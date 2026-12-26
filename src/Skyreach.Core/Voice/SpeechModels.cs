@@ -1,16 +1,17 @@
 using System.Diagnostics;
+using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Skyreach.Core.Diagnostics;
 
 namespace Skyreach.Core.Voice;
 
-public enum SpeechModelKind { ZipformerTransducer, Paraformer, NemoCtc, NemoTransducer, Kokoro, Detector }
+public enum SpeechModelKind { ZipformerTransducer, Paraformer, NemoCtc, NemoTransducer, Kokoro, Detector, AudioCppProgram, AudioCppVoice }
 
 public sealed record SpeechModelFile(string Name, long Size, string Sha256);
 
 /// <summary>
-/// A sherpa-onnx speech model Skyreach can download. Files are checked against
+/// A speech model that Skyreach can download, or the audio.cpp program that runs some of them. Files are checked against
 /// their SHA-256, so a mirror can only ever deliver the same files as the original.
 /// </summary>
 public sealed record SpeechModel(
@@ -22,10 +23,13 @@ public sealed record SpeechModel(
     string? ModelScopeRepo,
     IReadOnlyList<SpeechModelFile> Files,
     string ModelScopePathPrefix = "",
-    string? GitHubRelease = null)
+    string? GitHubRelease = null,
+    string HuggingFacePathPrefix = "",
+    string HuggingFaceRevision = "main",
+    string ModelScopeRevision = "master")
 {
     public long Size => Files.Sum(f => f.Size);
-    public string SizeLabel => $"{Size / 1024d / 1024:F0} MiB";
+    public string SizeLabel => Size < 1L << 30 ? $"{Size / 1048576d:F0} MiB" : $"{Size / 1073741824d:F1} GiB";
     public string ModelFile(string prefix) => Files.Single(f => f.Name.StartsWith(prefix, StringComparison.Ordinal)).Name;
 }
 
@@ -35,7 +39,7 @@ public sealed record SpeechModelSource(string Key, string Label)
     public const string HuggingFace = "huggingface";
     public const string HuggingFaceMirror = "hf-mirror";
     public const string ModelScope = "modelscope";
-    /// <summary>Not offered as a choice. Only the speech detector is there.</summary>
+    /// <summary>Not offered as a choice. Only the speech detector and the audio.cpp program are there.</summary>
     public const string GitHub = "github";
 
     public static IReadOnlyList<SpeechModelSource> All { get; } =
@@ -44,6 +48,9 @@ public sealed record SpeechModelSource(string Key, string Label)
         new(HuggingFaceMirror, "Hugging Face mirror (hf-mirror.com)"),
         new(ModelScope, "ModelScope (魔搭)"),
     ];
+
+    /// <summary>The name for the user of any source, also of one that is no choice.</summary>
+    public static string LabelOf(string key) => All.FirstOrDefault(s => s.Key == key)?.Label ?? "GitHub";
 
     /// <summary>ModelScope for Simplified Chinese, where it is usually much faster; Hugging Face otherwise.</summary>
     public static string Default(string uiLanguage) => uiLanguage == "zh" ? ModelScope : HuggingFace;
@@ -61,9 +68,9 @@ public sealed record SpeechModelSource(string Key, string Label)
     public static string? Url(string source, SpeechModel model, string file) => source switch
     {
         _ when model.GitHubRelease is { } release => source == GitHub ? $"https://github.com/{release}/{file}" : null,
-        HuggingFace => $"https://huggingface.co/{model.HuggingFaceRepo}/resolve/main/{file}",
-        HuggingFaceMirror => $"https://hf-mirror.com/{model.HuggingFaceRepo}/resolve/main/{file}",
-        ModelScope when model.ModelScopeRepo is { } repo => $"https://modelscope.cn/models/{repo}/resolve/master/{model.ModelScopePathPrefix}{file}",
+        HuggingFace => $"https://huggingface.co/{model.HuggingFaceRepo}/resolve/{model.HuggingFaceRevision}/{model.HuggingFacePathPrefix}{file}",
+        HuggingFaceMirror => $"https://hf-mirror.com/{model.HuggingFaceRepo}/resolve/{model.HuggingFaceRevision}/{model.HuggingFacePathPrefix}{file}",
+        ModelScope when model.ModelScopeRepo is { } repo => $"https://modelscope.cn/models/{repo}/resolve/{model.ModelScopeRevision}/{model.ModelScopePathPrefix}{file}",
         _ => null,
     };
 }
@@ -138,22 +145,31 @@ public static class SpeechModels
         : key.StartsWith("en_", StringComparison.Ordinal) ? ParakeetLarge
         : XAsr;
 
-    public static string Directory(SpeechModel model) => model.Kind == SpeechModelKind.Kokoro
-        ? Path.Combine(AppPaths.ConfigDirectory, "models", "tts", model.Key)
+    /// <summary>It is for reading aloud, not for recognizing speech.</summary>
+    public static bool Reads(SpeechModel model) => model.Kind is SpeechModelKind.Kokoro or SpeechModelKind.AudioCppProgram or SpeechModelKind.AudioCppVoice;
+
+    public static string Directory(SpeechModel model) =>
+        model.Kind == SpeechModelKind.AudioCppProgram ? Path.Combine(AudioCppCatalog.ProgramsDirectory, model.Key)
+        : Reads(model) ? Path.Combine(AppPaths.ConfigDirectory, "models", "tts", model.Key)
         : Path.Combine(Root, model.Key);
 
     /// <summary>Every file is present at its expected size (hashes are checked when downloading).</summary>
-    public static bool IsInstalled(SpeechModel model) =>
-        model.Files.All(f => new FileInfo(Path.Combine(Directory(model), f.Name)) is { Exists: true } info && info.Length == f.Size);
+    public static bool IsInstalled(SpeechModel model) => model.Kind == SpeechModelKind.AudioCppProgram
+        // Its files are archives, which are gone once they are unpacked.
+        ? File.Exists(Path.Combine(Directory(model), SpeechModelInstaller.Manifest)) && File.Exists(Path.Combine(Directory(model), AudioCppCatalog.ServerName))
+        : model.Files.All(f => new FileInfo(Path.Combine(Directory(model), f.Name)) is { Exists: true } info && info.Length == f.Size);
 
     public static void Delete(SpeechModel model)
     {
-        if (System.IO.Directory.Exists(Directory(model))) System.IO.Directory.Delete(Directory(model), recursive: true);
+        if (!System.IO.Directory.Exists(Directory(model))) return;
+        // First, so that half of a program never counts as installed.
+        File.Delete(Path.Combine(Directory(model), SpeechModelInstaller.Manifest));
+        System.IO.Directory.Delete(Directory(model), recursive: true);
     }
 }
 
 /// <summary>Progress of a model download: bytes so far of the total, and which source is in use.</summary>
-public sealed record SpeechDownloadProgress(long Downloaded, long Total, string Source)
+public sealed record SpeechDownloadProgress(long Downloaded, long Total, string Source, bool Unpacking = false)
 {
     public double Fraction => Total > 0 ? Math.Clamp(Downloaded / (double)Total, 0, 1) : 0;
 }
@@ -161,10 +177,13 @@ public sealed record SpeechDownloadProgress(long Downloaded, long Total, string 
 /// <summary>
 /// Downloads a model's files into a staging folder, resuming partial files, checking each
 /// file's SHA-256, and moving the finished model into place. A source that fails is
-/// followed by the next one.
+/// followed by the next one. The archives of a program are unpacked before it moves.
 /// </summary>
 public static class SpeechModelInstaller
 {
+    internal const string Manifest = "manifest.json";
+    /// <summary>A connection that broke is tried again when it brought at least this much.</summary>
+    private const long WorthAnotherTry = 1 << 20;
     private static readonly HttpClient Http = CreateClient();
 
     private static HttpClient CreateClient()
@@ -177,8 +196,12 @@ public static class SpeechModelInstaller
         return client;
     }
 
-    public static async Task InstallAsync(SpeechModel model, string preferredSource,
-        IProgress<SpeechDownloadProgress>? progress, CancellationToken cancel)
+    public static Task InstallAsync(SpeechModel model, string preferredSource, IProgress<SpeechDownloadProgress>? progress, CancellationToken cancel) =>
+        InstallAsync(model, preferredSource, progress, SpeechModelSource.Url, cancel);
+
+    /// <param name="address">Where a source has a file. Tests have their own server.</param>
+    internal static async Task InstallAsync(SpeechModel model, string preferredSource,
+        IProgress<SpeechDownloadProgress>? progress, Func<string, SpeechModel, string, string?> address, CancellationToken cancel)
     {
         var target = SpeechModels.Directory(model);
         var staging = Path.Combine(Path.GetDirectoryName(target)!, $".{model.Key}.download");
@@ -189,46 +212,64 @@ public static class SpeechModelInstaller
         {
             var path = Path.Combine(staging, file.Name);
             var cached = File.Exists(path) && new FileInfo(path).Length == file.Size && await HashAsync(path, cancel) == file.Sha256;
-            if (cached || (model.Kind != SpeechModelKind.Kokoro && await CopyFromPythonAppAsync(model, file, path, cancel)))
+            if (cached || (!SpeechModels.Reads(model) && await CopyFromPythonAppAsync(model, file, path, cancel)))
                 progress?.Report(new SpeechDownloadProgress(done + file.Size, model.Size, preferredSource));
             else
-                await DownloadFileAsync(model, file, path, preferredSource, done, progress, cancel);
+                await DownloadFileAsync(model, file, path, preferredSource, done, progress, address, cancel);
             done += file.Size;
         }
 
-        await File.WriteAllTextAsync(Path.Combine(staging, "manifest.json"), JsonSerializer.Serialize(new
+        var ready = staging;
+        if (model.Kind == SpeechModelKind.AudioCppProgram)
+        {
+            progress?.Report(new SpeechDownloadProgress(done, model.Size, preferredSource, Unpacking: true));
+            ready = Path.Combine(staging, "unpacked");
+            // One that was cancelled halfway.
+            if (System.IO.Directory.Exists(ready)) System.IO.Directory.Delete(ready, recursive: true);
+            foreach (var file in model.Files)
+                await ZipFile.ExtractToDirectoryAsync(Path.Combine(staging, file.Name), ready, overwriteFiles: true, cancel);
+        }
+        await File.WriteAllTextAsync(Path.Combine(ready, Manifest), JsonSerializer.Serialize(new
         {
             model = model.Key,
             files = model.Files.ToDictionary(f => f.Name, f => f.Sha256),
         }), cancel);
         SpeechModels.Delete(model);
-        System.IO.Directory.Move(staging, target);
+        System.IO.Directory.Move(ready, target);
+        if (ready != staging) System.IO.Directory.Delete(staging, recursive: true);
         Log.Info($"Installed speech model {model.Key} in {started.Elapsed.TotalSeconds:F0} s");
     }
 
     private static async Task DownloadFileAsync(SpeechModel model, SpeechModelFile file, string path, string preferredSource,
-        long before, IProgress<SpeechDownloadProgress>? progress, CancellationToken cancel)
+        long before, IProgress<SpeechDownloadProgress>? progress, Func<string, SpeechModel, string, string?> address, CancellationToken cancel)
     {
         Exception? last = null;
+        long Have() => File.Exists(path) ? new FileInfo(path).Length : 0;
         foreach (var source in SpeechModelSource.Order(preferredSource).Append(SpeechModelSource.GitHub))
         {
-            if (SpeechModelSource.Url(source, model, file.Name) is not { } url) continue;
-            try
+            if (address(source, model, file.Name) is not { } url) continue;
+            long had;
+            do
             {
-                Log.Info($"Downloading {file.Name} of {model.Key} from {source}");
-                progress?.Report(new SpeechDownloadProgress(before, model.Size, source));
-                await DownloadAsync(url, path, file.Size, size => progress?.Report(new SpeechDownloadProgress(before + size, model.Size, source)), cancel);
-                if (await HashAsync(path, cancel) == file.Sha256) return;
-                File.Delete(path);
-                last = new InvalidDataException($"{file.Name} from {source} failed its SHA-256 check");
-                Log.Warning(last.Message);
+                had = Have();
+                try
+                {
+                    Log.Info($"Downloading {file.Name} of {model.Key} from {source}");
+                    progress?.Report(new SpeechDownloadProgress(before, model.Size, source));
+                    await DownloadAsync(url, path, file.Size, size => progress?.Report(new SpeechDownloadProgress(before + size, model.Size, source)), cancel);
+                    if (await HashAsync(path, cancel) == file.Sha256) return;
+                    File.Delete(path);
+                    last = new InvalidDataException($"{file.Name} from {source} failed its SHA-256 check");
+                    Log.Warning(last.Message);
+                }
+                catch (Exception error) when (error is HttpRequestException or IOException or InvalidDataException
+                                              || (error is TaskCanceledException && !cancel.IsCancellationRequested))
+                {
+                    last = error;
+                    Log.Warning($"Could not download {file.Name} from {source}: {error.Message}");
+                }
             }
-            catch (Exception error) when (error is HttpRequestException or IOException or InvalidDataException
-                                          || (error is TaskCanceledException && !cancel.IsCancellationRequested))
-            {
-                last = error;
-                Log.Warning($"Could not download {file.Name} from {source}: {error.Message}");
-            }
+            while (Have() >= had + WorthAnotherTry);
         }
         throw new InvalidOperationException($"Could not download {file.Name}: {last?.Message}", last);
     }

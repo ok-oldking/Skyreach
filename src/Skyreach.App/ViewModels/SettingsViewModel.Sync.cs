@@ -11,12 +11,12 @@ public sealed partial class SettingsViewModel
     private bool _detached;
     private string _shownReader = "", _shownInput = "";
     private (string?, string, string?, string, string?, string, string, string) _shownModels;
-    private (string Folder, string Model, int Gpu, string Audio, string Text, long Seed) _shownAudioCpp;
+    private (string Model, string Speaker, string Gpu, string Audio, string Text, long Seed) _shownAudioCpp;
 
     private (string?, string, string?, string, string?, string, string, string) SavedModels =>
         (S.CodexModel, S.CodexEffort, S.ClaudeModel, S.ClaudeEffort, S.AntigravityModel, S.AntigravityEffort, S.SideChatModel, S.SideChatEffort);
-    private (string, string, int, string, string, long) SavedAudioCpp =>
-        (S.AudiocppInstallation, S.AudiocppModelPath, S.AudiocppGpuIndex, S.AudiocppRefAudioPath, S.AudiocppPromptText, S.AudiocppSeed);
+    private (string, string, string, string, string, long) SavedAudioCpp =>
+        (S.AudiocppModel, S.AudiocppSpeaker, S.AudiocppGpu, S.AudiocppRefAudioPath, S.AudiocppPromptText, S.AudiocppSeed);
 
     private void OnStoreChanged() => Dispatcher.UIThread.Post(Sync);
 
@@ -82,19 +82,6 @@ public sealed partial class SettingsViewModel
             if (_shownReader != _host.PlayingBackend) ShowReader();
         }
         finally { _loading = false; }
-    }
-
-    private void ShowAudioCpp()
-    {
-        var moved = AudioCppFolder != S.AudiocppInstallation || VoiceModel?.Path != S.AudiocppModelPath;
-        _shownAudioCpp = SavedAudioCpp;
-        AudioCppFolder = S.AudiocppInstallation;
-        if (moved) LoadVoiceModels();
-        Gpu = Gpus.FirstOrDefault(g => g.Value == S.AudiocppGpuIndex.ToString()) ?? Gpus.FirstOrDefault();
-        ReferenceAudio = S.AudiocppRefAudioPath;
-        ReferenceText = S.AudiocppPromptText;
-        Seed = S.AudiocppSeed;
-        RefreshVoiceStatus();
     }
 
     private static Choice? Same(Choice? shown, string saved, IReadOnlyList<Choice> choices) => shown?.Value == saved ? shown : choices.FirstOrDefault(c => c.Value == saved) ?? choices[0];

@@ -1094,7 +1094,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         Links.Clear();
         _ignored = false;
         SetStatus("");
-        // Checking the audio.cpp installation walks the filesystem. Do it once per reply.
+        // Checking whether the voice is installed reads the disk. Do it once per reply.
         _readCodexReply = _host.PlayingBackend == "codex" && _host.Chat is ICodexVoiceChat;
         _readLocalReply = !_readCodexReply && _host.UsesLocalVoice;
         if (_readCodexReply) _host.Voice.PrepareCodexReply();

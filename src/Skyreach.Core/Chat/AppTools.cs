@@ -25,13 +25,13 @@ public static class AppTools
     public const string ShowOverlay = "show_overlay", HideOverlay = "hide_overlay", OpenSettings = "open_settings", Reconnect = "reconnect",
         NewChat = "new_chat", ListChats = "list_chats", OpenChat = "open_chat", StopReading = "stop_reading", ClearTasks = "clear_finished_tasks",
         DownloadModel = "download_speech_model", CancelDownload = "cancel_download", DeleteModel = "delete_speech_model", LoadCodexVoices = "load_codex_voices",
-        ReloadAudioCpp = "reload_audiocpp", UndoSettings = "undo_settings", CheckUpdate = "check_for_update", InstallUpdate = "install_update",
+        UndoSettings = "undo_settings", CheckUpdate = "check_for_update", InstallUpdate = "install_update",
         ExportLogs = "export_logs", CancelPending = "cancel_pending", Restart = "restart", Quit = "quit";
     public static readonly IReadOnlyList<string> Actions =
     [
         ShowOverlay, HideOverlay, OpenSettings, Reconnect, NewChat, ListChats, OpenChat, StopReading, ClearTasks,
         DownloadModel, CancelDownload, DeleteModel, LoadCodexVoices,
-        ReloadAudioCpp, UndoSettings, CheckUpdate, InstallUpdate, ExportLogs, CancelPending, Restart, Quit
+        UndoSettings, CheckUpdate, InstallUpdate, ExportLogs, CancelPending, Restart, Quit
     ];
 
     private const string Confirmed = "True only after a call answered needs_confirmation, you told the user what it would do, and they agreed in this chat. Leave it out otherwise.";
@@ -66,7 +66,7 @@ public static class AppTools
             [Act] = ("""
                 Do something in Skyreach. The actions, with what each one takes:
                 show_overlay, hide_overlay, open_settings (opens the settings window), reconnect, new_chat, list_chats, open_chat (chat), stop_reading, clear_finished_tasks.
-                download_speech_model (model, switch_to_it), cancel_download (model), delete_speech_model (model), load_codex_voices, reload_audiocpp.
+                download_speech_model (model, switch_to_it), cancel_download (model), delete_speech_model (model), load_codex_voices.
                 undo_settings takes back the last change_settings. cancel_pending drops what still waits for the end of the reply.
                 check_for_update, install_update, export_logs, restart, quit.
                 """, new
@@ -114,10 +114,9 @@ public static class AppTools
         Say only what the answer proves. When something was invalid or busy, say why and offer what does work.
         Hiding the overlay also closes the free microphone and ends watching. The shortcut for hold-to-talk and Skyreach's tray icon
         still work, so say that. After quit, the user has to start Skyreach again themselves.
-        audio.cpp has no settings of its own here. If the user wants it, install and set it up yourself with your other tools: edit only the
-        audiocpp_ values in the config file that list_settings names for reading, and call reload_audiocpp right after you saved the file,
-        before anything else, because Skyreach writes the file too. Leave everything else in that file alone, and use change_settings for it.
-        The answer shows the values that Skyreach read and whether it is ready. Then set playing_backend to audiocpp.
+        audio.cpp reads aloud with a voice model on this PC. Skyreach downloads both itself: list_settings reading shows under audiocpp which version
+        fits the graphics card and what is still missing. Get the version it recommends and one voice model with download_speech_model, both with switch_to_it.
+        They can load at the same time. Then the settings that start with audiocpp_ choose the voice. Never install audio.cpp in another way.
         The Mirror酱 CDK is a secret. Never ask for it, look for it or repeat it. The user enters it in the settings window.
         """;
 

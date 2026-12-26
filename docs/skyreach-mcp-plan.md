@@ -92,8 +92,7 @@ A new property of `AppSettings` needs an entry in `AppSettingsCatalog`, with its
 Several changes in one call apply together or not at all. What would cut off a reply waits for its end, and is dropped when the user stops the reply.
 Longer work answers `started`, because an MCP call has to end within seconds. `app_status` tells how it goes on.
 
-audio.cpp has no tools of its own. The agent installs it, edits the `audiocpp_*` values in the settings file and calls `reload_audiocpp`, which reads only
-these values. The server never gets administrator rights.
+audio.cpp has no tools of its own. `download_speech_model` gets the version for the graphics card and the voice models, and the `audiocpp_*` settings choose the voice.
 
 ## Tasks in other chats
 

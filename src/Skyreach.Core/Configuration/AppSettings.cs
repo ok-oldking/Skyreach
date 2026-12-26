@@ -146,9 +146,12 @@ public sealed class AppSettings
     /// <summary>Mirror酱 CDK. With one set, updates come from the mirror, which is reachable from China.</summary>
     public string MirrorCdk { get; set; } = "";
 
-    public string AudiocppInstallation { get; set; } = "";
-    public string AudiocppModelPath { get; set; } = "";
-    public int AudiocppGpuIndex { get; set; }
+    /// <summary>A key of <see cref="Voice.AudioCppCatalog.Voices"/>, or "" until one was chosen.</summary>
+    public string AudiocppModel { get; set; } = "";
+    /// <summary>One of the model's own voices. "" is its first one.</summary>
+    public string AudiocppSpeaker { get; set; } = "";
+    /// <summary>The graphics card by name. "" is the best one.</summary>
+    public string AudiocppGpu { get; set; } = "";
     public string AudiocppRefAudioPath { get; set; } = "";
     public string AudiocppPromptText { get; set; } = "";
     public long AudiocppSeed { get; set; } = -1;
@@ -168,7 +171,11 @@ public sealed class AppSettings
         if (ExpandedReplyHeight is < 0 or > 10_000) ExpandedReplyHeight = 0;
         if (CloseAction is not ("ask" or "hide" or "quit")) CloseAction = d.CloseAction;
         MirrorCdk = (MirrorCdk ?? "").Trim();
-        if (AudiocppGpuIndex < 0) AudiocppGpuIndex = 0;
+        if (Voice.AudioCppCatalog.Voice(AudiocppModel ?? "") == null) AudiocppModel = "";
+        AudiocppSpeaker ??= "";
+        AudiocppGpu ??= "";
+        AudiocppRefAudioPath ??= "";
+        AudiocppPromptText ??= "";
         if (AudiocppSeed is < -1 or > int.MaxValue) AudiocppSeed = -1;
         if (SttBackend is not ("codex" or "sherpa")) SttBackend = d.SttBackend;
         SttModel = Voice.SpeechModels.Migrate(SttModel ?? "");
@@ -281,33 +288,6 @@ public sealed class SettingsStore
     }
 
     public string Path => _path;
-
-    /// <summary>
-    /// Take over only the audio.cpp values that the user or an agent wrote into the file. Everything else in it is ignored, and the next save
-    /// writes what Skyreach has. Throws when the file cannot be read.
-    /// </summary>
-    public void ReloadAudioCpp()
-    {
-        AppSettings saved;
-        lock (_gate)
-        {
-            using var stream = File.OpenRead(_path);
-            saved = JsonSerializer.Deserialize<AppSettings>(stream, JsonOptions) ?? throw new JsonException("The file is empty.");
-            // Before a save that already waits writes the old values over them.
-            CopyAudioCpp(saved, Settings);
-        }
-        Update(_ => { });
-    }
-
-    private static void CopyAudioCpp(AppSettings from, AppSettings to)
-    {
-        to.AudiocppInstallation = from.AudiocppInstallation ?? "";
-        to.AudiocppModelPath = from.AudiocppModelPath ?? "";
-        to.AudiocppGpuIndex = from.AudiocppGpuIndex;
-        to.AudiocppRefAudioPath = from.AudiocppRefAudioPath ?? "";
-        to.AudiocppPromptText = from.AudiocppPromptText ?? "";
-        to.AudiocppSeed = from.AudiocppSeed;
-    }
 
     /// <summary>Apply a change and save shortly after, so bursts of edits write once.</summary>
     public void Update(Action<AppSettings> change)

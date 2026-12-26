@@ -2,7 +2,6 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:Skyreach.App.ViewModels"
              xmlns:l="using:Skyreach.App.Infrastructure"
-             xmlns:voice="using:Skyreach.Core.Voice"
              x:Class="Skyreach.App.Views.ReadingOptions"
              x:DataType="vm:SettingsViewModel">
   <StackPanel Spacing="14">
@@ -95,31 +94,57 @@
             <ProgressBar Minimum="0" Maximum="100" Value="{Binding KokoroDownloadPercent}" IsVisible="{Binding IsDownloadingKokoro}" />
           </StackPanel>
         </StackPanel>
-        <Grid ColumnDefinitions="140,*" RowDefinitions="Auto,Auto,Auto,Auto"
-              IsVisible="{Binding UseAudioCpp}">
-          <TextBlock Grid.Row="0" Classes="label" Text="{l:Tr 'audio.cpp folder'}" />
-          <Grid Grid.Row="0" Grid.Column="1" ColumnDefinitions="*,Auto" Margin="0,4">
-            <TextBox Text="{Binding AudioCppFolder}" />
-            <Button x:Name="BrowseAudioCpp" Grid.Column="1" Margin="6,0,0,0" Content="{l:Tr 'Browse…'}" />
+        <StackPanel x:Name="AudioCppOptions" Spacing="10" IsVisible="{Binding UseAudioCpp}">
+          <Grid ColumnDefinitions="140,*">
+            <TextBlock Classes="label" VerticalAlignment="Top" Text="{l:Tr 'Program'}" />
+            <StackPanel Grid.Column="1" Spacing="6">
+              <TextBlock Text="{Binding ProgramText}" TextWrapping="Wrap" />
+              <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding DriverHint}" IsVisible="{Binding DriverHint, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+              <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding ProgramStatus}" />
+              <ProgressBar Minimum="0" Maximum="100" Value="{Binding ProgramDownloadPercent}" IsIndeterminate="{Binding IsUnpackingProgram}" IsVisible="{Binding IsDownloadingProgram}" />
+              <StackPanel Orientation="Horizontal" Spacing="8">
+                <Button x:Name="DownloadProgram" Classes="accent" Command="{Binding DownloadProgramCommand}" IsVisible="{Binding CanDownloadProgram}" Content="{l:Tr 'Download'}" />
+                <Button Command="{Binding CancelProgramDownloadCommand}" IsVisible="{Binding IsDownloadingProgram}" Content="{l:Tr 'Cancel'}" />
+                <Button Command="{Binding DeleteProgramCommand}" IsVisible="{Binding CanDeleteProgram}" Content="{l:Tr 'Delete'}" />
+              </StackPanel>
+            </StackPanel>
           </Grid>
-          <TextBlock Grid.Row="1" Classes="label" Text="{l:Tr 'Voice model'}" />
-          <ComboBox AutomationProperties.Name="{l:Tr 'Voice model'}" Grid.Row="1" Grid.Column="1" Margin="0,4" HorizontalAlignment="Stretch"
-                    ItemsSource="{Binding VoiceModels}" SelectedItem="{Binding VoiceModel}">
-            <ComboBox.ItemTemplate>
-              <DataTemplate x:DataType="voice:AudioCppModel">
-                <TextBlock Text="{Binding Label}" />
-              </DataTemplate>
-            </ComboBox.ItemTemplate>
-          </ComboBox>
-          <TextBlock Grid.Row="2" Classes="label" Text="{l:Tr 'Voice sample'}" />
-          <Grid Grid.Row="2" Grid.Column="1" ColumnDefinitions="*,Auto" Margin="0,4">
-            <TextBox Text="{Binding ReferenceAudio}" PlaceholderText="{l:Tr 'Optional: a few seconds of the voice to copy'}" />
-            <Button x:Name="BrowseReference" Grid.Column="1" Margin="6,0,0,0" Content="{l:Tr 'Browse…'}" />
+          <Grid ColumnDefinitions="140,*" RowDefinitions="Auto,Auto,Auto">
+            <TextBlock Classes="label" Text="{l:Tr 'Voice model'}" />
+            <ComboBox x:Name="AudioCppModelBox" AutomationProperties.Name="{l:Tr 'Voice model'}" Grid.Column="1" Margin="0,4" HorizontalAlignment="Stretch"
+                      ItemsSource="{Binding VoiceModels}" SelectedItem="{Binding VoiceModel}" />
+            <TextBlock Grid.Row="1" Classes="label" Text="{l:Tr 'Download from'}" />
+            <ComboBox AutomationProperties.Name="{l:Tr 'Download from'}" Grid.Row="1" Grid.Column="1" Margin="0,4" HorizontalAlignment="Stretch"
+                      ItemsSource="{Binding SpeechSources}" SelectedItem="{Binding SpeechSource}" />
+            <StackPanel Grid.Row="2" Grid.Column="1" Spacing="6">
+              <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding VoiceModelNote}" />
+              <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding VoiceModelStatus}" />
+              <ProgressBar Minimum="0" Maximum="100" Value="{Binding VoiceDownloadPercent}" IsVisible="{Binding IsDownloadingVoice}" />
+              <StackPanel Orientation="Horizontal" Spacing="8">
+                <Button x:Name="DownloadVoice" Classes="accent" Command="{Binding DownloadVoiceCommand}" IsVisible="{Binding CanDownloadVoice}" Content="{l:Tr 'Download'}" />
+                <Button Command="{Binding CancelVoiceDownloadCommand}" IsVisible="{Binding IsDownloadingVoice}" Content="{l:Tr 'Cancel'}" />
+                <Button Command="{Binding DeleteVoiceCommand}" IsVisible="{Binding CanDeleteVoice}" Content="{l:Tr 'Delete'}" />
+              </StackPanel>
+            </StackPanel>
           </Grid>
-          <TextBlock Grid.Row="3" Classes="label" Text="{l:Tr 'Sample text'}" />
-          <TextBox Grid.Row="3" Grid.Column="1" Margin="0,4" Text="{Binding ReferenceText}"
-                   PlaceholderText="{l:Tr 'What is said in the voice sample'}" />
-        </Grid>
+          <Grid ColumnDefinitions="140,*" IsVisible="{Binding !CopiesSample}">
+            <TextBlock Classes="label" Text="{l:Tr 'Voice'}" />
+            <ComboBox Grid.Column="1" AutomationProperties.Name="{l:Tr 'Voice'}" HorizontalAlignment="Stretch"
+                      ItemsSource="{Binding VoiceSpeakers}" SelectedItem="{Binding VoiceSpeaker}" />
+          </Grid>
+          <Grid ColumnDefinitions="140,*" RowDefinitions="Auto,Auto,Auto" IsVisible="{Binding CopiesSample}">
+            <TextBlock Classes="label" Text="{l:Tr 'Voice sample'}" />
+            <Grid Grid.Column="1" ColumnDefinitions="*,Auto" Margin="0,4">
+              <TextBox Text="{Binding ReferenceAudio}" PlaceholderText="{l:Tr 'Optional: a few seconds of the voice to copy'}" />
+              <Button x:Name="BrowseReference" Grid.Column="1" Margin="6,0,0,0" Content="{l:Tr 'Browse…'}" />
+            </Grid>
+            <TextBlock Grid.Row="1" Grid.Column="1" Classes="caption" TextWrapping="Wrap" IsVisible="{Binding NeedsSample}"
+                       Text="{l:Tr 'Without a voice sample, each sentence can sound like somebody else.'}" />
+            <TextBlock Grid.Row="2" Classes="label" Text="{l:Tr 'Sample text'}" />
+            <TextBox Grid.Row="2" Grid.Column="1" Margin="0,4" Text="{Binding ReferenceText}"
+                     PlaceholderText="{l:Tr 'What is said in the voice sample'}" />
+          </Grid>
+        </StackPanel>
         <Expander x:Name="AudioCppAdvanced" IsVisible="{Binding UseAudioCpp}" Header="{l:Tr 'Advanced'}" HorizontalAlignment="Stretch">
           <Grid ColumnDefinitions="140,*" RowDefinitions="Auto,Auto">
             <TextBlock Grid.Row="0" Classes="label" Text="{l:Tr 'Graphics card'}" />

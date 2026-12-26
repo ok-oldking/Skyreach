@@ -16,11 +16,6 @@ public partial class ReadingOptions : UserControl
     public ReadingOptions()
     {
         InitializeComponent();
-        BrowseAudioCpp.Click += async (_, _) =>
-        {
-            var folders = await TopLevel.GetTopLevel(this)!.StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = T("Choose the audio.cpp folder") });
-            if (folders.Count > 0 && folders[0].TryGetLocalPath() is { } path) Model!.AudioCppFolder = path;
-        };
         BrowseReference.Click += async (_, _) =>
         {
             var files = await TopLevel.GetTopLevel(this)!.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
