@@ -154,6 +154,7 @@ public partial class OverlayWindow : Window
             _vm.RefreshModelOptions();
         };
         Deactivated += (_, _) => ChatUsageRing.Close();
+        ChatUsageRing.Cursor = MousePosition;
         PositionChanged += (_, _) => { FollowPosition(); _geometryTimer.Start(); };
         // A screen was removed, or has another size or scaling.
         Screens.Changed += (_, _) => Dispatcher.UIThread.Post(Place);

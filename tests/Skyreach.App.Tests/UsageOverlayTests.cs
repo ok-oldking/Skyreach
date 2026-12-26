@@ -399,6 +399,77 @@ public partial class CompanionOverlayTests
         }
     });
 
+    [Theory]
+    [InlineData("late")] // The popup touches the ring, and the ring hears last that the mouse has left it.
+    [InlineData("slow")] // The mouse needs longer than the popup lingers.
+    public Task ThePopupOfTheHeaderStaysWhileTheMouseMovesIntoIt(string way) => Run(async (host, vm, _) =>
+    {
+        AddTheme();
+        host.Limits = new(new[] { "codex", "claude", "antigravity" }.ToDictionary(a => a, _ => (Func<CancellationToken, Task<IReadOnlyList<UsageLimit>>>)(_ => Task.FromResult<IReadOnlyList<UsageLimit>>([]))));
+        PixelPoint mouse = default;
+        var window = new OverlayWindow(host, vm) { KeepPosition = true, CursorSource = () => (mouse.X, mouse.Y) };
+        try
+        {
+            window.Show();
+            vm.IsExpanded = true;
+            await Drawn();
+            var header = window.FindControl<UsageRing>("ChatUsageRing")!;
+            var ring = header.GetVisualDescendants().OfType<Border>().First(b => b.Classes.Contains("usage"));
+            void Move(PixelPoint to)
+            {
+                mouse = to;
+                window.MouseMove(window.PointToClient(to));
+                Dispatcher.UIThread.RunJobs();
+            }
+            async Task Wait(int milliseconds)
+            {
+                for (var until = DateTime.UtcNow.AddMilliseconds(milliseconds); DateTime.UtcNow < until; await Task.Delay(15)) Dispatcher.UIThread.RunJobs();
+            }
+
+            Move(ring.PointToScreen(new Point(15, 15)));
+            await Until(() => header.IsOpen);
+            await Drawn();
+            var button = header.Body.GetVisualDescendants().OfType<Button>().First(b => b.IsEffectivelyVisible);
+            var target = button.PointToScreen(new Point(10, 10));
+            var (top, bottom) = (header.Body.PointToScreen(default), header.Body.PointToScreen(new Point(0, header.Body.Bounds.Height)));
+            var (from, below) = (ring.PointToScreen(new Point(15, 15)), top.Y > ring.PointToScreen(default).Y);
+            if (way == "late")
+            {
+                Move(target);
+                ring.RaiseEvent(new PointerEventArgs(InputElement.PointerExitedEvent, ring, new Pointer(Pointer.GetNextFreeId(), PointerType.Mouse, true), window, default, 0, new PointerPointProperties(), KeyModifiers.None));
+            }
+            else
+            {
+                // Beside the ring and away from the popup, then closer in small steps.
+                var edge = below ? top.Y : bottom.Y;
+                for (var i = 12; i > 0; i--)
+                {
+                    Move(new PixelPoint(from.X - 60, edge + (below ? -1 : 1) * (2 + 3 * i)));
+                    await Wait(100);
+                    Assert.True(header.IsOpen);
+                }
+                Move(target);
+            }
+            await Wait(900);
+            Assert.True(header.IsOpen);
+            target = button.PointToScreen(new Point(10, 10));
+            Move(target);
+            window.MouseDown(window.PointToClient(target), MouseButton.Left);
+            window.MouseUp(window.PointToClient(target), MouseButton.Left);
+            Assert.Equal("claude", host.Provider.App);
+            await Wait(900);
+            Assert.True(header.IsOpen);
+
+            // Neither over the ring nor the popup, and not on the way. It lingers, and closes though the mouse goes on.
+            var away = window.PointToScreen(new Point(1, window.Bounds.Height - 1));
+            Move(away);
+            Assert.True(header.IsOpen);
+            await Wait(900);
+            Assert.False(header.IsOpen);
+        }
+        finally { window.Close(); }
+    });
+
     [Fact]
     public Task AnotherAgentTakesOverFromThePopupOfTheHeader() => Run(async (host, vm, _) =>
     {

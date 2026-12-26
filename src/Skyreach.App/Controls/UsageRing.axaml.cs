@@ -41,7 +41,13 @@ public partial class UsageRing : UserControl
     /// <summary>The popup with the buttons is open.</summary>
     public bool IsOpen => Sheet.IsOpen;
     internal Border Body => SheetBody;
-    private readonly DispatcherTimer _opens = new() { Interval = TimeSpan.FromMilliseconds(200) }, _closes = new() { Interval = TimeSpan.FromMilliseconds(400) };
+    /// <summary>Where the mouse is on the screen, also while it is over neither the ring nor the popup.</summary>
+    internal Func<(int X, int Y)?>? Cursor { get; set; }
+    /// <summary>How long the popup stays without the mouse over it or on its way to it.</summary>
+    private static readonly TimeSpan Linger = TimeSpan.FromMilliseconds(400);
+    private readonly DispatcherTimer _opens = new() { Interval = TimeSpan.FromMilliseconds(200) }, _watches = new() { Interval = TimeSpan.FromMilliseconds(50) };
+    private DateTime _heldAt;
+    private double _nearest;
     private bool _byKeyboard;
 
     private IReadOnlyList<UsageAgent> Shown => All ?? (Agent is { } agent ? [agent] : []);
@@ -50,12 +56,12 @@ public partial class UsageRing : UserControl
     {
         InitializeComponent();
         ToolTip.AddToolTipOpeningHandler(Ring, (_, _) => Looking?.Execute(Shown));
-        _opens.Tick += (_, _) => Open();
-        _closes.Tick += (_, _) => Close();
-        Ring.PointerEntered += (_, _) => { _closes.Stop(); if (TakeOver != null && !IsOpen) _opens.Start(); };
-        Ring.PointerExited += (_, _) => Leave();
-        SheetBody.PointerEntered += (_, _) => _closes.Stop();
-        SheetBody.PointerExited += (_, _) => Leave();
+        _opens.Tick += (_, _) => { Open(); Watch(); };
+        _watches.Tick += (_, _) => CheckMouse();
+        Ring.PointerEntered += (_, _) => { if (TakeOver != null && !IsOpen) _opens.Start(); };
+        Ring.PointerExited += (_, _) => { _opens.Stop(); Watch(); };
+        SheetBody.PointerEntered += (_, _) => Watch();
+        SheetBody.PointerExited += (_, _) => Watch();
         Ring.KeyDown += (_, e) =>
         {
             if (TakeOver == null || e.Source != Ring || e.Key is not (Key.Enter or Key.Space or Key.Down)) return;
@@ -85,7 +91,6 @@ public partial class UsageRing : UserControl
     internal void Open()
     {
         _opens.Stop();
-        _closes.Stop();
         if (IsOpen || Agent == null || !Ring.IsEffectivelyVisible) return;
         Looking?.Execute(Shown);
         Sheet.IsOpen = true;
@@ -94,7 +99,7 @@ public partial class UsageRing : UserControl
     public void Close()
     {
         _opens.Stop();
-        _closes.Stop();
+        _watches.Stop();
         if (!IsOpen) return;
         var back = _byKeyboard && SheetBody.IsKeyboardFocusWithin;
         _byKeyboard = false;
@@ -102,11 +107,40 @@ public partial class UsageRing : UserControl
         if (back) Ring.Focus(NavigationMethod.Tab);
     }
 
-    private void Leave()
+    private void Watch()
     {
-        _opens.Stop();
-        if (IsOpen && !_byKeyboard) _closes.Start();
+        if (!IsOpen || _watches.IsEnabled) return;
+        (_heldAt, _nearest) = (DateTime.UtcNow, double.PositiveInfinity);
+        _watches.Start();
     }
+
+    /// <summary>
+    /// Close once the mouse has left both. This looks at where it is instead of counting on the order of the events: the popup is a window of
+    /// its own that can touch the ring, and Windows can tell that the mouse left the ring after it has entered the popup.
+    /// </summary>
+    private void CheckMouse()
+    {
+        if (_byKeyboard || Ring.IsPointerOver || SheetBody.IsPointerOver) (_heldAt, _nearest) = (DateTime.UtcNow, double.PositiveInfinity);
+        else if (IsOnTheWay()) _heldAt = DateTime.UtcNow;
+        else if (DateTime.UtcNow - _heldAt >= Linger) Close();
+    }
+
+    /// <summary>The mouse is in the gap between both, or has come closer to the popup, however slowly.</summary>
+    private bool IsOnTheWay()
+    {
+        if (Cursor?.Invoke() is not { } at || TopLevel.GetTopLevel(SheetBody) == null || TopLevel.GetTopLevel(Ring) == null) return false;
+        var (ring, sheet) = (OnScreen(Ring), OnScreen(SheetBody));
+        if (at.X >= sheet.X && at.X < sheet.Right && at.Y >= Math.Min(ring.Bottom, sheet.Bottom) && at.Y <= Math.Max(ring.Y, sheet.Y)) return true;
+        double x = Math.Max(0, Math.Max(sheet.X - at.X, at.X - sheet.Right)), y = Math.Max(0, Math.Max(sheet.Y - at.Y, at.Y - sheet.Bottom));
+        var distance = Math.Sqrt(x * x + y * y);
+        if (distance >= _nearest) return false;
+        // The first look only tells how far it is.
+        var closer = !double.IsInfinity(_nearest);
+        _nearest = distance;
+        return closer;
+    }
+
+    private static PixelRect OnScreen(Visual visual) => new(visual.PointToScreen(default), visual.PointToScreen(new Point(visual.Bounds.Width, visual.Bounds.Height)));
 
     private void FocusButton() => Dispatcher.UIThread.Post(() =>
         Accounts.GetVisualDescendants().OfType<Button>().FirstOrDefault(b => b.IsEffectivelyVisible)?.Focus(NavigationMethod.Tab), DispatcherPriority.Loaded);
