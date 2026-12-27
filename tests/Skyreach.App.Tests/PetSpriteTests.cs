@@ -5,10 +5,59 @@ using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Skyreach.App.Controls;
+using Skyreach.App.ViewModels;
+using Skyreach.App.Views;
 using Skyreach.Core.Pets;
 
 namespace Skyreach.App.Tests;
+
+public partial class CompanionOverlayTests
+{
+    [Fact]
+    public Task SettingsPreviewCyclesActionsAndRestartsOnSelectionWithoutDrivingOverlay() => OnStage(async s =>
+    {
+        s.Host.Store.Update(settings => settings.CheckUpdates = false);
+        var settings = new SettingsViewModel(s.Host);
+        var window = new SettingsWindow(settings);
+        try
+        {
+            settings.SelectedPet = settings.Pets.First(p => p.Pet.SpriteVersion == 2);
+            s.Vm.IsReplyPending = true;
+            window.Show();
+            window.ShowPage("pet");
+            await Drawn();
+            var preview = Assert.Single(window.GetVisualDescendants().OfType<PetSprite>());
+            var live = Assert.IsType<PetSprite>(s.Pet);
+            Assert.True(preview.IsEffectivelyVisible);
+            Assert.Equal(settings.SelectedPet.Pet.Directory, preview.PetPath);
+            for (int row = 1; row <= 10; row++)
+            {
+                await Until(() => preview.CurrentFrame.Row == row);
+                Assert.Equal(7, live.CurrentFrame.Row);
+            }
+            await Until(() => preview.CurrentFrame.Row == 0);
+            await Until(() => preview.CurrentFrame.Row == 1);
+            var other = settings.Pets.First(p => p.Pet.SpriteVersion == 1);
+            var list = window.GetVisualDescendants().OfType<ListBox>().Single(l => l.ItemsSource == settings.Pets);
+            list.SelectedItem = other;
+            await Until(() => preview.PetPath == other.Pet.Directory);
+            Assert.Equal((0, 0), preview.CurrentFrame);
+            Assert.Equal(7, live.CurrentFrame.Row);
+            await Until(() => preview.CurrentFrame.Column > 0);
+            for (int row = 1; row <= 8; row++) await Until(() => preview.CurrentFrame.Row == row);
+            await Until(() => preview.CurrentFrame.Row != 8);
+            Assert.Equal(0, preview.CurrentFrame.Row);
+        }
+        finally
+        {
+            s.Vm.IsReplyPending = false;
+            window.Close();
+            settings.Detach();
+        }
+    });
+}
 
 /// <summary>Pets that users add can have a sheet in other formats than the bundled ones.</summary>
 [Collection("Avalonia")]

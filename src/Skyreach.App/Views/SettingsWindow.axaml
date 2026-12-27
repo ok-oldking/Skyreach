@@ -739,8 +739,14 @@
         </ScrollViewer>
         <ScrollViewer Classes="page">
           <StackPanel Classes="page">
-            <TextBlock Classes="pageTitle" Text="{l:Tr 'Pet'}" />
-            <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Your pet shows what Skyreach is doing: listening, thinking, reading or stuck.'}" />
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+              <StackPanel Spacing="8" VerticalAlignment="Center">
+                <TextBlock Classes="pageTitle" Text="{l:Tr 'Pet'}" />
+                <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Your pet shows what Skyreach is doing: listening, thinking, reading or stuck.'}" />
+              </StackPanel>
+              <c:PetSprite Grid.Column="1" Width="120" Height="130" PreviewActions="True"
+                           PetPath="{Binding SelectedPet.Pet.Directory}" IsHitTestVisible="False" />
+            </Grid>
             <ListBox Classes="pets" ItemsSource="{Binding Pets}" SelectedItem="{Binding SelectedPet}" Background="Transparent">
               <ListBox.ItemsPanel>
                 <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>

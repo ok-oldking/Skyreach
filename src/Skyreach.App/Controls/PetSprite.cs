@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Skyreach.Core.Diagnostics;
 using Skyreach.Core.Pets;
 
@@ -30,6 +31,15 @@ public sealed class PetSprite : Control
     private (int X, int Y) _lastPointer;
     private DateTime _lastPointerMove = DateTime.MinValue;
     private int? _look;
+    private int _previewRow;
+    // The last two rows are a clockwise sweep of the v2 gaze poses, not timed actions.
+    private static readonly int[][] PreviewDurations =
+    [
+        .. PetAnimations.All.Values.OrderBy(action => action.Row).Select(action => action.Durations),
+        .. Enumerable.Repeat(Enumerable.Repeat(120, 8).ToArray(), 2)
+    ];
+
+    public bool PreviewActions { get; set; }
 
     public PetSprite()
     {
@@ -63,13 +73,23 @@ public sealed class PetSprite : Control
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
-        if (change.Property == PetPathProperty) Load();
+        if (change.Property == PetPathProperty && this.IsAttachedToVisualTree()) Load();
         else if (change.Property == StateProperty && DragAnimation is null) Animate(State);
         else if (change.Property == IdleModeProperty || change.Property == IdleSecondsProperty) _idleStarted = DateTime.UtcNow;
     }
 
     private void Load()
     {
+        _previewRow = 0;
+        _frame = 0;
+        _elapsed = 0;
+        _look = null;
+        if (PreviewActions)
+        {
+            _sheet?.Dispose();
+            _sheet = null;
+            _pet = null;
+        }
         var path = string.IsNullOrWhiteSpace(PetPath) ? PetCatalog.DefaultPetDirectory : PetPath;
         var pet = PetCatalog.Load(path) ?? PetCatalog.Load(PetCatalog.DefaultPetDirectory);
         if (pet is null) { _pet = null; _sheet = null; InvalidateVisual(); return; }
@@ -83,8 +103,7 @@ public sealed class PetSprite : Control
         {
             Log.Warning($"Could not load pet {pet.SpritesheetPath}: {error.Message}");
         }
-        _frame = 0;
-        _elapsed = 0;
+        _lastTick = DateTime.UtcNow;
         InvalidateVisual();
     }
 
@@ -104,10 +123,27 @@ public sealed class PetSprite : Control
 
     private void Tick()
     {
-        if (_pet is null || !IsEffectivelyVisible) return;
         var now = DateTime.UtcNow;
-        _elapsed += (now - _lastTick).TotalMilliseconds;
+        var delta = (now - _lastTick).TotalMilliseconds;
         _lastTick = now;
+        if (_pet is null || !IsEffectivelyVisible) return;
+        if (PreviewActions)
+        {
+            // After sleep or a blocked UI thread, resume instead of skipping whole actions.
+            _elapsed += Math.Clamp(delta, 0, 250);
+            while (_elapsed >= PreviewDurations[_previewRow][_frame])
+            {
+                _elapsed -= PreviewDurations[_previewRow][_frame];
+                if (++_frame == PreviewDurations[_previewRow].Length)
+                {
+                    _frame = 0;
+                    _previewRow = (_previewRow + 1) % _pet.Rows;
+                }
+            }
+            InvalidateVisual();
+            return;
+        }
+        _elapsed += delta;
         var durations = PetAnimations.All[_animation].Durations;
         _elapsed %= durations.Sum();
         while (_elapsed >= durations[_frame])
@@ -139,10 +175,13 @@ public sealed class PetSprite : Control
         _look = (int)(angle / 22.5 + 0.5) % 16;
     }
 
+    internal (int Row, int Column) CurrentFrame => PreviewActions ? (_previewRow, _frame)
+        : _look is { } look ? (9 + look / 8, look % 8) : (PetAnimations.All[_animation].Row, _frame);
+
     public override void Render(DrawingContext context)
     {
         if (_pet is null || _sheet is null) return;
-        var (row, column) = _look is { } look ? (9 + look / 8, look % 8) : (PetAnimations.All[_animation].Row, _frame);
+        var (row, column) = CurrentFrame;
         var source = new Rect(column * PetInfo.FrameWidth, row * PetInfo.FrameHeight, PetInfo.FrameWidth, PetInfo.FrameHeight);
         // Keep the frame's aspect ratio inside our bounds, anchored at the bottom.
         var scale = Math.Min(Bounds.Width / PetInfo.FrameWidth, Bounds.Height / PetInfo.FrameHeight);
