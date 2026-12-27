@@ -5,6 +5,7 @@ using Avalonia.Controls.Primitives.PopupPositioning;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
+using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Skyreach.App.Services;
@@ -456,6 +457,7 @@ public partial class OverlayWindow : Window
         if (expanded || !content) _vm.OverSmallView = false;
         if (!expanded) Controls.UsageRing.Current?.Close();
         if (expanded == _vm.IsExpanded && content == _vm.IsContentVisible) return;
+        using var hold = HoldPet();
         // With only the pet showing, narrow the window to it so the empty space beside it
         // does not take the clicks meant for what is underneath.
         if (!content && _vm.IsContentVisible)
@@ -484,6 +486,42 @@ public partial class OverlayWindow : Window
         }
         if (expanded) Dispatcher.UIThread.Post(() => ReplyScroller.ScrollToEnd(), DispatcherPriority.Background);
         else FollowVoice();
+    }
+
+    /// <summary>
+    /// Keeps the pet in view while the window around it changes, until the result is disposed. A window changes its place at once and its picture
+    /// a moment later, or the other way round, and in between the pet would flash above or below its place. So a still picture of it stands there
+    /// meanwhile, and the window is empty while it moves.
+    /// </summary>
+    private IDisposable? HoldPet()
+    {
+        if (KeepPosition || !_placed || _closed || !IsVisible || WindowState == WindowState.Minimized || Pet.Bounds.Width <= 0) return null;
+        var size = InPixels(Pet.Bounds.Width, Pet.Bounds.Height);
+        using var picture = new RenderTargetBitmap(size, new Vector(96, 96) * DesktopScaling);
+        picture.Render(Pet);
+        var pixels = new byte[size.Width * size.Height * 4];
+        var pinned = System.Runtime.InteropServices.GCHandle.Alloc(pixels, System.Runtime.InteropServices.GCHandleType.Pinned);
+        try { picture.CopyPixels(new PixelRect(size), pinned.AddrOfPinnedObject(), pixels.Length, size.Width * 4); }
+        finally { pinned.Free(); }
+        var at = Pet.PointToScreen(default);
+        if (_host.Platform.Desktop.HoldPicture(Handle, at.X, at.Y, size.Width, size.Height, pixels) is not { } held) return null;
+        Root.Opacity = 0;
+        _host.Platform.Desktop.DrawNow(Handle);
+        _host.Platform.Desktop.WaitForScreen();
+        return new PetHold(this, held);
+    }
+
+    private sealed class PetHold(OverlayWindow window, IDisposable held) : IDisposable
+    {
+        public void Dispose()
+        {
+            using (held)
+            {
+                window.Root.Opacity = 1;
+                window._host.Platform.Desktop.DrawNow(window.Handle);
+                window._host.Platform.Desktop.WaitForScreen();
+            }
+        }
     }
 
     /// <summary>Not wider than the room beside the pet, which would push the pet away. The chosen width stays for another place.</summary>

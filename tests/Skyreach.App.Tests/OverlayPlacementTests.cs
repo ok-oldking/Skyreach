@@ -27,6 +27,8 @@ public partial class CompanionOverlayTests
         public bool Covered, Minimized;
         public nint Desktop = 77;
         public Action? Drawing;
+        /// <summary>Gets the place and the pixels of a still picture, and returns what ends it.</summary>
+        public Func<PixelRect, byte[], IDisposable?>? Holding;
         public readonly List<string> Opened = [];
 
         protected override object? Invoke(MethodInfo? method, object?[]? args)
@@ -35,6 +37,8 @@ public partial class CompanionOverlayTests
             {
                 case nameof(IDesktopIntegration.BringToFront): Raised++; return null;
                 case nameof(IDesktopIntegration.DrawNow): Drawing?.Invoke(); return null;
+                case nameof(IDesktopIntegration.HoldPicture): return Holding?.Invoke(new((int)args![1]!, (int)args[2]!, (int)args[3]!, (int)args[4]!), (byte[])args[5]!);
+                case nameof(IDesktopIntegration.WaitForScreen): return null;
                 case nameof(IDesktopIntegration.OpenUrl): Opened.Add((string)args![0]!); return null;
                 case nameof(IDesktopIntegration.RevealFile): Opened.Add("in folder: " + args![0]); return null;
                 case nameof(IDesktopIntegration.IsCovered): return Covered;
@@ -344,6 +348,55 @@ public partial class CompanionOverlayTests
         Assert.Equal(["picture", "place"], order.Take(2));
         Assert.Single(order, "place");
     });
+
+    private sealed class Ending(Action end) : IDisposable { public void Dispose() => end(); }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public Task APictureOfThePetStandsAtItsPlaceWhileTheViewsComeAndGo(bool right, bool top) => OnStage(async s =>
+    {
+        var home = s.PetAt;
+        var root = s.Window.FindControl<Grid>("Root")!;
+        var steps = new List<string>();
+        s.Desktop.Holding = (rect, pixels) =>
+        {
+            Assert.Equal(new PixelRect(home, new PixelSize(92, 100)), rect);
+            Assert.Contains(pixels, b => b != 0);
+            steps.Add("held");
+            return new Ending(() => steps.Add("released"));
+        };
+        s.Desktop.Drawing = () => steps.Add(root.Opacity == 0 ? "empty" : "view");
+        async Task Changes(Func<Task> go)
+        {
+            steps.Clear();
+            await go();
+            // The full view can close by way of the small one.
+            Assert.NotEmpty(steps);
+            Assert.All(steps.Chunk(4), step => Assert.Equal(["held", "empty", "view", "released"], step));
+            Assert.Equal(1, root.Opacity);
+            Assert.Equal(home, s.PetAt);
+        }
+        for (var i = 0; i < 4; i++)
+        {
+            await Changes(() => s.Point((home.X + 40, home.Y + 50)));
+            Assert.True(s.Vm.IsSmallView);
+            // The mouse moves on the pet, and nothing changes.
+            steps.Clear();
+            await s.Point((home.X + 45, home.Y + 55));
+            Assert.Empty(steps);
+            if (i % 2 == 1)
+            {
+                var beside = s.Panel.PointToScreen(new Point(right ? 0 : s.Panel.Bounds.Width, 40));
+                await Changes(() => s.Point((beside.X + (right ? -8 : 8), beside.Y)));
+                Assert.True(s.Vm.IsExpanded);
+            }
+            await Changes(s.Leave);
+            Assert.Equal(92, s.Window.Bounds.Width);
+        }
+    }, right, top: top);
 
     [Fact]
     public Task TheEndOfALongAnswerStaysInViewWithLessRoom() => OnStage(async s =>

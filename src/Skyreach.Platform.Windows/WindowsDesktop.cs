@@ -63,6 +63,42 @@ public sealed partial class WindowsDesktop : IDesktopIntegration
         if (window != 0) Native.RedrawWindow(window, 0, 0, Native.RDW_INVALIDATE | Native.RDW_UPDATENOW);
     }
 
+    // Once can end with a frame that was already on its way.
+    public void WaitForScreen() { for (var i = 0; i < 2; i++) if (Native.DwmFlush() != 0) return; }
+
+    public IDisposable? HoldPicture(nint above, int x, int y, int width, int height, byte[] pixels)
+    {
+        if (above == 0 || !Native.IsWindowVisible(above)) return null;
+        var window = Native.CreateWindowEx(Native.WS_EX_TOPMOST | Native.WS_EX_TRANSPARENT | Native.WS_EX_TOOLWINDOW | Native.WS_EX_LAYERED | Native.WS_EX_NOACTIVATE,
+            "Static", null, Native.WS_POPUP, x, y, width, height, 0, 0, 0, 0);
+        if (window == 0) return null;
+        var screen = Native.GetDC(0);
+        var memory = Native.CreateCompatibleDC(screen);
+        var info = new Native.BITMAPINFOHEADER { biSize = Marshal.SizeOf<Native.BITMAPINFOHEADER>(), biWidth = width, biHeight = -height, biPlanes = 1, biBitCount = 32 };
+        var bitmap = Native.CreateDIBSection(screen, info, 0, out var bits, 0, 0);
+        var shown = false;
+        if (bitmap != 0)
+        {
+            Marshal.Copy(pixels, 0, bits, width * height * 4);
+            var before = Native.SelectObject(memory, bitmap);
+            var blend = new Native.BLENDFUNCTION { SourceConstantAlpha = 255, AlphaFormat = 1 };
+            shown = Native.UpdateLayeredWindow(window, screen, new() { X = x, Y = y }, new() { X = width, Y = height }, memory, default, 0, blend, 2);
+            Native.SelectObject(memory, before);
+            Native.DeleteObject(bitmap);
+        }
+        Native.DeleteDC(memory);
+        Native.ReleaseDC(0, screen);
+        if (!shown) { Native.DestroyWindow(window); return null; }
+        Native.ShowWindow(window, 8); // SW_SHOWNA
+        WaitForScreen();
+        return new HeldPicture(window);
+    }
+
+    private sealed class HeldPicture(nint window) : IDisposable
+    {
+        public void Dispose() => Native.DestroyWindow(window);
+    }
+
     // Captures can overlap. The window shows up again after the last one.
     private static readonly Dictionary<nint, int> Excluded = [];
 

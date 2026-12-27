@@ -20,6 +20,13 @@ public interface IDesktopIntegration
     bool IsMinimized(nint window);
     /// <summary>Draws a window now and returns when that is done. Otherwise its picture changes a moment later than its place.</summary>
     void DrawNow(nint window);
+    /// <summary>
+    /// Shows a still picture (BGRA, premultiplied) above a window until it is disposed. Clicks go through it. Returns once it is on the screen, or
+    /// null when that window is not there.
+    /// </summary>
+    IDisposable? HoldPicture(nint above, int x, int y, int width, int height, byte[] pixels);
+    /// <summary>Returns once what was drawn and moved before is on the screen.</summary>
+    void WaitForScreen();
 
     /// <summary>Whether this process can read keys of elevated apps (games run as admin).</summary>
     bool IsElevated { get; }
