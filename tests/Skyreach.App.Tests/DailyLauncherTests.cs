@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 
 namespace Skyreach.App.Tests;
 
@@ -37,12 +39,9 @@ public sealed class DailyLauncherTests : IDisposable
         _folder.Delete(true);
     }
 
-    private static (int Code, string Output) Start(string program, params string[] arguments) =>
-        StartIn("", program, arguments);
-
-    private static (int Code, string Output) StartIn(string folder, string program, params string[] arguments)
+    private static (int Code, string Output) Start(string program, params string[] arguments)
     {
-        var info = new ProcessStartInfo(program) { WorkingDirectory = folder, CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
+        var info = new ProcessStartInfo(program) { CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
         foreach (var argument in arguments) info.ArgumentList.Add(argument);
         using var process = Process.Start(info)!;
         var error = process.StandardError.ReadToEndAsync();
@@ -87,12 +86,30 @@ public sealed class DailyLauncherTests : IDisposable
     private (int Code, string Output) Launch() => Start("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
         Path.Combine(Repo, "tools", "launch-daily.ps1"), "-Root", _root, "-NoStart");
 
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern SafeFileHandle CreateFile(string path, uint access, FileShare share, IntPtr security,
+        FileMode disposition, uint flags, IntPtr template);
+
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void DirectoryLockPreservesInstalledCopyAndNextLaunchRecovers(bool lockOutput)
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    public void RefreshRecoversWithDirectoryStillOpen(bool lockApp, bool lockOutput)
     {
         Install("old");
+        var app = Path.GetDirectoryName(Exe)!;
+        Directory.CreateDirectory(Path.Combine(app, "pets"));
+        File.WriteAllText(Path.Combine(app, "pets", "old"), "old");
+        // FILE_FLAG_BACKUP_SEMANTICS opens the directory itself. Omit FILE_SHARE_DELETE
+        // through the first update, any rollback, and the next shortcut launch.
+        using var handle = lockApp ? CreateFile(app, 0x80000000, FileShare.ReadWrite, IntPtr.Zero,
+            FileMode.Open, 0x02000000, IntPtr.Zero) : null;
+        if (lockApp)
+        {
+            Assert.False(handle!.IsInvalid);
+            var error = Assert.Throws<IOException>(() => Directory.Move(app, Path.Combine(_root, "probe")));
+            Assert.Equal(32, error.HResult & 0xffff);
+        }
         var source = new DirectoryInfo(AppContext.BaseDirectory);
         while (!File.Exists(Path.Combine(source!.FullName, "tools", "refresh-daily.ps1"))) source = source.Parent;
         File.Copy(Path.Combine(source.FullName, "tools", "refresh-daily.ps1"), Path.Combine(Repo, "tools", "refresh-daily.ps1"), true);
@@ -105,27 +122,36 @@ public sealed class DailyLauncherTests : IDisposable
                 foreach ($name in 'Skyreach.exe','Skyreach.dll','Skyreach.runtimeconfig.json') {
                     [IO.File]::WriteAllText("$out\$name", 'new')
                 }
-                if (Test-Path "$Root\hold") { $script:held = [IO.File]::OpenRead("$out\Skyreach.dll") }
+                [void][IO.Directory]::CreateDirectory("$out\pets")
+                [IO.File]::WriteAllText("$out\pets\new", 'new')
+                if (Test-Path "$Root\hold") { $script:held = [IO.File]::OpenRead("$out\Skyreach.exe") }
                 $global:LASTEXITCODE = 0
             }
             """);
         var hold = Path.Combine(_root, "hold");
-        if (lockOutput) File.WriteAllText(hold, "");
-        // The launcher itself can stand in for a surviving child with app as its working directory.
-        var (code, output) = StartIn(lockOutput ? _root : Path.GetDirectoryName(Exe)!, "powershell.exe",
-            "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", Path.Combine(Repo, "tools", "launch-daily.ps1"), "-Root", _root, "-NoStart");
-        Assert.True(code == 0, output);
-        Assert.Contains("Could not move", output);
-        Assert.Contains(lockOutput ? "earlier copy was put back" : "powershell (PID", output);
-        Assert.Contains("Starting the installed copy", output);
-        Assert.Equal("old", File.ReadAllText(Exe));
-        Assert.Empty(Directory.GetDirectories(_root, "retired-*"));
-
-        File.Delete(hold);
+        if (lockOutput)
+        {
+            File.WriteAllText(hold, "");
+            var (code, output) = Launch();
+            Assert.True(code == 0, output);
+            Assert.Contains("Could not move", output);
+            Assert.Contains("earlier copy was put back", output);
+            Assert.Contains("Starting the installed copy", output);
+            Assert.Equal("old", File.ReadAllText(Exe));
+            Assert.True(File.Exists(Path.Combine(app, "pets", "old")));
+            Assert.False(File.Exists(Path.Combine(app, "Skyreach.dll")));
+            Assert.Empty(Directory.GetDirectories(_root, "retired-*"));
+            File.Delete(hold);
+        }
         var recovered = Launch();
         Assert.True(recovered.Code == 0, recovered.Output);
+        if (lockApp) Assert.True(recovered.Output.Contains("Keeping the open directory"), recovered.Output);
         Assert.Equal("new", File.ReadAllText(Exe));
+        Assert.True(File.Exists(Path.Combine(app, "pets", "new")));
+        Assert.False(File.Exists(Path.Combine(app, "pets", "old")));
         Assert.Equal("old", File.ReadAllText(Path.Combine(_root, "previous", "Skyreach.exe")));
+        Assert.True(File.Exists(Path.Combine(_root, "previous", "pets", "old")));
+        Assert.Contains("up to date", Launch().Output);
     }
 
     [Fact]

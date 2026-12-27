@@ -95,7 +95,56 @@ public static class DailyDirectory {
     } catch { Write-Warning "Could not list processes using $path. $($_.Exception.Message)" }
 }
 
-function Move-DailyDirectory([string]$from, [string]$to) {
+# A surviving program can keep app itself open indefinitely. On that sharing violation
+# only, rotate its contents on the same volume. Never overwrite or merge entries.
+function Install-InLockedDirectory([string]$app, [string]$output, [string]$retired) {
+    Assert-OwnCopy $app
+    if (Test-InUse $app) { throw "Daily files in use. Nothing was replaced." }
+    Write-Host "Keeping the open directory $app in place and replacing its contents."
+    $old = [IO.DirectoryInfo]::new($app).GetFileSystemInfos()
+    $new = [IO.DirectoryInfo]::new($output).GetFileSystemInfos()
+    foreach ($entry in ($old + $new)) { Assert-NotLink $entry.FullName }
+
+    # Take the launcher target away first and publish it last. Reverse order also
+    # restores the old executable last, so fallback cannot run a partial copy.
+    $moves = @(
+        $old | Where-Object Name -eq 'Skyreach.exe'
+        $old | Where-Object Name -ne 'Skyreach.exe'
+        $new | Where-Object Name -ne 'Skyreach.exe'
+        $new | Where-Object Name -eq 'Skyreach.exe'
+    )
+    $undo = [Collections.Generic.Stack[object]]::new()
+    $installed = $false
+    [void][IO.Directory]::CreateDirectory($retired)
+    try {
+        foreach ($entry in $moves) {
+            $sourcePath = $entry.FullName
+            $destination = if ($undo.Count -lt $old.Length) { $retired } else { $app }
+            $target = [IO.Path]::Combine($destination, $entry.Name)
+            # MoveTo updates the FileSystemInfo so the same object can move back.
+            $undo.Push(@($entry, $sourcePath))
+            $entry.MoveTo($target)
+        }
+        $installed = $true
+    } catch {
+        throw "Could not move $sourcePath to $target. $($_.Exception.GetBaseException().Message)"
+    } finally {
+        if (-not $installed) {
+            try {
+                while ($undo.Count) {
+                    $entry, $original = $undo.Pop()
+                    if ($entry.FullName -ne $original) { $entry.MoveTo($original) }
+                }
+                [IO.Directory]::Delete($retired)
+                Write-Warning 'The replacement failed. The earlier copy was put back.'
+            } catch {
+                throw "Could not finish rollback. Check $app and $retired before starting Skyreach. $($_.Exception.Message)"
+            }
+        }
+    }
+}
+
+function Move-DailyDirectory([string]$from, [string]$to, [string]$replacement) {
     for ($attempt = 0; ; $attempt++) {
         try { [IO.Directory]::Move($from, $to); return }
         catch {
@@ -105,6 +154,10 @@ function Move-DailyDirectory([string]$from, [string]$to) {
             if ($code -in 5, 32, 33) {
                 if ($attempt -lt 8) { Start-Sleep -Milliseconds 250; continue }
                 Show-DirectoryUsers $from
+                if ($code -eq 32 -and $replacement) {
+                    Install-InLockedDirectory $from $replacement $to
+                    return $true
+                }
             }
             throw "Could not move $from to $to (error $code). $($errorDetail.Message)"
         }
@@ -199,8 +252,9 @@ try {
     if (Test-InUse $previous) { throw "The previous copy is in use. Nothing was replaced." }
     if (Test-InUse $app) { throw "Daily files in use. Check permissions or exit Skyreach and retry. Nothing was replaced." }
 
-    if (Test-Path -LiteralPath $app) { Move-DailyDirectory $app $retired }
-    Move-DailyDirectory $output $app
+    $installedInPlace = $false
+    if (Test-Path -LiteralPath $app) { $installedInPlace = Move-DailyDirectory $app $retired -replacement $output }
+    if (-not $installedInPlace) { Move-DailyDirectory $output $app }
     if ($dirty) { Write-Host "The daily Skyreach is now $sha (with uncommitted changes)" -ForegroundColor Green }
     else { Write-Host "The daily Skyreach is now $sha" -ForegroundColor Green }
 

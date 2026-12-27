@@ -33,9 +33,11 @@ includes uncommitted changes and new files. If the refresh fails, for example be
 starts the installed copy. If Skyreach is already running, it changes nothing.
 
 The shortcut starts Skyreach with the daily root as its working directory. This keeps programs that inherit it
-from holding the replaceable `app` folder open. If a folder move still fails after two seconds of retries, check
-the reported paths and process IDs. Windows can list programs with the folder open even when they allow renames.
-Save your work and close any relevant windows normally, then exit Skyreach from the tray and retry the shortcut.
+from holding the replaceable `app` folder open. If Windows reports a sharing violation on that folder after two
+seconds of retries, the updater lists open handles and keeps the folder in place. This also works on the first
+update from an older build. It moves the old contents aside, installs the new executable last, and reverses the
+moves on failure. A running Skyreach still blocks replacement. If an individual file is locked, check the reported
+path and close the program using it normally before retrying. A listed process may only have the folder open.
 
 `BUILD.txt` names the commit and the Git tree, a hash of the paths and contents of all tracked and untracked files. A new
 commit, or an edited, added, renamed or deleted file, causes a build. So does a change to documentation. Ignored files and
