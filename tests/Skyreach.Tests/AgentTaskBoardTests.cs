@@ -313,6 +313,69 @@ public sealed partial class AgentTasksTests
         Assert.Empty(last.Snapshot());
     }
 
+    [Theory]
+    [InlineData("SKYREACH: waiting | Platform review pending.", true, true)]
+    [InlineData("SKYREACH: done | Published.", true, true)]
+    [InlineData("SKYREACH: attention | Login still required.", true, false)]
+    [InlineData("No confirmation.", true, false)]
+    [InlineData("SKYREACH: done | Other work finished.", false, false)]
+    public async Task OnlySuccessfulLinkedWorkResolvesTheUserAction(string answer, bool link, bool resolved)
+    {
+        var codex = new Codex(_wow) { Answer = answer };
+        Directory.CreateDirectory(_state);
+        var now = DateTime.UtcNow;
+        var prior = new AgentTasks.Interrupted("abc12345", AgentTasks.Codex, ChatId, now.AddMinutes(-2), now.AddMinutes(-1),
+            "completed", "", Asked, "", _wow, "Submit", "Blocked", null, Attention: "Please log in.");
+        File.WriteAllText(Path.Combine(_state, "interrupted-tasks.json"), System.Text.Json.JsonSerializer.Serialize(new[] { prior }));
+        await using (var tasks = Tasks(codex))
+        {
+            tasks.Start();
+            var steer = await Call(tasks, "steer_task", new { id = prior.Id, message = "Resume" });
+            Assert.Contains("continues " + prior.Id, steer.Text);
+            var sent = await Call(tasks, "send_task", new { chat = ChatId, message = "Resume", when = "now", summary = Asked, continues = link ? prior.Id : "" });
+            Assert.False(sent.Error, sent.Text);
+            Assert.Contains(tasks.Snapshot(), t => t.Id == prior.Id && t.Attention == prior.Attention);
+            codex.Status = "completed";
+            tasks.Reported((await ReportAsync(tasks)).Id);
+            Assert.Equal(!resolved, tasks.Snapshot().Any(t => t.Id == prior.Id));
+            if (resolved) Assert.Equal([prior.Id], tasks.Snapshot().Single().Continues);
+        }
+        await using var again = Tasks(codex);
+        again.Start();
+        Assert.Equal(!resolved, again.Snapshot().Any(t => t.Id == prior.Id));
+        if (answer.Contains("waiting")) Assert.True(again.Snapshot().Single().Waiting);
+    }
+
+    [Fact]
+    public async Task RestoringAnExplicitLinkPreservesReviewAndOtherOpenActions()
+    {
+        Directory.CreateDirectory(_state);
+        var now = DateTime.UtcNow;
+        var prior = new AgentTasks.Interrupted("abc12345", AgentTasks.Codex, ChatId, now.AddMinutes(-4), now.AddMinutes(-3),
+            "completed", "", Asked, "", _wow, "Submit", "Blocked", null, Attention: "Please log in.");
+        var review = prior with { Id = "abc12346", Created = now.AddMinutes(-2), EndedAt = now.AddMinutes(-1),
+            Message = "Resume", Written = "Submission confirmed", Attention = "Pending review", Waiting = true };
+        var other = prior with { Id = "abc12347" };
+        File.WriteAllText(Path.Combine(_state, "interrupted-tasks.json"), System.Text.Json.JsonSerializer.Serialize(new[] { prior, review, other }));
+        File.WriteAllText(Path.Combine(_state, "task-links.json"), System.Text.Json.JsonSerializer.Serialize(new[] {
+            new { Chat = NewId, Task = review.Id, Continues = other.Id },
+            new { Chat = ChatId, Task = review.Id, Continues = prior.Id }
+        }));
+        for (var start = 0; start < 2; start++)
+        {
+            await using var tasks = Tasks(new Codex(_wow));
+            tasks.Start();
+            var shown = tasks.Snapshot();
+            Assert.Equal(2, shown.Count);
+            Assert.Contains(shown, t => t.Id == other.Id && !t.Waiting);
+            Assert.Contains(shown, t => t.Id == review.Id && t.Waiting && t.Continues.SequenceEqual([prior.Id]));
+            Assert.Equal("Blocked", tasks.Read(review.Id)!.Earlier.Single().Text);
+            Assert.Null(tasks.NextReport());
+            tasks.Reported(review.Id);
+            Assert.True((await Call(tasks, "send_task", new { chat = ChatId, message = "Again", when = "now", summary = Asked, continues = review.Id })).Error);
+        }
+    }
+
     [Fact]
     public async Task ANextStepStillFollowsATaskThatLeftSomethingOpen()
     {

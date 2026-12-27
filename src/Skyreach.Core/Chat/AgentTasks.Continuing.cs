@@ -7,6 +7,31 @@ namespace Skyreach.Core.Chat;
 /// <summary>Going on with work that was interrupted, also after a restart and in a new chat, without sending anything twice.</summary>
 public sealed partial class AgentTasks
 {
+    // Explicit, local repairs for turns sent before send_task accepted completed actions.
+    // Never infer a relationship from chat identity, timing or similar wording alone.
+    private sealed record TaskLink(string Chat, string Task, string Continues);
+
+    private void RestoreLink(TaskLink link)
+    {
+        if (link is not { Chat.Length: > 0 } ||
+            _tasks.FirstOrDefault(t => t.Id == link.Continues && t.Chat == link.Chat) is not { CanResumeAction: true, Delivery: Delivery.Active } prior ||
+            _tasks.FirstOrDefault(t => t.Id == link.Task && t.Chat == link.Chat) is not { Earlier: null, ResumesAction: null, Scheduled: null, Past: true, IsOpen: true, Waiting: true } next ||
+            next.App != prior.App || prior.EndedAt > next.Created || next == prior) return;
+        next.ResumesAction = prior;
+        ResolveAction(next);
+    }
+
+    private static void ResolveAction(AgentTask task)
+    {
+        // An ordinary completed turn can still be blocked. Require a clear done or waiting footer.
+        if (task.ResumesAction is not { CanResumeAction: true } prior ||
+            task is not { Ended: "completed", Delivery: Delivery.Active } || task.Chat != prior.Chat || task.App != prior.App ||
+            !task.Waiting && task.Say == null) return;
+        prior.Attention = null;
+        prior.ResolvedBy = task.Id;
+        (task.Earlier, task.ResumesAction) = (prior, null);
+    }
+
     /// <summary>Tells the same message again after a restart, without keeping its words.</summary>
     private static string HashOf(string message) => message.Length == 0 ? "" : Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(message)))[..16];
     private static bool Asks(AgentTask task, string message) => task.Message.Length > 0 ? task.Message == message : task.Hash.Length > 0 && task.Hash == HashOf(message);
