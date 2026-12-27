@@ -35,6 +35,28 @@
 3. [Animate、Tick 和 Render](../src/Skyreach.App/Controls/PetSprite.cs#L91-L155) 遇到未知动作退回 idle。换动作从第 0 帧重新计时，同名动作延续，无排队或过渡插帧。控件可见时约每 33 毫秒按实际经过时间推进，按各帧时长循环，末帧后回首帧。进入 idle 或更改空闲设置会重计静止等待时间。`always` 循环，`never` 固定首帧，`timed` 到设定秒数后固定首帧（设置范围 1–3600 秒）。
 4. [鼠标位置来源](../src/Skyreach.App/Views/OverlayWindow.axaml.cs#L121)和 [UpdateLook](../src/Skyreach.App/Controls/PetSprite.cs#L125-L146) 决定最终显示。仅 v2 idle、有可用指针和窗口、最近检测到移动不足 5 秒，且距控件中心 **大于 0、小于所在屏幕高度的一半** 时，方向帧覆盖 idle（取不到高度按 1080 像素）。先处理静止设置再选方向，所以 `never` 也能看鼠标。移远、停满 5 秒或回中心后显示底层当前 idle 帧，未暂停的循环仍在推进。
 
+## 设计评估：说话、思考和聆听
+
+**现在就能做**：把第 7 行 `running` 画成思考，第 6 行 `waiting` 画成侧耳，第 8 行 `review` 画成看稿轻动嘴。现有触发和循环都能用，代价是同一行的几种情境共用画面。[发送时](../src/Skyreach.App/ViewModels/OverlayViewModel.cs#L1066-L1072)就会置位 `IsReplyPending`，[回复结束时](../src/Skyreach.App/ViewModels/OverlayViewModel.cs#L1238-L1246)清除，所以“思考”只表示忙碌，不能判断模型正在推理。[Codex 获取音频时](../src/Skyreach.App/ViewModels/OverlayViewModel.Features.cs#L64-L73)也可能提前置位 `IsReading`，[用户讲话时](../src/Skyreach.App/ViewModels/OverlayViewModel.FreeMic.cs#L68-L76)播放还会暂停。只用它驱动嘴型会在无声时张嘴。
+
+**提案，尚未实现**：首版只新增 `speaking`，优先保留原图和旧宠物的行为。以下三种布局都需要改代码。
+
+| 方案 | 收益与兼容性 |
+|---|---|
+| 借用基础图格 | 省文件，但没有可跨读者自由分配的格。第 3、4 行只缺悬浮窗触发，挪用会让参考读者在问候或跳跃时播错动作。可日后按原意触发。跳过的 15 格中，v2 有一格留给 neutral，其余须透明，v1 全须透明。实测 `rem--l1` 部分尾格已有像素，不能靠非空判断扩展。v2 第 9、10 行全部用于注视。 |
+| 主图末尾追加一行 | 仍只装一张图。v1 加第 9 行变 1536×2080，升级 v2 时与注视冲突。v2 加第 11 行变 1536×2496。当前加载器不查图高，播放器仍跳过新增行。两者都违反参考规格的固定尺寸，不能指望严格读者接受。改成版本 3 也会被现有加载器拒绝。 |
+| **独立可选图集（推荐）** | 保持 v1/v2 主图和 `pet.json` 原样，同目录另放 `skyreach-actions-v1.webp`（文件名版本仅指扩展）。旧 Skyreach 只读清单指定的主图。向参考读者分发时只交标准素材，避免依赖其是否忽略额外文件。 |
+
+**建议的最小动作集**，按开发顺序排列。独立图为透明静态 WebP，1536×208，沿用 192×208 支点和网格。第 0 行 0–5 列画闭口、小开、张口、小开、闭口、微开，每帧 120 毫秒，6–7 列透明。
+
+| 顺序 | 触发、循环和退出 | 旧宠物或扩展不可用 |
+|---|---|---|
+| 1 说话 | [Voice.Started](../src/Skyreach.App/ViewModels/OverlayViewModel.cs#L530-L547) 后且未暂停时循环 `speaking`。暂停即收口，恢复后重播。当前播放[完成、失败](../src/Skyreach.App/ViewModels/OverlayViewModel.cs#L1266-L1282)或[停止](../src/Skyreach.App/ViewModels/OverlayViewModel.cs#L1371-L1379)即退出，忽略上一条的迟到完成事件。只做说话示意，逐音节同步还需音频信号。 | `review` |
+| 2 思考 | `IsReplyPending` 期间循环 `running`，结束、取消或失败后重算。听写 `Finishing` 也沿用此行。暂不增设 `thinking`。 | `running` |
+| 3 聆听 | 自由麦听到讲话或听写 `Starting/Listening` 时循环 `waiting`，条件消失即重算。暂不增设 `listening`。 | `waiting` |
+
+**实现边界**：保持拖动 > 错误 > 聆听 > 朗读（播放中用说话，准备或暂停用 review）> 处理 > 空闲及注视。抢占结束后按最新条件重选。需在视图模型追踪播放起止和暂停变化，触发重算，即使 `IsReading` 未变也要更新。加载器需识别可选文件，播放器需校验解码、尺寸和有效帧，按动作选择图源与时长。缺图、损坏或空帧都只回退该动作。当前直接传 `speaking` 会被 `Animate` 退回 idle，单放扩展图不会生效。
+
 ## 单图制作流程
 
 **分工**：Skyreach 负责发现目录、读取、裁帧和播放。[原型说明](pet-prototype/README.md)里的按需技能是提案。聊天设置工具能列出和选择已发现的宠物，不能从单图补帧、安装或点播动作。外部绘图工具可以辅助生成姿势，插件另有拼图、校验和预览脚本，均非本仓库的自动流程。下面用图层和网格即可完成。
