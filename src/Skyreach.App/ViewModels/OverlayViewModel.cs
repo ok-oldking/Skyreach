@@ -287,6 +287,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         DictationPhase.Finishing => T("Transcribing…"),
         DictationPhase.Cancelling => T("Cancelling…"),
         _ when SpeakFreely => T("Ask anything · just speak"),
+        _ when FreeMicOn => T("Ask anything"),
         _ => T("Ask anything · hold {0} to talk", Settings.HotkeyTalk),
     };
 
@@ -801,7 +802,7 @@ public sealed partial class OverlayViewModel : ObservableObject
 
     private void OnHotkeyReleased(HotkeyAction action)
     {
-        if (_sendOnFinish && action is HotkeyAction.HoldToTalk) FinishDictation();
+        if (!FreeMicOn && _sendOnFinish && action is HotkeyAction.HoldToTalk) FinishDictation();
     }
 
     private void CheckElevatedForeground()
@@ -841,6 +842,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     [RelayCommand]
     private void ToggleDictation()
     {
+        if (FreeMicOn) return;
         if (Dictation == DictationPhase.Idle)
         {
             // A click has no hold, so the short-press cancel does not apply.
@@ -852,6 +854,7 @@ public sealed partial class OverlayViewModel : ObservableObject
 
     private void StartDictation(bool sendOnFinish, TimeSpan initialHeld = default)
     {
+        if (FreeMicOn) return;
         if (Dictation == DictationPhase.Idle) _dictationHeard = HeardNow();
         _sendOnFinish = sendOnFinish;
         _dictationHeld = sendOnFinish;

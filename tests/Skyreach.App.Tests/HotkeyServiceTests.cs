@@ -56,6 +56,25 @@ public class HotkeyServiceTests
     }
 
     [Fact]
+    public void FreeMicBlocksEvenAKeyStillInTheHoldDelay()
+    {
+        _service.SetTalkBlocked(true);
+        Down(RightAlt);
+        _service.SetTalkBlocked(false);
+        Wait(500);
+        Up(RightAlt);
+        Assert.Empty(_events);
+        Down(RightAlt);
+        Wait(500);
+        _service.SetTalkBlocked(true);
+        Wait(50);
+        _service.SetTalkBlocked(false);
+        Wait(500);
+        Up(RightAlt);
+        Assert.Equal(["+HoldToTalk", "-HoldToTalk"], _events);
+    }
+
+    [Fact]
     public void OnlyTheRightKeysCount()
     {
         foreach (var key in new[] { LeftCtrl, LeftAlt })

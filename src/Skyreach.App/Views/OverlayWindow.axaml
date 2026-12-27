@@ -810,8 +810,7 @@
                 </StackPanel>
                 <TextBlock Classes="caption" Text="{l:Tr 'Pause for a moment to send'}" TextWrapping="Wrap" TextAlignment="Center" />
               </StackPanel>
-              <StackPanel Grid.Column="0" Spacing="5" IsVisible="{Binding !SpeakFreely}">
-                <!-- As high as the line for free mic, which it replaces while the key is held. -->
+              <StackPanel Grid.Column="0" Spacing="5" IsVisible="{Binding !FreeMicOn}">
                 <Border Classes="keycap" HorizontalAlignment="Center" Height="22">
                   <TextBlock x:Name="TalkKey" FontSize="11" VerticalAlignment="Center" />
                 </Border>
@@ -1000,7 +999,17 @@
             <!-- The message box shows it while nothing is typed there. -->
             <Panel Grid.Column="2" IsVisible="{Binding !BoxIsEmpty}"><c:RecordingMeter /></Panel>
           </Grid>
-          <!-- The same place and height, for hold-to-talk and the microphone button while a draft is in the message box. -->
+          <!-- Keep the draft in place when the manual recording meter appears. -->
+          <Border Height="20">
+            <Border.IsVisible>
+              <MultiBinding Converter="{x:Static BoolConverters.And}">
+                <Binding Path="IsExpanded" />
+                <Binding Path="!BoxIsEmpty" />
+                <Binding Path="!FreeMicOn" />
+                <Binding Path="!IsDictating" />
+              </MultiBinding>
+            </Border.IsVisible>
+          </Border>
           <Grid x:Name="DictationRow" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6" MinHeight="20" IsVisible="{Binding DictatesBesideDraft}">
             <Border Classes="pulse" Width="8" Height="8" CornerRadius="4" Background="{StaticResource DangerBrush}" VerticalAlignment="Center" />
             <TextBlock Grid.Column="1" Text="{Binding ComposerHint}" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
@@ -1104,7 +1113,7 @@
                       ToolTip.Tip="{Binding FreeMicTip}" AutomationProperties.Name="{l:Tr 'Free mic'}">
                 <PathIcon Data="{StaticResource IconFreeMic}" />
               </Button>
-              <Button x:Name="Mic" Classes="icon" Classes.listening="{Binding IsListening}" Width="36" Height="36" CornerRadius="18"
+              <Button x:Name="Mic" IsVisible="{Binding !FreeMicOn}" Classes="icon" Classes.listening="{Binding IsListening}" Width="36" Height="36" CornerRadius="18"
                       Command="{Binding ToggleDictationCommand}" ToolTip.Tip="{l:Tr 'Dictate (click again to stop)'}">
                 <PathIcon Data="{StaticResource IconMic}" Width="16" Height="16" />
               </Button>

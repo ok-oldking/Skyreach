@@ -248,6 +248,7 @@ public static class ChineseCatalog
         ["Free mic is on. {0} turns it off."] = "自由麦克风已开启。{0} 可关闭。",
         ["Free mic stopped because {0} cannot keep up"] = "{0} 来不及处理，自由麦克风已停止",
         ["Free mic · waiting for you to come back"] = "自由麦克风 · 等你回来",
+        ["Ask anything"] = "输入问题",
         ["Ask anything · just speak"] = "输入问题 · 或直接说话",
         ["Just speak"] = "直接说话",
         ["Pause for a moment to send"] = "停顿片刻即可发送",

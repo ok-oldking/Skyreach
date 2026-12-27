@@ -94,21 +94,22 @@ public partial class CompanionOverlayTests
     });
 
     [Fact]
-    public Task HoldToTalkDuringTheWaitWorksAndTheWaitGoesOn() => Run(async (host, vm, _) =>
+    public Task FreeMicBlocksManualRecordingEvenWhileDisconnected() => Run(async (host, vm, _) =>
     {
         var microphone = await LoseMicrophoneAsync(host, vm);
+        var warning = vm.Status;
         vm.ToggleDictationCommand.Execute(null);
-        await Until(() => vm.IsListening);
-        vm.ToggleDictationCommand.Execute(null);
-        await Until(() => !vm.IsDictating);
+        Assert.False(vm.IsDictating);
         await Task.Delay(200);
         Assert.Equal("Free mic · disconnected, waiting for Synthetic", vm.FreeMicStatus);
-        // The message is not shown a second time.
-        Assert.False(vm.StatusIsError);
+        // Ignoring the manual button must leave the disconnection warning intact.
+        Assert.True(vm.StatusIsError);
+        Assert.Equal(warning, vm.Status);
         Assert.Single(microphone.Opened);
         await ReturnAsync(microphone);
         await Until(() => vm.SpeakFreely);
-        Assert.NotNull(vm.PendingAudio);
+        Assert.False(vm.StatusIsError);
+        Assert.Null(vm.PendingAudio);
     });
 
     [Fact]

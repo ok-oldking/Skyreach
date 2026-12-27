@@ -60,6 +60,7 @@ public partial class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) 
         public event Action<HotkeyAction>? Pressed;
         public event Action<HotkeyAction>? Released;
         public void Tap(HotkeyAction action) => Pressed?.Invoke(action);
+        public void SetTalkBlocked(bool blocked) { } // Exercise the overlay guard even with a late event.
         public void Press() => Pressed?.Invoke(HotkeyAction.HoldToTalk);
         public void Release() => Released?.Invoke(HotkeyAction.HoldToTalk);
         public void Start() { }
@@ -1090,19 +1091,20 @@ public partial class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) 
     });
 
     [Fact]
-    public Task HoldToTalkComesFirstAndFreeMicContinuesAfterIt() => Run(async (host, vm, _) =>
+    public Task FreeMicIgnoresManualRecordingDuringSpeech() => Run(async (host, vm, _) =>
     {
         var microphone = await StartFreeMicAsync(host, vm);
         microphone.Speak(1);
         await Until(() => vm.FreeMicHearing);
-        microphone.Samples = null;
+        var stream = microphone.Samples;
         vm.ToggleDictationCommand.Execute(null);
-        Assert.False(vm.FreeMicHearing);
-        Assert.True(host.Platform.Audio.Paused);
-        await Until(() => vm.IsListening);
-        Assert.Null(microphone.Samples);
-        vm.ToggleDictationCommand.Execute(null);
-        await Until(() => microphone.Samples != null);
+        var keys = (Hotkeys)host.Platform.Hotkeys;
+        keys.Press();
+        keys.Release();
+        await Drawn();
+        Assert.True(vm.FreeMicHearing);
+        Assert.False(vm.IsDictating);
+        Assert.Same(stream, microphone.Samples);
         Assert.True(vm.FreeMicOn);
         Assert.Equal("", vm.Prompt);
 

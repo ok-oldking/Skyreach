@@ -81,6 +81,29 @@ public partial class CompanionOverlayTests
     }
 
     [Fact]
+    public Task SwitchingToFreeMicCancelsAHeldKeyUntilAFreshPress() => Run(async (host, vm, _) =>
+    {
+        host.Settings.SttBackend = "codex";
+        var shortcut = host.Settings.HotkeyTalk;
+        var keys = (Hotkeys)host.Platform.Hotkeys;
+        keys.Press();
+        await Until(() => vm.IsListening);
+        vm.ToggleFreeMicCommand.Execute(null);
+        await Until(() => !vm.IsDictating && vm.SpeakFreely);
+        Assert.Empty(vm.Prompt);
+        Assert.Null(vm.PendingAudio);
+        vm.ToggleFreeMicCommand.Execute(null);
+        keys.Release();
+        await Drawn();
+        Assert.False(vm.IsDictating);
+        Assert.Equal(shortcut, host.Settings.HotkeyTalk);
+        keys.Press();
+        await Until(() => vm.IsListening);
+        keys.Release();
+        await Until(() => !vm.IsDictating);
+    }, provider: Fake(new SkilledChat()));
+
+    [Fact]
     public Task FreeMicShowsTheWaveAndTheLengthOfEachUtterance() => Run(async (host, vm, _) =>
     {
         var clock = new HandClock();
@@ -108,27 +131,19 @@ public partial class CompanionOverlayTests
             clock.Advance(0.1);
             await Until(() => vm.RecordingLevels[^1] < 0.05);
             Assert.True(vm.IsTakingSpeech);
-            if (round == 0)
-            {
-                microphone.Pause();
-                await Until(() => !vm.FreeMicHearing);
-            }
-            // Holding the key begins a recording of its own.
-            else
-            {
-                ((Hotkeys)host.Platform.Hotkeys).Press();
-                await Until(() => vm.IsListening);
-                Assert.True(vm.IsTakingSpeech);
-                Assert.Equal("00:00", vm.RecordingTime);
-                vm.CancelTalking();
-                ((Hotkeys)host.Platform.Hotkeys).Release();
-            }
+            var keys = (Hotkeys)host.Platform.Hotkeys;
+            keys.Press();
+            keys.Release();
+            await Drawn();
+            Assert.True(vm.IsTakingSpeech);
+            Assert.False(vm.IsDictating);
+            Assert.Equal(opened, microphone.Opened.Count);
+            microphone.Pause();
+            await Until(() => !vm.FreeMicHearing);
             Assert.False(vm.IsTakingSpeech);
         }
         // Turning it off in the middle of a sentence ends the recording too.
         await Until(() => vm.SpeakFreely);
-        // Not the stream from before the key.
-        await Until(() => microphone.Opened.Count > opened && microphone.Open == 1);
         microphone.Speak(1);
         await Until(() => vm.IsTakingSpeech);
         vm.ToggleFreeMicCommand.Execute(null);
@@ -167,6 +182,7 @@ public partial class CompanionOverlayTests
                 await Drawn();
                 Fits();
                 Look(window, $"overlay-free-{language}-{(expanded ? "full" : "small")}");
+                vm.ToggleFreeMicCommand.Execute(null);
                 microphone.Level = -25;
                 var opened = microphone.Opened.Count;
                 ((Hotkeys)host.Platform.Hotkeys).Press();
@@ -178,6 +194,8 @@ public partial class CompanionOverlayTests
                 Look(window, $"overlay-held-{language}-{(expanded ? "full" : "small")}");
                 vm.CancelTalking();
                 ((Hotkeys)host.Platform.Hotkeys).Release();
+                await Until(() => !vm.IsDictating);
+                vm.ToggleFreeMicCommand.Execute(null);
                 await Until(() => vm.SpeakFreely && microphone.Opened.Count > opened && microphone.Open == 1);
             }
         }
@@ -223,7 +241,8 @@ public partial class CompanionOverlayTests
                 else Assert.True(In(meter).Bottom <= In(composer).Y);
                 Assert.Equal(size, composer.Bounds.Size);
                 Assert.False(HintShows());
-                Assert.All(new[] { "AutoScreenshotsSwitch", "ReadAloudSwitch", "FreeMicButton", "Mic", "SendButton" },
+                Assert.Equal(!vm.FreeMicOn, window.FindControl<Button>("Mic")!.IsEffectivelyVisible);
+                Assert.All(new[] { "AutoScreenshotsSwitch", "ReadAloudSwitch", "FreeMicButton", "SendButton" },
                     name => Assert.True(window.GetVisualDescendants().OfType<Control>().Single(c => c.Name == name).IsEffectivelyVisible, name));
             }
             void Quiet(bool hasDraft, Size size)
@@ -236,8 +255,10 @@ public partial class CompanionOverlayTests
 
             foreach (var draft in new[] { "", "A draft\nof two lines" })
             {
+                vm.ToggleFreeMicCommand.Execute(null);
                 vm.ComposerText = draft;
                 await Drawn();
+                idle = vm.ComposerHint;
                 var (empty, size, height) = (draft.Length == 0, composer.Bounds.Size, window.Bounds.Height);
                 Quiet(!empty, size);
 
@@ -248,7 +269,6 @@ public partial class CompanionOverlayTests
                     vm.Status = "";
                     await Drawn();
                     height = window.Bounds.Height;
-                    var opened = microphone.Opened.Count;
                     if (button) vm.ToggleDictationCommand.Execute(null);
                     else keys.Press();
                     await Until(() => vm.IsListening);
@@ -262,13 +282,17 @@ public partial class CompanionOverlayTests
                     Look(window, $"box-{(button ? "button" : "held")}-{language}-{(empty ? "empty" : "draft")}");
                     vm.CancelTalking();
                     if (!button) keys.Release();
-                    await ListensAgain(opened);
+                    await Until(() => !vm.IsDictating);
                     await Drawn();
                     Quiet(!empty, size);
                     Assert.Equal(draft, vm.ComposerText);
                 }
 
                 // Free mic: the box still takes what is typed, and typing moves the recording out of the way.
+                var opened = microphone.Opened.Count;
+                vm.ToggleFreeMicCommand.Execute(null);
+                await ListensAgain(opened);
+                idle = vm.ComposerHint;
                 vm.Status = "";
                 await Drawn();
                 height = window.Bounds.Height;

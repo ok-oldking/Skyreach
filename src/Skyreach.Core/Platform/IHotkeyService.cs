@@ -21,6 +21,8 @@ public interface IHotkeyService : IDisposable
     bool IsValidKey(string keyName);
     /// <summary>Whether pressing one of these shortcuts also triggers the other one.</summary>
     bool Conflict(string first, string second);
+    /// <summary>Ignore talk until unblocked and any held shortcut has been released.</summary>
+    void SetTalkBlocked(bool blocked);
     void Start();
     void Stop();
 }

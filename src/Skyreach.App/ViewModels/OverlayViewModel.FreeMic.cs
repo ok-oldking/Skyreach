@@ -22,7 +22,14 @@ public sealed partial class OverlayViewModel
     internal TimeSpan FreeMicIdleLimit = TimeSpan.FromMinutes(10);
 
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(FreeMicTip), nameof(SpeakFreely), nameof(ComposerHint), nameof(ShowFreeMicStatus), nameof(ShowFreeMicRow), nameof(ShowStatus))] private bool _freeMicOn;
-    /// <summary>Holding the key takes the microphone, and the message box tells about that.</summary>
+    partial void OnFreeMicOnChanged(bool value)
+    {
+        _host.Platform.Hotkeys.SetTalkBlocked(value);
+        // A held key must neither send the old recording nor restart it after cancellation.
+        if (value) CancelTalking();
+    }
+
+
     public bool ShowFreeMicStatus => FreeMicOn && !IsDictating;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(FreeMicTip))] private string _freeMicStatus = "";
     /// <summary>Free mic is on, but does not listen at the moment.</summary>
@@ -108,7 +115,7 @@ public sealed partial class OverlayViewModel
 
     private void OnFreeMicDisconnected(string device)
     {
-        // The event also comes after each restart of the wait, for example after hold-to-talk.
+        // The event also comes after each restart of the wait.
         var first = _freeMicMissing == null;
         _freeMicMissing = device;
         ShowFreeMicState();

@@ -29,7 +29,7 @@ public sealed partial class OverlayViewModel
     public bool ShowsSpeechInBox => BoxIsEmpty && (IsDictating || IsTakingSpeech);
     /// <summary>The message box keeps the draft, and the recording is in the row above it.</summary>
     public bool DictatesBesideDraft => IsDictating && !BoxIsEmpty;
-    /// <summary>The full view keeps the row of free mic while the key has the microphone, so that nothing moves.</summary>
+    /// <summary>Free mic has its own status row in the full view.</summary>
     public bool ShowFreeMicRow => FreeMicOn && !IsSmallView && !DictatesBesideDraft;
     /// <summary>The length of this recording, as minutes and seconds.</summary>
     [ObservableProperty] private string _recordingTime = "00:00";

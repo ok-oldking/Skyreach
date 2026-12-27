@@ -44,6 +44,17 @@ public sealed class WindowsHotkeyService : IHotkeyService
         }
     }
 
+    private bool _talkBlocked, _waitForTalkRelease;
+
+    public void SetTalkBlocked(bool blocked)
+    {
+        lock (_gate)
+        {
+            _talkBlocked = blocked;
+            if (blocked && _down.GetValueOrDefault(HotkeyAction.HoldToTalk)) _waitForTalkRelease = true;
+        }
+    }
+
     public void Start()
     {
         if (_running) return;
@@ -91,6 +102,11 @@ public sealed class WindowsHotkeyService : IHotkeyService
             var tap = action is HotkeyAction.ToggleFreeMic && binding.IsModifier;
             // A tap lasts as long as its own keys are down, also while others join. Otherwise the rest of Ctrl+Shift+T would count as a new one.
             var down = tap ? binding.IsHeld(isDown) : binding.IsPressed(isDown);
+            if (action == HotkeyAction.HoldToTalk && (_talkBlocked || _waitForTalkRelease))
+            {
+                _waitForTalkRelease = binding.IsHeld(isDown);
+                down = false;
+            }
             var wasDown = _down.GetValueOrDefault(action);
             if (action is HotkeyAction.ToggleFreeMic && !tap)
             {
