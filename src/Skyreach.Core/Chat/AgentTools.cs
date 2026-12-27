@@ -318,6 +318,17 @@ public sealed record AgentReport(string Id, string Text)
         };
     }
 
+    internal static AgentReport Prompt(string reportId, string id, string label, string title, string chat, string folder, string message, string say)
+    {
+        var about = new[] { label, title, id }.First(t => t.Length > 0).ReplaceLineEndings(" ");
+        return About(reportId, Localizer.T("Needs you") + " · " + about, "Claude Code returned an answer while its process was still running.",
+            new { task_id = id, app = "Claude Code", state = "working", chat = title, project = folder, request = label, task = message, attention = say }) with
+        {
+            Say = say,
+            News = $"- Claude Code task {id}, \"{about}\" (chat {chat}, project {folder}) requested attention while still running. The user heard: {say}\n  Check task_status before continuing. Do not stop ongoing work to send a reply."
+        };
+    }
+
     private const int NewsLimit = 1500;
     /// <summary>For a simple result: what Skyreach says to the user itself, without its agent. Null when the agent has to read the result.</summary>
     public string? Say { get; private init; }
@@ -386,7 +397,8 @@ public sealed record TaskReport(string Id, string State, string Title, string Ap
     /// <summary>What is open is only something outside that still runs. False for a report from before agents could say so.</summary>
     public bool Waiting { get; init; }
     public bool IsWaiting => IsUnresolved && Waiting;
-    public bool IsUnresolved => State == "completed" && Attention != null;
+    public bool IsPrompt => State == "working" && Attention != null;
+    public bool IsUnresolved => IsPrompt || State == "completed" && Attention != null;
     public bool IsDone => State == "completed" && Attention == null;
     public bool IsStopped => State == "stopped";
     /// <summary>Skyreach's own chat does it now. Its reply follows.</summary>

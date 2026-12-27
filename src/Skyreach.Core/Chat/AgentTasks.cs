@@ -97,6 +97,9 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         public string? Written;
         /// <summary>What the user hears about a simple result, or null when the agent of Skyreach's chat has to tell it.</summary>
         public string? Say;
+        // Acknowledging a turn prompt must not acknowledge the still-running task.
+        public AgentReport? Prompt;
+        public string? PromptAnswer;
         /// <summary>What is still open, as the agent of a completed task said. "" when it did not say what, and null when it said nothing of that kind.</summary>
         public string? Attention;
         /// <summary>What is open is only something outside that still runs, and nothing the user is needed for.</summary>
@@ -996,6 +999,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
     private IOtherRelay OtherRelay(AgentTask task, IOtherAgent other)
     {
         var relay = other.NewRelay();
+        if (relay is ClaudeTasks.Relay claude) claude.TurnResult += answer => PromptUser(task, answer);
         relay.Run = task.Run;
         relay.Used += use => Used(task, use);
         relay.Note += note =>
@@ -1448,11 +1452,17 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             (task.EndedAt, task.Rejoined) = (UtcNow, false);
             task.Ended = ending;
             task.Settling = task.Scheduled != null;
-            report = task is { Reported: false, Answering: false };
             next = SettleFollowUps(task);
+            // A later answer, failure, refusal or follow-up still needs its own report.
+            if (task.PromptAnswer != null && (ending != "completed" || task.PromptAnswer != result.Answer || task.Next != null || task.ModelNote.Length > 0
+                || task.Added.Any(a => a.State != Delivery.Active) || IsApart(task) || task.MovedFrom != null && !task.MoveTold))
+                task.PromptAnswer = null;
+            if (task.PromptAnswer != null && task.Prompt == null) task.Reported = true;
+            report = task is { Reported: false, Answering: false };
         }
         // Saved before the task is, so a restart finds the result.
         EndRun(task);
+        if (task is { Scheduled: { } run, PromptAnswer: not null, Reported: true }) Schedules.Told([run.Run]);
         lock (_gate) task.Settling = false;
         Log.Info($"Task {task.Id} {task.Ended} delivery={Name(task.Delivery)} minutes={(DateTime.UtcNow - task.Created).TotalMinutes:F1} characters={result.Answer.Length}");
         if (Save()) StartFollowUps(next);
@@ -1565,6 +1575,9 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
     /// <summary>The oldest result that Skyreach's chat has not received. Stays until <see cref="Reported"/>.</summary>
     public AgentReport? NextReport()
     {
+        lock (_gate)
+            if (_tasks.FirstOrDefault(t => t is { Ended: null, Prompt: not null } && !t.Stop.IsCancellationRequested)?.Prompt is { } prompt)
+                return prompt;
         AgentTask? task;
         string? next;
         bool simple;
@@ -1591,10 +1604,38 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             task is { Followed: false, Ended: "failed" or "stopped" or Unverified, Delivery: not Delivery.NotSent } ? task.Chat : "", About(task.Scheduled), Moved(task), simple ? task.Say : null, task.Chat, DisplayChoice(task), Apart(task), task.IsOpen ? task.Attention : null, task.Waiting);
     }
 
+    private const string PromptId = "prompt:";
+
+    private void PromptUser(AgentTask task, string answer)
+    {
+        if (TaskOutcome.Prompt(answer) is not { } say) return;
+        lock (_gate)
+        {
+            if (_closing || task.Stop.IsCancellationRequested || task.Ended != null || task.PromptAnswer != null) return;
+            task.PromptAnswer = answer;
+            task.Prompt = AgentReport.Prompt(PromptId + task.Id, task.Id, task.Label, task.Title, task.Chat, task.Folder, task.Message, say);
+        }
+        Log.Info($"Task {task.Id} needs attention before Claude Code exits");
+        ReportReady?.Invoke();
+    }
+
     public void Reported(string id)
     {
         List<string> runs = [];
-        if (id.StartsWith(QuestionId, StringComparison.Ordinal)) runs.AddRange(id[QuestionId.Length..].Split(','));
+        if (id.StartsWith(PromptId, StringComparison.Ordinal))
+        {
+            lock (_gate)
+                if (_tasks.FirstOrDefault(t => t.Prompt?.Id == id) is { } task)
+                {
+                    task.Prompt = null;
+                    if (task.Ended != null && task.PromptAnswer != null)
+                    {
+                        task.Reported = true;
+                        if (task.Scheduled != null) runs.Add(task.Scheduled.Run);
+                    }
+                }
+        }
+        else if (id.StartsWith(QuestionId, StringComparison.Ordinal)) runs.AddRange(id[QuestionId.Length..].Split(','));
         else
         {
             var ids = id.StartsWith(SummaryId, StringComparison.Ordinal) ? id[SummaryId.Length..].Split(',') : [id];

@@ -132,6 +132,7 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
         public bool OwnsRunningTask => _owns;
         public bool RunsElsewhere => _follows;
         public event Action? RunsHere;
+        public event Action<string>? TurnResult;
         /// <summary>The user may have to do something in Claude, or "" once that is over.</summary>
         public event Action<string>? Note;
         public event Action<string, string>? Placed;
@@ -245,7 +246,7 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
             var (sent, answer) = (false, "");
             var info = ClaudeCli.WorkCommand(Exe(), folder, id, newTitle, Run);
             Log.Info($"Claude Code task new={newTitle != null} model={Run?.Label ?? "default"}");
-            var input = _input = new ClaudeInput();
+            var input = _input = new ClaudeInput { TurnResult = text => TurnResult?.Invoke(text) };
             _owns = true;
             RunsHere?.Invoke();
             try

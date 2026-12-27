@@ -40,6 +40,16 @@ internal static partial class TaskOutcome
         return (result.Length > 0 ? result : said, simple ? said : null, open, clear && Is("waiting"));
     }
 
+    // Only relay a complete, explicit attention line verbatim while the task is still running.
+    public static string? Prompt(string answer)
+    {
+        if (Line().Matches(answer) is not { Count: > 0 } lines) return null;
+        var last = lines[^1];
+        var text = last.Groups[2].Value.Trim();
+        return last.Groups[1].Value.Equals("attention", StringComparison.OrdinalIgnoreCase)
+            && answer.AsSpan(last.Index + last.Length).Trim().IsEmpty && text.Length is > 0 and <= Longest && text[0] != '<' ? text : null;
+    }
+
     private static string Cut(string text)
     {
         if (text.Length <= Longest) return text;

@@ -405,6 +405,28 @@ public partial class CompanionOverlayTests
     }
 
     [Fact]
+    public Task ARunningTaskPromptsDirectlyAndTheNextReplyKnowsWhichChatAsked()
+    {
+        var chat = new LongChat { IsConnecting = false };
+        return Run(async (_, vm, _) =>
+        {
+            await Opened(vm, chat, Talk);
+            var prompt = AgentReport.Prompt("prompt:t1", "t1", "Record", "Demo", "chat-9", @"D:\demo", "Record", "Say S4 when ready.");
+            vm.Deliver(prompt);
+            Assert.Empty(chat.Sent);
+            Assert.Equal("Say S4 when ready.", vm.ReplyText);
+            Assert.True(vm.PromptIsReport);
+            Assert.True(AgentReport.Task(prompt.Text) is { IsPrompt: true, HasFailed: false, IsDone: false });
+            Say(vm, "S4");
+            Assert.Contains("chat-9", chat.Sent[^1].Handover);
+            Assert.Contains("still running", chat.Sent[^1].Handover);
+            Assert.Contains("Say S4 when ready.", chat.Sent[^1].Handover);
+            chat.Finish();
+            await Until(() => !vm.IsReplyPending);
+        }, provider: Fake(chat));
+    }
+
+    [Fact]
     public Task AResultThatNeedsMoreGoesToTheAgent()
     {
         var chat = new LongChat { IsConnecting = false };

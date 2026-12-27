@@ -344,7 +344,7 @@ internal static class ClaudeCli
     {
         var more = request.More;
         var message = Guid.NewGuid().ToString();
-        var stream = new ClaudeStream(id, sent, update, joins: more != null, message);
+        var stream = new ClaudeStream(id, sent, update, joins: more != null, message, more);
         if (more != null) more.Tokens = stream.Tokens;
         await FollowAsync(info, Input(request, message), more, row =>
         {
@@ -409,6 +409,8 @@ internal static class ClaudeCli
 /// <summary>Further messages for a turn that Skyreach runs. It takes them until the answer is there.</summary>
 internal sealed class ClaudeInput
 {
+    public Action<string>? TurnResult { get; init; }
+
     /// <summary>The tools that Claude Code did not run because of permissions, once the turn has ended.</summary>
     public IReadOnlyList<string> Refused { get; set; } = [];
 
@@ -537,7 +539,7 @@ internal sealed class ClaudeTurnOrder(string message)
 
 /// <param name="joins">Keep every answer when there are several, because a message was added.</param>
 /// <param name="message">The ID that the message was sent with, or "".</param>
-internal sealed class ClaudeStream(string id, Action sent, Action<string> update, bool joins = false, string message = "")
+internal sealed class ClaudeStream(string id, Action sent, Action<string> update, bool joins = false, string message = "", ClaudeInput? input = null)
 {
     private readonly ClaudeTurnOrder _order = new(message);
     private string _answers = "";
@@ -585,7 +587,7 @@ internal sealed class ClaudeStream(string id, Action sent, Action<string> update
                     if (part.Str("type") == "text") _text.Append(part.Str("text"));
                 if (_text.Length > 0) update(_text.ToString());
                 break;
-            case "result":
+            case "result" when row.Str("parent_tool_use_id").Length == 0:
                 foreach (var refusal in row.Items("permission_denials")) _refused[refusal.Str("tool_use_id")] = refusal.Str("tool_name");
                 if (!_sent || row.Str("subtype") != "success") throw new ClaudeError(ClaudeCli.Failed);
                 var final = row.Str("result");
@@ -595,6 +597,9 @@ internal sealed class ClaudeStream(string id, Action sent, Action<string> update
                     if (final.Length > 0) update(_answers = _answers.Length == 0 ? final : _answers + "\n\n" + final);
                 }
                 else if (final.Length > 0 && !_text.Equals(final)) update(final);
+                // Closing input does not end the process. Background work can keep it alive.
+                input?.Close();
+                if (final.Length > 0) input?.TurnResult?.Invoke(final);
                 Finished = true;
                 break;
         }

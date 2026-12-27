@@ -613,6 +613,62 @@ public sealed class ClaudeTasksTests : IDisposable
         Assert.Equal(new AgentTaskContent("Fix it", "Fixed it.", true, true), tasks.Read(id));
     }
 
+    [Theory]
+    [InlineData("same")]
+    [InlineData("later")]
+    [InlineData("stop")]
+    [InlineData("race")]
+    [InlineData("failure")]
+    public async Task AttentionReachesTheChatWhileClaudeStillOwnsTheTask(string exit)
+    {
+        await using var tasks = Tasks();
+        var id = (await Call(tasks, "send_task", new { chat = ChatId, message = "Record" })).Text.Split(' ')[1];
+        await Until(() => _runs.Count == 1);
+        var input = _runs[0].Request.More!;
+        var stream = new ClaudeStream(ChatId, () => { }, _ => { }, joins: true, input: input);
+        const string say = "请收起面板，完成四步，再说“S4 好了”。";
+        const string answer = "Recording.\nSKYREACH: attention | " + say;
+        var ready = 0;
+        tasks.ReportReady += () => ready++;
+        stream.Accept(JsonSerializer.SerializeToElement(new { type = "result", session_id = ChatId, subtype = "success", result = answer, origin = new { kind = "task-notification" } }));
+        stream.Accept(JsonSerializer.SerializeToElement(new { type = "assistant", session_id = ChatId, message = new { content = new[] { new { type = "text", text = answer } } } }));
+        stream.Accept(JsonSerializer.SerializeToElement(new { type = "result", session_id = ChatId, subtype = "success", result = answer, parent_tool_use_id = "child" }));
+        Assert.True(input.Open);
+        Assert.Null(tasks.NextReport());
+        var result = JsonSerializer.SerializeToElement(new { type = "result", session_id = ChatId, subtype = "success", result = answer });
+        stream.Accept(result);
+        Assert.Equal(1, ready);
+        var prompt = tasks.NextReport()!;
+        Assert.Equal(say, prompt.Say);
+        Assert.Equal(id, AgentReport.Task(prompt.Text)!.Id);
+        Assert.Contains(ChatId, prompt.News);
+        Assert.Same(prompt, tasks.NextReport());
+        var status = Task1(await Call(tasks, "task_status", new { }));
+        Assert.Equal(("working", false, true), (status.Str("state"), status.Bool("can_steer"), status.Bool("can_stop")));
+        Assert.True((await Call(tasks, "send_task", new { chat = ChatId, message = "Next" })).Error);
+        if (exit != "race")
+        {
+            tasks.Reported(prompt.Id);
+            stream.Accept(result);
+            Assert.Null(tasks.NextReport());
+        }
+        if (exit == "stop") await Call(tasks, "stop_task", new { id });
+        else if (exit == "failure") _answer.SetException(new ClaudeError("Recording failed."));
+        else _answer.SetResult(exit == "later" ? "Saved.\nSKYREACH: done | Saved." : answer);
+        await Until(() => tasks.Read(id)!.Ended);
+        if (exit == "race") tasks.Reported(prompt.Id);
+        if (exit == "later") Assert.Contains("Saved.", (await ReportAsync(tasks)).Text);
+        else if (exit == "failure") Assert.Contains("Recording failed.", (await ReportAsync(tasks)).Text);
+        else Assert.Null(tasks.NextReport());
+    }
+
+    [Theory]
+    [InlineData("SKYREACH: done | Finished")]
+    [InlineData("SKYREACH: waiting | Building")]
+    [InlineData("SKYREACH: attention | <sentence>")]
+    [InlineData("SKYREACH: attention | Example\nStill working")]
+    public void OnlyAnExplicitFinalAttentionLinePromptsEarly(string text) => Assert.Null(TaskOutcome.Prompt(text));
+
     [Fact]
     public async Task DetailsShowWhatClaudeWritesInATaskThatSkyreachRuns()
     {

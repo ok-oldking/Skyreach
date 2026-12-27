@@ -165,7 +165,7 @@ public sealed class TaskReportCard : Border
         Classes.Set("needsUser", task is { IsUnresolved: true, IsWaiting: false });
         var icon = task switch { null => "IconInfo", { IsDone: true } => "IconCheck", { IsStopped: true } => "IconStop", { IsHere: true } => "IconClock", { IsWaiting: true } => "IconInfo", _ => "IconAlert" };
         var title = task is { Title.Length: > 0 } ? task.Title : Heading ?? "";
-        var state = T(task switch { null => "Skyreach task notification", { IsHere: true } => "Scheduled task", { IsScheduled: true, IsDone: true } => "Scheduled task finished",
+        var state = T(task switch { null => "Skyreach task notification", { IsPrompt: true } => "Needs you", { IsHere: true } => "Scheduled task", { IsScheduled: true, IsDone: true } => "Scheduled task finished",
             { IsScheduled: true, IsStopped: true } => "Scheduled task stopped", { IsScheduled: true, IsUnverified: true } => "Scheduled task ended without a final answer", { IsUnverified: true } => "Task ended without a final answer",
             { IsScheduled: true, IsUnresolved: true } => "Scheduled task ended with something open", { IsUnresolved: true } => "Task ended with something open", { IsScheduled: true } => "Scheduled task failed", { IsDone: true } => "Task finished", { IsStopped: true } => "Task stopped", _ => "Task failed" });
         var caption = string.Join(" · ", new[] { state, task?.App ?? "", task?.Model ?? "", ViewModels.AgentModelPicker.Level(task?.Effort ?? ""), task?.Project ?? "" }.Where(p => p.Length > 0));
@@ -179,7 +179,8 @@ public sealed class TaskReportCard : Border
         Add("title", title, 3);
         Add("where", caption, 2);
         if (task is { Problem.Length: > 0 }) Add("problem", Skyreach.Core.Localization.UserErrors.Explain(task.Problem, task.App), 3);
-        if (task is { IsUnresolved: true, Attention.Length: > 0 }) Add("open", task.Attention, 3);
+        // A running task's prompt is already the reply immediately below this card.
+        if (task is { IsUnresolved: true, IsPrompt: false, Attention.Length: > 0 }) Add("open", task.Attention, 3);
         var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto,Auto"), ColumnSpacing = 10, Margin = new Thickness(10, 8) };
         row.Children.Add(new Border
         {
