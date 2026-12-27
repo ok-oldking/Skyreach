@@ -159,11 +159,15 @@ there and next to the voice model; nothing is downloaded before that.
 | Voice model | Download | Good for |
 |---|---|---|
 | Qwen3-TTS 1.7B | 2.6 GiB | Seven voices of its own, no sample needed. Graphics card with 4 GB or more |
+| Magpie TTS 357M Q8 | 1.5 GiB | Five voices of its own, no sample needed. Rarely misreads words, but each sentence starts a little later |
 | VoxCPM2 | 2.8 GiB | Clones a voice, fast and clear. 6 GB or more |
 | Higgs Audio v3 4B | 4.7 GiB | Clones a voice most closely. 8 GB or more. Its license allows no commercial use |
 | MOSS-TTS-Nano | 317 MiB | Clones a voice, also without a graphics card. Misreads words more often |
 
-All four read Chinese and English, also mixed. The three that clone need a **voice sample**, which they share with GPT-SoVITS, or each sentence can sound like somebody else.
+The list in **Settings** shows for each model its size on the disk, its peak graphics memory and its speed as a multiple of real time. Memory and speed were measured with 41 sentences on an
+RTX 4070 Ti, without what other programs used. MOSS-TTS-Nano shows neither, because only another file of it was measured.
+
+All five read Chinese and English, also mixed. The three that clone need a **voice sample**, which they share with GPT-SoVITS, or each sentence can sound like somebody else.
 With several graphics cards, Skyreach takes the one with the most memory; choose another one under **Advanced**.
 The program is stored in `%APPDATA%\Skyreach\audio.cpp` and the models in `%APPDATA%\Skyreach\models\tts`. **Delete** removes them.
 A folder with audio.cpp that you set up yourself is no longer used, and Skyreach leaves it as it is.

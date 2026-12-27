@@ -225,7 +225,7 @@ public sealed class AudioCppSpeechServer : ISpeechSynthesizer, IDisposable
             ["family"] = voice.Family,
             ["path"] = Path.Combine(SpeechModels.Directory(voice.Download), voice.Download.Files[0].Name),
             ["task"] = "tts",
-            ["mode"] = "streaming",
+            ["mode"] = voice.Streams ? "streaming" : "offline",
         };
         var models = new JsonArray(entry);
         if (measures)
@@ -271,6 +271,13 @@ public sealed class AudioCppSpeechServer : ISpeechSynthesizer, IDisposable
             payload["max_tokens"] = HiggsMaxTokens(text);
             // Avoid repeated CUDA graph re-warmups from the default "grow" policy.
             if (streaming) payload["options"] = new JsonObject { ["stream_chunk_policy"] = "fixed" };
+        }
+        if (voice.Family == "magpie_tts")
+        {
+            // It takes everything for English otherwise and leaves out most of a Chinese sentence. As Chinese, it reads mixed text too.
+            payload["language"] = text.Any(c => c is >= '一' and <= '鿿') ? "zh" : "en";
+            // Without a seed it always takes 0.
+            if (seed < 0) seed = Random.Shared.Next();
         }
         // It cannot take back what was already heard.
         if (voice.Family == "voxcpm2") payload["options"] = new JsonObject { ["retry_badcase"] = false };
@@ -348,7 +355,7 @@ public sealed class AudioCppSpeechServer : ISpeechSynthesizer, IDisposable
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(AudioTimeout);
-            response = await RequestAsync(text, streaming: true, Settings.Seed, timeout.Token);
+            response = await RequestAsync(text, streaming: _voice!.Streams, Settings.Seed, timeout.Token);
         }
         catch (HttpRequestException error) when (!ct.IsCancellationRequested)
         {
@@ -363,6 +370,11 @@ public sealed class AudioCppSpeechServer : ISpeechSynthesizer, IDisposable
         }
         using (response)
         {
+            if (!_voice.Streams)
+            {
+                yield return Wav.Decode(await response.Content.ReadAsByteArrayAsync(ct)).Samples;
+                yield break;
+            }
             await using var stream = await response.Content.ReadAsStreamAsync(ct);
             await foreach (var samples in Wav.ReadPcmAsync(stream, _channels, [], long.MaxValue, ct)) yield return samples;
         }

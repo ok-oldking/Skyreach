@@ -129,6 +129,7 @@
             <ComboBox AutomationProperties.Name="{l:Tr 'Download from'}" Grid.Row="1" Grid.Column="1" Margin="0,4" HorizontalAlignment="Stretch"
                       ItemsSource="{Binding SpeechSources}" SelectedItem="{Binding SpeechSource}" />
             <StackPanel Grid.Row="2" Grid.Column="1" Spacing="6">
+              <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Peak VRAM and speed: 41 Chinese and mixed sentences on an RTX 4070 Ti, without what other programs used. × real time is seconds of speech made per second. Other cards differ.'}" />
               <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding VoiceModelNote}" />
               <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding VoiceModelStatus}" />
               <ProgressBar Minimum="0" Maximum="100" Value="{Binding VoiceDownloadPercent}" IsVisible="{Binding IsDownloadingVoice}" />

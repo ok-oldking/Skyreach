@@ -52,12 +52,29 @@ public sealed record AudioCppBuild(string Label, string Backend, SpeechModel Dow
 /// <summary>A voice that a model brings along.</summary>
 public sealed record AudioCppSpeaker(string Id, string Name, bool IsFemale, string Language);
 
+/// <summary>
+/// How a voice model did with 41 sentences, 20 in Chinese, 20 mixed with English and 1 in English, on an RTX 4070 Ti with audio.cpp 0.9.9 for CUDA 13.3 on 2026-12-27.
+/// Each file was the one that Skyreach downloads. They ran offline, one after the other.
+/// </summary>
+/// <param name="PeakMiB">The most graphics memory of the whole card, less what was in use before.</param>
+/// <param name="Speed">Seconds of sound per second of work, without loading the model.</param>
+public sealed record AudioCppMeasurement(int PeakMiB, double Speed)
+{
+    /// <summary>In GB of 1000 MB, like the size on the disk.</summary>
+    public string MemoryLabel => (PeakMiB * 1048576d / 1e9).ToString("F2", CultureInfo.InvariantCulture);
+    public string SpeedLabel => Speed.ToString("F2", CultureInfo.InvariantCulture);
+}
+
 /// <summary>A voice model for audio.cpp.</summary>
 /// <param name="Family">What audio.cpp calls this kind of model.</param>
 /// <param name="Note">What the user should know before choosing it.</param>
 /// <param name="Speakers">Its own voices. A model without any copies the voice of a sample. Without a sample, each sentence can sound like somebody else.</param>
-public sealed record AudioCppVoice(SpeechModel Download, string Family, string Note, IReadOnlyList<AudioCppSpeaker> Speakers)
+/// <param name="Measured">Null when exactly this file was not measured, such as when only another quantization was.</param>
+/// <param name="Streams">Sends the sound while it makes it. audio.cpp refuses to load the other models for streaming, and they send each sentence as a whole.</param>
+public sealed record AudioCppVoice(SpeechModel Download, string Family, string Note, IReadOnlyList<AudioCppSpeaker> Speakers, AudioCppMeasurement? Measured = null, bool Streams = true)
 {
+    /// <summary>What it takes on the disk, in GB of 1000 MB.</summary>
+    public string DiskLabel => (Download.Size / 1e9).ToString("F2", CultureInfo.InvariantCulture);
     public string Key => Download.Key;
     public bool CopiesSample => Speakers.Count == 0;
     public AudioCppSpeaker? Speaker(string id) => Speakers.FirstOrDefault(s => s.Id == id) ?? Speakers.FirstOrDefault();
@@ -106,17 +123,25 @@ public static class AudioCppCatalog
             new("serena", "Serena", true, "Mandarin"), new("vivian", "Vivian", true, "Mandarin"), new("uncle_fu", "Uncle Fu", false, "Mandarin"),
             new("dylan", "Dylan", false, "Beijing accent"), new("eric", "Eric", false, "Sichuan accent"),
             new("ryan", "Ryan", false, "American English"), new("aiden", "Aiden", false, "American English")
-        ]);
+        ], new(4159, 5.45));
+    public static AudioCppVoice Magpie { get; } = new(Model("magpie-tts-multilingual-357m", "Magpie TTS 357M Q8", "MagpieTTS-Multilingual-357M-GGUF",
+        "magpie-tts-multilingual-357m-q8_0.gguf", 1_562_142_912, "c762503a80f9af75db33379763b923c5c8a00ca79374e1e0d4051e6d68151377"), "magpie_tts",
+        "Has its own voices, needs no voice sample and rarely misreads words. Each sentence starts a little later, because it is made as a whole first.",
+        [
+            new("Aria", "Aria", true, "Chinese + English"), new("Sofia", "Sofia", true, "Chinese + English"), new("Jason", "Jason", false, "Chinese + English"),
+            new("John", "John", false, "Chinese + English"), new("Leo", "Leo", false, "Chinese + English")
+        ], new(1907, 3.67), Streams: false);
     public static AudioCppVoice VoxCpm { get; } = new(Model("voxcpm2", "VoxCPM2", "VoxCPM2-GGUF",
         "voxcpm2-q8_0.gguf", 2_955_007_488, "8df1faf274e1bdeedef1fd9ddd6aba6632536f66f2e080991d2352af35ceef72"), "voxcpm2",
-        "Copies the voice of a sample, quickly and with a clear sound. For graphics cards with 6 GB of memory or more.", []);
+        "Copies the voice of a sample, quickly and with a clear sound. For graphics cards with 6 GB of memory or more.", [], new(3801, 5.96));
     public static AudioCppVoice Higgs { get; } = new(Model("higgs-audio-v3-tts-4b", "Higgs Audio v3 4B", "Higgs-Audio-v3-TTS-4B-GGUF",
         "higgs-audio-v3-tts-4b-q8_0.gguf", 5_095_359_136, "cfa5cc01adcd199dfcf1baf0f610aa474cda83418fd1802aa6defa82d956a0e4"), "higgs_audio_tts",
-        "Copies the voice of a sample most closely. For graphics cards with 8 GB of memory or more. Its license allows no commercial use.", []);
+        "Copies the voice of a sample most closely. For graphics cards with 8 GB of memory or more. Its license allows no commercial use.", [], new(5685, 3.65));
+    // Only its Q8 file was measured, not this one.
     public static AudioCppVoice Moss { get; } = new(Model("moss-tts-nano-100m", "MOSS-TTS-Nano", "MOSS-TTS-Nano-100M-GGUF",
         "moss-tts-nano-100m-bf16.gguf", 332_428_384, "ea44b602f3fbd6e18d505c48533035bf2db604e929117abcd05d2d77b8f786c8"), "moss_tts_nano",
         "Copies the voice of a sample. Small and fast enough without a graphics card, but it misreads words more often.", []);
-    public static IReadOnlyList<AudioCppVoice> Voices { get; } = [Qwen, VoxCpm, Higgs, Moss];
+    public static IReadOnlyList<AudioCppVoice> Voices { get; } = [Qwen, Magpie, VoxCpm, Higgs, Moss];
     /// <summary>Measures when each word is said. From the time before Hugging Face changed the file, because ModelScope still has that one.</summary>
     public static SpeechModel Aligner { get; } = Model("qwen3-forced-aligner-0.6b", "Qwen3 Forced Aligner", "Qwen3-ForcedAligner-0.6B-GGUF",
         "qwen3-forced-aligner-0.6b-q8_0.gguf", 1_129_969_856, "bf4fec616f77a20d89a649cd1c97bda269644eeb3cf906d1f7488a52d71f7cb2")

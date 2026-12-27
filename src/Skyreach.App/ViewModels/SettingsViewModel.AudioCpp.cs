@@ -73,7 +73,7 @@ public sealed partial class SettingsViewModel
         try
         {
             _shownAudioCpp = SavedAudioCpp;
-            VoiceModels = AudioCppCatalog.Voices.Select(v => new Choice(v.Key, $"{(SpeechModels.IsInstalled(v.Download) ? "✓ " : "")}{v.Download.Label} · {v.Download.SizeLabel}")).ToList();
+            VoiceModels = AudioCppCatalog.Voices.Select(v => new Choice(v.Key, $"{(SpeechModels.IsInstalled(v.Download) ? "✓ " : "")}{ModelText(v)}")).ToList();
             VoiceModel = VoiceModels.First(c => c.Value == Files.ShownVoice.Key);
             var gpus = (Files.Fit?.Cards ?? []).Select(name => new Choice(name, name)).Prepend(new("", T("Automatic"))).ToList();
             if (gpus.All(g => g.Value != S.AudiocppGpu)) gpus.Add(new(S.AudiocppGpu, Files.Fit == null ? S.AudiocppGpu : T("{0} (not connected)", S.AudiocppGpu)));
@@ -86,6 +86,10 @@ public sealed partial class SettingsViewModel
         finally { _loading = loading; }
         RefreshVoiceStatus();
     }
+
+    private static string ModelText(AudioCppVoice voice) => $"{voice.Download.Label} · " + (voice.Measured is { } measured
+        ? T("{0} GB disk · {1} GB peak VRAM · {2}× real time", voice.DiskLabel, measured.MemoryLabel, measured.SpeedLabel)
+        : T("{0} GB disk · VRAM and speed not measured", voice.DiskLabel));
 
     private void ShowSpeakers()
     {

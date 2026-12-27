@@ -79,6 +79,14 @@ public class AudioCppCatalogTests
     }
 
     [Fact]
+    public void ModelsShowDecimalGigabytesAndOnlyWhatWasMeasured()
+    {
+        Assert.Equal([("2.82", "4.36", "5.45"), ("1.56", "2.00", "3.67"), ("2.96", "3.99", "5.96"), ("5.10", "5.96", "3.65"), ("0.33", null, null)],
+            AudioCppCatalog.Voices.Select(v => (v.DiskLabel, v.Measured?.MemoryLabel, v.Measured?.SpeedLabel)));
+        Assert.Equal([AudioCppCatalog.Magpie], AudioCppCatalog.Voices.Where(v => !v.Streams));
+    }
+
+    [Fact]
     public void EveryFileIsPinnedAndHasOneAddressPerSource()
     {
         foreach (var build in AudioCppCatalog.Builds)

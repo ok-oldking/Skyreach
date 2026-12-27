@@ -478,6 +478,15 @@ public partial class CompanionOverlayTests
             settings.VoiceModel = settings.VoiceModels.Single(m => m.Value == AudioCppCatalog.Higgs.Key);
             Assert.True(settings.CopiesSample && settings.NeedsSample && settings.CanDownloadVoice && !settings.VoiceStatusOk);
 
+            Assert.All(settings.VoiceModels, m => Assert.Contains(" GB disk · ", m.Label));
+            Assert.EndsWith("VRAM and speed not measured", settings.VoiceModels.Single(m => m.Value == AudioCppCatalog.Moss.Key).Label);
+            settings.VoiceModel = settings.VoiceModels.Single(m => m.Value == AudioCppCatalog.Magpie.Key);
+            Assert.Equal("Magpie TTS 357M Q8 · 1.56 GB disk · 2.00 GB peak VRAM · 3.67× real time", settings.VoiceModel.Label);
+            Assert.Equal(("Aria", false), (settings.VoiceSpeaker!.Value, settings.CopiesSample));
+            settings.DownloadVoiceCommand.Execute(null);
+            await Until(() => settings.VoiceStatusOk);
+            Assert.Equal(AudioCppCatalog.Magpie.Key, host.Settings.AudiocppModel);
+
             // Another card: the program goes on working until the better one is there, which then replaces it.
             HasCard(host, "12.0");
             await host.SpeechModelFiles.FindFitAsync();

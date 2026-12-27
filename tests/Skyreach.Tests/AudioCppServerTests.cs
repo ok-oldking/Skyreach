@@ -162,6 +162,29 @@ public sealed class AudioCppServerTests : IDisposable
     }
 
     [SkippableFact]
+    public async Task AModelThatCannotStreamSendsWholeSentencesInTheirLanguage()
+    {
+        var settings = Install("voice.gguf", "cpu", new AudioCppSpeaker("Aria", "Aria", true, ""));
+        settings = settings with { Voice = settings.Voice! with { Family = "magpie_tts", Streams = false } };
+        using var speech = new AudioCppSpeechServer();
+        speech.Configure(settings);
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(40));
+        foreach (var (text, language) in new[] { ("Hello there.", "en"), ("打开 Skyreach 的设置。", "zh") })
+        {
+            var samples = 0;
+            await foreach (var chunk in speech.SynthesizeAsync(text, limit.Token)) samples += chunk.Length;
+            Assert.Equal(240, samples);
+            var request = File.ReadLines(Path.Combine(_folder.FullName, "requests.txt")).Last();
+            Assert.Contains($"\"language\":\"{language}\"", request);
+            Assert.Contains("\"voice\":\"Aria\"", request);
+            Assert.Contains("\"response_format\":\"wav\"", request);
+            Assert.Contains("\"seed\"", request);
+            Assert.DoesNotContain("stream_format", request);
+        }
+        Assert.Contains("\"mode\": \"offline\"", File.ReadAllText(Path.Combine(_folder.FullName, "config.txt")));
+    }
+
+    [SkippableFact]
     public async Task TheAlignerIsLoadedNextToTheVoiceOnlyWhenItIsThere()
     {
         var settings = Install("voice.gguf");
