@@ -2,12 +2,20 @@ using System.Text.Json;
 
 namespace Skyreach.Core.Pets;
 
-/// <summary>A Codex-format pet: pet.json plus a 1536-px-wide sprite sheet of 192×208 frames.</summary>
+/// <summary>A Codex-format pet. Logical frames are 192×208 even on Skyreach's optional 3× sheets.</summary>
 public sealed record PetInfo(string Directory, string DisplayName, string SpritesheetPath, int SpriteVersion)
 {
     public const int FrameWidth = 192;
     public const int FrameHeight = 208;
     public int Rows => SpriteVersion == 2 ? 11 : 9;
+
+    public (int Width, int Height) FramePixels(int sheetWidth, int sheetHeight)
+    {
+        // Only opt into 3× for a complete matching grid. Preserve legacy crops on nonstandard sheets.
+        return sheetWidth == 8 * FrameWidth * 3 && sheetHeight == Rows * FrameHeight * 3
+            ? (FrameWidth * 3, FrameHeight * 3)
+            : (FrameWidth, FrameHeight);
+    }
 }
 
 /// <summary>Animation rows and per-frame durations, in milliseconds.</summary>

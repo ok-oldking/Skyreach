@@ -15,6 +15,87 @@ namespace Skyreach.App.Tests;
 
 public partial class CompanionOverlayTests
 {
+    // Override with an unpacked v2 pet to exercise real high-resolution artwork without checking it in.
+    [Fact]
+    public Task PetCropsMatchTheSheetInSettingsAndAtMaximumZoom() => OnStage(async s =>
+    {
+        var folder = Environment.GetEnvironmentVariable("SKYREACH_TEST_PET_V2") ?? PetCatalog.DefaultPetDirectory;
+        var info = PetCatalog.Load(folder)!;
+        Assert.Equal(2, info.SpriteVersion);
+        using var sheet = new Bitmap(info.SpritesheetPath);
+        var w = sheet.Size.Width / 8;
+        var h = sheet.Size.Height / 11;
+        Assert.True(sheet.PixelSize is { Width: 1536, Height: 2288 } or { Width: 4608, Height: 6864 });
+
+        void Check(Bitmap actual, int row, int column, bool sprite)
+        {
+            using var expected = new RenderTargetBitmap(actual.PixelSize);
+            var size = actual.Size;
+            var height = sprite ? size.Width * 208 / 192 : size.Height;
+            using (var context = expected.CreateDrawingContext())
+            {
+                using var options = context.PushRenderOptions(new() { BitmapInterpolationMode = sprite ? BitmapInterpolationMode.HighQuality : default });
+                context.DrawImage(sheet, new Rect(column * w, row * h, w, h),
+                    new Rect(0, size.Height - height, size.Width, height));
+            }
+            Assert.True(PetSpriteTests.Pixels(expected).AsSpan().SequenceEqual(PetSpriteTests.Pixels(actual)),
+                $"Wrong crop at row {row}, column {column} for {sheet.PixelSize} → {actual.PixelSize}");
+        }
+
+        void CheckSprite(PetSprite sprite)
+        {
+            using var image = new RenderTargetBitmap(new PixelSize((int)sprite.Bounds.Width, (int)sprite.Bounds.Height));
+            using (var context = image.CreateDrawingContext()) sprite.Render(context);
+            Check(image, sprite.CurrentFrame.Row, sprite.CurrentFrame.Column, true);
+        }
+
+        s.Host.Store.Update(settings => settings.CheckUpdates = false);
+        var vm = new SettingsViewModel(s.Host);
+        var window = new SettingsWindow(vm);
+        try
+        {
+            var choice = new PetChoice(info);
+            Assert.Equal(new PixelSize(192, 208), choice.Preview!.PixelSize);
+            Check(choice.Preview, 0, 0, false);
+            vm.Pets.Add(choice);
+            vm.SelectedPet = choice;
+            window.Show();
+            window.ShowPage("pet");
+            await Drawn();
+            var preview = Assert.Single(window.GetVisualDescendants().OfType<PetSprite>());
+            var live = Assert.IsType<PetSprite>(s.Pet);
+            Assert.Equal(info.Directory, preview.PetPath);
+            Assert.Equal(info.Directory, live.PetPath);
+            Assert.Equal(new Size(294, 320), live.Bounds.Size);
+            for (int row = 0; row < 11; row++)
+            {
+                await Until(() => preview.CurrentFrame.Row == row);
+                CheckSprite(preview);
+            }
+            live.CursorPosition = null;
+            foreach (var (name, action) in PetAnimations.All)
+            {
+                live.State = name;
+                await Until(() => live.CurrentFrame.Row == action.Row && live.CurrentFrame.Column > 0);
+                CheckSprite(live);
+            }
+            live.State = "idle";
+            var center = live.PointToScreen(new Point(147, 160));
+            for (var i = 0; i < 16; i++)
+            {
+                var angle = i * Math.PI / 8;
+                live.CursorPosition = () => (center.X + (int)(80 * Math.Sin(angle)), center.Y - (int)(80 * Math.Cos(angle)));
+                await Until(() => live.CurrentFrame == (9 + i / 8, i % 8));
+                CheckSprite(live);
+            }
+        }
+        finally
+        {
+            window.Close();
+            vm.Detach();
+        }
+    }, petHeight: 320);
+
     [Fact]
     public Task SettingsPreviewCyclesActionsAndRestartsOnSelectionWithoutDrivingOverlay() => OnStage(async s =>
     {
@@ -63,9 +144,22 @@ public partial class CompanionOverlayTests
 [Collection("Avalonia")]
 public sealed class PetSpriteTests(ChatTranscriptTests.Desktop desktop) : IClassFixture<ChatTranscriptTests.Desktop>
 {
+    [Theory]
+    [InlineData(1, 1536, 1872, 1)]
+    [InlineData(2, 1536, 2288, 1)]
+    [InlineData(1, 4608, 5616, 3)]
+    [InlineData(2, 4608, 6864, 3)]
+    [InlineData(1, 4608, 6864, 1)]
+    [InlineData(2, 4608, 2288, 1)]
+    public void OnlyMatchingGridsUseTripleResolution(int version, int width, int height, int scale)
+    {
+        var pet = new PetInfo("", "", "", version);
+        Assert.Equal((192 * scale, 208 * scale), pet.FramePixels(width, height));
+    }
+
     private static readonly Color Behind = Color.FromRgb(20, 60, 40);
 
-    private static byte[] Pixels(Bitmap picture)
+    internal static byte[] Pixels(Bitmap picture)
     {
         var bytes = new byte[picture.PixelSize.Width * picture.PixelSize.Height * 4];
         var memory = System.Runtime.InteropServices.GCHandle.Alloc(bytes, System.Runtime.InteropServices.GCHandleType.Pinned);

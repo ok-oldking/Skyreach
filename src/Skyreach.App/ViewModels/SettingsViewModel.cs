@@ -33,10 +33,10 @@ public sealed class PetChoice(PetInfo pet)
         {
             using var sheet = new Bitmap(pet.SpritesheetPath);
             // The first idle frame, scaled to the preview size.
-            var cropped = new CroppedBitmap(sheet, new Avalonia.PixelRect(0, 0, PetInfo.FrameWidth, PetInfo.FrameHeight));
+            var source = Controls.PetSprite.FrameSource(pet, sheet, 0, 0);
             var target = new RenderTargetBitmap(new Avalonia.PixelSize(PetInfo.FrameWidth, PetInfo.FrameHeight));
             using (var context = target.CreateDrawingContext())
-                context.DrawImage(cropped, new Avalonia.Rect(0, 0, PetInfo.FrameWidth, PetInfo.FrameHeight));
+                context.DrawImage(sheet, source, new Avalonia.Rect(0, 0, PetInfo.FrameWidth, PetInfo.FrameHeight));
             return target;
         }
         catch (Exception error) when (error is IOException or ArgumentException or InvalidOperationException)

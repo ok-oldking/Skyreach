@@ -178,11 +178,17 @@ public sealed class PetSprite : Control
     internal (int Row, int Column) CurrentFrame => PreviewActions ? (_previewRow, _frame)
         : _look is { } look ? (9 + look / 8, look % 8) : (PetAnimations.All[_animation].Row, _frame);
 
+    internal static Rect FrameSource(PetInfo pet, Bitmap sheet, int row, int column)
+    {
+        var (width, height) = pet.FramePixels(sheet.PixelSize.Width, sheet.PixelSize.Height);
+        return new PixelRect(column * width, row * height, width, height).ToRectWithDpi(sheet.Dpi);
+    }
+
     public override void Render(DrawingContext context)
     {
         if (_pet is null || _sheet is null) return;
         var (row, column) = CurrentFrame;
-        var source = new Rect(column * PetInfo.FrameWidth, row * PetInfo.FrameHeight, PetInfo.FrameWidth, PetInfo.FrameHeight);
+        var source = FrameSource(_pet, _sheet, row, column);
         // Keep the frame's aspect ratio inside our bounds, anchored at the bottom.
         var scale = Math.Min(Bounds.Width / PetInfo.FrameWidth, Bounds.Height / PetInfo.FrameHeight);
         var size = new Size(PetInfo.FrameWidth * scale, PetInfo.FrameHeight * scale);
