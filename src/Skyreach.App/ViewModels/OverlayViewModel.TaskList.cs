@@ -167,6 +167,8 @@ public sealed partial class OverlayViewModel
 
     partial void OnIsExpandedChanged(bool value)
     {
+        // Messages can arrive while someone reads a task. A pinned view can outlast pointer exit.
+        if (!value && HasOpenTask) CloseTask();
         OnPropertyChanged(nameof(ShowTasks));
         OnPropertyChanged(nameof(ShowEndedTasks));
         OnPropertyChanged(nameof(ShowChatNotice));

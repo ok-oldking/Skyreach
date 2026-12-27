@@ -495,6 +495,91 @@ public partial class CompanionOverlayTests
     }
 
     [Fact]
+    public Task MessagesLeaveTaskDetailsOpenUntilBackOrCollapse()
+    {
+        var chat = new PlainChat();
+        return Run(async (_, vm, _) =>
+        {
+            vm.IsExpanded = true;
+            vm.ReadTask = _ => new("Request", "Reading this", true, true);
+            vm.ShowTaskList([Task_("a", AgentTaskStage.Completed, ended: true)], Now);
+            vm.EndedOpen = true;
+            var entry = vm.Tasks.Single();
+            vm.ShowTaskCommand.Execute(entry);
+            vm.ToggleTaskRequestCommand.Execute(null);
+
+            vm.ComposerText = "First";
+            await vm.SendCommand.ExecuteAsync(null);
+            Assert.Equal("First", chat.Sent.Single().Text);
+            Assert.Same(entry, vm.OpenTask);
+            chat.Accept();
+            chat.Answer("Working");
+            await Until(() => vm.ReplyText == "Working");
+            Assert.Same(entry, vm.OpenTask);
+            await vm.SendKeepingDraftAsync("Second", freeMic: true);
+            chat.End();
+            await Until(() => chat.Sent.Count == 2);
+            Assert.Equal("Second", chat.Sent[1].Text);
+            chat.Finish();
+            await Until(() => !vm.IsReplyPending);
+            Assert.Same(entry, vm.OpenTask);
+            Assert.True(vm.ShowTaskRequest);
+            Assert.Equal("Reading this", vm.TaskMarkdown);
+
+            vm.CloseTaskCommand.Execute(null);
+            Assert.True(vm.IsExpanded && vm.EndedOpen && !entry.IsOpen);
+            Assert.Equal(("Second", "Done."), (vm.Prompt, vm.ReplyText));
+            vm.ShowTaskCommand.Execute(entry);
+            vm.IsExpanded = false;
+            vm.IsExpanded = true;
+            Assert.Null(vm.OpenTask);
+            Assert.True(vm.EndedOpen);
+        }, provider: Fake(chat));
+    }
+
+    [Fact]
+    public Task LeavingPinnedTaskDetailsWaitsForActualCollapse() => Run(async (host, vm, _) =>
+    {
+        AddTheme();
+        var window = new OverlayWindow(host, vm) { KeepPosition = true, CursorSource = () => (5, 5), ForegroundSource = () => 0 };
+        try
+        {
+            window.Show();
+            vm.KeepExpanded = true;
+            vm.ReadTask = _ => new("Request", "Progress", false, false);
+            vm.ShowTaskList([Task_("a", AgentTaskStage.Working)], Now);
+            vm.ShowTaskCommand.Execute(vm.Tasks.Single());
+            await Drawn();
+            var details = window.FindControl<Grid>("TaskDetails")!;
+            window.MouseMove(new Point(10, 10));
+            window.MouseMove(new Point(-100, -100));
+            window.UpdateView();
+            Assert.True(vm.IsExpanded && details.IsEffectivelyVisible);
+            Assert.Equal("a", vm.OpenTask?.Id);
+            vm.KeepExpanded = false;
+            Assert.True(vm.HasOpenTask);
+            window.UpdateView();
+            Assert.False(vm.IsExpanded);
+            Assert.Null(vm.OpenTask);
+
+            window.ShowFull();
+            vm.ShowTaskCommand.Execute(vm.Tasks.Single());
+            Assert.True(vm.HasOpenTask);
+            window.WindowState = WindowState.Minimized;
+            Assert.Null(vm.OpenTask);
+            window.WindowState = WindowState.Normal;
+            vm.ShowTaskCommand.Execute(vm.Tasks.Single());
+            window.Hide();
+            Assert.Null(vm.OpenTask);
+        }
+        finally
+        {
+            vm.ShowTaskList([], Now);
+            window.Close();
+        }
+    });
+
+    [Fact]
     public Task DetailsFollowATaskFromItsProgressToItsResult() => Run(async (host, vm, _) =>
     {
         if (!Application.Current!.Styles.OfType<Fluent2Theme>().Any()) Application.Current.Styles.Add(new Fluent2Theme());
