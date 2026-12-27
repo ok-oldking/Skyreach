@@ -54,7 +54,7 @@
                 Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).ClearProblemsCommand}" />
       </Grid>
       <Border Classes="task" Classes.draft="{Binding IsDraft}" Classes.running="{Binding IsRunning}" Classes.ended="{Binding IsEnded}" Classes.needsUser="{Binding NeedsUser}" Classes.pendingDispatch="{Binding IsPendingDispatch}"
-              Classes.routine="{Binding !IsAttention}" Classes.failed="{Binding HasFailed}" Classes.open="{Binding IsOpen}">
+              Classes.routine="{Binding !IsAttention}" Classes.failed="{Binding HasFailed}">
         <Grid ColumnSpacing="8" RowDefinitions="Auto,Auto,Auto">
           <Grid.ColumnDefinitions>
             <ColumnDefinition Width="Auto" />
@@ -477,10 +477,6 @@
     </Style>
     <Style Selector="Border.task.failed">
       <Setter Property="Background" Value="#1FEF4458" />
-    </Style>
-    <!-- Its details are shown above. The frame takes no room. -->
-    <Style Selector="Border.task.open">
-      <Setter Property="BoxShadow" Value="inset 0 0 0 1 #804CC9F0" />
     </Style>
     <!-- What was not sent yet has the blue of the chat. The dot and the words tell what it waits for. -->
     <Style Selector="Border.task.draft, Border.task.pendingDispatch">

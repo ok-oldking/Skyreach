@@ -334,14 +334,36 @@ public partial class CompanionOverlayTests
             Assert.Equal(["bad", "run"], Entries(active));
             Assert.Same(line, vm.ActiveTasks[1]);
 
-            // The details of a finished task fold the others, and going back opens them again.
+            // The details of a task take the place of the list, and going back brings it back as it was.
+            foreach (var open in new[] { true, false })
+            {
+                vm.EndedOpen = open;
+                await Drawn();
+                var room = vm.ReplyMaxHeight;
+                vm.ShowTaskCommand.Execute(vm.EndedTasks[0]);
+                await Drawn();
+                Assert.Empty(Entries(active));
+                Assert.Empty(Entries(history));
+                Assert.False(fold.IsEffectivelyVisible);
+                Assert.True(vm.ReplyMaxHeight > room && window.FindControl<TextBox>("Input")!.IsEffectivelyVisible);
+                vm.CloseTaskCommand.Execute(null);
+                await Drawn();
+                Assert.Equal((open, true, room), (vm.EndedOpen, fold.IsEffectivelyVisible, vm.ReplyMaxHeight));
+                Assert.Equal(["bad", "run"], Entries(active));
+                Assert.Equal(open ? ["ok", "off"] : [], Entries(history));
+            }
+            // What changes meanwhile is there afterwards: new work, one that asks, and one that ended.
             vm.EndedOpen = true;
             vm.ShowTaskCommand.Execute(vm.EndedTasks[0]);
+            vm.ShowTaskList([Task_("new", AgentTaskStage.Working), Task_("run", AgentTaskStage.NeedsUser), Task_("done", AgentTaskStage.Completed, ended: true), .. ended], Now);
             await Drawn();
-            Assert.False(vm.EndedOpen);
-            Assert.Equal(["bad", "run"], Entries(active));
+            Assert.Empty(Entries(active));
+            Assert.Equal("ok", vm.OpenTask?.Id);
             vm.CloseTaskCommand.Execute(null);
-            Assert.True(vm.EndedOpen);
+            await Drawn();
+            Assert.Equal(["run", "bad", "new"], Entries(active));
+            Assert.Equal(["done", "ok", "off"], Entries(history));
+            Assert.Equal(active.Extent.Height, vm.ActiveTasksHeight, 1.0);
             // Without any, the next ones are folded again.
             vm.ShowTaskList([Task_("run", AgentTaskStage.Working)], Now);
             await Drawn();
@@ -527,7 +549,7 @@ public partial class CompanionOverlayTests
             Assert.Equal("Reading this", vm.TaskMarkdown);
 
             vm.CloseTaskCommand.Execute(null);
-            Assert.True(vm.IsExpanded && vm.EndedOpen && !entry.IsOpen);
+            Assert.True(vm.IsExpanded && vm.EndedOpen && vm.ShowEndedTasks);
             Assert.Equal(("Second", "Done."), (vm.Prompt, vm.ReplyText));
             vm.ShowTaskCommand.Execute(entry);
             vm.IsExpanded = false;
@@ -537,7 +559,7 @@ public partial class CompanionOverlayTests
             vm.IsExpanded = true;
             Assert.Same(entry, vm.OpenTask);
             Assert.Equal("Written meanwhile", vm.TaskMarkdown);
-            Assert.True(entry.IsOpen && !vm.EndedOpen);
+            Assert.False(vm.ShowEndedTasks);
             vm.CloseTaskCommand.Execute(null);
             Assert.Null(vm.OpenTask);
             Assert.True(vm.EndedOpen);
@@ -791,7 +813,7 @@ public partial class CompanionOverlayTests
                     vm.IsExpanded = true;
                     vm.ShowTaskCommand.Execute(entry);
                     await Drawn();
-                    Assert.True(entry.IsOpen && !entry.ShowDetail);
+                    Assert.False(vm.ShowTasks);
                 }
 
                 // While the prompt waits for its reply, and with the reply.
@@ -809,7 +831,7 @@ public partial class CompanionOverlayTests
                     await Open();
                     var with = await Small();
                     Assert.Same(entry, vm.OpenTask);
-                    Assert.True(entry.ShowDetail && !entry.IsOpen);
+                    Assert.True(entry.ShowDetail);
                     Assert.Equal(without, with);
                 }
 
@@ -866,9 +888,9 @@ public partial class CompanionOverlayTests
             window.MouseUp(at, MouseButton.Left);
             await Settle();
             Assert.True(double.IsNaN(vm.ReplyHeight));
-            Assert.Equal(("a", false, true), (vm.OpenTask?.Id, vm.EndedOpen, details.IsEffectivelyVisible));
-            // The details take the room of the finished tasks, and never that of the active ones.
-            Assert.True(window.FindControl<ScrollViewer>("ActiveTaskList")!.IsEffectivelyVisible);
+            Assert.Equal(("a", true), (vm.OpenTask?.Id, details.IsEffectivelyVisible));
+            // They take the room of the whole list.
+            Assert.False(vm.ShowTasks || vm.ShowEndedTasks || window.FindControl<ScrollViewer>("ActiveTaskList")!.IsEffectivelyVisible);
             Assert.Equal(2, vm.ActiveTasks.Count);
             var request = window.FindControl<ScrollViewer>("TaskRequestScroller")!;
             Assert.False(vm.TaskRequestOpen || request.IsEffectivelyVisible);

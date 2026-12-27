@@ -114,9 +114,9 @@ public sealed partial class OverlayViewModel
         // The time until a reset gets shorter, also while nothing is read.
         foreach (var agent in UsageAgents)
             if (agent is { Limits: { } limits, IsReading: false }) ShowUsage(agent, limits, now);
-        IEnumerable<UsageAgent?> seen = [ChatUsage, .. ActiveTasks.Concat(EndedOpen ? EndedTasks : []).Select(t => t.Usage)];
-        // The reports in the conversation, which the details of a task cover.
-        if (!HasOpenTask) seen = seen.Concat(History.Select(m => m.Task).Append(ShowPromptReport ? PromptTask : null).Select(r => UsageAgents.FirstOrDefault(a => a.Name == r?.App)));
+        IEnumerable<UsageAgent?> seen = [ChatUsage];
+        // The details of a task cover the list and the reports in the conversation.
+        if (!HasOpenTask) seen = seen.Concat(ActiveTasks.Concat(EndedOpen ? EndedTasks : []).Select(t => t.Usage)).Concat(History.Select(m => m.Task).Append(ShowPromptReport ? PromptTask : null).Select(r => UsageAgents.FirstOrDefault(a => a.Name == r?.App)));
         foreach (var agent in seen.OfType<UsageAgent>().Distinct())
         {
             var startedAgain = agent.Limits?.Limits.Any(l => l.Resets > agent.Asked && l.Resets <= now) == true;

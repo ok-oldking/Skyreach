@@ -94,7 +94,7 @@ public partial class OverlayWindow : Window
             vm.CloseTaskCommand.Execute(null);
         };
         TaskTitle.Tapped += (_, _) => vm.ToggleTaskRequestCommand.Execute(null);
-        // On the window, because the entry that opened the details has the focus, or nothing has when that entry was folded away.
+        // On the window, because the entry that opened the details has the focus, which is hidden with the list then.
         // Before the text boxes, which take these keys also when they do nothing there.
         AddHandler(KeyDownEvent, OnBackKeyDown, RoutingStrategies.Tunnel, handledEventsToo: true);
         AddHandler(KeyUpEvent, (_, e) => _heldBackKeys.Remove(e.Key), RoutingStrategies.Tunnel, handledEventsToo: true);
@@ -572,7 +572,7 @@ public partial class OverlayWindow : Window
     }
 
     /// <summary>The full view may grow up to the top of the screen.</summary>
-    private double FullReplyMaxHeight() => Math.Max(_vm.ActiveTasks.Count > 0 ? LeastReplyHeight : MinReplyHeight, FullViewRoom());
+    private double FullReplyMaxHeight() => Math.Max(_vm.ActiveTasks.Count > 0 && !_vm.HasOpenTask ? LeastReplyHeight : MinReplyHeight, FullViewRoom());
 
     private const double ViewChrome = 228, MinReplyHeight = 200, LeastTasksHeight = 180, LeastEndedHeight = 84;
     /// <summary>What stays of the conversation when the active tasks need the room.</summary>

@@ -9,16 +9,11 @@ namespace Skyreach.App.ViewModels;
 /// <summary>What was asked and done before a task was interrupted.</summary>
 public sealed record EarlierAttempt(string Title, string Request, string Problem, string TextLabel, string Text, string Html);
 
-/// <summary>One task in full: what was asked, what it has written so far, and its result. It is shown in place of the conversation.</summary>
+/// <summary>One task in full: what was asked, what it has written so far, and its result. It is shown in place of the conversation and the task list.</summary>
 public sealed partial class OverlayViewModel
 {
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasOpenTask), nameof(ConversationMinHeight))] private TaskItem? _openTask;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasOpenTask), nameof(ConversationMinHeight), nameof(ShowTasks), nameof(ShowEndedTasks))] private TaskItem? _openTask;
     public bool HasOpenTask => OpenTask != null;
-    partial void OnOpenTaskChanged(TaskItem? oldValue, TaskItem? newValue)
-    {
-        if (oldValue != null) oldValue.IsOpen = false;
-        if (newValue != null) newValue.IsOpen = IsExpanded;
-    }
     /// <summary>The overlay does not become small for a task that has written little, and then grow with it.</summary>
     public double ConversationMinHeight => HasOpenTask ? 200 : 0;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasTaskRequest), nameof(ShowTaskRequest))] private string _taskRequest = "";
@@ -43,19 +38,11 @@ public sealed partial class OverlayViewModel
     /// <summary>Tests and snapshots replace it.</summary>
     internal Func<string, AgentTaskContent?>? ReadTask { get; set; }
 
-    /// <summary>Leaves the room to the text. The button below still opens the finished tasks, to go to another one. Active work stays where it is.</summary>
-    private void FoldEnded()
-    {
-        if (OpenTask == null) _endedWasOpen = EndedOpen;
-        EndedOpen = false;
-    }
-
     [RelayCommand]
     private void ShowTask(TaskItem task)
     {
         ClosePanels();
         _reported = null;
-        FoldEnded();
         OpenTask = task;
         RefreshOpenTask(opened: true);
     }
@@ -76,7 +63,6 @@ public sealed partial class OverlayViewModel
         if (item.Tokens.Length == 0 && _log.TokensOf(report.Id) is { } use) item.Tokens = TokensAndCost(use, ended: true);
         ClosePanels();
         _reported = new(report.Request, report.Cut ? report.Result + "\n\n…" : report.Result, true, (report.IsDone || report.IsUnresolved) && report.Result.Length > 0) { Folder = report.Folder };
-        FoldEnded();
         OpenTask = item;
         RefreshOpenTask(opened: true);
     }
@@ -90,7 +76,6 @@ public sealed partial class OverlayViewModel
     [RelayCommand]
     private void CloseTask()
     {
-        EndedOpen = _endedWasOpen && EndedTasks.Count > 0;
         OpenTask = null;
         _reported = null;
     }
