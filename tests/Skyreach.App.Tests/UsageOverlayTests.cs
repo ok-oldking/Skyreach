@@ -41,10 +41,10 @@ public partial class CompanionOverlayTests
             {
                 window.Width = width;
                 await Drawn();
-                // The entry stays clean. The number is in the tip of its ring. Active tasks are first.
+                // The entry stays clean. The number is in the tip of its ring. What failed is first, then the active tasks.
                 var list = window.FindControl<StackPanel>("Notices")!.GetVisualDescendants().ToList();
                 Assert.DoesNotContain(list.OfType<TextBlock>(), t => t.IsEffectivelyVisible && t.Text is "184k" or "≥2.4M" or "–");
-                Assert.Equal(["184k", "–", "≥2.4M", "–", null], list.OfType<UsageRing>().Select(r => r.Facts?.Items.Single().Value));
+                Assert.Equal([null, "184k", "–", "≥2.4M", "–"], list.OfType<UsageRing>().Select(r => r.Facts?.Items.Single().Value));
             }
             // The details have no other place for the number, and say nothing about an unknown one.
             Assert.EndsWith(" · 184k", vm.Tasks[0].FullState);

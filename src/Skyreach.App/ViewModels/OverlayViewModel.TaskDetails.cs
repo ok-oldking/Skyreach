@@ -14,6 +14,11 @@ public sealed partial class OverlayViewModel
 {
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasOpenTask), nameof(ConversationMinHeight))] private TaskItem? _openTask;
     public bool HasOpenTask => OpenTask != null;
+    partial void OnOpenTaskChanged(TaskItem? oldValue, TaskItem? newValue)
+    {
+        if (oldValue != null) oldValue.IsOpen = false;
+        if (newValue != null) newValue.IsOpen = true;
+    }
     /// <summary>The overlay does not become small for a task that has written little, and then grow with it.</summary>
     public double ConversationMinHeight => HasOpenTask ? 200 : 0;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasTaskRequest), nameof(ShowTaskRequest))] private string _taskRequest = "";
@@ -64,8 +69,8 @@ public sealed partial class OverlayViewModel
     {
         var item = Tasks.FirstOrDefault(t => t.Id == report.Id) ?? new TaskItem(report.Id)
         {
-            AppName = report.App, Summary = report.Title, IsDone = report.IsDone, HasFailed = report.HasFailed, NeedsUser = report.IsUnverified || report is { IsUnresolved: true, IsWaiting: false }, WaitsForOutside = report.IsWaiting, IsScheduled = report.IsScheduled,
-            State = string.Join(" · ", new[] { report.IsScheduled ? T("Scheduled") : "", report.IsHere ? T("Done in this conversation") : report.IsDone ? T("Done") : report.IsStopped ? T("Stopped") : report.IsUnverified ? T("Not confirmed") : report.IsPrompt ? T("Needs you") : report.IsUnresolved ? T("Ended, something is open") : T("Failed"), report.App, report.Project }.Where(p => p.Length > 0)),
+            AppName = report.App, Summary = report.Title, IsDone = report.IsDone, HasFailed = report.HasFailed, NeedsUser = report.IsUnverified || report is { IsUnresolved: true, IsWaiting: false, IsPrompt: false }, WaitsForOutside = report.IsWaiting, IsScheduled = report.IsScheduled,
+            State = string.Join(" · ", new[] { report.IsScheduled ? T("Scheduled") : "", report.IsHere ? T("Done in this conversation") : report.IsDone ? T("Done") : report.IsStopped ? T("Stopped") : report.IsUnverified ? T("Not confirmed") : report.IsPrompt ? T("No longer waiting for you") : report.IsUnresolved ? T("Ended, something is open") : T("Failed"), report.App, report.Project }.Where(p => p.Length > 0)),
             Detail = report.Problem.Length > 0 ? UserErrors.Explain(report.Problem, report.App) : report is { IsUnresolved: true, Attention.Length: > 0 } ? T("The agent reports: {0}", report.Attention) : ""
         };
         if (item.Tokens.Length == 0 && _log.TokensOf(report.Id) is { } use) item.Tokens = TokensAndCost(use, ended: true);

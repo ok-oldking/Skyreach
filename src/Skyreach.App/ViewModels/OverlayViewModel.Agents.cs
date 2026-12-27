@@ -32,6 +32,10 @@ public sealed partial class OverlayViewModel
 
     private string? _taskNoticeId;
     private string? _taskNoticeText;
+    private TaskNoticeKind _taskNoticeKind;
+    private DateTime _taskNoticeUntil;
+    /// <summary>In the full view the entry of the task already says the same, for as long as it is true.</summary>
+    public bool ShowChatNotice => ChatNotice.Length > 0 && !(IsExpanded && ChatNotice == _taskNoticeText && Tasks.Any(t => t.Id == _taskNoticeId));
 
     /// <summary>Shows a brief local notice (and optional speech) for auto-resume events without invoking the main chat model.</summary>
     internal void OnTaskNotice(TaskNotice notice)
@@ -39,11 +43,10 @@ public sealed partial class OverlayViewModel
         var now = DateTime.UtcNow;
         var message = FormatTaskNotice(notice, now);
         RefreshTasks();
-        _taskNoticeId = notice.TaskId;
-        _taskNoticeText = message;
+        (_taskNoticeId, _taskNoticeText, _taskNoticeKind, _taskNoticeUntil) = (notice.TaskId, message, notice.Kind, now + NoticeTime);
         if (!CanContinue) ChatNotice = message;
         else SetStatus(message);
-        _announceUntil = now + TimeSpan.FromSeconds(10);
+        _announceUntil = now + NoticeTime;
         RevealRequested?.Invoke();
         if (!IsBusy && !UserIsTalking)
         {
@@ -51,6 +54,15 @@ public sealed partial class OverlayViewModel
             else if (_host.UsesLocalVoice) _host.Voice.Announce(message);
         }
         if (!IsBusy) AutoHideRequested?.Invoke(10_000);
+    }
+
+    private static readonly TimeSpan NoticeTime = TimeSpan.FromSeconds(10);
+
+    /// <summary>That a task waits for its limit is news until it no longer does. That one was sent or goes on is only news for a moment.</summary>
+    internal void ExpireTaskNotice(DateTime now)
+    {
+        if (_taskNoticeId is not { } id || now < _taskNoticeUntil) return;
+        if (_taskNoticeKind != TaskNoticeKind.WaitingForReset || Tasks.FirstOrDefault(t => t.Id == id) is not { IsWaitingForReset: true }) ClearTaskNotice(id);
     }
 
     private void ClearTaskNotice(string taskId)

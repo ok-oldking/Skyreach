@@ -541,6 +541,11 @@ public sealed partial class AgentTasksTests : IDisposable
         var first = await ReportAsync(tasks);
         Assert.Equal("Choose a folder.", first.Say);
         tasks.Reported(first.Id);
+        // Told once, and still listed as open until the task goes on. That brings no second alert.
+        Assert.Equal((AgentTaskStage.NeedsUser, "Choose a folder."), (tasks.Snapshot().Single().Stage, tasks.Snapshot().Single().Attention));
+        codex.Notify("item/started", new { threadId = ChatId, turnId = "own", item = new { type = "commandExecution", id = "go", command = "dotnet build" } });
+        await UntilAsync(() => tasks.Snapshot().Single() is { Stage: AgentTaskStage.Working, Attention: "" });
+        Assert.Null(tasks.NextReport());
         codex.Say("2", "SKYREACH: attention | Choose a folder.");
         codex.Say("3", "SKYREACH: attention | Connect the device.");
         var second = await ReportAsync(tasks);

@@ -171,7 +171,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     [ObservableProperty] private TaskReport? _promptTask;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(Caption), nameof(HasReplyText))] private string _replyText = "";
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(Caption), nameof(HasReplyText))] private string _spokenText = "";
-    [ObservableProperty] private string _chatNotice = "";
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowChatNotice))] private string _chatNotice = "";
     /// <summary>
     /// The small view's text. While a voice reads, only the words heard so far. They stay until the next reply,
     /// so the text does not change under the reader when the voice ends.

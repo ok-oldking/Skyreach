@@ -101,6 +101,9 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         public AgentReport? Prompt;
         public string? PromptAnswer;
         public AgentReport? StatePrompt;
+        /// <summary>What the running task asked the user for, which the list shows also after it was told, and what the task did last before that.</summary>
+        public string? Asked;
+        public string AskedAfter = "";
         public int PromptNumber;
         /// <summary>What is still open, as the agent of a completed task said. "" when it did not say what, and null when it said nothing of that kind.</summary>
         public string? Attention;
@@ -1380,7 +1383,12 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         {
             void Report(Delivery state)
             {
-                lock (_gate) added.State = state;
+                lock (_gate)
+                {
+                    added.State = state;
+                    // The task has something new to go on with.
+                    if (state is Delivery.Active or Delivery.NewTurn) task.Asked = null;
+                }
                 Changed?.Invoke();
             }
             try { await task.Relay!.SteerAsync(message, Report, token); }
@@ -1459,6 +1467,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         {
             task.Note = "";
             task.StatePrompt = null;
+            task.Asked = null;
             if (result.Error != null) (task.Prompt, task.PromptAnswer) = (null, null);
         }
         if (await TryHoldForLimitResetAsync(task, result)) return;
@@ -1638,16 +1647,14 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         var say = answer.Contains("SKYREACH:", StringComparison.OrdinalIgnoreCase) ? TaskOutcome.Prompt(answer) : null;
         lock (_gate)
         {
-            if (_closing || task.Stop.IsCancellationRequested || task.Ended != null || task.PromptAnswer == answer) return;
-            if (say == null)
-            {
-                // A later final answer supersedes an undelivered request.
-                (task.Prompt, task.PromptAnswer) = (null, null);
-                return;
-            }
-            task.PromptAnswer = answer;
-            task.Prompt = NewPrompt(task, say);
+            if (_closing || task.Stop.IsCancellationRequested || task.Ended != null) return;
+            (task.Asked, task.AskedAfter) = (say, task.Relay?.Step?.Text ?? "");
+            if (task.PromptAnswer == answer) return;
+            // A later final answer supersedes an undelivered request.
+            (task.Prompt, task.PromptAnswer) = say == null ? (null, null) : (NewPrompt(task, say), answer);
         }
+        Changed?.Invoke();
+        if (say == null) return;
         Log.Info($"Task {task.Id} app={task.App} requested attention while running");
         ReportReady?.Invoke();
     }

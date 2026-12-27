@@ -134,6 +134,11 @@ public sealed class TaskReportCard : Border
     public static readonly StyledProperty<Func<TaskReport, ViewModels.UsageFacts?>?> FactsProperty = AvaloniaProperty.Register<TaskReportCard, Func<TaskReport, ViewModels.UsageFacts?>?>(nameof(Facts));
     /// <summary>Tells what a task used, for the tip of the ring.</summary>
     public Func<TaskReport, ViewModels.UsageFacts?>? Facts { get => GetValue(FactsProperty); set => SetValue(FactsProperty, value); }
+    public static readonly StyledProperty<IReadOnlyList<string>?> NeedsProperty = AvaloniaProperty.Register<TaskReportCard, IReadOnlyList<string>?>(nameof(Needs));
+    /// <summary>The tasks that need the user now. The card stays in the conversation, and must not go on asking once its task does not. Null when nobody knows.</summary>
+    public IReadOnlyList<string>? Needs { get => GetValue(NeedsProperty); set => SetValue(NeedsProperty, value); }
+    private bool _isSettled;
+    private bool IsSettled => Task is { IsPrompt: true } task && Needs is { } needs && !needs.Contains(task.Id);
     /// <summary>The whole report in one line, for one whose task is not known.</summary>
     public string? Heading { get => GetValue(HeadingProperty); set => SetValue(HeadingProperty, value); }
     public TaskReport? Task { get => GetValue(TaskProperty); set => SetValue(TaskProperty, value); }
@@ -153,7 +158,8 @@ public sealed class TaskReportCard : Border
     {
         base.OnPropertyChanged(change);
         if (change.Property == HeadingProperty || change.Property == TaskProperty || change.Property == CommandProperty
-            || change.Property == AgentsProperty || change.Property == UsageCommandProperty || change.Property == FactsProperty) Build();
+            || change.Property == AgentsProperty || change.Property == UsageCommandProperty || change.Property == FactsProperty
+            || change.Property == NeedsProperty && IsSettled != _isSettled) Build();
     }
 
     private void Build()
@@ -161,11 +167,12 @@ public sealed class TaskReportCard : Border
         var task = Task;
         Classes.Set("done", task is { IsDone: true });
         Classes.Set("failed", task is { HasFailed: true });
-        Classes.Set("stopped", task is { IsStopped: true });
-        Classes.Set("needsUser", task is { IsUnresolved: true, IsWaiting: false });
-        var icon = task switch { null => "IconInfo", { IsDone: true } => "IconCheck", { IsStopped: true } => "IconStop", { IsHere: true } => "IconClock", { IsWaiting: true } => "IconInfo", _ => "IconAlert" };
+        var settled = _isSettled = IsSettled;
+        Classes.Set("stopped", settled || task is { IsStopped: true });
+        Classes.Set("needsUser", !settled && task is { IsUnresolved: true, IsWaiting: false });
+        var icon = task switch { null => "IconInfo", _ when settled => "IconCheck", { IsDone: true } => "IconCheck", { IsStopped: true } => "IconStop", { IsHere: true } => "IconClock", { IsWaiting: true } => "IconInfo", _ => "IconAlert" };
         var title = task is { Title.Length: > 0 } ? task.Title : Heading ?? "";
-        var state = T(task switch { null => "Skyreach task notification", { IsPrompt: true } => "Needs you", { IsHere: true } => "Scheduled task", { IsScheduled: true, IsDone: true } => "Scheduled task finished",
+        var state = T(task switch { null => "Skyreach task notification", { IsPrompt: true } => settled ? "No longer waiting for you" : "Needs you", { IsHere: true } => "Scheduled task", { IsScheduled: true, IsDone: true } => "Scheduled task finished",
             { IsScheduled: true, IsStopped: true } => "Scheduled task stopped", { IsScheduled: true, IsUnverified: true } => "Scheduled task ended without a final answer", { IsUnverified: true } => "Task ended without a final answer",
             { IsScheduled: true, IsUnresolved: true } => "Scheduled task ended with something open", { IsUnresolved: true } => "Task ended with something open", { IsScheduled: true } => "Scheduled task failed", { IsDone: true } => "Task finished", { IsStopped: true } => "Task stopped", _ => "Task failed" });
         var caption = string.Join(" · ", new[] { state, task?.App ?? "", task?.Model ?? "", ViewModels.AgentModelPicker.Level(task?.Effort ?? ""), task?.Project ?? "" }.Where(p => p.Length > 0));

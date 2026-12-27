@@ -480,10 +480,15 @@ chat that fits decides, and a new chat uses the app that the project used last.
 A long chat (more than 100,000 tokens) that has rested as long as described in [One conversation](#one-conversation) gets no more tasks, because its agent would have to read all of it again.
 Skyreach starts a new chat with a note about the latest work and says so. A task that a usage limit interrupted goes on in its own chat.
 
-**The task list.** Every task that runs, waits or needs you has its entry above the text box of the opened overlay, and nothing folds it away. Those that need you come first, then the running ones. An entry has a short
-summary in your language, its state, the app, the project and the time. An entry only offers what the app allows: stop the task, or try again after a message that was certainly not delivered. It also says when a task needs you or when a correction has
-not taken effect.
-Finished, failed and stopped tasks take one line below, such as “3 finished · 1 failed”. Click it to open or fold them. Its dot is red when one has failed and green otherwise.
+**The task list.** It is above the text box of the opened overlay, in three parts:
+
+- **What needs you** comes first, in amber or red, with the reason and the buttons: a question or approval, a task that waits to be sent, a missed schedule, a correction that has not taken effect, and work that failed,
+  ended without a final answer or left something open. An entry leaves by itself once the task goes on. What has ended stays until you remove it or try it again. Three of those are shown, and **Show more** has the rest.
+- **What runs or waits** takes two short lines each: what the agent does now, or when the task goes on after a usage limit. Point at an entry to read all of it. Nothing is needed from you, and nothing folds it away.
+- **What is finished** is one line, such as “3 finished”. Click it to open or fold them. Completed tasks leave after an hour. One that only waits for something outside, such as a build, is marked in blue.
+  **Clear finished** never removes what still needs you.
+
+An entry only offers what the app allows: stop the task, or try again after a message that was certainly not delivered. Click it for the details; its entry then has a frame. The small view only shows what asks you now.
 
 Point at the ring on an entry to see how many tokens the task used, with its new input, input from the cache and output, and what they would cost at API prices. The card of a finished task in the conversation has the same ring. Every model call counts,
 so most of a large number is usually the same context read from the cache again. Only this task counts, not what its chat did before. “≥” means that some of the work is missing from the count, such as a Codex or

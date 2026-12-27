@@ -30,13 +30,17 @@ public partial class CompanionOverlayTests
         Assert.Equal(2, vm.ActiveTasks.Count);
         Assert.Empty(vm.EndedTasks);
         Assert.False(vm.TaskNeedsUser);
-        Assert.Equal("Tasks · 2 waiting", vm.TaskSummary);
+        Assert.Equal("2 waiting", vm.ActiveTasks[0].GroupHeader);
 
         var first = vm.ActiveTasks[0];
         Assert.Equal((true, "Cancel", false, true), (first.CanStop, first.StopLabel, first.IsRunning, first.IsWaitingForReset));
         Assert.Equal("Waiting for limit reset · resumes in 28m", first.Stage);
         Assert.Contains("Claude Code reached its usage limit. Will resume automatically at", first.Detail);
         Assert.Contains("unless you cancel.", first.Detail);
+        // Nothing is needed for it, so the entry only says when it goes on. The details and the tip have the rest.
+        Assert.Equal((false, false, ""), (first.IsAttention, first.ShowDetail, first.Remark));
+        Assert.Equal($" · {OverlayViewModel.When(new DateTimeOffset(resumeAt), now)} · Claude Code · Default · Default · web", first.Line);
+        Assert.Contains("unless you cancel.", first.Tip);
 
         var second = vm.ActiveTasks[1];
         Assert.Contains("is still at its usage limit. Will retry automatically at", second.Detail);
@@ -55,7 +59,7 @@ public partial class CompanionOverlayTests
         {
             await Task.CompletedTask;
             vm.ShowTaskList([waiting, retryWaiting], now);
-            Assert.Equal("任务 · 2 个等待中", vm.TaskSummary);
+            Assert.Equal("2 个等待中", vm.ActiveTasks[0].GroupHeader);
             Assert.Equal("等待额度重置 · 28 分钟后继续", vm.ActiveTasks[0].Stage);
             Assert.Equal("取消", vm.ActiveTasks[0].StopLabel);
             Assert.Contains("Claude Code 的用量额度已用完。将在", vm.ActiveTasks[0].Detail);

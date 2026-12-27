@@ -42,7 +42,10 @@ public partial class CompanionOverlayTests
             Task_("c", AgentTaskStage.Working, app: "antigravity", canStop: true),
             Task_("d", AgentTaskStage.Failed, problem: "The message was not delivered. stream disconnected before completion", ended: true, canRetry: true)
         ], Now);
-        Assert.Equal(("任务 · 2 个进行中 · 1 个等待中", "1 个已结束 · 1 个未成功"), (vm.TaskSummary, vm.EndedSummary));
+        // The change that is not in effect and the message that never arrived need the user. Nothing else does.
+        Assert.Equal(["a", "d", "c", "b"], vm.ActiveTasks.Select(t => t.Id));
+        Assert.Equal(["2 个需要你处理", "", "1 个进行中 · 1 个等待中", ""], vm.ActiveTasks.Select(t => t.GroupHeader));
+        Assert.Empty(vm.EndedTasks);
         var (desktop, waiting, own, failed) = (vm.Tasks[0], vm.Tasks[1], vm.Tasks[2], vm.Tasks[3]);
         Assert.Equal("进行中 · 1 小时 15 分钟 · Codex · gpt-6-luna · 高 · web", desktop.State);
         // Another app runs it, so Skyreach offers no button that would not work.
@@ -64,14 +67,14 @@ public partial class CompanionOverlayTests
         vm.IsExpanded = true;
         AgentTaskView[] tasks = [Task_("a", AgentTaskStage.Unresolved, ended: true) with { Attention = "测试通过，但推送被拒绝" }, Task_("b", AgentTaskStage.Unresolved, ended: true), Task_("c", AgentTaskStage.Completed, ended: true)];
         vm.ShowTaskList(tasks, Now);
-        Assert.Equal("3 个已结束 · 2 个有待处理事项", vm.EndedSummary);
-        Assert.False(vm.TasksDone);
+        // It is over, but not settled, so it is not among what is finished.
+        Assert.Equal(("1 个已结束", true, "2 个需要你处理"), (vm.EndedSummary, vm.TasksDone, vm.ActiveTasks[0].GroupHeader));
         vm.ShowTaskList(tasks, Now.AddDays(2));
-        Assert.Equal(["a", "b"], vm.EndedTasks.Select(t => t.Id));
-        var item = vm.EndedTasks[0];
+        Assert.Equal(["a", "b"], vm.ActiveTasks.Select(t => t.Id));
+        var item = vm.ActiveTasks[0];
         Assert.StartsWith("已结束，仍有待处理事项", item.State);
         Assert.Equal("代理报告：测试通过，但推送被拒绝", item.Detail);
-        Assert.Equal("", vm.EndedTasks[1].Detail);
+        Assert.Equal("", vm.ActiveTasks[1].Detail);
         Assert.Equal((false, true, false, true), (item.IsDone, item.NeedsUser, item.HasFailed, item.CanDismiss));
         // It is over, so it does not open the small view by itself.
         Assert.False(vm.TaskNeedsUser);
@@ -109,8 +112,11 @@ public partial class CompanionOverlayTests
         vm.CloseTaskCommand.Execute(null);
         vm.ShowTaskList([Task_("a", AgentTaskStage.Unresolved, ended: true) with { Attention = open, Waiting = waiting }], Now);
         vm.EndedOpen = true;
-        await Shown("The agent reports: " + open);
-        var item = vm.EndedTasks.Single();
+        var item = vm.Tasks.Single();
+        Assert.Equal(waiting, vm.EndedTasks.Contains(item));
+        Assert.Equal(!waiting, vm.ActiveTasks.Contains(item));
+        if (waiting) Assert.Equal(("1 finished · 1 waiting for something outside", "The agent reports: " + open), (vm.EndedSummary, item.Remark));
+        else await Shown("The agent reports: " + open);
         Assert.Equal((false, !waiting, false, waiting), (item.IsDone, item.NeedsUser, item.IsRunning, item.WaitsForOutside));
         Assert.StartsWith("Ended, something is open", item.State);
         vm.ShowTaskList([], Now);
@@ -177,8 +183,12 @@ public partial class CompanionOverlayTests
             Assert.True(vm.Tasks.Single(t => t.Id == "b") is { IsRunning: true, NeedsUser: false });
             await Drawn();
             TextBlock[] Lines(string id) => window.GetVisualDescendants().OfType<TextBlock>().Where(t => t.Classes.Contains("taskStep") && t.IsEffectivelyVisible && t.DataContext is TaskItem item && item.Id == id).ToArray();
-            Assert.Equal((1, 2, 0), (Lines("a").Length, Lines("b").Length, Lines("c").Length));
-            Assert.All(Lines("a").Concat(Lines("b")), line => Assert.InRange(line.Bounds.Height, 1, 20));
+            Assert.Equal((0, 1, 0), (Lines("a").Length, Lines("b").Length, Lines("c").Length));
+            // The step is in the line of the state, in place of the model and the project.
+            Assert.StartsWith(" · 1 小时 15 分钟 · Codex · Bash: dotnet test", vm.Tasks.Single(t => t.Id == "a").Line);
+            Assert.EndsWith("· web", vm.Tasks.Single(t => t.Id == "c").Line);
+            Assert.All(window.GetVisualDescendants().OfType<TextBlock>().Where(t => t.Classes.Contains("taskState") && t.DataContext is TaskItem { IsAttention: false }), t => Assert.Single(t.TextLayout.TextLines));
+            Assert.All(Lines("b"), line => Assert.InRange(line.Bounds.Height, 1, 20));
             if (Environment.GetEnvironmentVariable("SKYREACH_RENDER") is { Length: > 0 } folder)
             {
                 using var frame = window.CaptureRenderedFrame()!;
@@ -274,18 +284,20 @@ public partial class CompanionOverlayTests
             await Drawn();
             var (active, history, fold) = (window.FindControl<ScrollViewer>("ActiveTaskList")!, window.FindControl<ScrollViewer>("EndedTaskList")!, window.FindControl<ToggleButton>("EndedTasksButton")!);
             string[] Entries(Control list) => !list.IsEffectivelyVisible ? [] : list.GetVisualDescendants().OfType<Button>().Where(b => b.Classes.Contains("task") && b.IsEffectivelyVisible).Select(b => ((TaskItem)b.DataContext!).Id).ToArray();
+            string[] Headers() => active.GetVisualDescendants().OfType<TextBlock>().Where(t => t.Classes.Contains("taskGroup") && t.IsEffectivelyVisible).Select(t => t.Text!).ToArray();
             // Folded from the start, with what is in it.
-            Assert.Equal((false, true, "3 finished · 1 failed"), (vm.EndedOpen, fold.IsEffectivelyVisible, vm.EndedSummary));
-            Assert.Empty(Entries(active));
+            // What failed is not hidden with them.
+            Assert.Equal((false, true, "2 finished"), (vm.EndedOpen, fold.IsEffectivelyVisible, vm.EndedSummary));
+            Assert.Equal(["bad"], Entries(active));
             Assert.Empty(Entries(history));
 
             // New work comes while the finished tasks are folded.
             vm.ShowTaskList([Task_("run", AgentTaskStage.Working, canStop: true), .. ended], Now);
             await Drawn();
-            Assert.Equal(["run"], Entries(active));
+            Assert.Equal(["bad", "run"], Entries(active));
             Assert.Empty(Entries(history));
-            // One entry says everything itself.
-            Assert.False(window.FindControl<TextBlock>("TaskCounts")!.IsEffectivelyVisible);
+            // One entry of a kind says everything itself.
+            Assert.Empty(Headers());
 
             // Real clicks open and fold the finished ones, and change nothing for the others.
             foreach (var open in new[] { true, false, true })
@@ -295,40 +307,39 @@ public partial class CompanionOverlayTests
                 window.MouseUp(at, MouseButton.Left);
                 await Drawn();
                 Assert.Equal(open, vm.EndedOpen);
-                Assert.Equal(["run"], Entries(active));
-                Assert.Equal(open ? ["ok", "bad", "off"] : [], Entries(history));
+                Assert.Equal(["bad", "run"], Entries(active));
+                Assert.Equal(open ? ["ok", "off"] : [], Entries(history));
             }
             // It is the only control that folds anything.
             Assert.Equal([fold], window.FindControl<StackPanel>("Notices")!.GetVisualDescendants().OfType<ToggleButton>().Where(b => b.IsEffectivelyVisible));
 
             // Every kind of work that is not over is active. What needs the user is first.
             vm.EndedOpen = false;
-            var line = vm.ActiveTasks[0];
+            var line = vm.ActiveTasks[1];
             vm.ShowTaskList([Task_("wait", AgentTaskStage.WaitsForTask), Task_("queue", AgentTaskStage.Queued), Task_("run", AgentTaskStage.Working), Task_("quiet", AgentTaskStage.Quiet),
                 Task_("send", AgentTaskStage.Sending), Task_("again", AgentTaskStage.Reconnecting), Task_("ask", AgentTaskStage.NeedsUser), .. ended], Now);
             await Drawn();
-            Assert.Equal(["ask", "run", "quiet", "send", "again", "wait", "queue"], Entries(active));
-            Assert.Same(line, vm.ActiveTasks[1]);
-            Assert.True(window.FindControl<TextBlock>("TaskCounts")!.IsEffectivelyVisible);
-            Assert.Equal("Tasks · 1 need you · 4 running · 2 waiting", vm.TaskSummary);
+            Assert.Equal(["ask", "bad", "run", "quiet", "send", "again", "wait", "queue"], Entries(active));
+            Assert.Same(line, vm.ActiveTasks[2]);
+            Assert.Equal(["2 need you", "4 running · 2 waiting"], Headers());
 
             // When it is over, the same entry goes to the finished ones, and back when it is tried again.
             vm.ShowTaskList([Task_("run", AgentTaskStage.Failed, ended: true, canRetry: true), .. ended], Now);
             await Drawn();
-            Assert.Empty(Entries(active));
-            Assert.Same(line, vm.EndedTasks[0]);
+            Assert.Equal(["run", "bad"], Entries(active));
+            Assert.Same(line, vm.ActiveTasks[0]);
             Assert.False(vm.EndedOpen);
             vm.ShowTaskList([Task_("run", AgentTaskStage.Sending), .. ended], Now);
             await Drawn();
-            Assert.Equal(["run"], Entries(active));
-            Assert.Same(line, vm.ActiveTasks[0]);
+            Assert.Equal(["bad", "run"], Entries(active));
+            Assert.Same(line, vm.ActiveTasks[1]);
 
             // The details of a finished task fold the others, and going back opens them again.
             vm.EndedOpen = true;
             vm.ShowTaskCommand.Execute(vm.EndedTasks[0]);
             await Drawn();
             Assert.False(vm.EndedOpen);
-            Assert.Equal(["run"], Entries(active));
+            Assert.Equal(["bad", "run"], Entries(active));
             vm.CloseTaskCommand.Execute(null);
             Assert.True(vm.EndedOpen);
             // Without any, the next ones are folded again.
@@ -394,7 +405,7 @@ public partial class CompanionOverlayTests
             vm.ShowTaskList([.. Enumerable.Range(1, 20).Select(i => Task_($"t{i}", AgentTaskStage.Working, title))], Now);
             await Drawn();
             Assert.True(active.Extent.Height > active.Viewport.Height && active.Viewport.Height >= 170);
-            Assert.Equal("Tasks · 20 running", vm.TaskSummary);
+            Assert.Equal("20 running", vm.ActiveTasks[0].GroupHeader);
             Assert.True(vm.ReplyMaxHeight >= 120);
         }
         finally
@@ -416,7 +427,7 @@ public partial class CompanionOverlayTests
             vm.ComposerText = "Draft";
             (vm.IsContentVisible, vm.IsExpanded, window.Width) = (true, true, 520);
             const string longTitle = "Fix the login page and add tests for a session that has expired while the user was away from the desk";
-            foreach (var (title, lines) in new[] { ("Fix it", 1), (longTitle, 2) })
+            foreach (var (title, lines) in new[] { ("Fix it", 1), (longTitle, 1) })
             {
                 vm.ShowTaskList([Task_("a", AgentTaskStage.Working, title, canStop: true)], Now);
                 await Drawn();

@@ -142,7 +142,7 @@ public partial class CompanionOverlayTests
                 Assert.True(active.IsEffectivelyVisible);
                 Assert.False(vm.EndedOpen);
                 Assert.False(history.IsEffectivelyVisible);
-                Assert.Equal("Tasks · 1 need you · 1 sending soon", vm.TaskSummary);
+                Assert.Equal("1 need you · 1 sending soon", vm.ActiveTasks[0].GroupHeader);
 
                 var cards = active.GetVisualDescendants().OfType<Border>().Where(b => b.Classes.Contains("task") && b.IsEffectivelyVisible).ToList();
                 Assert.Equal(2, cards.Count);
@@ -210,7 +210,7 @@ public partial class CompanionOverlayTests
                 {
                     await Task.CompletedTask;
                     vm.ShowTaskList([draft, pending, ended], now);
-                    Assert.Equal("任务 · 1 个需要你处理 · 1 个即将发送", vm.TaskSummary);
+                    Assert.Equal("1 个需要你处理 · 1 个即将发送", vm.ActiveTasks[0].GroupHeader);
                     Assert.Equal(("等待确认", "发送", "取消"), (vm.ActiveTasks[0].Stage, vm.ActiveTasks[0].SendLabel, vm.ActiveTasks[0].StopLabel));
                     Assert.Equal(("15 秒后发送", "立即发送", "取消"), (vm.ActiveTasks[1].Stage, vm.ActiveTasks[1].SendLabel, vm.ActiveTasks[1].StopLabel));
                     vm.ShowTaskCommand.Execute(vm.ActiveTasks[0]);
