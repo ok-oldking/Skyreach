@@ -41,6 +41,7 @@ public partial class CompanionOverlayTests
             try
             {
                 var input = window.FindControl<TextBox>("Input")!;
+                Assert.Empty(window.GetVisualDescendants().OfType<ProgressBar>());
                 async Task Paste(DataTransferItem[] items)
                 {
                     var data = new DataTransfer();

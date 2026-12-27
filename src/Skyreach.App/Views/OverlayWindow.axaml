@@ -1038,16 +1038,6 @@
             <Border Classes="pulse" Width="8" Height="8" CornerRadius="4" Background="{StaticResource AccentBrush}" VerticalAlignment="Center" />
             <TextBlock Grid.Column="1" Text="{Binding Activity}" Classes="caption" TextWrapping="Wrap" MaxLines="3" TextTrimming="CharacterEllipsis" />
           </Grid>
-          <ProgressBar Height="2" MinHeight="2" Minimum="0" Maximum="1" Value="{Binding ReadingProgress}"
-                       Foreground="{StaticResource AccentBrush}" Background="#1AFFFFFF">
-            <!-- In the small view the words themselves show the progress. -->
-            <ProgressBar.IsVisible>
-              <MultiBinding Converter="{x:Static BoolConverters.And}">
-                <Binding Path="IsReading" />
-                <Binding Path="IsExpanded" />
-              </MultiBinding>
-            </ProgressBar.IsVisible>
-          </ProgressBar>
           <TextBlock Classes="status" Classes.error="{Binding StatusIsError}" Text="{Binding Status}" ToolTip.Tip="{Binding StatusDetails}"
                      TextTrimming="CharacterEllipsis" MaxLines="2" TextWrapping="Wrap"
                      IsVisible="{Binding ShowStatus}" />
