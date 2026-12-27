@@ -4,6 +4,18 @@ namespace Skyreach.Tests;
 
 public class LinkTargetTests
 {
+    [Fact]
+    public void TaskLinksUseTheirOwnProject()
+    {
+        var task = new AgentTaskContent("", "[从一张参考图制作完整的 Skyreach 桌宠](docs/pet-from-one-image.zh-CN.md)", true, true)
+            { Folder = @"E:\projects\liveai-avalonia" };
+        Assert.Contains("href=\"file:///E:/projects/liveai-avalonia/docs/pet-from-one-image.zh-CN.md\"", task.Formatted().Html);
+        Assert.Null(LinkTarget.Resolve("docs/file.md", ""));
+        Assert.Null(LinkTarget.Resolve("docs/file.md", @"\\server\share"));
+        foreach (var link in new[] { "//server/share", "%5c%5cserver/share", "x%3astream", "javascript:alert(1)", "#heading" })
+            Assert.Null(LinkTarget.Resolve(link, task.Folder));
+    }
+
     private const string Sample = "E:\\tts\\output\\菲比-鸣潮-GSV-183316.wav";
 
     [Theory]

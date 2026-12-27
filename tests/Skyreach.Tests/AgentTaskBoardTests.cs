@@ -126,7 +126,7 @@ public sealed partial class AgentTasksTests
         var codex = new Codex(_wow) { Picked = false, RunsHere = true };
         await using var tasks = Tasks(codex);
         var id = Id(await Call(tasks, "send_task", new { chat = ChatId, message = "Fix the login page", when = "now", summary = Asked }));
-        Assert.Equal(new AgentTaskContent("Fix the login page", "", false, false), tasks.Read(id));
+        Assert.Equal(new AgentTaskContent("Fix the login page", "", false, false) { Folder = _wow }, tasks.Read(id));
         void Note(string item, string text) => codex.Notify("item/completed", new { threadId = ChatId, turnId = "own", item = new { type = "agentMessage", id = item, text, phase = "commentary" } });
         Note("a", "Looking at it.");
         codex.Notify("item/agentMessage/delta", new { threadId = ChatId, turnId = "own", itemId = "b", delta = "Found **it" });
@@ -137,7 +137,7 @@ public sealed partial class AgentTasksTests
         codex.Say("c", result);
         codex.Notify("turn/completed", new { threadId = ChatId, turn = new { id = "own", status = "completed" } });
         await UntilAsync(() => tasks.Read(id)!.Ended);
-        Assert.Equal(new AgentTaskContent("Fix the login page", result, true, true), tasks.Read(id));
+        Assert.Equal(new AgentTaskContent("Fix the login page", result, true, true) { Folder = _wow }, tasks.Read(id));
         Assert.Contains("<h2>", tasks.Read(id)!.Formatted().Html);
         tasks.Reported(tasks.NextReport()!.Id);
         Assert.True(tasks.Read(id)!.IsResult);

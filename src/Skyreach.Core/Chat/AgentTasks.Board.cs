@@ -81,7 +81,8 @@ public sealed record AgentTaskView(string Id, string App, string AppName, string
 public sealed record AgentTaskAttempt(string Request, string Text, string Problem)
 {
     /// <inheritdoc cref="AgentTaskContent.Formatted"/>
-    public ChatMessage Formatted() => CodexReply.Format(new ChatMessage("assistant", Text));
+    public ChatMessage Formatted() => CodexReply.Format(new ChatMessage("assistant", Text), Folder);
+    public string Folder { get; init; } = "";
 }
 
 /// <summary>What a task is about in full.</summary>
@@ -93,7 +94,8 @@ public sealed record AgentTaskContent(string Request, string Text, bool Ended, b
     public IReadOnlyList<AgentTaskAttempt> Earlier { get; init; } = [];
 
     /// <summary>The text for the overlay, with the same formatting as a reply.</summary>
-    public ChatMessage Formatted() => CodexReply.Format(new ChatMessage("assistant", Text));
+    public ChatMessage Formatted() => CodexReply.Format(new ChatMessage("assistant", Text), Folder);
+    public string Folder { get; init; } = "";
 }
 
 /// <summary>What the overlay shows of the tasks and what the user can do with them, and the tasks that wait for another one.</summary>
@@ -136,11 +138,11 @@ public sealed partial class AgentTasks
             before = Before(task).Where(t => t.Delivery != Delivery.NotSent).Reverse().ToList();
         }
         IReadOnlyList<AgentTaskAttempt> earlier = [];
-        if (before.Count > 0) earlier = before.Select(t => new AgentTaskAttempt(t.Message, Written(t.Written ?? "", t.Result), t.Problem ?? "")).ToList();
-        if (ended == "completed" && result.Length > 0) return new(request, result, true, true) { Earlier = earlier };
+        if (before.Count > 0) earlier = before.Select(t => new AgentTaskAttempt(t.Message, Written(t.Written ?? "", t.Result), t.Problem ?? "") { Folder = FolderOf(t) }).ToList();
+        if (ended == "completed" && result.Length > 0) return new(request, result, true, true) { Earlier = earlier, Folder = FolderOf(task) };
         // Outside the lock, because a relay reports to this class while it holds its own.
         var written = task.Written ?? task.Here?.Written() ?? task.Relay?.Written ?? "";
-        return new(request, ended == null ? Latest(written) : Written(written, result), ended != null, false) { Earlier = earlier };
+        return new(request, ended == null ? Latest(written) : Written(written, result), ended != null, false) { Earlier = earlier, Folder = FolderOf(task) };
     }
 
     /// <summary>What a failed task answered can hold more than its messages, such as what was refused.</summary>

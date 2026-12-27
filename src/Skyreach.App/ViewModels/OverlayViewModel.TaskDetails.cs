@@ -75,7 +75,7 @@ public sealed partial class OverlayViewModel
         };
         if (item.Tokens.Length == 0 && _log.TokensOf(report.Id) is { } use) item.Tokens = TokensAndCost(use, ended: true);
         ClosePanels();
-        _reported = new(report.Request, report.Cut ? report.Result + "\n\n…" : report.Result, true, (report.IsDone || report.IsUnresolved) && report.Result.Length > 0);
+        _reported = new(report.Request, report.Cut ? report.Result + "\n\n…" : report.Result, true, (report.IsDone || report.IsUnresolved) && report.Result.Length > 0) { Folder = report.Folder };
         FoldEnded();
         OpenTask = item;
         RefreshOpenTask(opened: true);

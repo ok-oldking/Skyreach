@@ -610,7 +610,7 @@ public sealed class ClaudeTasksTests : IDisposable
         Says("Fixed it.");
         Open("idle");
         await Until(() => tasks.Read(id)!.Ended);
-        Assert.Equal(new AgentTaskContent("Fix it", "Fixed it.", true, true), tasks.Read(id));
+        Assert.Equal(new AgentTaskContent("Fix it", "Fixed it.", true, true) { Folder = _folder }, tasks.Read(id));
     }
 
     [Theory]
@@ -685,7 +685,7 @@ public sealed class ClaudeTasksTests : IDisposable
         Row("Found it");
         Assert.Equal("I'll look\n\nFound it", stream.Written);
         _runs[0].Request.More!.Written = stream.Written;
-        Assert.Equal(new AgentTaskContent("Fix it", "I'll look\n\nFound it", false, false), tasks.Read(id));
+        Assert.Equal(new AgentTaskContent("Fix it", "I'll look\n\nFound it", false, false) { Folder = _folder }, tasks.Read(id));
         _answer.SetResult("Fixed it.");
         await Until(() => tasks.Read(id)!.Ended);
         Assert.Equal("Fixed it.", tasks.Read(id)!.Text);
@@ -903,7 +903,7 @@ public sealed class ClaudeTasksTests : IDisposable
             var report = await ReportAsync(tasks);
             Assert.Contains(AgentTasks.ClosedEarly, report.Text);
             Assert.Contains($"continues \"{first}\"", report.Text);
-            Assert.Equal(new AgentTaskContent("Fix it", "Half done.", true, false), tasks.Read(first));
+            Assert.Equal(new AgentTaskContent("Fix it", "Half done.", true, false) { Folder = _folder }, tasks.Read(first));
             tasks.Reported(first);
         }
         await using (var tasks = Tasks())

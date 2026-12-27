@@ -1074,10 +1074,10 @@ public sealed class AntigravityTests : IDisposable
         agent.Says("m1", "Looking ", "at it.");
         agent.Works();
         agent.Says("m2", "Done.");
-        Assert.Equal(new AgentTaskContent("Go", "Looking at it.\n\nDone.", false, false), tasks.Read(id));
+        Assert.Equal(new AgentTaskContent("Go", "Looking at it.\n\nDone.", false, false) { Folder = _folder }, tasks.Read(id));
         agent.End();
         tasks.Reported((await ReportAsync(tasks)).Id);
-        Assert.Equal(new AgentTaskContent("Go", "Done.", true, true), tasks.Read(id));
+        Assert.Equal(new AgentTaskContent("Go", "Done.", true, true) { Folder = _folder }, tasks.Read(id));
 
         Asks(4, "Run the tests");
         Says(5, "Starting.");

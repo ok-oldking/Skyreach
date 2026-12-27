@@ -19,6 +19,17 @@ public static class LinkTarget
         return uri.Scheme is "http" or "https" || PathOf(uri) != null ? uri.AbsoluteUri : null;
     }
 
+    /// <summary>Resolve a Markdown destination only when its source has a known local folder.</summary>
+    internal static string? Resolve(string? link, string? folder)
+    {
+        if (Uri.TryCreate(link, UriKind.Absolute, out _)) return Address(link);
+        if (string.IsNullOrWhiteSpace(link) || LocalPath(folder) is not { } root) return null;
+        var path = Uri.UnescapeDataString(link.Split('?', '#')[0]);
+        if (path.Length == 0 || Path.IsPathRooted(path) || path.Contains(':') || path.Any(char.IsControl)) return null;
+        try { return Address(Path.GetFullPath(path, root)); }
+        catch (Exception error) when (error is ArgumentException or IOException or NotSupportedException) { return null; }
+    }
+
     /// <summary>The file or folder on this PC that a link points to.</summary>
     public static string? LocalPath(string? link) => Uri.TryCreate(link, UriKind.Absolute, out var uri) ? PathOf(uri) : null;
 

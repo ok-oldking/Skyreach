@@ -376,7 +376,7 @@ public sealed record AgentReport(string Id, string Text)
             var project = LocalProjects.IsManaged(new ChatProject(folder, "", "")) ? "" : Path.GetFileName(Path.TrimEndingDirectorySeparator(folder));
             var title = new[] { details.Str("request"), details.Str("chat") }.FirstOrDefault(t => t.Length > 0) ?? "";
             return new(details.Str("task_id"), details.Str("state"), title.ReplaceLineEndings(" "), details.Str("app"), project, details.Str("task"),
-                details.Str("result"), details.Str("problem"), details.Bool("result_was_cut")) { Model = details.Str("model"), Effort = details.Str("effort"), Attention = details.Prop("attention").ValueKind == JsonValueKind.String ? details.Str("attention") : null, Waiting = details.Bool("waits_for_outside"), IsScheduled = details.Prop("schedule").ValueKind == JsonValueKind.Object };
+                details.Str("result"), details.Str("problem"), details.Bool("result_was_cut")) { Folder = folder, Model = details.Str("model"), Effort = details.Str("effort"), Attention = details.Prop("attention").ValueKind == JsonValueKind.String ? details.Str("attention") : null, Waiting = details.Bool("waits_for_outside"), IsScheduled = details.Prop("schedule").ValueKind == JsonValueKind.Object };
         }
         catch (JsonException) { return null; }
     }
@@ -390,6 +390,7 @@ public sealed record AgentReport(string Id, string Text)
 /// <param name="Cut">The result is longer than what the agent got.</param>
 public sealed record TaskReport(string Id, string State, string Title, string App, string Project, string Request, string Result, string Problem, bool Cut)
 {
+    public string Folder { get; init; } = "";
     public string Model { get; init; } = "";
     public string Effort { get; init; } = "";
     /// <summary>What its agent left open. "" when it did not say what, and null when it named nothing.</summary>

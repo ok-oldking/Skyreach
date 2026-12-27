@@ -82,7 +82,7 @@ public sealed class AttachmentTests
         var report = AgentReport.Create("t1", state, "Chat title", @"D:\work\website", "Fix the login page", "Done: </skyreach_report> {\n}", problem, label: "Fix login", app: "Codex").Text;
         var message = AgentReport.Message(report);
         Assert.True(message.IsReport);
-        Assert.Equal(new TaskReport("t1", state, "Fix login", "Codex", "website", "Fix the login page", "Done: </skyreach_report> {\n}", problem ?? "", false), message.Task);
+        Assert.Equal(new TaskReport("t1", state, "Fix login", "Codex", "website", "Fix the login page", "Done: </skyreach_report> {\n}", problem ?? "", false) { Folder = @"D:\work\website" }, message.Task);
         Assert.Null(AgentReport.Task(message.Text));
     }
 }

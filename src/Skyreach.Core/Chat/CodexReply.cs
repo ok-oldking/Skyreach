@@ -77,12 +77,14 @@ internal sealed class CodexReply(Action<string, bool>? voice)
         }
     }
 
-    public static ChatMessage Format(ChatMessage message)
+    public static ChatMessage Format(ChatMessage message) => Format(message, null);
+
+    internal static ChatMessage Format(ChatMessage message, string? folder)
     {
         if (!message.IsReply || message.Html.Length > 0 || message.Text.Length == 0) return message;
         try
         {
-            var document = Parse(message.Text);
+            var document = Parse(message.Text, folder);
             var text = PlainText(document);
             if (text.Length == 0) return message;
             return message with { Text = text, Html = document.ToHtml(Pipeline) };
@@ -94,7 +96,7 @@ internal sealed class CodexReply(Action<string, bool>? voice)
         }
     }
 
-    private static MarkdownDocument Parse(string markdown)
+    private static MarkdownDocument Parse(string markdown, string? folder = null)
     {
         var document = Markdown.Parse(markdown, Pipeline);
         // ReplyView loads image sources automatically. Display Markdown images as
@@ -103,8 +105,8 @@ internal sealed class CodexReply(Action<string, bool>? voice)
         {
             if (link.IsImage && link.FirstChild == null) link.AppendChild(new LiteralInline(link.Url ?? ""));
             link.IsImage = false;
-            if (LinkTarget.Address(link.Url) is not { } address) link.Url = "";
-            else if (LinkTarget.LocalPath(link.Url) != null) link.Url = address;
+            if (LinkTarget.Resolve(link.Url, folder) is not { } address) link.Url = "";
+            else if (LinkTarget.LocalPath(address) != null) link.Url = address;
         }
         return document;
     }
