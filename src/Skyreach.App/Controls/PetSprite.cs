@@ -90,8 +90,7 @@ public sealed class PetSprite : Control
             _sheet = null;
             _pet = null;
         }
-        var path = string.IsNullOrWhiteSpace(PetPath) ? PetCatalog.DefaultPetDirectory : PetPath;
-        var pet = PetCatalog.Load(path) ?? PetCatalog.Load(PetCatalog.DefaultPetDirectory);
+        var pet = PetCatalog.LoadSelected(PetPath);
         if (pet is null) { _pet = null; _sheet = null; InvalidateVisual(); return; }
         try
         {

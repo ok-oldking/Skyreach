@@ -37,23 +37,31 @@ public static class PetAnimations
 
 public static class PetCatalog
 {
-    public const string DefaultPetFolder = "feibi-jiubi";
+    public const string DefaultPetFolder = "deepseek-whale";
 
     public static string DefaultPetDirectory => Path.Combine(AppPaths.BundledPetsDirectory, DefaultPetFolder);
 
     public static IReadOnlyList<PetInfo> Available()
     {
         var pets = new List<PetInfo>();
-        foreach (var root in new[] { AppPaths.BundledPetsDirectory, AppPaths.DownloadedPetsDirectory })
-        {
-            if (!Directory.Exists(root)) continue;
+        if (Load(DefaultPetDirectory) is { } bundled) pets.Add(bundled);
+        var root = AppPaths.DownloadedPetsDirectory;
+        if (Directory.Exists(root))
             foreach (var folder in Directory.GetDirectories(root).Order())
-            {
-                var pet = Load(folder);
-                if (pet is not null) pets.Add(pet);
-            }
-        }
+                if (Load(folder) is { } pet) pets.Add(pet);
         return pets;
+    }
+
+    public static PetInfo? LoadSelected(string? path)
+    {
+        // An in-place upgrade can leave obsolete files beside the executable. Only the
+        // current default belongs there. A user-installed pet may have the same old name.
+        if (!string.IsNullOrWhiteSpace(path) && Load(path) is { } pet &&
+            (string.Equals(pet.Directory, DefaultPetDirectory, StringComparison.OrdinalIgnoreCase) ||
+             !string.Equals(Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(pet.Directory)),
+                AppPaths.BundledPetsDirectory, StringComparison.OrdinalIgnoreCase)))
+            return pet;
+        return Load(DefaultPetDirectory);
     }
 
     public static PetInfo? Load(string path)

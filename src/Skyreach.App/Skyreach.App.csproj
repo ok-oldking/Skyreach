@@ -10,8 +10,10 @@
   </PropertyGroup>
   <ItemGroup>
     <AvaloniaResource Include="Assets\**" />
-    <!-- Bundled pets are plain files next to the executable, so users can see how to add their own. -->
-    <None Include="../../assets/pets/**" LinkBase="pets" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../LICENSE" Link="LICENSE" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Keep the artwork notice with the pet in builds and publish output. -->
+    <None Include="../../assets/pets/deepseek-whale/**" LinkBase="pets/deepseek-whale"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Skyreach.App.Tests" />

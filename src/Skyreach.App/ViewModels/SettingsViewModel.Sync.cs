@@ -38,7 +38,9 @@ public sealed partial class SettingsViewModel
             PetIdleMode = Same(PetIdleMode, S.PetIdleMode, PetIdleModes);
             PetIdleSeconds = S.PetIdleSeconds;
             var pet = PetFolder;
-            if (SelectedPet is { } shown && !SameFolder(shown.Pet.Directory, pet)) SelectedPet = Pets.FirstOrDefault(p => SameFolder(p.Pet.Directory, pet)) ?? shown;
+            if (SelectedPet is { } shown && !SameFolder(shown.Pet.Directory, pet))
+                SelectedPet = Pets.FirstOrDefault(p => SameFolder(p.Pet.Directory, pet))
+                    ?? Pets.FirstOrDefault(p => SameFolder(p.Pet.Directory, Skyreach.Core.Pets.PetCatalog.DefaultPetDirectory)) ?? shown;
             CaptureCursor = S.CaptureCursor;
             CheckUpdates = S.CheckUpdates;
             if (HotkeyTalk != S.HotkeyTalk || HotkeyFreeMic != S.HotkeyFreeMic)

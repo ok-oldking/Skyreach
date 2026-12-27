@@ -9,6 +9,7 @@ using Avalonia.VisualTree;
 using Skyreach.App.Controls;
 using Skyreach.App.ViewModels;
 using Skyreach.App.Views;
+using Skyreach.Core;
 using Skyreach.Core.Pets;
 
 namespace Skyreach.App.Tests;
@@ -99,12 +100,19 @@ public partial class CompanionOverlayTests
     [Fact]
     public Task SettingsPreviewCyclesActionsAndRestartsOnSelectionWithoutDrivingOverlay() => OnStage(async s =>
     {
-        s.Host.Store.Update(settings => settings.CheckUpdates = false);
+        // The user can install a v1 pet with the same name as a retired bundle.
+        var old = Path.Combine(AppPaths.BundledPetsDirectory, "feibi-jiubi");
+        var user = Directory.CreateDirectory(Path.Combine(AppPaths.DownloadedPetsDirectory, "feibi-jiubi")).FullName;
+        File.Copy(Path.Combine(AppContext.BaseDirectory, "pet-sheets", "sheet.png"), Path.Combine(user, "sheet.png"));
+        File.WriteAllText(Path.Combine(user, "pet.json"), """{"displayName":"User pet","spritesheetPath":"sheet.png"}""");
+        s.Host.Store.Update(settings => settings.PetPath = old);
+        Assert.Equal(PetCatalog.DefaultPetDirectory, PetCatalog.LoadSelected(old)?.Directory);
+        Assert.Equal(user, PetCatalog.LoadSelected(user)?.Directory);
         var settings = new SettingsViewModel(s.Host);
         var window = new SettingsWindow(settings);
         try
         {
-            settings.SelectedPet = settings.Pets.First(p => p.Pet.SpriteVersion == 2);
+            Assert.Equal(PetCatalog.DefaultPetDirectory, settings.SelectedPet?.Pet.Directory);
             s.Vm.IsReplyPending = true;
             window.Show();
             window.ShowPage("pet");
@@ -112,7 +120,7 @@ public partial class CompanionOverlayTests
             var preview = Assert.Single(window.GetVisualDescendants().OfType<PetSprite>());
             var live = Assert.IsType<PetSprite>(s.Pet);
             Assert.True(preview.IsEffectivelyVisible);
-            Assert.Equal(settings.SelectedPet.Pet.Directory, preview.PetPath);
+            Assert.Equal(PetCatalog.DefaultPetDirectory, preview.PetPath);
             for (int row = 1; row <= 10; row++)
             {
                 await Until(() => preview.CurrentFrame.Row == row);
@@ -130,6 +138,10 @@ public partial class CompanionOverlayTests
             for (int row = 1; row <= 8; row++) await Until(() => preview.CurrentFrame.Row == row);
             await Until(() => preview.CurrentFrame.Row != 8);
             Assert.Equal(0, preview.CurrentFrame.Row);
+            Assert.Equal(user, s.Host.Settings.PetPath);
+            s.Host.Store.Update(values => values.PetPath = old);
+            await Until(() => preview.PetPath == PetCatalog.DefaultPetDirectory);
+            Assert.True(File.Exists(Path.Combine(user, "sheet.png")));
         }
         finally
         {
@@ -237,25 +249,37 @@ public sealed class PetSpriteTests(ChatTranscriptTests.Desktop desktop) : IClass
     [Fact]
     public Task EveryBundledPetHasAllItsFramesOnATransparentSheet() => desktop.Session.Dispatch(() =>
     {
-        var pets = PetCatalog.Available().Where(p => p.Directory.StartsWith(Skyreach.Core.AppPaths.BundledPetsDirectory, StringComparison.OrdinalIgnoreCase)).ToList();
-        Assert.Equal(10, pets.Count);
-        foreach (var pet in pets)
+        var folder = Path.Combine(AppPaths.BundledPetsDirectory, "deepseek-whale");
+        Assert.Equal(folder, PetCatalog.DefaultPetDirectory);
+        var pet = Assert.Single(PetCatalog.Available(), p => Path.GetDirectoryName(p.Directory) == AppPaths.BundledPetsDirectory);
+        Assert.Equal(folder, pet.Directory);
+        Assert.Equal("DeepSeek Whale", pet.DisplayName);
+        Assert.Equal(2, pet.SpriteVersion);
+        Assert.Equal(pet, PetCatalog.LoadSelected(""));
+        Assert.True(File.Exists(Path.Combine(folder, "NOTICE.md")));
+        Assert.Equal([folder], Directory.GetDirectories(AppPaths.BundledPetsDirectory).Where(d => File.Exists(Path.Combine(d, "pet.json"))));
+        CheckFrames();
+        return true;
+
+        void CheckFrames()
         {
             using var sheet = new Bitmap(pet.SpritesheetPath);
             Assert.Equal(PetInfo.FrameWidth * 8, sheet.PixelSize.Width);
-            Assert.True(sheet.PixelSize.Height >= PetInfo.FrameHeight * pet.Rows);
+            Assert.Equal(PetInfo.FrameHeight * pet.Rows, sheet.PixelSize.Height);
             var bytes = Pixels(sheet);
-            foreach (var (name, (row, durations)) in PetAnimations.All)
-                for (var column = 0; column < durations.Length; column++)
+            for (var row = 0; row < pet.Rows; row++)
+            {
+                var count = row >= 9 ? 8 : PetAnimations.All.Values.Single(a => a.Row == row).Durations.Length;
+                for (var column = 0; column < count; column++)
                 {
                     int solid = 0, clear = 0;
                     for (var y = row * PetInfo.FrameHeight; y < (row + 1) * PetInfo.FrameHeight; y++)
                         for (var x = column * PetInfo.FrameWidth; x < (column + 1) * PetInfo.FrameWidth; x++)
                             if (bytes[(y * sheet.PixelSize.Width + x) * 4 + 3] is var alpha && alpha == 0) clear++;
                             else if (alpha == 255) solid++;
-                    Assert.True(solid > 1000 && clear > 1000, $"{pet.DisplayName}: {name} {column} has {solid} solid and {clear} clear pixels");
+                    Assert.True(solid > 1000 && clear > 1000, $"{pet.DisplayName}: {row} {column} has {solid} solid and {clear} clear pixels");
                 }
+            }
         }
-        return true;
     }, CancellationToken.None);
 }

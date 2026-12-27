@@ -4,7 +4,7 @@
 
 ## 先确定对照的是哪种格式
 
-- **Skyreach 实现**以本仓库代码为准。[PetSprite.cs 第 12 行](../src/Skyreach.App/Controls/PetSprite.cs#L12)、[PetCatalog.cs 第 5 行](../src/Skyreach.Core/Pets/PetCatalog.cs#L5) 和设置页都称它为 **Codex 格式**。[加载器第 61–69 行](../src/Skyreach.Core/Pets/PetCatalog.cs#L61-L69)定义本地清单的实际读法。
+- **Skyreach 实现**以本仓库代码为准。[PetSprite.cs 第 12 行](../src/Skyreach.App/Controls/PetSprite.cs#L12)、[PetCatalog.cs 第 5 行](../src/Skyreach.Core/Pets/PetCatalog.cs#L5) 和设置页都称它为 **Codex 格式**。[加载器第 69–78 行](../src/Skyreach.Core/Pets/PetCatalog.cs#L69-L78)定义本地清单的实际读法。
 - **“GPT 宠物格式”**在本文特指本机可核验的 OpenAI **ChatGPT Work 模式**插件 `work-pets` **0.1.10**。按包内 `.codex-plugin/plugin.json` 核对作者、用途和版本。下文的「规格」指该包 `skills/create-pet/references/sprite-sheet-contract.md` 的 Supported sprite-sheet layouts，「动作表」指同目录 `animation-rows.md` 的 V2 Animation Rows 和 Row Purposes。安装该版本后可在插件缓存的 `openai-curated-remote/work-pets/0.1.10/` 下复查。
 - 两边的基础行、时长和 v2 方向布局吻合。没有独立核实所有 Codex 客户端的事件规则，也无法据此断定其他 GPT 产品共用本地清单。插件规定新建或替换用 v2，允许检查旧 v1，透明 PNG 或 WebP 最大 20 MiB。Skyreach 仍可本地加载 v1。本文只验证本地制作和读取，未验证在线上传或服务端验收。
 
@@ -38,8 +38,8 @@
 
 1. [OverlayViewModel.UpdatePet](../src/Skyreach.App/ViewModels/OverlayViewModel.cs#L367-L395) 在状态更新、回复、朗读、听写变化时重算，[自由麦回调](../src/Skyreach.App/ViewModels/OverlayViewModel.FreeMic.cs#L255-L261)也会调用它。取第一个满足的条件，优先级为 **错误** `StatusIsError` → **听音** `FreeMicHearing` 或听写 `Starting/Listening` → **朗读** `IsReading` → **处理** `IsReplyPending` 或听写 `Finishing` → **空闲**。例如回复尚未结束时开始朗读，画面由 running 切到 review。只打开自由麦不会持续触发 waiting。
 2. [悬浮窗绑定](../src/Skyreach.App/Views/OverlayWindow.axaml#L711-L714)把 `PetState` 交给 `PetSprite.State`。[拖动逻辑](../src/Skyreach.App/Views/OverlayWindow.axaml.cs#L645-L760)优先于上述全部状态。从宠物按下，横纵位移绝对值的较大者首次达到 `4 × DesktopScaling` 时开始拖动。宠物跟随最近一次水平移动方向，反向时立即转身，无需越过起点。纯竖拖起步默认向右，途中竖移保持朝向。松开或丢失捕获清除覆盖，立即采用最新状态。单击展开窗口，不挥手。
-3. [Animate、Tick 和 Render](../src/Skyreach.App/Controls/PetSprite.cs#L110-L198) 遇到未知动作退回 idle。换动作从第 0 帧重新计时，同名动作延续，无排队或过渡插帧。控件可见时约每 33 毫秒按实际经过时间推进，按各帧时长循环，末帧后回首帧。进入 idle 或更改空闲设置会重计静止等待时间。`always` 循环，`never` 固定首帧，`timed` 到设定秒数后固定首帧（设置范围 1–3600 秒）。
-4. [鼠标位置来源](../src/Skyreach.App/Views/OverlayWindow.axaml.cs#L121)和 [UpdateLook](../src/Skyreach.App/Controls/PetSprite.cs#L163-L179) 决定最终显示。仅 v2 idle、有可用指针和窗口、最近检测到移动不足 5 秒，且距控件中心 **大于 0、小于所在屏幕高度的一半** 时，方向帧覆盖 idle（取不到高度按 1080 像素）。先处理静止设置再选方向，所以 `never` 也能看鼠标。移远、停满 5 秒或回中心后显示底层当前 idle 帧，未暂停的循环仍在推进。
+3. [Animate、Tick 和 Render](../src/Skyreach.App/Controls/PetSprite.cs#L109-L197) 遇到未知动作退回 idle。换动作从第 0 帧重新计时，同名动作延续，无排队或过渡插帧。控件可见时约每 33 毫秒按实际经过时间推进，按各帧时长循环，末帧后回首帧。进入 idle 或更改空闲设置会重计静止等待时间。`always` 循环，`never` 固定首帧，`timed` 到设定秒数后固定首帧（设置范围 1–3600 秒）。
+4. [鼠标位置来源](../src/Skyreach.App/Views/OverlayWindow.axaml.cs#L121)和 [UpdateLook](../src/Skyreach.App/Controls/PetSprite.cs#L162-L178) 决定最终显示。仅 v2 idle、有可用指针和窗口、最近检测到移动不足 5 秒，且距控件中心 **大于 0、小于所在屏幕高度的一半** 时，方向帧覆盖 idle（取不到高度按 1080 像素）。先处理静止设置再选方向，所以 `never` 也能看鼠标。移远、停满 5 秒或回中心后显示底层当前 idle 帧，未暂停的循环仍在推进。
 
 ## 设计评估：说话、思考和聆听
 
@@ -49,7 +49,7 @@
 
 | 方案 | 收益与兼容性 |
 |---|---|
-| 借用基础图格 | 省文件，但没有可跨读者自由分配的格。第 3、4 行只缺悬浮窗触发，挪用会让参考读者在问候或跳跃时播错动作。可日后按原意触发。跳过的 15 格中，v2 有一格留给 neutral，其余须透明，v1 全须透明。实测 `rem--l1` 部分尾格已有像素，不能靠非空判断扩展。v2 第 9、10 行全部用于注视。 |
+| 借用基础图格 | 省文件，但没有可跨读者自由分配的格。第 3、4 行只缺悬浮窗触发，挪用会让参考读者在问候或跳跃时播错动作。可日后按原意触发。跳过的 15 格中，v2 有一格留给 neutral，其余须透明，v1 全须透明。旧图集的尾格可能已有像素，不能靠非空判断扩展。v2 第 9、10 行全部用于注视。 |
 | 主图末尾追加一行 | 仍只装一张图。v1 加第 9 行变 1536×2080，升级 v2 时与注视冲突。v2 加第 11 行变 1536×2496。当前加载器不查图高，播放器仍跳过新增行。两者都违反参考规格的固定尺寸，不能指望严格读者接受。改成版本 3 也会被现有加载器拒绝。 |
 | **独立可选文件（推荐）** | 在本地宠物目录下另建 `skyreach/`，放 `speaking.webp` 和／或 `listening.webp`。v1、v2 共用这套扩展，主图和清单不变。现有 Skyreach 只读清单指定的主图。 |
 
@@ -95,7 +95,7 @@
 
 - **制作**。从高分辨率母版导出 576×624 的透明帧。示例中线和脚底线变成 x=288、y=576。第 r 行、第 c 列左上角为 `(576×c, 624×r)`。v2 注视仍在第 9、10 行。放大旧图可验证布局，无法补出原图没有的细节。相同布局的解码像素数增至九倍。
 - **打包**。保留标准包，另在 Skyreach 本地包中放一张 3× 静态 WebP 或 PNG。沿用 `spritesheet.webp` 可原样复用清单，换文件名则同步修改本地 `spritesheetPath`。不要填版本 3。ChatGPT Work Pets 0.1.10 新建或替换时仍使用标准 1× v2 图集，3× 不符合其尺寸要求。
-- **识别与显示**。[FramePixels](../src/Skyreach.Core/Pets/PetCatalog.cs#L12-L18) 要求解码后的宽、高与清单版本同时匹配 3× 规格，否则沿用 1× 裁法。没有自动修复或任意倍率推断。设置缩略图、动作轮播和悬浮窗[共用裁帧坐标](../src/Skyreach.App/Controls/PetSprite.cs#L181-L198)。默认显示和滚轮范围仍为 92×100、70%–320%，最大控件为 294×320 个逻辑像素。
+- **识别与显示**。[FramePixels](../src/Skyreach.Core/Pets/PetCatalog.cs#L12-L18) 要求解码后的宽、高与清单版本同时匹配 3× 规格，否则沿用 1× 裁法。没有自动修复或任意倍率推断。设置缩略图、动作轮播和悬浮窗[共用裁帧坐标](../src/Skyreach.App/Controls/PetSprite.cs#L180-L197)。默认显示和滚轮范围仍为 92×100、70%–320%，最大控件为 294×320 个逻辑像素。
 
 ### 可选的本地拼图示例
 
@@ -140,13 +140,13 @@ sheet.save("spritesheet.webp", lossless=True)
 ```
 
 - 保存为 UTF-8 的 `pet.json`，顶层为对象。Skyreach 使用区分大小写的字段名，省略 `displayName` 时用目录名，省略 `spritesheetPath` 时用 `spritesheet.webp`，PNG 需写明实际文件名。`id` 和 `description` 不参与选取和播放。版本用整数 1 或 2，缺省或写成字符串会按 v1 处理，其他可解析的整数被拒绝。不要依赖图高自动识别。
-- [PetCatalog.Available / Load](../src/Skyreach.Core/Pets/PetCatalog.cs#L42-L78) 可按目录或直接按清单文件加载，但列表只扫描内置目录和[当前配置的 pets 目录](../src/Skyreach.Core/AppPaths.cs#L13)的直接子目录。分享时可以压缩整个 `piplet/` 文件夹，安装时先解压，确保最终是 `pets/piplet/pet.json` 和 `pets/piplet/spritesheet.webp`，避免双层目录。
+- [PetCatalog.Available / Load](../src/Skyreach.Core/Pets/PetCatalog.cs#L42-L82) 可按目录或直接按清单文件加载，列表包含唯一内置的鲸鱼女仆和[当前配置的 pets 目录](../src/Skyreach.Core/AppPaths.cs#L13)的直接子目录。分享时可以压缩整个 `piplet/` 文件夹，安装时先解压，确保最终是 `pets/piplet/pet.json` 和 `pets/piplet/spritesheet.webp`，避免双层目录。
 - 在[设置 → 宠物](../src/Skyreach.App/Views/SettingsWindow.axaml#L740-L778)点「打开宠物文件夹」。Windows 默认是 `%APPDATA%\Skyreach\pets`，指定 `--config-dir` 时用该目录下的 `pets`。复制到新子目录，点「重新加载」，选新宠物。[选择后保存目录](../src/Skyreach.App/ViewModels/SettingsViewModel.cs#L720)，[重新加载](../src/Skyreach.App/ViewModels/SettingsViewModel.cs#L781-L788)尽量保留原选择。同路径换图时可先切到别的宠物再切回，触发路径变化。回滚时选回原宠物。
-- **不出现或画错时**，先查文件层级、JSON、版本和文件名。[PetSprite.Load](../src/Skyreach.App/Controls/PetSprite.cs#L81-L108) 在路径为空或清单加载返回空时尝试内置 `feibi-jiubi`，两者都不可用则不画。清单只查图文件存在，不检查尺寸、透明度或缺帧。位图解码遇到代码捕获的异常会记警告，可能保留旧图或无图，不再尝试默认图。空格没有逐帧替补。
+- **不出现或画错时**，先查文件层级、JSON、版本和文件名。[PetSprite.Load](../src/Skyreach.App/Controls/PetSprite.cs#L81-L108) 在路径为空、清单加载返回空或选中已移除的内置宠物时回退到 `deepseek-whale`。用户目录中的同名旧宠物仍按保存的路径加载。默认宠物也不可用时不画。清单只查图文件存在，不检查尺寸、透明度或缺帧。位图解码遇到代码捕获的异常会记警告，可能保留旧图或无图，不再尝试默认图。空格没有逐帧替补。
 
 ## 验收与实物对照
 
 1. **先离线看图。** 按表裁格，检查有效格有主体、四角透明、格外无串色。按毫秒表逐行循环至少两遍，特别看末帧到首帧、左右脚滑动和跳跃落点。设置页选中宠物后会轮播九个动作，包括挥手、跳跃，v2 还会依次展示 16 个注视方向。检查首格缩略图、轮播和最大缩放下的边缘，确认没有串格或局部放大。注视帧可打乱顺序请人辨认方向，再核对格号。
 2. **再看悬浮窗。** [设置缩略图](../src/Skyreach.App/ViewModels/SettingsViewModel.cs#L24-L41)只取第一格。分别测试左右拖、拖动中反向、松手，测试听写开始和收尾、等待回复、朗读及已有报错。拖动期间让原状态结束，松手应显示新状态。切换三种空闲模式，v2 在附近绕一圈、停 5 秒、移远，v1 应始终没有方向覆盖。
-3. **核对仓库样本。** 实测 [10 个内置 WebP](../assets/pets/) 均为 RGBA。7 个 v1 为 1536×1872，例如 [firefly](../assets/pets/firefly/pet.json) 省略版本。[菲比](../assets/pets/feibi-jiubi/pet.json)、arona--legeling、citlali--zaytsevzy 为 v2，均为 1536×2288，0 行 6 列及 16 个方向格有可见像素。Piplet 同尺寸，方向齐全，neutral 为空。[rem--l1](../assets/pets/rem--l1/pet.json) 是 v1，0、4、7、8 行在规定帧数之外还有像素，播放时会跳过，制作新图仍按规格留空。
-4. **仓库回归检查**可运行 `dotnet test tests/Skyreach.App.Tests --filter FullyQualifiedName~PetSpriteTests`。[已有测试](../tests/Skyreach.App.Tests/PetSpriteTests.cs#L238-L260)对 10 个内置宠物检查宽度、高度下限、基础动作每帧超过 1000 个全透明和 1000 个全不透明像素。它不替你检查新导入目录、方向格、所有空格或实际动作语义。
+3. **核对仓库样本。** 唯一内置宠物是 [DeepSeek Whale（鲸鱼女仆）](../assets/pets/deepseek-whale/pet.json)，与仓库原型图集相同。实测为 1536×2288 的 RGBA WebP，v2 的 16 个注视格和第 0 行第 6 列均有像素。Piplet 仍是独立示例。鲸鱼女仆的素材权利与代码 AGPL-3.0 分列，分发许可未核实，详见[素材声明](../assets/pets/deepseek-whale/NOTICE.md)。
+4. **仓库回归检查**可运行 `dotnet test tests/Skyreach.App.Tests --filter FullyQualifiedName~PetSpriteTests`。[内置素材测试](../tests/Skyreach.App.Tests/PetSpriteTests.cs)核对唯一默认目录、随包声明、v2 图集尺寸、基础动作和注视帧的透明与实色像素。新导入的宠物仍需自行检查。

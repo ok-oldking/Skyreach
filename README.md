@@ -959,7 +959,7 @@ src/
   Skyreach.Platform.Windows   Win32 implementations
   Skyreach.App                Avalonia UI: overlay, settings, tray, controls
 tests/Skyreach.Tests          xunit tests for Core
-assets/pets                 Bundled pets, copied next to the executable
+assets/pets                 DeepSeek Whale and its artwork notice, copied next to the executable
 ```
 
 **Agent backends.** The overlay uses `ILocalChatBackend` for chat, history, instructions and
@@ -1012,4 +1012,13 @@ These parts of Core still work only on Windows, or do less elsewhere:
 
 ## License
 
-Skyreach is licensed under the [GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0).
+Skyreach's code is licensed under the [GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0).
+
+### Bundled pet artwork
+
+DeepSeek Whale is the sole bundled pet and the fallback for a missing selection.
+Its artwork, character and branding are separate from the code license. See the
+[artwork notice](assets/pets/deepseek-whale/NOTICE.md), included as
+`pets/deepseek-whale/NOTICE.md` beside the pet in builds. **Redistribution
+permission remains unverified.** Resolve the rights listed there or omit or
+replace the artwork before distributing source or binaries.

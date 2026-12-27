@@ -126,7 +126,7 @@ internal sealed class AppSettingsCatalog
             new("pet", AppTools.General, "The pet in the overlay.")
             {
                 Properties = [nameof(AppSettings.PetPath)], Choices = () => Pets().Select(p => new SettingChoice(p.DisplayName)),
-                Read = d => Pets().FirstOrDefault(p => SameFolder(p.Directory, d.Values.PetPath.Length > 0 ? d.Values.PetPath : PetCatalog.DefaultPetDirectory))?.DisplayName ?? "",
+                Read = d => PetCatalog.LoadSelected(d.Values.PetPath)?.DisplayName ?? "",
                 Write = (d, v) => Choose(v, Pets().Select(p => new SettingChoice(p.Directory, p.DisplayName)), folder => d.Values.PetPath = folder)
             },
             Text("pet_idle_mode", AppTools.General, "Whether the pet moves while nothing is going on.", nameof(AppSettings.PetIdleMode), s => s.PetIdleMode, (s, v) => s.PetIdleMode = v,
@@ -447,5 +447,4 @@ internal sealed class AppSettingsCatalog
     }
 
     private static IReadOnlyList<PetInfo> Pets() => PetCatalog.Available();
-    private static bool SameFolder(string first, string second) => string.Equals(Path.GetFullPath(first), Path.GetFullPath(second), StringComparison.OrdinalIgnoreCase);
 }
