@@ -295,6 +295,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     /// <summary>Hide after the given delay when nothing is happening.</summary>
     public event Action<int>? AutoHideRequested;
     public event Action? SettingsRequested;
+    internal event Action<string>? ViewFileRequested;
     /// <summary>The close button: the app hides or quits, asking first unless told not to.</summary>
     public event Action? CloseRequested;
     /// <summary>Return keyboard focus to the app the user was in (the game).</summary>
@@ -1425,6 +1426,7 @@ public sealed partial class OverlayViewModel : ObservableObject
             if (LinkTarget.LocalPath(address) is not { } path) desktop.OpenUrl(url);
             else if (Directory.Exists(path)) desktop.OpenFolder(path);
             else if (!File.Exists(path)) ShowError(T("“{0}” is no longer there.", Path.GetFileName(path)));
+            else if (LinkTarget.IsImage(path) && ViewFileRequested is { } view) view(path);
             else if (LinkTarget.IsViewable(path)) desktop.OpenUrl(path);
             else desktop.RevealFile(path);
         }

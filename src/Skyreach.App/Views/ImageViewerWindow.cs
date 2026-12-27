@@ -107,6 +107,19 @@ public sealed class ImageViewerWindow : Window
         _stage.SizeChanged += (_, _) => { if (_fitted) Fit(); };
     }
 
+    internal static void OpenFile(string path)
+    {
+        var viewer = new ImageViewerWindow([() => new Bitmap(path)], 0)
+        {
+            Title = System.IO.Path.GetFileName(path),
+            WindowDecorations = WindowDecorations.Full,
+            ShowInTaskbar = true, CanResize = true, Topmost = false,
+            Width = 900, Height = 680, WindowStartupLocation = WindowStartupLocation.CenterScreen
+        };
+        viewer.Closed += (_, _) => viewer._loaded[0]?.Dispose();
+        viewer.Show();
+    }
+
     /// <summary>Open the viewer over the screen <paramref name="owner"/> is on.</summary>
     public static void Open(Window owner, IReadOnlyList<Func<Bitmap?>> pictures, int index)
     {
@@ -176,7 +189,7 @@ public sealed class ImageViewerWindow : Window
     private static Bitmap? Load(Func<Bitmap?> load)
     {
         try { return load(); }
-        catch (Exception error) when (error is FormatException or ArgumentException or InvalidOperationException or NotSupportedException)
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or FormatException or ArgumentException or InvalidOperationException or NotSupportedException)
         {
             return null;
         }

@@ -9,7 +9,7 @@ public static class LinkTarget
     private static readonly HashSet<string> Viewable = new(StringComparer.OrdinalIgnoreCase)
     {
         ".wav", ".mp3", ".ogg", ".opus", ".flac", ".m4a", ".aac", ".wma", ".mp4", ".mkv", ".webm", ".mov", ".avi",
-        ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".txt", ".md", ".log", ".csv", ".pdf"
+        ".txt", ".md", ".log", ".csv", ".pdf"
     };
 
     /// <summary>The full address, or null for a link that does nothing.</summary>
@@ -33,7 +33,10 @@ public static class LinkTarget
     /// <summary>The file or folder on this PC that a link points to.</summary>
     public static string? LocalPath(string? link) => Uri.TryCreate(link, UriKind.Absolute, out var uri) ? PathOf(uri) : null;
 
-    public static bool IsViewable(string path) => Viewable.Contains(Path.GetExtension(path));
+    internal static bool IsImage(string path) => Path.GetExtension(path).ToLowerInvariant() is
+        ".png" or ".jpg" or ".jpeg" or ".gif" or ".webp" or ".bmp";
+
+    public static bool IsViewable(string path) => IsImage(path) || Viewable.Contains(Path.GetExtension(path));
 
     private static string? PathOf(Uri uri)
     {

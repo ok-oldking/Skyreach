@@ -81,6 +81,26 @@ public partial class CompanionOverlayTests
     }
 
     [Fact]
+    public Task LocalImageLinksOpenAStandaloneViewer() => InConversation(new TalkingChat(), async (_, vm, window, desktop) =>
+    {
+        var folder = Directory.CreateTempSubdirectory();
+        var file = Path.Combine(folder.FullName, "photo.PNG");
+        ImageViewerWindow? viewer = null;
+        using var opened = Window.WindowOpenedEvent.AddClassHandler<ImageViewerWindow>((v, _) => viewer = v);
+        try
+        {
+            File.WriteAllBytes(file, Png(40, 20, SkiaSharp.SKEncodedImageFormat.Png));
+            vm.OpenLink(new Uri(file).AbsoluteUri);
+            await Drawn();
+            Assert.NotNull(viewer);
+            Assert.True(viewer.ShowInTaskbar);
+            Assert.NotNull(viewer.GetVisualDescendants().OfType<Image>().Single().Source);
+            Assert.Empty(desktop.Opened);
+        }
+        finally { viewer?.Close(); folder.Delete(true); }
+    });
+
+    [Fact]
     public Task ALinkToALocalFileOpensIt()
     {
         var chat = new TalkingChat();
