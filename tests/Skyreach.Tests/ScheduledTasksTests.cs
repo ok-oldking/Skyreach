@@ -129,10 +129,12 @@ public sealed partial class AgentTasksTests
         Assert.Equal(["codex", "codex@second"], tasks.Schedules.All.Select(s => s.App).Order());
     }
 
-    [Fact]
-    public async Task WhatAScheduledRunLeftOpenIsKnownAfterARestartBeforeItsReport()
+    [Theory]
+    [InlineData("attention", false)]
+    [InlineData("waiting", true)]
+    public async Task WhatAScheduledRunLeftOpenIsKnownAfterARestartBeforeItsReport(string word, bool waiting)
     {
-        var codex = new Codex(_wow) { Answer = "Checked.\nSKYREACH: attention | One review waits." };
+        var codex = new Codex(_wow) { Answer = $"Checked.\nSKYREACH: {word} | One review waits." };
         string id;
         await using (var tasks = Scheduled(codex))
         {
@@ -145,7 +147,7 @@ public sealed partial class AgentTasksTests
         }
         await using var later = Scheduled(codex);
         var shown = later.Snapshot().Single(t => t.Ended != null);
-        Assert.Equal((AgentTaskStage.Unresolved, "One review waits."), (shown.Stage, shown.Attention));
+        Assert.Equal((AgentTaskStage.Unresolved, "One review waits.", waiting), (shown.Stage, shown.Attention, shown.Waiting));
         Assert.StartsWith("Scheduled task ended with something open", (await ReportAsync(later)).Text);
     }
 

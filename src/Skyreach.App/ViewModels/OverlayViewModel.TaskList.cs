@@ -71,6 +71,8 @@ public sealed partial class TaskItem(string id) : ObservableObject
     [ObservableProperty] private bool _isWorking;
     [ObservableProperty] private bool _isEnded;
     [ObservableProperty] private bool _needsUser;
+    /// <summary>It is over, and only something outside still runs. The user is not needed.</summary>
+    [ObservableProperty] private bool _waitsForOutside;
     [ObservableProperty] private bool _isDone;
     [ObservableProperty] private bool _hasFailed;
     [ObservableProperty] private bool _canStop;
@@ -315,7 +317,8 @@ public sealed partial class OverlayViewModel
                     _ => T("Correction waits to be read: {0}", change.Text)
                 });
         item.Detail = string.Join("\n", details);
-        item.NeedsUser = task.Stage is AgentTaskStage.NeedsUser or AgentTaskStage.Missed or AgentTaskStage.Draft or AgentTaskStage.Quiet or AgentTaskStage.Unconfirmed or AgentTaskStage.Unverified or AgentTaskStage.Unresolved || task.Ended == null && task.Changes.Any(c => c.State == Delivery.NotSent);
+        item.NeedsUser = task.Stage is AgentTaskStage.NeedsUser or AgentTaskStage.Missed or AgentTaskStage.Draft or AgentTaskStage.Quiet or AgentTaskStage.Unconfirmed or AgentTaskStage.Unverified || task is { Stage: AgentTaskStage.Unresolved, Waiting: false } || task.Ended == null && task.Changes.Any(c => c.State == Delivery.NotSent);
+        item.WaitsForOutside = task is { Stage: AgentTaskStage.Unresolved, Waiting: true };
         item.HasFailed = task.Stage == AgentTaskStage.Failed;
         item.IsDone = task.Stage == AgentTaskStage.Completed;
         item.IsEnded = task.Ended != null;

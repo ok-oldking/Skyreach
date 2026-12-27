@@ -56,12 +56,18 @@ public sealed class ChatLengthTests
     [InlineData("Fixed.\nSKYREACH: attention |", "Fixed.", null, "")]
     [InlineData("Fixed.\nSKYREACH: attention | <one short sentence>", "Fixed.", null, "")]
     [InlineData("Fixed.\nSKYREACH: attention | One test fails.\n\nRefused.", "Fixed.\n\nRefused.", null, "One test fails.")]
+    [InlineData("Released.\nSKYREACH: waiting | The build runs. Check the page later.", "Released.", null, "The build runs. Check the page later.", true)]
+    // Not clear enough to say that the user is not needed.
+    [InlineData("Released.\nSKYREACH: waiting |", "Released.", null, "")]
+    [InlineData("Released.\nSKYREACH: waiting | <one short sentence>", "Released.", null, "")]
+    [InlineData("Released.\nSKYREACH: waiting | Shall I wait for the build?", "Released.", null, "Shall I wait for the build?")]
+    [InlineData("Released.\nSKYREACH: waiting | The build runs.\n\nRefused.", "Released.\n\nRefused.", null, "The build runs.")]
     [InlineData("Fixed.\nSKYREACH: done | Shall I publish it?", "Fixed.", null)]
     [InlineData("Fixed.\nSKYREACH: done | <one short sentence>", "Fixed.", null)]
     [InlineData("Fixed.\nSKYREACH: done | It works.\n\nClaude Code did not run 1 action.", "Fixed.\n\nClaude Code did not run 1 action.", null)]
     [InlineData("Fixed.", "Fixed.", null)]
     [InlineData("", "", null)]
-    public void TheLastLineTellsWhetherAResultIsSimple(string answer, string result, string? say, string? attention = null) => Assert.Equal((result, say, attention), TaskOutcome.Read(answer));
+    public void TheLastLineTellsWhetherAResultIsSimple(string answer, string result, string? say, string? attention = null, bool waiting = false) => Assert.Equal((result, say, attention, waiting), TaskOutcome.Read(answer));
 
     [Fact]
     public void ANewTaskChatGetsTheLatestWorkAndCannotBeMisledByIt()

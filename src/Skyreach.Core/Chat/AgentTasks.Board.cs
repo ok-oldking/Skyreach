@@ -41,6 +41,8 @@ public sealed record AgentTaskView(string Id, string App, string AppName, string
     public string ModelNote { get; init; } = "";
     /// <summary>What is still open, in the words of its agent. "" when it did not say what. Only for <see cref="AgentTaskStage.Unresolved"/>.</summary>
     public string Attention { get; init; } = "";
+    /// <summary>What is open is only something outside that still runs, such as a build server. The user is not needed for it now.</summary>
+    public bool Waiting { get; init; }
     public string Selection { get; init; } = "";
     /// <summary>The interrupted tasks that this one continues. They have no line of their own any more.</summary>
     public IReadOnlyList<string> Continues { get; init; } = [];
@@ -163,7 +165,7 @@ public sealed partial class AgentTasks
         Continues = Before(task).Select(t => t.Id).ToList(), Tokens = Tokens(task), OwnTokens = task.Tokens ?? task.Relay?.Tokens, NeverSent = task.Delivery == Delivery.NotSent, Ran = Ran(task),
         Schedule = task.Scheduled?.Schedule ?? "", Here = task.Here != null, Step = StepOf(task),
         ResumeAt = task.ResumeAt, ResumeRetry = task.IsPostResetRetry ? task.ImmediateLimitRetries : 0,
-        Overrides = task.Overrides, Effective = DisplayChoice(task), ModelNote = task.ModelNote, Attention = task.IsOpen ? task.Attention! : "",
+        Overrides = task.Overrides, Effective = DisplayChoice(task), ModelNote = task.ModelNote, Attention = task.IsOpen ? task.Attention! : "", Waiting = task.IsOpen && task.Waiting,
         Selection = task.Selection, Notes = task.DraftNotes, DispatchAt = task.DispatchAt, CountdownLeft = task.DispatchAt == null ? task.Countdown : null, CountdownPaused = task.CountdownBegun || _countdownHold == CountdownHold.Speech, CanSend = !_denied && task is { Ended: null, IsDraft: true }
     };
 

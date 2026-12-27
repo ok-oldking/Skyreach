@@ -4,6 +4,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.LogicalTree;
+using Avalonia.Media;
 using Avalonia.Themes.Fluent2;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -76,6 +77,53 @@ public partial class CompanionOverlayTests
         Assert.False(vm.TaskNeedsUser);
         vm.ShowTaskList([], Now);
     }));
+
+    [Theory]
+    [InlineData("completed", "构建还在进行", true, "AccentBrush")]
+    [InlineData("completed", "推送被拒绝", false, "WarningBrush")]
+    [InlineData("failed", null, false, "DangerBrush")]
+    public Task TheColourOfAReportTellsWhetherTheUserIsNeeded(string state, string? open, bool waiting, string brush) => Run(async (host, vm, _) =>
+    {
+        AddTheme();
+        var window = new OverlayWindow(host, vm) { KeepPosition = true };
+        window.Show();
+        vm.IsExpanded = true;
+        var report = new TaskReport("gone", state, "Release it", "Codex", "web", "Release it", "Released.", open == null ? "It broke." : "", false) { Attention = open, Waiting = waiting };
+        var card = new Skyreach.App.Controls.TaskReportCard { Task = report };
+        var content = window.Content;
+        window.Content = card;
+        await Task.Delay(50);
+        Dispatcher.UIThread.RunJobs();
+        var colour = Colour(Application.Current!.FindResource(brush));
+        var detail = card.GetVisualDescendants().OfType<SelectableTextBlock>().Single(t => t.Classes.Contains("open") || t.Classes.Contains("problem"));
+        Assert.Equal(open ?? "It broke.", detail.Text);
+        Assert.Equal(colour, Colour(detail.Foreground));
+        Assert.Equal(colour, Colour(card.GetVisualDescendants().OfType<Border>().Single(b => b.Classes.Contains("state")).GetVisualDescendants().OfType<PathIcon>().Single().Foreground));
+        window.Content = content;
+        if (open == null) { window.Close(); return; }
+
+        // The details and the list say the same.
+        vm.ShowReportCommand.Execute(report);
+        await Shown("The agent reports: " + open);
+        Assert.Equal((false, !waiting, false, waiting), (vm.OpenTask!.IsDone, vm.OpenTask.NeedsUser, vm.OpenTask.IsRunning, vm.OpenTask.WaitsForOutside));
+        vm.CloseTaskCommand.Execute(null);
+        vm.ShowTaskList([Task_("a", AgentTaskStage.Unresolved, ended: true) with { Attention = open, Waiting = waiting }], Now);
+        vm.EndedOpen = true;
+        await Shown("The agent reports: " + open);
+        var item = vm.EndedTasks.Single();
+        Assert.Equal((false, !waiting, false, waiting), (item.IsDone, item.NeedsUser, item.IsRunning, item.WaitsForOutside));
+        Assert.StartsWith("Ended, something is open", item.State);
+        vm.ShowTaskList([], Now);
+        window.Close();
+
+        async Task Shown(string text)
+        {
+            await Task.Delay(50);
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(colour, Colour(window.GetVisualDescendants().OfType<SelectableTextBlock>().Single(t => t.IsEffectivelyVisible && t.Text == text).Foreground));
+        }
+        static Color Colour(object? value) => Assert.IsAssignableFrom<ISolidColorBrush>(value).Color;
+    });
 
     [Fact]
     public Task AFinishedTaskShowsHowLongItRan() => Run(async (host, vm, _) =>

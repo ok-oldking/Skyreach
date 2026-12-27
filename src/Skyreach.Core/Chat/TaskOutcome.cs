@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 namespace Skyreach.Core.Chat;
 
 /// <summary>
-/// The agent of a task ends its answer with one line for Skyreach: whether all is well, and a sentence for the user. With it, Skyreach tells the user about
+/// The agent of a task ends its answer with one line for Skyreach: whether all is well, something outside still runs or the user is needed, and a sentence for the user. With it, Skyreach tells the user about
 /// a simple result itself. Without it, or when something needs attention, the agent of Skyreach's chat reads the result first.
 /// </summary>
 internal static partial class TaskOutcome
@@ -15,27 +15,29 @@ internal static partial class TaskOutcome
         Skyreach added this to the message. {AgentTools.LongWaits}
         End your final answer with one extra line in exactly this form. Skyreach reads it to the user and takes it off the answer:
         SKYREACH: done | <one short sentence with the outcome, to be spoken, in the language of "{label.ReplaceLineEndings(" ")}">
-        Write attention instead of done if anything failed, is not finished or was not checked, if an action was refused, or if the user has to decide, do or know more than that sentence.
+        Write waiting instead of done if your own work succeeded and only something outside this chat still runs, such as a build server, and the user has nothing to decide or do about it now. Say what still runs and what to check afterwards.
+        Write attention instead of either if anything failed, if your own work is not finished or was not checked, if an action was refused, or if the user has to decide or do something now or know more than that sentence.
         """;
 
-    [GeneratedRegex(@"^[ \t>*_`]*SKYREACH:[ \t]*(done|attention)[ \t]*\|[ \t]*(.*?)[ \t*_`\r]*$", RegexOptions.IgnoreCase | RegexOptions.Multiline)] private static partial Regex Line();
+    [GeneratedRegex(@"^[ \t>*_`]*SKYREACH:[ \t]*(done|waiting|attention)[ \t]*\|[ \t]*(.*?)[ \t*_`\r]*$", RegexOptions.IgnoreCase | RegexOptions.Multiline)] private static partial Regex Line();
 
     /// <summary>
     /// The answer without the line, and the sentence for the user, which is null when the result is not simple. Attention is the sentence of an agent that said that something
-    /// is still open, "" when it did not say what, and null otherwise.
+    /// is still open, "" when it did not say what, and null otherwise. Waiting is true when that is only something outside that still runs, and nothing the user is needed for.
     /// </summary>
-    public static (string Result, string? Say, string? Attention) Read(string answer)
+    public static (string Result, string? Say, string? Attention, bool Waiting) Read(string answer)
     {
-        if (Line().Matches(answer) is not { Count: > 0 } lines) return (answer, null, null);
+        if (Line().Matches(answer) is not { Count: > 0 } lines) return (answer, null, null, false);
         var last = lines[^1];
         var after = answer[(last.Index + last.Length)..];
         var said = last.Groups[2].Value.Trim();
         var result = (answer[..last.Index].TrimEnd() + (after.Trim().Length > 0 ? "\n\n" + after.Trim() : "")).Trim();
+        bool Is(string word) => last.Groups[1].Value.Equals(word, StringComparison.OrdinalIgnoreCase);
         // What follows was added by Skyreach, such as that an action was refused.
-        var simple = after.Trim().Length == 0 && last.Groups[1].Value.Equals("done", StringComparison.OrdinalIgnoreCase)
-            && said.Length is > 0 and <= Longest && said[0] != '<' && said[^1] is not ('?' or '？');
-        var open = !last.Groups[1].Value.Equals("attention", StringComparison.OrdinalIgnoreCase) ? null : said.Length == 0 || said[0] == '<' ? "" : Cut(said);
-        return (result.Length > 0 ? result : said, simple ? said : null, open);
+        var clear = after.Trim().Length == 0 && said.Length > 0 && said[0] != '<' && said[^1] is not ('?' or '？');
+        var simple = clear && Is("done") && said.Length <= Longest;
+        var open = Is("done") ? null : said.Length == 0 || said[0] == '<' ? "" : Cut(said);
+        return (result.Length > 0 ? result : said, simple ? said : null, open, clear && Is("waiting"));
     }
 
     private static string Cut(string text)

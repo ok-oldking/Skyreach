@@ -162,7 +162,8 @@ public sealed class TaskReportCard : Border
         Classes.Set("done", task is { IsDone: true });
         Classes.Set("failed", task is { HasFailed: true });
         Classes.Set("stopped", task is { IsStopped: true });
-        var icon = task switch { null => "IconInfo", { IsDone: true } => "IconCheck", { IsStopped: true } => "IconStop", { IsHere: true } => "IconClock", _ => "IconAlert" };
+        Classes.Set("needsUser", task is { IsUnresolved: true, IsWaiting: false });
+        var icon = task switch { null => "IconInfo", { IsDone: true } => "IconCheck", { IsStopped: true } => "IconStop", { IsHere: true } => "IconClock", { IsWaiting: true } => "IconInfo", _ => "IconAlert" };
         var title = task is { Title.Length: > 0 } ? task.Title : Heading ?? "";
         var state = T(task switch { null => "Skyreach task notification", { IsHere: true } => "Scheduled task", { IsScheduled: true, IsDone: true } => "Scheduled task finished",
             { IsScheduled: true, IsStopped: true } => "Scheduled task stopped", { IsScheduled: true, IsUnverified: true } => "Scheduled task ended without a final answer", { IsUnverified: true } => "Task ended without a final answer",
@@ -178,7 +179,7 @@ public sealed class TaskReportCard : Border
         Add("title", title, 3);
         Add("where", caption, 2);
         if (task is { Problem.Length: > 0 }) Add("problem", Skyreach.Core.Localization.UserErrors.Explain(task.Problem, task.App), 3);
-        if (task is { IsUnresolved: true, Attention.Length: > 0 }) Add("problem", task.Attention, 3);
+        if (task is { IsUnresolved: true, Attention.Length: > 0 }) Add("open", task.Attention, 3);
         var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto,Auto"), ColumnSpacing = 10, Margin = new Thickness(10, 8) };
         row.Children.Add(new Border
         {

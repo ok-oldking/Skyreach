@@ -267,12 +267,13 @@ public sealed partial class AgentTasksTests
 
     // What is still open after a task
 
-    private const string Open = "Tests pass, but the push was denied.";
+    private const string Open = "Tests pass, but the push was denied.", Runs = "The release build still runs. Check the page in an hour.";
 
     [Theory]
-    [InlineData("Tests pass.\nSKYREACH: attention | " + Open, Open)]
-    [InlineData("Tests pass.\nSKYREACH: attention |", "")]
-    public async Task WhatIsStillOpenStaysAlsoAfterARestartUntilTheUserTakesItAway(string answer, string open)
+    [InlineData("Tests pass.\nSKYREACH: attention | " + Open, Open, false)]
+    [InlineData("Tests pass.\nSKYREACH: attention |", "", false)]
+    [InlineData("Tests pass.\nSKYREACH: waiting | " + Runs, Runs, true)]
+    public async Task WhatIsStillOpenStaysAlsoAfterARestartUntilTheUserTakesItAway(string answer, string open, bool waiting)
     {
         var codex = new Codex(_wow) { Answer = answer };
         string id;
@@ -285,8 +286,9 @@ public sealed partial class AgentTasksTests
             Assert.Null(report.Say);
             var card = AgentReport.Task(report.Text)!;
             Assert.Equal((open, true, false, false), (card.Attention, card.IsUnresolved, card.IsDone, card.HasFailed));
+            Assert.Equal((waiting, "completed"), (card.IsWaiting, card.State));
             var ended = tasks.Snapshot().Single();
-            Assert.Equal((AgentTaskStage.Unresolved, open), (ended.Stage, ended.Attention));
+            Assert.Equal((AgentTaskStage.Unresolved, open, waiting), (ended.Stage, ended.Attention, ended.Waiting));
         }
         // Once from before the report and once from after it.
         await using (var tasks = Tasks(codex))
@@ -299,7 +301,7 @@ public sealed partial class AgentTasksTests
         {
             tasks.Start();
             var shown = tasks.Snapshot().Single();
-            Assert.Equal((id, AgentTaskStage.Unresolved, open, Asked), (shown.Id, shown.Stage, shown.Attention, shown.Summary));
+            Assert.Equal((id, AgentTaskStage.Unresolved, open, waiting, Asked), (shown.Id, shown.Stage, shown.Attention, shown.Waiting, shown.Summary));
             Assert.Equal(("Tests pass.", true), (tasks.Read(id)!.Text, tasks.Read(id)!.IsResult));
             Assert.Null(tasks.NextReport());
             tasks.Dismiss(id);

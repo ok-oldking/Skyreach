@@ -55,7 +55,7 @@
           <Panel VerticalAlignment="Top">
             <TextBlock Classes="taskTitle" Text=" " AutomationProperties.AccessibilityView="Raw" />
             <Ellipse Classes="task" Margin="0" VerticalAlignment="Center" Classes.running="{Binding IsRunning}" Classes.working="{Binding IsWorking}" Classes.needsUser="{Binding NeedsUser}"
-                     Classes.pendingDispatch="{Binding IsPendingDispatch}" Classes.done="{Binding IsDone}" Classes.failed="{Binding HasFailed}" />
+                     Classes.pendingDispatch="{Binding IsPendingDispatch}" Classes.waiting="{Binding WaitsForOutside}" Classes.done="{Binding IsDone}" Classes.failed="{Binding HasFailed}" />
           </Panel>
           <Button Grid.Column="1" Classes="task" VerticalAlignment="Top" ToolTip.Tip="{l:Tr 'Show details'}" AutomationProperties.Name="{Binding Summary}"
                   Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).ShowTaskCommand}" CommandParameter="{Binding}">
@@ -65,7 +65,7 @@
                 <PathIcon Data="{StaticResource IconClock}" Width="11" Height="11" Margin="0,3,4,0" VerticalAlignment="Top" Foreground="{StaticResource MutedTextBrush}"
                           IsVisible="{Binding IsScheduled}" />
                 <TextBlock Grid.Column="1" Classes="caption taskState" Classes.running="{Binding IsRunning}" Classes.ended="{Binding IsEnded}" ToolTip.Tip="{Binding State}">
-                  <Run Text="{Binding Stage}" Classes="stage" Classes.running="{Binding IsRunning}" Classes.needsUser="{Binding NeedsUser}" Classes.pendingDispatch="{Binding IsPendingDispatch}" Classes.failed="{Binding HasFailed}" /><Run Text="{Binding Place}" />
+                  <Run Text="{Binding Stage}" Classes="stage" Classes.waiting="{Binding WaitsForOutside}" Classes.running="{Binding IsRunning}" Classes.needsUser="{Binding NeedsUser}" Classes.pendingDispatch="{Binding IsPendingDispatch}" Classes.failed="{Binding HasFailed}" /><Run Text="{Binding Place}" />
                 </TextBlock>
               </Grid>
               <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
@@ -108,8 +108,8 @@
               <SelectableTextBlock Text="{Binding Notes}" FontSize="12" LineHeight="17" TextWrapping="Wrap" MaxLines="6" Margin="0,4,8,0"
                                  Foreground="{StaticResource TextBrush}" Opacity="0.9" IsVisible="{Binding Notes, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
             </StackPanel>
-            <SelectableTextBlock Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="2" Text="{Binding Detail}" FontSize="12" TextWrapping="Wrap" MaxLines="5" Margin="0,4,8,0"
-                                 Foreground="{StaticResource WarningBrush}" IsVisible="{Binding Detail, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+            <SelectableTextBlock Grid.Row="2" Grid.Column="1" Grid.ColumnSpan="2" Classes="taskDetail" Classes.waiting="{Binding WaitsForOutside}" Text="{Binding Detail}" FontSize="12" TextWrapping="Wrap" MaxLines="5" Margin="0,4,8,0"
+                                 IsVisible="{Binding Detail, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
           <!-- Always in the top right corner: what can be done, the account of its agent and the arrow. -->
           <StackPanel Grid.Column="2" Classes="taskControls" Orientation="Horizontal" Spacing="4" HorizontalAlignment="Right" VerticalAlignment="Top">
             <Button Classes="chip sendDraft" Content="{Binding SendLabel}" IsVisible="{Binding CanSend}" ToolTip.Tip="{l:Tr 'Launch this task now'}"
@@ -252,6 +252,13 @@
       <Setter Property="Foreground" Value="{StaticResource DangerBrush}" />
       <Setter Property="FontSize" Value="12" />
     </Style>
+    <Style Selector="Border.report SelectableTextBlock.open">
+      <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
+      <Setter Property="FontSize" Value="12" />
+    </Style>
+    <Style Selector="Border.report.needsUser SelectableTextBlock.open">
+      <Setter Property="Foreground" Value="{StaticResource WarningBrush}" />
+    </Style>
     <Style Selector="Border.report Border.state">
       <Setter Property="Width" Value="24" />
       <Setter Property="Height" Value="24" />
@@ -272,6 +279,12 @@
     </Style>
     <Style Selector="Border.report.failed Border.state PathIcon">
       <Setter Property="Foreground" Value="{StaticResource DangerBrush}" />
+    </Style>
+    <Style Selector="Border.report.needsUser Border.state">
+      <Setter Property="Background" Value="#2EF0A04B" />
+    </Style>
+    <Style Selector="Border.report.needsUser Border.state PathIcon">
+      <Setter Property="Foreground" Value="{StaticResource WarningBrush}" />
     </Style>
     <Style Selector="Border.report.stopped Border.state">
       <Setter Property="Background" Value="#1FFFFFFF" />
@@ -397,11 +410,17 @@
       <Setter Property="Foreground" Value="{StaticResource WarningBrush}" />
       <Setter Property="Opacity" Value="1" />
     </Style>
-    <Style Selector="Run.stage.running, Run.stage.pendingDispatch">
+    <Style Selector="Run.stage.running, Run.stage.pendingDispatch, Run.stage.waiting">
       <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
     </Style>
     <Style Selector="Run.stage.failed">
       <Setter Property="Foreground" Value="{StaticResource DangerBrush}" />
+    </Style>
+    <Style Selector="SelectableTextBlock.taskDetail">
+      <Setter Property="Foreground" Value="{StaticResource WarningBrush}" />
+    </Style>
+    <Style Selector="SelectableTextBlock.taskDetail.waiting">
+      <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
     </Style>
     <Style Selector="Run.stage.needsUser">
       <Setter Property="Foreground" Value="{StaticResource WarningBrush}" />
@@ -490,7 +509,7 @@
       <Setter Property="VerticalAlignment" Value="Top" />
       <Setter Property="Fill" Value="{StaticResource MutedTextBrush}" />
     </Style>
-    <Style Selector="Ellipse.task.running, Ellipse.task.pendingDispatch">
+    <Style Selector="Ellipse.task.running, Ellipse.task.pendingDispatch, Ellipse.task.waiting">
       <Setter Property="Fill" Value="{StaticResource AccentBrush}" />
     </Style>
     <!-- Only while the agent works. Without the class the dot is at once as it was. -->
@@ -775,7 +794,7 @@
                   <TextBlock Text="{Binding OpenTask.Summary}" FontWeight="SemiBold" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
                   <StackPanel Orientation="Horizontal" Spacing="6">
                     <Ellipse Classes="task" Margin="0" VerticalAlignment="Center" Classes.running="{Binding OpenTask.IsRunning}" Classes.working="{Binding OpenTask.IsWorking}" Classes.needsUser="{Binding OpenTask.NeedsUser}"
-                             Classes.done="{Binding OpenTask.IsDone}" Classes.failed="{Binding OpenTask.HasFailed}" />
+                             Classes.waiting="{Binding OpenTask.WaitsForOutside}" Classes.done="{Binding OpenTask.IsDone}" Classes.failed="{Binding OpenTask.HasFailed}" />
                     <TextBlock Classes="caption" Text="{Binding OpenTask.FullState}" ToolTip.Tip="{Binding OpenTask.Facts.Note}" />
                   </StackPanel>
                 </StackPanel>
@@ -792,7 +811,7 @@
             </Border>
             <ScrollViewer Grid.Row="1" x:Name="TaskScroller" HorizontalScrollBarVisibility="Disabled">
               <c:ChatTranscript x:Name="TaskTranscript" Spacing="8" Margin="4,0,14,4">
-                <SelectableTextBlock Text="{Binding OpenTask.Detail}" FontSize="12" TextWrapping="Wrap" Foreground="{StaticResource WarningBrush}"
+                <SelectableTextBlock Classes="taskDetail" Classes.waiting="{Binding OpenTask.WaitsForOutside}" Text="{Binding OpenTask.Detail}" FontSize="12" TextWrapping="Wrap"
                                      IsVisible="{Binding OpenTask.Detail, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                 <!-- The same work until it was interrupted. It is folded, because what happens now comes first. -->
                 <ItemsControl x:Name="TaskEarlier" ItemsSource="{Binding TaskEarlier}" IsVisible="{Binding TaskEarlier.Count}">
