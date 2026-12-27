@@ -117,7 +117,7 @@ public partial class OverlayWindow : Window
         vm.ViewFileRequested += path =>
         {
             if (LinkTarget.IsMarkdown(path)) new MarkdownViewerWindow(path, links).Show();
-            else ImageViewerWindow.OpenFile(path, links);
+            else ImageViewerWindow.OpenFile(this, vm.HasOpenTask ? TaskTranscript : Transcript, path, links);
         };
         AddHandler(Controls.ReplyView.LinkClickedEvent, (_, e) => vm.OpenLink(e.Url));
         AddHandler(Controls.ChatPictures.ViewRequestedEvent, (_, e) => ImageViewerWindow.Open(this, e.Pictures, e.Index, links));

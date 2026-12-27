@@ -103,6 +103,7 @@ public partial class CompanionOverlayTests
     public Task LinkMenuFollowsTheCurrentChatPicture() => InConversation(new TalkingChat(), async (_, vm, window, desktop) =>
     {
         var folder = Directory.CreateTempSubdirectory("附件 ");
+        using var opened = Viewers(out var viewers);
         try
         {
             var files = new[] { "一.png", "二.png" }.Select(name => Path.Combine(folder.FullName, name)).ToArray();
@@ -114,7 +115,7 @@ public partial class CompanionOverlayTests
             await LinkAction(window, first, files[0]);
             Click(window, first, new Point(15, 15));
             await Drawn();
-            var gallery = Assert.Single(window.OwnedWindows.OfType<ImageViewerWindow>());
+            var gallery = Assert.Single(viewers);
             var picture = gallery.GetVisualDescendants().OfType<Image>().Single();
             await LinkAction(gallery, picture, files[0]);
             gallery.KeyPressQwerty(PhysicalKey.Space, RawInputModifiers.None);
@@ -181,6 +182,7 @@ public partial class CompanionOverlayTests
         var file = Path.Combine(folder.FullName, "guide.md");
         var viewers = new List<MarkdownViewerWindow>();
         using var opened = Window.WindowOpenedEvent.AddClassHandler<MarkdownViewerWindow>((v, _) => viewers.Add(v));
+        using var alsoOpened = Viewers(out var galleries);
         try
         {
             File.WriteAllBytes(Path.Combine(folder.FullName, "图 1.png"), Png(80, 40));
@@ -201,15 +203,249 @@ public partial class CompanionOverlayTests
             Assert.Equal("next.markdown", viewers[1].Title);
             Click(viewer, picture, new Point(10, 10));
             await Drawn();
-            var gallery = Assert.IsType<ImageViewerWindow>(Assert.Single(viewer.OwnedWindows));
+            var gallery = Assert.Single(galleries);
             await LinkAction(gallery, gallery.GetVisualDescendants().OfType<Image>().Single(), Path.Combine(folder.FullName, "图 1.png"));
+            // It reads the file itself, so it goes on without the document.
+            viewer.Close();
+            await Drawn();
+            Assert.True(gallery.IsVisible);
+            Assert.NotNull(gallery.CaptureRenderedFrame());
+            gallery.Close();
             Assert.Empty(desktop.Opened);
+        }
+        finally
+        {
+            foreach (var viewer in viewers) viewer.Close();
+            foreach (var gallery in galleries) gallery.Close();
+            folder.Delete(true);
+        }
+    });
+
+    private static IDisposable Viewers(out List<ImageViewerWindow> viewers)
+    {
+        var all = viewers = [];
+        return Window.WindowOpenedEvent.AddClassHandler<ImageViewerWindow>((v, _) => all.Add(v));
+    }
+
+    /// <summary>A picture that can be told from the others, with a frame that shows whether all of it is in view.</summary>
+    private static byte[] Drawing(int width, int height, SkiaSharp.SKColor color)
+    {
+        using var bitmap = new SkiaSharp.SKBitmap(width, height);
+        using (var canvas = new SkiaSharp.SKCanvas(bitmap))
+        {
+            canvas.Clear(color);
+            using var line = new SkiaSharp.SKPaint { Color = SkiaSharp.SKColors.White, Style = SkiaSharp.SKPaintStyle.Stroke, StrokeWidth = Math.Max(2, width / 100f), IsAntialias = true };
+            canvas.DrawRect(line.StrokeWidth / 2, line.StrokeWidth / 2, width - line.StrokeWidth, height - line.StrokeWidth, line);
+            canvas.DrawCircle(width / 2f, height / 2f, Math.Min(width, height) / 3f, line);
+        }
+        using var data = bitmap.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
+        return data.ToArray();
+    }
+
+    [Fact]
+    public Task OneViewerGoesThroughAllPicturesOfTheConversation() => InConversation(new TalkingChat(), async (host, vm, window, desktop) =>
+    {
+        var folder = Directory.CreateTempSubdirectory("图片 ");
+        using var opened = Viewers(out var viewers);
+        try
+        {
+            string Add(string name, int width, int height, SkiaSharp.SKColor color)
+            {
+                var path = Path.Combine(folder.FullName, name);
+                File.WriteAllBytes(path, Drawing(width, height, color));
+                return path;
+            }
+            var small = Add("small.png", 60, 40, SkiaSharp.SKColors.SeaGreen);
+            var large = Add("large.png", 3000, 1500, SkiaSharp.SKColors.SteelBlue);
+            var tall = Add("tall.png", 300, 900, SkiaSharp.SKColors.IndianRed);
+            var other = Add("other.png", 200, 200, SkiaSharp.SKColors.Goldenrod);
+            Attachment Attached(string path) => new(AttachmentKind.Image, Path.GetFileName(path), path);
+            vm.History.Add(new ChatMessage("user", "Earlier") { Attachments = [Attached(small)] });
+            vm.History.Add(new ChatMessage("assistant", "Drawn", $"<p>Drawn</p><img alt=\"Chart\" src=\"data:image/png;base64,{Convert.ToBase64String(Drawing(400, 300, SkiaSharp.SKColors.SlateGray))}\">"));
+            vm.PromptAttachments = [Attached(large), Attached(tall)];
+            vm.Prompt = "Pictures";
+            await Drawn();
+            var chips = window.GetVisualDescendants().OfType<AttachmentChip>().Where(c => c.IsEffectivelyVisible && c.ShowsPicture).ToList();
+            Assert.Equal(3, chips.Count);
+            async Task Show(int chip)
+            {
+                chips[chip].BringIntoView();
+                await Drawn();
+                Click(window, chips[chip], new Point(12, 12));
+                await Drawn();
+            }
+
+            // All of them in order, whichever message they are in.
+            await Show(1);
+            var viewer = Assert.Single(viewers);
+            var stage = viewer.FindControl<Canvas>("Stage")!;
+            var image = viewer.FindControl<Image>("Picture")!;
+            string At() => $"{viewer.FindControl<TextBlock>("CounterText")!.Text} {viewer.Title}";
+            void Fills()
+            {
+                var (room, shown) = (stage.Bounds.Size, viewer.Shown);
+                Assert.True(Math.Abs(shown.Width - room.Width) < 1.5 || Math.Abs(shown.Height - room.Height) < 1.5, $"{shown} in {room}");
+                Assert.True(shown.Width < room.Width + 1.5 && shown.Height < room.Height + 1.5, $"{shown} in {room}");
+                var natural = ((Avalonia.Media.Imaging.Bitmap)image.Source!).PixelSize;
+                Assert.Equal((double)natural.Width / natural.Height, shown.Width / shown.Height, 3);
+                Assert.Equal(room.Width / 2, shown.Center.X, 1.5);
+                Assert.Equal(room.Height / 2, shown.Center.Y, 1.5);
+            }
+            Assert.Equal("3 / 4 large.png", At());
+            Assert.True(ImageViewerWindow.IsOpen && window.KeepFullView());
+            Fills();
+            Look("viewer-large");
+
+            // Buttons, keys and side buttons, up to both ends.
+            var (previous, next) = (viewer.FindControl<Button>("PreviousButton")!, viewer.FindControl<Button>("NextButton")!);
+            Click(viewer, next, new Point(22, 22));
+            Assert.Equal("4 / 4 tall.png", At());
+            await Drawn();
+            Fills();
+            Look("viewer-tall");
+            Assert.False(next.IsEnabled);
+            viewer.KeyPressQwerty(PhysicalKey.ArrowRight, RawInputModifiers.None);
+            Side(MouseButton.XButton2);
+            Assert.Equal("4 / 4 tall.png", At());
+            Click(viewer, previous, new Point(22, 22));
+            Assert.Equal("3 / 4 large.png", At());
+            viewer.KeyPressQwerty(PhysicalKey.ArrowLeft, RawInputModifiers.None);
+            Assert.Equal("2 / 4 Chart", At());
+            var chart = Assert.IsAssignableFrom<Avalonia.Media.Imaging.Bitmap>(image.Source);
+            Side(MouseButton.XButton1);
+            Assert.Equal("1 / 4 small.png", At());
+            await Drawn();
+            Fills();
+            Assert.True(viewer.Shown.Width > 600);
+            Look("viewer-small");
+            Assert.False(previous.IsEnabled);
+            var file = (Avalonia.Media.Imaging.Bitmap)image.Source!;
+            Side(MouseButton.XButton2);
+            viewer.KeyPressQwerty(PhysicalKey.ArrowRight, RawInputModifiers.None);
+            Assert.Equal("3 / 4 large.png", At());
+            // What was read for the viewer is released. What the conversation shows is not.
+            Assert.Throws<ObjectDisposedException>(() => file.Save(new MemoryStream(), Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default));
+            chart.Save(new MemoryStream(), Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default);
+
+            // It follows the window, but not while the user looks at a part of it.
+            viewer.Width = 700;
+            viewer.Height = 800;
+            await Drawn();
+            Fills();
+            Look("viewer-narrow");
+            var middle = stage.TranslatePoint(new Point(300, 300), viewer)!.Value;
+            viewer.MouseWheel(middle, new Vector(0, 1));
+            var zoomed = viewer.Shown;
+            Assert.True(zoomed.Width > stage.Bounds.Width + 50);
+            viewer.MouseMove(middle);
+            viewer.MouseDown(middle, MouseButton.Left);
+            viewer.MouseMove(middle + new Vector(-30, 20));
+            viewer.MouseUp(middle + new Vector(-30, 20), MouseButton.Left);
+            Assert.Equal((zoomed.X - 30, zoomed.Y + 20), (viewer.Shown.X, viewer.Shown.Y));
+            viewer.Width = 720;
+            await Drawn();
+            Assert.Equal(zoomed.Width, viewer.Shown.Width);
+            Click(viewer, viewer.FindControl<Button>("FitButton")!, new Point(15, 15));
+            Fills();
+            Click(viewer, viewer.FindControl<Button>("ActualSizeButton")!, new Point(15, 15));
+            Assert.Equal(3000 / viewer.RenderScaling, viewer.Shown.Width);
+
+            // On another screen, 100% is still one pixel for one pixel.
+            viewer.SetRenderScaling(1.5);
+            await Drawn();
+            Assert.Equal((1.5, 2000d), (viewer.RenderScaling, viewer.Shown.Width));
+            Click(viewer, viewer.FindControl<Button>("FitButton")!, new Point(15, 15));
+            Fills();
+            Look("viewer-scale-150");
+            viewer.SetRenderScaling(1);
+            await Drawn();
+            Fills();
+
+            // Another picture takes its place, also in a minimized viewer.
+            viewer.WindowState = WindowState.Minimized;
+            Assert.False(ImageViewerWindow.IsOpen);
+            await Show(0);
+            Assert.Equal(("1 / 4 small.png", WindowState.Normal), (At(), viewer.WindowState));
+            Fills();
+            vm.OpenLink(new Uri(tall).AbsoluteUri);
+            Assert.Equal("4 / 4 tall.png", At());
+            vm.OpenLink(new Uri(other).AbsoluteUri);
+            await Drawn();
+            Assert.Equal("other.png", viewer.Title);
+            Assert.False(previous.IsVisible || next.IsVisible || viewer.FindControl<Border>("Counter")!.IsVisible);
+            Fills();
+            Look("viewer-single");
+            Assert.Single(viewers);
+
+            // The title bar.
+            var maximize = viewer.FindControl<Button>("MaximizeButton")!;
+            Click(viewer, maximize, new Point(20, 20));
+            Assert.Equal((WindowState.Maximized, "Restore"), (viewer.WindowState, AutomationProperties.GetName(maximize)));
+            Click(viewer, maximize, new Point(20, 20));
+            Assert.Equal((WindowState.Normal, "Maximize"), (viewer.WindowState, AutomationProperties.GetName(maximize)));
+            Click(viewer, viewer.FindControl<Button>("CloseButton")!, new Point(20, 20));
+            Assert.False(ImageViewerWindow.IsOpen);
+
+            await Show(2);
+            Assert.Equal(2, viewers.Count);
+            viewers[1].KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+            Assert.False(viewers[1].IsVisible || ImageViewerWindow.IsOpen);
+
+            void Side(MouseButton button)
+            {
+                var at = stage.TranslatePoint(new Point(200, 200), viewer)!.Value;
+                viewer.MouseDown(at, button);
+                viewer.MouseUp(at, button);
+            }
+            void Look(string name)
+            {
+                if (Environment.GetEnvironmentVariable("SKYREACH_LOOK") is not { Length: > 0 } to) return;
+                using var picture = File.Create(Path.Combine(to, name + ".png"));
+                viewer.CaptureRenderedFrame()!.Save(picture, Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default);
+            }
         }
         finally
         {
             foreach (var viewer in viewers) viewer.Close();
             folder.Delete(true);
         }
+    });
+
+    [Fact]
+    public Task TheViewerShowsThePicturesOfATaskAndLeavesItsDetailsOpen() => InConversation(new TalkingChat(), async (_, vm, window, _) =>
+    {
+        using var opened = Viewers(out var viewers);
+        try
+        {
+            vm.PromptAttachments = [new(AttachmentKind.Image, "Mine") { Picture = Drawing(50, 50, SkiaSharp.SKColors.Red) }];
+            vm.Prompt = "Question";
+            vm.ReadTask = _ => new("Request", "Before", true, true);
+            vm.ShowTaskList([Task_("a", AgentTaskStage.Completed, ended: true)], Now);
+            vm.ShowTaskCommand.Execute(vm.Tasks.Single());
+            vm.TaskHtml = $"<p><img alt=\"One\" src=\"{Source(SkiaSharp.SKColors.Green)}\"></p><p><img alt=\"Two\" src=\"{Source(SkiaSharp.SKColors.Blue)}\"></p>";
+            await Drawn();
+            var first = window.FindControl<ReplyView>("TaskText")!.GetVisualDescendants().OfType<Image>().First();
+            Click(window, first, new Point(10, 10));
+            await Drawn();
+            var viewer = Assert.Single(viewers);
+            string At() => $"{viewer.FindControl<TextBlock>("CounterText")!.Text} {viewer.Title}";
+            Assert.Equal("1 / 2 One", At());
+            viewer.KeyPressQwerty(PhysicalKey.ArrowRight, RawInputModifiers.None);
+            Assert.Equal("2 / 2 Two", At());
+            viewer.KeyPressQwerty(PhysicalKey.ArrowLeft, RawInputModifiers.None);
+            viewer.KeyPressQwerty(PhysicalKey.Backspace, RawInputModifiers.None);
+            viewer.MouseDown(new Point(200, 200), MouseButton.XButton1);
+            viewer.MouseUp(new Point(200, 200), MouseButton.XButton1);
+            Assert.Equal("1 / 2 One", At());
+            Assert.True(vm.HasOpenTask);
+        }
+        finally
+        {
+            foreach (var viewer in viewers) viewer.Close();
+            vm.ShowTaskList([], Now);
+        }
+
+        static string Source(SkiaSharp.SKColor color) => "data:image/png;base64," + Convert.ToBase64String(Drawing(120, 80, color));
     });
 
     [Fact]

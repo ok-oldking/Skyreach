@@ -4,12 +4,25 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media.Imaging;
+using Avalonia.VisualTree;
 using Skyreach.Core.Chat;
 
 namespace Skyreach.App.Controls;
 
 /// <summary>Keep the original address with each picture as the viewer moves through a gallery.</summary>
-public sealed record ChatPicture(Func<Bitmap?> Load, string? Address);
+public sealed record ChatPicture(Func<Bitmap?> Load, string? Address, string Name = "")
+{
+    /// <summary>Each load makes a new bitmap, which the viewer disposes. Otherwise it is the one that the conversation shows.</summary>
+    public bool IsOwned { get; init; }
+
+    private string? File => LinkTarget.LocalPath(Address);
+
+    /// <summary>The name of its file, or what the message calls it, or the end of its web address.</summary>
+    public string Title => File is { } file ? Path.GetFileName(file) : Name.Length > 0 ? Name
+        : Uri.TryCreate(Address, UriKind.Absolute, out var url) ? Uri.UnescapeDataString(url.Segments[^1].Trim('/')) : "";
+
+    public bool IsFile(string path) => string.Equals(File, path, StringComparison.OrdinalIgnoreCase);
+}
 
 /// <summary>Raised, bubbling, when the user clicks a picture in the chat; the window opens the viewer.</summary>
 public sealed class ImageViewRequestedEventArgs(RoutedEvent routedEvent, IReadOnlyList<ChatPicture> pictures, int index)
@@ -26,9 +39,24 @@ public static class ChatPictures
 
     public static readonly Cursor Hand = new(StandardCursorType.Hand);
 
-    /// <summary>Make <paramref name="control"/> open the viewer on a left click.</summary>
-    public static void OpensViewer(Control control, Func<(IReadOnlyList<ChatPicture> Pictures, int Index)> pictures)
+    private static readonly AttachedProperty<Func<ChatPicture?>?> PictureProperty =
+        AvaloniaProperty.RegisterAttached<Control, Func<ChatPicture?>?>("Picture", typeof(ChatPictures));
+
+    /// <summary>The pictures in view in <paramref name="content"/>, from top to bottom, with the controls that show them.</summary>
+    internal static IReadOnlyList<(Control Control, ChatPicture Picture)> In(Visual content) =>
+        [.. from control in content.GetSelfAndVisualDescendants().OfType<Control>()
+            where control.IsEffectivelyVisible
+            let picture = control.GetValue(PictureProperty)?.Invoke()
+            where picture != null
+            select (control, picture)];
+
+    /// <summary>
+    /// Make <paramref name="control"/> open the viewer on a left click, with all pictures of the conversation, task or document that it is in.
+    /// </summary>
+    /// <param name="picture">Null while there is nothing to show, such as before a download ends.</param>
+    public static void OpensViewer(Control control, Func<ChatPicture?> picture)
     {
+        control.SetValue(PictureProperty, picture);
         control.Cursor = Hand;
         var pressed = false;
         // The press is taken here so a text block holding the picture does not start a selection.
@@ -41,9 +69,10 @@ public static class ChatPictures
         {
             if (!pressed || e.InitialPressMouseButton != MouseButton.Left) return;
             pressed = false;
-            var (list, index) = pictures();
-            if (list.Count == 0) return;
-            control.RaiseEvent(new ImageViewRequestedEventArgs(ViewRequestedEvent, list, index));
+            var all = In(control.FindAncestorOfType<ChatTranscript>() ?? control.FindAncestorOfType<ReplyView>() ?? (Visual)control);
+            var index = all.Select(p => p.Control).ToList().IndexOf(control);
+            if (index < 0) return;
+            control.RaiseEvent(new ImageViewRequestedEventArgs(ViewRequestedEvent, [.. all.Select(p => p.Picture)], index));
             e.Handled = true;
         }, RoutingStrategies.Bubble, handledEventsToo: true);
     }

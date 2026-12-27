@@ -516,7 +516,10 @@ public sealed partial class ReplyView : StackPanel
         if (int.TryParse(node.Attributes.GetValueOrDefault("height"), out var height) && height > 0) image.MaxHeight = height;
         if (alt.Length > 0) Avalonia.Automation.AutomationProperties.SetName(image, alt);
         image.Tag = LinkTarget.Address(source);
-        ChatPictures.OpensViewer(image, () => ReplyPictures(image));
+        // The bitmap of a document goes away with its window, so the viewer reads the file itself.
+        var file = LocalPicture == null ? null : LinkTarget.LocalPath(source);
+        ChatPictures.OpensViewer(image, () => image.Source is not Bitmap shown ? null
+            : new(() => file == null ? shown : new Bitmap(file), image.Tag as string, alt) { IsOwned = file != null });
 
         if (LocalPicture != null && LinkTarget.LocalPath(source) is { } path && LinkTarget.IsImage(path))
         {
@@ -546,21 +549,6 @@ public sealed partial class ReplyView : StackPanel
             return panel;
         }
         return placeholder;
-    }
-
-    /// <summary>The pictures of the reply <paramref name="clicked"/> is in, to go through in the viewer.</summary>
-    private static (IReadOnlyList<ChatPicture> Pictures, int Index) ReplyPictures(Image clicked)
-    {
-        if (clicked.Source is not Bitmap) return ([], 0);
-        Visual root = clicked.FindAncestorOfType<ReplyView>() ?? (Visual)clicked;
-        var images = root.GetVisualDescendants().OfType<Image>().Where(i => i.Source is Bitmap).ToList();
-        if (!images.Contains(clicked)) images = [clicked];
-        var pictures = images.Select(i =>
-        {
-            var bitmap = (Bitmap)i.Source!;
-            return new ChatPicture(() => bitmap, i.Tag as string);
-        }).ToList();
-        return (pictures, images.IndexOf(clicked));
     }
 
     private static async Task LoadAsync(Uri url, string key, Image image, Control placeholder)
