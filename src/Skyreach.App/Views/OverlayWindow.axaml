@@ -577,6 +577,17 @@
       <Setter Property="Background" Value="Transparent" />
       <Setter Property="BorderThickness" Value="0" />
     </Style>
+    <!-- The recording is in the place of the hint, which still gives the box its height. -->
+    <Style Selector="TextBox#Input.recording /template/ TextBlock">
+      <Setter Property="Opacity" Value="0" />
+    </Style>
+    <Style Selector="TextBox#Input:disabled">
+      <Setter Property="Foreground" Value="{StaticResource MutedTextBrush}" />
+    </Style>
+    <Style Selector="TextBox#Input:disabled /template/ Border#PART_BorderElement">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+    </Style>
     <Style Selector="Button.remove">
       <Setter Property="Width" Value="18" />
       <Setter Property="Height" Value="18" />
@@ -769,8 +780,9 @@
                 <TextBlock Classes="caption" Text="{l:Tr 'Pause for a moment to send'}" TextWrapping="Wrap" TextAlignment="Center" />
               </StackPanel>
               <StackPanel Grid.Column="0" Spacing="5" IsVisible="{Binding !SpeakFreely}">
-                <Border Classes="keycap" HorizontalAlignment="Center">
-                  <TextBlock x:Name="TalkKey" FontSize="11" />
+                <!-- As high as the line for free mic, which it replaces while the key is held. -->
+                <Border Classes="keycap" HorizontalAlignment="Center" Height="22">
+                  <TextBlock x:Name="TalkKey" FontSize="11" VerticalAlignment="Center" />
                 </Border>
                 <TextBlock Classes="caption" Text="{l:Tr 'Hold to talk'}" TextWrapping="Wrap" TextAlignment="Center" />
               </StackPanel>
@@ -951,15 +963,16 @@
             <Button Grid.Column="2" Classes="chip" Content="{l:Tr 'Turn off'}" Command="{Binding TurnOffWatchingCommand}" />
           </Grid>
           <!-- The small view shows it above its words. -->
-          <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
-            <Grid.IsVisible>
-              <MultiBinding Converter="{x:Static BoolConverters.And}">
-                <Binding Path="ShowFreeMicStatus" />
-                <Binding Path="!IsSmallView" />
-              </MultiBinding>
-            </Grid.IsVisible>
+          <Grid x:Name="FreeMicRow" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6" MinHeight="20" IsVisible="{Binding ShowFreeMicRow}">
             <Ellipse Width="8" Height="8" Fill="{StaticResource AccentBrush}" VerticalAlignment="Center" />
             <TextBlock Grid.Column="1" Text="{Binding FreeMicStatus}" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+            <!-- The message box shows it while nothing is typed there. -->
+            <Panel Grid.Column="2" IsVisible="{Binding !BoxIsEmpty}"><c:RecordingMeter /></Panel>
+          </Grid>
+          <!-- The same place and height, for hold-to-talk and the microphone button while a draft is in the message box. -->
+          <Grid x:Name="DictationRow" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6" MinHeight="20" IsVisible="{Binding DictatesBesideDraft}">
+            <Border Classes="pulse" Width="8" Height="8" CornerRadius="4" Background="{StaticResource DangerBrush}" VerticalAlignment="Center" />
+            <TextBlock Grid.Column="1" Text="{Binding ComposerHint}" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
             <c:RecordingMeter Grid.Column="2" />
           </Grid>
           <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding WatchAlert, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
@@ -1038,13 +1051,14 @@
             </ScrollViewer>
             <Panel Grid.Row="1">
               <TextBox x:Name="Input" Text="{Binding ComposerText}" PlaceholderText="{Binding ComposerHint}" AcceptsReturn="True" TextWrapping="Wrap" MaxHeight="130"
-                       IsVisible="{Binding !IsDictating}" />
-              <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10" VerticalAlignment="Center" Margin="6,0"
-                    IsVisible="{Binding IsDictating}">
-                <Border Classes="pulse" Width="10" Height="10" CornerRadius="5" Background="{StaticResource DangerBrush}" />
+                       IsEnabled="{Binding !IsDictating}" Classes.recording="{Binding ShowsSpeechInBox}" />
+              <!-- In the place of the hint. Clicks still reach the box. -->
+              <Grid x:Name="BoxRecording" ColumnDefinitions="Auto,*" VerticalAlignment="Center" Margin="8,0" IsHitTestVisible="False"
+                    IsVisible="{Binding ShowsSpeechInBox}">
+                <Border Classes="pulse" Width="10" Height="10" CornerRadius="5" Margin="0,0,10,0" Background="{StaticResource DangerBrush}" IsVisible="{Binding IsDictating}" />
                 <!-- One above the other, so that a narrow overlay still says how to stop. -->
                 <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                  <TextBlock x:Name="DictationHint" Text="{Binding ComposerHint}" FontSize="11" Foreground="{StaticResource MutedTextBrush}" TextTrimming="CharacterEllipsis" />
+                  <TextBlock x:Name="DictationHint" Text="{Binding ComposerHint}" FontSize="11" Foreground="{StaticResource MutedTextBrush}" TextTrimming="CharacterEllipsis" IsVisible="{Binding IsDictating}" />
                   <c:RecordingMeter HorizontalAlignment="Left" />
                 </StackPanel>
               </Grid>

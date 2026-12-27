@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
 using Avalonia.Headless;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -186,6 +187,128 @@ public partial class CompanionOverlayTests
             window.Close();
         }
     }, provider: Fake(new SkilledChat()));
+
+    [Theory]
+    [InlineData("en", 700)]
+    [InlineData("zh", 520)]
+    public Task TheRecordingTakesThePlaceOfTheHintButNotOfADraft(string language, int width)
+    {
+        var chat = new SkilledChat();
+        return Run(async (host, vm, _) =>
+    {
+        AddTheme();
+        host.Settings.Language = language;
+        Localizer.Instance.SetLanguage(language);
+        var microphone = await ListenFreelyAsync(host, vm);
+        var keys = (Hotkeys)host.Platform.Hotkeys;
+        var window = new OverlayWindow(host, vm) { KeepPosition = true, Width = width };
+        try
+        {
+            window.Show();
+            vm.IsExpanded = true;
+            await Drawn();
+            var (input, composer, dictation) = (window.FindControl<TextBox>("Input")!, window.FindControl<Border>("Composer")!, window.FindControl<TextBlock>("DictationHint")!);
+            var typed = input.GetVisualDescendants().OfType<TextPresenter>().Single();
+            var hint = input.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Text == vm.ComposerHint && t.IsEffectivelyVisible);
+            bool HintShows() => hint.IsEffectivelyVisible && hint.Opacity > 0;
+            Rect In(Control c) => new(c.TranslatePoint(default, window)!.Value, c.Bounds.Size);
+            var idle = vm.ComposerHint;
+
+            // The buttons stay where they are, and exactly one recording shows: in the box, or above it.
+            void Shows(bool inBox, Size size)
+            {
+                var meter = Assert.Single(window.GetVisualDescendants().OfType<RecordingMeter>(), m => m.IsEffectivelyVisible);
+                Assert.Equal(inBox, In(composer).Contains(In(meter)));
+                if (inBox) Assert.True(In(input).Contains(In(meter)), $"{In(input)} {In(meter)}");
+                else Assert.True(In(meter).Bottom <= In(composer).Y);
+                Assert.Equal(size, composer.Bounds.Size);
+                Assert.False(HintShows());
+                Assert.All(new[] { "AutoScreenshotsSwitch", "ReadAloudSwitch", "FreeMicButton", "Mic", "SendButton" },
+                    name => Assert.True(window.GetVisualDescendants().OfType<Control>().Single(c => c.Name == name).IsEffectivelyVisible, name));
+            }
+            void Quiet(bool hasDraft, Size size)
+            {
+                Assert.DoesNotContain(window.GetVisualDescendants().OfType<RecordingMeter>(), m => m.IsEffectivelyVisible);
+                Assert.Equal((!hasDraft, idle, true), (HintShows(), hint.Text, input.IsEffectivelyEnabled));
+                Assert.Equal(size, composer.Bounds.Size);
+            }
+            async Task ListensAgain(int opened) => await Until(() => vm.SpeakFreely && !vm.IsDictating && microphone.Opened.Count > opened && microphone.Open == 1);
+
+            foreach (var draft in new[] { "", "A draft\nof two lines" })
+            {
+                vm.ComposerText = draft;
+                await Drawn();
+                var (empty, size, height) = (draft.Length == 0, composer.Bounds.Size, window.Bounds.Height);
+                Quiet(!empty, size);
+
+                // Hold-to-talk and the microphone button say how to stop.
+                foreach (var button in new[] { false, true })
+                {
+                    // Every recording clears it.
+                    vm.Status = "";
+                    await Drawn();
+                    height = window.Bounds.Height;
+                    var opened = microphone.Opened.Count;
+                    if (button) vm.ToggleDictationCommand.Execute(null);
+                    else keys.Press();
+                    await Until(() => vm.IsListening);
+                    await Drawn();
+                    Shows(empty, size);
+                    Assert.Equal(height, window.Bounds.Height);
+                    Assert.NotEqual(idle, vm.ComposerHint);
+                    Assert.Single(window.GetVisualDescendants().OfType<TextBlock>(), t => t.Text == vm.ComposerHint && t.IsEffectivelyVisible && t.Opacity > 0);
+                    Assert.Equal((empty, draft), (dictation.IsEffectivelyVisible, input.Text));
+                    Assert.True(input.IsEffectivelyVisible);
+                    Look(window, $"box-{(button ? "button" : "held")}-{language}-{(empty ? "empty" : "draft")}");
+                    vm.CancelTalking();
+                    if (!button) keys.Release();
+                    await ListensAgain(opened);
+                    await Drawn();
+                    Quiet(!empty, size);
+                    Assert.Equal(draft, vm.ComposerText);
+                }
+
+                // Free mic: the box still takes what is typed, and typing moves the recording out of the way.
+                vm.Status = "";
+                await Drawn();
+                height = window.Bounds.Height;
+                microphone.Speak(1);
+                await Until(() => vm.IsTakingSpeech);
+                await Drawn();
+                Shows(empty, size);
+                Assert.Equal(height, window.Bounds.Height);
+                Assert.True(input.IsEffectivelyEnabled);
+                Look(window, $"box-free-{language}-{(empty ? "empty" : "draft")}");
+                if (empty)
+                {
+                    typed.PreeditText = "ni hao";
+                    await Drawn();
+                    Shows(false, size);
+                    typed.PreeditText = null;
+                    vm.ComposerText = "x";
+                    await Drawn();
+                    Shows(false, size);
+                    vm.ComposerText = "";
+                    await Drawn();
+                    Shows(true, size);
+                }
+                microphone.Pause();
+                await Until(() => !vm.IsTakingSpeech);
+                // It is sent like any other, and the draft stays.
+                await Until(() => chat.Sent.Count == (empty ? 1 : 2));
+                chat.Finish();
+                await Until(() => !vm.IsReplyPending);
+                await Drawn();
+                Quiet(!empty, size);
+            }
+        }
+        finally
+        {
+            Localizer.Instance.SetLanguage("en");
+            window.Close();
+        }
+    }, provider: Fake(chat));
+    }
 
     private sealed class AlwaysSpeech : ISpeechDetector
     {

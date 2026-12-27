@@ -20,7 +20,17 @@ public sealed partial class OverlayViewModel
     private double _smoothLevel;
 
     /// <summary>The user's words are being recorded. Not while free mic only listens, and not while the recording is prepared or sent.</summary>
-    [ObservableProperty] private bool _isTakingSpeech;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowsSpeechInBox))] private bool _isTakingSpeech;
+    /// <summary>Words that the input method has not put into the text yet. They are in the message box all the same.</summary>
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(BoxIsEmpty), nameof(ShowsSpeechInBox), nameof(DictatesBesideDraft), nameof(ShowFreeMicRow))] private bool _isComposing;
+    /// <summary>Only the hint is in the message box, so the recording can take its place.</summary>
+    public bool BoxIsEmpty => ComposerText.Length == 0 && !IsComposing;
+    /// <summary>The recording is where the hint of the message box is otherwise.</summary>
+    public bool ShowsSpeechInBox => BoxIsEmpty && (IsDictating || IsTakingSpeech);
+    /// <summary>The message box keeps the draft, and the recording is in the row above it.</summary>
+    public bool DictatesBesideDraft => IsDictating && !BoxIsEmpty;
+    /// <summary>The full view keeps the row of free mic while the key has the microphone, so that nothing moves.</summary>
+    public bool ShowFreeMicRow => FreeMicOn && !IsSmallView && !DictatesBesideDraft;
     /// <summary>The length of this recording, as minutes and seconds.</summary>
     [ObservableProperty] private string _recordingTime = "00:00";
     /// <summary>The last moments of the level, from 0 to 1, the newest at the end.</summary>

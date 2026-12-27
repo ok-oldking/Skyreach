@@ -1,6 +1,7 @@
 ﻿using System.Collections.ObjectModel;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Primitives.PopupPositioning;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
@@ -129,6 +130,11 @@ public partial class OverlayWindow : Window
             SetView(expanded: true, content: true);
         };
         Input.GotFocus += (_, _) => Transcript.ClearSelection();
+        Input.TemplateApplied += (_, e) =>
+        {
+            if (e.NameScope.Find<TextPresenter>("PART_TextPresenter") is { } typed)
+                typed.PropertyChanged += (_, change) => { if (change.Property == TextPresenter.PreeditTextProperty) vm.IsComposing = !string.IsNullOrEmpty(typed.PreeditText); };
+        };
         // Before the box itself, which takes Enter for a new line.
         Input.AddHandler(KeyDownEvent, OnInputKeyDown, RoutingStrategies.Tunnel);
         Input.PastingFromClipboard += async (_, e) =>

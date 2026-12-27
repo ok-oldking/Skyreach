@@ -21,7 +21,7 @@ public sealed partial class OverlayViewModel
     private static readonly TimeSpan OwnSpeechMemory = TimeSpan.FromSeconds(15);
     internal TimeSpan FreeMicIdleLimit = TimeSpan.FromMinutes(10);
 
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(FreeMicTip), nameof(SpeakFreely), nameof(ComposerHint), nameof(ShowFreeMicStatus), nameof(ShowStatus))] private bool _freeMicOn;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(FreeMicTip), nameof(SpeakFreely), nameof(ComposerHint), nameof(ShowFreeMicStatus), nameof(ShowFreeMicRow), nameof(ShowStatus))] private bool _freeMicOn;
     /// <summary>Holding the key takes the microphone, and the message box tells about that.</summary>
     public bool ShowFreeMicStatus => FreeMicOn && !IsDictating;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(FreeMicTip))] private string _freeMicStatus = "";
