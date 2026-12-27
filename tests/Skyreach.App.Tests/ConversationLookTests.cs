@@ -80,6 +80,76 @@ public partial class CompanionOverlayTests
         window.MouseUp(point, MouseButton.Left);
     }
 
+    private static async Task LinkAction(Window window, Control target, string expected, int action = 1, bool web = false)
+    {
+        var point = target.TranslatePoint(new Point(10, 10), window)!.Value;
+        window.MouseMove(point);
+        window.MouseDown(point, MouseButton.Right);
+        window.MouseUp(point, MouseButton.Right);
+        await Drawn();
+        var menu = target.ContextMenu;
+        Assert.NotNull(menu);
+        Assert.True(menu.IsOpen);
+        var items = menu.Items.Cast<MenuItem>().ToArray();
+        string[] labels = web ? ["Open", "Copy URL"] : ["Open", "Copy path", "Open containing folder"];
+        Assert.Equal(labels, items.Select(i => i.Header));
+        items[action].RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+        menu.Close();
+        await Drawn();
+        if (action == 1) Assert.Equal(expected, await window.Clipboard!.TryGetTextAsync());
+    }
+
+    [Fact]
+    public Task LinkMenuFollowsTheCurrentChatPicture() => InConversation(new TalkingChat(), async (_, vm, window, desktop) =>
+    {
+        var folder = Directory.CreateTempSubdirectory("附件 ");
+        try
+        {
+            var files = new[] { "一.png", "二.png" }.Select(name => Path.Combine(folder.FullName, name)).ToArray();
+            foreach (var file in files) File.WriteAllBytes(file, Png(80, 60));
+            vm.PromptAttachments = files.Select(file => new Attachment(AttachmentKind.Image, Path.GetFileName(file), file)).ToArray();
+            vm.Prompt = "Pictures";
+            await Drawn();
+            var first = window.GetVisualDescendants().OfType<AttachmentChip>().First(c => c.IsEffectivelyVisible && c.ShowsPicture);
+            await LinkAction(window, first, files[0]);
+            Click(window, first, new Point(15, 15));
+            await Drawn();
+            var gallery = Assert.Single(window.OwnedWindows.OfType<ImageViewerWindow>());
+            var picture = gallery.GetVisualDescendants().OfType<Image>().Single();
+            await LinkAction(gallery, picture, files[0]);
+            gallery.KeyPressQwerty(PhysicalKey.Space, RawInputModifiers.None);
+            await Drawn();
+            await LinkAction(gallery, picture, files[1]);
+            await LinkAction(gallery, picture, files[1], 2);
+            Assert.Equal(["in folder: " + files[1]], desktop.Opened);
+            gallery.Close();
+        }
+        finally { folder.Delete(true); }
+    });
+
+    [Fact]
+    public Task LinkMenuDistinguishesWebAndLocalDestinations() => InConversation(new TalkingChat(), async (_, vm, window, desktop) =>
+    {
+        var folder = Directory.CreateTempSubdirectory("链接 ");
+        try
+        {
+            var path = Path.Combine(folder.FullName, "测试 1.exe");
+            File.WriteAllBytes(path, []);
+            const string url = "https://example.org/a?x=1&y=2";
+            var reply = CodexReplyFormat($"[本地文件]({new Uri(path).AbsoluteUri})\n\n[Web link]({url})");
+            (vm.Prompt, vm.ReplyText, vm.ReplyHtml) = ("Question", reply.Text, reply.Html);
+            await Drawn();
+            var blocks = window.FindControl<ReplyView>("Reply")!.GetVisualDescendants().OfType<SelectableTextBlock>().ToArray();
+            await LinkAction(window, blocks[0], path);
+            await LinkAction(window, blocks[1], url, web: true);
+            Assert.Empty(desktop.Opened);
+            await LinkAction(window, blocks[0], path, 0);
+            await LinkAction(window, blocks[1], url, 0, web: true);
+            Assert.Equal(["in folder: " + path, url], desktop.Opened);
+        }
+        finally { folder.Delete(true); }
+    });
+
     [Fact]
     public Task MarkdownViewerOpensThePetGuideFromATaskReport() => InConversation(new TalkingChat(), async (_, vm, window, desktop) =>
     {
@@ -93,6 +163,7 @@ public partial class CompanionOverlayTests
             vm.ShowReportCommand.Execute(AgentReport.Task(report.Text)!);
             await Drawn();
             var block = window.FindControl<ReplyView>("TaskText")!.GetVisualDescendants().OfType<SelectableTextBlock>().Single();
+            await LinkAction(window, block, Path.Combine(root, "docs", "pet-from-one-image.zh-CN.md"));
             Click(window, block, new Point(15, 10));
             await Drawn();
             Assert.NotNull(viewer);
@@ -123,12 +194,15 @@ public partial class CompanionOverlayTests
             Assert.NotNull(picture.Source);
             var blocks = document.GetVisualDescendants().OfType<SelectableTextBlock>().ToList();
             Assert.Contains(blocks.SelectMany(b => b.Inlines!.OfType<ReplyView.LinkRun>()), link => link.Url == "https://example.org/photo.png");
+            await LinkAction(viewer, blocks[0], Path.Combine(folder.FullName, "next.markdown"));
+            await LinkAction(viewer, picture, Path.Combine(folder.FullName, "图 1.png"));
             Click(viewer, blocks[0], new Point(15, 10));
             await Drawn();
             Assert.Equal("next.markdown", viewers[1].Title);
             Click(viewer, picture, new Point(10, 10));
             await Drawn();
-            Assert.IsType<ImageViewerWindow>(Assert.Single(viewer.OwnedWindows));
+            var gallery = Assert.IsType<ImageViewerWindow>(Assert.Single(viewer.OwnedWindows));
+            await LinkAction(gallery, gallery.GetVisualDescendants().OfType<Image>().Single(), Path.Combine(folder.FullName, "图 1.png"));
             Assert.Empty(desktop.Opened);
         }
         finally
@@ -152,8 +226,11 @@ public partial class CompanionOverlayTests
             await Drawn();
             Assert.NotNull(viewer);
             Assert.True(viewer.ShowInTaskbar);
-            Assert.NotNull(viewer.GetVisualDescendants().OfType<Image>().Single().Source);
-            Assert.Empty(desktop.Opened);
+            var image = viewer.GetVisualDescendants().OfType<Image>().Single();
+            Assert.NotNull(image.Source);
+            await LinkAction(viewer, image, file);
+            await LinkAction(viewer, image, file, 2);
+            Assert.Equal(["in folder: " + file], desktop.Opened);
         }
         finally { viewer?.Close(); folder.Delete(true); }
     });

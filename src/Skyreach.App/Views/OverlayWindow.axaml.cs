@@ -102,13 +102,15 @@ public partial class OverlayWindow : Window
         // Once the panel has its place and height.
         foreach (var part in SmallView.Children.Concat(Notices.Children)) part.PropertyChanged += (_, e) => { if (e.Property == IsVisibleProperty) ShapeSmallView(); };
         vm.AutoHideRequested += ScheduleAutoHide;
+        var links = new Controls.LinkMenu(vm.OpenLink);
+        links.Install(this);
         vm.ViewFileRequested += path =>
         {
-            if (LinkTarget.IsMarkdown(path)) new MarkdownViewerWindow(path, vm.OpenLink).Show();
-            else ImageViewerWindow.OpenFile(path);
+            if (LinkTarget.IsMarkdown(path)) new MarkdownViewerWindow(path, links).Show();
+            else ImageViewerWindow.OpenFile(path, links);
         };
         AddHandler(Controls.ReplyView.LinkClickedEvent, (_, e) => vm.OpenLink(e.Url));
-        AddHandler(Controls.ChatPictures.ViewRequestedEvent, (_, e) => ImageViewerWindow.Open(this, e.Pictures, e.Index));
+        AddHandler(Controls.ChatPictures.ViewRequestedEvent, (_, e) => ImageViewerWindow.Open(this, e.Pictures, e.Index, links));
         // Give focus back to the app the user typed from, but only if the overlay still has it:
         // a send can take seconds, and the user may have switched windows meanwhile.
         vm.RestoreFocusRequested += () => { if (IsActive) _host.Platform.Desktop.RestoreForegroundWindow(); };

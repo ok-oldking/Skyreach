@@ -1420,13 +1420,17 @@ public sealed partial class OverlayViewModel : ObservableObject
     public void OpenLink(ReplyLink link) => OpenLink(link.Url);
 
     /// <summary>Open a link of a reply. A file that could run is only shown in its folder.</summary>
-    internal void OpenLink(string url)
+    internal void OpenLink(string url, bool reveal = false)
     {
         if (LinkTarget.Address(url) is not { } address) return;
         var desktop = _host.Platform.Desktop;
         try
         {
-            if (LinkTarget.LocalPath(address) is not { } path) desktop.OpenUrl(url);
+            if (LinkTarget.LocalPath(address) is not { } path)
+            {
+                if (!reveal) desktop.OpenUrl(url);
+            }
+            else if (reveal && (File.Exists(path) || Directory.Exists(path))) desktop.RevealFile(path);
             else if (Directory.Exists(path)) desktop.OpenFolder(path);
             else if (!File.Exists(path)) ShowError(T("“{0}” is no longer there.", Path.GetFileName(path)));
             else if ((LinkTarget.IsMarkdown(path) || LinkTarget.IsImage(path)) && ViewFileRequested is { } view) view(path);

@@ -8,11 +8,14 @@ using Skyreach.Core.Chat;
 
 namespace Skyreach.App.Controls;
 
+/// <summary>Keep the original address with each picture as the viewer moves through a gallery.</summary>
+public sealed record ChatPicture(Func<Bitmap?> Load, string? Address);
+
 /// <summary>Raised, bubbling, when the user clicks a picture in the chat; the window opens the viewer.</summary>
-public sealed class ImageViewRequestedEventArgs(RoutedEvent routedEvent, IReadOnlyList<Func<Bitmap?>> pictures, int index)
+public sealed class ImageViewRequestedEventArgs(RoutedEvent routedEvent, IReadOnlyList<ChatPicture> pictures, int index)
     : RoutedEventArgs(routedEvent)
 {
-    public IReadOnlyList<Func<Bitmap?>> Pictures { get; } = pictures;
+    public IReadOnlyList<ChatPicture> Pictures { get; } = pictures;
     public int Index { get; } = index;
 }
 
@@ -24,7 +27,7 @@ public static class ChatPictures
     public static readonly Cursor Hand = new(StandardCursorType.Hand);
 
     /// <summary>Make <paramref name="control"/> open the viewer on a left click.</summary>
-    public static void OpensViewer(Control control, Func<(IReadOnlyList<Func<Bitmap?>> Pictures, int Index)> pictures)
+    public static void OpensViewer(Control control, Func<(IReadOnlyList<ChatPicture> Pictures, int Index)> pictures)
     {
         control.Cursor = Hand;
         var pressed = false;

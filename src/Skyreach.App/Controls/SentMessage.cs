@@ -3,7 +3,6 @@ using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
-using Avalonia.Media.Imaging;
 using Skyreach.Core.Chat;
 using static Skyreach.Core.Localization.Localizer;
 
@@ -58,7 +57,7 @@ public sealed class SentMessage : StackPanel
         var (images, others) = (Row(), Row());
         var pasted = new Border { Classes = { "pasted" }, IsVisible = false };
         var pictures = attachments.Where(a => ChatPictures.Thumbnail(a) != null).ToList();
-        IReadOnlyList<Func<Bitmap?>> full = pictures.Select(a => (Func<Bitmap?>)(() => ChatPictures.Decode(a))).ToList();
+        var full = pictures.Select(a => new ChatPicture(() => ChatPictures.Decode(a), a.Path)).ToList();
         // One picture is probably what the message is about.
         var size = pictures.Count == 1 ? new Size(240, 150) : new Size(150, 96);
         foreach (var attachment in attachments)

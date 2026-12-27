@@ -6,6 +6,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.VisualTree;
+using Skyreach.App.Controls;
 using static Skyreach.Core.Localization.Localizer;
 
 namespace Skyreach.App.Views;
@@ -19,7 +20,7 @@ public sealed class ImageViewerWindow : Window
 {
     private const double MinScale = 0.05, MaxScale = 16, WheelStep = 1.2;
 
-    private readonly IReadOnlyList<Func<Bitmap?>> _pictures;
+    private readonly IReadOnlyList<ChatPicture> _pictures;
     private readonly Bitmap?[] _loaded;
     private readonly Canvas _stage = new() { Background = Brushes.Transparent, ClipToBounds = true };
     private readonly Image _image = new() { Stretch = Stretch.Fill, RenderTransformOrigin = RelativePoint.TopLeft };
@@ -41,7 +42,7 @@ public sealed class ImageViewerWindow : Window
     /// <summary>Whether a viewer is open; the overlay stays as it is meanwhile.</summary>
     public static bool IsOpen { get; private set; }
 
-    public ImageViewerWindow(IReadOnlyList<Func<Bitmap?>> pictures, int index)
+    public ImageViewerWindow(IReadOnlyList<ChatPicture> pictures, int index)
     {
         _pictures = pictures;
         _loaded = new Bitmap?[pictures.Count];
@@ -107,24 +108,26 @@ public sealed class ImageViewerWindow : Window
         _stage.SizeChanged += (_, _) => { if (_fitted) Fit(); };
     }
 
-    internal static void OpenFile(string path)
+    internal static void OpenFile(string path, LinkMenu links)
     {
-        var viewer = new ImageViewerWindow([() => new Bitmap(path)], 0)
+        var viewer = new ImageViewerWindow([new(() => new Bitmap(path), path)], 0)
         {
             Title = System.IO.Path.GetFileName(path),
             WindowDecorations = WindowDecorations.Full,
             ShowInTaskbar = true, CanResize = true, Topmost = false,
             Width = 900, Height = 680, WindowStartupLocation = WindowStartupLocation.CenterScreen
         };
+        links.Install(viewer);
         viewer.Closed += (_, _) => viewer._loaded[0]?.Dispose();
         viewer.Show();
     }
 
     /// <summary>Open the viewer over the screen <paramref name="owner"/> is on.</summary>
-    public static void Open(Window owner, IReadOnlyList<Func<Bitmap?>> pictures, int index)
+    internal static void Open(Window owner, IReadOnlyList<ChatPicture> pictures, int index, LinkMenu links)
     {
         if (pictures.Count == 0) return;
         var viewer = new ImageViewerWindow(pictures, index);
+        links.Install(viewer);
         if ((owner.Screens.ScreenFromWindow(owner) ?? owner.Screens.Primary) is { } screen)
         {
             var area = screen.WorkingArea;
@@ -168,7 +171,8 @@ public sealed class ImageViewerWindow : Window
     {
         if (index < 0 || index >= _pictures.Count) return;
         _index = index;
-        var bitmap = _loaded[index] ??= Load(_pictures[index]);
+        _image.Tag = _pictures[index].Address;
+        var bitmap = _loaded[index] ??= Load(_pictures[index].Load);
         _image.Source = bitmap;
         _image.IsVisible = bitmap is not null;
         _missing.IsVisible = bitmap is null;

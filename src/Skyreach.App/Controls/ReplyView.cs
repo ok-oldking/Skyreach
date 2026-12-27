@@ -515,6 +515,7 @@ public sealed partial class ReplyView : StackPanel
         if (int.TryParse(node.Attributes.GetValueOrDefault("width"), out var width) && width > 0) image.MaxWidth = width;
         if (int.TryParse(node.Attributes.GetValueOrDefault("height"), out var height) && height > 0) image.MaxHeight = height;
         if (alt.Length > 0) Avalonia.Automation.AutomationProperties.SetName(image, alt);
+        image.Tag = LinkTarget.Address(source);
         ChatPictures.OpensViewer(image, () => ReplyPictures(image));
 
         if (LocalPicture != null && LinkTarget.LocalPath(source) is { } path && LinkTarget.IsImage(path))
@@ -548,13 +549,17 @@ public sealed partial class ReplyView : StackPanel
     }
 
     /// <summary>The pictures of the reply <paramref name="clicked"/> is in, to go through in the viewer.</summary>
-    private static (IReadOnlyList<Func<Bitmap?>> Pictures, int Index) ReplyPictures(Image clicked)
+    private static (IReadOnlyList<ChatPicture> Pictures, int Index) ReplyPictures(Image clicked)
     {
         if (clicked.Source is not Bitmap) return ([], 0);
         Visual root = clicked.FindAncestorOfType<ReplyView>() ?? (Visual)clicked;
         var images = root.GetVisualDescendants().OfType<Image>().Where(i => i.Source is Bitmap).ToList();
         if (!images.Contains(clicked)) images = [clicked];
-        var pictures = images.Select(i => { var bitmap = (Bitmap)i.Source!; return (Func<Bitmap?>)(() => bitmap); }).ToList();
+        var pictures = images.Select(i =>
+        {
+            var bitmap = (Bitmap)i.Source!;
+            return new ChatPicture(() => bitmap, i.Tag as string);
+        }).ToList();
         return (pictures, images.IndexOf(clicked));
     }
 

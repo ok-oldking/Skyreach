@@ -754,6 +754,9 @@ public static class ChineseCatalog
         ["Version {0}"] = "版本 {0}",
         ["Settings folder"] = "设置文件夹",
         ["Open"] = "打开",
+        ["Copy path"] = "复制路径",
+        ["Copy URL"] = "复制网址",
+        ["Open containing folder"] = "打开所在文件夹",
         ["Logs"] = "日志",
 
         // Voice and chat messages

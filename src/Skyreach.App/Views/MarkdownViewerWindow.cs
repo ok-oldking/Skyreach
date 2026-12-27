@@ -12,7 +12,7 @@ internal sealed class MarkdownViewerWindow : Window
 {
     private readonly Dictionary<string, Bitmap> _pictures = new(StringComparer.OrdinalIgnoreCase);
 
-    internal MarkdownViewerWindow(string path, Action<string> openLink)
+    internal MarkdownViewerWindow(string path, LinkMenu links)
     {
         Title = Path.GetFileName(path);
         Width = 840;
@@ -23,8 +23,9 @@ internal sealed class MarkdownViewerWindow : Window
         FontSize = 16;
 
         var document = new ReplyView { LocalPicture = LoadPicture, Margin = new Thickness(28), MaxWidth = 960 };
-        document.LinkClicked += (_, e) => openLink(e.Url);
-        document.AddHandler(ChatPictures.ViewRequestedEvent, (_, e) => ImageViewerWindow.Open(this, e.Pictures, e.Index));
+        links.Install(this);
+        document.LinkClicked += (_, e) => links.Open(e.Url);
+        document.AddHandler(ChatPictures.ViewRequestedEvent, (_, e) => ImageViewerWindow.Open(this, e.Pictures, e.Index, links));
         Content = new ScrollViewer { Content = document };
         Closed += (_, _) =>
         {
