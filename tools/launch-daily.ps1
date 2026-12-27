@@ -95,7 +95,8 @@ try {
     if ($NoStart) { Write-Host "Ready to start $exe" }
     else {
         # As administrator, so hotkeys also work in games that run that way.
-        try { Start-Process -FilePath $exe -WorkingDirectory $app -Verb RunAs }
+        # A child can outlive Skyreach. Its inherited working directory must survive the next swap.
+        try { Start-Process -FilePath $exe -WorkingDirectory $Root -Verb RunAs }
         catch {
             Write-Host "Skyreach was not started. $($_.Exception.Message)" -ForegroundColor Red
             Wait-Reader

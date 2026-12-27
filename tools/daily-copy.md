@@ -32,6 +32,11 @@ its build, and starts it as administrator so hotkeys work in elevated games. You
 includes uncommitted changes and new files. If the refresh fails, for example because unfinished work does not compile, it
 starts the installed copy. If Skyreach is already running, it changes nothing.
 
+The shortcut starts Skyreach with the daily root as its working directory. This keeps programs that inherit it
+from holding the replaceable `app` folder open. If a folder move still fails after two seconds of retries, check
+the reported paths and process IDs. Windows can list programs with the folder open even when they allow renames.
+Save your work and close any relevant windows normally, then exit Skyreach from the tray and retry the shortcut.
+
 `BUILD.txt` names the commit and the Git tree, a hash of the paths and contents of all tracked and untracked files. A new
 commit, or an edited, added, renamed or deleted file, causes a build. So does a change to documentation. Ignored files and
 new file times do not. A build from before `BUILD.txt` had a tree is replaced once. `tools\daily-source.ps1` reads the tree

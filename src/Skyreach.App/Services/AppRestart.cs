@@ -35,7 +35,8 @@ public static class AppRestart
         if (string.IsNullOrEmpty(executable) || !File.Exists(executable))
             executable = Path.Combine(AppContext.BaseDirectory, AppUpdateService.AppExecutableName);
 
-        var start = new ProcessStartInfo(executable) { UseShellExecute = false, WorkingDirectory = AppContext.BaseDirectory };
+        // Keep the launcher's working directory. Descendants can outlive the replaceable app folder.
+        var start = new ProcessStartInfo(executable) { UseShellExecute = false };
         // The single-instance mutex is still held by this process; the new one waits for it.
         foreach (var argument in Arguments(Environment.GetCommandLineArgs(), Environment.ProcessId)) start.ArgumentList.Add(argument);
         Process.Start(start);

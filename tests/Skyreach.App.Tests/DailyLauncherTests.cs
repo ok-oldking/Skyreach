@@ -37,9 +37,12 @@ public sealed class DailyLauncherTests : IDisposable
         _folder.Delete(true);
     }
 
-    private static (int Code, string Output) Start(string program, params string[] arguments)
+    private static (int Code, string Output) Start(string program, params string[] arguments) =>
+        StartIn("", program, arguments);
+
+    private static (int Code, string Output) StartIn(string folder, string program, params string[] arguments)
     {
-        var info = new ProcessStartInfo(program) { CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
+        var info = new ProcessStartInfo(program) { WorkingDirectory = folder, CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
         foreach (var argument in arguments) info.ArgumentList.Add(argument);
         using var process = Process.Start(info)!;
         var error = process.StandardError.ReadToEndAsync();
@@ -83,6 +86,47 @@ public sealed class DailyLauncherTests : IDisposable
 
     private (int Code, string Output) Launch() => Start("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
         Path.Combine(Repo, "tools", "launch-daily.ps1"), "-Root", _root, "-NoStart");
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void DirectoryLockPreservesInstalledCopyAndNextLaunchRecovers(bool lockOutput)
+    {
+        Install("old");
+        var source = new DirectoryInfo(AppContext.BaseDirectory);
+        while (!File.Exists(Path.Combine(source!.FullName, "tools", "refresh-daily.ps1"))) source = source.Parent;
+        File.Copy(Path.Combine(source.FullName, "tools", "refresh-daily.ps1"), Path.Combine(Repo, "tools", "refresh-daily.ps1"), true);
+        // Run the real swap. Substitute only publish, optionally holding a file open until refresh exits.
+        File.AppendAllText(Path.Combine(Repo, "tools", "daily-source.ps1"), """
+
+            function dotnet {
+                $out = $args[[array]::IndexOf($args, '-o') + 1]
+                [void][IO.Directory]::CreateDirectory($out)
+                foreach ($name in 'Skyreach.exe','Skyreach.dll','Skyreach.runtimeconfig.json') {
+                    [IO.File]::WriteAllText("$out\$name", 'new')
+                }
+                if (Test-Path "$Root\hold") { $script:held = [IO.File]::OpenRead("$out\Skyreach.dll") }
+                $global:LASTEXITCODE = 0
+            }
+            """);
+        var hold = Path.Combine(_root, "hold");
+        if (lockOutput) File.WriteAllText(hold, "");
+        // The launcher itself can stand in for a surviving child with app as its working directory.
+        var (code, output) = StartIn(lockOutput ? _root : Path.GetDirectoryName(Exe)!, "powershell.exe",
+            "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", Path.Combine(Repo, "tools", "launch-daily.ps1"), "-Root", _root, "-NoStart");
+        Assert.True(code == 0, output);
+        Assert.Contains("Could not move", output);
+        Assert.Contains(lockOutput ? "earlier copy was put back" : "powershell (PID", output);
+        Assert.Contains("Starting the installed copy", output);
+        Assert.Equal("old", File.ReadAllText(Exe));
+        Assert.Empty(Directory.GetDirectories(_root, "retired-*"));
+
+        File.Delete(hold);
+        var recovered = Launch();
+        Assert.True(recovered.Code == 0, recovered.Output);
+        Assert.Equal("new", File.ReadAllText(Exe));
+        Assert.Equal("old", File.ReadAllText(Path.Combine(_root, "previous", "Skyreach.exe")));
+    }
 
     [Fact]
     public void ACurrentCopyStartsWithoutARefresh()

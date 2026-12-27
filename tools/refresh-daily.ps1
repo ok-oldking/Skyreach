@@ -52,6 +52,65 @@ function Test-InUse([string]$path) {
     return $false
 }
 
+# A working directory can block a rename even when both files in Test-InUse are free.
+# Query the directory itself only on failure. An open handle is a clue, not proof of a lock.
+function Show-DirectoryUsers([string]$path) {
+    try {
+        if (-not ('DailyDirectory' -as [type])) {
+            Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+public static class DailyDirectory {
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    static extern SafeFileHandle CreateFile(string path, uint access, int share, IntPtr security,
+        int disposition, int flags, IntPtr template);
+    [StructLayout(LayoutKind.Sequential)]
+    struct IoStatus { public IntPtr Status, Information; }
+    [DllImport("ntdll.dll")]
+    static extern int NtQueryInformationFile(SafeFileHandle file, out IoStatus status,
+        [Out] IntPtr[] buffer, int bytes, int informationClass);
+
+    public static int[] Users(string path) {
+        // FILE_READ_ATTRIBUTES, share all, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS
+        using (var file = CreateFile(path, 128, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero)) {
+            var data = new IntPtr[1024];
+            IoStatus status;
+            // FileProcessIdsUsingFileInformation: count followed by pointer-aligned process IDs.
+            if (file.IsInvalid || NtQueryInformationFile(file, out status, data, data.Length * IntPtr.Size, 47) != 0)
+                return new int[0];
+            var ids = new int[unchecked((int)data[0].ToInt64())];
+            for (int i = 0; i < ids.Length; i++) ids[i] = data[i + 1].ToInt32();
+            return ids;
+        }
+    }
+}
+'@
+        }
+        foreach ($id in [DailyDirectory]::Users($path)) {
+            if ($id -eq $PID) { continue }
+            $process = Get-Process -Id $id -ErrorAction SilentlyContinue
+            if ($process) { Write-Warning "$($process.ProcessName) (PID $id) has $path open." }
+        }
+    } catch { Write-Warning "Could not list processes using $path. $($_.Exception.Message)" }
+}
+
+function Move-DailyDirectory([string]$from, [string]$to) {
+    for ($attempt = 0; ; $attempt++) {
+        try { [IO.Directory]::Move($from, $to); return }
+        catch {
+            $errorDetail = $_.Exception.GetBaseException()
+            $code = $errorDetail.HResult -band 0xffff
+            # Brief sharing violations during shutdown or scanning. Never force a replacement.
+            if ($code -in 5, 32, 33) {
+                if ($attempt -lt 8) { Start-Sleep -Milliseconds 250; continue }
+                Show-DirectoryUsers $from
+            }
+            throw "Could not move $from to $to (error $code). $($errorDetail.Message)"
+        }
+    }
+}
+
 if (-not [IO.Path]::IsPathRooted($Root)) { throw "-Root must be a full path: $Root" }
 $Root = [IO.Path]::GetFullPath($Root).TrimEnd('\')
 $rootPrefix = "$Root\"
@@ -140,15 +199,15 @@ try {
     if (Test-InUse $previous) { throw "The previous copy is in use. Nothing was replaced." }
     if (Test-InUse $app) { throw "Daily files in use. Check permissions or exit Skyreach and retry. Nothing was replaced." }
 
-    if (Test-Path -LiteralPath $app) { [IO.Directory]::Move($app, $retired) }
-    [IO.Directory]::Move($output, $app)
+    if (Test-Path -LiteralPath $app) { Move-DailyDirectory $app $retired }
+    Move-DailyDirectory $output $app
     if ($dirty) { Write-Host "The daily Skyreach is now $sha (with uncommitted changes)" -ForegroundColor Green }
     else { Write-Host "The daily Skyreach is now $sha" -ForegroundColor Green }
 
     if (Test-Path -LiteralPath $retired) {
         try {
-            if (Test-Path -LiteralPath $previous) { [IO.Directory]::Move($previous, (Join-Path $work 'old-previous')) }
-            [IO.Directory]::Move($retired, $previous)
+            if (Test-Path -LiteralPath $previous) { Move-DailyDirectory $previous (Join-Path $work 'old-previous') }
+            Move-DailyDirectory $retired $previous
         } catch {
             Write-Warning "The new copy is installed, but the replaced one stayed in $retired. $($_.Exception.Message)"
         }
@@ -157,7 +216,7 @@ try {
     # Also runs after Ctrl+C: never leave the shortcut without an app.
     try {
         if ($workCreated -and (Test-Path -LiteralPath $retired) -and -not (Test-Path -LiteralPath $app)) {
-            [IO.Directory]::Move($retired, $app)
+            Move-DailyDirectory $retired $app
             Write-Warning 'The replacement failed. The earlier copy was put back.'
         }
     } catch { Write-Warning "Could not put the earlier copy back. Rename $retired to $app. $($_.Exception.Message)" }
