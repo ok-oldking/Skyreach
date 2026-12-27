@@ -729,7 +729,6 @@ public sealed partial class ReplyView : StackPanel
         if (style.Link)
         {
             run.Foreground = AccentBrush;
-            run.TextDecorations = TextDecorations.Underline;
         }
         if (style.Strike) run.TextDecorations = TextDecorations.Strikethrough;
         return run;

@@ -77,6 +77,8 @@ public sealed class ChatTranscriptTests : IClassFixture<ChatTranscriptTests.Desk
         Assert.Equal(["返回：", "点击箭头或按", " Esc，", "任务", "链接", " a", "代码"], runs.Select(r => r.Text));
         Assert.Equal([1, 3, 4], Enumerable.Range(0, runs.Length).Where(i => runs[i].FontFamily == ReplyView.ChineseFont));
         Assert.All(runs[4..6], r => Assert.Equal("https://example.org/", Assert.IsType<ReplyView.LinkRun>(r).Url));
+        Assert.Null(runs[4].TextDecorations);
+        Assert.NotEqual(runs[3].Foreground, runs[4].Foreground);
         Assert.Equal((runs[4].Foreground, runs[4].TextDecorations), (runs[5].Foreground, runs[5].TextDecorations));
 
         chat.Focus();
