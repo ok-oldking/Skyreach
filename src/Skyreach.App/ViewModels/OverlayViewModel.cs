@@ -1100,8 +1100,6 @@ public sealed partial class OverlayViewModel : ObservableObject
         _typedWithAudio = request.OggOpus == null ? null : request.Text;
         _freeMicQuestion = request.FreeMic;
         _isReport = request.Report || request.Continues;
-        // The user wants to see the answer. A report comes just when a task ends, and its details stay open then.
-        if (!_isReport && request.Origin == null) OpenTask = null;
         PromptTask = request.Report ? AgentReport.Task(request.Text) : null;
         PromptAttachments = request.Attachments;
         NotePhoneQuestion(request.Origin);

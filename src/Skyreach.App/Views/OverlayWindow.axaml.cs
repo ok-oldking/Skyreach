@@ -66,7 +66,13 @@ public partial class OverlayWindow : Window
         PropertyChanged += (_, e) =>
         {
             if (e.Property == WindowStateProperty && WindowState == WindowState.Minimized) vm.StopWatching();
-            if (e.Property == WindowStateProperty || e.Property == IsVisibleProperty) FollowOverlay();
+            if (e.Property == WindowStateProperty || e.Property == IsVisibleProperty)
+            {
+                var wasShown = vm.OverlayShown;
+                FollowOverlay();
+                // Hiding or minimizing bypasses SetView and preserves the window's layout.
+                if (wasShown && !vm.OverlayShown && vm.HasOpenTask) vm.CloseTaskCommand.Execute(null);
+            }
         };
         void FollowOverlay() => vm.OverlayShown = IsVisible && WindowState != WindowState.Minimized;
         FollowOverlay();
@@ -548,6 +554,8 @@ public partial class OverlayWindow : Window
 
     private void FitConversation()
     {
+        // A queued task refresh can still notify the view after its screen is gone.
+        if (_closed) return;
         // Active tasks come first: all of them are in view as long as the least of everything else fits as well.
         _vm.EndedTasksMaxHeight = LeastEndedHeight;
         _vm.ActiveTasksMaxHeight = Math.Max(LeastTasksHeight, FullViewRoom() + _vm.ActiveTasksRoom - LeastReplyHeight);
