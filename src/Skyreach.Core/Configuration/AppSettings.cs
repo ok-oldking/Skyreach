@@ -110,6 +110,7 @@ public sealed class AppSettings
     public int ExpandedReplyHeight { get; set; }
 
     public string PetPath { get; set; } = "";
+    public int PetHeight { get; set; } = 100;
     /// <summary>"always", "never" or "timed".</summary>
     public string PetIdleMode { get; set; } = "always";
     public int PetIdleSeconds { get; set; } = 10;

@@ -263,6 +263,46 @@ public partial class CompanionOverlayTests
         Assert.True(s.Panel.PointToScreen(default).X < pet.X);
     });
 
+    [Fact]
+    public Task WheelZoomsOnlyThePetAndKeepsItsHitAreaInSync() => OnStage(async s =>
+    {
+        async Task Wheel(int direction, int count)
+        {
+            for (var i = 0; i < count; i++)
+            {
+                var center = s.Pet.TranslatePoint(new Point(s.Pet.Bounds.Width / 2, s.Pet.Bounds.Height / 2), s.Window)!.Value;
+                await Until(() => s.Window.InputHitTest(center) == s.Pet);
+                s.Window.MouseWheel(center, new Vector(0, direction));
+                await Drawn();
+            }
+        }
+
+        await Wheel(1, 1);
+        Assert.Equal(110, s.Pet.Bounds.Height);
+        await Wheel(1, 6);
+        Assert.Equal(new Size(147, 160), s.Pet.Bounds.Size);
+        Assert.Equal(147, s.Window.Bounds.Width);
+        Assert.Same(s.Pet, s.Window.InputHitTest(new Point(130, 120)));
+        s.IsOnScreen();
+
+        await OpenLongView(s);
+        await Wheel(-1, 10);
+        Assert.Equal(new Size(64, 70), s.Pet.Bounds.Size);
+        Assert.NotSame(s.Pet, s.Window.InputHitTest(s.Pet.TranslatePoint(new Point(85, 40), s.Window)!.Value));
+        var scroll = s.Window.FindControl<ScrollViewer>("ReplyScroller")!;
+        scroll.ScrollToEnd();
+        await Drawn();
+        var offset = scroll.Offset.Y;
+        s.Window.MouseWheel(scroll.TranslatePoint(new Point(30, 30), s.Window)!.Value, new Vector(0, 1));
+        await Drawn();
+        Assert.True(scroll.Offset.Y < offset);
+        Assert.Equal(70, s.Pet.Height);
+        s.Vm.ComposerText = "";
+        await s.Leave();
+        Assert.Equal(64, s.Window.Bounds.Width);
+        await Until(() => s.Host.Settings.PetHeight == 70);
+    });
+
     /// <summary>A long conversation that stays open, and what must never happen while the pet is dragged.</summary>
     private static async Task<Func<int>> OpenLongView(Stage s)
     {

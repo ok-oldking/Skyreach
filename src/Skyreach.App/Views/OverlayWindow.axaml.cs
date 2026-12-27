@@ -128,6 +128,8 @@ public partial class OverlayWindow : Window
         Pet.CursorPosition = () => _host.Platform.Desktop.TryGetCursorPosition(out var x, out var y) ? (x, y) : null;
         WireDrag(Header);
         WireDrag(Pet);
+        SetPetHeight(host.Settings.PetHeight);
+        Pet.PointerWheelChanged += ZoomPet;
         ShowSide(right: false, top: false, always: true);
         // A click on the small view opens the full one, also when the mouse did not move. Its buttons take their own clicks.
         Panel.PointerPressed += (_, e) =>
@@ -477,7 +479,7 @@ public partial class OverlayWindow : Window
         {
             _contentWidth = ChosenWidth;
             MinWidth = 0;
-            Width = PetOnlyWidth;
+            Width = Pet.Width;
         }
         else if (content && !_vm.IsContentVisible)
         {
@@ -913,8 +915,32 @@ public partial class OverlayWindow : Window
     // The pet has a place on the screen, and the views open beside it, to the side and up or down where there is room. They only move
     // the pet when they fit nowhere, and it is back at its place when they close.
 
-    // The pet fills the width of the window while it is alone, so it does not matter on which side of the panel it would be.
-    private const double PetOnlyWidth = 92, PetOnlyHeight = 114;
+    private void SetPetHeight(int height)
+    {
+        Pet.Height = Math.Clamp(height, 70, 160);
+        Pet.Width = Math.Round(Pet.Height * 0.92);
+    }
+
+    private void ZoomPet(object? sender, PointerWheelEventArgs e)
+    {
+        var at = e.GetPosition(Pet);
+        if (e.Delta.Y == 0 || !new Rect(Pet.Bounds.Size).Contains(at)) return;
+        e.Handled = true;
+        var before = PetOnlySize;
+        SetPetHeight((int)Pet.Height + Math.Sign(e.Delta.Y) * 10);
+        var after = PetOnlySize;
+        if (before == after) return;
+
+        // Keep the point under the wheel fixed, even with the panel open to the left or below.
+        _home = new(_home.X + (int)Math.Round((before.Width - after.Width) * at.X / Pet.Bounds.Width),
+                    _home.Y + (int)Math.Round((before.Height - after.Height) * at.Y / Pet.Bounds.Height));
+        if (!_vm.IsContentVisible) Width = Pet.Width;
+        else if (_vm.IsExpanded) FitConversation();
+        UpdateLayout();
+        Place();
+        _geometryTimer.Start();
+    }
+
     // The window with only the pet: its top left corner in screen pixels.
     private PixelPoint _home;
     private PixelPoint _placedAt;
@@ -922,7 +948,8 @@ public partial class OverlayWindow : Window
     private bool _petOnRight, _petOnTop;
 
     private PixelSize InPixels(double width, double height) => new((int)Math.Ceiling(width * DesktopScaling), (int)Math.Ceiling(height * DesktopScaling));
-    private PixelSize PetOnlySize => InPixels(PetOnlyWidth, PetOnlyHeight);
+    // Root adds 4 above and 16 below, less the pet's 6-pixel bottom overlap.
+    private PixelSize PetOnlySize => InPixels(Pet.Width, Pet.Height + 14);
     /// <summary>What the view needs. The window can be higher while the pet is dragged.</summary>
     private PixelSize WindowSize => InPixels(Bounds.Width, Root.DesiredSize.Height);
     /// <summary>Where the window with only the pet is, for the window as it is now at a position.</summary>
@@ -1067,6 +1094,8 @@ public partial class OverlayWindow : Window
         // The place of the pet, as the lower left corner of a window with the size of the views.
         var (width, height) = (InPixels(ChosenWidth, 0).Width, WindowSize.Height);
         var geometry = new List<int> { _home.X, _home.Y + PetOnlySize.Height - height, width, height };
-        if (!geometry.SequenceEqual(_host.Settings.WindowGeometry)) _host.Store.Update(s => s.WindowGeometry = geometry);
+        var heightDip = (int)Pet.Height;
+        if (!geometry.SequenceEqual(_host.Settings.WindowGeometry) || heightDip != _host.Settings.PetHeight)
+            _host.Store.Update(s => (s.WindowGeometry, s.PetHeight) = (geometry, heightDip));
     }
 }
