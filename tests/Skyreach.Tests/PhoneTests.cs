@@ -1,3 +1,6 @@
+using System.Net;
+using System.Net.WebSockets;
+using System.Text;
 using System.Text.Json.Nodes;
 using Concentus;
 using Concentus.Enums;
@@ -20,15 +23,17 @@ public class PhoneTests : IDisposable
     private static readonly PairedPhone Paired = new(Phone.Id, "Phone", Phone.PublicKey, DateTime.UnixEpoch);
     private const string Sdp = "v=0\r\na=fingerprint:sha-256 AA:BB\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=mid:0\r\na=rtpmap:111 opus/48000/2\r\n";
     private PhoneSignal Offer(string sdp = Sdp, string connection = "c1", PhoneKeys? from = null) => PhoneSignal.Create(from ?? Phone, Host.Id, connection, PhoneSignal.Offer, new() { ["sdp"] = sdp }, _now);
+    private const string PhoneNumber = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
     private PhoneGate Gate(PhoneDevices devices) => new(Host.Id, devices, () => _now);
 
     [Fact]
     public void KeysAndProofsAreWhatTheAppForPhonesComputes()
     {
         Assert.Equal("A6EHv_POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg", Host.PublicKey);
-        var pairing = new PhonePairing(Host.Id, "PC", Host.PublicKey, "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8", new("wss://signal.example/v1/signal"), _now.AddMinutes(5));
+        var pairing = new PhonePairing(Host.Id, "PC", Host.PublicKey, "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8", new("wss://signal.example/v1/signal"), _now.AddMinutes(5), [], false);
         var example = string.Join('\n', Host.Id, Phone.Id, PhoneKeys.Short(Phone.Id), pairing.Proof(Phone.Id, Phone.PublicKey),
-            new PhoneSignal("offer", "c1", Phone.Id, Host.Id, "2026-12-27T03:00:00.000Z", "{\"sdp\":\"v=0\"}", "") is var signal ? Phone.Sign(signal.SignedBytes) : "");
+            new PhoneSignal("offer", "c1", Phone.Id, Host.Id, "2026-12-27T03:00:00.000Z", "{\"sdp\":\"v=0\"}", "") is var signal ? Phone.Sign(signal.SignedBytes) : "",
+            PhoneGate.Commitment(Phone.Id, PhoneNumber), PhoneKeys.Short(string.Join('\n', "skyreach-near-code-v1", Host.Id, Phone.Id, PhoneNumber, "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8")));
         Assert.Equal(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "phone-example.txt")).ReplaceLineEndings("\n").Trim(), example);
     }
 
@@ -37,22 +42,22 @@ public class PhoneTests : IDisposable
     {
         var devices = Devices();
         var gate = Gate(devices);
-        Assert.Equal("unauthorized", Assert.IsType<GateDecision.Refuse>(gate.Decide(Offer())).Code);
+        Assert.Equal("unauthorized", Assert.IsType<GateDecision.Refuse>(gate.Decide(near: false, signal: Offer())).Code);
         // The same sender is not answered all the time.
-        Assert.IsType<GateDecision.Ignore>(gate.Decide(Offer()));
+        Assert.IsType<GateDecision.Ignore>(gate.Decide(near: false, signal: Offer()));
 
         devices.Add(Paired);
-        Assert.Equal(Phone.Id, Assert.IsType<GateDecision.Connect>(gate.Decide(Offer())).Phone.Id);
-        Assert.Equal("used before", Assert.IsType<GateDecision.Ignore>(gate.Decide(Offer())).Reason);
-        Assert.IsType<GateDecision.Connect>(gate.Decide(Offer(connection: "c2")));
+        Assert.Equal(Phone.Id, Assert.IsType<GateDecision.Connect>(gate.Decide(near: false, signal: Offer())).Phone.Id);
+        Assert.Equal("used before", Assert.IsType<GateDecision.Ignore>(gate.Decide(near: false, signal: Offer())).Reason);
+        Assert.IsType<GateDecision.Connect>(gate.Decide(near: false, signal: Offer(connection: "c2")));
         var old = Offer(connection: "c3");
         _now += PhoneSignal.LongestSkew + TimeSpan.FromSeconds(1);
-        Assert.Equal("clock_skew", Assert.IsType<GateDecision.Refuse>(gate.Decide(old)).Code);
+        Assert.Equal("clock_skew", Assert.IsType<GateDecision.Refuse>(gate.Decide(near: false, signal: old)).Code);
 
         // After a restart it is known who was taken away.
         devices.Revoke(Phone.Id);
         _now += TimeSpan.FromSeconds(5);
-        Assert.Equal("revoked", Assert.IsType<GateDecision.Refuse>(Gate(Devices()).Decide(Offer(connection: "c4"))).Code);
+        Assert.Equal("revoked", Assert.IsType<GateDecision.Refuse>(Gate(Devices()).Decide(near: false, signal: Offer(connection: "c4"))).Code);
     }
 
     [Fact]
@@ -67,15 +72,15 @@ public class PhoneTests : IDisposable
         {
             offer with { Payload = offer.Payload.Replace("AA:BB", "AA:CC") }, offer with { ConnectionId = "c9" }, offer with { At = "2026-12-27T03:00:01.000Z" },
             offer with { Signature = "" }, Offer(from: stranger) with { From = Phone.Id }
-        }) Assert.Equal("wrong signature", Assert.IsType<GateDecision.Ignore>(gate.Decide(changed)).Reason);
-        Assert.IsType<GateDecision.Ignore>(gate.Decide(offer with { To = stranger.Id }));
+        }) Assert.Equal("wrong signature", Assert.IsType<GateDecision.Ignore>(gate.Decide(near: false, signal: changed)).Reason);
+        Assert.IsType<GateDecision.Ignore>(gate.Decide(near: false, signal: offer with { To = stranger.Id }));
 
         var relay = "candidate:1 1 UDP 1 203.0.113.1 5000 typ relay raddr 0.0.0.0 rport 0";
-        Assert.Equal("bad_message", Assert.IsType<GateDecision.Refuse>(gate.Decide(Offer(Sdp + "a=" + relay + "\r\n", "c5"))).Code);
+        Assert.Equal("bad_message", Assert.IsType<GateDecision.Refuse>(gate.Decide(near: false, signal: Offer(Sdp + "a=" + relay + "\r\n", "c5"))).Code);
         _now += TimeSpan.FromSeconds(2);
-        Assert.Equal("bad_message", Assert.IsType<GateDecision.Refuse>(gate.Decide(Offer(Sdp + "a=fingerprint:sha-256 CC:DD\r\n", "c6"))).Code);
-        Assert.IsType<GateDecision.Ignore>(gate.Decide(PhoneSignal.Create(Phone, Host.Id, "c1", PhoneSignal.Candidate, new() { ["candidate"] = relay }, _now)));
-        Assert.IsType<GateDecision.AddCandidate>(gate.Decide(PhoneSignal.Create(Phone, Host.Id, "c1", PhoneSignal.Candidate, new() { ["candidate"] = relay.Replace("relay", "host") }, _now)));
+        Assert.Equal("bad_message", Assert.IsType<GateDecision.Refuse>(gate.Decide(near: false, signal: Offer(Sdp + "a=fingerprint:sha-256 CC:DD\r\n", "c6"))).Code);
+        Assert.IsType<GateDecision.Ignore>(gate.Decide(near: false, signal: PhoneSignal.Create(Phone, Host.Id, "c1", PhoneSignal.Candidate, new() { ["candidate"] = relay }, _now)));
+        Assert.IsType<GateDecision.AddCandidate>(gate.Decide(near: false, signal: PhoneSignal.Create(Phone, Host.Id, "c1", PhoneSignal.Candidate, new() { ["candidate"] = relay.Replace("relay", "host") }, _now)));
     }
 
     [Fact]
@@ -84,21 +89,195 @@ public class PhoneTests : IDisposable
         var gate = Gate(Devices());
         PhoneSignal Ask(PhonePairing code, PhoneKeys from, string connection, string? proof = null) => PhoneSignal.Create(from, Host.Id, connection, PhoneSignal.PairRequest,
             new() { ["deviceName"] = "My\nphone", ["deviceKey"] = from.PublicKey, ["proof"] = proof ?? code.Proof(from.Id, from.PublicKey) }, _now);
-        string Refused(PhoneSignal signal) { _now += TimeSpan.FromSeconds(2); return Assert.IsType<GateDecision.Refuse>(gate.Decide(signal)).Code; }
+        string Refused(PhoneSignal signal) { _now += TimeSpan.FromSeconds(2); return Assert.IsType<GateDecision.Refuse>(gate.Decide(near: false, signal: signal)).Code; }
         PhonePairing Show() => (gate.Pairing = PhonePairing.Create(Host, "PC", new("wss://signal.example/v1/signal"), _now))!;
 
         var code = Show();
         var other = PhoneKeys.Create();
         // A proof that was seen on the way is worth nothing with another key.
         Assert.Equal("pair_expired", Refused(Ask(code, other, "p1", code.Proof(Phone.Id, Phone.PublicKey))));
-        var request = Assert.IsType<GateDecision.AskUser>(gate.Decide(Ask(code, Phone, "p2"))).Request;
+        var request = Assert.IsType<GateDecision.AskUser>(gate.Decide(near: false, signal: Ask(code, Phone, "p2"))).Request;
         Assert.Equal((Phone.Id, "Myphone", PhoneKeys.Short(Phone.Id)), (request.Id, request.Name, request.Code));
         Assert.Equal("pair_expired", Refused(Ask(code, Phone, "p3")));
         code = Show();
         _now = code.Expires;
         Assert.Equal("pair_expired", Refused(Ask(code, Phone, "p4")));
         var foreign = Ask(Show(), other, "p5") with { From = Phone.Id };
-        Assert.IsType<GateDecision.Ignore>(gate.Decide(foreign));
+        Assert.IsType<GateDecision.Ignore>(gate.Decide(near: false, signal: foreign));
+    }
+
+    private PhoneSignal Hello(PhoneKeys from, string connection, string? commit = null) => PhoneSignal.Create(from, Host.Id, connection, PhoneSignal.PairHello,
+        new() { ["deviceName"] = "Phone", ["deviceKey"] = from.PublicKey, ["commit"] = commit ?? PhoneGate.Commitment(from.Id, PhoneNumber) }, _now);
+    private PhoneSignal Reveal(PhoneKeys from, string connection, string number = PhoneNumber) => PhoneSignal.Create(from, Host.Id, connection, PhoneSignal.PairReveal, new() { ["nonce"] = number }, _now);
+
+    [Fact]
+    public void APhoneInTheSameNetworkIsPairedOnlyWhenTheUserAskedForIt()
+    {
+        var gate = Gate(Devices());
+        string Refused(PhoneSignal signal) { _now += TimeSpan.FromSeconds(2); return Assert.IsType<GateDecision.Refuse>(gate.Decide(near: true, signal: signal)).Code; }
+        void Show() => gate.Pairing = PhonePairing.Create(Host, "PC", null, _now);
+
+        Assert.Equal("pair_closed", Refused(Hello(Phone, "a1")));
+        Show();
+        // Never through the service, which could play both ends.
+        Assert.IsType<GateDecision.Ignore>(gate.Decide(near: false, signal: Hello(Phone, "a2")));
+        Assert.IsType<GateDecision.Ignore>(gate.Decide(near: true, signal: Reveal(Phone, "a2")));
+        var number = Assert.IsType<GateDecision.Introduce>(gate.Decide(near: true, signal: Hello(Phone, "a3"))).Nonce;
+        Assert.IsType<GateDecision.Ignore>(gate.Decide(near: true, signal: Hello(Phone, "a3")));
+        var request = Assert.IsType<GateDecision.AskUser>(gate.Decide(near: true, signal: Reveal(Phone, "a3"))).Request;
+        Assert.Equal(PhoneKeys.Short(string.Join('\n', "skyreach-near-code-v1", Host.Id, Phone.Id, PhoneNumber, number)), request.Code);
+        // One phone for each time that the user asked.
+        Assert.Equal("pair_closed", Refused(Hello(Phone, "a4")));
+
+        // Whoever sits in between cannot choose the number after seeing the one of this PC, or sign for another phone.
+        Show();
+        gate.Decide(near: true, signal: Hello(Phone, "b1"));
+        Assert.Equal("bad_message", Refused(Reveal(Phone, "b1", "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8")));
+        gate.Decide(near: true, signal: Hello(Phone, "b2"));
+        Assert.IsType<GateDecision.Ignore>(gate.Decide(near: true, signal: Reveal(PhoneKeys.Create(), "b2") with { From = Phone.Id }));
+        Show();
+        for (var i = 0; i < 10; i++) Assert.IsType<GateDecision.Introduce>(gate.Decide(near: true, signal: Hello(PhoneKeys.Create(), $"c{i}")));
+        Assert.Equal("pair_closed", Refused(Hello(PhoneKeys.Create(), "c10")));
+        Assert.Null(gate.Pairing);
+        Show();
+        gate.Decide(near: true, signal: Hello(Phone, "d1"));
+        _now += PhonePairing.Lifetime;
+        Assert.Equal("pair_closed", Refused(Reveal(Phone, "d1")));
+    }
+
+    [Fact]
+    public void BluetoothCarriesAMessageInParts()
+    {
+        var text = string.Concat(Enumerable.Repeat("候选 a", 100));
+        var parts = PhoneParts.Split(text, 20).ToList();
+        Assert.True(parts.All(p => p.Length <= 20) && parts.Count > 30);
+        var reader = new PhoneParts();
+        Assert.All(parts.SkipLast(1), p => Assert.Null(reader.Add(p)));
+        Assert.Equal(text, reader.Add(parts[^1]));
+        Assert.Equal("", reader.Add(PhoneParts.Split("", 20).Single()));
+        Assert.Throws<InvalidDataException>(() => reader.Add([2, 1]));
+        Assert.Throws<InvalidDataException>(() => { for (var i = 0; i < 100; i++) reader.Add([0, .. new byte[500]]); });
+    }
+
+    [Theory]
+    [InlineData("192.168.0.9", true), InlineData("10.1.2.3", true), InlineData("172.31.0.1", true), InlineData("::ffff:192.168.0.9", true), InlineData("fd00::1", true), InlineData("fe80::1", true)]
+    [InlineData("172.32.0.1", false), InlineData("8.8.8.8", false), InlineData("198.18.0.1", false), InlineData("100.64.0.1", false), InlineData("2001:db8::1", false)]
+    public void OnlyTheOwnNetworkReachesTheDoor(string address, bool allowed) => Assert.Equal(allowed, PhoneLanDoor.IsNearby(IPAddress.Parse(address)));
+
+    // ---- The door of this PC in its network, with real connections
+
+    /// <summary>Plays a phone that signs in at an address.</summary>
+    private sealed class Walker : IDisposable
+    {
+        private readonly ClientWebSocket _socket = new();
+        public string Host = "";
+        public static async Task<Walker> SignIn(string address, PhoneKeys keys, string? place = null, string? origin = null, string? hostHeader = null)
+        {
+            var walker = new Walker();
+            if (origin != null) walker._socket.Options.SetRequestHeader("Origin", origin);
+            if (hostHeader != null) walker._socket.Options.SetRequestHeader("Host", hostHeader);
+            await walker._socket.ConnectAsync(new($"ws://{address}{PhoneLanDoor.Path}"), CancellationToken.None).WaitAsync(Soon);
+            var nonce = (string)(await walker.Read())!["nonce"]!;
+            await walker.Write(new JsonObject { ["v"] = 1, ["type"] = "service.auth", ["id"] = keys.Id, ["key"] = keys.PublicKey, ["sig"] = keys.Sign(PhoneSignal.LoginBytes(place ?? address, nonce, keys.Id)) }.ToJsonString());
+            walker.Host = (string?)(await walker.Read())?["host"] ?? "";
+            return walker;
+        }
+        public Task Write(string text) => _socket.SendAsync(Encoding.UTF8.GetBytes(text), WebSocketMessageType.Text, true, CancellationToken.None).WaitAsync(Soon);
+        public async Task<JsonObject?> Read()
+        {
+            var buffer = new byte[40_000];
+            var size = 0;
+            try
+            {
+                while (true)
+                {
+                    var part = await _socket.ReceiveAsync(buffer.AsMemory(size), CancellationToken.None).AsTask().WaitAsync(Soon);
+                    if (part.MessageType == WebSocketMessageType.Close) return null;
+                    size += part.Count;
+                    if (part.EndOfMessage) return (JsonObject)JsonNode.Parse(buffer.AsSpan(0, size))!;
+                }
+            }
+            catch (WebSocketException) { return null; }
+        }
+        public async Task<PhoneSignal> Signal() => PhoneSignal.Decode((await Read())!)!;
+        public void Dispose() => _socket.Dispose();
+    }
+
+    [Fact]
+    public async Task APhoneIsPairedAndConnectedWithoutAnyService()
+    {
+        var devices = Devices();
+        var open = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var asked = System.Threading.Channels.Channel.CreateUnbounded<PairingRequest>();
+        var gone = new TaskCompletionSource<PairingRequest>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var connected = new TaskCompletionSource<IPhonePeer>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var link = new PhoneLink(null, Host, devices, "PC", [new PhoneLanDoor(IPAddress.Loopback)]);
+        link.StateChanged += () => { if (link.IsOpenInNetwork) open.TrySetResult(); };
+        link.PairingRequested += request => asked.Writer.TryWrite(request);
+        link.PairingWithdrawn += request => gone.TrySetResult(request);
+        link.Connected += (_, peer, _) => connected.TrySetResult(peer);
+        link.Start();
+        await open.Task.WaitAsync(Soon);
+        var pairing = link.StartPairing();
+        var address = Assert.Single(pairing.Lan);
+        Assert.Contains("lan=127.0.0.1%3A", pairing.ToUri());
+        Assert.DoesNotContain("signal=", pairing.ToUri());
+
+        // Web pages, foreign names and sign-ins that were meant for another place.
+        await Assert.ThrowsAsync<WebSocketException>(() => Walker.SignIn(address, Phone, origin: "http://evil.example"));
+        await Assert.ThrowsAsync<WebSocketException>(() => Walker.SignIn(address, Phone, hostHeader: "evil.example:" + address.Split(':')[1]));
+        using (var relayed = await Walker.SignIn(address, Phone, place: "signal.example")) Assert.Equal("", relayed.Host);
+
+        _now = DateTime.UtcNow;
+        using var phone = await Walker.SignIn(address, Phone);
+        Assert.Equal(Host.Id, phone.Host);
+        await phone.Write((Offer(connection: "early") with { To = Phone.Id }).Encode());
+        Assert.Equal("service.undeliverable", (string)(await phone.Read())!["type"]!);
+        await phone.Write(Offer(connection: "early").Encode());
+        Assert.Contains("unauthorized", (await phone.Signal()).Payload);
+
+        // A phone that leaves before the user answers is not asked about any more.
+        using (var shy = await Walker.SignIn(address, Phone))
+        {
+            await shy.Write(Hello(Phone, "shy").Encode());
+            await shy.Signal();
+            await shy.Write(Reveal(Phone, "shy").Encode());
+            await asked.Reader.ReadAsync().AsTask().WaitAsync(Soon);
+        }
+        Assert.False(link.Answer(await gone.Task.WaitAsync(Soon), true));
+        Assert.Empty(devices.All);
+
+        link.StartPairing();
+        await phone.Write(Hello(Phone, "near").Encode());
+        var met = await phone.Signal();
+        Assert.True(met.Type == PhoneSignal.PairNonce && met.IsSignedBy(Host.PublicKey));
+        await phone.Write(Reveal(Phone, "near").Encode());
+        var request = await asked.Reader.ReadAsync().AsTask().WaitAsync(Soon);
+        Assert.Empty(devices.All);
+        Assert.True(link.Answer(request, true));
+        var accepted = await phone.Signal();
+        Assert.True(accepted.Type == PhoneSignal.PairAccept && accepted.IsSignedBy(Host.PublicKey));
+        Assert.Equal(address, (string?)accepted.Open()!["lan"]![0]);
+
+        using var caller = new Caller();
+        var offer = Offer(await caller.Description.Task.WaitAsync(Soon), "direct");
+        await phone.Write(offer.Encode());
+        _ = Task.Run(async () =>
+        {
+            while (await phone.Read() is { } json && PhoneSignal.Decode(json) is { } signal)
+                if (signal.Type == PhoneSignal.Answer) caller.Connection.SetRemoteDescription(new() { Sdp = signal.Open()!.Text("sdp")!, Type = RtcDescriptionType.Answer });
+                else if (signal.Open()!.Text("candidate") is { } candidate) caller.Connection.AddRemoteCandidate(new() { Content = candidate, Mid = "0" });
+        });
+        using var peer = await connected.Task.WaitAsync(Soon);
+        await caller.Open.Task.WaitAsync(Soon);
+
+        // The same offer again, now from another connection.
+        using var again = await Walker.SignIn(address, Phone);
+        await again.Write(offer.Encode());
+        link.Revoke(Phone.Id);
+        await Task.Delay(1100);
+        await again.Write(Offer(connection: "late").Encode());
+        Assert.Contains("revoked", (await again.Signal()).Payload);
     }
 
     [Theory]

@@ -39,9 +39,14 @@ internal sealed class PhoneAccess
     }
 
     public bool IsOn => _link != null;
-    /// <summary>Phones can find this PC now.</summary>
-    public bool IsReached { get; private set; }
-    /// <summary>Why it does not work, in English.</summary>
+    /// <summary>Phones can find this PC now, in at least one way.</summary>
+    public bool IsReached => _link is { } link && (link.IsOpenInNetwork || link.IsOpenForBluetooth || link.IsServiceReached);
+    /// <summary>Phones in the same network find this PC.</summary>
+    public bool IsOpenInNetwork => _link?.IsOpenInNetwork == true;
+    public bool IsOpenForBluetooth => _link?.IsOpenForBluetooth == true;
+    /// <summary>Phones elsewhere find it, with the signaling service.</summary>
+    public bool IsServiceReached => _link?.IsServiceReached == true;
+    /// <summary>What does not work, in English.</summary>
     public string Problem { get; private set; } = "";
     public PhonePairing? Pairing { get; private set; }
     public PairingRequest? Request { get; private set; }
@@ -60,11 +65,9 @@ internal sealed class PhoneAccess
 
     private void Start(string url)
     {
-        if (PhoneSignal.ServiceAddress(url) is not { } service)
-        {
-            Problem = url.Length == 0 ? "Enter the address of your signaling service." : "The address has to start with wss://. Only a service on this PC can use ws://.";
-            return;
-        }
+        // Phones nearby need no service.
+        var service = PhoneSignal.ServiceAddress(url);
+        var wrong = service == null && url.Length > 0 ? "The address has to start with wss://. Only a service on this PC can use ws://." : "";
         PhoneKeys? keys = null;
         try { keys = PhoneKeys.Load(Path.Combine(AppPaths.ConfigDirectory, "phone-identity.json")); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) { Log.Error("The identity for phone access could not be read", error); }
@@ -73,11 +76,18 @@ internal sealed class PhoneAccess
             Problem = "The key of this PC could not be read or protected. Phones cannot connect.";
             return;
         }
-        var link = _link = new PhoneLink(service, keys, _devices, HostName);
+        var link = _link = new PhoneLink(service, keys, _devices, HostName, _host.Platform.PhoneRadio is { } radio ? [new PhoneLanDoor(), radio()] : [new PhoneLanDoor()], _host.Platform.PhoneBeacon?.Invoke());
+        Problem = wrong;
         void Post(Action action) => Dispatcher.UIThread.Post(() => { if (_link == link) action(); });
-        link.StateChanged += (reached, problem) => Post(() =>
+        link.StateChanged += () => Post(() =>
         {
-            (IsReached, Problem) = (reached, reached ? "" : problem.Length > 0 ? problem : "The signaling service cannot be reached. Skyreach keeps trying.");
+            if (service != null) Problem = link.IsServiceReached ? "" : link.ServiceProblem.Length > 0 ? link.ServiceProblem : "The signaling service cannot be reached. Skyreach keeps trying.";
+            Changed?.Invoke();
+        });
+        link.PairingWithdrawn += request => Post(() =>
+        {
+            if (Request != request) return;
+            Request = null;
             Changed?.Invoke();
         });
         link.PairingRequested += request => Post(() =>
@@ -161,6 +171,6 @@ internal sealed class PhoneAccess
         foreach (var session in _sessions.Values) session.Dispose();
         _sessions.Clear();
         _link?.Dispose();
-        (_link, IsReached, Problem, Pairing, Request, _applied) = (null, false, "", null, null, default);
+        (_link, Problem, Pairing, Request, _applied) = (null, "", null, null, default);
     }
 }

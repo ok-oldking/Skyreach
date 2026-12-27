@@ -13,6 +13,8 @@ namespace Skyreach.Core.Phone;
 internal sealed record PhoneSignal(string Type, string ConnectionId, string From, string To, string At, string Payload, string Signature)
 {
     public const string PairRequest = "pair.request", PairAccept = "pair.accept", Offer = "offer", Answer = "answer", Candidate = "candidate", Reject = "reject";
+    /// <summary>Pairing with a PC that was picked from a list, without a code to read. Only on a way that <see cref="IPhoneWay.IsNear"/>.</summary>
+    public const string PairHello = "pair.hello", PairNonce = "pair.nonce", PairReveal = "pair.reveal";
 
     public byte[] SignedBytes => Encoding.UTF8.GetBytes(string.Join('\n', "skyreach-signal-v1", Type, ConnectionId, From, To, At, Payload));
 
@@ -49,8 +51,8 @@ internal sealed record PhoneSignal(string Type, string ConnectionId, string From
     }
 
     /// <summary>What an endpoint signs to log in at a service. The address keeps another service from passing its challenge on.</summary>
-    public static byte[] LoginBytes(Uri service, string nonce, string id) =>
-        Encoding.UTF8.GetBytes(string.Join('\n', "skyreach-signal-auth-v1", service.Authority.ToLowerInvariant(), nonce, id));
+    public static byte[] LoginBytes(string place, string nonce, string id) =>
+        Encoding.UTF8.GetBytes(string.Join('\n', "skyreach-signal-auth-v1", place.ToLowerInvariant(), nonce, id));
 
     /// <summary>The service sees every message, so it must be encrypted on the way to it. Only a service on this PC needs no TLS.</summary>
     public static Uri? ServiceAddress(string text) =>
@@ -58,18 +60,21 @@ internal sealed record PhoneSignal(string Type, string ConnectionId, string From
 }
 
 /// <summary>What the QR code tells a phone. It comes from this screen and not through the service, so the phone can trust the key in it.</summary>
-internal sealed record PhonePairing(string HostId, string HostName, string HostKey, string Secret, Uri Service, DateTime Expires)
+/// <param name="Service">The signaling service, or null when this PC uses none.</param>
+/// <param name="Lan">Where this PC is reached in its own network, as "address:port".</param>
+/// <param name="Bluetooth">This PC can also be reached with Bluetooth.</param>
+internal sealed record PhonePairing(string HostId, string HostName, string HostKey, string Secret, Uri? Service, DateTime Expires, IReadOnlyList<string> Lan, bool Bluetooth)
 {
     public static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(5);
 
-    public static PhonePairing Create(PhoneKeys host, string name, Uri service, DateTime now) =>
-        new(host.Id, name, host.PublicKey, Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32)), service, now + Lifetime);
+    public static PhonePairing Create(PhoneKeys host, string name, Uri? service, DateTime now, IReadOnlyList<string>? lan = null, bool bluetooth = false) =>
+        new(host.Id, name, host.PublicKey, Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32)), service, now + Lifetime, lan ?? [], bluetooth);
 
     public string ToUri() => "skyreach://pair?" + string.Join('&', new[]
     {
-        ("v", "1"), ("host", HostId), ("name", HostName), ("key", HostKey), ("secret", Secret), ("signal", Service.ToString()),
+        ("v", "1"), ("host", HostId), ("name", HostName), ("key", HostKey), ("secret", Secret), ("signal", Service?.ToString() ?? ""), ("lan", string.Join(',', Lan)), ("ble", Bluetooth ? "1" : ""),
         ("exp", Expires.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture))
-    }.Select(p => $"{p.Item1}={Uri.EscapeDataString(p.Item2)}"));
+    }.Where(p => p.Item2.Length > 0).Select(p => $"{p.Item1}={Uri.EscapeDataString(p.Item2)}"));
 
     /// <summary>Proves that a phone read the code, for exactly this PC and the key of that phone.</summary>
     public string Proof(string deviceId, string deviceKey) =>

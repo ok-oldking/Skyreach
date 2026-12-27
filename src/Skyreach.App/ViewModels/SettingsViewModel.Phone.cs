@@ -54,8 +54,8 @@ public sealed partial class SettingsViewModel
     {
         var phones = Phones;
         CanPair = PhoneReady = phones is { IsOn: true, IsReached: true };
-        PhoneFailed = S.PhoneAccess && phones is { Problem.Length: > 0 };
-        PhoneStatus = !S.PhoneAccess ? T("Off. No phone can connect.") : phones == null ? "" : phones.Problem.Length > 0 ? T(phones.Problem) : phones.IsReached ? T("Ready. Paired phones can connect.") : T("Connecting to the signaling service…");
+        PhoneFailed = S.PhoneAccess && phones is { Problem.Length: > 0, IsReached: false };
+        PhoneStatus = !S.PhoneAccess ? T("Off. No phone can connect.") : phones == null ? "" : string.Join("\n", new[] { Ways(phones), T(phones.Problem) }.Where(t => t.Length > 0));
         PhoneRows = (phones?.Phones ?? []).Select(p => new PhoneRow(p.Phone.Id, p.Phone.Name, string.Join(" · ", p.Connected ? T("Connected directly, end-to-end encrypted") : T("Not connected"), T("Paired {0}", p.Phone.Paired.ToLocalTime().ToString("d", OverlayViewModel.Culture)), PhoneKeys.Short(p.Phone.Id)), p.Connected)).ToList();
         var code = phones?.Pairing?.ToUri() ?? "";
         if (code != PairingCode)
@@ -66,6 +66,16 @@ public sealed partial class SettingsViewModel
         }
         PhoneQuestion = phones?.Request is { } request ? T("Let “{0}” use Skyreach on this PC?", request.Name) : "";
         PhoneQuestionCode = phones?.Request?.Code ?? "";
+    }
+
+    /// <summary>How phones reach this PC now.</summary>
+    private static string Ways(PhoneAccess phones)
+    {
+        var ways = new List<string>();
+        if (phones.IsOpenInNetwork) ways.Add(T("in this network"));
+        if (phones.IsOpenForBluetooth) ways.Add(T("nearby with Bluetooth"));
+        if (phones.IsServiceReached) ways.Add(T("elsewhere with the signaling service"));
+        return ways.Count > 0 ? T("Ready for paired phones: {0}.", string.Join(T(", "), ways)) : phones.Problem.Length > 0 ? "" : T("Getting ready…");
     }
 
     private static Bitmap Draw(string code)

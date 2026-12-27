@@ -13,4 +13,10 @@ public sealed record PlatformServices(
     IReadOnlyList<Voice.ISystemVoice> SystemVoices,
     Voice.ICodexReadAloud? CodexReader = null,
     Func<Voice.ISpeechDetector>? SpeechDetector = null,
-    IDesktopControl? Control = null);
+    IDesktopControl? Control = null)
+{
+    /// <summary>Lets phones nearby exchange the handshake over Bluetooth. Null when the system has no way for it.</summary>
+    internal Func<Phone.IPhoneEntrance>? PhoneRadio { get; init; }
+    /// <summary>Shows this PC to phones in the same network.</summary>
+    internal Func<Phone.IPhoneBeacon>? PhoneBeacon { get; init; }
+}

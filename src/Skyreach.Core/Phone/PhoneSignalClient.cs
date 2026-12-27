@@ -8,7 +8,7 @@ using Skyreach.Core.Diagnostics;
 namespace Skyreach.Core.Phone;
 
 /// <summary>Keeps this PC reachable at the signaling service. Only signed signals pass here, never the conversation or sound.</summary>
-internal sealed class PhoneSignalClient : IDisposable
+internal sealed class PhoneSignalClient : IPhoneWay, IDisposable
 {
     private const int LongestMessage = 64 * 1024;
     private static readonly int[] Waits = [1, 2, 4, 8, 16, 30];
@@ -25,6 +25,8 @@ internal sealed class PhoneSignalClient : IDisposable
     public IReadOnlyList<string> StunServers { get; private set; } = [];
 
     public PhoneSignalClient(Uri service, PhoneKeys keys) => (_service, _keys) = (service, keys);
+
+    public bool IsNear => false;
 
     public void Start() => _ = Task.Run(RunAsync);
 
@@ -65,7 +67,7 @@ internal sealed class PhoneSignalClient : IDisposable
                 throw new InvalidDataException("This address is no Skyreach signaling service.");
             await SendAsync(socket, new JsonObject
             {
-                ["v"] = 1, ["type"] = "service.auth", ["id"] = _keys.Id, ["key"] = _keys.PublicKey, ["sig"] = _keys.Sign(PhoneSignal.LoginBytes(_service, nonce, _keys.Id))
+                ["v"] = 1, ["type"] = "service.auth", ["id"] = _keys.Id, ["key"] = _keys.PublicKey, ["sig"] = _keys.Sign(PhoneSignal.LoginBytes(_service.Authority, nonce, _keys.Id))
             }.ToJsonString(), limit.Token);
             if (await ReceiveAsync(socket, limit.Token) is not { } ready || ready.Text("type") != "service.ready")
                 throw new InvalidDataException("The signaling service did not accept this PC.");

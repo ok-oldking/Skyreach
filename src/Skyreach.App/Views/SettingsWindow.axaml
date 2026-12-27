@@ -615,9 +615,9 @@
                 </Grid>
                 <Separator />
                 <StackPanel Spacing="4">
-                  <TextBlock Classes="label" Text="{l:Tr 'Signaling service'}" />
+                  <TextBlock Classes="label" Text="{l:Tr 'Signaling service (optional)'}" />
                   <TextBox x:Name="PhoneSignalBox" AutomationProperties.Name="{l:Tr 'Signaling service'}" Text="{Binding PhoneSignalUrl}" PlaceholderText="wss://signal.example.com/v1/signal" />
-                  <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'It only helps the phone and this PC to find each other, and never gets messages or sound. If no direct connection is possible, Skyreach says so. It never goes through another computer instead.'}" />
+                  <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'In the same network, or nearby with Bluetooth, phones need no service. Elsewhere it helps the phone and this PC to find each other, and never gets messages or sound. If no direct connection is possible, Skyreach says so.'}" />
                 </StackPanel>
                 <StackPanel Orientation="Horizontal" Spacing="8">
                   <Ellipse Width="8" Height="8" VerticalAlignment="Center" Fill="{StaticResource SuccessBrush}" IsVisible="{Binding PhoneReady}" />
@@ -639,7 +639,8 @@
                   </StackPanel>
                 </StackPanel>
                 <StackPanel Spacing="8" IsVisible="{Binding IsPairing}">
-                  <TextBlock Classes="cardTitle" Text="{l:Tr 'Scan this with the Skyreach app on your phone'}" TextWrapping="Wrap" />
+                  <TextBlock Classes="cardTitle" Text="{l:Tr 'Choose this PC in the Skyreach app on your phone, or scan this'}" TextWrapping="Wrap" />
+                  <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'The app lists this PC when both are in the same Wi-Fi. If it does not, allow Skyreach in the Windows firewall for this network, or scan the code.'}" />
                   <Border Background="White" Padding="4" CornerRadius="8" HorizontalAlignment="Left">
                     <Image AutomationProperties.Name="{l:Tr 'Pairing code'}" Source="{Binding PairingPicture}" Width="260" Height="260" />
                   </Border>

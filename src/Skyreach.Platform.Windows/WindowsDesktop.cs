@@ -16,7 +16,10 @@ public sealed partial class WindowsDesktop : IDesktopIntegration
     {
         var audio = new WindowsAudioOutput();
         return new(new WindowsHotkeyService(), new WindowsScreenCapture(), audio, new WindowsDesktop(), new WindowsMicrophone(),
-            WindowsVoice.Installed(), new Core.Voice.CodexReadAloud(audio), Control: new WindowsDesktopControl());
+            WindowsVoice.Installed(), new Core.Voice.CodexReadAloud(audio), Control: new WindowsDesktopControl())
+        {
+            PhoneRadio = () => new WindowsPhoneRadio(), PhoneBeacon = () => new WindowsPhoneBeacon()
+        };
     }
 
     public void RememberForegroundWindow(IReadOnlySet<nint> ownWindows)

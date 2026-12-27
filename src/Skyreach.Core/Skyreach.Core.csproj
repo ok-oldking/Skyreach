@@ -22,6 +22,7 @@
   <ItemGroup>
     <EmbeddedResource Include="Voice/GptSovits/server.py" LogicalName="gpt-sovits-server.py" />
     <InternalsVisibleTo Include="Skyreach" />
+    <InternalsVisibleTo Include="Skyreach.Platform.Windows" />
     <InternalsVisibleTo Include="Skyreach.Tests" />
     <InternalsVisibleTo Include="Skyreach.App.Tests" />
   </ItemGroup>

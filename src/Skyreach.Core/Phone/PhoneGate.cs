@@ -1,22 +1,26 @@
+using System.Buffers.Text;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 
 namespace Skyreach.Core.Phone;
 
 /// <summary>A phone that read the code and waits for the user of this PC.</summary>
-public sealed record PairingRequest(string Id, string Name, string Key, string ConnectionId)
-{
-    /// <summary>The phone shows the same characters.</summary>
-    public string Code => PhoneKeys.Short(Id);
-}
+/// <param name="Code">The phone shows the same characters.</param>
+public sealed record PairingRequest(string Id, string Name, string Key, string ConnectionId, string Code);
 
-/// <summary>What to do with a message from the signaling service.</summary>
+/// <summary>What to do with a signal of a phone.</summary>
 internal abstract record GateDecision
 {
     /// <summary>Nobody is told, because nothing proves who sent it.</summary>
     public sealed record Ignore(string Reason) : GateDecision;
     public sealed record Refuse(string To, string ConnectionId, string Code) : GateDecision;
     public sealed record AskUser(PairingRequest Request) : GateDecision;
+    /// <summary>Tell a phone that picked this PC from a list the key and the random number of this PC.</summary>
+    public sealed record Introduce(string To, string ConnectionId, string Nonce) : GateDecision;
+    /// <summary>The phone does not want to be paired any more.</summary>
+    public sealed record Withdraw(string DeviceId, string ConnectionId) : GateDecision;
     public sealed record Connect(PairedPhone Phone, string ConnectionId, string Sdp) : GateDecision;
     public sealed record AddCandidate(string DeviceId, string ConnectionId, string? Candidate, string? Mid) : GateDecision;
 }
@@ -30,14 +34,32 @@ internal sealed partial class PhoneGate(string hostId, PhoneDevices devices, Fun
     private readonly Dictionary<(string From, string Connection), DateTime> _used = [];
     private readonly Dictionary<string, DateTime> _refused = [];
     /// <summary>The code on the screen, or null. It works for one phone.</summary>
-    public PhonePairing? Pairing { get; set; }
+    public PhonePairing? Pairing
+    {
+        get;
+        set
+        {
+            field = value;
+            _hellos.Clear();
+            _greeted = 0;
+        }
+    }
+    // Phones that picked this PC from a list and have not shown their random number yet.
+    private readonly Dictionary<(string From, string Connection), (string Name, string Key, string Commit, string Nonce)> _hellos = [];
+    private int _greeted;
+    /// <summary>Each try is one chance in four billion that the characters agree although someone sits in between. A few are enough for an honest phone.</summary>
+    private const int MostHellos = 10;
 
-    public GateDecision Decide(PhoneSignal signal)
+    /// <param name="near">It came on a way without the signaling service.</param>
+    public GateDecision Decide(PhoneSignal signal, bool near)
     {
         if (signal.To != hostId) return new GateDecision.Ignore("not for this PC");
         return signal.Type switch
         {
             PhoneSignal.PairRequest => Pair(signal),
+            PhoneSignal.PairHello when near => Hello(signal),
+            PhoneSignal.PairReveal when near => Reveal(signal),
+            PhoneSignal.Reject when near => new GateDecision.Withdraw(signal.From, signal.ConnectionId),
             PhoneSignal.Offer => Offer(signal),
             PhoneSignal.Candidate => Candidate(signal),
             _ => new GateDecision.Ignore("unexpected type")
@@ -52,9 +74,46 @@ internal sealed partial class PhoneGate(string hostId, PhoneDevices devices, Fun
         if (!Use(signal)) return new GateDecision.Ignore("used before");
         if (Pairing is not { } pairing || now() >= pairing.Expires || !pairing.Accepts(signal.From, key, proof)) return Refuse(signal, "pair_expired");
         Pairing = null;
-        var name = new string((payload.Text("deviceName") ?? "").Where(c => !char.IsControl(c)).Take(40).ToArray()).Trim();
-        return new GateDecision.AskUser(new(signal.From, name.Length > 0 ? name : "?", key, signal.ConnectionId));
+        return new GateDecision.AskUser(new(signal.From, NameIn(payload), key, signal.ConnectionId, PhoneKeys.Short(signal.From)));
     }
+
+    private static string NameIn(JsonObject payload) => new string((payload.Text("deviceName") ?? "").Where(c => !char.IsControl(c)).Take(40).ToArray()).Trim() is { Length: > 0 } name ? name : "?";
+
+    /// <summary>
+    /// A phone that picked this PC from a list has read no code, so neither end knows the key of the other. Both show characters made from both keys and two random
+    /// numbers, and the user compares them. The phone is bound to its number before it sees the one of this PC, so whoever sits in between cannot try numbers
+    /// until the characters agree.
+    /// </summary>
+    private GateDecision Hello(PhoneSignal signal)
+    {
+        if (signal.Open() is not { } payload || payload.Text("deviceKey") is not { } key || payload.Text("commit") is not { Length: 43 } commit
+            || PhoneKeys.IdOf(key) != signal.From || !signal.IsSignedBy(key)) return new GateDecision.Ignore("wrong signature");
+        if (!signal.IsFresh(now())) return Refuse(signal, "clock_skew");
+        if (!Use(signal)) return new GateDecision.Ignore("used before");
+        // Being in the same network is no permission. The user starts it on this PC.
+        if (Pairing is not { } pairing || now() >= pairing.Expires) return Refuse(signal, "pair_closed");
+        if (++_greeted > MostHellos)
+        {
+            Pairing = null;
+            return Refuse(signal, "pair_closed");
+        }
+        var nonce = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
+        _hellos[(signal.From, signal.ConnectionId)] = (NameIn(payload), key, commit, nonce);
+        return new GateDecision.Introduce(signal.From, signal.ConnectionId, nonce);
+    }
+
+    private GateDecision Reveal(PhoneSignal signal)
+    {
+        if (!_hellos.Remove((signal.From, signal.ConnectionId), out var hello)) return new GateDecision.Ignore("no greeting before");
+        if (!signal.IsSignedBy(hello.Key) || !signal.IsFresh(now())) return new GateDecision.Ignore("wrong signature");
+        if (Pairing is not { } pairing || now() >= pairing.Expires) return Refuse(signal, "pair_closed");
+        if (signal.Open()?.Text("nonce") is not { Length: 43 } nonce || Commitment(signal.From, nonce) != hello.Commit) return Refuse(signal, "bad_message");
+        Pairing = null;
+        return new GateDecision.AskUser(new(signal.From, hello.Name, hello.Key, signal.ConnectionId, PhoneKeys.Short(string.Join('\n', "skyreach-near-code-v1", hostId, signal.From, nonce, hello.Nonce))));
+    }
+
+    /// <summary>Binds a phone to its random number without showing it.</summary>
+    internal static string Commitment(string deviceId, string nonce) => Base64Url.EncodeToString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\n', "skyreach-near-commit-v1", deviceId, nonce))));
 
     private GateDecision Offer(PhoneSignal signal)
     {

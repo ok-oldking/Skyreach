@@ -460,15 +460,27 @@ it is using. Turning the setting off ends it at once. Turning it on applies from
 The Skyreach app for phones (a project of its own, skyreach-client) shows the conversation and the tasks of this PC. You can send text and speech from it, stop
 a reply, choose the agent and act on tasks. It is off until you turn it on.
 
-1. Run the signaling service (skyreach-server). On another computer it needs an address that starts with `wss://`. A service on this PC can use `ws://127.0.0.1:5480/v1/signal`.
-2. Enter its address in **Settings → Phone** and turn on **Use Skyreach from a phone**.
-3. Click **Pair a phone**, scan the code with the app, and compare the characters on both screens before you click **Allow**. A code works once, for five minutes.
+1. Turn on **Use Skyreach from a phone** in **Settings → Phone**. When Windows asks, allow Skyreach in private networks, or phones in your Wi-Fi cannot reach it.
+2. Click **Pair a phone**. In the app, tap this PC in the list of computers in the same network, or scan the code. Pairing stays open for five minutes and for one phone.
+3. Compare the characters on both screens before you click **Allow**. Nothing is paired without it, also not in the same network.
+
+A paired phone finds this PC again by itself. It tries the ways to agree on a connection in this order:
+
+| Way | When it works | What it needs |
+| --- | --- | --- |
+| Same network | The phone is in the same Wi-Fi. This PC announces itself with mDNS (`_skyreach._tcp`) and listens on the first free TCP port from 47831 to 47840 | The firewall lets Skyreach through, and the router lets devices see each other |
+| Bluetooth LE | The phone is within a few meters | Bluetooth is on at both ends. The connection itself still needs a network path between them |
+| Signaling service | Anywhere else | A running service (skyreach-server), with its address in **Settings → Phone**. On another computer the address starts with `wss://`; a service on this PC can use `ws://127.0.0.1:5480/v1/signal` |
+
+The next way is tried only when one is unreachable or does not answer. A refusal, a removed phone or a wrong signature ends the attempt.
 
 - **The connection is direct.** Text goes over a WebRTC data channel and sound over an Opus media track, both encrypted between the phone and this PC. There is no
   relay. When no direct path exists, the app says so and does not connect.
-- **The signaling service is not trusted.** It only passes on the signed messages that set up a connection. Each phone and this PC have a key of their own, and the
+- **Another network.** When the phone changes between Wi-Fi and mobile data, it connects anew within seconds and continues where it was, without a new pairing.
+  Away from this PC that needs the signaling service, and a network that lets both ends reach each other.
+- **No way is trusted.** The network, Bluetooth and the signaling service only pass on the signed messages that set up a connection. Each phone and this PC have a key of their own, and the
   signature covers the certificate of the encrypted connection. The private key of this PC is encrypted for your Windows account.
-- **Remove** a phone in the same place. It is disconnected at once and cannot come back without a new code.
+- **Remove** a phone in the same place. It is disconnected at once and cannot come back without a new pairing.
 - **What stays apart.** A phone uses the same conversation, but not your draft, microphone or speakers. Speech from the phone is transcribed or sent as you chose in
   **Settings → Recording**. Whether replies are read on the phone is set there, with the voice of this PC or a Windows voice, and this PC stays quiet for them.
 - A paired phone can have the agents work on this PC, with the same rights as you have in Skyreach. Pair only your own.
@@ -938,7 +950,7 @@ src/
   Skyreach.Core               net10.0, no OS-specific code
     Chat/                   Agent interfaces, Codex app server, Claude Code and Antigravity command lines and MCP tools
     Updates/                In-app update: GitHub and Mirror酱 sources, range reads, applying
-    Phone/                  Pairing, signaling, WebRTC connection and protocol of the app for phones
+    Phone/                  Pairing, ways to reach this PC (network, Bluetooth, service), WebRTC connection and protocol of the app for phones
     Voice/                  Ogg Opus encoding, sherpa-onnx recognition and synthesis, audio.cpp server, voice servers, times of words, streaming LocalVoice
     Configuration/          AppSettings (same snake_case keys as the Python config.json)
     Localization/           English source strings, Simplified Chinese catalog
