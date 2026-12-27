@@ -460,7 +460,7 @@ it is using. Turning the setting off ends it at once. Turning it on applies from
 The Skyreach app for phones (a project of its own, skyreach-client) shows the conversation and the tasks of this PC. You can send text and speech from it, stop
 a reply, choose the agent and act on tasks. It is off until you turn it on.
 
-1. Turn on **Use Skyreach from a phone** in **Settings → Phone**. When Windows asks, allow Skyreach in private networks, or phones in your Wi-Fi cannot reach it.
+1. Turn on **Use Skyreach from a phone** in **Settings → Phone**. When Windows asks, allow Skyreach in the kind of network you use, or phones in your Wi-Fi cannot reach it. Many home networks are set to **Public** in Windows; set yours to **Private** in the Windows network settings if you trust it.
 2. Click **Pair a phone**. In the app, tap this PC in the list of computers in the same network, or scan the code. Pairing stays open for five minutes and for one phone.
 3. Compare the characters on both screens before you click **Allow**. Nothing is paired without it, also not in the same network.
 
