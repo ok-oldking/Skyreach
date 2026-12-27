@@ -8,6 +8,12 @@
 - **“GPT 宠物格式”**在本文特指本机可核验的 OpenAI **ChatGPT Work 模式**插件 `work-pets` **0.1.10**。按包内 `.codex-plugin/plugin.json` 核对作者、用途和版本。下文的「规格」指该包 `skills/create-pet/references/sprite-sheet-contract.md` 的 Supported sprite-sheet layouts，「动作表」指同目录 `animation-rows.md` 的 V2 Animation Rows 和 Row Purposes。安装该版本后可在插件缓存的 `openai-curated-remote/work-pets/0.1.10/` 下复查。
 - 两边的基础行、时长和 v2 方向布局吻合。没有独立核实所有 Codex 客户端的事件规则，也无法据此断定其他 GPT 产品共用本地清单。插件规定新建或替换用 v2，允许检查旧 v1，透明 PNG 或 WebP 最大 20 MiB。Skyreach 仍可本地加载 v1。本文只验证本地制作和读取，未验证在线上传或服务端验收。
 
+### 同一只宠物怎样用于 ChatGPT
+
+**先做一只独立完整的 Work Pets v2 宠物，再按需为 Skyreach 补图。** 标准图集的行义、帧数、尺寸和空格保持原样。本地 `pet.json` 始终指向这张标准图，不追加扩展字段。移除全部 Skyreach 扩展后，标准部分应能单独交付。
+
+在提供 Work Pets 0.1.10 创建或更新功能的环境中，只把最终标准 v2 PNG/WebP 交给插件流程。按同目录 `upload-session.md` 和图集规格，先完成插件质量检查、动作预览及 `validate_pet_spritesheet` 验证，再由 `prepare_pet_upload` 上传同一文件，用返回的一次性会话创建或更新宠物。无需提交本地 `pet.json`、整个目录或扩展图。本文的拼图脚本只供本地使用，未验证 ChatGPT 能直接导入本地包、接受这些样例或在所有客户端提供该流程。
+
 ## 双向查表与分镜
 
 从左往右查某个 Skyreach 状态该画什么，从右往左查参考动作能否在悬浮窗看到。行、列从 0 开始。时长来自 [PetAnimations.All](../src/Skyreach.Core/Pets/PetCatalog.cs#L14-L28)，与插件动作表逐行对照。两版前九行相同，`120×7 + 220` 表示前七帧各 120 毫秒，末帧 220 毫秒。匹配程度指动作含义，参考端的具体触发时机未知。
@@ -20,9 +26,9 @@
 | 悬浮窗无触发 → 已定义 `waving` | 3 / 0–3 | 140×3 + 280 | waving 问候 | 未使用，缺问候事件。抬手、外摆、内摆、放下 |
 | 悬浮窗无触发 → 已定义 `jumping` | 4 / 0–4 | 140×4 + 280 | jumping 跳跃 | 未使用，缺跳跃事件。蹲、起、顶点、落地、站稳 |
 | 错误 → `failed` | 5 / 0–7 | 140×7 + 240 | failed 失败 | 一致。愣住、缩身、垂头、轻晃后恢复 |
-| 自由麦听到讲话，或听写启动、监听 → `waiting` | 6 / 0–5 | 150×5 + 260 | waiting 等待批准、帮助或输入 | 部分复用。侧耳前倾，兼顾期待感。无专门的审批触发 |
-| 等待回复或听写收尾 → `running` | 7 / 0–5 | 120×5 + 220 | running 处理任务、思考 | 处理语义一致，多个状态共用。可点按道具或专注思考，避免与左右跑混淆 |
-| 朗读 → `review` | 8 / 0–5 | 150×5 + 280 | review 检查已完成的工作 | 部分复用。低头扫视、轻动嘴，缺专门的审阅触发 |
+| 自由麦听到讲话，或听写启动、监听 → `waiting` | 6 / 0–5 | 150×5 + 260 | waiting 请求批准、帮助或输入 | 近似回退。标准图画抬眼征询、期待回应，保留请求含义。悬浮窗无专门的审批触发 |
+| 等待回复或听写收尾 → `running` | 7 / 0–5 | 120×5 + 220 | running 工作、处理、思考 | 处理和思考准确对应。画专注思索或操作原有道具。发送和等待也共用该行，无法据此确认正在推理 |
+| 朗读 → `review` | 8 / 0–5 | 150×5 + 280 | review 检查已完成的工作 | 近似回退。标准图画前倾、凝视、扫视检查，保留审阅含义。悬浮窗无专门的审阅触发 |
 | 空闲时看鼠标 → `_look` | 9、10 / 各 0–7 | 按角度选单帧 | look directions A/B | 两边的 v2 扩展，v1 缺失。没有名为 `gaze` 的普通动画 |
 | 无对应取帧 | 0 / 6 | 无 | v2 neutral 正面静止姿势 | 参考新图建议填入，旧图可空。Skyreach 跳过此格，静止取 0 行 0 列 |
 
@@ -32,30 +38,31 @@
 
 1. [OverlayViewModel.UpdatePet](../src/Skyreach.App/ViewModels/OverlayViewModel.cs#L367-L395) 在状态更新、回复、朗读、听写变化时重算，[自由麦回调](../src/Skyreach.App/ViewModels/OverlayViewModel.FreeMic.cs#L255-L261)也会调用它。取第一个满足的条件，优先级为 **错误** `StatusIsError` → **听音** `FreeMicHearing` 或听写 `Starting/Listening` → **朗读** `IsReading` → **处理** `IsReplyPending` 或听写 `Finishing` → **空闲**。例如回复尚未结束时开始朗读，画面由 running 切到 review。只打开自由麦不会持续触发 waiting。
 2. [悬浮窗绑定](../src/Skyreach.App/Views/OverlayWindow.axaml#L711-L714)把 `PetState` 交给 `PetSprite.State`。[拖动逻辑](../src/Skyreach.App/Views/OverlayWindow.axaml.cs#L660-L745)优先于上述全部状态。从宠物按下，横纵位移绝对值的较大者首次达到 `4 × DesktopScaling` 时锁定方向，`dx < 0` 向左，否则向右（含纯竖拖）。中途反向不换行。松开或丢失捕获清除覆盖，立即采用最新状态。单击展开窗口，不挥手。
-3. [Animate、Tick 和 Render](../src/Skyreach.App/Controls/PetSprite.cs#L91-L155) 遇到未知动作退回 idle。换动作从第 0 帧重新计时，同名动作延续，无排队或过渡插帧。控件可见时约每 33 毫秒按实际经过时间推进，按各帧时长循环，末帧后回首帧。进入 idle 或更改空闲设置会重计静止等待时间。`always` 循环，`never` 固定首帧，`timed` 到设定秒数后固定首帧（设置范围 1–3600 秒）。
+3. [Animate、Tick 和 Render](../src/Skyreach.App/Controls/PetSprite.cs#L91-L154) 遇到未知动作退回 idle。换动作从第 0 帧重新计时，同名动作延续，无排队或过渡插帧。控件可见时约每 33 毫秒按实际经过时间推进，按各帧时长循环，末帧后回首帧。进入 idle 或更改空闲设置会重计静止等待时间。`always` 循环，`never` 固定首帧，`timed` 到设定秒数后固定首帧（设置范围 1–3600 秒）。
 4. [鼠标位置来源](../src/Skyreach.App/Views/OverlayWindow.axaml.cs#L121)和 [UpdateLook](../src/Skyreach.App/Controls/PetSprite.cs#L125-L146) 决定最终显示。仅 v2 idle、有可用指针和窗口、最近检测到移动不足 5 秒，且距控件中心 **大于 0、小于所在屏幕高度的一半** 时，方向帧覆盖 idle（取不到高度按 1080 像素）。先处理静止设置再选方向，所以 `never` 也能看鼠标。移远、停满 5 秒或回中心后显示底层当前 idle 帧，未暂停的循环仍在推进。
 
 ## 设计评估：说话、思考和聆听
 
-**现在就能做**：把第 7 行 `running` 画成思考，第 6 行 `waiting` 画成侧耳，第 8 行 `review` 画成看稿轻动嘴。现有触发和循环都能用，代价是同一行的几种情境共用画面。[发送时](../src/Skyreach.App/ViewModels/OverlayViewModel.cs#L1066-L1072)就会置位 `IsReplyPending`，[回复结束时](../src/Skyreach.App/ViewModels/OverlayViewModel.cs#L1238-L1246)清除，所以“思考”只表示忙碌，不能判断模型正在推理。[Codex 获取音频时](../src/Skyreach.App/ViewModels/OverlayViewModel.Features.cs#L64-L73)也可能提前置位 `IsReading`，[用户讲话时](../src/Skyreach.App/ViewModels/OverlayViewModel.FreeMic.cs#L68-L76)播放还会暂停。只用它驱动嘴型会在无声时张嘴。
+**现在可直接使用标准宠物。** Work Pets 0.1.10 规格第 6–8 行明确把思考列入 `running`，把征询和审阅分别留给 `waiting` 和 `review`。Skyreach 缺少准确标准对应的是**听用户说话**和**出声朗读**。不要把第 6 行改成收音姿势，或把第 8 行改成说话口型。
 
-**提案，尚未实现**：首版只新增 `speaking`，优先保留原图和旧宠物的行为。以下三种布局都需要改代码。
+**提案，尚未实现**：只为这两个语义缺口提供可独立选装的动作。三种布局都需要改代码。
 
 | 方案 | 收益与兼容性 |
 |---|---|
 | 借用基础图格 | 省文件，但没有可跨读者自由分配的格。第 3、4 行只缺悬浮窗触发，挪用会让参考读者在问候或跳跃时播错动作。可日后按原意触发。跳过的 15 格中，v2 有一格留给 neutral，其余须透明，v1 全须透明。实测 `rem--l1` 部分尾格已有像素，不能靠非空判断扩展。v2 第 9、10 行全部用于注视。 |
 | 主图末尾追加一行 | 仍只装一张图。v1 加第 9 行变 1536×2080，升级 v2 时与注视冲突。v2 加第 11 行变 1536×2496。当前加载器不查图高，播放器仍跳过新增行。两者都违反参考规格的固定尺寸，不能指望严格读者接受。改成版本 3 也会被现有加载器拒绝。 |
-| **独立可选图集（推荐）** | 保持 v1/v2 主图和 `pet.json` 原样，同目录另放 `skyreach-actions-v1.webp`（文件名版本仅指扩展）。旧 Skyreach 只读清单指定的主图。向参考读者分发时只交标准素材，避免依赖其是否忽略额外文件。 |
+| **独立可选文件（推荐）** | 在本地宠物目录下另建 `skyreach/`，放 `speaking.webp` 和／或 `listening.webp`。v1、v2 共用这套扩展，主图和清单不变。现有 Skyreach 只读清单指定的主图。 |
 
-**建议的最小动作集**，按开发顺序排列。独立图为透明静态 WebP，1536×208，沿用 192×208 支点和网格。第 0 行 0–5 列画闭口、小开、张口、小开、闭口、微开，每帧 120 毫秒，6–7 列透明。
+**建议的扩展顺序与回退**。每个文件为 1536×208 透明静态 WebP，沿用主图的 192×208 网格和支点。第 0 行 0–5 列放六帧，6–7 列透明。右栏是现有近似表现，扩展缺失时也保留。
 
 | 顺序 | 触发、循环和退出 | 旧宠物或扩展不可用 |
 |---|---|---|
-| 1 说话 | [Voice.Started](../src/Skyreach.App/ViewModels/OverlayViewModel.cs#L530-L547) 后且未暂停时循环 `speaking`。暂停即收口，恢复后重播。当前播放[完成、失败](../src/Skyreach.App/ViewModels/OverlayViewModel.cs#L1266-L1282)或[停止](../src/Skyreach.App/ViewModels/OverlayViewModel.cs#L1371-L1379)即退出，忽略上一条的迟到完成事件。只做说话示意，逐音节同步还需音频信号。 | `review` |
-| 2 思考 | `IsReplyPending` 期间循环 `running`，结束、取消或失败后重算。听写 `Finishing` 也沿用此行。暂不增设 `thinking`。 | `running` |
-| 3 聆听 | 自由麦听到讲话或听写 `Starting/Listening` 时循环 `waiting`，条件消失即重算。暂不增设 `listening`。 | `waiting` |
+| 1 说话 `speaking` | [Voice.Started](../src/Skyreach.App/ViewModels/OverlayViewModel.cs#L530-L547) 后且未暂停时循环开合嘴，每帧 120 毫秒。暂停即收口，恢复后重播。当前播放[完成、失败](../src/Skyreach.App/ViewModels/OverlayViewModel.cs#L1266-L1282)或[停止](../src/Skyreach.App/ViewModels/OverlayViewModel.cs#L1371-L1379)即退出，忽略上一条的迟到完成事件。只示意说话，不保证音节同步。 | `review`，审阅仅近似朗读 |
+| 2 聆听 `listening` | [自由麦听到讲话](../src/Skyreach.App/ViewModels/OverlayViewModel.FreeMic.cs#L293)（`FreeMicHearing`）或[听写进入 Listening](../src/Skyreach.App/ViewModels/OverlayViewModel.cs#L922)时循环侧耳、点头，每帧 150 毫秒。两个条件都消失时退出。只开启自由麦或听写仍在 `Starting` 时不触发。 | `waiting`，征询输入仅近似聆听 |
 
-**实现边界**：保持拖动 > 错误 > 聆听 > 朗读（播放中用说话，准备或暂停用 review）> 处理 > 空闲及注视。抢占结束后按最新条件重选。需在视图模型追踪播放起止和暂停变化，触发重算，即使 `IsReading` 未变也要更新。加载器需识别可选文件，播放器需校验解码、尺寸和有效帧，按动作选择图源与时长。缺图、损坏或空帧都只回退该动作。当前直接传 `speaking` 会被 `Animate` 退回 idle，单放扩展图不会生效。
+**其余状态沿用标准动作。** [发送时](../src/Skyreach.App/ViewModels/OverlayViewModel.cs#L1066-L1072)就会置位 `IsReplyPending`，[回复结束时](../src/Skyreach.App/ViewModels/OverlayViewModel.cs#L1238-L1246)清除。整个请求期间和听写 `Finishing` 都用 `running` 表示处理，不另建 `thinking`。听写启动沿用 `waiting`。[Codex 获取音频时](../src/Skyreach.App/ViewModels/OverlayViewModel.Features.cs#L64-L73)可能提前置位 `IsReading`，[用户讲话时](../src/Skyreach.App/ViewModels/OverlayViewModel.FreeMic.cs#L68-L76)还会暂停播放。准备或暂停期间若仍由朗读分支主导，沿用 `review`，避免无声张嘴。
+
+**实现边界**：保持拖动 > 错误 > 聆听或听写启动 > 朗读 > 处理 > 空闲及注视。抢占结束后按最新条件重选。视图模型需在同一分支内也响应播放起止、暂停恢复和听写阶段变化。加载器和播放器需分别校验扩展文件的解码、尺寸和有效帧，按动作切换图源与时长。缺图、损坏或空帧只回退对应动作。当前单放扩展图不会生效，直接传两个新动作名都会被 `Animate` 退回 idle。
 
 ## 单图制作流程
 
@@ -125,4 +132,4 @@ sheet.save("spritesheet.webp", lossless=True)
 1. **先离线看图。** 按表裁格，检查有效格有主体、四角透明、格外无串色。按毫秒表逐行循环至少两遍，特别看末帧到首帧、左右脚滑动和跳跃落点。挥手、跳跃要靠逐格或外部预览验收。注视帧可打乱顺序请人辨认方向，再核对格号。
 2. **再看悬浮窗。** [设置缩略图](../src/Skyreach.App/ViewModels/SettingsViewModel.cs#L24-L41)只取第一格。分别测试左右拖、拖动中反向、松手，测试听写开始和收尾、等待回复、朗读及已有报错。拖动期间让原状态结束，松手应显示新状态。切换三种空闲模式，v2 在附近绕一圈、停 5 秒、移远，v1 应始终没有方向覆盖。
 3. **核对仓库样本。** 实测 [10 个内置 WebP](../assets/pets/) 均为 RGBA。7 个 v1 为 1536×1872，例如 [firefly](../assets/pets/firefly/pet.json) 省略版本。[菲比](../assets/pets/feibi-jiubi/pet.json)、arona--legeling、citlali--zaytsevzy 为 v2，均为 1536×2288，0 行 6 列及 16 个方向格有可见像素。Piplet 同尺寸，方向齐全，neutral 为空。[rem--l1](../assets/pets/rem--l1/pet.json) 是 v1，0、4、7、8 行在规定帧数之外还有像素，播放时会跳过，制作新图仍按规格留空。
-4. **仓库回归检查**可运行 `dotnet test tests/Skyreach.App.Tests --filter FullyQualifiedName~PetSpriteTests`。[已有测试](../tests/Skyreach.App.Tests/PetSpriteTests.cs#L95-L120)对 10 个内置宠物检查宽度、高度下限、基础动作每帧超过 1000 个全透明和 1000 个全不透明像素。它不替你检查新导入目录、方向格、所有空格或实际动作语义。
+4. **仓库回归检查**可运行 `dotnet test tests/Skyreach.App.Tests --filter FullyQualifiedName~PetSpriteTests`。[已有测试](../tests/Skyreach.App.Tests/PetSpriteTests.cs#L95-L118)对 10 个内置宠物检查宽度、高度下限、基础动作每帧超过 1000 个全透明和 1000 个全不透明像素。它不替你检查新导入目录、方向格、所有空格或实际动作语义。
