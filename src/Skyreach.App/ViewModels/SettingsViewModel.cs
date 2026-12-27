@@ -15,9 +15,10 @@ using static Skyreach.Core.Localization.Localizer;
 
 namespace Skyreach.App.ViewModels;
 
-public sealed record Choice(string Value, string Label)
+/// <param name="Detail">A second line, for a list that shows one.</param>
+public sealed record Choice(string Value, string Label, string Detail = "")
 {
-    public override string ToString() => Label;
+    public override string ToString() => Detail.Length > 0 ? $"{Label} · {Detail}" : Label;
 }
 
 public sealed class PetChoice(PetInfo pet)

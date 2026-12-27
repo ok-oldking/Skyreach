@@ -325,7 +325,7 @@ public sealed class AppHost : IAsyncDisposable
     }
 
     public static AudioCppSettings CreateAudioSettings(AppSettings settings) => new(AudioCppCatalog.Installed, AudioCppCatalog.Voice(settings.AudiocppModel),
-        settings.AudiocppGpu, settings.AudiocppSpeaker, settings.VoiceSamplePath, settings.VoiceSampleText.Trim(), settings.AudiocppSeed, AudioCppCatalog.Installed is { Backend: not "cpu" } && SpeechModels.IsInstalled(AudioCppCatalog.Aligner));
+        settings.AudiocppGpu, settings.AudiocppSpeakerOf(settings.AudiocppModel), settings.VoiceSamplePath, settings.VoiceSampleText.Trim(), settings.AudiocppSeed, AudioCppCatalog.Installed is { Backend: not "cpu" } && SpeechModels.IsInstalled(AudioCppCatalog.Aligner));
 
     public static (bool Ok, string Message) GptSovitsStatus(AppSettings settings)
     {

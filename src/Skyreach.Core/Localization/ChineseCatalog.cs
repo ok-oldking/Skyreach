@@ -717,6 +717,8 @@ public static class ChineseCatalog
         ["Has its own voices and needs no voice sample. For graphics cards with 4 GB of memory or more."] = "自带多种音色，不需要参考音频。适合 4 GB 或以上显存的显卡。",
         ["Has its own voices, needs no voice sample and rarely misreads words. Each sentence starts a little later, because it is made as a whole first."] = "自带多种音色，不需要参考音频，很少读错字。每句话要整句生成后才播放，所以开始得稍晚。",
         ["{0} GB disk · {1} GB peak VRAM · {2}× real time"] = "磁盘 {0} GB · 显存峰值 {1} GB · {2}× 实时",
+        ["Clones reference audio"] = "支持参考音频克隆",
+        ["Does not clone reference audio"] = "不支持参考音频克隆",
         ["{0} GB disk · VRAM and speed not measured"] = "磁盘 {0} GB · 显存和速度未测",
         ["Peak VRAM and speed: 41 Chinese and mixed sentences on an RTX 4070 Ti, without what other programs used. × real time is seconds of speech made per second. Other cards differ."] = "显存峰值和速度：在 RTX 4070 Ti 上用 41 句中文和中英混合文本测得，不含其他程序占用的显存。× 实时表示每秒能生成几秒语音。其他显卡会有差异。",
         ["Copies the voice of a sample, quickly and with a clear sound. For graphics cards with 6 GB of memory or more."] = "模仿参考音频的声音，速度快、音质清晰。适合 6 GB 或以上显存的显卡。",

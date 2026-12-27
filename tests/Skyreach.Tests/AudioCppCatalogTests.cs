@@ -84,6 +84,11 @@ public class AudioCppCatalogTests
         Assert.Equal([("2.82", "4.36", "5.45"), ("1.56", "2.00", "3.67"), ("2.96", "3.99", "5.96"), ("5.10", "5.96", "3.65"), ("0.33", null, null)],
             AudioCppCatalog.Voices.Select(v => (v.DiskLabel, v.Measured?.MemoryLabel, v.Measured?.SpeedLabel)));
         Assert.Equal([AudioCppCatalog.Magpie], AudioCppCatalog.Voices.Where(v => !v.Streams));
+        Assert.Equal([AudioCppCatalog.VoxCpm, AudioCppCatalog.Higgs, AudioCppCatalog.Moss], AudioCppCatalog.Voices.Where(v => v.CopiesSample));
+        Assert.Equal(["serena", "vivian", "uncle_fu", "dylan", "eric", "ryan", "aiden"], AudioCppCatalog.Qwen.Speakers.Select(s => s.Id));
+        Assert.Equal(["Aria", "Sofia", "Jason", "John", "Leo"], AudioCppCatalog.Magpie.Speakers.Select(s => s.Id));
+        // The settings know by the id of a voice which model it belongs to.
+        Assert.Distinct(AudioCppCatalog.Voices.SelectMany(v => v.Speakers).Select(s => s.Id));
     }
 
     [Fact]

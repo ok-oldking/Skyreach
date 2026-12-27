@@ -478,11 +478,17 @@ public partial class CompanionOverlayTests
             settings.VoiceModel = settings.VoiceModels.Single(m => m.Value == AudioCppCatalog.Higgs.Key);
             Assert.True(settings.CopiesSample && settings.NeedsSample && settings.CanDownloadVoice && !settings.VoiceStatusOk);
 
-            Assert.All(settings.VoiceModels, m => Assert.Contains(" GB disk · ", m.Label));
-            Assert.EndsWith("VRAM and speed not measured", settings.VoiceModels.Single(m => m.Value == AudioCppCatalog.Moss.Key).Label);
+            Assert.All(settings.VoiceModels, m => Assert.Contains(" GB disk · ", m.Detail));
+            Assert.EndsWith("VRAM and speed not measured", settings.VoiceModels.Single(m => m.Value == AudioCppCatalog.Moss.Key).Detail);
             settings.VoiceModel = settings.VoiceModels.Single(m => m.Value == AudioCppCatalog.Magpie.Key);
-            Assert.Equal("Magpie TTS 357M Q8 · 1.56 GB disk · 2.00 GB peak VRAM · 3.67× real time", settings.VoiceModel.Label);
-            Assert.Equal(("Aria", false), (settings.VoiceSpeaker!.Value, settings.CopiesSample));
+            Assert.Equal(("Magpie TTS 357M Q8 · Does not clone reference audio", "1.56 GB disk · 2.00 GB peak VRAM · 3.67× real time"), (settings.VoiceModel.Label, settings.VoiceModel.Detail));
+            Assert.All(settings.VoiceModels, m => Assert.EndsWith(AudioCppCatalog.Voice(m.Value)!.CopiesSample ? " · Clones reference audio" : " · Does not clone reference audio", m.Label));
+            Assert.Equal(("Aria", false, 5), (settings.VoiceSpeaker!.Value, settings.CopiesSample, settings.VoiceSpeakers.Count));
+            foreach (var speaker in settings.VoiceSpeakers)
+            {
+                settings.VoiceSpeaker = speaker;
+                Assert.Equal(speaker.Value, AudioCppCatalog.Magpie.Speaker(AppHost.CreateAudioSettings(host.Settings).Speaker)!.Id);
+            }
             settings.DownloadVoiceCommand.Execute(null);
             await Until(() => settings.VoiceStatusOk);
             Assert.Equal(AudioCppCatalog.Magpie.Key, host.Settings.AudiocppModel);
@@ -491,6 +497,9 @@ public partial class CompanionOverlayTests
             HasCard(host, "12.0");
             await host.SpeechModelFiles.FindFitAsync();
             settings.VoiceModel = settings.VoiceModels.Single(m => m.Value == AudioCppCatalog.Qwen.Key);
+            // Each model keeps the voice that was chosen for it.
+            Assert.Equal(("ryan", "ryan", 7), (settings.VoiceSpeaker!.Value, AppHost.CreateAudioSettings(host.Settings).Speaker, settings.VoiceSpeakers.Count));
+            Assert.Equal("Leo", host.Settings.AudiocppSpeakerOf(AudioCppCatalog.Magpie.Key));
             Assert.True(settings.VoiceStatusOk && settings.CanDownloadProgram && settings.CanDeleteProgram);
             settings.DownloadProgramCommand.Execute(null);
             await Until(() => AudioCppCatalog.Installed == AudioCppCatalog.Cuda13 && !settings.CanDownloadProgram && !settings.IsDownloadingProgram);

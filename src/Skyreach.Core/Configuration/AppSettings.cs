@@ -156,8 +156,20 @@ public sealed class AppSettings
 
     /// <summary>A key of <see cref="Voice.AudioCppCatalog.Voices"/>, or "" until one was chosen.</summary>
     public string AudiocppModel { get; set; } = "";
-    /// <summary>One of the model's own voices. "" is its first one.</summary>
+    /// <summary>The voice that was chosen last, for any model. Read <see cref="AudiocppSpeakerOf"/> instead, and write with <see cref="ChooseAudiocppSpeaker"/>.</summary>
     public string AudiocppSpeaker { get; set; } = "";
+    /// <summary>The voice of each model that has its own, by the key of the model. One without an entry uses its first voice.</summary>
+    public Dictionary<string, string> AudiocppSpeakers { get; set; } = new();
+    public string AudiocppSpeakerOf(string model) => AudiocppSpeakers.GetValueOrDefault(model) ?? "";
+    /// <param name="speaker">"" is the first one.</param>
+    public void ChooseAudiocppSpeaker(string model, string speaker)
+    {
+        // A new one, because the chat's drafts share it.
+        var speakers = new Dictionary<string, string>(AudiocppSpeakers);
+        if (speaker.Length > 0) speakers[model] = speaker;
+        else speakers.Remove(model);
+        (AudiocppSpeakers, AudiocppSpeaker) = (speakers, speaker);
+    }
     /// <summary>The graphics card by name. "" is the best one.</summary>
     public string AudiocppGpu { get; set; } = "";
     /// <summary>The sample from before <see cref="VoiceSamplePath"/>. Only kept, so that nothing is lost when the two engines had different ones.</summary>
@@ -216,6 +228,10 @@ public sealed class AppSettings
         (GsvRefAudioPath, GsvPromptText, GsvGpu) = (GsvRefAudioPath ?? "", GsvPromptText ?? "", GsvGpu ?? "");
         (GsvFolder, GsvGptPath, GsvSovitsPath) = ((GsvFolder ?? "").Trim(), GsvGptPath ?? "", GsvSovitsPath ?? "");
         AudiocppSpeaker ??= "";
+        AudiocppSpeakers ??= new();
+        // From when all models shared one choice. No two models have a voice with the same id.
+        if (Voice.AudioCppCatalog.Voices.FirstOrDefault(v => v.Speakers.Any(s => s.Id == AudiocppSpeaker)) is { } owner && !AudiocppSpeakers.ContainsKey(owner.Key))
+            ChooseAudiocppSpeaker(owner.Key, AudiocppSpeaker);
         AudiocppGpu ??= "";
         AudiocppRefAudioPath ??= "";
         AudiocppPromptText ??= "";

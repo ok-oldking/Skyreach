@@ -134,7 +134,7 @@ internal sealed class AppControl : IAppTools
             {
                 model = m.Key, name = m.Label, use = SpeechModelService.Reads(m) ? "reading" : "speech recognition", languages = m.Languages.Length > 0 ? m.Languages : null, size = m.SizeLabel,
                 installed = SpeechModels.IsInstalled(m), downloading = _host.SpeechModelFiles.IsDownloading(m) ? true : (bool?)null,
-                note = AudioCppCatalog.Voice(m.Key)?.Note, selected = _host.SpeechModelFiles.IsSelected(m)
+                note = AudioCppCatalog.Voice(m.Key)?.Note, clones_reference_audio = AudioCppCatalog.Voice(m.Key)?.CopiesSample, selected = _host.SpeechModelFiles.IsSelected(m)
             }) : null,
             user_guide = Wants(AppTools.ChatGroup) ? new { file = _host.Guide.Path, notes = Notes() } : null,
             audiocpp = Wants(AppTools.Reading) ? AudioCpp() : null,
@@ -211,12 +211,12 @@ internal sealed class AppControl : IAppTools
     {
         var asked = args.Items("changes").Select(c => (Key: c.Str("setting").Trim(), Value: c.Prop("value"))).ToList();
         if (asked.Count == 0) return Refuse("invalid", "Name at least one setting with its new value.");
-        // Models first, or the list of the old agent and model would decide about a level.
+        // Models first, or the list of the old agent and model would decide about a level, and the old voice model about a speaker.
         var before = Current(withWaiting: true);
         var after = Current(withWaiting: true);
         var problems = new List<object>();
         var settings = new List<AppSetting>();
-        foreach (var (key, value) in asked.OrderBy(a => a.Key == AppSettingsCatalog.ChatAgent ? 0 : 1))
+        foreach (var (key, value) in asked.OrderBy(a => a.Key is AppSettingsCatalog.ChatAgent or AppSettingsCatalog.AudioCppModel ? 0 : 1))
         {
             var text = value.ValueKind switch
             {

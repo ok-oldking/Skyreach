@@ -224,10 +224,10 @@ internal sealed class AppSettingsCatalog
             },
             Text(AudioCppModel, AppTools.Reading, "The voice model for playing_backend audiocpp. It has to be installed.", nameof(AppSettings.AudiocppModel), s => s.AudiocppModel, (s, v) => s.AudiocppModel = v,
                 () => AudioCppCatalog.Voices.Select(v => new SettingChoice(v.Key, v.Download.Label)).Prepend(new("", "none chosen yet"))) with { Timing = Timing.AfterReply, Apply = Reader },
-            new("audiocpp_speaker", AppTools.Reading, "The voice, for an audiocpp_model that has its own voices. \"\" is its first one.")
+            new("audiocpp_speaker", AppTools.Reading, "The voice, for an audiocpp_model that has its own voices. Each model keeps its own choice. \"\" is its first one.")
             {
-                Properties = [nameof(AppSettings.AudiocppSpeaker)], Choices = () => Speakers(host.Settings), Read = d => d.Values.AudiocppSpeaker,
-                Write = (d, v) => Speakers(d.Values).ToList() is var speakers && (speakers.Count > 0 || v.Trim().Length == 0) ? Choose(v, speakers.Prepend(new("")), id => d.Values.AudiocppSpeaker = id)
+                Properties = [nameof(AppSettings.AudiocppSpeaker), nameof(AppSettings.AudiocppSpeakers)], Choices = () => Speakers(host.Settings), Read = d => d.Values.AudiocppSpeakerOf(d.Values.AudiocppModel),
+                Write = (d, v) => Speakers(d.Values).ToList() is var speakers && (speakers.Count > 0 || v.Trim().Length == 0) ? Choose(v, speakers.Prepend(new("")), id => d.Values.ChooseAudiocppSpeaker(d.Values.AudiocppModel, id))
                     : "This audiocpp_model has no voices of its own. It copies voice_sample_path.",
                 Timing = Timing.AfterReply, Apply = Reader
             },

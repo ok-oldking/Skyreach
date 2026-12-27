@@ -73,7 +73,8 @@ public sealed partial class SettingsViewModel
         try
         {
             _shownAudioCpp = SavedAudioCpp;
-            VoiceModels = AudioCppCatalog.Voices.Select(v => new Choice(v.Key, $"{(SpeechModels.IsInstalled(v.Download) ? "✓ " : "")}{ModelText(v)}")).ToList();
+            VoiceModels = AudioCppCatalog.Voices.Select(v => new Choice(v.Key,
+                $"{(SpeechModels.IsInstalled(v.Download) ? "✓ " : "")}{v.Download.Label} · {(v.CopiesSample ? T("Clones reference audio") : T("Does not clone reference audio"))}", Needs(v))).ToList();
             VoiceModel = VoiceModels.First(c => c.Value == Files.ShownVoice.Key);
             var gpus = (Files.Fit?.Cards ?? []).Select(name => new Choice(name, name)).Prepend(new("", T("Automatic"))).ToList();
             if (gpus.All(g => g.Value != S.AudiocppGpu)) gpus.Add(new(S.AudiocppGpu, Files.Fit == null ? S.AudiocppGpu : T("{0} (not connected)", S.AudiocppGpu)));
@@ -87,9 +88,9 @@ public sealed partial class SettingsViewModel
         RefreshVoiceStatus();
     }
 
-    private static string ModelText(AudioCppVoice voice) => $"{voice.Download.Label} · " + (voice.Measured is { } measured
+    private static string Needs(AudioCppVoice voice) => voice.Measured is { } measured
         ? T("{0} GB disk · {1} GB peak VRAM · {2}× real time", voice.DiskLabel, measured.MemoryLabel, measured.SpeedLabel)
-        : T("{0} GB disk · VRAM and speed not measured", voice.DiskLabel));
+        : T("{0} GB disk · VRAM and speed not measured", voice.DiskLabel);
 
     private void ShowSpeakers()
     {
@@ -102,7 +103,7 @@ public sealed partial class SettingsViewModel
             NeedsSample = CopiesSample && ReferenceAudio.Length == 0;
             VoiceModelNote = T(voice.Note);
             VoiceSpeakers = voice.Speakers.Select(s => new Choice(s.Id, $"{s.Name} · {(s.IsFemale ? T("Female") : T("Male"))} · {T(s.Language)}")).ToList();
-            VoiceSpeaker = VoiceSpeakers.FirstOrDefault(c => c.Value == voice.Speaker(S.AudiocppSpeaker)?.Id);
+            VoiceSpeaker = VoiceSpeakers.FirstOrDefault(c => c.Value == voice.Speaker(S.AudiocppSpeakerOf(voice.Key))?.Id);
         }
         finally { _loading = loading; }
     }
@@ -233,7 +234,7 @@ public sealed partial class SettingsViewModel
     {
         if (_loading || value is null) return;
         VoicePlayed = false;
-        Save(s => s.AudiocppSpeaker = value.Value);
+        Save(s => s.ChooseAudiocppSpeaker(ShownVoice.Key, value.Value));
     }
     partial void OnGpuChanged(Choice? value) { if (value is not null) Save(s => s.AudiocppGpu = value.Value); }
     partial void OnReferenceAudioChanged(string value)

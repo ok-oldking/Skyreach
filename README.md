@@ -164,8 +164,10 @@ there and next to the voice model; nothing is downloaded before that.
 | Higgs Audio v3 4B | 4.7 GiB | Clones a voice most closely. 8 GB or more. Its license allows no commercial use |
 | MOSS-TTS-Nano | 317 MiB | Clones a voice, also without a graphics card. Misreads words more often |
 
-The list in **Settings** shows for each model its size on the disk, its peak graphics memory and its speed as a multiple of real time. Memory and speed were measured with 41 sentences on an
+The list in **Settings** shows for each model whether it clones the voice of reference audio, its size on the disk, its peak graphics memory and its speed as a multiple of real time. Memory and speed were measured with 41 sentences on an
 RTX 4070 Ti, without what other programs used. MOSS-TTS-Nano shows neither, because only another file of it was measured.
+
+Qwen3-TTS and Magpie do not clone. Choose one of their own voices under **Voice**; each of the two keeps its choice when you switch the model.
 
 All five read Chinese and English, also mixed. The three that clone need a **voice sample**, which they share with GPT-SoVITS, or each sentence can sound like somebody else.
 With several graphics cards, Skyreach takes the one with the most memory; choose another one under **Advanced**.

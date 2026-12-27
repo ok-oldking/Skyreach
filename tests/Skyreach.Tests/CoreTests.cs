@@ -181,6 +181,28 @@ public class SettingsTests : IDisposable
     }
 
     [Fact]
+    public void EachVoiceModelKeepsItsOwnSpeaker()
+    {
+        var path = Path.Combine(_folder, "speakers.json");
+        var (qwen, magpie) = (Skyreach.Core.Voice.AudioCppCatalog.Qwen, Skyreach.Core.Voice.AudioCppCatalog.Magpie);
+        // From when all models shared one choice.
+        File.WriteAllText(path, $$"""{ "audiocpp_model": "{{magpie.Key}}", "audiocpp_speaker": "ryan" }""");
+        var store = new SettingsStore(path);
+        Assert.Equal(("ryan", ""), (store.Settings.AudiocppSpeakerOf(qwen.Key), store.Settings.AudiocppSpeakerOf(magpie.Key)));
+        foreach (var voice in new[] { qwen, magpie })
+            foreach (var speaker in voice.Speakers)
+            {
+                store.Update(s => s.ChooseAudiocppSpeaker(voice.Key, speaker.Id));
+                Assert.Equal(speaker, voice.Speaker(store.Settings.AudiocppSpeakerOf(voice.Key)));
+            }
+        store.SaveNow();
+        var read = new SettingsStore(path);
+        Assert.Equal(("aiden", "Leo"), (read.Settings.AudiocppSpeakerOf(qwen.Key), read.Settings.AudiocppSpeakerOf(magpie.Key)));
+        read.Update(s => s.ChooseAudiocppSpeaker(magpie.Key, ""));
+        Assert.Equal(("aiden", ""), (read.Settings.AudiocppSpeakerOf(qwen.Key), read.Settings.AudiocppSpeakerOf(magpie.Key)));
+    }
+
+    [Fact]
     public void SavesAndReadsBack()
     {
         var path = Path.Combine(_folder, "nested", "config.json");

@@ -124,7 +124,16 @@
           <Grid ColumnDefinitions="140,*" RowDefinitions="Auto,Auto,Auto">
             <TextBlock Classes="label" Text="{l:Tr 'Voice model'}" />
             <ComboBox x:Name="AudioCppModelBox" AutomationProperties.Name="{l:Tr 'Voice model'}" Grid.Column="1" Margin="0,4" HorizontalAlignment="Stretch"
-                      ItemsSource="{Binding VoiceModels}" SelectedItem="{Binding VoiceModel}" />
+                      ItemsSource="{Binding VoiceModels}" SelectedItem="{Binding VoiceModel}">
+              <ComboBox.ItemTemplate>
+                <DataTemplate x:DataType="vm:Choice">
+                  <StackPanel>
+                    <TextBlock Text="{Binding Label}" TextWrapping="Wrap" />
+                    <TextBlock Classes="caption" Text="{Binding Detail}" TextWrapping="Wrap" />
+                  </StackPanel>
+                </DataTemplate>
+              </ComboBox.ItemTemplate>
+            </ComboBox>
             <TextBlock Grid.Row="1" Classes="label" Text="{l:Tr 'Download from'}" />
             <ComboBox AutomationProperties.Name="{l:Tr 'Download from'}" Grid.Row="1" Grid.Column="1" Margin="0,4" HorizontalAlignment="Stretch"
                       ItemsSource="{Binding SpeechSources}" SelectedItem="{Binding SpeechSource}" />

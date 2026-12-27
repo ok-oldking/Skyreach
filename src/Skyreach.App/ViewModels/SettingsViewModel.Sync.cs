@@ -16,7 +16,7 @@ public sealed partial class SettingsViewModel
     private (string?, string, string?, string, string?, string, string, string) SavedModels =>
         (S.CodexModel, S.CodexEffort, S.ClaudeModel, S.ClaudeEffort, S.AntigravityModel, S.AntigravityEffort, S.SideChatModel, S.SideChatEffort);
     private (string, string, string, string, string, long) SavedAudioCpp =>
-        (S.AudiocppModel, S.AudiocppSpeaker, S.AudiocppGpu, S.VoiceSamplePath, S.VoiceSampleText, S.AudiocppSeed);
+        (S.AudiocppModel, S.AudiocppSpeakerOf(S.AudiocppModel), S.AudiocppGpu, S.VoiceSamplePath, S.VoiceSampleText, S.AudiocppSeed);
 
     private void OnStoreChanged() => Dispatcher.UIThread.Post(Sync);
 
