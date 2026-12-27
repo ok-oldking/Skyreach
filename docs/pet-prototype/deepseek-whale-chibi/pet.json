@@ -1,0 +1,7 @@
+{
+  "id": "deepseek-whale-chibi",
+  "displayName": "DeepSeek Whale Chibi",
+  "description": "Wide compact super-chibi DeepSeek Whale maid (variant 2) downsampled from native 3x to standard 1x (192x208 per frame, v2 layout).",
+  "spriteVersionNumber": 2,
+  "spritesheetPath": "spritesheet.webp"
+}
