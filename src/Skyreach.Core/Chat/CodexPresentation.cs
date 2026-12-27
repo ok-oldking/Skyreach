@@ -54,11 +54,18 @@ public sealed class CodexPresentation(Action<ChatMessage> display, Action<string
 
     /// <summary>The rules of the tools that start, change and stop watching. See <see cref="OnDemandTools"/>.</summary>
     internal const string WatchingInstructions = """
-        Skyreach can watch the window the user is in between messages and offer short hints on its own.
+        Skyreach can watch one window between messages and offer short hints on its own.
         Call start_proactive only when the user's own latest message asks you to keep watching, to remind or warn them about
         what happens on screen, or to coach them or chat along while they do something. For a single look or task, use your
         other tools instead. Start at once with what to observe, when to speak up and in what manner. If they did not
         say what to watch for, use a general focus. Do not ask them to choose one first.
+        Without window, it watches the window the user is in at that moment. When the user means another one, such as a chat or
+        a download in the background, choose it with window: its id from list_windows (group pc), or without that tool a part of
+        the title that the user named. Naming a window only in text does not choose it. Skyreach stays with the chosen window
+        when the user switches to another one, and sees it while it is behind others. It has to be open and not minimized.
+        After choosing a window, call proactive_status and check that it names the right one. If its note says that the picture
+        can be out of date, ask the user to keep a part of that window visible.
+        While it is on, leave window out to keep the same window, or give another one to move there.
         In the focus, use the user's wishes. Do not add limits they did not ask for, such as staying silent otherwise.
         While it is on, treat a wish about what it should do, such as "just chat with me" or "coach me", as a new focus:
         call start_proactive with it before you answer. Call stop_proactive when they want it to stop.
@@ -74,7 +81,8 @@ public sealed class CodexPresentation(Action<ChatMessage> display, Action<string
         ["show_transcript"] = ("Show a verbatim transcript of this turn's voice recording in the user's bubble. Only for audio input.", 16000),
         ["speak"] = ("Play the next short spoken phrase now. Each call appends new words in order. Send the first before display_message.", 800),
         ["set_progress"] = ("Show a brief public status update until the reply arrives.", 200),
-        [StartTool] = ("Start watching the window the user is in, or change the focus. Text: what to watch for in this session, from the user's request.", 500),
+        [StartTool] = ("Start watching a window, change the focus, or move to another window. Text: what to watch for in this session, from the user's request. " +
+            "Window: which open window to watch, also in the background. Without it, the one the user is in, or the one already watched.", 500),
         [StopTool] = ("Stop watching. Text: a short reason.", 200),
         [IgnoreTool] = ("Drop speech that an open microphone picked up and that clearly was not meant for you or makes no sense. Text: a short reason.", 200),
         ["notify"] = ("Show a timely, dismissible in-app notice. No sound or desktop notification.", 240)
@@ -82,6 +90,18 @@ public sealed class CodexPresentation(Action<ChatMessage> display, Action<string
 
     public const string IgnoreTool = "ignore_utterance";
     internal const string StartTool = "start_proactive", StopTool = "stop_proactive", StatusTool = "proactive_status";
+    internal const string WindowArgument = "window";
+    private const int WindowLimit = 300;
+
+    /// <summary>The arguments of an output tool. All but <see cref="WindowArgument"/> are required.</summary>
+    internal static Dictionary<string, object> Properties(string tool)
+    {
+        var properties = new Dictionary<string, object> { ["text"] = new { type = "string", minLength = 1, maxLength = Tools[tool].Limit } };
+        if (tool == StartTool)
+            properties[WindowArgument] = new { type = "string", maxLength = WindowLimit, description = "The window's id from list_windows, or part of its title, or its program such as notepad.exe." };
+        return properties;
+    }
+
     /// <summary>A tool of Skyreach that neither answers the user nor does anything for them.</summary>
     internal static bool IsQuiet(string tool) => tool is OnDemandTools.More or IgnoreTool or "show_transcript" or "set_progress";
 
@@ -91,7 +111,14 @@ public sealed class CodexPresentation(Action<ChatMessage> display, Action<string
         var text = args.Str("text").Trim();
         if (text.Length == 0 || text.Length > spec.Limit || text.Any(c => char.IsControl(c) && c is not ('\n' or '\r' or '\t')))
             return null;
-        return name == "display_message" ? text : text.ReplaceLineEndings(" ");
+        if (name == "display_message") return text;
+        text = text.ReplaceLineEndings(" ");
+        if (name != StartTool) return text;
+        // Some models write the id as a number.
+        var chosen = args.Prop(WindowArgument);
+        if (chosen.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null or JsonValueKind.String or JsonValueKind.Number)) return null;
+        var window = (chosen.ValueKind == JsonValueKind.Number ? chosen.GetRawText() : args.Str(WindowArgument)).Trim();
+        return window.Length > WindowLimit || window.Any(char.IsControl) ? null : new WatchRequest(text, window).ToString();
     }
 
     // Only consume acknowledged calls from the matched turn. Failed calls and calls from

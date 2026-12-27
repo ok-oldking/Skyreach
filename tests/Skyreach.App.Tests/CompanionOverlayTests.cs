@@ -31,10 +31,22 @@ public partial class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) 
         public CaptureSource? Screen;
         public Synthetic() => Foreground = Window;
         public int Count;
-        public bool Available(CaptureSource source) => source == Window;
+        /// <summary>Open behind the others.</summary>
+        public readonly CaptureSource Behind = new("test", CaptureKind.Window, "Support chat", 7);
+        public volatile bool Covered, Closed;
+        public CaptureSource? Seen;
+        public bool Available(CaptureSource source) => source == Window || source == Behind && !Closed;
+        public bool MayBeOutdated(CaptureSource source) => source == Behind && Covered;
+        public (CaptureSource?, string) FindWindow(string window) => window switch
+        {
+            "7" when !Closed => (Behind, ""),
+            "1" => (Window, ""),
+            _ => (null, "No open window matches.")
+        };
         public WindowFrame CaptureIsolated(CaptureSource source)
         {
-            Assert.Equal(Window, source);
+            Assert.True(source == Window || source == Behind);
+            Seen = source;
             Interlocked.Increment(ref Count);
             using var bitmap = new SKBitmap(256, 256);
             bitmap.Erase(SKColors.Red);

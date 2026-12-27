@@ -84,6 +84,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
     public event Action? UtteranceIgnored;
     /// <summary>Read by Codex through the proactive_status tool, on a server thread.</summary>
     public Func<string>? ProactiveState { get; set; }
+    public Func<string, string?>? WatchProblem { get; set; }
     public IWindowObserver CreateObserver(string folder) => new CodexObserver(folder);
     public IPrivateModel CreatePrivateModel(string folder) => new CodexObserver(folder);
     /// <summary>Tasks run in chats of the user, which keep Codex's own memory.</summary>
@@ -168,6 +169,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
         _agentsOffered = agents != null;
         if (host == null) return true;
         host.ProactiveState = () => ProactiveState?.Invoke();
+        host.WatchProblem = window => WatchProblem?.Invoke(window);
         host.Desktop = desktop;
         if (Desktop == null) host.Desktop = null; // Taken away meanwhile.
         host.Agents = agents;

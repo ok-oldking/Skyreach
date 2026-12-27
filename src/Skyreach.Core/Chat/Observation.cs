@@ -6,6 +6,14 @@ public sealed record Observation(string Goal, string Instructions, string Previo
     string Notes = "", string Conversation = "", string RecentHints = "",
     int MinutesSinceLastHint = 0);
 
+/// <summary>What start_proactive asks for. It travels as one text like that of every other output tool: the focus, which has no line breaks,
+/// and on a second line the window, if the agent chose one.</summary>
+public sealed record WatchRequest(string Focus, string Window = "")
+{
+    public static WatchRequest Parse(string text) => text.Split('\n', 2) is [var focus, var window] ? new(focus, window) : new(text);
+    public override string ToString() => Window.Length > 0 ? Focus + "\n" + Window : Focus;
+}
+
 /// <summary>Looks at frames of the watched window. It must not act, and never feeds the chat or speech streams.</summary>
 public interface IWindowObserver : IAsyncDisposable
 {

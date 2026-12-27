@@ -169,6 +169,21 @@ public sealed class WindowsScreenCapture : IScreenCapture, IWindowCapture
         finally { CloseDesktop(desktop); }
     }
 
+    public (CaptureSource? Source, string Problem) FindWindow(string window)
+    {
+        WindowsDesktopControl.Info found;
+        try { found = WindowsDesktopControl.Find(window.Trim()); }
+        catch (DesktopException error) { return (null, error.Message); }
+        if (ShellClasses.Contains(found.Type) || found.Type == "#32768") return (null, "This is a part of Windows. Choose the window of an app.");
+        if (Native.IsIconic(found.Handle)) return (null, "The window is minimized. It has to be restored first. It can stay behind other windows.");
+        // Unlike ListSources, this takes small windows too, because the agent named this one.
+        var source = new CaptureSource($"window:{found.Program.ToLowerInvariant()}|{found.Type}", CaptureKind.Window,
+            found.Title.Length > 0 ? found.Title : found.Program, found.Handle, found.Program) { ProcessId = found.Process };
+        return Available(source) ? (source, "") : (null, "Skyreach cannot see this window now.");
+    }
+
+    public bool MayBeOutdated(CaptureSource source) => WindowsDesktopControl.IsPaused(source.Handle);
+
     public WindowFrame CaptureIsolated(CaptureSource source)
     {
         if (!Available(source) || !Native.GetWindowRect(source.Handle, out var rect) ||

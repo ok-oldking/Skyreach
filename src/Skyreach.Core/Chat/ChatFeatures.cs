@@ -105,7 +105,9 @@ public interface IProactiveChat
 {
     /// <summary>Read by the agent through a tool, on a server thread.</summary>
     Func<string>? ProactiveState { get; set; }
-    /// <summary>The user asked to start, stop or tune watching: the tool and its text.</summary>
+    /// <summary>Why the window that the agent wants to watch cannot be watched, or null when it can. Called on a server thread.</summary>
+    Func<string, string?>? WatchProblem { get; set; }
+    /// <summary>The user asked to start, stop or tune watching: the tool and its text, for a start as in <see cref="WatchRequest"/>.</summary>
     event Action<string, string>? ProactiveRequested;
     /// <summary>A private conversation that never appears in the chat.</summary>
     IWindowObserver CreateObserver(string folder);

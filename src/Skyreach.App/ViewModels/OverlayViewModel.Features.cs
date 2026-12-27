@@ -77,6 +77,9 @@ public sealed partial class OverlayViewModel
         {
             UpdateProactiveState();
             proactive.ProactiveState = () => _proactiveState;
+            proactive.WatchProblem = window => _host.Platform.Capture is Skyreach.Core.Platform.IWindowCapture capture
+                ? capture.FindWindow(window) is { Source: null, Problem: var problem } ? problem : null
+                : "Skyreach cannot watch windows on this system.";
             proactive.ProactiveRequested += (tool, text) => Post(() => OnProactiveRequested(tool, text));
         }
         if (chat is IToolChat tools) WireTools(chat, tools);

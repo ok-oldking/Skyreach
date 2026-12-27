@@ -128,6 +128,15 @@ public class OnDemandToolsTests
         }));
         Assert.Equal(["start_proactive: The timer"], started);
 
+        // The chosen window comes along, and nothing in the focus can pass for one.
+        string? Said(object arguments) => CodexPresentation.Text("start_proactive", Json(arguments));
+        Assert.Equal(new WatchRequest("The timer", "42"), WatchRequest.Parse(Said(new { text = "The timer", window = 42 })!));
+        Assert.Equal(new WatchRequest("The timer 42"), WatchRequest.Parse(Said(new { text = "The timer\n42", window = " " })!));
+        Assert.Null(Said(new { text = "The timer", window = "a\nb" }));
+        Assert.Null(Said(new { text = "The timer", window = new[] { "42" } }));
+        Assert.Contains("window", Check("more_tools", new { group = "watching" })!.Text);
+        Assert.Contains("list_windows", CodexPresentation.WatchingInstructions);
+
         // Antigravity calls a tool by its own name or through one of its own.
         var input = new { tool = "start_proactive", arguments = new { text = "The timer" }, guide = "x", toolSummary = "Does it" };
         foreach (var call in new object[]

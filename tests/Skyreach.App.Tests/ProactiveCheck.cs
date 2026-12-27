@@ -26,6 +26,21 @@ public class ProactiveCheck(Xunit.Abstractions.ITestOutputHelper log)
         Assert.Contains("start_proactive", await Say("Watch my screen while I play."));
     });
 
+    private sealed class OpenWindows : Skyreach.Core.Platform.IDesktopControl
+    {
+        public Task<ToolResult> CallAsync(string tool, JsonElement args, Action<string> acting, CancellationToken token) =>
+            Task.FromResult(tool == DesktopTools.ListWindows
+                ? new ToolResult("5310 \"Sample game\" game.exe (in front)\n4207 \"Sample support chat\" msedge.exe\n6120 \"Notes\" notepad.exe")
+                : new ToolResult("Not available in this test.", true));
+    }
+
+    [SkippableFact]
+    public Task CodexChoosesTheWindowTheUserNamesFromTheOpenOnes() => Chat("", async (say, state) =>
+    {
+        Assert.Contains("start_proactive", await say("Monitor the sample support chat in the separate Edge window and tell me when they answer. I go on playing."));
+        Assert.Equal("4207", WatchRequest.Parse(state().Focus).Window);
+    }, new OpenWindows());
+
     /// <summary>A strict goal once kept Skyreach silent for the whole session, so silence has to end by itself.</summary>
     [SkippableFact]
     public async Task ALongSilenceEndsUnlessTheUserWantsQuiet()
@@ -59,7 +74,7 @@ public class ProactiveCheck(Xunit.Abstractions.ITestOutputHelper log)
         finally { folder.Delete(true); }
     }
 
-    private async Task Chat(string known, Func<Func<string, Task<List<string>>>, Func<(bool On, string Focus, string Notes)>, Task> test)
+    private async Task Chat(string known, Func<Func<string, Task<List<string>>>, Func<(bool On, string Focus, string Notes)>, Task> test, Skyreach.Core.Platform.IDesktopControl? desktop = null)
     {
         Skip.If(Environment.GetEnvironmentVariable("SKYREACH_TEST_PROACTIVE") != "1");
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(180));
@@ -68,7 +83,7 @@ public class ProactiveCheck(Xunit.Abstractions.ITestOutputHelper log)
         try
         {
             var (on, focus, notes) = (false, "", known);
-            await using var host = new CodexMcpHost(presentation: true);
+            await using var host = new CodexMcpHost(presentation: true) { Desktop = desktop };
             host.ProactiveState = () => JsonSerializer.Serialize(new { on, focus, notes, notes_enabled = true });
             await host.StartAsync();
             await using var server = await CodexAppServer.StartAsync(token, host);
@@ -112,6 +127,7 @@ public class ProactiveCheck(Xunit.Abstractions.ITestOutputHelper log)
                     if (data.Str("threadId") != threadId) continue;
                     if (method == "item/completed" && data.Str("turnId") == turnId) reply.Receive(data.Prop("item"));
                     if (method != "turn/completed" || data.Prop("turn").Str("id") != turnId) continue;
+                    if (data.Prop("turn").Prop("error") is { ValueKind: JsonValueKind.Object } error) log.WriteLine(error.GetRawText());
                     Assert.Equal("completed", data.Prop("turn").Str("status"));
                     break;
                 }

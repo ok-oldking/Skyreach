@@ -327,6 +327,9 @@ After three minutes of speech without such a pause, Skyreach stops and keeps the
 While you are in a game or app, ask in a managed chat, by typing or by voice: “Keep an eye on this and warn me
 when my health is low”, “Coach me while I play”, “Just chat along”. Skyreach then watches the window you are in and
 offers short hints between messages, while you can go on chatting. Change it the same way with “Watch the timer instead”.
+To watch another open window, name it: “Watch the support chat in the Edge window and tell me when they answer”. Skyreach
+stays with that window while you work in others, also when it is behind them, and the overlay shows its title. Browsers stop
+drawing a page that is completely covered, so keep a part of such a window visible. The overlay tells you when this happens.
 To stop, say “Stop watching” or click **Turn off** beside the watching status in the overlay. Codex uses Skyreach's MCP
 tools to start, refocus or stop.
 
@@ -363,8 +366,8 @@ Managed Skyreach chats automatically offer Codex MCP tools for presenting a repl
 | `speak` | Short phrases played in order by the selected voice. Compact subtitles follow the spoken version during playback. |
 | `set_progress` | A temporary description of the work in progress. |
 | `notify` | A dismissible message in the overlay during this turn. |
-| `start_proactive`, `stop_proactive` | Watching starts, changes its focus or stops. |
-| `proactive_status` | Nothing. Codex reads whether it is on, its notes and recent hints. |
+| `start_proactive`, `stop_proactive` | Watching starts, changes its focus or its window, or stops. |
+| `proactive_status` | Nothing. Codex reads whether it is on, the watched window and recent hints. |
 | `update_proactive_notes` | The updated notes in the **Watching notes** panel. |
 
 Codex's first short message, such as "I'll check the release notes", appears right away until

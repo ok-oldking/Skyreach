@@ -105,6 +105,7 @@ public partial class CompanionOverlayTests
         public IHistoryTools? History { get; set; }
         public IAppTools? App { get; set; }
         public Func<string>? ProactiveState { get; set; }
+        public Func<string, string?>? WatchProblem { get; set; }
         public void Recover(string session, RecoveredReply state, ChatMessage? question = null) => ReplyRecovered?.Invoke(session, state, question);
         public void Ignore() => UtteranceIgnored?.Invoke();
         public void Operate(string title) => Operating?.Invoke(title);
@@ -126,7 +127,12 @@ public partial class CompanionOverlayTests
     {
         public volatile bool Disposed;
         public string LastReason => "";
-        public Task<string?> CheckAsync(Observation observation, CancellationToken token) => Task.FromResult<string?>(null);
+        public readonly System.Collections.Concurrent.ConcurrentQueue<byte[]> Pictures = [];
+        public Task<string?> CheckAsync(Observation observation, CancellationToken token)
+        {
+            Pictures.Enqueue(observation.Frame.Png);
+            return Task.FromResult<string?>(null);
+        }
         public ValueTask DisposeAsync()
         {
             Disposed = true;

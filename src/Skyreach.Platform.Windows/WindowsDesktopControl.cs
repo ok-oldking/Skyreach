@@ -57,7 +57,7 @@ public sealed class WindowsDesktopControl : IDesktopControl
 
     // Windows
 
-    private sealed record Info(nint Handle, uint Process, string Title, string Program, string Type);
+    internal sealed record Info(nint Handle, uint Process, string Title, string Program, string Type);
 
     // Skyreach's own windows are left out: Codex must not change what the user allowed it to do.
     private static List<Info> Windows()
@@ -101,7 +101,12 @@ public sealed class WindowsDesktopControl : IDesktopControl
     private static Info Resolve(JsonElement args)
     {
         var value = args.Prop("window");
-        var wanted = (value.ValueKind == JsonValueKind.Number ? value.GetRawText() : args.Str("window")).Trim();
+        return Find((value.ValueKind == JsonValueKind.Number ? value.GetRawText() : args.Str("window")).Trim());
+    }
+
+    /// <summary>The window that an agent means by an id, a title or a program. Throws a <see cref="DesktopException"/> for the agent.</summary>
+    internal static Info Find(string wanted)
+    {
         if (wanted.Length == 0) throw new DesktopException("Give a window from list_windows.");
         var windows = Windows();
         if (nint.TryParse(wanted, out var handle) && windows.Find(w => w.Handle == handle) is { } exact) return exact;

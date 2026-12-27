@@ -17,6 +17,13 @@ public interface IWindowCapture
 {
     WindowFrame CaptureIsolated(CaptureSource source);
     bool Available(CaptureSource source);
+    /// <summary>
+    /// The open window that an agent chose by its id from list_windows, part of its title or its program. It can be behind other windows.
+    /// Without a source, the problem says why, in words for the agent.
+    /// </summary>
+    (CaptureSource? Source, string Problem) FindWindow(string window);
+    /// <summary>Browsers stop drawing a page that is completely covered, so its picture stays as it was.</summary>
+    bool MayBeOutdated(CaptureSource source);
 }
 
 public interface IScreenCapture

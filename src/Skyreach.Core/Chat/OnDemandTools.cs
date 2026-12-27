@@ -30,8 +30,8 @@ internal static class OnDemandTools
 
     private static readonly IReadOnlyDictionary<string, (string Description, object Properties, string[] Required)> Watching =
         CodexPresentation.Tools.Where(t => t.Key is CodexPresentation.StartTool or CodexPresentation.StopTool)
-            .ToDictionary(t => t.Key, t => (t.Value.Description, (object)new { text = new { type = "string", minLength = 1, maxLength = t.Value.Limit } }, new[] { "text" }))
-            .Append(new(CodexPresentation.StatusTool, ("Read whether Skyreach is watching a window, its focus and its recent hints.", new { }, [])))
+            .ToDictionary(t => t.Key, t => (t.Value.Description, (object)CodexPresentation.Properties(t.Key), new[] { "text" }))
+            .Append(new(CodexPresentation.StatusTool, ("Read whether Skyreach is watching, which window (title and id), a note when it cannot see that window well, the focus and the recent hints.", new { }, [])))
             .ToDictionary(t => t.Key, t => t.Value);
 
     private static IReadOnlyDictionary<string, (string, object, string[])> Pick(IReadOnlyDictionary<string, (string, object, string[])> tools, params string[] names) =>
@@ -55,7 +55,7 @@ internal static class OnDemandTools
         AgentTools.ProjectInstructions, Pick(AgentTools.All, AgentTools.ReadProject, AgentTools.Remember, AgentTools.Create, AgentTools.Integrate));
     private static readonly Group History = new(HistoryTools.Group, HistoryTools.Index, HistoryTools.Rules, HistoryTools.All);
     private static readonly Group Watch = new("watching",
-        "start_proactive, stop_proactive, proactive_status: Skyreach watches the window the user is in between messages and offers short hints. Start or stop only when the user's own latest message asks you to keep watching, " +
+        "start_proactive, stop_proactive, proactive_status: Skyreach watches one window between messages and offers short hints: the one the user is in, or any open window you choose, also in the background. Start or stop only when the user's own latest message asks you to keep watching, " +
         "to remind or warn them about what happens on screen, or to coach them or chat along. While it is on, a wish about what it should do is a new focus.",
         CodexPresentation.WatchingInstructions, Watching);
     private static readonly Group Control = new("pc",

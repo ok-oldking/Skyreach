@@ -294,6 +294,7 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelChoiceChat, ISt
     public event Action<string>? Notice;
     public event Action? UtteranceIgnored;
     public Func<string>? ProactiveState { get; set; }
+    public Func<string, string?>? WatchProblem { get; set; }
     public event Action<string, string>? ProactiveRequested;
     public IWindowObserver CreateObserver(string folder) => new ClaudeObserver();
     public IPrivateModel CreatePrivateModel(string folder) => new ClaudeObserver();
@@ -323,6 +324,7 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelChoiceChat, ISt
         _attached = host;
         if (host == null) return;
         host.ProactiveState = () => ProactiveState?.Invoke();
+        host.WatchProblem = window => WatchProblem?.Invoke(window);
         host.Desktop = Desktop;
         if (Desktop == null) host.Desktop = null; // Taken away meanwhile.
         host.Agents = Agents;

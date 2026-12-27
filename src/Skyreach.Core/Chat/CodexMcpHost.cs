@@ -97,6 +97,8 @@ public sealed class CodexMcpHost(bool presentation = false, TimeSpan? lifetime =
 
     /// <summary>What the watcher is doing, as JSON. Called on a server thread.</summary>
     internal Func<string?>? ProactiveState { get; set; }
+    /// <summary>Why a chosen window cannot be watched, or null. Called on a server thread.</summary>
+    internal Func<string, string?>? WatchProblem { get; set; }
     /// <summary>The current message came from an open microphone, so Codex may drop it.</summary>
     internal volatile bool CanIgnore;
 
@@ -111,10 +113,7 @@ public sealed class CodexMcpHost(bool presentation = false, TimeSpan? lifetime =
         if (!output) return tools;
         tools.Add(CodexPresentation.StatusTool, new("", new()));
         foreach (var (name, spec) in CodexPresentation.Tools)
-            tools.Add(name, new Tool(spec.Description, new()
-            {
-                ["text"] = new { type = "string", minLength = 1, maxLength = spec.Limit }
-            }));
+            tools.Add(name, new Tool(spec.Description, CodexPresentation.Properties(name)));
         return tools;
     }
 
@@ -323,7 +322,8 @@ public sealed class CodexMcpHost(bool presentation = false, TimeSpan? lifetime =
         }
         else if (bound &&
             _tools.TryGetValue(name, out var spec) && args.ValueKind == JsonValueKind.Object &&
-            args.EnumerateObject().Count() == spec.Args.Count && spec.Args.Keys.All(k => args.TryGetProperty(k, out _)))
+            args.EnumerateObject().All(a => spec.Args.ContainsKey(a.Name)) &&
+            spec.Args.Keys.All(k => k == CodexPresentation.WindowArgument || args.TryGetProperty(k, out _)))
         {
             try
             {
@@ -335,8 +335,11 @@ public sealed class CodexMcpHost(bool presentation = false, TimeSpan? lifetime =
                     // consumer handles it only after the thread and turn both match.
                     if (name == CodexPresentation.IgnoreTool && !CanIgnore)
                         answer = new("This message was meant for you. Answer it.", true);
-                    else if (CodexPresentation.Text(name, args) != null)
-                        answer = new(CodexPresentation.Accepted);
+                    else if (CodexPresentation.Text(name, args) is { } text)
+                        // The agent has to learn of a wrong window now. The consumer has no way to tell it.
+                        answer = name == CodexPresentation.StartTool && WatchRequest.Parse(text).Window is { Length: > 0 } window
+                            && WatchProblem?.Invoke(window) is { } problem
+                            ? new("Nothing was changed. " + problem, true) : new(CodexPresentation.Accepted);
                 }
             }
             catch (Exception) when (!token.IsCancellationRequested) { answer = new("Skyreach could not complete this request.", true); }

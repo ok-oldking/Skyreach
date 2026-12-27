@@ -11,7 +11,7 @@ using static Skyreach.Core.Localization.Localizer;
 namespace Skyreach.App.ViewModels;
 
 /// <summary>
-/// Watches the window the user is in and offers short hints between messages. The user asks for it in chat, by voice or by
+/// Watches the window the user is in, or one the agent chose for them, and offers short hints between messages. The user asks for it in chat, by voice or by
 /// typing, and changes or stops it in the same way. Turn off on the overlay always stops it.
 /// </summary>
 public sealed partial class OverlayViewModel
@@ -39,6 +39,9 @@ public sealed partial class OverlayViewModel
     private bool _speakingAlert;
     private bool _manualInterrupt;
     private CaptureSource? _watchSource;
+    /// <summary>How well the watched window can be seen now.</summary>
+    private enum WatchView { Live, Covered, Missing, Away }
+    private WatchView _watchView;
     private ObservationRun? _run;
     private CancellationTokenSource? _watch;
     private CancellationTokenSource? _check;
@@ -46,7 +49,15 @@ public sealed partial class OverlayViewModel
 
     private void UpdateProactiveState() => _proactiveState = JsonSerializer.Serialize(new
     {
-        on = Watching, window = _watchSource?.Title ?? "", focus = _focus,
+        on = Watching, window = _watchSource?.Title ?? "", window_id = _watchSource?.Handle.ToString() ?? "",
+        note = !Watching ? "" : _watchView switch
+        {
+            WatchView.Covered => "The window is completely covered, and its app stops drawing then. The picture can be out of date until a part of it is visible.",
+            WatchView.Missing => "The window is minimized, hidden or closed. Nothing is checked until it is back.",
+            WatchView.Away => "Nothing is checked until the user is back at the PC.",
+            _ => ""
+        },
+        focus = _focus,
         recent_hints = _hints.Select(h => new { text = h.Text, time = h.Time.ToString("HH:mm"), dismissed = h.Dismissed })
     });
 
@@ -54,7 +65,7 @@ public sealed partial class OverlayViewModel
     {
         switch (tool)
         {
-            case "start_proactive": StartProactive(text); break;
+            case "start_proactive": StartProactive(WatchRequest.Parse(text)); break;
             case "stop_proactive": TurnOffWatching(); break;
         }
     }
@@ -87,6 +98,20 @@ public sealed partial class OverlayViewModel
     {
         Log.Warning("Found no window to watch.");
         AnnounceProactive(T("Switch to the window you want help with, then ask {0} again.", _host.ChatName), error: true);
+    }
+
+    private void ShowWatchView(CaptureSource source, WatchView view)
+    {
+        if (_watchView == view) return;
+        _watchView = view;
+        WatchStatus = view switch
+        {
+            WatchView.Covered => T("Watching · {0} · completely covered, may be out of date", source.Title),
+            WatchView.Missing => T("Watching · {0} · waiting for the window", source.Title),
+            WatchView.Away => T("Watching · waiting for you to come back"),
+            _ => T("Watching · {0}", source.Title)
+        };
+        UpdateProactiveState();
     }
 
     private void PauseObservation()
@@ -148,9 +173,22 @@ public sealed partial class OverlayViewModel
         return null;
     }
 
-    internal void StartProactive(string focus)
+    internal void StartProactive(string focus) => StartProactive(new WatchRequest(focus));
+
+    internal void StartProactive(WatchRequest request)
     {
         if (_host.Chat is not IProactiveChat chat) return;
+        var capture = _host.Platform.Capture as IWindowCapture;
+        var focus = request.Focus;
+        CaptureSource? chosen = null;
+        if (request.Window.Length > 0 && (chosen = capture?.FindWindow(request.Window).Source) == null)
+        {
+            // The agent was told when it asked, so the window went away since. Never watch another one instead.
+            Log.Warning("The chosen window to watch is not available.");
+            AnnounceProactive(T("The window to watch is not available. Ask {0} again.", _host.ChatName), error: true);
+            return;
+        }
+        if (Watching && chosen != null && chosen.Handle != _watchSource?.Handle) StopWatching();
         if (Watching)
         {
             _focus = focus;
@@ -160,8 +198,7 @@ public sealed partial class OverlayViewModel
             UpdateProactiveState();
             return;
         }
-        var capture = _host.Platform.Capture as IWindowCapture;
-        var source = CurrentWindow();
+        var source = chosen ?? CurrentWindow();
         if (source == null || capture?.Available(source) != true)
         {
             NoWindow();
@@ -171,6 +208,7 @@ public sealed partial class OverlayViewModel
         ClearAlert();
         _focus = focus;
         _watchSource = source;
+        _watchView = WatchView.Live;
         _run = new ObservationRun(CheckBudget);
         _lastHint = DateTime.UtcNow;
         Watching = true;
@@ -180,7 +218,7 @@ public sealed partial class OverlayViewModel
         UpdateProactiveState();
         AnnounceProactive(T("Watching is on. Click Turn off or ask {0} to stop.", _host.ChatName));
         // The window title can be private. The program name is enough here.
-        Log.Info($"Watching on program={source.Key} focus={focus.Length > 0} budget={CheckBudget}");
+        Log.Info($"Watching on program={source.Key} chosen={chosen != null} focus={focus.Length > 0} budget={CheckBudget}");
         if (_host.DeveloperMode) Log.Info($"Proactive focus: {focus}");
         _ = WatchLoopAsync(chat.CreateObserver(_host.Workspace.Folder), source, capture, _run, _watch);
     }
@@ -254,15 +292,16 @@ public sealed partial class OverlayViewModel
                 {
                     missing ??= DateTime.UtcNow;
                     if (DateTime.UtcNow - missing > MissingWindowLimit) throw new InvalidOperationException("Window unavailable");
+                    ShowWatchView(source, WatchView.Missing);
                     continue;
                 }
                 missing = null;
                 if (away != IdleTime() >= AwayAfter)
                 {
                     away = !away;
-                    WatchStatus = away ? T("Watching · waiting for you to come back") : T("Watching · {0}", source.Title);
                     Log.Info(away ? "Proactive checks paused: no input" : "Proactive checks resumed");
                 }
+                ShowWatchView(source, away ? WatchView.Away : capture.MayBeOutdated(source) ? WatchView.Covered : WatchView.Live);
                 if (away) continue;
                 if (IsBusy || UserIsTalking || ComposerText.Length > 0) continue;
                 using var check = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -297,7 +336,7 @@ public sealed partial class OverlayViewModel
                         throw;
                     }
                     check.Token.ThrowIfCancellationRequested();
-                    WatchStatus = T("Watching · {0} · checked {1}", source.Title, DateTime.Now.ToString("HH:mm:ss"));
+                    if (_watchView == WatchView.Live) WatchStatus = T("Watching · {0} · checked {1}", source.Title, DateTime.Now.ToString("HH:mm:ss"));
                     if (message == null || IsBusy || UserIsTalking || ComposerText.Length > 0)
                     {
                         Report(message == null ? "nothing to say" : "hint dropped: the user is busy");
@@ -323,6 +362,8 @@ public sealed partial class OverlayViewModel
                     // A user turn preempts the observer and its private app-server process.
                     await Task.Run(async () => await observer.DisposeAsync());
                 }
+                // It was minimized or closed while its picture was taken. The next round waits for it.
+                catch (InvalidOperationException) when (!capture.Available(source)) { }
                 finally { if (_check == check) _check = null; }
             }
         }

@@ -95,6 +95,17 @@ public class PresentationTests
             Assert.False(result.Bool("isError"));
             Assert.Equal(CodexPresentation.Accepted, Assert.Single(result.Items("content")).Str("text"));
         }
+        // The agent learns at once that it chose a window that is not there.
+        host.WatchProblem = window => window == "42" ? null : "No open window matches.";
+        Assert.False((await Call("start_proactive", new { text = "The chat" })).Bool("isError"));
+        Assert.False((await Call("start_proactive", new { text = "The chat", window = "42" })).Bool("isError"));
+        Assert.False((await Call("start_proactive", new { text = "The chat", window = 42 })).Bool("isError"));
+        Assert.False((await Call("start_proactive", new { text = "The chat", window = (string?)null })).Bool("isError"));
+        var refused = await Call("start_proactive", new { text = "The chat", window = "43" });
+        Assert.True(refused.Bool("isError"));
+        Assert.Contains("No open window matches.", Assert.Single(refused.Items("content")).Str("text"));
+        Assert.True((await Call("start_proactive", new { window = "42" })).Bool("isError"));
+        Assert.True((await Call("stop_proactive", new { text = "Done", window = "42" })).Bool("isError"));
         host.Bind(null);
         Assert.True((await Call("display_message", new { text = "Late" })).Bool("isError"));
     }

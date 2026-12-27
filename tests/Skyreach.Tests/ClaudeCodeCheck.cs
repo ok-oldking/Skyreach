@@ -21,11 +21,12 @@ public sealed class ClaudeCodeCheck(ITestOutputHelper output) : IDisposable
     private sealed class Control : IDesktopControl
     {
         public int Calls;
+        public string Windows = "One window: id 7, title \"Quarterly walrus census\", notepad.exe";
         public Task<ToolResult> CallAsync(string tool, JsonElement args, Action<string> acting, CancellationToken token)
         {
             Interlocked.Increment(ref Calls);
             acting("Synthetic window");
-            return Task.FromResult(new ToolResult("One window: id 7, title \"Quarterly walrus census\", notepad.exe"));
+            return Task.FromResult(new ToolResult(Windows));
         }
     }
 
@@ -103,6 +104,21 @@ public sealed class ClaudeCodeCheck(ITestOutputHelper output) : IDisposable
             var question = (await _opened.Reader.ReadAsync(_timeout.Token)).History![0];
             Assert.Equal((request.Text, 4), (question.Text, question.Attachments.Count));
         }
+    }
+
+    [SkippableFact]
+    public async Task ChoosesTheWindowToWatchFromTheOpenOnes()
+    {
+        Skip.IfNot(Enabled);
+        var (backend, chat) = await OpenAsync(new Control { Windows = "5310 \"Sample game\" game.exe (in front)\n4207 \"Sample support chat\" msedge.exe\n6120 \"Notes\" notepad.exe" });
+        await using var _ = backend;
+        var watched = new ConcurrentQueue<WatchRequest>();
+        backend.WatchProblem = window => window == "4207" ? null : "Several windows match. Use an id.";
+        backend.ProactiveState = () => watched.LastOrDefault() is { } last ? JsonSerializer.Serialize(new { on = true, window = "Sample support chat", window_id = last.Window, note = "", focus = last.Focus }) : "{\"on\":false}";
+        backend.ProactiveRequested += (tool, text) => { output.WriteLine($"{tool}: {text}"); if (tool == "start_proactive") watched.Enqueue(WatchRequest.Parse(text)); };
+        backend.RequestSend(new(chat.Id, "Monitor the sample support chat in the separate Edge window and tell me when they answer. I go on playing.", []));
+        await _replies.Reader.ReadAsync(_timeout.Token);
+        Assert.Equal("4207", watched.Last().Window);
     }
 
     [SkippableFact]

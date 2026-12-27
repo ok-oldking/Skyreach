@@ -53,7 +53,7 @@ public class DesktopControlCheck
         [void]$w.ShowDialog()
         """;
 
-    private sealed class TestApp : IDisposable
+    internal sealed class TestApp : IDisposable
     {
         private readonly Process _process;
         private readonly string _script = Path.Combine(Path.GetTempPath(), $"skyreach-{Guid.NewGuid():N}.ps1");
