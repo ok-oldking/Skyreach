@@ -1,0 +1,218 @@
+# Developing Skyreach
+
+[Overview](../README.md) · [User guide](user-guide.md)
+
+## Building
+
+Requires the .NET 10 SDK.
+
+```powershell
+dotnet build Skyreach.slnx
+dotnet test Skyreach.slnx --no-build
+./tools/run-dev.ps1
+```
+
+### Testing a live chat
+
+To test Skyreach's own chat with the real Claude Code, run this. It uses your Claude Code account and synthetic text, and removes its chats afterwards:
+
+```powershell
+dotnet test tests/Skyreach.Tests --filter FullyQualifiedName~ClaudeCodeCheck --environment SKYREACH_CLAUDE=1
+```
+
+The same for Antigravity. It also sends spoken questions, made with a Windows voice. One run uses a noticeable part of a five-hour quota:
+
+```powershell
+dotnet test tests/Skyreach.Tests --filter FullyQualifiedName~AntigravityCheck --environment SKYREACH_AGY=1
+dotnet test tests/Skyreach.App.Tests --filter FullyQualifiedName~TheOverlayTalksWithTheRealAntigravity --environment SKYREACH_AGY=1
+```
+
+To test the four text-reply outputs with synthetic text in an ephemeral Codex thread, use
+the following command. This uses the signed-in account and checks two successive
+spoken phrases before the turn ends without playing audio.
+
+```powershell
+dotnet test tests/Skyreach.App.Tests --filter FullyQualifiedName~PresentationCheck --environment SKYREACH_TEST_PRESENTATION=1
+```
+
+With Codex installed and signed in, the following opt-in test creates a chat in
+the managed workspace, sends a random test label and checks the reply. It uses your
+Codex account and leaves a test conversation in the project.
+
+```powershell
+dotnet test tests/Skyreach.Tests --filter FullyQualifiedName~CodexAppServerCheck.StartsARealCodexChat --environment SKYREACH_CODEX_LOCAL_PROJECT=1
+```
+
+To check tasks in other chats, run this. It creates small projects and chats, in Codex and Claude Code, and removes
+them afterwards:
+
+```powershell
+dotnet test tests/Skyreach.App.Tests --environment SKYREACH_TEST_AGENTS=1 --filter "FullyQualifiedName~AgentTasksCheck"
+```
+
+To check which agent a short spoken message such as "let him test it" reaches, run this. The other agents are simulated.
+`SKYREACH_FOLLOWUP_AUDIO=1` speaks the messages with the Kokoro voice:
+
+```powershell
+dotnet test tests/Skyreach.App.Tests --environment SKYREACH_TEST_FOLLOWUP=1 --filter "FullyQualifiedName~FollowUpCheck"
+```
+
+This needs all three command line versions. The Antigravity chats stay in the list of `agy`. `TasksRunWithoutApprovals` also checks that a
+task has no administrator rights. Run it in an elevated terminal, because only then is there something to take away.
+
+### Working on the UI
+
+| Option | Effect |
+| --- | --- |
+| `--dev` | Save the screenshot and answer of each check of a watched window beside the logs |
+| `--demo` | Fill the overlay with a sample conversation; no agent connection or shortcuts |
+| `--snapshot <folder>` | Render the overlay and every settings page (English and Chinese) to PNG, off-screen, then exit (`--keep` stays open) |
+| `--config-dir <folder>` | Use a separate settings folder |
+| `--minimized` | Start in the tray (used by Start with Windows) |
+
+```powershell
+dotnet run --project src/Skyreach.App -- --snapshot shots --config-dir demo-config
+```
+
+## Releasing
+
+`tools/build-release.ps1` builds everything a release carries into `dist\`. It needs Inno Setup 6
+unless you pass `-SkipSetup`.
+
+```powershell
+./tools/build-release.ps1 -Version 0.1.1
+```
+
+| File | What it is |
+| --- | --- |
+| `Skyreach-v<ver>-setup.exe` | The installer, for a new install or an upgrade |
+| `Skyreach-v<ver>-full.zip` | The whole app: a portable copy, and what an update reads from |
+| `Skyreach-v<ver>-files.json` | Every file of this version with its hash |
+| `SHA256SUMS.txt` | Hashes of the files above |
+
+A release publish trims `Microsoft.Windows.SDK.NET.dll` to the Windows APIs that Skyreach uses, from 55 MB to under 1 MB
+(`src/Skyreach.App/TrimWindowsApis.targets`). Nothing else is trimmed. When you use more Windows APIs, try them in a build of `build-release.ps1`,
+because a debug build and the daily copy have the whole file. `-p:TrimWindowsApis=false` turns this off.
+
+There is no separate update package, and a release is built without looking at the one before it.
+
+Add a `## vX.Y.Z` section to `CHANGELOG.md` and push the matching tag: `.github/workflows/build.yml`
+builds the packages, writes the release notes from that section, and publishes the release. Any other
+push only builds and tests.
+
+### Updating in place
+
+Skyreach updates itself from **Settings → About → Updates**, and it does not download the package to do
+it. A zip keeps an index of its contents at the end and compresses every file on its own, so the
+updater reads the index with one HTTP range request, compares the file list inside the package with
+the installed files by hash, and fetches only the files that differ — neighbours in one request, six
+at a time. Whatever version is installed, the newest release alone is enough: an update costs what
+actually changed, not what a chain of releases changed. Updating Skyreach 0.1.0 to 0.1.1 above fetches
+about **1.2 MB of a 140 MB package**.
+
+It downloads the whole package instead when the server ignores range requests, when so much changed
+that fetching it piece by piece saves nothing, or when anything about the package does not add up.
+Every fetched file is checked against its hash from the package's own file list.
+
+Files are swapped while the app runs — each one is moved aside to `*.old` and deleted on the next
+start — and a failure anywhere undoes the whole update. Settings, logs and the managed workspace live in
+`%APPDATA%\Skyreach` and are never touched.
+
+With a Mirror酱 CDK entered in the same place, updates come from [Mirror酱](https://mirrorchyan.com)
+instead, which is reachable from China; GitHub takes over whenever the mirror cannot be reached. When
+the mirror offers an incremental package of its own, that is downloaded as it comes; until it has
+built one, its copy of the full package is range-read just like GitHub's.
+
+Publishing a stable release uploads its installer and full package to the mirror and syncs the release
+notes, from `.github/workflows/mirrorchyan_release.yml` and `mirrorchyan_release_note.yml`. Both need
+the `MirrorChyanUploadToken` Actions secret; without it they fail and the GitHub release is unaffected.
+
+Tests skip live release checks by default, even with a saved CDK. Each Mirror酱 query with a CDK
+counts against its daily download quota. To run a live check, opt in for that command only.
+
+- Mirror酱 uses `dotnet test --filter MirrorCdkCheck --environment SKYREACH_LIVE_MIRROR=1`. Supply a
+  CDK in `SKYREACH_MIRROR_CDK` or `mirror-cdk.local.txt` in the repository root (gitignored, one key per line).
+- GitHub uses `dotnet test --filter LiveReleaseCheck --environment SKYREACH_LIVE=1`.
+
+The end-to-end upgrade tests also require `SKYREACH_LIVE_FROM` set to an older release tag. Both
+download that release from GitHub, so the mirror upgrade requires both opt-ins.
+
+## Architecture
+
+```
+src/
+  Skyreach.Core               net10.0, no OS-specific code
+    Chat/                   Agent interfaces, Codex app server, Claude Code and Antigravity command lines and MCP tools
+    Updates/                In-app update: GitHub and Mirror酱 sources, range reads, applying
+    Phone/                  Pairing, ways to reach this PC (network, Bluetooth, service), WebRTC connection and protocol of the app for phones
+    Voice/                  Ogg Opus encoding, sherpa-onnx recognition and synthesis, audio.cpp server, voice servers, times of words, streaming LocalVoice
+    Configuration/          AppSettings (same snake_case keys as the Python config.json)
+    Localization/           English source strings, Simplified Chinese catalog
+    Pets/                   Codex-format pets (pet.json + 1536-px sprite sheet)
+    Platform/               Interfaces each OS implements
+  Skyreach.Platform.Windows   Win32 implementations
+  Skyreach.App                Avalonia UI: overlay, settings, tray, controls
+tests/Skyreach.Tests          xunit tests for Core
+assets/pets                 DeepSeek Whale and its artwork notice, copied next to the executable
+```
+
+**Agent backends.** The overlay uses `ILocalChatBackend` for chat, history, instructions and
+voice events. Model selection is optional through `IModelPicker`. `ChatProviders`
+lists the agents: Codex, Claude Code and Antigravity. See [docs/chat-providers.md](chat-providers.md).
+
+**Threads.** `CodexAppServerBackend` sends JSON-RPC requests to `codex app-server`
+over stdio on one worker loop. View models post its events to the UI thread. Hotkeys
+are polled on their own thread.
+
+**Platform layer.** Everything OS-specific sits behind interfaces in
+`Skyreach.Core/Platform`, bundled as `PlatformServices`:
+
+| Interface | Windows implementation |
+| --- | --- |
+| `IHotkeyService` | `GetAsyncKeyState` polling every 25 ms (no keyboard hook, so games keep every key); 300 ms hold delay; a modifier on its own toggles free mic on a lone tap |
+| `IScreenCapture` | GDI `BitBlt` / `PrintWindow` with the cursor drawn in, scaled to 1920 px, or 2560 px for automatic screenshots, via SkiaSharp; Skyreach's own windows are left out with `SetWindowDisplayAffinity` |
+| `IAudioOutput` | WASAPI through NAudio |
+| `ISystemVoice` | Windows.Media.SpeechSynthesis |
+| `IMicrophone` | 16 kHz mono capture for direct audio or local transcription |
+| `IDesktopIntegration` | Focus restore, elevation check, Run key, Downloads folder |
+
+### Adding macOS or Linux
+
+1. Add `src/Skyreach.Platform.MacOS` (or `.Linux`) implementing the platform interfaces. Likely choices:
+   - Hotkeys: `CGEventSourceKeyState` on macOS, or evdev / X11 on Linux.
+   - Screen capture: ScreenCaptureKit on macOS, or PipeWire / X11 on Linux.
+   - Audio output: CoreAudio, or PulseAudio through a cross-platform library.
+2. Pick the implementation in `Program.cs` where `App.PlatformFactory` is set.
+3. Change `Skyreach.App`'s target framework from `net10.0-windows…` to a multi-target with
+   per-OS project references.
+
+`AppPaths` already uses each OS's conventional config folder. `PlatformBoundaryTests` keeps new Windows APIs out of Core and the UI.
+
+These parts of Core still work only on Windows, or do less elsewhere:
+
+- `CodexCli` looks for `codex.exe` and `codex.cmd`, and for the Codex Desktop package.
+- `UserSecret` (DPAPI) stores no API key elsewhere, and `CodexAccounts` cannot read a saved key.
+- `SystemSqlite` loads the SQLite of Windows, which the Antigravity chats need.
+- `ProcessTree` has no job objects elsewhere, so programs that an agent left in the background can go on.
+- `AudioCppCatalog` lists only Windows packages.
+- `AppUpdateService` expects a program named `Skyreach.exe`.
+
+## Not ported yet
+
+- HDR tone mapping of screenshots (the Python app used Desktop Duplication on HDR monitors).
+  GDI capture clips HDR highlights.
+- Pet downloads from the web; add pets by copying them into the pets folder instead. `spritesheetPath` in `pet.json` can name a WebP, PNG,
+  GIF or JPEG sheet. Of an animated file, only the first picture is used, because the frames come from their places on the sheet.
+
+## License
+
+Skyreach's code is licensed under the [GNU Affero General Public License v3.0](../LICENSE) (AGPL-3.0).
+
+### Bundled pet artwork
+
+DeepSeek Whale is the sole bundled pet and the fallback for a missing selection.
+Its artwork, character and branding are separate from the code license. See the
+[artwork notice](../assets/pets/deepseek-whale/NOTICE.md), included as
+`pets/deepseek-whale/NOTICE.md` beside the pet in builds. **Redistribution
+permission remains unverified.** Resolve the rights listed there or omit or
+replace the artwork before distributing source or binaries.

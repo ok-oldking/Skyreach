@@ -180,7 +180,7 @@ Desktop reader, so leave its volume unchanged until speech is confirmed.
   when the overlay collapses. Show why an utterance was ignored.
 - Manual dictation takes priority. Release Free Mic capture before starting
   push-to-talk or click-to-draft. Resume after the manual turn or draft ends.
-- Add English and Chinese labels and update the [voice input guide](../README.md#voice-input)
+- Add English and Chinese labels and update the [voice input guide](user-guide.md#voice-input)
   and changelog. Explain that each accepted utterance uses a Codex turn and
   sends a screenshot, that nearby speech can still get through, how to stop
   immediately, and which mode sends audio versus text.

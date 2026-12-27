@@ -2,7 +2,7 @@
 
 ## Implementation and verification
 
-The [user guide](../README.md#watching-a-window) covers setup. Managed turns enable the
+The [user guide](user-guide.md#watching-a-window) covers setup. Managed turns enable the
 five presentation tools and the four app control tools automatically. Observation starts
 when the user asks for it in chat. Skyreach uses its existing
 app-server connection for chat and a separate disposable process for observation.
@@ -97,7 +97,7 @@ audio.cpp has no tools of its own. `download_speech_model` gets the version for 
 ## Tasks in other chats
 
 **Outcome.** Skyreach's chat finds the user's other Codex, Claude Code and Antigravity chats and projects, sends them tasks and reports the results,
-described in the [user guide](../README.md#give-work-to-your-codex-claude-code-and-antigravity-chats). `AgentTools` describes the tools and
+described in the [user guide](user-guide.md#give-work-to-your-codex-claude-code-and-antigravity-chats). `AgentTools` describes the tools and
 `AgentTasks` carries them out.
 
 | Decision | Reason |
@@ -188,7 +188,7 @@ as `send_task`. Without `follow`, `read_chat` tracks nothing.
 
 ## Background window control experiment
 
-**Outcome.** Skyreach has its own PC control, described in the [user guide](../README.md#let-codex-control-this-pc).
+**Outcome.** Skyreach has its own PC control, described in the [user guide](user-guide.md#let-codex-control-this-pc).
 The user chose one switch with full permission over every window instead of the reviewed edits of one
 window that this experiment first proposed. The trials below led to these decisions:
 
