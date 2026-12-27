@@ -6,11 +6,12 @@ using static Skyreach.Core.Localization.Localizer;
 namespace Skyreach.App.ViewModels;
 
 /// <summary>One agent with its model. One of them runs the main chat.</summary>
-public sealed partial class AgentCard(ChatProvider provider, AgentModelPicker picker) : ObservableObject
+public sealed partial class AgentCard(ChatProvider provider, AgentModelPicker picker, AgentModelPicker side) : ObservableObject
 {
     public ChatProvider Provider => provider;
     public string Name => provider.Name;
     public AgentModelPicker Picker => picker;
+    public AgentModelPicker SideModel => side;
     [ObservableProperty] private bool _isMain;
     public string UseLabel => T("Use {0} for the main chat", Name);
     public string Hint => provider == ChatProviders.Antigravity ? T("Only its Gemini models hear recordings.") : "";
@@ -20,6 +21,7 @@ public sealed partial class AgentCard(ChatProvider provider, AgentModelPicker pi
         OnPropertyChanged(nameof(UseLabel));
         OnPropertyChanged(nameof(Hint));
         picker.Show();
+        side.Show();
     }
 }
 
@@ -27,9 +29,7 @@ public sealed partial class AgentCard(ChatProvider provider, AgentModelPicker pi
 public sealed partial class SettingsViewModel
 {
     public IReadOnlyList<AgentCard> Agents { get; }
-    /// <summary>Side chats look something up for the main chat. Codex runs them.</summary>
-    public AgentModelPicker SideModel { get; }
-    private IEnumerable<AgentModelPicker> Pickers => Agents.Select(a => a.Picker).Append(SideModel);
+    private IEnumerable<AgentModelPicker> Pickers => Agents.SelectMany(a => new[] { a.Picker, a.SideModel });
 
     /// <summary>Why the last choice was not taken.</summary>
     [ObservableProperty] private string _chatAgentStatus = "";

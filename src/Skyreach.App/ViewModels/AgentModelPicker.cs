@@ -36,7 +36,7 @@ public sealed partial class AgentModelPicker(string app, string name, AgentTasks
         {
             agents.ModelsRead += OnModelsRead;
             Show();
-            _ = RefreshAsync();
+            _ = LoadAsync(refresh: !side);
         }
         else agents.ModelsRead -= OnModelsRead;
     }
@@ -101,28 +101,33 @@ public sealed partial class AgentModelPicker(string app, string name, AgentTasks
         OnPropertyChanged(nameof(EffortLabel));
         try
         {
-            var models = new List<Choice> { new("", T("Default")) };
+            var models = new List<Choice>();
+            if (!side) models.Add(new("", T("Default")));
             models.AddRange(AgentModels.TierNames.Select(t => new Choice(AgentModels.OfTier(t), Label(t))));
             models.AddRange((_list?.Models ?? []).Select(m => new Choice(m.Id, m.Name)));
             if (models.All(m => m.Value != choice.Model)) models.Add(new(choice.Model, _list == null ? choice.Model : T("{0} (not available)", choice.Model)));
             Models = models;
             Model = models.First(m => m.Value == choice.Model);
 
+            var selected = _list?.Find(choice.Model);
             var fitting = _list?.Efforts(choice.Model);
+            var fallback = side && selected != null ? AgentModels.SideEffort(selected, choice.Effort) : choice.Effort;
             var efforts = new List<Choice>();
             // Where each level is a model of its own, there may be no default level.
-            if (_list?.Find(choice.Model)?.NeedsEffort != true || choice.Effort.Length == 0) efforts.Add(new("", T("Default")));
+            if (!side && (selected?.NeedsEffort != true || choice.Effort.Length == 0)) efforts.Add(new("", T("Default")));
             efforts.AddRange((fitting ?? []).Select(e => new Choice(e, Level(e))));
-            if (efforts.All(e => e.Value != choice.Effort)) efforts.Add(new(choice.Effort, _list == null ? Level(choice.Effort) : T("{0} (not available)", Level(choice.Effort))));
+            if (efforts.All(e => e.Value != fallback)) efforts.Add(new(fallback, fallback.Length == 0 ? T("No thinking level")
+                : _list == null ? Level(fallback) : T("{0} (not available)", Level(fallback))));
             Efforts = efforts;
-            Effort = efforts.First(e => e.Value == choice.Effort);
+            Effort = efforts.First(e => e.Value == fallback);
 
             var missing = _list != null && choice.Model.Length > 0 && _list.Find(choice.Model) == null;
             var unfit = _list != null && !missing && (choice.Effort.Length > 0 && !fitting!.Contains(choice.Effort) || choice.Effort.Length == 0 && _list.Find(choice.Model)?.NeedsEffort == true);
             Failed = _unread || missing || unfit;
             Status = Busy && _list == null ? T("Loading models…")
                 : draft && (missing || unfit) ? T("{0} (not available)", missing ? choice.Model : Effort.Label)
-                : (missing || unfit) && side ? T("{0} does not offer this choice now. Side chats use what {0} is set to until it does.", name)
+                : unfit && side ? T("{0} does not support {1}. Side chats use {2} instead.", selected!.Name, Level(choice.Effort), Effort.Label)
+                : missing && side ? T("{0} does not offer this choice now. Side chats use what {0} is set to until it does.", name)
                 : missing ? T("{0} does not offer this choice now. It gets no messages or tasks until you pick another one.", name)
                 : unfit ? T("This model does not have the chosen thinking level. The agent gets no messages or tasks until you pick another one.")
                 : _unread ? T("Could not read the models of {0}. Check that it is installed and signed in, then refresh.", name)
@@ -138,7 +143,13 @@ public sealed partial class AgentModelPicker(string app, string name, AgentTasks
         _dropped = "";
         if (_list?.Efforts(value.Value) is { } fitting)
         {
-            if (effort.Length > 0 && !fitting.Contains(effort)) (_dropped, effort) = (effort, "");
+            if (side && _list.Find(value.Value) is { } model)
+            {
+                var next = AgentModels.SideEffort(model, effort);
+                if (effort != next) _dropped = effort;
+                effort = next;
+            }
+            else if (effort.Length > 0 && !fitting.Contains(effort)) (_dropped, effort) = (effort, "");
             if (effort.Length == 0 && _list.Find(value.Value)?.NeedsEffort == true) effort = fitting.Contains("medium") ? "medium" : fitting[0];
         }
         Save(new(value.Value, effort));

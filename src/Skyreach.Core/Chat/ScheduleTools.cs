@@ -26,7 +26,7 @@ public static class ScheduleTools
             if_left_open = new { type = "string", @enum = new[] { "first_use", "midnight", "next_start" }, description = "after_start: what happens on a new day when Skyreach was not closed. first_use (default): when the user first uses the PC that day. " +
                 "midnight: right after midnight, for work that should be done by the morning. next_start: not before Skyreach is started again." },
             project = new { type = "string", description = "Each run starts a new chat in this project folder, exactly as find_chats returned it. Best for most tasks. " +
-                $"\"{AgentTools.Side}\": a side chat of your own, for research without a project. \"{TaskSchedule.Main}\": this chat itself, for a reminder or for what needs the user's screen or your other skyreach tools. " +
+                $"\"{AgentTools.Side}\": research on the main chat's agent and account at run time. Leave app out. \"{TaskSchedule.Main}\": this chat itself, for a reminder or for what needs the user's screen or your other skyreach tools. " +
                 "A run in this chat waits until nobody talks, and it cannot send tasks or change settings or schedules." },
             chat = new { type = "string", description = "Instead of project: each run goes on in this chat, by its id from find_chats. Only when the runs build on each other." },
             app = new { type = "string", description = "With a project folder: codex (or codex@<account> for another configured Codex account), claude (Claude Code) or antigravity. Omit unless the user explicitly chooses an agent. New schedules follow the automatic assignment setting. Use auto to restore automatic selection on each run." },

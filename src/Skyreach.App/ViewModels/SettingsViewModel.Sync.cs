@@ -1,4 +1,5 @@
 using Avalonia.Threading;
+using Skyreach.Core.Chat;
 
 namespace Skyreach.App.ViewModels;
 
@@ -10,11 +11,11 @@ public sealed partial class SettingsViewModel
 {
     private bool _detached;
     private string _shownReader = "", _shownInput = "";
-    private (string?, string, string?, string, string?, string, string, string) _shownModels;
+    private (ModelChoice? Main, ModelChoice Side)[] _shownModels = [];
     private (string Model, string Speaker, string Gpu, string Audio, string Text, long Seed) _shownAudioCpp;
 
-    private (string?, string, string?, string, string?, string, string, string) SavedModels =>
-        (S.CodexModel, S.CodexEffort, S.ClaudeModel, S.ClaudeEffort, S.AntigravityModel, S.AntigravityEffort, S.SideChatModel, S.SideChatEffort);
+    private (ModelChoice? Main, ModelChoice Side)[] SavedModels =>
+        Agents.Select(a => (a.Provider.SavedModel!(S), S.SideChatChoice(a.Provider.App))).ToArray();
     private (string, string, string, string, string, long) SavedAudioCpp =>
         (S.AudiocppModel, S.AudiocppSpeakerOf(S.AudiocppModel), S.AudiocppGpu, S.VoiceSamplePath, S.VoiceSampleText, S.AudiocppSeed);
 
@@ -59,7 +60,7 @@ public sealed partial class SettingsViewModel
             PreferQuota = S.PreferQuota;
             TaskConfirmation = Same(TaskConfirmation, S.TaskConfirmation, TaskConfirmations);
             TaskCountdownSeconds = S.TaskCountdownSeconds;
-            if (_shownModels != SavedModels)
+            if (!_shownModels.SequenceEqual(SavedModels))
             {
                 _shownModels = SavedModels;
                 foreach (var picker in Pickers) picker.Show();

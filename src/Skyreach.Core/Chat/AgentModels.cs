@@ -35,6 +35,11 @@ public sealed partial record AgentModels(IReadOnlyList<AgentModel> Models, IRead
     /// <summary>The levels that fit a saved model, or null when the catalog does not have it.</summary>
     public IReadOnlyList<string>? Efforts(string model) => model.Length == 0 ? AnyEfforts : Find(model)?.Efforts;
 
+    public static string SideEffort(AgentModel model, string preferred) =>
+        model.Efforts.Contains(preferred) ? preferred :
+        model.Efforts.Contains("medium") ? "medium" :
+        model.Efforts.Contains(model.DefaultEffort) ? model.DefaultEffort : model.Efforts.FirstOrDefault() ?? "";
+
     private static readonly string[] Order = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
     private static List<string> Common(IEnumerable<IReadOnlyList<string>> all) =>
         all.Where(e => e.Count > 0).Aggregate((List<string>?)null, (kept, next) => kept == null ? [.. next] : kept.Where(next.Contains).ToList()) ?? [];
@@ -135,11 +140,8 @@ public sealed partial record AgentModels(IReadOnlyList<AgentModel> Models, IRead
 
     // Antigravity
 
-    /// <summary>
-    /// Antigravity names no tiers either. Its documentation puts Neon first, describes Carbon as the other large model, and Helium as the
-    /// fast one for focused work. The first level that it lists of these is the usual one.
-    /// </summary>
-    private static readonly (string Tier, string Line)[] AntigravityLines = [(Flagship, "neon"), (Balanced, "carbon"), (Economy, "helium")];
+    // Skyreach tiers. The first variant listed for each family is its usual level.
+    private static readonly (string Tier, string Line)[] AntigravityLines = [(Flagship, "carbon"), (Balanced, "neon"), (Economy, "helium")];
     [GeneratedRegex(@"^gemini-(?:(\d+(?:\.\d+)*)-)?([a-z]+)$")] private static partial Regex GeminiId();
     [GeneratedRegex(@"^(.+) \((Low|Medium|High|XHigh|Max)\)$")] private static partial Regex LevelInName();
 

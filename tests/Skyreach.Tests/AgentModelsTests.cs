@@ -33,14 +33,21 @@ public sealed class AgentModelsTests
             var s = old.Settings;
             Assert.All([s.CodexModel, s.ClaudeModel, s.AntigravityModel], Assert.Null);
             // Only side chats start with a fast model, also after an update.
-            Assert.Equal(AgentTasks.DefaultSideModel, new ModelChoice(s.SideChatModel, s.SideChatEffort));
-            old.Update(c => (c.SideChatModel, c.SideChatEffort) = ("", "low"));
+            Assert.Equal(AgentTasks.DefaultSideModel, s.SideChatChoice("claude"));
+            old.Update(c => c.SideChatModels["codex@extra"] = new("tier:balanced", "low"));
             old.Update(c => (c.CodexModel, c.CodexEffort, c.ClaudeModel, c.AntigravityModel, c.AntigravityEffort) = ("tier:economy", "low", "claude-opus-5-5", "gemini-4-neon", "xhigh"));
             old.SaveNow();
             // The tier is saved, not the model it stands for today.
             Assert.Contains("\"codex_model\": \"tier:economy\"", File.ReadAllText(path));
             var again = new SettingsStore(path).Settings;
-            Assert.Equal(("", "low"), (again.SideChatModel, again.SideChatEffort));
+            Assert.Equal(new ModelChoice("tier:balanced", "low"), again.SideChatChoice("codex@extra"));
+            Assert.Equal(new ModelChoice("tier:economy", "medium"), again.SideChatChoice("codex"));
+            File.WriteAllText(path, """{"side_chat_model":"gpt-6.2-astra","side_chat_effort":""}""");
+            var migrated = new SettingsStore(path).Settings;
+            Assert.Equal(AgentTasks.DefaultSideModel, migrated.SideChatChoice("codex"));
+            Assert.Equal(AgentTasks.DefaultSideModel, migrated.SideChatChoice("antigravity"));
+            File.WriteAllText(path, """{"side_chat_model":"tier:balanced","side_chat_effort":"low"}""");
+            Assert.Equal(new ModelChoice("tier:balanced", "low"), new SettingsStore(path).Settings.SideChatChoice("codex"));
             Assert.Equal(("tier:economy", "low", "claude-opus-5-5", "", "gemini-4-neon", "xhigh"),
                 (again.CodexModel, again.CodexEffort, again.ClaudeModel, again.ClaudeEffort, again.AntigravityModel, again.AntigravityEffort));
         }

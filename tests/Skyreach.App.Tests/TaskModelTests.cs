@@ -44,12 +44,15 @@ public partial class CompanionOverlayTests
             claude.Model = claude.Models.Single(m => m.Value == "tier:economy");
             Assert.Equal(("tier:economy", "tier:economy", "tier:flagship"), (host.Settings.ClaudeModel, host.Agents.Choice("claude").Model, host.ChatModel.Model));
 
-            // Side chats have their own choice, which Codex runs.
-            var side = settings.SideModel;
+            // Each account keeps an independent side-chat choice.
+            var side = settings.Agents[0].SideModel;
             side.Show();
             Assert.Equal(("Model for side chats", "tier:economy"), (side.ModelLabel, side.Model!.Value));
             side.Model = side.Models.Single(m => m.Value == "tier:balanced");
-            Assert.Equal(("tier:balanced", "tier:flagship"), (host.Settings.SideChatModel, host.Settings.CodexModel));
+            Assert.Equal(("tier:balanced", "tier:flagship"), (host.Settings.SideChatChoice("codex").Model, host.Settings.CodexModel));
+            Assert.Equal(new ModelChoice("tier:balanced", "medium"), host.Agents.SideChoice("codex"));
+            Assert.Equal(AgentTasks.DefaultSideModel, host.Agents.SideChoice("claude"));
+            Assert.Equal("tier:economy", host.Settings.ClaudeModel);
         }
         finally { settings.Detach(); }
     });
@@ -96,6 +99,33 @@ public partial class CompanionOverlayTests
             Assert.Equal(["Default", "Balanced: GPT-6.2-Sol", "Economy: not available"], options.Select(AgentModelPicker.Title));
         }, provider: Fake(chat));
     }
+
+    [Fact]
+    public Task SideChatPickerAndToolsUseOnlyTheirOwnAgent() => Run(async (host, vm, _) =>
+    {
+        var models = ClaudeModels(Model_("claude-opus-5-6", "Opus 5.6", "low", "high"));
+        await host.Agents.DisposeAsync();
+        host.Agents = new AgentTasks(_ => throw new CodexAppServerException("No Codex here"), Skyreach.Core.AppPaths.ConfigDirectory,
+            new ClaudeTasks(new ClaudeSessions(Skyreach.Core.AppPaths.ConfigDirectory), () => "claude.exe") { ReadModels = (_, _) => Task.FromResult(models) });
+        var settings = new SettingsViewModel(host);
+        try
+        {
+            var picker = settings.Agents.Single(a => a.Provider.App == "claude").SideModel;
+            await picker.LoadAsync();
+            Assert.Equal("medium", picker.Effort!.Value);
+            picker.Model = picker.Models.Single(m => m.Value == "tier:balanced");
+            await UntilAsync(() => picker.Efforts.Count == 2);
+            Assert.Equal(["low", "high"], picker.Efforts.Select(e => e.Value));
+            picker.Effort = picker.Efforts.Last();
+            Assert.Equal(new ModelChoice("tier:balanced", "high"), host.Agents.SideChoice("claude"));
+            await Set(vm, "claude_side_chat_model", "claude-sonnet-5-6");
+            await Set(vm, "claude_side_chat_effort", "max");
+            Assert.Equal(new ModelChoice("claude-sonnet-5-6", "max"), host.Agents.SideChoice("claude"));
+            Assert.Equal(AgentTasks.DefaultSideModel, host.Agents.SideChoice("codex"));
+            Assert.Null(host.Settings.ClaudeModel);
+        }
+        finally { settings.Detach(); }
+    });
 
     [Fact]
     public Task ModelsForTasksAreShownSavedAndFollowNewVersions() => Run(async (host, _, _) =>

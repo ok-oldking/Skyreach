@@ -322,17 +322,42 @@ public sealed class AntigravityTests : IDisposable
         var models = AgentModels.Antigravity(Listed);
         Assert.Equal(["Gemini Neon", "Gemini Carbon", "Gemini 3 Helium", "Gemini Helium", "GPT-OSS"], models.Models.Select(m => m.Name));
         Assert.Equal(["low", "high", "xhigh"], models.Models[0].Efforts);
-        Assert.Equal(["gemini-4-neon", "gemini-carbon", "gemini-4-helium"], AgentModels.TierNames.Select(t => models.Tiers[t].Id));
+        Assert.Equal(["gemini-carbon", "gemini-4-neon", "gemini-4-helium"], AgentModels.TierNames.Select(t => models.Tiers[t].Id));
         // The level listed first is the usual one.
-        Assert.Equal(["high", "medium", "high"], AgentModels.TierNames.Select(t => models.Tiers[t].DefaultEffort));
+        Assert.Equal(["medium", "high", "high"], AgentModels.TierNames.Select(t => models.Tiers[t].DefaultEffort));
         Assert.Empty(models.AnyEfforts);
         Used(ChatId, "gemini-4-neon-low");
         Assert.Equal("gemini-4-neon-low", Store.UsedModel(ChatId));
     }
 
     [Theory]
-    [InlineData("tier:flagship", "", "gemini-4-neon-high", "gemini-4-neon-high", true, false)]
-    [InlineData("tier:balanced", "high", "gemini-carbon-high", "gemini-carbon-high", false, false)]
+    [InlineData("tier:economy", "medium", "gemini-4-helium-high", true)]
+    [InlineData("tier:balanced", "low", "gemini-4-neon-low", false)]
+    [InlineData("gemini-carbon", "medium", "gemini-carbon-medium", false)]
+    public async Task SideChatRunsWithoutCodexAndReportsTheVariant(string model, string level, string variant, bool fallback)
+    {
+        await using var tasks = Tasks();
+        tasks.ChatApp = "antigravity";
+        tasks.ChooseSide(tasks.ChatApp, new(model, level));
+        AddChat(NewId, "New", "");
+        var sent = await Call(tasks, "send_task", new { project = "side", message = "Look it up" });
+        Assert.False(sent.Error, sent.Text);
+        var agent = await AgentAsync();
+        Assert.Equal(LocalProjects.AntigravityFolder, agent.Called("session/new")?.Str("cwd"));
+        Assert.Equal(variant, agent.Called("session/set_model")?.Str("modelId"));
+        tasks.ChatApp = "claude";
+        Used(NewId, variant);
+        agent.Says("m", "Here it is.");
+        agent.End();
+        var report = AgentReport.Task((await ReportAsync(tasks)).Text)!;
+        Assert.Equal(("Antigravity", "", variant), (report.App, report.Project, report.Model));
+        Assert.Contains("Here it is.", report.Result);
+        Assert.Equal(fallback, report.ModelNote.Length > 0);
+    }
+
+    [Theory]
+    [InlineData("tier:balanced", "", "gemini-4-neon-high", "gemini-4-neon-high", true, false)]
+    [InlineData("tier:flagship", "high", "gemini-carbon-high", "gemini-carbon-high", false, false)]
     [InlineData("gemini-4-neon", "xhigh", "gemini-4-neon-xhigh", "gemini-4-neon-xhigh", false, false)]
     [InlineData("gemini-4-neon", "xhigh", "gemini-4-neon-xhigh", "gemini-4-helium-high", true, true)] // It used another one after all.
     [InlineData("", "", "", "gemini-4-helium-high", true, false)]
@@ -364,6 +389,25 @@ public sealed class AntigravityTests : IDisposable
         tasks.Choose("antigravity", new(model, effort));
         Assert.Contains(told, (await Call(tasks, "send_task", new { chat = ChatId, message = "Go" })).Text);
         Assert.Equal(0, Started);
+    }
+
+    [Fact]
+    public async Task RefusedSideChatModelKeepsTheSameSessionAndSendsOnlyOnce()
+    {
+        _setup = agent => agent.Refuses["session/set_model"] = new(-32602, "Unknown model");
+        await using var tasks = Tasks();
+        tasks.ChatApp = "antigravity";
+        AddChat(NewId, "New", "");
+        var sent = await Call(tasks, "send_task", new { project = "side", message = "Go" });
+        Assert.False(sent.Error, sent.Text);
+        var agent = await AgentAsync();
+        Assert.Single(agent.Prompts);
+        Used(NewId, "gemini-4-neon-high");
+        agent.Says("m", "Done.");
+        agent.End();
+        var report = AgentReport.Task((await ReportAsync(tasks)).Text)!;
+        Assert.Equal("gemini-4-neon-high", report.Model);
+        Assert.Contains("account", report.ModelNote);
     }
 
     [Fact]

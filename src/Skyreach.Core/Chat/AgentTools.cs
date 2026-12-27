@@ -100,7 +100,7 @@ public static class AgentTools
                 pc = new { type = "boolean", description = "Only for a Codex project task that explicitly needs local desktop verification. Needs PC control and a free chat." },
                 chat = new { type = "string", description = Chat },
                 project = new { type = "string", description = "Start a new chat in this project. " + Folder +
-                    $" Or \"{Side}\" for a side chat of your own that looks something up while the user goes on talking with you." },
+                    $" Or \"{Side}\" for a lookup on this chat's agent and account. Leave app out." },
                 workload = new { type = "string", @enum = new[] { "small", "medium", "large" }, description = "Effort of a new project task, in any confirmation mode: small for quick lookups, medium for focused fixes, large for multi-step reviews, features or refactors." },
                 work = new { type = "string", @enum = new[] { WorkEdit, WorkRead }, description = "\"read\" if it changes no files, such as a question or a review: it starts at once. Otherwise \"edit\", the default: beside other work in the same Git repository, " +
                     "a new chat then gets its own worktree." },
@@ -211,7 +211,8 @@ public static class AgentTools
         project needs several web searches or other research of more than about 20 seconds,
         call send_task with project "side", say in a few words that you are looking into it, and end your turn. Put everything
         the side chat needs into the message, with the language for the answer, and ask for its sources. Send independent questions
-        as one task each. Side chats use a fast model, so also give them a quick lookup on the web or in documentation
+        as one task each. Leave app out. Each side chat uses this agent and account with its own side-chat model and thinking
+        settings. Leave model and effort out unless the user requests an override. Also delegate a quick lookup on the web or in documentation
         that stands on its own: pages that you read yourself stay in this chat and make every later message cost more. Ask for a short answer then.
         Answer yourself when you know the answer or one search with a short result settles it, and
         for anything that needs the user's screen, this chat's pictures or your other skyreach tools. When you search yourself, do one
@@ -376,7 +377,7 @@ public sealed record AgentReport(string Id, string Text)
             var project = LocalProjects.IsManaged(new ChatProject(folder, "", "")) ? "" : Path.GetFileName(Path.TrimEndingDirectorySeparator(folder));
             var title = new[] { details.Str("request"), details.Str("chat") }.FirstOrDefault(t => t.Length > 0) ?? "";
             return new(details.Str("task_id"), details.Str("state"), title.ReplaceLineEndings(" "), details.Str("app"), project, details.Str("task"),
-                details.Str("result"), details.Str("problem"), details.Bool("result_was_cut")) { Folder = folder, Model = details.Str("model"), Effort = details.Str("effort"), Attention = details.Prop("attention").ValueKind == JsonValueKind.String ? details.Str("attention") : null, Waiting = details.Bool("waits_for_outside"), IsScheduled = details.Prop("schedule").ValueKind == JsonValueKind.Object };
+                details.Str("result"), details.Str("problem"), details.Bool("result_was_cut")) { Folder = folder, Model = details.Str("model"), Effort = details.Str("effort"), ModelNote = details.Str("model_note"), Attention = details.Prop("attention").ValueKind == JsonValueKind.String ? details.Str("attention") : null, Waiting = details.Bool("waits_for_outside"), IsScheduled = details.Prop("schedule").ValueKind == JsonValueKind.Object };
         }
         catch (JsonException) { return null; }
     }
@@ -393,6 +394,7 @@ public sealed record TaskReport(string Id, string State, string Title, string Ap
     public string Folder { get; init; } = "";
     public string Model { get; init; } = "";
     public string Effort { get; init; } = "";
+    public string ModelNote { get; init; } = "";
     /// <summary>What its agent left open. "" when it did not say what, and null when it named nothing.</summary>
     public string? Attention { get; init; }
     /// <summary>What is open is only something outside that still runs. False for a report from before agents could say so.</summary>

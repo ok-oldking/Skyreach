@@ -240,16 +240,16 @@ public sealed partial class AgentTasksTests : IDisposable
         // A side chat is Skyreach's own.
         await Call(tasks, "send_task", new { project = "side", message = "Look it up" });
         for (var until = DateTime.UtcNow + Timeout; codex.Calls.Count(c => c.Method == "thread/start") < 2 && DateTime.UtcNow < until;) await Task.Delay(20);
-        Assert.Equal("", codex.Called("thread/start")!.Value.Str("model"));
+        var side = codex.Called("thread/start")!.Value;
+        Assert.Equal(("gpt-6-luna", "medium"), (side.Str("model"), side.Prop("config").Str("model_reasoning_effort")));
     }
 
     [Theory]
     [InlineData("tier:economy", "", "gpt-6-luna", "medium", false)]
     [InlineData("tier:balanced", "ultra", "gpt-6.10-sol", "ultra", false)]
-    [InlineData("", "", "", "", false)]
-    // Without the model it works with what Codex is set to. The user reads why only after a choice of their own.
-    [InlineData("tier:economy", "", "", "", false, "gone")]
-    [InlineData("tier:economy", "", "", "", false, "refused")]
+    [InlineData("tier:economy", "ultra", "gpt-6-luna", "medium", true)]
+    [InlineData("tier:economy", "", "", "", true, "gone")]
+    [InlineData("tier:economy", "", "", "", true, "refused")]
     [InlineData("tier:economy", "low", "", "", true, "gone")]
     [InlineData("gpt-6-luna", "low", "", "", true, "refused")]
     public async Task ASideChatGetsItsFastModelOrWhatCodexIsSetTo(string model, string effort, string ranOn, string level, bool told, string trouble = "")
@@ -260,7 +260,7 @@ public sealed partial class AgentTasksTests : IDisposable
         await using var tasks = Tasks(codex);
         // A choice for other Codex tasks is not one for side chats.
         tasks.Choose("codex", new("tier:flagship", "high"));
-        tasks.Choose(AgentTasks.SideChats, new(model, effort));
+        tasks.ChooseSide("codex", new(model, effort));
         Assert.False((await Call(tasks, "send_task", new { project = "side", message = "Look it up" })).Error);
         await ReportOrDeliveredAsync(codex);
         // It has no project whose changes it could commit.
@@ -272,13 +272,13 @@ public sealed partial class AgentTasksTests : IDisposable
     }
 
     [Theory]
-    [InlineData("tier:economy", "", false)]
+    [InlineData("tier:economy", "", true)]
     [InlineData("gpt-6-luna", "low", true)]
     public async Task ASideChatWhoseModelIsRefusedInTheTurnRunsOnceMoreWithoutIt(string model, string effort, bool told)
     {
         var codex = new Codex(_wow) { NoAccess = "gpt-6-luna", Status = "completed", Answer = "Found it." };
         await using var tasks = Tasks(codex);
-        tasks.Choose(AgentTasks.SideChats, new(model, effort));
+        tasks.ChooseSide("codex", new(model, effort));
         Assert.False((await Call(tasks, "send_task", new { project = "side", message = "Look it up" })).Error);
         var report = await ReportAsync(tasks);
         Assert.Contains("Found it.", report.Text);
@@ -880,6 +880,28 @@ public sealed partial class AgentTasksTests : IDisposable
         Assert.Contains("when", AgentTools.All["send_task"].Required);
         Assert.True((await Call(tasks, "send_task", new { chat = ChatId, message = "x", when = "later" })).Error);
         Assert.True((await Call(tasks, "send_task", new { project = _wow, message = "x", when = "queue" })).Error);
+    }
+
+    [Fact]
+    public async Task SideChatsUseTheActiveCodexAccountAndItsOwnCatalog()
+    {
+        File.WriteAllText(Path.Combine(_root.CreateSubdirectory(".codex-extra").FullName, "config.toml"), "");
+        using var accounts = CodexAccounts.UseForTest(_root.FullName, Path.Combine(_root.FullName, ".codex"));
+        var primary = new Codex(_wow);
+        var extra = new Codex(_wow) { Offered = ["gpt-7-sol"] };
+        await using var tasks = new AgentTasks((account, _) => Task.FromResult<ICodexAppServer>(account.IsDefault ? primary : extra), _state, TimeProvider.System);
+        tasks.ChatApp = "codex@extra";
+        tasks.ChooseSide(tasks.ChatApp, new("tier:balanced", "high"));
+        Assert.True((await Call(tasks, "send_task", new { project = "side", app = "codex", message = "Wrong account" })).Error);
+        await Call(tasks, "send_task", new { project = "side", message = "First" });
+        await ReportOrDeliveredAsync(extra);
+        Assert.Null(primary.Called("model/list"));
+        var start = extra.Called("thread/start")!.Value;
+        Assert.Equal(("gpt-7-sol", "high"), (start.Str("model"), start.Prop("config").Str("model_reasoning_effort")));
+        tasks.ChatApp = "codex";
+        await Call(tasks, "send_task", new { project = "side", message = "Second" });
+        await ReportOrDeliveredAsync(primary);
+        Assert.Equal("gpt-6-luna", primary.Called("thread/start")!.Value.Str("model"));
     }
 
     [Fact]

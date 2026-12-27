@@ -156,6 +156,7 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityStore 
         public event Action<string, string>? Placed;
         public event Action<Delivery>? Delivered;
         public ModelRun? Run { get; set; }
+        public Action<Exception>? ModelFallback { get; set; }
         public event Action<ModelUse>? Used;
 
         // The turn that Skyreach runs. A message sent during a turn joins it. Antigravity then answers the request before it at once, and the
@@ -235,8 +236,15 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityStore 
                     if (!ours.Wait(0, token)) ours = null;
                 }
                 else await agent.CallAsync("session/resume", new { sessionId = chat, cwd = folder, mcpServers = Array.Empty<object>() }, token);
-                // Antigravity refuses a model that it does not have, so nothing runs on another one.
-                if (Run is { Model.Length: > 0 } run) await agent.CallAsync("session/set_model", new { sessionId = chat, modelId = run.Model }, token);
+                if (Run is { Model.Length: > 0 } run)
+                {
+                    try { await agent.CallAsync("session/set_model", new { sessionId = chat, modelId = run.Model }, token); }
+                    catch (AcpException error) when (ModelFallback != null)
+                    {
+                        ModelFallback(error);
+                        Run = null;
+                    }
+                }
                 token.ThrowIfCancellationRequested();
                 Placed?.Invoke(chat, Place(before));
                 _owns = true;

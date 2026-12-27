@@ -75,9 +75,10 @@ public sealed class AppSettings
     public string AntigravityEffort { get; set; } = "";
     /// <summary>The size, in tokens, from which Skyreach shortens its own chat in a pause, with every agent. See <see cref="Chat.ChatLength"/>.</summary>
     public int CompactChatAt { get; set; } = Chat.ChatLength.Default;
-    /// <summary>The same for the side chats, in which Skyreach's own chat looks something up. Codex runs them.</summary>
-    public string SideChatModel { get; set; } = Chat.AgentTasks.DefaultSideModel.Model;
-    public string SideChatEffort { get; set; } = "";
+    /// <summary>Independent side-chat preferences keyed by the full agent ID, including the account.</summary>
+    public Dictionary<string, Chat.ModelChoice> SideChatModels { get; set; } = new();
+    public Chat.ModelChoice SideChatChoice(string app) => SideChatModels.GetValueOrDefault(app) ?? Chat.AgentTasks.DefaultSideModel;
+
     /// <summary>The prompt and preferences of an older version, until <see cref="Guide.UserGuide"/> has them in AGENTS.md.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Dictionary<string, JsonElement>? Unmigrated { get; set; }
@@ -273,7 +274,16 @@ public sealed class AppSettings
         (CodexModel, CodexEffort) = AgentModelOf("codex", CodexModel, CodexEffort);
         (ClaudeModel, ClaudeEffort) = AgentModelOf("claude", ClaudeModel, ClaudeEffort);
         (AntigravityModel, AntigravityEffort) = AgentModelOf("antigravity", AntigravityModel, AntigravityEffort);
-        (SideChatModel, SideChatEffort) = (SideChatModel?.Trim() ?? "", SideChatEffort?.Trim() ?? "");
+        SideChatModels ??= new();
+        // The old picker only applied to the default Codex account. Never propagate its fixed model to another account.
+        string LegacySide(string key) => Unknown?.TryGetValue(key, out var value) == true && value.ValueKind == JsonValueKind.String ? value.GetString()!.Trim() : "";
+        var legacy = LegacySide("side_chat_model");
+        var level = LegacySide("side_chat_effort");
+        if (legacy.Length > 0 || level.Length > 0)
+            SideChatModels.TryAdd("codex", new(legacy is "" or "gpt-6.2-astra" ? Chat.AgentTasks.DefaultSideModel.Model : legacy, level));
+        foreach (var (app, choice) in SideChatModels.ToArray())
+            SideChatModels[app] = new(string.IsNullOrWhiteSpace(choice?.Model) ? Chat.AgentTasks.DefaultSideModel.Model : choice.Model.Trim(),
+                string.IsNullOrWhiteSpace(choice?.Effort) ? "medium" : choice.Effort.Trim());
         if (WindowGeometry.Count is not (0 or 4)) WindowGeometry = new();
         // From here on both are set, and changing one never moves the other.
         (HotkeyTalk, HotkeyFreeMic) = (HotkeyTalk, HotkeyFreeMic);

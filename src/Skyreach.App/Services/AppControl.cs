@@ -250,9 +250,10 @@ internal sealed class AppControl : IAppTools
             {
                 if (settings.Contains(effort)) return $"{about.Effort} \"{level}\" does not fit this model. It takes {(levels.Count > 0 ? string.Join(", ", levels) : "no level")}.";
                 // The old level belonged to the old model.
-                effort.Write(draft, "");
+                level = about.Model.EndsWith("_side_chat_model", StringComparison.Ordinal) && list.Find(id) is { } side
+                    ? AgentModels.SideEffort(side, "medium") : "";
+                effort.Write(draft, level);
                 settings.Add(effort);
-                level = "";
             }
             if (level.Length == 0 && list.Find(id) is { NeedsEffort: true }) return $"This model needs a level. Set {about.Effort} too: {string.Join(", ", levels)}.";
         }

@@ -45,6 +45,8 @@ internal interface IAgentRelay : IAsyncDisposable
 
 internal interface IOtherRelay : IAgentRelay
 {
+    /// <summary>Only a new side chat may keep its account default after an explicit pre-send model refusal.</summary>
+    Action<Exception>? ModelFallback { get => null; set { } }
     /// <summary>A final answer that can precede the end of the task. Never a delta or a tool result.</summary>
     event Action<string>? TurnResult { add { } remove { } }
     /// <summary>Skyreach runs the task itself, so it cannot outlive Skyreach.</summary>

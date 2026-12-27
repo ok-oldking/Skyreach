@@ -86,7 +86,7 @@ public class LiveUsageCheck(Xunit.Abstractions.ITestOutputHelper log)
         await InOwnFolderAsync(async state =>
         {
             await using var agents = new AgentTasks(async token => new WithMissingModel(await CodexAppServer.StartAsync(token, forTasks: true), log.WriteLine), state);
-            agents.Choose(AgentTasks.SideChats, way switch { "default" => AgentTasks.DefaultSideModel, "unavailable" => new("gpt-0-gone"), _ => new(WithMissingModel.Missing) });
+            agents.ChooseSide("codex", way switch { "default" => AgentTasks.DefaultSideModel, "unavailable" => new("gpt-0-gone"), _ => new(WithMissingModel.Missing) });
             var time = Stopwatch.StartNew();
             var sent = await agents.CallAsync("send_task", JsonSerializer.SerializeToElement(new { project = "side", message = "Skyreach integration test. Reply only with the word pinecone.", when = "now", summary = "Pinecone" }), true, _timeout.Token);
             Assert.False(sent.Error, sent.Text);
@@ -225,7 +225,7 @@ public class LiveUsageCheck(Xunit.Abstractions.ITestOutputHelper log)
                 "Look up on the internet, in a side chat, which stable version of Python is the newest, and tell me the result later." };
             var recordings = await Task.WhenAll(words.Select(w => Recordings.SayAsync(w, token)));
             await using var agents = new AgentTasks(async t => await CodexAppServer.StartAsync(t, forTasks: true), state) { ChatApp = "codex" };
-            agents.Choose(AgentTasks.SideChats, AgentTasks.DefaultSideModel);
+            agents.ChooseSide("codex", AgentTasks.DefaultSideModel);
             var snapshots = new SpeechSnapshots(new Camera(Picture()));
             var nothing = new Nothing();
             await using var chat = new CodexAppServerBackend { EnablePresentation = true, OpeningPrompt = new UserGuide(new SettingsStore()).Compose(), Agents = agents, Snapshots = snapshots, App = nothing, Desktop = nothing };

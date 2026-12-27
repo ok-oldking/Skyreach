@@ -32,7 +32,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         string Summary = "", string Title = "", string Folder = "", string? After = null, string? Message = null, List<SavedAddition>? Added = null, ModelRun? Run = null, string? Continues = null, RunOf? Scheduled = null,
         DateTime? ResumeAt = null, int ResumeCount = 0, int ImmediateLimitRetries = 0, bool ResumeDelivered = false, bool IsPostResetRetry = false, string? Problem = null, string? Written = null, TokenUse? Tokens = null,
         bool IsDraft = false, string? DraftNotes = null, string? OldChat = null, string? MovedFrom = null, string? Hash = null, string? Selection = null, ModelChoice? Overrides = null, ModelUse? Actual = null, bool Pc = false,
-        bool Read = false, string? Shares = null, WorkPlace? Place = null, bool Waits = false, string? Integrates = null, string? Awaited = null);
+        bool Read = false, string? Shares = null, WorkPlace? Place = null, bool Waits = false, string? Integrates = null, string? Awaited = null, string? ModelNote = null);
     /// <summary>
     /// A task that failed or was stopped, kept for a week so that a later one can continue it, also after a restart. It has the texts too, because
     /// the chat goes on in the same place, and what came before the interruption could no longer be told apart there. One that was completed is here
@@ -315,7 +315,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             .Select(s => new AgentTask(s.App, s.Id, s.Chat, s.ClientId, s.Created)
             {
                 Read = s.Read, Shares = s.Shares ?? "", Awaited = s.Awaited ?? "", Place = s.Place, Integrates = s.Integrates ?? "",
-                Pc = s.Pc, RanHere = s.RanHere, Followed = s.Followed, Rejoined = s.ResumeAt == null && !s.IsDraft && !s.Waits, Summary = s.Summary, Title = s.Title, Folder = s.Folder, After = s.After, Message = s.Message ?? "", Run = s.Run, Overrides = s.Overrides ?? new(), Actual = s.Actual,
+                Pc = s.Pc, RanHere = s.RanHere, Followed = s.Followed, Rejoined = s.ResumeAt == null && !s.IsDraft && !s.Waits, Summary = s.Summary, Title = s.Title, Folder = s.Folder, After = s.After, Message = s.Message ?? "", Run = s.Run, ModelNote = s.ModelNote ?? "", Overrides = s.Overrides ?? new(), Actual = s.Actual,
                 // Stale countdown drafts never auto-fire after an app restart: there is no countdown, so they await explicit Send or Cancel.
                 Selection = s.Selection ?? "", IsDraft = s.IsDraft, DraftNotes = s.DraftNotes ?? "",
                 Delivery = s.IsDraft ? Delivery.NotSent : s.ResumeAt != null ? (s.ResumeDelivered ? Delivery.Active : Delivery.NotSent) : s.After == null && !s.Waits ? Delivery.Sending : Delivery.Queued,
@@ -419,7 +419,9 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         if (!IsCodex(task.App))
         {
             if (_others.FirstOrDefault(o => o.App == task.App) is not { } other) return new(false, "Skyreach does not support this app.", "");
+            if (isSide) LocalProjects.EnsureWorkspace(new(folder, ChatProject.ManagedName, other.Name));
             var relay = OtherRelay(task, other);
+            if (isSide && task.Overrides.IsDefault) relay.ModelFallback = error => SideWithoutChoice(task, error);
             // Closing disposes only the relays it can see, and this one may have come after that.
             if (_closing) return await DropAsync(relay);
             if (isNew)
@@ -560,6 +562,10 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
     }
 
     private static string Clean(string folder) => folder.Length == 0 ? "" : Path.TrimEndingDirectorySeparator(folder);
+    private const string SideAccountOnly = "Side chats follow the main chat's agent and account. Leave app out.";
+    private static string ManagedFolder(string app) => IsCodex(app) ? LocalProjects.CodexFolder
+        : app == "antigravity" ? LocalProjects.AntigravityFolder : LocalProjects.DefaultFolder;
+
     private static bool IsOwn(string folder) => LocalProjects.IsManaged(new ChatProject(folder, "", ""));
 
     private async Task<List<JsonElement>> ThreadsAsync(string app, string project, string search, int limit, CancellationToken token)
@@ -1178,8 +1184,13 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                 return new("Desktop verification needs a free Codex project chat. Use when now.", true);
             if (app.Length == 0 && chat.Length == 0) app = Codex;
         }
-        if (side && app is not ("" or Codex)) return new("A side chat always uses Codex. Leave app out.", true);
-        if (side) (app, project) = (Codex, LocalProjects.CodexFolder);
+        if (side)
+        {
+            var active = ChatApp;
+            if (app.Length > 0 && app != active) return new(SideAccountOnly, true);
+            if (WrongApp(active) is { } unavailable) return unavailable;
+            (asked, app, project) = (active, active, ManagedFolder(active));
+        }
         if (chat.Length > 0 == project.Length > 0) return new("Give either chat or project.", true);
         if (message.Length is 0 or > AgentTools.MessageLimit) return new($"Write a message of at most {AgentTools.MessageLimit} characters.", true);
         var folder = _worktrees.ProjectOf(Clean(project));
@@ -1204,7 +1215,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         var found = chat.Length > 0 ? await OtherChatAsync(chat, token) : null;
         if (found != null && !Directory.Exists(found.Value.Chat.Folder)) return new("The folder of this chat no longer exists.", true);
         if (found?.Chat.CannotContinue is { } closed) return new(closed, true);
-        var other = found?.Agent;
+        var other = side ? _others.FirstOrDefault(o => o.App == app) : found?.Agent;
         var selection = "";
         if (chat.Length == 0 && !side)
         {
@@ -1548,7 +1559,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                     t.Added.Count == 0 ? null : t.Added.Where(a => a.Summary.Length > 0).Select(a => new SavedAddition(a.Summary, a.State)).ToList(), t.Run, t.ResumesAction?.Id ?? Arrived(t)?.Id, t.Scheduled,
                     t.ResumeAt, t.ResumeCount, t.ImmediateLimitRetries, t.ResumeDelivered, t.IsPostResetRetry, t.ResumeAt != null ? t.Problem : null, t.ResumeAt != null ? t.Written : null, t.ResumeAt != null ? t.Tokens : null,
                     t.IsDraft, Optional(t.DraftNotes), t.OldChat, t.MovedFrom, Optional(t.Message.Length > 0 ? HashOf(t.Message) : t.Hash), Optional(t.Selection), t.Overrides.IsDefault ? null : t.Overrides, t.Actual, t.Pc,
-                    t.Read, Optional(t.Shares), t.Place, t.Ticket != null, Optional(t.Integrates), Optional(t.Awaited))).ToList());
+                    t.Read, Optional(t.Shares), t.Place, t.Ticket != null, Optional(t.Integrates), Optional(t.Awaited), Optional(t.ModelNote))).ToList());
             return true;
         }
 

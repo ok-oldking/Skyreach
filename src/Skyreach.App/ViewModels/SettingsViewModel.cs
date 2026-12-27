@@ -66,12 +66,13 @@ public sealed partial class SettingsViewModel : ObservableObject
         CodexVoices = new(new CodexAccountVoices().LoadAsync,
             host.Platform.Audio.PlayPreviewAsync);
         host.ChatChanged += OnChatChanged;
-        Agents = ChatProviders.All.Select(p => new AgentCard(p, new(p.App, p.Name, host.Agents, () => p.SavedModel!(S) ?? new(), c => host.ChooseModel(p, c)))).ToList();
-        SideModel = new("codex", "Codex", host.Agents, () => new(S.SideChatModel, S.SideChatEffort), c =>
-        {
-            Save(s => (s.SideChatModel, s.SideChatEffort) = (c.Model, c.Effort));
-            host.ApplyModels();
-        }, side: true);
+        Agents = ChatProviders.All.Select(p => new AgentCard(p,
+            new(p.App, p.Name, host.Agents, () => p.SavedModel!(S) ?? new(), c => host.ChooseModel(p, c)),
+            new(p.App, p.Name, host.Agents, () => S.SideChatChoice(p.App), c =>
+            {
+                Save(s => s.SideChatModels[p.App] = c);
+                host.ApplySideModels();
+            }, side: true))).ToList();
         WindowsVoices = host.Platform.SystemVoices.Select(v => new Choice(v.Id, $"{v.Device} · {v.Language}")).ToList();
         _applyTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(600) };
         _applyTimer.Tick += (_, _) =>
@@ -421,7 +422,6 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
         finally { _loading = loading; }
         foreach (var agent in Agents) agent.Translate();
-        SideModel.Show();
         OnPropertyChanged(nameof(TaskConfirmationHelp));
         OnPropertyChanged(nameof(KokoroDescription));
         if (UseCodexVoice) _ = CodexVoices.RefreshAsync();

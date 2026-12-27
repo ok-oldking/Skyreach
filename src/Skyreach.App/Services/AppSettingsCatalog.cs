@@ -43,8 +43,12 @@ internal sealed record AppSetting(string Key, string Group, string Description)
     /// <summary>After the values are saved.</summary>
     public Action? Apply { get; init; }
 
+    // A setting may own only one entry of a dictionary shared by several accounts.
+    public Action<AppSettings, AppSettings>? CopyEntry { get; init; }
+
     public void Copy(AppSettings from, AppSettings to)
     {
+        CopyEntry?.Invoke(from, to);
         foreach (var name in Properties)
         {
             var property = typeof(AppSettings).GetProperty(name)!;
@@ -88,6 +92,7 @@ internal sealed class AppSettingsCatalog
         [nameof(AppSettings.ExpandedReplyHeight)] = "The user sizes the window with the mouse.",
         [nameof(AppSettings.CodexChat)] = "Internal. open_chat opens a chat.",
         [nameof(AppSettings.CodexAccountChats)] = "Internal. open_chat opens a chat.",
+        [nameof(AppSettings.SideChatModels)] = "Exposed per agent and account as <app>_side_chat_model and <app>_side_chat_effort.",
         [nameof(AppSettings.CodexAccountModels)] = "Exposed per Codex account as codex@<id>_model and codex@<id>_effort.",
         [nameof(AppSettings.ClaudeChat)] = "Internal. open_chat opens a chat.",
         [nameof(AppSettings.AntigravityChat)] = "Internal. open_chat opens a chat.",
@@ -155,8 +160,7 @@ internal sealed class AppSettingsCatalog
             .. ChatProviders.All.SelectMany(p => AgentModel(p, host.ApplyModels)),
             Number("compact_chat_at", AppTools.ChatGroup, "The size in tokens from which Skyreach shortens this chat in a pause after a reply, with every agent. The chat keeps a summary, and the user still sees every message. The default is the lowest. Higher keeps more detail and uses more of the plan.",
                 nameof(AppSettings.CompactChatAt), ChatLength.Least, ChatLength.Most, s => s.CompactChatAt, (s, v) => s.CompactChatAt = v) with { Apply = Chat },
-            Any("side_chat_model", "The model of side chats, which look something up for you. Codex runs them. Without this model, they use what Codex is set to.", nameof(AppSettings.SideChatModel), s => s.SideChatModel, (s, v) => s.SideChatModel = v, Chat),
-            Any("side_chat_effort", "The thinking level of side chats.", nameof(AppSettings.SideChatEffort), s => s.SideChatEffort, (s, v) => s.SideChatEffort = v, Chat),
+            .. ChatProviders.All.SelectMany(p => SideModel(p, host.ApplySideModels)),
             Switch("pc_control", AppTools.ChatGroup, "Let this chat and Codex project tasks explicitly requesting local verification see and operate this PC. On from the next message, off at once.", nameof(AppSettings.PcControl), s => s.PcControl, (s, v) => s.PcControl = v) with
             {
                 ConfirmRule = "to turn it on", Apply = Chat,
@@ -295,8 +299,20 @@ internal sealed class AppSettingsCatalog
     /// <summary>The app and the names of its model and level that a setting is about, or null.</summary>
     public static (string App, string Model, string Effort)? ModelOf(string key)
     {
-        if (key is "side_chat_model" or "side_chat_effort") return ("codex", "side_chat_model", "side_chat_effort");
+        if (ChatProviders.All.FirstOrDefault(p => key == SideModelKey(p) || key == SideEffortKey(p)) is { } side)
+            return (side.App, SideModelKey(side), SideEffortKey(side));
         return ChatProviders.All.FirstOrDefault(p => key == ModelKey(p) || key == EffortKey(p)) is { } provider ? (provider.App, ModelKey(provider), EffortKey(provider)) : null;
+    }
+
+    private static string SideModelKey(ChatProvider provider) => provider.App + "_side_chat_model";
+    private static string SideEffortKey(ChatProvider provider) => provider.App + "_side_chat_effort";
+    private static IEnumerable<AppSetting> SideModel(ChatProvider provider, Action apply)
+    {
+        ModelChoice Saved(AppSettings s) => s.SideChatChoice(provider.App);
+        yield return SideSetting(SideModelKey(provider), $"Side chats only when {provider.Name} runs the main chat. A model ID or tier, initially tier:economy.",
+            s => Saved(s).Model, (s, v) => s.SideChatModels[provider.App] = Saved(s) with { Model = v.Length == 0 ? AgentTasks.DefaultSideModel.Model : v }, apply);
+        yield return SideSetting(SideEffortKey(provider), $"Thinking level for {provider.Name} side chats only. Defaults to medium when supported.",
+            s => Saved(s).Effort, (s, v) => s.SideChatModels[provider.App] = Saved(s) with { Effort = v }, apply);
     }
 
     private static string ModelKey(ChatProvider provider) => provider.App + "_model";
@@ -368,10 +384,10 @@ internal sealed class AppSettingsCatalog
         };
 
     /// <summary>A model or level for side chats. The agent's own list says later whether it fits.</summary>
-    private static AppSetting Any(string key, string description, string property, Func<AppSettings, string> read, Action<AppSettings, string> write, Action apply) =>
-        new(key, AppTools.ChatGroup, description + " \"\" leaves it to the app. Applies to the next one.")
+    private static AppSetting SideSetting(string key, string description, Func<AppSettings, string> read, Action<AppSettings, string> write, Action apply) =>
+        new(key, AppTools.ChatGroup, description + " An empty value restores the default.")
         {
-            Properties = [property], Read = d => read(d.Values), Write = (d, v) => { write(d.Values, v.Trim()); return null; }, Apply = apply
+            CopyEntry = (from, to) => write(to, read(from)), Read = d => read(d.Values), Write = (d, v) => { write(d.Values, v.Trim()); return null; }, Apply = apply
         };
 
     private AppSetting Hotkey(string key, string description, string name, string property, Func<AppSettings, string> read, Action<AppSettings, string> write) =>

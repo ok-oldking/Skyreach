@@ -99,6 +99,33 @@ public sealed class ClaudeTasksTests : IDisposable
             ReadModels = (_, _) => Task.FromResult(_catalog)
         });
 
+    [Theory]
+    [InlineData("tier:economy", "medium", "claude-sonnet-5-6", "medium")]
+    [InlineData("tier:balanced", "high", "claude-opus-5-6", "high")]
+    [InlineData("claude-haiku-4-5-20251001", "medium", "claude-haiku-4-5-20251001", "")]
+    public async Task SideChatUsesItsOwnChoiceAndReturnsTheAnswer(string model, string level, string expected, string effort)
+    {
+        await using var tasks = Tasks();
+        tasks.ChatApp = "claude";
+        tasks.Choose("claude", new("tier:flagship", "max"));
+        tasks.ChooseSide("claude", new(model, level));
+        var sent = await Call(tasks, "send_task", new { project = "side", message = "Find it" });
+        Assert.False(sent.Error, sent.Text);
+        await Until(() => _runs.Count == 1);
+        var run = _runs[0];
+        Assert.Equal(LocalProjects.DefaultFolder, run.Info.WorkingDirectory);
+        Assert.Contains(expected, run.Info.ArgumentList);
+        if (effort == "") Assert.DoesNotContain("--effort", run.Info.ArgumentList);
+        else Assert.Contains($"--effort {effort}", string.Join(' ', run.Info.ArgumentList));
+        run.Request.More!.Model = expected;
+        _answer.SetResult("Found it.");
+        var report = AgentReport.Task((await ReportAsync(tasks)).Text)!;
+        Assert.Equal(("Claude Code", expected, effort), (report.App, report.Model, report.Effort));
+        Assert.Contains("Found it.", report.Result);
+        Assert.Equal(effort == "", report.ModelNote.Length > 0);
+        Assert.Equal(new ModelChoice("tier:flagship", "max"), tasks.Choice("claude"));
+    }
+
     /// <summary>Nobody can approve anything in a task, whatever the chat's own mode is.</summary>
     [Theory]
     [InlineData(true)]

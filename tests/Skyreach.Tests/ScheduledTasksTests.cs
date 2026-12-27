@@ -20,6 +20,24 @@ public sealed partial class AgentTasksTests
         name = "Hourly review", instructions = "Review it", type = "interval", every_minutes = 60, project = project.Length > 0 ? project : _wow, app = project.Length > 0 ? null : "codex", grace_minutes = grace, late_policy = late
     };
 
+    [Fact]
+    public async Task ScheduledSideChatUsesTheAccountActiveAtRunTime()
+    {
+        File.WriteAllText(Path.Combine(_root.CreateSubdirectory(".codex-extra").FullName, "config.toml"), "");
+        using var accounts = CodexAccounts.UseForTest(_root.FullName, Path.Combine(_root.FullName, ".codex"));
+        var extra = new Codex(_wow) { Status = "completed", Answer = "Found it" };
+        await using var tasks = new AgentTasks((account, _) => account.IsDefault ? throw new InvalidOperationException("Wrong account")
+            : Task.FromResult<ICodexAppServer>(extra), _state, _clock);
+        tasks.Start();
+        await SaveAsync(tasks, Sample(project: "side"));
+        tasks.ChatApp = "codex@extra";
+        tasks.ChooseSide(tasks.ChatApp, new("tier:balanced", "low"));
+        Tick(tasks, TimeSpan.FromMinutes(60));
+        await UntilAsync(() => extra.Sent == "Review it");
+        Assert.Equal("gpt-6.10-sol", extra.Called("thread/start")!.Value.Str("model"));
+        Assert.Equal("codex@extra", Assert.Single(tasks.Snapshot()).App);
+    }
+
     /// <summary>The next run goes to the new chat too, or every one of them would start another.</summary>
     [Fact]
     public async Task AScheduleFollowsItsTaskToTheNewChat()

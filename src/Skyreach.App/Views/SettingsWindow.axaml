@@ -249,6 +249,8 @@
                           </Panel>
                           <ContentControl Content="{Binding Picker}" ContentTemplate="{StaticResource ModelPicker}" HorizontalContentAlignment="Stretch" />
                           <TextBlock Classes="caption" TextWrapping="Wrap" IsVisible="{Binding !!Hint.Length}" Text="{Binding Hint}" />
+                          <TextBlock Classes="caption" Text="{l:Tr 'Side chats'}" />
+                          <ContentControl Content="{Binding SideModel}" ContentTemplate="{StaticResource ModelPicker}" HorizontalContentAlignment="Stretch" />
                         </StackPanel>
                       </Border>
                     </DataTemplate>
@@ -256,14 +258,8 @@
                 </ItemsControl>
                 <TextBlock Classes="caption" TextWrapping="Wrap"
                            Text="{l:Tr 'Default leaves the choice to the agent’s own settings. Flagship, Balanced and Economy follow new versions, and a model you pick yourself stays. A chat that is open in another app keeps what is set there. When a choice does not work, Skyreach tells you.'}" />
-              </StackPanel>
-            </Border>
-            <Border Classes="card">
-              <StackPanel Spacing="8">
-                <TextBlock Classes="cardTitle" Text="{l:Tr 'Side chats'}" />
                 <TextBlock Classes="caption" TextWrapping="Wrap"
-                           Text="{l:Tr 'Quick lookups for the main chat, which goes on meanwhile. Codex always runs them, at first with its fast Economy model.'}" />
-                <ContentControl x:Name="SideModelBox" Content="{Binding SideModel}" ContentTemplate="{StaticResource ModelPicker}" HorizontalContentAlignment="Stretch" />
+                           Text="{l:Tr 'Side chats use the main chat’s agent and account. Each account starts with Economy and Medium thinking when available.'}" />
               </StackPanel>
             </Border>
             <Border Classes="card">

@@ -49,6 +49,7 @@ public sealed partial class AgentTasks
     internal async Task StartAsync(DueRun due, CancellationToken token)
     {
         var (schedule, run) = (due.Schedule, due.Run);
+        var side = schedule.Project == AgentTools.Side;
         ToolResult answer;
         try
         {
@@ -72,9 +73,10 @@ public sealed partial class AgentTasks
             if (!answer.Error) failed = null!;
             else
             {
-                failed = new AgentTask(schedule.App.Length > 0 ? schedule.App : Codex, Guid.NewGuid().ToString("N")[..8], schedule.Chat, "", DateTime.UtcNow)
+                var failedApp = side ? ChatApp : schedule.App.Length > 0 ? schedule.App : Codex;
+                failed = new AgentTask(failedApp, Guid.NewGuid().ToString("N")[..8], schedule.Chat, "", DateTime.UtcNow)
                 {
-                    Title = schedule.ChatTitle, Folder = schedule.Chat.Length > 0 || schedule.Project != AgentTools.Side ? schedule.Project : LocalProjects.CodexFolder, Summary = schedule.Name, Message = due.Message, Overrides = run.Overrides ?? new(),
+                    Title = schedule.ChatTitle, Folder = side ? ManagedFolder(failedApp) : schedule.Project, Summary = schedule.Name, Message = due.Message, Overrides = run.Overrides ?? new(),
                     Problem = answer.Text, Delivery = Delivery.NotSent, EndedAt = DateTime.UtcNow, Ended = "failed", Scheduled = new(schedule.Id, run.Id), Settling = true
                 };
                 Add(failed);
@@ -125,9 +127,10 @@ public sealed partial class AgentTasks
     /// <param name="written">What the chat has written so far.</param>
     public string BeginHere(DueRun due, string chat, string title, Action stop, Func<string> written)
     {
-        var task = new AgentTask(ChatApp, Guid.NewGuid().ToString("N")[..8], chat, "", DateTime.UtcNow)
+        var app = ChatApp;
+        var task = new AgentTask(app, Guid.NewGuid().ToString("N")[..8], chat, "", DateTime.UtcNow)
         {
-            Title = title, Folder = LocalProjects.CodexFolder, Summary = due.Schedule.Name, Message = due.Message, Delivery = Delivery.Active, Began = DateTime.UtcNow, Here = new(stop, written), Scheduled = new(due.Schedule.Id, due.Run.Id)
+            Title = title, Folder = ManagedFolder(app), Summary = due.Schedule.Name, Message = due.Message, Delivery = Delivery.Active, Began = DateTime.UtcNow, Here = new(stop, written), Scheduled = new(due.Schedule.Id, due.Run.Id)
         };
         lock (_gate) Add(task);
         Schedules.Began(due.Run.Id, task.Id);
@@ -166,10 +169,10 @@ public sealed partial class AgentTasks
     /// <summary>Late runs that wait for the user, and what is about to be sent.</summary>
     private IEnumerable<AgentTaskView> Waiting() => Schedules.Known.SelectMany(s => s.Runs.Where(r => r.State is ScheduleRunState.Asking or ScheduleRunState.Queued or ScheduleRunState.Starting).Select(r =>
     {
-        var app = s.IsMain ? ChatApp : s.App.Length > 0 ? s.App : Codex;
+        var app = s.IsMain || s.Project == AgentTools.Side ? ChatApp : s.App.Length > 0 ? s.App : Codex;
         return new AgentTaskView(r.Id, app, AppName(app), "", s.Name, s.IsMain || s.Project == AgentTools.Side ? "" : Path.GetFileName(s.Project), s.Name,
             r.State == ScheduleRunState.Asking ? AgentTaskStage.Missed : r.State == ScheduleRunState.Queued ? AgentTaskStage.Queued : AgentTaskStage.Sending,
-            "", "", "", r.Due.UtcDateTime, null, false, r.State == ScheduleRunState.Queued, false, []) { Schedule = s.Id, NeverSent = true, Effective = Merge(Choice(app), r.Overrides ?? new()) };
+            "", "", "", r.Due.UtcDateTime, null, false, r.State == ScheduleRunState.Queued, false, []) { Schedule = s.Id, NeverSent = true, Effective = Merge(s.Project == AgentTools.Side ? SideChoice(app) : Choice(app), r.Overrides ?? new()) };
     })).ToList();
 
     private AgentTaskContent? ReadWaiting(string run) => Schedules.FindRun(run) is { } found ? new(found.Schedule.Instructions, "", false, false) : null;
@@ -224,7 +227,7 @@ public sealed partial class AgentTasks
             runs = ended.Select(t => new
             {
                 task_id = t.Id, name = t.Label, app = AppName(t.App), project = t.Folder, state = t.Ended, problem = t.Problem, attention = t.IsOpen ? t.Attention : null, waits_for_outside = t.IsOpen && t.Waiting ? true : (bool?)null, schedule = About(t.Scheduled),
-                result = t.Result.Length > share ? t.Result[..share] : t.Result, result_was_cut = t.Result.Length > share ? true : (bool?)null
+                model_note = Optional(t.ModelNote), result = t.Result.Length > share ? t.Result[..share] : t.Result, result_was_cut = t.Result.Length > share ? true : (bool?)null
             })
         });
     }
@@ -276,7 +279,7 @@ public sealed partial class AgentTasks
         time = s.Kind is ScheduleKind.Daily or ScheduleKind.Weekly ? s.Time.ToString("HH:mm", CultureInfo.InvariantCulture) : null,
         days = s.Kind == ScheduleKind.Weekly ? s.Days.Select(d => DayNames[(int)d]) : null, every_minutes = s.Kind == ScheduleKind.Interval ? s.EveryMinutes : (int?)null,
         if_left_open = s.Kind == ScheduleKind.AfterStart ? s.LeftOpen switch { LeftOpen.Midnight => "midnight", LeftOpen.NextStart => "next_start", _ => "first_use" } : null,
-        app = s.IsMain ? "this chat" : s.IsAutomatic ? TaskSchedule.Automatic : AppName(s.App), project = s.Chat.Length > 0 ? null : s.Project, chat = Optional(s.Chat), chat_title = Optional(s.ChatTitle),
+        app = s.IsMain ? "this chat" : s.Project == AgentTools.Side ? AppName(ChatApp) : s.IsAutomatic ? TaskSchedule.Automatic : AppName(s.App), project = s.Chat.Length > 0 ? null : s.Project, chat = Optional(s.Chat), chat_title = Optional(s.ChatTitle),
         grace_minutes = s.IsTimed ? s.GraceMinutes : (int?)null, late_policy = s.IsTimed ? s.Late.ToString().ToLowerInvariant() : null, catch_up_hours = s.IsTimed ? s.CatchUpMinutes / 60 : (int?)null,
         next_run = s.Paused ? null : Schedules.Next(s) is { } next ? Time(next) : s.LeftOpen switch
         {
@@ -365,7 +368,7 @@ public sealed partial class AgentTasks
         {
             if (Has("chat") && Has("project")) return Wrong("Give either chat or project.");
             var requested = args.Str("app").Trim();
-            if (!Has("app") && old is { Chat.Length: 0 } && old.Project.Equals(args.Str("project").Trim(), StringComparison.OrdinalIgnoreCase))
+            if (!Has("app") && old is { Chat.Length: 0, Project: not AgentTools.Side } && old.Project.Equals(args.Str("project").Trim(), StringComparison.OrdinalIgnoreCase))
                 requested = old.App;
             var (found, wrong) = await TargetAsync(requested, args.Str("chat").Trim(), Has("project") ? args.Str("project").Trim() : Has("chat") ? "" : old?.Chat.Length > 0 ? "" : old?.Project ?? "", token);
             if (wrong != null) return Wrong(wrong);
@@ -392,7 +395,7 @@ public sealed partial class AgentTasks
     {
         if (app != TaskSchedule.Automatic && WrongApp(app) is { } unknown) return (null, unknown.Text);
         if (project.Equals(TaskSchedule.Main, StringComparison.OrdinalIgnoreCase)) return app.Length > 0 ? (null, "This chat always uses its own agent. Leave app out.") : (new("", "", "", TaskSchedule.Main), null);
-        if (project.Equals(AgentTools.Side, StringComparison.OrdinalIgnoreCase)) return app is not ("" or Codex) ? (null, "A side chat always uses Codex. Leave app out.") : (new(Codex, "", "", AgentTools.Side), null);
+        if (project.Equals(AgentTools.Side, StringComparison.OrdinalIgnoreCase)) return app.Length > 0 && app != ChatApp ? (null, SideAccountOnly) : (new(ChatApp, "", "", AgentTools.Side), null);
         if (chat.Length > 0)
         {
             if (await OtherChatAsync(chat, token) is { } other)

@@ -184,6 +184,7 @@ public sealed class TaskReportCard : Border
         });
         Add("title", title, 3);
         Add("where", caption, 2);
+        if (task is { ModelNote.Length: > 0 }) Add("where", task.ModelNote, 3);
         if (task is { Problem.Length: > 0 }) Add("problem", Skyreach.Core.Localization.UserErrors.Explain(task.Problem, task.App), 3);
         // A running task's prompt is already the reply immediately below this card.
         if (task is { IsUnresolved: true, IsPrompt: false, Attention.Length: > 0 }) Add("open", task.Attention, 3);
