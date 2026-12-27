@@ -37,7 +37,7 @@
 ## 状态怎样切换
 
 1. [OverlayViewModel.UpdatePet](../src/Skyreach.App/ViewModels/OverlayViewModel.cs#L367-L395) 在状态更新、回复、朗读、听写变化时重算，[自由麦回调](../src/Skyreach.App/ViewModels/OverlayViewModel.FreeMic.cs#L255-L261)也会调用它。取第一个满足的条件，优先级为 **错误** `StatusIsError` → **听音** `FreeMicHearing` 或听写 `Starting/Listening` → **朗读** `IsReading` → **处理** `IsReplyPending` 或听写 `Finishing` → **空闲**。例如回复尚未结束时开始朗读，画面由 running 切到 review。只打开自由麦不会持续触发 waiting。
-2. [悬浮窗绑定](../src/Skyreach.App/Views/OverlayWindow.axaml#L711-L714)把 `PetState` 交给 `PetSprite.State`。[拖动逻辑](../src/Skyreach.App/Views/OverlayWindow.axaml.cs#L660-L745)优先于上述全部状态。从宠物按下，横纵位移绝对值的较大者首次达到 `4 × DesktopScaling` 时锁定方向，`dx < 0` 向左，否则向右（含纯竖拖）。中途反向不换行。松开或丢失捕获清除覆盖，立即采用最新状态。单击展开窗口，不挥手。
+2. [悬浮窗绑定](../src/Skyreach.App/Views/OverlayWindow.axaml#L711-L714)把 `PetState` 交给 `PetSprite.State`。[拖动逻辑](../src/Skyreach.App/Views/OverlayWindow.axaml.cs#L645-L760)优先于上述全部状态。从宠物按下，横纵位移绝对值的较大者首次达到 `4 × DesktopScaling` 时开始拖动。宠物跟随最近一次水平移动方向，反向时立即转身，无需越过起点。纯竖拖起步默认向右，途中竖移保持朝向。松开或丢失捕获清除覆盖，立即采用最新状态。单击展开窗口，不挥手。
 3. [Animate、Tick 和 Render](../src/Skyreach.App/Controls/PetSprite.cs#L91-L154) 遇到未知动作退回 idle。换动作从第 0 帧重新计时，同名动作延续，无排队或过渡插帧。控件可见时约每 33 毫秒按实际经过时间推进，按各帧时长循环，末帧后回首帧。进入 idle 或更改空闲设置会重计静止等待时间。`always` 循环，`never` 固定首帧，`timed` 到设定秒数后固定首帧（设置范围 1–3600 秒）。
 4. [鼠标位置来源](../src/Skyreach.App/Views/OverlayWindow.axaml.cs#L121)和 [UpdateLook](../src/Skyreach.App/Controls/PetSprite.cs#L125-L146) 决定最终显示。仅 v2 idle、有可用指针和窗口、最近检测到移动不足 5 秒，且距控件中心 **大于 0、小于所在屏幕高度的一半** 时，方向帧覆盖 idle（取不到高度按 1080 像素）。先处理静止设置再选方向，所以 `never` 也能看鼠标。移远、停满 5 秒或回中心后显示底层当前 idle 帧，未暂停的循环仍在推进。
 

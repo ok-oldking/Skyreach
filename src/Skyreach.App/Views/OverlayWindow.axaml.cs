@@ -642,7 +642,10 @@ public partial class OverlayWindow : Window
     }
 
     /// <summary>A move of the overlay: where the mouse, the window and the pet were, and what is dragged.</summary>
-    private sealed record MoveDrag((int X, int Y) Cursor, PixelPoint Position, PixelPoint Home, bool ByPet);
+    private sealed record MoveDrag((int X, int Y) Cursor, PixelPoint Position, PixelPoint Home, bool ByPet)
+    {
+        public int LastX { get; set; } = Cursor.X;
+    }
     private MoveDrag? _move;
     private bool _moved, _takingAlong;
 
@@ -688,11 +691,17 @@ public partial class OverlayWindow : Window
             _moved = true;
             if (move.ByPet)
             {
-                Pet.DragAnimation = dx < 0 ? "running-left" : "running-right";
                 ChatUsageRing.Close();
                 // The full view comes along. The small one is only there while the mouse rests on the pet.
                 if (!_vm.IsExpanded) SetView(expanded: false, content: false);
             }
+        }
+        // Position follows the original grab point, but facing follows the latest horizontal step.
+        if (move.ByPet && (cursor.X != move.LastX || Pet.DragAnimation is null))
+        {
+            var direction = cursor.X < move.LastX ? "running-left" : "running-right";
+            if (Pet.DragAnimation != direction) Pet.DragAnimation = direction;
+            move.LastX = cursor.X;
         }
         PixelPoint Moved(PixelPoint from) => new(from.X + dx, from.Y + dy);
         // Onto another screen once the mouse is there.

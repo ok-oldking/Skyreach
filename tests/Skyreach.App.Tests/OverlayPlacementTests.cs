@@ -263,6 +263,23 @@ public partial class CompanionOverlayTests
         Assert.True(s.Panel.PointToScreen(default).X < pet.X);
     });
 
+    [Theory]
+    [InlineData(1, "running-right", "running-left")]
+    [InlineData(-1, "running-left", "running-right")]
+    public Task PetTurnsBeforeCrossingTheDragOrigin(int sign, string forward, string reverse) => OnStage(async s =>
+    {
+        var pet = Assert.IsType<Skyreach.App.Controls.PetSprite>(s.Pet);
+        var grab = new Point(46, 50);
+        var start = pet.PointToScreen(grab);
+        var seen = new List<string?>();
+        await s.Drag(pet, grab,
+            [(start.X + sign * 80, start.Y), (start.X + sign * 50, start.Y),
+             (start.X + sign * 50, start.Y - 20), (start.X + sign * 60, start.Y - 20)],
+            () => seen.Add(pet.DragAnimation));
+        Assert.Equal([forward, reverse, reverse, forward], seen);
+        Assert.Null(pet.DragAnimation);
+    });
+
     [Fact]
     public Task WheelZoomsOnlyThePetAndKeepsItsHitAreaInSync() => OnStage(async s =>
     {
