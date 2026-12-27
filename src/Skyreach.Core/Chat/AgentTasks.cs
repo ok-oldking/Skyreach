@@ -337,6 +337,8 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                 if (first != null && first != id)
                     _tasks.First(t => t.Id == id).SetEarlier(_tasks.FirstOrDefault(t => t.Id == first));
             foreach (var link in links) RestoreLink(link);
+            if (RestoreReviews(past, links, SavedFile.Read<List<TaskReview>>(Path.Combine(directory, "task-reviews.local.json")) ?? []))
+                SaveHistory();
         }
         _summaryUntil = DateTime.UtcNow + SummaryWait;
         StartQuotaResumes();
@@ -1529,6 +1531,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             if (task.Stop.IsCancellationRequested && (task.Followed || ending != "completed" && result.Error != CodexAppServerBackend.NotStopped)) task.Reported = true;
             (task.EndedAt, task.Rejoined) = (UtcNow, false);
             task.Ended = ending;
+            ReviewAnswer(task);
             ResolveAction(task);
             task.Settling = task.Scheduled != null;
             next = SettleFollowUps(task);

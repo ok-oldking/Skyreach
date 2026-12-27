@@ -243,6 +243,7 @@ public static class AgentTools
         For work on what another task did, use its chat, after or same_work_as. What a task did in its own worktree is not in the project's folder: say so, and use integrate_task only when the user wants it there.
         When a task failed, was stopped or is unverified and the user wants that same work to go on, use send_task with its chat and with continues set to
         its id. Do the same when the user has addressed a completed task's attention request (such as logging in) and asks to finish it in that chat. External waiting alone needs no user action. task_status and the report show the id. Another request to the same chat is new work, without it.
+        Exception for mixed reminders: when the user requests only one independent part, send that part to the same chat without continues. Identify the part and ask the agent to preserve the other open issues in its reminder update.
         If a task hits a usage limit with a known reset time, Skyreach holds it and resumes it automatically once the limit resets unless the
         user cancels it with stop_task, so do not send it again.
         Say only what the delivery proves. active: the other agent works with it. queued: it waits and has no effect yet.

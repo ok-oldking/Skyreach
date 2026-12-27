@@ -27,7 +27,7 @@ public sealed partial class AgentTasks
         }
         try
         {
-            var message = HandoverNote.Add(task.Message, (note.Length > 0 ? note + "\n\n" : "") + PlaceNote(task) + (task.Read || IsOwn(task.Folder) ? "" : CommitNote.Text) + TaskOutcome.Request(task.Label));
+            var message = HandoverNote.Add(task.Message, (note.Length > 0 ? note + "\n\n" : "") + PlaceNote(task) + (task.Read || IsOwn(task.Folder) ? "" : CommitNote.Text) + ReviewNote(task) + TaskOutcome.Request(task.Label));
             var result = await DeliverAsync(task, message, token);
             sent = result.Sent || result.Unsure;
             if (moved && result.Sent) Schedules.ChatMoved(from, task.Chat);
