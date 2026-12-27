@@ -66,13 +66,7 @@ public partial class OverlayWindow : Window
         PropertyChanged += (_, e) =>
         {
             if (e.Property == WindowStateProperty && WindowState == WindowState.Minimized) vm.StopWatching();
-            if (e.Property == WindowStateProperty || e.Property == IsVisibleProperty)
-            {
-                var wasShown = vm.OverlayShown;
-                FollowOverlay();
-                // Hiding or minimizing bypasses SetView and preserves the window's layout.
-                if (wasShown && !vm.OverlayShown && vm.HasOpenTask) vm.CloseTaskCommand.Execute(null);
-            }
+            if (e.Property == WindowStateProperty || e.Property == IsVisibleProperty) FollowOverlay();
         };
         void FollowOverlay() => vm.OverlayShown = IsVisible && WindowState != WindowState.Minimized;
         FollowOverlay();

@@ -17,7 +17,7 @@ public sealed partial class OverlayViewModel
     partial void OnOpenTaskChanged(TaskItem? oldValue, TaskItem? newValue)
     {
         if (oldValue != null) oldValue.IsOpen = false;
-        if (newValue != null) newValue.IsOpen = true;
+        if (newValue != null) newValue.IsOpen = IsExpanded;
     }
     /// <summary>The overlay does not become small for a task that has written little, and then grow with it.</summary>
     public double ConversationMinHeight => HasOpenTask ? 200 : 0;

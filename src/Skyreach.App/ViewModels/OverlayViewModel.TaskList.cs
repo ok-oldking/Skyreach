@@ -68,7 +68,7 @@ public sealed partial class TaskItem(string id) : ObservableObject
     [ObservableProperty] private string _stalled = "";
     /// <summary>The user has to act or decide: it asks, waits to be sent, or ended without being settled. Everything else is routine and takes little room.</summary>
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(Line), nameof(ShowDetail), nameof(Remark))] private bool _isAttention;
-    /// <summary>Its details are open above the list, which say more than the entry.</summary>
+    /// <summary>Its details are in view above the list, which say more than the entry.</summary>
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowDetail), nameof(Remark))] private bool _isOpen;
     /// <summary>The small view only has room for what waits for the user now.</summary>
     [ObservableProperty] private bool _isShown = true;
@@ -167,8 +167,9 @@ public sealed partial class OverlayViewModel
 
     partial void OnIsExpandedChanged(bool value)
     {
-        // Messages can arrive while someone reads a task. A pinned view can outlast pointer exit.
-        if (!value && HasOpenTask) CloseTask();
+        // The details stay open for the next time. The small view does not have them, so its entry says everything itself.
+        if (OpenTask != null) OpenTask.IsOpen = value;
+        if (value) RefreshOpenTask();
         OnPropertyChanged(nameof(ShowTasks));
         OnPropertyChanged(nameof(ShowEndedTasks));
         OnPropertyChanged(nameof(ShowChatNotice));
