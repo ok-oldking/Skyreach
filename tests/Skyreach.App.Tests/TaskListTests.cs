@@ -635,6 +635,128 @@ public partial class CompanionOverlayTests
     });
 
     [Fact]
+    public Task TheMouseAndTheKeysGoBackFromTaskDetails() => Run(async (host, vm, _) =>
+    {
+        AddTheme();
+        var window = new OverlayWindow(host, vm) { KeepPosition = true, CursorSource = () => (5, 5), ForegroundSource = () => 0 };
+        try
+        {
+            window.Show();
+            vm.ReadTask = _ => new("Request", "Progress", false, false);
+            vm.ShowTaskList([Task_("a", AgentTaskStage.Working), Task_("old", AgentTaskStage.Completed, ended: true)], Now);
+            await Drawn();
+            var input = window.FindControl<TextBox>("Input")!;
+            void Down(PhysicalKey key, RawInputModifiers with = RawInputModifiers.None) => window.KeyPressQwerty(key, with);
+            void Up(PhysicalKey key) => window.KeyReleaseQwerty(key, RawInputModifiers.None);
+            void Press(PhysicalKey key, RawInputModifiers with = RawInputModifiers.None) { Down(key, with); Up(key); }
+            void Click(Control on, MouseButton button = MouseButton.Left)
+            {
+                var at = on.TranslatePoint(new Point(20, 10), window)!.Value;
+                window.MouseDown(at, button);
+                window.MouseUp(at, button);
+            }
+            // As the user does it, from the message box. A finished entry is folded away by that.
+            async Task Open(string id = "a")
+            {
+                vm.EndedOpen = id == "old";
+                await Drawn();
+                input.Focus();
+                Click(window.GetVisualDescendants().OfType<Button>().First(b => b.Classes.Contains("task") && b.IsEffectivelyVisible && b.DataContext is TaskItem t && t.Id == id));
+                await Drawn();
+                Assert.Equal(id, vm.OpenTask?.Id);
+                Assert.False(input.IsFocused);
+            }
+
+            vm.ComposerText = "Draft";
+            foreach (var id in new[] { "a", "old" })
+            {
+                foreach (var key in new[] { PhysicalKey.ArrowLeft, PhysicalKey.Backspace })
+                {
+                    await Open(id);
+                    Press(key, RawInputModifiers.Control);
+                    Assert.True(vm.HasOpenTask);
+                    Press(key);
+                    Assert.False(vm.HasOpenTask);
+                    // Like the button, this opens the finished ones again if they were.
+                    Assert.Equal(id == "old", vm.EndedOpen);
+                }
+                await Open(id);
+                Click(window.FindControl<Control>("TaskText")!, MouseButton.XButton2);
+                Assert.True(vm.HasOpenTask);
+                Click(window.FindControl<Control>("TaskText")!, MouseButton.XButton1);
+                Assert.False(vm.HasOpenTask);
+            }
+
+            // The message box keeps what still does something there.
+            await Open();
+            input.Focus();
+            input.CaretIndex = 2;
+            Press(PhysicalKey.ArrowLeft);
+            Assert.Equal((1, "Draft"), (input.CaretIndex, vm.ComposerText));
+            Press(PhysicalKey.Backspace);
+            Assert.Equal((0, "raft"), (input.CaretIndex, vm.ComposerText));
+            input.SelectAll();
+            Press(PhysicalKey.ArrowLeft);
+            Assert.Equal((input.SelectionStart, "raft"), (input.SelectionEnd, vm.ComposerText));
+            input.SelectionStart = 4;
+            input.SelectionEnd = 0;
+            Press(PhysicalKey.Backspace);
+            Assert.Equal("", vm.ComposerText);
+            Assert.True(vm.HasOpenTask);
+
+            // A held key empties the box and does nothing more, until it is pressed again.
+            vm.ComposerText = "ab";
+            input.CaretIndex = 2;
+            for (var i = 0; i < 5; i++) Down(PhysicalKey.Backspace);
+            Assert.Equal("", vm.ComposerText);
+            Assert.True(vm.HasOpenTask);
+            Up(PhysicalKey.Backspace);
+            Press(PhysicalKey.Backspace);
+            Assert.False(vm.HasOpenTask);
+            await Open();
+            input.Focus();
+            Press(PhysicalKey.ArrowLeft);
+            Assert.False(vm.HasOpenTask);
+
+            // A shortcut of Skyreach only does its own work.
+            (host.Settings.HotkeyTalk, host.Settings.HotkeyFreeMic) = ("Left", "Ctrl+Backspace");
+            await Open();
+            Press(PhysicalKey.ArrowLeft);
+            Assert.True(vm.HasOpenTask);
+            Press(PhysicalKey.Backspace);
+            Assert.False(vm.HasOpenTask);
+
+            // Without details, nothing takes them from the box or from whatever else gets them.
+            var passed = 0;
+            window.KeyDown += (_, e) => { if (!e.Handled) passed++; };
+            window.PointerPressed += (_, e) => { if (!e.Handled) passed++; };
+            vm.ComposerText = "xyz";
+            input.Focus();
+            input.CaretIndex = 3;
+            Press(PhysicalKey.ArrowLeft);
+            Press(PhysicalKey.Backspace);
+            Assert.Equal((1, "xz"), (input.CaretIndex, vm.ComposerText));
+            window.GetVisualDescendants().OfType<Button>().First(b => b.Classes.Contains("task") && b.IsEffectivelyVisible).Focus();
+            Press(PhysicalKey.ArrowLeft);
+            Press(PhysicalKey.Backspace);
+            Click(window.FindControl<Control>("ActiveTaskList")!, MouseButton.XButton1);
+            Assert.Equal((3, true, false), (passed, vm.IsExpanded, vm.HasOpenTask));
+
+            // In the small view they are open, but not in view.
+            await Open();
+            vm.IsExpanded = false;
+            Press(PhysicalKey.ArrowLeft);
+            Press(PhysicalKey.Backspace);
+            Assert.True(vm.HasOpenTask);
+        }
+        finally
+        {
+            vm.ShowTaskList([], Now);
+            window.Close();
+        }
+    });
+
+    [Fact]
     public Task TheSmallViewIsTheSameWhileATaskStaysOpen()
     {
         var chat = new PlainChat();

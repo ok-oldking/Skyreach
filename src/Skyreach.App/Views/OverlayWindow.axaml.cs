@@ -9,6 +9,7 @@ using Avalonia.Interactivity;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Skyreach.App.Services;
 using Skyreach.App.ViewModels;
 using Skyreach.Core.Chat;
@@ -93,6 +94,15 @@ public partial class OverlayWindow : Window
             vm.CloseTaskCommand.Execute(null);
         };
         TaskTitle.Tapped += (_, _) => vm.ToggleTaskRequestCommand.Execute(null);
+        // On the window, because the entry that opened the details has the focus, or nothing has when that entry was folded away.
+        // Before the text boxes, which take these keys also when they do nothing there.
+        AddHandler(KeyDownEvent, OnBackKeyDown, RoutingStrategies.Tunnel, handledEventsToo: true);
+        AddHandler(KeyUpEvent, (_, e) => _heldBackKeys.Remove(e.Key), RoutingStrategies.Tunnel, handledEventsToo: true);
+        Deactivated += (_, _) => _heldBackKeys.Clear();
+        AddHandler(PointerPressedEvent, (_, e) =>
+        {
+            if (e.GetCurrentPoint(this).Properties.PointerUpdateKind == PointerUpdateKind.XButton1Pressed && GoBack(e.Source)) e.Handled = true;
+        }, RoutingStrategies.Tunnel);
         vm.PropertyChanged += (_, e) =>
         {
             // The text below gets less room. Someone who follows its end goes on seeing it.
@@ -766,6 +776,31 @@ public partial class OverlayWindow : Window
             if (_vm.IsExpanded) FitConversation();
         }
         else if (move.ByPet && clicked) SetView(expanded: true, content: true);
+    }
+
+    /// <summary>Left and Backspace that are down. Windows repeats a held key, and a repeated one does not go back.</summary>
+    private readonly HashSet<Key> _heldBackKeys = [];
+
+    private void OnBackKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key is not (Key.Left or Key.Back) || !_heldBackKeys.Add(e.Key) || e.Handled || e.KeyModifiers != KeyModifiers.None) return;
+        if (e.Source is Visual source && source.FindAncestorOfType<TextBox>(includeSelf: true) is { } box && HasEffect(box, e.Key)) return;
+        // The shortcuts of Skyreach work beside the window, so the same press would do two things.
+        var name = e.Key == Key.Left ? "Left" : "Backspace";
+        if (_host.HotkeyBindings().Values.Any(shortcut => _host.Platform.Hotkeys.Conflict(shortcut, name))) return;
+        if (GoBack(e.Source)) e.Handled = true;
+    }
+
+    /// <summary>Whether Left or Backspace moves the caret, removes text or a selection, or belongs to an input method.</summary>
+    private bool HasEffect(TextBox box, Key key) =>
+        box == Input && _vm.IsComposing || box.SelectionStart != box.SelectionEnd || box.CaretIndex > 0 && !(key == Key.Back && box.IsReadOnly);
+
+    /// <summary>From the details of a task to the conversation. False when they are not in view, or when a menu or popup got the input.</summary>
+    private bool GoBack(object? source)
+    {
+        if (!_vm.HasOpenTask || !_vm.IsExpanded || source is Visual visual && GetTopLevel(visual) != this) return false;
+        _vm.CloseTaskCommand.Execute(null);
+        return true;
     }
 
     private void OnInputKeyDown(object? sender, KeyEventArgs e)
