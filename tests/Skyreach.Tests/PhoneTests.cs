@@ -525,6 +525,33 @@ public class PhoneTests : IDisposable
         }
     }
 
+    /// <summary>A phone says hello as soon as the channel is open, which is before the busy UI thread takes the connection over.</summary>
+    [Fact]
+    public async Task NothingIsLostBeforeSomebodyListens()
+    {
+        using var caller = new Caller();
+        var opened = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var (peer, answer) = await Answering(caller, p => p.Opened += () => opened.TrySetResult());
+        using (peer)
+        {
+            caller.Connection.SetRemoteDescription(new() { Sdp = await answer.WaitAsync(Soon), Type = RtcDescriptionType.Answer });
+            await Task.WhenAll(opened.Task, caller.Open.Task).WaitAsync(Soon);
+            caller.Channel.Send("first");
+            caller.Channel.Send("second");
+            await Task.Delay(500);
+            var heard = System.Threading.Channels.Channel.CreateUnbounded<string>();
+            peer.Received += text => heard.Writer.TryWrite(text);
+            caller.Channel.Send("third");
+            foreach (var text in new[] { "first", "second", "third" }) Assert.Equal(text, await heard.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)));
+
+            caller.Connection.Dispose();
+            await Task.Delay(500);
+            var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            peer.Closed += () => closed.TrySetResult();
+            await closed.Task.WaitAsync(Soon);
+        }
+    }
+
     /// <summary>Whoever sits between both ends has another certificate than the signed one.</summary>
     [Fact]
     public async Task AnotherCertificateThanTheSignedOneIsRefused()

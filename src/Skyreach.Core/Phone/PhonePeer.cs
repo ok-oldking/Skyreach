@@ -47,9 +47,49 @@ internal sealed partial class PhonePeer : IPhonePeer
     /// <summary>Null when no more will come.</summary>
     public event Action<string?, string?>? CandidateFound;
     public event Action? Opened;
-    public event Action<string>? Received;
     public event Action<float[]>? Audio;
-    public event Action? Closed;
+
+    // The phone talks as soon as the channel is open, but the one who listens comes a moment later, from the UI thread. Until then its first messages wait here.
+    private const int MostWaiting = 256;
+    private readonly Queue<string> _waiting = [];
+    private Action<string>? _received;
+    private Action? _lost;
+    private bool _isLost;
+
+    public event Action<string>? Received
+    {
+        add { lock (_waiting) _received += value; Post(Deliver); }
+        remove { lock (_waiting) _received -= value; }
+    }
+
+    /// <summary>Also tells those who come after it was closed.</summary>
+    public event Action? Closed
+    {
+        add
+        {
+            lock (_waiting)
+            {
+                _lost += value;
+                if (!_isLost) return;
+            }
+            if (value != null) _ = Task.Run(value);
+        }
+        remove { lock (_waiting) _lost -= value; }
+    }
+
+    private void Take(string text)
+    {
+        if (_waiting.Count >= MostWaiting) { End("the phone sent too much at once"); return; }
+        _waiting.Enqueue(text);
+        Deliver();
+    }
+
+    private void Deliver()
+    {
+        Action<string>? received;
+        lock (_waiting) received = _received;
+        while (received != null && _waiting.TryDequeue(out var text)) received(text);
+    }
 
     static PhonePeer() => RtcTools.OnUnhandledException = error => Log.Error("Phone access: a callback failed", error);
 
@@ -65,7 +105,7 @@ internal sealed partial class PhonePeer : IPhonePeer
         _connection.OnConnectionStateChange += (_, state) => Post(() => StateChanged(state));
         _connection.OnDataChannel += (_, channel) =>
         {
-            channel.OnTextReceivedSafe += (_, message) => { var text = message.Text; Post(() => { if (channel == _channel) Received?.Invoke(text); }); };
+            channel.OnTextReceivedSafe += (_, message) => { var text = message.Text; Post(() => { if (channel == _channel) Take(text); }); };
             channel.OnOpen += _ => Post(() => Accept(channel));
             channel.OnClose += _ => Post(() => { if (channel == _channel) End("the data channel closed"); });
             if (channel.IsOpen) Post(() => Accept(channel));
@@ -191,7 +231,9 @@ internal sealed partial class PhonePeer : IPhonePeer
         if (_closed) return;
         Log.Info($"Phone access: {reason}");
         Close();
-        Closed?.Invoke();
+        Action? lost;
+        lock (_waiting) (_isLost, lost) = (true, _lost);
+        lost?.Invoke();
     }
 
     private void Close()
