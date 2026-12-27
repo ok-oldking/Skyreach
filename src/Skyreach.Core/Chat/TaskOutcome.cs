@@ -15,8 +15,9 @@ internal static partial class TaskOutcome
         Skyreach added this to the message. {AgentTools.LongWaits}
         End your final answer with one extra line in exactly this form. Skyreach reads it to the user and takes it off the answer:
         SKYREACH: done | <one short sentence with the outcome, to be spoken, in the language of "{label.ReplaceLineEndings(" ")}">
+        Write done when the work is finished and checked, also when it only takes effect after a restart or reload, when only an optional check in real use is left, or when the user should know something about it. Add that to the line as a second short sentence, and to the answer above it, where the user can find it later.
         Write waiting instead of done if your own work succeeded and only something outside this chat still runs, such as a build server, and the user has nothing to decide or do about it now. Say what still runs and what to check afterwards.
-        Write attention instead of either if anything failed, if your own work is not finished or was not checked, if an action was refused, or if the user has to decide or do something now or know more than that sentence.
+        Write attention instead of either if anything failed, if a part of the work is not finished or was not checked, if an action was refused, if the user has to decide something or do something that the work cannot be finished without, or if you found a separate problem that is still there, also an older one. Name only what is open. It stays on the user's list until it is resolved.
         """;
 
     [GeneratedRegex(@"^[ \t>*_`]*SKYREACH:[ \t]*(done|waiting|attention)[ \t]*\|[ \t]*(.*?)[ \t*_`\r]*$", RegexOptions.IgnoreCase | RegexOptions.Multiline)] private static partial Regex Line();

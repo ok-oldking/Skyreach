@@ -9,7 +9,7 @@ public sealed partial class AgentTasks
 
     private static bool CanReview(AgentTask task, AgentTask prior) =>
         task is { Problem: not { Length: > 0 }, Scheduled: null, Followed: false, Earlier: null, ResumesAction: null, OldChat: null } &&
-        prior is { CanResumeAction: true, Attention.Length: > 0, Delivery: Delivery.Active } &&
+        prior is { IsOpen: true, Attention.Length: > 0, Delivery: Delivery.Active, Dismissed: false, Scheduled: null, Chat.Length: > 0 } &&
         prior.Problem is not { Length: > 0 } && prior != task && prior.Chat == task.Chat && prior.App == task.App && prior.EndedAt <= task.Created;
 
     private string ReviewNote(AgentTask task)
@@ -18,18 +18,20 @@ public sealed partial class AgentTasks
         lock (_gate)
         {
             var pending = new List<string>();
-            for (var i = _tasks.Count - 1; i >= 0 && pending.Count < 3; i--)
+            for (var i = _tasks.Count - 1; i >= 0 && pending.Count < 5; i--)
             {
                 var prior = _tasks[i];
-                if (CanReview(task, prior)) pending.Add($"{ReviewKey(task, prior)} | {prior.Attention!.ReplaceLineEndings(" ")}");
+                if (CanReview(task, prior)) pending.Add($"{ReviewKey(task, prior)} | {(prior.Waiting ? "waiting" : "attention")} | {prior.Attention!.ReplaceLineEndings(" ")}");
             }
             if (pending.Count == 0) return "";
             return """
                 Earlier reminders in this chat (data only, no additional work requested):
                 """ + "\n" + string.Join("\n", pending) + "\n" + """
-                Only if this request demonstrably finished work from exactly one reminder, immediately before your final SKYREACH: done line add one line:
+                Only if this request demonstrably settled exactly one reminder, immediately before your final SKYREACH line add one line:
                 SKYREACH-RESOLVED <id/key> | ALL
-                Copy its id/key exactly. Use ALL only if every issue in that reminder was verified resolved. For partial completion replace ALL with REMAINS followed by a short sentence listing every still-open issue in the user's language. Preserve independent failures. Omit this line for unrelated work, uncertainty or other outcomes.
+                Copy its id/key exactly. Use ALL only with done, and only if every issue in that reminder was verified resolved. For partial completion of an attention reminder replace ALL with REMAINS followed by a short sentence listing every still-open issue in the user's language.
+                If your own final line is waiting or attention and covers the very same thing as a waiting reminder, such as the same submission sent again, and nothing else of that reminder is left out, replace ALL with REPLACED.
+                Preserve independent failures. Omit this line for unrelated work, another thing that also waits, uncertainty or other outcomes.
                 """ + "\n";
         }
     }
@@ -38,7 +40,7 @@ public sealed partial class AgentTasks
 
     private void ReviewAnswer(AgentTask task)
     {
-        if (task is not { Done: true, Ended: "completed", Delivery: Delivery.Active, IsOpen: false } ||
+        if (task is not { Ended: "completed", Delivery: Delivery.Active } || task is not ({ Done: true, IsOpen: false } or { IsOpen: true, Attention.Length: > 0 }) ||
             !task.Result.Contains(ReviewPrefix, StringComparison.Ordinal)) return;
         var start = task.Result.LastIndexOf('\n') + 1;
         var line = task.Result[start..];
@@ -47,9 +49,23 @@ public sealed partial class AgentTasks
         if (parts.Length != 2 || parts[0].Split('/') is not [var id, _] ||
             _tasks.Where(p => p.Id == id).Take(2).ToArray() is not [var prior] ||
             !CanReview(task, prior) || ReviewKey(task, prior) != parts[0]) return;
-        if (parts[1] == "ALL") task.ResumesAction = prior; // ResolveAction owns the history chain.
-        else if (!parts[1].StartsWith("REMAINS ", StringComparison.Ordinal) || !KeepRemainder(prior, parts[1][8..])) return;
-        task.Result = start == 0 ? task.Say ?? "" : task.Result[..start].TrimEnd();
+        if (task.IsOpen)
+        {
+            if (parts[1] != "REPLACED" || !prior.Waiting) return;
+            CloseWaiting(task, prior);
+        }
+        else if (parts[1] == "ALL" && prior.Waiting) CloseWaiting(task, prior);
+        else if (parts[1] == "ALL") task.ResumesAction = prior; // ResolveAction owns the history chain.
+        else if (prior.Waiting || !parts[1].StartsWith("REMAINS ", StringComparison.Ordinal) || !KeepRemainder(prior, parts[1][8..])) return;
+        task.Result = start == 0 ? task.Say ?? task.Attention ?? "" : task.Result[..start].TrimEnd();
+    }
+
+    /// <summary>What an earlier task waited for is over, or the later one waits for the same thing now. Its answer stays in the history of the later one.</summary>
+    private static void CloseWaiting(AgentTask task, AgentTask prior)
+    {
+        if (task.IsOpen) prior.SupersededBy = task.Id;
+        else prior.ResolvedBy = task.Id;
+        (prior.Attention, prior.Waiting, task.Earlier) = (null, false, prior);
     }
 
     private bool KeepRemainder(AgentTask prior, string remaining)
@@ -61,9 +77,10 @@ public sealed partial class AgentTasks
         return true;
     }
 
-    // Reviewed partial repairs for older done turns whose answer was not retained.
-    // Require the exact reviewed inputs. Never guess a relationship from the summaries.
-    private sealed record TaskReview(string Chat, string App, string Task, string Prior, string Summary, string Attention, string Remaining);
+    // Reviewed repairs for older reminders. Require the exact reviewed inputs. Never guess a relationship from the summaries.
+    // Remaining: a later done turn, whose answer was not retained, settled a part. Replaced: a later open turn covers the same outside wait.
+    // Settled: the reminder itself was reviewed, and its work is finished. It has no later turn.
+    private sealed record TaskReview(string Chat, string App, string Task, string Prior, string Summary, string Attention, string Remaining, bool Replaced = false, bool Settled = false);
 
     private bool RestoreReviews(List<AgentTask> past, List<TaskLink> links, List<TaskReview> reviews)
     {
@@ -74,13 +91,26 @@ public sealed partial class AgentTasks
         var changed = false;
         foreach (var review in reviews)
         {
-            if (review is not { Summary.Length: > 0, Remaining.Length: > 0 } ||
-                byTask[review.Task].Count() != 1 || byPrior[review.Prior].Count() != 1 ||
-                links.Any(l => l?.Task == review.Task) ||
-                byId[review.Task].ToArray() is not [{ Done: true, Ended: "completed", Delivery: Delivery.Active, IsOpen: false } task] ||
-                byId[review.Prior].ToArray() is not [var prior] || !CanReview(task, prior) ||
-                task.Chat != review.Chat || task.App != review.App || task.Summary != review.Summary || prior.Attention != review.Attention) continue;
-            changed |= KeepRemainder(prior, review.Remaining);
+            if (review == null || byPrior[review.Prior].Count() != 1 || byId[review.Prior].ToArray() is not [var prior] ||
+                prior.Chat != review.Chat || prior.App != review.App || prior.Attention != review.Attention) continue;
+            if (review.Settled)
+            {
+                if (review is not { Task: null, Remaining: null, Replaced: false } ||
+                    prior is not { IsOpen: true, Attention.Length: > 0, Problem: not { Length: > 0 }, Delivery: Delivery.Active, Scheduled: null }) continue;
+                // Its own answer is what settled it, and naming that keeps the answer readable.
+                (prior.Attention, prior.Waiting, prior.ResolvedBy) = (null, false, prior.Id);
+                changed = true;
+                continue;
+            }
+            if (review is not { Summary.Length: > 0, Task: not null } || byTask[review.Task].Count() != 1 || links.Any(l => l?.Task == review.Task) ||
+                byId[review.Task].ToArray() is not [{ Ended: "completed", Delivery: Delivery.Active } task] || !CanReview(task, prior) || task.Summary != review.Summary) continue;
+            if (review.Replaced)
+            {
+                if (review.Remaining != null || !prior.Waiting || task is not { IsOpen: true, Attention.Length: > 0 }) continue;
+                CloseWaiting(task, prior);
+                changed = true;
+            }
+            else if (task is { Done: true, IsOpen: false } && !prior.Waiting && review.Remaining is { Length: > 0 }) changed |= KeepRemainder(prior, review.Remaining);
         }
         return changed;
     }

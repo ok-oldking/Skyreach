@@ -36,7 +36,7 @@ public sealed partial class AgentTasksTests
             Assert.False(sent.Error, sent.Text);
             await UntilAsync(() => codex.Whole != null);
             var note = codex.Whole!;
-            Assert.DoesNotContain("22223333/", note);
+            Assert.Contains(note.Split('\n'), l => l.StartsWith("22223333/") && l.EndsWith(" | waiting | CI"));
             Assert.DoesNotContain("33334444/", note);
             Assert.DoesNotContain("44445555/", note);
             var key = note.Split('\n').Single(l => l.StartsWith(prior.Id + "/")).Split(' ')[0];
@@ -57,6 +57,118 @@ public sealed partial class AgentTasksTests
         Assert.Equal(expected, again.Snapshot().SingleOrDefault(t => t.Id == prior.Id)?.Attention);
         foreach (var other in rows.Skip(1))
             Assert.Contains(again.Snapshot(), t => t.Id == other.Id && t.Attention == other.Attention && t.Waiting == other.Waiting);
+    }
+
+    [Fact]
+    public async Task FinishedWorkWithARestartNoteIsToldOnceAndLeavesNothingOpen()
+    {
+        const string say = "Fixed and committed. Restart the app to use it.";
+        var codex = new Codex(_wow) { Answer = "Fixed in abc1234. Restart the app to load it.\nSKYREACH: done | " + say };
+        await using var tasks = Tasks(codex);
+        tasks.Start();
+        Assert.False((await Call(tasks, "send_task", new { chat = ChatId, message = "Fix", when = "now", summary = Asked })).Error);
+        codex.Status = "completed";
+        var report = await ReportAsync(tasks);
+        Assert.Equal(say, report.Say);
+        tasks.Reported(report.Id);
+        Assert.Null(tasks.NextReport());
+        var shown = Assert.Single(tasks.Snapshot());
+        Assert.Equal((AgentTaskStage.Completed, ""), (shown.Stage, shown.Attention));
+        Assert.Contains("Restart the app", tasks.Read(report.Id)!.Text);
+    }
+
+    [Theory]
+    [InlineData("Two tests fail.")]
+    [InlineData("Should I delete the old records?")]
+    public async Task AFailureOrADecisionStaysOpenAlsoAfterARestart(string open)
+    {
+        var codex = new Codex(_wow) { Answer = "Changed.\nSKYREACH: attention | " + open };
+        await using (var tasks = Tasks(codex))
+        {
+            tasks.Start();
+            Assert.False((await Call(tasks, "send_task", new { chat = ChatId, message = "Fix", when = "now", summary = Asked })).Error);
+            codex.Status = "completed";
+            tasks.Reported((await ReportAsync(tasks)).Id);
+        }
+        await using var again = Tasks(codex);
+        again.Start();
+        var shown = Assert.Single(again.Snapshot());
+        Assert.Equal((AgentTaskStage.Unresolved, open, false), (shown.Stage, shown.Attention, shown.Waiting));
+    }
+
+    [Theory]
+    [InlineData("REPLACED", "waiting | Resubmitted, in review.", true)]
+    [InlineData("REPLACED", "attention | The review refused it.", true)]
+    [InlineData("ALL", "done | The review passed.", true)]
+    [InlineData("", "waiting | Another video is in review.", false)]
+    [InlineData("", "done | Changed something else.", false)]
+    [InlineData("ALL", "waiting | In review.", false)]
+    [InlineData("REPLACED", "done | Sent.", false)]
+    [InlineData("REPLACED", "attention |", false)]
+    [InlineData("REMAINS Merge it.", "done | Built.", false)]
+    public async Task AWaitingReminderEndsOnlyWhenALaterResultNamesIt(string resolution, string footer, bool closed)
+    {
+        Directory.CreateDirectory(_state);
+        // Two things wait in the same chat, and only one of them is named.
+        var video = Reminder("9df1822a", "Video in review") with { Waiting = true };
+        var build = Reminder("58698227", "Build runs") with { Waiting = true };
+        File.WriteAllText(Path.Combine(_state, "interrupted-tasks.json"), JsonSerializer.Serialize(new[] { video, build }));
+        var codex = new Codex(_wow);
+        string id;
+        void Check(AgentTasks tasks)
+        {
+            var shown = tasks.Snapshot();
+            Assert.Contains(shown, t => t.Id == build.Id && t is { Waiting: true, Attention: "Build runs" });
+            Assert.Equal(!closed, shown.Any(t => t.Id == video.Id && t is { Waiting: true, Attention: "Video in review" }));
+            if (!footer.StartsWith("done")) Assert.Contains(shown, t => t.Id == id && t.Stage == AgentTaskStage.Unresolved);
+            // What the earlier one answered can still be read.
+            if (closed) Assert.Contains(video.Written, Assert.Single(tasks.Read(id)!.Earlier).Text);
+        }
+        await using (var tasks = Tasks(codex))
+        {
+            tasks.Start();
+            Assert.False((await Call(tasks, "send_task", new { chat = ChatId, message = "Go on", when = "now", summary = Asked })).Error);
+            await UntilAsync(() => codex.Whole != null);
+            var key = codex.Whole!.Split('\n').Single(l => l.StartsWith(video.Id + "/")).Split(' ')[0];
+            codex.Answer = "Sent.\n" + (resolution.Length > 0 ? $"SKYREACH-RESOLVED {key} | {resolution}\n" : "") + "SKYREACH: " + footer;
+            codex.Status = "completed";
+            var report = await ReportAsync(tasks);
+            tasks.Reported(id = report.Id);
+            if (closed) Assert.Equal("Sent.", tasks.Read(id)!.Text);
+            Check(tasks);
+        }
+        await using var again = Tasks(codex);
+        again.Start();
+        Check(again);
+    }
+
+    [Fact]
+    public async Task ReviewedRecordsCloseAtTheNextStartAndAllOthersStay()
+    {
+        Directory.CreateDirectory(_state);
+        var finished = Reminder("08ca5e1b", "Committed. Restart to use it.");
+        var merged = Reminder("58698227", "CI runs, then merge.") with { Waiting = true };
+        var first = Reminder("9df1822a", "Video in review") with { Waiting = true };
+        var second = Reminder("78326c85", "Resubmitted, in review") with { Waiting = true, Created = DateTime.UtcNow.AddMinutes(-3), EndedAt = DateTime.UtcNow.AddMinutes(-2) };
+        var failed = Reminder("d86dc812", "PetHeight failed.");
+        var changed = Reminder("11112222", "License required");
+        File.WriteAllText(Path.Combine(_state, "interrupted-tasks.json"), JsonSerializer.Serialize(new[] { finished, merged, first, second, failed, changed }));
+        object Settled(AgentTasks.Interrupted row, string? attention = null) => new { row.Chat, row.App, Prior = row.Id, Attention = attention ?? row.Attention, Settled = true };
+        var path = Path.Combine(_state, "task-reviews.local.json");
+        File.WriteAllText(path, JsonSerializer.Serialize(new[] {
+            Settled(finished), Settled(merged), Settled(changed, "Something else"),
+            new { second.Chat, second.App, Task = second.Id, Prior = first.Id, second.Summary, first.Attention, Replaced = true }
+        }));
+        for (var i = 0; i < 2; i++)
+        {
+            await using var tasks = Tasks(new Codex(_wow));
+            tasks.Start();
+            Assert.Equal([changed.Id, second.Id, failed.Id], tasks.Snapshot().Select(t => t.Id).Order());
+            Assert.Equal([first.Id], tasks.Snapshot().Single(t => t.Id == second.Id).Continues);
+            Assert.Contains(finished.Written, tasks.Read(finished.Id)!.Text);
+            // The repair is kept in the history itself.
+            File.Delete(path);
+        }
     }
 
     [Theory]
