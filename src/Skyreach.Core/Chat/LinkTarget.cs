@@ -33,6 +33,8 @@ public static class LinkTarget
     /// <summary>The file or folder on this PC that a link points to.</summary>
     public static string? LocalPath(string? link) => Uri.TryCreate(link, UriKind.Absolute, out var uri) ? PathOf(uri) : null;
 
+    internal static bool IsMarkdown(string path) => Path.GetExtension(path).ToLowerInvariant() is ".md" or ".markdown";
+
     internal static bool IsImage(string path) => Path.GetExtension(path).ToLowerInvariant() is
         ".png" or ".jpg" or ".jpeg" or ".gif" or ".webp" or ".bmp";
 

@@ -96,16 +96,25 @@ internal sealed class CodexReply(Action<string, bool>? voice)
         }
     }
 
-    private static MarkdownDocument Parse(string markdown, string? folder = null)
+    internal static string RenderDocument(string markdown, string folder) =>
+        Parse(markdown, folder, localImages: true).ToHtml(Pipeline);
+
+    private static MarkdownDocument Parse(string markdown, string? folder = null, bool localImages = false)
     {
         var document = Markdown.Parse(markdown, Pipeline);
-        // ReplyView loads image sources automatically. Display Markdown images as
-        // links instead, leaving network access to an explicit click.
+        // Only a document opened by the user embeds local pictures. Remote images
+        // always need an explicit click, including in the document viewer.
         foreach (var link in document.Descendants<LinkInline>())
         {
+            var address = LinkTarget.Resolve(link.Url, folder);
+            if (localImages && link.IsImage && LinkTarget.LocalPath(address) is { } path && LinkTarget.IsImage(path))
+            {
+                link.Url = address;
+                continue;
+            }
             if (link.IsImage && link.FirstChild == null) link.AppendChild(new LiteralInline(link.Url ?? ""));
             link.IsImage = false;
-            if (LinkTarget.Resolve(link.Url, folder) is not { } address) link.Url = "";
+            if (address == null) link.Url = "";
             else if (LinkTarget.LocalPath(address) != null) link.Url = address;
         }
         return document;

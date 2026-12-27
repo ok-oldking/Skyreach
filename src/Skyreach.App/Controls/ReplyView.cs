@@ -473,7 +473,7 @@ public sealed partial class ReplyView : StackPanel
         return blocks.Count > 1 || blocks.Any(b => b.Tag != "p");
     }
 
-    private static Control Gallery(Node node)
+    private Control Gallery(Node node)
     {
         var images = new List<Node>();
         void Find(Node parent)
@@ -502,7 +502,9 @@ public sealed partial class ReplyView : StackPanel
     [GeneratedRegex(@"^data:image/(?:png|jpe?g|gif|webp|bmp);base64,(.+)$", RegexOptions.Singleline | RegexOptions.IgnoreCase)]
     private static partial Regex RasterDataUrl();
 
-    private static Control Picture(Node node)
+    internal Func<string, Bitmap?>? LocalPicture { get; init; }
+
+    private Control Picture(Node node)
     {
         var source = node.Attributes.GetValueOrDefault("src", "");
         var alt = node.Attributes.GetValueOrDefault("alt", "");
@@ -515,6 +517,12 @@ public sealed partial class ReplyView : StackPanel
         if (alt.Length > 0) Avalonia.Automation.AutomationProperties.SetName(image, alt);
         ChatPictures.OpensViewer(image, () => ReplyPictures(image));
 
+        if (LocalPicture != null && LinkTarget.LocalPath(source) is { } path && LinkTarget.IsImage(path))
+        {
+            if (LocalPicture(path) is not { } bitmap) return placeholder;
+            image.Source = bitmap;
+            return image;
+        }
         if (Images.TryGetValue(source, out var cached)) { image.Source = cached; return image; }
         if (RasterDataUrl().Match(source) is { Success: true } data)
         {

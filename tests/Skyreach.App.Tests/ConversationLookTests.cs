@@ -72,13 +72,71 @@ public partial class CompanionOverlayTests
         window.CaptureRenderedFrame()!.Save(file, Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default);
     }
 
-    private static void Click(OverlayWindow window, Visual target, Point at)
+    private static void Click(Window window, Visual target, Point at)
     {
         var point = target.TranslatePoint(at, window)!.Value;
         window.MouseMove(point);
         window.MouseDown(point, MouseButton.Left);
         window.MouseUp(point, MouseButton.Left);
     }
+
+    [Fact]
+    public Task MarkdownViewerOpensThePetGuideFromATaskReport() => InConversation(new TalkingChat(), async (_, vm, window, desktop) =>
+    {
+        var root = Path.GetFullPath("../../../../..", AppContext.BaseDirectory);
+        const string title = "从一张参考图制作完整的 Skyreach 桌宠";
+        var report = AgentReport.Create("cb1c043e", "completed", "Guide", root, "", $"[{title}](docs/pet-from-one-image.zh-CN.md)", null);
+        MarkdownViewerWindow? viewer = null;
+        using var opened = Window.WindowOpenedEvent.AddClassHandler<MarkdownViewerWindow>((v, _) => viewer = v);
+        try
+        {
+            vm.ShowReportCommand.Execute(AgentReport.Task(report.Text)!);
+            await Drawn();
+            var block = window.FindControl<ReplyView>("TaskText")!.GetVisualDescendants().OfType<SelectableTextBlock>().Single();
+            Click(window, block, new Point(15, 10));
+            await Drawn();
+            Assert.NotNull(viewer);
+            Assert.Equal("pet-from-one-image.zh-CN.md", viewer.Title);
+            Assert.Contains(viewer.GetVisualDescendants().OfType<SelectableTextBlock>(), b => b.Inlines?.Text == title);
+            Assert.Empty(desktop.Opened);
+        }
+        finally { viewer?.Close(); }
+    });
+
+    [Fact]
+    public Task MarkdownViewerResolvesLinksAndPicturesBesideTheDocument() => InConversation(new TalkingChat(), async (_, vm, window, desktop) =>
+    {
+        var folder = Directory.CreateTempSubdirectory();
+        var file = Path.Combine(folder.FullName, "guide.md");
+        var viewers = new List<MarkdownViewerWindow>();
+        using var opened = Window.WindowOpenedEvent.AddClassHandler<MarkdownViewerWindow>((v, _) => viewers.Add(v));
+        try
+        {
+            File.WriteAllBytes(Path.Combine(folder.FullName, "图 1.png"), Png(80, 40));
+            File.WriteAllText(Path.Combine(folder.FullName, "next.markdown"), "# Next");
+            File.WriteAllText(file, "[Read more](./next.markdown#next)\n\n![preview](图%201.png)\n\n![remote](https://example.org/photo.png)");
+            vm.OpenLink(new Uri(file).AbsoluteUri);
+            await Drawn();
+            var viewer = Assert.Single(viewers);
+            var document = viewer.GetVisualDescendants().OfType<ReplyView>().Single();
+            var picture = Assert.Single(document.GetVisualDescendants().OfType<Image>());
+            Assert.NotNull(picture.Source);
+            var blocks = document.GetVisualDescendants().OfType<SelectableTextBlock>().ToList();
+            Assert.Contains(blocks.SelectMany(b => b.Inlines!.OfType<ReplyView.LinkRun>()), link => link.Url == "https://example.org/photo.png");
+            Click(viewer, blocks[0], new Point(15, 10));
+            await Drawn();
+            Assert.Equal("next.markdown", viewers[1].Title);
+            Click(viewer, picture, new Point(10, 10));
+            await Drawn();
+            Assert.IsType<ImageViewerWindow>(Assert.Single(viewer.OwnedWindows));
+            Assert.Empty(desktop.Opened);
+        }
+        finally
+        {
+            foreach (var viewer in viewers) viewer.Close();
+            folder.Delete(true);
+        }
+    });
 
     [Fact]
     public Task LocalImageLinksOpenAStandaloneViewer() => InConversation(new TalkingChat(), async (_, vm, window, desktop) =>

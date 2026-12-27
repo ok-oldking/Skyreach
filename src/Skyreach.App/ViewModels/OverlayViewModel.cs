@@ -1426,7 +1426,7 @@ public sealed partial class OverlayViewModel : ObservableObject
             if (LinkTarget.LocalPath(address) is not { } path) desktop.OpenUrl(url);
             else if (Directory.Exists(path)) desktop.OpenFolder(path);
             else if (!File.Exists(path)) ShowError(T("“{0}” is no longer there.", Path.GetFileName(path)));
-            else if (LinkTarget.IsImage(path) && ViewFileRequested is { } view) view(path);
+            else if ((LinkTarget.IsMarkdown(path) || LinkTarget.IsImage(path)) && ViewFileRequested is { } view) view(path);
             else if (LinkTarget.IsViewable(path)) desktop.OpenUrl(path);
             else desktop.RevealFile(path);
         }
