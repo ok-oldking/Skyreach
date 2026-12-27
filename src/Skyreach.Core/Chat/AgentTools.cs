@@ -105,7 +105,7 @@ public static class AgentTools
                 work = new { type = "string", @enum = new[] { WorkEdit, WorkRead }, description = "\"read\" if it changes no files, such as a question or a review: it starts at once. Otherwise \"edit\", the default: beside other work in the same Git repository, " +
                     "a new chat then gets its own worktree." },
                 same_work_as = new { type = "string", description = "Only with project: the id of a task whose files this new chat needs, such as to review its work or hand it to another agent. It waits while they are being changed. after and continues imply it." },
-                app = new { type = "string", description = App + " Only supply app when the user explicitly chose it. An existing chat must belong to that app. Omit it for automatic selection." },
+                app = new { type = "string", description = App + " Omit for automatic selection unless the user explicitly chose it. An existing chat must belong to it." },
                 message = new { type = "string", minLength = 1, maxLength = MessageLimit, description = "The complete prompt for the other agent." },
                 summary = new { type = "string", minLength = 1, maxLength = TaskSummaryLimit, description = TaskSummary },
                 when = new { type = "string", @enum = new[] { Now, Queue }, description = "\"now\": start at once. Always for a new chat. In a busy chat it sends nothing. " +
