@@ -1,0 +1,239 @@
+using System.Text.Json.Nodes;
+using Avalonia.Threading;
+using Skyreach.App.ViewModels;
+using Skyreach.Core.Phone;
+using Skyreach.Core.Voice;
+
+namespace Skyreach.App.Services;
+
+/// <summary>
+/// Speech of one phone. It is recognized like speech at this PC, and replies are read with the same voice, but the microphone, the speakers and
+/// the settings of this PC are not touched.
+/// </summary>
+internal sealed class PhoneSpeech : IPhoneSpeech
+{
+    /// <summary>Above this level somebody probably speaks, in dB.</summary>
+    private const double Hearing = -45;
+    private static readonly TimeSpan Longest = TimeSpan.FromMinutes(5);
+    private readonly string _device;
+    private readonly AppHost _host;
+    private readonly OverlayViewModel _vm;
+    private readonly OverlayViewModel.PhoneDesk _desk;
+    private readonly PhoneMicrophone _microphone = new();
+    private readonly PhoneAudioOutput _output = new();
+    private readonly LocalDictation _dictation;
+    private readonly LocalVoice _voice;
+    private readonly DispatcherTimer _timer;
+    private IPhonePeer? _peer;
+    private string _state = "idle", _error = "";
+    private string? _turn, _readMessage;
+    private bool _commit;
+    private DateTime _since, _lastSound, _progressTold;
+    private double _progress;
+    private bool _readsThis, _readAloud;
+
+    public event Action? Changed;
+
+    public PhoneSpeech(string device, AppHost host, OverlayViewModel vm, OverlayViewModel.PhoneDesk desk)
+    {
+        (_device, _host, _vm, _desk) = (device, host, vm, desk);
+        _dictation = host.CreateDictation(_microphone);
+        _dictation.Started += (success, _) => Dispatcher.UIThread.Post(() => OnStarted(success));
+        _dictation.Finished += result => Dispatcher.UIThread.Post(() => OnFinished(result));
+        _voice = new LocalVoice(null, _output);
+        _voice.Started += _ => Dispatcher.UIThread.Post(() => Read(0));
+        _voice.Progress += (_, fraction) => Dispatcher.UIThread.Post(() => { if (_voice.IsPlaying) Read(fraction); });
+        _voice.Completed += (_, _) => Dispatcher.UIThread.Post(() => { if (!_voice.IsPlaying) EndReading(); });
+        vm.PhoneNextReply += OnNextReply;
+        vm.PhoneReply += OnReply;
+        vm.PhoneReplyDropped += OnReplyDropped;
+        _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+        _timer.Tick += (_, _) => Listen();
+    }
+
+    public bool CanListen => _host.UsesDirectAudio || SpeechModels.IsInstalled(SpeechModels.Get(_host.Settings.SttModel));
+    public bool CanRead => _host.PhoneReader != null;
+
+    public IPhonePeer? Peer
+    {
+        set
+        {
+            if (_peer != null) _peer.Audio -= _microphone.Feed;
+            Cancel();
+            StopReading();
+            _microphone.Forget();
+            _peer = _output.Peer = value;
+            if (value != null) value.Audio += _microphone.Feed;
+        }
+    }
+
+    // ---- Listening
+
+    public JsonObject Voice
+    {
+        get
+        {
+            var json = new JsonObject { ["state"] = _state };
+            if (_turn != null) json["turnId"] = _turn;
+            if (_error.Length > 0) json["error"] = _error;
+            return json;
+        }
+    }
+
+    private void Show(string state, string error = "")
+    {
+        (_state, _error) = (state, error);
+        Changed?.Invoke();
+    }
+
+    public string? Start(string turn)
+    {
+        if (!CanListen) return "unavailable";
+        if (_state != "idle") return "busy";
+        // The microphone of the phone would hear it.
+        StopReading();
+        (_turn, _commit, _since, _lastSound) = (turn, false, DateTime.UtcNow, default);
+        Show("starting");
+        _dictation.Start(_host.UsesDirectAudio ? null : _host.Settings.SttModel, "");
+        return null;
+    }
+
+    private void OnStarted(bool success)
+    {
+        if (_state != "starting") return;
+        if (!success) { End("unavailable"); return; }
+        _timer.Start();
+        Show("listening");
+    }
+
+    private void Listen()
+    {
+        if (_state is not ("listening" or "hearing")) { _timer.Stop(); return; }
+        if (DateTime.UtcNow - _since > Longest) { Stop(_turn!, commit: true); return; }
+        if (_dictation.Level > Hearing) _lastSound = DateTime.UtcNow;
+        var state = DateTime.UtcNow - _lastSound < TimeSpan.FromMilliseconds(600) ? "hearing" : "listening";
+        if (state != _state) Show(state);
+    }
+
+    public string? Stop(string turn, bool commit)
+    {
+        if (turn != _turn) return "conflict";
+        if (_state is not ("starting" or "listening" or "hearing")) return "conflict";
+        _timer.Stop();
+        if (!commit || _state == "starting")
+        {
+            Cancel();
+            return null;
+        }
+        _commit = true;
+        Show("transcribing");
+        _dictation.Stop(cancel: false);
+        return null;
+    }
+
+    private void Cancel()
+    {
+        if (_state == "idle") return;
+        _commit = false;
+        _timer.Stop();
+        _dictation.Stop(cancel: true);
+        End();
+    }
+
+    /// <summary>The phone still sees the turn that has ended.</summary>
+    private void End(string error = "")
+    {
+        _microphone.Forget();
+        Show("idle", error);
+    }
+
+    private void OnFinished(DictationResult result)
+    {
+        if (_state != "transcribing" || !_commit) return;
+        _commit = false;
+        var text = result.Text.Trim();
+        // As with speech at this PC, a single character is most likely noise.
+        if (!result.Success || result.OggOpus == null && text.Count(char.IsLetterOrDigit) < 2)
+        {
+            End(result.Message.StartsWith("Speech recognition failed", StringComparison.Ordinal) ? "internal" : "no_speech");
+            return;
+        }
+        End(_vm.SendFromPhone(new PhoneOrigin(_device, null, "voice"), text, result.OggOpus) ?? "");
+    }
+
+    // ---- Reading
+
+    public bool ReadAloud
+    {
+        get => _readAloud;
+        set
+        {
+            if (_readAloud == value) return;
+            _readAloud = value;
+            if (!value) StopReading();
+            else if (_host.PhoneReader is { } reader)
+            {
+                _voice.SetSynthesizer(reader);
+                _voice.Preload();
+            }
+        }
+    }
+
+    public JsonObject Speech => _readMessage == null ? [] : new() { ["messageId"] = _readMessage, ["progress"] = Math.Round(_progress, 3) };
+
+    private void OnNextReply()
+    {
+        _readsThis = _readAloud && _peer != null && _state is "idle" or "transcribing";
+        if (!_readsThis) return;
+        // The voice may have been changed in the settings.
+        _voice.SetSynthesizer(_host.PhoneReader);
+        _voice.NextReply();
+    }
+
+    private void OnReply(string text, bool final)
+    {
+        if (_readsThis) _voice.Update(text, final);
+    }
+
+    private void OnReplyDropped()
+    {
+        if (_readsThis) _voice.DropReply();
+        _readsThis = false;
+        if (!_voice.IsPlaying) EndReading();
+    }
+
+    private void Read(double progress)
+    {
+        var started = _readMessage == null;
+        if (started) _readMessage = _desk.ReplyId;
+        if (_readMessage == null) return;
+        _progress = progress;
+        if (!started && DateTime.UtcNow - _progressTold < TimeSpan.FromMilliseconds(400)) return;
+        _progressTold = DateTime.UtcNow;
+        Changed?.Invoke();
+    }
+
+    private void EndReading()
+    {
+        if (_readMessage == null) return;
+        (_readMessage, _progress) = (null, 0);
+        Changed?.Invoke();
+    }
+
+    public void StopReading()
+    {
+        _readsThis = false;
+        _voice.Stop();
+        EndReading();
+    }
+
+    public void Dispose()
+    {
+        _vm.PhoneNextReply -= OnNextReply;
+        _vm.PhoneReply -= OnReply;
+        _vm.PhoneReplyDropped -= OnReplyDropped;
+        Peer = null;
+        _voice.Dispose();
+        _output.Dispose();
+    }
+}

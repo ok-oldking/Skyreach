@@ -79,7 +79,7 @@ public sealed partial class AgentModelPicker(string app, string name, AgentTasks
         "low" => T("Low"), "medium" => T("Medium"), "high" => T("High"), "xhigh" => T("Extra high"), "max" => T("Maximum"), "ultra" => T("Ultra"), _ => effort
     };
 
-    private static string TierName(string tier) => tier switch
+    internal static string TierName(string tier) => tier switch
     {
         AgentModels.Flagship => T("Flagship"), AgentModels.Balanced => T("Balanced"), AgentModels.Economy => T("Economy"), _ => tier
     };

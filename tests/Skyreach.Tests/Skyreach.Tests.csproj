@@ -10,6 +10,9 @@
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
   </ItemGroup>
   <ItemGroup>
+    <None Update="phone-example.txt" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\..\src\Skyreach.Core\Skyreach.Core.csproj" />
   </ItemGroup>
   <ItemGroup>

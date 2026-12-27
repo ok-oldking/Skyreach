@@ -1,0 +1,375 @@
+using System.Collections.Specialized;
+using System.Text.Json.Nodes;
+using CommunityToolkit.Mvvm.Input;
+using Skyreach.App.Services;
+using Skyreach.Core.Chat;
+using Skyreach.Core.Diagnostics;
+using Skyreach.Core.Localization;
+using Skyreach.Core.Phone;
+using static Skyreach.Core.Localization.Localizer;
+
+namespace Skyreach.App.ViewModels;
+
+/// <summary>
+/// The open chat as a paired phone sees and uses it. The phone works with the same conversation, but nothing it does touches the draft, the
+/// recording or the voice of this PC.
+/// </summary>
+public sealed partial class OverlayViewModel
+{
+    /// <summary>What the main chat writes, for a voice on a phone. The second one is true at the end.</summary>
+    internal event Action<string, bool>? PhoneReply;
+    internal event Action? PhoneNextReply;
+    /// <summary>The newest reply was stopped.</summary>
+    internal event Action? PhoneReplyDropped;
+    /// <summary>A message of a phone that was accepted never reached the agent.</summary>
+    internal event Action<PhoneOrigin, string>? PhoneMessageLost;
+
+    /// <summary>The question on the screen came from this phone.</summary>
+    private PhoneOrigin? _phoneQuestion;
+
+    private bool LosePhoneMessage(ChatRequest? request)
+    {
+        if (request?.Origin is not { } origin) return false;
+        PhoneMessageLost?.Invoke(origin, "agent_error");
+        return true;
+    }
+
+    private void NotePhoneQuestion(PhoneOrigin? origin)
+    {
+        _phoneQuestion = origin;
+        Desk?.NoteQuestion(History.Count, origin);
+    }
+
+    /// <summary>Like a message from the box or from speech here. Returns an error code of the phone protocol, or null.</summary>
+    internal string? SendFromPhone(PhoneOrigin origin, string text, byte[]? audio = null, string? heard = null)
+    {
+        text = text.Trim();
+        if (InSetup) return "unavailable";
+        if (Session is not { } tab || _stopping || FollowUp != null) return "busy";
+        if (text.Length == 0 && audio == null) return "bad_message";
+        if (audio != null && !_host.UsesDirectAudio) return "unavailable";
+        Log.Info($"Send requested by a phone tab={tab.Id} characters={text.Length}");
+        var request = new ChatRequest(tab.Id, text, [], audio) { Origin = origin, Heard = heard };
+        if (!IsReplyPending) StartReply(request);
+        else if (origin.Input == "voice") _ = SteerAsync(request);
+        else
+        {
+            FollowUp = request;
+            InterruptReply();
+        }
+        return null;
+    }
+
+    internal PhoneDesk? Desk { get; private set; }
+    internal PhoneDesk CreateDesk() => Desk ??= new PhoneDesk(this, _host);
+
+    /// <summary>Translates between the overlay and the phone protocol.</summary>
+    internal sealed class PhoneDesk : IPhoneDesk
+    {
+        private const int Shown = 30, MostCharacters = 200_000;
+        private static readonly TimeSpan UsageLasts = TimeSpan.FromMinutes(10);
+        private readonly OverlayViewModel _vm;
+        private readonly AppHost _host;
+        // The place of a message in the conversation is its ID. It changes when another conversation, or an earlier part of it, takes the place.
+        private string _epoch = NewEpoch();
+        private readonly Dictionary<int, PhoneOrigin> _origins = [];
+        private readonly Dictionary<int, string> _times = [];
+        private readonly Dictionary<string, AgentModels> _models = [];
+        private DateTime _usageRead, _tasksRead;
+        private IReadOnlyList<(string, JsonObject)> _tasks = [];
+        private bool _tasksChanged = true;
+
+        public PhoneDesk(OverlayViewModel vm, AppHost host)
+        {
+            (_vm, _host) = (vm, host);
+            vm.History.CollectionChanged += (_, change) =>
+            {
+                if (change.Action == NotifyCollectionChangedAction.Reset || change.Action == NotifyCollectionChangedAction.Add && change.NewStartingIndex != vm.History.Count - 1)
+                {
+                    _epoch = NewEpoch();
+                    _origins.Clear();
+                    _times.Clear();
+                }
+            };
+            host.Agents.Changed += () => _tasksChanged = true;
+        }
+
+        private static string NewEpoch() => Guid.NewGuid().ToString("N")[..8];
+        internal void NoteQuestion(int index, PhoneOrigin? origin)
+        {
+            _times.Remove(index);
+            if (origin == null) _origins.Remove(index);
+            else _origins[index] = origin;
+        }
+
+        /// <summary>A phone has connected: read what is only read when somebody looks.</summary>
+        public void Refresh()
+        {
+            _tasksChanged = true;
+            foreach (var provider in ChatProviders.All) _ = ReadModelsAsync(provider.App);
+            ReadUsage();
+        }
+
+        private void ReadUsage()
+        {
+            if (DateTime.UtcNow - _usageRead < UsageLasts) return;
+            _usageRead = DateTime.UtcNow;
+            _vm.LookAtUsageCommand.Execute(_vm.UsageAgents);
+        }
+
+        private async Task ReadModelsAsync(string app)
+        {
+            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(40));
+            try { _models[app] = await Task.Run(() => _host.Agents.ModelsAsync(app, false, limit.Token), limit.Token); }
+            // An agent that is not installed has none.
+            catch (Exception error) { Log.Debug($"The models of {app} could not be read for a phone ({error.GetType().Name})"); }
+        }
+
+        // ---- Messages
+
+        private string Id(int index) => $"{_epoch}-{index}";
+
+        private PhoneMessage Message(int index, ChatMessage message, string status = "complete")
+        {
+            if (!_times.TryGetValue(index, out var at)) at = _times[index] = PhoneTime.Text(DateTime.UtcNow);
+            var json = new JsonObject { ["role"] = message.IsUser ? "user" : message.IsReport ? "report" : message.IsDivider ? "divider" : "assistant", ["at"] = at };
+            if (message.IsUser && _origins.GetValueOrDefault(index) is { } origin)
+            {
+                json["input"] = origin.Input;
+                if (origin.ClientId != null) json["clientId"] = origin.ClientId;
+            }
+            if (message.Task is { } task) json["report"] = Report(task);
+            var text = message.Text.Length == 0 && message.Attachments.Count > 0 ? Attachment.Names(message.Attachments) : message.Text;
+            return new(Id(index), text.Length > MostCharacters ? text[..MostCharacters] + "…" : text, status, json);
+        }
+
+        private static JsonObject Report(TaskReport report) => new()
+        {
+            ["id"] = report.Id, ["title"] = report.Title,
+            ["stage"] = report.IsHere ? "working" : report.IsPrompt ? "needsUser" : report.IsUnresolved ? "unresolved" : report.IsDone ? "completed" : report.IsStopped ? "stopped" : report.IsUnverified ? "unverified" : "failed",
+            ["agent"] = report.App, ["project"] = report.Project,
+            ["detail"] = report.Problem.Length > 0 ? UserErrors.Explain(report.Problem, report.App) : report.Attention ?? ""
+        };
+
+        /// <summary>The conversation from an index on, with the question and the reply that are not part of the history yet.</summary>
+        private List<PhoneMessage> Messages(int from, int to)
+        {
+            var list = new List<PhoneMessage>();
+            var count = _vm.History.Count;
+            for (var i = Math.Max(0, from); i < Math.Min(count, to); i++) list.Add(Message(i, _vm.History[i]));
+            if (to <= count) return list;
+            if (_vm.HasPrompt)
+                list.Add(Message(count++, new ChatMessage(_vm.PromptIsReport ? ChatMessage.ReportRole : "user", _vm.DisplayPrompt) { Attachments = _vm.PromptAttachments, Task = _vm.PromptTask }));
+            if (_vm.ReplyText.Length > 0)
+                list.Add(Message(count, new ChatMessage("assistant", _vm.ReplyText), _vm.IsReplyPending ? "streaming" : _vm._continueStopped ? "stopped" : _vm.CanContinue ? "interrupted" : "complete"));
+            return list;
+        }
+
+        public string? ReplyId => _vm.ReplyText.Length == 0 ? null : Id(_vm.History.Count + (_vm.HasPrompt ? 1 : 0));
+
+        /// <summary>As many of the last ones as fit into one message to the phone.</summary>
+        private static List<PhoneMessage> Fitting(List<PhoneMessage> messages)
+        {
+            var (first, characters) = (messages.Count, 0);
+            while (first > 0 && (characters += messages[first - 1].Text.Length) <= MostCharacters + 1 || first == messages.Count && first > 0) first--;
+            return messages[first..];
+        }
+
+        public PhoneView Look()
+        {
+            ReadUsage();
+            var start = Math.Max(0, _vm.History.Count - Shown);
+            var all = Messages(start, int.MaxValue);
+            var messages = Fitting(all);
+            return new(messages, start > 0 || messages.Count < all.Count, Tasks(), Agents(), Turn(), Notice());
+        }
+
+        public (IReadOnlyList<PhoneMessage> Messages, bool HasMore)? History(string beforeId, int limit)
+        {
+            if (!beforeId.StartsWith(_epoch + "-", StringComparison.Ordinal) || !int.TryParse(beforeId[(_epoch.Length + 1)..], out var before) || before < 0 || before > _vm.History.Count) return null;
+            var start = Math.Max(0, before - limit);
+            var messages = Fitting(Messages(start, before));
+            return (messages, before - messages.Count > 0);
+        }
+
+        // ---- Tasks
+
+        private IReadOnlyList<(string, JsonObject)> Tasks()
+        {
+            // What a task writes raises no event.
+            if (!_tasksChanged && DateTime.UtcNow - _tasksRead < TimeSpan.FromSeconds(1)) return _tasks;
+            (_tasksChanged, _tasksRead) = (false, DateTime.UtcNow);
+            var items = _vm.Tasks.ToDictionary(t => t.Id);
+            return _tasks = _host.Agents.Snapshot().Where(t => items.ContainsKey(t.Id)).Take(200).Select(t => (t.Id, TaskOf(t, items[t.Id]))).ToList();
+        }
+
+        private static JsonObject TaskOf(AgentTaskView task, TaskItem item)
+        {
+            var actions = new JsonArray();
+            if (item.CanSend) actions.Add("send");
+            if (item.CanRun) { actions.Add("run"); actions.Add("skip"); }
+            if (item.CanRetry) actions.Add("retry");
+            if (item.CanStop) actions.Add("stop");
+            if (item.CanDismiss) actions.Add("dismiss");
+            var json = new JsonObject
+            {
+                ["id"] = task.Id, ["title"] = task.Summary.Length > 0 ? task.Summary : task.Title, ["stage"] = StageOf(task), ["agent"] = task.AppName, ["project"] = task.Project,
+                ["step"] = task.Step?.Text ?? "", ["detail"] = item.Detail, ["startedAt"] = PhoneTime.Text(task.Since), ["actions"] = actions
+            };
+            if (task.Ended is { } ended) json["endedAt"] = PhoneTime.Text(ended);
+            if (task.DispatchAt is { } at) json["dispatchAt"] = PhoneTime.Text(at);
+            return json;
+        }
+
+        internal static string StageOf(AgentTaskView task) => task.Stage switch
+        {
+            AgentTaskStage.Unconfirmed => task.Ended == null ? "needsUser" : "unverified",
+            AgentTaskStage.NoLongerFollowed => "stopped",
+            var stage => char.ToLowerInvariant(stage.ToString()[0]) + stage.ToString()[1..]
+        };
+
+        public JsonObject? TaskDetail(string id)
+        {
+            static string Cut(string text, int length) => text.Length > length ? text[..length] + "…" : text;
+            JsonObject Detail(string request, string text, bool result) => new() { ["taskId"] = id, ["request"] = Cut(request, 50_000), ["text"] = Cut(text, MostCharacters), ["isResult"] = result };
+            if ((_vm.ReadTask ?? _host.Agents.Read)(id) is { } content) return Detail(content.Request, content.Text, content.IsResult);
+            // Skyreach may no longer have it, but the report in the conversation says it all.
+            var report = _vm.History.Select(m => m.Task).Append(_vm.PromptTask).LastOrDefault(t => t?.Id == id);
+            return report == null ? null : Detail(report.Request, report.Result, (report.IsDone || report.IsUnresolved) && report.Result.Length > 0);
+        }
+
+        public string? TaskAction(string id, string action)
+        {
+            if (_vm.Tasks.FirstOrDefault(t => t.Id == id) is not { } task) return "not_found";
+            var (allowed, command) = action switch
+            {
+                "send" => (task.CanSend, (IRelayCommand<TaskItem>)_vm.SendDraftCommand),
+                "run" => (task.CanRun, _vm.RunLateTaskCommand),
+                "skip" => (task.CanRun, _vm.SkipLateTaskCommand),
+                "retry" => (task.CanRetry, _vm.RetryTaskCommand),
+                "stop" => (task.CanStop, _vm.StopTaskCommand),
+                "dismiss" => (task.CanDismiss, _vm.DismissTaskCommand),
+                _ => (false, _vm.DismissTaskCommand)
+            };
+            if (!allowed) return "conflict";
+            command.Execute(task);
+            _tasksChanged = true;
+            return null;
+        }
+
+        public void ClearTasks(IReadOnlyList<string> ids)
+        {
+            _vm.DismissAll(_vm.Tasks.Where(t => t.CanDismiss && ids.Contains(t.Id)));
+            _tasksChanged = true;
+        }
+
+        // ---- Agents
+
+        private JsonObject Agents()
+        {
+            var agents = new JsonArray();
+            foreach (var provider in ChatProviders.All)
+            {
+                var choice = provider.SavedModel?.Invoke(_host.Settings) ?? new();
+                var list = _models.GetValueOrDefault(provider.App);
+                var models = new JsonArray();
+                void Add(string id, string name, IReadOnlyList<string> efforts)
+                {
+                    if (models.All(m => (string?)m!["id"] != id)) models.Add(new JsonObject { ["id"] = id, ["name"] = name, ["efforts"] = new JsonArray(efforts.Select(e => (JsonNode)JsonValue.Create(e)).ToArray()) });
+                }
+                Add("", T("Default"), list?.AnyEfforts ?? []);
+                if (list != null)
+                {
+                    foreach (var tier in AgentModels.TierNames)
+                        if (list.Tiers.TryGetValue(tier, out var model)) Add(AgentModels.OfTier(tier), AgentModelPicker.Title(new ModelOption(AgentModels.OfTier(tier), model.Name)), model.Efforts);
+                    foreach (var model in list.Models) Add(model.Id, model.Name, model.Efforts);
+                }
+                if (choice.Model.Length > 0) Add(choice.Model, AgentModels.Tier(choice.Model) is { } chosenTier ? AgentModelPicker.TierName(chosenTier) : choice.Model, choice.Effort.Length > 0 ? [choice.Effort] : []);
+                var now = DateTime.UtcNow;
+                var limits = (_vm.UsageOf(provider.App)?.Limits?.Limits ?? []).Where(l => l.Resets == null || l.Resets > now).Select(l =>
+                {
+                    var json = new JsonObject { ["label"] = string.Join(" · ", new[] { l.Group, Window(l.Minutes) }.Where(p => p.Length > 0)), ["usedPercent"] = (int)Math.Clamp(Math.Round(100 - l.Left), 0, 100) };
+                    if (l.Resets is { } resets) json["resetsAt"] = PhoneTime.Text(resets);
+                    return (JsonNode)json;
+                });
+                agents.Add(new JsonObject { ["id"] = IdOf(provider), ["name"] = provider.Name, ["models"] = models, ["limits"] = new JsonArray(limits.ToArray()) });
+            }
+            var chosen = _host.ChatModel;
+            var selection = new JsonObject { ["agentId"] = IdOf(_host.Provider), ["modelId"] = chosen.Model };
+            if (chosen.Effort.Length > 0) selection["effort"] = chosen.Effort;
+            return new() { ["agents"] = agents, ["selection"] = selection };
+        }
+
+        private static string IdOf(ChatProvider provider) => provider.Id;
+
+        public string? Select(string agent, string model, string? effort)
+        {
+            if (ChatProviders.All.FirstOrDefault(p => IdOf(p) == agent) is not { } provider) return "not_found";
+            var (list, level) = (_models.GetValueOrDefault(provider.App), effort ?? "");
+            var saved = provider.SavedModel?.Invoke(_host.Settings) ?? new();
+            // Only what the agent offers, or what is chosen already.
+            if (saved != new ModelChoice(model, level) && (model.Length > 0 || level.Length > 0))
+            {
+                if (list == null) return "unavailable";
+                if (list.Efforts(model) is not { } efforts) return "not_found";
+                if (level.Length == 0 && list.Find(model)?.NeedsEffort == true) level = efforts.Contains("medium") ? "medium" : efforts[0];
+                if (level.Length > 0 && !efforts.Contains(level)) return "not_found";
+            }
+            if (provider != _host.Provider && !_host.SwitchProvider(provider)) return "busy";
+            _host.ChooseChatModel(new(model, level));
+            return null;
+        }
+
+        // ---- The reply
+
+        private JsonObject Turn()
+        {
+            var state = _vm._stopping ? "stopping" : !_vm.IsReplyPending ? "idle" : _vm.ReplyActivity == T("Sending…") ? "sending" : _vm.ReplyText.Length == 0 && _vm.ReplyActivity == T("Waiting for the reply…") ? "waiting" : "working";
+            return new() { ["state"] = state, ["detail"] = state == "idle" ? "" : _vm.ReplyActivity };
+        }
+
+        public string? StopReply()
+        {
+            if (!_vm.IsReplyPending) return "conflict";
+            _vm.Stop();
+            return null;
+        }
+
+        private (string Id, string Text, string Level, bool CanContinue) _notice = ("", "", "", false);
+        private string _dismissed = "";
+
+        private JsonObject Notice()
+        {
+            var (text, level, canContinue) = _vm.ChatNotice.Length > 0 ? (_vm.ChatNotice, _vm.CanContinue ? "warning" : "info", _vm.CanContinue)
+                : _vm is { StatusIsError: true, Status.Length: > 0 } ? (_vm.Status, "error", false)
+                : _vm is { IsConnected: false, ConnectionStatus.Length: > 0 } && _vm.HasStarted ? (_vm.ConnectionStatus, "warning", false) : ("", "", false);
+            if (text != _dismissed) _dismissed = "";
+            if (text.Length == 0 || _dismissed.Length > 0)
+            {
+                _notice = ("", "", "", false);
+                return [];
+            }
+            if ((_notice.Text, _notice.Level, _notice.CanContinue) != (text, level, canContinue)) _notice = (NewEpoch(), text, level, canContinue);
+            return new() { ["notice"] = new JsonObject { ["id"] = _notice.Id, ["text"] = text, ["level"] = level, ["canContinue"] = canContinue } };
+        }
+
+        public string? DismissNotice(string noticeId)
+        {
+            if (_notice.Id != noticeId || noticeId.Length == 0) return "conflict";
+            if (_notice.Text == _vm.ChatNotice) _vm.DismissNoticeCommand.Execute(null);
+            // An error stays on this PC until something else happens here.
+            else _dismissed = _notice.Text;
+            return null;
+        }
+
+        public string? Continue(string noticeId)
+        {
+            if (_notice.Id != noticeId || !_notice.CanContinue || !_vm.CanContinue || _vm.IsReplyPending || _vm._stopping || _vm.Session == null) return "conflict";
+            _vm.ContinueReplyCommand.Execute(null);
+            return null;
+        }
+
+        public string? Send(PhoneOrigin origin, string text) => _vm.SendFromPhone(origin, text);
+        public IPhoneSpeech CreateSpeech(string device) => new PhoneSpeech(device, _host, _vm, this);
+    }
+}

@@ -1,0 +1,249 @@
+using System.Diagnostics;
+using Concentus;
+using Concentus.Enums;
+using Skyreach.Core.Diagnostics;
+using Skyreach.Core.Platform;
+
+namespace Skyreach.Core.Phone;
+
+/// <summary>The microphone of a phone. It only hears something while the phone sends sound, which the user of the phone decides.</summary>
+internal sealed class PhoneMicrophone : IMicrophone
+{
+    private const int Rate = 16_000;
+    /// <summary>Sound can arrive just before the message that starts the recording.</summary>
+    private const int Before = Rate * 3 / 10;
+    /// <summary>Nobody talks this long, so the phone has probably forgotten to stop.</summary>
+    internal const int Longest = Rate * 60 * 10;
+    private readonly Lock _gate = new();
+    private readonly Queue<float[]> _early = [];
+    private int _earlySamples;
+    private Recording? _recording;
+
+    public void Feed(float[] samples)
+    {
+        lock (_gate)
+        {
+            if (_recording is { } recording) { recording.Add(samples); return; }
+            _early.Enqueue(samples);
+            _earlySamples += samples.Length;
+            while (_earlySamples - _early.Peek().Length >= Before) _earlySamples -= _early.Dequeue().Length;
+        }
+    }
+
+    /// <summary>What came before belongs to something else.</summary>
+    public void Forget()
+    {
+        lock (_gate)
+        {
+            _early.Clear();
+            _earlySamples = 0;
+        }
+    }
+
+    public IReadOnlyList<string> InputDevices() => ["Phone"];
+
+    public IMicrophoneRecording Start(string deviceName)
+    {
+        lock (_gate)
+        {
+            _recording = new Recording(this);
+            foreach (var samples in _early) _recording.Add(samples);
+            _early.Clear();
+            _earlySamples = 0;
+            return _recording;
+        }
+    }
+
+    private sealed class Recording(PhoneMicrophone owner) : IMicrophoneRecording
+    {
+        private readonly List<float[]> _parts = [];
+        private int _count;
+
+        public string DeviceName => "Phone";
+        public float Peak { get; private set; }
+        public double Level { get; private set; } = double.NaN;
+
+        public void Add(float[] samples)
+        {
+            if (samples.Length == 0 || _count + samples.Length > Longest) return;
+            _parts.Add(samples);
+            _count += samples.Length;
+            double energy = 0;
+            foreach (var sample in samples)
+            {
+                Peak = Math.Max(Peak, Math.Abs(sample));
+                energy += sample * sample;
+            }
+            Level = 10 * Math.Log10(energy / samples.Length + 1e-10);
+        }
+
+        public float[] Stop()
+        {
+            lock (owner._gate)
+            {
+                if (owner._recording == this) owner._recording = null;
+                var all = new float[_count];
+                var at = 0;
+                foreach (var part in _parts) { part.CopyTo(all, at); at += part.Length; }
+                return all;
+            }
+        }
+
+        public void Dispose()
+        {
+            lock (owner._gate)
+                if (owner._recording == this) owner._recording = null;
+        }
+    }
+}
+
+/// <summary>Plays on a phone instead of on this PC: Opus packets of 20 ms, sent as fast as they are heard.</summary>
+internal sealed class PhoneAudioOutput : IAudioOutput, IDisposable
+{
+    private const int Rate = 48_000, Frame = Rate / 50;
+    /// <summary>Sent ahead, so that a timer of Windows that comes late is not heard.</summary>
+    private static readonly TimeSpan Lead = TimeSpan.FromMilliseconds(60);
+    private readonly Lock _gate = new();
+    private readonly List<Stream> _streams = [];
+    private readonly SemaphoreSlim _work = new(0, 1);
+    private readonly CancellationTokenSource _stop = new();
+    private volatile IPhonePeer? _peer;
+
+    public PhoneAudioOutput() => _ = Task.Run(PlayAsync);
+
+    /// <summary>Where the sound goes. What is played while no phone is there is lost.</summary>
+    public IPhonePeer? Peer { get => _peer; set => _peer = value; }
+
+    public bool Paused { get; set; }
+
+    public IAudioStream Open(int sampleRate)
+    {
+        var stream = new Stream(this, sampleRate);
+        lock (_gate) _streams.Add(stream);
+        return stream;
+    }
+
+    private void Wake()
+    {
+        try { if (_work.CurrentCount == 0) _work.Release(); }
+        catch (Exception error) when (error is SemaphoreFullException or ObjectDisposedException) { }
+    }
+
+    private async Task PlayAsync()
+    {
+        try
+        {
+            using var encoder = OpusCodecFactory.CreateEncoder(Rate, 1, OpusApplication.OPUS_APPLICATION_AUDIO);
+            (encoder.Bitrate, encoder.UseInbandFEC, encoder.PacketLossPercent) = (40_000, true, 5);
+            var (frame, packet) = (new float[Frame], new byte[1275]);
+            var clock = Stopwatch.StartNew();
+            while (true)
+            {
+                if (!Take(frame)) { await _work.WaitAsync(TimeSpan.FromMilliseconds(500), _stop.Token); continue; }
+                // Between two sentences time goes on, also for the phone.
+                var (start, sent) = (clock.Elapsed, 0);
+                var timestamp = (uint)(long)(start.TotalSeconds * Rate);
+                do
+                {
+                    var length = encoder.Encode(frame, Frame, packet, packet.Length);
+                    _peer?.SendAudio(packet.AsSpan(0, length), timestamp + (uint)(sent * Frame), first: sent == 0);
+                    sent++;
+                    var wait = start + TimeSpan.FromMilliseconds(20 * sent) - Lead - clock.Elapsed;
+                    if (wait > TimeSpan.FromMilliseconds(1)) await Task.Delay(wait, _stop.Token);
+                }
+                while (Take(frame));
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception error) { Log.Error("Phone access: playing on the phone failed", error); }
+    }
+
+    private bool Take(float[] frame)
+    {
+        if (Paused) return false;
+        Array.Clear(frame);
+        var any = false;
+        lock (_gate) foreach (var stream in _streams) any |= stream.MixInto(frame);
+        return any;
+    }
+
+    public void Dispose() => _stop.Cancel();
+
+    private sealed class Stream(PhoneAudioOutput owner, int sampleRate) : IAudioStream
+    {
+        private readonly IResampler? _resampler = sampleRate == Rate ? null : ResamplerFactory.CreateResampler(1, sampleRate, Rate, 5);
+        private readonly Queue<float[]> _waiting = [];
+        private int _at;
+        private long _written, _played;
+        private bool _aborted;
+
+        public int SampleRate => sampleRate;
+        public double BufferedSeconds { get { lock (owner._gate) return (double)(_written - _played) / Rate; } }
+        public double PlayedSeconds { get { lock (owner._gate) return (double)_played / Rate; } }
+
+        public void Write(ReadOnlySpan<float> samples)
+        {
+            if (samples.Length == 0) return;
+            float[] converted;
+            if (_resampler == null) converted = samples.ToArray();
+            else
+            {
+                var input = samples.ToArray();
+                var output = new float[(int)((long)samples.Length * Rate / sampleRate) + 256];
+                var (read, written) = (0, 0);
+                while (read < samples.Length)
+                {
+                    var (more, room) = (samples.Length - read, output.Length - written);
+                    _resampler.ProcessInterleaved(input.AsSpan(read), ref more, output.AsSpan(written), ref room);
+                    if (more == 0 && room == 0) break;
+                    (read, written) = (read + more, written + room);
+                }
+                converted = output[..written];
+            }
+            lock (owner._gate)
+            {
+                if (_aborted || converted.Length == 0) return;
+                _waiting.Enqueue(converted);
+                _written += converted.Length;
+            }
+            owner.Wake();
+        }
+
+        /// <summary>The caller holds the lock.</summary>
+        public bool MixInto(float[] frame)
+        {
+            var filled = 0;
+            while (filled < frame.Length && _waiting.TryPeek(out var part))
+            {
+                var count = Math.Min(frame.Length - filled, part.Length - _at);
+                for (var i = 0; i < count; i++) frame[filled + i] = Math.Clamp(frame[filled + i] + part[_at + i], -1, 1);
+                (filled, _at) = (filled + count, _at + count);
+                if (_at == part.Length) { _waiting.Dequeue(); _at = 0; }
+            }
+            _played += filled;
+            return filled > 0;
+        }
+
+        public async Task DrainAsync(CancellationToken cancellationToken)
+        {
+            while (BufferedSeconds > 0) await Task.Delay(20, cancellationToken);
+            // The phone plays it a little later.
+            await Task.Delay(Lead + TimeSpan.FromMilliseconds(150), cancellationToken);
+        }
+
+        public void Abort()
+        {
+            lock (owner._gate)
+            {
+                _aborted = true;
+                _waiting.Clear();
+                (_at, _written) = (0, _played);
+            }
+        }
+
+        public void Dispose()
+        {
+            lock (owner._gate) owner._streams.Remove(this);
+        }
+    }
+}

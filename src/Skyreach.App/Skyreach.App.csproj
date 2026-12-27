@@ -30,6 +30,7 @@
       <PrivateAssets Condition="'$(Configuration)' != 'Debug'">All</PrivateAssets>
     </PackageReference>
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
+    <PackageReference Include="QRCoder" Version="1.10.0" />
   </ItemGroup>
   <Import Project="TrimWindowsApis.targets" />
 </Project>

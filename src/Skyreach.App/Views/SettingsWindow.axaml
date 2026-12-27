@@ -182,6 +182,12 @@
             <TextBlock Text="{l:Tr 'Other chats'}" VerticalAlignment="Center" />
           </StackPanel>
         </ListBoxItem>
+        <ListBoxItem x:Name="PhonePage" AutomationProperties.Name="{l:Tr 'Phone'}">
+          <StackPanel Orientation="Horizontal" Spacing="12">
+            <PathIcon Data="{StaticResource IconPhone}" Width="16" Height="16" />
+            <TextBlock Text="{l:Tr 'Phone'}" VerticalAlignment="Center" />
+          </StackPanel>
+        </ListBoxItem>
         <ListBoxItem x:Name="GuidePage" AutomationProperties.Name="{l:Tr 'Memory'}">
           <StackPanel Orientation="Horizontal" Spacing="12">
             <PathIcon Data="{StaticResource IconPencil}" Width="16" Height="16" />
@@ -591,6 +597,73 @@
                     </DataTemplate>
                   </ItemsControl.ItemTemplate>
                 </ItemsControl>
+              </StackPanel>
+            </Border>
+          </StackPanel>
+        </ScrollViewer>
+        <ScrollViewer Classes="page">
+          <StackPanel Classes="page">
+            <TextBlock Classes="pageTitle" Text="{l:Tr 'Phone'}" />
+            <Border Classes="card">
+              <StackPanel Spacing="12">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="20">
+                  <StackPanel>
+                    <TextBlock Classes="cardTitle" Text="{l:Tr 'Use Skyreach from a phone'}" />
+                    <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'A paired phone sees this chat and its tasks, and can write, speak and stop them. It connects directly to this PC, and only the two can read or hear it.'}" />
+                  </StackPanel>
+                  <ToggleSwitch x:Name="PhoneAccessSwitch" AutomationProperties.Name="{l:Tr 'Use Skyreach from a phone'}" Grid.Column="1" IsChecked="{Binding PhoneAccess}" OnContent="" OffContent="" VerticalAlignment="Center" />
+                </Grid>
+                <Separator />
+                <StackPanel Spacing="4">
+                  <TextBlock Classes="label" Text="{l:Tr 'Signaling service'}" />
+                  <TextBox x:Name="PhoneSignalBox" AutomationProperties.Name="{l:Tr 'Signaling service'}" Text="{Binding PhoneSignalUrl}" PlaceholderText="wss://signal.example.com/v1/signal" />
+                  <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'It only helps the phone and this PC to find each other, and never gets messages or sound. If no direct connection is possible, Skyreach says so. It never goes through another computer instead.'}" />
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                  <Ellipse Width="8" Height="8" VerticalAlignment="Center" Fill="{StaticResource SuccessBrush}" IsVisible="{Binding PhoneReady}" />
+                  <Ellipse Width="8" Height="8" VerticalAlignment="Center" Fill="{StaticResource DangerBrush}" IsVisible="{Binding PhoneFailed}" />
+                  <TextBlock x:Name="PhoneStatusText" Text="{Binding PhoneStatus}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                </StackPanel>
+              </StackPanel>
+            </Border>
+            <TextBlock Classes="section" Text="{l:Tr 'Paired phones'}" />
+            <Border Classes="card">
+              <StackPanel Spacing="12">
+                <StackPanel Spacing="8" IsVisible="{Binding AsksForPhone}">
+                  <TextBlock Classes="cardTitle" Text="{Binding PhoneQuestion}" TextWrapping="Wrap" />
+                  <SelectableTextBlock Text="{Binding PhoneQuestionCode}" FontSize="22" FontWeight="SemiBold" />
+                  <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Allow it only if your phone shows the same characters now. It can then read this chat and give your agents work on this PC.'}" />
+                  <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Button x:Name="AcceptPhoneButton" Classes="accent" Command="{Binding AcceptPhoneCommand}" Content="{l:Tr 'Allow'}" />
+                    <Button x:Name="RefusePhoneButton" Command="{Binding RefusePhoneCommand}" Content="{l:Tr 'Refuse'}" />
+                  </StackPanel>
+                </StackPanel>
+                <StackPanel Spacing="8" IsVisible="{Binding IsPairing}">
+                  <TextBlock Classes="cardTitle" Text="{l:Tr 'Scan this with the Skyreach app on your phone'}" TextWrapping="Wrap" />
+                  <Border Background="White" Padding="4" CornerRadius="8" HorizontalAlignment="Left">
+                    <Image AutomationProperties.Name="{l:Tr 'Pairing code'}" Source="{Binding PairingPicture}" Width="260" Height="260" />
+                  </Border>
+                  <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding PairingUntil}" />
+                  <TextBox x:Name="PairingCodeBox" AutomationProperties.Name="{l:Tr 'Pairing code'}" Text="{Binding PairingCode, Mode=OneWay}" IsReadOnly="True" />
+                  <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Without a camera, copy this text into the app. Show it to nobody else.'}" />
+                  <Button Command="{Binding StopPairingCommand}" Content="{l:Tr 'Cancel'}" />
+                </StackPanel>
+                <ItemsControl ItemsSource="{Binding PhoneRows}" IsVisible="{Binding HasPhones}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:PhoneRow">
+                      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" Margin="0,4">
+                        <StackPanel>
+                          <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                          <TextBlock Classes="caption" Text="{Binding Info}" TextWrapping="Wrap" />
+                        </StackPanel>
+                        <Button Grid.Column="1" Content="{l:Tr 'Remove'}" AutomationProperties.Name="{Binding RemoveLabel}" VerticalAlignment="Center"
+                                Command="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).RemovePhoneCommand}" CommandParameter="{Binding}" />
+                      </Grid>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <TextBlock Classes="caption" IsVisible="{Binding !HasPhones}" Text="{l:Tr 'No phone is paired.'}" />
+                <Button x:Name="PairPhoneButton" Command="{Binding PairPhoneCommand}" IsVisible="{Binding ShowPairButton}" Content="{l:Tr 'Pair a phone'}" />
               </StackPanel>
             </Border>
           </StackPanel>

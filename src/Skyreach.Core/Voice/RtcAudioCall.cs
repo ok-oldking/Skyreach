@@ -329,14 +329,15 @@ internal sealed record SdpAnswer(string User, string Password, byte[] Fingerprin
 }
 
 /// <summary>Puts packets in order and decodes them, concealing the ones that never arrive.</summary>
-internal sealed class OpusReceiver
+internal sealed class OpusReceiver(int sampleRate = RtcAudioCall.SampleRate)
 {
-    private const int MaxFrame = 5760, Frame = 960;
+    // An Opus packet has 120 ms at most, and usually 20 ms.
+    private readonly int _maxFrame = sampleRate * 120 / 1000, _frame = sampleRate / 50;
     private const int Patience = 5; // Packets to wait for a missing one: 100 ms.
     private const int LongestGap = 25;
-    private readonly IOpusDecoder _decoder = OpusCodecFactory.CreateDecoder(RtcAudioCall.SampleRate, 1);
+    private readonly IOpusDecoder _decoder = OpusCodecFactory.CreateDecoder(sampleRate, 1);
     private readonly SortedDictionary<long, byte[]> _waiting = [];
-    private readonly float[] _buffer = new float[MaxFrame];
+    private readonly float[] _buffer = new float[sampleRate * 120 / 1000];
     private uint _source;
     private long _next = -1;
 
@@ -374,9 +375,9 @@ internal sealed class OpusReceiver
     {
         try
         {
-            var count = _decoder.Decode(payload, _buffer, recover ? Frame : MaxFrame, recover && payload.Length > 0);
+            var count = _decoder.Decode(payload, _buffer, recover ? _frame : _maxFrame, recover && payload.Length > 0);
             if (count > 0) output.Add(_buffer[..count]);
         }
-        catch (OpusException) { output.Add(new float[Frame]); }
+        catch (OpusException) { output.Add(new float[_frame]); }
     }
 }

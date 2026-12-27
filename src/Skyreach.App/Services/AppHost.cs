@@ -55,6 +55,13 @@ public sealed class AppHost : IAsyncDisposable
     public LocalDictation Dictation { get; }
 
     public FreeMic FreeMic { get; }
+
+    /// <summary>Paired phones. Null until the app has a window, and in tests.</summary>
+    internal PhoneAccess? Phones { get; set; }
+    /// <summary>Listens to a phone instead of the microphone of this PC, with the same speech model.</summary>
+    internal LocalDictation CreateDictation(IMicrophone microphone) => new(microphone, _speechRecognizer);
+    /// <summary>Reads on a phone: the voice that is chosen here, or a Windows voice. Whether this PC reads aloud makes no difference.</summary>
+    internal ISpeechSynthesizer? PhoneReader => UsesLocalVoice ? _reader : WindowsVoice;
     public SpeechModelDownload DetectorDownload { get; } = new();
     public bool HasSpeechDetector => Platform.SpeechDetector != null || SpeechModels.IsInstalled(SpeechModels.Silero);
     public void DownloadSpeechDetector() => DetectorDownload.Start(SpeechModels.Silero, SpeechModelSource.GitHub);

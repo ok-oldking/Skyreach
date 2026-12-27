@@ -82,6 +82,9 @@ public sealed partial class SettingsViewModel : ObservableObject
         };
         _levelTimer.Tick += (_, _) => ShowMicLevel();
         Load();
+        _loading = true;
+        LoadPhones();
+        _loading = false;
     }
 
     private AppSettings S => _host.Settings;
@@ -329,6 +332,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     public void Detach()
     {
         _detached = true;
+        LeavePhones();
         _host.Store.Changed -= OnStoreChanged;
         Updates.Changed -= ShowUpdates;
         CodexVoices.SetActive(false);

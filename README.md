@@ -455,6 +455,25 @@ it is using. Turning the setting off ends it at once. Turning it on applies from
 - Apps that run as administrator can only be controlled when Skyreach runs as administrator too.
 - Skyreach's own windows are off limits. A chat that another app is running does not get these tools.
 
+### Use Skyreach from your phone
+
+The Skyreach app for phones (a project of its own, skyreach-client) shows the conversation and the tasks of this PC. You can send text and speech from it, stop
+a reply, choose the agent and act on tasks. It is off until you turn it on.
+
+1. Run the signaling service (skyreach-server). On another computer it needs an address that starts with `wss://`. A service on this PC can use `ws://127.0.0.1:5480/v1/signal`.
+2. Enter its address in **Settings → Phone** and turn on **Use Skyreach from a phone**.
+3. Click **Pair a phone**, scan the code with the app, and compare the characters on both screens before you click **Allow**. A code works once, for five minutes.
+
+- **The connection is direct.** Text goes over a WebRTC data channel and sound over an Opus media track, both encrypted between the phone and this PC. There is no
+  relay. When no direct path exists, the app says so and does not connect.
+- **The signaling service is not trusted.** It only passes on the signed messages that set up a connection. Each phone and this PC have a key of their own, and the
+  signature covers the certificate of the encrypted connection. The private key of this PC is encrypted for your Windows account.
+- **Remove** a phone in the same place. It is disconnected at once and cannot come back without a new code.
+- **What stays apart.** A phone uses the same conversation, but not your draft, microphone or speakers. Speech from the phone is transcribed or sent as you chose in
+  **Settings → Recording**. Whether replies are read on the phone is set there, with the voice of this PC or a Windows voice, and this PC stays quiet for them.
+- A paired phone can have the agents work on this PC, with the same rights as you have in Skyreach. Pair only your own.
+- Free mic and automatic screenshots are not available from the phone.
+
 ### Give work to your Codex, Claude Code and Antigravity chats
 
 This is on by default. To turn it off, say so in the chat. If it is off, also from an earlier version, it stays off until you choose **Settings → Other chats → Turn on** or ask for it.
@@ -919,6 +938,7 @@ src/
   Skyreach.Core               net10.0, no OS-specific code
     Chat/                   Agent interfaces, Codex app server, Claude Code and Antigravity command lines and MCP tools
     Updates/                In-app update: GitHub and Mirror酱 sources, range reads, applying
+    Phone/                  Pairing, signaling, WebRTC connection and protocol of the app for phones
     Voice/                  Ogg Opus encoding, sherpa-onnx recognition and synthesis, audio.cpp server, voice servers, times of words, streaming LocalVoice
     Configuration/          AppSettings (same snake_case keys as the Python config.json)
     Localization/           English source strings, Simplified Chinese catalog

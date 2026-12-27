@@ -12,6 +12,8 @@ public sealed record ChatRequest(string SessionId, string Text, IReadOnlyList<by
     public static ChatRequest Continue(string sessionId) => new(sessionId, ContinueMessage.Text, []) { Continues = true };
     /// <summary>What the user had just heard when they began to speak: see <see cref="Voice.HeardSpeech"/>. Never part of their message.</summary>
     public string? Heard { get; init; }
+    /// <summary>The phone that sent it. The reply is read there and not on this PC, and a failure never ends up in the draft here.</summary>
+    public Phone.PhoneOrigin? Origin { get; init; }
     /// <summary>What Skyreach already understood of <see cref="OggOpus"/> itself, or null. Only for an agent that may not get the recording: see <see cref="RecordingNote"/>.</summary>
     public string? Transcript { get; init; }
     /// <summary>In Auto screenshot mode, tells Codex which pictures Skyreach saved while the user spoke this. Never part of their message.</summary>

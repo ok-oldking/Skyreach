@@ -74,6 +74,8 @@ internal sealed class AppSettingsCatalog
     {
         [nameof(AppSettings.Version)] = "Internal.",
         [nameof(AppSettings.SetupCompleted)] = "Internal.",
+        [nameof(AppSettings.PhoneAccess)] = "It lets other devices use this PC, so only the user turns it on.",
+        [nameof(AppSettings.PhoneSignalUrl)] = "It belongs to phone access.",
         [nameof(AppSettings.PreviousReader)] = "Remembered by playing_backend.",
         [nameof(AppSettings.Unmigrated)] = "Internal.",
         [nameof(AppSettings.AudiocppRefAudioPath)] = "From before voice_sample_path and voice_sample_text.",

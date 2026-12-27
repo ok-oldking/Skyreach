@@ -49,6 +49,7 @@ public partial class App : Application
                 AppRestart.StartNext();
                 Exit();
             };
+            _host.Phones = new PhoneAccess(_host, _overlayViewModel);
             CreateTray();
             Instance.LanguageChanged += () => Avalonia.Threading.Dispatcher.UIThread.Post(UpdateTrayMenu);
 

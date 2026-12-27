@@ -317,6 +317,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         if (_host.UsesLocalVoice) _host.Voice.Preload();
         _host.PreloadSpeech();
         StartSavedFreeMic();
+        _host.Phones?.Apply();
         SetStatus(T($"Connecting to {_host.ChatName}…"));
     }
 
@@ -452,6 +453,12 @@ public sealed partial class OverlayViewModel : ObservableObject
                 if (!success) FinishInterruption();
                 return;
             }
+            if (!success && _handingOver?.Origin != null)
+            {
+                // Nothing of a phone goes into the draft of this PC.
+                LosePhoneMessage(_handingOver);
+                (voice, text) = (null, "");
+            }
             if (!success && voice != null && voice.SessionId == Session?.Id && _host.UsesDirectAudio && !InSetupTest)
                 PendingAudio ??= voice.OggOpus;
             if (!success && ComposerText.Length == 0 && !(InSetupTest && _handingOver?.FreeMic == true)) ComposerText = text;
@@ -477,6 +484,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         };
         chat.LocalVoiceUpdated += (text, final) => Post(() =>
         {
+            if (!_stopping && !_ignored) PhoneReply?.Invoke(text, final);
             // The voice reports the text it is reading together with its position.
             if (_readLocalReply && !_stopping) _host.Voice.Update(text, final);
         });
@@ -707,6 +715,7 @@ public sealed partial class OverlayViewModel : ObservableObject
 
     private void ClearConversation()
     {
+        foreach (var lost in _afterReply.Append(FollowUp)) LosePhoneMessage(lost);
         ShowLine(null);
         _lastRequest = null;
         _stopping = _awaitingSend = _ignored = false;
@@ -1088,14 +1097,16 @@ public sealed partial class OverlayViewModel : ObservableObject
         _freeMicQuestion = request.FreeMic;
         _isReport = request.Report || request.Continues;
         // The user wants to see the answer. A report comes just when a task ends, and its details stay open then.
-        if (!_isReport) OpenTask = null;
+        if (!_isReport && request.Origin == null) OpenTask = null;
         PromptTask = request.Report ? AgentReport.Task(request.Text) : null;
         PromptAttachments = request.Attachments;
-        ExpectAnswer();
+        NotePhoneQuestion(request.Origin);
+        ExpectAnswer(forPhone: request.Origin != null);
     }
 
     /// <summary>Clear the answer on the screen and get the voice ready for the next one.</summary>
-    private void ExpectAnswer()
+    /// <param name="forPhone">The question came from a phone, so this PC stays quiet.</param>
+    private void ExpectAnswer(bool forPhone = false)
     {
         _droppedLast = _readEarly = false;
         _playbackError = null;
@@ -1111,8 +1122,8 @@ public sealed partial class OverlayViewModel : ObservableObject
         _ignored = false;
         SetStatus("");
         // Checking whether the voice is installed reads the disk. Do it once per reply.
-        _readCodexReply = _host.PlayingBackend == "codex" && _host.Chat is ICodexVoiceChat;
-        _readLocalReply = !_readCodexReply && _host.UsesLocalVoice;
+        _readCodexReply = !forPhone && _host.PlayingBackend == "codex" && _host.Chat is ICodexVoiceChat;
+        _readLocalReply = !forPhone && !_readCodexReply && _host.UsesLocalVoice;
         if (_readCodexReply) _host.Voice.PrepareCodexReply();
     }
 
@@ -1180,7 +1191,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         IsReplyPending = false;
         ReplyActivity = "";
         _readLocalReply = _readCodexReply = false;
-        if (_host.UsesLocalVoice) _host.Voice.Announce(UserErrors.Explain(message, AgentName));
+        if (_host.UsesLocalVoice && _phoneQuestion == null) _host.Voice.Announce(UserErrors.Explain(message, AgentName));
         ShowError(message, 8_000, AgentName);
     }
 
@@ -1296,6 +1307,7 @@ public sealed partial class OverlayViewModel : ObservableObject
 
     private void KeepAsDraft(ChatRequest pending)
     {
+        if (LosePhoneMessage(pending)) return;
         if (_host.UsesDirectAudio) PendingAudio ??= pending.OggOpus;
         // The user may have typed something else meanwhile.
         ReturnAttachments(pending.Attachments);
@@ -1305,6 +1317,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     private void InterruptReply()
     {
         if (_stopping) return;
+        PhoneReplyDropped?.Invoke();
         _stopping = true;
         ChatNotice = "";
         ReplyActivity = T("Stopping the previous reply…");
@@ -1322,6 +1335,7 @@ public sealed partial class OverlayViewModel : ObservableObject
             StartReply(request);
         else
         {
+            LosePhoneMessage(request);
             OnResponseFinished(false, "Stopped");
             if (_offerContinue && request == null && !IsReplyPending)
             {
@@ -1335,6 +1349,7 @@ public sealed partial class OverlayViewModel : ObservableObject
 
     private void NextReply()
     {
+        PhoneNextReply?.Invoke();
         _host.Voice.NextReply();
         // They were about the reply before.
         SpokenText = "";
@@ -1347,6 +1362,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     {
         _readLocalReply = _readCodexReply = false;
         _host.Voice.DropReply();
+        PhoneReplyDropped?.Invoke();
         AwaitingVoice = false;
         IsReading = _host.Voice.IsPlaying;
     }

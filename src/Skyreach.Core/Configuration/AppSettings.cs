@@ -11,6 +11,11 @@ namespace Skyreach.Core.Configuration;
 public sealed class AppSettings
 {
     public int Version { get; set; } = 1;
+    /// <summary>Paired phones may connect to this PC. Off until the user turns it on.</summary>
+    public bool PhoneAccess { get; set; }
+    /// <summary>The signaling service that helps the phones find this PC: "wss://…", or "ws://" on this PC.</summary>
+    public string PhoneSignalUrl { get; set; } = "";
+
     /// <summary>"" follows the system, otherwise "en" or "zh".</summary>
     public string Language { get; set; } = "";
 
@@ -224,6 +229,7 @@ public sealed class AppSettings
         if (ExpandedReplyHeight is < 0 or > 10_000) ExpandedReplyHeight = 0;
         if (CloseAction is not ("ask" or "hide" or "quit")) CloseAction = d.CloseAction;
         MirrorCdk = (MirrorCdk ?? "").Trim();
+        PhoneSignalUrl = (PhoneSignalUrl ?? "").Trim();
         if (Voice.AudioCppCatalog.Voice(AudiocppModel ?? "") == null) AudiocppModel = "";
         (GsvRefAudioPath, GsvPromptText, GsvGpu) = (GsvRefAudioPath ?? "", GsvPromptText ?? "", GsvGpu ?? "");
         (GsvFolder, GsvGptPath, GsvSovitsPath) = ((GsvFolder ?? "").Trim(), GsvGptPath ?? "", GsvSovitsPath ?? "");

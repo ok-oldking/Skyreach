@@ -36,6 +36,8 @@ public partial class SettingsWindow : Window
         CloseButton.Click += (_, _) => Close();
         foreach (var box in new[] { TalkBox, FreeMicBox }) box.RecordingChanged += vm.SetRecordingShortcut;
         LocalInput.IsExpanded = vm.UseSherpaInput;
+        PhoneSignalBox.LostFocus += (_, _) => vm.ApplyPhoneSignalUrlCommand.Execute(null);
+        PhoneSignalBox.KeyDown += (_, e) => { if (e.Key == Avalonia.Input.Key.Enter) vm.ApplyPhoneSignalUrlCommand.Execute(null); };
     }
 
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
@@ -48,7 +50,7 @@ public partial class SettingsWindow : Window
     }
 
     /// <summary>The pages in the order of the list, for <see cref="ShowPage"/>.</summary>
-    public static readonly IReadOnlyList<string> Pages = ["chat", "recording", "reading", "shortcuts", "tasks", "guide", "pet", "general", "about"];
+    public static readonly IReadOnlyList<string> Pages = ["chat", "recording", "reading", "shortcuts", "tasks", "phone", "guide", "pet", "general", "about"];
 
     public void ShowPage(string page) => NavList.SelectedIndex = Math.Max(0, Pages.ToList().IndexOf(page));
 }
