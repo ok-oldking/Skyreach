@@ -207,10 +207,15 @@ public sealed class QuotaResumeTests : IDisposable
                     Delivered?.Invoke(Delivery.Queued);
                     await free.WaitAsync(token);
                 }
-                Delivered?.Invoke(Delivery.Active);
                 try
                 {
-                    return owner.Outcomes.TryDequeue(out var next) ? await next(token) : new(true, null, "Completed.");
+                    var outcome = owner.Outcomes.TryDequeue(out var next)
+                        ? next(token) : Task.FromResult(new RelayResult(true, null, "Completed."));
+                    // Pending turns are running. An immediate rejection never reached the chat,
+                    // so advertising it as active would let the send settle before quota handling.
+                    if (!outcome.IsCompleted || outcome.IsCompletedSuccessfully && outcome.Result.Sent)
+                        Delivered?.Invoke(Delivery.Active);
+                    return await outcome;
                 }
                 finally { OwnsRunningTask = false; }
             }
