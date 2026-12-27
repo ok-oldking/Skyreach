@@ -372,6 +372,7 @@ public sealed class AntigravityBackend : ILocalChatBackend, IModelChoiceChat, IS
     // Models
 
     // Null when the user never chose. The settings keep it.
+    public string InitiatingModel => _used;
     private volatile ModelChoice? _choice;
     private volatile AgentModels? _list;
     private string _used = "";

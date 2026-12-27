@@ -112,6 +112,13 @@ public partial class CompanionOverlayTests
         {
             var picker = settings.Agents.Single(a => a.Provider.App == "claude").SideModel;
             await picker.LoadAsync();
+            var permission = picker.Permissions.Single(p => p.Name == "Opus 5.6");
+            Assert.True(permission.Main);
+            Assert.False(permission.Projects);
+            permission.Main = false;
+            permission.Projects = true;
+            Assert.Equal(new SidePermission(false, true), host.Settings.SidePermissions["claude"]["claude-opus-5-6"]);
+            Assert.False(host.Settings.SidePermissions.ContainsKey("codex"));
             Assert.Equal("medium", picker.Effort!.Value);
             picker.Model = picker.Models.Single(m => m.Value == "tier:balanced");
             await UntilAsync(() => picker.Efforts.Count == 2);

@@ -391,6 +391,29 @@ public sealed class AntigravityTests : IDisposable
         Assert.Equal(0, Started);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ProjectLookupIsAttachedOnlyToAnOptedInAntigravityParent(bool side)
+    {
+        await using var tasks = Tasks();
+        tasks.ChatApp = "antigravity";
+        tasks.Choose("antigravity", new("tier:balanced", "low"));
+        tasks.ChooseSide("antigravity", new("tier:balanced", "low"));
+        tasks.SetPermissions(new() { ["antigravity"] = new() { ["gemini-4-neon"] = new(true, true) } });
+        AddChat(NewId, "New", "");
+        var sent = await Call(tasks, "send_task", new { project = side ? "side" : _folder, app = "antigravity", message = "Go" });
+        Assert.False(sent.Error, sent.Text);
+        var agent = await AgentAsync();
+        var opened = agent.Called("session/new")!.Value;
+        Assert.Equal(!side, opened.Items("mcpServers").Any());
+        Assert.Equal(!side, opened.GetRawText().Contains("side_lookup"));
+        Used(NewId, "gemini-4-neon-low");
+        agent.Says("m", "Complete.");
+        agent.End();
+        await ReportAsync(tasks);
+    }
+
     [Fact]
     public async Task RefusedSideChatModelKeepsTheSameSessionAndSendsOnlyOnce()
     {

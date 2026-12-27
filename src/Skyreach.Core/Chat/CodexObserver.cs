@@ -10,6 +10,8 @@ public sealed class CodexObserver(string folder) : IWindowObserver, IPrivateMode
     internal Func<CancellationToken, Task<ICodexAppServer>> Connect { get; init; } =
         async token => await CodexAppServer.StartAsync(token);
 
+    internal bool Research { get; init; }
+    internal ModelRun? ResearchModel { get; init; }
     public string LastReason { get; private set; } = "";
 
     private ICodexAppServer? _server;
@@ -27,15 +29,19 @@ public sealed class CodexObserver(string folder) : IWindowObserver, IPrivateMode
         var config = new Dictionary<string, object>
         {
             ["memories.use_memories"] = false, ["memories.generate_memories"] = false,
-            ["web_search"] = "disabled", ["features.apps"] = false, ["features.shell_tool"] = false
+            ["web_search"] = Research ? "live" : "disabled", ["features.apps"] = false, ["features.shell_tool"] = false
         };
         if (settings.ValueKind == JsonValueKind.Object)
             config["mcp_servers"] = settings.EnumerateObject().ToDictionary(p => p.Name, _ => new { enabled = false });
+        if (ResearchModel is { Model.Length: > 0 } run) config["model"] = run.Model;
+        if (Research) config["features.multi_agent"] = false;
         var result = await server.CallAsync("thread/start", new
         {
             cwd = folder, ephemeral = true, sandbox = "read-only", approvalPolicy = "never", config,
             developerInstructions = rules
         }, token);
+        if (ResearchModel is { Id.Length: > 0 } requested && result.Str("model") != requested.Id)
+            throw new InvalidOperationException("Lookup model unavailable.");
         var thread = result.Prop("thread");
         if (thread.Prop("ephemeral").ValueKind != JsonValueKind.True || thread.Str("id").Length == 0)
             throw new InvalidOperationException("Ephemeral observation is unavailable.");
@@ -63,7 +69,7 @@ public sealed class CodexObserver(string folder) : IWindowObserver, IPrivateMode
         while (_events.Reader.TryRead(out _)) { }
         var result = await server.CallAsync("turn/start", new
         {
-            threadId = _thread, effort = question.Careful ? "medium" : "low", input = Array.Empty<object>(), outputSchema = question.Schema,
+            threadId = _thread, effort = Research ? ResearchModel?.Effort is { Length: > 0 } level ? level : null : question.Careful ? "medium" : "low", input = Array.Empty<object>(), outputSchema = question.Schema,
             toolOutput = new
             {
                 name = "skyreach_observation", retain = false,

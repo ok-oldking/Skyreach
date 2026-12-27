@@ -149,6 +149,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         public string Integrates = "";
         /// <summary>How far that is.</summary>
         public volatile string Step = "";
+        public ProjectLookup? Lookup;
         public CodexMcpHost? PcHost;
         public ModelChoice Overrides = new();
         public volatile ModelUse? Actual;
@@ -382,12 +383,19 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
 
     private async Task<RelayResult> DeliverAsync(AgentTask task, string message, CancellationToken token)
     {
-        if (!task.Pc) return await DispatchAsync(task, message, token);
+        await ChooseModelAsync(task, token);
+        // A private Codex gateway requires the writer. Leave queued or externally owned chats alone.
+        var lookup = !IsOwn(task.Folder) && task.Integrates.Length == 0 && CanOfferLookup(task)
+            && (!IsCodex(task.App) || task.Chat.Length == 0 || task.Now && IsOpen?.Invoke(task.Chat) == false);
+        if (!task.Pc && !lookup) return await DispatchAsync(task, message, token);
         await using var host = new CodexMcpHost(lifetime: Timeout.InfiniteTimeSpan);
         lock (_gate)
         {
-            if (_closing || _denied || Desktop == null || !IsCodex(task.App) || IsOwn(task.Folder)) return new(false, NoPc, "");
-            host.Desktop = Desktop;
+            if (_closing || _denied) return new(false, TurnedOff, "");
+            if (task.Pc && (Desktop == null || !IsCodex(task.App) || IsOwn(task.Folder))) return new(false, NoPc, "");
+            if (task.Pc) host.Desktop = Desktop;
+            host.RequiresDesktop = task.Pc;
+            if (lookup) host.Lookup = task.Lookup ??= NewLookup(task.App, () => task.Actual?.Model ?? task.Run?.Id ?? "", task.Stop.Token);
             task.PcHost = host;
         }
         using var stop = token.Register(() => host.Desktop = null);
@@ -396,13 +404,16 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             try { await host.StartAsync(); }
             catch (Exception e) when (e is IOException or InvalidOperationException)
             {
-                return new(false, "Skyreach could not start the private PC tools for this task.", "");
+                if (task.Pc) return new(false, "Skyreach could not start the private PC tools for this task.", "");
+                task.PcHost = null;
+                return await DispatchAsync(task, message, token);
             }
             return await DispatchAsync(task, message, token);
         }
         finally
         {
             host.Bind(null);
+            if (host.Lookup != null) host.Lookup.ReportedModel = null;
             host.Desktop = null;
             lock (_gate) task.PcHost = null;
         }
@@ -415,12 +426,12 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         // The message goes to the project of the task, and the agent starts where the task works.
         var folder = FolderOf(task);
         if (!isSide && (isNew || !IsCodex(task.App)) && !Directory.Exists(folder)) return new(false, task.Place is { IsOwn: true } ? $"The worktree of this task, {folder}, no longer exists." : "The project's folder no longer exists.", "");
-        await ChooseModelAsync(task, token);
         if (!IsCodex(task.App))
         {
             if (_others.FirstOrDefault(o => o.App == task.App) is not { } other) return new(false, "Skyreach does not support this app.", "");
             if (isSide) LocalProjects.EnsureWorkspace(new(folder, ChatProject.ManagedName, other.Name));
             var relay = OtherRelay(task, other);
+            relay.LookupHost = task.PcHost;
             if (isSide && task.Overrides.IsDefault) relay.ModelFallback = error => SideWithoutChoice(task, error);
             // Closing disposes only the relays it can see, and this one may have come after that.
             if (_closing) return await DropAsync(relay);
@@ -1187,6 +1198,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         if (side)
         {
             var active = ChatApp;
+            if (!await MainSideAllowedAsync(active, token)) return new(SideDisabled, true);
             if (app.Length > 0 && app != active) return new(SideAccountOnly, true);
             if (WrongApp(active) is { } unavailable) return unavailable;
             (asked, app, project) = (active, active, ManagedFolder(active));

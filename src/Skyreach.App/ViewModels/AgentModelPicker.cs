@@ -24,6 +24,9 @@ public sealed partial class AgentModelPicker(string app, string name, AgentTasks
     [ObservableProperty] private string _status = "";
     [ObservableProperty] private bool _failed;
 
+    [ObservableProperty] private IReadOnlyList<SidePermissionRow> _permissions = [];
+    internal Func<string, SidePermission>? ReadPermission { get; init; }
+    internal Action<string, SidePermission>? WritePermission { get; init; }
     private AgentModels? _list;
     private bool _active, _showing, _unread;
     private string _dropped = "";
@@ -50,6 +53,8 @@ public sealed partial class AgentModelPicker(string app, string name, AgentTasks
     private void Take(AgentModels models)
     {
         (_list, _unread) = (models, false);
+        if (ReadPermission != null && WritePermission != null)
+            Permissions = models.Models.Select(m => new SidePermissionRow(m.Name, ReadPermission(m.Id), value => WritePermission(m.Id, value))).ToList();
         Show();
     }
 

@@ -92,6 +92,7 @@ internal sealed class AppSettingsCatalog
         [nameof(AppSettings.ExpandedReplyHeight)] = "The user sizes the window with the mouse.",
         [nameof(AppSettings.CodexChat)] = "Internal. open_chat opens a chat.",
         [nameof(AppSettings.CodexAccountChats)] = "Internal. open_chat opens a chat.",
+        [nameof(AppSettings.SidePermissions)] = "Per-model side chat permissions are controlled only by the user in Settings.",
         [nameof(AppSettings.SideChatModels)] = "Exposed per agent and account as <app>_side_chat_model and <app>_side_chat_effort.",
         [nameof(AppSettings.CodexAccountModels)] = "Exposed per Codex account as codex@<id>_model and codex@<id>_effort.",
         [nameof(AppSettings.ClaudeChat)] = "Internal. open_chat opens a chat.",

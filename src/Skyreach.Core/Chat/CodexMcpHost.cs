@@ -78,6 +78,9 @@ public sealed class CodexMcpHost(bool presentation = false, TimeSpan? lifetime =
     internal event Action<string>? Operating;
 
     /// <summary>Set while the user lets this chat give work to other chats.</summary>
+    internal bool RequiresDesktop { get; set; }
+    internal bool TaskAvailable => Desktop != null || !RequiresDesktop && Lookup != null;
+    internal ProjectLookup? Lookup { get; set; }
     internal IAgentTools? Agents { get => _agents; set => _agents = value; }
     private volatile IAgentTools? _agents;
     /// <summary>The pictures of Auto screenshot mode. Set for Skyreach's own chat.</summary>
@@ -125,6 +128,8 @@ public sealed class CodexMcpHost(bool presentation = false, TimeSpan? lifetime =
         foreach (var (name, tool) in AgentTools.All.Where(_ => Agents != null).Concat(SnapshotTools.All.Where(_ => Snapshots != null)).Where(t => !OnDemandTools.Has(t.Key))
             .Concat(OnDemandTools.Gateway(Groups())))
             offered.Add(name, (tool.Description, tool.Properties, tool.Required));
+        if (Lookup != null)
+            offered.Add(ProjectLookup.Tool, (ProjectLookup.Instructions, new { question = new { type = "string", maxLength = 1500 } }, new[] { "question" }));
         return offered;
     }
 
@@ -142,7 +147,7 @@ public sealed class CodexMcpHost(bool presentation = false, TimeSpan? lifetime =
                 url = Url, required = projectTask, bearer_token_env_var = TokenVariable,
                 enabled_tools = names,
                 tools = names.ToDictionary(name => name, _ => new { approval_mode = "approve" }),
-                tool_timeout_sec = Desktop != null ? DesktopTools.TimeoutSeconds : Agents != null || History != null ? AgentTools.TimeoutSeconds : 10
+                tool_timeout_sec = Lookup != null ? 120 : Desktop != null ? DesktopTools.TimeoutSeconds : Agents != null || History != null ? AgentTools.TimeoutSeconds : 10
             }
         };
         return config;
@@ -159,7 +164,7 @@ public sealed class CodexMcpHost(bool presentation = false, TimeSpan? lifetime =
 
     /// <summary>The user's prompt and how to use the tools that this chat has now.</summary>
     internal string Instructions(string? prompt, string agent = "Codex") =>
-        string.Join("\n\n", new[] { prompt?.Trim(), presentation ? CodexPresentation.Instructions.Replace("Codex", agent) : null,
+        string.Join("\n\n", new[] { prompt?.Trim(), Lookup != null ? ProjectLookup.Instructions : null, presentation ? CodexPresentation.Instructions.Replace("Codex", agent) : null,
             Agents != null ? AgentTools.BuildInstructions(Agents.ConfirmationMode, Agents.CountdownSeconds) : null,
             Snapshots != null ? SnapshotTools.Instructions : null,
             OnDemandTools.Instructions(Groups()) }.Where(s => !string.IsNullOrEmpty(s)))
@@ -206,6 +211,7 @@ public sealed class CodexMcpHost(bool presentation = false, TimeSpan? lifetime =
             if (id.ValueKind == JsonValueKind.Undefined) { response.StatusCode = 202; return; }
             var args = json.Prop("params");
             var called = json.Str("method") == "tools/call" ? OnDemandTools.Unwrap(args.Str("name"), args.Prop("arguments")).Tool : "";
+            if (Lookup != null && called == ProjectLookup.Tool) limit.CancelAfter(TimeSpan.FromSeconds(110));
             if (Desktop != null && DesktopTools.All.ContainsKey(called))
                 limit.CancelAfter(DesktopLimit + TimeSpan.FromSeconds(5));
             if (Agents != null && AgentTools.All.ContainsKey(called) || History != null && HistoryTools.All.ContainsKey(called))
@@ -232,7 +238,7 @@ public sealed class CodexMcpHost(bool presentation = false, TimeSpan? lifetime =
                 ? new { jsonrpc = "2.0", id, error = new { code = -32601, message = "Method not found" } }
                 : new { jsonrpc = "2.0", id, result };
             await response.WriteAsJsonAsync(envelope, limit.Token);
-            if (json.Str("method") == "tools/list" && Desktop != null) Listed.TrySetResult();
+            if (json.Str("method") == "tools/list" && TaskAvailable) Listed.TrySetResult();
         }
         catch (JsonException) { response.StatusCode = 400; }
         catch (OperationCanceledException) { context.Abort(); }
@@ -247,7 +253,12 @@ public sealed class CodexMcpHost(bool presentation = false, TimeSpan? lifetime =
         var bound = !string.IsNullOrEmpty(thread) && caller == thread;
         var held = bound ? OnDemandTools.Check(Groups(), name, args) : null;
         (name, args) = OnDemandTools.Unwrap(name, args);
-        if (held != null) answer = held;
+        if (bound && Lookup is { } lookup && name == ProjectLookup.Tool)
+        {
+            using var turn = CancellationTokenSource.CreateLinkedTokenSource(token, _turn.Token);
+            answer = await lookup.AskAsync(args.Str("question"), turn.Token);
+        }
+        else if (held != null) answer = held;
         else if (bound && Desktop is { } desktop && DesktopTools.All.ContainsKey(name))
         {
             var stopped = Volatile.Read(ref _turn).Token;

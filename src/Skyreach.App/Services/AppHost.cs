@@ -246,6 +246,8 @@ public sealed class AppHost : IAsyncDisposable
 
     public void ApplySideModels()
     {
+        Agents.MainModel = () => (Chat as IModelChoiceChat)?.InitiatingModel ?? "";
+        Agents.SetPermissions(Settings.SidePermissions);
         foreach (var provider in ChatProviders.All) Agents.ChooseSide(provider.App, Settings.SideChatChoice(provider.App));
     }
 

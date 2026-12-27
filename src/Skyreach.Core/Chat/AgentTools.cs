@@ -207,7 +207,8 @@ public static class AgentTools
         what it tried when two attempts at the same problem have failed. Never ask it to wait or poll for something that takes long, such as with
         sleep commands or a loop in the background: Skyreach tells every task to stop and report instead.
         Correct speech recognition mistakes. Never add requirements, permissions or guesses that the user did not give.
-        Side chats: this chat can write only one reply at a time, so a slow answer blocks the user. When a request about no
+        Side chats: if disabled for this model, do the research yourself and never retry delegation.
+        This chat can write only one reply at a time, so a slow answer blocks the user. When a request about no
         project needs several web searches or other research of more than about 20 seconds,
         call send_task with project "side", say in a few words that you are looking into it, and end your turn. Put everything
         the side chat needs into the message, with the language for the answer, and ask for its sources. Send independent questions

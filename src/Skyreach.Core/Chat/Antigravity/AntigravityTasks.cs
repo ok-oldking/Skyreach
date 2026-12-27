@@ -156,6 +156,7 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityStore 
         public event Action<string, string>? Placed;
         public event Action<Delivery>? Delivered;
         public ModelRun? Run { get; set; }
+        public CodexMcpHost? LookupHost { get; set; }
         public Action<Exception>? ModelFallback { get; set; }
         public event Action<ModelUse>? Used;
 
@@ -227,15 +228,29 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityStore 
                 agent = await owner.Start(folder, token);
                 agent.Updated += Update;
                 agent.Refused += kind => { lock (_gate) _refused.Add(kind); };
+                var key = LookupHost?.AdmitSession();
+                var parameters = new Dictionary<string, object> { ["cwd"] = folder, ["mcpServers"] = Array.Empty<object>() };
+                if (LookupHost != null)
+                {
+                    parameters["mcpServers"] = new[] { new { type = "http", name = "skyreach", url = LookupHost.Url,
+                        headers = new[] { new { name = "Authorization", value = "Bearer " + key } } } };
+                    parameters["_meta"] = new { antigravity = new { systemPrompt = new { append = ProjectLookup.Instructions }, eagerMcpServers = new[] { "skyreach" } } };
+                }
+                if (chat != null) parameters["sessionId"] = chat;
+                var opened = await agent.CallAsync(chat == null ? "session/new" : "session/resume", parameters, token);
                 if (chat == null)
                 {
-                    var created = (await agent.CallAsync("session/new", new { cwd = folder, mcpServers = Array.Empty<object>() }, token)).Str("sessionId");
+                    var created = opened.Str("sessionId");
                     if (!Guid.TryParse(created, out _)) throw new AgentError("Antigravity did not start a chat.");
                     chat = created;
                     ours = owner._turns.GetOrAdd(chat, _ => new(1));
                     if (!ours.Wait(0, token)) ours = null;
                 }
-                else await agent.CallAsync("session/resume", new { sessionId = chat, cwd = folder, mcpServers = Array.Empty<object>() }, token);
+                if (LookupHost?.Lookup is { } lookup)
+                {
+                    lookup.ReportedModel = () => Run?.Id ?? opened.Prop("models").Str("currentModelId");
+                    LookupHost.Bind(key);
+                }
                 if (Run is { Model.Length: > 0 } run)
                 {
                     try { await agent.CallAsync("session/set_model", new { sessionId = chat, modelId = run.Model }, token); }

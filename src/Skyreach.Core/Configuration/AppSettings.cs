@@ -76,6 +76,7 @@ public sealed class AppSettings
     /// <summary>The size, in tokens, from which Skyreach shortens its own chat in a pause, with every agent. See <see cref="Chat.ChatLength"/>.</summary>
     public int CompactChatAt { get; set; } = Chat.ChatLength.Default;
     /// <summary>Independent side-chat preferences keyed by the full agent ID, including the account.</summary>
+    public Dictionary<string, Dictionary<string, Chat.SidePermission>> SidePermissions { get; set; } = new();
     public Dictionary<string, Chat.ModelChoice> SideChatModels { get; set; } = new();
     public Chat.ModelChoice SideChatChoice(string app) => SideChatModels.GetValueOrDefault(app) ?? Chat.AgentTasks.DefaultSideModel;
 
@@ -274,6 +275,7 @@ public sealed class AppSettings
         (CodexModel, CodexEffort) = AgentModelOf("codex", CodexModel, CodexEffort);
         (ClaudeModel, ClaudeEffort) = AgentModelOf("claude", ClaudeModel, ClaudeEffort);
         (AntigravityModel, AntigravityEffort) = AgentModelOf("antigravity", AntigravityModel, AntigravityEffort);
+        SidePermissions ??= new();
         SideChatModels ??= new();
         // The old picker only applied to the default Codex account. Never propagate its fixed model to another account.
         string LegacySide(string key) => Unknown?.TryGetValue(key, out var value) == true && value.ValueKind == JsonValueKind.String ? value.GetString()!.Trim() : "";

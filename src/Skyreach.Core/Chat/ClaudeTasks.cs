@@ -137,6 +137,7 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
         public event Action<string>? Note;
         public event Action<string, string>? Placed;
         public event Action<Delivery>? Delivered;
+        public CodexMcpHost? LookupHost { get; set; }
         public ModelRun? Run { get; set; }
         public event Action<ModelUse>? Used;
         public bool CanSteer => _owns ? _input is { Open: true } : _session is { } session && Takes(owner.Sessions.Live(session.Id));
@@ -247,6 +248,15 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
             var info = ClaudeCli.WorkCommand(Exe(), folder, id, newTitle, Run);
             Log.Info($"Claude Code task new={newTitle != null} model={Run?.Label ?? "default"}");
             var input = _input = new ClaudeInput { TurnResult = text => TurnResult?.Invoke(text) };
+            if (LookupHost is { Lookup: { } lookup } host)
+            {
+                info.ArgumentList.Add("--mcp-config");
+                info.ArgumentList.Add(host.ClaudeConfig());
+                info.ArgumentList.Add("--append-system-prompt");
+                info.ArgumentList.Add(ProjectLookup.Instructions);
+                lookup.ReportedModel = () => input.Model;
+                host.BindProcess(info);
+            }
             _owns = true;
             RunsHere?.Invoke();
             try

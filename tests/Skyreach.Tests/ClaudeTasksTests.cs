@@ -126,6 +126,26 @@ public sealed class ClaudeTasksTests : IDisposable
         Assert.Equal(new ModelChoice("tier:flagship", "max"), tasks.Choice("claude"));
     }
 
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public async Task ProjectLookupIsAttachedOnlyToAnOptedInClaudeParent(bool enabled, bool side)
+    {
+        await using var tasks = Tasks();
+        tasks.ChatApp = "claude";
+        tasks.Choose("claude", new("tier:economy", "high"));
+        tasks.SetPermissions(new() { ["claude"] = new() { ["claude-sonnet-5-6"] = new(true, enabled) } });
+        var sent = await Call(tasks, "send_task", new { project = side ? "side" : _folder, app = "claude", message = "Go" });
+        Assert.False(sent.Error, sent.Text);
+        await Until(() => _runs.Count == 1);
+        var info = _runs[0].Info;
+        Assert.Equal(enabled && !side, info.ArgumentList.Contains("--mcp-config"));
+        Assert.Equal(enabled && !side, info.Environment.ContainsKey(CodexMcpHost.TokenVariable));
+        _answer.SetResult("Done.");
+        await ReportAsync(tasks);
+    }
+
     /// <summary>Nobody can approve anything in a task, whatever the chat's own mode is.</summary>
     [Theory]
     [InlineData(true)]

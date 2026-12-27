@@ -172,6 +172,7 @@ public class CompanionTests
     {
         public event Action<string, JsonElement>? Notified;
         public int Starts;
+        public bool Research;
         public bool Hold;
         public Task<JsonElement> CallAsync(string method, object parameters, CancellationToken token)
         {
@@ -185,11 +186,21 @@ public class CompanionTests
                     Assert.True(p.Prop("ephemeral").GetBoolean());
                     Assert.False(p.Prop("config").Prop("memories.generate_memories").GetBoolean());
                     Assert.False(p.Prop("config").Prop("mcp_servers").Prop("other").Prop("enabled").GetBoolean());
-                    return Task.FromResult(JsonSerializer.SerializeToElement(new { thread = new { id = "watch", ephemeral = true } }));
+                    if (Research)
+                    {
+                        Assert.Equal("read-only", p.Str("sandbox"));
+                        Assert.Equal("never", p.Str("approvalPolicy"));
+                        Assert.Equal("live", p.Prop("config").Str("web_search"));
+                        Assert.False(p.Prop("config").Prop("features.multi_agent").GetBoolean());
+                        Assert.False(p.Prop("config").Prop("features.shell_tool").GetBoolean());
+                        Assert.Equal("gpt-6-luna", p.Prop("config").Str("model"));
+                    }
+                    return Task.FromResult(JsonSerializer.SerializeToElement(new { model = "gpt-6-luna", thread = new { id = "watch", ephemeral = true } }));
                 case "turn/start":
                     Assert.Empty(p.Items("input"));
                     Assert.False(p.Prop("toolOutput").Prop("retain").GetBoolean());
-                    Assert.Equal("input_image", p.Prop("toolOutput").Items("output").Last().Str("type"));
+                    if (Research) Assert.Equal("high", p.Str("effort"));
+                    else Assert.Equal("input_image", p.Prop("toolOutput").Items("output").Last().Str("type"));
                     void Notify(string name, object value) => Notified?.Invoke(name, JsonSerializer.SerializeToElement(value));
                     Notify("turn/completed", new { threadId = "normal", turn = new { id = "1", status = "completed" } });
                     Notify("item/completed", new { threadId = "watch", turnId = "1",
@@ -205,6 +216,19 @@ public class CompanionTests
             }
         }
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    [Fact]
+    public async Task ProjectLookupUsesReadOnlyEphemeralCodexWithoutDelegationTools()
+    {
+        var server = new ObserverServer { Research = true };
+        await using var observer = new CodexObserver(".")
+        {
+            Connect = _ => Task.FromResult<ICodexAppServer>(server), Research = true,
+            ResearchModel = new("gpt-6-luna", "gpt-6-luna", "Luna", "high", ["high"])
+        };
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+        Assert.Equal("test", (await observer.AskAsync(new("research", "question", new { }), stop.Token)).Str("message"));
     }
 
     [Fact]

@@ -5,6 +5,22 @@ using static Skyreach.Core.Localization.Localizer;
 
 namespace Skyreach.App.ViewModels;
 
+public sealed class SidePermissionRow(string name, SidePermission initial, Action<SidePermission> save) : ObservableObject
+{
+    private SidePermission _value = initial;
+    public string Name => name;
+    public bool Main
+    {
+        get => _value.Main;
+        set { if (SetProperty(ref _value, _value with { Main = value })) save(_value); }
+    }
+    public bool Projects
+    {
+        get => _value.Projects;
+        set { if (SetProperty(ref _value, _value with { Projects = value })) save(_value); }
+    }
+}
+
 /// <summary>One agent with its model. One of them runs the main chat.</summary>
 public sealed partial class AgentCard(ChatProvider provider, AgentModelPicker picker, AgentModelPicker side) : ObservableObject
 {

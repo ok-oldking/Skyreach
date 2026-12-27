@@ -251,6 +251,22 @@
                           <TextBlock Classes="caption" TextWrapping="Wrap" IsVisible="{Binding !!Hint.Length}" Text="{Binding Hint}" />
                           <TextBlock Classes="caption" Text="{l:Tr 'Side chats'}" />
                           <ContentControl Content="{Binding SideModel}" ContentTemplate="{StaticResource ModelPicker}" HorizontalContentAlignment="Stretch" />
+                          <Expander Header="{l:Tr 'Allow side chats by initiating model'}" HorizontalAlignment="Stretch">
+                            <StackPanel Spacing="6">
+                              <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Tiers use the model they resolve to. Project tasks may request two independent read-only lookups.'}" />
+                              <ItemsControl ItemsSource="{Binding SideModel.Permissions}">
+                                <ItemsControl.ItemTemplate>
+                                  <DataTemplate x:DataType="vm:SidePermissionRow">
+                                    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="12">
+                                      <TextBlock Text="{Binding Name}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                                      <CheckBox Grid.Column="1" Content="{l:Tr 'Main chat'}" IsChecked="{Binding Main, Mode=TwoWay}" />
+                                      <CheckBox Grid.Column="2" Content="{l:Tr 'Project tasks'}" IsChecked="{Binding Projects, Mode=TwoWay}" />
+                                    </Grid>
+                                  </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                              </ItemsControl>
+                            </StackPanel>
+                          </Expander>
                         </StackPanel>
                       </Border>
                     </DataTemplate>

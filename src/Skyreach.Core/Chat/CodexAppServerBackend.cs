@@ -367,16 +367,17 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
 
     private volatile bool _taskSteered;
 
-    private const string NoTaskTools = "Codex did not discover Skyreach's PC tools. Use a fresh project chat with PC control enabled.";
+    private string NoTaskTools => TaskTools?.Lookup != null && TaskTools.Desktop == null
+        ? "Codex did not discover the private lookup tool. Disable project lookups for this model or use a fresh chat." : "Codex did not discover Skyreach's PC tools. Use a fresh project chat with PC control enabled.";
 
     private async Task ConfigureTaskAsync(Dictionary<string, object> parameters, CancellationToken token)
     {
-        if (TaskTools?.Desktop == null) throw new CodexAppServerException(NoTaskTools, refused: true);
+        if (TaskTools == null || !TaskTools.TaskAvailable) throw new CodexAppServerException(NoTaskTools, refused: true);
         var config = await ConfigAsync(TaskTools, token);
         if (Run is { Effort.Length: > 0 } level) config[EffortKey] = level.Effort;
         parameters["config"] = config;
         parameters["developerInstructions"] = TaskTools.Instructions(
-            "Use the pc group only for the requested local verification. If unavailable, report it and never substitute scripted input.");
+            TaskTools.Desktop == null ? null : "Use the pc group only for the requested local verification. If unavailable, report it and never substitute scripted input.");
     }
 
     // Acquire the writer before queue/add. Another app cannot supply this task's private gateway.
@@ -398,7 +399,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
         var host = TaskTools!;
         try { await host.Listed.Task.WaitAsync(TimeSpan.FromSeconds(8), token); }
         catch (TimeoutException) { throw new CodexAppServerException(NoTaskTools, refused: true); }
-        if (_taskThread != threadId || host.Desktop == null || host.Expiry.IsCancellationRequested)
+        if (_taskThread != threadId || !host.TaskAvailable || host.Expiry.IsCancellationRequested)
             throw new CodexAppServerException(NoTaskTools, refused: true);
         host.Bind(threadId);
     }
@@ -1000,6 +1001,8 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
     // Models
 
     // Null when the user never chose. Otherwise the settings keep it, and it applies to every chat that Skyreach runs.
+    public string InitiatingModel => _sending == null && _runsOn is { } actual && actual.Thread == _current?.ThreadId
+        ? actual.Model : _model;
     private volatile ModelChoice? _choice;
     /// <summary>The choice for the message that is being sent, with the list that it was checked with. Only the worker uses it.</summary>
     private sealed record Sending(ModelChoice Choice, AgentModels Models);
