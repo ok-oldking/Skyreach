@@ -122,13 +122,14 @@ public partial class CompanionOverlayTests
 
     /// <param name="right">The pet is in the rightmost quarter of the screen.</param>
     /// <param name="top">It is near the top.</param>
-    private Task OnStage(Func<Stage, Task> test, bool right = false, List<int>? geometry = null, bool top = false, bool wasOnRight = false)
+    private Task OnStage(Func<Stage, Task> test, bool right = false, List<int>? geometry = null, bool top = false, bool wasOnRight = false, int petHeight = 100)
     {
         var desktop = (FakeDesktop)DispatchProxy.Create<IDesktopIntegration, FakeDesktop>();
         return Run(async (host, vm, _) =>
         {
             AddTheme();
             host.Settings.PetWasOnRight = wasOnRight;
+            host.Settings.PetHeight = petHeight;
             if (geometry != null) host.Settings.WindowGeometry = geometry;
             var window = new OverlayWindow(host, vm) { CheckEvery = TimeSpan.Zero };
             var stage = new Stage(host, vm, window, desktop);
@@ -281,6 +282,22 @@ public partial class CompanionOverlayTests
     });
 
     [Fact]
+    public Task RestoredMaximumPetFitsAtTheTopRightWithEitherView() => OnStage(async s =>
+    {
+        Assert.Equal(new Size(294, 320), s.Pet.Bounds.Size);
+        var home = s.PetAt;
+        await s.Point((home.X + 147, home.Y + 160));
+        Assert.True(s.Vm.IsSmallView);
+        Assert.Equal(home, s.PetAt);
+        Assert.True(s.Panel.PointToScreen(default).X < home.X);
+        s.IsOnScreen();
+        await OpenLongView(s);
+        Assert.Equal(home, s.PetAt);
+        Assert.True(s.Panel.Bounds.Width >= 428);
+        s.IsOnScreen();
+    }, right: true, top: true, petHeight: 320);
+
+    [Fact]
     public Task WheelZoomsOnlyThePetAndKeepsItsHitAreaInSync() => OnStage(async s =>
     {
         async Task Wheel(int direction, int count)
@@ -296,14 +313,23 @@ public partial class CompanionOverlayTests
 
         await Wheel(1, 1);
         Assert.Equal(110, s.Pet.Bounds.Height);
-        await Wheel(1, 6);
-        Assert.Equal(new Size(147, 160), s.Pet.Bounds.Size);
-        Assert.Equal(147, s.Window.Bounds.Width);
-        Assert.Same(s.Pet, s.Window.InputHitTest(new Point(130, 120)));
+        await Wheel(1, 22);
+        Assert.Equal(new Size(294, 320), s.Pet.Bounds.Size);
+        Assert.Equal(new Size(294, 334), s.Window.Bounds.Size);
+        Assert.Same(s.Pet, s.Window.InputHitTest(new Point(280, 300)));
         s.IsOnScreen();
+        await Until(() => s.Host.Settings.PetHeight == 320);
 
         await OpenLongView(s);
-        await Wheel(-1, 10);
+        Assert.True(s.Panel.Bounds.Width >= 428);
+        s.IsOnScreen();
+        await Wheel(-1, 1);
+        Assert.Equal(310, s.Pet.Height);
+        await Wheel(1, 2);
+        Assert.Equal(320, s.Pet.Height);
+        Assert.True(s.Panel.Bounds.Width >= 428);
+        s.IsOnScreen();
+        await Wheel(-1, 26);
         Assert.Equal(new Size(64, 70), s.Pet.Bounds.Size);
         Assert.NotSame(s.Pet, s.Window.InputHitTest(s.Pet.TranslatePoint(new Point(85, 40), s.Window)!.Value));
         var scroll = s.Window.FindControl<ScrollViewer>("ReplyScroller")!;

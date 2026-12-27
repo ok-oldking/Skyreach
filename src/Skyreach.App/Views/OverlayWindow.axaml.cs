@@ -129,6 +129,7 @@ public partial class OverlayWindow : Window
         WireDrag(Header);
         WireDrag(Pet);
         SetPetHeight(host.Settings.PetHeight);
+        MinWidth = MinimumViewWidth;
         Pet.PointerWheelChanged += ZoomPet;
         ShowSide(right: false, top: false, always: true);
         // A click on the small view opens the full one, also when the mouse did not move. Its buttons take their own clicks.
@@ -484,7 +485,6 @@ public partial class OverlayWindow : Window
         else if (content && !_vm.IsContentVisible)
         {
             ChooseSides();
-            MinWidth = 520;
             FitWidth();
         }
         if (expanded)
@@ -540,7 +540,11 @@ public partial class OverlayWindow : Window
     }
 
     /// <summary>Not wider than the room beside the pet, which would push the pet away. The chosen width stays for another place.</summary>
-    private void FitWidth() => Width = _openedWidth = Math.Clamp(Math.Min(_contentWidth > 0 ? _contentWidth : 700, WidestView(MinWidth)), MinWidth, MaxWidth);
+    private void FitWidth()
+    {
+        MinWidth = MinimumViewWidth;
+        Width = _openedWidth = Math.Clamp(Math.Min(_contentWidth > 0 ? _contentWidth : 700, WidestView(MinWidth)), MinWidth, MaxWidth);
+    }
 
     private void FitConversation()
     {
@@ -924,9 +928,12 @@ public partial class OverlayWindow : Window
     // The pet has a place on the screen, and the views open beside it, to the side and up or down where there is room. They only move
     // the pet when they fit nowhere, and it is back at its place when they close.
 
+    // Keep at least the conversation space of the original 520-wide view with a 92-wide pet.
+    private double MinimumViewWidth => 520 + Math.Max(0, Pet.Width - 92);
+
     private void SetPetHeight(int height)
     {
-        Pet.Height = Math.Clamp(height, 70, 160);
+        Pet.Height = Math.Clamp(height, 70, 320);
         Pet.Width = Math.Round(Pet.Height * 0.92);
     }
 
@@ -944,7 +951,12 @@ public partial class OverlayWindow : Window
         _home = new(_home.X + (int)Math.Round((before.Width - after.Width) * at.X / Pet.Bounds.Width),
                     _home.Y + (int)Math.Round((before.Height - after.Height) * at.Y / Pet.Bounds.Height));
         if (!_vm.IsContentVisible) Width = Pet.Width;
-        else if (_vm.IsExpanded) FitConversation();
+        else
+        {
+            _contentWidth = ChosenWidth;
+            FitWidth();
+            if (_vm.IsExpanded) FitConversation();
+        }
         UpdateLayout();
         Place();
         _geometryTimer.Start();
