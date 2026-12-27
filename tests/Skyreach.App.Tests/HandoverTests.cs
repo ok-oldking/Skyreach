@@ -411,7 +411,7 @@ public partial class CompanionOverlayTests
         return Run(async (_, vm, _) =>
         {
             await Opened(vm, chat, Talk);
-            var prompt = AgentReport.Prompt("prompt:t1", "t1", "Record", "Demo", "chat-9", @"D:\demo", "Record", "Say S4 when ready.");
+            var prompt = AgentReport.Prompt("prompt:t1", "t1", "Claude Code", "Record", "Demo", "chat-9", @"D:\demo", "Record", "Say S4 when ready.");
             vm.Deliver(prompt);
             Assert.Empty(chat.Sent);
             Assert.Equal("Say S4 when ready.", vm.ReplyText);

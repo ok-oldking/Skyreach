@@ -23,7 +23,8 @@ public sealed partial class OverlayViewModel
         {
             if (!_stopping && !_ignored && IsReplyPending) ReplyActivity = T("Sending a task to {0}…", Shorten(title));
         });
-        _host.Agents.NeedsUser += (_, _) => Post(OnTaskNeedsUser);
+        // With a chat, DeliverReport reveals the prompt once it can speak without interrupting.
+        _host.Agents.NeedsUser += (_, _) => Post(() => { if (Session == null) OnTaskNeedsUser(); });
         _host.Agents.TaskNotice += notice => Post(() => OnTaskNotice(notice));
         _host.Agents.Changed += () => Post(RefreshTasks);
         _host.Agents.ReportReady += () => Post(DeliverReport);

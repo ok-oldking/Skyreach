@@ -45,6 +45,8 @@ internal interface IAgentRelay : IAsyncDisposable
 
 internal interface IOtherRelay : IAgentRelay
 {
+    /// <summary>A final answer that can precede the end of the task. Never a delta or a tool result.</summary>
+    event Action<string>? TurnResult { add { } remove { } }
     /// <summary>Skyreach runs the task itself, so it cannot outlive Skyreach.</summary>
     event Action? RunsHere;
     /// <summary>What the user may have to do in the app, or "" once that is over.</summary>

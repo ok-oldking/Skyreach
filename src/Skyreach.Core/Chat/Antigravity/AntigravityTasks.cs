@@ -15,6 +15,7 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityStore 
     internal delegate Task<IAcp> Connect(string folder, CancellationToken token);
 
     internal const string Waits = "Look at this chat in Antigravity. It may be waiting for your approval.";
+    internal const string Blocked = "Antigravity reported an error while the task is still open. Check the chat in Antigravity.";
     internal const string Closed = "Antigravity was closed before the task finished.";
     internal const string Unsure = "Antigravity did not confirm the message. Look into the chat before you send the task again.";
     internal const string OfApp = "This chat belongs to the Antigravity app. Skyreach works with Antigravity's command line program, which cannot open it, so nothing was sent. " +
@@ -151,6 +152,7 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityStore 
         public bool RunsElsewhere => _follows;
         public event Action? RunsHere;
         public event Action<string>? Note;
+        public event Action<string>? TurnResult;
         public event Action<string, string>? Placed;
         public event Action<Delivery>? Delivered;
         public ModelRun? Run { get; set; }
@@ -520,16 +522,27 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityStore 
             var of = owner.StoreOf(id);
             var (started, gone, ended) = (DateTime.UtcNow, DateTime.MaxValue, 0);
             var pause = new Pause();
+            long? waiting = null;
+            var failed = false;
             while (DateTime.UtcNow - started < AgentTasks.Patience)
             {
                 var now = Read(of, s => s.Read(id, before));
                 if (now != null) _seen = now.Written;
-                Note?.Invoke(now?.WaitsForUser == true ? Waits : "");
                 if (now?.Arrived != null) Delivered?.Invoke(Delivery.Active);
                 else if (DateTime.UtcNow - started > ArrivesWithin) return new(false, Unsure, "", Unsure: true);
                 // Between two steps a turn looks finished for a moment, so ask twice.
                 var activity = Read(of, s => s.Now(id));
                 var over = pause.Over(activity);
+                if (now != null && activity != null)
+                {
+                    if (waiting != null && now.WaitingStep != null && waiting != now.WaitingStep) Note?.Invoke("");
+                    waiting = now.WaitingStep;
+                    // A terminal error can be saved just before idle. Let the completion report handle that case.
+                    var error = !over && !now.Over && now.Failure != null;
+                    Note?.Invoke(now.WaitsForUser && !now.Over ? Waits : error && failed ? Blocked : "");
+                    failed = error;
+                    if (!over && now is { Final: true, Over: false, WaitsForUser: false }) TurnResult?.Invoke(now.Answer);
+                }
                 ended = now != null && activity != null && Finished(now, !over) ? ended + 1 : 0;
                 if (ended >= 2 && _counted == null) CountSaved(of, id, before, now!);
                 if (ended >= 2) return new(true, Problem(now!), activity!.Background && !now!.Over && now.Answer.Length > 0

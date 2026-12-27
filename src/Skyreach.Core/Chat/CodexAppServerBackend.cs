@@ -76,6 +76,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
     public event Action<string, string>? VoicePromptUpdated;
     public bool EnablePresentation { get; init; }
     public event Action<string>? Notice;
+    internal event Action<string>? TaskAnswer;
     public event Action<string>? Progress;
     /// <summary>The user asked Codex to start, stop or tune watching: the tool and its text.</summary>
     public event Action<string, string>? ProactiveRequested;
@@ -1604,47 +1605,54 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
     internal const string NotStopped = "Skyreach could not take this task back from the app that has the chat open, which may already work on it. Only the user can stop it there.";
     internal const string TimedOut = "The Codex reply timed out.";
     internal const string MayNeedApproval = "Another app may be waiting for your approval in this chat. Check it there.";
+    internal const string NeedsInput = "Codex is asking for your input. Answer in the Codex chat.";
     internal const string NoProgress = "The app that runs this task shows no progress for a while. It may be running a long command or waiting for you.";
     private QuietTask? _quiet;
     private (string Thread, CodexActivity Activity)? _activity;
 
     /// <summary>What to tell the user about a turn in another app without new items, or "" while Codex just works on it.</summary>
-    private async Task<string> QuietReasonAsync(string threadId, CancellationToken token)
+    private async Task<(string Note, string? Request)> QuietReasonAsync(string threadId, CancellationToken token)
     {
         if (_activity?.Thread != threadId)
         {
             var path = "";
             try { path = (await CallAsync("thread/read", new { threadId, includeTurns = false }, token)).Prop("thread").Str("path"); }
             catch (CodexAppServerException error) when (error.Refused) { }
-            if (path.Length == 0) return NoProgress;
+            if (path.Length == 0) return (NoProgress, null);
             _activity = (threadId, new(path));
         }
         var activity = _activity.Value.Activity;
-        return await Task.Run(() => activity.Read(QuietWait), token) switch
+        var note = await Task.Run(() => activity.Read(QuietWait), token) switch
         {
-            CodexActivity.Wait.None => "", CodexActivity.Wait.Approval => MayNeedApproval, _ => NoProgress
+            CodexActivity.Wait.None => "", CodexActivity.Wait.Question => NeedsInput, CodexActivity.Wait.Approval => MayNeedApproval, _ => NoProgress
         };
+        return (note, activity.RequestId);
     }
 
     // Another app's approval requests are not visible here. A task without new items can be the sign of one.
     private sealed class QuietTask(Action<string> notice)
     {
-        private string? _last;
+        private string? _last, _request;
         private DateTime _since, _next;
         private string _shown = "";
 
-        public async Task LookAsync(string? item, Func<Task<string>> reason)
+        public async Task LookAsync(string? item, Func<Task<(string Note, string? Request)>> reason)
         {
             if (item == null) return;
             if (item != _last)
             {
-                Clear();
+                if (_shown == NoProgress) Show("");
+                if (_last == null) _next = DateTime.UtcNow + QuietWait / 10;
                 (_last, _since) = (item, DateTime.UtcNow);
             }
-            else if (DateTime.UtcNow - _since >= QuietWait && DateTime.UtcNow >= _next)
+            // Read the incremental activity file for explicit questions even before the quiet threshold.
+            if (DateTime.UtcNow >= _next)
             {
                 _next = DateTime.UtcNow + QuietWait / 10;
-                Show(await reason());
+                var (text, request) = await reason();
+                if (request != null && request != _request && text == _shown) Show("");
+                _request = request;
+                Show(text != NoProgress || DateTime.UtcNow - _since >= QuietWait ? text : "");
             }
         }
 
@@ -1652,7 +1660,8 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
         {
             if (text == _shown) return;
             _shown = text;
-            if (text.Length > 0) Log.Info($"A task in another app shows no progress. {(text == MayNeedApproval ? "Its open step needs an approval." : "It may be waiting for the user.")}");
+            if (text == NeedsInput) Log.Info("Codex has an open request for user input.");
+            else if (text.Length > 0) Log.Info($"A task in another app shows no progress. {(text == MayNeedApproval ? "Its open step needs an approval." : "It may be waiting for the user.")}");
             notice(text);
         }
 
@@ -1889,7 +1898,11 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
                         var done = data.Prop("item");
                         if (!completed.Add(done.Str("id"))) break;
                         if (done.Str("phase") == "commentary") commentary.Add(done.Str("id"));
-                        else if (done.Str("phase") == "final_answer") finals.Add(done.Str("id"));
+                        else if (done.Str("phase") == "final_answer")
+                        {
+                            finals.Add(done.Str("id"));
+                            TaskAnswer?.Invoke(done.Str("text"));
+                        }
                         if (commentary.Contains(done.Str("id"))) SpeakEarly(done.Str("text"));
                         else _canSpeakEarly = false;
                         if (_presentation != null && commentary.Contains(done.Str("id")))
@@ -1998,6 +2011,9 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
             {
                 shown = reply;
                 Publish(reply);
+                if (TaskAnswer != null && CodexThreads.IsRunning(turn)
+                    && messages.LastOrDefault(m => m.Str("type") == "agentMessage").Str("phase") == "final_answer")
+                    TaskAnswer(CodexThreads.ReplyParts(messages, includeProgress: false).LastOrDefault() ?? "");
             }
             // A poll can bring the early message and the answer together. Then only the answer is worth hearing.
             if (CodexThreads.ReplyParts(messages, includeProgress: false).Any()) _canSpeakEarly = false;

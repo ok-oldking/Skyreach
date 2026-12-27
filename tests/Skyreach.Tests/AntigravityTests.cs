@@ -990,6 +990,52 @@ public sealed class AntigravityTests : IDisposable
     private void Says(int index, string text) => Step(ChatId, index, 15, 3, Field(20, Field(1, text)));
 
     [Fact]
+    public async Task AStoredFailureWhileStillRunningAlertsWithoutForwardingItsDetails()
+    {
+        Asks(4, "Run the tests");
+        Step(ChatId, 5, 132, 2, []);
+        Status(ChatId, "RUNNING");
+        await using var tasks = Tasks();
+        await Read(tasks);
+        Step(ChatId, 5, 132, 3, []);
+        Step(ChatId, 6, 17, 3, Failure("Internal diagnostics"));
+        var alert = await ReportAsync(tasks);
+        Assert.True(AgentReport.Task(alert.Text) is { IsPrompt: true });
+        Assert.DoesNotContain("Internal diagnostics", alert.Text + alert.News);
+        tasks.Reported(alert.Id);
+        Status(ChatId, "IDLE");
+        Assert.True(AgentReport.Task((await ReportAsync(tasks)).Text)!.HasFailed);
+    }
+
+    [Fact]
+    public async Task AntigravityPushesAWaitingStepAndAFinalRequestBeforeIdle()
+    {
+        Asks(4, "Run the tests");
+        Step(ChatId, 5, 132, 2, []);
+        Status(ChatId, "RUNNING");
+        await using var tasks = Tasks();
+        await Read(tasks);
+        Step(ChatId, 5, 132, 9, []);
+        var permission = await ReportAsync(tasks);
+        Assert.True(AgentReport.Task(permission.Text) is { App: "Antigravity", IsPrompt: true });
+        tasks.Reported(permission.Id);
+        Step(ChatId, 6, 132, 9, []);
+        Step(ChatId, 5, 132, 3, []);
+        var another = await ReportAsync(tasks);
+        Assert.NotEqual(permission.Id, another.Id);
+        tasks.Reported(another.Id);
+        Step(ChatId, 6, 132, 3, []);
+        Says(7, "Ready.\nSKYREACH: attention | Connect the device.");
+        var prompt = await ReportAsync(tasks);
+        Assert.Equal("Connect the device.", prompt.Say);
+        tasks.Reported(prompt.Id);
+        Assert.Null(tasks.NextReport());
+        Says(8, "Passed.");
+        Status(ChatId, "IDLE");
+        Assert.Contains("Passed.", (await ReportAsync(tasks)).Text);
+    }
+
+    [Fact]
     public async Task FollowsTheRunningTurnWithWhatTheUserAddsToIt()
     {
         Asks(4, "Run the tests");

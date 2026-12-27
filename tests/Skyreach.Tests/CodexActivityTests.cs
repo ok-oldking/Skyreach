@@ -64,8 +64,8 @@ public sealed class CodexActivityTests : IDisposable
         Assert.Equal(Wait.Approval, Read(Turn(new { granular = new { sandbox_approval = true, rules = true } }), Exec("1", Commit)));
 
     [Fact]
-    public void AQuestionToTheUserCanWaitInAnyChat() => Assert.Equal(Wait.Possible,
-        Read(Turn("never"), Row("response_item", new { type = "function_call", call_id = "1", name = "request_user_input", arguments = "{}" })));
+    public void AQuestionToTheUserCanWaitInAnyChat() => Assert.Equal(Wait.Question,
+        Read(Turn("never"), Row("response_item", new { type = "function_call", call_id = "1", name = "request_user_input", arguments = "{}" }, 0)));
 
     [Fact]
     public void AStepThatHasJustStartedDoesNotCount() => Assert.Equal(Wait.None, Read(Turn("on-request"), Exec("1", Commit, secondsAgo: 5)));

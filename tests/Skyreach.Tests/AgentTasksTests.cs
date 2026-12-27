@@ -49,6 +49,7 @@ public sealed partial class AgentTasksTests : IDisposable
         public volatile string Status = "inProgress";
         public volatile bool Picked = true, Ended;
         public string Answer = "All tests pass.";
+        public string? Phase;
         public volatile bool EndedAll;
         public void EndAll() => EndedAll = true;
         public string Source = "vscode";
@@ -96,7 +97,7 @@ public sealed partial class AgentTasksTests : IDisposable
             items = new object[]
             {
                 new { type = "userMessage", id = "u", clientId = ClientId, content = new[] { new { type = "text", text = Whole ?? Sent } } },
-                new { type = "agentMessage", id = "a", text = _noAccess ? "" : Answer }
+                new { type = "agentMessage", id = "a", phase = Phase, text = _noAccess ? "" : Answer }
             }
         };
 
@@ -480,6 +481,78 @@ public sealed partial class AgentTasksTests : IDisposable
 
     /// <summary>The fake has no file of the chat, so nothing tells what the quiet turn does.</summary>
     [Fact]
+    public async Task CodexQuestionsPushOncePerCallWithoutReadingTheArgumentsAloud()
+    {
+        var wait = CodexAppServerBackend.QuietWait;
+        CodexAppServerBackend.QuietWait = TimeSpan.FromSeconds(1);
+        try
+        {
+            var file = Path.Combine(_wow, "turn.jsonl");
+            string Question(string id) => CodexActivityTests.Row("response_item",
+                new { type = "function_call", call_id = id, name = "request_user_input", arguments = "not for speech" }, 0);
+            File.WriteAllText(file, CodexActivityTests.Turn("never") + Question("q1"));
+            var codex = new Codex(_wow) { File = file };
+            await using var tasks = Tasks(codex);
+            var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            tasks.ReportReady += () => ready.TrySetResult();
+            await Call(tasks, "send_task", new { chat = ChatId, message = "Work" });
+            await ready.Task.WaitAsync(Timeout);
+            var first = tasks.NextReport()!;
+            Assert.True(AgentReport.Task(first.Text) is { IsPrompt: true, App: "Codex" });
+            Assert.DoesNotContain("not for speech", first.Text + first.News);
+            tasks.Reported(first.Id);
+            Assert.Null(tasks.NextReport());
+            File.AppendAllText(file, CodexActivityTests.Output("q1") + Question("q2"));
+            var second = await ReportAsync(tasks);
+            Assert.NotEqual(first.Id, second.Id);
+            tasks.Reported(first.Id);
+            Assert.Same(second, tasks.NextReport());
+            File.AppendAllText(file, CodexActivityTests.Output("q2"));
+            await UntilAsync(() => tasks.NextReport() == null);
+            codex.Status = "completed";
+            Assert.Contains("All tests pass.", (await ReportAsync(tasks)).Text);
+        }
+        finally { CodexAppServerBackend.QuietWait = wait; }
+    }
+
+    [Fact]
+    public async Task AnExternalCodexFinalAnswerPromptsBeforeTheTurnEnds()
+    {
+        var codex = new Codex(_wow) { Phase = "final_answer", Answer = "Ready.\nSKYREACH: attention | Select the file." };
+        await using var tasks = Tasks(codex);
+        await Call(tasks, "send_task", new { chat = ChatId, message = "Work" });
+        var prompt = await ReportAsync(tasks);
+        Assert.Equal("Select the file.", prompt.Say);
+        tasks.Reported(prompt.Id);
+        codex.Status = "completed";
+        await UntilAsync(() => tasks.Snapshot().Single().Ended != null);
+        Assert.Null(tasks.NextReport());
+    }
+
+    [Fact]
+    public async Task OnlyFinalCodexMessagesCanPromptAndLaterAlertsAreDistinct()
+    {
+        var codex = new Codex(_wow) { Picked = false, RunsHere = true };
+        await using var tasks = Tasks(codex);
+        await Call(tasks, "send_task", new { chat = ChatId, message = "Work" });
+        await UntilAsync(() => tasks.Snapshot().Single().Stage == AgentTaskStage.Working);
+        codex.Notify("item/completed", new { threadId = ChatId, turnId = "own", item = new { type = "agentMessage", id = "c", phase = "commentary", text = "SKYREACH: attention | Example" } });
+        codex.Say("1", "SKYREACH: attention | Choose a folder.");
+        var first = await ReportAsync(tasks);
+        Assert.Equal("Choose a folder.", first.Say);
+        tasks.Reported(first.Id);
+        codex.Say("2", "SKYREACH: attention | Choose a folder.");
+        codex.Say("3", "SKYREACH: attention | Connect the device.");
+        var second = await ReportAsync(tasks);
+        Assert.Equal("Connect the device.", second.Say);
+        Assert.NotEqual(first.Id, second.Id);
+        tasks.Reported(second.Id);
+        codex.Say("4", "All done.");
+        codex.Notify("turn/completed", new { threadId = ChatId, turn = new { id = "own", status = "completed" } });
+        Assert.Contains("All done.", (await ReportAsync(tasks)).Text);
+    }
+
+    [Fact]
     public async Task UncertainProgressIsNotReportedAsAnApproval()
     {
         var wait = CodexAppServerBackend.QuietWait;
@@ -493,6 +566,7 @@ public sealed partial class AgentTasksTests : IDisposable
             await Call(tasks, "send_task", new { chat = ChatId, message = "Fix it" });
             await UntilAsync(() => !notes.IsEmpty);
             Assert.Equal([CodexAppServerBackend.NoProgress], notes);
+            Assert.Null(tasks.NextReport());
             var status = JsonSerializer.Deserialize<JsonElement>((await Call(tasks, "task_status", new { })).Text).Items("tasks").Single();
             var turn = JsonSerializer.Deserialize<JsonElement>((await Call(tasks, "read_chat", new { chat = ChatId })).Text).Prop("latest_turn");
             Assert.All([status, turn], t => Assert.Equal(("working, but no progress for a while", CodexAppServerBackend.NoProgress), (t.Str("state"), t.Str("note"))));

@@ -20,7 +20,7 @@ internal sealed partial class AntigravityStore(string root, string data)
     /// <param name="Final">The last step is an answer. Text that more work follows is not, so without it nothing shows that the work was finished.</param>
     /// <param name="Failure">Why the last step ended the turn with an error, or null when it did not.</param>
     internal sealed record Progress(long? Arrived, bool Ended, bool Stopped, bool WaitsForUser, string Answer, string Message, bool Over = false, string Written = "", long? Next = null,
-        bool Final = false, string? Failure = null);
+        bool Final = false, string? Failure = null, long? WaitingStep = null);
 
     /// <summary>Tests replace it to stay out of the user's Antigravity.</summary>
     internal static string LocalFolder { get; set; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gemini");
@@ -137,10 +137,11 @@ internal sealed partial class AntigravityStore(string root, string data)
         // A command can go on in the background after the answer, and some stay marked as running for good.
         var answered = turn.LastOrDefault() is { Type: Response, State: Done, Text.Length: > 0 };
         var active = turn.Any(s => s.State == Waiting || !answered && s.State is (Pending or Running or Generating or Queued));
-        return new(steps[at].Index, turn.Count > 0 && !active, turn.LastOrDefault()?.State is Cancelled or Interrupted, turn.Any(s => s.State == Waiting),
+        var waiting = turn.FirstOrDefault(s => s.State == Waiting)?.Index;
+        return new(steps[at].Index, turn.Count > 0 && !active, turn.LastOrDefault()?.State is Cancelled or Interrupted, waiting != null,
             turn.LastOrDefault(s => s is { Type: Response, Text.Length: > 0 })?.Text ?? "", steps[at].Text, end < steps.Count,
             string.Join("\n\n", turn.Where(s => s is { Type: Response, Text.Length: > 0 }).Select(s => s.Text)), end < steps.Count ? steps[end].Index : null,
-            answered, turn.LastOrDefault() is { Type: Failure } failure ? failure.Text : null);
+            answered, turn.LastOrDefault() is { Type: Failure } failure ? failure.Text : null, waiting);
     }
 
     /// <summary>What became of the first message after a step.</summary>

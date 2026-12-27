@@ -318,14 +318,14 @@ public sealed record AgentReport(string Id, string Text)
         };
     }
 
-    internal static AgentReport Prompt(string reportId, string id, string label, string title, string chat, string folder, string message, string say)
+    internal static AgentReport Prompt(string reportId, string id, string app, string label, string title, string chat, string folder, string message, string say)
     {
         var about = new[] { label, title, id }.First(t => t.Length > 0).ReplaceLineEndings(" ");
-        return About(reportId, Localizer.T("Needs you") + " · " + about, "Claude Code returned an answer while its process was still running.",
-            new { task_id = id, app = "Claude Code", state = "working", chat = title, project = folder, request = label, task = message, attention = say }) with
+        return About(reportId, Localizer.T("Needs you") + " · " + about, "This task needs attention and has not ended.",
+            new { task_id = id, app, state = "working", chat = title, project = folder, request = label, task = message, attention = say }) with
         {
             Say = say,
-            News = $"- Claude Code task {id}, \"{about}\" (chat {chat}, project {folder}) requested attention while still running. The user heard: {say}\n  Check task_status before continuing. Do not stop ongoing work to send a reply."
+            News = $"- {app} task {id}, \"{about}\" (chat {chat}, project {folder}) requested attention while still running. The user heard: {say}\n  Do not repeat this alert or poll for progress. Skyreach reports changes. Do not stop ongoing work to send a reply."
         };
     }
 

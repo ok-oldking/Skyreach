@@ -360,8 +360,11 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
                 var now = reader.Read();
                 _seen = reader.Written;
                 Delivered?.Invoke(now.Taken ? Delivery.Active : Delivery.Queued);
-                Note?.Invoke(live?.Status == "waiting" ? Waits : "");
                 var result = Outcome(now, live);
+                var final = result == null && now is { Ended: true, FinalText: true, Failed: false, Interrupted: false, Taken: true };
+                // Prefer the actual request over a simultaneous generic waiting indication.
+                Note?.Invoke(result == null && live?.Status == "waiting" && !(final && TaskOutcome.Prompt(now.Answer) != null) ? Waits : "");
+                if (final) TurnResult?.Invoke(now.Answer);
                 // The transcript can be a moment ahead of the status, and the other way round.
                 ended = result != null ? ended + 1 : 0;
                 if (result != null && (ended >= 2 || now.Interrupted || now.Over)) return result;
@@ -417,7 +420,7 @@ internal sealed class ClaudeFollower
     /// <param name="Taken">A turn has the message.</param>
     /// <param name="Limit">What Claude Code said when it failed because a limit is used up.</param>
     internal sealed record Progress(bool Arrived, bool Ended, bool Failed, bool Interrupted, string Answer, string Message,
-        bool Over = false, string Place = "", string Sent = "", bool Taken = false, string? Limit = null);
+        bool Over = false, string Place = "", string Sent = "", bool Taken = false, string? Limit = null, bool FinalText = false);
     private static readonly Progress Nothing = new(false, false, false, false, "", "");
     private readonly Lock _gate = new();
     private readonly LineReader _file;
@@ -488,6 +491,7 @@ internal sealed class ClaudeFollower
             _now = _now with
             {
                 Answer = text.Length > 0 ? text : _now.Answer, Failed = row.Bool("isApiErrorMessage"),
+                FinalText = text.Length > 0 && reason is "end_turn" or "stop_sequence",
                 Limit = row.Bool("isApiErrorMessage") ? ClaudeCli.LimitIn(row) : null,
                 Ended = reason is "end_turn" or "stop_sequence" or "max_tokens" or "refusal" || row.Bool("isApiErrorMessage")
             };

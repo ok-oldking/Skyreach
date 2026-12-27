@@ -100,6 +100,8 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         // Acknowledging a turn prompt must not acknowledge the still-running task.
         public AgentReport? Prompt;
         public string? PromptAnswer;
+        public AgentReport? StatePrompt;
+        public int PromptNumber;
         /// <summary>What is still open, as the agent of a completed task said. "" when it did not say what, and null when it said nothing of that kind.</summary>
         public string? Attention;
         /// <summary>What is open is only something outside that still runs, and nothing the user is needed for.</summary>
@@ -946,11 +948,18 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         var relay = started ?? TaskBackend(task);
         relay.Run = task.Run;
         relay.Used += use => Used(task, use);
-        relay.Notice += note => Note(task, note);
+        relay.TaskAnswer += answer => PromptUser(task, answer);
+        relay.Notice += note =>
+        {
+            // Notices about the selected model, sandbox, etc. are not requests for input.
+            if (note is "" or CodexAppServerBackend.NoProgress or CodexAppServerBackend.MayNeedApproval or CodexAppServerBackend.NeedsInput)
+                Note(task, note);
+        };
         relay.ResponseChanged += (activity, _) =>
         {
             Seen(task);
-            Note(task, activity == CodexAppServerBackend.PausedElsewhere ? activity : "");
+            if (activity == CodexAppServerBackend.PausedElsewhere) Note(task, activity);
+            else if (task.Note == CodexAppServerBackend.PausedElsewhere) Note(task, "");
         };
         relay.RunsHere += () => { task.RanHere = true; Save(); };
         relay.Delivered += state => Delivered(task, state);
@@ -990,16 +999,25 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
 
     private void Note(AgentTask task, string note)
     {
-        if (note == task.Note) return;
-        task.Note = note;
+        bool notify;
+        lock (_gate)
+        {
+            if (_closing || task.Ended != null || task.Stop.IsCancellationRequested || note == task.Note) return;
+            task.Note = note;
+            // A wait can resolve while the chat is busy. Withdraw it, and give the next wait its own receipt.
+            notify = note is ClaudeTasks.Waits or Antigravity.AntigravityTasks.Waits or Antigravity.AntigravityTasks.Blocked or CodexAppServerBackend.PausedElsewhere
+                or CodexAppServerBackend.MayNeedApproval or CodexAppServerBackend.NeedsInput;
+            task.StatePrompt = notify ? NewPrompt(task, Localization.Localizer.T(note)) : null;
+        }
         if (note.Length > 0) NeedsUser?.Invoke(task.Label, note);
         Changed?.Invoke();
+        if (notify) ReportReady?.Invoke();
     }
 
     private IOtherRelay OtherRelay(AgentTask task, IOtherAgent other)
     {
         var relay = other.NewRelay();
-        if (relay is ClaudeTasks.Relay claude) claude.TurnResult += answer => PromptUser(task, answer);
+        relay.TurnResult += answer => PromptUser(task, answer);
         relay.Run = task.Run;
         relay.Used += use => Used(task, use);
         relay.Note += note =>
@@ -1437,7 +1455,12 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             task.Problem = "It is not certain whether the message was delivered. Look into the chat before anything is sent again. " + result.Error;
         else if (!task.Followed && !result.Sent && result.Error != "Stopped" && result.Error != BecameBusy) task.Problem = "The message was not delivered. " + result.Error;
         else if (result is { Sent: true, Unsure: true }) task.Problem = result.Error + " The message was still waiting there, so it may never have been read.";
-        task.Note = "";
+        lock (_gate)
+        {
+            task.Note = "";
+            task.StatePrompt = null;
+            if (result.Error != null) (task.Prompt, task.PromptAnswer) = (null, null);
+        }
         if (await TryHoldForLimitResetAsync(task, result)) return;
         bool report;
         List<AgentTask> next;
@@ -1576,8 +1599,9 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
     public AgentReport? NextReport()
     {
         lock (_gate)
-            if (_tasks.FirstOrDefault(t => t is { Ended: null, Prompt: not null } && !t.Stop.IsCancellationRequested)?.Prompt is { } prompt)
-                return prompt;
+            foreach (var t in _tasks)
+                if (t.Ended == null && !t.Stop.IsCancellationRequested && (t.Prompt ?? t.StatePrompt) is { } prompt)
+                    return prompt;
         AgentTask? task;
         string? next;
         bool simple;
@@ -1606,16 +1630,25 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
 
     private const string PromptId = "prompt:";
 
+    private AgentReport NewPrompt(AgentTask task, string say) =>
+        AgentReport.Prompt($"{PromptId}{task.Id}:{++task.PromptNumber}", task.Id, AppName(task.App), task.Label, task.Title, task.Chat, task.Folder, task.Message, say);
+
     private void PromptUser(AgentTask task, string answer)
     {
-        if (TaskOutcome.Prompt(answer) is not { } say) return;
+        var say = answer.Contains("SKYREACH:", StringComparison.OrdinalIgnoreCase) ? TaskOutcome.Prompt(answer) : null;
         lock (_gate)
         {
-            if (_closing || task.Stop.IsCancellationRequested || task.Ended != null || task.PromptAnswer != null) return;
+            if (_closing || task.Stop.IsCancellationRequested || task.Ended != null || task.PromptAnswer == answer) return;
+            if (say == null)
+            {
+                // A later final answer supersedes an undelivered request.
+                (task.Prompt, task.PromptAnswer) = (null, null);
+                return;
+            }
             task.PromptAnswer = answer;
-            task.Prompt = AgentReport.Prompt(PromptId + task.Id, task.Id, task.Label, task.Title, task.Chat, task.Folder, task.Message, say);
+            task.Prompt = NewPrompt(task, say);
         }
-        Log.Info($"Task {task.Id} needs attention before Claude Code exits");
+        Log.Info($"Task {task.Id} app={task.App} requested attention while running");
         ReportReady?.Invoke();
     }
 
@@ -1625,7 +1658,8 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         if (id.StartsWith(PromptId, StringComparison.Ordinal))
         {
             lock (_gate)
-                if (_tasks.FirstOrDefault(t => t.Prompt?.Id == id) is { } task)
+                if (_tasks.FirstOrDefault(t => t.StatePrompt?.Id == id) is { } waiting) waiting.StatePrompt = null;
+                else if (_tasks.FirstOrDefault(t => t.Prompt?.Id == id) is { } task)
                 {
                     task.Prompt = null;
                     if (task.Ended != null && task.PromptAnswer != null)

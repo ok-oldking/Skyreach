@@ -20,13 +20,16 @@ internal sealed partial class CodexActivity(string path)
         /// <summary>A tool call takes long. It may be a long command, or it may wait for the user.</summary>
         Possible,
         /// <summary>The open tool call needs an approval. Whether the user has given it already is not saved.</summary>
-        Approval
+        Approval,
+        /// <summary>A synchronous request_user_input call has no answer yet.</summary>
+        Question
     }
 
     private sealed record Call(DateTime Since, bool Question, bool Asks);
     private readonly LineReader _file = new(path);
     private readonly Dictionary<string, Call> _open = [];
     private bool _started, _running, _asksUser, _asksAlways;
+    public string? RequestId { get; private set; }
 
     [GeneratedRegex("""sandbox_permissions["']?\s*:\s*["'`](require_escalated|with_additional_permissions)""")]
     private static partial Regex Escalates();
@@ -34,10 +37,15 @@ internal sealed partial class CodexActivity(string path)
     /// <param name="after">How long a call may take before it counts.</param>
     public Wait Read(TimeSpan after)
     {
+        RequestId = null;
         if (!_file.Read(Accept) || !_started) return Wait.Unknown;
         if (!_running) return Wait.None;
-        var calls = _open.Values.Where(c => DateTime.UtcNow - c.Since >= after && (_asksUser || c.Question)).ToList();
-        return calls.Count == 0 ? Wait.None : calls.Any(c => !c.Question && (c.Asks || _asksAlways)) ? Wait.Approval : Wait.Possible;
+        RequestId = _open.FirstOrDefault(c => c.Value.Question).Key;
+        if (RequestId != null) return Wait.Question;
+        if (!_asksUser) return Wait.None;
+        var calls = _open.Where(c => DateTime.UtcNow - c.Value.Since >= after).ToList();
+        RequestId = calls.FirstOrDefault(c => c.Value.Asks || _asksAlways).Key;
+        return calls.Count == 0 ? Wait.None : RequestId != null ? Wait.Approval : Wait.Possible;
     }
 
     private void Accept(string line)
