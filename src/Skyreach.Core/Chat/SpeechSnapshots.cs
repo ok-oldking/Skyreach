@@ -65,7 +65,7 @@ public sealed class SpeechSnapshots(ISnapshotCamera camera) : ISnapshotTools
 
     private readonly object _gate = new();
     private readonly List<Recording> _recordings = [];
-    private int _next;
+    private int _next, _generation;
 
     /// <summary>The user began to speak. Starts the pictures at once and returns the utterance's number.</summary>
     public int Begin()
@@ -110,6 +110,7 @@ public sealed class SpeechSnapshots(ISnapshotCamera camera) : ISnapshotTools
     {
         lock (_gate)
         {
+            Interlocked.Increment(ref _generation);
             foreach (var recording in _recordings)
             {
                 recording.Length ??= recording.Clock.Elapsed;
@@ -222,10 +223,11 @@ public sealed class SpeechSnapshots(ISnapshotCamera camera) : ISnapshotTools
 
     public async Task<ToolResult> CallAsync(string tool, JsonElement args, CancellationToken token)
     {
+        var generation = Volatile.Read(ref _generation);
         if (!camera.Enabled)
             return new("The user turned automatic screenshots off in Skyreach, so Skyreach takes no pictures for you. Work without them, or ask the user.", true);
         var area = Area(args, out var wrong);
-        return tool switch
+        ToolResult result = tool switch
         {
             SnapshotTools.Get or SnapshotTools.Capture when wrong => new("region has to be [x, y, width, height] in pixels of the compact picture.", true),
             SnapshotTools.List => new(List(Number(args, "utterance"))),
@@ -234,6 +236,9 @@ public sealed class SpeechSnapshots(ISnapshotCamera camera) : ISnapshotTools
             SnapshotTools.Capture => Sized(await CaptureAsync(args.Str("window").Trim(), token), args, area),
             _ => new("Unknown tool.", true)
         };
+        // The user can switch Auto off and on while a window capture is in flight.
+        return camera.Enabled && generation == Volatile.Read(ref _generation)
+            ? result : new("Automatic screenshots changed. The picture was discarded.", true);
     }
 
     /// <summary>The compact copy, unless the agent asks for all details or for a part, which always has them.</summary>
