@@ -113,7 +113,7 @@ public static class AgentTools
                 after = new { type = "string", description = "The id of a task that has to be completed first. Only when the user asked for this next step now. " +
                     "Skyreach saves the task and sends it once when the other one is completed, not when that fails or is stopped. The new chat does not get the other task's result, so say in the message where to find it." },
                 continues = new { type = "string", description = "The id of a task that failed, was stopped or is unverified, when this message goes on with that same work, such as after Skyreach was closed. Give its chat, or its project to go on in a new chat when that one cannot. " +
-                    "Also use it in the same chat to resume a completed task after the user addressed its attention request. Exclude external waiting. Leave it out for a new request, also when it goes to the same chat or concerns the same subject." },
+                    "Also use it in the same chat to resume a completed task with an attention request, including further fixes or verification of unfinished work. Exclude external waiting. Leave it out for a new request, also when it goes to the same chat or concerns the same subject." },
                 model = new { type = "string", description = "This task only; steer_task: draft only. Model ID or tier:flagship, tier:balanced, tier:economy. default clears it." },
                 effort = new { type = "string", description = "This task only; steer_task: draft only. Thinking level such as low, medium, high or xhigh. default clears it." },
                 dispatch = new { type = "string", @enum = new[] { DispatchImmediate, DispatchConfirm, DispatchBuffered }, description = "Follow the confirmation policy. \"immediate\" launches right away, \"confirm\" makes a draft card that waits until the user clicks Send or confirms, " +
@@ -240,7 +240,7 @@ public static class AgentTools
         the work in that chat, or changes the same files. If a busy chat got nothing, decide with the choices in the answer.
         For work on what another task did, use its chat, after or same_work_as. What a task did in its own worktree is not in the project's folder: say so, and use integrate_task only when the user wants it there.
         When a task failed, was stopped or is unverified and the user wants that same work to go on, use send_task with its chat and with continues set to
-        its id. Do the same when the user has addressed a completed task's attention request (such as logging in) and asks to finish it in that chat. External waiting alone needs no user action. task_status and the report show the id. Another request to the same chat is new work, without it.
+        its id. Always include continues when finishing the same open work in that chat, including fixing remaining tests, revising a preview or resuming after login. Use the latest attention task id even after a reply without a clear footer. External waiting alone needs no user action. task_status and the report show the id. Another request to the same chat is new work, without it.
         If a task hits a usage limit with a known reset time, Skyreach holds it and resumes it automatically once the limit resets unless the
         user cancels it with stop_task, so do not send it again.
         Say only what the delivery proves. active: the other agent works with it. queued: it waits and has no effect yet.

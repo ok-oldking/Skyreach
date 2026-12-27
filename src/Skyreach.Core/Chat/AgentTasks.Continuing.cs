@@ -7,29 +7,65 @@ namespace Skyreach.Core.Chat;
 /// <summary>Going on with work that was interrupted, also after a restart and in a new chat, without sending anything twice.</summary>
 public sealed partial class AgentTasks
 {
-    // Explicit, local repairs for turns sent before send_task accepted completed actions.
-    // Never infer a relationship from chat identity, timing or similar wording alone.
-    private sealed record TaskLink(string Chat, string Task, string Continues);
+    // Legacy history discarded done footers. VerifiedDone is an explicit confirmation from
+    // the original answer, never inferred from delivery, chat identity or an empty result.
+    private sealed record TaskLink(string Chat, string Task, string Continues, bool VerifiedDone = false);
 
-    private void RestoreLink(TaskLink link)
+    private bool RestoreActions(List<AgentTask> past, List<TaskLink> links)
     {
-        if (link is not { Chat.Length: > 0 } ||
-            _tasks.FirstOrDefault(t => t.Id == link.Continues && t.Chat == link.Chat) is not { CanResumeAction: true, Delivery: Delivery.Active } prior ||
-            _tasks.FirstOrDefault(t => t.Id == link.Task && t.Chat == link.Chat) is not { Earlier: null, ResumesAction: null, Scheduled: null, Past: true, IsOpen: true, Waiting: true } next ||
-            next.App != prior.App || prior.EndedAt > next.Created || next == prior) return;
-        next.ResumesAction = prior;
-        ResolveAction(next);
+        var changed = false;
+        // Oldest first even if the repair file or saved history is in reverse order.
+        foreach (var task in past)
+        {
+            if (task is not { Scheduled: null, Ended: "completed", Delivery: Delivery.Active }) continue;
+            if (task.Earlier == null)
+            {
+                var candidates = links.Where(l => l is { Chat.Length: > 0 } && l.Chat == task.Chat && l.Task == task.Id)
+                    .Select(l => (Link: l, Prior: past.FirstOrDefault(t => t.Id == l.Continues)))
+                    .Where(pair => pair.Prior is { CanResumeAction: true } prior && prior != task &&
+                        prior.Chat == task.Chat && prior.App == task.App && prior.EndedAt <= task.Created)
+                    .Distinct().ToList();
+                if (candidates is [{ Prior: { } prior, Link: var link }] &&
+                    (task.ResumesAction == null || task.ResumesAction == prior))
+                {
+                    changed |= task.ResumesAction == null;
+                    task.ResumesAction = prior;
+                    if (task.Done == null && !task.IsOpen && link.VerifiedDone) task.Done = true;
+                }
+            }
+            changed |= ResolveAction(task);
+        }
+        return changed;
     }
 
-    private static void ResolveAction(AgentTask task)
+    // A retry can carry an unconfirmed action through several attempts. A move to
+    // another chat or account breaks the evidence needed to clear a reminder.
+    private static AgentTask? ActionAttempt(AgentTask task)
     {
-        // An ordinary completed turn can still be blocked. Require a clear done or waiting footer.
-        if (task.ResumesAction is not { CanResumeAction: true } prior ||
-            task is not { Ended: "completed", Delivery: Delivery.Active } || task.Chat != prior.Chat || task.App != prior.App ||
-            !task.Waiting && task.Say == null) return;
+        var first = task;
+        while (first.Earlier is { } earlier)
+        {
+            if (earlier.Chat != task.Chat || earlier.App != task.App) return null;
+            first = earlier;
+        }
+        return first.ResumesAction is { CanResumeAction: true } prior &&
+            task.Chat == prior.Chat && task.App == prior.App ? first : null;
+    }
+
+    private static bool ResolveAction(AgentTask task)
+    {
+        if (task is not { Ended: "completed", Delivery: Delivery.Active, Scheduled: null } ||
+            !task.IsOpen && task.Done != true) return false;
+        if (ActionAttempt(task) is not { ResumesAction: { } prior } first) return false;
+        if (task.IsOpen && !task.Waiting)
+        {
+            if (task.Attention == "") task.Attention = prior.Attention;
+            prior.SupersededBy = task.Id;
+        }
+        else prior.ResolvedBy = task.Id;
         prior.Attention = null;
-        prior.ResolvedBy = task.Id;
-        (task.Earlier, task.ResumesAction) = (prior, null);
+        (first.Earlier, first.ResumesAction) = (prior, null);
+        return true;
     }
 
     /// <summary>Tells the same message again after a restart, without keeping its words.</summary>

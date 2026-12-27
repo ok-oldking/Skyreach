@@ -39,7 +39,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
     /// without its texts, so that its ID and its chat are still known. It keeps them while something is open that the user has not taken away.
     /// </summary>
     internal sealed record Interrupted(string Id, string App, string Chat, DateTime Created, DateTime EndedAt, string Ended, string Problem, string Summary, string Title, string Folder,
-        string Message, string Written, string? Continues, TokenUse? Tokens = null, RunOf? Scheduled = null, Delivery Delivery = Delivery.Active, string? ClientId = null, string? OldChat = null, string? MovedFrom = null, ModelChoice? Overrides = null, ModelUse? Actual = null, bool Pc = false, bool Read = false, WorkPlace? Place = null, string? Attention = null, bool Waiting = false, string? ResolvedBy = null);
+        string Message, string Written, string? Continues, TokenUse? Tokens = null, RunOf? Scheduled = null, Delivery Delivery = Delivery.Active, string? ClientId = null, string? OldChat = null, string? MovedFrom = null, ModelChoice? Overrides = null, ModelUse? Actual = null, bool Pc = false, bool Read = false, WorkPlace? Place = null, string? Attention = null, bool Waiting = false, string? ResolvedBy = null, string? SupersededBy = null, bool? Done = null, string? ResumesAction = null);
     internal sealed record SavedAddition(string Summary, Delivery State);
     internal const string Codex = "codex", Gone = "The chat no longer exists.", TurnGone = "This turn is no longer in the chat.",
         TooLong = "The task took too long.", AppClosed = "The app that ran this was closed before it finished.",
@@ -88,12 +88,15 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         /// <summary>The user took it off the list.</summary>
         public bool Dismissed;
         /// <summary>Never empty, so that the user always knows what a line is about.</summary>
-        public string Label => Earlier?.Label ?? FirstText(Summary, ClaudeSessions.Preview(Message), Title, Path.GetFileName(Folder), Id);
+        public string Label => (IsOpen ? null : Earlier?.Label) ?? FirstText(Summary, ClaudeSessions.Preview(Message), Title, Path.GetFileName(Folder), Id);
         /// <summary>The interrupted task that this one goes on with, as the agent said. Both are one piece of work for the user.</summary>
         public AgentTask? Earlier;
         // A request to finish open work is not evidence that the action has been satisfied.
         public AgentTask? ResumesAction;
         public string? ResolvedBy;
+        public string? SupersededBy;
+        // Null for records written before completion evidence was retained.
+        public bool? Done;
         /// <summary>It ended before the last start and is only here so that another task can continue it.</summary>
         public bool Past;
         /// <summary>What the chat had written when a task ended without a result.</summary>
@@ -114,7 +117,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         public bool Waiting;
         /// <summary>It is over, but the work is not. It stays until dismissed or resolved by a successful continuation.</summary>
         public bool IsOpen => Ended == "completed" && Attention != null;
-        public bool CanResumeAction => IsOpen && !Waiting && !Dismissed && Scheduled == null && Chat.Length > 0;
+        public bool CanResumeAction => IsOpen && Delivery == Delivery.Active && !Waiting && !Dismissed && Scheduled == null && Chat.Length > 0;
         public void SetEarlier(AgentTask? prior)
         {
             if (prior is { IsOpen: true }) ResumesAction = prior;
@@ -307,7 +310,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         var interrupted = (SavedFile.Read<List<Interrupted>>(_interruptedPath) ?? []).Where(i => UtcNow - i.EndedAt <= Forget && saved.All(s => s.Id != i.Id)).OrderBy(i => i.EndedAt).ToList();
         var past = interrupted.Select(i => new AgentTask(i.App, i.Id, i.Chat, i.ClientId ?? "", i.Created)
         {
-            Attention = i.Attention, Waiting = i.Waiting, ResolvedBy = i.ResolvedBy, Result = i.Attention != null || i.ResolvedBy != null ? i.Written : "",
+            Attention = i.Attention, Waiting = i.Waiting, ResolvedBy = i.ResolvedBy, SupersededBy = i.SupersededBy, Done = i.Done, Result = i.Attention != null || i.ResolvedBy != null || i.SupersededBy != null ? i.Written : "",
             Pc = i.Pc, Read = i.Read, Place = i.Place, Summary = i.Summary, Title = i.Title, Folder = i.Folder, Message = i.Message, Written = i.Written, Tokens = i.Tokens, Problem = i.Problem, Ended = i.Ended, EndedAt = i.EndedAt,
             Overrides = i.Overrides ?? new(), Actual = i.Actual, Delivery = i.Delivery, Reported = true, Past = true, Scheduled = i.Scheduled, OldChat = i.OldChat, MovedFrom = i.MovedFrom, MoveTold = true
         }).ToList();
@@ -328,14 +331,20 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         foreach (var task in tasks.Where(t => t.Integrates.Length > 0)) (task.Problem, task.EndedAt, task.Delivery, task.Rejoined, task.Ended) = (ClosedIntegrating, UtcNow, Delivery.Active, false, "failed");
         // These never left. The ones that run already come first, so they keep their files.
         var held = saved.Where(s => s.Waits).Select(s => s.Id).ToHashSet();
-        var links = SavedFile.Read<List<TaskLink>>(Path.Combine(Path.GetDirectoryName(_path)!, "task-links.json")) ?? [];
+        var directory = Path.GetDirectoryName(_path)!;
+        var links = SavedFile.Read<List<TaskLink>>(Path.Combine(directory, "task-links.json")) ?? [];
+        links.AddRange(SavedFile.Read<List<TaskLink>>(Path.Combine(directory, "task-links.local.json")) ?? []);
         lock (_gate)
         {
             _tasks.AddRange([.. past, .. tasks]);
             foreach (var (id, first) in saved.Select(s => (s.Id, s.Continues)).Concat(interrupted.Select(i => (i.Id, i.Continues))))
                 if (first != null && first != id)
                     _tasks.First(t => t.Id == id).SetEarlier(_tasks.FirstOrDefault(t => t.Id == first));
-            foreach (var link in links) RestoreLink(link);
+            foreach (var row in interrupted.Where(i => i.ResumesAction != null && i.Continues == null))
+                past.First(t => t.Id == row.Id).ResumesAction = past.FirstOrDefault(t =>
+                    t.Id == row.ResumesAction && t.Id != row.Id && t.App == row.App && t.Chat == row.Chat &&
+                    t.EndedAt <= row.Created && t.CanResumeAction);
+            if (RestoreActions(past, links)) SaveHistory();
         }
         _summaryUntil = DateTime.UtcNow + SummaryWait;
         StartQuotaResumes();
@@ -1129,10 +1138,13 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             return new($"Task {id} belongs to another project. Nothing was sent. Use continues only with project \"{task.Folder}\" or chat \"{task.Chat}\", or leave it out.", true);
         if (chat.Length > 0 && chat != task.Chat) return new($"Task {id} belongs to another chat. Nothing was sent. Use continues only with chat \"{task.Chat}\", or leave it out.", true);
         if (task.Ended == null) return new($"Task {task.Id} has not ended, so there is nothing to continue. Nothing was sent. To change it, use steer_task, or send_task without continues.", true);
-        if (task.CanResumeAction)
+        // An explicitly linked answer without a footer can itself be continued.
+        var action = task.CanResumeAction ? task :
+            task is { Ended: "completed", Delivery: Delivery.Active, IsOpen: false, Done: not true } ? ActionAttempt(task)?.ResumesAction : null;
+        if (action != null)
         {
             if (chat.Length == 0) return new($"To resume this open action use chat {task.Chat} and continues {task.Id}. Nothing was sent.", true);
-            if (_tasks.Any(t => t.ResumesAction == task && t.Ended == null))
+            if (_tasks.Any(t => t.Ended == null && ActionAttempt(t)?.ResumesAction == action))
                 return new($"Task {task.Id} already has a continuation in progress. Nothing was sent.", true);
             earlier = task;
             return null;
@@ -1473,7 +1485,9 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         // The saved ID lets the next start pick it up.
         if (_closing) return;
         if (result.Message.Length > 0) task.Message = result.Message;
-        ((task.Result, task.Say, task.Attention, task.Waiting), task.Problem) = (task.Followed ? (result.Answer, null, null, false) : TaskOutcome.Read(result.Answer), result.Error);
+        var done = false;
+        ((task.Result, task.Say, task.Attention, task.Waiting), task.Problem) = (task.Followed ? (result.Answer, null, null, false) : TaskOutcome.Read(result.Answer, out done), result.Error);
+        task.Done = done;
         // Codex names a new chat while it works.
         if (IsCodex(task.App) && task.Chat.Length > 0) try { Describe(task, await QueryAsync(task.App, "thread/read", new { threadId = task.Chat, includeTurns = false }, _shutdown.Token)); }
         catch (Exception error) when (error is CodexAppServerException or AgentError or OperationCanceledException or ObjectDisposedException) { }
@@ -1533,16 +1547,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         lock (_gate)
         {
             if (_closing) return false;
-            // First, so that what continues one of these always finds it.
-            var kept = _tasks.Where(IsKept).ToLookup(t => IsDone(Newest(t.Id)!));
-            var interrupted = kept[false].OrderByDescending(t => t.EndedAt).Take(KeptInterrupted).Concat(kept[true].OrderByDescending(t => t.EndedAt).Where((t, i) => i < KeptDone || StaysOpen(t))).ToList();
-            // They hardly ever change, and their texts can be long.
-            if (string.Join(' ', interrupted.Select(t => t.Id + (int)t.Delivery + IsDone(Newest(t.Id)!) + StaysOpen(t))) is var ids && ids != _savedInterrupted)
-            {
-                SavedFile.Write(_interruptedPath, interrupted.Select(t => new Interrupted(t.Id, t.App, t.Chat, t.Created, t.EndedAt!.Value, t.Ended!, t.Problem ?? "", t.Summary, t.Title, t.Folder,
-                    HasTexts(t) ? t.Message : "", HasTexts(t) ? Written(t.Written ?? "", t.Result) : "", Arrived(t)?.Id, t.Tokens, t.Scheduled, t.Delivery, Optional(t.ClientId), t.OldChat, t.MovedFrom, t.Overrides.IsDefault ? null : t.Overrides, t.Actual, t.Pc, t.Read, t.Place, StaysOpen(t) ? t.Attention : null, StaysOpen(t) && t.Waiting, t.ResolvedBy)).ToList());
-                _savedInterrupted = ids;
-            }
+            SaveHistory();
             SavedFile.Write(_path, _tasks.Where(t => !t.Reported && t.Here == null && (t.Chat.Length > 0 || !IsCodex(t.App) || t.After != null || t.ResumeAt != null || t.IsDraft || t.Ticket != null || t.Integrates.Length > 0)).Select(t =>
                 new Saved(t.Id, t.Chat, t.ClientId, t.Created, t.RanHere, t.App, t.Followed, t.Summary, t.Title == ClaudeSessions.Preview(t.Message) ? "" : t.Title, t.Folder, t.After, t.After == null && t.ResumeAt == null && !t.IsDraft && (t.Followed || t.Delivery is Delivery.Active or Delivery.NewTurn) ? null : Optional(t.Message),
                     t.Added.Count == 0 ? null : t.Added.Where(a => a.Summary.Length > 0).Select(a => new SavedAddition(a.Summary, a.State)).ToList(), t.Run, t.ResumesAction?.Id ?? Arrived(t)?.Id, t.Scheduled,
@@ -1551,15 +1556,31 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                     t.Read, Optional(t.Shares), t.Place, t.Ticket != null, Optional(t.Integrates), Optional(t.Awaited))).ToList());
             return true;
         }
+    }
 
-        // What never arrived is not saved.
-        static AgentTask? Arrived(AgentTask task) => Before(task).FirstOrDefault(t => t.Delivery != Delivery.NotSent);
+    // What never arrived is not saved.
+    private static AgentTask? Arrived(AgentTask task) => Before(task).FirstOrDefault(t => t.Delivery != Delivery.NotSent);
+
+    // Under _gate. Startup repairs only rewrite history, leaving queued work untouched.
+    private void SaveHistory()
+    {
+        var kept = _tasks.Where(IsKept).ToLookup(t => IsDone(Newest(t.Id)!));
+        var interrupted = kept[false].OrderByDescending(t => t.EndedAt).Take(KeptInterrupted)
+            .Concat(kept[true].OrderByDescending(t => t.EndedAt)
+                .Where((t, i) => i < KeptDone || StaysOpen(t) || ActionAttempt(t) != null || StaysOpen(Newest(t.Id)!))).ToList();
+        // They hardly ever change, and their texts can be long.
+        if (string.Join(' ', interrupted.Select(t => $"{t.Id}:{t.Delivery}:{IsDone(Newest(t.Id)!)}:{StaysOpen(t)}:{t.ResolvedBy}:{t.SupersededBy}:{t.Done}:{t.ResumesAction?.Id}:{Arrived(t)?.Id}")) is var ids && ids != _savedInterrupted)
+        {
+            SavedFile.Write(_interruptedPath, interrupted.Select(t => new Interrupted(t.Id, t.App, t.Chat, t.Created, t.EndedAt!.Value, t.Ended!, t.Problem ?? "", t.Summary, t.Title, t.Folder,
+                HasTexts(t) ? t.Message : "", HasTexts(t) ? Written(t.Written ?? "", t.Result) : "", Arrived(t)?.Id, t.Tokens, t.Scheduled, t.Delivery, Optional(t.ClientId), t.OldChat, t.MovedFrom, t.Overrides.IsDefault ? null : t.Overrides, t.Actual, t.Pc, t.Read, t.Place, StaysOpen(t) ? t.Attention : null, StaysOpen(t) && t.Waiting, t.ResolvedBy, t.SupersededBy, t.Done, t.ResumesAction?.Id)).ToList());
+            _savedInterrupted = ids;
+        }
         bool IsKept(AgentTask task)
         {
             return task is { Ended: "failed" or "stopped" or "completed" or Unverified, EndedAt: not null, Reported: true, Followed: false, Here: null, Chat.Length: > 0 } && task.Delivery != Delivery.NotSent;
         }
         static bool StaysOpen(AgentTask task) => task is { IsOpen: true, Dismissed: false };
-        bool HasTexts(AgentTask task) => task.ResolvedBy != null || !IsDone(Newest(task.Id)!) || StaysOpen(task);
+        bool HasTexts(AgentTask task) => task.ResolvedBy != null || task.SupersededBy != null || !IsDone(Newest(task.Id)!) || StaysOpen(task);
         static bool IsDone(AgentTask newest) => newest is { Ended: "completed", Reported: true };
     }
 
