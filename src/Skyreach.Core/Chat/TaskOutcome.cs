@@ -26,8 +26,12 @@ internal static partial class TaskOutcome
     /// The answer without the line, and the sentence for the user, which is null when the result is not simple. Attention is the sentence of an agent that said that something
     /// is still open, "" when it did not say what, and null otherwise. Waiting is true when that is only something outside that still runs, and nothing the user is needed for.
     /// </summary>
-    public static (string Result, string? Say, string? Attention, bool Waiting) Read(string answer)
+    public static (string Result, string? Say, string? Attention, bool Waiting) Read(string answer) => Read(answer, out _);
+
+    // A long but clear done footer still confirms completion even when unsuitable for speech.
+    public static (string Result, string? Say, string? Attention, bool Waiting) Read(string answer, out bool done)
     {
+        done = false;
         if (Line().Matches(answer) is not { Count: > 0 } lines) return (answer, null, null, false);
         var last = lines[^1];
         var after = answer[(last.Index + last.Length)..];
@@ -36,7 +40,8 @@ internal static partial class TaskOutcome
         bool Is(string word) => last.Groups[1].Value.Equals(word, StringComparison.OrdinalIgnoreCase);
         // What follows was added by Skyreach, such as that an action was refused.
         var clear = after.Trim().Length == 0 && said.Length > 0 && said[0] != '<' && said[^1] is not ('?' or '？');
-        var simple = clear && Is("done") && said.Length <= Longest;
+        done = clear && Is("done");
+        var simple = done && said.Length <= Longest;
         var open = Is("done") ? null : said.Length == 0 || said[0] == '<' ? "" : Cut(said);
         return (result.Length > 0 ? result : said, simple ? said : null, open, clear && Is("waiting"));
     }

@@ -337,13 +337,143 @@ public sealed partial class AgentTasksTests
             Assert.Contains(tasks.Snapshot(), t => t.Id == prior.Id && t.Attention == prior.Attention);
             codex.Status = "completed";
             tasks.Reported((await ReportAsync(tasks)).Id);
-            Assert.Equal(!resolved, tasks.Snapshot().Any(t => t.Id == prior.Id));
+            Assert.Equal(!resolved, tasks.Snapshot().Any(t => t.Stage == AgentTaskStage.Unresolved && !t.Waiting));
             if (resolved) Assert.Equal([prior.Id], tasks.Snapshot().Single().Continues);
         }
         await using var again = Tasks(codex);
         again.Start();
-        Assert.Equal(!resolved, again.Snapshot().Any(t => t.Id == prior.Id));
+        Assert.Equal(!resolved, again.Snapshot().Any(t => t.Stage == AgentTaskStage.Unresolved && !t.Waiting));
         if (answer.Contains("waiting")) Assert.True(again.Snapshot().Single().Waiting);
+    }
+
+    private AgentTasks.Interrupted ActionRow(string id, int minute, string? action)
+    {
+        var time = DateTime.UtcNow.AddMinutes(minute - 20);
+        return new(id, AgentTasks.Codex, ChatId, time, time.AddMinutes(1),
+            "completed", "", Asked, "", _wow, "", "", null, Attention: action);
+    }
+
+    [Fact]
+    public async Task SuccessiveActionsReplaceTheReminderAndTheOriginalIdStillWorksAfterRestart()
+    {
+        Directory.CreateDirectory(_state);
+        var prior = ActionRow("31fb655f", 0, "Fix tests.");
+        File.WriteAllText(Path.Combine(_state, "interrupted-tasks.json"), System.Text.Json.JsonSerializer.Serialize(new[] { prior }));
+        var history = new List<string> { prior.Id };
+        foreach (var footer in new[] { "attention | One failure.", "attention | Check again.", "done | All pass." })
+        {
+            var codex = new Codex(_wow) { Answer = "Tests.\nSKYREACH: " + footer };
+            await using var tasks = Tasks(codex);
+            tasks.Start();
+            Assert.Equal(history[0], tasks.Snapshot().Single().Id);
+            var sent = await Call(tasks, "send_task", new { chat = ChatId, message = footer, when = "now", summary = Asked, continues = prior.Id });
+            Assert.False(sent.Error, sent.Text);
+            codex.Status = "completed";
+            tasks.Reported((await ReportAsync(tasks)).Id);
+            var current = tasks.Snapshot().Single();
+            Assert.Equal(history, current.Continues);
+            Assert.Equal(footer.StartsWith("attention"), current.Stage == AgentTaskStage.Unresolved);
+            history.Insert(0, current.Id);
+        }
+        await using var again = Tasks(new Codex(_wow));
+        again.Start();
+        Assert.Empty(again.Snapshot());
+        Assert.Equal(3, again.Read(history[0])!.Earlier.Count);
+    }
+
+    [Fact]
+    public async Task ExplicitRepairsNeedEvidenceForDoneAndNeverConsumeOtherActions()
+    {
+        Directory.CreateDirectory(_state);
+        var rows = new[] {
+            ActionRow("31fb655f", 0, "Fix tests"), ActionRow("1ba0003d", 2, "Still failing"),
+            ActionRow("3330167e", 4, "Retry"), ActionRow("55a8de66", 6, "One left"), ActionRow("eca46f9f", 8, null),
+            ActionRow("31872edd", 0, "Preview"), ActionRow("1bb01de0", 2, "Check preview"), ActionRow("b2bb8e60", 4, null),
+            ActionRow("license1", 0, "License required"), ActionRow("outside1", 0, "Review") with { Waiting = true }
+        };
+        File.WriteAllText(Path.Combine(_state, "interrupted-tasks.json"), System.Text.Json.JsonSerializer.Serialize(rows));
+        object Link(int from, int to, bool verified = false) =>
+            new { Chat = ChatId, Task = rows[to].Id, Continues = rows[from].Id, VerifiedDone = verified };
+        var path = Path.Combine(_state, "task-links.local.json");
+        File.WriteAllText(path, System.Text.Json.JsonSerializer.Serialize(new[] {
+            Link(3, 4, true), Link(2, 3), Link(1, 2), Link(0, 1), Link(6, 7), Link(5, 6), Link(9, 4, true)
+        }));
+        for (var start = 0; start < 2; start++)
+        {
+            await using var tasks = Tasks(new Codex(_wow));
+            tasks.Start();
+            var shown = tasks.Snapshot();
+            Assert.Equal(3, shown.Count);
+            Assert.Contains(shown, t => t.Id == "license1");
+            Assert.Contains(shown, t => t.Id == "outside1" && t.Waiting);
+            Assert.Contains(shown, t => t.Id == "1bb01de0" && t.Continues.SequenceEqual(["31872edd"]));
+            Assert.Equal(4, tasks.Read("eca46f9f")!.Earlier.Count);
+            File.Delete(path);
+        }
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task AReportedTurnRetainsTheLinkAndCompletionEvidenceIndependently(bool linked, bool done)
+    {
+        Directory.CreateDirectory(_state);
+        var prior = ActionRow("1bb01de0", 0, "Review preview");
+        var path = Path.Combine(_state, "interrupted-tasks.json");
+        File.WriteAllText(path, System.Text.Json.JsonSerializer.Serialize(new[] { prior }));
+        var codex = new Codex(_wow) { Answer = done ? "SKYREACH: done | " + new string('a', 310) : "All good." };
+        string id;
+        await using (var tasks = Tasks(codex))
+        {
+            tasks.Start();
+            id = Id(await Call(tasks, "send_task", new { chat = ChatId, message = "Preview", when = "now", summary = Asked, continues = linked ? prior.Id : "" }));
+            codex.Status = "completed";
+            tasks.Reported((await ReportAsync(tasks)).Id);
+            Assert.Contains(tasks.Snapshot(), t => t.Id == prior.Id);
+        }
+        var row = System.Text.Json.JsonSerializer.Deserialize<AgentTasks.Interrupted[]>(File.ReadAllText(path))!.Single(i => i.Id == id);
+        Assert.Equal(done, row.Done);
+        Assert.Equal(linked ? prior.Id : null, row.ResumesAction);
+        if (!linked)
+            File.WriteAllText(Path.Combine(_state, "task-links.json"), System.Text.Json.JsonSerializer.Serialize(new[] {
+                new { Chat = ChatId, Task = id, Continues = prior.Id }
+            }));
+        var retry = new Codex(_wow) { Answer = "SKYREACH: done | Preview verified." };
+        await using var again = Tasks(retry);
+        again.Start();
+        if (done)
+        {
+            Assert.Empty(again.Snapshot());
+            Assert.Single(again.Read(id)!.Earlier);
+            return;
+        }
+        Assert.Equal(prior.Id, again.Snapshot().Single().Id);
+        var sent = await Call(again, "send_task", new { chat = ChatId, message = "Verify", when = "now", summary = Asked, continues = id });
+        Assert.False(sent.Error, sent.Text);
+        retry.Status = "completed";
+        again.Reported((await ReportAsync(again)).Id);
+        Assert.Equal([id, prior.Id], again.Snapshot().Single().Continues);
+    }
+
+    [Fact]
+    public async Task ConflictingLinksAndKnownMissingFootersCannotClearAnAction()
+    {
+        Directory.CreateDirectory(_state);
+        var rows = new[] {
+            ActionRow("first", 0, "Sign in"), ActionRow("second", 0, "License"),
+            ActionRow("ambiguous", 2, null) with { Done = true },
+            ActionRow("missing", 4, null) with { Done = false },
+            ActionRow("failed", 6, null) with { Ended = "failed" },
+            ActionRow("uncertain", 8, null) with { Delivery = Delivery.Unconfirmed, Done = true }
+        };
+        File.WriteAllText(Path.Combine(_state, "interrupted-tasks.json"), System.Text.Json.JsonSerializer.Serialize(rows));
+        object Link(int from, int to) => new { Chat = ChatId, Task = rows[to].Id, Continues = rows[from].Id, VerifiedDone = true };
+        File.WriteAllText(Path.Combine(_state, "task-links.json"), System.Text.Json.JsonSerializer.Serialize(new[] {
+            Link(0, 2), Link(1, 2), Link(0, 3), Link(0, 4), Link(1, 5)
+        }));
+        await using var tasks = Tasks(new Codex(_wow));
+        tasks.Start();
+        Assert.Equal(["first", "second"], tasks.Snapshot().Select(t => t.Id).Order());
     }
 
     [Fact]
