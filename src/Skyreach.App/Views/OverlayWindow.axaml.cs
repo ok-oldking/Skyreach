@@ -93,6 +93,12 @@ public partial class OverlayWindow : Window
             e.Handled = true;
             vm.CloseTaskCommand.Execute(null);
         };
+        // The list above can take room from the conversation. Someone who reads its end goes on seeing it.
+        ReplyScroller.ScrollChanged += (_, e) =>
+        {
+            if (e.ViewportDelta.Y == 0 && e.ExtentDelta.Y == 0) _readsReplyEnd = IsAtEnd(ReplyScroller);
+            else if (e.ViewportDelta.Y != 0 && _readsReplyEnd && !Transcript.IsSelecting) ReplyScroller.ScrollToEnd();
+        };
         TaskTitle.Tapped += (_, _) => vm.ToggleTaskRequestCommand.Execute(null);
         // On the window, because the entry that opened the details has the focus, which is hidden with the list then.
         // Before the text boxes, which take these keys also when they do nothing there.
@@ -110,7 +116,7 @@ public partial class OverlayWindow : Window
                 Dispatcher.UIThread.Post(TaskScroller.ScrollToEnd, DispatcherPriority.Background);
         };
         // Once the panel has its place and height.
-        foreach (var part in SmallView.Children.Concat(Notices.Children)) part.PropertyChanged += (_, e) => { if (e.Property == IsVisibleProperty) ShapeSmallView(); };
+        foreach (var part in SmallView.Children.Concat(Notices.Children).Append(TaskList)) part.PropertyChanged += (_, e) => { if (e.Property == IsVisibleProperty) ShapeSmallView(); };
         vm.AutoHideRequested += ScheduleAutoHide;
         var links = new Controls.LinkMenu(vm.OpenLink);
         links.Install(this);
@@ -130,7 +136,7 @@ public partial class OverlayWindow : Window
             else if (e.PropertyName == nameof(OverlayViewModel.ComposerHint)) UpdateKeycaps();
             else if (e.PropertyName is nameof(OverlayViewModel.EndedOpen) or nameof(OverlayViewModel.HasTasks) or nameof(OverlayViewModel.ShowTasks) or nameof(OverlayViewModel.ShowEndedTasks) or nameof(OverlayViewModel.HasOpenTask) && vm.IsExpanded) FitConversation();
             else if (e.PropertyName == nameof(OverlayViewModel.IsReplyPending) && vm.IsReplyPending) Transcript.ClearSelection();
-            else if (e.PropertyName == nameof(OverlayViewModel.FitsText)) ShapeSmallView();
+            else if (e.PropertyName is nameof(OverlayViewModel.FitsText) or nameof(OverlayViewModel.IsExpanded)) ShapeSmallView();
             else if (e.PropertyName == nameof(OverlayViewModel.ReplyText)) ScrollReplyToEnd();
             else if (e.PropertyName == nameof(OverlayViewModel.Caption))
                 FollowVoice();
@@ -462,7 +468,13 @@ public partial class OverlayWindow : Window
     internal bool IsPill => Panel.Classes.Contains("pill");
 
     /// <summary>The small view has nothing to show but what free mic does.</summary>
-    private void ShapeSmallView() => Panel.Classes.Set("pill", _vm.FitsText && SmallFreeMic.IsVisible && SmallView.Children.Count(c => c.IsVisible) == 1 && !Notices.Children.Any(c => c.IsVisible));
+    private void ShapeSmallView()
+    {
+        var notices = Notices.Children.Any(c => c.IsVisible);
+        Panel.Classes.Set("pill", _vm.FitsText && SmallFreeMic.IsVisible && SmallView.Children.Count(c => c.IsVisible) == 1 && !notices && !TaskList.IsVisible);
+        Notices.Classes.Set("belowTasks", TaskList.IsVisible && !_vm.IsExpanded);
+        Notices.Classes.Set("empty", !notices);
+    }
     private static readonly TimeSpan PetLinger = TimeSpan.FromMilliseconds(700);
     private DateTime _overPetAt;
 
@@ -878,6 +890,9 @@ public partial class OverlayWindow : Window
             if (!Transcript.IsSelecting) ReplyScroller.ScrollToEnd();
         }, DispatcherPriority.Background);
     }
+
+    /// <summary>Where the last scrolling of the conversation went, whatever its size did since.</summary>
+    private bool _readsReplyEnd = true;
 
     private static bool IsAtEnd(ScrollViewer scroller) => scroller.Offset.Y >= scroller.Extent.Height - scroller.Viewport.Height - 24;
     private bool TaskTextAtEnd => IsAtEnd(TaskScroller);
