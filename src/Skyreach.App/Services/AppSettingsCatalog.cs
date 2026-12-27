@@ -89,6 +89,7 @@ internal sealed class AppSettingsCatalog
         [nameof(AppSettings.Unknown)] = "Internal.",
         [nameof(AppSettings.PetWasOnRight)] = "Internal.",
         [nameof(AppSettings.WindowGeometry)] = "The user places the window with the mouse.",
+        [nameof(AppSettings.PetHeight)] = "The user sizes the pet with the mouse wheel.",
         [nameof(AppSettings.ExpandedReplyHeight)] = "The user sizes the window with the mouse.",
         [nameof(AppSettings.CodexChat)] = "Internal. open_chat opens a chat.",
         [nameof(AppSettings.CodexAccountChats)] = "Internal. open_chat opens a chat.",

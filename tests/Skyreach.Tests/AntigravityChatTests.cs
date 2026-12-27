@@ -774,7 +774,7 @@ public sealed class AntigravityChatTests : IDisposable
     [Fact]
     public async Task TheChosenModelIsUsedOrNothingIsSent()
     {
-        await using var backend = Start(choice: new("tier:flagship"));
+        await using var backend = Start(choice: new("tier:balanced"));
         var chat = await OpenedAsync();
         await UntilAsync(() => _picker.Current == "Gemini Neon");
         var process = await SentAsync(backend, new(chat.Id, "One?", []));

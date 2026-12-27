@@ -491,7 +491,7 @@ public partial class CompanionOverlayTests
         scroller.ScrollToEnd();
         await Drawn();
         var height = s.Rect.Height;
-        await s.Drag(s.Pet, new Point(46, 50), [(x, s.Screen.Height - 200), (x, s.Screen.Height - 400)], () => Assert.Equal(scroller.Extent.Height - scroller.Viewport.Height, scroller.Offset.Y, 1.0));
+        await s.Drag(s.Pet, new Point(46, 50), [(x, s.Screen.Height - 200), (x, s.Screen.Height - 440)], () => Assert.Equal(scroller.Extent.Height - scroller.Viewport.Height, scroller.Offset.Y, 1.0));
         Assert.True(s.Rect.Height < height - 200);
     });
 
