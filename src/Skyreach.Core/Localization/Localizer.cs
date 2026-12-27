@@ -19,6 +19,11 @@ public sealed class Localizer : INotifyPropertyChanged
     private IReadOnlyDictionary<string, string>? _catalog;
 
     public string Language { get; private set; } = "en";
+    /// <summary>
+    /// False also where the "zh" catalog only stands in for Traditional Chinese, because the
+    /// preference follows a system in that language.
+    /// </summary>
+    public bool IsSimplifiedChinese { get; private set; }
     public event PropertyChangedEventHandler? PropertyChanged;
     public event Action? LanguageChanged;
 
@@ -51,9 +56,23 @@ public sealed class Localizer : INotifyPropertyChanged
         return CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh" ? "zh" : "en";
     }
 
+    private static bool IsTraditional(CultureInfo culture)
+    {
+        for (; culture.Name.Length > 0; culture = culture.Parent)
+            if (culture.Name == "zh-Hant") return true;
+        return false;
+    }
+
     public void SetLanguage(string preference)
     {
         var language = Resolve(preference);
+        // This can change while the catalog stays the same: from a Traditional Chinese system to "zh".
+        var simplified = language == "zh" && (preference == "zh" || !IsTraditional(CultureInfo.CurrentUICulture));
+        if (simplified != IsSimplifiedChinese)
+        {
+            IsSimplifiedChinese = simplified;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsSimplifiedChinese)));
+        }
         if (language == Language && (_catalog is not null || language == "en")) return;
         Language = language;
         _catalog = Catalogs.GetValueOrDefault(language);

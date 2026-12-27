@@ -4,6 +4,7 @@
         xmlns:c="using:Skyreach.App.Controls"
         xmlns:l="using:Skyreach.App.Infrastructure"
         xmlns:v="using:Skyreach.App.Views"
+        xmlns:loc="using:Skyreach.Core.Localization"
         x:Class="Skyreach.App.Views.SettingsWindow"
         x:DataType="vm:SettingsViewModel"
         Title="{l:Tr 'Skyreach settings'}"
@@ -802,7 +803,7 @@
                   <TextBlock Classes="label" Text="{l:Tr 'Check for updates automatically'}" />
                   <ToggleSwitch AutomationProperties.Name="{l:Tr 'Check for updates automatically'}" Grid.Column="1" IsChecked="{Binding CheckUpdates}" OnContent="" OffContent="" />
                 </Grid>
-                <StackPanel Spacing="4">
+                <StackPanel Spacing="4" IsVisible="{Binding IsSimplifiedChinese, Source={x:Static loc:Localizer.Instance}}">
                   <TextBlock Classes="label" Text="{l:Tr 'Mirror酱 CDK'}" />
                   <TextBox AutomationProperties.Name="{l:Tr 'Mirror酱 CDK'}" Text="{Binding MirrorCdk}" PasswordChar="•"
                            PlaceholderText="{l:Tr 'Optional; a faster download inside China'}" />
