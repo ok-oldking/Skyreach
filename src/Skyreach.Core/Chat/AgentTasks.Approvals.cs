@@ -29,6 +29,7 @@ public sealed partial class AgentTasks
         text += "\n\n" + T("Use the buttons or, for a single request, say “Approve once” or “Deny approval”.") +
             "\n\n" + T("Allow once with `/approve {0}` or refuse with `/deny {0}`.", key);
         CommandPrompt prompt;
+        TestGrant? grant;
         lock (_gate)
         {
             if (_closing || _denied || task.Ended != null || task.Stop.IsCancellationRequested || task.Followed ||
@@ -40,11 +41,15 @@ public sealed partial class AgentTasks
             var report = NewPrompt(task, say).ForCommand(text, request.Answer, request.CancelsTurn);
             prompt = new(key, request, report);
             task.Commands.Add(prompt);
+            grant = task.Grant is { Reserved: null } available ? available : null;
+            if (grant != null) grant.Reserved = request;
+            else task.Grant = null;
         }
         using var stop = task.Stop.Token.Register(() => request.Decide(false));
         NeedsUser?.Invoke(task.Label, say);
         Changed?.Invoke();
         ReportReady?.Invoke();
+        _ = AssessCommandAsync(task, prompt, grant);
         await request.Answer;
         lock (_gate) task.Commands.Remove(prompt);
         Changed?.Invoke();
@@ -107,7 +112,8 @@ public sealed partial class AgentTasks
             foreach (var (task, prompt) in PendingCommands())
             {
                 if (!matches(prompt) || !prompt.Request.Decide(allow)) continue;
-                Log.Info($"Task {task.Id} Codex command review: user chose {(allow ? "accept" : prompt.Request.CancelsTurn ? "cancel" : "decline")}.");
+                task.Grant = null;
+                Log.Info($"Task {task.Id} Codex command review: manual {(allow ? "accept" : prompt.Request.CancelsTurn ? "cancel" : "decline")}.");
                 if (!allow && prompt.Request.CancelsTurn) return T("You declined the command and requested cancellation of the turn for task {0}.", task.Id);
                 return allow ? T("Approved one command for task {0}. Codex still enforces its policies.", task.Id)
                     : T("You declined the command for task {0}.", task.Id);

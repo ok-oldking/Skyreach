@@ -54,6 +54,22 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
 
     internal CodexMcpHost? TaskTools { get; init; }
     internal Action<CodexCommandReview>? ReviewCommand { get; init; }
+    private long _mainInputs;
+
+    internal CommandReviewer? MainReviewer()
+    {
+        lock (_gate)
+        {
+            if (_sessionId is not { } session || _current is not { ThreadId: { Length: > 0 } thread, Fresh: false }
+                || _server is not { } server || _turn != null || _open != null || _shutdown.IsCancellationRequested) return null;
+            var inputs = _mainInputs;
+            return new(session, thread, server, () =>
+            {
+                lock (_gate) return !_shutdown.IsCancellationRequested && _sessionId == session && _current?.ThreadId == thread
+                    && _server == server && _turn == null && _open == null && _mainInputs == inputs;
+            }, inputs);
+        }
+    }
     internal bool RejoiningPc { get; set; }
     private string? _taskThread;
     private CodexMcpHost? _attached;
@@ -1161,6 +1177,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
                 SendFinished?.Invoke(false, request.Text, Busy);
                 return;
             }
+            _mainInputs++;
             var turn = _turn = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token);
             Enqueue(async () =>
             {

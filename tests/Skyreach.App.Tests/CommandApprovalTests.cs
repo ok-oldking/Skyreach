@@ -80,6 +80,23 @@ public partial class CompanionOverlayTests
     }
 
     [Fact]
+    public Task ApprovalScopeRequiresAnOpenedTaskAndStaysInTheLocalComposer() => Reviewing((host, vm, chat, server) =>
+    {
+        host.Agents.MainReviewer = () => new(vm.Session!.Id, "main", server, () => true);
+        Say(vm, "/authorize-test tcp 31234");
+        Assert.Contains("Open the intended", vm.Status);
+        vm.RefreshTasks();
+        vm.ShowTaskCommand.Execute(Assert.Single(vm.Tasks));
+        Say(vm, "/authorize-test tcp 31234");
+        Assert.Contains("may run this once", vm.Status);
+        Assert.Contains("31234", vm.Status);
+        Say(vm, "/authorize-test off");
+        Assert.Contains("off for this task", vm.Status);
+        Assert.Empty(vm.ComposerText);
+        return Task.CompletedTask;
+    });
+
+    [Fact]
     public Task ApprovalButtonsTargetTheirOwnCardsEvenInHistory() => Reviewing(async (host, vm, chat, server) =>
     {
         AddTheme();

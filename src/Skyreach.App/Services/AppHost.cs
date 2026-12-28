@@ -37,6 +37,7 @@ public sealed class AppHost : IAsyncDisposable
         Limits = new UsageLimits((app, token) => Agents.CodexLimitsAsync(app, token));
         Agents.UsageLimits = Limits;
         Chat = CreateChat();
+        Agents.MainReviewer = () => (Chat as CodexAppServerBackend)?.MainReviewer();
         RefreshChatSettings();
         Voice = new LocalVoice(null, platform.Audio);
         ApplyVoiceSettings();

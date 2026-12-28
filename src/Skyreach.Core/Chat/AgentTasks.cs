@@ -115,6 +115,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         public string? PromptAnswer;
         public AgentReport? StatePrompt;
         public readonly List<CommandPrompt> Commands = [];
+        public TestGrant? Grant;
         public CommandPrompt? PendingCommand => Commands.FirstOrDefault(c => !c.Request.Answer.IsCompleted);
         /// <summary>What the running task asked the user for, which the list shows also after it was told, and what the task did last before that.</summary>
         public string? Asked;
@@ -282,7 +283,11 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         {
             Desktop = null;
             lock (_gate)
-                foreach (var command in _tasks.SelectMany(t => t.Commands)) command.Request.Decide(false);
+                foreach (var task in _tasks)
+                {
+                    task.Grant = null;
+                    foreach (var command in task.Commands) command.Request.Decide(false);
+                }
         }
     }
 

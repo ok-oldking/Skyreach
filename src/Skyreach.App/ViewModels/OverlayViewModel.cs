@@ -1041,6 +1041,13 @@ public sealed partial class OverlayViewModel : ObservableObject
         if (text.Length == 0 && audio == null && (keepDraft || !HasAttachments)) return;
 
         if (Session != tab || FollowUp != null) return;
+        if (!fromDictation && audio == null && !HasAttachments &&
+            (text == "/authorize-test" || text.StartsWith("/authorize-test ", StringComparison.Ordinal)))
+        {
+            SetStatus(_host.Agents.AuthorizeTest(tab.Id, OpenTask?.Id, text["/authorize-test".Length..].Trim()));
+            ComposerText = "";
+            return;
+        }
         if (!fromDictation && audio == null && !HasAttachments && _host.Agents.AnswerCommand(text) is { } decision)
         {
             ComposerText = "";

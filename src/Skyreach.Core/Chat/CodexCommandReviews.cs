@@ -6,6 +6,7 @@ namespace Skyreach.Core.Chat;
 /// <summary>One v2 callback. A retry or a subcommand can have the same itemId and a different RPC id.</summary>
 internal sealed class CodexCommandReview(JsonElement id, JsonElement data)
 {
+    public long Received { get; } = System.Diagnostics.Stopwatch.GetTimestamp();
     public const string Method = "item/commandExecution/requestApproval";
     public JsonElement Id => id;
     public JsonElement Data => data;

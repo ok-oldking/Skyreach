@@ -156,22 +156,40 @@ public sealed class TaskReportCard : Border
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
-        if (change.Property == TaskProperty && Task?.CommandPrompt is { ReviewFinished.IsCompleted: false } prompt)
-            _ = RefreshWhenDecidedAsync(prompt);
+        if (change.Property == TaskProperty && Task?.CommandPrompt is { ReviewFinished: { } finished } prompt)
+        {
+            if (!finished.IsCompleted) _ = RefreshWhenReadyAsync(prompt, finished);
+            if (prompt.Check?.Task is { IsCompleted: false } check) _ = RefreshWhenReadyAsync(prompt, check);
+        }
         if (change.Property == HeadingProperty || change.Property == TaskProperty || change.Property == CommandProperty
             || change.Property == AgentsProperty || change.Property == UsageCommandProperty || change.Property == FactsProperty || change.Property == DecideProperty
             || change.Property == NeedsProperty && IsSettled != _isSettled) Build();
     }
 
-    private async System.Threading.Tasks.Task RefreshWhenDecidedAsync(AgentReport prompt)
+    private async System.Threading.Tasks.Task RefreshWhenReadyAsync(AgentReport prompt, System.Threading.Tasks.Task ready)
     {
-        await prompt.ReviewFinished!;
+        await ready;
         if (ReferenceEquals(Task?.CommandPrompt, prompt)) Build();
     }
 
     private Control WithDecisions(Control header)
     {
-        if (Task?.CommandPrompt is not { ReviewFinished.IsCompleted: false } prompt || Decide is not { } decide) return header;
+        if (Task?.CommandPrompt is not { } prompt || Decide is not { } decide) return header;
+        var stack = new StackPanel { Children = { header } };
+        if (prompt.Check?.Task is { IsCompletedSuccessfully: true } check)
+        {
+            var (assessment, automatic) = check.GetAwaiter().GetResult();
+            var note = automatic ? T("Automatically approved once after both checks.")
+                : assessment == null ? T("Main chat assessment unavailable. Manual review required.")
+                : T(assessment.Permits ? "Main chat risk: {0}. Manual review required."
+                    : "Main chat did not recommend approval ({0}). Manual review required.", T(assessment.Risk switch
+                {
+                    "low" => "Low risk", "medium" => "Medium risk", "high" => "High risk", _ => "Critical risk"
+                }));
+            if (automatic || !_isSettled)
+                stack.Children.Add(new TextBlock { Classes = { "caption" }, Text = note, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(10, 0, 10, 6) });
+        }
+        if (_isSettled) return stack;
         var actions = new WrapPanel { Margin = new Thickness(10, 0, 4, 4) };
         void Add(string label, bool allow)
         {
@@ -182,7 +200,8 @@ public sealed class TaskReportCard : Border
         }
         Add(T("Approve once"), true);
         Add(prompt.DenialStopsTurn ? T("Deny and stop turn") : T("Deny"), false);
-        return new StackPanel { Children = { header, actions } };
+        stack.Children.Add(actions);
+        return stack;
     }
 
     private void Build()
