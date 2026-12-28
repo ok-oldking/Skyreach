@@ -54,6 +54,7 @@ public sealed partial class OverlayViewModel
     [RelayCommand]
     private void ShowReport(TaskReport report)
     {
+        report = _host.Agents.ReviewedReport(report);
         var item = Tasks.FirstOrDefault(t => t.Id == report.Id) ?? new TaskItem(report.Id)
         {
             AppName = report.App, Summary = report.Title, IsDone = report.IsDone, HasFailed = report.HasFailed, NeedsUser = report.IsUnverified || report is { IsUnresolved: true, IsWaiting: false, IsPrompt: false }, WaitsForOutside = report.IsWaiting, IsScheduled = report.IsScheduled,

@@ -164,7 +164,11 @@ public sealed partial class OverlayViewModel
     partial void OnIsExpandedChanged(bool value)
     {
         // The details stay open for the next time.
-        if (value) RefreshOpenTask();
+        if (value)
+        {
+            _ = _host.Agents.CheckOutsideWaitsAsync();
+            RefreshOpenTask();
+        }
         OnPropertyChanged(nameof(ShowTasks));
         OnPropertyChanged(nameof(ShowEndedTasks));
         OnPropertyChanged(nameof(ShowChatNotice));

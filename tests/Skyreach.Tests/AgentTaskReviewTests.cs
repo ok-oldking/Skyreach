@@ -12,6 +12,134 @@ public sealed partial class AgentTasksTests
             "", "Evaluation only. PetHeight failed.", null, Attention: attention);
     }
 
+    [Fact]
+    public async Task LegacyBuildAndPrsRequireEvidenceBeforeOnlyTheReleaseDecisionRemains()
+    {
+        Directory.CreateDirectory(_state);
+        var build = Reminder("7432275c", "Waiting for the GitHub build.") with { Waiting = true, Written = BuildUrl };
+        var prs = Reminder("ceeee8b2", "Wait for CI, resolve conflicts and merge PRs #21 and #22.");
+        var release = Reminder("7ad30ae4", "Failed check. Decide whether to release.") with
+        {
+            Created = DateTime.UtcNow.AddMinutes(-3), EndedAt = DateTime.UtcNow.AddMinutes(-2),
+            Summary = "Release", Written = "PRs #21 and #22 are mergeable."
+        };
+        File.WriteAllText(Path.Combine(_state, "interrupted-tasks.json"), JsonSerializer.Serialize(new[] { build, prs, release }));
+        await using (var tasks = Tasks(new Codex(_wow)))
+        {
+            tasks.Start();
+            Assert.Equal(3, tasks.Snapshot().Count);
+        }
+        var path = Path.Combine(_state, "task-reviews.local.json");
+        File.WriteAllText(path, JsonSerializer.Serialize(new object[] {
+            new { build.App, build.Chat, Prior = build.Id, build.Attention, Settled = true },
+            new { prs.App, prs.Chat, Prior = prs.Id, prs.Attention, Task = release.Id, release.Summary, Replaced = true }
+        }));
+        for (var i = 0; i < 2; i++)
+        {
+            await using var tasks = Tasks(new Codex(_wow));
+            tasks.Start();
+            var only = Assert.Single(tasks.Snapshot());
+            Assert.Equal((release.Id, false, release.Attention), (only.Id, only.Waiting, only.Attention));
+            Assert.Equal(prs.Id, Assert.Single(only.Continues));
+            var rows = Parse(await Call(tasks, "task_status", new { })).Items("tasks").ToList();
+            Assert.Equal(3, rows.Count);
+            Assert.Equal(release.Id, Assert.Single(rows, t => t.TryGetProperty("attention", out _)).Str("id"));
+            Assert.DoesNotContain(rows, t => t.TryGetProperty("waits_for_outside", out _));
+            File.Delete(path);
+        }
+    }
+    [Theory]
+    [InlineData("REPLACED", "attention", true)]
+    [InlineData("", "attention", false)]
+    [InlineData("REPLACED", "waiting", false)]
+    public async Task OnlyAnExplicitTakeoverMovesTheTwoPrsToTheReleaseDecision(string review, string footer, bool replaced)
+    {
+        Directory.CreateDirectory(_state);
+        var prior = Reminder("ceeee8b2", "PRs #21 and #22 need CI, conflict resolution and merge.");
+        var login = Reminder("11112222", "Sign in to publish.") with { Created = DateTime.UtcNow.AddDays(-9), EndedAt = DateTime.UtcNow.AddDays(-8) };
+        File.WriteAllText(Path.Combine(_state, "interrupted-tasks.json"), JsonSerializer.Serialize(new[] { prior, login }));
+        var codex = new Codex(_wow);
+        const string decision = "A failed check blocks release. Decide whether to proceed.";
+        async Task Check(AgentTasks tasks)
+        {
+            var rows = Parse(await Call(tasks, "task_status", new { })).Items("tasks").ToList();
+            Assert.Equal(replaced ? "" : prior.Attention, rows.Single(t => t.Str("id") == prior.Id).Str("attention"));
+            Assert.Contains(rows, t => t.Str("attention") == decision);
+            Assert.Contains(rows, t => t.Str("attention") == login.Attention);
+            var shown = tasks.Snapshot();
+            Assert.Equal(!replaced, shown.Any(t => t.Id == prior.Id));
+            Assert.Contains(shown, t => t.Attention == decision && t.Waiting == (footer == "waiting"));
+            Assert.Contains(shown, t => t.Attention == login.Attention && !t.Waiting);
+            if (replaced) Assert.Contains(prior.Id, shown.Single(t => t.Attention == decision).Continues);
+        }
+        await using (var tasks = Tasks(codex))
+        {
+            tasks.Start();
+            Assert.False((await Call(tasks, "send_task", new { chat = ChatId, message = "Prepare release", when = "now", summary = Asked })).Error);
+            await UntilAsync(() => codex.Whole != null);
+            var key = codex.Whole!.Split('\n').Single(l => l.StartsWith(prior.Id + "/")).Split(' ')[0];
+            var marker = review.Length == 0 ? "" : $"SKYREACH-RESOLVED {key} | {review}\n";
+            codex.Answer = $"PRs #21 and #22 merged.\n{marker}SKYREACH: {footer} | {decision}";
+            codex.Status = "completed";
+            tasks.Reported((await ReportAsync(tasks)).Id);
+            await Check(tasks);
+        }
+        await using var again = Tasks(codex);
+        again.Start();
+        await Check(again);
+    }
+
+    private const string BuildUrl = "https://github.com/example/app/actions/runs/42";
+
+    private sealed class BuildResponse(string status, string conclusion, long id) : HttpMessageHandler
+    {
+        public int Calls;
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            Assert.Equal("https://api.github.com/repos/example/app/actions/runs/42", request.RequestUri!.AbsoluteUri);
+            Calls++;
+            var json = JsonSerializer.Serialize(new { id, status, conclusion, html_url = BuildUrl });
+            return Task.FromResult(new HttpResponseMessage { Content = new StringContent(json) });
+        }
+    }
+
+    [Theory]
+    [InlineData("completed", "success", 42, true)]
+    [InlineData("completed", "failure", 42, false)]
+    [InlineData("in_progress", "", 42, false)]
+    [InlineData("completed", "success", 43, false)]
+    public async Task OnlyTheExactSuccessfulPublicBuildClearsAWait(string status, string conclusion, long id, bool settled)
+    {
+        var response = new BuildResponse(status, conclusion, id);
+        using var client = new HttpClient(response);
+        var codex = new Codex(_wow) { Answer = $"Build started.\nSKYREACH-WAIT {BuildUrl}\nSKYREACH: waiting | Waiting for GitHub build." };
+        string taskId;
+        async Task Check(AgentTasks tasks)
+        {
+            var row = Parse(await Call(tasks, "task_status", new { })).Items("tasks").Single();
+            Assert.Equal(!settled, row.TryGetProperty("attention", out _));
+            Assert.Equal(!settled, row.TryGetProperty("waits_for_outside", out _));
+            Assert.Equal(!settled, tasks.Snapshot().Any(t => t.Waiting));
+            var old = new TaskReport(taskId, "completed", "", "", "", "", "", "", false) { Attention = "Waiting for GitHub build.", Waiting = true };
+            Assert.Equal(settled, tasks.ReviewedReport(old).IsDone);
+        }
+        await using (var tasks = new AgentTasks(_ => Task.FromResult<ICodexAppServer>(codex), _state) { RunClient = client })
+        {
+            tasks.Start();
+            Assert.False((await Call(tasks, "send_task", new { chat = ChatId, message = "Build", when = "now", summary = Asked })).Error);
+            codex.Status = "completed";
+            tasks.Reported(taskId = (await ReportAsync(tasks)).Id);
+            Assert.Equal("Build started.", tasks.Read(taskId)!.Text);
+            await tasks.CheckOutsideWaitsAsync();
+            await tasks.CheckOutsideWaitsAsync();
+            Assert.Equal(1, response.Calls);
+            Assert.Equal(settled ? AgentTaskStage.Completed : AgentTaskStage.Unresolved, Assert.Single(tasks.Snapshot()).Stage);
+            await Check(tasks);
+        }
+        await using var again = new AgentTasks(_ => Task.FromResult<ICodexAppServer>(codex), _state) { RunClient = client };
+        again.Start();
+        await Check(again);
+    }
     [Theory]
     [InlineData("ALL", "done", null)]
     [InlineData("REMAINS PetHeight failed.", "done", "PetHeight failed.")]

@@ -123,6 +123,19 @@ public sealed partial class AgentTasks
         }
     }
 
+    // A report in conversation history predates any later review.
+    public TaskReport ReviewedReport(TaskReport report)
+    {
+        if (report is not { State: "completed", IsUnresolved: true }) return report;
+        lock (_gate)
+        {
+            var task = _tasks.FirstOrDefault(t => t.Id == report.Id);
+            return task is { ResolvedBy: not null } or { SupersededBy: not null }
+                ? report with { Attention = null, Waiting = false }
+                : task is { IsOpen: true } ? report with { Attention = task.Attention, Waiting = task.Waiting } : report;
+        }
+    }
+
     /// <summary>The request and the result or progress of one task. Null when Skyreach no longer has it.</summary>
     public AgentTaskContent? Read(string id)
     {
