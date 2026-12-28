@@ -172,6 +172,12 @@ public class PhoneTests : IDisposable
     // ---- The door of this PC in its network, with real connections
 
     [Fact]
+    public void ResumeSummaryMatchesThePhoneWithoutDisclosingAddresses()
+    {
+        Assert.Equal("count=2 set=A25A8277", PhoneResumeDoor.Summary(["[2001:db8::1]:47841", "[2001:db8::2]:47842"]));
+    }
+
+    [Fact]
     public async Task OnlyPairedPhonesCanResumeOverIPv6WithoutAService()
     {
         Assert.False(PhoneResumeDoor.Global(IPAddress.IPv6Loopback));

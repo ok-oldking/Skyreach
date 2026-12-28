@@ -140,7 +140,16 @@ internal sealed class PhoneLink : IDisposable
             if (_opening.Remove(id, out var opening)) opening.Peer.Dispose();
     }
 
-    private bool Send(IPhoneWay way, string to, string connectionId, string type, JsonObject payload) => way.Send(PhoneSignal.Create(_keys, to, connectionId, type, payload, DateTime.UtcNow));
+    private bool Send(IPhoneWay way, string to, string connectionId, string type, JsonObject payload)
+    {
+        var queued = way.Send(PhoneSignal.Create(_keys, to, connectionId, type, payload, DateTime.UtcNow));
+        if (payload["ipv6"] is JsonArray endpoints)
+        {
+            var summary = PhoneResumeDoor.Summary([.. endpoints.Select(e => e!.GetValue<string>())]);
+            Log.Info($"Phone access: signed {type} via {(way.IsNear ? "nearby" : "IPv6")} queued={queued} IPv6 {summary}");
+        }
+        return queued;
+    }
 
     private void OnSignal(IPhoneWay way, PhoneSignal signal)
     {
@@ -182,10 +191,11 @@ internal sealed class PhoneLink : IDisposable
     {
         var (phone, id) = (connect.Phone, connect.ConnectionId);
         PhonePeer peer;
+        if (way is PhoneVisitor { IsNear: false }) Log.Info("Phone access: IPv6 resume verified offer");
         try { peer = new PhonePeer(_signals?.StunServers ?? [], connect.Sdp); }
         catch (Exception error)
         {
-            Log.Warning($"Phone access: an offer could not be used ({error.GetType().Name}: {error.Message})");
+            Log.Warning($"Phone access: an offer could not be used ({error.GetType().Name})");
             Send(way, phone.Id, id, PhoneSignal.Reject, new() { ["code"] = "bad_message" });
             return;
         }
