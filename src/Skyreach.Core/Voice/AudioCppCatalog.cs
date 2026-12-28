@@ -65,18 +65,29 @@ public sealed record AudioCppMeasurement(int PeakMiB, double Speed)
     public string SpeedLabel => Speed.ToString("F2", CultureInfo.InvariantCulture);
 }
 
+/// <summary>Inputs required when a model is loaded specifically for cloning.</summary>
+public enum AudioCppReference { Optional, Audio, AudioAndText }
+
 /// <summary>A voice model for audio.cpp.</summary>
 /// <param name="Family">What audio.cpp calls this kind of model.</param>
 /// <param name="Note">What the user should know before choosing it.</param>
-/// <param name="Speakers">Its own voices. A model without any copies the voice of a sample. Without a sample, each sentence can sound like somebody else.</param>
+/// <param name="Speakers">Its own voices. A model without any copies the voice of a sample.</param>
 /// <param name="Measured">Null when exactly this file was not measured, such as when only another quantization was.</param>
 /// <param name="Streams">Sends the sound while it makes it. audio.cpp refuses to load the other models for streaming, and they send each sentence as a whole.</param>
-public sealed record AudioCppVoice(SpeechModel Download, string Family, string Note, IReadOnlyList<AudioCppSpeaker> Speakers, AudioCppMeasurement? Measured = null, bool Streams = true)
+/// <param name="Reference">The general TTS task can run without a sample. The clone task needs one.</param>
+public sealed record AudioCppVoice(SpeechModel Download, string Family, string Note, IReadOnlyList<AudioCppSpeaker> Speakers,
+    AudioCppMeasurement? Measured = null, bool Streams = true, AudioCppReference Reference = AudioCppReference.Optional)
 {
     /// <summary>What it takes on the disk, in GB of 1000 MB.</summary>
     public string DiskLabel => (Download.Size / 1e9).ToString("F2", CultureInfo.InvariantCulture);
     public string Key => Download.Key;
     public bool CopiesSample => Speakers.Count == 0;
+    public bool RequiresSample => Reference != AudioCppReference.Optional;
+    public bool UsesSampleText => CopiesSample && Reference != AudioCppReference.Audio;
+    public string? SampleError(string path, string text) => !RequiresSample ? null
+        : !File.Exists(path) ? "Choose an existing voice sample."
+        : UsesSampleText && string.IsNullOrWhiteSpace(text) ? "Enter what is said in the voice sample."
+        : null;
     public AudioCppSpeaker? Speaker(string id) => Speakers.FirstOrDefault(s => s.Id == id) ?? Speakers.FirstOrDefault();
 }
 
@@ -116,7 +127,7 @@ public static class AudioCppCatalog
         "audio-cpp/audio.cpp-gguf", "HereIsMark/audio.cpp-gguf", [new(file, size, hash)], ModelScopePathPrefix: folder + "/", HuggingFacePathPrefix: folder + "/",
         HuggingFaceRevision: "b0cc520b36ebcf0434a97184224a670677379895", ModelScopeRevision: "c5046e531f656253f082b7f74384ca59ec6d2a4c");
 
-    public static AudioCppVoice Qwen { get; } = new(Model("qwen3-tts-1.7b-customvoice", "Qwen3-TTS 1.7B", "Qwen3-TTS-12Hz-1.7B-CustomVoice-GGUF",
+    public static AudioCppVoice Qwen { get; } = new(Model("qwen3-tts-1.7b-customvoice", "Qwen3-TTS 1.7B CustomVoice", "Qwen3-TTS-12Hz-1.7B-CustomVoice-GGUF",
         "qwen3-tts-12hz-1.7b-customvoice-q8_0.gguf", 2_817_055_200, "c8ac3f94b6e73f137c0e7ecc9270bc8faec7a476ff799b87e48844d1d0987ac3"), "qwen3_tts",
         "Has its own voices and needs no voice sample. For graphics cards with 4 GB of memory or more.",
         [
@@ -138,10 +149,25 @@ public static class AudioCppCatalog
         "higgs-audio-v3-tts-4b-q8_0.gguf", 5_095_359_136, "cfa5cc01adcd199dfcf1baf0f610aa474cda83418fd1802aa6defa82d956a0e4"), "higgs_audio_tts",
         "Copies the voice of a sample most closely. For graphics cards with 8 GB of memory or more. Its license allows no commercial use.", [], new(5685, 3.65));
     // Only its Q8 file was measured, not this one.
-    public static AudioCppVoice Moss { get; } = new(Model("moss-tts-nano-100m", "MOSS-TTS-Nano", "MOSS-TTS-Nano-100M-GGUF",
+    public static AudioCppVoice Moss { get; } = new(Model("moss-tts-nano-100m", "MOSS-TTS-Nano 100M", "MOSS-TTS-Nano-100M-GGUF",
         "moss-tts-nano-100m-bf16.gguf", 332_428_384, "ea44b602f3fbd6e18d505c48533035bf2db604e929117abcd05d2d77b8f786c8"), "moss_tts_nano",
         "Copies the voice of a sample. Small and fast enough without a graphics card, but it misreads words more often.", []);
-    public static IReadOnlyList<AudioCppVoice> Voices { get; } = [Qwen, Magpie, VoxCpm, Higgs, Moss];
+    // Measured with a reference recording. Each GGUF includes its own encoders and tokenizer.
+    public static AudioCppVoice OmniVoice { get; } = new(Model("omnivoice", "OmniVoice", "OmniVoice-GGUF",
+        "omnivoice-q8_0.gguf", 1_350_296_096, "0e5a721edd1b08d9067ef66f40ded609a6b14f5a8445c703f9869736cabd350a"), "omnivoice",
+        "Fast at reading Chinese mixed with English. Needs a voice sample and its text.", [], new(2509, 11.46), Reference: AudioCppReference.AudioAndText);
+    public static AudioCppVoice QwenBase { get; } = new(Model("qwen3-tts-1.7b-base", "Qwen3-TTS 1.7B Base", "Qwen3-TTS-12Hz-1.7B-Base-GGUF",
+        "qwen3-tts-12hz-1.7b-base-q8_0_v2.gguf", 2_695_186_240, "92641a8022d521efd79a5db45e952589b3f2b781680f9abfcf26f075d37b86c6"), "qwen3_tts",
+        "Needs a voice sample and its text. For built-in voices, choose CustomVoice.", [], new(4435, 5.24), Reference: AudioCppReference.AudioAndText);
+    public static AudioCppVoice VoxCpm1 { get; } = new(Model("voxcpm-0.5b", "VoxCPM 0.5B", "VoxCPM1-GGUF",
+        "voxcpm-0.5b-q8_0-audiovae-f16.gguf", 847_888_768, "c5cd54e0b011a1f5c43cce41f7deb24d2dfbd74b635fcc6b5229b57a4ec37d11"), "voxcpm1",
+        "Uses less memory than VoxCPM2. Needs a voice sample and its text.", [], new(2919, 5.04), Reference: AudioCppReference.AudioAndText);
+    public static AudioCppVoice Chatterbox { get; } = new(Model("chatterbox", "Chatterbox", "Chatterbox-GGUF",
+        "chatterbox-q8_0.gguf", 2_088_399_204, "45d71d8d248ba831014813bbbbba74c7d786dd9447c02090fe05c44344f69453"), "chatterbox",
+        "Needs only the recording. Makes each sentence in full before playing it.", [], new(7465, 3.11), Streams: false, Reference: AudioCppReference.Audio);
+
+    // Higgs first, then the remaining clones by the 4070 Ti benchmark rank, then the preset voices.
+    public static IReadOnlyList<AudioCppVoice> Voices { get; } = [Higgs, OmniVoice, VoxCpm, QwenBase, VoxCpm1, Chatterbox, Moss, Magpie, Qwen];
     /// <summary>Measures when each word is said. From the time before Hugging Face changed the file, because ModelScope still has that one.</summary>
     public static SpeechModel Aligner { get; } = Model("qwen3-forced-aligner-0.6b", "Qwen3 Forced Aligner", "Qwen3-ForcedAligner-0.6B-GGUF",
         "qwen3-forced-aligner-0.6b-q8_0.gguf", 1_129_969_856, "bf4fec616f77a20d89a649cd1c97bda269644eeb3cf906d1f7488a52d71f7cb2")

@@ -170,13 +170,13 @@
           <Grid ColumnDefinitions="140,*" RowDefinitions="Auto,Auto,Auto,Auto" IsVisible="{Binding CopiesSample}">
             <TextBlock Classes="label" Text="{l:Tr 'Voice sample'}" />
             <Grid Grid.Column="1" ColumnDefinitions="*,Auto" Margin="0,4">
-              <TextBox Text="{Binding ReferenceAudio}" PlaceholderText="{l:Tr 'Optional: a few seconds of the voice to copy'}" />
+              <TextBox Text="{Binding ReferenceAudio}" PlaceholderText="{l:Tr 'A few seconds of the voice to copy'}" />
               <Button x:Name="BrowseReference" Grid.Column="1" Margin="6,0,0,0" Content="{l:Tr 'Browse…'}" />
             </Grid>
             <TextBlock Grid.Row="1" Grid.Column="1" Classes="caption" TextWrapping="Wrap" IsVisible="{Binding NeedsSample}"
                        Text="{l:Tr 'Without a voice sample, each sentence can sound like somebody else.'}" />
-            <TextBlock Grid.Row="2" Classes="label" Text="{l:Tr 'Sample text'}" />
-            <TextBox Grid.Row="2" Grid.Column="1" Margin="0,4" Text="{Binding ReferenceText}"
+            <TextBlock Grid.Row="2" Classes="label" IsVisible="{Binding UsesSampleText}" Text="{l:Tr 'Sample text'}" />
+            <TextBox Grid.Row="2" Grid.Column="1" Margin="0,4" IsVisible="{Binding UsesSampleText}" Text="{Binding ReferenceText}"
                      PlaceholderText="{l:Tr 'What is said in the voice sample'}" />
             <TextBlock Grid.Row="3" Grid.Column="1" Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'audio.cpp and GPT-SoVITS share the sample and its text.'}" />
           </Grid>

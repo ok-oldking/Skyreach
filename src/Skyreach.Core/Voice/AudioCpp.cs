@@ -58,6 +58,7 @@ public sealed class AudioCppSpeechServer : ISpeechSynthesizer, IDisposable
         { Build: null } => (false, "The audio.cpp program is not installed."),
         { Voice: null } => (false, "No voice model for audio.cpp is chosen."),
         { Voice: { } voice } when !SpeechModels.IsInstalled(voice.Download) => (false, $"The voice model {voice.Download.Label} is not installed."),
+        { Voice: { } voice } s when voice.SampleError(s.ReferenceAudio, s.ReferenceText) is { } error => (false, error),
         { Voice: { } voice, Build: { } build } => (true, $"{voice.Download.Label} · {build.Label}")
     };
 
@@ -224,7 +225,7 @@ public sealed class AudioCppSpeechServer : ISpeechSynthesizer, IDisposable
             ["id"] = ModelId,
             ["family"] = voice.Family,
             ["path"] = Path.Combine(SpeechModels.Directory(voice.Download), voice.Download.Files[0].Name),
-            ["task"] = "tts",
+            ["task"] = voice.RequiresSample ? "clon" : "tts",
             ["mode"] = voice.Streams ? "streaming" : "offline",
         };
         var models = new JsonArray(entry);
@@ -272,20 +273,25 @@ public sealed class AudioCppSpeechServer : ISpeechSynthesizer, IDisposable
             // Avoid repeated CUDA graph re-warmups from the default "grow" policy.
             if (streaming) payload["options"] = new JsonObject { ["stream_chunk_policy"] = "fixed" };
         }
-        if (voice.Family == "magpie_tts")
+        if (voice.Family is "magpie_tts" or "chatterbox")
         {
             // It takes everything for English otherwise and leaves out most of a Chinese sentence. As Chinese, it reads mixed text too.
             payload["language"] = text.Any(c => c is >= '一' and <= '鿿') ? "zh" : "en";
             // Without a seed it always takes 0.
-            if (seed < 0) seed = Random.Shared.Next();
+            if (voice.Family == "magpie_tts" && seed < 0) seed = Random.Shared.Next();
         }
+        var settings = Settings;
+        // The shared recording can change while the server is running.
+        if (voice.SampleError(settings.ReferenceAudio, settings.ReferenceText) is { } error)
+            throw new InvalidOperationException($"audio.cpp: {error}");
+        var hasText = voice.UsesSampleText && settings.ReferenceAudio.Length > 0 && !string.IsNullOrWhiteSpace(settings.ReferenceText);
         // It cannot take back what was already heard.
-        if (voice.Family == "voxcpm2") payload["options"] = new JsonObject { ["retry_badcase"] = false };
-        if (voice.Speaker(Settings.Speaker) is { } speaker) payload["voice"] = speaker.Id;
-        else if (Settings.ReferenceAudio.Length > 0)
+        if (voice.Family == "voxcpm2") payload["options"] = new JsonObject { ["retry_badcase"] = false, ["ultimate_clone"] = hasText };
+        if (voice.Speaker(settings.Speaker) is { } speaker) payload["voice"] = speaker.Id;
+        else if (settings.ReferenceAudio.Length > 0)
         {
-            payload["voice_ref"] = Path.GetFullPath(Settings.ReferenceAudio);
-            if (Settings.ReferenceText.Length > 0) payload["reference_text"] = Settings.ReferenceText;
+            payload["voice_ref"] = Path.GetFullPath(settings.ReferenceAudio);
+            if (hasText) payload["reference_text"] = settings.ReferenceText;
         }
         // audio.cpp takes the seed as a string so it can hold any uint64.
         if (seed >= 0) payload["seed"] = seed.ToString();

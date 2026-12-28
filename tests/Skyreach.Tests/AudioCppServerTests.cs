@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
+using System.Text.Json;
 using Skyreach.Core.Chat;
 using Skyreach.Core.Voice;
 
@@ -159,6 +160,49 @@ public sealed class AudioCppServerTests : IDisposable
         await foreach (var _ in speech.SynthesizeAsync("Again.", limit.Token)) { }
         Assert.Contains("\"voice\":\"ann\"", File.ReadLines(Path.Combine(_folder.FullName, "requests.txt")).Last());
         Assert.Equal(requests + 1, File.ReadLines(Path.Combine(_folder.FullName, "requests.txt")).Count());
+    }
+
+    [SkippableFact]
+    public async Task ClonesUseTheSharedRecordingAndOnlyTheInputsTheirFamilyTakes()
+    {
+        var settings = Install("voice.gguf") with { Speaker = "ryan", ReferenceText = "Sample text" };
+        var sample = Path.Combine(_folder.FullName, "sample.wav");
+        File.WriteAllBytes(sample, []);
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(40));
+        foreach (var voice in AudioCppCatalog.Voices.Where(v => v.CopiesSample))
+        {
+            using var speech = new AudioCppSpeechServer();
+            var chosen = settings with { Voice = voice with { Download = settings.Voice!.Download }, ReferenceAudio = sample };
+            var audioOnly = voice == AudioCppCatalog.Chatterbox;
+            speech.Configure(chosen with { ReferenceAudio = "" });
+            Assert.Equal(!voice.RequiresSample, speech.Status().Ok);
+            speech.Configure(chosen with { ReferenceText = "" });
+            Assert.Equal(audioOnly || !voice.RequiresSample, speech.Status().Ok);
+            speech.Configure(chosen);
+            foreach (var (text, language) in new[] { ("Hello.", "en"), ("打开 Skyreach。", "zh") })
+            {
+                await foreach (var chunk in speech.SynthesizeAsync(text, limit.Token)) Assert.NotEmpty(chunk);
+                var request = JsonSerializer.Deserialize<JsonElement>(File.ReadLines(Path.Combine(_folder.FullName, "requests.txt")).Last());
+                Assert.False(request.TryGetProperty("voice", out _));
+                Assert.Equal(sample, request.GetProperty("voice_ref").GetString());
+                if (audioOnly)
+                {
+                    Assert.False(request.TryGetProperty("reference_text", out _));
+                    Assert.Equal(language, request.GetProperty("language").GetString());
+                    Assert.Equal("wav", request.GetProperty("response_format").GetString());
+                }
+                else Assert.Equal("Sample text", request.GetProperty("reference_text").GetString());
+                if (voice == AudioCppCatalog.VoxCpm)
+                    Assert.True(request.GetProperty("options").GetProperty("ultimate_clone").GetBoolean());
+            }
+            if (!voice.RequiresSample) continue;
+            Assert.Contains("\"task\": \"clon\"", File.ReadAllText(Path.Combine(_folder.FullName, "config.txt")));
+            speech.Configure(chosen with { ReferenceAudio = "" });
+            await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            {
+                await foreach (var _ in speech.SynthesizeAsync("Hello.", limit.Token)) { }
+            });
+        }
     }
 
     [SkippableFact]

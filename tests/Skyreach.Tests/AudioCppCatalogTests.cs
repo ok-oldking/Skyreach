@@ -81,14 +81,34 @@ public class AudioCppCatalogTests
     [Fact]
     public void ModelsShowDecimalGigabytesAndOnlyWhatWasMeasured()
     {
-        Assert.Equal([("2.82", "4.36", "5.45"), ("1.56", "2.00", "3.67"), ("2.96", "3.99", "5.96"), ("5.10", "5.96", "3.65"), ("0.33", null, null)],
+        Assert.Equal([("5.10", "5.96", "3.65"), ("1.35", "2.63", "11.46"), ("2.96", "3.99", "5.96"), ("2.70", "4.65", "5.24"),
+            ("0.85", "3.06", "5.04"), ("2.09", "7.83", "3.11"), ("0.33", null, null), ("1.56", "2.00", "3.67"), ("2.82", "4.36", "5.45")],
             AudioCppCatalog.Voices.Select(v => (v.DiskLabel, v.Measured?.MemoryLabel, v.Measured?.SpeedLabel)));
-        Assert.Equal([AudioCppCatalog.Magpie], AudioCppCatalog.Voices.Where(v => !v.Streams));
-        Assert.Equal([AudioCppCatalog.VoxCpm, AudioCppCatalog.Higgs, AudioCppCatalog.Moss], AudioCppCatalog.Voices.Where(v => v.CopiesSample));
+        Assert.Equal([AudioCppCatalog.Chatterbox, AudioCppCatalog.Magpie], AudioCppCatalog.Voices.Where(v => !v.Streams));
+        Assert.Equal(["higgs_audio_tts", "omnivoice", "voxcpm2", "qwen3_tts", "voxcpm1", "chatterbox", "moss_tts_nano"],
+            AudioCppCatalog.Voices.Where(v => v.CopiesSample).Select(v => v.Family));
+        Assert.Distinct(AudioCppCatalog.Voices.Select(v => v.Key));
         Assert.Equal(["serena", "vivian", "uncle_fu", "dylan", "eric", "ryan", "aiden"], AudioCppCatalog.Qwen.Speakers.Select(s => s.Id));
         Assert.Equal(["Aria", "Sofia", "Jason", "John", "Leo"], AudioCppCatalog.Magpie.Speakers.Select(s => s.Id));
         // The settings know by the id of a voice which model it belongs to.
         Assert.Distinct(AudioCppCatalog.Voices.SelectMany(v => v.Speakers).Select(s => s.Id));
+    }
+
+    [Fact]
+    public void CloneDownloadsMatchTheBenchmarkPackages()
+    {
+        Assert.Equal(new[]
+        {
+            "OmniVoice-GGUF/omnivoice-q8_0.gguf",
+            "Qwen3-TTS-12Hz-1.7B-Base-GGUF/qwen3-tts-12hz-1.7b-base-q8_0_v2.gguf",
+            "VoxCPM1-GGUF/voxcpm-0.5b-q8_0-audiovae-f16.gguf",
+            "Chatterbox-GGUF/chatterbox-q8_0.gguf"
+        }, AudioCppCatalog.Voices.Where(v => v.RequiresSample).Select(v =>
+        {
+            var model = v.Download;
+            Assert.Equal(model.HuggingFacePathPrefix, model.ModelScopePathPrefix);
+            return model.HuggingFacePathPrefix + Assert.Single(model.Files).Name;
+        }));
     }
 
     [Fact]

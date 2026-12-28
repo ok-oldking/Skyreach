@@ -41,6 +41,7 @@ public sealed partial class SettingsViewModel
     [ObservableProperty] private double _alignerDownloadPercent;
     /// <summary>The model copies the voice of a sample. Otherwise it has its own voices.</summary>
     [ObservableProperty] private bool _copiesSample;
+    [ObservableProperty] private bool _usesSampleText;
     [ObservableProperty] private bool _needsSample;
     [ObservableProperty] private IReadOnlyList<Choice> _voiceSpeakers = [];
     [ObservableProperty] private Choice? _voiceSpeaker;
@@ -100,7 +101,8 @@ public sealed partial class SettingsViewModel
         {
             var voice = ShownVoice;
             CopiesSample = voice.CopiesSample;
-            NeedsSample = CopiesSample && ReferenceAudio.Length == 0;
+            UsesSampleText = voice.UsesSampleText;
+            NeedsSample = CopiesSample && !voice.RequiresSample && ReferenceAudio.Length == 0;
             VoiceModelNote = T(voice.Note);
             VoiceSpeakers = voice.Speakers.Select(s => new Choice(s.Id, $"{s.Name} · {(s.IsFemale ? T("Female") : T("Male"))} · {T(s.Language)}")).ToList();
             VoiceSpeaker = VoiceSpeakers.FirstOrDefault(c => c.Value == voice.Speaker(S.AudiocppSpeakerOf(voice.Key))?.Id);
@@ -155,10 +157,12 @@ public sealed partial class SettingsViewModel
             : aligner.Error.Length > 0 ? UserErrors.Explain(aligner.Error)
             : T("Not downloaded yet ({0}).", AudioCppCatalog.Aligner.SizeLabel);
 
-        VoiceStatusOk = installed != null && voiceInstalled;
+        var sampleError = voice.SampleError(S.VoiceSamplePath, S.VoiceSampleText);
+        VoiceStatusOk = installed != null && voiceInstalled && sampleError == null;
         // What is shown as ready has to read the next reply too, also when the chat downloaded it.
         if (VoiceStatusOk && S.AudiocppModel.Length == 0) ChooseShownVoice();
-        if (!_testingVoice) VoiceStatus = VoiceStatusOk ? T("Ready · {0} backend", installed!.Label) : T("Download audio.cpp and a voice model to use this voice.");
+        if (!_testingVoice) VoiceStatus = installed == null || !voiceInstalled ? T("Download audio.cpp and a voice model to use this voice.")
+            : sampleError != null ? T(sampleError) : T("Ready · {0} backend", installed.Label);
     }
 
     private void OnAudioCppDownloadChanged() => Dispatcher.UIThread.Post(() =>
@@ -239,7 +243,7 @@ public sealed partial class SettingsViewModel
     partial void OnGpuChanged(Choice? value) { if (value is not null) Save(s => s.AudiocppGpu = value.Value); }
     partial void OnReferenceAudioChanged(string value)
     {
-        NeedsSample = CopiesSample && value.Length == 0;
+        NeedsSample = CopiesSample && !ShownVoice.RequiresSample && value.Length == 0;
         SaveSample(s => s.VoiceSamplePath = Plain(value));
     }
     partial void OnReferenceTextChanged(string value) => SaveSample(s => s.VoiceSampleText = value);
@@ -250,7 +254,7 @@ public sealed partial class SettingsViewModel
         Save(change);
         // Both engines show it already.
         (_shownAudioCpp, _shownGptSovits) = (SavedAudioCpp, SavedGptSovits);
-        if (UseGptSovits) RefreshVoiceStatus();
+        if (UseGptSovits || UseAudioCpp) RefreshVoiceStatus();
     }
     partial void OnSeedChanged(decimal value) => Save(s => s.AudiocppSeed = (long)value);
 }

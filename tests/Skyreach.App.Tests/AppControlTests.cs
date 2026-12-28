@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Text.Json;
+using Avalonia.Controls;
 using Avalonia.Threading;
 using Skyreach.App.Services;
 using Skyreach.App.ViewModels;
@@ -424,6 +425,49 @@ public partial class CompanionOverlayTests
         Assert.Equal("none", host.PlayingBackend);
         await Act(vm, AppTools.DownloadModel, new { model = voice, switch_to_it = true }, confirmed: true);
         await Until(() => host.PlayingBackend == "audiocpp" && host.Settings.AudiocppModel == voice);
+    }));
+
+    [Fact]
+    public Task TheAudioCppSelectorKeepsTheSavedVoiceInBenchmarkOrder() => Run((host, _, _) => WithModels(async () =>
+    {
+        HasCard(host, "8.9");
+        const string saved = "qwen3-tts-1.7b-customvoice";
+        host.Settings.AudiocppModel = saved;
+        host.Settings.ChooseAudiocppSpeaker(saved, "ryan");
+        host.Settings.VoiceSampleText = "Shared transcript";
+        Assert.True(host.Store.SaveNow());
+        Pretend(AudioCppCatalog.Higgs.Download);
+        var settings = new SettingsViewModel(host);
+        var view = new Views.ReadingOptions { DataContext = settings };
+        var window = new Window { Content = view };
+        try
+        {
+            settings.UseAudioCpp = true;
+            window.Show();
+            await Until(() => settings.CanDownloadProgram);
+            var box = view.FindControl<ComboBox>("AudioCppModelBox")!;
+            Assert.True(box.IsEffectivelyVisible);
+            Assert.Equal(["✓ Higgs Audio v3 4B", "OmniVoice", "VoxCPM2", "Qwen3-TTS 1.7B Base", "VoxCPM 0.5B", "Chatterbox",
+                "MOSS-TTS-Nano 100M", "Magpie TTS 357M Q8", "Qwen3-TTS 1.7B CustomVoice"],
+                box.Items.Cast<Choice>().Select(item => item.Label.Split(" · ")[0]));
+            Assert.Equal(saved, Assert.IsType<Choice>(box.SelectedItem).Value);
+            Assert.Equal("ryan", settings.VoiceSpeaker!.Value);
+            Assert.True(host.Store.SaveNow());
+            Assert.Equal(saved, new SettingsStore(AppPaths.ConfigFile).Settings.AudiocppModel);
+
+            foreach (var choice in box.Items.Cast<Choice>().Where(item => AudioCppCatalog.Voice(item.Value)!.RequiresSample))
+            {
+                box.SelectedItem = choice;
+                var audio = AppHost.CreateAudioSettings(host.Settings);
+                Assert.Equal(choice.Value, audio.Voice!.Key);
+                Assert.True(settings.CopiesSample);
+                Assert.Empty(settings.VoiceSpeakers);
+                Assert.Equal(choice.Value != "chatterbox", settings.UsesSampleText);
+                Assert.Equal("Shared transcript", audio.ReferenceText);
+                Assert.Equal("ryan", host.Settings.AudiocppSpeakerOf(saved));
+            }
+        }
+        finally { window.Close(); settings.Detach(); }
     }));
 
     [Fact]

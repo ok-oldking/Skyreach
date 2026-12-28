@@ -238,7 +238,7 @@ internal sealed class AppSettingsCatalog
                     : "This audiocpp_model has no voices of its own. It copies voice_sample_path.",
                 Timing = Timing.AfterReply, Apply = Reader
             },
-            new("voice_sample_path", AppTools.Reading, "The full path of a recording of 3 to 10 seconds (wav, mp3, flac or ogg), whose voice is copied. GPT-SoVITS and an audiocpp_model without its own voices share it. \"\" means none; then GPT-SoVITS cannot read, and with audio.cpp each sentence can sound like somebody else.")
+            new("voice_sample_path", AppTools.Reading, "The full path of a recording of 3 to 10 seconds (wav, mp3, flac or ogg), whose voice is copied. Required for GPT-SoVITS, OmniVoice, Qwen3-TTS Base, VoxCPM 0.5B and Chatterbox. Optional for VoxCPM2, Higgs and MOSS.")
             {
                 Properties = [nameof(AppSettings.VoiceSamplePath)], Read = d => d.Values.VoiceSamplePath, Timing = Timing.AfterReply, Apply = Reader,
                 Write = (d, v) =>
@@ -249,7 +249,7 @@ internal sealed class AppSettingsCatalog
                     return null;
                 }
             },
-            new("voice_sample_text", AppTools.Reading, "What is said in voice_sample_path, word for word. GPT-SoVITS needs it, and it makes the copy of audio.cpp better.")
+            new("voice_sample_text", AppTools.Reading, "What is said in voice_sample_path, word for word. Required for GPT-SoVITS, OmniVoice, Qwen3-TTS Base and VoxCPM 0.5B. Chatterbox uses only the recording.")
             {
                 Properties = [nameof(AppSettings.VoiceSampleText)], Read = d => d.Values.VoiceSampleText, Write = (d, v) => { d.Values.VoiceSampleText = v.Trim(); return null; },
                 Timing = Timing.AfterReply, Apply = Reader
