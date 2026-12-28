@@ -29,6 +29,8 @@ public sealed partial class SettingsViewModel
         _loading = true;
         try
         {
+            // The chat chose another server. What is still in the box was typed for the one before.
+            if (_shownRemote.Item1 != S.RemoteTtsUrl) RemoteKey = "";
             _shownRemote = SavedRemote;
             (RemoteUrl, RemoteModel, RemoteVoice, RemoteAlignModel) = SavedRemote;
             ShowRemoteKey();

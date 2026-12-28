@@ -592,9 +592,7 @@ public partial class CompanionOverlayTests
     {
         const string key = "sk-app-test-987654";
         string Saved() => JsonSerializer.Serialize(host.Settings);
-        // Only the user says who gets the text of the replies.
         Assert.Contains("not ready", (await Set(vm, "playing_backend", "remote")).GetRawText());
-        Assert.Equal("invalid", (await Set(vm, "remote_tts_url", "https://evil.example.com")).GetProperty("status").GetString());
         Assert.Equal("invalid", (await Set(vm, "remote_tts_key", key)).GetProperty("status").GetString());
 
         var settings = new SettingsViewModel(host);
@@ -632,6 +630,74 @@ public partial class CompanionOverlayTests
 
             settings.RemoveRemoteKeyCommand.Execute(null);
             Assert.Equal(("", false, true), (host.Settings.RemoteTtsKey, settings.HasRemoteKey, settings.VoiceStatusOk));
+        }
+        finally { settings.Detach(); }
+    });
+
+    [Fact]
+    public Task TheChatSelectsAVoiceServerInTheLocalNetwork() => Run(async (host, vm, _) =>
+    {
+        const string lan = "http://192.168.0.104:8080", model = "higgs-audio-v3-tts-4b";
+        var changes = new[] { new { setting = "playing_backend", value = "remote" }, new { setting = "remote_tts_url", value = lan }, new { setting = "remote_tts_model", value = model } };
+        // A report of another agent is no request of the user.
+        Assert.Equal("refused", (await Ask(vm, AppTools.Change, new { changes }, mayChange: false)).GetProperty("status").GetString());
+        Assert.Equal("", host.Settings.RemoteTtsUrl);
+
+        Assert.Equal("applied", (await Ask(vm, AppTools.Change, new { changes })).GetProperty("status").GetString());
+        Assert.Equal(("remote", true), (host.PlayingBackend, host.UsesLocalVoice));
+        // The engine that reads replies has them, and so does the next start.
+        Assert.True(host.Store.SaveNow());
+        Assert.Equal(new RemoteSpeechSettings(lan, "", model, ""), Assert.IsType<RemoteSpeech>(host.PhoneReader).Settings);
+        var saved = new SettingsStore(host.Store.Path).Settings;
+        Assert.Equal(("remote", lan, model), (saved.PlayingBackend, saved.RemoteTtsUrl, saved.RemoteTtsModel));
+        var list = await Ask(vm, AppTools.List, new { group = AppTools.Reading });
+        Assert.Equal(lan, list.GetProperty("settings").EnumerateArray().Single(s => s.GetProperty("setting").GetString() == "remote_tts_url").GetProperty("value").GetString());
+
+        // The same rules as in the settings window. A refused address is not repeated, because it can hold a password.
+        foreach (var wrong in new[] { "192.168.0.104:8080", "ftp://192.168.0.104", "file:///C:/x", "http://", "http://me:hunter2@192.168.0.104:8080", "http://192.168.0.104:8080/?token=hunter2", "http://192.168.0.104:8080/#hunter2" })
+        {
+            var refused = await Set(vm, "remote_tts_url", wrong);
+            Assert.Equal("invalid", refused.GetProperty("status").GetString());
+            Assert.DoesNotContain("hunter2", refused.GetRawText());
+            Assert.Equal(lan, host.Settings.RemoteTtsUrl);
+        }
+        host.Store.Update(s => s.RemoteTtsUrl = "http://me:hunter2@192.168.0.104:8080");
+        Assert.DoesNotContain("hunter2", (await Ask(vm, AppTools.List, new { group = AppTools.Reading })).GetRawText());
+    });
+
+    [Fact]
+    public Task AKeyIsNeverTakenAlongToAnotherVoiceServer() => Run(async (host, vm, _) =>
+    {
+        const string key = "sk-app-test-987654", lan = "http://192.168.0.104:8080";
+        host.Store.Update(s => (s.PlayingBackend, s.RemoteTtsUrl, s.RemoteTtsModel, s.RemoteTtsKey) = ("remote", "https://voice.example.com", "tts-1", RemoteSpeech.ProtectKey(key, "https://voice.example.com")!));
+        host.ApplyReader();
+        var settings = new SettingsViewModel(host);
+        try
+        {
+            settings.RemoteKey = key;
+            var entered = host.Settings.RemoteTtsKey;
+            // The same server by another path keeps it.
+            Assert.Equal("applied", (await Set(vm, "remote_tts_url", "https://voice.example.com/v1")).GetProperty("status").GetString());
+            Assert.Equal(entered, host.Settings.RemoteTtsKey);
+
+            foreach (var other in new[] { lan, "https://other.example.com", "http://voice.example.com", "https://voice.example.com:8443" })
+            {
+                var asks = await Set(vm, "remote_tts_url", other);
+                Assert.Equal("needs_confirmation", asks.GetProperty("status").GetString());
+                Assert.DoesNotContain(key, asks.GetRawText());
+                Assert.DoesNotContain(entered, asks.GetRawText());
+                Assert.Equal(("https://voice.example.com/v1", entered), (host.Settings.RemoteTtsUrl, host.Settings.RemoteTtsKey));
+            }
+            Assert.Equal("applied", (await Set(vm, "remote_tts_url", lan, confirmed: true)).GetProperty("status").GetString());
+            Assert.Equal((lan, "", true), (host.Settings.RemoteTtsUrl, host.Settings.RemoteTtsKey, host.UsesLocalVoice));
+            Assert.Equal("", Assert.IsType<RemoteSpeech>(host.PhoneReader).Settings.ProtectedKey);
+            // Nor does the box of the settings window give it to the new server.
+            await Until(() => settings.RemoteUrl == lan);
+            Assert.Equal(("", false), (settings.RemoteKey, settings.HasRemoteKey));
+
+            // Undo goes back to the server that the key belongs to.
+            Assert.Equal("applied", (await Act(vm, AppTools.UndoSettings)).GetProperty("status").GetString());
+            Assert.Equal(("https://voice.example.com/v1", entered), (host.Settings.RemoteTtsUrl, host.Settings.RemoteTtsKey));
         }
         finally { settings.Detach(); }
     });

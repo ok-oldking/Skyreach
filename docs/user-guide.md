@@ -196,7 +196,7 @@ A program that wants to change settings while Skyreach runs can write them to `c
 
 The server gets the text of everything that is read aloud, one sentence at a time. Nothing is sent before there is something to read. Skyreach asks for raw PCM and plays it as it arrives.
 A server that refuses that is asked for WAV; one that sends a sentence only when it is finished then speaks later. MP3 and server-sent events are not supported.
-If the server does not tell the sample rate of its PCM, Skyreach asks once for the word "Hello." as WAV to find out. The chat can choose the model and the voice, but not the address or the key.
+If the server does not tell the sample rate of its PCM, Skyreach asks once for the word "Hello." as WAV to find out. You can also ask the chat to set the address, model and voice, for example "read aloud with the server at http://192.168.0.104:8080 and the model higgs-audio-v3-tts-4b". The chat never sees or sets the API key. If a key is saved for another server, the chat asks before it changes the address, because that removes the key.
 
 **Recording** and **Reading aloud** share one **Download from** preference for all models. The audio.cpp program always comes from GitHub.
 Choose ModelScope, Hugging Face or hf-mirror in either place. The default is ModelScope

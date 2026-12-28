@@ -100,7 +100,6 @@ internal sealed class AppSettingsCatalog
         [nameof(AppSettings.AntigravityChat)] = "Internal. open_chat opens a chat.",
         [nameof(AppSettings.MirrorCdk)] = "A secret. Only whether it is set is told.",
         [nameof(AppSettings.RemoteTtsKey)] = "A secret. Only whether it is set is told.",
-        [nameof(AppSettings.RemoteTtsUrl)] = "Decides who gets the text of every reply, so only the user enters it.",
         [nameof(AppSettings.QuitWithSchedules)] = "Belongs to a question that Skyreach asks when it quits."
     };
 
@@ -217,7 +216,7 @@ internal sealed class AppSettingsCatalog
 
             // Reading
             Text(PlayingBackend, AppTools.Reading, "Who reads replies aloud.", nameof(AppSettings.PlayingBackend), s => s.EffectivePlayingBackend(host.Platform.SystemVoices.Count > 0), (s, v) => s.PlayingBackend = v,
-                () => [new("codex", "Codex Read Aloud, only with Codex as the agent"), new("windows", "a Windows voice"), new("sherpa", "Kokoro on this PC"), new("audiocpp", "audio.cpp with audiocpp_model on this PC"), new("gsv", "GPT-SoVITS in gsv_folder on this PC, which copies the voice of voice_sample_path"), new("remote", "the voice server that the user entered in the settings window"), new("none", "nobody")])
+                () => [new("codex", "Codex Read Aloud, only with Codex as the agent"), new("windows", "a Windows voice"), new("sherpa", "Kokoro on this PC"), new("audiocpp", "audio.cpp with audiocpp_model on this PC"), new("gsv", "GPT-SoVITS in gsv_folder on this PC, which copies the voice of voice_sample_path"), new("remote", "the voice server at remote_tts_url"), new("none", "nobody")])
                 with { Timing = Timing.AfterReply, Apply = Reader },
             new("windows_voice", AppTools.Reading, "The voice for playing_backend windows.")
             {
@@ -276,6 +275,24 @@ internal sealed class AppSettingsCatalog
             Free(GsvSovits, "The full path of the SoVITS weights (.pth) of the same voice.", nameof(AppSettings.GsvSovitsPath), s => s.GsvSovitsPath, (s, v) => s.GsvSovitsPath = v),
             Text("gsv_gpu", AppTools.Reading, "What GPT-SoVITS runs on.", nameof(AppSettings.GsvGpu), s => s.GsvGpu, (s, v) => s.GsvGpu = v,
                 () => host.SpeechModelFiles.NvidiaNames.Select(name => new SettingChoice(name)).Prepend(new("", "the best graphics card that works")).Append(new(GptSovitsSettings.Processor, "the processor"))) with { Timing = Timing.AfterReply, Apply = Reader },
+            new("remote_tts_url", AppTools.Reading, "The base address of the voice server, for playing_backend remote, such as http://192.168.1.20:8080. It has the speech API of OpenAI and gets the text of every reply, so set only an address that the user named. \"\" is none.")
+            {
+                Properties = [nameof(AppSettings.RemoteTtsUrl)], CopyEntry = (from, to) => to.RemoteTtsKey = from.RemoteTtsKey, Timing = Timing.AfterReply, Apply = Reader,
+                ConfirmRule = "when an API key is saved for another server",
+                // The settings window takes any text, also an address with a password in it.
+                Read = d => RemoteSpeech.AddressProblem(d.Values.RemoteTtsUrl) == null ? d.Values.RemoteTtsUrl : "",
+                Write = (d, v) =>
+                {
+                    v = v.Trim();
+                    if (v.Length > 0 && RemoteSpeech.AddressProblem(v) is { } problem) return problem;
+                    // A key belongs to one server.
+                    if (v.Length > 0 && d.Values.RemoteTtsKey.Length > 0 && !RemoteSpeech.KeyIsFor(d.Values.RemoteTtsKey, v)) d.Values.RemoteTtsKey = "";
+                    d.Values.RemoteTtsUrl = v;
+                    return null;
+                },
+                Confirm = (before, after) => before.Values.RemoteTtsKey.Length > 0 && after.Values.RemoteTtsKey.Length == 0
+                    ? "Removes the saved API key, because it belongs to another voice server. If the new one needs a key, the user enters it in Settings → Reading aloud." : null
+            },
             Free("remote_tts_model", "The model of the voice server, for playing_backend remote.", nameof(AppSettings.RemoteTtsModel), s => s.RemoteTtsModel, (s, v) => s.RemoteTtsModel = v),
             Free("remote_tts_voice", "The voice, by the name that the voice server uses. \"\" leaves it to the server.", nameof(AppSettings.RemoteTtsVoice), s => s.RemoteTtsVoice, (s, v) => s.RemoteTtsVoice = v),
             Free("remote_tts_align_model", "A model of an audio.cpp voice server that measures when each word is said, for exact subtitles. \"\" estimates it.", nameof(AppSettings.RemoteTtsAlignModel),
@@ -345,7 +362,7 @@ internal sealed class AppSettingsCatalog
             "sherpa" when !SpeechModels.IsInstalled(KokoroSpeech.Model) => $"Kokoro is not installed. Use app_action {AppTools.DownloadModel} with model {KokoroSpeech.Model.Key} first.",
             "audiocpp" when AudioCppStatus(s) is { Ok: false } status => $"audio.cpp is not ready: {status.Message} list_settings reading has what fits this PC. Use app_action {AppTools.DownloadModel} for it.",
             "gsv" when AppHost.GptSovitsStatus(s) is { Ok: false } status => $"GPT-SoVITS is not ready: {status.Message} It needs gsv_folder, voice_sample_path and voice_sample_text.",
-            "remote" when AppHost.RemoteStatus(s) is { Ok: false } status => $"The voice server is not ready: {status.Message} The user enters its address and key in Settings → Reading aloud.",
+            "remote" when AppHost.RemoteStatus(s) is { Ok: false } status => $"The voice server is not ready: {status.Message} It needs remote_tts_url and remote_tts_model. Only the user can enter an API key, in Settings → Reading aloud.",
             _ => null
         };
     }

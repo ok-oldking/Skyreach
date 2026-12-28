@@ -70,6 +70,13 @@ public sealed class RemoteSpeech : ISpeechSynthesizer, IDisposable
     public static string? ProtectKey(string key, string address) => key.Trim() is not { Length: > 0 } trimmed ? ""
         : Endpoint(address) is { } server ? UserSecret.Protect(trimmed, Purpose(server)) : null;
 
+    /// <summary>What is wrong with an address, or null. It never repeats the address, which can hold a password.</summary>
+    public static string? AddressProblem(string address) => Endpoint(address) != null ? null
+        : "It has to be a web address that starts with https:// or http://, without a user name, password, query or fragment, such as http://192.168.1.20:8080.";
+
+    /// <summary>Whether a saved key was entered for the server at this address. Another server never gets it.</summary>
+    public static bool KeyIsFor(string protectedKey, string address) => Endpoint(address) is { } server && UserSecret.Unprotect(protectedKey, Purpose(server)) != null;
+
     private static string Purpose(Uri address) => "Skyreach voice server " + address.GetLeftPart(UriPartial.Authority).ToLowerInvariant();
     private static bool MayCarryKey(Uri address) => address.Scheme == Uri.UriSchemeHttps || address.IsLoopback;
 
