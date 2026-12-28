@@ -9,6 +9,7 @@ internal interface ICodexAppServer : IAsyncDisposable
 {
     Task<JsonElement> CallAsync(string method, object parameters, CancellationToken token);
     event Action<string, JsonElement>? Notified;
+    CodexCommandReviews? Reviews => null;
     /// <summary>The user stopped its work: when it closes, end everything that it started too, also what it left in the background.</summary>
     void EndAll() { }
 }
@@ -20,7 +21,7 @@ internal sealed class CodexAppServerException(string message, bool refused = fal
     public int? Code { get; } = code;
 }
 
-/// <summary>Runs <c>codex app-server</c> over stdio. Skyreach never approves anything a turn asks for.</summary>
+/// <summary>Runs <c>codex app-server</c> over stdio.</summary>
 internal sealed class CodexAppServer : ICodexAppServer
 {
     /// <summary>Codex saves it as the originator of each chat that Skyreach starts.</summary>
@@ -30,6 +31,7 @@ internal sealed class CodexAppServer : ICodexAppServer
     private readonly SemaphoreSlim _write = new(1);
     private readonly Task _reader;
     private long _id;
+    public CodexCommandReviews Reviews { get; } = new();
     public event Action<string, JsonElement>? Notified;
 
     private CodexAppServer(CliProcess process)
@@ -120,20 +122,36 @@ internal sealed class CodexAppServer : ICodexAppServer
                     if (hasId && message.Num("id") is { } id && _pending.TryGetValue((long)id, out var reply))
                         reply.TrySetResult(message);
                 }
+                else if (hasId && method == CodexCommandReview.Method && Reviews.Requested != null)
+                    _ = ReviewAsync(message);
                 else if (hasId) await DeclineAsync(message, method);
                 else
                 {
+                    Reviews.Observe(method, message.Prop("params"));
                     try { Notified?.Invoke(method, message.Prop("params")); }
                     catch (Exception error) { Log.Warning($"Codex notification handler failed ({error.GetType().Name})."); }
                 }
             }
         }
         catch (Exception error) when (error is IOException or ObjectDisposedException or InvalidOperationException) { }
+        Reviews.Close();
         foreach (var pending in _pending.Values)
             pending.TrySetException(new CodexAppServerException("The Codex app server stopped."));
     }
 
-    // Approvals and questions need a person at Codex. Skyreach declines them so a turn cannot hang.
+    private async Task ReviewAsync(JsonElement request)
+    {
+        try
+        {
+            if (await Reviews.ReplyAsync(request) is { } reply) await WriteAsync(reply, CancellationToken.None);
+        }
+        catch (Exception error) when (error is IOException or ObjectDisposedException or InvalidOperationException)
+        {
+            Log.Warning("Could not send a command review to Codex.");
+        }
+    }
+
+    // Unsupported requests and connections without a user review path stay closed.
     private async Task DeclineAsync(JsonElement request, string method)
     {
         Log.Warning($"Declined a Codex request Skyreach cannot answer ({method}).");
@@ -153,6 +171,7 @@ internal sealed class CodexAppServer : ICodexAppServer
 
     public async ValueTask DisposeAsync()
     {
+        Reviews.Close();
         try
         {
             var ended = _process.HasExited;

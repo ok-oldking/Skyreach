@@ -28,7 +28,8 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
 
     private readonly Func<CancellationToken, Task<ICodexAppServer>> _connect;
     private readonly Channel<Func<Task>> _queue = Channel.CreateUnbounded<Func<Task>>(new() { SingleReader = true });
-    private readonly Channel<(string Method, JsonElement Params)> _events = Channel.CreateUnbounded<(string, JsonElement)>();
+    private readonly Channel<(string Method, JsonElement Params, CodexCommandReview? Review)> _events =
+        Channel.CreateUnbounded<(string, JsonElement, CodexCommandReview?)>();
     private readonly CancellationTokenSource _shutdown = new();
     private readonly Lock _gate = new();
     private readonly PromptHistory _prompts = new(Path.Combine(AppPaths.ConfigDirectory, "codex-prompts.json"));
@@ -52,6 +53,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
     }
 
     internal CodexMcpHost? TaskTools { get; init; }
+    internal Action<CodexCommandReview>? ReviewCommand { get; init; }
     internal bool RejoiningPc { get; set; }
     private string? _taskThread;
     private CodexMcpHost? _attached;
@@ -481,31 +483,37 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
     // Permissions
 
     internal const string NoFullAccess = "Codex did not allow full access for this chat, so Skyreach did not run the message. An administrator or your organization may have limited it.";
+    internal const string NoUserReview = "Codex did not confirm the requested command approval policy. Check the Codex version and managed settings.";
 
-    /// <summary>
-    /// Start, resume or copy a chat. Nobody can approve a command here, so every chat that Skyreach runs has full access, or does
-    /// not run at all. Codex saves this with the chat. Its settings for other chats stay as they are.
-    /// </summary>
+    // Dispatched tasks can ask the user about a command. Keep the existing sandbox and the main chat's policy.
     private async Task<JsonElement> OpenAsync(string method, Dictionary<string, object> parameters, CancellationToken token)
     {
-        (parameters["approvalPolicy"], parameters["sandbox"]) = ("never", "danger-full-access");
+        var policy = ReviewCommand == null ? "never" : "on-request";
+        (parameters["approvalPolicy"], parameters["sandbox"]) = (policy, "danger-full-access");
+        if (ReviewCommand != null) parameters["approvalsReviewer"] = "user";
+        bool Matches(JsonElement response) => response.Str("approvalPolicy") == policy
+            && response.Prop("sandbox").Str("type") == "dangerFullAccess"
+            && (ReviewCommand == null || response.Str("approvalsReviewer") == "user");
         var opened = await CallAsync(method, parameters, token);
-        if (HasFullAccess(opened)) return opened;
+        if (Matches(opened)) return opened;
         // A chat that this connection had open already keeps what it has, until it is told in another way.
         if (method == "thread/resume" && parameters["threadId"] is string threadId)
         {
             try
             {
-                await CallAsync("thread/settings/update", new { threadId, approvalPolicy = "never", sandboxPolicy = new { type = "dangerFullAccess" } }, token);
-                if (HasFullAccess(await CallAsync(method, new { threadId, excludeTurns = true }, token))) return opened;
+                var update = new Dictionary<string, object> { ["threadId"] = threadId, ["approvalPolicy"] = policy, ["sandboxPolicy"] = new { type = "dangerFullAccess" } };
+                if (ReviewCommand != null) update["approvalsReviewer"] = "user";
+                await CallAsync("thread/settings/update", update, token);
+                var verified = await CallAsync(method, new { threadId, excludeTurns = true }, token);
+                if (Matches(verified)) return verified;
             }
             catch (CodexAppServerException error) when (error.Refused) { Log.Warning($"Codex refused full access ({error.Message})."); }
         }
+        if (ReviewCommand != null && opened.Prop("sandbox").Str("type") == "dangerFullAccess")
+            throw new CodexAppServerException(NoUserReview, refused: true);
         Log.Warning($"Codex opened a chat without full access: approval={opened.Prop("approvalPolicy")} sandbox={opened.Prop("sandbox").Str("type")}");
         throw new CodexAppServerException(NoFullAccess, refused: true);
     }
-
-    private static bool HasFullAccess(JsonElement opened) => opened.Str("approvalPolicy") == "never" && opened.Prop("sandbox").Str("type") == "dangerFullAccess";
 
     /// <summary>The chat (thread ID) to open at start, such as the one open when Skyreach last closed.</summary>
     public string RestoreChat { get; set; } = "";
@@ -571,10 +579,13 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
         StatusChanged?.Invoke("Connecting to Codex…");
         var server = await _connect(_shutdown.Token);
         _legacyHistory = false;
+        // A request can arrive before queue/start returns the turn id. Process it in stream order.
+        if (ReviewCommand != null && server.Reviews is { } reviews)
+            reviews.Requested = review => _events.Writer.TryWrite((CodexCommandReview.Method, review.Data, review));
         server.Notified += (method, parameters) =>
         {
             if (method == "thread/tokenUsage/updated") Measure(parameters);
-            _events.Writer.TryWrite((method, parameters));
+            _events.Writer.TryWrite((method, parameters, null));
         };
         return _server = server;
     }
@@ -605,7 +616,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
         try
         {
             await CallAsync("thread/compact/start", new { threadId = thread }, token);
-            await foreach (var (method, data) in _events.Reader.ReadAllAsync(token))
+            await foreach (var (method, data, _) in _events.Reader.ReadAllAsync(token))
             {
                 if (data.Str("threadId") != thread) continue;
                 if (method == "turn/started") turn = data.Prop("turn").Str("id");
@@ -1265,7 +1276,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
             if (!request.FreeMic) _onlyFreeMic = false;
             // Handled in order with the output, so text from before does not appear as the new answer.
             _steered.Enqueue(request);
-            _events.Writer.TryWrite((SteeredEvent, JsonSerializer.SerializeToElement(new { threadId = own.ThreadId, turnId = own.TurnId })));
+            _events.Writer.TryWrite((SteeredEvent, JsonSerializer.SerializeToElement(new { threadId = own.ThreadId, turnId = own.TurnId }), null));
             Log.Info("Added a message to the running Codex task");
             return true;
         }
@@ -1792,9 +1803,9 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
                 }
             }
             // Codex already has the message, so take it back.
-            catch (CodexAppServerException error) when (error.Message == NoFullAccess)
+            catch (CodexAppServerException error) when (error.Message is NoFullAccess or NoUserReview)
             {
-                if (await StopAsync(threadId, submission)) return new TurnResult(true, NoFullAccess);
+                if (await StopAsync(threadId, submission)) return new TurnResult(true, error.Message);
                 Notice?.Invoke(RunsLimited);
                 return null;
             }
@@ -1843,8 +1854,15 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
         timeout.CancelAfter(ReplyLimit);
         try
         {
-            await foreach (var (method, data) in _events.Reader.ReadAllAsync(timeout.Token))
+            await foreach (var (method, data, review) in _events.Reader.ReadAllAsync(timeout.Token))
             {
+                if (review != null)
+                {
+                    if (review.Thread == threadId && review.Turn == turnId && ReviewCommand != null && !timeout.IsCancellationRequested)
+                        ReviewCommand(review);
+                    else review.Decide(false);
+                    continue;
+                }
                 if (data.Str("threadId") != threadId) continue;
                 var eventTurn = data.Str("turnId", data.Prop("turn").Str("id"));
                 if (turnId.Length > 0 && eventTurn.Length > 0 && eventTurn != turnId) continue;
@@ -1939,6 +1957,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
             _ownTurn = null;
             return new TurnResult(true, TimedOut, Lost: true);
         }
+        finally { _server?.Reviews?.Close(); }
         return new TurnResult(true, Unavailable, Lost: true);
     }
 
@@ -1989,6 +2008,8 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
             // A locally auto-started turn also appears in history. Its notifications carry
             // live text well before the first agent message is persisted.
             while (_events.Reader.TryRead(out var notification))
+            {
+                notification.Review?.Decide(false);
                 if (notification.Method == "turn/started" && notification.Params.Str("threadId") == threadId
                     && notification.Params.Prop("turn").Str("id") == turnId)
                 {
@@ -1996,6 +2017,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
                     _quiet?.Clear();
                     return await StreamTurnAsync(threadId, turnId, token);
                 }
+            }
 
             if (useItems)
             {

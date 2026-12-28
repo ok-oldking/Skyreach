@@ -27,7 +27,10 @@ public sealed partial class AgentTasks
         }
         try
         {
-            var message = HandoverNote.Add(task.Message, (note.Length > 0 ? note + "\n\n" : "") + PlaceNote(task) + (task.Read || IsOwn(task.Folder) ? "" : CommitNote.Text) + ReviewNote(task) + TaskOutcome.Request(task.Label));
+            var review = IsCodex(task.App)
+                ? "Skyreach handles eligible command approvals directly with the user. If a tool reports 'blocked by policy', that action was refused. Do not retry it or ask for approval in chat. Report the restriction and suggest checking the Codex policy with its administrator. Only attribute a refusal to a reviewer if the tool confirms it.\n\n"
+                : "";
+            var message = HandoverNote.Add(task.Message, (note.Length > 0 ? note + "\n\n" : "") + PlaceNote(task) + (task.Read || IsOwn(task.Folder) ? "" : CommitNote.Text) + ReviewNote(task) + review + TaskOutcome.Request(task.Label));
             var result = await DeliverAsync(task, message, token);
             sent = result.Sent || result.Unsure;
             if (moved && result.Sent) Schedules.ChatMoved(from, task.Chat);

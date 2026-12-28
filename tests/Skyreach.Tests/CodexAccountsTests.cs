@@ -314,12 +314,14 @@ public sealed class CodexAccountsTests : IDisposable
             {
                 Interlocked.Increment(ref StartedThreads);
                 var started = Guid.NewGuid().ToString();
-                return Task.FromResult(Json(JsonSerializer.Serialize(new { thread = new { id = started, cwd = project }, approvalPolicy = "never", sandbox = new { type = "dangerFullAccess" } })));
+                var call = JsonSerializer.SerializeToElement(parameters);
+                Assert.Equal(("on-request", "user", "danger-full-access"), (call.Str("approvalPolicy"), call.Str("approvalsReviewer"), call.Str("sandbox")));
+                return Task.FromResult(Json(JsonSerializer.Serialize(new { thread = new { id = started, cwd = project }, approvalPolicy = "on-request", approvalsReviewer = "user", sandbox = new { type = "dangerFullAccess" } })));
             }
             if (method == "thread/resume")
             {
                 var requested = JsonSerializer.SerializeToElement(parameters).Str("threadId");
-                return Task.FromResult(Json(JsonSerializer.Serialize(new { thread = new { id = requested, cwd = project }, approvalPolicy = "never", sandbox = new { type = "dangerFullAccess" } })));
+                return Task.FromResult(Json(JsonSerializer.Serialize(new { thread = new { id = requested, cwd = project }, approvalPolicy = "on-request", approvalsReviewer = "user", sandbox = new { type = "dangerFullAccess" } })));
             }
             if (method == "turn/start")
             {

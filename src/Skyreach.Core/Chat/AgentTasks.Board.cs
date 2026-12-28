@@ -180,7 +180,8 @@ public sealed partial class AgentTasks
         Continues = Before(task).Select(t => t.Id).ToList(), Tokens = Tokens(task), OwnTokens = task.Tokens ?? task.Relay?.Tokens, NeverSent = task.Delivery == Delivery.NotSent, Ran = Ran(task),
         Schedule = task.Scheduled?.Schedule ?? "", Here = task.Here != null, Step = StepOf(task),
         ResumeAt = task.ResumeAt, ResumeRetry = task.IsPostResetRetry ? task.ImmediateLimitRetries : 0,
-        Overrides = task.Overrides, Effective = DisplayChoice(task), ModelNote = task.ModelNote, Attention = task.IsOpen ? task.Attention! : AsksNow(task) ? task.Asked! : "", Waiting = task.IsOpen && task.Waiting,
+        Overrides = task.Overrides, Effective = DisplayChoice(task), ModelNote = task.ModelNote,
+        Attention = task.PendingCommand?.Report.CommandReview ?? (task.IsOpen ? task.Attention! : AsksNow(task) ? task.Asked! : ""), Waiting = task.IsOpen && task.Waiting,
         Selection = task.Selection, Notes = task.DraftNotes, DispatchAt = task.DispatchAt, CountdownLeft = task.DispatchAt == null ? task.Countdown : null, CountdownPaused = task.CountdownBegun || _countdownHold == CountdownHold.Speech, CanSend = !_denied && task is { Ended: null, IsDraft: true }
     };
 
@@ -225,6 +226,7 @@ public sealed partial class AgentTasks
         { IsDraft: true } => AgentTaskStage.Draft,
         { ResumeAt: not null } => AgentTaskStage.WaitsForReset,
         { After: not null } => AgentTaskStage.WaitsForTask,
+        { PendingCommand: not null } => AgentTaskStage.NeedsUser,
         { Note: CodexAppServerBackend.NoProgress } => AgentTaskStage.Quiet,
         { Note.Length: > 0 } => AgentTaskStage.NeedsUser,
         _ when AsksNow(task) => AgentTaskStage.NeedsUser,

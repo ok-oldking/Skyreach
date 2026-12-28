@@ -1031,6 +1031,12 @@ public sealed partial class OverlayViewModel : ObservableObject
         if (text.Length == 0 && audio == null && (keepDraft || !HasAttachments)) return;
 
         if (Session != tab || FollowUp != null) return;
+        if (!fromDictation && audio == null && !HasAttachments && _host.Agents.AnswerCommand(text) is { } decision)
+        {
+            ComposerText = "";
+            SetStatus(decision);
+            return;
+        }
         Log.Info($"Send requested tab={tab.Id} characters={text.Length}");
         if (audio != null && !_host.UsesDirectAudio) return;
         if (attach && !AttachmentsAreThere())

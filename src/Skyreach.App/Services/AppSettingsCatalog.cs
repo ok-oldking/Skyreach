@@ -173,7 +173,7 @@ internal sealed class AppSettingsCatalog
             {
                 ConfirmRule = "to turn it on", Apply = Chat,
                 Confirm = (before, after) => after.Values.AgentTasks && !before.Values.AgentTasks
-                    ? "Turns on work in other chats. From the next message on, this chat can read the user's other Codex, Claude Code and Antigravity chats and send them tasks, which run there without asking for approval." : null
+                    ? "Turns on work in other chats. From the next message on, this chat can read the user's other Codex, Claude Code and Antigravity chats and send them tasks. Tasks can run without approval. Codex can request a user decision for a specific command." : null
             },
             Switch("prefer_quota", AppTools.ChatGroup, "Prefer quota likely to go unused before reset. For new chats and schedules without a chosen agent, use consumption speed and reset times to choose an agent. Turn off to use the project’s most recent agent.",
                 nameof(AppSettings.PreferQuota), s => s.PreferQuota, (s, v) => s.PreferQuota = v) with { Apply = Chat },

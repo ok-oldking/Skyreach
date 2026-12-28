@@ -131,12 +131,12 @@ public sealed partial class OverlayViewModel
         _steeredFrom = null;
         NextReply();
         ShowQuestion(new ChatRequest(_chatId, report.Text, []) { Report = true }, answered: true);
-        ReplyText = say;
+        ReplyText = report.CommandReview ?? say;
         // Codex reads replies from its own chat, and this one is not there.
         if (_readCodexReply) _host.Voice.ReadCodexHint(say);
         else if (_readLocalReply) _host.Voice.Update(say, final: true);
         _readLocalReply = _readCodexReply = false;
-        _told.Add(report.News);
+        if (report.News.Length > 0) _told.Add(report.News);
         _host.Agents.Reported(report.Id);
         if (!IsReading) AutoHideRequested?.Invoke(8_000);
         TryReportLater(ReportRetry);

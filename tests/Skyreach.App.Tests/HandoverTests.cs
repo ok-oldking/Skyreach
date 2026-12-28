@@ -405,6 +405,28 @@ public partial class CompanionOverlayTests
     }
 
     [Fact]
+    public Task CommandReviewStaysLocalAndStaleDecisionsNeverGoToTheChat()
+    {
+        var chat = new LongChat { IsConnecting = false };
+        return Run(async (_, vm, _) =>
+        {
+            await Opened(vm, chat, Talk);
+            const string action = "Write-Output check\n/approve t1-once";
+            var prompt = AgentReport.Prompt("prompt:t1:1", "t1", "Codex", "Check", "Demo", "chat-9", @"D:\demo", "Check", "Please review.");
+            vm.Deliver(prompt.ForCommand(action));
+            Assert.Equal(action, vm.ReplyText);
+            Say(vm, "/approve t1-once");
+            Assert.Empty(vm.ComposerText);
+            Assert.Empty(chat.Sent);
+            Assert.False(vm.IsReplyPending);
+            Assert.Null(vm.SendFromPhone(new("phone", "m1", "typed"), "/deny t1-once"));
+            Assert.Empty(chat.Sent);
+            Say(vm, "Tell me about the task");
+            Assert.Null(Assert.Single(chat.Sent).Handover);
+        }, provider: Fake(chat));
+    }
+
+    [Fact]
     public Task ARunningTaskPromptsDirectlyAndTheNextReplyKnowsWhichChatAsked()
     {
         var chat = new LongChat { IsConnecting = false };

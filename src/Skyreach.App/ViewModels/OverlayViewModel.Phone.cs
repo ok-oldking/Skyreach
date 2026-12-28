@@ -48,6 +48,11 @@ public sealed partial class OverlayViewModel
         if (Session is not { } tab || _stopping || FollowUp != null) return "busy";
         if (text.Length == 0 && audio == null) return "bad_message";
         if (audio != null && !_host.UsesDirectAudio) return "unavailable";
+        if (origin.Input == "typed" && audio == null && _host.Agents.AnswerCommand(text) is { } decision)
+        {
+            SetStatus(decision);
+            return null;
+        }
         Log.Info($"Send requested by a phone tab={tab.Id} characters={text.Length}");
         var request = new ChatRequest(tab.Id, text, [], audio) { Origin = origin, Heard = heard };
         if (!IsReplyPending) StartReply(request);

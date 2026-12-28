@@ -824,7 +824,7 @@ public sealed class ParallelWorkTests : IDisposable
                     break;
                 default: result = new { }; break;
             }
-            return Task.FromResult(FullAccess.Grant(method, JsonSerializer.SerializeToElement(result)));
+            return Task.FromResult(FullAccess.Grant(method, JsonSerializer.SerializeToElement(result), task: true));
         }
 
         private static object Turn(string client, Run run)

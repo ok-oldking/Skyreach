@@ -114,6 +114,8 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         public AgentReport? Prompt;
         public string? PromptAnswer;
         public AgentReport? StatePrompt;
+        public readonly List<CommandPrompt> Commands = [];
+        public CommandPrompt? PendingCommand => Commands.FirstOrDefault(c => !c.Request.Answer.IsCompleted);
         /// <summary>What the running task asked the user for, which the list shows also after it was told, and what the task did last before that.</summary>
         public string? Asked;
         public string AskedAfter = "";
@@ -276,7 +278,12 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
     public void Allow(bool allowed)
     {
         _denied = !allowed;
-        if (!allowed) Desktop = null;
+        if (!allowed)
+        {
+            Desktop = null;
+            lock (_gate)
+                foreach (var command in _tasks.SelectMany(t => t.Commands)) command.Request.Decide(false);
+        }
     }
 
     private const string NoPc = "Desktop verification requires PC control and agent tasks enabled in Skyreach.";
@@ -306,7 +313,8 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         return new CodexAppServerBackend(t => host == null ? _connect(account, t) : ConnectPc!(account, host, t))
         {
             Account = account, Patience = Patience, IsOpen = IsOpen, Run = task.Run, Unfit = model => Unfit(task, model),
-            TaskTools = host
+            TaskTools = host,
+            ReviewCommand = task.Followed ? null : request => _ = AskCommandAsync(task, request)
         };
     }
 
@@ -1530,6 +1538,8 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         // The saved ID lets the next start pick it up.
         if (_closing) return;
         if (result.Message.Length > 0) task.Message = result.Message;
+        if (IsCodex(task.App) && !task.Followed && result.Error?.Contains("blocked by policy", StringComparison.OrdinalIgnoreCase) == true)
+            result = result with { Error = Localization.Localizer.T("Codex blocked the action by policy. There is no pending approval. Ask the Codex administrator to review the policy.") };
         var done = false;
         ((task.Result, task.Say, task.Attention, task.Waiting), task.Problem) = (task.Followed ? (result.Answer, null, null, false) : TaskOutcome.Read(result.Answer, out done), result.Error);
         task.Done = done;
@@ -1705,8 +1715,11 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
     {
         lock (_gate)
             foreach (var t in _tasks)
-                if (t.Ended == null && !t.Stop.IsCancellationRequested && (t.Prompt ?? t.StatePrompt) is { } prompt)
-                    return prompt;
+            {
+                if (t.Ended != null || t.Stop.IsCancellationRequested) continue;
+                if (t.Commands.FirstOrDefault(c => !c.Shown && !c.Request.Answer.IsCompleted) is { } review) return review.Report;
+                if ((t.Prompt ?? t.StatePrompt) is { } prompt) return prompt;
+            }
         AgentTask? task;
         string? next;
         bool simple;
@@ -1764,7 +1777,8 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         if (id.StartsWith(PromptId, StringComparison.Ordinal))
         {
             lock (_gate)
-                if (_tasks.FirstOrDefault(t => t.StatePrompt?.Id == id) is { } waiting) waiting.StatePrompt = null;
+                if (_tasks.SelectMany(t => t.Commands).FirstOrDefault(c => c.Report.Id == id) is { } review) review.Shown = true;
+                else if (_tasks.FirstOrDefault(t => t.StatePrompt?.Id == id) is { } waiting) waiting.StatePrompt = null;
                 else if (_tasks.FirstOrDefault(t => t.Prompt?.Id == id) is { } task)
                 {
                     task.Prompt = null;

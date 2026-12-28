@@ -170,9 +170,9 @@
                      Text="{l:Agent 'Turn off what you do not want. What Skyreach hears and sees for you goes to {0}. You can change all of this later in Settings or in the overlay.'}" />
           <Border Classes="card" Background="#1FF0A04B" BorderBrush="#66F0A04B">
             <StackPanel>
-              <TextBlock Classes="cardTitle" Text="{l:Tr 'Work runs without approvals'}" />
+              <TextBlock Classes="cardTitle" Text="{l:Tr 'Work can run without approval'}" />
               <TextBlock Classes="caption" TextWrapping="Wrap"
-                         Text="{l:Agent '{}{0} and the tasks it gives to other chats run any command on this PC without asking you. They have your normal rights, not those of an administrator. Rules of your organization still apply.'}" />
+                         Text="{l:Agent '{}{0} and its tasks can run commands with your normal PC permissions without asking. Codex tasks may ask you to review a specific command in the chat. Organization policies still apply.'}" />
               <StackPanel IsVisible="{Binding AgentTasks}" Margin="0,10,0,0">
                 <TextBlock Classes="cardTitle" Text="{l:Tr 'Work in your other chats'}" />
                 <TextBlock Classes="caption" TextWrapping="Wrap"

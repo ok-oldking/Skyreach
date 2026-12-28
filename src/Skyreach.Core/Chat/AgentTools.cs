@@ -240,7 +240,7 @@ public static class AgentTools
         - It is independent, or only a question or a check that changes nothing: another or a new chat with when "now".
         When the user already says what is to follow a running task, such as "and when it is done, have a new chat review it", call
         send_task with after right away. You cannot send anything later, when the result comes. Never use it for your own ideas.
-        Tasks run without asking anyone for approval, so what the user did not ask for must not be in the message. Name the limits that
+        Tasks can run without asking for approval, so what the user did not ask for must not be in the message. Name the limits that
         the user set, and first confirm with the user what cannot be undone or reaches other people, unless they clearly asked for exactly that.
         If a result says that an action was refused because of permissions, tell the user. Never send it again in another way.
         For a new task, use when "now" and let independent work run side by side. Use when "queue" if it needs the result of
@@ -343,6 +343,9 @@ public sealed record AgentReport(string Id, string Text)
     private const int NewsLimit = 1500;
     /// <summary>For a simple result: what Skyreach says to the user itself, without its agent. Null when the agent has to read the result.</summary>
     public string? Say { get; private init; }
+    /// <summary>Local display only. Never read a command aloud or include its reply code in model context.</summary>
+    public string? CommandReview { get; private init; }
+    internal AgentReport ForCommand(string text) => this with { CommandReview = text, News = "" };
     /// <summary>What the agent has to know about it later.</summary>
     public string News { get; private init; } = "";
 
