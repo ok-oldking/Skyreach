@@ -8,10 +8,11 @@ namespace Skyreach.Core.Chat;
 
 /// <summary>
 /// Skyreach's main chat with the Claude Code command line. Each message runs in a process of its own, which continues the saved chat, works
-/// without approvals, and gets Skyreach's tools. It only uses chats in Skyreach's own folder.
+/// without approvals, and gets Skyreach's tools. A process that still has work in the background gets the next messages too, because that work ends
+/// with it. It only uses chats in Skyreach's own folder.
 /// </summary>
 public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelChoiceChat, ISteeringChat, IRecoveringChat, IEarlySpeechChat, IInterimReplyChat, IToolChat,
-    IProactiveChat, IReviewingChat, ICompactingChat, IClaudeListener
+    IProactiveChat, IReviewingChat, ICompactingChat, IBackgroundWorkChat, IClaudeListener
 {
     public const string Id = "claude-code";
     internal const string Name = "Claude Code";
@@ -50,7 +51,7 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelChoiceChat, ISt
     public ChatProject SkyreachProject() => new(_folder, ChatProject.ManagedName, Name);
     public bool IsConnecting { get; private set; } = true;
     /// <summary>A reply runs in a child process, so it never outlives Skyreach.</summary>
-    public bool OwnsRunningTask { get { lock (_gate) return _turn is { Follows: false }; } }
+    public bool OwnsRunningTask { get { lock (_gate) return _turn is { Follows: false } || _live is { Works: true }; } }
     public string? OpeningPrompt { get; set; }
     public string RestoreChat { get; set; } = "";
 
@@ -123,8 +124,10 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelChoiceChat, ISt
         ClaudeSession? Saved(string? id) => string.IsNullOrEmpty(id) ? null : chats.FirstOrDefault(c => c.Id == id);
         // The chat of the open message can be newer than the saved one, such as a copy made just before a crash.
         var chat = Saved(_open?.Thread) ?? Saved(_conversation ?? (first ? RestoreChat : null));
+        var left = await LeaveAsync(chat?.Id);
         if (_open is { } open) await ReopenAsync(chat, open);
         else Show(chat);
+        if (left) BackgroundStopped?.Invoke();
         if (_choice is { IsDefault: false } && _list == null) PreloadModels();
     }
 
@@ -164,26 +167,29 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelChoiceChat, ISt
         return Task.CompletedTask;
     });
 
-    public void OpenRecentChat(string sessionId, RecentChat chat) => Enqueue(() =>
+    public void OpenRecentChat(string sessionId, RecentChat chat) => Enqueue(async () =>
     {
-        if (_sessionId != sessionId) return Task.CompletedTask;
-        Show(List().FirstOrDefault(s => s.Id == chat.Target) ?? throw new ClaudeError(Changed));
+        if (_sessionId != sessionId) return;
+        var chosen = List().FirstOrDefault(s => s.Id == chat.Target) ?? throw new ClaudeError(Changed);
+        var left = await LeaveAsync(chosen.Id);
+        Show(chosen);
         SetOpen(null);
-        return Task.CompletedTask;
+        if (left) BackgroundStopped?.Invoke();
     });
 
     /// <summary>A new chat is only a draft. Claude Code knows it from its first message on.</summary>
-    public void OpenChat(string providerId) => Enqueue(() =>
+    public void OpenChat(string providerId) => Enqueue(async () =>
     {
+        var left = await LeaveAsync(null);
         Show(null);
         SetOpen(null);
-        return Task.CompletedTask;
+        if (left) BackgroundStopped?.Invoke();
     });
 
     // Models
 
     // Null when the user never chose. The settings keep it.
-    public string InitiatingModel => _reader?.Model is { Length: > 0 } current ? current : _wanted?.Id ?? _used;
+    public string InitiatingModel => _live?.Reader?.Model is { Length: > 0 } current ? current : _wanted?.Id ?? _used;
     private volatile ModelChoice? _choice;
     private volatile AgentModels? _list;
     private string _used = "";
@@ -325,6 +331,13 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelChoiceChat, ISt
         if (host == null) return;
         host.ProactiveState = () => ProactiveState?.Invoke();
         host.WatchProblem = window => WatchProblem?.Invoke(window);
+        Offer(host);
+        host.Operating += OnOperating;
+    }
+
+    /// <summary>What the user allows now.</summary>
+    private void Offer(CodexMcpHost host)
+    {
         host.Desktop = Desktop;
         if (Desktop == null) host.Desktop = null; // Taken away meanwhile.
         host.Agents = Agents;
@@ -332,7 +345,6 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelChoiceChat, ISt
         host.Snapshots = Snapshots;
         host.History = History;
         host.App = App;
-        host.Operating += OnOperating;
     }
 
     private void Detach()
@@ -391,7 +403,7 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelChoiceChat, ISt
         Turn? following = null;
         if (state == RecoveredReply.Following)
             // From here on, a new message has to wait.
-            lock (_gate) _turn = following = new(CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token), null, Follows: true);
+            lock (_gate) _turn = following = new(CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token), null, follows: true);
         Show(chat, transcript);
         switch (state)
         {
@@ -436,8 +448,20 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelChoiceChat, ISt
 
     // Sending
 
-    /// <param name="Input">Takes further messages, except when Skyreach only follows a reply.</param>
-    private sealed record Turn(CancellationTokenSource Stop, ClaudeInput? Input, bool Follows = false);
+    /// <summary>A message and its reply.</summary>
+    private sealed class Turn(CancellationTokenSource stop, ClaudeInput? input, bool follows = false)
+    {
+        public readonly CancellationTokenSource Stop = stop;
+        /// <summary>Skyreach only follows a reply that it cannot add to.</summary>
+        public readonly bool Follows = follows;
+        /// <summary>Takes messages that join the reply. Null while it cannot take any.</summary>
+        public volatile ClaudeInput? Input = input;
+        public volatile bool Sent;
+        public bool Over;
+        /// <summary>The open reply from before this message.</summary>
+        public OpenReply? Before;
+        public readonly TaskCompletionSource Ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
     private Turn? _turn;
 
     public void RequestSend(ChatRequest request)
@@ -462,6 +486,7 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelChoiceChat, ISt
         lock (_gate)
         {
             _turn?.Stop.Cancel();
+            _live?.Stop.Cancel();
             _compaction.Stop();
         }
     }
@@ -481,6 +506,11 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelChoiceChat, ISt
     public Task<bool> CompactAsync() => _compaction.StartAsync(_queue.Writer.TryWrite, async token =>
     {
         if (_conversation is not { } chat || _open != null || _find() is not { } exe) return false;
+        if (_live is { } live)
+        {
+            if (live.Works) return await CompactLiveAsync(live, token);
+            await LeaveAsync(null);
+        }
         // Another program that has it open would not see the summary.
         if (_sessions.Live(chat) != null || List().All(s => s.Id != chat)) return false;
         var run = await ModelRunAsync(token);
@@ -507,14 +537,12 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelChoiceChat, ISt
         return done;
     });
 
-    // The turn that is running. The reader of its process and the worker never run at the same time.
-    private ClaudeTurn? _reader;
+    // The answer that is written now. Only the reader of the process uses these while one runs, and the worker prepares them before.
     private CodexPresentation? _presentation;
     private ReplyScope _scope = new(freeMic: false);
     private CodexReply? _reply;
     private readonly List<string> _written = [];
     private ModelRun? _wanted;
-    private Action? _started;
     private bool _canSpeakEarly;
     private bool _answered;
 
@@ -526,50 +554,74 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelChoiceChat, ISt
 
     private async Task SendAsync(ChatRequest request, Turn turn)
     {
-        var sent = false;
-        string? failure = null;
-        var before = _open;
-        var cut = false;
+        turn.Before = _open;
+        (_problem, _answeredWith) = ("", "");
         try
         {
             if (request.SessionId != _sessionId || request.OggOpus != null) throw new ClaudeError(Changed);
             if (request.Continues && _open is not { Cut: true }) throw new ClaudeError(CodexAppServerBackend.NothingToContinue);
             await RunAsync(request, turn, () =>
             {
-                sent = true;
+                if (turn.Sent) return;
+                turn.Sent = true;
                 SendFinished?.Invoke(true, request.Text, "");
                 ResponseChanged?.Invoke("Waiting for the reply…", "");
             });
-            if (_reader is { } reader && _wanted is { Id.Length: > 0 } wanted && !reader.Model.StartsWith(wanted.Id, StringComparison.Ordinal)
-                && !wanted.Id.StartsWith(reader.Model, StringComparison.Ordinal))
-            {
-                Log.Warning($"Claude Code answered with model={reader.Model} instead of model={wanted.Id}.");
-                Notice?.Invoke(OtherModel);
-            }
-            if (_reader?.Model is { Length: > 0 } used) _used = used;
+            EndTurn(request, turn, null);
         }
-        catch (OperationCanceledException) { failure = "Stopped"; }
+        catch (OperationCanceledException) { EndTurn(request, turn, "Stopped"); }
         catch (Exception error)
         {
-            failure = ErrorText(error);
-            if (error is ClaudeError && failure == ClaudeCli.Failed)
-            {
-                if (_reader?.Problem is { Length: > 0 } problem) failure = problem.Length > 300 ? problem[..299] + "…" : problem;
-                // No word from Claude Code itself: something ended the process.
-                else cut = sent;
-            }
+            var failure = ErrorText(error);
+            // No word from Claude Code itself: something ended the process.
+            var cut = error is ClaudeError && failure == ClaudeCli.Failed && _problem.Length == 0 && turn.Sent;
+            EndTurn(request, turn, error is ClaudeError && failure == ClaudeCli.Failed && _problem.Length > 0 ? Short(_problem) : failure, cut);
         }
-        Detach();
-        if (_reader is { Context: > 0 } read) _context = read.Context;
-        if (_reader?.CacheLasts is { } lasts) CacheLasts = lasts;
-        (_presentation, _reply, _reader, _started) = (null, null, null, null);
-        if (!_shutdown.IsCancellationRequested) SetOpen(!sent ? before : cut && _open is { } open ? open with { Cut = true } : null);
+    }
+
+    private static string Short(string problem) => problem.Length > 300 ? problem[..299] + "…" : problem;
+
+    // What Claude Code said about the end of the last process.
+    private string _problem = "";
+
+    /// <summary>The reply is over. Its process can go on. This comes from the worker, or from the reader of a process that has work in the background.</summary>
+    /// <param name="cut">Something ended the reply, and nobody knows why.</param>
+    private void EndTurn(ChatRequest? request, Turn turn, string? failure, bool cut = false)
+    {
+        lock (_gate)
+        {
+            if (turn.Over) return;
+            (turn.Over, turn.Input) = (true, null);
+        }
+        if (failure == null)
+        {
+            if (_wanted is { Id.Length: > 0 } wanted && !_answeredWith.StartsWith(wanted.Id, StringComparison.Ordinal) && !wanted.Id.StartsWith(_answeredWith, StringComparison.Ordinal))
+            {
+                Log.Warning($"Claude Code answered with model={_answeredWith} instead of model={wanted.Id}.");
+                Notice?.Invoke(OtherModel);
+            }
+            if (_answeredWith.Length > 0) _used = _answeredWith;
+        }
+        (_presentation, _reply) = (null, null);
+        if (!_shutdown.IsCancellationRequested) SetOpen(!turn.Sent ? turn.Before : cut && _open is { } open ? open with { Cut = true } : null);
         lock (_gate) _turn = null;
-        if (!sent) SendFinished?.Invoke(false, request.Text, failure ?? ClaudeCli.Failed);
+        if (!turn.Sent) SendFinished?.Invoke(false, request?.Text ?? "", failure ?? ClaudeCli.Failed);
         else ResponseFinished?.Invoke(failure == null, failure ?? "");
         ShowModel();
         // It was cut off just now, or the message meant to continue it was not sent.
         if (_open is { Cut: true } && !_shutdown.IsCancellationRequested) Report(RecoveredReply.Interrupted);
+        turn.Ended.TrySetResult();
+    }
+
+    private string _answeredWith = "";
+
+    /// <summary>What a process told about the chat so far.</summary>
+    private void Note(ClaudeTurn? reader)
+    {
+        if (reader == null) return;
+        if (reader.Context > 0) _context = reader.Context;
+        if (reader.CacheLasts is { } lasts) CacheLasts = lasts;
+        (_answeredWith, _problem) = (reader.Model, reader.Problem);
     }
 
     private async Task RunAsync(ChatRequest request, Turn turn, Action sent)
@@ -578,6 +630,13 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelChoiceChat, ISt
         token.ThrowIfCancellationRequested();
         var exe = _find() ?? throw new ClaudeError(ClaudeCli.Missing);
         _wanted = await ModelRunAsync(token);
+        if (_live is { } still)
+        {
+            if (await JoinAsync(request, turn, still, sent)) return;
+            // It is about to end. Only then can another process continue the chat.
+            await LeaveAsync(null);
+            token.ThrowIfCancellationRequested();
+        }
         var id = _conversation ?? Guid.NewGuid().ToString();
         string? copy = null;
         if (_conversation != null)
@@ -592,12 +651,22 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelChoiceChat, ISt
         }
         var title = _title.Length > 0 ? _title : ClaudeSessions.Preview(request.Title);
         Attach(await ToolsAsync());
-        await WithCommandAsync(exe, id, _conversation == null ? title : null, copy, _wanted, async command =>
+        var process = new Live(copy ?? id, _wanted, CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token));
+        lock (_gate)
         {
-            var chat = copy ?? id;
+            if (token.IsCancellationRequested) process.Stop.Cancel();
+            _live = process;
+        }
+        var newTitle = _conversation == null ? title : null;
+        process.Ended = HoldAsync(process, () => WithCommandAsync(exe, id, newTitle, copy, process.Run, async command =>
+        {
+            var chat = process.Chat;
             var message = Guid.NewGuid().ToString();
-            var reader = _reader = new ClaudeTurn(chat, this, message);
-            _started = () =>
+            // A second try needs an open input. Messages that were added before it are told that they did not join.
+            var input = turn.Input is { Open: true } first ? first : new();
+            turn.Input = process.Input = input;
+            var reader = process.Reader = new ClaudeTurn(chat, this, message);
+            process.Started = () =>
             {
                 // From here on the chat exists, even if the reply is stopped.
                 if (copy != null)
@@ -615,11 +684,234 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelChoiceChat, ISt
             };
             _scope = new(request.FreeMic);
             Expect(request);
+            process.Replying = true;
             // Saved first. After a crash, the ID tells whether Claude Code got the message.
             SetOpen(new OpenReply(chat, message, RanHere: true, Report: request.Report));
-            Log.Info($"Claude Code reply new={command.ArgumentList.Contains("--name")} copy={copy != null} model={_wanted?.Label ?? "default"} tools={_attached != null}");
-            await _run(command, ClaudeCli.Input(request, message), turn.Input!, reader.Accept, token);
-        }, token);
+            Log.Info($"Claude Code reply new={command.ArgumentList.Contains("--name")} copy={copy != null} model={process.Run?.Label ?? "default"} tools={_attached != null}");
+            await _run(command, ClaudeCli.Input(request, message), input, reader.Accept, process.Stop.Token);
+        }, process.Stop.Token));
+        await Task.WhenAny(turn.Ended.Task, process.Ended);
+        if (!turn.Over && process.Error is { } error) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(error);
+    }
+
+    // A process that goes on after its reply, because something runs in the background
+
+    /// <summary>One process of Claude Code. Its reader changes the state.</summary>
+    private sealed class Live(string chat, ModelRun? run, CancellationTokenSource stop)
+    {
+        public readonly string Chat = chat;
+        public readonly CancellationTokenSource Stop = stop;
+        public ModelRun? Run = run;
+        public volatile ClaudeInput? Input;
+        public volatile ClaudeTurn? Reader;
+        public Action? Started;
+        /// <summary>Never fails. See <see cref="Error"/>.</summary>
+        public Task Ended = Task.CompletedTask;
+        public volatile Exception? Error;
+        /// <summary>It writes the reply to a message. <see cref="Own"/>: it writes by itself. <see cref="Expects"/>: it will probably do so in a moment.</summary>
+        public volatile bool Replying, Own, Expects;
+        public volatile bool Interrupted, Leaving;
+        public volatile TaskCompletionSource<bool>? Compacting;
+        public int Compactions;
+        /// <summary>Its answer is complete, and it still waits for the end of the process.</summary>
+        public Turn? Answered;
+        /// <summary>Whatever happens makes an earlier plan to close it void.</summary>
+        public int Moves;
+        /// <summary>What the overlay was told.</summary>
+        public bool Shown;
+        /// <summary>Ending the process now would lose something other than a reply.</summary>
+        public bool Works => Reader is { Background: > 0 } || Own || Expects;
+    }
+
+    private volatile Live? _live;
+    /// <summary>How long a process without work waits for another message, or for Claude's word about what has just ended.</summary>
+    internal static TimeSpan Linger = TimeSpan.FromSeconds(5);
+    internal static TimeSpan InterruptWithin = TimeSpan.FromSeconds(10);
+
+    public bool WorksInBackground { get { lock (_gate) return _live is { Works: true }; } }
+    public event Action? BackgroundChanged;
+    public event Action? BackgroundStopped;
+    public event Action<ChatMessage, string>? LateAnswer;
+
+    private void ShowBackground(Live live)
+    {
+        lock (_gate)
+        {
+            var works = live.Works && _live == live;
+            if (live.Shown == works) return;
+            live.Shown = works;
+        }
+        BackgroundChanged?.Invoke();
+    }
+
+    private async Task HoldAsync(Live live, Func<Task> run)
+    {
+        try { await run(); }
+        catch (Exception error) { live.Error = error; }
+        Detach();
+        Note(live.Reader);
+        bool lost;
+        lock (_gate)
+        {
+            lost = live.Works && !live.Leaving && !_shutdown.IsCancellationRequested;
+            if (_live == live) _live = null;
+            // Otherwise this can come from within the cancelling.
+            if (!live.Stop.IsCancellationRequested) live.Stop.Dispose();
+        }
+        live.Compacting?.TrySetResult(false);
+        ShowBackground(live);
+        if (!lost) return;
+        Log.Info("The work of Claude Code in the background ended with its process.");
+        BackgroundStopped?.Invoke();
+    }
+
+    /// <summary>End the process, unless it belongs to the chat that stays open. True when that ended work in the background.</summary>
+    private async Task<bool> LeaveAsync(string? stays)
+    {
+        if (_live is not { } live || live.Chat == stays) return false;
+        bool works;
+        lock (_gate)
+        {
+            works = live.Works;
+            if (_live == live)
+            {
+                live.Leaving = true;
+                if (works) live.Stop.Cancel();
+                else live.Input?.Close();
+            }
+        }
+        await live.Ended;
+        return works;
+    }
+
+    /// <summary>Give the message to the process that still runs. False when that takes no more, and then it certainly does not have it.</summary>
+    private async Task<bool> JoinAsync(ChatRequest request, Turn turn, Live live, Action sent)
+    {
+        var id = Guid.NewGuid().ToString();
+        if (live.Input is not { Open: true } input) return false;
+        // Nothing can join a message that Claude does not have yet.
+        var early = turn.Input;
+        turn.Input = null;
+        early?.Settle();
+        SetOpen(new OpenReply(live.Chat, id, RanHere: true, Report: request.Report));
+        ClaudeInput.Message? message;
+        lock (_gate)
+        {
+            live.Moves++;
+            if ((live.Run?.Model, live.Run?.Effort) != (_wanted?.Model, _wanted?.Effort))
+            {
+                input.TryControl(new { subtype = "set_model", model = _wanted is { Model.Length: > 0 } run ? run.Model : "default" });
+                input.TryControl(new { subtype = "apply_flag_settings", settings = new { effortLevel = _wanted is { Effort.Length: > 0 } level ? level.Effort : null } });
+                live.Run = _wanted;
+            }
+            message = input.TryAdd(id, request, state =>
+            {
+                if (state is Delivery.Queued or Delivery.Active) sent();
+                if (state == Delivery.Active) Begin(live, turn, request);
+            });
+        }
+        if (message == null) return false;
+        if (_attached is { } tools) Offer(tools);
+        Log.Info($"Claude Code reply in the process with work in the background, model={_wanted?.Label ?? "default"}");
+        await Task.WhenAny(turn.Ended.Task, live.Ended);
+        if (turn.Over) return true;
+        if (message.State == Delivery.NotSent && live.Error is not OperationCanceledException) return false;
+        if (live.Error is { } error) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(error);
+        throw new ClaudeError(ClaudeCli.Failed);
+    }
+
+    /// <summary>What comes from here on answers this message. Until now it was something else.</summary>
+    private void Begin(Live live, Turn turn, ChatRequest request)
+    {
+        if (live.Own) FinishOwn(live);
+        live.Reader!.Restart();
+        _scope = new(request.FreeMic);
+        Expect(request);
+        lock (_gate)
+        {
+            live.Moves++;
+            (live.Replying, live.Expects, live.Interrupted) = (true, false, false);
+            if (!turn.Over) turn.Input = live.Input;
+        }
+        ShowBackground(live);
+    }
+
+    /// <summary>Claude writes by itself. Nothing of it is shown before it is complete, because the user may already have sent the next message.</summary>
+    private void BeginOwn(Live live)
+    {
+        (live.Own, live.Expects) = (true, false);
+        _scope = new(freeMic: false);
+        Expect(null);
+        ShowBackground(live);
+    }
+
+    private ChatMessage? _late;
+    private string _lateSpeech = "";
+
+    private void FinishOwn(Live live, string problem = "")
+    {
+        if (problem.Length == 0) FinishAnswer();
+        (_presentation, _reply, live.Own) = (null, null, false);
+        var (late, speech) = (_late, _lateSpeech);
+        (_late, _lateSpeech) = (null, "");
+        Note(live.Reader);
+        if (late == null && problem.Length > 0) late = new ChatMessage("assistant", Short(problem));
+        if (late == null) return;
+        Log.Info("Claude Code answered by itself about its work in the background.");
+        LateAnswer?.Invoke(late, speech);
+    }
+
+    /// <summary>The process has nothing to write now. Without work in the background, it ends after a moment.</summary>
+    private void Rest(Live live)
+    {
+        ShowBackground(live);
+        int moves;
+        lock (_gate) moves = ++live.Moves;
+        if (live.Reader is { Background: > 0 }) return;
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(Linger);
+            lock (_gate)
+            {
+                if (_live != live || live.Moves != moves) return;
+                live.Expects = false;
+                live.Input?.Close();
+            }
+            ShowBackground(live);
+        });
+    }
+
+    public bool TryInterruptReply()
+    {
+        Turn turn;
+        lock (_gate)
+        {
+            if (_turn is not { Over: false } running || _live is not { Replying: true, Reader.Background: > 0 } live || live.Input?.TryControl(new { subtype = "interrupt" }) != true) return false;
+            (live.Interrupted, turn) = (true, running);
+        }
+        _ = Task.Run(async () =>
+        {
+            await Task.WhenAny(turn.Ended.Task, Task.Delay(InterruptWithin));
+            lock (_gate) if (!turn.Over && _turn == turn) _live?.Stop.Cancel();
+        });
+        return true;
+    }
+
+    /// <summary>Another process cannot shorten a chat that one has open.</summary>
+    private async Task<bool> CompactLiveAsync(Live live, CancellationToken token)
+    {
+        var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (_gate)
+        {
+            if (live.Own || live.Expects || live.Compacting != null || live.Input == null) return false;
+            live.Moves++;
+            if (live.Input.TryAdd("/compact", state =>
+            {
+                if (state == Delivery.Active) (live.Compactions, live.Compacting) = (live.Reader!.Compactions, done);
+                else if (state is Delivery.NotSent or Delivery.Unconfirmed) done.TrySetResult(false);
+            }) == null) return false;
+        }
+        return await done.Task.WaitAsync(token);
     }
 
     /// <summary>Runs one process of the chat with the tools and instructions of now.</summary>
@@ -657,21 +949,26 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelChoiceChat, ISt
     }
 
     /// <summary>Start with an empty answer to a message.</summary>
-    private void Expect(ChatRequest request)
+    /// <param name="request">Null for an answer to no message. It is only collected.</param>
+    private void Expect(ChatRequest? request)
     {
-        _canSpeakEarly = true;
+        var own = request == null;
+        Action<string, bool> voice = own ? (text, final) => { if (final) _lateSpeech = text; } : (text, final) => LocalVoiceUpdated?.Invoke(text, final);
+        _canSpeakEarly = !own;
         _answered = false;
         _written.Clear();
         (_presentation, _reply) = (null, null);
         if (_attached is not { PresentationEnabled: true } tools)
         {
-            _reply = new CodexReply(LocalVoiceUpdated);
+            _reply = new CodexReply(voice);
             return;
         }
-        (tools.CanIgnore, tools.IsReport) = (request.FreeMic, request.Report);
-        _presentation = new CodexPresentation(Display, LocalVoiceUpdated, value => Progress?.Invoke(value), value => Notice?.Invoke(value), null,
-            line => { _canSpeakEarly = false; SpeechLineReady?.Invoke(line, true); },
-            (tool, value) => ProactiveRequested?.Invoke(tool, value), () => UtteranceIgnored?.Invoke(), _scope, message => InterimReply?.Invoke(message));
+        tools.CanIgnore = request is { FreeMic: true };
+        // An answer to no message may do what the message before it could.
+        if (request != null) tools.IsReport = request.Report;
+        _presentation = new CodexPresentation(own ? reply => _late = reply : Display, voice, value => { if (!own) Progress?.Invoke(value); }, value => Notice?.Invoke(value), null,
+            line => { _canSpeakEarly = false; if (!own) SpeechLineReady?.Invoke(line, true); },
+            (tool, value) => ProactiveRequested?.Invoke(tool, value), () => UtteranceIgnored?.Invoke(), _scope, message => { if (!own) InterimReply?.Invoke(message); });
     }
 
     /// <summary>
@@ -680,13 +977,13 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelChoiceChat, ISt
     /// </summary>
     public async Task<bool> SteerAsync(ChatRequest request)
     {
-        Turn? turn;
-        lock (_gate) turn = _turn;
-        if (turn?.Input is not { } input || request.SessionId != _sessionId || request.OggOpus != null) return false;
+        if (request.SessionId != _sessionId || request.OggOpus != null) return false;
         var told = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         // The receipts come in order with the rows of the reply.
         var id = Guid.NewGuid().ToString();
-        var message = input.TryAdd(id, request, state =>
+        ClaudeInput.Message? message;
+        // Together with the check that the reply still takes messages: see Completed.
+        lock (_gate) message = _turn?.Input?.TryAdd(id, request, state =>
         {
             if (state == Delivery.NotSent) told.TrySetResult(false);
             else if (state == Delivery.Unconfirmed)
@@ -698,7 +995,7 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelChoiceChat, ISt
             {
                 // The answer before may be complete, although its turn has not ended.
                 if (_answered) FinishAnswer(last: false);
-                _reader?.Restart();
+                _live?.Reader?.Restart();
                 AnswerRestarted?.Invoke();
                 _scope.Join(request.FreeMic);
                 Expect(request);
@@ -724,18 +1021,23 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelChoiceChat, ISt
             Log.Warning($"Claude Code did not connect to Skyreach's tools ({server}).");
             Notice?.Invoke(NotToldTools);
         }
-        _started?.Invoke();
-        _started = null;
+        if (_live is not { } live) return;
+        live.Started?.Invoke();
+        live.Started = null;
     }
+
+    private bool WritesByItself => _live is { Own: true };
 
     void IClaudeListener.Writing(string markdown)
     {
+        if (WritesByItself) return;
         if (_presentation != null) _presentation.Preview(markdown);
         else Publish(markdown, streaming: true);
     }
 
     void IClaudeListener.Early(string markdown)
     {
+        if (WritesByItself) return;
         if (_canSpeakEarly && !_scope.KeepsEarlyTextSilent && CodexReply.ForSpeech(markdown) is { Length: > 0 } speech) SpeechLineReady?.Invoke(speech, false);
         if (_presentation != null)
         {
@@ -762,11 +1064,103 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelChoiceChat, ISt
 
     void IClaudeListener.Completed()
     {
-        // From here on, a message waits for the end of the process. One that was written before still gets its answer.
-        ClaudeInput? input;
-        lock (_gate) input = _turn?.Input;
-        input?.Close();
-        if (input is not { Waiting: true }) FinishAnswer();
+        if (_live is not { Input: { } input } live) return;
+        if (live.Compacting is { } compacting)
+        {
+            Note(live.Reader);
+            live.Compacting = null;
+            Rest(live);
+            compacting.TrySetResult(live.Reader!.Compactions > live.Compactions);
+            return;
+        }
+        if (!live.Replying)
+        {
+            if (live.Own) FinishOwn(live);
+            Rest(live);
+            return;
+        }
+        Turn? turn;
+        lock (_gate)
+        {
+            turn = _turn;
+            // From here on, a message waits for the end of the process, or begins a reply of its own when there is work in the background.
+            // One that was written before still gets its answer.
+            input.Finish();
+            if (input.Waiting) return;
+            if (turn != null) turn.Input = null;
+        }
+        FinishAnswer();
+        EndReply(live, turn, null);
+    }
+
+    /// <summary>With work in the background, the reply is over before its process is.</summary>
+    private void EndReply(Live live, Turn? turn, string? failure)
+    {
+        live.Replying = false;
+        if (live.Input is not { Lingers: true })
+        {
+            live.Answered = turn;
+            return;
+        }
+        Note(live.Reader);
+        if (turn != null) EndTurn(null, turn, failure);
+        Rest(live);
+    }
+
+    void IClaudeListener.Failed(string problem)
+    {
+        if (_live is not { } live) return;
+        if (live.Compacting is { } compacting)
+        {
+            live.Compacting = null;
+            Rest(live);
+            compacting.TrySetResult(false);
+        }
+        else if (live.Replying)
+        {
+            Turn? turn;
+            lock (_gate) turn = _turn;
+            EndReply(live, turn, live.Interrupted ? "Stopped" : problem.Length > 0 ? Short(problem) : ClaudeCli.Failed);
+        }
+        else
+        {
+            if (live.Own) FinishOwn(live, problem.Length > 0 ? problem : ClaudeCli.Failed);
+            Rest(live);
+        }
+    }
+
+    void IClaudeListener.BackgroundChanged()
+    {
+        if (_live is not { Input: { } input, Reader: { } reader } live) return;
+        if (reader.Background > 0)
+        {
+            input.Lingers = true;
+            live.Expects = false;
+        }
+        // Claude is told that something has ended, and usually says something about it.
+        else if (live is { Replying: false, Own: false, Compacting: null })
+        {
+            live.Expects = true;
+            Rest(live);
+        }
+        ShowBackground(live);
+    }
+
+    void IClaudeListener.Begins()
+    {
+        lock (_gate) if (_live is { } live) live.Moves++;
+    }
+
+    void IClaudeListener.Resumed()
+    {
+        if (_live is not { Replying: false, Compacting: null } live) return;
+        if (live.Answered is { } turn)
+        {
+            live.Answered = null;
+            Note(live.Reader);
+            EndTurn(null, turn, null);
+        }
+        BeginOwn(live);
     }
 
     private void FinishAnswer(bool last = true)
@@ -796,6 +1190,8 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelChoiceChat, ISt
         _queue.Writer.TryComplete();
         _shutdown.Cancel();
         if (_worker != null) await _worker;
+        // It ends with the token. Nothing of it may outlive Skyreach.
+        if (_live is { } live) await live.Ended;
         if (_output != null) await _output.DisposeAsync();
         _shutdown.Dispose();
     }

@@ -78,7 +78,9 @@ internal sealed class ClaudeTranscript
                             case "speak" when !part.Speech.Contains(output): part.Speech.Add(output); break;
                             case CodexPresentation.IgnoreTool: Ignore(part); break;
                         }
-                if (UserText(content) is { Length: > 0 } text) _parts.Add(new(id, text, joined: false, IsFreeMic(content), Time(row)));
+                // Claude answers by itself when something that ran in the background has ended. That is no part of the answer before.
+                if (row.Prop("origin").Str("kind") == "task-notification") _parts.Add(new(id, "", joined: false, freeMic: false, Time(row)));
+                else if (UserText(content) is { Length: > 0 } text) _parts.Add(new(id, text, joined: false, IsFreeMic(content), Time(row)));
                 break;
             case "assistant" when part != null && !ClaudeSessions.IsFiller(row):
                 var message = row.Prop("message");
@@ -164,7 +166,7 @@ internal sealed class ClaudeTranscript
         var messages = new List<PastMessage>();
         foreach (var (asked, answer, later) in shown.TakeLast(turns))
         {
-            messages.Add(new(answer.Id, answer.At, AgentReport.Message(asked!)));
+            if (asked!.Length > 0) messages.Add(new(answer.Id, answer.At, AgentReport.Message(asked)));
             List<Part> all = [answer, .. later];
             var reply = all.Select(p => p.Display).LastOrDefault(d => d != null) ?? string.Join("\n\n", all.SelectMany(p => p.Texts));
             // An answer that was cut off before its text was written may already have been heard.

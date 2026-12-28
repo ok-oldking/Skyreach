@@ -67,7 +67,7 @@ public sealed class ClaudeCodeCheck(ITestOutputHelper output) : IDisposable
         {
             Log($"finished {ok} {error}: {_shown}");
             if (ok) _replies.Writer.TryWrite(_shown);
-            else _replies.Writer.TryComplete(new Exception(error));
+            else if (error != "Stopped") _replies.Writer.TryComplete(new Exception(error));
         };
         backend.Start();
         return (backend, await _opened.Reader.ReadAsync(_timeout.Token));
@@ -185,6 +185,72 @@ public sealed class ClaudeCodeCheck(ITestOutputHelper output) : IDisposable
             () => { }, text => answer = text, _timeout.Token);
         output.WriteLine(answer);
         Assert.Contains("APRICOT", answer);
+    }
+
+    private string InBackground(int seconds) => $"Start exactly this with the Bash tool and run_in_background, then end your turn at once without waiting or checking: sleep {seconds}; echo ok > done.txt . " +
+        "Answer with the word STARTED. When you are told later that it has ended, answer with the word PELICAN.";
+
+    [SkippableFact]
+    public async Task AnswersWhileACommandRunsInTheBackground()
+    {
+        Skip.IfNot(Enabled);
+        var token = _timeout.Token;
+        var (backend, chat) = await OpenAsync(new Control());
+        await using var _ = backend;
+        var late = Channel.CreateUnbounded<string>();
+        backend.LateAnswer += (message, speech) =>
+        {
+            output.WriteLine($"late: {message.Text} | {speech}");
+            late.Writer.TryWrite(message.Text);
+        };
+        var stopped = false;
+        backend.BackgroundStopped += () => stopped = true;
+        var marker = Path.Combine(_root.FullName, "done.txt");
+        backend.RequestSend(new(chat.Id, InBackground(25), []));
+        await _replies.Reader.ReadAsync(token);
+        Assert.True(backend.WorksInBackground);
+        foreach (var word in new[] { "KUMQUAT", "APRICOT" })
+        {
+            backend.RequestSend(new(chat.Id, $"Only say the word {word}. Run nothing.", [], FreeMic: false));
+            Assert.Contains(word, await _replies.Reader.ReadAsync(token));
+            Assert.False(File.Exists(marker));
+        }
+        backend.RequestSend(new(chat.Id, "Write an essay of 900 words about whales. Use no tools for work.", []));
+        await Task.Delay(2500, token);
+        Assert.True(backend.TryInterruptReply());
+        while (!_log.Any(l => l.Contains("finished False Stopped"))) await Task.Delay(50, token);
+        backend.RequestSend(new(chat.Id, "Forget the essay, I do not want it any more. Only say the word MANGO.", []));
+        Assert.Contains("MANGO", await _replies.Reader.ReadAsync(token));
+        output.WriteLine($"shortened: {await backend.CompactAsync()}, context {backend.ContextTokens}");
+        Assert.True(backend.WorksInBackground);
+        Assert.False(File.Exists(marker));
+        Assert.Contains("PELICAN", await late.Reader.ReadAsync(token));
+        Assert.True(File.Exists(marker));
+        Assert.False(stopped);
+        while (backend.OwnsRunningTask) await Task.Delay(100, token);
+        backend.RequestReconnect();
+        foreach (var message in (await _opened.Reader.ReadAsync(token)).History!) output.WriteLine($"[{message.Role}] {message.Text}");
+    }
+
+    [SkippableFact]
+    public async Task StopEndsACommandInTheBackground()
+    {
+        Skip.IfNot(Enabled);
+        var token = _timeout.Token;
+        var (backend, chat) = await OpenAsync(new Control());
+        await using var _ = backend;
+        var stopped = new TaskCompletionSource();
+        backend.BackgroundStopped += () => stopped.TrySetResult();
+        backend.RequestSend(new(chat.Id, InBackground(18), []));
+        await _replies.Reader.ReadAsync(token);
+        Assert.True(backend.WorksInBackground);
+        backend.RequestStopReply();
+        await stopped.Task.WaitAsync(token);
+        Assert.False(backend.OwnsRunningTask);
+        backend.RequestSend(new(chat.Id, "Only say the word KUMQUAT. Run nothing.", []));
+        Assert.Contains("KUMQUAT", await _replies.Reader.ReadAsync(token));
+        await Task.Delay(TimeSpan.FromSeconds(18), token);
+        Assert.False(File.Exists(Path.Combine(_root.FullName, "done.txt")));
     }
 
     [SkippableFact]

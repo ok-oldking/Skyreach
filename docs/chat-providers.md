@@ -26,6 +26,7 @@ sends are dropped (`OverlayViewModel.PostFrom`). Delegated tasks belong to `Agen
 | Interface | Without it |
 | --- | --- |
 | `ISteeringChat` | Spoken messages wait for the end of the reply |
+| `IBackgroundWorkChat` | The overlay does not tell that something still runs after the answer |
 | `IRecoveringChat` | No recovery after a restart and no Continue button |
 | `IAudioChat` | Speech is transcribed on this PC, which needs a downloaded speech model |
 | `IEarlySpeechChat` | A voice reads only what `LocalVoiceUpdated` reports |
@@ -72,6 +73,11 @@ local paths needs another way to get files.
 - `ClaudeTurn` turns the stream into the events of the overlay. `ClaudeTranscript` reads the history from Claude Code's own file.
 - `CodexMcpHost.BindProcess` gives each process its own key for Skyreach's tools. The key ends with the turn. Codex sends its thread ID instead.
 - A message that joins a running reply goes to the input of the same process.
+- A command or an agent in the background ends with its process. So `ClaudeCodeBackend` keeps a process that has any (`background_tasks_changed`) open
+  after the answer and gives it the next messages (`IBackgroundWorkChat`). Checked with 2.1.354: a message after a `result` starts a turn at once, and
+  the command goes on. Two messages that wait together get one turn. `interrupt` ends only the turn, and `/compact`, `set_model` and
+  `apply_flag_settings` work too. When the command ends, Claude Code starts a turn of its own, whose `result` has the origin `task-notification`.
+  A message that joins this turn does not change that origin, so only the receipt for the ID of a message tells what is an answer to it.
 - A chat that was cut off during a background command first gets a turn of its own for the lost command when it is resumed. Its empty `result`
   comes before the message is taken. `ClaudeTurnOrder` tells the two apart by the ID that Skyreach gives the message.
 - `ReplyScope` decides for all three agents whether text after `ignore_utterance` is an answer or a comment on ignored speech. Do not count the calls

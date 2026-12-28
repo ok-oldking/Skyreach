@@ -1069,10 +1069,12 @@
               <PathIcon Data="{StaticResource IconClose}" Width="9" Height="9" />
             </StackPanel>
           </Button>
-          <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8" Margin="0,3"
+          <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8" Margin="0,3"
                 IsVisible="{Binding Activity, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
             <Border Classes="pulse" Width="8" Height="8" CornerRadius="4" Background="{StaticResource AccentBrush}" VerticalAlignment="Center" />
-            <TextBlock Grid.Column="1" Text="{Binding Activity}" Classes="caption" TextWrapping="Wrap" MaxLines="3" TextTrimming="CharacterEllipsis" />
+            <TextBlock Grid.Column="1" Text="{Binding Activity}" Classes="caption" TextWrapping="Wrap" MaxLines="3" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+            <Button x:Name="StopBackgroundButton" Grid.Column="2" Classes="chip" Content="{l:Tr 'Stop'}" ToolTip.Tip="{l:Tr 'Stop the work in the background'}"
+                    Command="{Binding StopBackgroundCommand}" IsVisible="{Binding ShowsBackground}" VerticalAlignment="Center" />
           </Grid>
           <TextBlock Classes="status" Classes.error="{Binding StatusIsError}" Text="{Binding Status}" ToolTip.Tip="{Binding StatusDetails}"
                      TextTrimming="CharacterEllipsis" MaxLines="2" TextWrapping="Wrap"

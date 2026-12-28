@@ -48,7 +48,7 @@ public sealed class ClaudeChatTests : IDisposable
             ClaudeCli.RequireFullAccess(json);
             var finished = accept(json);
             More.Accept(json);
-            if (finished) More.Close();
+            if (finished) More.Finish();
             return finished;
         }
 
@@ -74,6 +74,13 @@ public sealed class ClaudeChatTests : IDisposable
             var row = Next();
             Save(new { type = "attachment", uuid = row, parentUuid = _parent, sessionId = Id,
                 attachment = new { type = "queued_command", commandMode = "prompt", source_uuid = id, prompt = message.Prop("message").Prop("content") } });
+        }
+
+        /// <summary>Claude Code tells the chat that a command in the background has ended.</summary>
+        public void Notified()
+        {
+            var row = Next();
+            Save(new { type = "user", uuid = row, parentUuid = _parent, sessionId = Id, origin = new { kind = "task-notification" }, message = new { role = "user", content = "<task-notification>\nx\n</task-notification>" } });
         }
 
         public void Find() => Row(new
@@ -698,6 +705,263 @@ public sealed class ClaudeChatTests : IDisposable
         Exit(process);
         await _replies.Reader.ReadAsync(Token);
         Assert.Contains("notice: " + ClaudeCodeBackend.OtherModel, _log);
+    }
+
+    // Work in the background
+
+    private readonly ConcurrentQueue<string> _late = new();
+
+    private async Task<(ClaudeCodeBackend Backend, ChatSession Chat, Process Process, IAsyncEnumerator<ClaudeInput.Message> Lines)> WithBackgroundAsync(bool recover = false, AgentModels? models = null)
+    {
+        var backend = Start(recover: recover, models: models);
+        backend.LateAnswer += (message, speech) => _late.Enqueue($"{message.Text}|{speech.Trim()}");
+        backend.BackgroundStopped += () => _log.Enqueue("background stopped");
+        var chat = await OpenedAsync();
+        var process = await SentAsync(backend, new(chat.Id, "Build it.", []));
+        Lifecycle(process, process.First.Str("uuid"), "started");
+        process.Init();
+        Tasks(process, 1);
+        process.Say("It is building.");
+        Assert.False(process.End("It is building."));
+        // The process goes on, and the reply is over.
+        Assert.Equal((true, ""), await _replies.Reader.ReadAsync(Token));
+        Assert.True((await _sends.Reader.ReadAsync(Token)).Success);
+        Assert.True(backend.WorksInBackground && backend.OwnsRunningTask && process.More.Open);
+        return (backend, chat, process, process.More.ReadAllAsync(Token).GetAsyncEnumerator(Token));
+    }
+
+    private static void Tasks(Process process, int count) => process.Row(new
+    {
+        type = "system", subtype = "background_tasks_changed", session_id = process.Id, tasks = Enumerable.Range(0, count).Select(i => new { task_id = "t" + i, task_type = "local_bash" })
+    });
+    private static void Lifecycle(Process process, string id, string state) => process.Row(new { type = "command_lifecycle", command_uuid = id, state, session_id = process.Id });
+    private static void Begins(Process process) => process.Row(new { type = "system", subtype = "init", session_id = process.Id, permissionMode = "bypassPermissions", model = "claude-opus-5-6" });
+    private static void EndOwn(Process process, string text) => process.Row(new { type = "result", subtype = "success", session_id = process.Id, result = text, origin = new { kind = "task-notification" } });
+
+    private async Task<ClaudeInput.Message> NextAsync(IAsyncEnumerator<ClaudeInput.Message> lines)
+    {
+        Assert.True(await lines.MoveNextAsync().AsTask().WaitAsync(Token));
+        lines.Current.Written = true;
+        return lines.Current;
+    }
+
+    private async Task AnswerJoinedAsync(Process process, ClaudeInput.Message message, string text)
+    {
+        Lifecycle(process, message.Id, "queued");
+        Assert.True((await _sends.Reader.ReadAsync(Token)).Success);
+        Lifecycle(process, message.Id, "started");
+        Begins(process);
+        process.Say(text);
+        process.End(text);
+        Assert.Equal((true, ""), await _replies.Reader.ReadAsync(Token));
+        Assert.Equal(text, _shown);
+    }
+
+    [Fact]
+    public async Task MessagesAfterTheAnswerAreAnsweredInOrderWhileACommandRunsInTheBackground()
+    {
+        var (backend, chat, process, lines) = await WithBackgroundAsync();
+        await using var _ = backend;
+        for (var i = 1; i <= 3; i++)
+        {
+            backend.RequestSend(new(chat.Id, $"Question {i}", []));
+            var message = await NextAsync(lines);
+            Assert.Equal($"Question {i}", message.Request.Text);
+            await AnswerJoinedAsync(process, message, $"Answer {i}");
+            Assert.True(backend.WorksInBackground);
+        }
+        Assert.Equal(["voice: It is building.", "voice: Answer 1", "voice: Answer 2", "voice: Answer 3"], _log);
+        Assert.Empty(_late);
+        // No other process was started, and none was ended.
+        Assert.False(_processes.Reader.TryRead(out var _));
+        Assert.False(_ends[process].Task.IsCompleted);
+        Assert.False(_sends.Reader.TryRead(out var _) || _replies.Reader.TryRead(out var _));
+    }
+
+    [Fact]
+    public async Task WhatClaudeSaysAboutTheEndOfACommandIsAnAnswerOfItsOwn()
+    {
+        var (backend, chat, process, lines) = await WithBackgroundAsync();
+        await using var _ = backend;
+        Tasks(process, 0);
+        // The user speaks at the same moment. Claude Code takes the message only after its own turn.
+        backend.RequestSend(new(chat.Id, "What is next?", []));
+        var message = await NextAsync(lines);
+        Begins(process);
+        Lifecycle(process, message.Id, "queued");
+        process.Say("The build is done.");
+        EndOwn(process, "The build is done.");
+        Assert.Equal(["The build is done.|The build is done."], _late);
+        Assert.NotEqual("The build is done.", _shown);
+        Assert.False(_replies.Reader.TryRead(out var _));
+        await AnswerJoinedAsync(process, message, "The tests.");
+        Assert.Equal(["voice: It is building.", "voice: The tests."], _log);
+        Assert.Single(_late);
+        Assert.False(backend.WorksInBackground);
+    }
+
+    [Fact]
+    public async Task AMessageThatJoinsClaudesOwnTurnGetsWhatComesAfterIt()
+    {
+        var (backend, chat, process, lines) = await WithBackgroundAsync();
+        await using var _ = backend;
+        Tasks(process, 0);
+        Begins(process);
+        process.Call("display_message", "The build is **done**.");
+        Assert.True(backend.WorksInBackground);
+        backend.RequestSend(new(chat.Id, "Which version?", []));
+        var message = await NextAsync(lines);
+        Lifecycle(process, message.Id, "queued");
+        Lifecycle(process, message.Id, "started");
+        process.Say("Version 7.");
+        // Claude Code still names the command as the origin of this turn.
+        EndOwn(process, "Version 7.");
+        Assert.Equal((true, ""), await _replies.Reader.ReadAsync(Token));
+        Assert.Equal("Version 7.", _shown);
+        Assert.Equal(["The build is done.|The build is done."], _late);
+    }
+
+    [Fact]
+    public async Task StopEndsTheWorkInTheBackgroundAndTheChatGoesOn()
+    {
+        var (backend, chat, process, _) = await WithBackgroundAsync(recover: true);
+        await using var _1 = backend;
+        backend.RequestStopReply();
+        await UntilAsync(() => _log.Contains("background stopped"));
+        Assert.False(backend.WorksInBackground || backend.OwnsRunningTask);
+        // The answer was complete before.
+        Assert.False(_replies.Reader.TryRead(out var _));
+        var next = await SentAsync(backend, new(chat.Id, "Go on.", []));
+        Assert.Equal(process.Id, Process.Value(next.Command, "--resume"));
+        await AnswerAsync(next, "Fine.");
+        Assert.Equal(1, _log.Count(l => l == "background stopped"));
+    }
+
+    [Fact]
+    public async Task ATypedMessageInterruptsOnlyTheReply()
+    {
+        var (backend, chat, process, lines) = await WithBackgroundAsync();
+        await using var _ = backend;
+        Assert.False(backend.TryInterruptReply());
+        backend.RequestSend(new(chat.Id, "Write an essay.", []));
+        var essay = await NextAsync(lines);
+        // Claude does not have it yet, so there is nothing to interrupt.
+        Assert.False(backend.TryInterruptReply());
+        Lifecycle(process, essay.Id, "started");
+        process.Say("Whales", more: true);
+        Assert.True(backend.TryInterruptReply());
+        Assert.Contains("\"interrupt\"", (await NextAsync(lines)).Control);
+        process.Row(new { type = "result", subtype = "error_during_execution", is_error = true, session_id = process.Id });
+        Assert.Equal((false, "Stopped"), await _replies.Reader.ReadAsync(Token));
+        await _sends.Reader.ReadAsync(Token);
+        Assert.True(backend.WorksInBackground);
+        backend.RequestSend(new(chat.Id, "Never mind.", []));
+        await AnswerJoinedAsync(process, await NextAsync(lines), "All right.");
+        Assert.DoesNotContain("background stopped", _log);
+    }
+
+    [Fact]
+    public async Task ALimitEndsTheReplyAndNotTheWorkInTheBackground()
+    {
+        var (backend, chat, process, lines) = await WithBackgroundAsync();
+        await using var _ = backend;
+        backend.RequestSend(new(chat.Id, "More.", []));
+        Lifecycle(process, (await NextAsync(lines)).Id, "started");
+        process.Row(new { type = "result", subtype = "success", is_error = true, session_id = process.Id, result = "You've hit your session limit" });
+        Assert.Equal((false, "You've hit your session limit"), await _replies.Reader.ReadAsync(Token));
+        Assert.True(backend.WorksInBackground);
+    }
+
+    [Fact]
+    public async Task AnotherModelAndShorteningKeepTheWorkInTheBackground()
+    {
+        AgentModel haiku = new("claude-haiku-5-5", "Haiku 5.5", ["low", "high"]);
+        var (backend, chat, process, lines) = await WithBackgroundAsync(models: new AgentModels([haiku], new Dictionary<string, AgentModel>(), ["low", "high"]));
+        await using var _ = backend;
+        backend.Choose(new("claude-haiku-5-5", "low"));
+        backend.RequestSend(new(chat.Id, "Quick.", []));
+        Assert.Contains("claude-haiku-5-5", (await NextAsync(lines)).Control);
+        Assert.Contains("\"effortLevel\":\"low\"", (await NextAsync(lines)).Control);
+        await AnswerJoinedAsync(process, await NextAsync(lines), "Yes.");
+
+        var shortened = backend.CompactAsync();
+        var compact = await NextAsync(lines);
+        Assert.Equal("/compact", compact.Request.Text);
+        Lifecycle(process, compact.Id, "started");
+        Begins(process);
+        process.Row(new { type = "system", subtype = "compact_boundary", session_id = process.Id, compact_metadata = new { post_tokens = 4_000 } });
+        process.End();
+        Assert.True(await shortened.WaitAsync(Token));
+        Assert.Equal(4_000, backend.ContextTokens);
+        Assert.True(backend.WorksInBackground);
+        Assert.Empty(_late);
+        Assert.False(_processes.Reader.TryRead(out var _));
+    }
+
+    [Fact]
+    public async Task AnotherChatEndsTheWorkInTheBackgroundAndReconnectingDoesNot()
+    {
+        var (backend, chat, process, lines) = await WithBackgroundAsync();
+        await using var _ = backend;
+        backend.RequestReconnect();
+        var again = await OpenedAsync();
+        Assert.True(backend.WorksInBackground);
+        backend.RequestSend(new(again.Id, "Still there?", []));
+        await AnswerJoinedAsync(process, await NextAsync(lines), "Yes.");
+        backend.OpenChat(backend.ProviderId);
+        Assert.Empty((await OpenedAsync()).History!);
+        await UntilAsync(() => _log.Contains("background stopped"));
+        Assert.False(backend.WorksInBackground || backend.OwnsRunningTask);
+    }
+
+    [Fact]
+    public async Task ClosingEndsTheProcessWithWorkInTheBackground()
+    {
+        var (backend, _, process, _) = await WithBackgroundAsync(recover: true);
+        var ended = false;
+        backend.BackgroundChanged += () => ended = true;
+        await backend.DisposeAsync().AsTask().WaitAsync(Token);
+        // DisposeAsync waited for the process.
+        Assert.True(ended);
+        Assert.False(backend.OwnsRunningTask);
+        Assert.False(File.Exists(RecoveryFile));
+        Assert.DoesNotContain("background stopped", _log);
+    }
+
+    [Fact]
+    public async Task AProcessThatHasNothingLeftToDoEndsAndTheNextMessageGetsAnother()
+    {
+        var linger = ClaudeCodeBackend.Linger;
+        ClaudeCodeBackend.Linger = TimeSpan.FromMilliseconds(200);
+        try
+        {
+            var (backend, chat, process, _) = await WithBackgroundAsync();
+            await using var _1 = backend;
+            Tasks(process, 0);
+            Assert.True(backend.WorksInBackground); // Claude may still say something about it.
+            await UntilAsync(() => !process.More.Open);
+            Assert.False(backend.WorksInBackground || backend.OwnsRunningTask);
+            backend.RequestSend(new(chat.Id, "Next.", []));
+            await Task.Delay(100, Token);
+            Assert.False(_processes.Reader.TryRead(out var _));
+            Exit(process);
+            await AnswerAsync(await _processes.Reader.ReadAsync(Token), "Done.");
+            Assert.DoesNotContain("background stopped", _log);
+        }
+        finally { ClaudeCodeBackend.Linger = linger; }
+    }
+
+    [Fact]
+    public async Task TheHistoryKeepsALateAnswerApart()
+    {
+        var (backend, _, process, _) = await WithBackgroundAsync();
+        await using var _1 = backend;
+        Tasks(process, 0);
+        process.Notified();
+        process.Say("The build is done.");
+        EndOwn(process, "The build is done.");
+        backend.RequestReconnect();
+        Assert.Equal(["Build it.", "It is building.", "The build is done."], (await OpenedAsync()).History!.Select(m => m.Text));
     }
 
     private sealed class Control : IDesktopControl

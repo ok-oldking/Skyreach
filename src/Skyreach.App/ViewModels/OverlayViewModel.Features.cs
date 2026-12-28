@@ -29,6 +29,9 @@ public sealed partial class OverlayViewModel
     {
         StopWatching();
         IsConnected = false;
+        // The former agent was closed with all that it ran.
+        if (WorksInBackground) ChatNotice = T(BackgroundStopped);
+        WorksInBackground = false;
         _compacting = _askedAgain = false;
         ConnectionStatus = "";
         WireChat(_host.Chat);
@@ -71,6 +74,7 @@ public sealed partial class OverlayViewModel
                 ReadingProgress = 0;
                 IsReading = true;
             });
+        if (chat is IBackgroundWorkChat background) WireBackground(background, Post);
         if (chat is IRecoveringChat recovering)
             recovering.ReplyRecovered += (session, state, question) => Post(() => OnReplyRecovered(session, state, question));
         if (chat is IProactiveChat proactive)

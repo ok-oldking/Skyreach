@@ -190,11 +190,12 @@ public sealed class AppHost : IAsyncDisposable
     /// <summary>
     /// Let another agent run the main chat. It goes on with the conversation on the screen, in a session of its own and with its
     /// own model. Tasks in other chats go on, and the new one gets their results. False while a reply or a message is under way: nothing changed then.
+    /// What the former agent runs in the background ends with it.
     /// </summary>
     public bool SwitchProvider(ChatProvider provider)
     {
         if (provider == _provider) return true;
-        if (_closing || Chat.OwnsRunningTask || ChatIsBusy?.Invoke() == true) return false;
+        if (_closing || Chat is { OwnsRunningTask: true } and not IBackgroundWorkChat { WorksInBackground: true } || ChatIsBusy?.Invoke() == true) return false;
         Log.Info($"The main chat changes from {_provider.Id} to {provider.Id}");
         ChatChanging?.Invoke();
         var old = Chat;

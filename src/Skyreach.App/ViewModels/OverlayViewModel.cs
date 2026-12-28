@@ -159,7 +159,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     // Local captions are presentation only, unless the agent wrote no transcript.
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(DisplayPrompt), nameof(SubtitlePrompt))] private string? _localCaption;
     /// <summary>One line for what the reply does now. The message box already tells about a recording, so nothing is said twice.</summary>
-    public string Activity => IsDictating || !IsReplyPending ? "" : IsReading && ReplyActivity == T("Waiting for the reply…") ? T("Reading aloud. The rest is still being written…") : ReplyActivity;
+    public string Activity => ShowsBackground ? T("Still working in the background. You can go on talking.") : IsDictating || !IsReplyPending ? "" : IsReading && ReplyActivity == T("Waiting for the reply…") ? T("Reading aloud. The rest is still being written…") : ReplyActivity;
     public string DisplayPrompt => LocalCaption ?? Prompt;
     /// <summary>The small view has no room for the card of a report, so its text says who wrote it.</summary>
     public string SubtitlePrompt => PromptIsReport ? T("Skyreach task notification") + "\n" + Prompt : DisplayPrompt.Length > 0 ? DisplayPrompt : Attachment.Names(PromptAttachments);
@@ -225,11 +225,11 @@ public sealed partial class OverlayViewModel : ObservableObject
 
     [ObservableProperty] private string _replyHtml = "";
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(Activity))] private string _replyActivity = "";
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsBusy), nameof(Activity))] private bool _isReplyPending;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsBusy), nameof(Activity), nameof(ShowsBackground))] private bool _isReplyPending;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsBusy), nameof(Caption), nameof(HasReplyText), nameof(Activity))] private bool _isReading;
     [ObservableProperty] private double _readingProgress;
     [ObservableProperty] [NotifyCanExecuteChangedFor(nameof(SendCommand))]
-    [NotifyPropertyChangedFor(nameof(IsListening), nameof(IsDictating), nameof(ComposerHint), nameof(ShowComposer), nameof(FitsText), nameof(Activity), nameof(ShowFreeMicStatus), nameof(ShowStatus), nameof(ShowsSpeechInBox), nameof(DictatesBesideDraft), nameof(ShowFreeMicRow))]
+    [NotifyPropertyChangedFor(nameof(IsListening), nameof(IsDictating), nameof(ComposerHint), nameof(ShowComposer), nameof(FitsText), nameof(Activity), nameof(ShowsBackground), nameof(ShowFreeMicStatus), nameof(ShowStatus), nameof(ShowsSpeechInBox), nameof(DictatesBesideDraft), nameof(ShowFreeMicRow))]
     private DictationPhase _dictation;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(AgentModelLabel))] private string _modelLabel = "";
     /// <summary>Who answers, for the button that changes it.</summary>
@@ -1048,6 +1048,17 @@ public sealed partial class OverlayViewModel : ObservableObject
         }
         if (IsReplyPending)
         {
+            // Ending the process of the reply would also end what runs in the background.
+            if (!_stopping && _host.Chat is IBackgroundWorkChat { WorksInBackground: true } chat)
+            {
+                if (chat.TryInterruptReply())
+                {
+                    FollowUp = request;
+                    InterruptReply(interrupted: true);
+                }
+                else SendAfterReply(request);
+                return;
+            }
             FollowUp = request;
             InterruptReply();
             return;
@@ -1084,7 +1095,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     }
 
     /// <summary>Quitting now would cut off the task Codex is working on for the user.</summary>
-    public bool QuittingStopsTask => _host.Agents.OwnsRunningTask || IsReplyPending && _host.OwnsRunningTask;
+    public bool QuittingStopsTask => _host.Agents.OwnsRunningTask || (IsReplyPending || WorksInBackground) && _host.OwnsRunningTask;
 
     /// <summary>Show a new question with an empty answer, and get the voice ready.</summary>
     /// <param name="answered">Skyreach answers it itself, so nothing goes on in a new session yet.</param>
@@ -1167,11 +1178,16 @@ public sealed partial class OverlayViewModel : ObservableObject
         }
         else if (!added && IsReplyPending)
         {
-            _afterReply.Enqueue(request);
-            ChatNotice = T("{0} gets your message after this reply.", _host.ChatName);
+            SendAfterReply(request);
         }
         else if (!added) StartReply(request);
         _ = SendFreeTurnsAsync();
+    }
+
+    private void SendAfterReply(ChatRequest request)
+    {
+        _afterReply.Enqueue(request);
+        ChatNotice = T("{0} gets your message after this reply.", _host.ChatName);
     }
 
     /// <summary>Send what waited for the reply, one message at a time.</summary>
@@ -1300,7 +1316,11 @@ public sealed partial class OverlayViewModel : ObservableObject
         }
         else if (_afterReply.TryPeek(out var waiting)) KeepAsDraft(waiting);
         _afterReply.Clear();
-        if (!IsReplyPending) return;
+        if (!IsReplyPending)
+        {
+            if (WorksInBackground) _host.Chat.RequestStopReply();
+            return;
+        }
         Control.Drop("Dropped, because the user stopped the reply.");
         // A stop can be a mistake. A report comes back by itself.
         _offerContinue = !_isReport && HasAnswer;
@@ -1316,7 +1336,8 @@ public sealed partial class OverlayViewModel : ObservableObject
         if (pending.Text.Length > 0 && pending.Text != ComposerText) ComposerText = (ComposerText + " " + pending.Text).Trim();
     }
 
-    private void InterruptReply()
+    /// <param name="interrupted">The agent already knows.</param>
+    private void InterruptReply(bool interrupted = false)
     {
         if (_stopping) return;
         PhoneReplyDropped?.Invoke();
@@ -1324,7 +1345,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         ChatNotice = "";
         ReplyActivity = T("Stopping the previous reply…");
         SetStatus("");
-        _host.Chat.RequestStopReply();
+        if (!interrupted) _host.Chat.RequestStopReply();
     }
 
     private void FinishInterruption()

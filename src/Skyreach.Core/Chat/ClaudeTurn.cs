@@ -15,6 +15,14 @@ internal interface IClaudeListener
     void Answer(string markdown);
     /// <summary>Claude Code has ended the turn. It may still start another one for a message that was added late.</summary>
     void Completed();
+    /// <summary>A turn ended with an error, but the process goes on, because it has or had work in the background.</summary>
+    void Failed(string problem);
+    /// <summary>The number of things that run in the background changed.</summary>
+    void BackgroundChanged();
+    /// <summary>The process begins another turn.</summary>
+    void Begins();
+    /// <summary>Claude writes again after a complete answer: to a message that was added, or by itself about something that ran in the background.</summary>
+    void Resumed();
     /// <summary>Claude uses a tool for the user. The same call can be reported again.</summary>
     void Worked(string callId);
     /// <summary>Skyreach acknowledged a call of its own tools.</summary>
@@ -35,6 +43,12 @@ internal sealed class ClaudeTurn(string id, IClaudeListener listener, string sen
     private bool _started;
 
     public bool Finished { get; private set; }
+    /// <summary>How many commands and agents run in the background.</summary>
+    public int Background => _background;
+    private volatile int _background;
+    private bool _hadBackground;
+    /// <summary>How often the chat was shortened.</summary>
+    public int Compactions { get; private set; }
     /// <summary>The model that wrote the last message, or the one it started with.</summary>
     public string Model { get; private set; } = "";
     /// <summary>The size of the chat in tokens, or 0 while nothing told it.</summary>
@@ -65,21 +79,38 @@ internal sealed class ClaudeTurn(string id, IClaudeListener listener, string sen
         _text.Clear();
     }
 
-    /// <summary>True when the answer is complete.</summary>
+    /// <summary>True when the answer is complete and nothing runs in the background.</summary>
     public bool Accept(JsonElement row)
     {
+        Read(row);
+        return Finished && _background == 0;
+    }
+
+    private void Read(JsonElement row)
+    {
         if (row.Str("session_id") is { Length: > 0 } session && session != id) throw new ClaudeError(ClaudeCodeBackend.Changed);
-        if (_order.IsEarlier(row)) return Finished;
+        if (_order.IsEarlier(row)) return;
         Context = ContextOf(row) ?? Context;
         CacheLasts = CacheLife.OfClaude(row) ?? CacheLasts;
         // A subagent works for the answer, but does not write it.
-        if (row.Str("parent_tool_use_id").Length > 0) return Finished;
+        if (row.Str("parent_tool_use_id").Length > 0) return;
         switch (row.Str("type"))
         {
             case "system" when row.Str("subtype") == "init" && !_started:
                 _started = true;
                 Model = row.Str("model", Model);
                 listener.Started(row);
+                break;
+            case "system" when row.Str("subtype") == "init":
+                listener.Begins();
+                break;
+            case "system" when row.Str("subtype") == "background_tasks_changed":
+                _background = row.Items("tasks").Count();
+                _hadBackground |= _background > 0;
+                listener.BackgroundChanged();
+                break;
+            case "system" when row.Str("subtype") == "compact_boundary":
+                Compactions++;
                 break;
             case "stream_event":
                 Stream(row.Prop("event"));
@@ -96,12 +127,20 @@ internal sealed class ClaudeTurn(string id, IClaudeListener listener, string sen
             case "result":
                 var failed = row.Bool("is_error") || row.Str("subtype") != "success";
                 if (failed && row.Str("result") is { Length: > 0 } reason) Problem = reason;
+                if (failed && _started && _hadBackground)
+                {
+                    Finished = true;
+                    _text.Clear();
+                    var problem = Problem;
+                    Problem = "";
+                    listener.Failed(problem);
+                    break;
+                }
                 if (failed || !_started) throw new ClaudeError(ClaudeCli.Failed);
                 Finished = true;
                 listener.Completed();
                 break;
         }
-        return Finished;
     }
 
     internal static bool IsAccepted(JsonElement result)
@@ -119,7 +158,9 @@ internal sealed class ClaudeTurn(string id, IClaudeListener listener, string sen
                 _message = data.Prop("message").Str("id");
                 _text.Clear();
                 // After an added message, or after a complete answer that the same turn goes on from.
+                if (!Finished) break;
                 Finished = false;
+                listener.Resumed();
                 break;
             case "content_block_start" when data.Prop("content_block").Str("type") == "text" && _text.Length > 0:
                 _text.Append("\n\n");

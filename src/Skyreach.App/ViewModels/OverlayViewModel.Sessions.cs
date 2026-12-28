@@ -321,7 +321,8 @@ public sealed partial class OverlayViewModel
         if (quiet >= chat.CacheLasts)
         {
             // The agent would read all of it again at the full price, also for shortening it.
-            if (HasConversation && _sessionAnswers && chat.ContextTokens >= ChatLength.WorthNewSession) MoveOn(null);
+            // A new session would end what runs in the background.
+            if (!WorksInBackground && HasConversation && _sessionAnswers && chat.ContextTokens >= ChatLength.WorthNewSession) MoveOn(null);
         }
         else if (quiet >= ChatLength.Pause && _lastReply != null && !_compactionTried && _plan.IsDue(chat.ContextTokens, Settings.CompactChatAt))
             _ = CompactAsync(chat);

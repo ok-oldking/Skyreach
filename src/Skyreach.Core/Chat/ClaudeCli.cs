@@ -382,7 +382,7 @@ internal static class ClaudeCli
                 finished = accept(json.RootElement);
                 more?.Accept(json.RootElement);
                 // Claude Code ends once its input does. What was written before that still gets its answer.
-                if (finished) more?.Close();
+                if (finished) more?.Finish();
             }
             more?.Close();
             await writing;
@@ -431,6 +431,8 @@ internal sealed class ClaudeInput
     {
         public readonly string Id = id;
         public readonly ChatRequest Request = request;
+        /// <summary>A request to Claude Code itself instead of a message.</summary>
+        public string? Control { get; init; }
         /// <summary>The process may have it, even if nothing confirms that.</summary>
         public volatile bool Written;
         private readonly Lock _gate = new();
@@ -473,6 +475,26 @@ internal sealed class ClaudeInput
         _messages.Writer.TryComplete();
     }
 
+    private volatile bool _lingers;
+    /// <summary>The process had work in the background, so it takes messages after its answer too. Whoever set this closes the input.</summary>
+    public bool Lingers { get => _lingers; set => _lingers = value; }
+
+    /// <summary>The answer is complete.</summary>
+    public void Finish()
+    {
+        if (!_lingers) Close();
+    }
+
+    /// <summary>Ask Claude Code itself for something, in order with the messages. No answer is awaited. False when the input is closed.</summary>
+    public bool TryControl(object request)
+    {
+        var id = Guid.NewGuid().ToString();
+        return _messages.Writer.TryWrite(new Message(id, new ChatRequest("", "", []), _ => { })
+        {
+            Control = JsonSerializer.Serialize(new { type = "control_request", request_id = id, request })
+        });
+    }
+
     /// <summary>Claude Code tells when it has queued a message, and repeats it when the turn takes it.</summary>
     public void Accept(JsonElement row)
     {
@@ -497,7 +519,7 @@ internal sealed class ClaudeInput
             await foreach (var message in ReadAllAsync(token))
             {
                 message.Written = true;
-                await input.WriteLineAsync(ClaudeCli.Input(message.Request, message.Id).AsMemory(), token);
+                await input.WriteLineAsync((message.Control ?? ClaudeCli.Input(message.Request, message.Id)).AsMemory(), token);
                 await input.FlushAsync(token);
             }
             input.Close();

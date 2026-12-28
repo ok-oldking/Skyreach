@@ -330,7 +330,7 @@ public sealed partial class OverlayViewModel
 
         public string? StopReply()
         {
-            if (!_vm.IsReplyPending) return "conflict";
+            if (!_vm.IsReplyPending && !_vm.WorksInBackground) return "conflict";
             _vm.Stop();
             return null;
         }

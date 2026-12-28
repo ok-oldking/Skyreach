@@ -234,6 +234,9 @@ public static class ChineseCatalog
         // Free mic
         ["Added to the current task…"] = "已加入当前任务…",
         ["Another app has this chat open, so Skyreach continues in a copy."] = "另一个应用打开了这个对话，Skyreach 将在副本中继续。",
+        ["Still working in the background. You can go on talking."] = "后台任务仍在运行，你可以继续对话。",
+        ["Stop the work in the background"] = "停止后台任务",
+        ["The work in the background was stopped."] = "后台任务已停止。",
         ["{0} gets your message after this reply."] = "{0} 会在这次回复后收到你的消息。",
         ["The app that has this chat open paused it. Resume the chat there to send your message."] = "打开此对话的应用已将其暂停。请在那里恢复对话以发送消息。",
         ["The app that runs this task shows no progress for a while. It may be running a long command or waiting for you."] = "运行此任务的应用有一段时间没有进展，可能在运行耗时较长的命令，也可能在等你处理。",

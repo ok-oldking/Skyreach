@@ -15,6 +15,26 @@ public interface ISteeringChat
     event Action? AnswerRestarted;
 }
 
+/// <summary>
+/// What the agent started in the background, such as a command, goes on after its answer. The chat takes the next message meanwhile. Stopping the
+/// reply, opening another chat and closing the backend also end the work in the background.
+/// </summary>
+public interface IBackgroundWorkChat
+{
+    bool WorksInBackground { get; }
+    /// <summary><see cref="WorksInBackground"/> changed.</summary>
+    event Action? BackgroundChanged;
+    /// <summary>The work in the background was ended before it was done.</summary>
+    event Action? BackgroundStopped;
+    /// <summary>
+    /// What the agent says by itself about work in the background, and the text to read aloud or "". It answers no message. When a message
+    /// waits for its reply, this came before it.
+    /// </summary>
+    event Action<ChatMessage, string>? LateAnswer;
+    /// <summary>End only the reply, which then finishes as stopped. False when that is not possible now: nothing changed.</summary>
+    bool TryInterruptReply();
+}
+
 /// <summary>Can make a long chat shorter: the agent sums it up and goes on with the summary. What the user sees stays as it is. See <see cref="ChatLength"/>.</summary>
 public interface ICompactingChat
 {
