@@ -64,15 +64,20 @@ public sealed class CodexAccountsTests : IDisposable
         Assert.Equal("zhongzhuan", relay.Provider);
         Assert.Equal("ZHONGZHUAN_API_KEY", relay.KeyVariable);
 
-        // Default account leaves environment untouched.
+        // ProcessStartInfo inherits the test runner's environment. Exercise both cases explicitly.
         var defaultStart = new ProcessStartInfo("codex");
+        defaultStart.Environment.Remove("ZHONGZHUAN_API_KEY");
         defaultStart.Environment["OPENAI_API_KEY"] = "ambient";
         CodexAccounts.Configure(defaultStart, def);
         Assert.Equal("ambient", defaultStart.Environment["OPENAI_API_KEY"]);
         Assert.False(defaultStart.Environment.ContainsKey("ZHONGZHUAN_API_KEY"));
+        defaultStart.Environment["ZHONGZHUAN_API_KEY"] = "ambient-relay";
+        CodexAccounts.Configure(defaultStart, def);
+        Assert.Equal("ambient-relay", defaultStart.Environment["ZHONGZHUAN_API_KEY"]);
 
         // Secondary account sets CODEX_HOME, strips OpenAI keys, and decrypts DPAPI key into process env only.
         var relayStart = new ProcessStartInfo("codex");
+        relayStart.Environment["ZHONGZHUAN_API_KEY"] = "ambient-relay";
         relayStart.Environment["OPENAI_API_KEY"] = "ambient";
         relayStart.Environment["OPENAI_BASE_URL"] = "https://ambient.invalid";
         relayStart.Environment["CODEX_API_KEY"] = "ambient-codex";
@@ -83,6 +88,8 @@ public sealed class CodexAccountsTests : IDisposable
         Assert.False(relayStart.Environment.ContainsKey("CODEX_API_KEY"));
         if (OperatingSystem.IsWindows())
             Assert.Equal("synthetic-test-key-42", relayStart.Environment["ZHONGZHUAN_API_KEY"]);
+        else
+            Assert.Equal("ambient-relay", relayStart.Environment["ZHONGZHUAN_API_KEY"]);
     }
 
     [Fact]
