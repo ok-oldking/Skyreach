@@ -17,6 +17,7 @@ internal static partial class TaskOutcome
         SKYREACH: done | <one short sentence with the outcome, to be spoken, in the language of "{label.ReplaceLineEndings(" ")}">
         Write done when the work is finished and checked, also when it only takes effect after a restart or reload, when only an optional check in real use is left, or when the user should know something about it. Add that to the line as a second short sentence, and to the answer above it, where the user can find it later.
         Write waiting instead of done if your own work succeeded and only something outside this chat still runs, such as a build server, and the user has nothing to decide or do about it now. Say what still runs and what to check afterwards.
+        Only when success of one public GitHub Actions run would settle the entire wait, give its exact URL on a separate line immediately before any SKYREACH-RESOLVED line and the waiting footer: SKYREACH-WAIT https://github.com/OWNER/REPO/actions/runs/ID. Skyreach checks that public run automatically. Omit for private runs, uncertain targets or any remaining work.
         Write attention instead of either if anything failed, if a part of the work is not finished or was not checked, if an action was refused, if the user has to decide something or do something that the work cannot be finished without, or if you found a separate problem that is still there, also an older one. Name only what is open. It stays on the user's list until it is resolved.
         """;
 

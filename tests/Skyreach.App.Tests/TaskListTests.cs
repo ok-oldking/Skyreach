@@ -25,6 +25,22 @@ public partial class CompanionOverlayTests
         new(id, app, app == "codex" ? "Codex" : "Antigravity", Guid.NewGuid().ToString(), "chat", "web", summary, stage, note, problem, "准备发布", Now.AddMinutes(-75),
             ended ? Now.AddMinutes(-5) : null, followed, canStop, canRetry, changes) { Ran = ended ? TimeSpan.FromMinutes(70) : null };
 
+    [Fact]
+    public Task OnlyTheReleaseDecisionStillCountsAfterTheBuildAndTakeover() => Run((_, vm, _) =>
+    {
+        var build = Task_("7432275c", AgentTaskStage.Unresolved, ended: true) with { Waiting = true, Attention = "GitHub build" };
+        var prs = Task_("ceeee8b2", AgentTaskStage.Unresolved, ended: true) with { Attention = "Merge two PRs" };
+        var decision = Task_("7ad30ae4", AgentTaskStage.Unresolved, ended: true) with { Attention = "Decide whether to release" };
+        vm.ShowTaskList([decision, prs, build], Now);
+        Assert.True(vm.TasksWaitOutside);
+        Assert.Equal(2, vm.TasksWithNeeds.Count);
+        vm.ShowTaskList([decision with { Continues = [prs.Id] }, Task_(build.Id, AgentTaskStage.Completed, ended: true)], Now);
+        Assert.False(vm.TasksWaitOutside);
+        Assert.True(Assert.Single(vm.EndedTasks).IsDone);
+        Assert.Equal(decision.Id, Assert.Single(vm.TasksWithNeeds));
+        Assert.True(Assert.Single(vm.ActiveTasks).NeedsUser);
+        return Task.CompletedTask;
+    });
     private static async Task InChinese(Func<Task> test)
     {
         Localizer.Instance.SetLanguage("zh");
