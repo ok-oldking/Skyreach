@@ -37,6 +37,9 @@ internal sealed partial class PhonePeer : IPhonePeer
     private ushort _sequence = (ushort)Random.Shared.Next(0x8000);
     private readonly OpusReceiver _decoder = new(16_000);
     private long _lastIndex = -1;
+    private long _receivedAudio, _decodedSamples, _sentAudio, _notSent;
+    internal (long Received, long Decoded, long Sent, long Dropped) AudioCounts =>
+        (Interlocked.Read(ref _receivedAudio), Interlocked.Read(ref _decodedSamples), Interlocked.Read(ref _sentAudio), Interlocked.Read(ref _notSent));
     private IRtcDataChannel? _channel;
     private bool _opened, _closed;
     private readonly CancellationTokenSource _ended = new();
@@ -183,7 +186,12 @@ internal sealed partial class PhonePeer : IPhonePeer
     private void Hear(byte[] data)
     {
         if (_closed || Unpack(data, _payloadType, ref _lastIndex) is not { } packet) return;
-        foreach (var samples in _decoder.Add(packet)) Audio?.Invoke(samples);
+        if (Interlocked.Increment(ref _receivedAudio) == 1) Log.Info("Phone audio: first incoming Opus RTP packet");
+        foreach (var samples in _decoder.Add(packet))
+        {
+            Interlocked.Add(ref _decodedSamples, samples.Length);
+            Audio?.Invoke(samples);
+        }
     }
 
     /// <summary>Reads an RTP packet (RFC 3550). Null for RTCP, for another payload and for damaged ones.</summary>
@@ -214,7 +222,11 @@ internal sealed partial class PhonePeer : IPhonePeer
 
     public void SendAudio(ReadOnlySpan<byte> opus, uint timestamp, bool first)
     {
-        if (_closed || !_opened || _track is not { IsOpen: true } track) return;
+        if (_closed || !_opened || _track is not { IsOpen: true } track)
+        {
+            if (Interlocked.Increment(ref _notSent) == 1) Log.Warning("Phone audio: output track not open");
+            return;
+        }
         Span<byte> packet = stackalloc byte[12 + opus.Length];
         packet[0] = 0x80;
         packet[1] = (byte)(_payloadType | (first ? 128 : 0));
@@ -222,8 +234,15 @@ internal sealed partial class PhonePeer : IPhonePeer
         BinaryPrimitives.WriteUInt32BigEndian(packet[4..], timestamp);
         BinaryPrimitives.WriteUInt32BigEndian(packet[8..], _source);
         opus.CopyTo(packet[12..]);
-        try { track.Write(packet); }
-        catch (Exception error) when (error is not OutOfMemoryException) { Log.Debug($"Phone access: sound could not be sent ({error.GetType().Name})"); }
+        try
+        {
+            track.Write(packet);
+            if (Interlocked.Increment(ref _sentAudio) == 1) Log.Info("Phone audio: first outgoing Opus RTP packet written");
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            if (Interlocked.Increment(ref _notSent) == 1) Log.Warning($"Phone audio: write failed ({error.GetType().Name})");
+        }
     }
 
     private void End(string reason)
@@ -243,6 +262,8 @@ internal sealed partial class PhonePeer : IPhonePeer
             if (_closed) return;
             _closed = true;
         }
+        var counts = AudioCounts;
+        Log.Info($"Phone audio: end incoming={counts.Received} decodedSamples={counts.Decoded} written={counts.Sent} dropped={counts.Dropped}");
         _ended.Cancel();
         _events.Writer.TryComplete();
         // The last message, such as why the PC hangs up, still has to leave.

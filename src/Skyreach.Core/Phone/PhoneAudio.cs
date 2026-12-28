@@ -82,6 +82,7 @@ internal sealed class PhoneMicrophone : IMicrophone
             lock (owner._gate)
             {
                 if (owner._recording == this) owner._recording = null;
+                Log.Info($"Phone audio: recording samples={_count} nonzero={Peak > 0}");
                 var all = new float[_count];
                 var at = 0;
                 foreach (var part in _parts) { part.CopyTo(all, at); at += part.Length; }
@@ -137,16 +138,19 @@ internal sealed class PhoneAudioOutput : IAudioOutput, IDisposable
             (encoder.Bitrate, encoder.UseInbandFEC, encoder.PacketLossPercent) = (40_000, true, 5);
             var (frame, packet) = (new float[Frame], new byte[1275]);
             var clock = Stopwatch.StartNew();
+            long nextSample = 0;
             while (true)
             {
                 if (!Take(frame)) { await _work.WaitAsync(TimeSpan.FromMilliseconds(500), _stop.Token); continue; }
                 // Between two sentences time goes on, also for the phone.
                 var (start, sent) = (clock.Elapsed, 0);
-                var timestamp = (uint)(long)(start.TotalSeconds * Rate);
+                // The previous burst may still be playing out (Lead). Never send overlapping RTP timestamps.
+                nextSample = Math.Max(nextSample, (long)(start.TotalSeconds * Rate));
                 do
                 {
                     var length = encoder.Encode(frame, Frame, packet, packet.Length);
-                    _peer?.SendAudio(packet.AsSpan(0, length), timestamp + (uint)(sent * Frame), first: sent == 0);
+                    _peer?.SendAudio(packet.AsSpan(0, length), unchecked((uint)nextSample), first: sent == 0);
+                    nextSample += Frame;
                     sent++;
                     var wait = start + TimeSpan.FromMilliseconds(20 * sent) - Lead - clock.Elapsed;
                     if (wait > TimeSpan.FromMilliseconds(1)) await Task.Delay(wait, _stop.Token);

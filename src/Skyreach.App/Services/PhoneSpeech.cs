@@ -2,6 +2,7 @@ using System.Text.Json.Nodes;
 using Avalonia.Threading;
 using Skyreach.App.ViewModels;
 using Skyreach.Core.Phone;
+using Skyreach.Core.Diagnostics;
 using Skyreach.Core.Voice;
 
 namespace Skyreach.App.Services;
@@ -155,9 +156,18 @@ internal sealed class PhoneSpeech : IPhoneSpeech
         // As with speech at this PC, a single character is most likely noise.
         if (!result.Success || result.OggOpus == null && text.Count(char.IsLetterOrDigit) < 2)
         {
-            End(result.Message.StartsWith("Speech recognition failed", StringComparison.Ordinal) ? "internal" : "no_speech");
+            var reason = result.Message switch
+            {
+                "The microphone captured no audio" => "no_audio",
+                "The microphone was silent" => "silent_audio",
+                _ when !result.Success => "internal",
+                _ => "no_speech"
+            };
+            Log.Info($"Phone audio: recording not sent ({reason})");
+            End(reason);
             return;
         }
+        Log.Info(result.OggOpus != null ? "Phone audio: voice message encoded" : "Phone audio: speech recognized");
         End(_vm.SendFromPhone(new PhoneOrigin(_device, null, "voice"), text, result.OggOpus) ?? "");
     }
 
@@ -184,6 +194,7 @@ internal sealed class PhoneSpeech : IPhoneSpeech
     private void OnNextReply()
     {
         _readsThis = _readAloud && _peer != null && _state is "idle" or "transcribing";
+        if (_peer != null) Log.Info($"Phone audio: reply readAloud={_readAloud} enabled={_readsThis} synthesizer={CanRead}");
         if (!_readsThis) return;
         // The voice may have been changed in the settings.
         _voice.SetSynthesizer(_host.PhoneReader);

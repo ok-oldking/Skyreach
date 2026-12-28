@@ -477,10 +477,12 @@ public class PhoneTests : IDisposable
         var seen = (long)peer.Got[^1]["seq"]!;
         session.Detach(null);
         Assert.True(peer.Closed);
+        Assert.Null(desk.Peer);
         desk.Messages[1] = Message("2", "This works.");
 
         // Only what it missed.
         peer = Connect(session, stream, seen);
+        Assert.Same(peer, desk.Peer);
         Assert.Equal(["welcome", "reply.ended"], peer.Types);
         Assert.Equal((true, seen + 1), ((bool)peer.Got[0]["data"]!["resumed"]!, (long)peer.Got[1]["seq"]!));
         // Another conversation is told as a whole, and so is one from before a restart of this PC.
@@ -575,6 +577,20 @@ public class PhoneTests : IDisposable
     }
 
     [Fact]
+    public void ANewPhoneRecordingCanDistinguishMissingSilentAndAudibleSamples()
+    {
+        var microphone = new PhoneMicrophone();
+        using var empty = microphone.Start("");
+        Assert.Empty(empty.Stop());
+        using var quiet = microphone.Start("");
+        microphone.Feed(new float[320]);
+        Assert.Null(Skyreach.Core.Voice.VoiceMessage.Encode(quiet.Stop()));
+        using var speech = microphone.Start("");
+        microphone.Feed(Enumerable.Repeat(0.1f, 3200).ToArray());
+        Assert.NotNull(Skyreach.Core.Voice.VoiceMessage.Encode(speech.Stop()));
+    }
+
+    [Fact]
     public async Task TextAndSoundGoBothWaysDirectly()
     {
         using var caller = new Caller();
@@ -609,6 +625,7 @@ public class PhoneTests : IDisposable
                 await Task.Delay(20);
             }
             await heard.Task.WaitAsync(Soon);
+            Assert.True(peer.AudioCounts is { Received: > 0, Decoded: > 0, Sent: > 0, Dropped: 0 });
             Assert.True(Volatile.Read(ref caller.Packets) > 5);
         }
     }
