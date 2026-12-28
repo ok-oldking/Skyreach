@@ -586,6 +586,59 @@ public partial class CompanionOverlayTests
         }, provider: Fake(chat));
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData("Started")]
+    public Task TaskDetailsKeepTheTopCardUnderThePointer(string output) => OnStage(async s =>
+    {
+        var (window, vm) = (s.Window, s.Vm);
+        vm.ReadTask = _ => new("Request", output, false, false);
+        vm.ShowTaskList([Task_("a", AgentTaskStage.Working)], Now);
+        vm.Prompt = "Question";
+        vm.ReplyText = string.Join("\n\n", Enumerable.Repeat("A paragraph of the conversation.", 8));
+        window.ShowFull();
+        await Drawn();
+        var main = s.Rect;
+        var card = window.GetVisualDescendants().OfType<Button>().First(b => b.Classes.Contains("task") && b.IsEffectivelyVisible);
+        var pointer = card.PointToScreen(new Point(20, 10));
+        await s.Point((pointer.X, pointer.Y));
+        var at = window.PointToClient(pointer);
+        window.MouseDown(at, MouseButton.Left);
+        window.MouseUp(at, MouseButton.Left);
+        await Drawn();
+        await s.Look();
+        Assert.True(vm.IsExpanded && vm.HasOpenTask);
+        Assert.Equal(main, s.Rect);
+        Assert.True(s.Rect.Contains(pointer));
+
+        output = string.Join("\n\n", Enumerable.Repeat("More progress", 60));
+        vm.RefreshOpenTask();
+        await Drawn();
+        var scroller = window.FindControl<ScrollViewer>("TaskScroller")!;
+        Assert.Equal(main, s.Rect);
+        Assert.True(scroller.Viewport.Height > 0 && scroller.Extent.Height > scroller.Viewport.Height);
+        scroller.ScrollToEnd();
+        await Drawn();
+        Assert.InRange(scroller.Extent.Height - scroller.Viewport.Height - scroller.Offset.Y, -1, 1);
+
+        var back = window.FindControl<Button>("CloseTaskButton")!;
+        at = back.TranslatePoint(new Point(12, 12), window)!.Value;
+        window.MouseDown(at, MouseButton.Left);
+        window.MouseUp(at, MouseButton.Left);
+        await Drawn();
+        Assert.False(vm.HasOpenTask);
+        Assert.True(vm.IsExpanded && card.IsEffectivelyVisible);
+        Assert.Equal(main, s.Rect);
+        await s.Point((main.Center.X, main.Bottom - 45));
+        vm.ReplyText = "Short";
+        await Drawn();
+        Assert.True(vm.IsExpanded && s.Rect.Height < main.Height);
+        vm.ShowTaskCommand.Execute(vm.Tasks.Single());
+        await Drawn();
+        await s.Leave();
+        Assert.True(!vm.IsExpanded && vm.HasOpenTask);
+    });
+
     [Fact]
     public Task TaskDetailsAreStillOpenWhenTheFullViewComesBack() => Run(async (host, vm, _) =>
     {
@@ -1002,12 +1055,13 @@ public partial class CompanionOverlayTests
             bool AtEnd() => scroller.Offset.Y > 0 && scroller.Offset.Y >= scroller.Extent.Height - scroller.Viewport.Height - 1;
 
             // A real click on the entry.
+            var mainSize = window.Bounds.Size;
             var entry = window.GetVisualDescendants().OfType<Button>().First(b => b.Classes.Contains("task") && b.IsEffectivelyVisible);
             var at = entry.TranslatePoint(new Point(20, 10), window)!.Value;
             window.MouseDown(at, MouseButton.Left);
             window.MouseUp(at, MouseButton.Left);
             await Settle();
-            Assert.True(double.IsNaN(vm.ReplyHeight));
+            Assert.Equal(mainSize, window.Bounds.Size);
             Assert.Equal(("a", true), (vm.OpenTask?.Id, details.IsEffectivelyVisible));
             // They take the room of the whole list.
             Assert.False(vm.ShowTasks || vm.ShowEndedTasks || window.FindControl<ScrollViewer>("ActiveTaskList")!.IsEffectivelyVisible);

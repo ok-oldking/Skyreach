@@ -14,8 +14,8 @@ public sealed partial class OverlayViewModel
 {
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasOpenTask), nameof(ConversationMinHeight), nameof(ShowTasks), nameof(ShowEndedTasks))] private TaskItem? _openTask;
     public bool HasOpenTask => OpenTask != null;
-    /// <summary>The overlay does not become small for a task that has written little, and then grow with it.</summary>
-    public double ConversationMinHeight => HasOpenTask ? 200 : 0;
+    /// <summary>A task opened before the first layout has no measured height to inherit.</summary>
+    public double ConversationMinHeight => HasOpenTask && double.IsNaN(ReplyHeight) ? 200 : 0;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasTaskRequest), nameof(ShowTaskRequest))] private string _taskRequest = "";
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowTaskRequest), nameof(TaskRequestTip))] private bool _taskRequestOpen;
     /// <summary>After a restart Skyreach may not have read it again yet.</summary>
@@ -23,7 +23,7 @@ public sealed partial class OverlayViewModel
     public bool ShowTaskRequest => HasTaskRequest && TaskRequestOpen;
     public string TaskRequestTip => TaskRequestOpen ? T("Hide what was asked") : T("Show what was asked");
     /// <summary>The result below keeps more than half of the room.</summary>
-    public double TaskRequestMaxHeight => Math.Clamp(ReplyMaxHeight * 0.4, 60, 240);
+    public double TaskRequestMaxHeight => Math.Clamp((double.IsNaN(ReplyHeight) ? ReplyMaxHeight : ReplyHeight) * 0.4, 60, 240);
     /// <summary>What the text below it is, or why there is none.</summary>
     [ObservableProperty] private string _taskTextLabel = "";
     [ObservableProperty] private string _taskMarkdown = "";

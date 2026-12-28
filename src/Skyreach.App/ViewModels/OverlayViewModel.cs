@@ -247,8 +247,8 @@ public sealed partial class OverlayViewModel : ObservableObject
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsSmallView), nameof(ShowComposer), nameof(FitsText), nameof(ShowStatus), nameof(ShowFreeMicRow))] private bool _isExpanded;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsSmallView), nameof(FitsText), nameof(ShowStatus), nameof(ShowFreeMicRow))] private bool _isContentVisible = true;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(TaskRequestMaxHeight))] private double _replyMaxHeight = 520;
-    /// <summary>The full view's conversation height chosen with the top edge; NaN fits the content.</summary>
-    [ObservableProperty] private double _replyHeight = double.NaN;
+    /// <summary>The chosen conversation height or the space inherited by a task. NaN fits the content.</summary>
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ConversationMinHeight), nameof(TaskRequestMaxHeight))] private double _replyHeight = double.NaN;
 
     public bool IsSmallView => IsContentVisible && !IsExpanded;
     public bool ShowComposer => IsExpanded || IsDictating;

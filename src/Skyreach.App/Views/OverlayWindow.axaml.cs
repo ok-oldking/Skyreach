@@ -134,7 +134,15 @@ public partial class OverlayWindow : Window
         {
             if (e.PropertyName is nameof(OverlayViewModel.ModelState) or nameof(OverlayViewModel.ModelLoadError)) BuildModelMenu();
             else if (e.PropertyName == nameof(OverlayViewModel.ComposerHint)) UpdateKeycaps();
-            else if (e.PropertyName is nameof(OverlayViewModel.EndedOpen) or nameof(OverlayViewModel.HasTasks) or nameof(OverlayViewModel.ShowTasks) or nameof(OverlayViewModel.ShowEndedTasks) or nameof(OverlayViewModel.HasOpenTask) && vm.IsExpanded) FitConversation();
+            else if (e.PropertyName == nameof(OverlayViewModel.HasOpenTask))
+            {
+                // Before the list disappears, give its whole row and the conversation to the
+                // details. Shrinking either would move the window away from the clicked card.
+                _taskHeight = vm.HasOpenTask && vm.IsExpanded
+                    ? Conversation.Bounds.Height + TaskList.DesiredSize.Height : 0;
+                if (vm.IsExpanded) FitConversation();
+            }
+            else if (e.PropertyName is nameof(OverlayViewModel.EndedOpen) or nameof(OverlayViewModel.HasTasks) or nameof(OverlayViewModel.ShowTasks) or nameof(OverlayViewModel.ShowEndedTasks) && vm.IsExpanded) FitConversation();
             else if (e.PropertyName == nameof(OverlayViewModel.IsReplyPending) && vm.IsReplyPending) Transcript.ClearSelection();
             else if (e.PropertyName is nameof(OverlayViewModel.FitsText) or nameof(OverlayViewModel.IsExpanded)) ShapeSmallView();
             else if (e.PropertyName == nameof(OverlayViewModel.ReplyText)) ScrollReplyToEnd();
@@ -568,6 +576,8 @@ public partial class OverlayWindow : Window
         Width = _openedWidth = Math.Clamp(Math.Min(_contentWidth > 0 ? _contentWidth : 700, WidestView(MinWidth)), MinWidth, MaxWidth);
     }
 
+    private double _taskHeight;
+
     private void FitConversation()
     {
         // A queued task refresh can still notify the view after its screen is gone.
@@ -577,9 +587,9 @@ public partial class OverlayWindow : Window
         _vm.ActiveTasksMaxHeight = Math.Max(LeastTasksHeight, FullViewRoom() + _vm.ActiveTasksRoom - LeastReplyHeight);
         // The finished ones get what the conversation can spare.
         _vm.EndedTasksMaxHeight = Math.Clamp(LeastEndedHeight + FullViewRoom() - MinReplyHeight, LeastEndedHeight, OverlayViewModel.EndedTasksLimit);
-        _vm.ReplyMaxHeight = FullReplyMaxHeight();
-        // A height chosen with the top edge, else fit the conversation. A task gets the room that its text needs.
-        var chosen = _vm.HasOpenTask ? 0 : _host?.Settings.ExpandedReplyHeight ?? 0;
+        _vm.ReplyMaxHeight = Math.Max(_taskHeight, FullReplyMaxHeight());
+        // Only the main view uses the saved height or fits the conversation.
+        var chosen = _vm.HasOpenTask ? _taskHeight : _host?.Settings.ExpandedReplyHeight ?? 0;
         _vm.ReplyHeight = chosen > 0 ? Math.Min(chosen, _vm.ReplyMaxHeight) : double.NaN;
     }
 
