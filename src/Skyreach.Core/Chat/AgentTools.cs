@@ -345,7 +345,10 @@ public sealed record AgentReport(string Id, string Text)
     public string? Say { get; private init; }
     /// <summary>Local display only. Never read a command aloud or include its reply code in model context.</summary>
     public string? CommandReview { get; private init; }
-    internal AgentReport ForCommand(string text) => this with { CommandReview = text, News = "" };
+    internal System.Threading.Tasks.Task? ReviewFinished { get; private init; }
+    internal bool DenialStopsTurn { get; private init; }
+    internal AgentReport ForCommand(string text, System.Threading.Tasks.Task? finished = null, bool cancelsTurn = false) =>
+        this with { CommandReview = text, News = "", ReviewFinished = finished, DenialStopsTurn = cancelsTurn };
     /// <summary>What the agent has to know about it later.</summary>
     public string News { get; private init; } = "";
 
@@ -404,6 +407,9 @@ public sealed record AgentReport(string Id, string Text)
 /// <param name="Cut">The result is longer than what the agent got.</param>
 public sealed record TaskReport(string Id, string State, string Title, string App, string Project, string Request, string Result, string Problem, bool Cut)
 {
+    // Only attached by local delivery. Never restored from chat text or a persisted history.
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal AgentReport? CommandPrompt { get; init; }
     public string Folder { get; init; } = "";
     public string Model { get; init; } = "";
     public string Effort { get; init; } = "";

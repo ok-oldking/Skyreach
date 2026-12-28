@@ -134,7 +134,10 @@ public sealed class TaskReportCard : Border
     /// <summary>The tasks that need the user now. The card stays in the conversation, and must not go on asking once its task does not. Null when nobody knows.</summary>
     public IReadOnlyList<string>? Needs { get => GetValue(NeedsProperty); set => SetValue(NeedsProperty, value); }
     private bool _isSettled;
-    private bool IsSettled => Task is { IsPrompt: true } task && Needs is { } needs && !needs.Contains(task.Id);
+    public static readonly StyledProperty<Action<AgentReport, bool>?> DecideProperty = AvaloniaProperty.Register<TaskReportCard, Action<AgentReport, bool>?>(nameof(Decide));
+    public Action<AgentReport, bool>? Decide { get => GetValue(DecideProperty); set => SetValue(DecideProperty, value); }
+    private bool IsSettled => Task?.CommandPrompt?.ReviewFinished?.IsCompleted ??
+        (Task is { IsPrompt: true } task && Needs is { } needs && !needs.Contains(task.Id));
     /// <summary>The whole report in one line, for one whose task is not known.</summary>
     public string? Heading { get => GetValue(HeadingProperty); set => SetValue(HeadingProperty, value); }
     public TaskReport? Task { get => GetValue(TaskProperty); set => SetValue(TaskProperty, value); }
@@ -153,9 +156,33 @@ public sealed class TaskReportCard : Border
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
+        if (change.Property == TaskProperty && Task?.CommandPrompt is { ReviewFinished.IsCompleted: false } prompt)
+            _ = RefreshWhenDecidedAsync(prompt);
         if (change.Property == HeadingProperty || change.Property == TaskProperty || change.Property == CommandProperty
-            || change.Property == AgentsProperty || change.Property == UsageCommandProperty || change.Property == FactsProperty
+            || change.Property == AgentsProperty || change.Property == UsageCommandProperty || change.Property == FactsProperty || change.Property == DecideProperty
             || change.Property == NeedsProperty && IsSettled != _isSettled) Build();
+    }
+
+    private async System.Threading.Tasks.Task RefreshWhenDecidedAsync(AgentReport prompt)
+    {
+        await prompt.ReviewFinished!;
+        if (ReferenceEquals(Task?.CommandPrompt, prompt)) Build();
+    }
+
+    private Control WithDecisions(Control header)
+    {
+        if (Task?.CommandPrompt is not { ReviewFinished.IsCompleted: false } prompt || Decide is not { } decide) return header;
+        var actions = new WrapPanel { Margin = new Thickness(10, 0, 4, 4) };
+        void Add(string label, bool allow)
+        {
+            var button = new Button { Classes = { "chip" }, Content = label, Margin = new Thickness(0, 0, 6, 6) };
+            // Capture the report, never the card's current data context or the latest request for this task.
+            button.Click += (_, _) => decide(prompt, allow);
+            actions.Children.Add(button);
+        }
+        Add(T("Approve once"), true);
+        Add(prompt.DenialStopsTurn ? T("Deny and stop turn") : T("Deny"), false);
+        return new StackPanel { Children = { header, actions } };
     }
 
     private void Build()
@@ -204,7 +231,7 @@ public sealed class TaskReportCard : Border
         }
         if (!canOpen)
         {
-            Child = WithRing(row, agent, 10);
+            Child = WithDecisions(WithRing(row, agent, 10));
             return;
         }
         var chevron = new PathIcon
@@ -217,7 +244,7 @@ public sealed class TaskReportCard : Border
         var open = new Button { Classes = { "report" }, CommandParameter = task, Command = Command, Content = row };
         ToolTip.SetTip(open, T((task!.IsDone || task.IsUnresolved) && task.Result.Length > 0 ? "View result" : "Show details"));
         Avalonia.Automation.AutomationProperties.SetName(open, $"{title}, {caption}");
-        Child = WithRing(open, agent, 30);
+        Child = WithDecisions(WithRing(open, agent, 30));
     }
 
     /// <summary>The ring is left of the arrow. It lies over the button that opens the result and not in it, so it does not look like a part to click.</summary>

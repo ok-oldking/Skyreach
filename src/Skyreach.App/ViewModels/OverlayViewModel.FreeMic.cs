@@ -45,6 +45,7 @@ public sealed partial class OverlayViewModel
     private sealed record FreeTurn(int Id, string Session)
     {
         public Utterance? Said { get; set; }
+        public ApprovalSpeech Approval { get; init; }
         public string? Heard { get; init; }
         /// <summary>The automatic screenshots of this speech.</summary>
         public int? Snapshots { get; init; }
@@ -292,6 +293,7 @@ public sealed partial class OverlayViewModel
         var heard = HeardNow();
         _freeTurns.Add(new FreeTurn(id, session.Id)
         {
+            Approval = BeginApprovalSpeech(),
             Heard = heard,
             // The pictures show what the user sees while asking, not after the pause that ends the question.
             Snapshots = BeginSnapshots()
@@ -322,7 +324,7 @@ public sealed partial class OverlayViewModel
 
     internal void OnUtteranceAccepted(Utterance said)
     {
-        if (_freeTurns.FirstOrDefault(t => t.Id == said.Id) is not { } turn) return;
+        if (_freeTurns.FirstOrDefault(t => t.Id == said.Id) is not { Said: null } turn) return;
         if (said.CutOff)
         {
             // Half a question is not sent, but it is not thrown away either.
@@ -335,6 +337,13 @@ public sealed partial class OverlayViewModel
             _freeTurns.Remove(turn);
             _ = KeepRecordingAsync(said.OggOpus);
             ShowError("Skyreach could not check whether this was its own voice. Check the recording, then send it.", 8_000);
+            _ = SendFreeTurnsAsync();
+            return;
+        }
+        if (!said.Unchecked && TrySpokenDecision(turn.Approval, said.OggOpus == null ? said.Text : said.Transcript))
+        {
+            _freeTurns.Remove(turn);
+            if (turn.Snapshots is { } snapshots) Snapshots.Discard(snapshots);
             _ = SendFreeTurnsAsync();
             return;
         }

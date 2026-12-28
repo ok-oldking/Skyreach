@@ -17,16 +17,17 @@ public sealed partial class AgentTasks
     {
         var key = task.Id + "-" + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(6));
         var data = request.Data;
-        var say = T("Codex needs your approval for one command. Check the command in the chat and type your decision within five minutes.");
+        var say = T("Codex needs your approval for one command. Check the command in the chat and decide within five minutes.");
         // Quote the action as data. A command or reason may itself contain Markdown, links, or instructions.
         var action = JsonSerializer.Serialize(new
         {
             command = data.Str("command"), cwd = data.Str("cwd"), environment = data.Str("environmentId"), reason = data.Str("reason")
         }, new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping })
             .Replace("`", "\\u0060");
-        var text = $"{say}\n\n{task.App} · {task.Id}\n\n```json\n{action}\n```\n\n" +
-            T("Allow once with `/approve {0}` or refuse with `/deny {0}`.", key);
+        var text = $"{say}\n\n{task.App} · {task.Id}\n\n```json\n{action}\n```";
         if (request.CancelsTurn) text += "\n\n" + T("For this request, refusing or timing out stops the entire turn.");
+        text += "\n\n" + T("Use the buttons or, for a single request, say “Approve once” or “Deny approval”.") +
+            "\n\n" + T("Allow once with `/approve {0}` or refuse with `/deny {0}`.", key);
         CommandPrompt prompt;
         lock (_gate)
         {
@@ -36,7 +37,7 @@ public sealed partial class AgentTasks
                 request.Decide(false);
                 return;
             }
-            var report = NewPrompt(task, say).ForCommand(text);
+            var report = NewPrompt(task, say).ForCommand(text, request.Answer, request.CancelsTurn);
             prompt = new(key, request, report);
             task.Commands.Add(prompt);
         }
@@ -49,26 +50,68 @@ public sealed partial class AgentTasks
         Changed?.Invoke();
     }
 
-    /// <summary>Only the user's typed message, before any agent sees it. Acknowledging a report does not decide it.</summary>
+    // Called under _gate. Include requests not yet displayed when checking for ambiguity.
+    private IEnumerable<(AgentTask Task, CommandPrompt Prompt)> PendingCommands()
+    {
+        if (_closing || _denied) yield break;
+        foreach (var task in _tasks)
+        {
+            if (task.Ended != null || task.Stop.IsCancellationRequested || task.Followed) continue;
+            foreach (var prompt in task.Commands)
+                if (!prompt.Request.Answer.IsCompleted && prompt.Request.Thread == task.Chat)
+                    yield return (task, prompt);
+        }
+    }
+
+    internal readonly record struct CommandFocus(AgentReport? Only, bool Multiple);
+
+    /// <summary>Capture at the start of speech. A later request cannot inherit an earlier utterance.</summary>
+    internal CommandFocus CaptureCommand()
+    {
+        lock (_gate)
+        {
+            var choices = PendingCommands().Take(2).ToArray();
+            return new(choices.Length == 1 && choices[0].Prompt.Shown ? choices[0].Prompt.Report : null, choices.Length > 1);
+        }
+    }
+
+    internal string AnswerSpokenCommand(CommandFocus start, bool allow)
+    {
+        lock (_gate)
+        {
+            var now = CaptureCommand();
+            if (start.Multiple || now.Multiple)
+                return T("Several commands need approval. Choose the buttons on the intended message.");
+            return start.Only != null && ReferenceEquals(start.Only, now.Only) ? AnswerCommand(start.Only, allow) : NoCommand;
+        }
+    }
+
+    // Only the original in-memory report can act. Its text, task id and saved copies cannot.
+    internal string AnswerCommand(AgentReport report, bool allow) =>
+        DecideCommand(p => p.Shown && ReferenceEquals(p.Report, report), allow);
+
+    /// <summary>The user's typed fallback. Acknowledging a report does not decide it.</summary>
     public string? AnswerCommand(string text)
     {
         var allow = text.StartsWith("/approve ", StringComparison.Ordinal);
         if (!allow && !text.StartsWith("/deny ", StringComparison.Ordinal)) return null;
         var key = text[(allow ? 9 : 6)..];
+        return DecideCommand(p => p.Key == key, allow);
+    }
+
+    private static string NoCommand => T("No matching pending command. Check the request in the task list.");
+
+    private string DecideCommand(Func<CommandPrompt, bool> matches, bool allow)
+    {
         lock (_gate)
-        {
-            if (!_closing && !_denied)
-                foreach (var task in _tasks)
-                {
-                    if (task.Ended != null || task.Stop.IsCancellationRequested ||
-                        task.Commands.FirstOrDefault(c => c.Key == key) is not { } prompt ||
-                        prompt.Request.Thread != task.Chat || !prompt.Request.Decide(allow)) continue;
-                    Log.Info($"Task {task.Id} Codex command review: user chose {(allow ? "accept" : prompt.Request.CancelsTurn ? "cancel" : "decline")}.");
-                    if (!allow && prompt.Request.CancelsTurn) return T("You declined the command and requested cancellation of the turn for task {0}.", task.Id);
-                    return allow ? T("Approved one command for task {0}. Codex still enforces its policies.", task.Id)
-                        : T("You declined the command for task {0}.", task.Id);
-                }
-        }
-        return T("No matching pending command. Check the request in the task list.");
+            foreach (var (task, prompt) in PendingCommands())
+            {
+                if (!matches(prompt) || !prompt.Request.Decide(allow)) continue;
+                Log.Info($"Task {task.Id} Codex command review: user chose {(allow ? "accept" : prompt.Request.CancelsTurn ? "cancel" : "decline")}.");
+                if (!allow && prompt.Request.CancelsTurn) return T("You declined the command and requested cancellation of the turn for task {0}.", task.Id);
+                return allow ? T("Approved one command for task {0}. Codex still enforces its policies.", task.Id)
+                    : T("You declined the command for task {0}.", task.Id);
+            }
+        return NoCommand;
     }
 }

@@ -29,6 +29,7 @@ internal sealed class PhoneSpeech : IPhoneSpeech
     private string _state = "idle", _error = "";
     private string? _turn, _readMessage;
     private bool _commit;
+    private OverlayViewModel.ApprovalSpeech _approval;
     private DateTime _since, _lastSound, _progressTold;
     private double _progress;
     private bool _readsThis, _readAloud;
@@ -93,7 +94,7 @@ internal sealed class PhoneSpeech : IPhoneSpeech
         var mic = _free = _host.CreatePhoneListener(_microphone, _output);
         // A new connection or a manual recording must never inherit pending turns.
         void Post(Action action) => Dispatcher.UIThread.Post(() => { if (_free == mic) action(); });
-        var turns = new Dictionary<int, string?>();
+        var turns = new Dictionary<int, (string? Heard, OverlayViewModel.ApprovalSpeech Approval)>();
         int? speaking = null;
         void Finish(int id, string? error = null)
         {
@@ -108,7 +109,7 @@ internal sealed class PhoneSpeech : IPhoneSpeech
         mic.Paused += paused => Post(() => Show(paused ? "paused" : "listening"));
         mic.Possible += id => Post(() =>
         {
-            turns[id] = _voice.Heard?.Describe(DateTime.UtcNow);
+            turns[id] = (_voice.Heard?.Describe(DateTime.UtcNow), _vm.BeginApprovalSpeech(_voice.IsPlaying));
             speaking = id;
             _output.Paused = true;
             Show("hearing");
@@ -120,14 +121,19 @@ internal sealed class PhoneSpeech : IPhoneSpeech
         mic.Rejected += (id, _) => Post(() => Finish(id));
         mic.Accepted += said => Post(() =>
         {
-            if (!turns.TryGetValue(said.Id, out var heard)) return;
+            if (!turns.TryGetValue(said.Id, out var turn)) return;
             if (said.CutOff || said.Unchecked)
             {
                 Finish(said.Id, said.CutOff ? "too_large" : "no_speech");
                 return;
             }
+            if (_vm.TrySpokenDecision(turn.Approval, said.OggOpus == null ? said.Text : said.Transcript, _voice.IsPlaying, _voice.Heard))
+            {
+                Finish(said.Id);
+                return;
+            }
             StopReading();
-            Finish(said.Id, _vm.SendFromPhone(new PhoneOrigin(_device, null, "voice"), said.Text, said.OggOpus, heard));
+            Finish(said.Id, _vm.SendFromPhone(new PhoneOrigin(_device, null, "voice"), said.Text, said.OggOpus, turn.Heard));
         });
         mic.Failed += _ => Post(() => { SetFreeMic(false); Show("idle", "unavailable"); });
         Show("starting");
@@ -158,6 +164,7 @@ internal sealed class PhoneSpeech : IPhoneSpeech
     {
         if (!CanListen) return "unavailable";
         if (FreeMicOn || _state != "idle") return "busy";
+        _approval = _vm.BeginApprovalSpeech(_voice.IsPlaying);
         // The microphone of the phone would hear it.
         StopReading();
         (_turn, _commit, _since, _lastSound) = (turn, false, DateTime.UtcNow, default);
@@ -215,7 +222,7 @@ internal sealed class PhoneSpeech : IPhoneSpeech
         Show("idle", error);
     }
 
-    private void OnFinished(DictationResult result)
+    private async void OnFinished(DictationResult result)
     {
         if (_state != "transcribing" || !_commit) return;
         _commit = false;
@@ -232,6 +239,15 @@ internal sealed class PhoneSpeech : IPhoneSpeech
             };
             Log.Info($"Phone audio: recording not sent ({reason})");
             End(reason);
+            return;
+        }
+        var turn = _turn;
+        var approval = _approval;
+        var final = result.OggOpus == null ? text : await _vm.ApprovalTranscriptAsync(approval, result.OggOpus);
+        if (_turn != turn || _state != "transcribing") return;
+        if (_vm.TrySpokenDecision(approval, final, _voice.IsPlaying, _voice.Heard))
+        {
+            End();
             return;
         }
         Log.Info(result.OggOpus != null ? "Phone audio: voice message encoded" : "Phone audio: speech recognized");

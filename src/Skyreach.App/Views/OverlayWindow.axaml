@@ -913,6 +913,7 @@
                         <Panel Margin="0,0,0,10">
                           <c:SentMessage IsVisible="{Binding IsUser}" Text="{Binding Text}" Attachments="{Binding Attachments}" />
                           <c:TaskReportCard IsVisible="{Binding IsReport}" Heading="{Binding Text}" Task="{Binding Task}"
+                                            Decide="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).DecideCommand}"
                                             Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).ShowReportCommand}"
                                             Agents="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).UsageAgents}"
                                             Facts="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).ReportFacts}"
@@ -936,6 +937,7 @@
                   </ItemsControl>
                   <c:SentMessage IsVisible="{Binding ShowPromptBubble}" Text="{Binding DisplayPrompt}" Attachments="{Binding PromptAttachments}" Margin="0,0,0,2" />
                   <c:TaskReportCard IsVisible="{Binding ShowPromptReport}" Heading="{Binding Prompt}" Task="{Binding PromptTask}" Margin="0,0,6,2"
+                                    Decide="{Binding DecideCommand}"
                                     Command="{Binding ShowReportCommand}" Agents="{Binding UsageAgents}" Facts="{Binding ReportFacts}" Needs="{Binding TasksWithNeeds}" UsageCommand="{Binding LookAtUsageCommand}" />
                   <ItemsControl ItemsSource="{Binding InterimReplies}" IsVisible="{Binding !!InterimReplies.Count}" ItemTemplate="{StaticResource InterimReply}">
                     <ItemsControl.ItemsPanel>

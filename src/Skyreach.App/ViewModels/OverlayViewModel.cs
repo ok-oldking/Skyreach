@@ -530,6 +530,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         _host.Dictation.Finished += result => Post(() => OnDictationFinished(result));
         _host.Voice.Started += _ => Post(() =>
         {
+            _playbackStarts++;
             if (!_host.Voice.IsPlaying) return;
             _lastActivity = DateTime.UtcNow;
             IsReading = true;
@@ -881,6 +882,7 @@ public sealed partial class OverlayViewModel : ObservableObject
             return;
         }
         _directAudio = _host.UsesDirectAudio;
+        _dictationApproval = BeginApprovalSpeech();
         _dictationTabId = tab.Id;
         _startingMicrophone = false;
         Dictation = DictationPhase.Starting;
@@ -943,11 +945,18 @@ public sealed partial class OverlayViewModel : ObservableObject
         ShowError(message);
     }
 
-    private void OnDictationFinished(DictationResult result)
+    private ApprovalSpeech _dictationApproval;
+
+    private async void OnDictationFinished(DictationResult result)
     {
         if (_dictationTabId == null) return;
         var (success, message, text, audio) = result;
+        var approval = _dictationApproval;
+        var final = success && _sendOnFinish && Dictation == DictationPhase.Finishing && audio != null
+            ? await ApprovalTranscriptAsync(approval, audio) : text;
+        if (_dictationTabId == null) return;
         var wasCancelled = Dictation == DictationPhase.Cancelling || _dictationTabId != Session?.Id;
+        var finalInput = Dictation == DictationPhase.Finishing && !wasCancelled && _sendOnFinish;
         var restart = _dictationHeld;
         var heldFor = DateTime.UtcNow - _pressedAt;
         var heard = _dictationHeard;
@@ -965,6 +974,7 @@ public sealed partial class OverlayViewModel : ObservableObject
             StartDictation(_sendOnFinish, heldFor);
             return;
         }
+        if (finalInput && TrySpokenDecision(approval, final)) return;
         if (audio != null)
         {
             if (wasCancelled || !_host.UsesDirectAudio) SetStatus(T("Dictation cancelled"));
