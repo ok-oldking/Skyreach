@@ -875,6 +875,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
                 _presentation = null;
                 _reply = new CodexReply(LocalVoiceUpdated);
                 _canSpeakEarly = true;
+                _hasBegun = _isNote = false;
                 return found.Queued.ValueKind == JsonValueKind.Object
                     ? WaitForTurnAsync(open.Thread, text, spoken, open.ClientId, found.Queued.Str("id"), found.Before, following!.Token)
                     : FollowOpenAsync(open.Thread, found.Turn, following!.Token);
@@ -1694,6 +1695,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
     {
         text = AttachmentNote.Split(text).Text;
         _canSpeakEarly = true;
+        _hasBegun = _isNote = false;
         if (_current != null && _attached?.PresentationEnabled == true)
         {
             var session = _sessionId;
@@ -1855,6 +1857,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
                 if (method is "item/started" or "item/completed")
                 {
                     NoteWork(data.Prop("item"));
+                    NoteOrder(data.Prop("item"));
                     tokens.Item(data.Prop("item"));
                 }
                 switch (method)
@@ -1956,6 +1959,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
                 var item = entry.Prop("item");
                 lastItem = item.Str("id");
                 NoteWork(item);
+                NoteOrder(item);
                 _presentation?.Receive(item);
                 if (item.Str("type") == "agentMessage") replies[lastItem] = item;
             }
@@ -2004,9 +2008,11 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
                     turn = page.FirstOrDefault(t => t.Str("id") == turnId, turn);
                 }
             }
-            if (!useItems && _presentation != null)
+            if (!useItems)
                 foreach (var item in turn.Items("items"))
                 {
+                    NoteOrder(item);
+                    if (_presentation == null) continue;
                     NoteWork(item);
                     _presentation.Receive(item);
                 }
@@ -2057,11 +2063,22 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
         if (CodexThreads.IsWork(item)) _scope.Work(item.Str("id"));
     }
 
-    // Messages are spoken until the answer starts.
+    // Whether Codex has used a tool since the user's latest message, and whether its latest text came after that.
+    private bool _hasBegun, _isNote;
+
+    /// <summary>Takes the items in their order. A poll can bring a text together with the work that follows it.</summary>
+    private void NoteOrder(JsonElement item)
+    {
+        if (item.Str("type") == "userMessage") _hasBegun = false;
+        else if (CodexThreads.IsWork(item)) _hasBegun = true;
+        else if (item.Str("type") == "agentMessage" && item.Str("text").Trim().Length > 0) _isNote = _hasBegun;
+    }
+
+    // Messages are spoken until the answer or the work starts.
     private bool _canSpeakEarly;
     private void SpeakEarly(string markdown)
     {
-        if (!_canSpeakEarly || _scope.KeepsEarlyTextSilent || CodexReply.ForSpeech(markdown) is not { Length: > 0 } speech) return;
+        if (!_canSpeakEarly || _isNote || _scope.KeepsEarlyTextSilent || CodexReply.ForSpeech(markdown) is not { Length: > 0 } speech) return;
         SpeechLineReady?.Invoke(speech, false);
     }
 

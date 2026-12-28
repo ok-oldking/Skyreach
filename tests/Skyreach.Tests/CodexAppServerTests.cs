@@ -1025,6 +1025,98 @@ public partial class CodexAppServerTests
         Assert.False(Read(Said("1"), Answer("Hello")).Only);
     }
 
+    private static object Note(string id, string text) => new { type = "agentMessage", id, phase = "commentary", text };
+    private static object Command(string id) => new { type = "commandExecution", id };
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ANoteAfterTheWorkHasBegunIsNotReadAloud(bool saysFirst)
+    {
+        Server? server = null;
+        void Item(object item, string method = "item/completed") => server!.Notify(method, new { threadId = "t1", turnId = "turn1", item });
+        server = new Server((method, data) => method switch
+        {
+            "thread/read" => new { thread = new { id = "t1", cwd = LocalProjects.CodexFolder } },
+            "thread/turns/list" => new { data = Array.Empty<object>() },
+            "thread/loaded/list" => new { data = new[] { "t1" } },
+            "thread/queue/add" => Queued(data.Str("clientUserMessageId"), data),
+            "thread/queue/list" => new { data = new[] { new { id = "q1" } } },
+            "thread/queue/start" => new { turn = new { id = "turn1" } },
+            "turn/steer" => new { turnId = "turn1" },
+            _ => null
+        });
+        await using var chat = new CodexAppServerBackend(_ => Task.FromResult<ICodexAppServer>(server)) { EnablePresentation = true, RestoreChat = "t1" };
+        var opened = new TaskCompletionSource<ChatSession>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var output = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        chat.SessionChanged += s => { if (s != null) opened.TrySetResult(s); };
+        chat.ResponseFinished += (ok, _) => done.TrySetResult(ok);
+        chat.LocalVoiceUpdated += (text, final) => { if (final) output.Enqueue("voice: " + text); };
+        chat.SpeechLineReady += (text, answer) => output.Enqueue((answer ? "answer: " : "early: ") + text);
+        chat.AnswerRestarted += () => output.Enqueue("restarted");
+        chat.Start();
+        var session = await opened.Task.WaitAsync(Timeout);
+        chat.RequestSend(new(session.Id, "One", []));
+        await UntilAsync(() => chat.OwnsRunningTask);
+        Item(Tool("p", "set_progress", "Looking"));
+        if (saysFirst) Item(Note("n1", "Let me look."));
+        Item(Command("c1"), "item/started");
+        Item(Command("c1"));
+        Item(Note("n2", "A note."));
+        Item(Command("c2"), "item/started");
+        Assert.True(await chat.SteerAsync(new(session.Id, "Two", [])));
+        // Codex takes the message only after the steps that it had already asked for.
+        Item(Command("c2"));
+        Item(Command("c3"));
+        Item(Said("u2", "Two"));
+        Item(Note("n3", "Two as well, then."));
+        Item(Command("c4"));
+        Item(Note("n4", "Another note."));
+        Item(Answer("Both are done."));
+        server.Notify("turn/completed", new { threadId = "t1", turn = new { id = "turn1", status = "completed" } });
+        Assert.True(await done.Task.WaitAsync(Timeout));
+        Assert.Equal([.. saysFirst ? ["early: Let me look."] : Array.Empty<string>(), "restarted", "early: Two as well, then.", "voice: Both are done."], output);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)] // An older Codex sends the whole turn each time.
+    public async Task ANoteAfterTheWorkHasBegunIsNotReadAloudFromAnotherAppsTurn(bool whole)
+    {
+        string? clientId = null;
+        // The first poll brings the text together with the work after it.
+        object[][] polls = [[Note("n1", "Let me look."), Command("c1")], [Note("n2", "A note.")], [Command("c2")], [Answer("Done.")]];
+        var reads = 0;
+        var server = new Server((method, data) =>
+        {
+            object Now(int polled) => new
+            {
+                id = clientId, status = polled < polls.Length ? "inProgress" : "completed",
+                items = Json(Turn("completed", "Hi", clientId)).Items("items").Cast<object>().Concat(polls.Take(polled).SelectMany(p => p)).ToArray()
+            };
+            switch (method)
+            {
+                case "thread/list": return new { data = new[] { Thread([]) } };
+                case "thread/read": return new { thread = Thread(clientId == null ? [] : [Now(Math.Min(++reads, polls.Length))]) };
+                case "thread/queue/add": return Queued(clientId = data.Str("clientUserMessageId"), data);
+                case "thread/queue/list": return new { data = Array.Empty<object>() };
+                case "thread/turns/list" when !whole: return new { data = clientId == null ? [] : new[] { Now(data.Str("itemsView") == "summary" ? 0 : reads) } };
+                case "thread/items/list" when !whole: return new { data = (reads < polls.Length ? polls[reads++] : []).Select(item => new { item }) };
+                default: return null;
+            }
+        });
+        var (chat, session) = await ConnectAsync(server, "t1");
+        await using var cleanup = chat;
+        var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var lines = new List<string>();
+        chat.SpeechLineReady += (line, _) => lines.Add(line);
+        chat.ResponseFinished += (ok, _) => done.TrySetResult(ok);
+        chat.RequestSend(new(session.Id, "Hi", []));
+        Assert.True(await done.Task.WaitAsync(Timeout));
+        Assert.Equal(["Let me look."], lines);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)] // Typed.

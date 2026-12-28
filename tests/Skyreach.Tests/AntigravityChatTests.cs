@@ -470,6 +470,43 @@ public sealed class AntigravityChatTests : IDisposable
         Assert.Equal(["voice: Third answer."], _log);
     }
 
+    [Theory]
+    [InlineData("Let me look.")]
+    [InlineData("")]
+    public async Task ANoteAfterTheWorkHasBegunIsNotReadAloud(string first)
+    {
+        await using var backend = Start();
+        var chat = await OpenedAsync();
+        var process = await SentAsync(backend, new(chat.Id, "Find the bug.", []));
+        _log.Clear();
+        process.Call("set_progress", "Looking");
+        if (first.Length > 0) process.Say(first);
+        process.Work();
+        process.Say("A note.");
+        process.Work();
+        // The first sentence about an added message is read again.
+        Assert.True(await backend.SteerAsync(new(chat.Id, "Only in the parser.", [])).WaitAsync(Token));
+        process.Say("Only the parser, then.");
+        process.Work();
+        process.Say("Another note.");
+        process.Work();
+        process.Say("Found it.");
+        process.End();
+        Assert.True((await RepliedAsync(backend)).Success);
+        Assert.Equal([.. first.Length > 0 ? ["early: " + first] : Array.Empty<string>(), "restarted", "early: Only the parser, then.", "voice: Found it."], _log);
+
+        // speak works at any time.
+        _log.Clear();
+        await SentAsync(backend, new(chat.Id, "Again.", []));
+        process.Work();
+        process.Say("A note.");
+        process.Call("speak", "Still fine.");
+        process.Say("Told the user.");
+        process.End();
+        Assert.True((await RepliedAsync(backend)).Success);
+        Assert.Equal(["answer: Still fine.", "voice: Still fine."], _log);
+    }
+
     [Fact]
     public async Task AMessageThatAnErrorLeftBehindIsAnsweredWithoutAnotherOne()
     {
