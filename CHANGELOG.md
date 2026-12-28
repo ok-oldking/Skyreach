@@ -3,6 +3,20 @@
 The in-app updater shows the sections below for every version newer than the one installed, so each
 release needs a `## vX.Y.Z` heading here before it is tagged.
 
+## v0.6.0
+
+- The task list now sits above the conversation. Open a task to see just its details. They stay open when you leave the full view and come back. Use the mouse Back button, Left Arrow or Backspace to return to the conversation.
+- When Skyreach chooses an agent for a project task, it favors quota that would otherwise go unused before the next reset. It checks accounts at startup and every ten minutes. Point at a usage ring for a fresh reading. Rings for the same agent share the check.
+- Tasks that need your attention come first. Skyreach brings requests for input to the main chat, including questions from Claude Code while it works. It distinguishes work waiting on something else from failures and remembers which requests were resolved by a follow-up, even after a restart.
+- Tasks can work separately even without Git. Skyreach asks agents that edit a repository to commit the changes they checked. Side chats follow the main account, and each agent remembers its own model and thinking preferences.
+- Open local Markdown files in a separate window with links and pictures relative to the document. The picture viewer fits each image to one window. Browse pictures from the same conversation, task or document with the arrows or mouse side buttons. Right-click links and pictures for more options.
+- Ask the agent to watch an open window, even one behind another window. The overlay keeps the pet in place as panels open and close. Scroll over the pet to resize it up to 320%. Skyreach remembers the size and now bundles only DeepSeek Whale.
+- The recording waveform takes the place of the message hint. Free mic keeps manual recording shortcuts out of the way, and typed instructions travel with recordings to other Codex providers. audio.cpp adds Magpie TTS, remembers a voice per model and shows which models can copy a voice.
+- **Settings → Phone** lets you pair a separate phone client for chat and tasks. Nearby devices can negotiate a direct connection without a signaling service. Check the characters on both devices before allowing access. We have no recorded test on a physical phone.
+- MirrorChyan settings appear only in Simplified Chinese. English and Simplified Chinese quick starts now include screenshots and link to the full guides.
+- Turning off automatic screenshots also discards captures already in progress. Thanks to @zhbhub for [#2](https://github.com/ok-oldking/Skyreach/pull/2).
+- A task report can no longer stop tasks or change a project summary. Thanks to @zhbhub for [#3](https://github.com/ok-oldking/Skyreach/pull/3).
+
 ## v0.5.0
 
 - Free mic checks for speaker audio even when Windows reports that echo cancellation is on. If playback keeps leaking into the microphone, free mic pauses while the speakers play.
