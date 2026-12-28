@@ -23,12 +23,14 @@ public sealed record AgentLimits(string App, IReadOnlyList<UsageLimit> Limits, D
 
 /// <summary>
 /// How much of their subscriptions the agents have left. Each one is asked through its own program, without a model and without its sign-in ever reaching
-/// Skyreach. That takes seconds and a process, so it only happens when the user looks, and an answer counts for a few minutes.
+/// Skyreach. A read can take seconds and start a process. Background refresh, rings and new tasks share one read per agent.
 /// </summary>
-public sealed class UsageLimits
+public sealed class UsageLimits : IAsyncDisposable
 {
     public const string NoLimits = "This sign-in has no subscription limits to show.",
         NotInstalled = "Not installed", SignedOut = "Not signed in", Failed = "Could not read the limits.";
+    public static readonly TimeSpan RefreshInterval = TimeSpan.FromMinutes(10);
+    private static readonly TimeSpan Minimum = TimeSpan.FromMinutes(1);
     internal static readonly TimeSpan Fresh = TimeSpan.FromMinutes(5);
     public static IReadOnlyList<(string App, string Name)> Agents =>
         [.. CodexAccounts.All.Select(a => (a.App, a.Name)), ("claude", "Claude Code"), (AntigravityStore.App, "Antigravity")];
@@ -36,6 +38,9 @@ public sealed class UsageLimits
     private readonly IReadOnlyDictionary<string, Func<CancellationToken, Task<IReadOnlyList<UsageLimit>>>> _readers;
     private readonly ConcurrentDictionary<string, AgentLimits> _known = new();
     private readonly Dictionary<string, Task<AgentLimits>> _running = [];
+    private readonly CancellationTokenSource _stop = new();
+    private readonly Dictionary<string, DateTime> _retryAfter = [];
+    private ITimer? _timer;
     private readonly Lock _gate = new();
     internal Func<DateTime> Now { get; init; } = () => DateTime.UtcNow;
 
@@ -67,16 +72,64 @@ public sealed class UsageLimits
     /// <summary>What was read last, or null.</summary>
     public AgentLimits? Known(string app) => _known.GetValueOrDefault(app);
 
+    public void StartRefreshing(TimeProvider? clock = null)
+    {
+        lock (_gate)
+        {
+            if (_timer != null || _stop.IsCancellationRequested) return;
+            _timer = (clock ?? TimeProvider.System).CreateTimer(_ => Refresh(), null, RefreshInterval, RefreshInterval);
+        }
+        Refresh();
+    }
+
+    private void Refresh()
+    {
+        foreach (var app in _readers.Keys) _ = RefreshAsync(app);
+    }
+
+    // Hover and scheduled reads bypass the five-minute task cache, but share a
+    // one-minute minimum since the last successful read, regardless of its source.
+    public Task<AgentLimits> RefreshAsync(string app) => ReadAsync(app, Minimum);
+
+    public async ValueTask DisposeAsync()
+    {
+        Task[] pending;
+        lock (_gate)
+        {
+            _timer?.Dispose();
+            if (_stop.IsCancellationRequested) return;
+            _stop.Cancel();
+            pending = _running.Values.ToArray();
+        }
+        await Task.WhenAll(pending).ConfigureAwait(false);
+        _stop.Dispose();
+    }
+
     /// <summary>It never throws. A failed try keeps what was known, with its time.</summary>
     /// <param name="again">Ask even when the last answer is recent.</param>
-    public Task<AgentLimits> ReadAsync(string app, bool again = false)
+    public Task<AgentLimits> ReadAsync(string app, bool again = false) => ReadAsync(app, again ? TimeSpan.Zero : Fresh);
+
+    private Task<AgentLimits> ReadAsync(string app, TimeSpan age)
     {
         lock (_gate)
         {
             if (_running.TryGetValue(app, out var running) && !running.IsCompleted) return running;
-            if (!again && _known.TryGetValue(app, out var known) && known.Problem.Length == 0 && Now() - known.Read < Fresh
-                && known.Limits.All(l => l.Resets == null || l.Resets > Now())) return Task.FromResult(known);
-            return _running[app] = Task.Run(() => AskAsync(app));
+            if (_stop.IsCancellationRequested) return Task.FromResult(Known(app) ?? new(app, [], Now(), Failed));
+            var now = Now();
+            if (Known(app) is { } known)
+            {
+                if (known.Problem.Length > 0 && now < _retryAfter.GetValueOrDefault(app)) return Task.FromResult(known);
+                if (known.Problem.Length == 0 && now - known.Read < age &&
+                    (age == Minimum || known.Limits.All(l => l.Resets == null || l.Resets > now))) return Task.FromResult(known);
+            }
+            return _running[app] = Task.Run(async () =>
+            {
+                var result = await AskAsync(app);
+                // Do not hammer a throttled service or repeatedly start a missing/signed-out CLI.
+                if (result.Problem.Length > 0)
+                    lock (_gate) _retryAfter[app] = Now().AddMinutes(result.Problem == Failed ? 15 : 30);
+                return result;
+            });
         }
     }
 
@@ -86,7 +139,9 @@ public sealed class UsageLimits
         try
         {
             if (!_readers.TryGetValue(app, out var reader)) return _known[app] = new(app, [], Now(), NoLimits);
-            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(40));
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
+            limit.CancelAfter(TimeSpan.FromSeconds(40));
+            limit.Token.ThrowIfCancellationRequested();
             var limits = await reader(limit.Token);
             if (limits.Count > 0)
             {
@@ -102,7 +157,7 @@ public sealed class UsageLimits
         catch (Exception error)
         {
             // The message of an unknown error can name the account.
-            Log.Warning($"Could not read the limits of {app} ({error.GetType().Name}).");
+            if (_stop.IsCancellationRequested) return Known(app) ?? new(app, [], Now(), Failed);
             problem = error switch
             {
                 AgentError { Message: NotInstalled or SignedOut or NoLimits } => error.Message,
@@ -110,6 +165,7 @@ public sealed class UsageLimits
                 CodexAppServerException { Refused: true } when error.Message.Contains("authentication required", StringComparison.OrdinalIgnoreCase) => NoLimits,
                 _ => Failed
             };
+            if (problem == Failed && Known(app)?.Problem != Failed) Log.Warning($"Could not read the limits of {app} ({error.GetType().Name}).");
         }
         var before = problem == Failed ? _known.GetValueOrDefault(app) : null;
         return _known[app] = new(app, before?.Limits ?? [], before?.Read ?? Now(), problem);

@@ -7,6 +7,76 @@ public sealed class UsageTests : IDisposable
 {
     private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("skyreach-usage-");
     public void Dispose() => _root.Delete(recursive: true);
+    private sealed class Clock : TimeProvider, ITimer
+    {
+        public DateTime Now { get; private set; } = new(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        private Action? _tick;
+        private DateTime _next;
+        private TimeSpan _period;
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            _tick = () => callback(state);
+            Change(dueTime, period);
+            return this;
+        }
+        public bool Change(TimeSpan dueTime, TimeSpan period)
+        {
+            (_next, _period) = (Now + dueTime, period);
+            return true;
+        }
+        public void Advance(int minutes)
+        {
+            Now = Now.AddMinutes(minutes);
+            while (_tick != null && Now >= _next)
+            {
+                _next += _period;
+                _tick();
+            }
+        }
+        public void Dispose() => _tick = null;
+        public ValueTask DisposeAsync() { Dispose(); return default; }
+    }
+
+    [Fact]
+    public async Task RefreshStartsImmediatelySharesReadsBacksOffAndStops()
+    {
+        var clock = new Clock();
+        int reads = 0, failures = 0, slow = 0;
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var limits = new UsageLimits(new Dictionary<string, Func<CancellationToken, Task<IReadOnlyList<UsageLimit>>>>
+        {
+            ["ok"] = _ => Task.FromResult<IReadOnlyList<UsageLimit>>([new("", 300, 90 - Interlocked.Increment(ref reads), null)]),
+            ["failed"] = _ => { Interlocked.Increment(ref failures); throw new IOException(); },
+            ["slow"] = async token =>
+            {
+                Interlocked.Increment(ref slow);
+                started.TrySetResult();
+                await Task.Delay(Timeout.Infinite, token);
+                return [];
+            }
+        }) { Now = () => clock.Now };
+        limits.StartRefreshing(clock);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var first = await limits.ReadAsync("ok");
+        Assert.Equal(UsageLimits.Failed, (await limits.ReadAsync("failed")).Problem);
+        Assert.Equal((1, 1, 1), (reads, failures, slow));
+        clock.Advance(9);
+        Assert.Same(first, limits.Known("ok"));
+        clock.Advance(1);
+        var second = await limits.RefreshAsync("ok");
+        Assert.Equal(first.Read, second.Previous?.Read);
+        Assert.Equal((2, 1, 1), (reads, failures, slow));
+        var pending = limits.ReadAsync("slow");
+        clock.Advance(10);
+        Assert.Same(pending, limits.ReadAsync("slow"));
+        await limits.ReadAsync("ok");
+        await limits.ReadAsync("failed");
+        await limits.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.True(pending.IsCompleted);
+        clock.Advance(10);
+        Assert.Equal((3, 2, 1), (reads, failures, slow));
+    }
+
     private static JsonElement Json(string text) => JsonSerializer.Deserialize<JsonElement>(text);
 
     /// <summary>
@@ -128,6 +198,8 @@ public sealed class UsageTests : IDisposable
         Assert.Equal((UsageLimits.Failed, read, 1), (kept.Problem, kept.Read, kept.Limits.Count));
         // Without a sign-in, the old numbers are about nobody.
         fails = new CodexAppServerException("chatgpt authentication required to read rate limits", refused: true);
+        Assert.Same(kept, await limits.ReadAsync("codex"));
+        now = now.AddMinutes(15);
         var gone = await limits.ReadAsync("codex");
         Assert.Equal((UsageLimits.NoLimits, 0), (gone.Problem, gone.Limits.Count));
         Assert.Equal(5, asked);

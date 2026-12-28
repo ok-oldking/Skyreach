@@ -82,7 +82,11 @@ public partial class App : Application
             {
                 if (!minimized || !store.Settings.AutoHide) _overlay.Show();
                 if (demo) _overlayViewModel.LoadDemo();
-                else _overlayViewModel.Start();
+                else
+                {
+                    _host.Limits.StartRefreshing();
+                    _overlayViewModel.Start();
+                }
             }
             desktop.ShutdownRequested += (_, e) =>
             {
@@ -194,6 +198,7 @@ public partial class App : Application
                 return;
             }
             _host.Store.Update(s => s.SetupCompleted = true);
+            _host.Limits.StartRefreshing();
             _overlay.IsHeld = false;
             _overlay.Reveal();
         };

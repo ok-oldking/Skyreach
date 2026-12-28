@@ -397,6 +397,7 @@ public sealed class AppHost : IAsyncDisposable
     {
         _closing = true;
         Closing?.Invoke();
+        var stoppingLimits = Limits.DisposeAsync();
         Platform.Hotkeys.Stop();
         Voice.Dispose();
         (Platform.CodexReader as IDisposable)?.Dispose();
@@ -413,6 +414,7 @@ public sealed class AppHost : IAsyncDisposable
         Store.SaveNow();
         _review.Cancel();
         await _reviewing;
+        await stoppingLimits;
         await Agents.DisposeAsync();
         await Chat.DisposeAsync();
         await Task.WhenAll(_retired);
