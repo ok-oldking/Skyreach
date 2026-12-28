@@ -49,7 +49,52 @@ internal sealed class PhoneSession : IDisposable
         _speech.Changed += Update;
     }
 
+    private IPhonePeer? _candidate;
+    private DateTime _candidateUntil;
+
+    private void DropCandidate()
+    {
+        var peer = _candidate;
+        _candidate = null;
+        peer?.Dispose();
+    }
+
+    // A verified DTLS channel may still be on cellular. Keep the current session until
+    // the client has checked the nominated pair, round-tripped a ping and sent hello.
     public void Attach(IPhonePeer peer)
+    {
+        DropCandidate();
+        if (_peer == null) { Activate(peer); return; }
+        _candidate = peer;
+        _candidateUntil = _now().AddSeconds(15);
+        var frames = new PhoneFrames();
+        peer.Closed += () => _post(() => { if (_candidate == peer) DropCandidate(); });
+        peer.Received += frame => _post(() =>
+        {
+            if (_candidate != peer) return;
+            JsonObject? message;
+            try { message = frames.Add(frame); }
+            catch (InvalidDataException) { DropCandidate(); return; }
+            if (message == null) return;
+            var id = message.Text("id");
+            if (message.Number("v") != 1 || id is not { Length: > 0 and <= 64 }) { DropCandidate(); return; }
+            if (message.Text("type") == "ping")
+            {
+                peer.Send(Envelope("pong", null, id));
+                return;
+            }
+            if (message.Text("type") != "hello" || message["data"] is not JsonObject data || data.Text("deviceId") != Device)
+            {
+                DropCandidate();
+                return;
+            }
+            _candidate = null;
+            Activate(peer);
+            Greet(id, data);
+        });
+    }
+
+    private void Activate(IPhonePeer peer)
     {
         if (_peer != null) Detach("replaced");
         (_peer, _frames, _greeted, _badFrames, _heard) = (peer, new(), false, 0, _now());
@@ -74,6 +119,7 @@ internal sealed class PhoneSession : IDisposable
     /// <summary>Several times a second while a phone is connected.</summary>
     public void Tick()
     {
+        if (_candidate != null && _now() >= _candidateUntil) DropCandidate();
         if (_peer == null) return;
         if (_now() - _heard > TimeSpan.FromMilliseconds(3 * HeartbeatMs)) { Detach("restart"); return; }
         Update();
@@ -273,7 +319,7 @@ internal sealed class PhoneSession : IDisposable
         _speech.Peer = _peer;
         // What has happened since becomes events, so the phone only gets what it missed.
         Compare();
-        var capabilities = new JsonArray();
+        var capabilities = new JsonArray("wifiHandoff");
         if (_speech.CanListen) capabilities.Add("voice");
         if (_speech.CanFreeMic) capabilities.Add("freeMic");
         if (_speech.CanRead) capabilities.Add("readAloud");
@@ -333,6 +379,7 @@ internal sealed class PhoneSession : IDisposable
 
     public void Dispose()
     {
+        DropCandidate();
         Detach("shutdown");
         _speech.Changed -= Update;
         _speech.Dispose();

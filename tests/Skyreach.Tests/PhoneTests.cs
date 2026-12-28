@@ -549,6 +549,26 @@ public class PhoneTests : IDisposable
     }
 
     [Fact]
+    public void WifiProbeKeepsCurrentPeerUntilVerifiedHello()
+    {
+        using var session = new PhoneSession(Phone.Id, "PC", new Desk(), action => action(), () => _now);
+        var original = Connect(session);
+        var candidate = new Peer();
+        session.Attach(candidate);
+        candidate.Say("ping", "probe");
+        Assert.Equal("probe", (string?)candidate.Last("pong")["replyTo"]);
+        Assert.False(original.Closed);
+        _now += TimeSpan.FromSeconds(16);
+        session.Tick();
+        Assert.True(candidate.Closed);
+        original.Say("ping", "still-live");
+        Assert.Equal("still-live", (string?)original.Last("pong")["replyTo"]);
+        var replacement = Connect(session, (string?)original.Last("welcome")["data"]!["stream"], 0);
+        Assert.True(original.Closed);
+        Assert.True((bool)replacement.Last("welcome")["data"]!["resumed"]!);
+    }
+
+    [Fact]
     public void AConfusedOrSilentPhoneIsDisconnected()
     {
         using var session = new PhoneSession(Phone.Id, "PC", new Desk(), action => action(), () => _now);
