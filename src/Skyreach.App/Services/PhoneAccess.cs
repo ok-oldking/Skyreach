@@ -105,7 +105,7 @@ internal sealed class PhoneAccess
                     _sessions[phone.Id] = session = new PhoneSession(phone.Id, HostName, _desk, action => Dispatcher.UIThread.Post(action));
                     session.ConnectionChanged += () => Changed?.Invoke();
                 }
-                _desk.Refresh();
+                if (!session.IsConnected) _desk.Refresh();
                 session.Attach(peer);
                 _timer.Start();
             });

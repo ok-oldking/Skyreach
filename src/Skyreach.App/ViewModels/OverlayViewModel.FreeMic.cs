@@ -160,7 +160,7 @@ public sealed partial class OverlayViewModel
     /// <summary>Continue with the user's last choice when the app starts.</summary>
     internal void StartSavedFreeMic()
     {
-        if (InSetup || !Settings.FreeMic || FreeMicOn || MissingSpeechModel) return;
+        if (_suspendSavedMic || !PcAudio || InSetup || !Settings.FreeMic || FreeMicOn || MissingSpeechModel) return;
         _freeMicStarting = true;
         StartFreeMic();
     }
@@ -170,7 +170,8 @@ public sealed partial class OverlayViewModel
     [RelayCommand]
     private void ToggleFreeMic()
     {
-        if (InSetup) return;
+        if (!PcAudio || InSetup) return;
+        _suspendSavedMic = false;
         if (FreeMicOn)
         {
             StopFreeMic();
@@ -191,6 +192,7 @@ public sealed partial class OverlayViewModel
 
     private void StartFreeMic()
     {
+        if (!PcAudio) return;
         FreeMicOn = true;
         _freeMicAway = false;
         _lastFreeTurn = DateTime.UtcNow;
@@ -223,7 +225,7 @@ public sealed partial class OverlayViewModel
     /// <summary>Open or close the microphone to match the mode, the chat, the settings and hold-to-talk.</summary>
     private void SyncFreeMic(bool restart = false)
     {
-        var options = !FreeMicOn || !(OverlayShown || InSetupTest) || _freeMicAway || Session == null || IsDictating || !_host.HasSpeechDetector ? null : _host.FreeMicOptions();
+        var options = !PcAudio || !FreeMicOn || !(OverlayShown || InSetupTest) || _freeMicAway || Session == null || IsDictating || !_host.HasSpeechDetector ? null : _host.FreeMicOptions();
         if (options != _freeOptions || (restart && options != null))
         {
             // Stop first. The microphone raises no event after it, so old events carry the old number.

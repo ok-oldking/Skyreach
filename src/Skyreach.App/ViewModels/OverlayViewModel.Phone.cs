@@ -11,14 +11,103 @@ using static Skyreach.Core.Localization.Localizer;
 namespace Skyreach.App.ViewModels;
 
 /// <summary>
-/// The open chat as a paired phone sees and uses it. The phone works with the same conversation, but nothing it does touches the draft, the
-/// recording or the voice of this PC.
+/// The open chat as a paired phone sees and uses it. Text and audio have independent lifetimes.
 /// </summary>
 public sealed partial class OverlayViewModel
 {
     /// <summary>What the main chat writes, for a voice on a phone. The second one is true at the end.</summary>
     internal event Action<string, bool>? PhoneReply;
     internal event Action? PhoneNextReply;
+    internal event Action<string>? PhoneCodexReply;
+
+    private readonly List<PhoneSpeech> _connectedPhones = [];
+    private PhoneSpeech? _phoneAudio;
+    private bool _releasing, _suspendSavedMic;
+    internal string AudioEpoch { get; private set; } = Guid.NewGuid().ToString("N");
+    public bool PcAudio => _host.PcAudio;
+    public bool HasPhoneAudioControl => _connectedPhones.Count != 0;
+    public bool CanSwitchAudio => !_releasing && HasPhoneAudioControl && (_phoneAudio ?? _connectedPhones[0]).SupportsRelease;
+    public string AudioLabel => _releasing ? T("Switching…") : PcAudio ? "PC → " + T("Phone") : T("Phone") + " → PC";
+    public string AudioStatus => PcAudio ? "PC" : T("Phone");
+
+    internal string Owner(PhoneSpeech phone) => _phoneAudio == null ? "pc" :
+        _phoneAudio != phone ? "other" : _releasing ? "releasing" : "phone";
+
+    internal void PhonePresence(PhoneSpeech phone, bool connected)
+    {
+        if (connected)
+        {
+            _connectedPhones.Add(phone);
+            if (_connectedPhones.Count == 1 && !phone.ChosePc) RouteAudio(phone);
+            else ShowAudio();
+        }
+        else
+        {
+            _connectedPhones.Remove(phone);
+            if (_phoneAudio == phone) RouteAudio(null);
+            else ShowAudio();
+        }
+    }
+
+    [RelayCommand]
+    private void SwitchAudio()
+    {
+        if (CanSwitchAudio) ChooseAudio(_phoneAudio ?? _connectedPhones[0], PcAudio ? "phone" : "pc");
+    }
+
+    internal string? ChooseAudio(PhoneSpeech phone, string action)
+    {
+        if (!_connectedPhones.Contains(phone)) return "unavailable";
+        if (action == "released" && _releasing && _phoneAudio == phone)
+        {
+            RouteAudio(null);
+            return null;
+        }
+        if (_releasing) return "busy";
+        if (action == "phone" && _phoneAudio == null)
+        {
+            phone.ChosePc = false;
+            RouteAudio(phone);
+            return null;
+        }
+        if (action != "pc" || _phoneAudio != phone) return "conflict";
+        // Keep both PC buttons locked until the client has stopped its tracks.
+        phone.ChosePc = _releasing = true;
+        AudioEpoch = Guid.NewGuid().ToString("N");
+        phone.EnableAudio(false);
+        ShowAudio();
+        return null;
+    }
+
+    private void RouteAudio(PhoneSpeech? next)
+    {
+        _releasing = false;
+        AudioEpoch = Guid.NewGuid().ToString("N");
+        _phoneAudio?.EnableAudio(false);
+        StopPlayback(announce: false);
+        _phoneAudio = next;
+        if (next != null)
+        {
+            _suspendSavedMic = true;
+            StopFreeMic();
+            CancelTalking();
+            if (Dictation == DictationPhase.Finishing) CancelDictation("");
+        }
+        _host.SetPcAudio(next == null);
+        _host.Platform.Hotkeys.SetTalkBlocked(next != null);
+        next?.EnableAudio(true);
+        ShowAudio();
+    }
+
+    private void ShowAudio()
+    {
+        OnPropertyChanged(nameof(PcAudio));
+        OnPropertyChanged(nameof(HasPhoneAudioControl));
+        OnPropertyChanged(nameof(CanSwitchAudio));
+        OnPropertyChanged(nameof(AudioLabel));
+        OnPropertyChanged(nameof(AudioStatus));
+        foreach (var phone in _connectedPhones) phone.NotifyAudio();
+    }
     /// <summary>The newest reply was stopped.</summary>
     internal event Action? PhoneReplyDropped;
     /// <summary>A message of a phone that was accepted never reached the agent.</summary>

@@ -1132,19 +1132,21 @@
                   <PathIcon Data="{StaticResource IconCameraOff}" IsVisible="{Binding !AutoScreenshots}" />
                 </Panel>
               </ToggleButton>
-              <ToggleButton x:Name="ReadAloudSwitch" Classes="icon" IsChecked="{Binding ReadAloud}"
+              <Button Content="{Binding AudioLabel}" IsVisible="{Binding HasPhoneAudioControl}" IsEnabled="{Binding CanSwitchAudio}"
+                      Command="{Binding SwitchAudioCommand}" Padding="6,4" FontSize="11" />
+              <ToggleButton x:Name="ReadAloudSwitch" IsEnabled="{Binding PcAudio}" AutomationProperties.HelpText="{Binding AudioStatus}" Classes="icon" IsChecked="{Binding ReadAloud}"
                             ToolTip.Tip="{Binding ReadAloudTip}" AutomationProperties.Name="{l:Tr 'Read replies aloud'}">
                 <Panel>
                   <PathIcon Data="{StaticResource IconSpeaker}" IsVisible="{Binding ReadAloud}" />
                   <PathIcon Data="{StaticResource IconSpeakerOff}" IsVisible="{Binding !ReadAloud}" />
                 </Panel>
               </ToggleButton>
-              <Button x:Name="FreeMicButton" Classes="icon mode" Classes.active="{Binding FreeMicOn}" Classes.waiting="{Binding FreeMicWaiting}"
+              <Button x:Name="FreeMicButton" IsEnabled="{Binding PcAudio}" AutomationProperties.HelpText="{Binding AudioStatus}" Classes="icon mode" Classes.active="{Binding FreeMicOn}" Classes.waiting="{Binding FreeMicWaiting}"
                       Classes.hearing="{Binding FreeMicHearing}" Command="{Binding ToggleFreeMicCommand}"
                       ToolTip.Tip="{Binding FreeMicTip}" AutomationProperties.Name="{l:Tr 'Free mic'}">
                 <PathIcon Data="{StaticResource IconFreeMic}" />
               </Button>
-              <Button x:Name="Mic" IsVisible="{Binding !FreeMicOn}" Classes="icon" Classes.listening="{Binding IsListening}" Width="36" Height="36" CornerRadius="18"
+              <Button x:Name="Mic" IsEnabled="{Binding PcAudio}" AutomationProperties.HelpText="{Binding AudioStatus}" IsVisible="{Binding !FreeMicOn}" Classes="icon" Classes.listening="{Binding IsListening}" Width="36" Height="36" CornerRadius="18"
                       Command="{Binding ToggleDictationCommand}" ToolTip.Tip="{l:Tr 'Dictate (click again to stop)'}">
                 <PathIcon Data="{StaticResource IconMic}" Width="16" Height="16" />
               </Button>

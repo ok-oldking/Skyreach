@@ -299,7 +299,7 @@ public sealed partial class SetupViewModel : ObservableObject
     /// <summary>Only while nothing else has the microphone. A recording and free mic tell the level themselves.</summary>
     private void Measure()
     {
-        if (_chat.IsDictating || _chat.FreeMicOpen) { StopMeasuring(); return; }
+        if (!_host.PcAudio || _chat.IsDictating || _chat.FreeMicOpen) { StopMeasuring(); return; }
         if (_measuring) return;
         _measuring = true;
         _nextTry = DateTime.UtcNow.AddSeconds(3);

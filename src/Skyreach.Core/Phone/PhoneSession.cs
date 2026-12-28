@@ -127,7 +127,7 @@ internal sealed class PhoneSession : IDisposable
 
     // ---- What the phone sees
 
-    private JsonObject Options => new() { ["readAloud"] = _speech.ReadAloud, ["autoScreenshots"] = false, ["freeMic"] = _speech.FreeMicOn };
+    private JsonObject Options => new() { ["readAloud"] = _speech.ReadAloud, ["autoScreenshots"] = false, ["freeMic"] = _speech.FreeMicOn, ["audioOwner"] = _speech.AudioOwner, ["audioEpoch"] = _speech.AudioEpoch };
 
     /// <summary>Tell what has changed since the last time.</summary>
     private void Update()
@@ -316,10 +316,12 @@ internal sealed class PhoneSession : IDisposable
         if (data.Text("deviceId") != Device) { Send("error", new() { ["code"] = "unauthorized" }, id); Detach(null); return; }
         var last = data.Number("lastSeq");
         var knows = data.Text("stream") == _stream && last is { } seq && seq <= _seq && (seq == _seq || _events.Count > 0 && _events.Peek().Seq <= seq + 1);
+        _speech.SupportsRelease = data.Text("app") == "skyreach-client/2";
         _speech.Peer = _peer;
         // What has happened since becomes events, so the phone only gets what it missed.
         Compare();
         var capabilities = new JsonArray("wifiHandoff");
+        if (_speech.AudioEpoch.Length > 0 && data.Text("app") == "skyreach-client/2") capabilities.Add("audioRoute");
         if (_speech.CanListen) capabilities.Add("voice");
         if (_speech.CanFreeMic) capabilities.Add("freeMic");
         if (_speech.CanRead) capabilities.Add("readAloud");
@@ -340,6 +342,8 @@ internal sealed class PhoneSession : IDisposable
 
     private (string, JsonObject?) Carry(string type, string id, JsonObject data)
     {
+        if (type is ("options.set" or "voice.start" or "speech.stop") && data.Text("audioEpoch") is { } epoch && epoch != _speech.AudioEpoch)
+            return Error("conflict");
         switch (type)
         {
             case "message.send":
@@ -363,6 +367,12 @@ internal sealed class PhoneSession : IDisposable
             case "agent.select":
                 return (data.Text("agentId"), data.Text("modelId")) is ({ } agent, { } model) ? Result(_desk.Select(agent, model, data.Text("effort"))) : Error("bad_message");
             case "options.set":
+                if (data.Text("audioOwner") is { } action)
+                {
+                    if (data.Text("audioEpoch") == null) return Error("conflict");
+                    return Result(_speech.SwitchAudio(action));
+                }
+                if (_speech.AudioOwner != "phone" && (data.Flag("readAloud") == true || data.Flag("freeMic") == true)) return Error("unavailable");
                 if (data.Flag("autoScreenshots") == true || (data.Flag("readAloud") == true && !_speech.CanRead)) return Error("unavailable");
                 if (data.Flag("freeMic") is { } free && _speech.SetFreeMic(free) is { } problem) return Error(problem);
                 if (data.Flag("readAloud") is { } read)

@@ -1,11 +1,127 @@
 using Skyreach.Core.Chat;
 using Skyreach.Core.Phone;
+using Skyreach.Core.Voice;
+using System.Runtime.CompilerServices;
+using System.Collections.Concurrent;
 
 namespace Skyreach.App.Tests;
 
 /// <summary>A paired phone uses the conversation of this PC, but never its draft or its voice.</summary>
 public partial class CompanionOverlayTests
 {
+    private sealed class AudioPeer : IPhonePeer
+    {
+        public int Packets;
+        public void Send(string frame) { }
+        public void SendAudio(ReadOnlySpan<byte> opus, uint timestamp, bool first) => Interlocked.Increment(ref Packets);
+        public event Action<float[]>? Audio;
+        public bool AcceptsAudio => Audio != null;
+        public event Action<string>? Received { add { } remove { } }
+        public event Action? Closed { add { } remove { } }
+        public void Dispose() { }
+    }
+
+    private sealed class MixedVoice : ISystemVoice
+    {
+        public string Id => "mixed";
+        public string Language => "zh";
+        public string Device => "Test";
+        public int SampleRate => 48000;
+        public ConcurrentQueue<string> Spoken { get; } = new();
+        public (bool Ok, string Message) Status() => (true, "");
+        public Task EnsureStartedAsync(CancellationToken ct) => Task.CompletedTask;
+        public async IAsyncEnumerable<float[]> SynthesizeAsync(string text, [EnumeratorCancellation] CancellationToken ct)
+        {
+            Spoken.Enqueue(text);
+            await Task.Yield();
+            yield return Enumerable.Repeat(0.1f, 48000).ToArray();
+        }
+    }
+
+    [Fact]
+    public Task PhoneAudioStopsPcCaptureAndWaitsForRelease() => Run(async (host, vm, _) =>
+    {
+        var mic = (SyntheticMicrophone)host.Platform.Microphone;
+        vm.ToggleFreeMicCommand.Execute(null);
+        await Until(() => mic.Open == 1);
+        using var speech = vm.CreateDesk().CreateSpeech("mobile");
+        var peer = new AudioPeer();
+        speech.Peer = peer;
+        await Until(() => mic.Open == 0);
+        Assert.True(peer.AcceptsAudio);
+        Assert.False(vm.PcAudio || vm.FreeMicOn || speech.FreeMicOn || speech.ReadAloud);
+        Assert.True(speech.CanFreeMic);
+        vm.ToggleFreeMicCommand.Execute(null);
+        vm.ToggleDictationCommand.Execute(null);
+        Assert.False(vm.IsDictating || vm.FreeMicOn);
+        Assert.Null(speech.SetFreeMic(true));
+        Assert.True(speech.FreeMicOn);
+        vm.SwitchAudioCommand.Execute(null);
+        Assert.Equal("releasing", speech.AudioOwner);
+        Assert.False(vm.PcAudio || peer.AcceptsAudio || speech.FreeMicOn);
+        Assert.Equal("unavailable", speech.Start("late"));
+        Assert.Null(speech.SwitchAudio("released"));
+        Assert.True(vm.PcAudio);
+        Assert.False(vm.FreeMicOn);
+        speech.Peer = null;
+        speech.Peer = new AudioPeer();
+        Assert.Equal("pc", speech.AudioOwner);
+        Assert.Equal("unavailable", speech.SetFreeMic(true));
+        var keys = (Hotkeys)host.Platform.Hotkeys;
+        keys.Press();
+        await Until(() => host.Dictation.IsRecording);
+        Assert.Null(speech.SwitchAudio("phone"));
+        keys.Release();
+        await Until(() => !vm.IsDictating && !host.Dictation.IsRecording);
+        Assert.False(vm.IsReplyPending || vm.PcAudio);
+        speech.Peer = null;
+        Assert.True(vm.PcAudio);
+        vm.StartSavedFreeMic();
+        Assert.False(vm.FreeMicOn || vm.IsDictating);
+    });
+
+    [Fact]
+    public async Task PhoneAudioUsesConfiguredVoiceOnceAndDropsQueuedOpusOnSwitch()
+    {
+        var chat = new SkilledChat();
+        var voice = new MixedVoice();
+        var speakers = new Speakers();
+        try
+        {
+            await Run(async (host, vm, _) =>
+            {
+                var desk = vm.CreateDesk();
+                using var speech = desk.CreateSpeech("mobile");
+                Assert.Null(host.PhoneReader);
+                host.Settings.PlayingBackend = "codex";
+                host.ApplyVoiceSettings();
+                Assert.Null(host.PhoneReader);
+                host.Settings.PlayingBackend = "windows";
+                host.ApplyVoiceSettings();
+                Assert.Same(voice, host.PhoneReader);
+                var peer = new AudioPeer();
+                speech.Peer = peer;
+                speech.ReadAloud = true;
+                const string reply = "你好 Skyreach 测试。";
+                Assert.Null(desk.Send(new("mobile", "m1", "typed"), "Question"));
+                chat.Accept();
+                chat.Answer(reply);
+                chat.ReadText(reply);
+                await Until(() => peer.Packets >= 2);
+                Assert.Equal(reply, Assert.Single(voice.Spoken));
+                Assert.Empty(speakers.Heard);
+                Assert.Null(speech.SwitchAudio("pc"));
+                var count = peer.Packets;
+                Assert.Null(speech.SwitchAudio("released"));
+                await Task.Delay(150);
+                Assert.Equal(count, peer.Packets);
+                Assert.Empty(speakers.Heard);
+                Assert.False(host.Voice.IsPlaying);
+            }, services => services with { Audio = speakers, SystemVoices = [voice] }, Fake(chat));
+        }
+        finally { speakers.TurnOff(); }
+    }
+
     [Fact]
     public Task AMessageFromAPhoneLeavesTheDraftOfThisPcAlone()
     {

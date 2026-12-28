@@ -64,8 +64,35 @@ public sealed class AppHost : IAsyncDisposable
         new(microphone, output, _speechRecognizer.Transcribe, Platform.SpeechDetector) { MinLevel = () => Settings.FreeMicMinLevel };
 
     internal LocalDictation CreateDictation(IMicrophone microphone) => new(microphone, _speechRecognizer);
-    /// <summary>Reads on a phone: the voice that is chosen here, or a Windows voice. Whether this PC reads aloud makes no difference.</summary>
-    internal ISpeechSynthesizer? PhoneReader => UsesLocalVoice ? _reader : WindowsVoice;
+    // Never substitute a system voice for a different configured engine.
+    internal bool PhoneCodex => PlayingBackend == "codex" && Platform.CodexReader != null;
+    internal ISpeechSynthesizer? PhoneReader => UsesLocalVoice &&
+        Settings.EffectivePlayingBackend(Platform.SystemVoices.Count > 0) == PlayingBackend ? _reader : null;
+
+    internal bool PcAudio { get; private set; } = true;
+    private CancellationTokenSource _previews = new();
+    internal async Task PlayPreviewAsync(Uri source, CancellationToken cancel)
+    {
+        if (!PcAudio) return;
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancel, _previews.Token);
+        await Platform.Audio.PlayPreviewAsync(source, linked.Token);
+    }
+
+    internal void SetPcAudio(bool enabled)
+    {
+        if (enabled == PcAudio) return;
+        PcAudio = enabled;
+        if (!enabled)
+        {
+            _previews.Cancel();
+            _previews.Dispose();
+            _previews = new();
+        }
+        ApplyPcReader();
+    }
+
+    private void ApplyPcReader() => Voice.SetSynthesizer(PcAudio ? _reader : null,
+        PcAudio && PlayingBackend == "codex" ? Platform.CodexReader : null);
     public SpeechModelDownload DetectorDownload { get; } = new();
     public bool HasSpeechDetector => Platform.SpeechDetector != null || SpeechModels.IsInstalled(SpeechModels.Silero);
     public void DownloadSpeechDetector() => DetectorDownload.Start(SpeechModels.Silero, SpeechModelSource.GitHub);
@@ -322,6 +349,8 @@ public sealed class AppHost : IAsyncDisposable
         _ => false,
     };
 
+    internal event Action? ReaderChanged;
+
     public void ApplyVoiceSettings()
     {
         var previous = _reader;
@@ -338,7 +367,8 @@ public sealed class AppHost : IAsyncDisposable
         if (_reader is KokoroSpeech kokoro) kokoro.Speaker = Settings.KokoroSpeaker;
         if (_reader is GptSovitsSpeechServer sovits) sovits.Configure(GptSovitsSettings.Of(Settings));
         if (_reader is AudioCppSpeechServer server) server.Configure(CreateAudioSettings(Settings));
-        Voice.SetSynthesizer(_reader, PlayingBackend == "codex" ? Platform.CodexReader : null);
+        ApplyPcReader();
+        ReaderChanged?.Invoke();
         // Releasing a GPU server or an in-flight native model can take a few seconds.
         if (previous != _reader && previous is IDisposable retired) _ = Task.Run(retired.Dispose);
     }
@@ -404,6 +434,7 @@ public sealed class AppHost : IAsyncDisposable
         Closing?.Invoke();
         var stoppingLimits = Limits.DisposeAsync();
         Platform.Hotkeys.Stop();
+        _previews.Dispose();
         Voice.Dispose();
         (Platform.CodexReader as IDisposable)?.Dispose();
         SpeechDownload.Cancel();

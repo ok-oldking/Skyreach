@@ -62,6 +62,7 @@ internal sealed class PhoneMicrophone : IMicrophone
         lock (_gate)
         {
             _listener = null;
+            _recording = null;
             _early.Clear();
             _earlySamples = 0;
         }
@@ -140,7 +141,21 @@ internal sealed class PhoneAudioOutput : IAudioOutput, IDisposable
     public PhoneAudioOutput() => _ = Task.Run(PlayAsync);
 
     /// <summary>Where the sound goes. What is played while no phone is there is lost.</summary>
-    public IPhonePeer? Peer { get => _peer; set => _peer = value; }
+    private int _epoch;
+    public IPhonePeer? Peer
+    {
+        get => _peer;
+        set
+        {
+            lock (_gate)
+            {
+                if (_peer == value) return;
+                _epoch++;
+                foreach (var stream in _streams) stream.Abort();
+                _peer = value;
+            }
+        }
+    }
 
     private volatile bool _paused;
     public bool Paused { get => _paused; set { _paused = value; if (!value) Wake(); } }
@@ -188,7 +203,7 @@ internal sealed class PhoneAudioOutput : IAudioOutput, IDisposable
             long nextSample = 0;
             while (true)
             {
-                if (!Take(frame)) { await _work.WaitAsync(TimeSpan.FromMilliseconds(500), _stop.Token); continue; }
+                if (!Take(frame, out var epoch)) { await _work.WaitAsync(TimeSpan.FromMilliseconds(500), _stop.Token); continue; }
                 // Between two sentences time goes on, also for the phone.
                 var (start, sent) = (clock.Elapsed, 0);
                 // The previous burst may still be playing out (Lead). Never send overlapping RTP timestamps.
@@ -196,7 +211,11 @@ internal sealed class PhoneAudioOutput : IAudioOutput, IDisposable
                 do
                 {
                     var length = encoder.Encode(frame, Frame, packet, packet.Length);
-                    _peer?.SendAudio(packet.AsSpan(0, length), unchecked((uint)nextSample), first: sent == 0);
+                    lock (_gate)
+                    {
+                        if (_epoch != epoch) break;
+                        _peer?.SendAudio(packet.AsSpan(0, length), unchecked((uint)nextSample), first: sent == 0);
+                    }
                     _reference?.Feed(frame);
                     Interlocked.Exchange(ref _audibleUntil, Environment.TickCount64 + 100);
                     nextSample += Frame;
@@ -204,15 +223,16 @@ internal sealed class PhoneAudioOutput : IAudioOutput, IDisposable
                     var wait = start + TimeSpan.FromMilliseconds(20 * sent) - Lead - clock.Elapsed;
                     if (wait > TimeSpan.FromMilliseconds(1)) await Task.Delay(wait, _stop.Token);
                 }
-                while (Take(frame));
+                while (Take(frame, out epoch));
             }
         }
         catch (OperationCanceledException) { }
         catch (Exception error) { Log.Error("Phone access: playing on the phone failed", error); }
     }
 
-    private bool Take(float[] frame)
+    private bool Take(float[] frame, out int epoch)
     {
+        epoch = Volatile.Read(ref _epoch);
         if (Paused) return false;
         Array.Clear(frame);
         var any = false;

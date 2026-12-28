@@ -42,6 +42,7 @@ public partial class CompanionOverlayTests
             SessionChanged?.Invoke(session);
         }
         public void Answer(string text) => ResponseChanged?.Invoke("", text);
+        public void ReadText(string text) => LocalVoiceUpdated?.Invoke(text, true);
         public void Stop() => ResponseFinished?.Invoke(false, "Stopped");
         public void End() => ResponseFinished?.Invoke(true, "");
         public void Refuse() => SendFinished?.Invoke(false, Sent[^1].Text, "Busy");

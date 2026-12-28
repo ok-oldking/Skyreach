@@ -850,7 +850,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     [RelayCommand]
     private void ToggleDictation()
     {
-        if (FreeMicOn) return;
+        if (!PcAudio || FreeMicOn) return;
         if (Dictation == DictationPhase.Idle)
         {
             // A click has no hold, so the short-press cancel does not apply.
@@ -862,7 +862,7 @@ public sealed partial class OverlayViewModel : ObservableObject
 
     private void StartDictation(bool sendOnFinish, TimeSpan initialHeld = default)
     {
-        if (FreeMicOn) return;
+        if (!PcAudio || FreeMicOn) return;
         if (Dictation == DictationPhase.Idle) _dictationHeard = HeardNow();
         _sendOnFinish = sendOnFinish;
         _dictationHeld = sendOnFinish;
@@ -1144,7 +1144,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         PromptTask = request.Report ? AgentReport.Task(request.Text) : null;
         PromptAttachments = request.Attachments;
         NotePhoneQuestion(request.Origin);
-        ExpectAnswer(forPhone: request.Origin != null);
+        ExpectAnswer(forPhone: request.Origin != null && !HasPhoneAudioControl);
         if (request.Spoken) SpokenMessageShown?.Invoke(true);
     }
 
@@ -1166,8 +1166,8 @@ public sealed partial class OverlayViewModel : ObservableObject
         _ignored = false;
         SetStatus("");
         // Checking whether the voice is installed reads the disk. Do it once per reply.
-        _readCodexReply = !forPhone && _host.PlayingBackend == "codex" && _host.Chat is ICodexVoiceChat;
-        _readLocalReply = !forPhone && !_readCodexReply && _host.UsesLocalVoice;
+        _readCodexReply = PcAudio && !forPhone && _host.PlayingBackend == "codex" && _host.Chat is ICodexVoiceChat;
+        _readLocalReply = PcAudio && !forPhone && !_readCodexReply && _host.UsesLocalVoice;
         if (_readCodexReply) _host.Voice.PrepareCodexReply();
     }
 

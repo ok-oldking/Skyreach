@@ -7,10 +7,7 @@ using Skyreach.Core.Voice;
 
 namespace Skyreach.App.Services;
 
-/// <summary>
-/// Speech of one phone. It is recognized like speech at this PC, and replies are read with the same voice, but the microphone, the speakers and
-/// the settings of this PC are not touched.
-/// </summary>
+/// <summary>Only the phone holding the audio grant may feed the recognizer or receive speech.</summary>
 internal sealed class PhoneSpeech : IPhoneSpeech
 {
     /// <summary>Above this level somebody probably speaks, in dB.</summary>
@@ -46,7 +43,9 @@ internal sealed class PhoneSpeech : IPhoneSpeech
         _voice.Started += _ => Dispatcher.UIThread.Post(() => Read(0));
         _voice.Progress += (_, fraction) => Dispatcher.UIThread.Post(() => { if (_voice.IsPlaying) Read(fraction); });
         _voice.Completed += (_, _) => Dispatcher.UIThread.Post(() => { if (!_voice.IsPlaying) EndReading(); });
+        host.ReaderChanged += OnReaderChanged;
         vm.PhoneNextReply += OnNextReply;
+        vm.PhoneCodexReply += OnCodexReply;
         vm.PhoneReply += OnReply;
         vm.PhoneReplyDropped += OnReplyDropped;
         _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
@@ -54,20 +53,52 @@ internal sealed class PhoneSpeech : IPhoneSpeech
     }
 
     public bool CanListen => _host.UsesDirectAudio || SpeechModels.IsInstalled(SpeechModels.Get(_host.Settings.SttModel));
-    public bool CanRead => _host.PhoneReader != null;
+    public bool CanRead => _host.PhoneReader != null || _host.PhoneCodex;
+    private CodexReadAloud? _codex;
+    private bool _readsCodex;
+    private Action<float[]>? _feed;
+    private readonly Lock _audioGate = new();
+    public bool SupportsRelease { get; set; } = true;
+    public bool ChosePc { get; set; }
+    public string AudioOwner => _vm.Owner(this);
+    public string AudioEpoch => _vm.AudioEpoch;
+    public string? SwitchAudio(string action) => _vm.ChooseAudio(this, action);
+    internal void NotifyAudio() => Changed?.Invoke();
 
     public IPhonePeer? Peer
     {
         set
         {
-            if (_peer != null) _peer.Audio -= _microphone.Feed;
-            SetFreeMic(false);
-            Cancel();
-            StopReading();
-            _microphone.Forget();
-            _peer = _output.Peer = value;
-            if (value != null) value.Audio += _microphone.Feed;
+            if (_peer == value) return;
+            if (_peer != null) _vm.PhonePresence(this, false);
+            _peer = value;
+            if (value != null) _vm.PhonePresence(this, true);
         }
+    }
+
+    internal void EnableAudio(bool enabled)
+    {
+        lock (_audioGate)
+        {
+            if (_peer != null && _feed != null) _peer.Audio -= _feed;
+            _feed = null;
+            _output.Peer = null;
+            _microphone.Forget();
+            if (enabled && _peer != null)
+            {
+                var epoch = AudioEpoch;
+                void Feed(float[] samples)
+                {
+                    lock (_audioGate) if (_feed != null && epoch == AudioEpoch) _microphone.Feed(samples);
+                }
+                _peer.Audio += _feed = Feed;
+                _output.Peer = _peer;
+                return;
+            }
+        }
+        SetFreeMic(false);
+        Cancel();
+        StopReading();
     }
 
     private FreeMic? _free;
@@ -87,7 +118,7 @@ internal sealed class PhoneSpeech : IPhoneSpeech
             Show("idle");
             return null;
         }
-        if (!CanFreeMic || _peer == null) return "unavailable";
+        if (!CanFreeMic || _feed == null) return "unavailable";
         if (_state != "idle") return "busy";
         _turn = null;
         _microphone.Forget();
@@ -162,7 +193,7 @@ internal sealed class PhoneSpeech : IPhoneSpeech
 
     public string? Start(string turn)
     {
-        if (!CanListen) return "unavailable";
+        if (!CanListen || _feed == null) return "unavailable";
         if (FreeMicOn || _state != "idle") return "busy";
         _approval = _vm.BeginApprovalSpeech(_voice.IsPlaying);
         // The microphone of the phone would hear it.
@@ -256,6 +287,13 @@ internal sealed class PhoneSpeech : IPhoneSpeech
 
     // ---- Reading
 
+    private void OnReaderChanged()
+    {
+        StopReading();
+        if (!CanRead) ReadAloud = false;
+        Changed?.Invoke();
+    }
+
     public bool ReadAloud
     {
         get => _readAloud;
@@ -276,17 +314,26 @@ internal sealed class PhoneSpeech : IPhoneSpeech
 
     private void OnNextReply()
     {
-        _readsThis = _readAloud && _peer != null && (FreeMicOn || _state is "idle" or "transcribing");
+        _readsThis = _readAloud && _feed != null && CanRead && (FreeMicOn || _state is "idle" or "transcribing");
         if (_peer != null) Log.Info($"Phone audio: reply readAloud={_readAloud} enabled={_readsThis} synthesizer={CanRead}");
         if (!_readsThis) return;
         // The voice may have been changed in the settings.
-        _voice.SetSynthesizer(_host.PhoneReader);
+        _readsCodex = _host.PhoneCodex;
+        _voice.SetSynthesizer(_host.PhoneReader, _readsCodex ? _codex ??= new CodexReadAloud(_output) : null);
         _voice.NextReply();
+        if (_readsCodex) _voice.PrepareCodexReply();
     }
 
     private void OnReply(string text, bool final)
     {
-        if (_readsThis) _voice.Update(text, final);
+        if (_readsThis && !_readsCodex) _voice.Update(text, final);
+    }
+
+    private void OnCodexReply(string reply)
+    {
+        if (!_readsThis || !_readsCodex) return;
+        _readsThis = false;
+        _voice.ReadCodexReply(reply);
     }
 
     private void OnReplyDropped()
@@ -298,6 +345,7 @@ internal sealed class PhoneSpeech : IPhoneSpeech
 
     private void Read(double progress)
     {
+        if (_feed == null || !_voice.IsPlaying) return;
         var started = _readMessage == null;
         if (started) _readMessage = _desk.ReplyId;
         if (_readMessage == null) return;
@@ -323,11 +371,14 @@ internal sealed class PhoneSpeech : IPhoneSpeech
 
     public void Dispose()
     {
+        _host.ReaderChanged -= OnReaderChanged;
         _vm.PhoneNextReply -= OnNextReply;
+        _vm.PhoneCodexReply -= OnCodexReply;
         _vm.PhoneReply -= OnReply;
         _vm.PhoneReplyDropped -= OnReplyDropped;
         Peer = null;
         _voice.Dispose();
+        _codex?.Dispose();
         _output.Dispose();
     }
 }

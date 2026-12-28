@@ -13,7 +13,7 @@ public sealed partial class OverlayViewModel
         get => _host.PlayingBackend != "none";
         set
         {
-            if (value == ReadAloud) return;
+            if (!PcAudio || value == ReadAloud) return;
             // Silent at once. The reply goes on as text.
             if (!value) StopPlayback(announce: false);
             _host.Store.Update(s => s.PlayingBackend = value ? s.PreviousReader : "none");

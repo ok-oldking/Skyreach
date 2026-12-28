@@ -71,6 +71,7 @@ public sealed partial class OverlayViewModel
         if (chat is ICodexVoiceChat voice)
             voice.NativeReplyReady += reply => Post(() =>
             {
+                if (!_stopping && !_ignored) PhoneCodexReply?.Invoke(reply);
                 if (!_readCodexReply || _stopping || _host.PlayingBackend != "codex") return;
                 // Keep Stop available while Codex is fetching the audio.
                 if (_host.Voice.ReadCodexReply(reply)) return;

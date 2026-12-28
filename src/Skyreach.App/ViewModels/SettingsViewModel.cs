@@ -64,7 +64,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         VoiceClarity = new(host);
         VoiceClarity.DeviceChanged += OnMicrophoneMoved;
         CodexVoices = new(new CodexAccountVoices().LoadAsync,
-            host.Platform.Audio.PlayPreviewAsync);
+            host.PlayPreviewAsync);
         host.ChatChanged += OnChatChanged;
         Agents = ChatProviders.All.Select(p => new AgentCard(p,
             new(p.App, p.Name, host.Agents, () => p.SavedModel!(S) ?? new(), c => host.ChooseModel(p, c)),
@@ -572,7 +572,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     private void Measure()
     {
         // Free mic and a recording tell the level themselves.
-        if (!_levelTimer.IsEnabled || _host.FreeMic.IsRunning || _host.Dictation.IsRecording) { StopMeasuring(); return; }
+        if (!_host.PcAudio || !_levelTimer.IsEnabled || _host.FreeMic.IsRunning || _host.Dictation.IsRecording) { StopMeasuring(); return; }
         if (_measuring) return;
         _measuring = true;
         _nextTry = DateTime.UtcNow.AddSeconds(3);
