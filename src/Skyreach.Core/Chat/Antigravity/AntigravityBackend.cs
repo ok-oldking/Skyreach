@@ -1015,7 +1015,7 @@ public sealed class AntigravityBackend : ILocalChatBackend, IModelChoiceChat, IS
 
     void IAntigravityListener.Early(string markdown)
     {
-        if (_canSpeakEarly && _presentation?.HasPresented != true && !_scope.KeepsEarlyTextSilent && CodexReply.ForSpeech(markdown) is { Length: > 0 } speech) SpeechLineReady?.Invoke(speech, false);
+        if (_canSpeakEarly && !_scope.HasBegun && _presentation?.HasPresented != true && !_scope.KeepsEarlyTextSilent && CodexReply.ForSpeech(markdown) is { Length: > 0 } speech) SpeechLineReady?.Invoke(speech, false);
         if (_presentation != null)
         {
             _presentation.Preview(markdown, complete: true);

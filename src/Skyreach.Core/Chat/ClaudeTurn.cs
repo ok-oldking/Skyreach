@@ -11,7 +11,8 @@ internal interface IClaudeListener
     /// <summary>The answer so far, while a message is written. Nobody knows yet whether it is the last one.</summary>
     void Writing(string markdown);
     /// <summary>A message that comes before further work.</summary>
-    void Early(string markdown);
+    /// <param name="begun">The work had already begun in an earlier message, so this is only a note about it.</param>
+    void Early(string markdown, bool begun);
     void Answer(string markdown);
     /// <summary>Claude Code has ended the turn. It may still start another one for a message that was added late.</summary>
     void Completed();
@@ -40,6 +41,8 @@ internal sealed class ClaudeTurn(string id, IClaudeListener listener, string sen
     private string _message = "";
     // The message that was being written when the user added another one belongs to the answer before it.
     private string _before = "";
+    // The message with the first work for the answer. Its calls are reported before its text is complete.
+    private string? _firstWork;
     private bool _started;
 
     public bool Finished { get; private set; }
@@ -75,9 +78,13 @@ internal sealed class ClaudeTurn(string id, IClaudeListener listener, string sen
     public void Restart()
     {
         _before = _message;
+        _firstWork = null;
         _calls.Clear();
         _text.Clear();
     }
+
+    /// <summary>Claude has the added message only now. What it did since <see cref="Restart"/> was still for the one before.</summary>
+    public void Taken() => _firstWork = null;
 
     /// <summary>True when the answer is complete and nothing runs in the background.</summary>
     public bool Accept(JsonElement row)
@@ -176,7 +183,7 @@ internal sealed class ClaudeTurn(string id, IClaudeListener listener, string sen
                 if (reason is "tool_use" or "pause_turn")
                 {
                     // What comes with the call that ignores speech is only about that speech.
-                    if (_calls.Values.All(c => c.Tool != CodexPresentation.IgnoreTool)) listener.Early(text);
+                    if (_calls.Values.All(c => c.Tool != CodexPresentation.IgnoreTool)) listener.Early(text, begun: _firstWork != null && _firstWork != _message);
                 }
                 else listener.Answer(text);
                 break;
@@ -201,6 +208,7 @@ internal sealed class ClaudeTurn(string id, IClaudeListener listener, string sen
         foreach (var part in message.Items("content"))
             if (IsWork(part)) listener.Worked(part.Str("id"));
         if (message.Str("id") == _before && _before.Length > 0) return;
+        if (message.Items("content").Any(IsWork)) _firstWork ??= message.Str("id");
         foreach (var part in message.Items("content"))
             if (part.Str("type") == "tool_use" && part.Str("name").StartsWith(ToolPrefix, StringComparison.Ordinal))
                 _calls[part.Str("id")] = OnDemandTools.Unwrap(part.Str("name")[ToolPrefix.Length..], part.Prop("input").Clone());

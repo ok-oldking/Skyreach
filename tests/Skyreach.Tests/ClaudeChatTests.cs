@@ -97,7 +97,7 @@ public sealed class ClaudeChatTests : IDisposable
             var stop = more || calls.Length > 0 ? "tool_use" : "end_turn";
             var content = new List<object>();
             if (text.Length > 0) content.Add(new { type = "text", text });
-            content.AddRange(calls.Select(c => new { type = "tool_use", id = c.Id, name = "mcp__skyreach__" + c.Tool, input = c.Input }));
+            content.AddRange(calls.Select(c => new { type = "tool_use", id = c.Id, name = c.Tool is "Bash" or "ToolSearch" ? c.Tool : "mcp__skyreach__" + c.Tool, input = c.Input }));
             Row(new { type = "assistant", session_id = Id, message = new { id, model = "claude-opus-5-6", content } });
             Row(new { type = "stream_event", session_id = Id, @event = new { type = "message_delta", delta = new { stop_reason = stop } } });
             Save(new { type = "assistant", uuid = Next(), parentUuid = _parent, sessionId = Id, message = new { id, model = "claude-opus-5-6", stop_reason = stop, content } });
@@ -445,6 +445,78 @@ public sealed class ClaudeChatTests : IDisposable
         Assert.True((await _replies.Reader.ReadAsync(Token)).Success);
         Assert.Equal("The parser drops a bracket.", _shown);
         Assert.Equal(["answer: I am looking.", "restarted", "voice: The parser drops a bracket."], _log);
+    }
+
+    private static void Work(Process process, string say = "", string tool = "Bash")
+    {
+        var id = Guid.NewGuid().ToString();
+        process.Say(say, calls: (id, tool, new { command = "dir" }));
+        process.Result(id, "ok");
+    }
+
+    [Theory]
+    [InlineData("Let me look.")] // In the same message as the first call.
+    [InlineData("")]
+    public async Task ANoteAfterTheWorkHasBegunIsNotReadAloud(string first)
+    {
+        await using var backend = Start();
+        var chat = await OpenedAsync();
+        var process = await SentAsync(backend, new(chat.Id, "Try it.", []));
+        process.Init();
+        var interim = new ConcurrentQueue<string>();
+        backend.InterimReply += m => interim.Enqueue(m.Text);
+        // Looking up a tool and telling the progress is not work yet.
+        Work(process, tool: "ToolSearch");
+        process.Call("set_progress", "Looking");
+        Work(process, first);
+        Work(process, "My own key file has too-open permissions.");
+        process.Call("set_progress", "Fixing", say: "Tightening them.");
+        // It is still shown.
+        Assert.Contains("Tightening them.", interim);
+        process.Say("It works.");
+        process.End("It works.");
+        Exit(process);
+        Assert.True((await _replies.Reader.ReadAsync(Token)).Success);
+        Assert.Equal([.. first.Length > 0 ? ["early: " + first] : Array.Empty<string>(), "voice: It works."], _log.Where(l => !l.StartsWith("progress")));
+
+        // The next message starts over, and speak works at any time.
+        _log.Clear();
+        process = await SentAsync(backend, new(chat.Id, "Again.", []));
+        process.Init();
+        Work(process, "Once more.");
+        Work(process, "A note.");
+        process.Call("speak", "It still works.", say: "Another note.");
+        process.Say("Told the user.");
+        process.End("Told the user.");
+        Exit(process);
+        Assert.True((await _replies.Reader.ReadAsync(Token)).Success);
+        Assert.Equal(["early: Once more.", "answer: It still works.", "voice: It still works."], _log);
+    }
+
+    [Fact]
+    public async Task TheFirstSentenceAfterAnAddedMessageIsReadAlthoughTheWorkHadBegun()
+    {
+        await using var backend = Start();
+        var chat = await OpenedAsync();
+        var process = await SentAsync(backend, new(chat.Id, "Find the bug.", []));
+        process.Init();
+        Work(process);
+        var steering = backend.SteerAsync(new(chat.Id, "Only in the parser.", []));
+        var lines = process.More.ReadAllAsync(Token).GetAsyncEnumerator(Token);
+        await lines.MoveNextAsync();
+        lines.Current.Written = true;
+        process.Row(new { type = "command_lifecycle", command_uuid = lines.Current.Id, state = "queued" });
+        Assert.True(await steering.WaitAsync(Token));
+        // Claude was already asked for this step when the message came.
+        Work(process);
+        process.Row(new { type = "command_lifecycle", command_uuid = lines.Current.Id, state = "started" });
+        Work(process, "Only the parser, then.");
+        Work(process, "A note.");
+        process.Say("Found it.");
+        process.End("Found it.");
+        Exit(process);
+        Assert.True((await _replies.Reader.ReadAsync(Token)).Success);
+        Assert.Equal(["restarted", "early: Only the parser, then.", "voice: Found it."], _log);
     }
 
     [Fact]

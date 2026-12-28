@@ -1004,6 +1004,7 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelChoiceChat, ISt
                 if (_attached is { } tools) tools.IsReport = false;
                 told.TrySetResult(true);
             }
+            else if (state == Delivery.Active) _live?.Reader?.Taken();
         });
         if (message == null) return false;
         var added = await told.Task;
@@ -1035,10 +1036,10 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelChoiceChat, ISt
         else Publish(markdown, streaming: true);
     }
 
-    void IClaudeListener.Early(string markdown)
+    void IClaudeListener.Early(string markdown, bool begun)
     {
         if (WritesByItself) return;
-        if (_canSpeakEarly && !_scope.KeepsEarlyTextSilent && CodexReply.ForSpeech(markdown) is { Length: > 0 } speech) SpeechLineReady?.Invoke(speech, false);
+        if (_canSpeakEarly && !begun && !_scope.KeepsEarlyTextSilent && CodexReply.ForSpeech(markdown) is { Length: > 0 } speech) SpeechLineReady?.Invoke(speech, false);
         if (_presentation != null)
         {
             _presentation.Preview(markdown, complete: true);

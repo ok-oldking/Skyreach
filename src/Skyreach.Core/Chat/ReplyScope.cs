@@ -26,12 +26,16 @@ public sealed class ReplyScope(bool freeMic)
     /// <summary>The agent used a tool for the user or answered.</summary>
     internal bool HasWorked => _worked;
 
+    /// <summary>The agent used a tool for the user since the latest message joined. Text before the answer is then only a note about the work.</summary>
+    internal bool HasBegun { get; private set; }
+
     /// <summary>Another message joined the reply.</summary>
     internal void Join(bool freeMic)
     {
         _messages++;
         _onlyFreeMic &= freeMic;
         _ignoredLast = false;
+        HasBegun = false;
     }
 
     internal void Ignore()
@@ -44,7 +48,7 @@ public sealed class ReplyScope(bool freeMic)
     internal void Work(string step)
     {
         if (!_work.Add(step)) return;
-        _worked = true;
+        _worked = HasBegun = true;
         _ignoredLast = false;
     }
 
