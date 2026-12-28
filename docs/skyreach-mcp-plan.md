@@ -124,6 +124,8 @@ The agent decides where a task goes and when it starts. Skyreach reports what is
 | The overlay asks for the text of the open task once a second (`AgentTasks.Read`). | A chat can write many times a second, and only one task is read at a time. The text is saved only for an interrupted task. |
 | `send_task` takes `after`, the ID of an unfinished task, only for a next step that the user asked for. Skyreach sends it once, if that task completes. | A report turn cannot start work, so an agreed next step has to be known before. |
 | `send_task` takes `continues`, the ID of a task that failed or was stopped, for the same work in the same chat. Both are one entry in the list. | Neither the chat nor the text shows whether a message goes on with something or asks for something new. Only the agent that talks with the user knows. |
+| `settle_task` closes a reminder only with its exact text and evidence. In a report turn it also needs `verified_by`, a later completed task of the project. | Work is often finished in another chat than the one with the reminder. The text of a report alone must not close anything. |
+| Skyreach never closes a reminder because of its age, a similar title or a successful build with steps left. | Those say nothing about whether the work is finished. |
 | `interrupted-tasks.json` keeps the last 20 of these for a week, with request and progress. | The chat goes on in the same place, so it no longer shows where the interruption was. |
 | `send_task` requires `when`: `now` or `queue`. | A busy chat used to queue every task, also a correction that came too late to matter there. |
 | `now` sends nothing to a busy chat and returns the choices. Skyreach looks again right before the handover. | The chat can become busy meanwhile. |

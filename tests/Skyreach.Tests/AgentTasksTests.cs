@@ -49,6 +49,8 @@ public sealed partial class AgentTasksTests : IDisposable
         public volatile string Status = "inProgress";
         public volatile bool Picked = true, Ended;
         public string Answer = "All tests pass.";
+        /// <summary>Answers a message at once, for a chat that was at rest before it.</summary>
+        public Func<string, string>? Replies;
         public string? Phase;
         public volatile bool EndedAll;
         public void EndAll() => EndedAll = true;
@@ -150,6 +152,7 @@ public sealed partial class AgentTasksTests : IDisposable
             }
             Whole = data.Items("input").First().Str("text");
             Sent = HandoverNote.Remove(Whole);
+            if (Replies != null) Answer = Replies(Whole);
             ClientId = data.Str("clientUserMessageId");
             return new { queuedSubmission = new { id = "q1" } };
         }

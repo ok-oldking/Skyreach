@@ -25,7 +25,7 @@ public class OnDemandToolsTests
         string[] later =
         [
             "app_action", "app_status", "capture_window", "change_settings", "control_window", "create_project", "delete_schedule", "inspect_window", "integrate_task", "list_schedules", "list_settings", "list_windows",
-            "obs_scale_filter", "open_app", "proactive_status", "read_history", "read_project", "remember", "remember_project", "run_schedule", "save_schedule", "screenshot", "search_history", "start_proactive", "stop_proactive"
+            "obs_scale_filter", "open_app", "proactive_status", "read_history", "read_project", "remember", "remember_project", "run_schedule", "save_schedule", "screenshot", "search_history", "settle_task", "start_proactive", "stop_proactive"
         ];
         Assert.Equal(later, All.SelectMany(g => g.Tools.Keys).Order(StringComparer.Ordinal));
         string[] now =

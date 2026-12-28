@@ -165,8 +165,9 @@ public sealed partial class AgentTasksTests
             await UntilAsync(() => codex.Whole != null);
             var note = codex.Whole!;
             Assert.Contains(note.Split('\n'), l => l.StartsWith("22223333/") && l.EndsWith(" | waiting | CI"));
-            Assert.DoesNotContain("33334444/", note);
-            Assert.DoesNotContain("44445555/", note);
+            // They are of the same project, and it says that they come from somewhere else.
+            Assert.Contains(note.Split('\n'), l => l.StartsWith("33334444/") && l.EndsWith(" | attention | another chat, \"Side chats\": Other chat"));
+            Assert.Contains(note.Split('\n'), l => l.StartsWith("44445555/") && l.Contains(" | another chat, "));
             var key = note.Split('\n').Single(l => l.StartsWith(prior.Id + "/")).Split(' ')[0];
             Assert.Contains(tasks.Snapshot(), t => t.Id == prior.Id && t.Attention == prior.Attention);
             var marker = $"SKYREACH-RESOLVED {key} | {resolution}\n";

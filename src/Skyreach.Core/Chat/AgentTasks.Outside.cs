@@ -1,16 +1,18 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Skyreach.Core.Diagnostics;
 
 namespace Skyreach.Core.Chat;
 
 public sealed partial class AgentTasks
 {
-    // Only an explicit, single target can make a successful run conclusive.
-    // Never follow a link found in prose, send credentials or follow redirects.
-    [GeneratedRegex(@"\Ahttps://github\.com/([a-zA-Z0-9-]+/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*)/actions/runs/([1-9][0-9]*)\z")]
-    private static partial Regex PublicRunUrl();
+    // Only explicit targets can end a wait, and only when all of them are met: a run that succeeded, a pull request that was merged, or a release that is
+    // public with its files. Never follow a link found in prose, send credentials or follow redirects.
+    [GeneratedRegex(@"\A(?<url>https://github\.com/(?<repo>[a-zA-Z0-9-]+/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*)/(?:actions/runs/(?<run>[1-9][0-9]{0,17})|pull/(?<pull>[1-9][0-9]{0,17})|releases/tag/(?<tag>[a-zA-Z0-9][a-zA-Z0-9._-]*)))(?:(?<=/tag/[^/]*) \| (?<files>[1-9][0-9]?))?\z")]
+    private static partial Regex PublicTarget();
 
     private const string WaitPrefix = "SKYREACH-WAIT ";
+    private const int MostTargets = 10;
     private static readonly HttpClient PublicGitHub = new(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
         { Timeout = TimeSpan.FromSeconds(10), MaxResponseContentBufferSize = 512 * 1024 };
     internal HttpClient RunClient { get; init; } = PublicGitHub;
@@ -21,11 +23,18 @@ public sealed partial class AgentTasks
     private void RecordPublicRun(AgentTask task)
     {
         if (!OutsideWait(task)) return;
-        var start = task.Result.LastIndexOf('\n') + 1;
-        if (task.Result.IndexOf(WaitPrefix, StringComparison.Ordinal) != start) return;
-        var url = task.Result[(start + WaitPrefix.Length)..];
-        if (!PublicRunUrl().IsMatch(url)) return;
-        task.PublicRun = url;
+        var start = task.Result.Length;
+        var targets = new List<string>();
+        while (start > 1)
+        {
+            var line = task.Result.LastIndexOf('\n', start - 1 - (targets.Count > 0 ? 1 : 0)) + 1;
+            if (!task.Result.AsSpan(line).StartsWith(WaitPrefix)) break;
+            targets.Insert(0, task.Result[(line + WaitPrefix.Length)..start].Trim());
+            start = line;
+        }
+        // One that Skyreach cannot check, or one elsewhere in the text, leaves the whole wait to the user.
+        if (targets.Count is 0 or > MostTargets || task.Result.IndexOf(WaitPrefix, StringComparison.Ordinal) != start || !targets.All(PublicTarget().IsMatch)) return;
+        task.PublicRun = string.Join('\n', targets);
         task.Result = start == 0 ? task.Attention! : task.Result[..start].TrimEnd();
         _ = CheckAfterBuildAsync(task);
     }
@@ -55,39 +64,55 @@ public sealed partial class AgentTasks
             if (_closing) return Task.CompletedTask;
             foreach (var task in _tasks)
             {
-                if (!OutsideWait(task) || task.PublicRun is not { } url || task.NextRunCheck > UtcNow ||
-                    PublicRunUrl().Match(url) is not { Success: true } match || !long.TryParse(match.Groups[2].Value, out var id)) continue;
+                if (!OutsideWait(task) || task.PublicRun is not { } saved || task.NextRunCheck > UtcNow) continue;
+                var targets = saved.Split('\n').Select(t => PublicTarget().Match(t)).ToList();
+                if (targets.Any(t => !t.Success)) continue;
                 task.NextRunCheck = UtcNow.AddMinutes(2);
-                checks.Add(Task.Run(() => CheckRunAsync(task, match.Groups[1].Value, id, url)));
+                checks.Add(Task.Run(() => CheckTargetsAsync(task, targets, saved)));
             }
         }
         return Task.WhenAll(checks);
     }
 
-    private async Task CheckRunAsync(AgentTask task, string repo, long id, string url)
+    private async Task CheckTargetsAsync(AgentTask task, List<Match> targets, string saved)
     {
+        foreach (var target in targets)
+            if (!await IsMetAsync(target)) return;
+        lock (_gate)
+        {
+            if (_closing || !_tasks.Contains(task) || !OutsideWait(task) || task.PublicRun != saved) return;
+            Settle(task, task.Id, "GitHub: " + string.Join(", ", targets.Select(t => t.Value)));
+            SaveHistory();
+        }
+        Log.Info($"Task {task.Id} waited for {targets.Count} public GitHub results, and all are there");
+        Changed?.Invoke();
+    }
+
+    private async Task<bool> IsMetAsync(Match target)
+    {
+        string Part(string name) => target.Groups[name].Value;
+        var (run, pull, tag) = (Part("run"), Part("pull"), Part("tag"));
+        var path = run.Length > 0 ? "actions/runs/" + run : pull.Length > 0 ? "pulls/" + pull : "releases/tags/" + tag;
+        JsonElement found;
         try
         {
-            using var request = new HttpRequestMessage(HttpMethod.Get, $"https://api.github.com/repos/{repo}/actions/runs/{id}");
+            using var request = new HttpRequestMessage(HttpMethod.Get, $"https://api.github.com/repos/{Part("repo")}/{path}");
             request.Headers.UserAgent.ParseAdd("Skyreach");
             using var response = await RunClient.SendAsync(request, _shutdown.Token);
-            if (response.StatusCode != System.Net.HttpStatusCode.OK) return;
-            var run = JsonSerializer.Deserialize<JsonElement>(await response.Content.ReadAsByteArrayAsync(_shutdown.Token));
-            if (run.ValueKind != JsonValueKind.Object || !run.TryGetProperty("id", out var number) ||
-                number.ValueKind != JsonValueKind.Number || !number.TryGetInt64(out var actual) || actual != id ||
-                run.Str("html_url") != url || run.Str("status") != "completed" || run.Str("conclusion") != "success") return;
+            if (response.StatusCode != System.Net.HttpStatusCode.OK) return false;
+            found = JsonSerializer.Deserialize<JsonElement>(await response.Content.ReadAsByteArrayAsync(_shutdown.Token));
         }
         catch (Exception error) when (error is HttpRequestException or OperationCanceledException or JsonException)
         {
-            return;
+            return false;
         }
-
-        lock (_gate)
-        {
-            if (_closing || !_tasks.Contains(task) || !OutsideWait(task) || task.PublicRun != url) return;
-            SettleReminder(task);
-            SaveHistory();
-        }
-        Changed?.Invoke();
+        if (found.ValueKind != JsonValueKind.Object || found.Str("html_url") != Part("url")) return false;
+        bool Is(string name, string number) => found.Prop(name) is { ValueKind: JsonValueKind.Number } value && value.GetRawText() == number;
+        if (run.Length > 0) return Is("id", run) && found.Str("status") == "completed" && found.Str("conclusion") == "success";
+        if (pull.Length > 0) return Is("number", pull) && found.Prop("merged").ValueKind == JsonValueKind.True;
+        // A draft has no public page yet, and a file is listed before it is uploaded.
+        var files = found.Items("assets").ToList();
+        return found.Str("tag_name") == tag && found.Prop("draft").ValueKind == JsonValueKind.False && found.Str("published_at").Length > 0
+            && files.All(f => f.Str("state") == "uploaded") && files.Count >= (Part("files") is { Length: > 0 } least ? int.Parse(least) : 0);
     }
 }

@@ -502,7 +502,8 @@ public sealed partial class AgentTasksTests
             Assert.Equal("Blocked", tasks.Read(review.Id)!.Earlier.Single().Text);
             Assert.Null(tasks.NextReport());
             tasks.Reported(review.Id);
-            Assert.True((await Call(tasks, "send_task", new { chat = ChatId, message = "Again", when = "now", summary = Asked, continues = review.Id })).Error);
+            // The one that was replaced is over, and its ID leads to the one that waits now.
+            Assert.DoesNotContain("attention", Row(await Call(tasks, "task_status", new { id = prior.Id }), prior.Id).EnumerateObject().Select(p => p.Name));
         }
     }
 

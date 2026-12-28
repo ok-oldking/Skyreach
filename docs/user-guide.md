@@ -520,6 +520,10 @@ Skyreach starts a new chat with a note about the latest work and says so. A task
 - **What is finished** is one line, such as “3 finished”. Click it to open or fold them. Completed tasks leave after an hour. One that only waits for something outside, such as a build, is marked in blue.
   **Clear finished** never removes what still needs you.
 
+What a task left open closes by itself once it is settled, also when that happens in another chat: when a task that goes on with it is done, when a later task of the same project names it with the evidence that it checked,
+or when a public GitHub run, pull request or release that the task waited for is there. The chat can also close it after a check, or when you say that it is done. If only a part is settled, or nobody checked it, it stays open.
+The result, and what settled it, stay in the history.
+
 An entry only offers what the app allows: stop the task, or try again after a message that was certainly not delivered. Click a task to replace the list and conversation with its details. They stay open when you leave the full view and come back. Use the mouse Back button, Left Arrow or Backspace to return. Text editing and configured shortcuts take precedence. The small view only shows what asks you now.
 
 Point at the ring on an entry to see how many tokens the task used, with its new input, input from the cache and output, and what they would cost at API prices. The card of a finished task in the conversation has the same ring. Every model call counts,

@@ -23,7 +23,7 @@ public sealed partial class AgentTasks
                 var candidates = links.Where(l => l is { Chat.Length: > 0 } && l.Chat == task.Chat && l.Task == task.Id)
                     .Select(l => (Link: l, Prior: past.FirstOrDefault(t => t.Id == l.Continues)))
                     .Where(pair => pair.Prior is { CanResumeAction: true } prior && prior != task &&
-                        prior.Chat == task.Chat && prior.App == task.App && prior.EndedAt <= task.Created)
+                        SameLine(task, prior) && prior.EndedAt <= task.Created)
                     .Distinct().ToList();
                 if (candidates is [{ Prior: { } prior, Link: var link }] &&
                     (task.ResumesAction == null || task.ResumesAction == prior))
@@ -45,25 +45,22 @@ public sealed partial class AgentTasks
         var first = task;
         while (first.Earlier is { } earlier)
         {
-            if (earlier.Chat != task.Chat || earlier.App != task.App) return null;
+            // The work may have gone on in a new chat meanwhile.
+            if (!SameLine(first, earlier)) return null;
             first = earlier;
         }
-        return first.ResumesAction is { CanResumeAction: true } prior &&
-            task.Chat == prior.Chat && task.App == prior.App ? first : null;
+        return first.ResumesAction is { CanGoOn: true } prior && SameLine(first, prior) ? first : null;
     }
 
-    private static bool ResolveAction(AgentTask task)
+    private bool ResolveAction(AgentTask task)
     {
         if (task is not { Ended: "completed", Delivery: Delivery.Active, Scheduled: null } ||
             !task.IsOpen && task.Done != true) return false;
         if (ActionAttempt(task) is not { ResumesAction: { } prior } first) return false;
-        if (task.IsOpen && !task.Waiting)
-        {
-            if (task.Attention == "") task.Attention = prior.Attention;
-            prior.SupersededBy = task.Id;
-        }
-        else prior.ResolvedBy = task.Id;
-        prior.Attention = null;
+        // Waiting for the same thing again settles nothing. After what the user had to do, it does.
+        var superseded = task.IsOpen && (!task.Waiting || prior.Waiting);
+        if (superseded && task.Attention == "") task.Attention = prior.Attention;
+        Settle(prior, task.Id, null, superseded);
         (first.Earlier, first.ResumesAction) = (prior, null);
         return true;
     }
