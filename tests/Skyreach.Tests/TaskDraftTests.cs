@@ -559,6 +559,65 @@ public sealed class TaskDraftTests : IDisposable
         Assert.False(tasks.ChangeDraftAgent(draft.Id, "codex"));
     }
 
+    [Theory]
+    [InlineData(40, 80, 12, "codex")]
+    [InlineData(40, 4, 12, "claude")] // Weekly reserve blocks the preference.
+    [InlineData(12, 80, 12, "codex")] // Enough until reset despite the 15% task estimate.
+    [InlineData(6, 80, 12, "claude")]
+    [InlineData(1, 80, 1, "claude")] // Exhausted even with an imminent reset.
+    [InlineData(40, 80, null, "claude")]
+    public async Task PreferQuotaAccountsForResetAndWeeklyReserve(int left, int weekly, int? minutes, string expected)
+    {
+        var now = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
+        var quotas = new UsageLimits(new Dictionary<string, Func<CancellationToken, Task<IReadOnlyList<UsageLimit>>>>
+        {
+            ["codex"] = _ => Task.FromResult<IReadOnlyList<UsageLimit>>([
+                new("", 300, left, minutes is int m ? now.AddMinutes(m) : null), new("", 10080, weekly, now.AddDays(6))]),
+            ["claude"] = _ => Task.FromResult<IReadOnlyList<UsageLimit>>([new("", 300, 85, now.AddHours(4))])
+        }) { Now = () => now };
+        await using var tasks = new AgentTasks(_ => Task.FromResult<ICodexAppServer>(new DummyCodex()), _state, new FakeOther(_project))
+            { UsageLimits = quotas };
+        var result = await Call(tasks, AgentTools.Send, new { project = _project, message = "Review", dispatch = "confirm" });
+        Assert.False(result.Error, result.Text);
+        var draft = Assert.Single(tasks.Snapshot());
+        Assert.Equal(expected, draft.App);
+        if (expected == "codex") Assert.Contains($"{left}% left, resets in 12 min", draft.Selection);
+    }
+
+    [Fact]
+    public async Task SlowerMeasuredConsumptionWinsWithEqualBalancesAndResets()
+    {
+        var now = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
+        var reset = now.AddMinutes(70);
+        double codex = 60, claude = 51;
+        var quotas = new UsageLimits(new Dictionary<string, Func<CancellationToken, Task<IReadOnlyList<UsageLimit>>>>
+        {
+            ["codex"] = _ => Task.FromResult<IReadOnlyList<UsageLimit>>([new("", 300, codex, reset)]),
+            ["claude"] = _ => Task.FromResult<IReadOnlyList<UsageLimit>>([new("", 300, claude, reset)])
+        }) { Now = () => now };
+        await quotas.ReadAsync("codex");
+        await quotas.ReadAsync("claude");
+        now = now.AddMinutes(10);
+        codex = claude = 50;
+        await using var tasks = new AgentTasks(_ => Task.FromResult<ICodexAppServer>(new DummyCodex()), _state, new FakeOther(_project))
+            { UsageLimits = quotas };
+        var result = await Call(tasks, AgentTools.Send, new { project = _project, message = "Review", dispatch = "confirm" });
+        Assert.False(result.Error, result.Text);
+        Assert.Equal("claude", Assert.Single(tasks.Snapshot()).App);
+    }
+
+    [Fact]
+    public void ProjectionNeedsTimingAndNeverMeasuresAcrossResets()
+    {
+        var now = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
+        var window = new UsageLimit("", 300, 40, now.AddMinutes(60));
+        var read = new AgentLimits("codex", [window], now);
+        var previous = new AgentLimits("codex", [new("", 300, 90, now.AddMinutes(-1))], now.AddMinutes(-10));
+        Assert.Equal(20d / 60, AgentTasks.Remaining(read with { Previous = previous }, "", now).Priority, 6);
+        Assert.Null(AgentTasks.Remaining(read with { Limits = [window with { Minutes = 0 }] }, "", now).Expiring);
+        Assert.Null(AgentTasks.Remaining(read with { Limits = [window with { Resets = null }] }, "", now).Expiring);
+    }
+
     [Fact]
     public async Task FiveHourBudgetRejectsHighestScoreBeforeRankingAndFallback()
     {

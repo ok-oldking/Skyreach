@@ -15,7 +15,11 @@ public sealed record UsageLimit(string Group, int Minutes, double Left, DateTime
 
 /// <param name="Read">When the limits were read, in UTC. Older than the last try when that failed.</param>
 /// <param name="Problem">Why the last try gave nothing, or "".</param>
-public sealed record AgentLimits(string App, IReadOnlyList<UsageLimit> Limits, DateTime Read, string Problem = "");
+public sealed record AgentLimits(string App, IReadOnlyList<UsageLimit> Limits, DateTime Read, string Problem = "")
+{
+    // Keep just one previous sample alongside the reading, even across concurrent cache refreshes.
+    internal AgentLimits? Previous { get; init; }
+}
 
 /// <summary>
 /// How much of their subscriptions the agents have left. Each one is asked through its own program, without a model and without its sign-in ever reaching
@@ -84,7 +88,14 @@ public sealed class UsageLimits
             if (!_readers.TryGetValue(app, out var reader)) return _known[app] = new(app, [], Now(), NoLimits);
             using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(40));
             var limits = await reader(limit.Token);
-            if (limits.Count > 0) return _known[app] = new(app, limits, Now());
+            if (limits.Count > 0)
+            {
+                var previous = Known(app);
+                return _known[app] = new(app, limits, Now())
+                {
+                    Previous = previous is { Limits.Count: > 0 } ? previous with { Previous = null } : null
+                };
+            }
             // What was known belongs to another sign-in.
             return _known[app] = new(app, [], Now(), NoLimits);
         }

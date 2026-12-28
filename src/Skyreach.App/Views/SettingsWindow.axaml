@@ -474,8 +474,8 @@
                   <TextBlock Classes="caption" TextWrapping="Wrap"
                              Text="{l:Tr 'Choose whether tasks for other projects pause for your confirmation or a short countdown before starting. Side chats and follow-up tasks start right away. Applies to your next message.'}" />
                 </StackPanel>
-                <CheckBox IsChecked="{Binding PreferQuota}" Content="{l:Tr 'Prefer the agent with the most remaining quota'}" />
-                <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'For new project chats without a chosen agent and automatic schedules. Turn off to use the most recent project agent.'}" />
+                <CheckBox IsChecked="{Binding PreferQuota}" Content="{l:Tr 'Prefer quota likely to go unused before reset'}" />
+                <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'For new chats and schedules without a chosen agent, use consumption speed and reset times to choose an agent. Turn off to use the project’s most recent agent.'}" />
                 <ComboBox x:Name="TaskConfirmationBox" HorizontalAlignment="Stretch" ItemsSource="{Binding TaskConfirmations}" SelectedItem="{Binding TaskConfirmation}"
                           AutomationProperties.Name="{l:Tr 'Confirm tasks before sending'}" />
                 <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding TaskConfirmationHelp}" />
