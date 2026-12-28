@@ -1,3 +1,8 @@
+using System.Buffers.Binary;
+using System.Buffers.Text;
+using System.Net.Security;
+using System.Net.Sockets;
+using System.Security.Cryptography;
 using System.Net;
 using System.Net.WebSockets;
 using System.Text;
@@ -165,6 +170,83 @@ public class PhoneTests : IDisposable
     public void OnlyTheOwnNetworkReachesTheDoor(string address, bool allowed) => Assert.Equal(allowed, PhoneLanDoor.IsNearby(IPAddress.Parse(address)));
 
     // ---- The door of this PC in its network, with real connections
+
+    [Fact]
+    public async Task OnlyPairedPhonesCanResumeOverIPv6WithoutAService()
+    {
+        Assert.False(PhoneResumeDoor.Global(IPAddress.IPv6Loopback));
+        Assert.False(PhoneResumeDoor.Global(IPAddress.Parse("fd00::1")));
+        Assert.True(PhoneResumeDoor.Global(IPAddress.Parse("2001:db8::1")));
+        var devices = Devices();
+        var door = new PhoneResumeDoor(Host, loopback: true);
+        var open = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var connected = new TaskCompletionSource<IPhonePeer>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var link = new PhoneLink(null, Host, devices, "PC", [door]);
+        link.StateChanged += () => { if (door.IsOpen) open.TrySetResult(); };
+        link.Connected += (_, peer, _) => connected.TrySetResult(peer);
+        link.Start();
+        await open.Task.WaitAsync(Soon);
+        Assert.False(link.IsOpenInNetwork);
+        link.StartPairing();
+
+        static async Task Write(SslStream stream, string text)
+        {
+            var bytes = Encoding.UTF8.GetBytes(text);
+            var size = new byte[4];
+            BinaryPrimitives.WriteInt32BigEndian(size, bytes.Length);
+            await stream.WriteAsync(size);
+            await stream.WriteAsync(bytes);
+        }
+        static async Task<JsonObject> Read(SslStream stream)
+        {
+            var size = new byte[4];
+            await stream.ReadExactlyAsync(size).AsTask().WaitAsync(Soon);
+            var bytes = new byte[BinaryPrimitives.ReadInt32BigEndian(size)];
+            await stream.ReadExactlyAsync(bytes).AsTask().WaitAsync(Soon);
+            return (JsonObject)JsonNode.Parse(bytes)!;
+        }
+        async Task<SslStream> Login(string expected)
+        {
+            var socket = new Socket(AddressFamily.InterNetworkV6, SocketType.Stream, ProtocolType.Tcp);
+            await socket.ConnectAsync(IPAddress.IPv6Loopback, door.Port);
+            var stream = new SslStream(new NetworkStream(socket, ownsSocket: true), false, (_, _, _, _) => true);
+            await stream.AuthenticateAsClientAsync("Skyreach").WaitAsync(Soon);
+            var challenge = await Read(stream);
+            var hash = Base64Url.EncodeToString(stream.RemoteCertificate!.GetCertHash(HashAlgorithmName.SHA256));
+            Assert.True(PhoneKeys.Verify(Host.PublicKey, challenge.Text("tlsProof")!, Encoding.UTF8.GetBytes("skyreach-resume-tls-v1\n" + hash)));
+            var login = PhoneSignal.LoginBytes($"resume:[::1]:{door.Port}", challenge.Text("nonce")!, Phone.Id);
+            await Write(stream, new JsonObject { ["type"] = "service.auth", ["id"] = Phone.Id, ["key"] = Phone.PublicKey, ["sig"] = Phone.Sign(login) }.ToJsonString());
+            var ready = await Read(stream);
+            Assert.Equal(expected, ready.Text("code") ?? ready.Text("host"));
+            return stream;
+        }
+
+        using (await Login("unauthorized")) { }
+        devices.Add(Paired);
+        using (var forbidden = await Login(Host.Id))
+        {
+            await Write(forbidden, Hello(Phone, "near").Encode());
+            await Assert.ThrowsAnyAsync<IOException>(() => Read(forbidden));
+        }
+        using var phone = await Login(Host.Id);
+        using var caller = new Caller();
+        var sdp = await caller.Description.Task.WaitAsync(Soon);
+        _now = DateTime.UtcNow;
+        await Write(phone, Offer(sdp, "resume").Encode());
+        while (true)
+        {
+            var signal = PhoneSignal.Decode(await Read(phone))!;
+            Assert.True(signal.IsSignedBy(Host.PublicKey));
+            if (signal.Type != PhoneSignal.Answer) continue;
+            Assert.NotNull(signal.Open()!["ipv6"]);
+            caller.Connection.SetRemoteDescription(new() { Sdp = signal.Open()!.Text("sdp")!, Type = RtcDescriptionType.Answer });
+            break;
+        }
+        using var peer = await connected.Task.WaitAsync(Soon);
+        await caller.Open.Task.WaitAsync(Soon);
+        link.Revoke(Phone.Id);
+        using (await Login("revoked")) { }
+    }
 
     /// <summary>Plays a phone that signs in at an address.</summary>
     private sealed class Walker : IDisposable

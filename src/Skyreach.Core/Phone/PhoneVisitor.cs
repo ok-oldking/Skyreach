@@ -20,7 +20,7 @@ internal interface IPhoneWay
 /// <summary>Where phones reach this PC without the signaling service: its network, or Bluetooth.</summary>
 internal interface IPhoneEntrance : IDisposable
 {
-    /// <summary>"lan" or "ble".</summary>
+    /// <summary>"lan", "ipv6" or "ble".</summary>
     string Kind { get; }
     bool IsOpen { get; }
     /// <summary>Comes from any thread.</summary>
@@ -33,7 +33,7 @@ internal interface IPhoneEntrance : IDisposable
 /// One phone at an entrance of this PC. It signs in just as at the signaling service, so that the phone needs only one way to talk. That proves its key,
 /// not that it may do anything: <see cref="PhoneGate"/> decides that.
 /// </summary>
-internal sealed class PhoneVisitor(string place, PhoneKeys host, Func<IReadOnlyList<string>> stunServers, Action<PhoneVisitor, PhoneSignal> received, Action<string> send, Action hangUp) : IPhoneWay
+internal sealed class PhoneVisitor(string place, PhoneKeys host, Func<IReadOnlyList<string>> stunServers, Action<PhoneVisitor, PhoneSignal> received, Action<string> send, Action hangUp, PhoneDevices? pairedOnly = null) : IPhoneWay
 {
     public const int LongestMessage = 32 * 1024;
     private const double Burst = 60, PerSecond = 10;
@@ -42,12 +42,17 @@ internal sealed class PhoneVisitor(string place, PhoneKeys host, Func<IReadOnlyL
     private long _last = Stopwatch.GetTimestamp();
     private volatile bool _gone;
 
-    public bool IsNear => true;
+    public bool IsNear => pairedOnly == null;
     /// <summary>Proven by its signature, or null before.</summary>
     public string? Id { get; private set; }
     public event Action? Left;
 
-    public void Greet() => send(new JsonObject { ["v"] = 1, ["type"] = "service.challenge", ["nonce"] = _nonce }.ToJsonString());
+    public void Greet(string? proof = null)
+    {
+        var challenge = new JsonObject { ["v"] = 1, ["type"] = "service.challenge", ["nonce"] = _nonce };
+        if (proof != null) challenge["tlsProof"] = proof;
+        send(challenge.ToJsonString());
+    }
 
     /// <summary>One message after the other.</summary>
     public void Hear(string text)
@@ -61,12 +66,23 @@ internal sealed class PhoneVisitor(string place, PhoneKeys host, Func<IReadOnlyL
         {
             if (json.Text("type") != "service.auth" || json.Text("id") is not { } id || json.Text("key") is not { } key || PhoneKeys.IdOf(key) != id
                 || !PhoneKeys.Verify(key, json.Text("sig") ?? "", PhoneSignal.LoginBytes(place, _nonce, id))) { End(); return; }
+            if (pairedOnly != null && pairedOnly.Find(id)?.Key != key)
+            {
+                send(new JsonObject { ["type"] = "service.denied", ["code"] = pairedOnly.WasRevoked(id) ? "revoked" : "unauthorized" }.ToJsonString());
+                End();
+                return;
+            }
             Id = id;
             // The ID tells a phone that looks for its PC at an old address whether this is the one. It is no proof; the signed answers are.
             send(new JsonObject { ["v"] = 1, ["type"] = "service.ready", ["host"] = host.Id, ["stun"] = new JsonArray([.. stunServers().Select(s => (JsonNode)s)]) }.ToJsonString());
             return;
         }
         if (PhoneSignal.Decode(json) is not { } signal || signal.From != Id) { End(); return; }
+        if (pairedOnly != null && (signal.Type is not (PhoneSignal.Offer or PhoneSignal.Candidate) || pairedOnly.Find(Id) == null))
+        {
+            End();
+            return;
+        }
         if (signal.To != host.Id)
         {
             send(new JsonObject { ["v"] = 1, ["type"] = "service.undeliverable", ["to"] = signal.To, ["connectionId"] = signal.ConnectionId }.ToJsonString());

@@ -37,7 +37,7 @@ internal sealed class PhoneLink : IDisposable
     /// <summary>A direct, encrypted connection to a paired phone. The receiver owns it.</summary>
     public event Action<PairedPhone, IPhonePeer, string>? Connected;
 
-    /// <param name="service">The signaling service, for phones that are elsewhere. Null when only phones nearby are to connect.</param>
+    /// <param name="service">The signaling service, for phones that are elsewhere. Null for serverless access.</param>
     /// <param name="entrances">The ways without that service. This owns them.</param>
     /// <param name="beacon">Tells the network that this PC is here. This owns it.</param>
     public PhoneLink(Uri? service, PhoneKeys keys, PhoneDevices devices, string name, IReadOnlyList<IPhoneEntrance> entrances, IPhoneBeacon? beacon = null)
@@ -57,13 +57,14 @@ internal sealed class PhoneLink : IDisposable
 
     public void Start()
     {
-        foreach (var entrance in _entrances) entrance.Start(Welcome);
+        foreach (var entrance in _entrances)
+            entrance.Start((place, send, hangUp) => Welcome(place, send, hangUp, entrance is PhoneResumeDoor));
         _signals?.Start();
     }
 
-    private PhoneVisitor Welcome(string place, Action<string> send, Action hangUp)
+    private PhoneVisitor Welcome(string place, Action<string> send, Action hangUp, bool resume)
     {
-        var visitor = new PhoneVisitor(place, _keys, () => _signals?.StunServers ?? [], OnSignal, send, hangUp);
+        var visitor = new PhoneVisitor(place, _keys, () => _signals?.StunServers ?? [], OnSignal, send, hangUp, resume ? _devices : null);
         // Without it, the phone would never hear that it was let in, and this PC would list a phone that does not know it.
         visitor.Left += () => Withdraw(a => a.Way == visitor);
         return visitor;
@@ -102,15 +103,18 @@ internal sealed class PhoneLink : IDisposable
             _asking = null;
         }
         if (accept) _devices.Add(new(request.Id, request.Name, request.Key, DateTime.UtcNow));
-        var told = Send(way, request.Id, request.ConnectionId, accept ? PhoneSignal.PairAccept : PhoneSignal.Reject, accept ? Routes([]) : new() { ["code"] = "pair_refused" });
+        var told = Send(way, request.Id, request.ConnectionId, accept ? PhoneSignal.PairAccept : PhoneSignal.Reject, accept ? Routes(way, []) : new() { ["code"] = "pair_refused" });
         if (accept && !told) _devices.Revoke(request.Id);
         Log.Info($"Phone access: a phone was {(accept ? told ? "paired" : "gone before it was paired" : "refused")}");
         return told;
     }
 
     /// <summary>Where a paired phone finds this PC from now on. Its network may have given it another address since the last time.</summary>
-    private JsonObject Routes(JsonObject payload)
+    private JsonObject Routes(IPhoneWay way, JsonObject payload)
     {
+        // The optional service has a strict schema. Only send these addresses directly to a paired phone.
+        if (way is PhoneVisitor && _entrances.OfType<PhoneResumeDoor>().FirstOrDefault() is { IsOpen: true } door)
+            payload["ipv6"] = new JsonArray([.. door.Addresses().Select(a => (JsonNode)a)]);
         payload["lan"] = new JsonArray([.. Lan.Select(a => (JsonNode)a)]);
         payload["signal"] = _service?.ToString() ?? "";
         return payload;
@@ -185,7 +189,7 @@ internal sealed class PhoneLink : IDisposable
             Send(way, phone.Id, id, PhoneSignal.Reject, new() { ["code"] = "bad_message" });
             return;
         }
-        peer.Answered += sdp => Send(way, phone.Id, id, PhoneSignal.Answer, Routes(new() { ["sdp"] = sdp }));
+        peer.Answered += sdp => Send(way, phone.Id, id, PhoneSignal.Answer, Routes(way, new() { ["sdp"] = sdp }));
         peer.CandidateFound += (candidate, mid) => Send(way, phone.Id, id, PhoneSignal.Candidate, candidate == null ? [] : new() { ["candidate"] = candidate, ["sdpMid"] = mid, ["sdpMLineIndex"] = 0 });
         peer.Closed += () => Forget(phone.Id, peer);
         peer.Opened += () =>

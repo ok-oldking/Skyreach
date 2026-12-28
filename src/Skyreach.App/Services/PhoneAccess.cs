@@ -76,7 +76,7 @@ internal sealed class PhoneAccess
             Problem = "The key of this PC could not be read or protected. Phones cannot connect.";
             return;
         }
-        var link = _link = new PhoneLink(service, keys, _devices, HostName, _host.Platform.PhoneRadio is { } radio ? [new PhoneLanDoor(), radio()] : [new PhoneLanDoor()], _host.Platform.PhoneBeacon?.Invoke());
+        var link = _link = new PhoneLink(service, keys, _devices, HostName, _host.Platform.PhoneRadio is { } radio ? [new PhoneLanDoor(), new PhoneResumeDoor(keys), radio()] : [new PhoneLanDoor(), new PhoneResumeDoor(keys)], _host.Platform.PhoneBeacon?.Invoke());
         Problem = wrong;
         void Post(Action action) => Dispatcher.UIThread.Post(() => { if (_link == link) action(); });
         link.StateChanged += () => Post(() =>
