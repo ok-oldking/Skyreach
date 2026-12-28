@@ -86,6 +86,7 @@ public partial class OverlayWindow : Window
             if (e.Action == System.Collections.Specialized.NotifyCollectionChangedAction.Reset) Transcript.ClearSelection();
             else ScrollReplyToEnd();
         };
+        vm.SpokenMessageShown += ScrollToSpokenMessage;
         vm.TaskTextChanged += ScrollTaskDetails;
         TaskDetails.KeyDown += (_, e) =>
         {
@@ -898,6 +899,19 @@ public partial class OverlayWindow : Window
         Dispatcher.UIThread.Post(() =>
         {
             if (!Transcript.IsSelecting) ReplyScroller.ScrollToEnd();
+        }, DispatcherPriority.Background);
+    }
+
+    /// <summary>A new spoken message comes into view. Its transcript can come much later and take more lines, and only moves the view of someone who still reads the end.</summary>
+    private void ScrollToSpokenMessage(bool isNew)
+    {
+        if (isNew) _readsReplyEnd = true;
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!_vm.IsExpanded || !_readsReplyEnd || Transcript.IsSelecting) return;
+            // The end is only known once the new text has its lines.
+            UpdateLayout();
+            ReplyScroller.ScrollToEnd();
         }, DispatcherPriority.Background);
     }
 

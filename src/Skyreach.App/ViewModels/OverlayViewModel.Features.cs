@@ -55,7 +55,10 @@ public sealed partial class OverlayViewModel
             audio.VoicePromptUpdated += (session, prompt) => Post(() =>
             {
                 if (session == Session?.Id && IsReplyPending && !_stopping && !_ignored && _typedWithAudio != null)
+                {
                     Prompt = prompt;
+                    if (_phoneQuestion == null) SpokenMessageShown?.Invoke(false);
+                }
             });
         if (chat is IEarlySpeechChat speech)
             speech.SpeechLineReady += (line, answer) =>

@@ -21,7 +21,7 @@ namespace Skyreach.App.Tests;
 public partial class CompanionOverlayTests
 {
 #pragma warning disable CS0067
-    private sealed class TalkingChat : PlainChat, IInterimReplyChat, ISteeringChat
+    private class TalkingChat : PlainChat, IInterimReplyChat, ISteeringChat
     {
         public bool ShowsEarlyMessage { get; private set; }
         public event Action<ChatMessage>? InterimReply;
