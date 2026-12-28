@@ -12,6 +12,16 @@ dotnet test Skyreach.slnx --no-build
 ./tools/run-dev.ps1
 ```
 
+### Testing Microsoft Store PowerShell
+
+The default suite and release builds skip this integration test. Run it on a Windows machine with
+Microsoft Store PowerShell installed and its `pwsh.exe` app execution alias enabled and allowed to run.
+It checks that stopping an agent ends the child process and that a normal exit leaves the child running.
+
+```powershell
+dotnet test tests/Skyreach.Tests -c Release --filter FullyQualifiedName~StorePowerShellCheck --environment SKYREACH_TEST_STORE_PWSH=1
+```
+
 ### Testing a live chat
 
 To test Skyreach's own chat with the real Claude Code, run this. It uses your Claude Code account and synthetic text, and removes its chats afterwards:

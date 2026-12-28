@@ -5,10 +5,9 @@ using Skyreach.Core.Chat;
 
 namespace Skyreach.Tests;
 
-/// <summary>Run these as administrator too: only then does the launcher have rights to take away.</summary>
-public sealed class CliProcessTests : IDisposable
+public abstract class CliProcessFixture : IDisposable
 {
-    private readonly DirectoryInfo _folder = Directory.CreateTempSubdirectory("skyreach cli-");
+    private protected readonly DirectoryInfo _folder = Directory.CreateTempSubdirectory("skyreach cli-");
     public void Dispose()
     {
         // A process that has just ended can hold its folder for a moment longer.
@@ -19,7 +18,7 @@ public sealed class CliProcessTests : IDisposable
         }
     }
 
-    private ProcessStartInfo PowerShell(string script)
+    private protected ProcessStartInfo PowerShell(string script)
     {
         var file = Path.Combine(_folder.FullName, $"{Guid.NewGuid():N}.ps1");
         File.WriteAllText(file, script, new System.Text.UTF8Encoding(true));
@@ -27,6 +26,13 @@ public sealed class CliProcessTests : IDisposable
             "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", file);
     }
 
+    private protected static async Task<Process> OrphanOf(CliProcess process) =>
+        Process.GetProcessById(int.Parse((await process.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(30)))!));
+}
+
+/// <summary>Run these as administrator too: only then does the launcher have rights to take away.</summary>
+public sealed class CliProcessTests : CliProcessFixture
+{
     [Fact]
     public async Task PassesInputArgumentsEnvironmentFolderAndExitCode()
     {
@@ -83,9 +89,6 @@ public sealed class CliProcessTests : IDisposable
         [Console]::Out.WriteLine((Get-Content orphan.txt))
         """;
 
-    private static async Task<Process> OrphanOf(CliProcess process) =>
-        Process.GetProcessById(int.Parse((await process.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(30)))!));
-
     [Theory]
     [InlineData(true)]
     [InlineData(false)] // It has ended itself.
@@ -113,32 +116,6 @@ public sealed class CliProcessTests : IDisposable
         using (orphan)
             try { Assert.False(orphan.WaitForExit(500)); }
             finally { orphan.Kill(); }
-    }
-
-    /// <summary>What really happened: Codex and Claude Code run commands in pwsh, and Windows starts the one from the Microsoft Store outside the job.</summary>
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task WhatAStoreProgramStartedEndsOnlyWithAStoppedAgent(bool stopped)
-    {
-        var pwsh = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Microsoft", "WindowsApps", "pwsh.exe");
-        if (!File.Exists(pwsh)) return;
-        Process child;
-        using (var process = CliProcess.Start(PowerShell($$"""
-            Set-Content store.ps1 '(Start-Process ping -ArgumentList "-n","90","127.0.0.1" -PassThru -WindowStyle Hidden).Id | Set-Content child.txt; Start-Sleep {{(stopped ? 60 : 1)}}'
-            $store = Start-Process '{{pwsh}}' -WindowStyle Hidden -PassThru -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'store.ps1'
-            while (-not (Test-Path child.txt) -or -not (Get-Content child.txt)) { Start-Sleep -Milliseconds 100 }
-            [Console]::Out.WriteLine((Get-Content child.txt))
-            $store.WaitForExit()
-            """), keepTree: true))
-        {
-            child = await OrphanOf(process);
-            if (stopped) process.Kill();
-            Assert.True(process.WaitForExit(15_000));
-        }
-        using (child)
-            try { Assert.Equal(stopped, child.WaitForExit(stopped ? 5000 : 500)); }
-            finally { if (!child.HasExited) child.Kill(); }
     }
 
     /// <summary>What really happened: a loop that Git Bash had put into the background went on after its task was stopped.</summary>
