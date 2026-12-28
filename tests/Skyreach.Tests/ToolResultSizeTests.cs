@@ -61,7 +61,7 @@ public sealed class ToolResultSizeTests(ITestOutputHelper output) : IDisposable
         File.WriteAllText(Path.Combine(state, "interrupted-tasks.json"), JsonSerializer.Serialize(Enumerable.Range(1, 12).Select(n => new AgentTasks.Interrupted(
             $"task{n:0000}", "claude", $"chat-{n}", DateTime.UtcNow.AddHours(-20 + n), DateTime.UtcNow.AddHours(-19 + n), n == 10 ? "failed" : "completed", n == 10 ? "The build failed." : "",
             $"Fix the login page {n}", Text($"Title of the chat {n}", 90), Project(1), Text($"Task text {n}", 900), Text($"Written {n}", 900), null,
-            Overrides: new("tier:flagship", "high"), Actual: new("claude-opus-5-6", "high"), Attention: n == 9 ? "The user has to log in." : null,
+            Overrides: new("tier:flagship", "high"), Actual: new("claude-opus-5-6", "high"), Attention: n is 2 or 9 ? "The user has to log in." : null,
             Place: n == 9 ? new(Project(1), Project(2), Project(2), "skyreach/task0009") : null))));
         var tasks = new AgentTasks(_ => Task.FromResult<ICodexAppServer>(new Codex(this)), state);
         tasks.Start();
@@ -85,7 +85,10 @@ public sealed class ToolResultSizeTests(ITestOutputHelper output) : IDisposable
         var sent = await tasks.CallAsync(AgentTools.Send, Json(new { project = Project(3), app = "codex", message = Text("Draft text", 900), when = "now", dispatch = "confirm", notes = "Only the login page", summary = "Draft" }), true, default);
         Assert.False(sent.Error, sent.Text);
         var listed = (await CallAsync(tasks, AgentTools.Status, new { })).Items("tasks").ToList();
-        Assert.Equal(11, listed.Count);
+        // The ten latest results, the draft and an older task that still needs attention.
+        Assert.Equal(12, listed.Count);
+        Assert.Equal("The user has to log in.", listed.Single(t => t.Str("id") == "task0002").Str("attention"));
+        Assert.DoesNotContain(listed, t => t.Str("id") == "task0001");
 
         // What the rules need stays, whatever the state.
         foreach (var task in listed)
@@ -100,7 +103,7 @@ public sealed class ToolResultSizeTests(ITestOutputHelper output) : IDisposable
 
         Assert.All(listed.Where(t => t.Str("state") is "completed" or "failed"), t => Assert.All(new[] { "task", "requested", "actual" }, name => Assert.False(Has(t, name), name)));
         // The id brings the rest, also of a task that the list leaves out.
-        foreach (var id in new[] { "task0009", "task0001" })
+        foreach (var id in new[] { "task0009", "task0002", "task0001" })
         {
             var whole = Assert.Single((await CallAsync(tasks, AgentTools.Status, new { id })).Items("tasks"));
             Assert.Equal((id, true), (whole.Str("id"), whole.Str("task").StartsWith("Task text", StringComparison.Ordinal)));
