@@ -239,7 +239,7 @@ public partial class CompanionOverlayTests
             await Drawn();
             vm.ShowTaskList([Task_("a", AgentTaskStage.Working), Task_("b", AgentTaskStage.Working, app: "claude")], Now);
             await Drawn();
-            var usages = window.FindControl<StackPanel>("Notices")!.GetVisualDescendants().OfType<UsageRing>().Where(r => r.IsEffectivelyVisible).ToList();
+            var usages = window.FindControl<StackPanel>("TaskList")!.GetVisualDescendants().OfType<UsageRing>().Where(r => r.IsEffectivelyVisible).ToList();
             Assert.Equal(["Codex", "Claude Code"], usages.Select(r => r.Agent!.Name));
             var usage = usages[0];
             Border Ring(UsageRing of) => of.GetVisualDescendants().OfType<Border>().First(b => b.Classes.Contains("usage"));
@@ -314,7 +314,7 @@ public partial class CompanionOverlayTests
             Assert.Equal((false, false), (usage.IsOpen, window.KeepFullView()));
             vm.ShowTaskList([Task_("a", AgentTaskStage.Working)], Now);
             await Drawn();
-            usage = window.FindControl<StackPanel>("Notices")!.GetVisualDescendants().OfType<UsageRing>().Single(r => r.IsEffectivelyVisible);
+            usage = window.FindControl<StackPanel>("TaskList")!.GetVisualDescendants().OfType<UsageRing>().Single(r => r.IsEffectivelyVisible);
             ring = Ring(usage);
 
             // Once it is over, it is a tip again.

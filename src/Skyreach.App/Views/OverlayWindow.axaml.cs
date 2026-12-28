@@ -9,6 +9,7 @@ using Avalonia.Interactivity;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Skyreach.App.Services;
 using Skyreach.App.ViewModels;
 using Skyreach.Core.Chat;
@@ -66,13 +67,7 @@ public partial class OverlayWindow : Window
         PropertyChanged += (_, e) =>
         {
             if (e.Property == WindowStateProperty && WindowState == WindowState.Minimized) vm.StopWatching();
-            if (e.Property == WindowStateProperty || e.Property == IsVisibleProperty)
-            {
-                var wasShown = vm.OverlayShown;
-                FollowOverlay();
-                // Hiding or minimizing bypasses SetView and preserves the window's layout.
-                if (wasShown && !vm.OverlayShown && vm.HasOpenTask) vm.CloseTaskCommand.Execute(null);
-            }
+            if (e.Property == WindowStateProperty || e.Property == IsVisibleProperty) FollowOverlay();
         };
         void FollowOverlay() => vm.OverlayShown = IsVisible && WindowState != WindowState.Minimized;
         FollowOverlay();
@@ -98,7 +93,22 @@ public partial class OverlayWindow : Window
             e.Handled = true;
             vm.CloseTaskCommand.Execute(null);
         };
+        // The list above can take room from the conversation. Someone who reads its end goes on seeing it.
+        ReplyScroller.ScrollChanged += (_, e) =>
+        {
+            if (e.ViewportDelta.Y == 0 && e.ExtentDelta.Y == 0) _readsReplyEnd = IsAtEnd(ReplyScroller);
+            else if (e.ViewportDelta.Y != 0 && _readsReplyEnd && !Transcript.IsSelecting) ReplyScroller.ScrollToEnd();
+        };
         TaskTitle.Tapped += (_, _) => vm.ToggleTaskRequestCommand.Execute(null);
+        // On the window, because the entry that opened the details has the focus, which is hidden with the list then.
+        // Before the text boxes, which take these keys also when they do nothing there.
+        AddHandler(KeyDownEvent, OnBackKeyDown, RoutingStrategies.Tunnel, handledEventsToo: true);
+        AddHandler(KeyUpEvent, (_, e) => _heldBackKeys.Remove(e.Key), RoutingStrategies.Tunnel, handledEventsToo: true);
+        Deactivated += (_, _) => _heldBackKeys.Clear();
+        AddHandler(PointerPressedEvent, (_, e) =>
+        {
+            if (e.GetCurrentPoint(this).Properties.PointerUpdateKind == PointerUpdateKind.XButton1Pressed && GoBack(e.Source)) e.Handled = true;
+        }, RoutingStrategies.Tunnel);
         vm.PropertyChanged += (_, e) =>
         {
             // The text below gets less room. Someone who follows its end goes on seeing it.
@@ -106,14 +116,14 @@ public partial class OverlayWindow : Window
                 Dispatcher.UIThread.Post(TaskScroller.ScrollToEnd, DispatcherPriority.Background);
         };
         // Once the panel has its place and height.
-        foreach (var part in SmallView.Children.Concat(Notices.Children)) part.PropertyChanged += (_, e) => { if (e.Property == IsVisibleProperty) ShapeSmallView(); };
+        foreach (var part in SmallView.Children.Concat(Notices.Children).Append(TaskList)) part.PropertyChanged += (_, e) => { if (e.Property == IsVisibleProperty) ShapeSmallView(); };
         vm.AutoHideRequested += ScheduleAutoHide;
         var links = new Controls.LinkMenu(vm.OpenLink);
         links.Install(this);
         vm.ViewFileRequested += path =>
         {
             if (LinkTarget.IsMarkdown(path)) new MarkdownViewerWindow(path, links).Show();
-            else ImageViewerWindow.OpenFile(path, links);
+            else ImageViewerWindow.OpenFile(this, vm.HasOpenTask ? TaskTranscript : Transcript, path, links);
         };
         AddHandler(Controls.ReplyView.LinkClickedEvent, (_, e) => vm.OpenLink(e.Url));
         AddHandler(Controls.ChatPictures.ViewRequestedEvent, (_, e) => ImageViewerWindow.Open(this, e.Pictures, e.Index, links));
@@ -126,7 +136,7 @@ public partial class OverlayWindow : Window
             else if (e.PropertyName == nameof(OverlayViewModel.ComposerHint)) UpdateKeycaps();
             else if (e.PropertyName is nameof(OverlayViewModel.EndedOpen) or nameof(OverlayViewModel.HasTasks) or nameof(OverlayViewModel.ShowTasks) or nameof(OverlayViewModel.ShowEndedTasks) or nameof(OverlayViewModel.HasOpenTask) && vm.IsExpanded) FitConversation();
             else if (e.PropertyName == nameof(OverlayViewModel.IsReplyPending) && vm.IsReplyPending) Transcript.ClearSelection();
-            else if (e.PropertyName == nameof(OverlayViewModel.FitsText)) ShapeSmallView();
+            else if (e.PropertyName is nameof(OverlayViewModel.FitsText) or nameof(OverlayViewModel.IsExpanded)) ShapeSmallView();
             else if (e.PropertyName == nameof(OverlayViewModel.ReplyText)) ScrollReplyToEnd();
             else if (e.PropertyName == nameof(OverlayViewModel.Caption))
                 FollowVoice();
@@ -458,7 +468,13 @@ public partial class OverlayWindow : Window
     internal bool IsPill => Panel.Classes.Contains("pill");
 
     /// <summary>The small view has nothing to show but what free mic does.</summary>
-    private void ShapeSmallView() => Panel.Classes.Set("pill", _vm.FitsText && SmallFreeMic.IsVisible && SmallView.Children.Count(c => c.IsVisible) == 1 && !Notices.Children.Any(c => c.IsVisible));
+    private void ShapeSmallView()
+    {
+        var notices = Notices.Children.Any(c => c.IsVisible);
+        Panel.Classes.Set("pill", _vm.FitsText && SmallFreeMic.IsVisible && SmallView.Children.Count(c => c.IsVisible) == 1 && !notices && !TaskList.IsVisible);
+        Notices.Classes.Set("belowTasks", TaskList.IsVisible && !_vm.IsExpanded);
+        Notices.Classes.Set("empty", !notices);
+    }
     private static readonly TimeSpan PetLinger = TimeSpan.FromMilliseconds(700);
     private DateTime _overPetAt;
 
@@ -568,7 +584,7 @@ public partial class OverlayWindow : Window
     }
 
     /// <summary>The full view may grow up to the top of the screen.</summary>
-    private double FullReplyMaxHeight() => Math.Max(_vm.ActiveTasks.Count > 0 ? LeastReplyHeight : MinReplyHeight, FullViewRoom());
+    private double FullReplyMaxHeight() => Math.Max(_vm.ActiveTasks.Count > 0 && !_vm.HasOpenTask ? LeastReplyHeight : MinReplyHeight, FullViewRoom());
 
     private const double ViewChrome = 228, MinReplyHeight = 200, LeastTasksHeight = 180, LeastEndedHeight = 84;
     /// <summary>What stays of the conversation when the active tasks need the room.</summary>
@@ -774,6 +790,31 @@ public partial class OverlayWindow : Window
         else if (move.ByPet && clicked) SetView(expanded: true, content: true);
     }
 
+    /// <summary>Left and Backspace that are down. Windows repeats a held key, and a repeated one does not go back.</summary>
+    private readonly HashSet<Key> _heldBackKeys = [];
+
+    private void OnBackKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key is not (Key.Left or Key.Back) || !_heldBackKeys.Add(e.Key) || e.Handled || e.KeyModifiers != KeyModifiers.None) return;
+        if (e.Source is Visual source && source.FindAncestorOfType<TextBox>(includeSelf: true) is { } box && HasEffect(box, e.Key)) return;
+        // The shortcuts of Skyreach work beside the window, so the same press would do two things.
+        var name = e.Key == Key.Left ? "Left" : "Backspace";
+        if (_host.HotkeyBindings().Values.Any(shortcut => _host.Platform.Hotkeys.Conflict(shortcut, name))) return;
+        if (GoBack(e.Source)) e.Handled = true;
+    }
+
+    /// <summary>Whether Left or Backspace moves the caret, removes text or a selection, or belongs to an input method.</summary>
+    private bool HasEffect(TextBox box, Key key) =>
+        box == Input && _vm.IsComposing || box.SelectionStart != box.SelectionEnd || box.CaretIndex > 0 && !(key == Key.Back && box.IsReadOnly);
+
+    /// <summary>From the details of a task to the conversation. False when they are not in view, or when a menu or popup got the input.</summary>
+    private bool GoBack(object? source)
+    {
+        if (!_vm.HasOpenTask || !_vm.IsExpanded || source is Visual visual && GetTopLevel(visual) != this) return false;
+        _vm.CloseTaskCommand.Execute(null);
+        return true;
+    }
+
     private void OnInputKeyDown(object? sender, KeyEventArgs e)
     {
         if (e.Key == Key.Enter && !e.KeyModifiers.HasFlag(KeyModifiers.Shift))
@@ -849,6 +890,9 @@ public partial class OverlayWindow : Window
             if (!Transcript.IsSelecting) ReplyScroller.ScrollToEnd();
         }, DispatcherPriority.Background);
     }
+
+    /// <summary>Where the last scrolling of the conversation went, whatever its size did since.</summary>
+    private bool _readsReplyEnd = true;
 
     private static bool IsAtEnd(ScrollViewer scroller) => scroller.Offset.Y >= scroller.Extent.Height - scroller.Viewport.Height - 24;
     private bool TaskTextAtEnd => IsAtEnd(TaskScroller);

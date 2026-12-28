@@ -435,7 +435,7 @@ public static class ChineseCatalog
         ["Next picture"] = "下一张",
         ["Zoom out"] = "缩小",
         ["Zoom in"] = "放大",
-        ["Fit to screen"] = "适应屏幕",
+        ["Fit to window"] = "适应窗口",
         ["Actual size"] = "实际大小",
         ["Settings"] = "设置",
         ["Hide to tray"] = "隐藏到托盘",

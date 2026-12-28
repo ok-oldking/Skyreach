@@ -24,7 +24,11 @@ internal sealed class MarkdownViewerWindow : Window
 
         var document = new ReplyView { LocalPicture = LoadPicture, Margin = new Thickness(28), MaxWidth = 960 };
         links.Install(this);
-        document.LinkClicked += (_, e) => links.Open(e.Url);
+        document.LinkClicked += (_, e) =>
+        {
+            if (LinkTarget.LocalPath(e.Url) is { } file && LinkTarget.IsImage(file) && File.Exists(file)) ImageViewerWindow.OpenFile(this, document, file, links);
+            else links.Open(e.Url);
+        };
         document.AddHandler(ChatPictures.ViewRequestedEvent, (_, e) => ImageViewerWindow.Open(this, e.Pictures, e.Index, links));
         Content = new ScrollViewer { Content = document };
         Closed += (_, _) =>

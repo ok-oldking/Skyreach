@@ -1,0 +1,106 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:l="using:Skyreach.App.Infrastructure"
+        x:Class="Skyreach.App.Views.ImageViewerWindow"
+        Width="900" Height="680" MinWidth="520" MinHeight="340"
+        WindowStartupLocation="CenterScreen"
+        Topmost="{Binding $self.IsActive}"
+        Icon="/Assets/skyreach.ico"
+        ExtendClientAreaToDecorationsHint="True" ExtendClientAreaTitleBarHeightHint="40" WindowDecorations="BorderOnly"
+        Background="#0A1128"
+        Foreground="{StaticResource TextBrush}">
+
+  <Window.Styles>
+    <!-- Over the picture, so they are visible on a light one as well as on a dark one. -->
+    <Style Selector="Button.turn">
+      <Setter Property="Width" Value="44" />
+      <Setter Property="Height" Value="44" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="Margin" Value="14" />
+      <Setter Property="CornerRadius" Value="22" />
+      <Setter Property="Background" Value="#B30C1430" />
+      <Setter Property="BorderBrush" Value="{StaticResource PanelBorderBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+      <Setter Property="Focusable" Value="False" />
+    </Style>
+    <Style Selector="Button.turn:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="#F0267091" />
+      <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+      <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
+    </Style>
+    <Style Selector="Button.turn:disabled">
+      <Setter Property="Opacity" Value="0.35" />
+    </Style>
+    <Style Selector="Button.turn:disabled /template/ ContentPresenter">
+      <Setter Property="Background" Value="#B30C1430" />
+      <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
+    </Style>
+    <!-- The keys belong to the picture, whatever was clicked last. -->
+    <Style Selector="Button.icon">
+      <Setter Property="Focusable" Value="False" />
+      <Setter Property="WindowDecorationProperties.ElementRole" Value="User" />
+    </Style>
+    <Style Selector="Button.caption">
+      <Setter Property="Focusable" Value="False" />
+    </Style>
+    <Style Selector="Window:not(:active) Grid#TitleBar">
+      <Setter Property="Opacity" Value="0.6" />
+    </Style>
+  </Window.Styles>
+
+  <!-- A maximized window reaches past the edges of the screen by this margin. -->
+  <Grid Margin="{Binding $parent[Window].OffScreenMargin}" RowDefinitions="40,*">
+    <!-- Windows moves, maximizes and snaps the window by these roles, as with its own title bar. -->
+    <Grid x:Name="TitleBar" ColumnDefinitions="*,Auto,Auto,Auto,Auto" Background="Transparent" WindowDecorationProperties.ElementRole="TitleBar">
+      <Grid ColumnDefinitions="Auto,*" Margin="16,0,12,0" IsHitTestVisible="False">
+        <Border x:Name="Counter" Background="#2E4CC9F0" CornerRadius="10" Padding="9,2" Margin="0,0,10,0" VerticalAlignment="Center">
+          <TextBlock x:Name="CounterText" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}" />
+        </Border>
+        <TextBlock Grid.Column="1" FontSize="13" VerticalAlignment="Center" TextTrimming="CharacterEllipsis">
+          <Run x:Name="PictureName" FontWeight="SemiBold" /><Run x:Name="PictureSize" FontSize="12" Foreground="{StaticResource MutedTextBrush}" />
+        </TextBlock>
+      </Grid>
+      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+        <Button x:Name="ZoomOutButton" Classes="icon" ToolTip.Tip="{l:Tr 'Zoom out'}" AutomationProperties.Name="{l:Tr 'Zoom out'}">
+          <PathIcon Data="M0 0z M24 24z M5 11h14v2H5z" />
+        </Button>
+        <TextBlock x:Name="ZoomLabel" MinWidth="44" FontSize="12" TextAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False" Foreground="{StaticResource MutedTextBrush}" />
+        <Button x:Name="ZoomInButton" Classes="icon" ToolTip.Tip="{l:Tr 'Zoom in'}" AutomationProperties.Name="{l:Tr 'Zoom in'}">
+          <PathIcon Data="M0 0z M24 24z M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z" />
+        </Button>
+        <Button x:Name="FitButton" Classes="icon" ToolTip.Tip="{l:Tr 'Fit to window'}" AutomationProperties.Name="{l:Tr 'Fit to window'}">
+          <PathIcon Data="M0 0z M24 24z M4 4h6v2H6v4H4z M14 4h6v6h-2V6h-4z M4 14h2v4h4v2H4z M18 14h2v6h-6v-2h4z" />
+        </Button>
+        <Button x:Name="ActualSizeButton" Classes="icon" ToolTip.Tip="{l:Tr 'Actual size'}" AutomationProperties.Name="{l:Tr 'Actual size'}">
+          <PathIcon Data="M0 0z M24 24z M5 7h2v10H5z M10 9h2v2h-2z M10 13h2v2h-2z M15 7h2v10h-2z" />
+        </Button>
+        <Border Width="1" Height="16" Margin="8,0" Background="{StaticResource PanelBorderBrush}" />
+      </StackPanel>
+      <Button x:Name="MinimizeButton" Grid.Column="2" Classes="caption" WindowDecorationProperties.ElementRole="MinimizeButton" AutomationProperties.Name="{l:Tr 'Minimize'}">
+        <PathIcon Data="{StaticResource IconMinimize}" />
+      </Button>
+      <Button x:Name="MaximizeButton" Grid.Column="3" Classes="caption" WindowDecorationProperties.ElementRole="MaximizeButton" AutomationProperties.Name="{l:Tr 'Maximize'}">
+        <PathIcon x:Name="MaximizeIcon" Data="{StaticResource IconMaximize}" />
+      </Button>
+      <Button x:Name="CloseButton" Grid.Column="4" Classes="caption close" WindowDecorationProperties.ElementRole="CloseButton" AutomationProperties.Name="{l:Tr 'Close'}">
+        <PathIcon Data="{StaticResource IconCloseWindow}" />
+      </Button>
+    </Grid>
+    <Panel Grid.Row="1" Background="#060C1E">
+      <Canvas x:Name="Stage" Background="Transparent" ClipToBounds="True">
+        <Image x:Name="Picture" Stretch="Fill" RenderTransformOrigin="0,0" />
+      </Canvas>
+      <TextBlock x:Name="Missing" Text="{l:Tr 'The picture could not be shown'}" Foreground="{StaticResource MutedTextBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="False" IsHitTestVisible="False" />
+      <Button x:Name="PreviousButton" Classes="turn" HorizontalAlignment="Left" ToolTip.Tip="{l:Tr 'Previous picture'}" AutomationProperties.Name="{l:Tr 'Previous picture'}">
+        <PathIcon Data="{StaticResource IconChevronDown}" Width="18" Height="18" RenderTransform="rotate(90deg)" />
+      </Button>
+      <Button x:Name="NextButton" Classes="turn" HorizontalAlignment="Right" ToolTip.Tip="{l:Tr 'Next picture'}" AutomationProperties.Name="{l:Tr 'Next picture'}">
+        <PathIcon Data="{StaticResource IconChevronDown}" Width="18" Height="18" RenderTransform="rotate(-90deg)" />
+      </Button>
+    </Panel>
+  </Grid>
+</Window>

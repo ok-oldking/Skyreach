@@ -81,23 +81,6 @@ public partial class CompanionOverlayTests
     });
 
     [Fact]
-    public Task TheOpenTaskIsMarkedAndDoesNotRepeatItsDetails() => Run(async (_, vm, _) =>
-    {
-        await Task.CompletedTask;
-        vm.IsExpanded = true;
-        vm.ReadTask = _ => new("Fix it", "", true, false);
-        vm.ShowTaskList([Task_("a", AgentTaskStage.Failed, problem: "It broke.", ended: true), Task_("b", AgentTaskStage.Failed, problem: "It broke.", ended: true)], Now);
-        var (a, b) = (vm.ActiveTasks[0], vm.ActiveTasks[1]);
-        vm.ShowTaskCommand.Execute(a);
-        Assert.Equal((true, false, false, true), (a.IsOpen, a.ShowDetail, b.IsOpen, b.ShowDetail));
-        vm.ShowTaskCommand.Execute(b);
-        Assert.Equal((false, true, true, false), (a.IsOpen, a.ShowDetail, b.IsOpen, b.ShowDetail));
-        vm.CloseTaskCommand.Execute(null);
-        Assert.Equal((false, true), (b.IsOpen, b.ShowDetail));
-        vm.ShowTaskList([], Now);
-    });
-
-    [Fact]
     public Task ANoticeGoesWhenItIsNoLongerTrueAndIsNotShownBesideItsTask() => Run(async (_, vm, _) =>
     {
         await Task.CompletedTask;

@@ -68,8 +68,6 @@ public sealed partial class TaskItem(string id) : ObservableObject
     [ObservableProperty] private string _stalled = "";
     /// <summary>The user has to act or decide: it asks, waits to be sent, or ended without being settled. Everything else is routine and takes little room.</summary>
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(Line), nameof(ShowDetail), nameof(Remark))] private bool _isAttention;
-    /// <summary>Its details are open above the list, which say more than the entry.</summary>
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowDetail), nameof(Remark))] private bool _isOpen;
     /// <summary>The small view only has room for what waits for the user now.</summary>
     [ObservableProperty] private bool _isShown = true;
     /// <summary>How many there are in its group. Only the first entry of a group with several has it.</summary>
@@ -81,9 +79,9 @@ public sealed partial class TaskItem(string id) : ObservableObject
     internal string ShortPlace = "";
     /// <summary>What follows the stage in the entry.</summary>
     public string Line => Step.Length > 0 && !IsAttention ? $"{ShortPlace} · {Step}" : Place;
-    public bool ShowDetail => IsAttention && !IsOpen && Detail.Length > 0;
+    public bool ShowDetail => IsAttention && Detail.Length > 0;
     /// <summary>The same in one quiet line, for an entry that needs nothing. The stage of one that waits for its limit says it already.</summary>
-    public string Remark => IsAttention || IsOpen || IsWaitingForReset ? "" : Detail.ReplaceLineEndings(" · ");
+    public string Remark => IsAttention || IsWaitingForReset ? "" : Detail.ReplaceLineEndings(" · ");
     /// <summary>All of it, because the entry can be cut.</summary>
     public string Tip => string.Join("\n", new[] { Summary, State, Step, Detail }.Where(t => t.Length > 0));
     [ObservableProperty] private bool _isRunning;
@@ -130,14 +128,12 @@ public sealed partial class OverlayViewModel
     private const int TaskRefreshSeconds = 15;
 
     public ObservableCollection<TaskItem> Tasks { get; } = [];
-    /// <summary>What needs the user, then what goes on, then what waits. It is always in the full view, and nothing can fold it.
+    /// <summary>What needs the user, then what goes on, then what waits. It is always in the full view, except while the details of a task are open, and nothing can fold it.
     /// What ended without being settled is here as well, because nothing else tells the user about it for good.</summary>
     public ObservableCollection<TaskItem> ActiveTasks { get; } = [];
     /// <summary>What is over and needs nothing from the user. Only these can be folded.</summary>
     public ObservableCollection<TaskItem> EndedTasks { get; } = [];
     [ObservableProperty] private bool _endedOpen;
-    /// <summary>How <see cref="EndedOpen"/> was before the details of a task took the room.</summary>
-    private bool _endedWasOpen;
     [ObservableProperty] private bool _allProblemsOpen;
     /// <summary>The tasks that need the user now. A card in the conversation about another one is only history.</summary>
     [ObservableProperty] private IReadOnlyList<string> _tasksWithNeeds = [];
@@ -154,21 +150,21 @@ public sealed partial class OverlayViewModel
     /// <summary>How high all active entries are, as the window measured them, and how much of that the screen has room for.</summary>
     internal double ActiveTasksHeight { get; set; }
     [ObservableProperty] private double _activeTasksMaxHeight = double.PositiveInfinity;
-    internal double ActiveTasksRoom => ActiveTasks.Count == 0 ? 0 : Math.Min(ActiveTasksHeight, ActiveTasksMaxHeight) + 10;
+    internal double ActiveTasksRoom => ActiveTasks.Count == 0 || HasOpenTask ? 0 : Math.Min(ActiveTasksHeight, ActiveTasksMaxHeight) + 10;
     /// <summary>What the conversation has to leave free for the lists above and below it.</summary>
-    internal double ListRoom => ActiveTasksRoom + (EndedTasks.Count == 0 ? 0 : EndedOpen ? Math.Min(EndedTasksHeight, EndedTasksMaxHeight) + 40 : 32);
+    internal double ListRoom => ActiveTasksRoom + (EndedTasks.Count == 0 || HasOpenTask ? 0 : EndedOpen ? Math.Min(EndedTasksHeight, EndedTasksMaxHeight) + 40 : 32);
     public bool HasTasks => Tasks.Count > 0;
     // Attention and the pet-to-panel grace period can keep the small view visible
     // after an exit. Task updates alone must never open its list.
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowTasks))] private bool _overSmallView;
-    public bool ShowTasks => ActiveTasks.Count > 0 && (IsExpanded || OverSmallView && (TaskNeedsUser || HasPendingDispatch));
-    public bool ShowEndedTasks => EndedTasks.Count > 0 && IsExpanded;
+    public bool ShowTasks => ActiveTasks.Count > 0 && (IsExpanded ? !HasOpenTask : OverSmallView && (TaskNeedsUser || HasPendingDispatch));
+    public bool ShowEndedTasks => EndedTasks.Count > 0 && IsExpanded && !HasOpenTask;
     private int _taskTicks;
 
     partial void OnIsExpandedChanged(bool value)
     {
-        // Messages can arrive while someone reads a task. A pinned view can outlast pointer exit.
-        if (!value && HasOpenTask) CloseTask();
+        // The details stay open for the next time.
+        if (value) RefreshOpenTask();
         OnPropertyChanged(nameof(ShowTasks));
         OnPropertyChanged(nameof(ShowEndedTasks));
         OnPropertyChanged(nameof(ShowChatNotice));

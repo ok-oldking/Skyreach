@@ -56,17 +56,14 @@ public sealed class SentMessage : StackPanel
         static WrapPanel Row() => new() { ItemsAlignment = WrapPanelItemsAlignment.End, HorizontalAlignment = HorizontalAlignment.Right, ItemSpacing = 6, LineSpacing = 6 };
         var (images, others) = (Row(), Row());
         var pasted = new Border { Classes = { "pasted" }, IsVisible = false };
-        var pictures = attachments.Where(a => ChatPictures.Thumbnail(a) != null).ToList();
-        var full = pictures.Select(a => new ChatPicture(() => ChatPictures.Decode(a), a.Path)).ToList();
         // One picture is probably what the message is about.
-        var size = pictures.Count == 1 ? new Size(240, 150) : new Size(150, 96);
+        var size = attachments.Count(a => ChatPictures.Thumbnail(a) != null) == 1 ? new Size(240, 150) : new Size(150, 96);
         foreach (var attachment in attachments)
         {
             var chip = new AttachmentChip { PictureSize = size, Source = attachment };
             if (chip.ShowsPicture)
             {
-                var index = pictures.IndexOf(attachment);
-                ChatPictures.OpensViewer(chip, () => (full, index));
+                ChatPictures.OpensViewer(chip, () => new(() => ChatPictures.Decode(attachment), attachment.Path, attachment.Name) { IsOwned = true });
                 images.Children.Add(chip);
                 continue;
             }

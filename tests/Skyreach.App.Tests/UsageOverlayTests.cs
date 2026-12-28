@@ -42,7 +42,7 @@ public partial class CompanionOverlayTests
                 window.Width = width;
                 await Drawn();
                 // The entry stays clean. The number is in the tip of its ring. What failed is first, then the active tasks.
-                var list = window.FindControl<StackPanel>("Notices")!.GetVisualDescendants().ToList();
+                var list = window.FindControl<StackPanel>("TaskList")!.GetVisualDescendants().ToList();
                 Assert.DoesNotContain(list.OfType<TextBlock>(), t => t.IsEffectivelyVisible && t.Text is "184k" or "≥2.4M" or "–");
                 Assert.Equal([null, "184k", "–", "≥2.4M", "–"], list.OfType<UsageRing>().Select(r => r.Facts?.Items.Single().Value));
             }
@@ -109,9 +109,9 @@ public partial class CompanionOverlayTests
             {
                 window.Width = width;
                 for (var i = 0; i < 4; i++, await Task.Delay(20)) Dispatcher.UIThread.RunJobs();
-                var rings = window.FindControl<StackPanel>("Notices")!.GetVisualDescendants().OfType<Border>().Where(b => b.Classes.Contains("usage") && b.IsEffectivelyVisible).ToList();
+                var rings = window.FindControl<StackPanel>("TaskList")!.GetVisualDescendants().OfType<Border>().Where(b => b.Classes.Contains("usage") && b.IsEffectivelyVisible).ToList();
                 Assert.Equal(3, rings.Count);
-                var buttons = window.FindControl<StackPanel>("Notices")!.GetVisualDescendants().OfType<Button>().Where(b => b.Classes.Contains("task")).ToList();
+                var buttons = window.FindControl<StackPanel>("TaskList")!.GetVisualDescendants().OfType<Button>().Where(b => b.Classes.Contains("task")).ToList();
                 for (var i = 0; i < rings.Count; i++) RingIsLeftOfTheArrow(rings[i], buttons[i], window);
                 // Only the ring. The words are for screen readers and in the tip.
                 Assert.All(rings, r => Assert.Empty(r.GetVisualDescendants().OfType<TextBlock>()));

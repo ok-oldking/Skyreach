@@ -6,6 +6,7 @@ using Avalonia.Input;
 using Avalonia.LogicalTree;
 using Avalonia.Media;
 using Avalonia.Themes.Fluent2;
+using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Skyreach.App.ViewModels;
@@ -311,7 +312,7 @@ public partial class CompanionOverlayTests
                 Assert.Equal(open ? ["ok", "off"] : [], Entries(history));
             }
             // It is the only control that folds anything.
-            Assert.Equal([fold], window.FindControl<StackPanel>("Notices")!.GetVisualDescendants().OfType<ToggleButton>().Where(b => b.IsEffectivelyVisible));
+            Assert.Equal([fold], window.FindControl<StackPanel>("TaskList")!.GetVisualDescendants().OfType<ToggleButton>().Where(b => b.IsEffectivelyVisible));
 
             // Every kind of work that is not over is active. What needs the user is first.
             vm.EndedOpen = false;
@@ -334,14 +335,36 @@ public partial class CompanionOverlayTests
             Assert.Equal(["bad", "run"], Entries(active));
             Assert.Same(line, vm.ActiveTasks[1]);
 
-            // The details of a finished task fold the others, and going back opens them again.
+            // The details of a task take the place of the list, and going back brings it back as it was.
+            foreach (var open in new[] { true, false })
+            {
+                vm.EndedOpen = open;
+                await Drawn();
+                var room = vm.ReplyMaxHeight;
+                vm.ShowTaskCommand.Execute(vm.EndedTasks[0]);
+                await Drawn();
+                Assert.Empty(Entries(active));
+                Assert.Empty(Entries(history));
+                Assert.False(fold.IsEffectivelyVisible);
+                Assert.True(vm.ReplyMaxHeight > room && window.FindControl<TextBox>("Input")!.IsEffectivelyVisible);
+                vm.CloseTaskCommand.Execute(null);
+                await Drawn();
+                Assert.Equal((open, true, room), (vm.EndedOpen, fold.IsEffectivelyVisible, vm.ReplyMaxHeight));
+                Assert.Equal(["bad", "run"], Entries(active));
+                Assert.Equal(open ? ["ok", "off"] : [], Entries(history));
+            }
+            // What changes meanwhile is there afterwards: new work, one that asks, and one that ended.
             vm.EndedOpen = true;
             vm.ShowTaskCommand.Execute(vm.EndedTasks[0]);
+            vm.ShowTaskList([Task_("new", AgentTaskStage.Working), Task_("run", AgentTaskStage.NeedsUser), Task_("done", AgentTaskStage.Completed, ended: true), .. ended], Now);
             await Drawn();
-            Assert.False(vm.EndedOpen);
-            Assert.Equal(["bad", "run"], Entries(active));
+            Assert.Empty(Entries(active));
+            Assert.Equal("ok", vm.OpenTask?.Id);
             vm.CloseTaskCommand.Execute(null);
-            Assert.True(vm.EndedOpen);
+            await Drawn();
+            Assert.Equal(["run", "bad", "new"], Entries(active));
+            Assert.Equal(["done", "ok", "off"], Entries(history));
+            Assert.Equal(active.Extent.Height, vm.ActiveTasksHeight, 1.0);
             // Without any, the next ones are folded again.
             vm.ShowTaskList([Task_("run", AgentTaskStage.Working)], Now);
             await Drawn();
@@ -379,7 +402,7 @@ public partial class CompanionOverlayTests
             // Four are more than the old list of a fixed height could show.
             Assert.True(active.Extent.Height > 0 && active.Extent.Height <= active.Viewport.Height + 0.5);
             Assert.Equal(active.Extent.Height, vm.ActiveTasksHeight, 1.0);
-            var cards = window.FindControl<StackPanel>("Notices")!.GetVisualDescendants().OfType<Border>().Where(b => b.Classes.Contains("task") && b.IsEffectivelyVisible).ToList();
+            var cards = window.FindControl<StackPanel>("TaskList")!.GetVisualDescendants().OfType<Border>().Where(b => b.Classes.Contains("task") && b.IsEffectivelyVisible).ToList();
             Assert.Equal(5, cards.Count);
             foreach (var card in cards)
             {
@@ -495,7 +518,7 @@ public partial class CompanionOverlayTests
     }
 
     [Fact]
-    public Task MessagesLeaveTaskDetailsOpenUntilBackOrCollapse()
+    public Task MessagesAndCollapseLeaveTaskDetailsOpenUntilBack()
     {
         var chat = new PlainChat();
         return Run(async (_, vm, _) =>
@@ -527,18 +550,28 @@ public partial class CompanionOverlayTests
             Assert.Equal("Reading this", vm.TaskMarkdown);
 
             vm.CloseTaskCommand.Execute(null);
-            Assert.True(vm.IsExpanded && vm.EndedOpen && !entry.IsOpen);
+            Assert.True(vm.IsExpanded && vm.EndedOpen && vm.ShowEndedTasks);
             Assert.Equal(("Second", "Done."), (vm.Prompt, vm.ReplyText));
             vm.ShowTaskCommand.Execute(entry);
             vm.IsExpanded = false;
+            Assert.Same(entry, vm.OpenTask);
+            // What came meanwhile is there at once.
+            vm.ReadTask = _ => new("Request", "Written meanwhile", true, true);
             vm.IsExpanded = true;
+            Assert.Same(entry, vm.OpenTask);
+            Assert.Equal("Written meanwhile", vm.TaskMarkdown);
+            Assert.False(vm.ShowEndedTasks);
+            vm.CloseTaskCommand.Execute(null);
             Assert.Null(vm.OpenTask);
             Assert.True(vm.EndedOpen);
+            vm.IsExpanded = false;
+            vm.IsExpanded = true;
+            Assert.Null(vm.OpenTask);
         }, provider: Fake(chat));
     }
 
     [Fact]
-    public Task LeavingPinnedTaskDetailsWaitsForActualCollapse() => Run(async (host, vm, _) =>
+    public Task TaskDetailsAreStillOpenWhenTheFullViewComesBack() => Run(async (host, vm, _) =>
     {
         AddTheme();
         var window = new OverlayWindow(host, vm) { KeepPosition = true, CursorSource = () => (5, 5), ForegroundSource = () => 0 };
@@ -546,31 +579,382 @@ public partial class CompanionOverlayTests
         {
             window.Show();
             vm.KeepExpanded = true;
-            vm.ReadTask = _ => new("Request", "Progress", false, false);
+            string Lines(int count) => string.Join("\n\n", Enumerable.Range(1, count).Select(i => $"Step {i}"));
+            var content = new AgentTaskContent("Request", Lines(60), false, false);
+            vm.ReadTask = _ => content;
             vm.ShowTaskList([Task_("a", AgentTaskStage.Working)], Now);
             vm.ShowTaskCommand.Execute(vm.Tasks.Single());
             await Drawn();
             var details = window.FindControl<Grid>("TaskDetails")!;
+            var scroller = window.FindControl<ScrollViewer>("TaskScroller")!;
+            async Task StillOpen()
+            {
+                await Drawn();
+                Assert.True(vm.IsExpanded && details.IsEffectivelyVisible);
+                Assert.Equal("a", vm.OpenTask?.Id);
+                // Someone who followed the progress sees the newest, also after it grew out of view.
+                Assert.True(scroller.Offset.Y > 0);
+                Assert.InRange(scroller.Extent.Height - scroller.Viewport.Height - scroller.Offset.Y, -1, 1);
+            }
             window.MouseMove(new Point(10, 10));
             window.MouseMove(new Point(-100, -100));
             window.UpdateView();
-            Assert.True(vm.IsExpanded && details.IsEffectivelyVisible);
-            Assert.Equal("a", vm.OpenTask?.Id);
+            await StillOpen();
+
             vm.KeepExpanded = false;
-            Assert.True(vm.HasOpenTask);
             window.UpdateView();
             Assert.False(vm.IsExpanded);
-            Assert.Null(vm.OpenTask);
-
+            await Drawn();
+            Assert.Equal("a", vm.OpenTask?.Id);
+            Assert.False(details.IsEffectivelyVisible);
+            foreach (var count in new[] { 70, 80 })
+            {
+                content = content with { Text = Lines(count) };
+                vm.RefreshOpenTask();
+                await Drawn();
+            }
             window.ShowFull();
-            vm.ShowTaskCommand.Execute(vm.Tasks.Single());
-            Assert.True(vm.HasOpenTask);
+            await StillOpen();
+
             window.WindowState = WindowState.Minimized;
-            Assert.Null(vm.OpenTask);
+            Assert.False(vm.OverlayShown);
+            content = content with { Text = Lines(100) };
+            vm.RefreshOpenTask();
             window.WindowState = WindowState.Normal;
-            vm.ShowTaskCommand.Execute(vm.Tasks.Single());
+            await StillOpen();
+
             window.Hide();
-            Assert.Null(vm.OpenTask);
+            Assert.False(vm.OverlayShown);
+            content = content with { Text = Lines(120) };
+            vm.RefreshOpenTask();
+            await Drawn();
+            window.Show();
+            await StillOpen();
+
+            var back = window.FindControl<Button>("CloseTaskButton")!;
+            var at = back.TranslatePoint(new Point(back.Bounds.Width / 2, back.Bounds.Height / 2), window)!.Value;
+            window.MouseDown(at, MouseButton.Left);
+            window.MouseUp(at, MouseButton.Left);
+            await Drawn();
+            Assert.False(vm.HasOpenTask || details.IsEffectivelyVisible);
+            window.UpdateView();
+            window.ShowFull();
+            await Drawn();
+            Assert.False(vm.HasOpenTask || details.IsEffectivelyVisible);
+
+            // A task that is gone by then is not shown again.
+            vm.ShowTaskCommand.Execute(vm.Tasks.Single());
+            vm.IsExpanded = false;
+            vm.ShowTaskList([], Now);
+            vm.IsExpanded = true;
+            await Drawn();
+            Assert.False(vm.HasOpenTask || details.IsEffectivelyVisible);
+        }
+        finally
+        {
+            vm.ShowTaskList([], Now);
+            window.Close();
+        }
+    });
+
+    [Fact]
+    public Task TheMouseAndTheKeysGoBackFromTaskDetails() => Run(async (host, vm, _) =>
+    {
+        AddTheme();
+        var window = new OverlayWindow(host, vm) { KeepPosition = true, CursorSource = () => (5, 5), ForegroundSource = () => 0 };
+        try
+        {
+            window.Show();
+            vm.ReadTask = _ => new("Request", "Progress", false, false);
+            vm.ShowTaskList([Task_("a", AgentTaskStage.Working), Task_("old", AgentTaskStage.Completed, ended: true)], Now);
+            await Drawn();
+            var input = window.FindControl<TextBox>("Input")!;
+            void Down(PhysicalKey key, RawInputModifiers with = RawInputModifiers.None) => window.KeyPressQwerty(key, with);
+            void Up(PhysicalKey key) => window.KeyReleaseQwerty(key, RawInputModifiers.None);
+            void Press(PhysicalKey key, RawInputModifiers with = RawInputModifiers.None) { Down(key, with); Up(key); }
+            void Click(Control on, MouseButton button = MouseButton.Left)
+            {
+                var at = on.TranslatePoint(new Point(20, 10), window)!.Value;
+                window.MouseDown(at, button);
+                window.MouseUp(at, button);
+            }
+            // As the user does it, from the message box. A finished entry is folded away by that.
+            async Task Open(string id = "a")
+            {
+                vm.EndedOpen = id == "old";
+                await Drawn();
+                input.Focus();
+                Click(window.GetVisualDescendants().OfType<Button>().First(b => b.Classes.Contains("task") && b.IsEffectivelyVisible && b.DataContext is TaskItem t && t.Id == id));
+                await Drawn();
+                Assert.Equal(id, vm.OpenTask?.Id);
+                Assert.False(input.IsFocused);
+            }
+
+            vm.ComposerText = "Draft";
+            foreach (var id in new[] { "a", "old" })
+            {
+                foreach (var key in new[] { PhysicalKey.ArrowLeft, PhysicalKey.Backspace })
+                {
+                    await Open(id);
+                    Press(key, RawInputModifiers.Control);
+                    Assert.True(vm.HasOpenTask);
+                    Press(key);
+                    Assert.False(vm.HasOpenTask);
+                    // Like the button, this opens the finished ones again if they were.
+                    Assert.Equal(id == "old", vm.EndedOpen);
+                }
+                await Open(id);
+                Click(window.FindControl<Control>("TaskText")!, MouseButton.XButton2);
+                Assert.True(vm.HasOpenTask);
+                Click(window.FindControl<Control>("TaskText")!, MouseButton.XButton1);
+                Assert.False(vm.HasOpenTask);
+            }
+
+            // The message box keeps what still does something there.
+            await Open();
+            input.Focus();
+            input.CaretIndex = 2;
+            Press(PhysicalKey.ArrowLeft);
+            Assert.Equal((1, "Draft"), (input.CaretIndex, vm.ComposerText));
+            Press(PhysicalKey.Backspace);
+            Assert.Equal((0, "raft"), (input.CaretIndex, vm.ComposerText));
+            input.SelectAll();
+            Press(PhysicalKey.ArrowLeft);
+            Assert.Equal((input.SelectionStart, "raft"), (input.SelectionEnd, vm.ComposerText));
+            input.SelectionStart = 4;
+            input.SelectionEnd = 0;
+            Press(PhysicalKey.Backspace);
+            Assert.Equal("", vm.ComposerText);
+            Assert.True(vm.HasOpenTask);
+
+            // A held key empties the box and does nothing more, until it is pressed again.
+            vm.ComposerText = "ab";
+            input.CaretIndex = 2;
+            for (var i = 0; i < 5; i++) Down(PhysicalKey.Backspace);
+            Assert.Equal("", vm.ComposerText);
+            Assert.True(vm.HasOpenTask);
+            Up(PhysicalKey.Backspace);
+            Press(PhysicalKey.Backspace);
+            Assert.False(vm.HasOpenTask);
+            await Open();
+            input.Focus();
+            Press(PhysicalKey.ArrowLeft);
+            Assert.False(vm.HasOpenTask);
+
+            // A shortcut of Skyreach only does its own work.
+            (host.Settings.HotkeyTalk, host.Settings.HotkeyFreeMic) = ("Left", "Ctrl+Backspace");
+            await Open();
+            Press(PhysicalKey.ArrowLeft);
+            Assert.True(vm.HasOpenTask);
+            Press(PhysicalKey.Backspace);
+            Assert.False(vm.HasOpenTask);
+
+            // Without details, nothing takes them from the box or from whatever else gets them.
+            var passed = 0;
+            window.KeyDown += (_, e) => { if (!e.Handled) passed++; };
+            window.PointerPressed += (_, e) => { if (!e.Handled) passed++; };
+            vm.ComposerText = "xyz";
+            input.Focus();
+            input.CaretIndex = 3;
+            Press(PhysicalKey.ArrowLeft);
+            Press(PhysicalKey.Backspace);
+            Assert.Equal((1, "xz"), (input.CaretIndex, vm.ComposerText));
+            window.GetVisualDescendants().OfType<Button>().First(b => b.Classes.Contains("task") && b.IsEffectivelyVisible).Focus();
+            Press(PhysicalKey.ArrowLeft);
+            Press(PhysicalKey.Backspace);
+            Click(window.FindControl<Control>("ActiveTaskList")!, MouseButton.XButton1);
+            Assert.Equal((3, true, false), (passed, vm.IsExpanded, vm.HasOpenTask));
+
+            // In the small view they are open, but not in view.
+            await Open();
+            vm.IsExpanded = false;
+            Press(PhysicalKey.ArrowLeft);
+            Press(PhysicalKey.Backspace);
+            Assert.True(vm.HasOpenTask);
+        }
+        finally
+        {
+            vm.ShowTaskList([], Now);
+            window.Close();
+        }
+    });
+
+    [Fact]
+    public Task TheSmallViewIsTheSameWhileATaskStaysOpen()
+    {
+        var chat = new PlainChat();
+        return Run(async (host, vm, _) =>
+        {
+            AddTheme();
+            var window = new OverlayWindow(host, vm) { KeepPosition = true, CursorSource = () => (5, 5), ForegroundSource = () => 0 };
+            try
+            {
+                window.Show();
+                vm.ReadTask = _ => new("Request", string.Join("\n\n", Enumerable.Range(1, 60)), false, false);
+                vm.ShowTaskList([Task_("a", AgentTaskStage.NeedsUser) with { Attention = "Choose a colour" }], Now);
+                var entry = vm.Tasks.Single();
+                Assert.NotEmpty(entry.Detail);
+                await vm.SendKeepingDraftAsync("Question", freeMic: false);
+                chat.Accept();
+                await Drawn();
+
+                async Task<(Size Window, Size Panel, Size Subtitle, Size Tasks, string Texts)> Small()
+                {
+                    vm.IsExpanded = false;
+                    vm.IsContentVisible = vm.OverSmallView = true;
+                    await Drawn();
+                    Assert.True(window.FindControl<Control>("SmallView")!.IsEffectivelyVisible && window.FindControl<Control>("ActiveTaskList")!.IsEffectivelyVisible);
+                    Assert.False(window.FindControl<Control>("FullView")!.IsEffectivelyVisible);
+                    var texts = window.GetVisualDescendants().OfType<TextBlock>().Where(t => t.IsEffectivelyVisible && t.Bounds.Height > 0).Select(t => t.Text);
+                    return (window.ClientSize, window.FindControl<Control>("Panel")!.Bounds.Size, window.FindControl<Control>("Subtitle")!.Bounds.Size,
+                        window.FindControl<Control>("ActiveTaskList")!.Bounds.Size, string.Join("\n", texts));
+                }
+                async Task Open()
+                {
+                    vm.IsExpanded = true;
+                    vm.ShowTaskCommand.Execute(entry);
+                    await Drawn();
+                    Assert.False(vm.ShowTasks);
+                }
+
+                // While the prompt waits for its reply, and with the reply.
+                foreach (var reply in new[] { "", "The answer" })
+                {
+                    if (reply.Length > 0)
+                    {
+                        chat.Answer(reply);
+                        await Until(() => vm.ReplyText == reply);
+                    }
+                    vm.CloseTaskCommand.Execute(null);
+                    var without = await Small();
+                    Assert.Contains(reply.Length > 0 ? reply : "Question", without.Texts);
+                    Assert.Contains(entry.Detail, without.Texts);
+                    await Open();
+                    var with = await Small();
+                    Assert.Same(entry, vm.OpenTask);
+                    Assert.True(entry.ShowDetail);
+                    Assert.Equal(without, with);
+                }
+
+                // What was answered meanwhile is in view after going back to the conversation.
+                var answer = string.Join("\n\n", Enumerable.Range(1, 80).Select(i => $"Line {i}"));
+                chat.Answer(answer);
+                await Until(() => vm.ReplyText == answer);
+                chat.End();
+                await Until(() => !vm.IsReplyPending);
+                await Drawn();
+                window.ShowFull();
+                await Drawn();
+                Assert.Same(entry, vm.OpenTask);
+                vm.CloseTaskCommand.Execute(null);
+                await Drawn();
+                var conversation = window.FindControl<ScrollViewer>("ReplyScroller")!;
+                Assert.True(conversation.IsEffectivelyVisible && conversation.Offset.Y > 0);
+                Assert.InRange(conversation.Extent.Height - conversation.Viewport.Height - conversation.Offset.Y, -1, 1);
+            }
+            finally
+            {
+                vm.ShowTaskList([], Now);
+                window.Close();
+            }
+        }, provider: Fake(chat));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task TheTasksAreAboveTheChatWhichStaysAtItsEnd(bool light) => Run(async (host, vm, _) =>
+    {
+        AddTheme();
+        var window = new OverlayWindow(host, vm) { RequestedThemeVariant = light ? ThemeVariant.Light : ThemeVariant.Dark };
+        try
+        {
+            window.Show();
+            await Drawn();
+            var screen = window.Screens.Primary!.WorkingArea;
+            // A test window does not get higher than 1080, although the screen is.
+            window.Position = new PixelPoint(100, Math.Min(screen.Bottom, 1060) - (int)window.Bounds.Height - 20);
+            vm.ComposerText = "Draft"; // Keeps the full view open without the mouse.
+            for (var i = 1; i <= 12; i++) vm.History.Add(new ChatMessage(i % 2 == 1 ? "user" : "assistant", $"Message {i}\n\nWith a second paragraph.\n\nAnd a third one."));
+            (vm.Prompt, vm.ReplyText) = ("The latest question", "The latest answer");
+            window.ShowFull();
+            await Drawn();
+            var chat = window.FindControl<ScrollViewer>("ReplyScroller")!;
+            var (tasks, active, fold, ended, input) = (window.FindControl<Control>("TaskList")!, window.FindControl<Control>("ActiveTaskList")!, window.FindControl<Control>("EndedTasksButton")!, window.FindControl<Control>("EndedTaskList")!, window.FindControl<TextBox>("Input")!);
+            double Top(Visual v) => v.TranslatePoint(default, window)!.Value.Y;
+            double Bottom(Visual v) => Top(v) + v.Bounds.Height;
+            void AtEnd() => Assert.InRange(chat.Extent.Height - chat.Viewport.Height - chat.Offset.Y, -1, 1);
+            async Task Look(string name)
+            {
+                await Drawn();
+                Picture(window, $"main-{name}-{(light ? "light" : "dark")}");
+                AtEnd();
+                Assert.True(chat.Viewport.Height >= 115, $"{chat.Viewport}");
+                Assert.True(Bottom(chat) <= Top(input) && Bottom(input) <= window.Bounds.Height, $"{name}: chat {Top(chat)}-{Bottom(chat)}, input {Top(input)}-{Bottom(input)}, window {window.Bounds}, {window.Position}, most {vm.ReplyMaxHeight}");
+            }
+            chat.ScrollToEnd();
+            await Look("none");
+            // No gap where the list would be.
+            Assert.False(tasks.IsVisible);
+            var header = window.FindControl<Control>("Header")!;
+            Assert.InRange(Top(window.FindControl<Control>("Conversation")!) - Bottom(header), 0, 8);
+
+            AgentTaskView[] some = [Task_("ask", AgentTaskStage.NeedsUser, "Choose the colours") with { Attention = "Light or dark?" }, Task_("run", AgentTaskStage.Working, "Fix the login page", canStop: true),
+                Task_("ok", AgentTaskStage.Completed, "Update the packages", ended: true), Task_("off", AgentTaskStage.Stopped, "Try another font", ended: true)];
+            vm.ShowTaskList(some, Now);
+            await Look("few");
+            Assert.True(Bottom(header) <= Top(active) && Bottom(active) <= Top(fold) && Bottom(fold) <= Top(chat));
+            vm.EndedOpen = true;
+            await Look("few-ended-open");
+            Assert.True(Bottom(fold) <= Top(ended) && Bottom(ended) <= Top(chat));
+            // One changes, one ends, and all are over.
+            vm.ShowTaskList([some[0] with { Stage = AgentTaskStage.Working }, .. some[1..]], Now);
+            await Look("changed");
+            vm.ShowTaskList([.. some[..2].Select(t => t with { Stage = AgentTaskStage.Completed, Ended = Now }), .. some[2..]], Now);
+            await Look("over");
+            Assert.False(active.IsEffectivelyVisible);
+
+            vm.ShowTaskList([.. Enumerable.Range(1, 20).Select(i => Task_($"t{i}", AgentTaskStage.Working, $"Task {i}")), .. Enumerable.Range(1, 12).Select(i => Task_($"e{i}", AgentTaskStage.Completed, $"Finished {i}", ended: true))], Now);
+            await Look("many");
+            Assert.True(Bottom(active) <= Top(fold) && Bottom(ended) <= Top(chat));
+            Assert.True(window.Position.Y >= screen.Y, $"{window.Position} {window.Bounds} on {screen}");
+            // Someone who reads further up stays there.
+            chat.Offset = new Vector(0, 100);
+            await Drawn();
+            vm.ShowTaskList(some, Now);
+            await Drawn();
+            Assert.Equal(100, chat.Offset.Y);
+        }
+        finally
+        {
+            vm.ComposerText = "";
+            vm.ShowTaskList([], Now);
+            window.Close();
+        }
+    });
+
+    /// <summary>Set SKYREACH_LOOK to a folder to look at the pictures.</summary>
+    [Fact]
+    public Task TheSmallViewShowsTasksBelowTheReply() => Run(async (host, vm, _) =>
+    {
+        AddTheme();
+        var window = new OverlayWindow(host, vm) { KeepPosition = true, CursorSource = () => (5, 5), ForegroundSource = () => 0 };
+        try
+        {
+            window.Show();
+            (vm.Prompt, vm.ReplyText) = ("Question", "The answer");
+            vm.IsExpanded = false;
+            foreach (var (name, tasks, status) in new[] { ("plain", false, ""), ("status", false, "Something to know"), ("tasks", true, ""), ("tasks-status", true, "Something to know") })
+            {
+                vm.ShowTaskList(!tasks ? [] : [Task_("a", AgentTaskStage.NeedsUser) with { Attention = "Choose a colour" }, Task_("b", AgentTaskStage.Working), Task_("c", AgentTaskStage.Completed, ended: true)], Now);
+                vm.Status = status;
+                vm.IsContentVisible = vm.OverSmallView = true;
+                await Drawn();
+                var (list, words) = (window.FindControl<ScrollViewer>("ActiveTaskList")!, window.FindControl<Control>("SmallView")!);
+                Assert.Equal(tasks, list.IsEffectivelyVisible);
+                if (tasks) Assert.True(list.TranslatePoint(default, window)!.Value.Y >= words.TranslatePoint(new Point(0, words.Bounds.Height), window)!.Value.Y);
+                Picture(window, "small-" + name);
+            }
         }
         finally
         {
@@ -608,9 +992,9 @@ public partial class CompanionOverlayTests
             window.MouseUp(at, MouseButton.Left);
             await Settle();
             Assert.True(double.IsNaN(vm.ReplyHeight));
-            Assert.Equal(("a", false, true), (vm.OpenTask?.Id, vm.EndedOpen, details.IsEffectivelyVisible));
-            // The details take the room of the finished tasks, and never that of the active ones.
-            Assert.True(window.FindControl<ScrollViewer>("ActiveTaskList")!.IsEffectivelyVisible);
+            Assert.Equal(("a", true), (vm.OpenTask?.Id, details.IsEffectivelyVisible));
+            // They take the room of the whole list.
+            Assert.False(vm.ShowTasks || vm.ShowEndedTasks || window.FindControl<ScrollViewer>("ActiveTaskList")!.IsEffectivelyVisible);
             Assert.Equal(2, vm.ActiveTasks.Count);
             var request = window.FindControl<ScrollViewer>("TaskRequestScroller")!;
             Assert.False(vm.TaskRequestOpen || request.IsEffectivelyVisible);
