@@ -43,8 +43,6 @@ public sealed partial class UsageAgent(string app, string name) : ObservableObje
     internal GlobalReset? Announced { get; set; }
     /// <summary>When the rings last had them read, in UTC.</summary>
     internal DateTime Asked { get; set; }
-    /// <summary>When a tip last had them read, in UTC.</summary>
-    internal DateTime Looked { get; set; }
     /// <summary>Its limits are being read, which <see cref="Note"/> says.</summary>
     internal bool IsReading { get; set; }
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsUnknown))] private IReadOnlyList<UsageRow> _rows = [];
@@ -95,19 +93,13 @@ public sealed partial class OverlayViewModel
     {
         TakeOverError = "";
         if (_usageIsMadeUp) return;
-        var now = DateTime.UtcNow;
-        // One that cannot be read is not asked again each time the mouse passes.
-        foreach (var agent in agents.Where(a => a.Limits?.Problem is not { Length: > 0 } || now - a.Looked > TimeSpan.FromMinutes(1)))
-        {
-            agent.Looked = now;
-            _ = ReadUsageAsync(agent);
-        }
+        foreach (var agent in agents) _ = ReadUsageAsync(agent, hover: true);
     }
 
     /// <summary>How old what a ring shows may get while the user can see it.</summary>
-    internal static readonly TimeSpan RingLifetime = TimeSpan.FromMinutes(10);
+    internal static readonly TimeSpan RingLifetime = UsageLimits.RefreshInterval;
 
-    /// <summary>Only the agents whose rings are on the screen are asked, and only now and then: it takes a process for each.</summary>
+    /// <summary>Show background readings as they arrive. Visible rings can also refresh at a reset.</summary>
     internal void KeepRingsFresh(DateTime now)
     {
         if (_usageIsMadeUp || !IsExpanded || !OverlayShown) return;
@@ -119,6 +111,12 @@ public sealed partial class OverlayViewModel
         if (!HasOpenTask) seen = seen.Concat(History.Select(m => m.Task).Append(ShowPromptReport ? PromptTask : null).Select(r => UsageAgents.FirstOrDefault(a => a.Name == r?.App)));
         foreach (var agent in seen.OfType<UsageAgent>().Distinct())
         {
+            if (agent.IsReading) continue;
+            if (_host.Limits.Known(agent.App) is { } latest && latest != agent.Limits)
+            {
+                ShowUsage(agent, latest, now);
+                agent.Asked = latest.Problem.Length == 0 ? latest.Read : now;
+            }
             var startedAgain = agent.Limits?.Limits.Any(l => l.Resets > agent.Asked && l.Resets <= now) == true;
             if (now - agent.Asked < RingLifetime && !startedAgain) continue;
             agent.Asked = now;
@@ -140,9 +138,10 @@ public sealed partial class OverlayViewModel
         }
     }
 
-    private async Task ReadUsageAsync(UsageAgent agent)
+    private async Task ReadUsageAsync(UsageAgent agent, bool hover = false)
     {
-        var reading = _host.Limits.ReadAsync(agent.App);
+        if (agent.IsReading) return;
+        var reading = hover ? _host.Limits.RefreshAsync(agent.App) : _host.Limits.ReadAsync(agent.App);
         if (!reading.IsCompleted)
         {
             if (_host.Limits.Known(agent.App) is { } known) ShowUsage(agent, known, DateTime.UtcNow);

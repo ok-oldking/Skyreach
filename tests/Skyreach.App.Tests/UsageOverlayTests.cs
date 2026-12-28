@@ -618,6 +618,36 @@ public partial class CompanionOverlayTests
     public void TokensAreShort(long number, string text) => Assert.Equal(text, OverlayViewModel.Short(number));
 
     [Fact]
+    public Task HeaderHoverSharesThePerAgentMinimumWithTasksAndTimer() => Run(async (host, vm, _) =>
+    {
+        var now = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        int calls = 0;
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        host.Limits = new(new Dictionary<string, Func<CancellationToken, Task<IReadOnlyList<UsageLimit>>>>
+        {
+            ["codex"] = async token =>
+            {
+                if (Interlocked.Increment(ref calls) > 1) await release.Task.WaitAsync(token);
+                return [new("", 300, calls == 1 ? 70 : 90, null)];
+            }
+        }) { Now = () => now };
+        var agent = vm.ChatUsage!;
+        await host.Limits.ReadAsync(agent.App);
+        now = now.AddSeconds(59);
+        vm.LookAtUsageCommand.Execute(new[] { agent });
+        Assert.Equal(1, calls);
+        Assert.Equal(30, agent.RingUsed);
+        now = now.AddSeconds(1);
+        for (int i = 0; i < 3; i++) vm.LookAtUsageCommand.Execute(new[] { agent });
+        await UntilUsageShown(() => calls == 2);
+        Assert.Equal(30, agent.RingUsed);
+        release.SetResult();
+        await UntilUsageShown(() => agent.RingUsed == 10);
+        await host.Limits.RefreshAsync(agent.App);
+        Assert.Equal(2, calls);
+    });
+
+    [Fact]
     public Task TheTipOfTheHeaderAsksAllAgentsAndSaysWhatIsLeft() => Run(async (host, vm, _) =>
     {
         var (asked, failed) = (0, 0);
@@ -631,7 +661,7 @@ public partial class CompanionOverlayTests
         });
         Assert.Equal(0, asked);
         vm.LookAtUsageCommand.Execute(vm.UsageAgents);
-        await UntilShown(() => vm.UsageAgents.All(a => a.Note.Length > 0 && a.Note != "Reading…"));
+        await UntilUsageShown(() => vm.UsageAgents.All(a => a.Note.Length > 0 && a.Note != "Reading…"));
         var (codex, claude, antigravity) = (vm.UsageAgents[0], vm.UsageAgents[1], vm.UsageAgents[2]);
         Assert.Equal([("5 hours", "32% used · 68% left"), ("Week", ">99% used · <1% left")], codex.Rows.Select(r => (r.Window, r.Text)));
         Assert.StartsWith("resets in 1h 5", codex.Rows[0].Resets);
@@ -653,7 +683,7 @@ public partial class CompanionOverlayTests
         Assert.Contains("\nOthers · Limit · 50% used · 50% left\n", antigravity.RingTip);
         // Opened again soon, it uses what it has.
         vm.LookAtUsageCommand.Execute(vm.UsageAgents);
-        await UntilShown(() => vm.UsageAgents.All(a => a.Note != "Reading…"));
+        await UntilUsageShown(() => vm.UsageAgents.All(a => a.Note != "Reading…"));
         Assert.Equal(2, asked);
         // Also not the one that failed.
         Assert.Equal(1, failed);
@@ -663,10 +693,10 @@ public partial class CompanionOverlayTests
         Assert.Equal(("–", "already reset", double.NaN), (codex.Rows[0].Text, codex.Rows[0].Resets, codex.Rows[0].Used));
         Assert.StartsWith("Could not read the limits. As of ", codex.Note);
         Assert.Equal(double.NaN, codex.RingUsed);
-
-        static async Task UntilShown(Func<bool> shown)
-        {
-            for (var until = DateTime.UtcNow.AddSeconds(5); !shown(); await Task.Delay(20)) Assert.True(DateTime.UtcNow < until);
-        }
     });
+
+    private static async Task UntilUsageShown(Func<bool> shown)
+    {
+        for (var until = DateTime.UtcNow.AddSeconds(5); !shown(); await Task.Delay(20)) Assert.True(DateTime.UtcNow < until);
+    }
 }
