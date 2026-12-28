@@ -66,6 +66,7 @@ such as an attachment inside a mail program, or when an app copied something in 
 
 - A message takes up to 20 attachments, and up to 15 MB of pictures. Large pictures are scaled down to 2,000 pixels on the long edge.
 - Files and folders are not copied. The agent reads them as they are when it works on your message.
+- Click a picture to open the viewer. Use the arrows or the side buttons on your mouse to browse pictures in the same conversation, task or document. Opening another picture reuses the window.
 - Click a pasted text above the box to edit it as normal text. Click a file to see it in its folder.
 - Words you speak take along what you pasted, with the talk key and with free mic. Text you typed stays in the box when free mic sends.
 - If a message could not be sent, its attachments return to the box. The same happens when the agent ignores what free mic heard.
@@ -511,7 +512,7 @@ chat that fits decides, and a new chat uses the app that the project used last.
 A long chat (more than 100,000 tokens) that has rested as long as described in [One conversation](#one-conversation) gets no more tasks, because its agent would have to read all of it again.
 Skyreach starts a new chat with a note about the latest work and says so. A task that a usage limit interrupted goes on in its own chat.
 
-**The task list.** It is above the text box of the opened overlay, in three parts:
+**The task list.** In the full view it sits above the conversation, in three parts:
 
 - **What needs you** comes first, in amber or red, with the reason and the buttons: a question or approval, a task that waits to be sent, a missed schedule, a correction that has not taken effect, and work that failed,
   ended without a final answer or left something open. An entry leaves by itself once the task goes on. What has ended stays until you remove it or try it again. Three of those are shown, and **Show more** has the rest.
@@ -519,7 +520,7 @@ Skyreach starts a new chat with a note about the latest work and says so. A task
 - **What is finished** is one line, such as “3 finished”. Click it to open or fold them. Completed tasks leave after an hour. One that only waits for something outside, such as a build, is marked in blue.
   **Clear finished** never removes what still needs you.
 
-An entry only offers what the app allows: stop the task, or try again after a message that was certainly not delivered. Click it for the details; its entry then has a frame. The small view only shows what asks you now.
+An entry only offers what the app allows: stop the task, or try again after a message that was certainly not delivered. Click a task to replace the list and conversation with its details. They stay open when you leave the full view and come back. Use the mouse Back button, Left Arrow or Backspace to return. Text editing and configured shortcuts take precedence. The small view only shows what asks you now.
 
 Point at the ring on an entry to see how many tokens the task used, with its new input, input from the cache and output, and what they would cost at API prices. The card of a finished task in the conversation has the same ring. Every model call counts,
 so most of a large number is usually the same context read from the cache again. Only this task counts, not what its chat did before. “≥” means that some of the work is missing from the count, such as a Codex or
@@ -544,8 +545,9 @@ separate limits for groups of models. The rings only show, and a click on them d
 The popup of the header's ring marks the agent of the main chat and has a button at each other one that lets it take over. It stays open while the mouse is in it. With the keyboard, go to the ring with Tab and press Enter; Esc closes it.
 While a reply or your message is under way, the agent does not change and the popup says so.
 
-Everything that uses these accounts counts, not only Skyreach. Skyreach asks the command line version of each agent, which takes a few seconds and uses no model. For the rings, it does so at most every ten minutes, or when a
-limit has reset, only for the agents whose rings you can see. Pointing at a ring asks again for the agents that it shows when the last answer is older than five minutes. Accounts that pay by API key have no such limits.
+Everything that uses these accounts counts, not only Skyreach. Skyreach asks the command line version of each agent, which takes a few seconds and uses no model. Skyreach checks at startup and every ten minutes.
+Pointing at a ring requests a refresh, with at least one minute between successful readings for the same agent. Concurrent requests share a read and failed checks back off.
+When Skyreach chooses an agent automatically for a project task, it can favor quota likely to go unused before a reset. Accounts that pay by API key have no such limits.
 
 **Global resets.** When OpenAI has officially announced a time at which it resets the Codex limits of everyone, each Codex limit that would reset later by itself shows that time in blue, such as “global reset in 23h 12m”. A limit that
 resets earlier by itself keeps its own time. The announced time can be the latest one, and a global reset does not always include every account, so it is not certain for yours. A reset that you redeem yourself does not count, and neither does a forecast.
