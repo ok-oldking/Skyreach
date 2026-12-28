@@ -16,8 +16,9 @@ public sealed class CodexPresentation(Action<ChatMessage> display, Action<string
         spoken words in their original language. Do not translate, paraphrase, or include typed text.
         Then answer the request normally. Do not repeat the transcript in the answer unless asked.
         When the answer needs tools, files, the internet or more than a few seconds of thought, first call speak with one
-        short sentence that says what you are looking into. Do this before any other work.
-        For longer work use set_progress for brief public updates about what you are doing. Never expose private reasoning.
+        short sentence that says what you are looking into. Do this before any other work. Then make calls
+        that do not need each other's results in one step.
+        For longer work use set_progress, along with the next call, for brief public updates. Never expose private reasoning.
         Call speak as soon as the first useful sentence is ready, before writing the longer display_message.
         Speak the most important point first. One call is enough for a short reply. For a longer one, append
         new short phrases with further calls. Never repeat earlier speech or read code or tables.

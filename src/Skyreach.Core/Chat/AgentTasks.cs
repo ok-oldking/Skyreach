@@ -16,7 +16,7 @@ namespace Skyreach.Core.Chat;
 public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
 {
     private const int KeptInterrupted = 20, KeptDone = 20;
-    private const int MostRunning = 20, ShownChats = 40;
+    private const int MostRunning = 20, ShownChats = 15, AllChats = 40;
     internal const string ClosedEarly = "Skyreach was closed before this task finished. Its chat shows how far it got.";
     /// <summary>Nothing went wrong that anyone knows of, but nothing shows that the work was finished either.</summary>
     internal const string NoAnswer = "It ended without a final answer, so it is not known whether the work is finished.";
@@ -500,8 +500,8 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         {
             return tool switch
             {
-                AgentTools.Find => await FindAsync(Field("app"), Field("project"), Field("search"), token),
-                AgentTools.ReadChat when !args.Bool("follow") => await ReadChatAsync(Field("chat"), token),
+                AgentTools.Find => await FindAsync(Field("app"), Field("project"), Field("search"), args.Bool("all"), token),
+                AgentTools.ReadChat when !args.Bool("follow") => await ReadChatAsync(Field("chat"), args.Bool("full"), token),
                 AgentTools.ReadChat when !maySend => new("This message is a report, not a request from the user. Follow a chat only when the user asks for it.", true),
                 AgentTools.ReadChat => await FollowAsync(Field("chat"), token),
                 AgentTools.ReadProject => await ReadProjectAsync(Field("project"), token),
@@ -513,7 +513,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                 AgentTools.Integrate => Integrate(Field("id"), Field("verify"), Field("conflicts")),
                 AgentTools.Steer when !maySend => new("This message is a report, not a request from the user. Suggest the change and let the user decide.", true),
                 AgentTools.Steer => await SteerAsync(Field("id"), Field("message"), Field("summary"), Field("notes"), Field("dispatch"), Field("app"), new(Field("model"), Field("effort")), token),
-                AgentTools.Status => Status(),
+                AgentTools.Status => Status(Field("id")),
                 AgentTools.Stop => await StopAsync(Field("id"), token),
                 ScheduleTools.List or ScheduleTools.Save or ScheduleTools.Delete or ScheduleTools.Run => await ScheduleAsync(tool, args, maySend, token),
                 _ => new("Unknown tool.", true)
@@ -651,11 +651,12 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         var t => $"{(int)t.TotalDays} days ago"
     };
 
-    private object Row(OtherChat chat)
+    /// <param name="inProject">The caller named the project, so it is not repeated.</param>
+    private object Row(OtherChat chat, bool inProject)
     {
         List<string> tasks;
         lock (_gate) tasks = _tasks.Where(t => t.Ended == null && t.Chat == chat.Id).Select(t => t.Id).ToList();
-        return new { id = chat.Id, app = chat.App, title = chat.Title, project = chat.Folder, active = Ago(chat.Active), running_tasks = tasks.Count > 0 ? tasks : null, read_only = chat.CannotContinue != null ? true : (bool?)null };
+        return new { id = chat.Id, app = chat.App, title = ShortTitle(chat.Title), project = inProject ? null : chat.Folder, active = Ago(chat.Active), running_tasks = tasks.Count > 0 ? tasks : null, read_only = chat.CannotContinue != null ? true : (bool?)null };
     }
 
     private async Task<List<OtherChat>> OtherChatsAsync(string app, string project, string search, CancellationToken token) =>
@@ -706,12 +707,13 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         return new($"App has to be one of: {string.Join(", ", CodexAccounts.All.Select(a => a.App).Concat(_others.Select(o => o.App)))}. Skyreach supports no other agents yet.", true);
     }
 
-    private async Task<ToolResult> FindAsync(string app, string project, string search, CancellationToken token)
+    private async Task<ToolResult> FindAsync(string app, string project, string search, bool all, CancellationToken token)
     {
         if (WrongApp(app) is { } wrong) return wrong;
         var threads = await ChatsAsync(app, Clean(project), search, 100, token);
+        var shown = all ? AllChats : ShownChats;
         if (project.Length > 0 || search.Length > 0)
-            return Answer(new { chats = threads.Take(ShownChats).Select(Row), more = threads.Count > ShownChats ? true : (bool?)null });
+            return Answer(new { chats = threads.Take(shown).Select(c => Row(c, project.Length > 0)), more = threads.Count > shown ? true : (bool?)null });
         var names = (app.Length == 0 ? await ProjectsAsync(token) : IsCodex(app) ? await ProjectsAsync(app, token) : []).DistinctBy(p => p.Folder, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(p => p.Folder, StringComparer.OrdinalIgnoreCase);
         var latest = threads.GroupBy(t => t.Folder, StringComparer.OrdinalIgnoreCase)
@@ -732,7 +734,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                     active = Ago(active), inactive = DateTime.UtcNow - active > InactiveAfter ? true : (bool?)null
                 };
             });
-        return Answer(new { projects, latest_chats = threads.Take(ShownChats).Select(Row) });
+        return Answer(new { projects, latest_chats = threads.Take(shown).Select(c => Row(c, false)), more_chats = threads.Count > shown ? true : (bool?)null });
     }
 
     private async Task<(string App, JsonElement Thread)?> ThreadAsync(string id, CancellationToken token)
@@ -774,9 +776,13 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
     internal Task<JsonElement> OwnTurnsAsync(string app, string chat, string? cursor, CancellationToken token) =>
         QueryAsync(app, "thread/turns/list", new { threadId = chat, itemsView = "full", limit = 10, sortDirection = "desc", cursor }, token);
 
-    private static string Cut(string text) => text.Length > 1200 ? text[..1200] + "…" : text;
+    /// <summary>The latest question and answer matter most. Of older messages, the start is enough to tell what they were about.</summary>
+    private static IEnumerable<object> Messages(IReadOnlyList<ChatMessage> messages, bool full) => messages.Select((m, i) =>
+        new { from = m.Author, text = Cut(m.Text, full ? 4000 : i < messages.Count - 2 ? 300 : 1200) });
+    private static string Cut(string text, int length = 1200) => text.Length > length ? text[..length] + "…" : text;
+    private static string ShortTitle(string title) => Cut(title, 60);
 
-    private async Task<ToolResult> ReadChatAsync(string id, CancellationToken token)
+    private async Task<ToolResult> ReadChatAsync(string id, bool full, CancellationToken token)
     {
         if (await OtherChatAsync(id, token) is var (other, chat))
         {
@@ -787,7 +793,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                 app = other.App, title = chat.Title, project = chat.Folder, active = Ago(chat.Active), working_now = work != null,
                 can_steer = work?.CanSteer, can_stop = work?.CanStop, limits = work?.Limits,
                 latest_turn = Shown(id, await other.LatestAsync(chat, token)),
-                messages = history.TakeLast(6).Select(m => new { from = m.Author, text = Cut(m.Text) })
+                messages = Messages(history.TakeLast(6).ToList(), full)
             });
         }
         if (await ThreadAsync(id, token) is not var (codexApp, thread)) return UnknownChat;
@@ -798,7 +804,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             app = codexApp, title = CodexThreads.Title(thread), project = Clean(thread.Str("cwd")), active = Ago(Updated(thread)),
             working_now = running != null, can_steer = running?.CanSteer, can_stop = running?.CanStop, limits = running?.Limits,
             latest_turn = Shown(id, CodexTurn(id, turns)),
-            messages = CodexThreads.History(turns.AsEnumerable().Reverse()).Select(m => new { from = m.Author, text = Cut(m.Text) })
+            messages = Messages(CodexThreads.History(turns.AsEnumerable().Reverse()).ToList(), full)
         });
     }
 
@@ -1611,24 +1617,27 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         static bool IsDone(AgentTask newest) => newest is { Ended: "completed", Reported: true };
     }
 
-    private ToolResult Status()
+    /// <param name="id">Only this task, with everything. Otherwise a task whose result was already told has only what the agent needs to go on with it.</param>
+    private ToolResult Status(string id)
     {
         lock (_gate)
         {
-            var ended = _tasks.Where(t => t.Ended != null).OrderBy(t => t.EndedAt).TakeLast(10).ToHashSet();
+            if (id.Length > 0 && _tasks.All(t => t.Id != id)) return new("Unknown task. Call task_status without id to see the latest ones.", true);
+            bool Brief(AgentTask t) => id.Length == 0 && t is { Ended: not null, Reported: true };
+            var ended = _tasks.Where(t => t.Ended != null && (id.Length == 0 || t.Id == id)).OrderBy(t => t.EndedAt).TakeLast(10).ToHashSet();
             return Answer(new
             {
                 tasks = _tasks.Where(t => t.Ended == null || ended.Contains(t)).Select(t => new
                 {
-                    id = t.Id, app = t.App, chat = t.Title, chat_id = Optional(t.Chat), earlier_chat_id = t.OldChat, project = t.Folder, state = t.State, delivery = t.Followed ? null : Name(t.Delivery),
+                    id = t.Id, app = t.App, chat = Brief(t) ? ShortTitle(t.Title) : t.Title, chat_id = Optional(t.Chat), earlier_chat_id = t.OldChat, project = t.Folder, state = t.State, delivery = t.Followed ? null : Name(t.Delivery),
                     read_only = t.Read ? true : (bool?)null, worktree = t.Place is { IsOwn: true } place ? new { folder = place.Top, branch = place.Branch } : null, integrates = Optional(t.Integrates),
-                    selection_reason = Optional(t.Selection), last_progress = t.Ended is null or "completed" ? null : Optional(Tail(t.Written ?? "")), is_draft = t.IsDraft ? true : (bool?)null, dispatch_at = t.DispatchAt is { } sendAt ? Time(new DateTimeOffset(sendAt, TimeSpan.Zero)) : null, notes = Optional(t.DraftNotes),
-                    can_steer = t.CanSteer, can_stop = t.CanStop, limits = Limits(t), sent_by_skyreach = !t.Followed, schedule = t.Scheduled?.Schedule, continues = t.ResumesAction?.Id ?? t.Earlier?.Id, since = Ago(t.Created), summary = Optional(t.Summary), task = Short(t.Message),
+                    selection_reason = Brief(t) ? null : Optional(t.Selection), last_progress = t.Ended is null or "completed" ? null : Optional(Tail(t.Written ?? "")), is_draft = t.IsDraft ? true : (bool?)null, dispatch_at = t.DispatchAt is { } sendAt ? Time(new DateTimeOffset(sendAt, TimeSpan.Zero)) : null, notes = Brief(t) ? null : Optional(t.DraftNotes),
+                    can_steer = t.CanSteer, can_stop = t.CanStop, limits = Limits(t), sent_by_skyreach = Brief(t) && !t.Followed ? (bool?)null : !t.Followed, schedule = t.Scheduled?.Schedule, continues = t.ResumesAction?.Id ?? t.Earlier?.Id, since = Ago(t.Created), summary = Optional(t.Summary), task = Brief(t) && t.Summary.Length > 0 ? null : Short(t.Message),
                     resume_at = t.ResumeAt is { } at ? Time(new DateTimeOffset(at, TimeSpan.Zero)) : null, auto_resumes = t.ResumeCount > 0 ? t.ResumeCount : (int?)null,
-                    added = t.Added.Count > 0 ? t.Added.Select(a => new { message = Short(FirstText(a.Text, a.Summary)), delivery = Name(a.State) }) : null,
+                    added = t.Added.Where(a => !Brief(t) || a.State != Delivery.Active).ToList() is { Count: > 0 } added ? added.Select(a => new { message = Short(FirstText(a.Text, a.Summary)), delivery = Name(a.State) }) : null,
                     step = Optional(StepOf(t)?.Text ?? ""), no_progress_minutes = StepOf(t)?.Stalled(DateTime.UtcNow) is { } quiet ? (int)quiet.TotalMinutes : (int?)null,
-                    note = t.Note.Length > 0 ? t.Note : null, problem = t.Problem, attention = t.IsOpen ? t.Attention : null, waits_for_outside = t.IsOpen && t.Waiting ? true : (bool?)null, model = Optional(t.Run?.Label ?? ""), requested = t.Overrides.IsDefault ? null : t.Overrides, actual = t.Actual, model_note = Optional(t.ModelNote)
-                })
+                    note = t.Note.Length > 0 ? t.Note : null, problem = t.Problem, attention = t.IsOpen ? t.Attention : null, waits_for_outside = t.IsOpen && t.Waiting ? true : (bool?)null, model = Brief(t) ? null : Optional(t.Run?.Label ?? ""), requested = Brief(t) || t.Overrides.IsDefault ? null : t.Overrides, actual = Brief(t) ? null : t.Actual, model_note = Optional(t.ModelNote)
+                }).Where(t => id.Length == 0 || t.id == id)
             });
         }
     }

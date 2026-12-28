@@ -81,6 +81,26 @@ public class OnDemandToolsTests
     }
 
     [Fact]
+    public void TheShortArgumentListsLoseNothing()
+    {
+        foreach (var group in All)
+            foreach (var (name, tool) in group.Tools)
+            {
+                var part = group.Manual[group.Manual.IndexOf($"\n- {name}: ", StringComparison.Ordinal)..];
+                part = part.IndexOf("\n- ", 1, StringComparison.Ordinal) is > 0 and var end ? part[..end] : part;
+                foreach (var argument in Json(tool.Properties).EnumerateObject())
+                {
+                    var line = Assert.Single(part.Split('\n'), l => l.StartsWith($"  - {argument.Name}{(tool.Required.Contains(argument.Name) ? "*" : "")} ", StringComparison.Ordinal));
+                    Assert.EndsWith(argument.Value.Str("description") is { Length: > 0 } about && !line.EndsWith('}') ? about : "", line);
+                    // One with parts of its own is still its whole schema.
+                    if (line.EndsWith('}')) Assert.Equal(argument.Value.EnumerateObject().Count(), JsonSerializer.Deserialize<JsonElement>(line[line.IndexOf('{')..]).EnumerateObject().Count());
+                    else Assert.All(argument.Value.EnumerateObject().Where(r => r.Name is not ("type" or "enum" or "description")), r => Assert.Contains($"{r.Name} {r.Value}", line));
+                    Assert.All(argument.Value.Items("enum"), choice => Assert.Contains(choice.ToString(), line));
+                }
+            }
+    }
+
+    [Fact]
     public void TheSafetyRulesAreInWhatTheAgentReads()
     {
         string Rules(string group) => Check("more_tools", new { group })!.Text;

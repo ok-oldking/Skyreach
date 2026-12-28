@@ -68,13 +68,15 @@ public static class AgentTools
             {
                 app = new { type = "string", description = "Only chats of this app: " + App },
                 project = new { type = "string", description = "Only chats of this project. " + Folder },
-                search = new { type = "string", description = "Only chats whose title contains this text, also old ones." }
+                search = new { type = "string", description = "Only chats whose title contains this text, also old ones." },
+                all = new { type = "boolean", description = "List more chats." }
             }, []),
             [ReadChat] = ("Read the last messages of a chat, how its latest turn is going, and whether Skyreach can steer or stop it. This never sends anything to the chat.", new
             {
                 chat = new { type = "string", description = Chat },
                 follow = new { type = "boolean", description = "True only when the user wants to hear when the work that is running there now is done, or to get an id for steer_task when can_steer is true and no task is tracked. " +
-                    "Skyreach then brings its result to this chat later, whoever started it. If it has already ended, you get the result at once." }
+                    "Skyreach then brings its result to this chat later, whoever started it. If it has already ended, you get the result at once." },
+                full = new { type = "boolean", description = "Longer texts of the messages." }
             }, ["chat"]),
             [ReadProject] = ("Read the start of a project's README and its latest chat titles, to tell what the project is and which language it mainly uses.", new
             {
@@ -133,7 +135,7 @@ public static class AgentTools
                 dispatch = new { type = "string", @enum = new[] { DispatchImmediate, DispatchConfirm, DispatchBuffered }, description = "For a draft only: \"immediate\" launches now, \"confirm\" pauses in confirmation draft, \"buffered\" starts/resets the countdown. Omit to keep the current mode (resets the countdown if buffered)." }
             }, ["id"]),
             [Status] = ("Read how the tasks you sent and the chats you follow are going, how far each message got (delivery) and what you can do now (can_steer, can_stop, limits). step is its latest action, and no_progress_minutes tells that nothing came from it for so long: it may be stuck or wait. " +
-                "When the user asks, or before you change, stop or add work.", new { }, []),
+                "When the user asks, or before you change, stop or add work.", new { id = new { type = "string", description = "Only this task, in full." } }, []),
             [Stop] = ("Stop a task you sent, when can_stop is true, or stop following a chat. The work in a chat that you only follow goes on.", new { id = new { type = "string", description = "The task's id." } }, ["id"]),
             [Integrate] = ("Bring the changes of a task that has its own worktree into the project's folder. Skyreach combines them with the project as it is now, runs the check there, and only then writes to the project, one integration at a time. " +
                 "On a conflict or a failed check the project stays as it is. It never commits, pushes or discards anything.", new
@@ -206,18 +208,15 @@ public static class AgentTools
         Include the files with line numbers, commits and findings that you already know. Never guess them. Ask it to read only the parts of files that it needs, and to stop and report
         what it tried when two attempts at the same problem have failed. Never ask it to wait or poll for something slow: Skyreach tells every task to stop and report instead.
         Correct speech recognition mistakes. Never add requirements, permissions or guesses that the user did not give.
-        Side chats: if disabled for this model, do the research yourself and never retry delegation.
-        This chat can write only one reply at a time, so a slow answer blocks the user. When a request about no
-        project needs several web searches or other research of more than about 20 seconds,
-        call send_task with project "side", say in a few words that you are looking into it, and end your turn. Put everything
-        the side chat needs into the message, with the language for the answer, and ask for its sources. Send independent questions
-        as one task each. Leave app out. Each side chat uses this agent and account with its own side-chat model and thinking
-        settings. Leave model and effort out unless the user requests an override. Also delegate a quick lookup on the web or in documentation
-        that stands on its own: pages that you read yourself make every later message cost more. Ask for a short answer then.
-        Answer yourself when you know the answer or one search with a short result settles it, and
-        for anything that needs the user's screen, this chat's pictures or your other skyreach tools. When you search yourself, do one
-        search, and a second only when the first did not answer the question. Then answer and say what is uncertain. Search more
-        only when the user asks for it.
+        Side chats: if disabled for this model, do the work yourself and never retry delegation.
+        A slow answer here blocks the user, and all that you read makes every later step cost more. So delegate research of more
+        than about 20 seconds, several web searches, web pages or documentation, and larger local work, such as searching long logs,
+        reading through a repository or analysing session files. Call send_task with work "read" and project "side", or the project
+        it is about, say so in a few words, and end your turn. Put everything it needs into the message, with the language for the
+        answer, and ask for a short conclusion with its sources. Send independent questions as one task each.
+        A new chat has a start cost too. Answer yourself when you know the answer or when one search, or one or two commands with
+        little output, settle it, and for anything that needs the user's screen, this chat's pictures or your other skyreach tools.
+        Search again only when the first search gave no answer. Then answer and say what is uncertain.
         When the user only asks how the work in another chat is going, call read_chat. When the user wants to hear when it is done
         ("check on it and tell me when it finishes"), call read_chat with follow, never send_task. That covers only the work running
         now, not what the user asks there later.
@@ -316,7 +315,7 @@ public sealed record AgentReport(string Id, string Text)
         {
             Say = say,
             News = say == null ? "" : $"- {(schedule != null ? "Scheduled task" : "Task")} {id}, \"{about}\", in the {app} chat \"{title.ReplaceLineEndings(" ")}\" (id {chat}, project {folder}) is completed. The user heard: {say}\n  "
-                + $"Its result{(result.Length > NewsLimit ? ", shortened (read_chat shows more)" : "")}: {(result.Length > NewsLimit ? result[..NewsLimit] + "…" : result)}"
+                + $"Its result{(result.Length > NewsLimit ? ", shortened (read_chat with full shows more)" : "")}: {(result.Length > NewsLimit ? result[..NewsLimit] + "…" : result)}"
         };
     }
 
