@@ -21,9 +21,19 @@ internal static class OnDemandTools
         /// <summary>Changes with the rules, so an agent that read older ones reads them again.</summary>
         public string Code => _code ??= Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Rules + string.Concat(Tools.Select(Line)))))[..6].ToLowerInvariant();
         /// <summary>The rules, and each tool with its arguments.</summary>
-        public string Manual => _manual ??= $"{Rules}\n\nRun these tools with {Use} and guide \"{Code}\". Each one with its arguments as JSON schema:\n" + string.Join('\n', Tools.Select(Line));
+        public string Manual => _manual ??= $"{Rules}\n\nRun these tools with {Use} and guide \"{Code}\". * marks a required argument.\n" + string.Join('\n', Tools.Select(Line));
         private static string Line(KeyValuePair<string, (string Description, object Properties, string[] Required)> tool) =>
-            $"- {tool.Key}: {tool.Value.Description.Trim()}\n  {JsonSerializer.Serialize(new { properties = tool.Value.Properties, required = tool.Value.Required }, Plain)}";
+            $"- {tool.Key}: {tool.Value.Description.Trim()}" + string.Concat(JsonSerializer.SerializeToElement(tool.Value.Properties, Plain).EnumerateObject()
+                .Select(a => $"\n  - {a.Name}{(tool.Value.Required.Contains(a.Name) ? "*" : "")} {Argument(a.Value)}"));
+
+        /// <summary>All that the JSON schema of an argument says, in fewer characters. One with parts of its own stays a schema.</summary>
+        private static string Argument(JsonElement schema)
+        {
+            var rules = schema.EnumerateObject().Where(r => r.Name is not ("type" or "enum" or "description")).ToList();
+            if (schema.Prop("type").ValueKind != JsonValueKind.String || rules.Any(r => r.Value.ValueKind is JsonValueKind.Object or JsonValueKind.Array)) return JsonSerializer.Serialize(schema, Plain);
+            var type = schema.TryGetProperty("enum", out var values) ? string.Join(" | ", values.EnumerateArray().Select(v => v.ToString())) : schema.Str("type");
+            return $"({string.Join(", ", rules.Select(r => $"{r.Name} {r.Value}").Prepend(type))})" + (schema.Str("description") is { Length: > 0 } about ? ": " + about : "");
+        }
     }
 
     private static readonly JsonSerializerOptions Plain = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
