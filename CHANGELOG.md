@@ -3,6 +3,13 @@
 The in-app updater shows the sections below for every version newer than the one installed, so each
 release needs a `## vX.Y.Z` heading here before it is tagged.
 
+## v0.6.1
+
+- You can send Claude Code another message as soon as it answers, even while a command keeps running in the background.
+- The main chat uses fewer tokens by fetching shorter chat previews and task summaries. It can still request details when it needs them.
+- Skyreach keeps working notes from Claude Code, Codex and Antigravity on screen without reading them aloud. You can still hear the first response to a new message.
+- Older tasks that need your attention stay visible. Skyreach clears reminders that a later answer in the same chat replaces and can clear a build wait when it verifies that the specified public GitHub Actions run succeeded.
+
 ## v0.6.0
 
 - The task list now sits above the conversation. Open a task to see just its details. They stay open when you leave the full view and come back. Use the mouse Back button, Left Arrow or Backspace to return to the conversation.
