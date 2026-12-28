@@ -81,7 +81,7 @@ internal sealed class PhoneSession : IDisposable
 
     // ---- What the phone sees
 
-    private JsonObject Options => new() { ["readAloud"] = _speech.ReadAloud, ["autoScreenshots"] = false, ["freeMic"] = false };
+    private JsonObject Options => new() { ["readAloud"] = _speech.ReadAloud, ["autoScreenshots"] = false, ["freeMic"] = _speech.FreeMicOn };
 
     /// <summary>Tell what has changed since the last time.</summary>
     private void Update()
@@ -275,6 +275,7 @@ internal sealed class PhoneSession : IDisposable
         Compare();
         var capabilities = new JsonArray();
         if (_speech.CanListen) capabilities.Add("voice");
+        if (_speech.CanFreeMic) capabilities.Add("freeMic");
         if (_speech.CanRead) capabilities.Add("readAloud");
         Send("welcome", new()
         {
@@ -316,10 +317,10 @@ internal sealed class PhoneSession : IDisposable
             case "agent.select":
                 return (data.Text("agentId"), data.Text("modelId")) is ({ } agent, { } model) ? Result(_desk.Select(agent, model, data.Text("effort"))) : Error("bad_message");
             case "options.set":
-                if (data.Flag("autoScreenshots") == true || data.Flag("freeMic") == true) return Error("unavailable");
+                if (data.Flag("autoScreenshots") == true || (data.Flag("readAloud") == true && !_speech.CanRead)) return Error("unavailable");
+                if (data.Flag("freeMic") is { } free && _speech.SetFreeMic(free) is { } problem) return Error(problem);
                 if (data.Flag("readAloud") is { } read)
                 {
-                    if (read && !_speech.CanRead) return Error("unavailable");
                     _speech.ReadAloud = read;
                 }
                 return Result(null);

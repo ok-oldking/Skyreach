@@ -50,6 +50,9 @@ internal interface IPhoneDesk
 internal interface IPhoneSpeech : IDisposable
 {
     bool CanListen { get; }
+    bool CanFreeMic { get; }
+    bool FreeMicOn { get; }
+    string? SetFreeMic(bool on);
     bool CanRead { get; }
     bool ReadAloud { get; set; }
     /// <summary>Null while no phone is connected. Recording and reading end then.</summary>

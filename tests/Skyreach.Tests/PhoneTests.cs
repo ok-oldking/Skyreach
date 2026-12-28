@@ -423,9 +423,21 @@ public class PhoneTests : IDisposable
         public string? Select(string agent, string model, string? effort) => null;
         public IPhoneSpeech CreateSpeech(string device) => this;
         public bool CanListen => true;
+        public bool CanFreeMic { get; set; }
+        public bool FreeMicOn { get; private set; }
+        public string? SetFreeMic(bool on)
+        {
+            if (on && !CanFreeMic) return "unavailable";
+            FreeMicOn = on;
+            return null;
+        }
         public bool CanRead => true;
         public bool ReadAloud { get; set; }
-        public IPhonePeer? Peer { get; set; }
+        public IPhonePeer? Peer
+        {
+            get;
+            set { field = value; if (value == null) FreeMicOn = false; }
+        }
         public string? Start(string turn) => null;
         public string? Stop(string turn, bool commit) => null;
         public void StopReading() { }
@@ -491,6 +503,24 @@ public class PhoneTests : IDisposable
         Assert.Equal("snapshot", peer.Types.Last());
         Assert.Equal(["welcome", "snapshot"], Connect(session, "old", 3).Types);
         Assert.Contains("bye", peer.Types);
+    }
+
+    [Fact]
+    public void FreeMicIsOptInAndNeverFollowsAReconnectedPhone()
+    {
+        var desk = new Desk { CanFreeMic = true };
+        using var session = new PhoneSession(Phone.Id, "PC", desk, a => a());
+        var peer = Connect(session);
+        Assert.Contains("freeMic", peer.Got[0].ToJsonString());
+        peer.Say("options.set", "on", new() { ["freeMic"] = true });
+        Assert.True(desk.FreeMicOn);
+        Assert.True((bool)peer.Last("options.changed")["data"]!["freeMic"]!);
+        peer.Say("options.set", "off", new() { ["freeMic"] = false });
+        Assert.False(desk.FreeMicOn);
+        peer.Say("options.set", "again", new() { ["freeMic"] = true });
+        session.Detach(null);
+        Connect(session);
+        Assert.False(desk.FreeMicOn);
     }
 
     [Fact]

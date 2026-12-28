@@ -1,11 +1,41 @@
 using System.Threading.Channels;
 using Skyreach.Core.Platform;
+using Skyreach.Core.Phone;
 using Skyreach.Core.Voice;
 
 namespace Skyreach.Tests;
 
 public class FreeMicTests
 {
+    [Fact]
+    public async Task PhoneAudioFeedsTwoTurnsWithASilentGapThenReturnsToManualRecording()
+    {
+        var phone = new PhoneMicrophone();
+        using var output = new PhoneAudioOutput();
+        using var mic = new FreeMic(phone, output, (_, _) => "test input", () => new Device());
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var turns = Channel.CreateUnbounded<int>();
+        mic.Listening += _ => ready.TrySetResult();
+        mic.Accepted += said => turns.Writer.TryWrite(said.Id);
+        mic.Start(new FreeMicOptions("Phone", "test", null, false));
+        await ready.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        void Feed(int blocks, float value)
+        {
+            for (var i = 0; i < blocks; i++) phone.Feed(Enumerable.Repeat(value, SpeechTurns.FrameSize).ToArray());
+        }
+        Feed(90, 0);
+        for (var i = 0; i < 2; i++) { Feed(30, 0.25f); Feed(105, 0); }
+        var first = await turns.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+        var second = await turns.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(first + 1, second);
+        Assert.False(turns.Reader.TryRead(out _));
+        mic.Stop();
+        phone.Forget();
+        using var recording = phone.Start("");
+        Feed(1, 0.3f);
+        Assert.Equal(SpeechTurns.FrameSize, recording.Stop().Length);
+    }
+
     private sealed class Device : IMicrophone, IMicrophoneStream, IAudioOutput, ISpeechDetector
     {
         public readonly TaskCompletionSource<Action<float[]>> Samples = new(TaskCreationOptions.RunContinuationsAsynchronously);

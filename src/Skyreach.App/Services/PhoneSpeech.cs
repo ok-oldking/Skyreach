@@ -60,12 +60,79 @@ internal sealed class PhoneSpeech : IPhoneSpeech
         set
         {
             if (_peer != null) _peer.Audio -= _microphone.Feed;
+            SetFreeMic(false);
             Cancel();
             StopReading();
             _microphone.Forget();
             _peer = _output.Peer = value;
             if (value != null) value.Audio += _microphone.Feed;
         }
+    }
+
+    private FreeMic? _free;
+    public bool FreeMicOn => _free != null;
+    public bool CanFreeMic => CanListen && _host.HasSpeechDetector;
+
+    public string? SetFreeMic(bool on)
+    {
+        if (on == FreeMicOn) return null;
+        if (!on)
+        {
+            var previous = _free;
+            _free = null;
+            previous?.Dispose();
+            _microphone.Forget();
+            _output.Paused = false;
+            Show("idle");
+            return null;
+        }
+        if (!CanFreeMic || _peer == null) return "unavailable";
+        if (_state != "idle") return "busy";
+        _turn = null;
+        _microphone.Forget();
+        var mic = _free = _host.CreatePhoneListener(_microphone, _output);
+        // A new connection or a manual recording must never inherit pending turns.
+        void Post(Action action) => Dispatcher.UIThread.Post(() => { if (_free == mic) action(); });
+        var turns = new Dictionary<int, string?>();
+        int? speaking = null;
+        void Finish(int id, string? error = null)
+        {
+            turns.Remove(id);
+            if (id == speaking) speaking = null;
+            _output.Paused = turns.Count != 0;
+            Show(speaking != null ? "hearing" : turns.Count > 0 ? "transcribing" : "listening", error ?? "");
+        }
+        mic.OwnSpeech = () => _voice.Heard is { } heard && DateTime.UtcNow - heard.Time < TimeSpan.FromSeconds(15)
+            ? heard.Text[..Math.Min(heard.Characters, heard.Text.Length)] : "";
+        mic.Listening += _ => Post(() => Show("listening"));
+        mic.Paused += paused => Post(() => Show(paused ? "paused" : "listening"));
+        mic.Possible += id => Post(() =>
+        {
+            turns[id] = _voice.Heard?.Describe(DateTime.UtcNow);
+            speaking = id;
+            _output.Paused = true;
+            Show("hearing");
+        });
+        mic.Ended += id => Post(() =>
+        {
+            if (speaking == id) { speaking = null; Show("transcribing"); }
+        });
+        mic.Rejected += (id, _) => Post(() => Finish(id));
+        mic.Accepted += said => Post(() =>
+        {
+            if (!turns.TryGetValue(said.Id, out var heard)) return;
+            if (said.CutOff || said.Unchecked)
+            {
+                Finish(said.Id, said.CutOff ? "too_large" : "no_speech");
+                return;
+            }
+            StopReading();
+            Finish(said.Id, _vm.SendFromPhone(new PhoneOrigin(_device, null, "voice"), said.Text, said.OggOpus, heard));
+        });
+        mic.Failed += _ => Post(() => { SetFreeMic(false); Show("idle", "unavailable"); });
+        Show("starting");
+        mic.Start(_host.FreeMicOptions() with { Device = "Phone", Headphones = false });
+        return null;
     }
 
     // ---- Listening
@@ -90,7 +157,7 @@ internal sealed class PhoneSpeech : IPhoneSpeech
     public string? Start(string turn)
     {
         if (!CanListen) return "unavailable";
-        if (_state != "idle") return "busy";
+        if (FreeMicOn || _state != "idle") return "busy";
         // The microphone of the phone would hear it.
         StopReading();
         (_turn, _commit, _since, _lastSound) = (turn, false, DateTime.UtcNow, default);
@@ -193,7 +260,7 @@ internal sealed class PhoneSpeech : IPhoneSpeech
 
     private void OnNextReply()
     {
-        _readsThis = _readAloud && _peer != null && _state is "idle" or "transcribing";
+        _readsThis = _readAloud && _peer != null && (FreeMicOn || _state is "idle" or "transcribing");
         if (_peer != null) Log.Info($"Phone audio: reply readAloud={_readAloud} enabled={_readsThis} synthesizer={CanRead}");
         if (!_readsThis) return;
         // The voice may have been changed in the settings.

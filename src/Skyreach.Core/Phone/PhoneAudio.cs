@@ -18,12 +18,38 @@ internal sealed class PhoneMicrophone : IMicrophone
     private readonly Queue<float[]> _early = [];
     private int _earlySamples;
     private Recording? _recording;
+    private Listener? _listener;
+
+    // Only frames from this connection ever enter the detector.
+    public IMicrophoneStream Listen(string deviceName, Action<float[]> samples, Action<bool> lost)
+    {
+        lock (_gate)
+        {
+            _listener = new Listener(this, samples);
+            foreach (var block in _early) samples(block);
+            _early.Clear();
+            _earlySamples = 0;
+            return _listener;
+        }
+    }
+
+    private sealed class Listener(PhoneMicrophone owner, Action<float[]> samples) : IMicrophoneStream
+    {
+        public MicrophoneDevice Device { get; } = new("phone", "Phone");
+        public bool CancelsEcho => true; // WebRTC AEC plus the output reference below.
+        public void Feed(float[] block) => samples(block);
+        public void Dispose()
+        {
+            lock (owner._gate) if (owner._listener == this) owner._listener = null;
+        }
+    }
 
     public void Feed(float[] samples)
     {
         lock (_gate)
         {
             if (_recording is { } recording) { recording.Add(samples); return; }
+            if (_listener != null) { _listener.Feed(samples); return; }
             _early.Enqueue(samples);
             _earlySamples += samples.Length;
             while (_earlySamples - _early.Peek().Length >= Before) _earlySamples -= _early.Dequeue().Length;
@@ -35,6 +61,7 @@ internal sealed class PhoneMicrophone : IMicrophone
     {
         lock (_gate)
         {
+            _listener = null;
             _early.Clear();
             _earlySamples = 0;
         }
@@ -115,7 +142,27 @@ internal sealed class PhoneAudioOutput : IAudioOutput, IDisposable
     /// <summary>Where the sound goes. What is played while no phone is there is lost.</summary>
     public IPhonePeer? Peer { get => _peer; set => _peer = value; }
 
-    public bool Paused { get; set; }
+    private volatile bool _paused;
+    public bool Paused { get => _paused; set { _paused = value; if (!value) Wake(); } }
+    private long _audibleUntil;
+    public bool IsAudible => Environment.TickCount64 < Interlocked.Read(ref _audibleUntil);
+    private volatile Reference? _reference;
+
+    public IOutputMonitor Monitor(Action<float[]> played) => _reference = new Reference(this, played);
+
+    // The actual mixed signal sent to this phone, never the speakers of this PC.
+    private sealed class Reference(PhoneAudioOutput owner, Action<float[]> played) : IOutputMonitor
+    {
+        public bool Ready => owner._reference == this;
+        public void Feed(float[] frame)
+        {
+            var reference = new float[Frame / 3];
+            for (var i = 0; i < reference.Length; i++)
+                reference[i] = (frame[3 * i] + frame[3 * i + 1] + frame[3 * i + 2]) / 3;
+            played(reference);
+        }
+        public void Dispose() => Interlocked.CompareExchange(ref owner._reference, null, this);
+    }
 
     public IAudioStream Open(int sampleRate)
     {
@@ -150,6 +197,8 @@ internal sealed class PhoneAudioOutput : IAudioOutput, IDisposable
                 {
                     var length = encoder.Encode(frame, Frame, packet, packet.Length);
                     _peer?.SendAudio(packet.AsSpan(0, length), unchecked((uint)nextSample), first: sent == 0);
+                    _reference?.Feed(frame);
+                    Interlocked.Exchange(ref _audibleUntil, Environment.TickCount64 + 100);
                     nextSample += Frame;
                     sent++;
                     var wait = start + TimeSpan.FromMilliseconds(20 * sent) - Lead - clock.Elapsed;
