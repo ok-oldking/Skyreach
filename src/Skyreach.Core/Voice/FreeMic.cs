@@ -250,6 +250,7 @@ public sealed class FreeMic : IDisposable
 
     /// <summary>Free mic has the microphone, or waits for it. <see cref="Level"/> is not known all this time.</summary>
     public bool IsRunning { get { lock (_gate) return _run != null; } }
+    public MicrophoneDevice? LastInput { get { lock (_gate) return _known?.Device; } }
 
     public void Start(FreeMicOptions options)
     {

@@ -9,7 +9,10 @@ public interface IMicrophone
     /// <summary>Null when the system has no way for it.</summary>
     IVirtualMicrophone? VirtualMic => null;
 
-    /// <summary>Start recording from the named device, or the default one when the name is empty or not found.</summary>
+    /// <summary>The current default input, if the platform reports changes to it.</summary>
+    MicrophoneDevice? DefaultInput => null;
+
+    /// <summary>Record from the named device. Only an empty name selects the default.</summary>
     IMicrophoneRecording Start(string deviceName);
 
     /// <summary>

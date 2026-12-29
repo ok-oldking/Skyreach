@@ -93,6 +93,7 @@ public partial class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) 
     private sealed class SyntheticMicrophone : IMicrophone, IMicrophoneRecording, IMicrophoneStream
     {
         public IVirtualMicrophone? VirtualMic { get; set; }
+        public MicrophoneDevice? DefaultInput { get; set; }
         public Action<float[]>? Samples;
         /// <summary>The device stops by itself, but is still there.</summary>
         public Action? Broken;

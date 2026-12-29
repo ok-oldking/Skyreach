@@ -111,7 +111,29 @@ public sealed partial class OverlayViewModel
         mic.Rejected += (id, reason) => Post(() => OnUtteranceRejected(id, reason));
         mic.Failed += message => Post(() => StopFreeMic(message));
         _host.DetectorDownload.Changed += () => Dispatcher.UIThread.Post(OnDetectorDownloadChanged);
-        _freeMicTimer.Tick += (_, _) => CheckFreeMicAway();
+        _freeMicTimer.Tick += async (_, _) =>
+        {
+            CheckFreeMicAway();
+            await FollowDefaultInputAsync();
+        };
+    }
+
+    // WASAPI keeps an open stream pinned to the old endpoint. Reopen between turns only.
+    private bool _checkingDefault;
+    internal async Task FollowDefaultInputAsync()
+    {
+        if (_checkingDefault || _freeOptions?.Device != "" || HasPendingCapture ||
+            _host.FreeMic.LastInput is not { } last) return;
+        _checkingDefault = true;
+        var run = _freeRun;
+        try
+        {
+            var current = await Task.Run(() => _host.Platform.Microphone.DefaultInput);
+            if (current == null || current.Id == last.Id || run != _freeRun || HasPendingCapture) return;
+            _host.FreeMic.Forget();
+            SyncFreeMic(restart: true);
+        }
+        finally { _checkingDefault = false; }
     }
 
     // The microphone that free mic waits for, and the message about it.

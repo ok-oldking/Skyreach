@@ -32,7 +32,7 @@ public sealed class WindowsMicrophone : IMicrophone
         return new Recording(Find(deviceName), VirtualMic);
     }
 
-    public IMicrophoneStream Listen(string deviceName, Action<float[]> samples, Action<bool> lost) => new Stream(Find(deviceName, exact: true), samples, lost, processing: VirtualMic);
+    public IMicrophoneStream Listen(string deviceName, Action<float[]> samples, Action<bool> lost) => new Stream(Find(deviceName), samples, lost, processing: VirtualMic);
 
     public IMicrophoneStream Listen(MicrophoneDevice device, Action<float[]> samples, Action<bool> lost) =>
         new Stream(Find(device) ?? throw new IOException("The microphone was disconnected"), samples, lost, processing: VirtualMic);
@@ -72,17 +72,25 @@ public sealed class WindowsMicrophone : IMicrophone
         return active.FirstOrDefault(d => d.ID == device.Id) ?? active.FirstOrDefault(d => d.FriendlyName == device.Name);
     }
 
-    private static MMDevice Find(string deviceName, bool exact = false)
+    public MicrophoneDevice? DefaultInput
+    {
+        get
+        {
+            try
+            {
+                using var device = Find("");
+                return new(device.ID, device.FriendlyName);
+            }
+            catch (COMException) { return null; }
+        }
+    }
+
+    private static MMDevice Find(string deviceName)
     {
         using var enumerator = new MMDeviceEnumerator();
-        var device = deviceName.Length > 0
-            ? enumerator.EnumerateAudioEndPoints(DataFlow.Capture, DeviceState.Active).FirstOrDefault(d => d.FriendlyName == deviceName)
-            : null;
-        if (exact && deviceName.Length > 0 && device == null) throw new MicrophoneDisconnectedException();
-        // A missing virtual input must never silently expose the unprocessed default microphone.
-        if (device == null && deviceName == $"CABLE Output ({LocalAudioDevices.Cable})")
-            throw new IOException("CABLE Output is disconnected.");
-        return device ?? enumerator.GetDefaultAudioEndpoint(DataFlow.Capture, Role.Console);
+        if (deviceName.Length == 0) return enumerator.GetDefaultAudioEndpoint(DataFlow.Capture, Role.Console);
+        return enumerator.EnumerateAudioEndPoints(DataFlow.Capture, DeviceState.Active)
+            .FirstOrDefault(d => d.FriendlyName == deviceName) ?? throw new MicrophoneDisconnectedException();
     }
 
     internal static float[] Resample(float[] source, int from, int to) => Recording.Resample(source, from, to);
