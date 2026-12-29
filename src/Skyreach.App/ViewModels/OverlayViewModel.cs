@@ -68,6 +68,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     public OverlayViewModel(AppHost host)
     {
         _host = host;
+        MainQuota = new(host);
         SendCommand.CanExecuteChanged += (_, _) => OnPropertyChanged(nameof(SendTip));
         MicPanel.View = this;
         MicPanel.RoutingChanged += ShowAudio;
@@ -475,11 +476,12 @@ public sealed partial class OverlayViewModel : ObservableObject
             OnMoveFailed();
             ShowError(message, agent: AgentName);
         });
-        chat.SendFinished += (success, text, message) => Post(() =>
+        chat.SendFinished += (success, text, message) => Post(async () =>
         {
             var voice = _sendingVoice;
             _sendingVoice = null;
             _awaitingSend = false;
+            if (!success && await SwitchForQuotaAsync(_handingOver, message)) return;
             if (!success && RetryInNewSession(_handingOver, message)) return;
             if (success) NoteDelivery(_handingOver);
             if (success && !_stopping) OnHandoverDelivered();
@@ -507,7 +509,7 @@ public sealed partial class OverlayViewModel : ObservableObject
             var accepted = success ? _handingOver : null;
             _handingOver = null;
             OnSendFinished(success, message);
-            if (accepted != null) MessageAccepted?.Invoke(accepted);
+            if (accepted != null && !_alreadyAccepted) MessageAccepted?.Invoke(accepted);
             SendWaiting();
         });
         WireFeatures(chat);
@@ -539,9 +541,10 @@ public sealed partial class OverlayViewModel : ObservableObject
                 foreach (var link in links) Links.Add(link);
             }
         });
-        chat.ResponseFinished += (success, message) => Post(() =>
+        chat.ResponseFinished += (success, message) => Post(async () =>
         {
             if (_stopping) { FinishInterruption(); return; }
+            if (!success && await SwitchForQuotaAsync(_lastRequest, message, accepted: true)) return;
             if (!success && LeaveBrokenSession(message)) return;
             if (_readLocalReply || _readCodexReply)
             {
@@ -1169,6 +1172,14 @@ public sealed partial class OverlayViewModel : ObservableObject
         ShowQuestion(request);
         ReplyActivity = T("Sending…");
         IsReplyPending = true;
+        MainQuota.BeginMessage();
+        _alreadyAccepted = false;
+        _ = SendFirstAttemptAsync(request);
+    }
+
+    private async Task SendFirstAttemptAsync(ChatRequest request)
+    {
+        if (await SwitchForQuotaAsync(request)) return;
         Hand(request);
         CaptionQuestion(request);
     }
@@ -1250,6 +1261,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     /// <summary>Speaking adds to the running task, or waits for its end. Only Stop and a typed message end it.</summary>
     private async Task SteerAsync(ChatRequest request)
     {
+        if (_checkingQuota != null) { SendAfterReply(request); return; }
         request = ForDelivery(request, joining: _handingOver?.Stamp);
         _awaitingSend = true;
         var added = false;
@@ -1436,7 +1448,13 @@ public sealed partial class OverlayViewModel : ObservableObject
         ChatNotice = "";
         ReplyActivity = T("Stopping the previous reply…");
         SetStatus("");
-        if (!interrupted) _host.Chat.RequestStopReply();
+        if (_checkingQuota != null) _checkingQuota.Cancel();
+        else if (_moving && Session == null && _handover?.Resend != null)
+        {
+            _handover.Resend = null;
+            FinishInterruption();
+        }
+        else if (!interrupted) _host.Chat.RequestStopReply();
     }
 
     private void FinishInterruption()

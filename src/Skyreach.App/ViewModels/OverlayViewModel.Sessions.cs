@@ -104,6 +104,14 @@ public sealed partial class OverlayViewModel
     private void OnChatChanging()
     {
         _staysEmpty = Session != null;
+        if (_quotaResend is { } retry)
+        {
+            // The question is already on screen. Only earlier messages belong in the handover.
+            _handover = new(_host.Provider.Id, _chatId) { Resend = retry };
+            LeaveSession();
+            _moving = true;
+            return;
+        }
         if (!HasConversation)
         {
             _handover = null;
@@ -240,6 +248,12 @@ public sealed partial class OverlayViewModel
                 _host.Chat.OpenChat(_host.Chat.ProviderId);
                 return true;
             }
+            if (from.Resend != null && Session == null)
+            {
+                OnMoveFailed();
+                ShowError("The chat could not be opened.");
+                return true;
+            }
             _handover = null;
             _moving = false;
             StopPlayback(announce: false);
@@ -250,6 +264,7 @@ public sealed partial class OverlayViewModel
         if (from.Resend is { } again)
         {
             from.Resend = null;
+            from.Note ??= Note(History.ToList());
             MarkHandover();
             Hand(WithNews(WithHandover(again with { SessionId = session.Id })), retry: true);
             CaptionQuestion(again);
@@ -294,8 +309,23 @@ public sealed partial class OverlayViewModel
         if (!_moving) return;
         _moving = false;
         var unsent = _handover?.Resend;
-        _handover = null;
-        SavedConversation.DropPending();
+        if (Session == null && _handover is { } switched)
+        {
+            // A replacement provider failed to start. Keep the conversation for reconnect,
+            // but put the request back in the draft so reconnect cannot also send it.
+            switched.Resend = null;
+            if (unsent != null)
+            {
+                Prompt = "";
+                PromptAttachments = [];
+                SaveConversation("", History.ToList());
+            }
+        }
+        else
+        {
+            _handover = null;
+            SavedConversation.DropPending();
+        }
         if (unsent != null)
         {
             IsReplyPending = false;
