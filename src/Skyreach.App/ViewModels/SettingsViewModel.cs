@@ -61,8 +61,8 @@ public sealed partial class SettingsViewModel : ObservableObject
         _host = host;
         _forSetup = forSetup;
         _meter = new(host.Platform.Microphone);
-        VoiceClarity = new(host);
-        VoiceClarity.DeviceChanged += OnMicrophoneMoved;
+        MicrophoneWatch = new(host);
+        MicrophoneWatch.DeviceChanged += OnMicrophoneMoved;
         CodexVoices = new(new CodexAccountVoices().LoadAsync,
             host.PlayPreviewAsync);
         host.ChatChanged += OnChatChanged;
@@ -564,14 +564,14 @@ public sealed partial class SettingsViewModel : ObservableObject
     private bool _measuring;
     private string? _measuredDevice;
     private DateTime _nextTry;
-    public VoiceClarityModel VoiceClarity { get; }
+    public MicrophoneWatcher MicrophoneWatch { get; }
 
     /// <summary>The microphone is measured only while the user can see its level.</summary>
     public void SetRecordingPageOpen(bool open)
     {
         if (_levelTimer.IsEnabled == open) return;
         _levelTimer.IsEnabled = open;
-        VoiceClarity.SetActive(open);
+        MicrophoneWatch.SetActive(open);
         if (open && HasVirtualMic) MicPanel.CheckCableCommand.Execute(null);
         _lastLevel = DateTime.UtcNow;
         if (!open)
@@ -701,7 +701,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         if (_loading && value.Value == _measuredDevice || !_levelTimer.IsEnabled) return;
         StopMeasuring();
         ShowMicLevel();
-        VoiceClarity.Refresh();
+        MicrophoneWatch.Refresh();
     }
     private void SelectInput(string backend)
     {

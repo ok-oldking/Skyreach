@@ -12,10 +12,9 @@ using Skyreach.Core.Voice;
 
 namespace Skyreach.App.Tests;
 
-/// <summary>What the user sees of the microphone: the level in the settings and the hint about Voice Clarity.</summary>
 public partial class CompanionOverlayTests
 {
-    private static VoiceClarityInfo Clarity(VoiceClarityStatus status, string id = "id") => new(status, new(id, "Synthetic"), "ms-settings:sound-properties?endpointId=" + id);
+    private static VoiceClarityInfo Clarity(VoiceClarityStatus status, string id = "id") => new(status, new(id, "Synthetic"));
 
     private static void Look(Window window, string name)
     {
@@ -61,9 +60,7 @@ public partial class CompanionOverlayTests
                 await Until(() => microphone.Open == 1);
                 microphone.Speak(0.2);
                 await Until(() => settings.MicLevel > -20 && settings.MicLevelPasses);
-                await Until(() => settings.VoiceClarity.IsOff);
                 await Drawn();
-                Assert.Single(window.GetVisualDescendants().OfType<VoiceClarityHint>(), h => h.IsEffectivelyVisible);
                 Look(window, "settings-recording-" + language);
                 microphone.Pause(0.2);
                 await Until(() => settings.MicLevel == -60 && !settings.MicLevelPasses);
@@ -182,13 +179,12 @@ public partial class CompanionOverlayTests
         try
         {
             settings.SetRecordingPageOpen(true);
-            await Until(() => microphone.Open == 1 && settings.VoiceClarity.Info.Status == VoiceClarityStatus.On);
-            Assert.False(settings.VoiceClarity.IsOff);
+            await Until(() => microphone.Open == 1 && settings.MicrophoneWatch.Info.Status == VoiceClarityStatus.On);
 
             // Plugged in at another port, where Windows starts with another choice.
             microphone.Clarity = _ => Clarity(VoiceClarityStatus.Off, "other");
-            settings.VoiceClarity.Refresh();
-            await Until(() => settings.VoiceClarity.IsOff && microphone.Opened.Count == 2 && microphone.Open == 1);
+            settings.MicrophoneWatch.Refresh();
+            await Until(() => microphone.Opened.Count == 2 && microphone.Open == 1);
 
             settings.Microphone = settings.Microphones.Single(m => m.Value == "Synthetic");
             await Until(() => microphone.Opened.Count == 3 && microphone.Open == 1);
@@ -205,76 +201,4 @@ public partial class CompanionOverlayTests
         await Until(() => microphone.Open == 0);
         Assert.False(vm.FreeMicOn);
     });
-
-    [Fact]
-    public Task TheHintAboutVoiceClarityOnlyShowsWhatCanBeTurnedOn()
-    {
-        var desktop = (FakeDesktop)System.Reflection.DispatchProxy.Create<IDesktopIntegration, FakeDesktop>();
-        return Run(async (host, _, _) =>
-        {
-            var microphone = (SyntheticMicrophone)host.Platform.Microphone;
-            var asked = 0;
-            var now = VoiceClarityInfo.Unknown;
-            microphone.Clarity = _ => { Interlocked.Increment(ref asked); return now; };
-            var model = new VoiceClarityModel(host);
-            model.Refresh();
-            await Task.Delay(50);
-            Assert.Equal(0, asked);
-            model.SetActive(true);
-            foreach (var status in new[] { VoiceClarityStatus.Unknown, VoiceClarityStatus.NotSupported, VoiceClarityStatus.Off, VoiceClarityStatus.On })
-            {
-                now = Clarity(status);
-                model.Refresh();
-                await Until(() => model.Info == now);
-                Assert.Equal(status == VoiceClarityStatus.Off, model.IsOff);
-            }
-            now = Clarity(VoiceClarityStatus.Off);
-            // Without anything that the user does.
-            await Until(() => model.IsOff);
-            Assert.Contains("Synthetic", model.Text);
-            model.OpenWindowsSettingsCommand.Execute(null);
-            Assert.Equal(["ms-settings:sound-properties?endpointId=id"], desktop.Opened);
-            microphone.Clarity = _ => throw new InvalidOperationException("broken");
-            model.Refresh();
-            await Until(() => model.Info.Status == VoiceClarityStatus.Unknown);
-            model.SetActive(false);
-            Assert.False(model.IsOff);
-        }, p => { desktop.Real = p.Desktop; return p with { Desktop = (IDesktopIntegration)(object)desktop }; });
-    }
-
-    [Theory]
-    [InlineData("en")]
-    [InlineData("zh")]
-    public Task TheSetupShowsTheSameHint(string language) => Run(async (host, vm, _) =>
-    {
-        AddTheme();
-        host.Settings.Language = language;
-        Localizer.Instance.SetLanguage(language);
-        var microphone = (SyntheticMicrophone)host.Platform.Microphone;
-        microphone.Clarity = _ => Clarity(VoiceClarityStatus.Off);
-        var setup = new SetupViewModel(host, vm, [host.Provider]) { FreeMic = false };
-        var window = new SetupWindow(setup);
-        try
-        {
-            window.Show();
-            GoToTest(setup);
-            await Until(() => setup.VoiceClarity.IsOff && microphone.Open == 1);
-            await Drawn();
-            Assert.Single(window.GetVisualDescendants().OfType<VoiceClarityHint>(), h => h.IsEffectivelyVisible);
-            Look(window, "setup-microphone-" + language);
-            // Turned on in Windows meanwhile.
-            microphone.Clarity = _ => Clarity(VoiceClarityStatus.On);
-            setup.VoiceClarity.Refresh();
-            await Until(() => !setup.VoiceClarity.IsOff);
-            microphone.Clarity = _ => Clarity(VoiceClarityStatus.Off);
-            setup.BackCommand.Execute(null);
-            await Until(() => microphone.Open == 0);
-            Assert.False(setup.VoiceClarity.IsOff);
-        }
-        finally
-        {
-            Localizer.Instance.SetLanguage("en");
-            window.Close();
-        }
-    }, provider: Fake(new SkilledChat()));
 }

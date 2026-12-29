@@ -297,7 +297,6 @@
                   <ComboBox AutomationProperties.Name="{l:Tr 'Microphone'}" Grid.Column="1" HorizontalAlignment="Stretch"
                             ItemsSource="{Binding Microphones}" SelectedItem="{Binding Microphone}" IsEnabled="{Binding MicPanel.Idle}" />
                 </Grid>
-                <v:VoiceClarityHint DataContext="{Binding VoiceClarity}" />
                 <StackPanel Spacing="6" IsVisible="{Binding HasVirtualMic}">
                   <Separator />
                   <TextBlock Classes="cardTitle" Text="{l:Tr 'Virtual microphone'}" />

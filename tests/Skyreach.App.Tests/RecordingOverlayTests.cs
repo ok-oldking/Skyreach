@@ -384,8 +384,8 @@ public partial class CompanionOverlayTests
             var settings = new SettingsViewModel(host);
             settings.SetRecordingPageOpen(true);
             await Until(() => settings.MicLevel > -60);
-            await Until(() => settings.VoiceClarity.Info.Device != null);
-            log.Add($"{settings.VoiceClarity.Info}");
+            await Until(() => settings.MicrophoneWatch.Info.Device != null);
+            log.Add($"{settings.MicrophoneWatch.Info}");
             Assert.False(host.FreeMic.IsRunning || host.Dictation.IsRecording);
             await Watch("settings, free mic off", () => settings.MicLevel, () => "-");
             settings.SetRecordingPageOpen(false);

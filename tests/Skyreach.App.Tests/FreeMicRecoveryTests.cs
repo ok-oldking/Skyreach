@@ -44,7 +44,6 @@ public partial class CompanionOverlayTests
         {
             var info = windows.VoiceClarity(name);
             Assert.Equal(name, info.Device!.Name);
-            Assert.Equal("ms-settings:sound-properties?endpointId=" + info.Device.Id, info.SettingsPage);
             if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 26100)) Assert.NotEqual(VoiceClarityStatus.Unknown, info.Status);
             else Assert.Equal(VoiceClarityStatus.Unknown, info.Status);
         }

@@ -1,18 +1,12 @@
 using Avalonia.Threading;
-using CommunityToolkit.Mvvm.ComponentModel;
-using CommunityToolkit.Mvvm.Input;
 using Skyreach.App.Services;
 using Skyreach.Core.Diagnostics;
 using Skyreach.Core.Platform;
-using static Skyreach.Core.Localization.Localizer;
 
 namespace Skyreach.App.ViewModels;
 
-/// <summary>
-/// Suggests Windows' Voice Clarity while the chosen microphone supports it and it is off. The settings and the setup wizard show the same.
-/// It only reads the choice. The user makes it in Windows.
-/// </summary>
-public sealed partial class VoiceClarityModel : ObservableObject
+/// <summary>Track changes of endpoint while the recording page is open.</summary>
+public sealed class MicrophoneWatcher
 {
     private readonly AppHost _host;
     // Windows reports no change of the default microphone or of its port here, so it is asked again and again while the page is open.
@@ -21,16 +15,13 @@ public sealed partial class VoiceClarityModel : ObservableObject
     // The selection that Info is about, or null before the first answer.
     private string? _selection;
 
-    public VoiceClarityModel(AppHost host)
+    public MicrophoneWatcher(AppHost host)
     {
         _host = host;
         _timer.Tick += (_, _) => Refresh();
     }
 
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsOff), nameof(Text))] private VoiceClarityInfo _info = VoiceClarityInfo.Unknown;
-    /// <summary>Only then there is something to turn on. An unsupported microphone and an older Windows show nothing.</summary>
-    public bool IsOff => Info is { Status: VoiceClarityStatus.Off, SettingsPage.Length: > 0 };
-    public string Text => T("Windows can reduce echo from your speakers, background noise and reverb in the sound of {0}. To use this, open its settings in Windows and choose Voice Clarity under audio enhancements.", Info.Device?.Name ?? "");
+    public VoiceClarityInfo Info { get; private set; } = VoiceClarityInfo.Unknown;
 
     /// <summary>The same selection now leads to another microphone, or to the same one at another port.</summary>
     public event Action? DeviceChanged;
@@ -53,7 +44,6 @@ public sealed partial class VoiceClarityModel : ObservableObject
         {
             _again = false;
             var selection = _host.Settings.SttInputDevice;
-            // The hint must not name the microphone from before.
             if (_selection != null && _selection != selection) (_selection, Info) = (null, VoiceClarityInfo.Unknown);
             VoiceClarityInfo info;
             try { info = await Task.Run(() => _host.Platform.Microphone.VoiceClarity(selection)); }
@@ -70,12 +60,5 @@ public sealed partial class VoiceClarityModel : ObservableObject
             if (moved) DeviceChanged?.Invoke();
         }
         _checking = false;
-    }
-
-    [RelayCommand]
-    private void OpenWindowsSettings()
-    {
-        try { _host.Platform.Desktop.OpenUrl(Info.SettingsPage); }
-        catch (Exception error) { Log.Error("Could not open the microphone settings of Windows", error); }
     }
 }

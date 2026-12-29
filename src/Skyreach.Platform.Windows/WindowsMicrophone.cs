@@ -49,7 +49,6 @@ public sealed class WindowsMicrophone : IMicrophone
     public VoiceClarityInfo VoiceClarity(string deviceName)
     {
         MicrophoneDevice? found = null;
-        var page = "";
         try
         {
             using var enumerator = new MMDeviceEnumerator();
@@ -58,11 +57,10 @@ public sealed class WindowsMicrophone : IMicrophone
                 : enumerator.GetDefaultAudioEndpoint(DataFlow.Capture, Role.Console);
             if (device == null) return VoiceClarityInfo.Unknown;
             found = new(device.ID, device.FriendlyName);
-            page = "ms-settings:sound-properties?endpointId=" + device.ID;
-            return new(VoiceClarityPack.Read(device.ID), found, page);
+            return new(VoiceClarityPack.Read(device.ID), found);
         }
         // Also while no microphone is connected or the audio service restarts.
-        catch (Exception) { return new(VoiceClarityStatus.Unknown, found, page); }
+        catch (Exception) { return new(VoiceClarityStatus.Unknown, found); }
     }
 
     /// <summary>This device or null, never another one.</summary>
