@@ -90,7 +90,8 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         /// <summary>The user took it off the list.</summary>
         public bool Dismissed;
         /// <summary>Never empty, so that the user always knows what a line is about.</summary>
-        public string Label => (IsOpen ? null : Earlier?.Label) ?? FirstText(Summary, ClaudeSessions.Preview(Message), Title, Path.GetFileName(Folder), Id);
+        public string Label => Integrates.Length > 0 ? Localization.Localizer.T("Merge: {0}", Summary)
+            : (IsOpen ? null : Earlier?.Label) ?? FirstText(Summary, ClaudeSessions.Preview(Message), Title, Path.GetFileName(Folder), Id);
         /// <summary>The interrupted task that this one goes on with, as the agent said. Both are one piece of work for the user.</summary>
         public AgentTask? Earlier;
         // A request to finish open work is not evidence that the action has been satisfied.
@@ -166,7 +167,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         /// <summary>The task whose worktree this one brings into the project, or "". No agent does that.</summary>
         public string Integrates = "";
         /// <summary>How far that is.</summary>
-        public volatile string Step = "";
+        public volatile AgentStep? IntegrationStep;
         public ProjectLookup? Lookup;
         public CodexMcpHost? PcHost;
         public ModelChoice Overrides = new();
@@ -212,7 +213,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             Added.AddRange(added);
             return this;
         }
-        public string State => Ended ?? (IsDraft ? (DispatchAt is { } sendAt ? $"pending dispatch (sends at {sendAt:O})" : Countdown is { } left ? $"pending dispatch (countdown {(CountdownBegun ? "paused" : "starts after the reply")}, {Math.Ceiling(left.TotalSeconds)}s left)" : "awaiting confirmation") : ResumeAt is { } at ? $"waiting for usage limit reset (resumes at {at:O})" : After is { } first ? $"waiting for task {first}" : Ticket?.Blocker is { } blocker ? $"waiting for task {blocker.Id} to finish with the same files or desktop" : Integrates.Length > 0 ? Step.Length > 0 ? Step : "waiting to start" : Note.Length > 0 ? Waiting(Note) : Followed || Relay is { OwnsRunningTask: true } or { RunsElsewhere: true } ? "working" : "waiting to start");
+        public string State => Ended ?? (IsDraft ? (DispatchAt is { } sendAt ? $"pending dispatch (sends at {sendAt:O})" : Countdown is { } left ? $"pending dispatch (countdown {(CountdownBegun ? "paused" : "starts after the reply")}, {Math.Ceiling(left.TotalSeconds)}s left)" : "awaiting confirmation") : ResumeAt is { } at ? $"waiting for usage limit reset (resumes at {at:O})" : After is { } first ? $"waiting for task {first}" : Ticket?.Blocker is { } blocker ? $"waiting for task {blocker.Id} to finish with the same files or desktop" : Integrates.Length > 0 ? IntegrationStep?.Text ?? "waiting to start" : Note.Length > 0 ? Waiting(Note) : Followed || Relay is { OwnsRunningTask: true } or { RunsElsewhere: true } ? "working" : "waiting to start");
         public bool Works => Ended == null && !IsDraft && Relay is { OwnsRunningTask: true } or { RunsElsewhere: true };
         public bool CanSteer => Works && Relay!.CanSteer;
         /// <summary>In another app only the user can stop it. While it is being handed over, nobody knows yet.</summary>
