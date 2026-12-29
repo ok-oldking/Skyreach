@@ -331,6 +331,60 @@ public partial class CompanionOverlayTests
     });
 
     [Fact]
+    public async Task PhoneAudioPausesAtPressAndFreeMicOpeningWithoutLosingTheReply()
+    {
+        var chat = new SkilledChat();
+        var voice = new MixedVoice();
+        await Run(async (host, vm, _) =>
+        {
+            host.Settings.SttBackend = "codex";
+            var desk = vm.CreateDesk();
+            using var phone = desk.CreateSpeech("mobile");
+            Assert.Null(phone.SelectReader("windows:0"));
+            var peer = new AudioPeer();
+            phone.Peer = peer;
+            phone.ReadAloud = true;
+            const string text = "One synthetic reply.";
+            Assert.Null(desk.Send(new("mobile", "m1", "typed"), "Question"));
+            chat.Accept();
+            chat.Answer(text);
+            chat.ReadText(text);
+            await Until(() => peer.Packets >= 2);
+
+            async Task Held()
+            {
+                // A frame already in the encoder can still reach the peer.
+                await Task.Delay(60);
+                var count = peer.Packets;
+                await Task.Delay(160);
+                Assert.Equal(count, peer.Packets);
+            }
+
+            Assert.Null(phone.Prepare("denied"));
+            await Held();
+            Assert.Null(phone.Stop("denied", false));
+            var resumed = peer.Packets;
+            await Until(() => peer.Packets > resumed);
+            Assert.Null(phone.Prepare("manual"));
+            Assert.Null(phone.Start("manual"));
+            peer.Feed(new float[320]);
+            await Held();
+            Assert.Null(phone.Stop("manual", false));
+            resumed = peer.Packets;
+            await Until(() => peer.Packets > resumed);
+
+            Assert.Null(phone.SetFreeMic(true));
+            peer.Feed(new float[320]);
+            await Held();
+            // The opening pause times out while the free microphone stays open.
+            await Until(() => peer.Packets >= 50);
+            Assert.True(phone.FreeMicOn);
+            Assert.Equal(text, Assert.Single(voice.Spoken));
+            Assert.Null(phone.SetFreeMic(false));
+        }, services => services with { SystemVoices = [voice] }, Fake(chat));
+    }
+
+    [Fact]
     public async Task PhoneAudioUsesConfiguredVoiceOnceAndDropsQueuedOpusOnSwitch()
     {
         var chat = new SkilledChat();

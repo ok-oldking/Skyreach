@@ -327,7 +327,7 @@ internal sealed class PhoneSession : IDisposable
         var capabilities = new JsonArray("wifiHandoff");
         if (virtualMic) capabilities.Add("virtualMic2");
         if (_speech.AudioEpoch.Length > 0 && data.Text("app") == "skyreach-client/2") capabilities.Add("audioRoute");
-        if (_speech.CanListen) capabilities.Add("voice");
+        if (_speech.CanListen) { capabilities.Add("voice"); capabilities.Add("voicePreparation"); }
         if (_speech.CanFreeMic) capabilities.Add("freeMic");
         if (_speech.CanRead) capabilities.Add("readAloud");
         if (data.Text("platform") == "iOS") capabilities.Add("voiceProcessing");
@@ -373,6 +373,11 @@ internal sealed class PhoneSession : IDisposable
             case "agent.select":
                 return (data.Text("agentId"), data.Text("modelId")) is ({ } agent, { } model) ? Result(_desk.Select(agent, model, data.Text("effort"))) : Error("bad_message");
             case "options.set":
+                if (data.Text("preparingTurn") is { Length: > 0 and <= 64 } turn)
+                {
+                    if (data.Text("audioEpoch") == null || _speech.AudioOwner != "phone") return Error("conflict");
+                    return Result(_speech.Prepare(turn));
+                }
                 if (data.Flag("processingActive") is { } processing)
                 {
                     if (data.Text("audioEpoch") == null || _speech.AudioOwner != "phone") return Error("conflict");

@@ -83,7 +83,7 @@ internal sealed class PhoneSpeech : IPhoneSpeech
     public bool SupportsVirtualMic { get; set; }
     internal IPhonePeer? Connection => _peer;
     private int _pendingTurns;
-    internal bool HasPendingCapture => FreeMicOn ? _pendingTurns != 0 : _state != "idle";
+    internal bool HasPendingCapture => FreeMicOn ? _pendingTurns != 0 : _preparing != null || _state != "idle";
     public string? VirtualError { get; set; }
     public bool VirtualPending => _host.MicPanel.Preparing(this);
     public bool VirtualMicRequested => _host.MicPanel.Opening(this);
@@ -127,6 +127,7 @@ internal sealed class PhoneSpeech : IPhoneSpeech
                 return;
             }
         }
+        ClearPreparation();
         SetFreeMic(false);
         Cancel();
         StopReading();
@@ -152,7 +153,7 @@ internal sealed class PhoneSpeech : IPhoneSpeech
             return null;
         }
         if (!CanFreeMic || _feed == null) return "unavailable";
-        if (_state != "idle") return "busy";
+        if (_preparing != null || _state != "idle") return "busy";
         _turn = null;
         _microphone.Forget();
         _receivedSamples = false;
@@ -240,10 +241,38 @@ internal sealed class PhoneSpeech : IPhoneSpeech
         Changed?.Invoke();
     }
 
+    private string? _preparing;
+    private IDisposable? _preparationTimeout;
+
+    // The phone may spend seconds opening the input. Reserve the turn and hold
+    // pending speech without opening a capture or advancing the output queue.
+    public string? Prepare(string turn)
+    {
+        if (!CanListen || _feed == null) return "unavailable";
+        if (FreeMicOn || _state != "idle" || _preparing != null) return "busy";
+        _preparing = turn;
+        _output.Paused = true;
+        _preparationTimeout = DispatcherTimer.RunOnce(() =>
+        {
+            if (_preparing == turn) ClearPreparation();
+        }, TimeSpan.FromSeconds(30));
+        return null;
+    }
+
+    private void ClearPreparation(bool recording = false)
+    {
+        if (_preparing == null) return;
+        _preparationTimeout?.Dispose();
+        _preparationTimeout = null;
+        _preparing = null;
+        if (!recording) _output.Paused = false;
+    }
+
     public string? Start(string turn)
     {
         if (!CanListen || _feed == null) return "unavailable";
-        if (FreeMicOn || _state != "idle") return "busy";
+        if (FreeMicOn || _state != "idle" || (_preparing != null && _preparing != turn)) return "busy";
+        ClearPreparation(recording: true);
         _approval = _vm.BeginApprovalSpeech(_voice.IsPlaying);
         _output.Paused = true;
         _receivedSamples = false;
@@ -289,6 +318,7 @@ internal sealed class PhoneSpeech : IPhoneSpeech
 
     public string? Stop(string turn, bool commit)
     {
+        if (turn == _preparing && !commit) { ClearPreparation(); return null; }
         if (turn != _turn) return "conflict";
         if (_state is not ("starting" or "listening" or "hearing")) return "conflict";
         _timer.Stop();

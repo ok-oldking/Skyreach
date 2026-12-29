@@ -70,6 +70,7 @@ internal interface IPhoneSpeech : IDisposable
     bool ReadAloud { get; set; }
     /// <summary>Null while no phone is connected. Recording and reading end then.</summary>
     IPhonePeer? Peer { set; }
+    string? Prepare(string turn) => "unavailable";
     string? Start(string turn);
     string? Stop(string turn, bool commit);
     void StopReading();
