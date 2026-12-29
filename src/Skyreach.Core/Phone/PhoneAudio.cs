@@ -19,6 +19,7 @@ internal sealed class PhoneMicrophone : IMicrophone
     private int _earlySamples;
     private Recording? _recording;
     private Listener? _listener;
+    internal volatile bool ProcessingActive;
 
     // Only frames from this connection ever enter the detector.
     public IMicrophoneStream Listen(string deviceName, Action<float[]> samples, Action<bool> lost)
@@ -36,7 +37,8 @@ internal sealed class PhoneMicrophone : IMicrophone
     private sealed class Listener(PhoneMicrophone owner, Action<float[]> samples) : IMicrophoneStream
     {
         public MicrophoneDevice Device { get; } = new("phone", "Phone");
-        public bool CancelsEcho => true; // WebRTC AEC plus the output reference below.
+        public bool MayCancelEcho => true;
+        public bool CancelsEcho => owner.ProcessingActive;
         public void Feed(float[] block) => samples(block);
         public void Dispose()
         {
@@ -61,6 +63,7 @@ internal sealed class PhoneMicrophone : IMicrophone
     {
         lock (_gate)
         {
+            ProcessingActive = false;
             _listener = null;
             _recording = null;
             _early.Clear();

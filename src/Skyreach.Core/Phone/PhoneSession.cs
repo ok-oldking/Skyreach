@@ -127,7 +127,7 @@ internal sealed class PhoneSession : IDisposable
 
     // ---- What the phone sees
 
-    private JsonObject Options => new() { ["readAloud"] = _speech.ReadAloud, ["autoScreenshots"] = false, ["freeMic"] = _speech.FreeMicOn, ["audioOwner"] = _speech.AudioOwner, ["audioEpoch"] = _speech.AudioEpoch, ["reader"] = _speech.Reader };
+    private JsonObject Options => new() { ["readAloud"] = _speech.ReadAloud, ["autoScreenshots"] = false, ["freeMic"] = _speech.FreeMicOn, ["audioOwner"] = _speech.AudioOwner, ["virtualPending"] = _speech.VirtualPending, ["virtualError"] = _speech.VirtualError, ["virtualMic"] = _speech.VirtualMicRequested, ["audioEpoch"] = _speech.AudioEpoch, ["reader"] = _speech.Reader };
 
     /// <summary>Tell what has changed since the last time.</summary>
     private void Update()
@@ -317,15 +317,20 @@ internal sealed class PhoneSession : IDisposable
         var last = data.Number("lastSeq");
         var knows = data.Text("stream") == _stream && last is { } seq && seq <= _seq && (seq == _seq || _events.Count > 0 && _events.Peek().Seq <= seq + 1);
         _speech.SupportsRelease = data.Text("app") == "skyreach-client/2";
+        var virtualMic = data.Text("app") == "skyreach-client/2" &&
+            data.Text("platform") == "iOS" && data.Flag("virtualMic2") == true;
+        _speech.SupportsVirtualMic = virtualMic;
         _speech.Identify(data.Text("platform"), data.Text("deviceName"), knows);
         _speech.Peer = _peer;
         // What has happened since becomes events, so the phone only gets what it missed.
         Compare();
         var capabilities = new JsonArray("wifiHandoff");
+        if (virtualMic) capabilities.Add("virtualMic2");
         if (_speech.AudioEpoch.Length > 0 && data.Text("app") == "skyreach-client/2") capabilities.Add("audioRoute");
-        if (_speech.CanListen) capabilities.Add("voice");
+        if (_speech.CanListen) { capabilities.Add("voice"); capabilities.Add("voicePreparation"); }
         if (_speech.CanFreeMic) capabilities.Add("freeMic");
         if (_speech.CanRead) capabilities.Add("readAloud");
+        if (data.Text("platform") == "iOS") capabilities.Add("voiceProcessing");
         Send("welcome", new()
         {
             ["stream"] = _stream, ["seq"] = _seq, ["hostName"] = _hostName, ["resumed"] = knows, ["capabilities"] = capabilities, ["heartbeatMs"] = HeartbeatMs
@@ -368,6 +373,17 @@ internal sealed class PhoneSession : IDisposable
             case "agent.select":
                 return (data.Text("agentId"), data.Text("modelId")) is ({ } agent, { } model) ? Result(_desk.Select(agent, model, data.Text("effort"))) : Error("bad_message");
             case "options.set":
+                if (data.Text("preparingTurn") is { Length: > 0 and <= 64 } turn)
+                {
+                    if (data.Text("audioEpoch") == null || _speech.AudioOwner != "phone") return Error("conflict");
+                    return Result(_speech.Prepare(turn));
+                }
+                if (data.Flag("processingActive") is { } processing)
+                {
+                    if (data.Text("audioEpoch") == null || _speech.AudioOwner != "phone") return Error("conflict");
+                    _speech.ReportProcessing(processing);
+                    return Result(null);
+                }
                 if (data.Text("readerId") is { } reader)
                     return data.Text("audioEpoch") == null ? Error("conflict") : Result(_speech.SelectReader(reader));
                 if (data.Flag("preview") == true)

@@ -6,6 +6,7 @@ using Skyreach.Core.Diagnostics;
 using Skyreach.Core.Localization;
 using Skyreach.Core.Platform;
 using Skyreach.Core.Voice;
+using Skyreach.Platform.Windows;
 
 namespace Skyreach.App.Services;
 
@@ -21,6 +22,7 @@ public sealed class AppHost : IAsyncDisposable
     internal AppHost(PlatformServices platform, SettingsStore store, ChatProvider provider)
     {
         Platform = platform;
+        MicPanel = new(this);
         Store = store;
         _provider = provider;
         Workspace = provider.CreateWorkspace(store);
@@ -68,6 +70,12 @@ public sealed class AppHost : IAsyncDisposable
     internal bool PhoneCodex => SelectedReader == "codex" && Chat is ICodexVoiceChat && Platform.CodexReader != null;
     internal ISpeechSynthesizer? PhoneReader => HasLocalReader && Settings.ReadingMethod == SelectedReader ? _reader : null;
 
+    internal ViewModels.VirtualMicPanel MicPanel { get; }
+    internal bool IsClosing => _closing;
+    internal string RecordingInput => MicPanel.Started ? "CABLE Output (VB-Audio Virtual Cable)" : Settings.SttInputDevice;
+    internal VirtualMicrophone? VirtualMic => (Platform.Microphone as WindowsMicrophone)?.VirtualMic;
+    internal bool CanStartVirtualMic => !_closing && PcAudio && !FreeMic.IsRunning && !Dictation.IsRecording;
+
     internal bool PcAudio { get; private set; } = true;
     private CancellationTokenSource _previews = new();
     internal async Task PlayPreviewAsync(Uri source, CancellationToken cancel)
@@ -83,6 +91,7 @@ public sealed class AppHost : IAsyncDisposable
         PcAudio = enabled;
         if (!enabled)
         {
+            MicPanel.Stop();
             _previews.Cancel();
             _previews.Dispose();
             _previews = new();
@@ -100,7 +109,7 @@ public sealed class AppHost : IAsyncDisposable
     {
         var local = !UsesDirectAudio;
         var check = !local && SpeechModels.IsInstalled(SpeechModels.Get(Settings.SttModel));
-        return new(Settings.SttInputDevice, local ? Settings.SttModel : null, check ? Settings.SttModel : null, Settings.FreeMicHeadphones);
+        return new(RecordingInput, local ? Settings.SttModel : null, check ? Settings.SttModel : null, Settings.FreeMicHeadphones);
     }
 
     internal Task<string?> CaptionAsync(VoiceCaption caption, CancellationToken cancel)
@@ -437,6 +446,7 @@ public sealed class AppHost : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         _closing = true;
+        MicPanel.Stop();
         Closing?.Invoke();
         var stoppingLimits = Limits.DisposeAsync();
         Platform.Hotkeys.Stop();

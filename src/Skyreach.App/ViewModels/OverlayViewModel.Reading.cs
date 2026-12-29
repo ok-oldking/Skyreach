@@ -30,7 +30,7 @@ public sealed partial class OverlayViewModel
         }
     }
 
-    public string ReadAloudTip => ReadAloud
+    public string ReadAloudTip => !PcAudio ? T("Reading is controlled on the phone.") : ReadAloud
         ? T("Replies are read aloud. Click to mute, and they only show as text.")
         : T("Muted: replies only show as text. Click to have them read aloud.");
 

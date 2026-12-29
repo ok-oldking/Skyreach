@@ -20,7 +20,7 @@ public partial class SetupWindow : Window
         };
         Closed += (_, _) => vm.Detach();
         // The user may come back from the settings of Windows.
-        Activated += (_, _) => vm.VoiceClarity.Refresh();
+        Activated += (_, _) => vm.MicrophoneWatch.Refresh();
         Opened += (_, _) =>
         {
             // A small screen shows less of a page at once, but always the buttons below it.

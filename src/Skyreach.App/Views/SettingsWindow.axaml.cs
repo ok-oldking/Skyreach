@@ -29,7 +29,7 @@ public partial class SettingsWindow : Window
         Opened += (_, _) => PageOpened();
         PropertyChanged += (_, e) => { if (e.Property == WindowStateProperty && IsVisible) ShowLevel(); };
         // The user may come back from the settings of Windows.
-        Activated += (_, _) => vm.VoiceClarity.Refresh();
+        Activated += (_, _) => vm.MicrophoneWatch.Refresh();
         // Their roles only tell Windows what they are, for its snap layouts. The clicks arrive here.
         MinimizeButton.Click += (_, _) => WindowState = WindowState.Minimized;
         MaximizeButton.Click += (_, _) => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;

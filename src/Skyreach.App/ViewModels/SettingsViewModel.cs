@@ -61,8 +61,8 @@ public sealed partial class SettingsViewModel : ObservableObject
         _host = host;
         _forSetup = forSetup;
         _meter = new(host.Platform.Microphone);
-        VoiceClarity = new(host);
-        VoiceClarity.DeviceChanged += OnMicrophoneMoved;
+        MicrophoneWatch = new(host);
+        MicrophoneWatch.DeviceChanged += OnMicrophoneMoved;
         CodexVoices = new(new CodexAccountVoices().LoadAsync,
             host.PlayPreviewAsync);
         host.ChatChanged += OnChatChanged;
@@ -564,14 +564,15 @@ public sealed partial class SettingsViewModel : ObservableObject
     private bool _measuring;
     private string? _measuredDevice;
     private DateTime _nextTry;
-    public VoiceClarityModel VoiceClarity { get; }
+    public MicrophoneWatcher MicrophoneWatch { get; }
 
     /// <summary>The microphone is measured only while the user can see its level.</summary>
     public void SetRecordingPageOpen(bool open)
     {
         if (_levelTimer.IsEnabled == open) return;
         _levelTimer.IsEnabled = open;
-        VoiceClarity.SetActive(open);
+        MicrophoneWatch.SetActive(open);
+        if (open && HasVirtualMic) MicPanel.CheckCableCommand.Execute(null);
         _lastLevel = DateTime.UtcNow;
         if (!open)
         {
@@ -585,10 +586,12 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         // Free mic and a recording tell the level themselves.
         if (!_host.PcAudio || !_levelTimer.IsEnabled || _host.FreeMic.IsRunning || _host.Dictation.IsRecording) { StopMeasuring(); return; }
+        if (MicPanel.Pending || (MicPanel.UseIPhone && !MicPanel.Ready)) { StopMeasuring(); return; }
+        if (_measuring && _measuredDevice != _host.RecordingInput) StopMeasuring();
         if (_measuring) return;
         _measuring = true;
         _nextTry = DateTime.UtcNow.AddSeconds(3);
-        _measuredDevice = S.SttInputDevice;
+        _measuredDevice = _host.RecordingInput;
         _meter.Start(_measuredDevice);
     }
 
@@ -599,8 +602,41 @@ public sealed partial class SettingsViewModel : ObservableObject
         _meter.Stop();
     }
 
+    public VirtualMicPanel MicPanel => _host.MicPanel;
+    public bool HasVirtualMic => _host.VirtualMic != null;
+    [ObservableProperty] private string _virtualMicAction = "";
+    [ObservableProperty] private string _virtualMicStatus = "";
+    [ObservableProperty] private bool _canToggleVirtualMic;
+    [ObservableProperty] private bool _canCompareVirtualMic;
+
+    [RelayCommand]
+    private void ToggleVirtualMic()
+    {
+        MicPanel.Toggle();
+        ShowVirtualMic();
+    }
+
+    [RelayCommand]
+    private void CompareVirtualMic()
+    {
+        _host.VirtualMic?.Measure();
+        ShowVirtualMic();
+    }
+
+    private void ShowVirtualMic()
+    {
+        if (_host.VirtualMic is not { } mic) return;
+        VirtualMicAction = MicPanel.ActionText;
+        CanToggleVirtualMic = MicPanel.Active || !MicPanel.Installing;
+        CanCompareVirtualMic = mic.Ready && !mic.Measuring;
+        VirtualMicStatus = MicPanel.Source + " · " + (mic.Measuring ? T("Measuring locally… No audio is saved.")
+            : mic.Ready && mic.Result is { } levels ? T("Input {0:F1} · Speaker mix {1:F1} · CABLE Output {2:F1} dBFS", levels.InputDb, levels.SpeakerDb, levels.CableDb)
+            : MicPanel.Status);
+    }
+
     private void ShowMicLevel()
     {
+        ShowVirtualMic();
         Measure();
         var level = _host.Dictation.IsRecording ? _host.Dictation.Level : _measuring ? _meter.Level : _host.FreeMic.Level;
         var known = !double.IsNaN(level);
@@ -665,7 +701,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         if (_loading && value.Value == _measuredDevice || !_levelTimer.IsEnabled) return;
         StopMeasuring();
         ShowMicLevel();
-        VoiceClarity.Refresh();
+        MicrophoneWatch.Refresh();
     }
     private void SelectInput(string backend)
     {

@@ -213,7 +213,7 @@ public partial class CompanionOverlayTests
             vm.IsReplyPending = true;
             await Drawn();
             var buttons = composer.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible && b.TemplatedParent == null).ToList();
-            Assert.Equal(["AutoScreenshotsSwitch", "ReadAloudSwitch", "PhoneAudioButton", "FreeMicButton", "Mic", "SendButton"], buttons.Select(b => b.Name));
+            Assert.Equal(["AutoScreenshotsSwitch", "ReadAloudSwitch", "VirtualMicButton", "PhoneAudioButton", "FreeMicButton", "Mic", "SendButton"], buttons.Select(b => b.Name));
             for (var i = 1; i < buttons.Count; i++)
                 Assert.True(buttons[i - 1].TranslatePoint(new Point(buttons[i - 1].Bounds.Width, 0), composer)!.Value.X <= buttons[i].TranslatePoint(default, composer)!.Value.X);
             Assert.True(window.FindControl<TextBox>("Input")!.Bounds.Width >= 150);

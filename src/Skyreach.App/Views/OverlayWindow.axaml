@@ -665,12 +665,12 @@
     <Style Selector="Button.mode.active /template/ ContentPresenter">
       <Setter Property="BorderThickness" Value="1" />
     </Style>
-    <Style Selector="Button#FreeMicButton.active /template/ ContentPresenter">
+    <Style Selector="Button#FreeMicButton.active /template/ ContentPresenter, Button#VirtualMicButton.active /template/ ContentPresenter">
       <Setter Property="Background" Value="#334CC9F0" />
       <Setter Property="BorderBrush" Value="#994CC9F0" />
       <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
     </Style>
-    <Style Selector="Button.mode.active.waiting /template/ ContentPresenter">
+    <Style Selector="Button.mode.active.waiting:not(:disabled) /template/ ContentPresenter, Button#VirtualMicButton.waiting:not(:disabled) /template/ ContentPresenter">
       <Setter Property="Background" Value="#26F0A04B" />
       <Setter Property="BorderBrush" Value="#80F0A04B" />
       <Setter Property="Foreground" Value="{StaticResource WarningBrush}" />
@@ -678,6 +678,14 @@
     <Style Selector="Button#FreeMicButton.active.hearing /template/ ContentPresenter">
       <Setter Property="Background" Value="{StaticResource AccentBrush}" />
       <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
+    </Style>
+    <Style Selector="Border#Composer Button, Border#Composer ToggleButton">
+      <Setter Property="ToolTip.ShowOnDisabled" Value="True" />
+    </Style>
+    <Style Selector="Border#Composer Button:disabled /template/ ContentPresenter, Border#Composer ToggleButton:disabled /template/ ContentPresenter">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderBrush" Value="Transparent" />
+      <Setter Property="Foreground" Value="#94A3B8" />
     </Style>
     <Style Selector="Border#Composer ToggleButton.icon PathIcon">
       <Setter Property="Width" Value="17" />
@@ -1115,15 +1123,15 @@
               <TextBox x:Name="Input" Text="{Binding ComposerText}" PlaceholderText="{Binding ComposerHint}" AcceptsReturn="True" Classes.draft="{Binding !BoxIsEmpty}" MaxHeight="130"
                        IsEnabled="{Binding !IsDictating}" Classes.recording="{Binding ShowsSpeechInBox}" />
               <!-- In the place of the hint. Clicks still reach the box. -->
-              <Grid x:Name="BoxRecording" ColumnDefinitions="Auto,*" VerticalAlignment="Center" Margin="8,0" IsHitTestVisible="False"
-                    IsVisible="{Binding ShowsSpeechInBox}">
-                <Border Classes="pulse" Width="10" Height="10" CornerRadius="5" Margin="0,0,10,0" Background="{StaticResource DangerBrush}" IsVisible="{Binding IsDictating}" />
-                <!-- One above the other, so that a narrow overlay still says how to stop. -->
-                <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                  <TextBlock x:Name="DictationHint" Text="{Binding ComposerHint}" FontSize="11" Foreground="{StaticResource MutedTextBrush}" TextTrimming="CharacterEllipsis" IsVisible="{Binding IsDictating}" />
-                  <c:RecordingMeter HorizontalAlignment="Left" />
-                </StackPanel>
-              </Grid>
+              <StackPanel x:Name="BoxRecording" VerticalAlignment="Center" Margin="4,0" IsHitTestVisible="False"
+                          IsVisible="{Binding ShowsSpeechInBox}">
+                <!-- Share the hint row with the pulse so the meter keeps the full input width. -->
+                <Grid ColumnDefinitions="Auto,*" IsVisible="{Binding IsDictating}">
+                  <Border Classes="pulse" Width="10" Height="10" CornerRadius="5" Margin="0,0,6,0" Background="{StaticResource DangerBrush}" />
+                  <TextBlock Grid.Column="1" x:Name="DictationHint" Text="{Binding ComposerHint}" FontSize="11" Foreground="{StaticResource MutedTextBrush}" TextTrimming="CharacterEllipsis" />
+                </Grid>
+                <c:RecordingMeter HorizontalAlignment="Left" />
+              </StackPanel>
             </Panel>
             <!-- Use the standard icon size so the recording meter still fits at minimum width. -->
             <StackPanel Grid.Row="1" Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Bottom" Margin="0,0,0,5">
@@ -1141,22 +1149,27 @@
                   <PathIcon Data="{StaticResource IconSpeakerOff}" IsVisible="{Binding !ReadAloud}" />
                 </Panel>
               </ToggleButton>
+              <Button x:Name="VirtualMicButton" Classes="icon mode" Classes.active="{Binding MicPanel.Ready}"
+                      Classes.waiting="{Binding MicPanel.Pending}" ToolTip.Tip="{Binding MicPanel.Tip}"
+                      AutomationProperties.Name="{Binding MicPanel.Tip}">
+                <PathIcon Width="18" Height="18" Data="M3 2H5V7H9V2H11V7H13V10A6 6 0 0 1 8 15.92V17A3 3 0 0 0 14 17V14H16V17A5 5 0 0 1 6 17V15.92A6 6 0 0 1 1 10V7H3Z M16 2H18V10H16Z M20 4H22V8H20Z" />
+              </Button>
               <Button x:Name="PhoneAudioButton" Classes="icon" IsEnabled="{Binding CanSwitchAudio}"
                       ToolTip.Tip="{Binding PhoneAudioTip}" AutomationProperties.Name="{Binding PhoneAudioTip}">
                 <c:PhoneGlyph Width="20" Height="20" Indicator="{Binding PhoneIndicator}" />
               </Button>
               <StackPanel Orientation="Horizontal" Spacing="4" IsVisible="{Binding PcAudio}">
                 <Button x:Name="FreeMicButton" AutomationProperties.HelpText="{Binding AudioStatus}" Classes="icon mode" Classes.active="{Binding FreeMicOn}" Classes.waiting="{Binding FreeMicWaiting}"
-                        Classes.hearing="{Binding FreeMicHearing}" Command="{Binding ToggleFreeMicCommand}"
+                        IsEnabled="{Binding !MicPanel.Pending}" Classes.hearing="{Binding FreeMicHearing}" Command="{Binding ToggleFreeMicCommand}"
                         ToolTip.Tip="{Binding FreeMicTip}" AutomationProperties.Name="{l:Tr 'Free mic'}">
                   <PathIcon Data="{StaticResource IconFreeMic}" />
                 </Button>
                 <Button x:Name="Mic" AutomationProperties.HelpText="{Binding AudioStatus}" IsVisible="{Binding !FreeMicOn}" Classes="icon" Classes.listening="{Binding IsListening}"
-                        Command="{Binding ToggleDictationCommand}" ToolTip.Tip="{l:Tr 'Dictate (click again to stop)'}">
+                        IsEnabled="{Binding CanUseMic}" Command="{Binding ToggleDictationCommand}" ToolTip.Tip="{Binding DictateTip}">
                   <PathIcon Data="{StaticResource IconMic}" Width="16" Height="16" />
                 </Button>
               </StackPanel>
-              <Button x:Name="SendButton" Classes="primary" Width="30" Height="30" CornerRadius="15" Command="{Binding SendCommand}" ToolTip.Tip="{l:Tr 'Send'}" IsDefault="False">
+              <Button x:Name="SendButton" Classes="primary" Width="30" Height="30" CornerRadius="15" Command="{Binding SendCommand}" ToolTip.Tip="{Binding SendTip}" AutomationProperties.Name="{Binding SendTip}" IsDefault="False">
                 <PathIcon Data="{StaticResource IconSend}" Width="15" Height="15" />
               </Button>
             </StackPanel>

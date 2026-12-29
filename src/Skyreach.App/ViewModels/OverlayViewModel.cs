@@ -68,6 +68,14 @@ public sealed partial class OverlayViewModel : ObservableObject
     public OverlayViewModel(AppHost host)
     {
         _host = host;
+        SendCommand.CanExecuteChanged += (_, _) => OnPropertyChanged(nameof(SendTip));
+        MicPanel.View = this;
+        MicPanel.RoutingChanged += ShowAudio;
+        MicPanel.Ending += () =>
+        {
+            if (FreeMicOn) { _suspendSavedMic = true; StopFreeMic(); }
+            if (IsDictating) CancelTalking();
+        };
         IdleTime = host.Platform.Desktop.IdleTime;
         Snapshots = new SpeechSnapshots(new AutoCamera(this));
         Control = new AppControl(host, this);
@@ -861,7 +869,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     [RelayCommand]
     private void ToggleDictation()
     {
-        if (!PcAudio || FreeMicOn) return;
+        if (!PcAudio || FreeMicOn || (MicPanel.Pending && !IsDictating)) return;
         if (Dictation == DictationPhase.Idle)
         {
             // A click has no hold, so the short-press cancel does not apply.
@@ -873,7 +881,7 @@ public sealed partial class OverlayViewModel : ObservableObject
 
     private void StartDictation(bool sendOnFinish, TimeSpan initialHeld = default)
     {
-        if (!PcAudio || FreeMicOn) return;
+        if (!PcAudio || FreeMicOn || MicPanel.Pending) return;
         if (Dictation == DictationPhase.Idle) _dictationHeard = HeardNow();
         _sendOnFinish = sendOnFinish;
         _dictationHeld = sendOnFinish;
@@ -902,7 +910,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         SetStatus("");
 
         _startingMicrophone = true;
-        _host.Dictation.Start(_directAudio ? null : Settings.SttModel, Settings.SttInputDevice);
+        _host.Dictation.Start(_directAudio ? null : Settings.SttModel, _host.RecordingInput);
     }
 
     private void FinishDictation()
@@ -1042,6 +1050,11 @@ public sealed partial class OverlayViewModel : ObservableObject
         await SendAsync(ComposerText, fromDictation: false, audio: PendingAudio);
         RestoreFocusRequested?.Invoke();
     }
+
+    public string SendTip => Session == null ? T("Wait for the chat to be ready")
+        : FollowUp != null ? T("Finish the follow-up first.")
+        : IsDictating ? T("Finish recording before sending.")
+        : CanSend() ? T("Send") : T("Enter a message or attach a file to send.");
 
     private bool CanSend() => Session is not null && FollowUp == null && !IsDictating
         && (HasRecording || HasAttachments || !_attaching.IsCompleted || !string.IsNullOrWhiteSpace(ComposerText));

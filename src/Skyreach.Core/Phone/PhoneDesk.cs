@@ -54,6 +54,10 @@ internal interface IPhoneSpeech : IDisposable
     string? SelectReader(string id) => "unavailable";
     string? PreviewReader() => "unavailable";
     bool SupportsRelease { set { } }
+    bool SupportsVirtualMic { set { } }
+    bool VirtualMicRequested => false;
+    bool VirtualPending => false;
+    string? VirtualError => null;
     string AudioOwner => "phone";
     string AudioEpoch => "";
     string? SwitchAudio(string action) => "unavailable";
@@ -61,10 +65,12 @@ internal interface IPhoneSpeech : IDisposable
     bool CanFreeMic { get; }
     bool FreeMicOn { get; }
     string? SetFreeMic(bool on);
+    void ReportProcessing(bool active) { }
     bool CanRead { get; }
     bool ReadAloud { get; set; }
     /// <summary>Null while no phone is connected. Recording and reading end then.</summary>
     IPhonePeer? Peer { set; }
+    string? Prepare(string turn) => "unavailable";
     string? Start(string turn);
     string? Stop(string turn, bool commit);
     void StopReading();

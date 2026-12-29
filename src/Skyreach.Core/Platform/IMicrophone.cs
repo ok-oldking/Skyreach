@@ -44,8 +44,7 @@ public enum VoiceClarityStatus
 }
 
 /// <param name="Device">The microphone this is about, or null when it is not there.</param>
-/// <param name="SettingsPage">The address of the system's settings for this microphone.</param>
-public sealed record VoiceClarityInfo(VoiceClarityStatus Status, MicrophoneDevice? Device = null, string SettingsPage = "")
+public sealed record VoiceClarityInfo(VoiceClarityStatus Status, MicrophoneDevice? Device = null)
 {
     public static readonly VoiceClarityInfo Unknown = new(VoiceClarityStatus.Unknown);
 }
@@ -60,6 +59,9 @@ public interface IMicrophoneStream : IDisposable
 
     /// <summary>The system says that it removes the sound of the speakers from this stream. Some devices report this and remove nothing.</summary>
     bool CancelsEcho { get; }
+
+    /// <summary>A software filter may acquire or lose its first aligned playback packet after opening.</summary>
+    bool MayCancelEcho => CancelsEcho;
 }
 
 public interface IMicrophoneRecording : IDisposable

@@ -37,7 +37,7 @@ public sealed partial class OverlayViewModel
     /// <summary>The user can talk without holding a key.</summary>
     public bool SpeakFreely => FreeMicOn && !FreeMicWaiting;
     /// <summary>What free mic does right now, or how to start it.</summary>
-    public string FreeMicTip => FreeMicOn ? FreeMicStatus : TipWithKey(T("Free mic: just speak, no key to hold"), Settings.HotkeyFreeMic);
+    public string FreeMicTip => MicPanel.Pending ? MicPanel.Status : FreeMicOn ? FreeMicStatus : TipWithKey(T("Free mic: just speak, no key to hold"), Settings.HotkeyFreeMic);
     /// <summary>Someone may be talking to Skyreach right now.</summary>
     [ObservableProperty] private bool _freeMicHearing;
 
@@ -77,11 +77,14 @@ public sealed partial class OverlayViewModel
     private bool UserIsTalking => IsDictating || FreeMicHearing;
 
     /// <summary>No reply is read while the user speaks. It continues from the same place, and a new one waits.</summary>
+    private IDisposable? _openingPause;
+
     private void HoldPlayback()
     {
-        if (_host.Platform.Audio.Paused == UserIsTalking) return;
-        _host.Platform.Audio.Paused = UserIsTalking;
-        Log.Info(UserIsTalking ? "Reading paused while the user speaks" : "Reading may continue");
+        var hold = UserIsTalking || _openingPause != null;
+        if (_host.Platform.Audio.Paused == hold) return;
+        _host.Platform.Audio.Paused = hold;
+        Log.Info(!hold ? "Reading may continue" : UserIsTalking ? "Reading paused while the user speaks" : "Reading paused while opening free mic");
     }
 
     private void WireFreeMic()
@@ -171,7 +174,7 @@ public sealed partial class OverlayViewModel
     [RelayCommand]
     private void ToggleFreeMic()
     {
-        if (!PcAudio || InSetup) return;
+        if (!PcAudio || InSetup || MicPanel.Pending) return;
         _suspendSavedMic = false;
         if (FreeMicOn)
         {
@@ -193,7 +196,17 @@ public sealed partial class OverlayViewModel
 
     private void StartFreeMic()
     {
-        if (!PcAudio) return;
+        if (!PcAudio || MicPanel.Pending) return;
+        // Cover device startup and VAD attack. Once speech starts its own lifetime takes over.
+        if (_host.Voice.IsPlaying)
+        {
+            _openingPause = DispatcherTimer.RunOnce(() =>
+            {
+                _openingPause = null;
+                HoldPlayback();
+            }, TimeSpan.FromSeconds(2.5));
+            HoldPlayback();
+        }
         FreeMicOn = true;
         _freeMicAway = false;
         _lastFreeTurn = DateTime.UtcNow;
@@ -210,6 +223,9 @@ public sealed partial class OverlayViewModel
     internal void StopFreeMic(string? error = null)
     {
         if (!FreeMicOn) return;
+        _openingPause?.Dispose();
+        _openingPause = null;
+        HoldPlayback();
         FreeMicOn = false;
         _freeMicTimer.Stop();
         EndFreeMicDisconnection();
@@ -265,6 +281,7 @@ public sealed partial class OverlayViewModel
 
     partial void OnFreeMicHearingChanged(bool value)
     {
+        if (value) { _openingPause?.Dispose(); _openingPause = null; }
         SyncRecording();
         HoldPlayback();
         PauseCountdowns();

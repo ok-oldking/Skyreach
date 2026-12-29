@@ -26,7 +26,31 @@ public sealed partial class OverlayViewModel
     internal string AudioEpoch { get; private set; } = Guid.NewGuid().ToString("N");
     public bool PcAudio => _host.PcAudio;
     public bool HasPhoneAudioControl => _connectedPhones.Count != 0;
-    public bool CanSwitchAudio => !_releasing && ShownPhone is { SupportsRelease: true };
+    public VirtualMicPanel MicPanel => _host.MicPanel;
+    internal PhoneSpeech? AudioOwner => _phoneAudio;
+    internal bool HasPendingCapture => IsDictating || FreeMicHearing || _freeTurns.Count > 0;
+    internal void ResumeFreeMic()
+    {
+        if (!MissingSpeechModel && !FreeMicOn) StartFreeMic();
+    }
+
+    internal void ReleaseForMic(PhoneSpeech phone)
+    {
+        _nextPhone = null;
+        BeginRelease(phone);
+    }
+
+    internal void RestoreBeforeMic(PhoneSpeech? previous, bool free)
+    {
+        if (previous != null && _connectedPhones.Contains(previous))
+        {
+            RouteAudio(previous);
+            if (free) previous.SetFreeMic(true);
+        }
+        else if (free && PcAudio) ResumeFreeMic();
+    }
+
+    public bool CanSwitchAudio => !MicPanel.BlocksSwitch && !_releasing && ShownPhone is { SupportsRelease: true };
     private PhoneSpeech? _nextPhone;
     internal PhoneSpeech? ShownPhone => _phoneAudio ?? _connectedPhones.FirstOrDefault();
     internal IReadOnlyList<PhoneSpeech> ConnectedPhones => _connectedPhones;
@@ -38,7 +62,12 @@ public sealed partial class OverlayViewModel
     private string PhoneStatus => ShownPhone is { } phone
         ? T("Connected to {0} · {1}", phone.DeviceName, AudioStatus)
         : T("Phone disconnected · Computer audio");
-    public string PhoneAudioTip => !CanSwitchAudio ? PhoneStatus : PhoneStatus + "\n" +
+    public bool CanUseMic => !MicPanel.Pending || IsDictating;
+    public string DictateTip => CanUseMic ? T("Dictate (click again to stop)") : MicPanel.Status;
+    public string PhoneAudioTip => !HasPhoneAudioControl ? PhoneStatus :
+        _releasing ? T("Switching from phone to computer audio…") :
+        MicPanel.BlocksSwitch ? PhoneStatus + "\n" + T("Stop the virtual microphone before switching phone audio") :
+        !CanSwitchAudio ? PhoneStatus + "\n" + T("Update Skyreach Client on the phone.") : PhoneStatus + "\n" +
         (PcAudio ? T("Switch microphone and speaker to phone") : T("Switch microphone and speaker to computer"));
     public string PetTip => PhoneStatus + "\n" +
         T("Right-click to choose the microphone and speaker") + "\n" + T("Scroll to resize the pet");
@@ -46,7 +75,7 @@ public sealed partial class OverlayViewModel
 
     internal void SelectAudio(PhoneSpeech? target)
     {
-        if (_releasing || target == _phoneAudio || target is { SupportsRelease: false } ||
+        if (MicPanel.BlocksSwitch || _releasing || target == _phoneAudio || target is { SupportsRelease: false } ||
             target != null && !_connectedPhones.Contains(target)) return;
         if (_phoneAudio == null)
         {
@@ -63,10 +92,11 @@ public sealed partial class OverlayViewModel
 
     internal void PhonePresence(PhoneSpeech phone, bool connected)
     {
+        MicPanel.Presence(phone, connected);
         if (connected)
         {
             _connectedPhones.Add(phone);
-            if (_connectedPhones.Count == 1 && !phone.ChosePc) RouteAudio(phone);
+            if (_connectedPhones.Count == 1 && !phone.ChosePc && !MicPanel.Active) RouteAudio(phone);
             else ShowAudio();
         }
         else
@@ -82,12 +112,14 @@ public sealed partial class OverlayViewModel
     internal string? ChooseAudio(PhoneSpeech phone, string action)
     {
         if (!_connectedPhones.Contains(phone)) return "unavailable";
+        if (action.StartsWith("mic.", StringComparison.Ordinal)) return MicPanel.Control(phone, action);
         if (action == "released" && _releasing && _phoneAudio == phone)
         {
             RouteAudio(_nextPhone);
+            MicPanel.Advance();
             return null;
         }
-        if (_releasing) return "busy";
+        if (MicPanel.BlocksSwitch || _releasing) return "busy";
         if (action == "phone" && _phoneAudio == null)
         {
             phone.ChosePc = false;
@@ -95,12 +127,17 @@ public sealed partial class OverlayViewModel
             return null;
         }
         if (action != "pc" || _phoneAudio != phone) return "conflict";
+        BeginRelease(phone);
+        return null;
+    }
+
+    private void BeginRelease(PhoneSpeech phone)
+    {
         // Keep PC capture and playback off until the client has stopped its tracks.
         phone.ChosePc = _releasing = true;
         AudioEpoch = Guid.NewGuid().ToString("N");
         phone.EnableAudio(false);
         ShowAudio();
-        return null;
     }
 
     private void RouteAudio(PhoneSpeech? next)
@@ -127,7 +164,12 @@ public sealed partial class OverlayViewModel
 
     private void ShowAudio()
     {
+        MicPanel.Refresh();
         OnPropertyChanged(nameof(PcAudio));
+        OnPropertyChanged(nameof(ReadAloudTip));
+        OnPropertyChanged(nameof(FreeMicTip));
+        OnPropertyChanged(nameof(CanUseMic));
+        OnPropertyChanged(nameof(DictateTip));
         OnPropertyChanged(nameof(ComposerHint));
         OnPropertyChanged(nameof(HasPhoneAudioControl));
         OnPropertyChanged(nameof(CanSwitchAudio));

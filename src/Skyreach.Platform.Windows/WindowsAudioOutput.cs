@@ -176,7 +176,7 @@ public sealed class WindowsAudioOutput : IAudioOutput
                 DiscardOnBufferOverflow = false,
                 ReadFully = true,
             };
-            _output = new WasapiOut(AudioClientShareMode.Shared, useEventSync: true, latency: 100);
+            _output = new WasapiOut(AudioClientShareMode.Shared, useEventSync: true, latency: 30);
             _source = new Pauser(_buffer.ToSampleProvider(), owner);
             _output.Init(this);
             _output.Play();

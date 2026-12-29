@@ -18,6 +18,8 @@ internal interface IPhonePeer : IDisposable
     void SendAudio(ReadOnlySpan<byte> opus, uint timestamp, bool first);
     /// <summary>Mono, 16 kHz. All events come one after the other from one worker.</summary>
     event Action<float[]>? Audio;
+    // A subscribed virtual mic owns the decoder for this connection.
+    event Action<uint, uint, byte[]>? Uplink { add { } remove { } }
     event Action<string>? Received;
     event Action? Closed;
 }
@@ -51,6 +53,7 @@ internal sealed partial class PhonePeer : IPhonePeer
     public event Action<string?, string?>? CandidateFound;
     public event Action? Opened;
     public event Action<float[]>? Audio;
+    public event Action<uint, uint, byte[]>? Uplink;
 
     // The phone talks as soon as the channel is open, but the one who listens comes a moment later, from the UI thread. Until then its first messages wait here.
     private const int MostWaiting = 256;
@@ -187,6 +190,11 @@ internal sealed partial class PhonePeer : IPhonePeer
     {
         if (_closed || Unpack(data, _payloadType, ref _lastIndex) is not { } packet) return;
         if (Interlocked.Increment(ref _receivedAudio) == 1) Log.Info("Phone audio: first incoming Opus RTP packet");
+        if (Uplink is { } uplink)
+        {
+            uplink(packet.Source, BinaryPrimitives.ReadUInt32BigEndian(data.AsSpan(4)), packet.Payload);
+            return;
+        }
         foreach (var samples in _decoder.Add(packet))
         {
             Interlocked.Add(ref _decodedSamples, samples.Length);
