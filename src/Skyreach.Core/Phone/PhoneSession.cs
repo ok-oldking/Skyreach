@@ -328,6 +328,7 @@ internal sealed class PhoneSession : IDisposable
         if (_speech.CanListen) capabilities.Add("voice");
         if (_speech.CanFreeMic) capabilities.Add("freeMic");
         if (_speech.CanRead) capabilities.Add("readAloud");
+        if (data.Text("platform") == "iOS") capabilities.Add("voiceProcessing");
         Send("welcome", new()
         {
             ["stream"] = _stream, ["seq"] = _seq, ["hostName"] = _hostName, ["resumed"] = knows, ["capabilities"] = capabilities, ["heartbeatMs"] = HeartbeatMs
@@ -370,6 +371,12 @@ internal sealed class PhoneSession : IDisposable
             case "agent.select":
                 return (data.Text("agentId"), data.Text("modelId")) is ({ } agent, { } model) ? Result(_desk.Select(agent, model, data.Text("effort"))) : Error("bad_message");
             case "options.set":
+                if (data.Flag("processingActive") is { } processing)
+                {
+                    if (data.Text("audioEpoch") == null || _speech.AudioOwner != "phone") return Error("conflict");
+                    _speech.ReportProcessing(processing);
+                    return Result(null);
+                }
                 if (data.Text("readerId") is { } reader)
                     return data.Text("audioEpoch") == null ? Error("conflict") : Result(_speech.SelectReader(reader));
                 if (data.Flag("preview") == true)

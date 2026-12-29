@@ -627,6 +627,20 @@ public class PhoneTests : IDisposable
     }
 
     [Fact]
+    public void PhoneEchoCancellationRequiresConfirmationForEachTrack()
+    {
+        var phone = new PhoneMicrophone();
+        using var listener = phone.Listen("", _ => { }, _ => { });
+        Assert.True(listener.MayCancelEcho);
+        Assert.False(listener.CancelsEcho);
+        phone.ProcessingActive = true;
+        Assert.True(listener.CancelsEcho);
+        phone.Forget();
+        using var next = phone.Listen("", _ => { }, _ => { });
+        Assert.False(next.CancelsEcho);
+    }
+
+    [Fact]
     public void ANewPhoneRecordingCanDistinguishMissingSilentAndAudibleSamples()
     {
         var microphone = new PhoneMicrophone();

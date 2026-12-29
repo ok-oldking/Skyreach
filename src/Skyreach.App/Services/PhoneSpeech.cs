@@ -55,6 +55,11 @@ internal sealed class PhoneSpeech : IPhoneSpeech
 
     public bool CanListen => _host.UsesDirectAudio || SpeechModels.IsInstalled(SpeechModels.Get(_host.Settings.SttModel));
     public bool CanRead => _host.PhoneReader != null || _host.PhoneCodex;
+    public void ReportProcessing(bool active)
+    {
+        _microphone.ProcessingActive = active && !IsAndroid && _feed != null;
+        Log.Info($"Phone native voice processing verified={_microphone.ProcessingActive}; unverified input waits for playback");
+    }
     private CodexReadAloud? _codex;
     private bool _readsCodex;
     private Action<float[]>? _feed;
