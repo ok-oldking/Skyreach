@@ -126,7 +126,8 @@ public partial class CompanionOverlayTests
             Assert.True(vm.CanWatch && vm.HasAutoScreenshots);
             var chat = Texts("chat");
             Assert.Contains("Let Claude Code control this PC", chat);
-            Assert.Contains(chat, t => t.StartsWith("Claude Code and the tasks it gives to other chats"));
+            Assert.Contains("Claude Code and its tasks can run commands with your normal PC permissions without asking. " +
+                "Codex tasks may ask you to review a specific command in the chat. Organization policies still apply.", chat);
             Assert.DoesNotContain(chat, t => t.Contains("{0}") || t.Contains("{}"));
             var recording = Texts("recording");
             Assert.Contains(recording, t => t.StartsWith("Claude Code takes no recordings"));
