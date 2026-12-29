@@ -16,7 +16,7 @@ public partial class CompanionOverlayTests
 {
     private static VoiceClarityInfo Clarity(VoiceClarityStatus status, string id = "id") => new(status, new(id, "Synthetic"));
 
-    private static void Look(Window window, string name)
+    private static void Look(TopLevel window, string name)
     {
         if (Environment.GetEnvironmentVariable("SKYREACH_LOOK") is not { Length: > 0 } folder) return;
         using var file = File.Create(Path.Combine(folder, name + ".png"));

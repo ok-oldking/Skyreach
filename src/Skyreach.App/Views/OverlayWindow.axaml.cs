@@ -157,7 +157,6 @@ public partial class OverlayWindow : Window
         Pet.ContextMenu = _audioMenu;
         _audioMenu.Opening += (_, _) => BuildAudioMenu();
         MicrophonePicker.Flyout = MicrophoneMenu.Create(vm.MicPanel, () => VirtualMicSettingsRequested?.Invoke());
-        PhoneAudioButton.Click += (_, _) => ToggleAudioDevice();
         SetPetHeight(host.Settings.PetHeight);
         MinWidth = MinimumViewWidth;
         Pet.PointerWheelChanged += ZoomPet;
@@ -203,7 +202,8 @@ public partial class OverlayWindow : Window
             Grid.SetRow(ComposerTools, narrow ? 2 : 1);
             Grid.SetColumn(ComposerTools, narrow ? 0 : 2);
             Grid.SetColumnSpan(ComposerTools, narrow ? 3 : 1);
-            MicrophonePicker.Width = Math.Clamp(e.NewSize.Width - (narrow ? 273 : 440), 84, 150);
+            // The picker is as wide as its text, up to what the buttons beside it leave.
+            MicrophonePicker.MaxWidth = Math.Clamp(e.NewSize.Width - (narrow ? 195 : 360), 84, 200);
             if (e.HeightChanged && vm.IsExpanded) FitConversation();
         };
         // The window is not resizable by the system (that would stop it sizing to its content),
@@ -511,7 +511,7 @@ public partial class OverlayWindow : Window
 
     /// <summary>Keep the full view while pinned, while a menu or the usage popup is open, or while a message is being written.</summary>
     internal bool KeepFullView() =>
-        _vm.KeepExpanded || ModelMenu.IsOpen || _audioMenu.IsOpen || MicrophonePicker.Flyout?.IsOpen == true || _confirmAudioSwitch.IsOpen
+        _vm.KeepExpanded || ModelMenu.IsOpen || _audioMenu.IsOpen || MicrophonePicker.Flyout?.IsOpen == true
         || Controls.UsageRing.Current != null || ImageViewerWindow.IsOpen
         || _vm.HasRecording || _vm.HasAttachments || _vm.ComposerText.Trim().Length > 0;
 
@@ -992,28 +992,7 @@ public partial class OverlayWindow : Window
     // Menus
 
     private readonly ContextMenu _audioMenu = new();
-    private readonly MenuFlyout _confirmAudioSwitch = new();
     internal event Action? VirtualMicSettingsRequested;
-
-    private void ToggleAudioDevice()
-    {
-        if (!_vm.CanSwitchAudio) return;
-        var target = _vm.PcAudio ? _vm.ShownPhone : null;
-        if (!_vm.RecordingNow)
-        {
-            _vm.SelectAudio(target);
-            return;
-        }
-
-        var epoch = _vm.AudioEpoch;
-        var confirm = new MenuItem { Header = T("Cancel recording and switch") };
-        confirm.Click += (_, _) =>
-        {
-            if (epoch == _vm.AudioEpoch) _vm.SelectAudio(target);
-        };
-        _confirmAudioSwitch.ItemsSource = new[] { confirm };
-        _confirmAudioSwitch.ShowAt(PhoneAudioButton);
-    }
 
     private void BuildAudioMenu()
     {

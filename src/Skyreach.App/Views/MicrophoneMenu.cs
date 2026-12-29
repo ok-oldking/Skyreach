@@ -9,6 +9,7 @@ namespace Skyreach.App.Views;
 
 internal static class MicrophoneMenu
 {
+    /// <summary>The overlay passes openSetup and also offers phones that record and play. Settings and setup only choose a microphone.</summary>
     internal static MenuFlyout Create(VirtualMicPanel panel, Action? openSetup = null)
     {
         var items = new ObservableCollection<Control>();
@@ -17,36 +18,46 @@ internal static class MicrophoneMenu
         {
             items.Clear();
             var epoch = panel.View.AudioEpoch;
-            foreach (var input in panel.Inputs())
+            void Add(MicInput input, string? group)
             {
                 var item = new MenuItem
                 {
                     Header = input.Label, ToggleType = MenuItemToggleType.Radio,
                     GroupName = "input", IsChecked = input.Selected, IsEnabled = input.Enabled
                 };
-                AutomationProperties.SetName(item, input.Label);
-                item.Click += (_, _) =>
+                AutomationProperties.SetName(item, group == null ? input.Label : $"{group} · {input.Label}");
+                var choose = item;
+                if (input.Confirm && input.Enabled)
+                {
+                    choose = new MenuItem { Header = T("Cancel recording and switch") };
+                    item.Items.Add(choose);
+                }
+                choose.Click += (_, _) =>
                 {
                     if (epoch != panel.View.AudioEpoch) return;
                     panel.Select(input);
-                    if (input.Phone != null && panel.Idle && input.Phone.VirtualError != null) openSetup?.Invoke();
+                    if (!input.Full && input.Phone != null && panel.Idle && input.Phone.VirtualError != null) openSetup?.Invoke();
                 };
                 items.Add(item);
             }
+            void AddGroup(string? group, IReadOnlyList<MicInput> inputs)
+            {
+                if (group != null) items.Add(new MenuItem { Header = group, IsEnabled = false });
+                foreach (var input in inputs) Add(input, group);
+            }
+            AddGroup(openSetup == null ? null : T("PC playback"), panel.Inputs());
+            if (openSetup != null)
+            {
+                items.Add(new Separator());
+                AddGroup(T("Phone recording and playback"), panel.PhoneInputs());
+            }
             if (panel.Busy)
                 items.Add(new MenuItem { Header = T("Waiting for the current recording to finish…"), IsEnabled = false });
-            if (panel.Requested)
-            {
-                var stop = new MenuItem { Header = T("Stop virtual mic"), IsEnabled = !panel.Busy };
-                stop.Click += (_, _) => { if (!panel.Busy && panel.Requested && epoch == panel.View.AudioEpoch) panel.StopByUser(); };
-                items.Add(new Separator());
-                items.Add(stop);
-            }
             if (openSetup != null)
             {
                 var setup = new MenuItem { Header = T("Virtual microphone setup") };
                 setup.Click += (_, _) => openSetup();
-                if (!panel.Requested) items.Add(new Separator());
+                items.Add(new Separator());
                 items.Add(setup);
             }
         };

@@ -51,7 +51,7 @@ public sealed partial class VirtualMicPanel : ObservableObject
     }
 
     internal PhoneSpeech? SourcePhone => _source;
-    public string Source => _source is { } phone ? IPhoneLabel(phone) : "iPhone";
+    public string Source => _source is { } phone ? IPhoneLabel(phone) : T("iPhone mic");
     public bool Requested => _host.Settings.AudioChoices is { Virtual: true, IPhone: true };
     public bool Waiting => (Active || Requested) && !Ready;
     public string Status => _notice ??
@@ -62,7 +62,7 @@ public sealed partial class VirtualMicPanel : ObservableObject
         Requested ? T("Waiting for the selected iPhone") : T("Stopped"));
 
     private static string IPhoneLabel(PhoneSpeech phone) =>
-        phone.DeviceName == "iPhone" ? "iPhone" : $"iPhone · {phone.DeviceName}";
+        phone.DeviceName == "iPhone" ? T("iPhone mic") : T("iPhone mic · {0}", phone.DeviceName);
 
     private bool Available(PhoneSpeech phone) =>
         phone is { SupportsVirtualMic: true, Connection: not null } && _phones.Contains(phone);

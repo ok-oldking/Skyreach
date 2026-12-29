@@ -366,7 +366,6 @@ public sealed partial class OverlayViewModel : ObservableObject
         OnPropertyChanged(nameof(AutoScreenshotsTip));
         MicPanel.Refresh();
         OnPropertyChanged(nameof(PlaybackLabel));
-        OnPropertyChanged(nameof(PhoneAudioTip));
         OnPropertyChanged(nameof(PetTip));
         OnPropertyChanged(nameof(AudioStatus));
         ShowReadAloud();

@@ -42,7 +42,7 @@ public partial class CompanionOverlayTests
             window.Show();
             await Drawn();
             var choices = await Open(window);
-            Assert.Equal(["iPhone 未连接", "系统默认", "Synthetic"], choices.Select(i => i.Header));
+            Assert.Equal(["iPhone 未连接", "系统默认", "Synthetic", "手机（未连接）"], choices.Select(i => i.Header));
             Assert.False(choices[0].IsEnabled);
             Assert.True(choices[1].IsChecked);
             Assert.Null(host.Settings.AudioChoices.Owner);
@@ -128,7 +128,7 @@ public partial class CompanionOverlayTests
         peer.SendMic(0, [1]);
         panel.Advance();
         await Until(() => mic.Opened.Count == 2 && mic.Open == 1);
-        Assert.Equal("iPhone · Pocket", panel.InputLabel);
+        Assert.Equal("iPhone mic · Pocket", panel.InputLabel);
         Assert.Equal("PC playback", vm.PlaybackLabel);
         Assert.Equal("Synthetic", host.Settings.SttInputDevice);
         panel.Select(panel.Inputs()[1]);

@@ -1146,7 +1146,7 @@
               <Button x:Name="MicrophonePicker" Classes="chip mode" Classes.active="{Binding MicPanel.Ready}"
                       Classes.waiting="{Binding MicPanel.Waiting}"
                       AutomationProperties.Name="{Binding MicPanel.Tip}" HorizontalContentAlignment="Stretch"
-                      Height="30" MinHeight="0" Width="126" Padding="5,0" CornerRadius="10">
+                      Height="30" MinHeight="0" MinWidth="0" MaxWidth="200" Padding="7,0" CornerRadius="10">
                 <ToolTip.Tip>
                   <ToolTip IsHitTestVisible="False" Content="{Binding MicPanel.Tip}" />
                 </ToolTip.Tip>
@@ -1166,16 +1166,6 @@
                   <PathIcon Data="{StaticResource IconMic}" Width="16" Height="16" />
                 </Button>
               </StackPanel>
-              <Button x:Name="PhoneAudioButton" Classes="chip" Height="30" MinHeight="0" CornerRadius="10" Padding="4,0"
-                      IsEnabled="{Binding CanSwitchAudio}" AutomationProperties.Name="{Binding PhoneAudioTip}">
-                <ToolTip.Tip>
-                  <ToolTip IsHitTestVisible="False" Content="{Binding PhoneAudioTip}" />
-                </ToolTip.Tip>
-                <StackPanel Orientation="Horizontal" Spacing="3">
-                  <c:PhoneGlyph Width="20" Height="20" Indicator="{Binding PhoneIndicator}" />
-                  <TextBlock Text="{Binding PlaybackLabel}" FontSize="11" VerticalAlignment="Center" />
-                </StackPanel>
-              </Button>
               <ToggleButton x:Name="ReadAloudSwitch" IsEnabled="{Binding PcAudio}" AutomationProperties.HelpText="{Binding AudioStatus}" Classes="icon" IsChecked="{Binding ReadAloud}"
                             ToolTip.Tip="{Binding ReadAloudTip}" AutomationProperties.Name="{l:Tr 'Read replies aloud'}">
                 <Panel>
