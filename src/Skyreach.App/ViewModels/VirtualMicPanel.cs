@@ -7,7 +7,7 @@ using static Skyreach.Core.Localization.Localizer;
 
 namespace Skyreach.App.ViewModels;
 
-/// <summary>One desktop session, shared by the composer and Recording settings. Never saved.</summary>
+/// <summary>Only user selections are saved. The transport and its grant live for one session.</summary>
 public sealed partial class VirtualMicPanel : ObservableObject
 {
     private readonly AppHost _host;
@@ -37,6 +37,11 @@ public sealed partial class VirtualMicPanel : ObservableObject
         set
         {
             if (Active || !SetProperty(ref _phone, value)) return;
+            _host.Store.Update(s =>
+            {
+                s.AudioChoices.IPhone = value;
+                if (Requested && value && _phones.Count == 1) s.AudioChoices.Device = _phones[0].Device;
+            });
             _notice = null;
             Refresh();
         }
@@ -45,6 +50,7 @@ public sealed partial class VirtualMicPanel : ObservableObject
     internal VirtualMicPanel(AppHost host)
     {
         _host = host;
+        _phone = host.Settings.AudioChoices.IPhone;
         Probe = () => host.VirtualMic?.ProbeCable() ?? CableState.Unavailable;
         Install = cancel => host.VirtualMic?.InstallCableAsync(cancel) ?? Task.FromResult(CableState.Unavailable);
         _timer.Tick += (_, _) => Advance();
@@ -63,7 +69,8 @@ public sealed partial class VirtualMicPanel : ObservableObject
     }
 
     public string Source => UseIPhone ? _source?.DeviceName ?? "iPhone" : "Razer Seiren V3 Mini";
-    public string ActionText => Active ? T("Stop") : T("Start virtual mic");
+    public bool Requested => _host.Settings.AudioChoices.Virtual == true;
+    public string ActionText => Active || Requested ? T("Stop") : T("Start virtual mic");
     public string Tip => T("Virtual microphone") + " · " + Source + "\n" + Status;
     public string Status => _notice ??
         (Ready ? T("Virtual mic is on") :
@@ -75,12 +82,61 @@ public sealed partial class VirtualMicPanel : ObservableObject
     [RelayCommand]
     internal void Toggle()
     {
-        if (Active) { Stop(); return; }
-        Start(UseIPhone && _phones.Count == 1 ? _phones[0] : null);
+        if (Active || Requested) { StopByUser(); return; }
+        StartByUser();
+    }
+
+    internal void StartByUser()
+    {
+        var source = UseIPhone && _phones.Count == 1 ? _phones[0] : null;
+        if (!UseIPhone || source is { SupportsVirtualMic: true }) Remember(source);
+        Start(source);
+    }
+
+    private void Remember(PhoneSpeech? source)
+    {
+        _host.Store.Update(s =>
+        {
+            var saved = s.AudioChoices;
+            saved.Virtual = true;
+            saved.IPhone = source != null;
+            saved.Device = source?.Device;
+            saved.FreeOnVirtual = true;
+        });
+    }
+
+    internal void StopByUser()
+    {
+        _retryAt = null;
+        _host.Store.Update(s => s.AudioChoices.Virtual = false);
+        Stop();
+        _notice = null;
+        Refresh();
+        RoutingChanged?.Invoke();
+    }
+
+    internal void Restore()
+    {
+        var saved = _host.Settings.AudioChoices;
+        if (Active || !Requested || _host.IsClosing || Installing || View.SwitchingAudio) return;
+        var source = saved.IPhone ? _phones.FirstOrDefault(p => p.Device == saved.Device &&
+            p.SyncChoices && p.SupportsVirtualMic && p.Connection != null) : null;
+        if (saved.IPhone && source == null) return;
+        SetProperty(ref _phone, saved.IPhone, nameof(UseIPhone));
+        Start(source);
+    }
+
+    private DateTime? _retryAt;
+    internal void Recover()
+    {
+        if (_retryAt is not { } at || DateTime.UtcNow < at) return;
+        _retryAt = null;
+        Restore();
     }
 
     private void Start(PhoneSpeech? source)
     {
+        _retryAt = null;
         _notice = null;
         if (source != null) source.VirtualError = null;
         if (_host.VirtualMic == null || Installing) _notice = T("Check VB-CABLE in Recording settings.");
@@ -88,7 +144,11 @@ public sealed partial class VirtualMicPanel : ObservableObject
         else if (source is { SupportsVirtualMic: false } || View.AudioOwner is { SupportsRelease: false })
             _notice = T("Update Skyreach Client on the phone.");
         else if (View.SwitchingAudio || (!View.PcAudio && View.AudioOwner == null)) _notice = T("Switching…");
-        else if (!CableReady()) _notice = CableStatus;
+        else if (!CableReady())
+        {
+            _notice = CableStatus;
+            _retryAt = DateTime.UtcNow.AddSeconds(10);
+        }
         if (_notice != null)
         {
             if (source != null) { source.VirtualError = _notice; source.NotifyAudio(); }
@@ -110,11 +170,16 @@ public sealed partial class VirtualMicPanel : ObservableObject
         if (!Active) return;
         if (_started)
         {
-            if (_host.VirtualMic?.Active != true) { Stop(_host.VirtualMic?.Error ?? T("Stopped")); return; }
+            if (_host.VirtualMic?.Active != true)
+            {
+                Stop(_host.VirtualMic?.Error ?? T("Stopped"));
+                _retryAt = DateTime.UtcNow.AddSeconds(5);
+                return;
+            }
             if (Ready && !_running)
             {
                 _running = true;
-                if (_resumeFree) View.ResumeFreeMic();
+                if (_host.Settings.AudioChoices.Free ?? _resumeFree) View.ResumeFreeMic();
                 RoutingChanged?.Invoke();
             }
             Refresh();
@@ -151,6 +216,7 @@ public sealed partial class VirtualMicPanel : ObservableObject
         {
             if (Active) return "busy";
             UseIPhone = true;
+            Remember(phone);
             Start(phone);
             return null;
         }
@@ -165,6 +231,7 @@ public sealed partial class VirtualMicPanel : ObservableObject
             return null;
         }
         if (action is not ("mic.stop" or "mic.denied" or "mic.failed" or "mic.background")) return "conflict";
+        if (action == "mic.stop") { StopByUser(); return null; }
         Stop(action switch
         {
             "mic.denied" => T("Allow microphone access in iPhone Settings."),
@@ -191,7 +258,7 @@ public sealed partial class VirtualMicPanel : ObservableObject
         Epoch = null;
         _notice = notice;
         if (phone != null) phone.VirtualError = notice ?? (rollback ? T("Stopped") : null);
-        if (rollback && !_host.IsClosing)
+        if (rollback && !_host.IsClosing && phone?.SyncChoices != true)
         {
             if (previous != null) previous.VirtualError = notice ?? T("Stopped");
             View.RestoreBeforeMic(previous, _resumeFree);
@@ -204,6 +271,7 @@ public sealed partial class VirtualMicPanel : ObservableObject
 
     internal void Refresh()
     {
+        OnPropertyChanged(nameof(Requested));
         OnPropertyChanged(nameof(Active));
         OnPropertyChanged(nameof(Idle));
         OnPropertyChanged(nameof(Ready));

@@ -21,7 +21,7 @@ public sealed partial class OverlayViewModel
     private static readonly TimeSpan OwnSpeechMemory = TimeSpan.FromSeconds(15);
     internal TimeSpan FreeMicIdleLimit = TimeSpan.FromMinutes(10);
 
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(FreeMicTip), nameof(SpeakFreely), nameof(ComposerHint), nameof(ShowFreeMicStatus), nameof(ShowFreeMicRow), nameof(ShowStatus))] private bool _freeMicOn;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(FreeMicTip), nameof(FreeMicSelected), nameof(SpeakFreely), nameof(ComposerHint), nameof(ShowFreeMicStatus), nameof(ShowFreeMicRow), nameof(ShowStatus))] private bool _freeMicOn;
     partial void OnFreeMicOnChanged(bool value)
     {
         _host.Platform.Hotkeys.SetTalkBlocked(value);
@@ -37,7 +37,7 @@ public sealed partial class OverlayViewModel
     /// <summary>The user can talk without holding a key.</summary>
     public bool SpeakFreely => FreeMicOn && !FreeMicWaiting;
     /// <summary>What free mic does right now, or how to start it.</summary>
-    public string FreeMicTip => MicPanel.Pending ? MicPanel.Status : FreeMicOn ? FreeMicStatus : TipWithKey(T("Free mic: just speak, no key to hold"), Settings.HotkeyFreeMic);
+    public string FreeMicTip => WaitingForInput ? (MicPanel.Requested ? MicPanel.Status : AudioStatus) : FreeMicOn ? FreeMicStatus : TipWithKey(T("Free mic: just speak, no key to hold"), Settings.HotkeyFreeMic);
     /// <summary>Someone may be talking to Skyreach right now.</summary>
     [ObservableProperty] private bool _freeMicHearing;
 
@@ -164,6 +164,7 @@ public sealed partial class OverlayViewModel
     /// <summary>Continue with the user's last choice when the app starts.</summary>
     internal void StartSavedFreeMic()
     {
+        if (Settings.AudioChoices is { Owner: "phone" } or { Virtual: true } or { FreeOnVirtual: true }) return;
         if (_suspendSavedMic || !PcAudio || InSetup || !Settings.FreeMic || FreeMicOn || MissingSpeechModel) return;
         _freeMicStarting = true;
         StartFreeMic();
@@ -174,22 +175,39 @@ public sealed partial class OverlayViewModel
     [RelayCommand]
     private void ToggleFreeMic()
     {
-        if (!PcAudio || InSetup || MicPanel.Pending) return;
+        if (InSetup) return;
+        if (AudioOwner is { SyncChoices: true } owner && !SwitchingAudio && !MicPanel.Active)
+        {
+            var enable = Settings.AudioChoices.Free != true;
+            RememberFreeMic(enable);
+            owner.SetFreeMic(enable);
+            return;
+        }
+        if (!PcAudio) return;
+        if (WaitingForInput)
+        {
+            var enable = !FreeMicSelected;
+            RememberFreeMic(enable);
+            if (!enable) StopFreeMic();
+            return;
+        }
+        if (MicPanel.Pending) return;
         _suspendSavedMic = false;
         if (FreeMicOn)
         {
             StopFreeMic();
-            _host.Store.Update(s => s.FreeMic = false);
+            RememberFreeMic(false);
             AnnounceProactive(T("Free mic is off"));
             return;
         }
         if (MissingSpeechModel)
         {
+            RememberFreeMic(true);
             ShowError("Download the speech model in Settings, Recording first");
             return;
         }
         _freeMicStarting = false;
-        _host.Store.Update(s => s.FreeMic = true);
+        RememberFreeMic(true);
         StartFreeMic();
         AnnounceProactive(T("Free mic is on. {0} turns it off.", Settings.HotkeyFreeMic.Length > 0 ? Settings.HotkeyFreeMic : T("The free mic button")));
     }

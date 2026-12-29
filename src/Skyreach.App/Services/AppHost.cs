@@ -21,8 +21,8 @@ public sealed class AppHost : IAsyncDisposable
     internal AppHost(PlatformServices platform, SettingsStore store, ChatProvider provider)
     {
         Platform = platform;
-        MicPanel = new(this);
         Store = store;
+        MicPanel = new(this);
         _provider = provider;
         Workspace = provider.CreateWorkspace(store);
         Guide = new UserGuide(store);

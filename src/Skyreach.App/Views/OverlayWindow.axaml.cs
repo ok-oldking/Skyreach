@@ -990,13 +990,13 @@ public partial class OverlayWindow : Window
     {
         var panel = _vm.MicPanel;
         var items = new List<Control> { new MenuItem { Header = panel.Status, IsEnabled = false } };
-        if (panel.Active)
+        if (panel.Active || panel.Requested)
         {
             var stop = new MenuItem { Header = T("Stop") + " · " + panel.Source };
-            stop.Click += (_, _) => panel.Stop();
+            stop.Click += (_, _) => panel.StopByUser();
             items.Add(stop);
         }
-        else
+        if (!panel.Active)
         {
             foreach (var phone in new[] { false, true })
             {
@@ -1006,7 +1006,7 @@ public partial class OverlayWindow : Window
                 {
                     if (panel.Active) return;
                     panel.UseIPhone = phone;
-                    panel.Toggle();
+                    panel.StartByUser();
                     if (panel.Idle) VirtualMicSettingsRequested?.Invoke();
                 };
                 items.Add(choice);

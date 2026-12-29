@@ -88,6 +88,7 @@ public sealed partial class OverlayViewModel : ObservableObject
             TickTasks();
             KeepRingsFresh(DateTime.UtcNow);
             TickStatistics(DateTime.UtcNow);
+            MicPanel.Recover();
             Control.RunWaiting();
             TickSchedules();
             TickSession(DateTime.UtcNow);
@@ -329,6 +330,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         _desktopTimer.Start();
         if (_host.UsesLocalVoice) _host.Voice.Preload();
         _host.PreloadSpeech();
+        MicPanel.Restore();
         StartSavedFreeMic();
         _host.Phones?.Apply();
         SetStatus(T($"Connecting to {_host.ChatName}…"));
