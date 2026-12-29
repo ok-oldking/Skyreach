@@ -247,7 +247,7 @@ public sealed partial class AgentTasks
             return Failed($"Another chat is working in the project's folder now ({outsider}). Nothing was integrated. Try again when it is done.");
         try
         {
-            var result = await _worktrees.IntegrateAsync(work, verify, mark, step => { task.Step = step; Changed?.Invoke(); }, token);
+            var result = await _worktrees.IntegrateAsync(work, verify, mark, step => { task.IntegrationStep = new(step, UtcNow); Changed?.Invoke(); }, token);
             Log.Info($"Task {task.Id} integration applied={result.Applied}");
             return result.Applied ? new(true, null, result.Text) : Failed(result.Problem!);
         }
