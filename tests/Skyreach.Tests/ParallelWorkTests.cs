@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Skyreach.Core.Chat;
+using Skyreach.Core.Localization;
 using Skyreach.Core.Platform;
 
 namespace Skyreach.Tests;
@@ -435,11 +436,37 @@ public sealed class ParallelWorkTests : IDisposable
         await using var tasks = Tasks();
         var (id, run) = await ApartAsync(tasks, Second, "Change");
         var asked = Details(await Call(tasks, AgentTools.Integrate, new { id, verify = "git --version" })).Str("id");
+        AgentTaskView Card() => tasks.Snapshot().Single(t => t.Id == asked);
+        await UntilAsync(() => Card().WaitsFor == "Change", "integration waits for the source worktree");
+        var waiting = Card();
+        Assert.Equal((AgentTaskStage.WaitsForTask, "Merge: Change"), (waiting.Stage, waiting.Summary));
+        Assert.Null(waiting.Step);
+        Assert.Equal("Change", tasks.Snapshot().Single(t => t.Id == id).Summary);
+        try
+        {
+            Localizer.Instance.SetLanguage("zh");
+            Assert.Equal("合并：Change", Card().Summary);
+        }
+        finally { Localizer.Instance.SetLanguage("en"); }
+
+        var steps = new ConcurrentQueue<AgentTaskView>();
+        tasks.Changed += () =>
+        {
+            if (tasks.StepOf(asked) != null) steps.Enqueue(Card());
+        };
         Write(run.Folder, "feature.txt", "feature\n");
-        await Task.Delay(300);
         Assert.False(File.Exists(Path.Combine(_project, "feature.txt")));
         run.Finish(problem);
-        Assert.Contains(problem == null ? "\"state\": \"completed\"" : "did not complete its work", await ReportAsync(tasks, asked));
+        var report = await ReportAsync(tasks, asked);
+        Assert.Contains(problem == null ? "\"state\": \"completed\"" : "did not complete its work", report);
+        Assert.Contains("\"request\": \"Merge: Change\"", report);
+        if (problem == null)
+            Assert.Contains(steps, t => t is { Stage: AgentTaskStage.Working, WaitsFor: "", Summary: "Merge: Change", Step.Text: "verifying" });
+        else Assert.Empty(steps);
+        var ended = Card();
+        Assert.Equal((problem == null ? AgentTaskStage.Completed : AgentTaskStage.Failed, "", "Merge: Change"), (ended.Stage, ended.WaitsFor, ended.Summary));
+        Assert.Null(ended.Step);
+        Assert.Null(tasks.StepOf(asked));
         Assert.Equal(problem == null, File.Exists(Path.Combine(_project, "feature.txt")));
         Assert.True(File.Exists(Path.Combine(run.Folder, "feature.txt")));
     }
@@ -505,6 +532,7 @@ public sealed class ParallelWorkTests : IDisposable
         var run = await StartedAsync("See");
         var second = await Call(tasks, AgentTools.Send, new { project = _project, app = Second, message = "Look", when = "now", summary = "Look", pc = true });
         Assert.Contains($"waiting for task {first}", second.Text);
+        Assert.Equal(AgentTaskStage.Queued, tasks.Snapshot().Single(t => t.Summary == "Look").Stage);
         var plain = await NewAsync(tasks, "claude", "Without a desktop");
         (await StartedAsync("Without a desktop")).Finish();
         Assert.DoesNotContain(_runs, r => r.Message == "Look");

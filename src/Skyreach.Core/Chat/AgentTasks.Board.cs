@@ -9,7 +9,7 @@ public enum AgentTaskStage
     Draft,
     /// <summary>Counting down, or waiting to, before auto-launching unless cancelled or amended.</summary>
     PendingDispatch,
-    /// <summary>It is sent when another task is completed.</summary>
+    /// <summary>It can start when another task finishes.</summary>
     WaitsForTask,
     /// <summary>It hit a usage limit and will resume automatically after the limit resets.</summary>
     WaitsForReset,
@@ -178,8 +178,13 @@ public sealed partial class AgentTasks
         return "…\n\n" + text[from..];
     }
 
-    private AgentTaskView View(AgentTask task) => new(task.Id, task.App, AppName(task.App), task.Chat, task.Title, IsOwn(task.Folder) ? "" : Path.GetFileName(task.Folder), task.Label,
-        Stage(task), task.Note, task.Problem ?? "", task.After is { } first ? _tasks.FirstOrDefault(t => t.Id == first)?.Label ?? first : "",
+    // Read the blocker once so the stage and the name agree even if the queue advances.
+    private AgentTaskView View(AgentTask task) => View(task,
+        task.After is { } first ? _tasks.FirstOrDefault(t => t.Id == first)?.Label ?? first :
+        task is { Ended: null, Integrates.Length: > 0 } ? task.Ticket?.Blocker?.Label : null);
+
+    private AgentTaskView View(AgentTask task, string? waitsFor) => new(task.Id, task.App, AppName(task.App), task.Chat, task.Title, IsOwn(task.Folder) ? "" : Path.GetFileName(task.Folder), task.Label,
+        Stage(task, waitsFor), task.Note, task.Problem ?? "", waitsFor ?? "",
         task.StartedAt ?? task.Created, task.EndedAt, task.Followed, task.CanStop, CanRetry(task),
         task.Added.Select(a => new AgentTaskChange(FirstText(a.Summary, ClaudeSessions.Preview(a.Text)), a.State)).ToList())
     {
@@ -198,7 +203,12 @@ public sealed partial class AgentTasks
         lock (_gate) return _tasks.FirstOrDefault(t => t.Id == id) is { } task ? StepOf(task) : null;
     }
 
-    private static AgentStep? StepOf(AgentTask task) => task is { Works: true, Note: "" } ? task.Relay?.Step : null;
+    private static AgentStep? StepOf(AgentTask task) => task switch
+    {
+        { Ended: null, IntegrationStep: { } step } => step with { Text = Localization.Localizer.T(step.Text) },
+        { Works: true, Note: "" } => task.Relay?.Step,
+        _ => null
+    };
 
     private static TokenUse? Tokens(AgentTask task)
     {
@@ -220,7 +230,7 @@ public sealed partial class AgentTasks
     /// <summary>It asked for something and has done nothing else since. A new step tells that it goes on, also when nobody answered in Skyreach.</summary>
     private static bool AsksNow(AgentTask task) => task is { Ended: null, Asked: not null } && (task.Relay?.Step?.Text ?? "") == task.AskedAfter;
 
-    private static AgentTaskStage Stage(AgentTask task) => task switch
+    private static AgentTaskStage Stage(AgentTask task, string? waitsFor) => task switch
     {
         { IsOpen: true } => AgentTaskStage.Unresolved,
         { Ended: "completed" } => AgentTaskStage.Completed,
@@ -232,7 +242,7 @@ public sealed partial class AgentTasks
         { IsDraft: true, Countdown: not null } => AgentTaskStage.PendingDispatch,
         { IsDraft: true } => AgentTaskStage.Draft,
         { ResumeAt: not null } => AgentTaskStage.WaitsForReset,
-        { After: not null } => AgentTaskStage.WaitsForTask,
+        _ when waitsFor != null => AgentTaskStage.WaitsForTask,
         { PendingCommand: not null } => AgentTaskStage.NeedsUser,
         { Note: CodexAppServerBackend.NoProgress } => AgentTaskStage.Quiet,
         { Note.Length: > 0 } => AgentTaskStage.NeedsUser,
