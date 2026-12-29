@@ -6,6 +6,9 @@ public interface IMicrophone
     /// <summary>Names of the active input devices. Names, not indexes: indexes change when devices come and go.</summary>
     IReadOnlyList<string> InputDevices();
 
+    /// <summary>Null when the system has no way for it.</summary>
+    IVirtualMicrophone? VirtualMic => null;
+
     /// <summary>Start recording from the named device, or the default one when the name is empty or not found.</summary>
     IMicrophoneRecording Start(string deviceName);
 

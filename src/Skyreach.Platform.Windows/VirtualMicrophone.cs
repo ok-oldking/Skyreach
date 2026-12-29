@@ -1,19 +1,20 @@
 using System.Diagnostics;
 using NAudio.CoreAudioApi;
+using Skyreach.Core.Platform;
 using static Skyreach.Platform.Windows.LocalAudioDevices;
 using static Skyreach.Platform.Windows.LocalVoiceProcessor;
 
 namespace Skyreach.Platform.Windows;
 
 /// <summary>One opt-in local cable writer. Start/stop and measurement requests belong to the UI thread.</summary>
-public sealed class VirtualMicrophone
+public sealed class VirtualMicrophone : IVirtualMicrophone
 {
     internal const string WriterName = @"Local\Skyreach.VirtualMicrophone";
     private CancellationTokenSource? _stop;
     private Task? _worker;
     private volatile string? _outputId;
     private volatile string? _error;
-    private volatile Levels? _levels;
+    private volatile CableLevels? _levels;
     private volatile bool _measure;
 
     private TaskCompletionSource<bool> _started = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -22,12 +23,22 @@ public sealed class VirtualMicrophone
     public bool Ready => _outputId != null;
     public string? Error => _error;
     public bool Measuring => _measure;
-    public Levels? Result => _levels;
+    public CableLevels? Result => _levels;
     private volatile bool _echo;
     internal bool Processes(string id) => _outputId == id;
     internal bool CancelsEcho(string id) => Processes(id) && _echo;
 
     public void Start() => Start(null);
+
+    public Action<uint, uint, byte[]> StartPhone()
+    {
+        var phone = new PhoneMicBuffer();
+        Start(phone);
+        return phone.Receive;
+    }
+
+    public CableState ProbeCable() => CableSetup.Probe();
+    public Task<CableState> InstallCableAsync(CancellationToken cancel) => CableSetup.InstallAsync(cancel);
 
     internal void Start(PhoneMicBuffer? phone)
     {
@@ -71,7 +82,6 @@ public sealed class VirtualMicrophone
     }
 
     // Only the three energy sums and counts survive each callback. Never save samples.
-    public sealed record Levels(double InputDb, double SpeakerDb, double CableDb, long MicFrames, long CableFrames);
     private sealed class Meter
     {
         private double _sum;

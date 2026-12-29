@@ -49,7 +49,7 @@ public sealed class VirtualMicrophoneTests(ITestOutputHelper log)
             mic.Measure();
             await Task.Delay(5500);
             Assert.Null(mic.Error);
-            var levels = Assert.IsType<VirtualMicrophone.Levels>(mic.Result);
+            var levels = Assert.IsType<Core.Platform.CableLevels>(mic.Result);
             log.WriteLine($"Razer {levels.InputDb:F1}, loopback {levels.SpeakerDb:F1}, CABLE Output {levels.CableDb:F1} dBFS. Captured {levels.MicFrames} mic samples and {levels.CableFrames} virtual samples.");
             Assert.InRange(levels.MicFrames, Rate * 4.5, Rate * 5.5);
             Assert.InRange(levels.CableFrames, Rate * 4.5, Rate * 5.5);

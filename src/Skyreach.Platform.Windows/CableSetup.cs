@@ -5,11 +5,10 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using Microsoft.Win32;
 using NAudio.CoreAudioApi;
+using Skyreach.Core.Platform;
 using static Skyreach.Platform.Windows.LocalAudioDevices;
 
 namespace Skyreach.Platform.Windows;
-
-internal enum CableState { Missing, Ready, Unavailable, Cancelled, Restart, Incomplete }
 
 internal static class CableSetup
 {

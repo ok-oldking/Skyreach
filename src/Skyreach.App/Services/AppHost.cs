@@ -6,7 +6,6 @@ using Skyreach.Core.Diagnostics;
 using Skyreach.Core.Localization;
 using Skyreach.Core.Platform;
 using Skyreach.Core.Voice;
-using Skyreach.Platform.Windows;
 
 namespace Skyreach.App.Services;
 
@@ -73,7 +72,7 @@ public sealed class AppHost : IAsyncDisposable
     internal ViewModels.VirtualMicPanel MicPanel { get; }
     internal bool IsClosing => _closing;
     internal string RecordingInput => MicPanel.Started ? "CABLE Output (VB-Audio Virtual Cable)" : Settings.SttInputDevice;
-    internal VirtualMicrophone? VirtualMic => (Platform.Microphone as WindowsMicrophone)?.VirtualMic;
+    internal IVirtualMicrophone? VirtualMic => Platform.Microphone.VirtualMic;
     internal bool CanStartVirtualMic => !_closing && PcAudio && !FreeMic.IsRunning && !Dictation.IsRecording;
 
     internal bool PcAudio { get; private set; } = true;

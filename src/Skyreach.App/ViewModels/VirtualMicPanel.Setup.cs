@@ -1,14 +1,14 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using Skyreach.Platform.Windows;
+using Skyreach.Core.Platform;
 using static Skyreach.Core.Localization.Localizer;
 
 namespace Skyreach.App.ViewModels;
 
 public sealed partial class VirtualMicPanel
 {
-    internal Func<CableState> Probe { get; set; } = CableSetup.Probe;
-    internal Func<CancellationToken, Task<CableState>> Install { get; set; } = CableSetup.InstallAsync;
+    internal Func<CableState> Probe { get; set; }
+    internal Func<CancellationToken, Task<CableState>> Install { get; set; }
     [ObservableProperty] private string _cableStatus = "";
     [ObservableProperty] private bool _canInstall;
     [ObservableProperty] private bool _installing;

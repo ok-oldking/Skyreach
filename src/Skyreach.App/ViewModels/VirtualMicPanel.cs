@@ -2,7 +2,7 @@ using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Skyreach.App.Services;
-using Skyreach.Platform.Windows;
+using Skyreach.Core.Platform;
 using static Skyreach.Core.Localization.Localizer;
 
 namespace Skyreach.App.ViewModels;
@@ -14,7 +14,7 @@ public sealed partial class VirtualMicPanel : ObservableObject
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(150) };
     private readonly List<PhoneSpeech> _phones = [];
     private PhoneSpeech? _source, _previous;
-    private PhoneMicBuffer? _input;
+    private Action<uint, uint, byte[]>? _input;
     private string? _notice;
     private bool _phone, _started, _prepared, _resumeFree, _running;
     private DateTime _deadline;
@@ -45,6 +45,8 @@ public sealed partial class VirtualMicPanel : ObservableObject
     internal VirtualMicPanel(AppHost host)
     {
         _host = host;
+        Probe = () => host.VirtualMic?.ProbeCable() ?? CableState.Unavailable;
+        Install = cancel => host.VirtualMic?.InstallCableAsync(cancel) ?? Task.FromResult(CableState.Unavailable);
         _timer.Tick += (_, _) => Advance();
     }
 
@@ -156,10 +158,9 @@ public sealed partial class VirtualMicPanel : ObservableObject
         if (action == "mic.open")
         {
             if (Epoch == null || !_host.PcAudio || _started) return "conflict";
-            _input = new();
-            phone.Connection.Uplink += _input.Receive;
             _started = true;
-            _host.VirtualMic!.Start(_input);
+            _input = _host.VirtualMic!.StartPhone();
+            phone.Connection.Uplink += _input;
             Refresh();
             return null;
         }
@@ -181,7 +182,7 @@ public sealed partial class VirtualMicPanel : ObservableObject
         var phone = _source;
         var previous = _previous;
         var rollback = _prepared && !_running && !Ready;
-        if (_input != null && phone?.Connection is { } connection) connection.Uplink -= _input.Receive;
+        if (_input != null && phone?.Connection is { } connection) connection.Uplink -= _input;
         if (_running || Ready) Ending?.Invoke();
         _host.VirtualMic?.Stop();
         _input = null;

@@ -18,6 +18,7 @@ namespace Skyreach.Platform.Windows;
 public sealed class WindowsMicrophone : IMicrophone
 {
     public VirtualMicrophone VirtualMic { get; } = new();
+    IVirtualMicrophone? IMicrophone.VirtualMic => VirtualMic;
 
     public IReadOnlyList<string> InputDevices()
     {
