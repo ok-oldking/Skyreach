@@ -449,6 +449,79 @@ public partial class CompanionOverlayTests
     });
 
     [Fact]
+    public Task ViewerCopiesTheWholePictureAndKeepsTheView() => InConversation(new TalkingChat(), async (_, _, window, _) =>
+    {
+        using var opened = Viewers(out var viewers);
+        var png = Drawing(1600, 900, new SkiaSharp.SKColor(255, 0, 0, 128));
+        ChatPicture picture = new(() => new Avalonia.Media.Imaging.Bitmap(new MemoryStream(png)), null) { IsOwned = true };
+        ImageViewerWindow.Open(window, [picture, new(() => null, null)], 0, new((_, _) => { }));
+        var viewer = Assert.Single(viewers);
+        try
+        {
+            await Drawn();
+            var copy = viewer.FindControl<Button>("CopyButton")!;
+            Assert.Equal("Copy picture", AutomationProperties.GetName(copy));
+            Assert.Equal("Copy picture", ToolTip.GetTip(copy));
+            viewer.MouseWheel(new Point(120, 200), new Vector(0, 2));
+            var before = viewer.Shown;
+            Assert.NotEqual(1600, before.Width);
+            Click(viewer, copy, new Point(12, 12));
+            await Until(() => copy.IsEnabled);
+            Assert.Equal("Copied", ToolTip.GetTip(copy));
+            Assert.Equal(before, viewer.Shown);
+
+            viewer.KeyPressQwerty(PhysicalKey.ArrowRight, RawInputModifiers.None);
+            Assert.False(copy.IsEnabled);
+            Assert.Equal("Copy picture", ToolTip.GetTip(copy));
+            using var result = await window.Clipboard!.TryGetBitmapAsync();
+            Assert.NotNull(result);
+            Assert.Equal(new PixelSize(1600, 900), result.PixelSize);
+            using var output = new MemoryStream();
+            result.Save(output, Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default);
+            using var decoded = SkiaSharp.SKBitmap.Decode(output.ToArray());
+            Assert.Equal(new SkiaSharp.SKColor(255, 0, 0, 128), decoded.GetPixel(100, 100));
+            Assert.Equal(SkiaSharp.SKColors.White, decoded.GetPixel(0, 0));
+        }
+        finally
+        {
+            viewer.Close();
+            await window.Clipboard!.ClearAsync();
+        }
+    });
+
+    [Fact]
+    public Task ViewerCanRetryAfterClipboardFailureAndCloseDuringCopy() => InConversation(new TalkingChat(), async (_, _, window, _) =>
+    {
+        using var opened = Viewers(out var viewers);
+        var png = Drawing(301, 127, SkiaSharp.SKColors.SeaGreen);
+        var source = new Avalonia.Media.Imaging.Bitmap(new MemoryStream(png));
+        ImageViewerWindow.Open(window, [new(() => source, null) { IsOwned = true }], 0, new((_, _) => { }));
+        var viewer = Assert.Single(viewers);
+        var clipboard = window.Clipboard!;
+        try
+        {
+            await Drawn();
+            var copy = viewer.FindControl<Button>("CopyButton")!;
+            await viewer.CopyPictureAsync(null);
+            Assert.True(copy.IsEnabled);
+            Assert.True(ToolTip.GetIsOpen(copy));
+            Assert.Equal("Could not copy the picture to the clipboard. Try again.", ToolTip.GetTip(copy));
+
+            var retry = viewer.CopyPictureAsync(clipboard);
+            viewer.Close();
+            await retry;
+            Assert.Throws<ObjectDisposedException>(() => source.Save(new MemoryStream(), Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default));
+            using var result = await clipboard.TryGetBitmapAsync();
+            Assert.Equal(new PixelSize(301, 127), result?.PixelSize);
+        }
+        finally
+        {
+            if (viewer.IsVisible) viewer.Close();
+            await clipboard.ClearAsync();
+        }
+    });
+
+    [Fact]
     public Task LocalImageLinksOpenAStandaloneViewer() => InConversation(new TalkingChat(), async (_, vm, window, desktop) =>
     {
         var folder = Directory.CreateTempSubdirectory();

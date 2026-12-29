@@ -523,6 +523,8 @@ public static class ChineseCatalog
         ["Wrap code"] = "代码自动换行",
         ["Copied"] = "已复制",
         ["Picture"] = "图片",
+        ["Copy picture"] = "复制图片",
+        ["Could not copy the picture to the clipboard. Try again."] = "无法将图片复制到剪贴板，请重试。",
         ["The picture could not be shown"] = "无法显示这张图片",
         ["Previous picture"] = "上一张",
         ["Next picture"] = "下一张",
