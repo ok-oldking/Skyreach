@@ -417,14 +417,19 @@ public sealed class ParallelWorkTests : IDisposable
         Assert.Equal(2, File.ReadAllLines(count).Length);
         Assert.Equal("feature\n", ReadFile(_project, "feature.txt"));
         Assert.Equal("during", ReadFile(_project, "during.txt").Trim());
+        TaskWorktree Registered() => new RepoWorktrees(_state).Of(run.Folder)!;
+        Assert.NotNull(Registered().Integrated);
+        Assert.False(Registered().ReusedSinceIntegration);
 
         // More work in the same worktree can follow.
         var more = await SendAsync(tasks, new { chat = "antigravity-Change", message = "More", when = "now", summary = "More" });
         run = await StartedAsync("More");
+        Assert.True(Registered().ReusedSinceIntegration);
         Write(run.Folder, "feature.txt", "feature 2\n");
         run.Finish();
         await ReportAsync(tasks, more);
         Assert.True((await IntegrateAsync(tasks, more)).Done);
+        Assert.False(Registered().ReusedSinceIntegration);
         Assert.Equal("feature 2\n", ReadFile(_project, "feature.txt"));
     }
 

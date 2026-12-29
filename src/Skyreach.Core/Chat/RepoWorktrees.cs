@@ -31,6 +31,7 @@ internal sealed class TaskWorktree
     /// <summary>The state of the project that the worktree already has.</summary>
     public string Base { get; set; } = "";
     public DateTime? Integrated { get; set; }
+    public bool ReusedSinceIntegration { get; set; }
     /// <summary>Files in which conflicts were marked.</summary>
     public List<string> Marked { get; set; } = [];
     public WorkPlace Place => new(Repo, Top, Folder, Branch, Base);
@@ -64,6 +65,30 @@ internal sealed class RepoWorktrees
 
     /// <summary>Held while something decides about a repository's checkouts, takes a snapshot of them or writes into them.</summary>
     public SemaphoreSlim Gate(string repo) => _repos.GetOrAdd(repo, _ => new(1));
+
+    internal TaskWorktree[] IntegratedWorktrees()
+    {
+        lock (_gate) return _known.Where(w => w is { Integrated: not null, ReusedSinceIntegration: false }).ToArray();
+    }
+
+    internal bool StillRegistered(TaskWorktree work)
+    {
+        var matches = SavedFile.Read<List<TaskWorktree>>(_path)?.Where(w =>
+            string.Equals(w.Top, work.Top, StringComparison.OrdinalIgnoreCase) || w.Id == work.Id).ToArray();
+        return matches is [{ ReusedSinceIntegration: false, Marked.Count: 0 } saved] && saved.Id == work.Id &&
+            saved.Integrated == work.Integrated && saved.Place == work.Place && saved.ProjectTop == work.ProjectTop && saved.Project == work.Project;
+    }
+
+    // Completion of an earlier integration says nothing about a new turn, even if it fails.
+    internal void Reusing(TaskWorktree work)
+    {
+        lock (_gate)
+        {
+            if (work.Integrated == null || work.ReusedSinceIntegration) return;
+            work.ReusedSinceIntegration = true;
+            Save();
+        }
+    }
 
     public TaskWorktree? Of(string folder)
     {
@@ -220,6 +245,7 @@ internal sealed class RepoWorktrees
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return Failed("Another Skyreach is integrating into this repository. Try again later."); }
         using (lockFile)
         {
+            Reusing(work);
             var gate = Gate(work.Repo);
             Snapshot? theirs = null;
             for (var attempt = 0; attempt < 3; attempt++)
@@ -265,7 +291,7 @@ internal sealed class RepoWorktrees
                     if ((await SnapshotAsync(work.ProjectTop, "project/" + work.Id, token)).Tree != ours.Tree) continue;
                     step("applying");
                     var files = await ApplyAsync(work.ProjectTop, ours.Commit, theirs.Commit, default);
-                    (work.Base, work.Integrated) = (theirs.Commit, DateTime.UtcNow);
+                    (work.Base, work.Integrated, work.ReusedSinceIntegration) = (theirs.Commit, DateTime.UtcNow, false);
                     Save();
                     var commits = (await GitAsync(work.Top, default, "rev-list", "--count", work.Branch, "--not", "--exclude=" + work.Branch, "--branches")).Output.Trim();
                     return new(true, $"The combined changes passed \"{verify}\" and are now in {work.ProjectTop}. They are not committed there, and nothing was pushed. Changed files: {List(files)}." +
@@ -405,7 +431,7 @@ internal sealed class RepoWorktrees
 
     private static Task<string> MustAsync(string folder, CancellationToken token, params string[] arguments) => MustWithAsync(folder, token, null, null, arguments);
 
-    private static async Task<string> MustWithAsync(string folder, CancellationToken token, string? index, string? input, params string[] arguments)
+    internal static async Task<string> MustWithAsync(string folder, CancellationToken token, string? index, string? input, params string[] arguments)
     {
         var (code, output, error) = await GitAsync(folder, token, index, input, arguments);
         return code == 0 ? output : throw new AgentError($"Git failed in {folder}. {Short(error)}");

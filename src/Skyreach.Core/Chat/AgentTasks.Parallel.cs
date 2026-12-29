@@ -69,6 +69,7 @@ public sealed partial class AgentTasks
                     Log.Warning($"Task {task.Id} gets no worktree and waits for the project's folder instead. {error.Message}");
                 }
             task.Place = place ??= new(repo!.Common, repo.Top, task.Folder);
+            if (_worktrees.Of(place.Top) is { } reused) _worktrees.Reusing(reused);
             // Inside the gate, so that the next task sees it.
             ticket = _queue.Enter(task, ClaimsOf(task, place));
         }

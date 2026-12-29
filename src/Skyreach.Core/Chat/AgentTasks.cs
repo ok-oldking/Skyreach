@@ -417,6 +417,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                     : await relay.RejoinAsync(task.Chat, task.ClientId, task.RanHere, token);
             });
         }
+        if (CleanBuildOutputs != null) _cleanup = Task.Run(() => CleanupLoopAsync(_shutdown.Token));
     }
 
     private async Task<RelayResult> DeliverAsync(AgentTask task, string message, CancellationToken token)
@@ -1834,6 +1835,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             relays = _tasks.Where(t => t.Ended == null).Select(t => t.Relay).OfType<IAgentRelay>().ToList();
         }
         _shutdown.Cancel();
+        await _cleanup;
         await Task.WhenAll(relays.Select(r => r.DisposeAsync().AsTask()));
         foreach (var pool in _codex.Values)
         {
