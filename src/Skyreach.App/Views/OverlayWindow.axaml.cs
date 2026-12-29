@@ -972,7 +972,7 @@ public partial class OverlayWindow : Window
             foreach (var phone in new[] { false, true })
             {
                 var choice = new MenuItem { Header = T("Start virtual mic") + " · " + (phone ? "iPhone" : "Razer Seiren V3 Mini"),
-                    IsEnabled = _host.CanStartVirtualMic && !_vm.RecordingNow && !_vm.FreeMicOn };
+                    IsEnabled = !panel.Installing };
                 choice.Click += (_, _) =>
                 {
                     if (panel.Active) return;

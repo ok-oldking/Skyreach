@@ -1152,12 +1152,12 @@
               </Button>
               <StackPanel Orientation="Horizontal" Spacing="4" IsVisible="{Binding PcAudio}">
                 <Button x:Name="FreeMicButton" AutomationProperties.HelpText="{Binding AudioStatus}" Classes="icon mode" Classes.active="{Binding FreeMicOn}" Classes.waiting="{Binding FreeMicWaiting}"
-                        Classes.hearing="{Binding FreeMicHearing}" Command="{Binding ToggleFreeMicCommand}"
+                        IsEnabled="{Binding !MicPanel.Pending}" Classes.hearing="{Binding FreeMicHearing}" Command="{Binding ToggleFreeMicCommand}"
                         ToolTip.Tip="{Binding FreeMicTip}" AutomationProperties.Name="{l:Tr 'Free mic'}">
                   <PathIcon Data="{StaticResource IconFreeMic}" />
                 </Button>
                 <Button x:Name="Mic" AutomationProperties.HelpText="{Binding AudioStatus}" IsVisible="{Binding !FreeMicOn}" Classes="icon" Classes.listening="{Binding IsListening}"
-                        Command="{Binding ToggleDictationCommand}" ToolTip.Tip="{l:Tr 'Dictate (click again to stop)'}">
+                        IsEnabled="{Binding CanUseMic}" Command="{Binding ToggleDictationCommand}" ToolTip.Tip="{Binding DictateTip}">
                   <PathIcon Data="{StaticResource IconMic}" Width="16" Height="16" />
                 </Button>
               </StackPanel>

@@ -71,7 +71,8 @@ public sealed class AppHost : IAsyncDisposable
     internal ISpeechSynthesizer? PhoneReader => HasLocalReader && Settings.ReadingMethod == SelectedReader ? _reader : null;
 
     internal ViewModels.VirtualMicPanel MicPanel { get; }
-    internal string RecordingInput => MicPanel.Active ? "CABLE Output (VB-Audio Virtual Cable)" : Settings.SttInputDevice;
+    internal bool IsClosing => _closing;
+    internal string RecordingInput => MicPanel.Started ? "CABLE Output (VB-Audio Virtual Cable)" : Settings.SttInputDevice;
     internal VirtualMicrophone? VirtualMic => (Platform.Microphone as WindowsMicrophone)?.VirtualMic;
     internal bool CanStartVirtualMic => !_closing && PcAudio && !FreeMic.IsRunning && !Dictation.IsRecording;
 

@@ -56,6 +56,8 @@ internal interface IPhoneSpeech : IDisposable
     bool SupportsRelease { set { } }
     bool SupportsVirtualMic { set { } }
     bool VirtualMicRequested => false;
+    bool VirtualPending => false;
+    string? VirtualError => null;
     string AudioOwner => "phone";
     string AudioEpoch => "";
     string? SwitchAudio(string action) => "unavailable";

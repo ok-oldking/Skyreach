@@ -165,7 +165,7 @@ public partial class CompanionOverlayTests
     });
 
     [SkippableFact]
-    public Task IPhoneVirtualInputRequiresApprovalAndStopsOnDisconnect() => Run(async (host, vm, _) =>
+    public Task IPhoneVirtualInputReleasesTheOwnerAndStopsOnDisconnect() => Run(async (host, vm, _) =>
     {
         Skip.If(Environment.GetEnvironmentVariable("SKYREACH_CHECK_CABLE") != "1");
         var panel = host.MicPanel;
@@ -179,21 +179,24 @@ public partial class CompanionOverlayTests
         phone.SupportsVirtualMic = true;
         phone.Peer = peer;
         Assert.False(host.PcAudio);
-        panel.Toggle();
-        Assert.False(mic.Active || panel.Active);
-        Assert.Null(phone.SwitchAudio("pc"));
-        Assert.Null(phone.SwitchAudio("released"));
         var epoch = phone.AudioEpoch;
         panel.Toggle();
+        Assert.True(vm.SwitchingAudio && panel.Pending);
+        Assert.False(mic.Active || phone.VirtualMicRequested);
+        Assert.Null(phone.SwitchAudio("released"));
         Assert.NotEqual(epoch, phone.AudioEpoch);
         Assert.True(phone.VirtualMicRequested && host.PcAudio && panel.Pending);
+        Assert.False(vm.CanSwitchAudio);
         Assert.False(peer.AcceptsAudio || peer.AcceptsUplink || mic.Active);
         Assert.Equal("busy", phone.SwitchAudio("phone"));
-        Assert.Null(phone.SwitchAudio("mic.stop"));
-        Assert.Equal("conflict", phone.SwitchAudio("mic.accept"));
-        Assert.False(panel.Active);
-        panel.Toggle();
-        Assert.Null(phone.SwitchAudio("mic.accept"));
+        Assert.Null(phone.SwitchAudio("mic.denied"));
+        Assert.False(panel.Active || host.PcAudio);
+        Assert.NotNull(phone.VirtualError);
+        Assert.Equal("conflict", phone.SwitchAudio("mic.open"));
+        Assert.Null(phone.SwitchAudio("mic.start"));
+        Assert.Null(phone.SwitchAudio("released"));
+        Assert.Null(phone.SwitchAudio("mic.open"));
+        Assert.Equal("conflict", phone.SwitchAudio("mic.open"));
         Assert.True(peer.AcceptsUplink);
         Assert.False(peer.AcceptsAudio);
         Assert.Equal("pc", phone.AudioOwner);

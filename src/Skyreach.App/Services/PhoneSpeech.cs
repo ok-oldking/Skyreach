@@ -82,7 +82,11 @@ internal sealed class PhoneSpeech : IPhoneSpeech
     public string AudioOwner => _vm.Owner(this);
     public bool SupportsVirtualMic { get; set; }
     internal IPhonePeer? Connection => _peer;
-    public bool VirtualMicRequested => _host.MicPanel.Invited(this);
+    private int _pendingTurns;
+    internal bool HasPendingCapture => FreeMicOn ? _pendingTurns != 0 : _state != "idle";
+    public string? VirtualError { get; set; }
+    public bool VirtualPending => _host.MicPanel.Preparing(this);
+    public bool VirtualMicRequested => _host.MicPanel.Opening(this);
     public string AudioEpoch => VirtualMicRequested ? _host.MicPanel.Epoch! : _vm.AudioEpoch;
     public string? SwitchAudio(string action) => _vm.ChooseAudio(this, action);
     internal void NotifyAudio() => Changed?.Invoke();
@@ -141,6 +145,7 @@ internal sealed class PhoneSpeech : IPhoneSpeech
             var previous = _free;
             _free = null;
             previous?.Dispose();
+            _pendingTurns = 0;
             _microphone.Forget();
             _output.Paused = false;
             Show("idle");
@@ -167,6 +172,7 @@ internal sealed class PhoneSpeech : IPhoneSpeech
         void Finish(int id, string? error = null)
         {
             turns.Remove(id);
+            _pendingTurns = turns.Count;
             if (id == speaking) speaking = null;
             _output.Paused = speaking != null;
             Show(speaking != null ? "hearing" : turns.Count > 0 ? "transcribing" : "listening", error ?? "");
@@ -184,6 +190,7 @@ internal sealed class PhoneSpeech : IPhoneSpeech
         mic.Possible += id => Post(() =>
         {
             turns[id] = (_voice.Heard?.Describe(DateTime.UtcNow), _vm.BeginApprovalSpeech(_voice.IsPlaying));
+            _pendingTurns = turns.Count;
             speaking = id;
             _output.Paused = true;
             Show("hearing");

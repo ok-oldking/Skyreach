@@ -68,7 +68,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     public OverlayViewModel(AppHost host)
     {
         _host = host;
-        MicPanel.Busy = () => IsDictating || FreeMicOn;
+        MicPanel.View = this;
         MicPanel.RoutingChanged += ShowAudio;
         MicPanel.Ending += () =>
         {
@@ -861,7 +861,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     [RelayCommand]
     private void ToggleDictation()
     {
-        if (!PcAudio || FreeMicOn || MicPanel.Pending) return;
+        if (!PcAudio || FreeMicOn || (MicPanel.Pending && !IsDictating)) return;
         if (Dictation == DictationPhase.Idle)
         {
             // A click has no hold, so the short-press cancel does not apply.

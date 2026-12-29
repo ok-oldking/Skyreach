@@ -37,7 +37,7 @@ public sealed partial class OverlayViewModel
     /// <summary>The user can talk without holding a key.</summary>
     public bool SpeakFreely => FreeMicOn && !FreeMicWaiting;
     /// <summary>What free mic does right now, or how to start it.</summary>
-    public string FreeMicTip => FreeMicOn ? FreeMicStatus : TipWithKey(T("Free mic: just speak, no key to hold"), Settings.HotkeyFreeMic);
+    public string FreeMicTip => MicPanel.Pending ? MicPanel.Status : FreeMicOn ? FreeMicStatus : TipWithKey(T("Free mic: just speak, no key to hold"), Settings.HotkeyFreeMic);
     /// <summary>Someone may be talking to Skyreach right now.</summary>
     [ObservableProperty] private bool _freeMicHearing;
 
