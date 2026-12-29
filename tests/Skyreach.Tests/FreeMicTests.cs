@@ -40,6 +40,7 @@ public class FreeMicTests
     {
         public readonly TaskCompletionSource<Action<float[]>> Samples = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public Action Lost = null!;
+        public volatile bool Absent;
         public volatile bool Disposed;
         public volatile bool Audible;
         private const string DeviceName = "Synthetic";
@@ -58,11 +59,14 @@ public class FreeMicTests
             Played = played;
             return new Follower(this);
         }
-        public IReadOnlyList<string> InputDevices() => [DeviceName];
+        public IReadOnlyList<string> InputDevices() => Absent ? [] : [DeviceName];
+        public IMicrophoneStream Listen(MicrophoneDevice device, Action<float[]> samples, Action<bool> lost) =>
+            Listen(device.Name, samples, lost);
         public IMicrophoneRecording Start(string deviceName) => throw new NotSupportedException();
         public IAudioStream Open(int sampleRate) => throw new NotSupportedException();
         public IMicrophoneStream Listen(string deviceName, Action<float[]> samples, Action<bool> lost)
         {
+            if (Absent && deviceName == DeviceName) throw new MicrophoneDisconnectedException();
             Lost = () => lost(false);
             Samples.SetResult(samples);
             return this;
@@ -70,6 +74,20 @@ public class FreeMicTests
         public bool IsSpeech(float[] frame) => frame.Max() > 0.1f;
         public void Reset() { }
         public void Dispose() => Disposed = true;
+    }
+
+    [Fact]
+    public async Task NamedInputAlreadyMissingAtStartupNeverOpensTheDefault()
+    {
+        var device = new Device { Absent = true };
+        using var test = new Session(device);
+        var missing = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        test.Mic.Disconnected += name => missing.TrySetResult(name);
+        test.Mic.Start(new FreeMicOptions("Synthetic", null, null, false));
+        Assert.Equal("Synthetic", await missing.Task.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.False(device.Samples.Task.IsCompleted);
+        device.Absent = false;
+        await device.Samples.Task.WaitAsync(TimeSpan.FromSeconds(5));
     }
 
     private sealed class Session : IDisposable

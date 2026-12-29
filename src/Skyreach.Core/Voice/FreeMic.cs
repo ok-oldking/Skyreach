@@ -315,10 +315,11 @@ public sealed class FreeMic : IDisposable
                     await OpenAsync(device, now => opened = now);
                     return;
                 }
-                catch (MicrophoneDisconnectedException) when (opened != null)
+                catch (MicrophoneDisconnectedException) when (opened != null || options.Device.Length > 0)
                 {
                     failures = 0;
-                    device = opened;
+                    // The named input may already be absent at startup.
+                    device = opened ?? new MicrophoneDevice("", options.Device);
                     Lose(device);
                 }
                 // A device that has just returned may need a moment.
