@@ -37,7 +37,6 @@ internal sealed class PhoneMicrophone : IMicrophone
     private sealed class Listener(PhoneMicrophone owner, Action<float[]> samples) : IMicrophoneStream
     {
         public MicrophoneDevice Device { get; } = new("phone", "Phone");
-        public bool MayCancelEcho => true;
         public bool CancelsEcho => owner.ProcessingActive;
         public void Feed(float[] block) => samples(block);
         public void Dispose()
@@ -162,16 +161,13 @@ internal sealed class PhoneAudioOutput : IAudioOutput, IDisposable
 
     private volatile bool _paused;
     public bool Paused { get => _paused; set { _paused = value; if (!value) Wake(); } }
-    private long _audibleUntil;
-    public bool IsAudible => Environment.TickCount64 < Interlocked.Read(ref _audibleUntil);
     private volatile Reference? _reference;
 
-    public IOutputMonitor Monitor(Action<float[]> played) => _reference = new Reference(this, played);
+    public IDisposable Monitor(Action<float[]> played) => _reference = new Reference(this, played);
 
     // The actual mixed signal sent to this phone, never the speakers of this PC.
-    private sealed class Reference(PhoneAudioOutput owner, Action<float[]> played) : IOutputMonitor
+    private sealed class Reference(PhoneAudioOutput owner, Action<float[]> played) : IDisposable
     {
-        public bool Ready => owner._reference == this;
         public void Feed(float[] frame)
         {
             var reference = new float[Frame / 3];
@@ -220,7 +216,6 @@ internal sealed class PhoneAudioOutput : IAudioOutput, IDisposable
                         _peer?.SendAudio(packet.AsSpan(0, length), unchecked((uint)nextSample), first: sent == 0);
                     }
                     _reference?.Feed(frame);
-                    Interlocked.Exchange(ref _audibleUntil, Environment.TickCount64 + 100);
                     nextSample += Frame;
                     sent++;
                     var wait = start + TimeSpan.FromMilliseconds(20 * sent) - Lead - clock.Elapsed;

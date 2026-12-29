@@ -121,7 +121,6 @@ public sealed class WindowsMicrophone : IMicrophone
         private readonly object _gate = new();
         private readonly DirectVoice? _direct;
         private readonly VirtualMicrophone? _cable;
-        public bool MayCancelEcho => _direct != null || _cable != null;
         public bool CancelsEcho => _direct?.CancelsEcho ?? (_cable?.CancelsEcho(DeviceId) == true);
 
         /// <param name="lost">The device stopped by itself: true when it was disconnected.</param>
@@ -331,7 +330,6 @@ public sealed class WindowsMicrophone : IMicrophone
 
         public MicrophoneDevice Device => new(_capture.DeviceId, _capture.DeviceName);
         public bool CancelsEcho => _capture.CancelsEcho;
-        public bool MayCancelEcho => _capture.MayCancelEcho;
 
         private void OnSamples(float[] source)
         {

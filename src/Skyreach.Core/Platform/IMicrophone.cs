@@ -65,9 +65,6 @@ public interface IMicrophoneStream : IDisposable
 
     /// <summary>The system says that it removes the sound of the speakers from this stream. Some devices report this and remove nothing.</summary>
     bool CancelsEcho { get; }
-
-    /// <summary>A software filter may acquire or lose its first aligned playback packet after opening.</summary>
-    bool MayCancelEcho => CancelsEcho;
 }
 
 public interface IMicrophoneRecording : IDisposable

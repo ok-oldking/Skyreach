@@ -15,38 +15,10 @@ public sealed class WindowsAudioOutput : IAudioOutput
     private volatile bool _paused;
     public bool Paused { get => _paused; set => _paused = value; }
 
-    /// <summary>Quieter sound does not reach a microphone from the speakers.</summary>
-    private const float Audible = 0.002f;
-    private AudioMeterInformation? _meter;
-    private long _meterChecked;
-
-    // Called often from one thread. The default device can change at any time, so look it up again every second.
-    public bool IsAudible
-    {
-        get
-        {
-            try
-            {
-                if (_meter == null || Environment.TickCount64 - _meterChecked > 1000)
-                {
-                    using var devices = new MMDeviceEnumerator();
-                    _meter = devices.GetDefaultAudioEndpoint(DataFlow.Render, Role.Console).AudioMeterInformation;
-                    _meterChecked = Environment.TickCount64;
-                }
-                return _meter.MasterPeakValue > Audible;
-            }
-            catch (System.Runtime.InteropServices.COMException)
-            {
-                _meter = null; // No speakers.
-                return false;
-            }
-        }
-    }
-
-    public IOutputMonitor? Monitor(Action<float[]> played) => new SpeakerMonitor(played);
+    public IDisposable? Monitor(Action<float[]> played) => new SpeakerMonitor(played);
 
     /// <summary>Follows the default output. It opens again when that changes or stops.</summary>
-    private sealed class SpeakerMonitor : IOutputMonitor
+    private sealed class SpeakerMonitor : IDisposable
     {
         private readonly Action<float[]> _played;
         private readonly Lock _gate = new();
@@ -62,8 +34,6 @@ public sealed class WindowsAudioOutput : IAudioOutput
             _timer = new Timer(_ => Check());
             Check();
         }
-
-        public bool Ready => _ready;
 
         private void Check()
         {

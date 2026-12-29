@@ -58,7 +58,6 @@ public sealed partial class OverlayViewModel
     private FreeMicOptions? _freeOptions;
     // Events are posted, so some arrive after a stop. The number tells them apart.
     private volatile int _freeRun;
-    private bool _freePaused;
     private bool _sendingFreeTurns;
     private DateTime _lastFreeTurn;
     // Nobody has used the computer or spoken for a while.
@@ -98,7 +97,6 @@ public sealed partial class OverlayViewModel
         mic.OwnSpeech = () => _ownSpeech is { } spoken && DateTime.UtcNow - spoken.Time < OwnSpeechMemory ? spoken.Text : "";
         mic.Listening += _ => Post(() => { _freeMicStarting = false; EndFreeMicDisconnection(); ShowFreeMicState(); });
         mic.Disconnected += device => Post(() => OnFreeMicDisconnected(device));
-        mic.Paused += paused => Post(() => { _freePaused = paused; ShowFreeMicState(); });
         mic.Possible += id => Post(() => OnPossibleSpeech(id));
         mic.Confirmed += _ => Post(OnConfirmedSpeech);
         mic.Ended += id => Post(() =>
@@ -292,7 +290,7 @@ public sealed partial class OverlayViewModel
             foreach (var turn in _freeTurns.Where(t => t.Said == null)) EndSnapshots(turn.Snapshots);
             _freeTurns.RemoveAll(t => t.Said == null);
             _freeOptions = options;
-            _freePaused = FreeMicHearing = false;
+            FreeMicHearing = false;
             if (options != null) _host.FreeMic.Start(options);
         }
         ShowFreeMicState();
@@ -330,7 +328,7 @@ public sealed partial class OverlayViewModel
 
     private void ShowFreeMicState()
     {
-        FreeMicWaiting = FreeMicOn && (_freeOptions == null || _freePaused || _freeMicMissing != null);
+        FreeMicWaiting = FreeMicOn && (_freeOptions == null || _freeMicMissing != null);
         FreeMicStatus = FreeMicStatusText();
     }
 
@@ -339,7 +337,6 @@ public sealed partial class OverlayViewModel
         : _freeMicAway ? T("Free mic · waiting for you to come back")
         : IsDictating || _freeOptions == null ? T("Free mic · waiting")
         : _freeMicMissing != null ? T("Free mic · disconnected, waiting for {0}", _freeMicMissing)
-        : _freePaused ? T("Free mic · paused while the speakers play")
         : FreeMicHearing ? T("Free mic · hearing you…")
         : _freeTurns.Count > 0 ? T("Free mic · sending…")
         : T("Free mic · listening");

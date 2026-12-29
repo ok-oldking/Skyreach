@@ -280,11 +280,10 @@ organization still apply: if they do not allow it, Skyreach does not start the w
 always run with your normal rights, also when Skyreach runs as administrator. If Windows cannot start them that way, Skyreach does
 not start them. A command that needs administrator rights therefore fails, and the agent tells you.
 
-Windows removes the sound of your default speakers from the microphone, so videos, games and Skyreach's own voice do
-not count as you speaking. Some microphones report this although it has no effect, so Skyreach also compares what it hears with
-what the speakers play. It does this in memory on this PC and saves nothing. If your microphone does not support echo removal, or
-the comparison shows that it does not work, free mic waits while anything plays. Select
-**I use headphones** in **Settings → Recording** to keep it listening.
+Free mic keeps listening during playback, even when the playback reference is unavailable. In addition to echo cancellation
+and noise suppression, Skyreach compares microphone audio with available speaker audio to filter out matching echoes.
+The comparison runs in memory on this PC and saves nothing. Select **I use headphones** in **Settings → Recording**
+to skip this extra comparison.
 
 Windows 11 24H2 and later have an effect called Voice Clarity, which reduces echo, noise and reverb of microphones that support it.
 If it is off for your microphone, **Settings → Recording** and the setup say so, with a button to its settings in Windows.

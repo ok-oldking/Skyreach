@@ -138,7 +138,6 @@ public sealed class DirectVoiceTests(ITestOutputHelper log)
         }, _ => first.TrySetException(new IOException("Microphone lost"))))
         {
             long startup = await first.Task.WaitAsync(TimeSpan.FromSeconds(3));
-            Assert.True(stream.MayCancelEcho);
             using var output = new WindowsAudioOutput().Open(24000);
             output.Write(Enumerable.Range(0, 19200).Select(i => (float)(0.018 * Math.Sin(2 * Math.PI * 997 * i / 24000))).ToArray());
             await Task.Delay(480);

@@ -142,7 +142,7 @@ public static class Snapshots
         vm.ReplyText = chinese ? "等 Boss 抬起双手再翻滚，然后打两下就退开。" : "Roll when the boss raises both arms, then hit twice and step back.";
         await Settle();
         save("hearing-reply");
-        (vm.FreeMicHearing, vm.FreeMicWaiting, vm.FreeMicStatus) = (false, true, Localizer.T("Free mic · paused while the speakers play"));
+        (vm.FreeMicHearing, vm.FreeMicStatus) = (false, Localizer.T("Free mic · listening"));
         (vm.Prompt, vm.ReplyText, vm.IsReplyPending, vm.ReplyActivity) = (chinese ? "这个 Boss 怎么打？" : "How do I beat this boss?", "", true, Localizer.T("Waiting for the reply…"));
         await Settle();
         save("waiting-reply");

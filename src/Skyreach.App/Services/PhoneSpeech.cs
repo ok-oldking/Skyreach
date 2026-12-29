@@ -195,7 +195,6 @@ internal sealed partial class PhoneSpeech : IPhoneSpeech
             _timer.Start();
             Listen();
         });
-        mic.Paused += paused => Post(() => Show(paused ? "paused" : "listening"));
         mic.Possible += id => Post(() =>
         {
             turns[id] = (_voice.Heard?.Describe(DateTime.UtcNow), _vm.BeginApprovalSpeech(_voice.IsPlaying));

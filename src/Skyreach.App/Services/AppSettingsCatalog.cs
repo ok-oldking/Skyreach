@@ -202,7 +202,7 @@ internal sealed class AppSettingsCatalog
             {
                 Commit = d => { vm.SetFreeMic(d.Values.FreeMic); return true; }
             },
-            Switch("free_mic_headphones", AppTools.Recording, "The user wears headphones, so free mic may listen while sound plays.", nameof(AppSettings.FreeMicHeadphones), s => s.FreeMicHeadphones, (s, v) => s.FreeMicHeadphones = v)
+            Switch("free_mic_headphones", AppTools.Recording, "The user wears headphones, so free mic skips comparing microphone audio with speaker playback.", nameof(AppSettings.FreeMicHeadphones), s => s.FreeMicHeadphones, (s, v) => s.FreeMicHeadphones = v)
                 with { Timing = Timing.AfterSpeech },
             Number("free_mic_min_level", AppTools.Recording, $"Free mic ignores quieter sound, in dB. {LevelGate.Off} hears everything.", nameof(AppSettings.FreeMicMinLevel), LevelGate.Off, LevelGate.Highest, s => s.FreeMicMinLevel, (s, v) => s.FreeMicMinLevel = v),
             Text(SttBackend, AppTools.Recording, "Who turns speech into text.", nameof(AppSettings.SttBackend), s => s.SttBackend, (s, v) => s.SttBackend = v,

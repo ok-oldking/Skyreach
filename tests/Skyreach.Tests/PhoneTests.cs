@@ -663,7 +663,6 @@ public class PhoneTests : IDisposable
     {
         var phone = new PhoneMicrophone();
         using var listener = phone.Listen("", _ => { }, _ => { });
-        Assert.True(listener.MayCancelEcho);
         Assert.False(listener.CancelsEcho);
         phone.ProcessingActive = true;
         Assert.True(listener.CancelsEcho);

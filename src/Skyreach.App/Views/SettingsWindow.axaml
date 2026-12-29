@@ -345,7 +345,7 @@
                   <StackPanel>
                     <TextBlock Classes="cardTitle" Text="{l:Tr 'I use headphones'}" />
                     <TextBlock Classes="caption" TextWrapping="Wrap"
-                               Text="{l:Tr 'If Windows cannot remove the sound of your speakers from the microphone, free mic waits while anything plays. Turn this on to keep it listening.'}" />
+                               Text="{l:Tr 'With headphones on, free mic skips the extra check for speaker audio in your microphone.'}" />
                   </StackPanel>
                   <ToggleSwitch AutomationProperties.Name="{l:Tr 'I use headphones'}" Grid.Column="1" IsChecked="{Binding FreeMicHeadphones}" OnContent="" OffContent="" VerticalAlignment="Center" />
                 </Grid>
