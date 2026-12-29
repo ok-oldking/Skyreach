@@ -3,7 +3,10 @@ using static Skyreach.Core.Localization.Localizer;
 
 namespace Skyreach.App.ViewModels;
 
-internal sealed record MicInput(string Label, string? Device, PhoneSpeech? Phone, bool Enabled, bool Selected);
+/// <summary>One audio route. Full means that the phone records and plays. Every other choice plays on the PC.
+/// Confirm means that choosing it cancels a recording, which the user has to agree to.</summary>
+internal sealed record MicInput(string Label, string? Device, PhoneSpeech? Phone, bool Enabled, bool Selected,
+    bool Full = false, bool Confirm = false);
 
 public sealed partial class VirtualMicPanel
 {
@@ -32,48 +35,89 @@ public sealed partial class VirtualMicPanel
         finally { _checking = false; }
     }
 
-    public string InputLabel => View?.AudioOwner is { } owner ? T("Phone · {0}", owner.DeviceName) :
+    public string InputLabel => View?.SwitchingAudio == true ? T("Switching…") :
+        View?.AudioOwner is { } owner ? T("Phone audio · {0}", owner.DeviceName) :
         Waiting ? T("iPhone waiting") : Ready ? Source : PcName;
-    public string Tip => T("Microphone") + " · " + InputLabel + "\n" +
-        (View?.PlaybackLabel ?? T("PC playback")) + "\n" + T("Selecting a microphone switches playback to the PC.") +
-        (Requested ? "\n" + Status : "");
+    /// <summary>The full name of the input, which the picker can cut off, and where the sound plays.</summary>
+    public string Tip => (View?.SwitchingAudio == true ? InputLabel :
+        T("Microphone") + " · " + (View?.AudioOwner?.DeviceName ?? InputLabel) + "\n" +
+        T("Playback") + " · " + (View?.AudioOwner?.DeviceName ?? T("Computer"))) + (Requested ? "\n" + Status : "");
 
     internal bool Busy => View.HasPendingCapture || View.AudioOwner?.HasPendingCapture == true;
     internal IReadOnlyList<MicInput> Inputs()
     {
         var choices = new List<MicInput>();
-        var canPick = !View.SwitchingAudio && View.AudioOwner is not { SupportsRelease: false } && !Busy;
-        if (_phones.Count == 0) choices.Add(new(T("iPhone not connected"), null, null, false, false));
+        var owner = View.AudioOwner;
+        var canPick = !View.SwitchingAudio && owner is not { SupportsRelease: false } && !Busy;
+        var saved = _host.Settings.AudioChoices.Device;
+        if (Requested && _source == null && _phones.All(p => p.Device != saved))
+            choices.Add(new(T("iPhone waiting"), null, null, false, owner == null));
+        else if (_phones.Count == 0) choices.Add(new(T("iPhone not connected"), null, null, false, false));
         foreach (var phone in _phones)
         {
             var label = IPhoneLabel(phone);
             if (!Available(phone)) label += " · " + T("Update Skyreach Client on the phone.");
             choices.Add(new(label, null, phone, canPick && Available(phone) && !Installing &&
-                (!Active || phone == _source), phone == _source || Requested && phone.Selected));
+                (!Active || phone == _source),
+                (owner == null || View.SwitchingAudio) && (phone == _source || Requested && phone.Selected)));
         }
 
         var names = _host.Dictation.InputDevices();
         var current = _host.Settings.SttInputDevice;
         bool Selected(string name) => View.PcAudio && !Requested && current == name;
-        choices.Add(new(T("System default"), "", null, canPick, Selected("")));
-        foreach (var name in names) choices.Add(new(name, name, null, canPick, Selected(name)));
+        var confirm = CancelsPhoneRecording;
+        // Leaving a virtual microphone also has to work while the phone still releases its audio.
+        var canUsePc = canPick || confirm || View.SwitchingAudio && (Active || Requested) && !Busy;
+        choices.Add(new(T("System default"), "", null, canUsePc, Selected(""), Confirm: confirm));
+        foreach (var name in names) choices.Add(new(name, name, null, canUsePc, Selected(name), Confirm: confirm));
         if (current.Length > 0 && !names.Contains(current))
-            choices.Add(new(T("{0} (not connected)", current), current, null, false, Selected(current)));
+            choices.Add(new(T("{0} (not connected)", current), current, null,
+                canUsePc && !Selected(current), Selected(current), Confirm: confirm));
+        return choices;
+    }
+
+    private bool CancelsPhoneRecording =>
+        !View.SwitchingAudio && View.AudioOwner is { SupportsRelease: true, Recording: true };
+
+    /// <summary>The connected phones that can record and play in place of the PC.</summary>
+    internal IReadOnlyList<MicInput> PhoneInputs()
+    {
+        var owner = View.AudioOwner;
+        var canSwitch = !View.SwitchingAudio && owner is not { SupportsRelease: false } && (!Busy || View.RecordingNow);
+        var choices = new List<MicInput>();
+        foreach (var phone in View.ConnectedPhones)
+        {
+            var current = phone == owner && !View.SwitchingAudio;
+            var label = phone.DeviceName;
+            if (!phone.SupportsRelease) label += " · " + T("Update Skyreach Client on the phone.");
+            choices.Add(new(label, null, phone, current || canSwitch && phone.SupportsRelease, current,
+                Full: true, Confirm: !current && View.RecordingNow));
+        }
+        if (choices.Count == 0) choices.Add(new(T("Phone (disconnected)"), null, null, false, false, Full: true));
         return choices;
     }
 
     // Only the click commits a preference. Losing a device or receiving a hello is never a PC choice.
     internal void Select(MicInput input)
     {
-        if (!input.Enabled || View.SwitchingAudio || Busy || View.AudioOwner is { SupportsRelease: false }) return;
+        if (!input.Enabled) return;
+        if (input.Full)
+        {
+            if (input.Confirm || !View.RecordingNow || input.Phone == View.AudioOwner) View.SelectAudio(input.Phone);
+            return;
+        }
+        var leaving = View.SwitchingAudio;
+        if (leaving && (input.Phone != null || !Active && !Requested) ||
+            Busy && !(input.Confirm && input.Phone == null && CancelsPhoneRecording) ||
+            View.AudioOwner is { SupportsRelease: false }) return;
         if (input.Phone is { } phone)
         {
             if (!Active && Available(phone) && !Installing) Start(phone, manual: true);
             return;
         }
-        if (input.Device is not { } name || name.Length > 0 && !_host.Dictation.InputDevices().Contains(name)) return;
+        if (input.Device is not { } name || name.Length > 0 && name != _host.Settings.SttInputDevice && !_host.Dictation.InputDevices().Contains(name)) return;
         var resume = View.FreeMicSelected;
-        _missingDevice = null;
+        if (name != _host.Settings.SttInputDevice) _missingDevice = null;
         _host.Store.Update(s =>
         {
             s.SttInputDevice = name;
@@ -82,7 +126,8 @@ public sealed partial class VirtualMicPanel
             saved.Virtual = saved.FreeOnVirtual = false;
         });
         ClearVirtual();
-        View.SelectAudio(null);
+        if (leaving) View.ReleaseToPc();
+        else View.SelectAudio(null);
         if (View.PcAudio && resume) View.ResumeFreeMic();
         RoutingChanged?.Invoke();
     }

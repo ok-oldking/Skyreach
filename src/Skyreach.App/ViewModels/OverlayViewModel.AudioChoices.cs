@@ -6,7 +6,14 @@ public sealed partial class OverlayViewModel
 {
     private void SaveRoute(PhoneSpeech phone, string owner)
     {
-        if (!phone.SyncChoices) return;
+        if (!phone.SyncChoices)
+        {
+            // An older client has no saved choice of its own. Choosing its audio ends an earlier choice of the PC,
+            // which would otherwise keep it from taking the audio when it connects again.
+            if (owner == "phone" && (Settings.AudioChoices.Owner == "pc" || Settings.AudioChoices.Device == phone.Device))
+                _host.Store.Update(s => s.AudioChoices.Owner = null);
+            return;
+        }
         _host.Store.Update(s =>
         {
             s.AudioChoices.Device = phone.Device;
