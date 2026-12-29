@@ -670,7 +670,7 @@
       <Setter Property="BorderBrush" Value="#994CC9F0" />
       <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
     </Style>
-    <Style Selector="Button.mode.active.waiting /template/ ContentPresenter, Button#VirtualMicButton.waiting /template/ ContentPresenter">
+    <Style Selector="Button.mode.active.waiting:not(:disabled) /template/ ContentPresenter, Button#VirtualMicButton.waiting:not(:disabled) /template/ ContentPresenter">
       <Setter Property="Background" Value="#26F0A04B" />
       <Setter Property="BorderBrush" Value="#80F0A04B" />
       <Setter Property="Foreground" Value="{StaticResource WarningBrush}" />
@@ -678,6 +678,14 @@
     <Style Selector="Button#FreeMicButton.active.hearing /template/ ContentPresenter">
       <Setter Property="Background" Value="{StaticResource AccentBrush}" />
       <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
+    </Style>
+    <Style Selector="Border#Composer Button, Border#Composer ToggleButton">
+      <Setter Property="ToolTip.ShowOnDisabled" Value="True" />
+    </Style>
+    <Style Selector="Border#Composer Button:disabled /template/ ContentPresenter, Border#Composer ToggleButton:disabled /template/ ContentPresenter">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderBrush" Value="Transparent" />
+      <Setter Property="Foreground" Value="#94A3B8" />
     </Style>
     <Style Selector="Border#Composer ToggleButton.icon PathIcon">
       <Setter Property="Width" Value="17" />
@@ -1161,7 +1169,7 @@
                   <PathIcon Data="{StaticResource IconMic}" Width="16" Height="16" />
                 </Button>
               </StackPanel>
-              <Button x:Name="SendButton" Classes="primary" Width="30" Height="30" CornerRadius="15" Command="{Binding SendCommand}" ToolTip.Tip="{l:Tr 'Send'}" IsDefault="False">
+              <Button x:Name="SendButton" Classes="primary" Width="30" Height="30" CornerRadius="15" Command="{Binding SendCommand}" ToolTip.Tip="{Binding SendTip}" AutomationProperties.Name="{Binding SendTip}" IsDefault="False">
                 <PathIcon Data="{StaticResource IconSend}" Width="15" Height="15" />
               </Button>
             </StackPanel>

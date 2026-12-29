@@ -112,7 +112,17 @@ public partial class CompanionOverlayTests
             Assert.Equal(new PhoneIndicator(android, owner == "offline", pc, owner == "releasing"), glyph.Indicator);
             using var image = new RenderTargetBitmap(new PixelSize(20, 20));
             using (var context = image.CreateDrawingContext()) glyph.Render(context);
-            Assert.Equal(Color.Parse(color), PetSpriteTests.Pixel(image, 4, 10));
+            Assert.Equal(Color.Parse(color), PetSpriteTests.Pixel(image, 4, pc ? 4 : 10));
+            // Pixel() constructs RGB and discards alpha. Inspect the bitmap's actual mask.
+            var pixels = PetSpriteTests.Pixels(image);
+            bool Filled(int x, int y) => pixels[(20 * y + x) * 4 + 3] > 128;
+            foreach (var x in new[] { 7, 13 })
+                foreach (var y in new[] { 5, 14 })
+                    Assert.Equal(pc, Filled(x, y));
+            Assert.Equal(owner == "releasing", Filled(10, 10));
+            Assert.Equal(s.Vm.PhoneAudioTip, Avalonia.Automation.AutomationProperties.GetName(button));
+            Assert.True(ToolTip.GetShowOnDisabled(button));
+            Assert.Equal(s.Vm.PhoneAudioTip, ToolTip.GetTip(button));
             // Check actual layout across the nested capture group, even when it disappears.
             var controls = s.Window.FindControl<Border>("Composer")!.GetVisualDescendants()
                 .OfType<Button>().Where(b => b.IsEffectivelyVisible && b.TemplatedParent == null).ToArray();
@@ -128,32 +138,43 @@ public partial class CompanionOverlayTests
         }
 
         await Check("offline", "#94A3B8", android: false);
+        Assert.Contains("disconnected", s.Vm.PhoneAudioTip);
+        Assert.Contains("Enter a message", ToolTip.GetTip(send)?.ToString());
+        var presenter = virtualMic.GetVisualDescendants().OfType<Avalonia.Controls.Presenters.ContentPresenter>().First();
+        virtualMic.Classes.Add("waiting");
+        await Drawn();
+        Assert.Equal(Color.Parse("#F0A04B"), Assert.IsAssignableFrom<ISolidColorBrush>(presenter.Foreground).Color);
+        virtualMic.IsEnabled = false;
+        await Drawn();
+        Assert.Equal(Color.Parse("#94A3B8"), Assert.IsAssignableFrom<ISolidColorBrush>(presenter.Foreground).Color);
+        virtualMic.IsEnabled = true;
+        virtualMic.Classes.Remove("waiting");
         speech.Identify("android", "Pixel", false);
         speech.Peer = peer;
-        await Check("phone", "#34D399");
+        await Check("phone", "#60A5FA");
         await ClickPhone();
-        await Check("releasing", "#60A5FA");
+        await Check("releasing", "#94A3B8");
         Assert.Null(speech.SwitchAudio("released"));
-        await Check("pc", "#FACC33");
+        await Check("pc", "#60A5FA");
         await ClickPhone();
-        await Check("phone", "#34D399");
+        await Check("phone", "#60A5FA");
 
         Assert.Null(speech.SwitchAudio("pc"));
         Assert.Null(speech.SwitchAudio("released"));
-        await Check("pc", "#FACC33");
+        await Check("pc", "#60A5FA");
         speech.Peer = null;
         await Check("offline", "#94A3B8");
         speech.Identify("android", "Pixel", true);
         speech.Peer = peer;
-        await Check("pc", "#FACC33");
+        await Check("pc", "#60A5FA");
         Assert.Null(speech.SwitchAudio("phone"));
-        await Check("phone", "#34D399");
+        await Check("phone", "#60A5FA");
         await ClickPhone();
         speech.Peer = null;
         await Check("offline", "#94A3B8");
         speech.Identify("ios", "iPhone", false);
         speech.Peer = peer;
-        await Check("phone", "#34D399", android: false);
+        await Check("phone", "#60A5FA", android: false);
 
         // A click during a recording must ask before cancelling it.
         s.Host.Settings.SttBackend = "codex";
@@ -187,6 +208,12 @@ public partial class CompanionOverlayTests
         Assert.NotEqual(epoch, phone.AudioEpoch);
         Assert.True(phone.VirtualMicRequested && host.PcAudio && panel.Pending);
         Assert.False(vm.CanSwitchAudio);
+        var blocked = new PhoneGlyph { Indicator = vm.PhoneIndicator, IsEnabled = vm.CanSwitchAudio };
+        using (var picture = new RenderTargetBitmap(new PixelSize(20, 20)))
+        {
+            using (var draw = picture.CreateDrawingContext()) blocked.Render(draw);
+            Assert.Equal(Color.Parse("#94A3B8"), PetSpriteTests.Pixel(picture, 4, 4));
+        }
         Assert.False(peer.AcceptsAudio || peer.AcceptsUplink || mic.Active);
         Assert.Equal("busy", phone.SwitchAudio("phone"));
         Assert.Null(phone.SwitchAudio("mic.denied"));

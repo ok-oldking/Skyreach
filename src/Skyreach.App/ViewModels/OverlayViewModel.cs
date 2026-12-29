@@ -68,6 +68,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     public OverlayViewModel(AppHost host)
     {
         _host = host;
+        SendCommand.CanExecuteChanged += (_, _) => OnPropertyChanged(nameof(SendTip));
         MicPanel.View = this;
         MicPanel.RoutingChanged += ShowAudio;
         MicPanel.Ending += () =>
@@ -1037,6 +1038,11 @@ public sealed partial class OverlayViewModel : ObservableObject
         await SendAsync(ComposerText, fromDictation: false, audio: PendingAudio);
         RestoreFocusRequested?.Invoke();
     }
+
+    public string SendTip => Session == null ? T("Wait for the chat to be ready")
+        : FollowUp != null ? T("Finish the follow-up first.")
+        : IsDictating ? T("Finish recording before sending.")
+        : CanSend() ? T("Send") : T("Enter a message or attach a file to send.");
 
     private bool CanSend() => Session is not null && FollowUp == null && !IsDictating
         && (HasRecording || HasAttachments || !_attaching.IsCompleted || !string.IsNullOrWhiteSpace(ComposerText));
