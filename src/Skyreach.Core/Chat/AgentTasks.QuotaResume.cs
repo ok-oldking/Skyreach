@@ -66,7 +66,7 @@ public sealed partial class AgentTasks
                 using var lookup = CancellationTokenSource.CreateLinkedTokenSource(task.Stop.Token, _shutdown.Token);
                 lookup.CancelAfter(LimitsLookupTimeout);
                 var read = await reader.ReadAsync(task.App, again: true).WaitAsync(lookup.Token);
-                if (read.Limits.Count > 0) limits = read.Limits;
+                if (read.Limits.Count > 0) limits = read.ForModel(task.Run?.Model ?? task.Run?.Label).Limits;
             }
             catch (Exception error) when (error is OperationCanceledException or TimeoutException)
             {

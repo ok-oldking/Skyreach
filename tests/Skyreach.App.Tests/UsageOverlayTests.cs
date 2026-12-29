@@ -224,6 +224,8 @@ public partial class CompanionOverlayTests
             Assert.False(agent.RingIsCritical);
             Assert.Equal([false, true, false], agent.Rows.Select(r => r.InRing));
             Assert.Contains("Gemini Models", agent.RingTip);
+            vm.ModelLabel = "Model";
+            Assert.Equal(12, agent.RingUsed);
             vm.ModelLabel = "GPT-OSS";
             Assert.Equal(100, agent.RingUsed);
             vm.ModelLabel = "Claude";
@@ -712,8 +714,8 @@ public partial class CompanionOverlayTests
         Assert.StartsWith("Codex account, not a single task\nWeek · >99% used · <1% left\n", codex.RingTip);
         Assert.Equal(double.NaN, claude.RingUsed);
         Assert.Contains("Not installed", claude.RingTip);
-        Assert.Equal((50d, false, false), (antigravity.RingUsed, antigravity.RingIsHigh, antigravity.RingIsCritical));
-        Assert.Contains("\nOthers · Limit · 50% used · 50% left\n", antigravity.RingTip);
+        Assert.Equal((28d, false, false), (antigravity.RingUsed, antigravity.RingIsHigh, antigravity.RingIsCritical));
+        Assert.Contains("\nGemini · Week · 28% used · 72% left · resets in ", antigravity.RingTip);
         // Opened again soon, it uses what it has.
         vm.LookAtUsageCommand.Execute(vm.UsageAgents);
         await UntilUsageShown(() => vm.UsageAgents.All(a => a.Note != "Reading…"));

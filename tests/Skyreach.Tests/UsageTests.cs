@@ -7,6 +7,26 @@ public sealed class UsageTests : IDisposable
 {
     private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("skyreach-usage-");
     public void Dispose() => _root.Delete(recursive: true);
+    [Theory]
+    [InlineData("")]
+    [InlineData("tier:flagship")]
+    [InlineData("gemini-carbon-high")]
+    public void AntigravityAvailabilityIgnoresUnrelatedExhaustion(string model)
+    {
+        var now = DateTime.UtcNow;
+        var read = new AgentLimits("antigravity", [
+            new("Gemini Models", 300, 88, now.AddHours(3)),
+            new("Gemini Models", 10080, 95, now.AddDays(4)),
+            new("Claude and GPT models", 300, 0, now.AddHours(2)),
+            new("Claude and GPT models", 10080, 0, now.AddMinutes(-1))], now);
+        var budget = AgentTasks.Remaining(read, model, now, 15);
+        Assert.Equal(88d, budget.Left);
+        Assert.Equal(88d, budget.FiveHour);
+        Assert.Null(budget.InsufficientFiveHour);
+        Assert.Null(LimitReset.FromLimits(read.ForModel(model).Limits, "", model, now));
+        Assert.Equal(0d, AgentTasks.Remaining(read with { Limits = read.Limits.Take(3).ToArray() }, "gpt-oss", now).Left);
+    }
+
     private sealed class Clock : TimeProvider, ITimer
     {
         public DateTime Now { get; private set; } = new(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);

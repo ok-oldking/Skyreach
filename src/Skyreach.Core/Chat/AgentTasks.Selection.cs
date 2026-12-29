@@ -26,6 +26,12 @@ public sealed partial class AgentTasks
     // the lowest reported value conservatively and disclose that approximation.
     internal static Budget Remaining(AgentLimits read, string model, DateTime now, int demand = 0)
     {
+        var scoped = read.ForModel(model);
+        if (scoped != read)
+        {
+            read = scoped;
+            model = AgentLimits.Family(model) ?? "Gemini";
+        }
         if (read.Problem.Length > 0 || read.Limits.Count == 0 || read.Read > now || now - read.Read >= UsageLimits.Fresh ||
             read.Limits.Any(l => l.Resets <= now)) return default;
 
