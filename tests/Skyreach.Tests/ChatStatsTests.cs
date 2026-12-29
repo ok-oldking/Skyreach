@@ -56,6 +56,12 @@ public sealed class ChatStatsTests : IDisposable
         var stats = log.Stats(["codex:a"], use, ["t1"], At(21));
         Assert.Equal(new TokenUse(1_100, 8_800, 1_100), stats.Tokens);
         Assert.Equal(1_000, stats.Tasks!.Total);
+        Assert.Equal(use.Tokens, stats.Chat);
+        Assert.Equal(stats.Tokens!.Total, stats.Chat!.Total + stats.Tasks.Total);
+        var tasksOnly = log.Stats(["codex:a"], null, [], At(21));
+        Assert.Null(tasksOnly.Chat);
+        Assert.True(tasksOnly.Tokens!.AtLeast);
+        Assert.Equal(tasksOnly.Tasks!.Total, tasksOnly.Tokens.Total);
         // Until 11 for the first one. The second one waited until then and still runs.
         Assert.Equal((21, false), (stats.Active.TotalMinutes, stats.Missing));
         Assert.Equal(11_000 * 60 / 21, stats.PerHour!.Value, 1.0);

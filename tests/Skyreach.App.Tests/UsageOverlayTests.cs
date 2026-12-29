@@ -166,7 +166,7 @@ public partial class CompanionOverlayTests
             vm.OnChatNamed("chat");
             vm.TickStatistics(now);
             for (var until = DateTime.UtcNow.AddSeconds(5); vm.ChatFacts?.Items[0].Value != "1.0M"; await Task.Delay(20)) { Dispatcher.UIThread.RunJobs(); Assert.True(DateTime.UtcNow < until); }
-            Assert.Equal([("Total tokens", "1.0M"), ("Active time", "1 h 0 min"), ("Tokens per hour", "1.0M")], vm.ChatFacts!.Items.Select(i => (i.Label, i.Value)));
+            Assert.Equal([("Total tokens", "1.0M"), ("Chat tokens", "1.0M"), ("Task tokens", "0"), ("Active time", "1 h 0 min"), ("Tokens per hour", "1.0M")], vm.ChatFacts!.Items.Select(i => (i.Label, i.Value)));
             Assert.Equal(["codex chat"], read);
             // Not again every second.
             vm.TickStatistics(now.AddSeconds(1));
@@ -178,12 +178,12 @@ public partial class CompanionOverlayTests
             vm.TickStatistics(now.AddMinutes(7));
             vm.IsReplyPending = false;
             vm.TickStatistics(now.AddMinutes(8));
-            Assert.Equal("1 h 7 min", vm.ChatFacts!.Items[1].Value);
+            Assert.Equal("1 h 7 min", vm.ChatFacts!.Items[3].Value);
 
             // A result in the conversation whose task nobody counted.
             vm.PromptTask = new TaskReport("old", "completed", "Fix it", "Codex", "", "", "", "", false);
             vm.TickStatistics(now.AddMinutes(8));
-            Assert.Equal(["≥1.0M", "≥1 h 7 min", "≈896k"], vm.ChatFacts!.Items.Select(i => i.Value));
+            Assert.Equal(["≥1.0M", "1.0M", "–", "≥1 h 7 min", "≈896k"], vm.ChatFacts!.Items.Select(i => i.Value));
 
             foreach (var width in new[] { 700, 520 })
             {
@@ -238,8 +238,8 @@ public partial class CompanionOverlayTests
     public void AVeryShortConversationHasNoRate()
     {
         var facts = OverlayViewModel.Facts(new(new(900, 100, 0), null, TimeSpan.FromSeconds(20), false));
-        Assert.Equal(["1k", "under 1 min", "–"], facts.Items.Select(i => i.Value));
-        Assert.Equal(["–", "2 h 5 min", "–"], OverlayViewModel.Facts(new(null, null, new TimeSpan(2, 5, 0), false)).Items.Select(i => i.Value));
+        Assert.Equal(["1k", "1k", "0", "under 1 min", "–"], facts.Items.Select(i => i.Value));
+        Assert.Equal(["–", "–", "0", "2 h 5 min", "–"], OverlayViewModel.Facts(new(null, null, new TimeSpan(2, 5, 0), false)).Items.Select(i => i.Value));
     }
 
     // Between the words and the arrow, which ends the button.
@@ -352,8 +352,8 @@ public partial class CompanionOverlayTests
     public Task TheCostIsBesideTheTokens() => Run((_, vm, _) =>
     {
         var facts = OverlayViewModel.Facts(new(new(900_000, 100_000, 0) { Cost = 3.5m }, new(1_000, 0, 0) { Cost = 0.25m }, TimeSpan.FromHours(1), false));
-        Assert.Equal([("1.0M", "$3.50"), ("1k", "$0.25"), ("1 h 0 min", ""), ("1.0M", "$3.50")], facts.Items.Select(i => (i.Value, i.Cost)));
-        Assert.Contains("Total tokens: 1.0M $3.50\n", facts.Text);
+        Assert.Equal([("1,001,000", "$3.75"), ("1,000,000", "$3.50"), ("1,000", "$0.25"), ("1 h 0 min", ""), ("1.0M", "$3.75")], facts.Items.Select(i => (i.Value, i.Cost)));
+        Assert.Contains("Total tokens: 1,001,000 $3.75\nChat tokens: 1,000,000 $3.50\nTask tokens: 1,000 $0.25\n", facts.Text);
         Assert.Contains("Estimated at API prices, not what your subscription charges.\n", facts.Note);
         // The price of an hour has the same time as the tokens of an hour, and there is none without a price or a rate.
         Assert.Equal(("500k", "$1.75"), Hour(new(900_000, 100_000, 0) { Cost = 3.5m }, 120));
