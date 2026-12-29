@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg3" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#091D5C"/>
+      <stop offset="48%" stop-color="#1554CE"/>
+      <stop offset="100%" stop-color="#38CBF6"/>
+    </linearGradient>
+    <linearGradient id="arc3" x1="15%" y1="82%" x2="53%" y2="57%">
+      <stop offset="0%" stop-color="#4CC9F0" stop-opacity="0.06"/>
+      <stop offset="50%" stop-color="#7EE8FF" stop-opacity="0.62"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.96"/>
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#bg3)"/>
+  <path d="M 142 826
+C 262 822, 378 758, 462 652
+C 469 643, 466 631, 456 624
+L 438 612
+C 427 605, 414 608, 405 618
+C 332 706, 240 780, 142 826
+Z" fill="url(#arc3)"/>
+  <g transform="translate(612, 396) rotate(32)">
+    <path d="M 0 -298
+C 15 -298, 34 -226, 37 -144
+L 39 -86
+L 276 92
+C 289 102, 293 115, 287 129
+L 281 141
+C 275 152, 262 154, 248 146
+L 37 32
+L 24 148
+L 118 218
+C 128 225, 130 236, 124 246
+L 119 254
+C 113 262, 102 264, 91 257
+L 15 214
+C 10 236, 5 248, 0 248
+C -5 248, -10 236, -15 214
+L -91 257
+C -102 264, -113 262, -119 254
+L -124 246
+C -130 236, -128 225, -118 218
+L -24 148
+L -37 32
+L -248 146
+C -262 154, -275 152, -281 141
+L -287 129
+C -293 115, -289 102, -276 92
+L -39 -86
+L -37 -144
+C -34 -226, -15 -298, 0 -298
+Z" fill="#FFFFFF"/>
+  </g>
+</svg>

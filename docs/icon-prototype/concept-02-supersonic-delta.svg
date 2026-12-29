@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg2" x1="50%" y1="0%" x2="50%" y2="100%">
+      <stop offset="0%" stop-color="#172E6E"/>
+      <stop offset="55%" stop-color="#0B163B"/>
+      <stop offset="100%" stop-color="#050A1C"/>
+    </linearGradient>
+    <radialGradient id="aura2" cx="50%" cy="54%" r="48%">
+      <stop offset="0%" stop-color="#4CC9F0" stop-opacity="0.25"/>
+      <stop offset="100%" stop-color="#4CC9F0" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rightWing2" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#76DDF8"/>
+      <stop offset="55%" stop-color="#4CC9F0"/>
+      <stop offset="100%" stop-color="#2296C7"/>
+    </linearGradient>
+    <linearGradient id="flame2" x1="50%" y1="0%" x2="50%" y2="100%">
+      <stop offset="0%" stop-color="#CAFAFF"/>
+      <stop offset="45%" stop-color="#4CC9F0"/>
+      <stop offset="100%" stop-color="#4CC9F0" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#bg2)"/>
+  <rect width="1024" height="1024" fill="url(#aura2)"/>
+  <path d="M 512 770 L 544 814 L 512 886 L 480 814 Z" fill="url(#flame2)"/>
+  <path d="M 512 156
+C 495 179, 471 252, 465 336
+L 426 418
+L 204 640
+C 192 652, 188 666, 192 683
+C 196 697, 208 703, 226 698
+L 424 646
+L 368 755
+C 361 769, 368 782, 384 780
+L 471 748
+L 512 764
+L 513 156
+Z" fill="#FFFFFF"/>
+  <path d="M 512 156
+C 529 179, 553 252, 559 336
+L 598 418
+L 820 640
+C 832 652, 836 666, 832 683
+C 828 697, 816 703, 798 698
+L 600 646
+L 656 755
+C 663 769, 656 782, 640 780
+L 553 748
+L 512 764
+Z" fill="url(#rightWing2)"/>
+</svg>
