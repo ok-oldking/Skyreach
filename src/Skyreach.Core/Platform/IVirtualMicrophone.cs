@@ -26,6 +26,6 @@ public interface IVirtualMicrophone
     void Measure();
 
     CableState ProbeCable();
-    /// <summary>Opens verified setup on request, downloading only if the bundle is absent.</summary>
+    /// <summary>Opens only the verified bundled installer, on explicit request.</summary>
     Task<CableState> InstallCableAsync(CancellationToken cancel);
 }

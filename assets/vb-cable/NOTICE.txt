@@ -11,6 +11,10 @@ VBCABLE_Driver_Pack46.zip contains the vendor's end-user terms in readme.txt.
 Read them before installing. Installing the driver means accepting those terms.
 Installing Skyreach alone does not install the driver.
 
+Skyreach uses only the bundled ZIP and never downloads the driver. If the ZIP
+is missing or damaged, repair or reinstall Skyreach from a complete local
+package. An installed driver works independently of the ZIP.
+
 Professional use requires paid licenses. For professional deployments where
 users cannot identify or support VB-CABLE themselves, the distributor must
 purchase licenses for the deployments. See the distribution terms above.
@@ -19,3 +23,5 @@ VB-CABLE 标准版由 VB-Audio 提供，是捐赠软件，欢迎捐赠或购买�
 来源及捐赠入口 https://www.vb-cable.com/
 安装 Skyreach 不会安装驱动。安装驱动表示接受原始 ZIP 内 readme.txt 的许可条款，
 请先阅读。专业用途需要付费许可，具体要求请参阅上方授权页面。
+Skyreach 仅使用内置安装包，不会下载驱动。压缩包缺失或损坏时，请使用本地完整
+安装包修复或重新安装 Skyreach。已安装的驱动可继续使用。

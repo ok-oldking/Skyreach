@@ -18,7 +18,6 @@
     <None Include="../../assets/vb-cable/NOTICE.txt" Link="vb-cable/NOTICE.txt"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Include="../../assets/vb-cable/VBCABLE_Driver_Pack46.zip" Link="vb-cable/VBCABLE_Driver_Pack46.zip"
-          Condition="'$(BundleVbCable)' != 'false'"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
