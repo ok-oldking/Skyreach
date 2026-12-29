@@ -88,6 +88,30 @@ public partial class CompanionOverlayTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
+    public Task OpeningFreeMicHoldsReadingImmediatelyAndTransfersToSpeech(bool talk) => RunAloud(async (host, vm, speakers) =>
+    {
+        host.Voice.Update("1. 2.", final: true);
+        await Until(() => speakers.Heard.Length > 5);
+        var microphone = await StartFreeMicAsync(host, vm);
+        Assert.True(speakers.Paused);
+        if (talk)
+        {
+            microphone.Speak(1);
+            await Until(() => vm.FreeMicHearing);
+            await Task.Delay(2600);
+            Assert.True(speakers.Paused);
+            microphone.Pause();
+        }
+        else await HearsNothing(speakers);
+        await Until(() => !speakers.Paused);
+        await Until(() => !host.Voice.IsPlaying);
+        Assert.True(vm.FreeMicOn);
+        Assert.Equal(Spoken(1, 2), speakers.Heard);
+    });
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
     public Task AReplyPausesWhileTheUserSpeaksAndTheNextOneFollowsIt(bool freeMic) => RunAloud(async (host, vm, speakers) =>
     {
         var hotkeys = (Hotkeys)host.Platform.Hotkeys;

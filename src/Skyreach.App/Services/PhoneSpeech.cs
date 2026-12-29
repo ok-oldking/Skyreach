@@ -151,11 +151,19 @@ internal sealed class PhoneSpeech : IPhoneSpeech
         void Post(Action action) => Dispatcher.UIThread.Post(() => { if (_free == mic) action(); });
         var turns = new Dictionary<int, (string? Heard, OverlayViewModel.ApprovalSpeech Approval)>();
         int? speaking = null;
+        if (_voice.IsPlaying)
+        {
+            _output.Paused = true;
+            DispatcherTimer.RunOnce(() =>
+            {
+                if (_free == mic && speaking == null) _output.Paused = false;
+            }, TimeSpan.FromSeconds(2.5));
+        }
         void Finish(int id, string? error = null)
         {
             turns.Remove(id);
             if (id == speaking) speaking = null;
-            _output.Paused = turns.Count != 0;
+            _output.Paused = speaking != null;
             Show(speaking != null ? "hearing" : turns.Count > 0 ? "transcribing" : "listening", error ?? "");
         }
         mic.OwnSpeech = () => _voice.Heard is { } heard && DateTime.UtcNow - heard.Time < TimeSpan.FromSeconds(15)
@@ -177,7 +185,7 @@ internal sealed class PhoneSpeech : IPhoneSpeech
         });
         mic.Ended += id => Post(() =>
         {
-            if (speaking == id) { speaking = null; Show("transcribing"); }
+            if (speaking == id) { speaking = null; _output.Paused = false; Show("transcribing"); }
         });
         mic.Rejected += (id, _) => Post(() => Finish(id));
         mic.Accepted += said => Post(() =>
@@ -193,7 +201,6 @@ internal sealed class PhoneSpeech : IPhoneSpeech
                 Finish(said.Id);
                 return;
             }
-            StopReading();
             Finish(said.Id, _vm.SendFromPhone(new PhoneOrigin(_device, null, "voice"), said.Text, said.OggOpus, turn.Heard));
         });
         mic.Failed += _ => Post(() => { SetFreeMic(false); Show("idle", "unavailable"); });
@@ -226,8 +233,7 @@ internal sealed class PhoneSpeech : IPhoneSpeech
         if (!CanListen || _feed == null) return "unavailable";
         if (FreeMicOn || _state != "idle") return "busy";
         _approval = _vm.BeginApprovalSpeech(_voice.IsPlaying);
-        // The microphone of the phone would hear it.
-        StopReading();
+        _output.Paused = true;
         _receivedSamples = false;
         (_turn, _commit, _since, _lastSound) = (turn, false, DateTime.UtcNow, default);
         Show("starting");
@@ -297,6 +303,7 @@ internal sealed class PhoneSpeech : IPhoneSpeech
     /// <summary>The phone still sees the turn that has ended.</summary>
     private void End(string error = "")
     {
+        _output.Paused = false;
         _microphone.Forget();
         Show("idle", error);
     }
@@ -430,7 +437,7 @@ internal sealed class PhoneSpeech : IPhoneSpeech
 
     private void OnNextReply()
     {
-        _readsThis = _readAloud && _feed != null && CanRead && (FreeMicOn || _state is "idle" or "transcribing");
+        _readsThis = _readAloud && _feed != null && CanRead;
         if (_peer != null) Log.Info($"Phone audio: reply readAloud={_readAloud} enabled={_readsThis} synthesizer={CanRead}");
         if (!_readsThis) return;
         // The voice may have been changed in the settings.
