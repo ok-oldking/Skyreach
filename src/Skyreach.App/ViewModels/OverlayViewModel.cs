@@ -288,7 +288,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         DictationPhase.Finishing => T("Transcribing…"),
         DictationPhase.Cancelling => T("Cancelling…"),
         _ when SpeakFreely => T("Ask anything · just speak"),
-        _ when FreeMicOn => T("Ask anything"),
+        _ when FreeMicOn || !PcAudio => T("Ask anything"),
         _ => T("Ask anything · hold {0} to talk", Settings.HotkeyTalk),
     };
 
@@ -332,6 +332,9 @@ public sealed partial class OverlayViewModel : ObservableObject
         ConnectionStatus = Retranslate(ConnectionStatus);
         ReplyActivity = Retranslate(ReplyActivity);
         OnPropertyChanged(nameof(AutoScreenshotsTip));
+        OnPropertyChanged(nameof(PhoneAudioTip));
+        OnPropertyChanged(nameof(PetTip));
+        OnPropertyChanged(nameof(AudioStatus));
         ShowReadAloud();
         OnPropertyChanged(nameof(ComposerHint));
         OnPropertyChanged(nameof(ConnectionLabel));

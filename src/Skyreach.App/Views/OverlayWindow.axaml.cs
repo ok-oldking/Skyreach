@@ -155,6 +155,7 @@ public partial class OverlayWindow : Window
         WireDrag(Pet);
         Pet.ContextMenu = _audioMenu;
         _audioMenu.Opening += (_, _) => BuildAudioMenu();
+        PhoneAudioButton.Click += (_, _) => ToggleAudioDevice();
         SetPetHeight(host.Settings.PetHeight);
         MinWidth = MinimumViewWidth;
         Pet.PointerWheelChanged += ZoomPet;
@@ -497,7 +498,8 @@ public partial class OverlayWindow : Window
 
     /// <summary>Keep the full view while pinned, while a menu or the usage popup is open, or while a message is being written.</summary>
     internal bool KeepFullView() =>
-        _vm.KeepExpanded || ModelMenu.IsOpen || _audioMenu.IsOpen || Controls.UsageRing.Current != null || ImageViewerWindow.IsOpen
+        _vm.KeepExpanded || ModelMenu.IsOpen || _audioMenu.IsOpen || _confirmAudioSwitch.IsOpen
+        || Controls.UsageRing.Current != null || ImageViewerWindow.IsOpen
         || _vm.HasRecording || _vm.HasAttachments || _vm.ComposerText.Trim().Length > 0;
 
     private void SetView(bool expanded, bool content)
@@ -950,6 +952,27 @@ public partial class OverlayWindow : Window
     // Menus
 
     private readonly ContextMenu _audioMenu = new();
+    private readonly MenuFlyout _confirmAudioSwitch = new();
+
+    private void ToggleAudioDevice()
+    {
+        if (!_vm.CanSwitchAudio) return;
+        var target = _vm.PcAudio ? _vm.ShownPhone : null;
+        if (!_vm.RecordingNow)
+        {
+            _vm.SelectAudio(target);
+            return;
+        }
+
+        var epoch = _vm.AudioEpoch;
+        var confirm = new MenuItem { Header = T("Cancel recording and switch") };
+        confirm.Click += (_, _) =>
+        {
+            if (epoch == _vm.AudioEpoch) _vm.SelectAudio(target);
+        };
+        _confirmAudioSwitch.ItemsSource = new[] { confirm };
+        _confirmAudioSwitch.ShowAt(PhoneAudioButton);
+    }
 
     private void BuildAudioMenu()
     {
