@@ -28,8 +28,6 @@ public sealed class VirtualMicrophone : IVirtualMicrophone
     internal bool Processes(string id) => _outputId == id;
     internal bool CancelsEcho(string id) => Processes(id) && _echo;
 
-    public void Start() => Start(null);
-
     public Action<uint, uint, byte[]> StartPhone()
     {
         var phone = new PhoneMicBuffer();
@@ -40,9 +38,9 @@ public sealed class VirtualMicrophone : IVirtualMicrophone
     public CableState ProbeCable() => CableSetup.Probe();
     public Task<CableState> InstallCableAsync(CancellationToken cancel) => CableSetup.InstallAsync(cancel);
 
-    internal void Start(PhoneMicBuffer? phone)
+    private void Start(PhoneMicBuffer phone)
     {
-        if (Active) return;
+        if (Active) throw new InvalidOperationException("The virtual microphone is already running.");
         Stop();
         _started = new(TaskCreationOptions.RunContinuationsAsynchronously);
         _stop = new();
@@ -55,7 +53,7 @@ public sealed class VirtualMicrophone : IVirtualMicrophone
             catch (Exception ex) { _error = ex.Message; }
             finally
             {
-                phone?.Dispose();
+                phone.Dispose();
                 _started.TrySetResult(false);
                 _outputId = null;
                 _measure = false;
@@ -101,26 +99,21 @@ public sealed class VirtualMicrophone : IVirtualMicrophone
         public readonly Meter Mic = new(), Speakers = new(), Cable = new();
     }
 
-    private void Run(CancellationToken token, PhoneMicBuffer? phone)
+    private void Run(CancellationToken token, PhoneMicBuffer phone)
     {
         using var owner = new Mutex(false, WriterName, out var created);
         if (!created) throw new IOException("Skyreach is already using VB-CABLE.");
         using var devices = new MMDeviceEnumerator();
-        using var mic = phone == null ? Find(devices, DataFlow.Capture, Razer) : null;
         using var speakers = Speakers(devices);
         using var input = Find(devices, DataFlow.Render, Cable, "CABLE Input");
         using var output = Find(devices, DataFlow.Capture, Cable, "CABLE Output");
         using var sink = Open(input);
         using var loopback = Open(speakers, loopback: true);
-        using var capture = mic == null ? null : Open(mic);
         using var check = Open(output);
-        var (echo, noise) = capture == null ? (false, false) : WindowsMicrophone.Effects(capture, mic!.ID);
-        using var processor = new LocalVoiceProcessor(echo: !echo, noise: !noise);
+        using var processor = new LocalVoiceProcessor(echo: true, noise: true);
         var writer = new Writer(sink);
         var reference = new Reader(loopback, loopback.MixFormat.Channels);
-        var source = capture == null ? null : new Reader(capture, 1);
         var monitor = new Reader(check, 1);
-        var frames = new MicrophoneFrames();
         long written = 0;
         Comparison? comparison = null;
         var lastMic = Stopwatch.GetTimestamp();
@@ -134,27 +127,24 @@ public sealed class VirtualMicrophone : IVirtualMicrophone
         void OnFrame(long time, ReadOnlySpan<float> samples)
         {
             writer.Write(processor.Process(time, samples));
-            _echo = echo || processor.HasReference;
+            _echo = processor.HasReference;
             written++;
             lastMic = Stopwatch.GetTimestamp();
             comparison?.Mic.Add(samples);
         }
 
         Packet send = OnFrame;
-        Packet onMic = (time, samples) => frames.Add(time, samples, send);
         Packet onSpeakers = OnSpeakers;
         Packet onCable = (_, samples) => comparison?.Cable.Add(samples);
         var routeChecked = lastMic;
         loopback.Start();
-        capture?.Start();
-        phone?.Open();
+        phone.Open();
         var outputId = output.ID;
         var speakerId = speakers.ID;
         while (!token.IsCancellationRequested)
         {
             reference.Drain(onSpeakers);
-            if (phone != null) phone.Drain(PhoneMicBuffer.Now, send);
-            else source!.Drain(onMic);
+            phone.Drain(PhoneMicBuffer.Now, send);
             if (!Ready && written >= 3)
             {
                 _outputId = outputId;
@@ -185,44 +175,12 @@ public sealed class VirtualMicrophone : IVirtualMicrophone
                 using var current = Speakers(devices);
                 if (current.ID != speakerId || output.State != DeviceState.Active)
                     throw new IOException("Audio device changed. Restart the virtual microphone.");
-                if (Stopwatch.GetElapsedTime(lastMic).TotalSeconds > (phone != null && !Ready ? 20 : 2))
-                    throw new IOException(phone == null ? "No audio packets from the Razer microphone." : "No audio packets from the iPhone.");
+                if (Stopwatch.GetElapsedTime(lastMic).TotalSeconds > (!Ready ? 20 : 2))
+                    throw new IOException("No audio packets from the iPhone.");
                 routeChecked = Stopwatch.GetTimestamp();
             }
             token.WaitHandle.WaitOne(3);
         }
-        // Disposing the shared clients releases all four streams, including a partial comparison.
-    }
-}
-
-/// <summary>Reblock variable-size packets to 10 ms and hold three frames so loopback can arrive first.</summary>
-internal sealed class MicrophoneFrames
-{
-    private readonly float[][] _buffers = [new float[Frame], new float[Frame], new float[Frame], new float[Frame]];
-    private readonly long[] _times = new long[4];
-    private int _slot, _used, _queued;
-    private long _expected;
-    public long Sent { get; private set; }
-
-    public void Add(long time, ReadOnlySpan<float> packet, Packet send)
-    {
-        if (Math.Abs(time - _expected) > 2 * TimeSpan.TicksPerMillisecond)
-            _used = _queued = 0;
-        var offset = 0;
-        while (offset < packet.Length)
-        {
-            if (_used == 0) _times[_slot] = time + offset * TimeSpan.TicksPerSecond / Rate;
-            var count = Math.Min(Frame - _used, packet.Length - offset);
-            packet.Slice(offset, count).CopyTo(_buffers[_slot].AsSpan(_used));
-            offset += count;
-            _used += count;
-            if (_used < Frame) continue;
-            _used = 0;
-            _slot = (_slot + 1) % _buffers.Length;
-            if (_queued < 3) { _queued++; continue; }
-            send(_times[_slot], _buffers[_slot]);
-            Sent++;
-        }
-        _expected = time + packet.Length * TimeSpan.TicksPerSecond / Rate;
+        // Disposing the shared clients releases all streams, including a partial comparison.
     }
 }

@@ -261,6 +261,8 @@ public sealed class AppSettings
         MirrorCdk = (MirrorCdk ?? "").Trim();
         AudioChoices ??= new();
         AudioChoices.Received ??= [];
+        // Never restart the retired local USB-to-cable writer.
+        if (AudioChoices is { Virtual: true, IPhone: false }) AudioChoices.Virtual = false;
         PhoneSignalUrl = (PhoneSignalUrl ?? "").Trim();
         if (Voice.AudioCppCatalog.Voice(AudiocppModel ?? "") == null) AudiocppModel = "";
         (GsvRefAudioPath, GsvPromptText, GsvGpu) = (GsvRefAudioPath ?? "", GsvPromptText ?? "", GsvGpu ?? "");

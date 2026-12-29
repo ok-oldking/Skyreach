@@ -12,14 +12,15 @@ public partial class CompanionOverlayTests
 
     private sealed class TestCable : IVirtualMicrophone
     {
+        public bool FailStart { get; set; }
         public bool Active { get; private set; }
         public bool Ready { get; private set; }
         public bool Measuring => false;
         public CableLevels? Result => null;
         public string? Error => null;
-        public void Start() => throw new InvalidOperationException("Unexpected local microphone");
         public Action<uint, uint, byte[]> StartPhone()
         {
+            if (FailStart) throw new IOException("Synthetic start failure");
             Assert.False(Active);
             Active = true;
             return (_, _, _) => Ready = true;

@@ -73,8 +73,20 @@ public sealed partial class OverlayViewModel : ObservableObject
         MicPanel.RoutingChanged += ShowAudio;
         MicPanel.Ending += () =>
         {
-            if (FreeMicOn) { _suspendSavedMic = true; StopFreeMic(); }
-            if (IsDictating) CancelTalking();
+            if (FreeMicOn)
+            {
+                _suspendSavedMic = true;
+                foreach (var turn in _freeTurns)
+                    if (turn.Said is { } speech) KeepSpeech(speech.Text, speech.OggOpus);
+                StopFreeMic();
+            }
+            if (Dictation == DictationPhase.Listening)
+            {
+                // A lost uplink must not send a partial question or discard the captured draft.
+                _sendOnFinish = false;
+                FinishDictation(keepShortRecording: true);
+            }
+            else if (Dictation == DictationPhase.Starting) CancelTalking();
         };
         IdleTime = host.Platform.Desktop.IdleTime;
         Snapshots = new SpeechSnapshots(new AutoCamera(this));
@@ -89,6 +101,7 @@ public sealed partial class OverlayViewModel : ObservableObject
             KeepRingsFresh(DateTime.UtcNow);
             TickStatistics(DateTime.UtcNow);
             MicPanel.Recover();
+            if (IsExpanded) _ = MicPanel.CheckInputAsync();
             Control.RunWaiting();
             TickSchedules();
             TickSession(DateTime.UtcNow);
@@ -123,6 +136,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         {
             if (!_host.UsesDirectAudio) PendingAudio = null;
             SyncFreeMic();
+            MicPanel.Refresh();
             OnPropertyChanged(nameof(FreeMicTip));
             UpdateProactiveState();
             OnPropertyChanged(nameof(PetTip));
@@ -344,6 +358,8 @@ public sealed partial class OverlayViewModel : ObservableObject
         ConnectionStatus = Retranslate(ConnectionStatus);
         ReplyActivity = Retranslate(ReplyActivity);
         OnPropertyChanged(nameof(AutoScreenshotsTip));
+        MicPanel.Refresh();
+        OnPropertyChanged(nameof(PlaybackLabel));
         OnPropertyChanged(nameof(PhoneAudioTip));
         OnPropertyChanged(nameof(PetTip));
         OnPropertyChanged(nameof(AudioStatus));
@@ -405,6 +421,8 @@ public sealed partial class OverlayViewModel : ObservableObject
     }
     partial void OnDictationChanged(DictationPhase value)
     {
+        OnPropertyChanged(nameof(CanUseMic));
+        OnPropertyChanged(nameof(DictateTip));
         HoldPlayback();
         PauseCountdowns();
         if (value != DictationPhase.Idle) InterruptObservation();
@@ -871,7 +889,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     [RelayCommand]
     private void ToggleDictation()
     {
-        if (!PcAudio || FreeMicOn || (MicPanel.Pending && !IsDictating)) return;
+        if (!PcAudio || FreeMicOn || !CanUseMic) return;
         if (Dictation == DictationPhase.Idle)
         {
             // A click has no hold, so the short-press cancel does not apply.
@@ -883,7 +901,7 @@ public sealed partial class OverlayViewModel : ObservableObject
 
     private void StartDictation(bool sendOnFinish, TimeSpan initialHeld = default)
     {
-        if (!PcAudio || FreeMicOn || MicPanel.Pending) return;
+        if (!PcAudio || FreeMicOn || !CanUseMic) return;
         if (Dictation == DictationPhase.Idle) _dictationHeard = HeardNow();
         _sendOnFinish = sendOnFinish;
         _dictationHeld = sendOnFinish;
@@ -915,7 +933,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         _host.Dictation.Start(_directAudio ? null : Settings.SttModel, _host.RecordingInput);
     }
 
-    private void FinishDictation()
+    private void FinishDictation(bool keepShortRecording = false)
     {
         _dictationHeld = false;
         if (_dictationTabId is null || Dictation == DictationPhase.Idle) return;
@@ -928,7 +946,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         }
         if (Dictation != DictationPhase.Listening) return;
         EndSnapshots(_dictationUtterance);
-        if (DateTime.UtcNow - _pressedAt < ShortHold)
+        if (!keepShortRecording && DateTime.UtcNow - _pressedAt < ShortHold)
         {
             CancelDictation(T("Dictation was too short; cancelling…"));
             return;

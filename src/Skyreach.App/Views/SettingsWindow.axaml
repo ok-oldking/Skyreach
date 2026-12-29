@@ -285,20 +285,23 @@
             <TextBlock Classes="pageTitle" Text="{l:Tr 'Recording'}" />
             <Border Classes="card">
               <StackPanel Spacing="12">
-                <Grid ColumnDefinitions="*,300">
-                  <TextBlock Classes="cardTitle" Text="{l:Tr 'Microphone'}" VerticalAlignment="Center" Margin="0" />
-                  <ComboBox AutomationProperties.Name="{l:Tr 'Microphone'}" Grid.Column="1" HorizontalAlignment="Stretch"
-                            ItemsSource="{Binding Microphones}" SelectedItem="{Binding Microphone}" IsEnabled="{Binding MicPanel.Idle}" />
-                </Grid>
+                <StackPanel Spacing="6">
+                  <TextBlock Classes="cardTitle" Text="{l:Tr 'Microphone'}" Margin="0" />
+                  <Button x:Name="MicrophonePicker" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                          AutomationProperties.Name="{Binding MicPanel.Tip}" ToolTip.Tip="{Binding MicPanel.Tip}">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <TextBlock Text="{Binding MicPanel.InputLabel}" TextTrimming="CharacterEllipsis" />
+                      <PathIcon Grid.Column="1" Data="{StaticResource IconChevronDown}" Width="10" Height="10" Margin="6,0,0,0" />
+                    </Grid>
+                  </Button>
+                  <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Selecting a microphone switches playback to the PC.'}" />
+                </StackPanel>
                 <StackPanel Spacing="6" IsVisible="{Binding HasVirtualMic}">
                   <Separator />
-                  <TextBlock Classes="cardTitle" Text="{l:Tr 'Virtual microphone'}" />
-                  <CheckBox Content="{l:Tr 'Use iPhone microphone'}" IsChecked="{Binding MicPanel.UseIPhone}" IsEnabled="{Binding MicPanel.Idle}" />
+                  <TextBlock Classes="cardTitle" Text="{l:Tr 'iPhone virtual microphone'}" />
                   <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Skyreach uses CABLE Output while running. Select it in other apps too. Keep PC speakers as output and microphone monitoring off.'}" />
                   <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Runs until stopped, phone takeover or exit, even with Settings closed.'}" />
                   <StackPanel Orientation="Horizontal" Spacing="8">
-                    <Button Command="{Binding ToggleVirtualMicCommand}" Content="{Binding VirtualMicAction}"
-                            IsEnabled="{Binding CanToggleVirtualMic}" />
                     <Button Command="{Binding CompareVirtualMicCommand}" Content="{l:Tr 'Compare for 5 seconds'}"
                             IsVisible="{Binding CanCompareVirtualMic}" />
                   </StackPanel>

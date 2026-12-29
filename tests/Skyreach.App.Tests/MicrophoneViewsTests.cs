@@ -89,51 +89,6 @@ public partial class CompanionOverlayTests
         }, provider: Fake(chat));
     }
 
-    [SkippableFact]
-    public Task RealLocalVirtualMicControls() => Run(async (host, _, _) =>
-    {
-        Skip.If(Environment.GetEnvironmentVariable("SKYREACH_CHECK_RAZER") != "1");
-        AddTheme();
-        var mic = Assert.IsType<Platform.Windows.VirtualMicrophone>(host.VirtualMic);
-        var settings = new SettingsViewModel(host);
-        var window = new SettingsWindow(settings);
-        var original = host.Settings.SttInputDevice;
-        try
-        {
-            host.SetPcAudio(false);
-            window.Show();
-            window.ShowPage("recording");
-            Assert.True(settings.HasVirtualMic);
-            settings.ToggleVirtualMicCommand.Execute(null);
-            Assert.False(mic.Active);
-            host.SetPcAudio(true);
-            settings.ToggleVirtualMicCommand.Execute(null);
-            Assert.True(await mic.Started.WaitAsync(TimeSpan.FromSeconds(10)), mic.Error);
-            Assert.Equal(original, host.Settings.SttInputDevice);
-            var cable = Assert.Single(settings.Microphones, item => item.Value == "CABLE Output (VB-Audio Virtual Cable)");
-            settings.Microphone = cable;
-            using var stream = host.Platform.Microphone.Listen(cable.Value, _ => { }, _ => { });
-            Assert.True(stream.MayCancelEcho);
-            Assert.Equal(mic.CancelsEcho(stream.Device.Id), stream.CancelsEcho);
-            await Until(() => settings.CanCompareVirtualMic);
-            settings.CompareVirtualMicCommand.Execute(null);
-            Assert.True(mic.Measuring);
-            settings.ToggleVirtualMicCommand.Execute(null);
-            Assert.False(mic.Active || mic.Measuring);
-            settings.ToggleVirtualMicCommand.Execute(null);
-            Assert.True(await mic.Started.WaitAsync(TimeSpan.FromSeconds(10)), mic.Error);
-            window.Close();
-            Assert.True(mic.Ready);
-            host.SetPcAudio(false);
-            Assert.False(mic.Active);
-        }
-        finally
-        {
-            if (window.IsVisible) window.Close();
-            settings.Detach();
-        }
-    }, services => services with { Microphone = new Platform.Windows.WindowsMicrophone() }, Fake(new SkilledChat()));
-
     [Fact]
     public Task TheLevelLeavesTheMicrophoneToFreeMicAndRecordings() => Run(async (host, vm, _) =>
     {
@@ -187,7 +142,7 @@ public partial class CompanionOverlayTests
             settings.MicrophoneWatch.Refresh();
             await Until(() => microphone.Opened.Count == 2 && microphone.Open == 1);
 
-            settings.Microphone = settings.Microphones.Single(m => m.Value == "Synthetic");
+            settings.MicPanel.Select(settings.MicPanel.Inputs().Single(i => i.Device == "Synthetic"));
             await Until(() => microphone.Opened.Count == 3 && microphone.Open == 1);
             Assert.Equal(["", "", "Synthetic"], microphone.Opened);
 

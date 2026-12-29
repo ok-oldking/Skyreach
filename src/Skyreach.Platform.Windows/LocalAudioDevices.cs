@@ -8,7 +8,6 @@ namespace Skyreach.Platform.Windows;
 internal static class LocalAudioDevices
 {
     internal const string Cable = "VB-Audio Virtual Cable";
-    internal const string Razer = "Razer Seiren V3 Mini";
 
     internal static bool Matches(string device, string name, string hardware, string? port) =>
         device.Equals(hardware, StringComparison.OrdinalIgnoreCase) &&

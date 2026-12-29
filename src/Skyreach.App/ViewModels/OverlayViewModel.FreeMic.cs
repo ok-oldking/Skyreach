@@ -236,7 +236,7 @@ public sealed partial class OverlayViewModel
 
     private void StartFreeMic()
     {
-        if (!PcAudio || MicPanel.Pending) return;
+        if (!PcAudio || MicPanel.Waiting) return;
         // Cover device startup and VAD attack. Once speech starts its own lifetime takes over.
         if (_host.Voice.IsPlaying)
         {

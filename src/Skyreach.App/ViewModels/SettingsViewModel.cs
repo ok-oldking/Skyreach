@@ -128,7 +128,6 @@ public sealed partial class SettingsViewModel : ObservableObject
     public ObservableCollection<PetChoice> Pets { get; } = [];
     public ObservableCollection<Choice> SpeechModelChoices { get; } = [];
     [ObservableProperty] private IReadOnlyList<Choice> _speechSources = [];
-    public ObservableCollection<Choice> Microphones { get; } = [];
 
     public string Version => typeof(SettingsViewModel).Assembly.GetName().Version?.ToString(3) ?? "";
     public string VersionLabel => T("Version {0}", Version);
@@ -149,7 +148,6 @@ public sealed partial class SettingsViewModel : ObservableObject
     public bool UseDirectAudio { get => S.SttBackend == "codex"; set { if (value) SelectInput("codex"); } }
     public bool UseSherpaInput { get => S.SttBackend == "sherpa"; set { if (value) SelectInput("sherpa"); } }
     [ObservableProperty] private Choice? _speechModel;
-    [ObservableProperty] private Choice? _microphone;
     [ObservableProperty] private Choice? _speechSource;
     [ObservableProperty] private bool _speechModelInstalled;
     [ObservableProperty] [NotifyCanExecuteChangedFor(nameof(DownloadSpeechModelCommand), nameof(DeleteSpeechModelCommand))]
@@ -235,7 +233,6 @@ public sealed partial class SettingsViewModel : ObservableObject
         LoadSpeechModels();
         LoadSpeechSource();
         _host.SpeechDownload.Changed += OnSpeechDownloadChanged;
-        LoadMicrophones();
         WindowsVoice = WindowsVoices.FirstOrDefault(v => v.Value == _host.WindowsVoice?.Id);
         LoadKokoroSpeakers();
         _host.KokoroDownload.Changed += OnKokoroDownloadChanged;
@@ -575,7 +572,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         // Free mic and a recording tell the level themselves.
         if (!_host.PcAudio || !_levelTimer.IsEnabled || _host.FreeMic.IsRunning || _host.Dictation.IsRecording) { StopMeasuring(); return; }
-        if (MicPanel.Pending || (MicPanel.UseIPhone && !MicPanel.Ready)) { StopMeasuring(); return; }
+        if (MicPanel.Waiting) { StopMeasuring(); return; }
         if (_measuring && _measuredDevice != _host.RecordingInput) StopMeasuring();
         if (_measuring) return;
         _measuring = true;
@@ -593,17 +590,9 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     public VirtualMicPanel MicPanel => _host.MicPanel;
     public bool HasVirtualMic => _host.VirtualMic != null;
-    [ObservableProperty] private string _virtualMicAction = "";
     [ObservableProperty] private string _virtualMicStatus = "";
     [ObservableProperty] private bool _canToggleVirtualMic;
     [ObservableProperty] private bool _canCompareVirtualMic;
-
-    [RelayCommand]
-    private void ToggleVirtualMic()
-    {
-        MicPanel.Toggle();
-        ShowVirtualMic();
-    }
 
     [RelayCommand]
     private void CompareVirtualMic()
@@ -615,8 +604,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     private void ShowVirtualMic()
     {
         if (_host.VirtualMic is not { } mic) return;
-        VirtualMicAction = MicPanel.ActionText;
-        CanToggleVirtualMic = MicPanel.Active || !MicPanel.Installing;
+        CanToggleVirtualMic = MicPanel.Idle && !MicPanel.Installing;
         CanCompareVirtualMic = mic.Ready && !mic.Measuring;
         VirtualMicStatus = MicPanel.Source + " · " + (mic.Measuring ? T("Measuring locally… No audio is saved.")
             : mic.Ready && mic.Result is { } levels ? T("Input {0:F1} · Speaker mix {1:F1} · CABLE Output {2:F1} dBFS", levels.InputDb, levels.SpeakerDb, levels.CableDb)
@@ -639,34 +627,12 @@ public sealed partial class SettingsViewModel : ObservableObject
         MicError = UserErrors.Explain(error);
         // It may be plugged in or allowed meanwhile.
         if (DateTime.UtcNow < _nextTry) return;
-        LoadMicrophones();
         StopMeasuring();
         Measure();
     }
 
-    private void LoadMicrophones()
-    {
-        var loading = _loading;
-        _loading = true;
-        try
-        {
-            var names = _host.Dictation.InputDevices();
-            var choices = names.Select(name => new Choice(name, name)).Prepend(new("", T("Windows default"))).ToList();
-            if (S.SttInputDevice.Length > 0 && !names.Contains(S.SttInputDevice)) choices.Add(new(S.SttInputDevice, T("{0} (not connected)", S.SttInputDevice)));
-            // An open list stays open when nothing changed.
-            if (!choices.SequenceEqual(Microphones))
-            {
-                Microphones.Clear();
-                foreach (var choice in choices) Microphones.Add(choice);
-            }
-            Microphone = Microphones.First(m => m.Value == S.SttInputDevice);
-        }
-        finally { _loading = loading; }
-    }
-
     private void OnMicrophoneMoved()
     {
-        LoadMicrophones();
         StopMeasuring();
         ShowMicLevel();
     }
@@ -682,15 +648,6 @@ public sealed partial class SettingsViewModel : ObservableObject
     partial void OnSpeechSourceChanged(Choice? value)
     {
         if (value is not null && value.Value != _host.SpeechDownloadSource) Save(s => s.SttDownloadSource = value.Value);
-    }
-    partial void OnMicrophoneChanged(Choice? value)
-    {
-        if (value is null) return;
-        Save(s => s.SttInputDevice = value.Value);
-        if (_loading && value.Value == _measuredDevice || !_levelTimer.IsEnabled) return;
-        StopMeasuring();
-        ShowMicLevel();
-        MicrophoneWatch.Refresh();
     }
     private void SelectInput(string backend)
     {

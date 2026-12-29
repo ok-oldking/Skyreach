@@ -78,7 +78,7 @@ public sealed partial class SettingsViewModel
                 if (SpeechModel == null) LoadSpeechModels();
             }
             if (SpeechSource?.Value != _host.SpeechDownloadSource) SpeechSource = SpeechSources.FirstOrDefault(c => c.Value == _host.SpeechDownloadSource);
-            if (Microphone?.Value != S.SttInputDevice) Microphone = Microphones.FirstOrDefault(m => m.Value == S.SttInputDevice) ?? Microphones[0];
+            if (_measuring && _measuredDevice != _host.RecordingInput) MicrophoneWatch.Refresh();
 
             if (WindowsVoice?.Value != _host.WindowsVoice?.Id) WindowsVoice = WindowsVoices.FirstOrDefault(v => v.Value == _host.WindowsVoice?.Id);
             if (KokoroSpeakerIndex != S.KokoroSpeaker) KokoroSpeakerIndex = S.KokoroSpeaker;

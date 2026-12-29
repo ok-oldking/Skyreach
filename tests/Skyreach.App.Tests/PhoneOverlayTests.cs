@@ -69,14 +69,22 @@ public partial class CompanionOverlayTests
         Avalonia.Controls.ToolTip.SetIsOpen(s.Pet, false);
     });
 
-    [Fact]
-    public Task ComposerPhoneButtonFollowsLocalAndRemoteAudioSwitches() => OnStage(async s =>
+    [Theory]
+    [InlineData(520)]
+    [InlineData(700)]
+    [InlineData(920)]
+    public Task ComposerPhoneButtonFollowsLocalAndRemoteAudioSwitches(int width) => OnStage(async s =>
     {
         s.Window.ShowFull();
         await Drawn();
+        Assert.InRange((double)width, s.Window.MinWidth, s.Window.MaxWidth);
+        s.Window.MinWidth = s.Window.MaxWidth = width;
+        s.Window.Width = width;
+        await Drawn();
+        Assert.Equal(width, s.Window.Bounds.Width);
         var button = s.Window.FindControl<Button>("PhoneAudioButton")!;
-        var virtualMic = s.Window.FindControl<Button>("VirtualMicButton")!;
-        var glyph = Assert.IsType<PhoneGlyph>(button.Content);
+        var virtualMic = s.Window.FindControl<Button>("MicrophonePicker")!;
+        var glyph = button.GetVisualDescendants().OfType<PhoneGlyph>().Single();
         var free = s.Window.FindControl<Button>("FreeMicButton")!;
         var mic = s.Window.FindControl<Button>("Mic")!;
         var speaker = s.Window.FindControl<Control>("ReadAloudSwitch")!;
@@ -89,7 +97,18 @@ public partial class CompanionOverlayTests
 
         async Task ClickPhone()
         {
-            var at = glyph.TranslatePoint(new Point(10, 10), s.Window)!.Value;
+            // A route change resizes the button. Wait for the rendered hit target,
+            // which can lag layout by a frame in the headless compositor.
+            s.Cursor = (s.Rect.Center.X, s.Rect.Center.Y);
+            await s.Look();
+            var at = s.Center(button);
+            s.Window.MouseMove(at);
+            var hit = s.Window.InputHitTest(at) as Visual;
+            if (hit != button && (hit == null || !button.IsVisualAncestorOf(hit)))
+            {
+                Look(s.Window, $"missed-{width}");
+                Assert.Fail($"Hit {hit} at {at}, window {s.Rect}, expanded {s.Vm.IsExpanded}, enabled {button.IsEffectivelyEnabled}, visible {button.IsEffectivelyVisible}");
+            }
             s.Window.MouseDown(at, MouseButton.Left);
             s.Window.MouseUp(at, MouseButton.Left);
             await Drawn();
@@ -122,13 +141,14 @@ public partial class CompanionOverlayTests
             Assert.Equal(owner == "releasing", Filled(10, 10));
             Assert.Equal(s.Vm.PhoneAudioTip, Avalonia.Automation.AutomationProperties.GetName(button));
             Assert.True(ToolTip.GetShowOnDisabled(button));
-            Assert.Equal(s.Vm.PhoneAudioTip, ToolTip.GetTip(button));
+            Assert.False(Assert.IsType<ToolTip>(ToolTip.GetTip(button)).IsHitTestVisible);
             // Check actual layout across the nested capture group, even when it disappears.
             var controls = s.Window.FindControl<Border>("Composer")!.GetVisualDescendants()
                 .OfType<Button>().Where(b => b.IsEffectivelyVisible && b.TemplatedParent == null).ToArray();
             Assert.Contains(send, controls);
-            Assert.Contains(s.Window.FindControl<Button>("VirtualMicButton")!, controls);
-            Assert.All(controls, b => Assert.Equal(new Size(30, 30), b.Bounds.Size));
+            Assert.Contains(s.Window.FindControl<Button>("MicrophonePicker")!, controls);
+            Assert.All(controls, b => Assert.Equal(30, b.Bounds.Height));
+            Assert.Equal(s.Vm.PlaybackLabel, button.GetVisualDescendants().OfType<TextBlock>().Single().Text);
             foreach (var (left, right) in controls.Zip(controls.Skip(1)))
             {
                 var offset = right.TranslatePoint(default, left)!.Value;
@@ -179,7 +199,16 @@ public partial class CompanionOverlayTests
         // A click during a recording must ask before cancelling it.
         s.Host.Settings.SttBackend = "codex";
         Assert.Null(speech.Start("recording"));
+        peer.Feed(new float[320]);
+        await Until(() => speech.Voice["state"]!.GetValue<string>() == "listening");
+        ToolTip.SetIsOpen(button, true);
+        await Drawn();
+        Assert.Equal(s.Vm.PhoneAudioTip, Assert.IsType<ToolTip>(ToolTip.GetTip(button)).Content);
+        var clicked = false;
+        button.Click += (_, _) => clicked = true;
+        Assert.True(s.Vm.RecordingNow && s.Vm.CanSwitchAudio);
         await ClickPhone();
+        Assert.True(clicked, $"Missed {button.Bounds} on {s.Window.Bounds}. Recording={s.Vm.RecordingNow}");
         Assert.True(s.Window.KeepFullView());
         Assert.Equal("phone", speech.AudioOwner);
         Assert.Null(speech.Stop("recording", false));
@@ -191,8 +220,7 @@ public partial class CompanionOverlayTests
         Skip.If(Environment.GetEnvironmentVariable("SKYREACH_CHECK_CABLE") != "1");
         var panel = host.MicPanel;
         var mic = host.VirtualMic!;
-        panel.UseIPhone = true;
-        panel.Toggle();
+        Assert.False(panel.Inputs()[0].Enabled);
         Assert.False(panel.Active || mic.Active);
         using var phone = vm.CreateDesk().CreateSpeech("approved");
         var peer = new AudioPeer();
@@ -201,7 +229,7 @@ public partial class CompanionOverlayTests
         phone.Peer = peer;
         Assert.False(host.PcAudio);
         var epoch = phone.AudioEpoch;
-        panel.Toggle();
+        panel.Select(panel.Inputs()[0]);
         Assert.True(vm.SwitchingAudio && panel.Pending);
         Assert.False(mic.Active || phone.VirtualMicRequested);
         Assert.Null(phone.SwitchAudio("released"));
@@ -247,7 +275,7 @@ public partial class CompanionOverlayTests
         phone.Peer = null;
         Assert.False(peer.AcceptsUplink || panel.Active || mic.Active);
         Assert.True(host.PcAudio);
-        Assert.True(panel.UseIPhone);
+        Assert.True(panel.Requested);
         Assert.Equal(host.Settings.SttInputDevice, host.RecordingInput);
     }, services => services with { Microphone = new Platform.Windows.WindowsMicrophone() }, Fake(new SkilledChat()));
 

@@ -1,24 +1,19 @@
-using Skyreach.Core.Phone;
-using Skyreach.Platform.Windows;
-
 namespace Skyreach.App.Tests;
 
 public partial class CompanionOverlayTests
 {
-    [SkippableFact]
+    [Fact]
     public Task MicHandoffKeepsManualCaptureAndRollsBackFreeMic() => Run(async (host, vm, _) =>
     {
-        Skip.If(Environment.GetEnvironmentVariable("SKYREACH_CHECK_CABLE") != "1");
+        ((SyntheticMicrophone)host.Platform.Microphone).VirtualMic = new TestCable();
         host.Settings.SttBackend = "codex";
         using var phone = vm.CreateDesk().CreateSpeech("paired");
         var peer = new AudioPeer();
         phone.Identify("iOS", "Phone", false);
         phone.Peer = peer;
         var panel = host.MicPanel;
-        panel.UseIPhone = true;
-        panel.Toggle();
-        Assert.False(panel.Active);
-        Assert.Contains("Update", panel.Status);
+        Assert.False(panel.Inputs()[0].Enabled);
+        Assert.Contains("Update", panel.Inputs()[0].Label);
 
         phone.SupportsVirtualMic = true;
         Assert.Null(phone.Start("current"));
@@ -38,7 +33,7 @@ public partial class CompanionOverlayTests
         Assert.True(peer.AcceptsAudio && !peer.AcceptsUplink);
 
         Assert.Null(phone.SetFreeMic(true));
-        panel.Toggle();
+        panel.Select(panel.Inputs()[0]);
         Assert.False(phone.FreeMicOn);
         Assert.Null(phone.SwitchAudio("released"));
         Assert.True(phone.VirtualMicRequested);
@@ -48,5 +43,5 @@ public partial class CompanionOverlayTests
         Assert.False(panel.Active || peer.AcceptsUplink);
         Assert.Contains("foreground", phone.VirtualError);
         phone.Peer = null;
-    }, services => services with { Microphone = new WindowsMicrophone() }, Fake(new SkilledChat()));
+    }, provider: Fake(new SkilledChat()));
 }

@@ -53,6 +53,7 @@ public partial class SettingsWindow : Window
     public SettingsWindow(SettingsViewModel vm) : this()
     {
         DataContext = vm;
+        MicrophonePicker.Flyout = MicrophoneMenu.Create(vm.MicPanel);
         // A minimized window has no use for the microphone.
         void ShowLevel() => vm.SetRecordingPageOpen(NavList.SelectedItem == RecordingPage && WindowState != WindowState.Minimized);
         void PageOpened()

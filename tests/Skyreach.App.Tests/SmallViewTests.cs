@@ -182,11 +182,13 @@ public partial class CompanionOverlayTests
     [Theory]
     [InlineData(700)]
     [InlineData(520)]
-    public Task TheButtonsBesideTheMessageBoxAreIconsWithTips(int width) => Run(async (host, vm, _) =>
+    [InlineData(600)]
+    [InlineData(920)]
+    public Task ComposerGroupsRecordingAndPlaybackAndFits(int width) => Run(async (host, vm, _) =>
     {
         AddTheme();
         host.Settings.PlayingBackend = "codex";
-        var window = new OverlayWindow(host, vm) { KeepPosition = true, Width = width };
+        var window = new OverlayWindow(host, vm) { KeepPosition = true, Width = width, RequestedThemeVariant = Avalonia.Styling.ThemeVariant.Dark };
         try
         {
             window.Show();
@@ -213,10 +215,12 @@ public partial class CompanionOverlayTests
             vm.IsReplyPending = true;
             await Drawn();
             var buttons = composer.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible && b.TemplatedParent == null).ToList();
-            Assert.Equal(["AutoScreenshotsSwitch", "ReadAloudSwitch", "VirtualMicButton", "PhoneAudioButton", "FreeMicButton", "Mic", "SendButton"], buttons.Select(b => b.Name));
+            Assert.Equal(["AutoScreenshotsSwitch", "MicrophonePicker", "FreeMicButton", "Mic", "PhoneAudioButton", "ReadAloudSwitch", "SendButton"], buttons.Select(b => b.Name));
             for (var i = 1; i < buttons.Count; i++)
                 Assert.True(buttons[i - 1].TranslatePoint(new Point(buttons[i - 1].Bounds.Width, 0), composer)!.Value.X <= buttons[i].TranslatePoint(default, composer)!.Value.X);
             Assert.True(window.FindControl<TextBox>("Input")!.Bounds.Width >= 150);
+            Assert.All(buttons, b => Assert.InRange(b.TranslatePoint(default, composer)!.Value.X, 0, composer.Bounds.Width - b.Bounds.Width));
+            Look(window, $"composer-{width}");
         }
         finally { vm.IsReplyPending = false; window.Close(); }
     });

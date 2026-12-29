@@ -665,12 +665,12 @@
     <Style Selector="Button.mode.active /template/ ContentPresenter">
       <Setter Property="BorderThickness" Value="1" />
     </Style>
-    <Style Selector="Button#FreeMicButton.active /template/ ContentPresenter, Button#VirtualMicButton.active /template/ ContentPresenter">
+    <Style Selector="Button#FreeMicButton.active /template/ ContentPresenter, Button#MicrophonePicker.active /template/ ContentPresenter">
       <Setter Property="Background" Value="#334CC9F0" />
       <Setter Property="BorderBrush" Value="#994CC9F0" />
       <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
     </Style>
-    <Style Selector="Button.mode.active.waiting:not(:disabled) /template/ ContentPresenter, Button#VirtualMicButton.waiting:not(:disabled) /template/ ContentPresenter">
+    <Style Selector="Button.mode.active.waiting:not(:disabled) /template/ ContentPresenter, Button#MicrophonePicker.waiting:not(:disabled) /template/ ContentPresenter">
       <Setter Property="Background" Value="#26F0A04B" />
       <Setter Property="BorderBrush" Value="#80F0A04B" />
       <Setter Property="Foreground" Value="{StaticResource WarningBrush}" />
@@ -681,6 +681,7 @@
     </Style>
     <Style Selector="Border#Composer Button, Border#Composer ToggleButton">
       <Setter Property="ToolTip.ShowOnDisabled" Value="True" />
+      <Setter Property="ToolTip.Placement" Value="Top" />
     </Style>
     <Style Selector="Border#Composer Button:disabled /template/ ContentPresenter, Border#Composer ToggleButton:disabled /template/ ContentPresenter">
       <Setter Property="Background" Value="Transparent" />
@@ -1096,7 +1097,7 @@
         <!-- Composer -->
         <Border x:Name="Composer" Grid.Row="5" Classes.listening="{Binding IsListening}" Padding="6,2,4,2"
                 IsVisible="{Binding ShowComposer}">
-          <Grid ColumnDefinitions="*,Auto,Auto" RowDefinitions="Auto,Auto">
+          <Grid ColumnDefinitions="*,Auto,Auto" RowDefinitions="Auto,Auto,Auto">
             <!-- What was pasted and goes with the message. -->
             <ScrollViewer x:Name="DraftAttachments" Grid.ColumnSpan="3" MaxHeight="116" HorizontalScrollBarVisibility="Disabled" Margin="4,6,8,2"
                           IsVisible="{Binding HasAttachments}">
@@ -1120,7 +1121,7 @@
                 </ItemsControl.ItemTemplate>
               </ItemsControl>
             </ScrollViewer>
-            <Panel Grid.Row="1">
+            <Panel x:Name="ComposerEntry" Grid.Row="1">
               <TextBox x:Name="Input" Text="{Binding ComposerText}" PlaceholderText="{Binding ComposerHint}" AcceptsReturn="True" Classes.draft="{Binding !BoxIsEmpty}" MaxHeight="130"
                        IsEnabled="{Binding !IsDictating}" Classes.recording="{Binding ShowsSpeechInBox}" />
               <!-- In the place of the hint. Clicks still reach the box. -->
@@ -1134,8 +1135,7 @@
                 <c:RecordingMeter HorizontalAlignment="Left" />
               </StackPanel>
             </Panel>
-            <!-- Use the standard icon size so the recording meter still fits at minimum width. -->
-            <StackPanel Grid.Row="1" Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Bottom" Margin="0,0,0,5">
+            <StackPanel x:Name="ComposerTools" HorizontalAlignment="Right" Grid.Row="1" Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Bottom" Margin="0,0,0,5">
               <ToggleButton x:Name="AutoScreenshotsSwitch" Classes="icon" IsVisible="{Binding HasAutoScreenshots}" IsChecked="{Binding AutoScreenshots}"
                             ToolTip.Tip="{Binding AutoScreenshotsTip}" AutomationProperties.Name="{l:Tr 'Auto screenshots'}">
                 <Panel>
@@ -1143,21 +1143,17 @@
                   <PathIcon Data="{StaticResource IconCameraOff}" IsVisible="{Binding !AutoScreenshots}" />
                 </Panel>
               </ToggleButton>
-              <ToggleButton x:Name="ReadAloudSwitch" IsEnabled="{Binding PcAudio}" AutomationProperties.HelpText="{Binding AudioStatus}" Classes="icon" IsChecked="{Binding ReadAloud}"
-                            ToolTip.Tip="{Binding ReadAloudTip}" AutomationProperties.Name="{l:Tr 'Read replies aloud'}">
-                <Panel>
-                  <PathIcon Data="{StaticResource IconSpeaker}" IsVisible="{Binding ReadAloud}" />
-                  <PathIcon Data="{StaticResource IconSpeakerOff}" IsVisible="{Binding !ReadAloud}" />
-                </Panel>
-              </ToggleButton>
-              <Button x:Name="VirtualMicButton" Classes="icon mode" Classes.active="{Binding MicPanel.Ready}"
-                      Classes.waiting="{Binding MicPanel.Pending}" ToolTip.Tip="{Binding MicPanel.Tip}"
-                      AutomationProperties.Name="{Binding MicPanel.Tip}">
-                <PathIcon Width="18" Height="18" Data="M3 2H5V7H9V2H11V7H13V10A6 6 0 0 1 8 15.92V17A3 3 0 0 0 14 17V14H16V17A5 5 0 0 1 6 17V15.92A6 6 0 0 1 1 10V7H3Z M16 2H18V10H16Z M20 4H22V8H20Z" />
-              </Button>
-              <Button x:Name="PhoneAudioButton" Classes="icon" IsEnabled="{Binding CanSwitchAudio}"
-                      ToolTip.Tip="{Binding PhoneAudioTip}" AutomationProperties.Name="{Binding PhoneAudioTip}">
-                <c:PhoneGlyph Width="20" Height="20" Indicator="{Binding PhoneIndicator}" />
+              <Button x:Name="MicrophonePicker" Classes="chip mode" Classes.active="{Binding MicPanel.Ready}"
+                      Classes.waiting="{Binding MicPanel.Waiting}"
+                      AutomationProperties.Name="{Binding MicPanel.Tip}" HorizontalContentAlignment="Stretch"
+                      Height="30" MinHeight="0" Width="126" Padding="5,0" CornerRadius="10">
+                <ToolTip.Tip>
+                  <ToolTip IsHitTestVisible="False" Content="{Binding MicPanel.Tip}" />
+                </ToolTip.Tip>
+                <Grid ColumnDefinitions="*,Auto">
+                  <TextBlock Text="{Binding MicPanel.InputLabel}" TextTrimming="CharacterEllipsis" FontSize="12" VerticalAlignment="Center" />
+                  <PathIcon Grid.Column="1" Data="{StaticResource IconChevronDown}" Width="10" Height="10" Margin="4,0,0,0" />
+                </Grid>
               </Button>
               <StackPanel Orientation="Horizontal" Spacing="4" IsVisible="{Binding PcAudio}">
                 <Button x:Name="FreeMicButton" AutomationProperties.HelpText="{Binding AudioStatus}" Classes="icon mode" Classes.active="{Binding FreeMicSelected}" Classes.waiting="{Binding FreeMicWaiting}"
@@ -1165,11 +1161,28 @@
                         ToolTip.Tip="{Binding FreeMicTip}" AutomationProperties.Name="{l:Tr 'Free mic'}">
                   <PathIcon Data="{StaticResource IconFreeMic}" />
                 </Button>
-                <Button x:Name="Mic" AutomationProperties.HelpText="{Binding AudioStatus}" IsVisible="{Binding !FreeMicOn}" Classes="icon" Classes.listening="{Binding IsListening}"
+                <Button x:Name="Mic" AutomationProperties.Name="{Binding DictateTip}" AutomationProperties.HelpText="{Binding AudioStatus}" IsVisible="{Binding !FreeMicOn}" Classes="icon" Classes.listening="{Binding IsListening}"
                         IsEnabled="{Binding CanUseMic}" Command="{Binding ToggleDictationCommand}" ToolTip.Tip="{Binding DictateTip}">
                   <PathIcon Data="{StaticResource IconMic}" Width="16" Height="16" />
                 </Button>
               </StackPanel>
+              <Button x:Name="PhoneAudioButton" Classes="chip" Height="30" MinHeight="0" CornerRadius="10" Padding="4,0"
+                      IsEnabled="{Binding CanSwitchAudio}" AutomationProperties.Name="{Binding PhoneAudioTip}">
+                <ToolTip.Tip>
+                  <ToolTip IsHitTestVisible="False" Content="{Binding PhoneAudioTip}" />
+                </ToolTip.Tip>
+                <StackPanel Orientation="Horizontal" Spacing="3">
+                  <c:PhoneGlyph Width="20" Height="20" Indicator="{Binding PhoneIndicator}" />
+                  <TextBlock Text="{Binding PlaybackLabel}" FontSize="11" VerticalAlignment="Center" />
+                </StackPanel>
+              </Button>
+              <ToggleButton x:Name="ReadAloudSwitch" IsEnabled="{Binding PcAudio}" AutomationProperties.HelpText="{Binding AudioStatus}" Classes="icon" IsChecked="{Binding ReadAloud}"
+                            ToolTip.Tip="{Binding ReadAloudTip}" AutomationProperties.Name="{l:Tr 'Read replies aloud'}">
+                <Panel>
+                  <PathIcon Data="{StaticResource IconSpeaker}" IsVisible="{Binding ReadAloud}" />
+                  <PathIcon Data="{StaticResource IconSpeakerOff}" IsVisible="{Binding !ReadAloud}" />
+                </Panel>
+              </ToggleButton>
               <Button x:Name="SendButton" Classes="primary" Width="30" Height="30" CornerRadius="15" Command="{Binding SendCommand}" ToolTip.Tip="{Binding SendTip}" AutomationProperties.Name="{Binding SendTip}" IsDefault="False">
                 <PathIcon Data="{StaticResource IconSend}" Width="15" Height="15" />
               </Button>

@@ -127,7 +127,7 @@ public sealed class DirectVoiceTests(ITestOutputHelper log)
     {
         Skip.If(Environment.GetEnvironmentVariable("SKYREACH_CHECK_RAZER") != "1");
         var windows = new WindowsMicrophone();
-        string name = Assert.Single(windows.InputDevices(), n => n.Contains(LocalAudioDevices.Razer));
+        string name = Assert.Single(windows.InputDevices(), n => n.Contains("Razer Seiren V3 Mini"));
         int count = 0;
         var first = new TaskCompletionSource<long>(TaskCreationOptions.RunContinuationsAsynchronously);
         var timer = Stopwatch.StartNew();

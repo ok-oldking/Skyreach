@@ -1,4 +1,3 @@
-using System.Collections.ObjectModel;
 using System.ComponentModel;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -42,6 +41,7 @@ public sealed partial class SetupViewModel : ObservableObject
         _levelTimer.Tick += (_, _) => ShowLevel();
         MicrophoneWatch = new(host);
         MicrophoneWatch.DeviceChanged += OnMicrophoneMoved;
+        MicPanel.RoutingChanged += OnRouteChanged;
         _chat.PropertyChanged += OnChatPropertyChanged;
         _chat.MessageAccepted += OnMessageAccepted;
         _host.SpeechDownload.Changed += OnDownloadChanged;
@@ -224,9 +224,7 @@ public sealed partial class SetupViewModel : ObservableObject
     // The microphone and the question
 
     public MicrophoneWatcher MicrophoneWatch { get; }
-    public ObservableCollection<Choice> Microphones { get; } = [];
-    [ObservableProperty] private Choice? _microphone;
-    private bool _loadingMicrophones;
+    public VirtualMicPanel MicPanel => _host.MicPanel;
 
     /// <summary>On the scale of <see cref="LevelGate"/>.</summary>
     [ObservableProperty] private double _micLevel = LevelGate.Off;
@@ -248,7 +246,6 @@ public sealed partial class SetupViewModel : ObservableObject
     {
         _spoke = _byButton = false;
         (_otherRecording, _chat.PendingAudio) = (_chat.PendingAudio, null);
-        LoadMicrophones();
         _chat.BeginSetupTest();
         Measure();
         _levelTimer.Start();
@@ -266,32 +263,18 @@ public sealed partial class SetupViewModel : ObservableObject
         _otherRecording = null;
     }
 
-    private void LoadMicrophones()
+    private void OnRouteChanged()
     {
-        _loadingMicrophones = true;
-        Microphones.Clear();
-        Microphones.Add(new("", T("Windows default")));
-        foreach (var name in _host.Dictation.InputDevices()) Microphones.Add(new(name, name));
-        if (S.SttInputDevice.Length > 0 && Microphones.All(m => m.Value != S.SttInputDevice)) Microphones.Add(new(S.SttInputDevice, T("{0} (not connected)", S.SttInputDevice)));
-        Microphone = Microphones.First(m => m.Value == S.SttInputDevice);
-        _loadingMicrophones = false;
-    }
-
-    partial void OnMicrophoneChanged(Choice? value)
-    {
-        if (_loadingMicrophones || value == null) return;
-        _host.Store.Update(s => s.SttInputDevice = value.Value);
+        if (!_levelTimer.IsEnabled) return;
         MicError = "";
-        _chat.ListenInSetup();
-        StopMeasuring();
-        Measure();
+        if (_host.PcAudio && !MicPanel.Waiting) _chat.ListenInSetup();
+        OnMicrophoneMoved();
         MicrophoneWatch.Refresh();
+        ShowTest();
     }
 
-    /// <summary>Free mic keeps the microphone it has. Only the level is measured at the new one.</summary>
     private void OnMicrophoneMoved()
     {
-        LoadMicrophones();
         StopMeasuring();
         Measure();
     }
@@ -299,11 +282,11 @@ public sealed partial class SetupViewModel : ObservableObject
     /// <summary>Only while nothing else has the microphone. A recording and free mic tell the level themselves.</summary>
     private void Measure()
     {
-        if (!_host.PcAudio || _chat.IsDictating || _chat.FreeMicOpen) { StopMeasuring(); return; }
+        if (!_host.PcAudio || _host.MicPanel.Waiting || _chat.IsDictating || _chat.FreeMicOpen) { StopMeasuring(); return; }
         if (_measuring) return;
         _measuring = true;
         _nextTry = DateTime.UtcNow.AddSeconds(3);
-        _meter.Start(S.SttInputDevice);
+        _meter.Start(_host.RecordingInput);
     }
 
     private void StopMeasuring()
@@ -334,7 +317,6 @@ public sealed partial class SetupViewModel : ObservableObject
         MicError = UserErrors.Explain(error);
         // It may be plugged in or allowed meanwhile.
         if (DateTime.UtcNow < _nextTry) return;
-        if (_host.Dictation.InputDevices().Except(Microphones.Select(m => m.Value)).Any()) LoadMicrophones();
         StopMeasuring();
         Measure();
     }
@@ -384,7 +366,7 @@ public sealed partial class SetupViewModel : ObservableObject
     /// <summary>The key or the button has the microphone.</summary>
     public bool IsHolding => _chat.Dictation is DictationPhase.Starting or DictationPhase.Listening;
     private bool IsSending => _spoke && _chat.IsReplyPending;
-    public bool CanTalk => OnTest && !NeedsSpeechModel && _chat.Session != null && !IsSending && _chat.Dictation is DictationPhase.Idle or DictationPhase.Listening;
+    public bool CanTalk => OnTest && _host.PcAudio && _chat.CanUseMic && !NeedsSpeechModel && _chat.Session != null && !IsSending && _chat.Dictation is DictationPhase.Idle or DictationPhase.Listening;
     public string TalkLabel => IsRecording ? T("Stop and send") : T("Start speaking");
     /// <summary>Free mic stopped because of an error.</summary>
     public bool CanListenAgain => OnTest && ListensFreely && _chat.HasStarted && !_chat.FreeMicOn && !NeedsSpeechModel;
@@ -427,6 +409,7 @@ public sealed partial class SetupViewModel : ObservableObject
             case nameof(OverlayViewModel.FreeMicHearing):
                 if (_chat.FreeMicHearing) _spoke = true;
                 break;
+            case nameof(OverlayViewModel.PcAudio) or nameof(OverlayViewModel.CanUseMic):
             case nameof(OverlayViewModel.FreeMicStatus) or nameof(OverlayViewModel.FreeMicOn): break;
             case nameof(OverlayViewModel.Status) or nameof(OverlayViewModel.StatusIsError) or nameof(OverlayViewModel.Session) or nameof(OverlayViewModel.IsReplyPending): break;
             default: return;
@@ -467,7 +450,6 @@ public sealed partial class SetupViewModel : ObservableObject
         if (_detached) return;
         foreach (var agent in Agents) agent.Translate();
         foreach (var name in new[] { nameof(NextLabel), nameof(FreeMicHelp), nameof(Question), nameof(VoiceHint) }) OnPropertyChanged(name);
-        if (OnTest) LoadMicrophones();
         ShowTest();
     });
 
@@ -485,6 +467,7 @@ public sealed partial class SetupViewModel : ObservableObject
             Reading.CodexVoices.PropertyChanged -= OnReadingChanged;
             Reading.Detach();
         }
+        MicPanel.RoutingChanged -= OnRouteChanged;
         _meter.Dispose();
         _chat.PropertyChanged -= OnChatPropertyChanged;
         _chat.MessageAccepted -= OnMessageAccepted;
@@ -506,7 +489,6 @@ public sealed partial class SetupViewModel : ObservableObject
     internal void PreviewTest(bool freeMic)
     {
         FreeMic = freeMic;
-        LoadMicrophones();
         MicHeard = true;
         // Two words and the pause between them.
         Levels = Enumerable.Range(0, LevelCount).Select(i => 0.08 + 0.75 * Math.Abs(Math.Sin(i * 0.13) * Math.Sin(i * 1.7))).ToArray();

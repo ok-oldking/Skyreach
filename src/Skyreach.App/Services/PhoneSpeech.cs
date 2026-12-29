@@ -4,6 +4,7 @@ using Skyreach.App.ViewModels;
 using Skyreach.Core.Phone;
 using Skyreach.Core.Diagnostics;
 using Skyreach.Core.Voice;
+using static Skyreach.Core.Localization.Localizer;
 
 namespace Skyreach.App.Services;
 
@@ -72,15 +73,22 @@ internal sealed partial class PhoneSpeech : IPhoneSpeech
     public void Identify(string? platform, string? name, bool resumed)
     {
         IsAndroid = platform == "android";
+        IsIos = platform == "iOS";
         DeviceName = name is { Length: > 0 and <= 64 } && !name.Any(char.IsControl)
-            ? name : IsAndroid ? "Android" : "iPhone";
+            ? name : IsAndroid ? "Android" : IsIos ? "iPhone" : T("Phone");
         if (!resumed) ChosePc = false;
         _readerOptions = null;
     }
 
     public bool ChosePc { get; set; }
     public string AudioOwner => _vm.Owner(this);
-    public bool SupportsVirtualMic { get; set; }
+    internal bool IsIos { get; private set; }
+    private bool _virtualMic;
+    public bool SupportsVirtualMic
+    {
+        get => IsIos && SupportsRelease && _virtualMic;
+        set => _virtualMic = value;
+    }
     internal IPhonePeer? Connection => _peer;
     private int _pendingTurns;
     internal bool HasPendingCapture => FreeMicOn ? _pendingTurns != 0 : _preparing != null || _state != "idle";

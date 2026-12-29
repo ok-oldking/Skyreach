@@ -156,7 +156,7 @@ public partial class OverlayWindow : Window
         WireDrag(Pet);
         Pet.ContextMenu = _audioMenu;
         _audioMenu.Opening += (_, _) => BuildAudioMenu();
-        VirtualMicButton.Click += (_, _) => ShowVirtualMic();
+        MicrophonePicker.Flyout = MicrophoneMenu.Create(vm.MicPanel, () => VirtualMicSettingsRequested?.Invoke());
         PhoneAudioButton.Click += (_, _) => ToggleAudioDevice();
         SetPetHeight(host.Settings.PetHeight);
         MinWidth = MinimumViewWidth;
@@ -195,7 +195,17 @@ public partial class OverlayWindow : Window
             vm.EndedTasksHeight = e.NewSize.Height;
             if (vm.IsExpanded) FitConversation();
         };
-        Composer.SizeChanged += (_, e) => { if (e.HeightChanged && vm.IsExpanded) FitConversation(); };
+        Composer.SizeChanged += (_, e) =>
+        {
+            // Reserve room for the draft, its recording hint and the level meter.
+            var narrow = e.NewSize.Width < 550;
+            Grid.SetColumnSpan(ComposerEntry, narrow ? 3 : 1);
+            Grid.SetRow(ComposerTools, narrow ? 2 : 1);
+            Grid.SetColumn(ComposerTools, narrow ? 0 : 2);
+            Grid.SetColumnSpan(ComposerTools, narrow ? 3 : 1);
+            MicrophonePicker.Width = Math.Clamp(e.NewSize.Width - (narrow ? 273 : 440), 84, 150);
+            if (e.HeightChanged && vm.IsExpanded) FitConversation();
+        };
         // The window is not resizable by the system (that would stop it sizing to its content),
         // so the grips resize it themselves. They are on the edges away from the pet (see ShowSide): one sets
         // the width, one the conversation's height, and the corner between them both.
@@ -501,7 +511,7 @@ public partial class OverlayWindow : Window
 
     /// <summary>Keep the full view while pinned, while a menu or the usage popup is open, or while a message is being written.</summary>
     internal bool KeepFullView() =>
-        _vm.KeepExpanded || ModelMenu.IsOpen || _audioMenu.IsOpen || _virtualMenu.IsOpen || _confirmAudioSwitch.IsOpen
+        _vm.KeepExpanded || ModelMenu.IsOpen || _audioMenu.IsOpen || MicrophonePicker.Flyout?.IsOpen == true || _confirmAudioSwitch.IsOpen
         || Controls.UsageRing.Current != null || ImageViewerWindow.IsOpen
         || _vm.HasRecording || _vm.HasAttachments || _vm.ComposerText.Trim().Length > 0;
 
@@ -983,42 +993,7 @@ public partial class OverlayWindow : Window
 
     private readonly ContextMenu _audioMenu = new();
     private readonly MenuFlyout _confirmAudioSwitch = new();
-    private readonly MenuFlyout _virtualMenu = new();
     internal event Action? VirtualMicSettingsRequested;
-
-    private void ShowVirtualMic()
-    {
-        var panel = _vm.MicPanel;
-        var items = new List<Control> { new MenuItem { Header = panel.Status, IsEnabled = false } };
-        if (panel.Active || panel.Requested)
-        {
-            var stop = new MenuItem { Header = T("Stop") + " · " + panel.Source };
-            stop.Click += (_, _) => panel.StopByUser();
-            items.Add(stop);
-        }
-        if (!panel.Active)
-        {
-            foreach (var phone in new[] { false, true })
-            {
-                var choice = new MenuItem { Header = T("Start virtual mic") + " · " + (phone ? "iPhone" : "Razer Seiren V3 Mini"),
-                    IsEnabled = !panel.Installing };
-                choice.Click += (_, _) =>
-                {
-                    if (panel.Active) return;
-                    panel.UseIPhone = phone;
-                    panel.StartByUser();
-                    if (panel.Idle) VirtualMicSettingsRequested?.Invoke();
-                };
-                items.Add(choice);
-            }
-        }
-        var setup = new MenuItem { Header = T("Virtual microphone setup") };
-        setup.Click += (_, _) => VirtualMicSettingsRequested?.Invoke();
-        items.Add(new Separator());
-        items.Add(setup);
-        _virtualMenu.ItemsSource = items;
-        _virtualMenu.ShowAt(VirtualMicButton);
-    }
 
     private void ToggleAudioDevice()
     {

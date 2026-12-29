@@ -17,9 +17,7 @@ public interface IVirtualMicrophone
     bool Measuring { get; }
     CableLevels? Result { get; }
 
-    /// <summary>Uses the microphone of this PC.</summary>
-    void Start();
-    /// <summary>Uses a phone instead. The result takes each of its packets: the source, the timestamp and the Opus data.</summary>
+    /// <summary>Uses the paired phone. The result takes each of its packets: the source, the timestamp and the Opus data.</summary>
     Action<uint, uint, byte[]> StartPhone();
     void Stop();
     /// <summary>Compares the levels for a few seconds. No sound is saved.</summary>

@@ -235,8 +235,13 @@
             <StackPanel Spacing="12">
               <Grid ColumnDefinitions="140,*">
                 <TextBlock Classes="label" Text="{l:Tr 'Microphone'}" />
-                <ComboBox Grid.Column="1" HorizontalAlignment="Stretch" AutomationProperties.Name="{l:Tr 'Microphone'}" IsEnabled="{Binding !IsHolding}"
-                          ItemsSource="{Binding Microphones}" SelectedItem="{Binding Microphone}" />
+                <Button x:Name="MicrophonePicker" Grid.Column="1" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                        AutomationProperties.Name="{Binding MicPanel.Tip}" ToolTip.Tip="{Binding MicPanel.Tip}" IsEnabled="{Binding !IsHolding}">
+                  <Grid ColumnDefinitions="*,Auto">
+                    <TextBlock Text="{Binding MicPanel.InputLabel}" TextTrimming="CharacterEllipsis" />
+                    <PathIcon Grid.Column="1" Data="{StaticResource IconChevronDown}" Width="10" Height="10" Margin="6,0,0,0" />
+                  </Grid>
+                </Button>
               </Grid>
               <TextBlock Classes="caption" TextWrapping="Wrap"
                          Text="{l:Tr 'The bars below should move while you speak. If they do not, choose another microphone.'}" />

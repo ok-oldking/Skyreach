@@ -28,7 +28,7 @@ public sealed partial class OverlayViewModel
         }
         else
         {
-            if (MicPanel.UsingPhone) MicPanel.Stop();
+            if (MicPanel.UsingPhone) MicPanel.ClearVirtual();
             if (_releasing) return;
             if (saved.Owner == "pc" || saved.FreeOnVirtual)
             {
@@ -40,7 +40,7 @@ public sealed partial class OverlayViewModel
                 if (saved.Free == true && !saved.FreeOnVirtual) ResumeFreeMic();
                 else if (saved.Free == false) StopFreeMic();
             }
-            else if (_phoneAudio == null && !MicPanel.Active) RouteAudio(phone);
+            else if (_phoneAudio == null && !MicPanel.Active) RouteWhenQuiet(phone);
             if (_phoneAudio == phone && saved.Free is bool free) phone.SetFreeMic(free);
         }
         ShowAudio();
