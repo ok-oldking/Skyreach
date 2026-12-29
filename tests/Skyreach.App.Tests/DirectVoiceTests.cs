@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Skyreach.Core.Voice;
 using Skyreach.Platform.Windows;
 using Xunit.Abstractions;
 
@@ -80,6 +81,45 @@ public sealed class DirectVoiceTests(ITestOutputHelper log)
         Assert.True(voice.Processing && voice.CancelsEcho);
         Assert.Equal(3, first);
         Assert.Equal(960000, delivered);
+    }
+
+    [SkippableFact]
+    public async Task LocalRecognitionOfSyntheticSentencesBeforeAndAfterProcessing()
+    {
+        Skip.If(Environment.GetEnvironmentVariable("SKYREACH_CHECK_LOCAL_ASR") != "1");
+        var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+            "Skyreach", "models", "stt", SpeechModels.XAsr);
+        Skip.If(!Directory.Exists(folder));
+        using var recognizer = new LocalSpeechRecognizer { ModelFolder = folder };
+        var voices = WindowsVoice.Installed();
+        int tested = 0;
+        foreach (var (language, text) in new[]
+        {
+            ("zh-CN", "今天天气很好，我们一起去公园散步。"),
+            ("en", "The meeting will start tomorrow morning at nine.")
+        })
+        {
+            var voice = voices.FirstOrDefault(v => v.Language.StartsWith(language, StringComparison.OrdinalIgnoreCase));
+            if (voice == null) continue;
+            var input = new List<float>();
+            await foreach (var part in voice.SynthesizeAsync(text, CancellationToken.None)) input.AddRange(part);
+            var samples = WindowsMicrophone.Resample(input.ToArray(), voice.SampleRate, 48000);
+            var result = new List<float>();
+            using var dsp = new DirectVoice(48000, false, false, result.AddRange, _ => true);
+            for (var i = 0; i < samples.Length; i += 480)
+                dsp.Add(samples[i..Math.Min(i + 480, samples.Length)], 1_000_000L + i / 480 * 100_000L);
+            dsp.Finish();
+            Assert.True(dsp.Processing);
+            Assert.Equal(samples.Length, result.Count);
+            string Decode(float[] data) => recognizer.Transcribe(SpeechModels.XAsr, WindowsMicrophone.Resample(data, 48000, 16000));
+            var before = Decode(samples);
+            var after = Decode(result.ToArray());
+            log.WriteLine($"{language} source={text} before={before} after={after}");
+            Assert.NotEmpty(before);
+            Assert.InRange(after.Length, before.Length * 0.7, before.Length * 1.4);
+            tested++;
+        }
+        Skip.If(tested == 0, "No supported local Windows voice");
     }
 
     [SkippableFact]
