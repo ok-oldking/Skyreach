@@ -6,6 +6,7 @@ using Skyreach.Core.Diagnostics;
 using Skyreach.Core.Localization;
 using Skyreach.Core.Platform;
 using Skyreach.Core.Voice;
+using Skyreach.Platform.Windows;
 
 namespace Skyreach.App.Services;
 
@@ -68,6 +69,9 @@ public sealed class AppHost : IAsyncDisposable
     internal bool PhoneCodex => SelectedReader == "codex" && Chat is ICodexVoiceChat && Platform.CodexReader != null;
     internal ISpeechSynthesizer? PhoneReader => HasLocalReader && Settings.ReadingMethod == SelectedReader ? _reader : null;
 
+    internal VirtualMicrophone? VirtualMic => (Platform.Microphone as WindowsMicrophone)?.VirtualMic;
+    internal bool CanStartVirtualMic => !_closing && PcAudio && !FreeMic.IsRunning && !Dictation.IsRecording;
+
     internal bool PcAudio { get; private set; } = true;
     private CancellationTokenSource _previews = new();
     internal async Task PlayPreviewAsync(Uri source, CancellationToken cancel)
@@ -83,6 +87,7 @@ public sealed class AppHost : IAsyncDisposable
         PcAudio = enabled;
         if (!enabled)
         {
+            VirtualMic?.Stop();
             _previews.Cancel();
             _previews.Dispose();
             _previews = new();
@@ -437,6 +442,7 @@ public sealed class AppHost : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         _closing = true;
+        VirtualMic?.Stop();
         Closing?.Invoke();
         var stoppingLimits = Limits.DisposeAsync();
         Platform.Hotkeys.Stop();

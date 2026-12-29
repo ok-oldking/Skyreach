@@ -298,6 +298,19 @@
                             ItemsSource="{Binding Microphones}" SelectedItem="{Binding Microphone}" />
                 </Grid>
                 <v:VoiceClarityHint DataContext="{Binding VoiceClarity}" />
+                <StackPanel Spacing="6" IsVisible="{Binding HasVirtualMic}">
+                  <Separator />
+                  <TextBlock Classes="cardTitle" Text="{l:Tr 'Local virtual microphone'}" />
+                  <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Razer Seiren V3 Mini → echo cancellation and noise suppression → CABLE Output. Select CABLE Output above or in another app. Leave Windows playback on your speakers and turn off microphone monitoring.'}" />
+                  <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Runs until stopped, phone takeover or exit, even with Settings closed.'}" />
+                  <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Button Command="{Binding ToggleVirtualMicCommand}" Content="{Binding VirtualMicAction}"
+                            IsEnabled="{Binding CanToggleVirtualMic}" />
+                    <Button Command="{Binding CompareVirtualMicCommand}" Content="{l:Tr 'Compare for 5 seconds'}"
+                            IsVisible="{Binding CanCompareVirtualMic}" />
+                  </StackPanel>
+                  <TextBlock Text="{Binding VirtualMicStatus}" TextWrapping="Wrap" />
+                </StackPanel>
                 <Separator />
                 <StackPanel Spacing="6">
                   <TextBlock Classes="cardTitle" Text="{l:Tr 'Free mic'}" />

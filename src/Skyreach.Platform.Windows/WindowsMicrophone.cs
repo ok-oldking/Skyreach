@@ -17,6 +17,8 @@ namespace Skyreach.Platform.Windows;
 /// </summary>
 public sealed class WindowsMicrophone : IMicrophone
 {
+    public VirtualMicrophone VirtualMic { get; } = new();
+
     public IReadOnlyList<string> InputDevices()
     {
         using var enumerator = new MMDeviceEnumerator();
@@ -29,10 +31,10 @@ public sealed class WindowsMicrophone : IMicrophone
         return new Recording(Find(deviceName));
     }
 
-    public IMicrophoneStream Listen(string deviceName, Action<float[]> samples, Action<bool> lost) => new Stream(Find(deviceName), samples, lost);
+    public IMicrophoneStream Listen(string deviceName, Action<float[]> samples, Action<bool> lost) => new Stream(Find(deviceName), samples, lost, processing: VirtualMic);
 
     public IMicrophoneStream Listen(MicrophoneDevice device, Action<float[]> samples, Action<bool> lost) =>
-        new Stream(Find(device) ?? throw new IOException("The microphone was disconnected"), samples, lost);
+        new Stream(Find(device) ?? throw new IOException("The microphone was disconnected"), samples, lost, processing: VirtualMic);
 
     /// <summary>What an output device plays, in the same format. It delivers nothing while the device is silent.</summary>
     internal static IMicrophoneStream ListenToSpeakers(MMDevice speakers, Action<float[]> samples, Action<bool> lost) => new Stream(speakers, samples, lost, speakers: true);
@@ -77,6 +79,9 @@ public sealed class WindowsMicrophone : IMicrophone
         var device = deviceName.Length > 0
             ? enumerator.EnumerateAudioEndPoints(DataFlow.Capture, DeviceState.Active).FirstOrDefault(d => d.FriendlyName == deviceName)
             : null;
+        // A missing virtual input must never silently expose the unprocessed default microphone.
+        if (device == null && deviceName == $"CABLE Output ({LocalAudioDevices.Cable})")
+            throw new IOException("CABLE Output is disconnected.");
         return device ?? enumerator.GetDefaultAudioEndpoint(DataFlow.Capture, Role.Console);
     }
 
@@ -254,7 +259,7 @@ public sealed class WindowsMicrophone : IMicrophone
         private readonly WdlResampler _resampler = new();
         private readonly Action<float[]> _samples;
 
-        public Stream(MMDevice device, Action<float[]> samples, Action<bool> lost, bool speakers = false)
+        public Stream(MMDevice device, Action<float[]> samples, Action<bool> lost, bool speakers = false, VirtualMicrophone? processing = null)
         {
             _samples = samples;
             _resampler.SetMode(true, 2, false);
@@ -266,7 +271,7 @@ public sealed class WindowsMicrophone : IMicrophone
                 _capture = new Capture(device, OnSamples, lost, speakers);
                 _resampler.SetRates(_capture.Rate, Rate);
             }
-            CancelsEcho = !speakers && _capture.CancelsEcho();
+            CancelsEcho = !speakers && (processing?.Processes(device.ID) == true || _capture.CancelsEcho());
         }
 
         public MicrophoneDevice Device => new(_capture.DeviceId, _capture.DeviceName);
