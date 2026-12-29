@@ -20,6 +20,9 @@ public partial class CompanionOverlayTests
     private sealed class AudioPeer : IPhonePeer
     {
         public int Packets;
+        public event Action<uint, uint, byte[]>? Uplink;
+        public bool AcceptsUplink => Uplink != null;
+        public void SendMic(uint timestamp, byte[] payload) => Uplink?.Invoke(100, timestamp, payload);
         public void Send(string frame) { }
         public void SendAudio(ReadOnlySpan<byte> opus, uint timestamp, bool first) => Interlocked.Increment(ref Packets);
         public event Action<float[]>? Audio;
@@ -72,6 +75,7 @@ public partial class CompanionOverlayTests
         s.Window.ShowFull();
         await Drawn();
         var button = s.Window.FindControl<Button>("PhoneAudioButton")!;
+        var virtualMic = s.Window.FindControl<Button>("VirtualMicButton")!;
         var glyph = Assert.IsType<PhoneGlyph>(button.Content);
         var free = s.Window.FindControl<Button>("FreeMicButton")!;
         var mic = s.Window.FindControl<Button>("Mic")!;
@@ -102,6 +106,8 @@ public partial class CompanionOverlayTests
             Assert.Equal(pc, mic.IsEffectivelyVisible);
             Assert.Equal(owner == "phone", peer.AcceptsAudio);
             Assert.True(glyph.IsEffectivelyVisible);
+            Assert.True(virtualMic.IsEffectivelyVisible && virtualMic.IsEffectivelyEnabled);
+            Assert.True(virtualMic.TranslatePoint(default, button)!.Value.X < 0);
             Assert.Equal(owner is "phone" or "pc", button.IsEffectivelyEnabled);
             Assert.Equal(new PhoneIndicator(android, owner == "offline", pc, owner == "releasing"), glyph.Indicator);
             using var image = new RenderTargetBitmap(new PixelSize(20, 20));
@@ -148,6 +154,63 @@ public partial class CompanionOverlayTests
         Assert.Equal("phone", speech.AudioOwner);
         Assert.Null(speech.Stop("recording", false));
     });
+
+    [SkippableFact]
+    public Task IPhoneVirtualInputRequiresApprovalAndStopsOnDisconnect() => Run(async (host, vm, _) =>
+    {
+        Skip.If(Environment.GetEnvironmentVariable("SKYREACH_CHECK_CABLE") != "1");
+        var panel = host.MicPanel;
+        var mic = host.VirtualMic!;
+        panel.UseIPhone = true;
+        panel.Toggle();
+        Assert.False(panel.Active || mic.Active);
+        using var phone = vm.CreateDesk().CreateSpeech("approved");
+        var peer = new AudioPeer();
+        phone.Identify("iOS", "Test iPhone", false);
+        phone.SupportsVirtualMic = true;
+        phone.Peer = peer;
+        Assert.False(host.PcAudio);
+        panel.Toggle();
+        Assert.False(mic.Active || panel.Active);
+        Assert.Null(phone.SwitchAudio("pc"));
+        Assert.Null(phone.SwitchAudio("released"));
+        var epoch = phone.AudioEpoch;
+        panel.Toggle();
+        Assert.NotEqual(epoch, phone.AudioEpoch);
+        Assert.True(phone.VirtualMicRequested && host.PcAudio && panel.Pending);
+        Assert.False(peer.AcceptsAudio || peer.AcceptsUplink || mic.Active);
+        Assert.Equal("busy", phone.SwitchAudio("phone"));
+        Assert.Null(phone.SwitchAudio("mic.stop"));
+        Assert.Equal("conflict", phone.SwitchAudio("mic.accept"));
+        Assert.False(panel.Active);
+        panel.Toggle();
+        Assert.Null(phone.SwitchAudio("mic.accept"));
+        Assert.True(peer.AcceptsUplink);
+        Assert.False(peer.AcceptsAudio);
+        Assert.Equal("pc", phone.AudioOwner);
+        Assert.Equal("CABLE Output (VB-Audio Virtual Cable)", host.RecordingInput);
+        Assert.Equal(host.RecordingInput, host.FreeMicOptions().Device);
+        var packet = PhoneMicBufferTests.Packet();
+        var heard = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var listen = host.Platform.Microphone.Listen(host.RecordingInput, samples =>
+        {
+            if (samples.Any(x => Math.Abs(x) > 0.003f)) heard.TrySetResult();
+        }, _ => { });
+        for (uint i = 0; i < 140; i++)
+        {
+            peer.SendMic(i * 960, packet);
+            await Task.Delay(TimeSpan.FromMilliseconds(20));
+            if (heard.Task.IsCompleted && panel.Ready) break;
+        }
+        Assert.True(panel.Ready, mic.Error);
+        Assert.True(heard.Task.IsCompleted, "No processed samples at CABLE Output");
+        Assert.Equal(0, peer.Packets);
+        phone.Peer = null;
+        Assert.False(peer.AcceptsUplink || panel.Active || mic.Active);
+        Assert.True(host.PcAudio);
+        Assert.True(panel.UseIPhone);
+        Assert.Equal(host.Settings.SttInputDevice, host.RecordingInput);
+    }, services => services with { Microphone = new Platform.Windows.WindowsMicrophone() }, Fake(new SkilledChat()));
 
     [Fact]
     public Task PhoneAudioWaitsForFreshDecodedSamplesBeforeListening() => Run(async (host, vm, _) =>

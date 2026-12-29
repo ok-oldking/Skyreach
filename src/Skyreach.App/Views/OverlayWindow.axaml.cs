@@ -155,6 +155,7 @@ public partial class OverlayWindow : Window
         WireDrag(Pet);
         Pet.ContextMenu = _audioMenu;
         _audioMenu.Opening += (_, _) => BuildAudioMenu();
+        VirtualMicButton.Click += (_, _) => ShowVirtualMic();
         PhoneAudioButton.Click += (_, _) => ToggleAudioDevice();
         SetPetHeight(host.Settings.PetHeight);
         MinWidth = MinimumViewWidth;
@@ -498,7 +499,7 @@ public partial class OverlayWindow : Window
 
     /// <summary>Keep the full view while pinned, while a menu or the usage popup is open, or while a message is being written.</summary>
     internal bool KeepFullView() =>
-        _vm.KeepExpanded || ModelMenu.IsOpen || _audioMenu.IsOpen || _confirmAudioSwitch.IsOpen
+        _vm.KeepExpanded || ModelMenu.IsOpen || _audioMenu.IsOpen || _virtualMenu.IsOpen || _confirmAudioSwitch.IsOpen
         || Controls.UsageRing.Current != null || ImageViewerWindow.IsOpen
         || _vm.HasRecording || _vm.HasAttachments || _vm.ComposerText.Trim().Length > 0;
 
@@ -953,6 +954,42 @@ public partial class OverlayWindow : Window
 
     private readonly ContextMenu _audioMenu = new();
     private readonly MenuFlyout _confirmAudioSwitch = new();
+    private readonly MenuFlyout _virtualMenu = new();
+    internal event Action? VirtualMicSettingsRequested;
+
+    private void ShowVirtualMic()
+    {
+        var panel = _vm.MicPanel;
+        var items = new List<Control> { new MenuItem { Header = panel.Status, IsEnabled = false } };
+        if (panel.Active)
+        {
+            var stop = new MenuItem { Header = T("Stop") + " · " + panel.Source };
+            stop.Click += (_, _) => panel.Stop();
+            items.Add(stop);
+        }
+        else
+        {
+            foreach (var phone in new[] { false, true })
+            {
+                var choice = new MenuItem { Header = T("Start virtual mic") + " · " + (phone ? "iPhone" : "Razer Seiren V3 Mini"),
+                    IsEnabled = _host.CanStartVirtualMic && !_vm.RecordingNow && !_vm.FreeMicOn };
+                choice.Click += (_, _) =>
+                {
+                    if (panel.Active) return;
+                    panel.UseIPhone = phone;
+                    panel.Toggle();
+                    if (panel.Idle) VirtualMicSettingsRequested?.Invoke();
+                };
+                items.Add(choice);
+            }
+        }
+        var setup = new MenuItem { Header = T("Virtual microphone setup") };
+        setup.Click += (_, _) => VirtualMicSettingsRequested?.Invoke();
+        items.Add(new Separator());
+        items.Add(setup);
+        _virtualMenu.ItemsSource = items;
+        _virtualMenu.ShowAt(VirtualMicButton);
+    }
 
     private void ToggleAudioDevice()
     {

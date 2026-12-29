@@ -75,7 +75,10 @@ internal sealed class PhoneSpeech : IPhoneSpeech
 
     public bool ChosePc { get; set; }
     public string AudioOwner => _vm.Owner(this);
-    public string AudioEpoch => _vm.AudioEpoch;
+    public bool SupportsVirtualMic { get; set; }
+    internal IPhonePeer? Connection => _peer;
+    public bool VirtualMicRequested => _host.MicPanel.Invited(this);
+    public string AudioEpoch => VirtualMicRequested ? _host.MicPanel.Epoch! : _vm.AudioEpoch;
     public string? SwitchAudio(string action) => _vm.ChooseAudio(this, action);
     internal void NotifyAudio() => Changed?.Invoke();
 

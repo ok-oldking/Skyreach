@@ -5,6 +5,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="Skyreach" />
     <InternalsVisibleTo Include="Skyreach.App.Tests" />
   </ItemGroup>
   <ItemGroup>

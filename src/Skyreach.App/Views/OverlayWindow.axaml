@@ -1135,6 +1135,11 @@
                   <PathIcon Data="{StaticResource IconSpeakerOff}" IsVisible="{Binding !ReadAloud}" />
                 </Panel>
               </ToggleButton>
+              <Button x:Name="VirtualMicButton" Classes="icon mode" Classes.active="{Binding MicPanel.Ready}"
+                      Classes.waiting="{Binding MicPanel.Pending}" ToolTip.Tip="{Binding MicPanel.Tip}"
+                      AutomationProperties.Name="{Binding MicPanel.Tip}">
+                <PathIcon Width="18" Height="18" Data="M3 2H5V7H9V2H11V7H13V10A6 6 0 0 1 8 15.92V17A3 3 0 0 0 14 17V14H16V17A5 5 0 0 1 6 17V15.92A6 6 0 0 1 1 10V7H3Z M16 2H18V10H16Z M20 4H22V8H20Z" />
+              </Button>
               <Button x:Name="PhoneAudioButton" Classes="icon" IsEnabled="{Binding CanSwitchAudio}"
                       ToolTip.Tip="{Binding PhoneAudioTip}" AutomationProperties.Name="{Binding PhoneAudioTip}">
                 <c:PhoneGlyph Width="20" Height="20" Indicator="{Binding PhoneIndicator}" />

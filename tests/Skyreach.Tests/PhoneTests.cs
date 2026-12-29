@@ -641,6 +641,37 @@ public class PhoneTests : IDisposable
     }
 
     [Fact]
+    public async Task VirtualMicUsesTheEncryptedAudioTrackWithoutAPlaybackStream()
+    {
+        using var caller = new Caller();
+        var opened = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var received = new TaskCompletionSource<(uint Source, uint Timestamp, byte[] Payload)>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var (peer, answer) = await Answering(caller, p =>
+        {
+            p.Opened += () => opened.TrySetResult();
+            p.Uplink += (source, time, data) => received.TrySetResult((source, time, data));
+        });
+        using (peer)
+        {
+            caller.Connection.SetRemoteDescription(new() { Sdp = await answer.WaitAsync(Soon), Type = RtcDescriptionType.Answer });
+            await Task.WhenAll(opened.Task, caller.Open.Task).WaitAsync(Soon);
+            Assert.DoesNotContain("relay", peer.Path);
+            for (byte i = 0; i < 50 && !received.Task.IsCompleted; i++)
+            {
+                byte[] packet = [0x80, 111, 0, i, 0x11, 0x22, 0x33, i, 0, 0, 0, 7, 0xf8, 0xff, 0xfe];
+                caller.Track.Write(packet);
+                await Task.Delay(20);
+            }
+            var frame = await received.Task.WaitAsync(Soon);
+            Assert.Equal(7u, frame.Source);
+            Assert.Equal(0x112233u, frame.Timestamp >> 8);
+            Assert.Equal(new byte[] { 0xf8, 0xff, 0xfe }, frame.Payload);
+            Assert.True(peer.AudioCounts is { Received: > 0, Decoded: 0, Sent: 0 });
+            Assert.Equal(0, Volatile.Read(ref caller.Packets));
+        }
+    }
+
+    [Fact]
     public async Task TextAndSoundGoBothWaysDirectly()
     {
         using var caller = new Caller();

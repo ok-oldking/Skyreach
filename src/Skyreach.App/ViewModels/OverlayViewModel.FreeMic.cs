@@ -170,7 +170,7 @@ public sealed partial class OverlayViewModel
     [RelayCommand]
     private void ToggleFreeMic()
     {
-        if (!PcAudio || InSetup) return;
+        if (!PcAudio || InSetup || MicPanel.Pending) return;
         _suspendSavedMic = false;
         if (FreeMicOn)
         {
@@ -192,7 +192,7 @@ public sealed partial class OverlayViewModel
 
     private void StartFreeMic()
     {
-        if (!PcAudio) return;
+        if (!PcAudio || MicPanel.Pending) return;
         FreeMicOn = true;
         _freeMicAway = false;
         _lastFreeTurn = DateTime.UtcNow;

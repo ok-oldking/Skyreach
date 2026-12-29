@@ -585,10 +585,12 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         // Free mic and a recording tell the level themselves.
         if (!_host.PcAudio || !_levelTimer.IsEnabled || _host.FreeMic.IsRunning || _host.Dictation.IsRecording) { StopMeasuring(); return; }
+        if (MicPanel.Pending || (MicPanel.UseIPhone && !MicPanel.Ready)) { StopMeasuring(); return; }
+        if (_measuring && _measuredDevice != _host.RecordingInput) StopMeasuring();
         if (_measuring) return;
         _measuring = true;
         _nextTry = DateTime.UtcNow.AddSeconds(3);
-        _measuredDevice = S.SttInputDevice;
+        _measuredDevice = _host.RecordingInput;
         _meter.Start(_measuredDevice);
     }
 
@@ -599,6 +601,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         _meter.Stop();
     }
 
+    public VirtualMicPanel MicPanel => _host.MicPanel;
     public bool HasVirtualMic => _host.VirtualMic != null;
     [ObservableProperty] private string _virtualMicAction = "";
     [ObservableProperty] private string _virtualMicStatus = "";
@@ -608,9 +611,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     [RelayCommand]
     private void ToggleVirtualMic()
     {
-        if (_host.VirtualMic is not { } mic) return;
-        if (mic.Active) mic.Stop();
-        else if (_host.CanStartVirtualMic) mic.Start();
+        MicPanel.Toggle();
         ShowVirtualMic();
     }
 
@@ -624,16 +625,12 @@ public sealed partial class SettingsViewModel : ObservableObject
     private void ShowVirtualMic()
     {
         if (_host.VirtualMic is not { } mic) return;
-        VirtualMicAction = mic.Active ? T("Stop") : T("Start virtual mic");
-        CanToggleVirtualMic = mic.Active || _host.CanStartVirtualMic;
+        VirtualMicAction = MicPanel.ActionText;
+        CanToggleVirtualMic = MicPanel.Active || _host.CanStartVirtualMic;
         CanCompareVirtualMic = mic.Ready && !mic.Measuring;
-        VirtualMicStatus = mic.Error is { } error ? T("Virtual mic stopped. Check VB-CABLE and the Razer microphone. {0}", error)
-            : !CanToggleVirtualMic ? T("Switch to computer audio and stop recording and free mic before starting.")
-            : !mic.Active ? T("Stopped")
-            : !mic.Ready ? T("Starting the microphone…")
-            : mic.Measuring ? T("Measuring locally… No audio is saved.")
-            : mic.Result is { } levels ? T("Razer {0:F1} · Speaker mix {1:F1} · CABLE Output {2:F1} dBFS", levels.InputDb, levels.SpeakerDb, levels.CableDb)
-            : T("Virtual mic is on");
+        VirtualMicStatus = MicPanel.Source + " · " + (mic.Measuring ? T("Measuring locally… No audio is saved.")
+            : mic.Ready && mic.Result is { } levels ? T("Input {0:F1} · Speaker mix {1:F1} · CABLE Output {2:F1} dBFS", levels.InputDb, levels.SpeakerDb, levels.CableDb)
+            : MicPanel.Status);
     }
 
     private void ShowMicLevel()

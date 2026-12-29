@@ -22,6 +22,7 @@ public sealed class AppHost : IAsyncDisposable
     internal AppHost(PlatformServices platform, SettingsStore store, ChatProvider provider)
     {
         Platform = platform;
+        MicPanel = new(this);
         Store = store;
         _provider = provider;
         Workspace = provider.CreateWorkspace(store);
@@ -69,6 +70,8 @@ public sealed class AppHost : IAsyncDisposable
     internal bool PhoneCodex => SelectedReader == "codex" && Chat is ICodexVoiceChat && Platform.CodexReader != null;
     internal ISpeechSynthesizer? PhoneReader => HasLocalReader && Settings.ReadingMethod == SelectedReader ? _reader : null;
 
+    internal ViewModels.VirtualMicPanel MicPanel { get; }
+    internal string RecordingInput => MicPanel.Active ? "CABLE Output (VB-Audio Virtual Cable)" : Settings.SttInputDevice;
     internal VirtualMicrophone? VirtualMic => (Platform.Microphone as WindowsMicrophone)?.VirtualMic;
     internal bool CanStartVirtualMic => !_closing && PcAudio && !FreeMic.IsRunning && !Dictation.IsRecording;
 
@@ -87,7 +90,7 @@ public sealed class AppHost : IAsyncDisposable
         PcAudio = enabled;
         if (!enabled)
         {
-            VirtualMic?.Stop();
+            MicPanel.Stop();
             _previews.Cancel();
             _previews.Dispose();
             _previews = new();
@@ -105,7 +108,7 @@ public sealed class AppHost : IAsyncDisposable
     {
         var local = !UsesDirectAudio;
         var check = !local && SpeechModels.IsInstalled(SpeechModels.Get(Settings.SttModel));
-        return new(Settings.SttInputDevice, local ? Settings.SttModel : null, check ? Settings.SttModel : null, Settings.FreeMicHeadphones);
+        return new(RecordingInput, local ? Settings.SttModel : null, check ? Settings.SttModel : null, Settings.FreeMicHeadphones);
     }
 
     internal Task<string?> CaptionAsync(VoiceCaption caption, CancellationToken cancel)
@@ -442,7 +445,7 @@ public sealed class AppHost : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         _closing = true;
-        VirtualMic?.Stop();
+        MicPanel.Stop();
         Closing?.Invoke();
         var stoppingLimits = Limits.DisposeAsync();
         Platform.Hotkeys.Stop();

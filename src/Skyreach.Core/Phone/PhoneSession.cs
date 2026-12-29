@@ -127,7 +127,7 @@ internal sealed class PhoneSession : IDisposable
 
     // ---- What the phone sees
 
-    private JsonObject Options => new() { ["readAloud"] = _speech.ReadAloud, ["autoScreenshots"] = false, ["freeMic"] = _speech.FreeMicOn, ["audioOwner"] = _speech.AudioOwner, ["audioEpoch"] = _speech.AudioEpoch, ["reader"] = _speech.Reader };
+    private JsonObject Options => new() { ["readAloud"] = _speech.ReadAloud, ["autoScreenshots"] = false, ["freeMic"] = _speech.FreeMicOn, ["audioOwner"] = _speech.AudioOwner, ["virtualMic"] = _speech.VirtualMicRequested, ["audioEpoch"] = _speech.AudioEpoch, ["reader"] = _speech.Reader };
 
     /// <summary>Tell what has changed since the last time.</summary>
     private void Update()
@@ -317,6 +317,8 @@ internal sealed class PhoneSession : IDisposable
         var last = data.Number("lastSeq");
         var knows = data.Text("stream") == _stream && last is { } seq && seq <= _seq && (seq == _seq || _events.Count > 0 && _events.Peek().Seq <= seq + 1);
         _speech.SupportsRelease = data.Text("app") == "skyreach-client/2";
+        _speech.SupportsVirtualMic = data.Text("app") == "skyreach-client/2" &&
+            data.Text("platform") == "iOS" && data.Flag("virtualMic") == true;
         _speech.Identify(data.Text("platform"), data.Text("deviceName"), knows);
         _speech.Peer = _peer;
         // What has happened since becomes events, so the phone only gets what it missed.
