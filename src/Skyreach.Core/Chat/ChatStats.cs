@@ -35,11 +35,20 @@ public static class ActiveTime
 public sealed record ChatUse(TokenUse? Tokens, IReadOnlyList<ActiveSpan> Spans, IReadOnlyList<string> Ids);
 
 /// <summary>A conversation with the tasks that it gave.</summary>
-/// <param name="Tokens">Null when nothing was counted.</param>
+/// <param name="Chat">Main conversation only, before adding any dispatched tasks.</param>
 /// <param name="Tasks">The part of the tasks.</param>
 /// <param name="Missing">Some of its tasks are from before Skyreach wrote them down, so there was more of everything.</param>
-public sealed record ChatStats(TokenUse? Tokens, TokenUse? Tasks, TimeSpan Active, bool Missing)
+public sealed record ChatStats(TokenUse? Chat, TokenUse? Tasks, TimeSpan Active, bool Missing, bool UncountedTasks = false)
 {
+    public TokenUse? Tokens
+    {
+        get
+        {
+            var sum = Chat == null ? Tasks : Tasks == null ? Chat : Chat + Tasks;
+            return sum != null && (Chat == null || Missing || UncountedTasks) ? sum with { AtLeast = true } : sum;
+        }
+    }
+
     public long? PerHour => Tokens is { } use ? ActiveTime.PerHour(use.Total, Active) : null;
     /// <summary>What an active hour would cost at API prices. Null without a price, or with too little time.</summary>
     public decimal? CostPerHour => Tokens?.Cost is { } cost && Active >= ActiveTime.LeastForRate ? cost / (decimal)Active.TotalHours : null;
@@ -132,11 +141,10 @@ public sealed class ChatLog
         var missing = reported.Any(id => !_tasks.ContainsKey(id));
         var counted = tasks.Select(t => t.Own).OfType<TokenUse>().ToList();
         var ofTasks = counted.Count == 0 ? null : counted.Aggregate((a, b) => a + b);
-        var tokens = use?.Tokens is { } own ? ofTasks == null ? own : own + ofTasks : ofTasks;
-        if (tokens != null && (missing || use?.Tokens == null || tasks.Any(t => t is { End: not null, Own: null }))) tokens = tokens with { AtLeast = true };
+        var uncounted = tasks.Any(t => t is { End: not null, Own: null });
         // One that Skyreach lost ran at least until it was last seen.
         var spans = tasks.Where(t => t.Start != null).Select(t => new ActiveSpan(t.Start!.Value, t.End ?? (_running.Contains(t.Id) ? now : t.Seen)))
             .Concat(chats.SelectMany(c => _chats.GetValueOrDefault(c) ?? [])).Concat(use?.Spans ?? []);
-        return new(tokens, ofTasks, ActiveTime.Total(spans), missing);
+        return new(use?.Tokens, ofTasks, ActiveTime.Total(spans), missing, uncounted);
     }
 }

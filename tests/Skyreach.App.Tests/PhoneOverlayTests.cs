@@ -113,9 +113,18 @@ public partial class CompanionOverlayTests
             using var image = new RenderTargetBitmap(new PixelSize(20, 20));
             using (var context = image.CreateDrawingContext()) glyph.Render(context);
             Assert.Equal(Color.Parse(color), PetSpriteTests.Pixel(image, 4, 10));
-            // The next visible button follows the phone with just the normal toolbar spacing.
-            var next = pc ? free : send;
-            Assert.Equal(next.Margin.Left, next.TranslatePoint(default, button)!.Value.X - button.Bounds.Width, 1);
+            // Check actual layout across the nested capture group, even when it disappears.
+            var controls = s.Window.FindControl<Border>("Composer")!.GetVisualDescendants()
+                .OfType<Button>().Where(b => b.IsEffectivelyVisible && b.TemplatedParent == null).ToArray();
+            Assert.Contains(send, controls);
+            Assert.Contains(s.Window.FindControl<Button>("VirtualMicButton")!, controls);
+            Assert.All(controls, b => Assert.Equal(new Size(30, 30), b.Bounds.Size));
+            foreach (var (left, right) in controls.Zip(controls.Skip(1)))
+            {
+                var offset = right.TranslatePoint(default, left)!.Value;
+                Assert.Equal(4, offset.X - left.Bounds.Width, 1);
+                Assert.Equal(0, offset.Y, 1);
+            }
         }
 
         await Check("offline", "#94A3B8", android: false);

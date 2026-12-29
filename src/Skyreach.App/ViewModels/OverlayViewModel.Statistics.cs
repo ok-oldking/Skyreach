@@ -110,9 +110,19 @@ public sealed partial class OverlayViewModel
 
     internal static UsageFacts Facts(ChatStats stats)
     {
-        string Number(TokenUse use) => (use.AtLeast ? "≥" : "") + Short(use.Total);
-        List<UsageFact> items = [new(T("Total tokens"), stats.Tokens is { } all ? Number(all) : "–", stats.Tokens is { } priced ? Cost(priced) : "")];
-        if (stats.Tasks is { } tasks) items.Add(new(T("Of which tasks"), Number(tasks), Cost(tasks)));
+        // When there are two counts, show the exact integers so rounded k/M values cannot disagree.
+        UsageFact Row(string label, TokenUse? use, bool incomplete = false)
+        {
+            if (use == null) return new(label, "–");
+            var count = stats.Tasks == null ? Short(use.Total) : use.Total.ToString("N0", System.Globalization.CultureInfo.InvariantCulture);
+            return new(label, (use.AtLeast || incomplete ? "≥" : "") + count, Cost(use));
+        }
+        var unknown = stats.Missing || stats.UncountedTasks;
+        List<UsageFact> items = [
+            Row(T("Total tokens"), stats.Tokens),
+            Row(T("Chat tokens"), stats.Chat),
+            stats.Tasks == null && !unknown ? new(T("Task tokens"), "0") : Row(T("Task tokens"), stats.Tasks, unknown)
+        ];
         items.Add(new(T("Active time"), (stats.Missing ? "≥" : "") + Duration(stats.Active)));
         // Without a part of the tokens and of the time, the rate is only close.
         items.Add(new(T("Tokens per hour"), stats.PerHour is { } rate ? (stats.Tokens!.AtLeast ? "≈" : "") + Short(rate) : "–", stats.CostPerHour is { } cost ? Dollars(cost) : ""));

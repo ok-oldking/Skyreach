@@ -465,7 +465,7 @@ public static class Snapshots
             Sample("antigravity", "Antigravity", AgentTaskStage.Completed, "统计测试数量", "Count the tests", null)
         ], now);
         vm.EndedOpen = true;
-        vm.ShowMadeUpFacts(new(new(1_240_000, 8_600_000, 96_000, AtLeast: true) { Cost = 17.21m, CostAtLeast = true }, new(261_000, 2_260_000, 34_400, AtLeast: true) { Cost = 2.96m }, new TimeSpan(2, 14, 0), false));
+        vm.ShowMadeUpFacts(new(new(979_000, 6_340_000, 61_600, AtLeast: true) { Cost = 14.25m, CostAtLeast = true }, new(261_000, 2_260_000, 34_400, AtLeast: true) { Cost = 2.96m }, new TimeSpan(2, 14, 0), false));
         await Settle();
         save("");
         foreach (var ring in overlay.GetVisualDescendants().OfType<Border>().Where(b => b.Classes.Contains("usage") && b.IsEffectivelyVisible).ToList())

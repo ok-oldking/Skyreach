@@ -52,7 +52,8 @@ public sealed partial class UsageAgent(string app, string name) : ObservableObje
     [ObservableProperty] private GlobalReset? _globalReset;
     /// <summary>There is neither a limit nor a reason why not.</summary>
     public bool IsUnknown => Rows.Count == 0 && Note.Length == 0;
-    public string RingNote => T("The ring shows the most used limit of {0}.", name);
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(RingNote))] private string? _modelFamily;
+    public string RingNote => T("The ring shows the most used limit of {0}.", ModelFamily ?? name);
     /// <summary>In percent, or NaN while nothing is known.</summary>
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(RingIsHigh), nameof(RingIsCritical))] private double _ringUsed = double.NaN;
     /// <summary>The same in words, for screen readers.</summary>
@@ -74,6 +75,23 @@ public sealed partial class OverlayViewModel
     private void ShowMainAgent()
     {
         foreach (var agent in UsageAgents) agent.IsMain = agent == ChatUsage;
+        RefreshModelQuota();
+    }
+
+    partial void OnModelLabelChanged(string value) => RefreshModelQuota();
+    partial void OnModelStateChanged(ModelPickerState value) => RefreshModelQuota();
+
+    private void RefreshModelQuota()
+    {
+        if (UsageOf("antigravity") is not { } agent) return;
+        // A tier's resolved model takes precedence over the stored preference.
+        static string? Family(string model) => new[] { "Gemini", "Claude", "GPT" }
+            .FirstOrDefault(f => model.Contains(f, StringComparison.OrdinalIgnoreCase));
+        var family = agent.IsMain ? Family(ModelState.Current) ?? Family(ModelState.SelectedModelId)
+            ?? Family(ModelLabel) ?? Family(_host.ChatModel.Model) : null;
+        if (agent.ModelFamily == family) return;
+        agent.ModelFamily = family;
+        if (agent.Limits != null) ShowUsage(agent, agent.Limits, DateTime.UtcNow);
     }
 
     /// <summary>Why the agent was not changed in the tip of the header's ring.</summary>
@@ -176,7 +194,11 @@ public sealed partial class OverlayViewModel
         // One that resets earlier by itself keeps its own time.
         bool IsGlobal(UsageLimit limit) => limit.Resets > global?.At;
         string Resets(UsageLimit limit) => IsGlobal(limit) ? T("global reset in {0}", Countdown(global!.At - now)) : limit.Resets is not { } at ? "" : ResetsIn(at - now);
-        var ring = limits.Limits.Where(Known).MinBy(l => l.Left);
+        // Keep all account rows in the popover. Only the active model's windows
+        // compete for the main ring. Never borrow an exhausted sibling bucket.
+        var ring = limits.Limits.Where(Known)
+            .Where(l => agent.ModelFamily == null || l.Group.Contains(agent.ModelFamily, StringComparison.OrdinalIgnoreCase))
+            .MinBy(l => l.Left);
         var group = "";
         var rows = limits.Limits.Select(limit =>
         {
