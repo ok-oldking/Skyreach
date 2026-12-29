@@ -16,11 +16,15 @@ internal static partial class TaskOutcome
         End your final answer with one extra line in exactly this form. Skyreach reads it to the user and takes it off the answer:
         SKYREACH: done | <one short sentence with the outcome, to be spoken, in the language of "{label.ReplaceLineEndings(" ")}">
         Write done when the work is finished and checked, also when it only takes effect after a restart or reload, when only an optional check in real use is left, or when the user should know something about it. Add that to the line as a second short sentence, and to the answer above it, where the user can find it later.
+        A finished investigation is done even if the suggested change is not implemented. Put recommendations and unrelated observations in the answer.
+        For remaining work add one line per separate acceptance check before any WAIT or RESOLVED lines and the footer:
+        SKYREACH-ITEM user | <one concrete decision, login or action only the user can take now>
+        Use agent instead for unfinished engineering, external for a dependency, optional for non-blocking verification (only optional items can accompany done). Write in the user's language. For an external item settled entirely by one public GitHub check append " | " and its URL as below. Do not repeat items already tracked.
         Write waiting instead of done if your own work succeeded and only something outside this chat still runs, such as a build server, and the user has nothing to decide or do about it now. Say what still runs and what to check afterwards.
-        Only when public GitHub results would settle the entire wait, name each of them on a line of its own, immediately before any SKYREACH-RESOLVED line and the waiting footer. Skyreach checks them and closes the wait when all are there:
+        Without ITEM lines, only when public GitHub results would settle the entire wait, name each of them on a line of its own, immediately before any SKYREACH-RESOLVED line and the waiting footer. Skyreach checks them and closes the wait when all are there:
         SKYREACH-WAIT https://github.com/OWNER/REPO/actions/runs/ID for a run that has to succeed, SKYREACH-WAIT https://github.com/OWNER/REPO/pull/NUMBER for a pull request that has to be merged, or SKYREACH-WAIT https://github.com/OWNER/REPO/releases/tag/TAG | NUMBER for a release that has to be public with at least that many files.
         Omit all of them for private repositories, uncertain targets, or when anything else remains to be done after them, such as a merge, a tag or another check.
-        Write attention instead of either if anything failed, if a part of the work is not finished or was not checked, if an action was refused, if the user has to decide something or do something that the work cannot be finished without, or if you found a separate problem that is still there, also an older one. Name only what is open. It stays on the user's list until it is resolved.
+        Write attention if required work failed, is not finished, was not checked, was refused, or needs the user to decide or act. A separate problem outside the request belongs in the answer only. Name only what is open. It stays on the user's list until it is resolved.
         """;
 
     [GeneratedRegex(@"^[ \t>*_`]*SKYREACH:[ \t]*(done|waiting|attention)[ \t]*\|[ \t]*(.*?)[ \t*_`\r]*$", RegexOptions.IgnoreCase | RegexOptions.Multiline)] private static partial Regex Line();
@@ -54,6 +58,8 @@ internal static partial class TaskOutcome
     {
         if (Line().Matches(answer) is not { Count: > 0 } lines) return null;
         var last = lines[^1];
+        // Structured reports are routed once after the criteria are available.
+        if (answer.Contains("SKYREACH-ITEM ", StringComparison.Ordinal) || answer.Contains("SKYREACH-RESOLVED ", StringComparison.Ordinal)) return null;
         var text = last.Groups[2].Value.Trim();
         return last.Groups[1].Value.Equals("attention", StringComparison.OrdinalIgnoreCase)
             && answer.AsSpan(last.Index + last.Length).Trim().IsEmpty && text.Length is > 0 and <= Longest && text[0] != '<' ? text : null;

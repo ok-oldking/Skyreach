@@ -43,6 +43,7 @@ public sealed record AgentTaskView(string Id, string App, string AppName, string
     public string Attention { get; init; } = "";
     /// <summary>What is open is only something outside that still runs, such as a build server. The user is not needed for it now.</summary>
     public bool Waiting { get; init; }
+    public PendingWork? Work { get; init; }
     public string Selection { get; init; } = "";
     /// <summary>The interrupted tasks that this one continues. They have no line of their own any more.</summary>
     public IReadOnlyList<string> Continues { get; init; } = [];
@@ -130,9 +131,14 @@ public sealed partial class AgentTasks
         lock (_gate)
         {
             var task = _tasks.FirstOrDefault(t => t.Id == report.Id);
-            return task is { ResolvedBy: not null } or { SupersededBy: not null }
-                ? report with { Attention = null, Waiting = false }
-                : task is { IsOpen: true } ? report with { Attention = task.Attention, Waiting = task.Waiting } : report;
+            return task is { ResolvedBy: not null } or { SupersededBy: not null } or { Dismissed: true }
+                ? report with
+                {
+                    Attention = null, Waiting = false, Work = null,
+                    Disposition = task.Dismissed ? "dismissed" : task.SupersededBy != null ? "transferred" : "accepted",
+                    ReviewedBy = task.ResolvedBy ?? task.SupersededBy
+                }
+                : task is { IsOpen: true } ? report with { Attention = task.Attention, Waiting = task.Waiting, Work = WorkOf(task) } : report;
         }
     }
 
@@ -181,6 +187,7 @@ public sealed partial class AgentTasks
         Schedule = task.Scheduled?.Schedule ?? "", Here = task.Here != null, Step = StepOf(task),
         ResumeAt = task.ResumeAt, ResumeRetry = task.IsPostResetRetry ? task.ImmediateLimitRetries : 0,
         Overrides = task.Overrides, Effective = DisplayChoice(task), ModelNote = task.ModelNote,
+        Work = WorkOf(task),
         Attention = task.PendingCommand?.Report.CommandReview ?? (task.IsOpen ? task.Attention! : AsksNow(task) ? task.Asked! : ""), Waiting = task.IsOpen && task.Waiting,
         Selection = task.Selection, Notes = task.DraftNotes, DispatchAt = task.DispatchAt, CountdownLeft = task.DispatchAt == null ? task.Countdown : null, CountdownPaused = task.CountdownBegun || _countdownHold == CountdownHold.Speech, CanSend = !_denied && task is { Ended: null, IsDraft: true }
     };
@@ -299,9 +306,14 @@ public sealed partial class AgentTasks
         lock (_gate)
             if (_tasks.FirstOrDefault(t => t.Id == id && t.Ended != null) is { } task)
             {
+                if (task.Dismissed) return;
                 task.Dismissed = true;
-                // It would come back with the next start.
-                if (task.IsOpen) Save();
+                if (task.IsOpen)
+                {
+                    RecordChange(task, [], task.Id, "dismissed", null);
+                    task.SettledAt = UtcNow;
+                    Save();
+                }
             }
         Changed?.Invoke();
     }

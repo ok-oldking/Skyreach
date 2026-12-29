@@ -79,6 +79,8 @@ public sealed partial class TaskItem(string id) : ObservableObject
     internal string ShortPlace = "";
     /// <summary>What follows the stage in the entry.</summary>
     public string Line => Step.Length > 0 && !IsAttention ? $"{ShortPlace} · {Step}" : Place;
+    public bool Tracked { get; set; }
+    public string? WorkOwner { get; set; }
     public bool ShowDetail => IsAttention && Detail.Length > 0;
     /// <summary>The same in one quiet line, for an entry that needs nothing. The stage of one that waits for its limit says it already.</summary>
     public string Remark => IsAttention || IsWaitingForReset ? "" : Detail.ReplaceLineEndings(" · ");
@@ -201,8 +203,17 @@ public sealed partial class OverlayViewModel
         ShowTaskList(tasks, now);
     }
 
+    private string _workVersion = "";
+    public Func<TaskReport, TaskReport> ReviewReport => report => _host.Agents.ReviewedReport(report);
+
     internal void ShowTaskList(IReadOnlyList<AgentTaskView> tasks, DateTime now)
     {
+        var version = string.Join(' ', tasks.Where(t => t.Work != null).Select(t => $"{t.Id}:{t.Work!.Revision}:{t.Work.Handling}"));
+        if (version != _workVersion)
+        {
+            _workVersion = version;
+            OnPropertyChanged(nameof(ReviewReport));
+        }
         var shown = tasks.Where(t => t.Ended is not { } ended || now - ended < DoneLifetime || t.Id == OpenTask?.Id || t.Stage is AgentTaskStage.Failed or AgentTaskStage.Unconfirmed or AgentTaskStage.Unverified or AgentTaskStage.Unresolved).ToList();
         for (var i = 0; i < shown.Count; i++)
         {
@@ -228,20 +239,27 @@ public sealed partial class OverlayViewModel
     /// <summary>Puts every task into its group. Only what a task is decides that, so an entry moves on by itself when it is settled, goes on or ends.</summary>
     private void Arrange()
     {
-        var problems = Tasks.Where(t => t is { IsAttention: true, IsEnded: true }).ToList();
+        var problems = Tasks.Where(t => t is { IsAttention: true, IsEnded: true }).OrderByDescending(t => t.NeedsUser).ToList();
         if (problems.Count <= MostProblems) AllProblemsOpen = false;
         var asks = Tasks.Where(t => t is { IsAttention: true, IsEnded: false });
         Arrange(ActiveTasks, [.. asks, .. AllProblemsOpen ? problems : problems.Take(MostProblems),
             .. Tasks.Where(t => t is { IsAttention: false, IsEnded: false }).OrderBy(t => t.IsWaiting)]);
-        Arrange(EndedTasks, Tasks.Where(t => t is { IsAttention: false, IsEnded: true }).ToList());
+        Arrange(EndedTasks, Tasks.Where(t => t is { IsAttention: false, IsEnded: true })
+            .OrderBy(t => t.WorkOwner switch { "review" => 0, "handling" => 1, "agent" => 2, "external" => 3, "optional" => 4, _ => 5 }).ToList());
         TaskNeedsUser = Tasks.Any(t => t is { IsAttention: true, IsEnded: false, IsPendingDispatch: false });
         HasPendingDispatch = Tasks.Any(t => t.IsPendingDispatch);
         var outside = EndedTasks.Count(t => t.WaitsForOutside);
-        EndedSummary = T("{0} finished", EndedTasks.Count) + (outside > 0 ? " · " + T("{0} waiting for something outside", outside) : "");
+        var tracked = EndedTasks.Count(t => t.Tracked);
+        EndedSummary = string.Join(" · ", new[]
+        {
+            EndedTasks.Count > tracked ? T("{0} finished", EndedTasks.Count - tracked) : "",
+            tracked > outside ? T("{0} follow-ups", tracked - outside) : "",
+            outside > 0 ? T("{0} waiting for something outside", outside) : ""
+        }.Where(s => s.Length > 0));
         TasksWaitOutside = outside > 0;
         TasksDone = EndedTasks.Count > 0 && EndedTasks.All(t => t.IsDone);
-        CanClearTasks = EndedTasks.Count > 1;
-        var needs = Tasks.Where(t => t.IsAttention).Select(t => t.Id).ToList();
+        CanClearTasks = EndedTasks.Count - tracked > 1;
+        var needs = Tasks.Where(t => t.IsAttention && t.NeedsUser).Select(t => t.Id).ToList();
         if (!needs.SequenceEqual(TasksWithNeeds)) TasksWithNeeds = needs;
         Group();
         OnPropertyChanged(nameof(ShowTasks));
@@ -250,7 +268,11 @@ public sealed partial class OverlayViewModel
     /// <summary>Tells how many there are above each group with several. A single entry says everything itself.</summary>
     private void Group()
     {
-        foreach (var task in EndedTasks) (task.IsShown, task.GroupHeader, task.GroupMore, task.GroupCanClear) = (true, "", "", false);
+        foreach (var bucket in EndedTasks.GroupBy(t => t.WorkOwner))
+        {
+            foreach (var task in bucket) (task.IsShown, task.GroupHeader, task.GroupMore, task.GroupCanClear) = (true, "", "", false);
+            if (bucket.Key != null && bucket.Count() > 1) bucket.First().GroupHeader = $"{OwnerLabel(bucket.Key)} · {bucket.Count()}";
+        }
         var (firstNeed, firstRoutine) = (ActiveTasks.FirstOrDefault(t => t.IsAttention), ActiveTasks.FirstOrDefault(t => !t.IsAttention));
         foreach (var task in ActiveTasks)
         {
@@ -259,7 +281,8 @@ public sealed partial class OverlayViewModel
             var problems = task.IsAttention ? group.Count(t => t.IsEnded) : 0;
             task.GroupHeader = group.Count < 2 ? "" : string.Join(" · ", new (int Number, string One)[]
             {
-                (group.Count(t => t is { IsAttention: true, IsPendingDispatch: false }), "{0} need you"),
+                (group.Count(t => t is { IsAttention: true, NeedsUser: true, IsPendingDispatch: false }), "{0} need you"),
+                (group.Count(t => t is { IsAttention: true, NeedsUser: false, IsPendingDispatch: false }), "{0} issues"),
                 (group.Count(t => t.IsPendingDispatch), "{0} sending soon"),
                 (group.Count(t => t is { IsAttention: false, IsWaiting: false }), "{0} running"),
                 (group.Count(t => t is { IsAttention: false, IsWaiting: true }), "{0} waiting")
@@ -317,7 +340,7 @@ public sealed partial class OverlayViewModel
             AgentTaskStage.Unconfirmed => T("Delivery not certain"),
             AgentTaskStage.Completed => T("Done"),
             AgentTaskStage.Unverified => T("Not confirmed"),
-            AgentTaskStage.Unresolved => T("Ended, something is open"),
+            AgentTaskStage.Unresolved => WorkLabel(task.Work, task.Waiting),
             AgentTaskStage.Stopped => T("Stopped"),
             AgentTaskStage.NoLongerFollowed => T("No longer followed"),
             _ => task.CanRetry ? T("Not delivered") : T("Failed")
@@ -362,7 +385,8 @@ public sealed partial class OverlayViewModel
                 task.AppName, When(new DateTimeOffset(resetAt, TimeSpan.Zero), now)));
         if (task.Ended == null && task.Note.Length > 0) details.Add(UserErrors.Explain(task.Note, task.AppName));
         if (task.Stage is AgentTaskStage.Failed or AgentTaskStage.Unconfirmed or AgentTaskStage.Unverified && task.Problem.Length > 0) details.Add(UserErrors.Explain(task.Problem, task.AppName));
-        if (task.Attention.Length > 0) details.Add(T("The agent reports: {0}", task.Attention));
+        if (task.Work is { } work) details.Add(WorkDetails(work));
+        else if (task.Attention.Length > 0) details.Add(T("The agent reports: {0}", task.Attention));
         // Once the work is over, the report tells what became of a change.
         if (task.Ended == null)
             foreach (var change in task.Changes)
@@ -375,11 +399,14 @@ public sealed partial class OverlayViewModel
                     _ => T("Correction waits to be read: {0}", change.Text)
                 });
         item.Detail = string.Join("\n", details);
-        item.NeedsUser = task.Stage is AgentTaskStage.NeedsUser or AgentTaskStage.Missed or AgentTaskStage.Draft or AgentTaskStage.Quiet or AgentTaskStage.Unconfirmed or AgentTaskStage.Unverified || task is { Stage: AgentTaskStage.Unresolved, Waiting: false } || task.Ended == null && task.Changes.Any(c => c.State == Delivery.NotSent);
+        item.WorkOwner = task.Work?.Owner;
+        item.Tracked = task.Stage == AgentTaskStage.Unresolved;
+        var asks = item.Tracked && !task.Waiting && task.Work?.Owner is null or "user";
+        item.NeedsUser = task.CanRetry || task.Stage is AgentTaskStage.NeedsUser or AgentTaskStage.Missed or AgentTaskStage.Draft or AgentTaskStage.Quiet or AgentTaskStage.Unconfirmed or AgentTaskStage.Unverified || asks || task.Ended == null && task.Changes.Any(c => c.State == Delivery.NotSent);
         item.IsAttention = task.Stage is AgentTaskStage.NeedsUser or AgentTaskStage.Missed or AgentTaskStage.Draft or AgentTaskStage.PendingDispatch or AgentTaskStage.Failed or AgentTaskStage.Unverified
-            || task is { Stage: AgentTaskStage.Unconfirmed, Ended: not null } or { Stage: AgentTaskStage.Unresolved, Waiting: false } || task.Ended == null && task.Changes.Any(c => c.State == Delivery.NotSent);
+            || task is { Stage: AgentTaskStage.Unconfirmed, Ended: not null } || asks || task.Ended == null && task.Changes.Any(c => c.State == Delivery.NotSent);
         item.IsWaiting = task.Stage is AgentTaskStage.WaitsForTask or AgentTaskStage.WaitsForReset or AgentTaskStage.Queued;
-        item.WaitsForOutside = task is { Stage: AgentTaskStage.Unresolved, Waiting: true };
+        item.WaitsForOutside = item.Tracked && task.Waiting && task.Work?.Handling == null;
         item.HasFailed = task.Stage == AgentTaskStage.Failed;
         item.IsDone = task.Stage == AgentTaskStage.Completed;
         item.IsEnded = task.Ended != null;
@@ -488,11 +515,34 @@ public sealed partial class OverlayViewModel
 
     /// <summary>What still needs the user is no history, and stays.</summary>
     [RelayCommand]
-    private void ClearTasks() => DismissAll(EndedTasks);
+    private void ClearTasks() => DismissAll(EndedTasks.Where(t => !t.Tracked));
 
     /// <summary>The user has looked at what ended without being settled. What goes on is not touched.</summary>
     [RelayCommand]
     private void ClearProblems() => DismissAll(ActiveTasks.Where(t => t is { IsAttention: true, CanDismiss: true }));
+
+    internal static string ReviewedLabel(TaskReport report) => report.Disposition switch
+    {
+        "dismissed" => T("Reminder dismissed"),
+        "transferred" => T("Tracked in {0}", report.ReviewedBy ?? ""),
+        _ => T("Done")
+    };
+
+    internal static string OwnerLabel(string owner) => owner switch
+    {
+        "user" => T("Your action"),
+        "handling" => T("Agent assigned"),
+        "agent" => T("Agent follow-up"),
+        "external" => T("Waiting outside"),
+        "optional" => T("Optional check"),
+        _ => T("Needs review")
+    };
+
+    private static string WorkLabel(PendingWork? work, bool waiting) => work != null ? OwnerLabel(work.Owner) :
+        waiting ? T("Waiting outside") : T("Ended, something is open");
+
+    private static string WorkDetails(PendingWork work) => (work.Handling == null ? "" : T("Assigned to {0}", work.Handling) + "\n")
+        + string.Join("\n", work.Criteria.Select(c => $"{c.Number}. {OwnerLabel(c.Owner)} · {c.Text}"));
 
     private void DismissAll(IEnumerable<TaskItem> tasks)
     {

@@ -20,9 +20,13 @@ public sealed partial class AgentTasks
     private static bool OutsideWait(AgentTask task) => task is
         { IsOpen: true, Waiting: true, Attention.Length: > 0, Problem: not { Length: > 0 }, Delivery: Delivery.Active, Dismissed: false, Scheduled: null };
 
+    private static bool CanCheckItems(AgentTask task) => task is
+        { IsOpen: true, Delivery: Delivery.Active, Dismissed: false, Scheduled: null, Work: { } work }
+        && work.Open.Any(c => c.Target != null && c.Owner == "external");
+
     private void RecordPublicRun(AgentTask task)
     {
-        if (!OutsideWait(task)) return;
+        if (!OutsideWait(task) || task.Work != null) return;
         var start = task.Result.Length;
         var targets = new List<string>();
         while (start > 1)
@@ -49,7 +53,7 @@ public sealed partial class AgentTasks
             {
                 await Task.Delay(TimeSpan.FromMinutes(minutes), _clock, _shutdown.Token);
                 lock (_gate)
-                    if (!OutsideWait(task) || !_tasks.Contains(task)) return;
+                    if (!(OutsideWait(task) || CanCheckItems(task)) || !_tasks.Contains(task)) return;
                 await CheckOutsideWaitsAsync();
             }
         }
@@ -64,7 +68,16 @@ public sealed partial class AgentTasks
             if (_closing) return Task.CompletedTask;
             foreach (var task in _tasks)
             {
-                if (!OutsideWait(task) || task.PublicRun is not { } saved || task.NextRunCheck > UtcNow) continue;
+                if (task.NextRunCheck > UtcNow) continue;
+                if (CanCheckItems(task))
+                {
+                    task.NextRunCheck = UtcNow.AddMinutes(2);
+                    foreach (var item in task.Work!.Open.Where(c => c.Owner == "external" && c.Target != null))
+                        if (PublicTarget().Match(item.Target!) is { Success: true } target)
+                            checks.Add(Task.Run(() => CheckItemAsync(task, item, target)));
+                    continue;
+                }
+                if (!OutsideWait(task) || task.Work != null || task.PublicRun is not { } saved) continue;
                 var targets = saved.Split('\n').Select(t => PublicTarget().Match(t)).ToList();
                 if (targets.Any(t => !t.Success)) continue;
                 task.NextRunCheck = UtcNow.AddMinutes(2);
@@ -72,6 +85,18 @@ public sealed partial class AgentTasks
             }
         }
         return Task.WhenAll(checks);
+    }
+
+    private async Task CheckItemAsync(AgentTask task, WorkCriterion item, Match target)
+    {
+        if (!await IsMetAsync(target)) return;
+        lock (_gate)
+        {
+            if (_closing || !_tasks.Contains(task) || !CanCheckItems(task) || !task.Work!.Open.Contains(item)) return;
+            Accept(task, item.Number.ToString(), task.Id, "GitHub: " + target.Value);
+            SaveHistory();
+        }
+        Changed?.Invoke();
     }
 
     private async Task CheckTargetsAsync(AgentTask task, List<Match> targets, string saved)

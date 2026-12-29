@@ -133,6 +133,9 @@ public sealed class TaskReportCard : Border
     public static readonly StyledProperty<IReadOnlyList<string>?> NeedsProperty = AvaloniaProperty.Register<TaskReportCard, IReadOnlyList<string>?>(nameof(Needs));
     /// <summary>The tasks that need the user now. The card stays in the conversation, and must not go on asking once its task does not. Null when nobody knows.</summary>
     public IReadOnlyList<string>? Needs { get => GetValue(NeedsProperty); set => SetValue(NeedsProperty, value); }
+    public static readonly StyledProperty<Func<TaskReport, TaskReport>?> ReviewProperty =
+        AvaloniaProperty.Register<TaskReportCard, Func<TaskReport, TaskReport>?>(nameof(Review));
+    public Func<TaskReport, TaskReport>? Review { get => GetValue(ReviewProperty); set => SetValue(ReviewProperty, value); }
     private bool _isSettled;
     public static readonly StyledProperty<Action<AgentReport, bool>?> DecideProperty = AvaloniaProperty.Register<TaskReportCard, Action<AgentReport, bool>?>(nameof(Decide));
     public Action<AgentReport, bool>? Decide { get => GetValue(DecideProperty); set => SetValue(DecideProperty, value); }
@@ -161,7 +164,7 @@ public sealed class TaskReportCard : Border
             if (!finished.IsCompleted) _ = RefreshWhenReadyAsync(prompt, finished);
             if (prompt.Check?.Task is { IsCompleted: false } check) _ = RefreshWhenReadyAsync(prompt, check);
         }
-        if (change.Property == HeadingProperty || change.Property == TaskProperty || change.Property == CommandProperty
+        if (change.Property == ReviewProperty || change.Property == HeadingProperty || change.Property == TaskProperty || change.Property == CommandProperty
             || change.Property == AgentsProperty || change.Property == UsageCommandProperty || change.Property == FactsProperty || change.Property == DecideProperty
             || change.Property == NeedsProperty && IsSettled != _isSettled) Build();
     }
@@ -206,17 +209,19 @@ public sealed class TaskReportCard : Border
 
     private void Build()
     {
-        var task = Task;
-        Classes.Set("done", task is { IsDone: true });
+        var task = Task is { IsUnresolved: true } original && Review != null ? Review(original) : Task;
+        Classes.Set("done", task is { IsDone: true, Disposition: not ("dismissed" or "transferred") });
         Classes.Set("failed", task is { HasFailed: true });
         var settled = _isSettled = IsSettled;
         Classes.Set("stopped", settled || task is { IsStopped: true });
-        Classes.Set("needsUser", !settled && task is { IsUnresolved: true, IsWaiting: false });
-        var icon = task switch { null => "IconInfo", _ when settled => "IconCheck", { IsDone: true } => "IconCheck", { IsStopped: true } => "IconStop", { IsHere: true } => "IconClock", { IsWaiting: true } => "IconInfo", _ => "IconAlert" };
+        Classes.Set("needsUser", !settled && task is { IsUnresolved: true, IsWaiting: false } && task.Work?.Owner is null or "user");
+        var icon = task switch { null => "IconInfo", _ when settled => "IconCheck", { Disposition: "dismissed" or "transferred" } => "IconInfo", { IsDone: true } => "IconCheck", { IsStopped: true } => "IconStop", { IsHere: true } => "IconClock", { IsWaiting: true } => "IconInfo", _ => "IconAlert" };
         var title = task is { Title.Length: > 0 } ? task.Title : Heading ?? "";
         var state = T(task switch { null => "Skyreach task notification", { IsPrompt: true } => settled ? "No longer waiting for you" : "Needs you", { IsHere: true } => "Scheduled task", { IsScheduled: true, IsDone: true } => "Scheduled task finished",
             { IsScheduled: true, IsStopped: true } => "Scheduled task stopped", { IsScheduled: true, IsUnverified: true } => "Scheduled task ended without a final answer", { IsUnverified: true } => "Task ended without a final answer",
             { IsScheduled: true, IsUnresolved: true } => "Scheduled task ended with something open", { IsUnresolved: true } => "Task ended with something open", { IsScheduled: true } => "Scheduled task failed", { IsDone: true } => "Task finished", { IsStopped: true } => "Task stopped", _ => "Task failed" });
+        if (task?.Disposition != null) state = ViewModels.OverlayViewModel.ReviewedLabel(task);
+        if (task?.Work != null) state = ViewModels.OverlayViewModel.OwnerLabel(task.Work.Owner);
         var caption = string.Join(" · ", new[] { state, task?.App ?? "", task?.Model ?? "", ViewModels.AgentModelPicker.Level(task?.Effort ?? ""), task?.Project ?? "" }.Where(p => p.Length > 0));
         var canOpen = task != null && (task.Result.Length > 0 || task.Request.Length > 0);
         // On a card that opens something, a press on the words is a click. A selection of the conversation still includes them.

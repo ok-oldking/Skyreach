@@ -308,7 +308,7 @@ public sealed partial class OverlayViewModel
                 json["input"] = origin.Input;
                 if (origin.ClientId != null) json["clientId"] = origin.ClientId;
             }
-            if (message.Task is { } task) json["report"] = Report(task);
+            if (message.Task is { } task) json["report"] = Report(_host.Agents.ReviewedReport(task));
             var text = message.Text.Length == 0 && message.Attachments.Count > 0 ? Attachment.Names(message.Attachments) : message.Text;
             return new(Id(index), text.Length > MostCharacters ? text[..MostCharacters] + "…" : text, status, json);
         }
@@ -317,7 +317,7 @@ public sealed partial class OverlayViewModel
         {
             ["id"] = report.Id, ["title"] = report.Title,
             ["stage"] = report.IsHere ? "working" : report.IsPrompt ? "needsUser" : report.IsUnresolved ? "unresolved" : report.IsDone ? "completed" : report.IsStopped ? "stopped" : report.IsUnverified ? "unverified" : "failed",
-            ["agent"] = report.App, ["project"] = report.Project,
+            ["agent"] = report.App, ["project"] = report.Project, ["owner"] = report.Work?.Owner, ["disposition"] = report.Disposition, ["reviewedBy"] = report.ReviewedBy,
             ["detail"] = report.Problem.Length > 0 ? UserErrors.Explain(report.Problem, report.App) : report.Attention ?? ""
         };
 
@@ -384,6 +384,7 @@ public sealed partial class OverlayViewModel
             var json = new JsonObject
             {
                 ["id"] = task.Id, ["title"] = task.Summary.Length > 0 ? task.Summary : task.Title, ["stage"] = StageOf(task), ["agent"] = task.AppName, ["project"] = task.Project,
+                ["owner"] = task.Work?.Owner, ["handling"] = task.Work?.Handling, ["needsUser"] = item.NeedsUser,
                 ["step"] = task.Step?.Text ?? "", ["detail"] = item.Detail, ["startedAt"] = PhoneTime.Text(task.Since), ["actions"] = actions
             };
             if (task.Ended is { } ended) json["endedAt"] = PhoneTime.Text(ended);

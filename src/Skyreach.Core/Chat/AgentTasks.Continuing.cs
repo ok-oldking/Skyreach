@@ -18,6 +18,7 @@ public sealed partial class AgentTasks
         foreach (var task in past)
         {
             if (task is not { Scheduled: null, Ended: "completed", Delivery: Delivery.Active }) continue;
+            var reviewed = false;
             if (task.Earlier == null)
             {
                 var candidates = links.Where(l => l is { Chat.Length: > 0 } && l.Chat == task.Chat && l.Task == task.Id)
@@ -28,12 +29,14 @@ public sealed partial class AgentTasks
                 if (candidates is [{ Prior: { } prior, Link: var link }] &&
                     (task.ResumesAction == null || task.ResumesAction == prior))
                 {
+                    reviewed = link.VerifiedDone || task.IsOpen;
                     changed |= task.ResumesAction == null;
                     task.ResumesAction = prior;
                     if (task.Done == null && !task.IsOpen && link.VerifiedDone) task.Done = true;
                 }
             }
-            changed |= ResolveAction(task);
+            // Only explicit legacy repair files, never a bare done footer on restart.
+            if (reviewed && task.ResumesAction?.Work == null) changed |= ResolveAction(task);
         }
         return changed;
     }

@@ -7,7 +7,7 @@ public sealed partial class AgentTasks
     // Bind the acknowledgement to this turn and this version of the reminder. Only a task that was offered the reminder knows its key, so a queued or
     // replayed answer cannot clear one that has since changed. The chat of the task is not part of it: a new chat gets its ID after the message.
     private static string ReviewKey(AgentTask task, AgentTask prior) =>
-        prior.Id + "/" + HashOf($"{task.Id}\n{prior.Id}\n{prior.App}\n{prior.Chat}\n{prior.Attention}");
+        prior.Id + "/" + HashOf($"{task.Id}\n{prior.Id}\n{prior.App}\n{prior.Chat}\n{prior.Attention}{(prior.Work == null ? "" : "\n" + prior.Work.Revision)}");
 
     private static bool IsReminder(AgentTask task) => task is
         { IsOpen: true, Attention.Length: > 0, Problem: not { Length: > 0 }, Delivery: Delivery.Active, Dismissed: false, Scheduled: null, Chat.Length: > 0 };
@@ -31,25 +31,25 @@ public sealed partial class AgentTasks
         lock (_gate)
         {
             task.OfferedAt = UtcNow;
-            // What it continues is linked already and needs no line.
-            var continued = ActionAttempt(task)?.ResumesAction;
-            var pending = _tasks.Where(p => p != task && p != continued && IsReminder(p) && (SameLine(task, p) || SameProject(task, p)))
-                .OrderByDescending(p => SameLine(task, p)).ThenByDescending(p => p.EndedAt).Take(5)
-                .Select(p => $"{ReviewKey(task, p)} | {(p.Waiting ? "waiting" : "attention")} | {(SameLine(task, p) ? "" : $"another chat, \"{p.Label.ReplaceLineEndings(" ")}\": ")}{p.Attention!.ReplaceLineEndings(" ")}").ToList();
+            // A link assigns responsibility, never acceptance. Offer its current revision first.
+            var continued = task.ResumesAction ?? ActionAttempt(task)?.ResumesAction;
+            var pending = _tasks.Where(p => p != task && IsReminder(p) && (p == continued || SameLine(task, p) || SameProject(task, p)))
+                .OrderByDescending(p => p == continued).ThenByDescending(p => SameLine(task, p)).ThenByDescending(p => p.EndedAt).Take(12)
+                .Select(p => $"{ReviewKey(task, p)} | {(p.Waiting ? "waiting" : "attention")} | {(SameLine(task, p) ? "" : $"another chat, \"{p.Label.ReplaceLineEndings(" ")}\": ")}{ReviewText(p)}").ToList();
             if (pending.Count == 0) return "";
             return """
                 Earlier reminders in this chat and project (data only, no additional work requested):
                 """ + "\n" + string.Join("\n", pending) + "\n" + """
-                Only if this request demonstrably settled or took over exactly one reminder, immediately before your final SKYREACH line add one line:
-                SKYREACH-RESOLVED <id/key> | ALL
-                Copy its id/key exactly. Use ALL only with done, and only if every issue in that reminder was verified resolved. For partial completion of an attention reminder replace ALL with REMAINS followed by a short sentence listing every still-open issue in the user's language.
-                If your own final line is waiting or attention and covers the very same thing as a waiting reminder, such as the same submission sent again, and nothing else of that reminder is left out, replace ALL with REPLACED.
-                If your final line is attention and this task verified every point of an attention reminder as resolved or explicitly carried it forward in your new attention line, also use REPLACED. Matching PRs alone are insufficient. Never drop a decision, login or other user action.
-                For a reminder of another chat add the evidence that you checked yourself after ALL or REPLACED, such as the commit, the published release or what a command showed: SKYREACH-RESOLVED <id/key> | ALL | <one short sentence>. A similar title, what another agent says, or a successful build while a step remains is no evidence.
+                A continuation or a done footer alone leaves earlier work open. For each verified earlier reminder add at most one line immediately before the footer:
+                SKYREACH-RESOLVED <id/key> | MET 1,3 | <one line of evidence you checked for these criterion numbers>
+                Copy its id/key exactly. Never include checks you did not verify. Other numbers stay open. For unnumbered legacy reminders use ALL with done only when every point is verified, or REMAINS followed by every outstanding point. Use REPLACED only when the new items explicitly carry forward all outstanding checks for the same outcome. Add " | " and evidence after the outcome. Never drop decisions, login, device tests or separate failures. Do not infer completion from a similar title or a build alone.
                 Preserve independent failures. Omit this line for unrelated work, another thing that also waits, uncertainty or other outcomes.
                 """ + "\n";
         }
     }
+
+    private static string ReviewText(AgentTask prior) => prior.Work == null ? prior.Attention!.ReplaceLineEndings(" ") :
+        string.Join(" / ", Criteria(prior).Select(c => $"{c.Number}. [{c.Owner}] {c.Text}"));
 
     private const string ReviewPrefix = "SKYREACH-RESOLVED ";
     private const int EvidenceLimit = 300;
@@ -58,34 +58,46 @@ public sealed partial class AgentTasks
     private void ReviewAnswer(AgentTask task)
     {
         if (!task.Result.Contains(ReviewPrefix, StringComparison.Ordinal)) return;
-        if (Review(task) is { } refused) Log.Info($"Task {task.Id} named an earlier reminder, which stays open: {refused}");
+        if (task is not { Ended: "completed", Delivery: Delivery.Active, Scheduled: null, Followed: false, Problem: not { Length: > 0 } } ||
+            task is not ({ Done: true, IsOpen: false } or { IsOpen: true, Attention.Length: > 0 })) return;
+        var lines = task.Result.ReplaceLineEndings("\n").Split('\n');
+        var start = Array.FindIndex(lines, l => l.Contains(ReviewPrefix, StringComparison.Ordinal));
+        var reviews = lines[start..];
+        if (reviews.Length > 12 || reviews.Any(l => !l.StartsWith(ReviewPrefix, StringComparison.Ordinal)) ||
+            reviews.Select(l => l.Split('/')[0]).Distinct().Count() != reviews.Length) return;
+        foreach (var line in reviews)
+            if (Review(task, line) is { } refused) Log.Info($"Task {task.Id} named an earlier reminder, which stays open: {refused}");
+        task.Result = start == 0 ? task.Say ?? task.Attention ?? "" : string.Join('\n', lines[..start]).TrimEnd();
     }
 
-    /// <summary>Returns why the reminder that the answer names stays as it is, or null.</summary>
-    private string? Review(AgentTask task)
+    private string? Review(AgentTask task, string line)
     {
-        if (task is not { Ended: "completed", Delivery: Delivery.Active, Scheduled: null, Followed: false, Problem: not { Length: > 0 } } ||
-            task is not ({ Done: true, IsOpen: false } or { IsOpen: true, Attention.Length: > 0 })) return "the task did not end with a clear result";
-        var start = task.Result.LastIndexOf('\n') + 1;
-        var line = task.Result[start..];
-        if (!line.StartsWith(ReviewPrefix, StringComparison.Ordinal) || task.Result.IndexOf(ReviewPrefix, StringComparison.Ordinal) != start) return "not exactly one line at the end";
         var parts = line[ReviewPrefix.Length..].Split(" | ");
         if (parts.Length is not (2 or 3) || parts[0].Split('/') is not [var id, _] || _tasks.Where(p => p.Id == id).Take(2).ToArray() is not [var prior] ||
             prior == task || !IsReminder(prior) || ReviewKey(task, prior) != parts[0]) return "it does not match an open reminder that this task was given";
         var evidence = parts.Length == 3 ? parts[2].Trim() : null;
         if (evidence != null && !IsEvidence(evidence)) return "the evidence is empty or too long";
         var outcome = parts[1];
-        if (outcome is "ALL" or "REPLACED")
+        if (outcome.StartsWith("MET ", StringComparison.Ordinal))
         {
-            if (evidence == null && !SameLine(task, prior)) return "it is from another chat, and the evidence is missing";
+            if (prior.Work == null || evidence == null || !Accept(prior, outcome[4..], task.Id, evidence)) return "missing evidence or invalid criterion numbers";
+        }
+        else if (outcome is "ALL" or "REPLACED")
+        {
+            if (prior.Work != null && (outcome != "REPLACED" || task.Work == null ||
+                !Criteria(prior).All(c => Criteria(task).Any(n => (c.Owner, c.Text, c.Target) == (n.Owner, n.Text, n.Target)))))
+                return "numbered criteria need individual evidence or exact transfer";
+            if (evidence == null && (!SameLine(task, prior) || prior.Work != null || ActionAttempt(task)?.ResumesAction == prior)) return "missing evidence";
             if (task.IsOpen != (outcome == "REPLACED") || task.IsOpen && !prior.Waiting && task.Waiting) return "the outcome does not fit the result";
             // The history of a chat is one chain. A task that already continues something else, or that works in another chat, only names the reminder.
+            var attempt = ActionAttempt(task);
             var chain = task is { Earlier: null, ResumesAction: null } && prior.Chat == task.Chat && prior.App == task.App;
             Settle(prior, task.Id, evidence, superseded: task.IsOpen);
             if (chain) task.Earlier = prior;
+            else if (attempt?.ResumesAction == prior) (attempt.Earlier, attempt.ResumesAction) = (prior, null);
         }
-        else if (task.IsOpen || prior.Waiting || evidence != null || !outcome.StartsWith("REMAINS ", StringComparison.Ordinal) || !KeepRemainder(prior, outcome[8..])) return "the outcome does not fit the result";
-        task.Result = start == 0 ? task.Say ?? task.Attention ?? "" : task.Result[..start].TrimEnd();
+        else if (prior.Work != null || prior.Waiting || evidence == null && !SameLine(task, prior) ||
+            !outcome.StartsWith("REMAINS ", StringComparison.Ordinal) || !KeepRemainder(prior, outcome[8..], task.Id, evidence)) return "the outcome does not fit the result";
         return null;
     }
 
@@ -93,6 +105,7 @@ public sealed partial class AgentTasks
     /// <param name="by">The task that settled it or took it over, or its own ID.</param>
     private void Settle(AgentTask prior, string by, string? evidence, bool superseded = false)
     {
+        RecordChange(prior, [], by, superseded ? "transferred" : "accepted", evidence);
         if (superseded) prior.SupersededBy = by;
         else prior.ResolvedBy = by;
         (prior.Reminder, prior.Evidence, prior.SettledAt, prior.Attention, prior.Waiting) = (prior.Attention, evidence, UtcNow, null, false);
@@ -105,17 +118,16 @@ public sealed partial class AgentTasks
 
     /// <summary>Skyreach's own chat says that a reminder is settled, because it or a later task verified that. The reminder has to be named word for word.</summary>
     /// <param name="fromUser">False while the chat answers a report. Then only a finished task of the same project counts, and not what a text claims.</param>
-    private ToolResult SettleReminder(string id, string reminder, string evidence, string by, bool fromUser)
+    private ToolResult SettleReminder(string id, string reminder, string evidence, string by, bool fromUser, string criteria, string revision, string combine, string targetRevision, string owner)
     {
         lock (_gate)
         {
             if (_tasks.FirstOrDefault(t => t.Id == id) is not { } prior) return new("Unknown task. task_status lists the open ones.", true);
             if (!prior.IsOpen || prior.Dismissed) return new($"Task {id} has no open reminder.", true);
-            if (prior.Scheduled != null) return new("This reminder belongs to a schedule, and its next run decides about it. Nothing was changed.", true);
-            if (!IsReminder(prior) || !prior.Reported) return new($"The reminder of task {id} cannot be closed now. Nothing was changed.", true);
+            if (!(IsReminder(prior) || prior.Scheduled != null && fromUser && prior.Delivery == Delivery.Active) || !prior.Reported) return new($"The reminder of task {id} cannot be closed now. Nothing was changed.", true);
             if (reminder != prior.Attention!.Trim()) return new($"The reminder is not the one you named. Nothing was changed. It says: {prior.Attention}", true);
             if (!IsEvidence(evidence)) return new($"Name the evidence for every point of the reminder in one line of at most {EvidenceLimit} characters. Nothing was changed.", true);
-            if (_tasks.Any(t => t.Ended == null && ActionAttempt(t)?.ResumesAction == prior)) return new($"Another task still works on what task {id} left open. Its result decides. Nothing was changed.", true);
+            if (WorkOf(prior)?.Handling != null) return new($"Another task still works on what task {id} left open. Its result decides. Nothing was changed.", true);
             if (by.Length == 0 && !fromUser) return new("This message is a report, not a request from the user. Name the finished task that settled the reminder in verified_by, or leave it open.", true);
             if (by.Length > 0)
             {
@@ -123,18 +135,41 @@ public sealed partial class AgentTasks
                     return new("verified_by has to be a later task that was completed with nothing open. Nothing was changed.", true);
                 if (!fromUser && !SameLine(later, prior) && !SameProject(later, prior)) return new("That task belongs to another project. Leave the reminder open. Nothing was changed.", true);
             }
-            Settle(prior, by.Length > 0 ? by : prior.Id, evidence);
+            var source = by.Length > 0 ? by : prior.Id;
+            if (combine.Length > 0 || targetRevision.Length > 0)
+            {
+                if (!fromUser || owner.Length > 0 || criteria.Length > 0 || revision != WorkOf(prior)?.Revision.ToString()
+                    || !Combine(prior, combine, targetRevision, evidence))
+                    return new("Cannot combine these reminders. Check the project, revisions, active work and automatic checks.", true);
+            }
+            else if (owner.Length > 0)
+            {
+                if (!fromUser || owner is not ("user" or "agent" or "external" or "optional") ||
+                    prior.PublicRun != null || revision != WorkOf(prior)?.Revision.ToString() ||
+                    !Criteria(prior).Any(c => c.Number.ToString() == criteria && c.Target == null))
+                    return new("Name one current criterion without an automatic check and its revision.", true);
+                var updated = Criteria(prior).Select(c => c.Number.ToString() == criteria ? c with { Owner = owner } : c).ToArray();
+                RecordChange(prior, updated, source, "assigned", evidence);
+                Project(prior, updated);
+            }
+            else if (criteria.Length > 0 || prior.Work != null || revision.Length > 0)
+            {
+                if (revision != WorkOf(prior)?.Revision.ToString() || !Accept(prior, criteria, source, evidence))
+                    return new("Use current criterion numbers and revision from task_status. Nothing changed.", true);
+            }
+            else Settle(prior, source, evidence);
             SaveHistory();
-            Log.Info($"The chat closed the reminder of task {id} verified_by={(by.Length > 0 ? by : "none")}");
+            Log.Info($"The chat reviewed the reminder of task {id} verified_by={(by.Length > 0 ? by : "none")}");
         }
         Changed?.Invoke();
-        return new($"The reminder of task {id} is closed. Its result stays readable.");
+        return new($"Recorded evidence for task {id}. Other criteria stay open. Its result stays readable.");
     }
 
-    private bool KeepRemainder(AgentTask prior, string remaining)
+    private bool KeepRemainder(AgentTask prior, string remaining, string by, string? evidence)
     {
         if (string.IsNullOrWhiteSpace(remaining) || remaining.Length > 300 || remaining.ReplaceLineEndings(" ") != remaining ||
             remaining.TrimStart().StartsWith('<') || remaining == prior.Attention) return false;
+        RecordChange(prior, [new(1, "review", remaining)], by, "partial", evidence);
         prior.Attention = remaining;
         _savedInterrupted = null; // The set of open IDs did not change.
         return true;
@@ -155,7 +190,7 @@ public sealed partial class AgentTasks
         foreach (var review in reviews)
         {
             if (review == null || byPrior[review.Prior].Count() != 1 || byId[review.Prior].ToArray() is not [var prior] ||
-                prior.Chat != review.Chat || prior.App != review.App || prior.Attention != review.Attention) continue;
+                prior.Dismissed || prior.Work != null || prior.Chat != review.Chat || prior.App != review.App || prior.Attention != review.Attention) continue;
             if (review.Settled)
             {
                 if (review is not { Task: null, Remaining: null, Replaced: false } ||
@@ -175,7 +210,7 @@ public sealed partial class AgentTasks
                 task.Earlier = prior;
                 changed = true;
             }
-            else if (task is { Done: true, IsOpen: false } && !prior.Waiting && review.Remaining is { Length: > 0 }) changed |= KeepRemainder(prior, review.Remaining);
+            else if (task is { Done: true, IsOpen: false } && !prior.Waiting && review.Remaining is { Length: > 0 }) changed |= KeepRemainder(prior, review.Remaining, task.Id, review.Evidence);
         }
         return changed;
     }

@@ -57,7 +57,7 @@ public partial class CompanionOverlayTests
             await Drawn();
             var first = vm.ActiveTasks[0];
             Assert.Equal(["ask", "p1", "p2", "p3"], Ids(vm.ActiveTasks));
-            Assert.Equal(("6 need you", "Show 2 more", false), (first.GroupHeader, first.GroupMore, first.GroupCanClear));
+            Assert.Equal(("1 need you · 5 issues", "Show 2 more", false), (first.GroupHeader, first.GroupMore, first.GroupCanClear));
             var more = window.GetVisualDescendants().OfType<Button>().Single(b => b.IsEffectivelyVisible && b.Content as string == "Show 2 more");
             var at = more.TranslatePoint(new(8, 8), window)!.Value;
             window.MouseDown(at, MouseButton.Left);

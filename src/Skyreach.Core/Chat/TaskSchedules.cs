@@ -37,6 +37,7 @@ public sealed record ScheduleRun(string Id, DateTimeOffset Due, ScheduleRunState
     public string? Attention { get; init; }
     /// <summary>That is only something outside that still runs.</summary>
     public bool Waiting { get; init; }
+    public WorkLog? Work { get; init; }
     /// <summary>In full until Skyreach's chat has it, and then only the start.</summary>
     public string Result { get; init; } = "";
     /// <summary>The chat has asked the user about it.</summary>
@@ -345,12 +346,12 @@ public sealed class TaskSchedules
 
     /// <summary>The first end counts. True when the schedule was paused because of it.</summary>
     /// <param name="counts">False for a failure that says nothing about the task, such as that Skyreach was closed.</param>
-    public bool End(string run, ScheduleRunState state, string problem = "", string result = "", bool counts = true, string? attention = null, bool waiting = false)
+    public bool End(string run, ScheduleRunState state, string problem = "", string result = "", bool counts = true, string? attention = null, bool waiting = false, WorkLog? work = null)
     {
         var paused = false;
         Update(run, (s, r) =>
         {
-            s = Change(s, r.Id, _ => r with { State = state, Ended = Now, Problem = problem, Attention = attention, Waiting = waiting, Result = result.Length > AgentReport.ResultLimit ? result[..AgentReport.ResultLimit] : result });
+            s = Change(s, r.Id, _ => r with { State = state, Ended = Now, Problem = problem, Attention = attention, Waiting = waiting, Work = work, Result = result.Length > AgentReport.ResultLimit ? result[..AgentReport.ResultLimit] : result });
             if (state == ScheduleRunState.Completed) return s with { Failures = 0 };
             if (state != ScheduleRunState.Failed || !counts) return s;
             s = s with { Failures = s.Failures + 1 };

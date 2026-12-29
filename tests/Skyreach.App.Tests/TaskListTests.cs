@@ -41,6 +41,25 @@ public partial class CompanionOverlayTests
         Assert.True(Assert.Single(vm.ActiveTasks).NeedsUser);
         return Task.CompletedTask;
     });
+    [Fact]
+    public Task WorkOwnersCountOnlyCurrentUserActions() => Run((_, vm, _) =>
+    {
+        AgentTaskView Pending(string owner) => Task_(owner, AgentTaskStage.Unresolved, ended: true) with
+        {
+            Attention = "Check", Waiting = owner == "external",
+            Work = new(owner, 1, [new(1, owner, "Check")], owner == "handling" ? "f5d778f7" : null)
+        };
+        vm.ShowTaskList([Pending("agent"), Pending("optional"), Pending("review"), Pending("external"),
+            Pending("handling"), Pending("user"), Task_("done", AgentTaskStage.Completed, ended: true)], Now);
+        Assert.Equal("user", Assert.Single(vm.TasksWithNeeds));
+        Assert.Equal("user", Assert.Single(vm.ActiveTasks).Id);
+        Assert.Equal("1 finished · 4 follow-ups · 1 waiting for something outside", vm.EndedSummary);
+        Assert.False(vm.CanClearTasks);
+        Assert.Contains("f5d778f7", vm.Tasks.Single(t => t.Id == "handling").Detail);
+        Assert.All(vm.EndedTasks, item => Assert.False(item.NeedsUser));
+        return Task.CompletedTask;
+    });
+
     private static async Task InChinese(Func<Task> test)
     {
         Localizer.Instance.SetLanguage("zh");
@@ -132,10 +151,10 @@ public partial class CompanionOverlayTests
         var item = vm.Tasks.Single();
         Assert.Equal(waiting, vm.EndedTasks.Contains(item));
         Assert.Equal(!waiting, vm.ActiveTasks.Contains(item));
-        if (waiting) Assert.Equal(("1 finished · 1 waiting for something outside", "The agent reports: " + open), (vm.EndedSummary, item.Remark));
+        if (waiting) Assert.Equal(("1 waiting for something outside", "The agent reports: " + open), (vm.EndedSummary, item.Remark));
         else await Shown("The agent reports: " + open);
         Assert.Equal((false, !waiting, false, waiting), (item.IsDone, item.NeedsUser, item.IsRunning, item.WaitsForOutside));
-        Assert.StartsWith("Ended, something is open", item.State);
+        Assert.StartsWith(waiting ? "Waiting outside" : "Ended, something is open", item.State);
         vm.ShowTaskList([], Now);
         window.Close();
 
@@ -338,7 +357,7 @@ public partial class CompanionOverlayTests
             await Drawn();
             Assert.Equal(["ask", "bad", "run", "quiet", "send", "again", "wait", "queue"], Entries(active));
             Assert.Same(line, vm.ActiveTasks[2]);
-            Assert.Equal(["2 need you", "4 running · 2 waiting"], Headers());
+            Assert.Equal(["1 need you · 1 issues", "4 running · 2 waiting"], Headers());
 
             // When it is over, the same entry goes to the finished ones, and back when it is tried again.
             vm.ShowTaskList([Task_("run", AgentTaskStage.Failed, ended: true, canRetry: true), .. ended], Now);

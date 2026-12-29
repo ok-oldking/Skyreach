@@ -926,6 +926,7 @@
                                             Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).ShowReportCommand}"
                                             Agents="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).UsageAgents}"
                                             Facts="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).ReportFacts}"
+                                            Review="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).ReviewReport}"
                                             Needs="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).TasksWithNeeds}"
                                             UsageCommand="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).LookAtUsageCommand}" />
                           <c:ReplyView IsVisible="{Binding IsReply}" Html="{Binding Html}" Text="{Binding Text}" />
@@ -947,7 +948,7 @@
                   <c:SentMessage IsVisible="{Binding ShowPromptBubble}" Text="{Binding DisplayPrompt}" Attachments="{Binding PromptAttachments}" Margin="0,0,0,2" />
                   <c:TaskReportCard IsVisible="{Binding ShowPromptReport}" Heading="{Binding Prompt}" Task="{Binding PromptTask}" Margin="0,0,6,2"
                                     Decide="{Binding DecideCommand}"
-                                    Command="{Binding ShowReportCommand}" Agents="{Binding UsageAgents}" Facts="{Binding ReportFacts}" Needs="{Binding TasksWithNeeds}" UsageCommand="{Binding LookAtUsageCommand}" />
+                                    Command="{Binding ShowReportCommand}" Agents="{Binding UsageAgents}" Facts="{Binding ReportFacts}" Review="{Binding ReviewReport}" Needs="{Binding TasksWithNeeds}" UsageCommand="{Binding LookAtUsageCommand}" />
                   <ItemsControl ItemsSource="{Binding InterimReplies}" IsVisible="{Binding !!InterimReplies.Count}" ItemTemplate="{StaticResource InterimReply}">
                     <ItemsControl.ItemsPanel>
                       <ItemsPanelTemplate><StackPanel Spacing="8" /></ItemsPanelTemplate>
@@ -995,7 +996,7 @@
           </StackPanel>
           <!-- What is over takes one line until the user opens it. -->
           <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6" Margin="0,0,8,0" IsVisible="{Binding ShowEndedTasks}">
-            <ToggleButton x:Name="EndedTasksButton" Classes="fold" IsChecked="{Binding EndedOpen}" HorizontalAlignment="Left" ToolTip.Tip="{l:Tr 'Show or hide what is finished'}">
+            <ToggleButton x:Name="EndedTasksButton" Classes="fold" IsChecked="{Binding EndedOpen}" HorizontalAlignment="Left" ToolTip.Tip="{l:Tr 'Show follow-ups and finished tasks'}">
               <StackPanel Orientation="Horizontal" Spacing="6">
                 <PathIcon Data="{StaticResource IconChevronDown}" Width="9" Height="9" />
                 <TextBlock Text="{Binding EndedSummary}" VerticalAlignment="Center" />

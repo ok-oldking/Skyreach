@@ -42,10 +42,10 @@ public sealed partial class AgentTasksTests
 
     /// <summary>0cd3aaea, 2bc4b792 and 9131989f: the link was explicit, but the work had moved to a new chat.</summary>
     [Theory]
-    [InlineData("done", false)]
+    [InlineData("done", true)]
     [InlineData("not done", true)]
     [InlineData("unrelated chat", true)]
-    public async Task AContinuationThatMovedToANewChatSettlesTheOldReminderAtTheNextStart(string evidence, bool open)
+    public async Task AContinuationThatMovedToANewChatNeedsAcceptanceEvidenceAfterRestart(string evidence, bool open)
     {
         var prior = Reminder("0cd3aaea", Silence);
         var time = DateTime.UtcNow;
@@ -71,15 +71,14 @@ public sealed partial class AgentTasksTests
         var codex = Rested();
         var prior = Reminder("0cd3aaea", Silence);
         Save(prior);
-        codex.Replies = whole => "Applied." + (continues ? "" : $"\nSKYREACH-RESOLVED {whole.Split('\n').Single(l => l.StartsWith(prior.Id + "/")).Split(' ')[0]} | ALL") + "\nSKYREACH: done | Long texts are complete.";
+        codex.Replies = whole => $"Applied.\nSKYREACH-RESOLVED {whole.Split('\n').Single(l => l.StartsWith(prior.Id + "/")).Split(' ')[0]} | ALL | Confirmed audio tail.\nSKYREACH: done | Long texts are complete.";
         await using (var tasks = Tasks(codex))
         {
             tasks.Start();
             Assert.False((await Call(tasks, "send_task", new { chat = ChatId, message = "Apply it", when = "now", summary = Asked, continues = continues ? prior.Id : "" })).Error);
             await UntilAsync(() => codex.Sent == "Apply it");
             Assert.Equal(NewId, codex.Called("thread/queue/add")!.Value.Str("threadId"));
-            // What it continues is linked. Anything else is offered with a key, as in the old chat.
-            Assert.Equal(!continues, codex.Whole!.Contains(prior.Id + "/"));
+            Assert.Contains(prior.Id + "/", codex.Whole!);
             tasks.Reported((await ReportAsync(tasks)).Id);
             await CheckAsync(tasks, prior, false);
         }
@@ -220,7 +219,8 @@ public sealed partial class AgentTasksTests
             await UntilAsync(() => codex.Sent == "Release it");
             // Another chat cannot settle it at the same time.
             Assert.True((await Call(tasks, AgentTools.Settle, new { id = prior.Id, reminder = prior.Attention, evidence = "Released." })).Error);
-            codex.Answer = "Tagged." + (footer.Length > 0 ? "\nSKYREACH: " + footer : "");
+            var outcome = footer.StartsWith("done") ? "ALL" : "REPLACED";
+            codex.Answer = "Tagged." + (footer.Length > 0 ? $"\nSKYREACH-RESOLVED {KeyOf(codex, prior.Id)} | {outcome} | Release run checked.\nSKYREACH: " + footer : "");
             codex.Status = "completed";
             tasks.Reported((await ReportAsync(tasks)).Id);
             await CheckAsync(tasks, prior, open);

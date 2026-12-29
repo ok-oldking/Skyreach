@@ -314,12 +314,12 @@ public sealed partial class AgentTasksTests
     }
 
     [Theory]
-    [InlineData("SKYREACH: waiting | Platform review pending.", true, true)]
-    [InlineData("SKYREACH: done | Published.", true, true)]
+    [InlineData("SKYREACH: waiting | Platform review pending.", true, false)]
+    [InlineData("SKYREACH: done | Published.", true, false)]
     [InlineData("SKYREACH: attention | Login still required.", true, false)]
     [InlineData("No confirmation.", true, false)]
     [InlineData("SKYREACH: done | Other work finished.", false, false)]
-    public async Task OnlySuccessfulLinkedWorkResolvesTheUserAction(string answer, bool link, bool resolved)
+    public async Task AContinuationAloneCannotResolveTheUserAction(string answer, bool link, bool resolved)
     {
         var codex = new Codex(_wow) { Answer = answer };
         Directory.CreateDirectory(_state);
@@ -343,7 +343,7 @@ public sealed partial class AgentTasksTests
         await using var again = Tasks(codex);
         again.Start();
         Assert.Equal(!resolved, again.Snapshot().Any(t => t.Stage == AgentTaskStage.Unresolved && !t.Waiting));
-        if (answer.Contains("waiting")) Assert.True(again.Snapshot().Single().Waiting);
+        if (answer.Contains("waiting")) Assert.Contains(again.Snapshot(), t => t.Waiting);
     }
 
     private AgentTasks.Interrupted ActionRow(string id, int minute, string? action)
@@ -362,7 +362,9 @@ public sealed partial class AgentTasksTests
         var history = new List<string> { prior.Id };
         foreach (var footer in new[] { "attention | One failure.", "attention | Check again.", "done | All pass." })
         {
-            var codex = new Codex(_wow) { Answer = "Tests.\nSKYREACH: " + footer };
+            var outcome = footer.StartsWith("attention") ? "REPLACED" : "ALL";
+            var codex = new Codex(_wow) { Replies = whole =>
+                $"Tests.\nSKYREACH-RESOLVED {whole.Split('\n').Single(l => l.StartsWith(history[0] + "/")).Split(' ')[0]} | {outcome} | Ran the failing tests.\nSKYREACH: {footer}" };
             await using var tasks = Tasks(codex);
             tasks.Start();
             Assert.Equal(history[0], tasks.Snapshot().Single().Id);
@@ -436,9 +438,10 @@ public sealed partial class AgentTasksTests
         Assert.Equal(linked ? prior.Id : null, row.ResumesAction);
         if (!linked)
             File.WriteAllText(Path.Combine(_state, "task-links.json"), System.Text.Json.JsonSerializer.Serialize(new[] {
-                new { Chat = ChatId, Task = id, Continues = prior.Id }
+                new { Chat = ChatId, Task = id, Continues = prior.Id, VerifiedDone = true }
             }));
-        var retry = new Codex(_wow) { Answer = "SKYREACH: done | Preview verified." };
+        var retry = new Codex(_wow) { Replies = whole =>
+            $"SKYREACH-RESOLVED {whole.Split('\n').Single(l => l.StartsWith(prior.Id + "/")).Split(' ')[0]} | ALL | Preview verified.\nSKYREACH: done | Preview verified." };
         await using var again = Tasks(retry);
         again.Start();
         if (done)
