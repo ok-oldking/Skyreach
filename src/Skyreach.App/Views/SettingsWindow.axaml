@@ -310,11 +310,12 @@
                             IsVisible="{Binding CanCompareVirtualMic}" />
                   </StackPanel>
                   <TextBlock Text="{Binding VirtualMicStatus}" TextWrapping="Wrap" />
+                  <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'VB-CABLE is donationware by VB-Audio. You can donate or buy a license at www.vb-cable.com.'}" />
                   <TextBlock Classes="caption" Text="{Binding MicPanel.CableStatus}" TextWrapping="Wrap" />
                   <WrapPanel>
                     <Button Command="{Binding MicPanel.CheckCableCommand}" Content="{l:Tr 'Check VB-CABLE'}"
                             Margin="0,0,8,4" IsEnabled="{Binding !MicPanel.Installing}" />
-                    <Button Command="{Binding MicPanel.InstallCableCommand}" Content="{l:Tr 'Download and open official installer'}"
+                    <Button Command="{Binding MicPanel.InstallCableCommand}" Content="{l:Tr 'Verify and open VB-CABLE setup'}"
                             IsVisible="{Binding MicPanel.CanInstall}" IsEnabled="{Binding CanToggleVirtualMic}" />
                     <Button Command="{Binding MicPanel.InstallCableCancelCommand}" Content="{l:Tr 'Cancel'}"
                             IsVisible="{Binding MicPanel.Installing}" />

@@ -39,7 +39,10 @@ internal static class CableSetup
         }
     }
 
-    private const string Url = "https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack46.zip";
+    private const string Package = "VBCABLE_Driver_Pack46.zip";
+    private const string Url = "https://download.vb-audio.com/Download_CABLE/" + Package;
+    private const int MaxPackageBytes = 16 * 1024 * 1024;
+    internal static string PackagePath => Path.Combine(AppContext.BaseDirectory, "vb-cable", Package);
     private const string PackageHash = "BC44E8974191A5A2427D6C979E2DAB08DBB09925F3F435DFA2F0BA3E45B6EB90";
     private const string Installer = "VBCABLE_Setup_x64.exe";
     private const string Catalog = "vbaudio_cable64_win10.cat";
@@ -49,6 +52,34 @@ internal static class CableSetup
     {
         if (Convert.ToHexString(SHA256.HashData(bytes)) != PackageHash)
             throw new InvalidDataException("VB-CABLE Pack46 SHA-256 mismatch.");
+    }
+
+    private static async Task<byte[]> DownloadAsync(CancellationToken cancel)
+    {
+        using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
+            { MaxResponseContentBufferSize = MaxPackageBytes };
+        return await http.GetByteArrayAsync(Url, cancel);
+    }
+
+    internal static async Task<byte[]> LoadPackageAsync(string path, Func<CancellationToken, Task<byte[]>> download,
+        CancellationToken cancel)
+    {
+        cancel.ThrowIfCancellationRequested();
+        byte[] bytes;
+        try
+        {
+            using var file = File.OpenRead(path);
+            if (file.Length > MaxPackageBytes) throw new InvalidDataException("VB-CABLE package too large.");
+            bytes = new byte[file.Length];
+            await file.ReadExactlyAsync(bytes, cancel);
+        }
+        catch (IOException e) when (e is FileNotFoundException or DirectoryNotFoundException)
+        {
+            // A corrupt or unreadable local package must never trigger a network retry.
+            bytes = await download(cancel);
+        }
+        VerifyPackage(bytes);
+        return bytes;
     }
 
     internal static void VerifySignatures(string path)
@@ -63,10 +94,7 @@ internal static class CableSetup
         if (state != CableState.Missing) return state;
         if (RuntimeInformation.OSArchitecture != Architecture.X64 || !Environment.Is64BitProcess)
             throw new PlatformNotSupportedException("VB-CABLE setup requires Windows x64.");
-        using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
-            { MaxResponseContentBufferSize = 16 * 1024 * 1024 };
-        var bytes = await http.GetByteArrayAsync(Url, cancel);
-        VerifyPackage(bytes);
+        var bytes = await LoadPackageAsync(PackagePath, DownloadAsync, cancel);
         var dir = Directory.CreateTempSubdirectory("Skyreach-VBCABLE-");
         try
         {

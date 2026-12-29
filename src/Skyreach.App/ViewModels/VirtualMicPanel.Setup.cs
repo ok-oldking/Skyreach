@@ -19,7 +19,7 @@ public sealed partial class VirtualMicPanel
         CableStatus = state switch
         {
             CableState.Ready => T("CABLE Input and CABLE Output are available."),
-            CableState.Missing => T("VB-CABLE is missing. Download the signed donationware driver from download.vb-audio.com only if you agree. Confirm UAC, choose Install Driver and approve the Windows driver prompt. Keep Skyreach open until setup finishes."),
+            CableState.Missing => T("VB-CABLE is missing. Skyreach uses the bundled installer or downloads it from download.vb-audio.com if absent. Review the license in the ZIP readme.txt before choosing Install Driver. Respond to any Windows prompts, keep Skyreach open until setup finishes, then restart Windows."),
             CableState.Cancelled => T("Setup cancelled. Check again to retry."),
             CableState.Unavailable => T("VB-CABLE was detected but cannot be opened. Check both endpoints in Windows Sound. If recently installed, restart Windows manually and check again."),
             CableState.Restart => T("The installer requested a Windows restart. Restart manually and check again."),
@@ -30,7 +30,12 @@ public sealed partial class VirtualMicPanel
     private void SetupError(Exception ex)
     {
         CanInstall = false;
-        CableStatus = T("VB-CABLE setup failed. Check Windows sound defaults and retry. {0}", ex.Message);
+        CableStatus = ex switch
+        {
+            InvalidDataException => T("VB-CABLE package verification failed. Repair Skyreach and try again."),
+            System.Security.Cryptography.CryptographicException => T("Windows could not verify the VB-CABLE signatures. Check your connection and try again. {0}", ex.Message),
+            _ => T("VB-CABLE setup failed. Check Windows sound defaults and retry. {0}", ex.Message)
+        };
     }
 
     private bool CableReady()

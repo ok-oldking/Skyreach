@@ -1,5 +1,6 @@
 using Skyreach.Core.Platform;
 using System.ComponentModel;
+using System.IO.Compression;
 using NAudio.CoreAudioApi;
 using Skyreach.Platform.Windows;
 using Xunit.Abstractions;
@@ -55,6 +56,50 @@ public sealed class CableSetupTests(ITestOutputHelper log)
     public void RejectsUnreviewedPackage() =>
         Assert.Throws<InvalidDataException>(() => CableSetup.VerifyPackage([0x50, 0x4b]));
 
+    [Fact]
+    public async Task BundledPackWorksWithoutDownloaderAndKeepsVendorTerms()
+    {
+        var bytes = await CableSetup.LoadPackageAsync(CableSetup.PackagePath,
+            _ => throw new InvalidOperationException("Offline"), default);
+        using var zip = new ZipArchive(new MemoryStream(bytes));
+        Assert.NotNull(zip.GetEntry("VBCABLE_Setup_x64.exe"));
+        Assert.NotNull(zip.GetEntry("vbaudio_cable64_win10.cat"));
+        Assert.NotNull(zip.GetEntry("readme.txt"));
+        var notice = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "vb-cable", "NOTICE.txt"));
+        Assert.Contains("www.vb-cable.com", notice);
+        Assert.Contains("donationware", notice);
+    }
+
+    [Fact]
+    public async Task OnlyAbsentPackagesUseTheDownloaderAndStillRequireThePinnedHash()
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        try
+        {
+            var path = Path.Combine(dir.FullName, "missing", "pack.zip");
+            var calls = 0;
+            var good = File.ReadAllBytes(CableSetup.PackagePath);
+            var result = await CableSetup.LoadPackageAsync(path, _ => { calls++; return Task.FromResult(good); }, default);
+            Assert.Equal(1, calls);
+            Assert.Equal(good, result);
+
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            await Assert.ThrowsAsync<InvalidDataException>(() => CableSetup.LoadPackageAsync(path,
+                _ => Task.FromResult<byte[]>([0]), default));
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => CableSetup.LoadPackageAsync(path,
+                _ => throw new InvalidOperationException(), new CancellationToken(true)));
+
+            good[^1] ^= 1;
+            File.WriteAllBytes(path, good);
+            await Assert.ThrowsAsync<InvalidDataException>(() => CableSetup.LoadPackageAsync(path,
+                _ => throw new InvalidOperationException(), default));
+            using var locked = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None);
+            await Assert.ThrowsAsync<IOException>(() => CableSetup.LoadPackageAsync(path,
+                _ => throw new InvalidOperationException(), default));
+        }
+        finally { dir.Delete(recursive: true); }
+    }
+
     [SkippableFact]
     public void CheckLocalVendorSignaturesWithoutLaunching()
     {
@@ -92,6 +137,8 @@ public partial class CompanionOverlayTests
         await panel.InstallCableCommand.ExecuteAsync(null);
         await panel.CheckCableCommand.ExecuteAsync(null);
         Assert.True(panel.CanInstall);
+        Assert.Contains("bundled installer", panel.CableStatus);
+        Assert.Contains("Install Driver", panel.CableStatus);
         Assert.Equal(0, count);
         await panel.InstallCableCommand.ExecuteAsync(null);
         Assert.Equal(1, count);

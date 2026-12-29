@@ -1,0 +1,21 @@
+VB-CABLE for Windows (standard edition) by VB-Audio
+Copyright Vincent Burel. All rights reserved.
+
+VB-CABLE is donationware. All contributions are welcome.
+Origin and donations: https://www.vb-cable.com/
+Product and licenses: https://vb-audio.com/Cable/
+Distribution terms: https://vb-audio.com/Services/licensing.htm
+
+VB-CABLE is optional and is licensed separately from Skyreach. The original
+VBCABLE_Driver_Pack46.zip contains the vendor's end-user terms in readme.txt.
+Read them before installing. Installing the driver means accepting those terms.
+Installing Skyreach alone does not install the driver.
+
+Professional use requires paid licenses. For professional deployments where
+users cannot identify or support VB-CABLE themselves, the distributor must
+purchase licenses for the deployments. See the distribution terms above.
+
+VB-CABLE 标准版由 VB-Audio 提供，是捐赠软件，欢迎捐赠或购买许可。
+来源及捐赠入口 https://www.vb-cable.com/
+安装 Skyreach 不会安装驱动。安装驱动表示接受原始 ZIP 内 readme.txt 的许可条款，
+请先阅读。专业用途需要付费许可，具体要求请参阅上方授权页面。
