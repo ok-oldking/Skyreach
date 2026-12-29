@@ -59,6 +59,7 @@ internal sealed class PhoneSpeech : IPhoneSpeech
     private bool _readsCodex;
     private Action<float[]>? _feed;
     private readonly Lock _audioGate = new();
+    private volatile bool _receivedSamples;
     public bool SupportsRelease { get; set; } = true;
     public bool IsAndroid { get; private set; }
     public string DeviceName { get; private set; } = "";
@@ -102,7 +103,12 @@ internal sealed class PhoneSpeech : IPhoneSpeech
                 var epoch = AudioEpoch;
                 void Feed(float[] samples)
                 {
-                    lock (_audioGate) if (_feed != null && epoch == AudioEpoch) _microphone.Feed(samples);
+                    lock (_audioGate)
+                    {
+                        if (_feed == null || epoch != AudioEpoch || samples.Length == 0) return;
+                        _microphone.Feed(samples);
+                        _receivedSamples = true;
+                    }
                 }
                 _peer.Audio += _feed = Feed;
                 _output.Peer = _peer;
@@ -123,6 +129,7 @@ internal sealed class PhoneSpeech : IPhoneSpeech
         if (on == FreeMicOn) return null;
         if (!on)
         {
+            _timer.Stop();
             var previous = _free;
             _free = null;
             previous?.Dispose();
@@ -135,6 +142,7 @@ internal sealed class PhoneSpeech : IPhoneSpeech
         if (_state != "idle") return "busy";
         _turn = null;
         _microphone.Forget();
+        _receivedSamples = false;
         var mic = _free = _host.CreatePhoneListener(_microphone, _output);
         // A new connection or a manual recording must never inherit pending turns.
         void Post(Action action) => Dispatcher.UIThread.Post(() => { if (_free == mic) action(); });
@@ -149,7 +157,13 @@ internal sealed class PhoneSpeech : IPhoneSpeech
         }
         mic.OwnSpeech = () => _voice.Heard is { } heard && DateTime.UtcNow - heard.Time < TimeSpan.FromSeconds(15)
             ? heard.Text[..Math.Min(heard.Characters, heard.Text.Length)] : "";
-        mic.Listening += _ => Post(() => Show("listening"));
+        mic.Listening += _ => Post(() =>
+        {
+            if (_state != "starting") { Show("listening"); return; }
+            _since = DateTime.UtcNow;
+            _timer.Start();
+            Listen();
+        });
         mic.Paused += paused => Post(() => Show(paused ? "paused" : "listening"));
         mic.Possible += id => Post(() =>
         {
@@ -211,6 +225,7 @@ internal sealed class PhoneSpeech : IPhoneSpeech
         _approval = _vm.BeginApprovalSpeech(_voice.IsPlaying);
         // The microphone of the phone would hear it.
         StopReading();
+        _receivedSamples = false;
         (_turn, _commit, _since, _lastSound) = (turn, false, DateTime.UtcNow, default);
         Show("starting");
         _dictation.Start(_host.UsesDirectAudio ? null : _host.Settings.SttModel, "");
@@ -219,15 +234,32 @@ internal sealed class PhoneSpeech : IPhoneSpeech
 
     private void OnStarted(bool success)
     {
-        if (_state != "starting") return;
+        if (_state != "starting" || FreeMicOn) return;
         if (!success) { End("unavailable"); return; }
         _timer.Start();
-        Show("listening");
+        Listen();
     }
 
     private void Listen()
     {
-        if (_state is not ("listening" or "hearing")) { _timer.Stop(); return; }
+        // An open recording on the PC says nothing about whether the remote sender is running.
+        // Even a silent PCM frame proves that the selected phone's audio path is live.
+        if (_state == "starting")
+        {
+            if (!_receivedSamples)
+            {
+                // Free mic may still be waiting for the user's first iOS permission prompt.
+                if (DateTime.UtcNow - _since < TimeSpan.FromSeconds(FreeMicOn ? 30 : 5)) return;
+                Log.Info("Phone audio: timed out waiting for the first decoded samples");
+                _timer.Stop();
+                if (FreeMicOn) SetFreeMic(false);
+                else _dictation.Stop(cancel: true);
+                End("no_audio");
+                return;
+            }
+            Show("listening");
+        }
+        if (FreeMicOn || _state is not ("listening" or "hearing")) { _timer.Stop(); return; }
         if (DateTime.UtcNow - _since > Longest) { Stop(_turn!, commit: true); return; }
         if (_dictation.Level > Hearing) _lastSound = DateTime.UtcNow;
         var state = DateTime.UtcNow - _lastSound < TimeSpan.FromMilliseconds(600) ? "hearing" : "listening";

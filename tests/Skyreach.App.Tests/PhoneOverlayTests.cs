@@ -16,6 +16,7 @@ public partial class CompanionOverlayTests
         public void SendAudio(ReadOnlySpan<byte> opus, uint timestamp, bool first) => Interlocked.Increment(ref Packets);
         public event Action<float[]>? Audio;
         public bool AcceptsAudio => Audio != null;
+        public void Feed(float[] block) => Audio?.Invoke(block);
         public event Action<string>? Received { add { } remove { } }
         public event Action? Closed { add { } remove { } }
         public void Dispose() { }
@@ -55,6 +56,36 @@ public partial class CompanionOverlayTests
         Assert.NotNull(s.Pet.ContextMenu);
         speech.Peer = null;
         Avalonia.Controls.ToolTip.SetIsOpen(s.Pet, false);
+    });
+
+    [Fact]
+    public Task PhoneAudioWaitsForFreshDecodedSamplesBeforeListening() => Run(async (host, vm, _) =>
+    {
+        host.Settings.SttBackend = "codex";
+        using var speech = vm.CreateDesk().CreateSpeech("phone");
+        var peer = new AudioPeer();
+        speech.Peer = peer;
+        peer.Feed(new float[320]);
+        Assert.Null(speech.Start("first"));
+        peer.Feed([]);
+        await Task.Delay(450);
+        Assert.Equal("starting", speech.Voice["state"]!.GetValue<string>());
+        peer.Feed(new float[320]);
+        await Until(() => speech.Voice["state"]!.GetValue<string>() == "listening");
+        Assert.Null(speech.Stop("first", false));
+
+        var timedOut = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        speech.Changed += () =>
+        {
+            if (speech.Voice["error"]?.GetValue<string>() == "no_audio") timedOut.TrySetResult();
+        };
+        Assert.Null(speech.Start("missing"));
+        await timedOut.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal("idle", speech.Voice["state"]!.GetValue<string>());
+        Assert.Null(speech.Start("again"));
+        peer.Feed(new float[320]);
+        await Until(() => speech.Voice["state"]!.GetValue<string>() == "listening");
+        Assert.Null(speech.Stop("again", false));
     });
 
     [Fact]
