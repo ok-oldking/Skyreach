@@ -4,6 +4,7 @@ using static Skyreach.Platform.Windows.LocalVoiceProcessor;
 
 namespace Skyreach.App.Tests;
 
+[Collection("Local audio devices")]
 public sealed class VirtualMicrophoneTests(ITestOutputHelper log)
 {
     [Fact]
@@ -49,7 +50,9 @@ public sealed class VirtualMicrophoneTests(ITestOutputHelper log)
             await Task.Delay(5500);
             Assert.Null(mic.Error);
             var levels = Assert.IsType<VirtualMicrophone.Levels>(mic.Result);
-            log.WriteLine($"Razer {levels.RazerDb:F1}, loopback {levels.SpeakerDb:F1}, CABLE Output {levels.CableDb:F1} dBFS");
+            log.WriteLine($"Razer {levels.RazerDb:F1}, loopback {levels.SpeakerDb:F1}, CABLE Output {levels.CableDb:F1} dBFS. Captured {levels.MicFrames} mic samples and {levels.CableFrames} virtual samples.");
+            Assert.InRange(levels.MicFrames, Rate * 4.5, Rate * 5.5);
+            Assert.InRange(levels.CableFrames, Rate * 4.5, Rate * 5.5);
             mic.Stop();
             Assert.False(mic.Active || mic.Ready);
             mic.Start();

@@ -7,6 +7,12 @@ using static Skyreach.Platform.Windows.LocalVoiceProcessor;
 
 namespace Skyreach.App.Tests;
 
+// The desktop UI test opens the same cable, so never run these real-device checks
+// alongside another collection, even when both opt-in flags are set.
+[CollectionDefinition("Local audio devices", DisableParallelization = true)]
+public sealed class LocalAudioCollection;
+
+[Collection("Local audio devices")]
 public class LocalAudioDeviceTests(ITestOutputHelper log)
 {
     [Fact]
@@ -23,6 +29,8 @@ public class LocalAudioDeviceTests(ITestOutputHelper log)
     public void RealCableTransmitsToneToBothWasapiAndSkyreach()
     {
         Skip.If(Environment.GetEnvironmentVariable("SKYREACH_CHECK_CABLE") != "1");
+        using var owner = new Mutex(false, VirtualMicrophone.WriterName, out var created);
+        Assert.True(created, "Stop the active virtual microphone before testing the cable.");
         using var devices = new MMDeviceEnumerator();
         using var speakers = Speakers(devices);
         using var cable = Find(devices, DataFlow.Render, Cable, "CABLE Input");

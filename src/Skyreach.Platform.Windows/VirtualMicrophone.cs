@@ -8,6 +8,7 @@ namespace Skyreach.Platform.Windows;
 /// <summary>One opt-in local cable writer. Start/stop and measurement requests belong to the UI thread.</summary>
 public sealed class VirtualMicrophone
 {
+    internal const string WriterName = @"Local\Skyreach.VirtualMicrophone";
     private CancellationTokenSource? _stop;
     private Task? _worker;
     private volatile string? _outputId;
@@ -65,7 +66,7 @@ public sealed class VirtualMicrophone
     }
 
     // Only the three energy sums and counts survive each callback. Never save samples.
-    public sealed record Levels(double RazerDb, double SpeakerDb, double CableDb);
+    public sealed record Levels(double RazerDb, double SpeakerDb, double CableDb, long MicFrames, long CableFrames);
     private sealed class Meter
     {
         private double _sum;
@@ -75,8 +76,8 @@ public sealed class VirtualMicrophone
             foreach (var sample in samples) _sum += sample * sample;
             _count += samples.Length;
         }
-        public double Db => 10 * Math.Log10(Math.Max(1e-12, _sum / Math.Max(1, _count)));
-        public bool Received => _count != 0;
+        public long Count => _count;
+        public double Db(long minimumSamples = 1) => 10 * Math.Log10(Math.Max(1e-12, _sum / Math.Max(minimumSamples, _count)));
     }
 
     private sealed class Comparison
@@ -87,7 +88,7 @@ public sealed class VirtualMicrophone
 
     private void Run(CancellationToken token)
     {
-        using var owner = new Mutex(false, @"Local\Skyreach.VirtualMicrophone", out var created);
+        using var owner = new Mutex(false, WriterName, out var created);
         if (!created) throw new IOException("Skyreach is already using VB-CABLE.");
         using var devices = new MMDeviceEnumerator();
         using var mic = Find(devices, DataFlow.Capture, Razer);
@@ -150,8 +151,10 @@ public sealed class VirtualMicrophone
                 {
                     check.Stop();
                     check.Reset();
-                    if (!comparison.Cable.Received) throw new IOException("No samples from CABLE Output.");
-                    _levels = new(comparison.Mic.Db, comparison.Speakers.Db, comparison.Cable.Db);
+                    if (comparison.Cable.Count == 0) throw new IOException("No samples from CABLE Output.");
+                    // WASAPI omits silent loopback packets. Include those gaps in the five-second RMS.
+                    _levels = new(comparison.Mic.Db(), comparison.Speakers.Db(Rate * 5), comparison.Cable.Db(),
+                        comparison.Mic.Count, comparison.Cable.Count);
                     comparison = null;
                     _measure = false;
                 }
