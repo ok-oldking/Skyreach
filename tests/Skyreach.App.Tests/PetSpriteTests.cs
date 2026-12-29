@@ -180,7 +180,7 @@ public sealed class PetSpriteTests(ChatTranscriptTests.Desktop desktop) : IClass
         return bytes;
     }
 
-    private static Color Pixel(Bitmap picture, int x, int y)
+    internal static Color Pixel(Bitmap picture, int x, int y)
     {
         var bytes = Pixels(picture);
         var at = (y * picture.PixelSize.Width + x) * 4;

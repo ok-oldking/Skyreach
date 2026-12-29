@@ -652,11 +652,6 @@
       <Setter Property="Foreground" Value="White" />
     </Style>
     <!-- Modes that stay on. Tinted: on. Amber: on, but waiting. Solid and pulsing: hearing the user. -->
-    <Style Selector="Button.mode">
-      <Setter Property="Width" Value="34" />
-      <Setter Property="Height" Value="34" />
-      <Setter Property="CornerRadius" Value="17" />
-    </Style>
     <Style Selector="Button.mode PathIcon">
       <Setter Property="Width" Value="17" />
       <Setter Property="Height" Value="17" />
@@ -677,11 +672,6 @@
     <Style Selector="Button#FreeMicButton.active.hearing /template/ ContentPresenter">
       <Setter Property="Background" Value="{StaticResource AccentBrush}" />
       <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
-    </Style>
-    <Style Selector="Border#Composer ToggleButton.icon">
-      <Setter Property="Width" Value="34" />
-      <Setter Property="Height" Value="34" />
-      <Setter Property="CornerRadius" Value="17" />
     </Style>
     <Style Selector="Border#Composer ToggleButton.icon PathIcon">
       <Setter Property="Width" Value="17" />
@@ -727,7 +717,6 @@
     <!-- The pet sits outside the panel, at its lower left, or its lower right (see OverlayWindow.ShowSide). Drag it to move the overlay. -->
     <c:PetSprite x:Name="Pet" Grid.Column="0" Width="92" Height="100" VerticalAlignment="Bottom" Margin="0,0,-14,-6"
                  ZIndex="1" Cursor="Hand"
-                 PhoneIndicator="{Binding PhoneIndicator}"
                  PetPath="{Binding PetPath}" State="{Binding PetState}"
                  IdleMode="{Binding PetIdleMode}" IdleSeconds="{Binding PetIdleSeconds}">
       <!-- The tip can overlap the pet in a small window. Leave clicks and wheel events with the pet. -->
@@ -825,10 +814,7 @@
               <PathIcon Data="{StaticResource IconSparkle}" Width="18" Height="18" Foreground="{StaticResource AccentBrush}" />
               <TextBlock FontSize="16" FontWeight="SemiBold" Text="{l:Tr 'What would you like to ask?'}" />
             </StackPanel>
-            <Grid ColumnDefinitions="*,*" ColumnSpacing="8" ToolTip.Tip="{Binding LockedMicTip}" Classes.locked="{Binding !PcAudio}">
-              <Grid.Styles>
-                <Style Selector="Grid.locked TextBlock"><Setter Property="Foreground" Value="#FACC33" /></Style>
-              </Grid.Styles>
+            <Grid ColumnDefinitions="*,*" ColumnSpacing="8" IsVisible="{Binding PcAudio}">
               <StackPanel Grid.Column="0" Spacing="5" IsVisible="{Binding SpeakFreely}">
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="7" Height="22">
                   <PathIcon Data="{StaticResource IconFreeMic}" Width="16" Height="16" Foreground="{StaticResource AccentBrush}" />
@@ -1133,7 +1119,8 @@
                 </StackPanel>
               </Grid>
             </Panel>
-            <StackPanel Grid.Row="1" Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Bottom" Margin="0,0,0,2">
+            <!-- Use the standard icon size so the recording meter still fits at minimum width. -->
+            <StackPanel Grid.Row="1" Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Bottom" Margin="0,0,0,2">
               <ToggleButton x:Name="AutoScreenshotsSwitch" Classes="icon" IsVisible="{Binding HasAutoScreenshots}" IsChecked="{Binding AutoScreenshots}"
                             ToolTip.Tip="{Binding AutoScreenshotsTip}" AutomationProperties.Name="{l:Tr 'Auto screenshots'}">
                 <Panel>
@@ -1148,22 +1135,22 @@
                   <PathIcon Data="{StaticResource IconSpeakerOff}" IsVisible="{Binding !ReadAloud}" />
                 </Panel>
               </ToggleButton>
-              <StackPanel Orientation="Horizontal" Spacing="4" Background="Transparent" ToolTip.Tip="{Binding LockedMicTip}">
-                <StackPanel.Styles>
-                  <Style Selector="Button:disabled PathIcon"><Setter Property="Foreground" Value="#FACC33" /></Style>
-                  <Style Selector="Button:disabled /template/ ContentPresenter"><Setter Property="Opacity" Value="1" /></Style>
-                </StackPanel.Styles>
-                <Button x:Name="FreeMicButton" IsEnabled="{Binding PcAudio}" IsHitTestVisible="{Binding PcAudio}" AutomationProperties.HelpText="{Binding AudioStatus}" Classes="icon mode" Classes.active="{Binding FreeMicOn}" Classes.waiting="{Binding FreeMicWaiting}"
+              <Button x:Name="PhoneAudioButton" Classes="icon" IsEnabled="{Binding CanSwitchAudio}"
+                      ToolTip.Tip="{Binding PhoneAudioTip}" AutomationProperties.Name="{Binding PhoneAudioTip}">
+                <c:PhoneGlyph Width="20" Height="20" Indicator="{Binding PhoneIndicator}" />
+              </Button>
+              <StackPanel Orientation="Horizontal" IsVisible="{Binding PcAudio}">
+                <Button x:Name="FreeMicButton" AutomationProperties.HelpText="{Binding AudioStatus}" Classes="icon mode" Classes.active="{Binding FreeMicOn}" Classes.waiting="{Binding FreeMicWaiting}"
                         Classes.hearing="{Binding FreeMicHearing}" Command="{Binding ToggleFreeMicCommand}"
                         ToolTip.Tip="{Binding FreeMicTip}" AutomationProperties.Name="{l:Tr 'Free mic'}">
                   <PathIcon Data="{StaticResource IconFreeMic}" />
                 </Button>
-                <Button x:Name="Mic" IsEnabled="{Binding PcAudio}" IsHitTestVisible="{Binding PcAudio}" AutomationProperties.HelpText="{Binding AudioStatus}" IsVisible="{Binding !FreeMicOn}" Classes="icon" Classes.listening="{Binding IsListening}" Width="36" Height="36" CornerRadius="18"
+                <Button x:Name="Mic" AutomationProperties.HelpText="{Binding AudioStatus}" IsVisible="{Binding !FreeMicOn}" Classes="icon" Classes.listening="{Binding IsListening}"
                         Command="{Binding ToggleDictationCommand}" ToolTip.Tip="{l:Tr 'Dictate (click again to stop)'}">
                   <PathIcon Data="{StaticResource IconMic}" Width="16" Height="16" />
                 </Button>
               </StackPanel>
-              <Button x:Name="SendButton" Classes="primary" Command="{Binding SendCommand}" ToolTip.Tip="{l:Tr 'Send'}" IsDefault="False">
+              <Button x:Name="SendButton" Classes="primary" Margin="4,0,0,0" Command="{Binding SendCommand}" ToolTip.Tip="{l:Tr 'Send'}" IsDefault="False">
                 <PathIcon Data="{StaticResource IconSend}" Width="15" Height="15" />
               </Button>
             </StackPanel>
