@@ -80,6 +80,7 @@ internal sealed class AppSettingsCatalog
         [nameof(AppSettings.SetupCompleted)] = "Internal.",
         [nameof(AppSettings.PhoneAccess)] = "It lets other devices use this PC, so only the user turns it on.",
         [nameof(AppSettings.PhoneSignalUrl)] = "It belongs to phone access.",
+        [nameof(AppSettings.AudioChoices)] = "Private paired-device audio choices and delivery receipts.",
         [nameof(AppSettings.PhoneReadAloud)] = "The paired phone controls its own speaker.",
         [nameof(AppSettings.AutomaticReading)] = "Desktop switch backed by playing_backend.",
         [nameof(AppSettings.ReadingMethod)] = "Selection backed by playing_backend and previous_reader.",

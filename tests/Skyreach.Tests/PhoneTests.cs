@@ -422,6 +422,9 @@ public class PhoneTests : IDisposable
         public void ClearTasks(IReadOnlyList<string> ids) { }
         public string? Select(string agent, string model, string? effort) => null;
         public IPhoneSpeech CreateSpeech(string device) => this;
+        public JsonObject? AudioChoices { get; private set; }
+        public void NegotiateAudio(JsonObject? edits) => AudioChoices = edits;
+        public string? ApplyAudio(JsonObject edits) { AudioChoices = edits; return null; }
         public bool CanListen => true;
         public bool CanFreeMic { get; set; }
         public bool FreeMicOn { get; private set; }
@@ -470,6 +473,35 @@ public class PhoneTests : IDisposable
         session.Attach(peer);
         peer.Say("hello", "h", new() { ["deviceId"] = device ?? Phone.Id, ["stream"] = stream, ["lastSeq"] = last });
         return peer;
+    }
+
+    [Fact]
+    public void AudioEditsAreNegotiatedOnlyAfterThePairedDeviceMatches()
+    {
+        var desk = new Desk();
+        using var session = new PhoneSession(Phone.Id, "PC", desk, action => action(), () => _now);
+        Peer HelloFrom(string device)
+        {
+            var peer = new Peer();
+            session.Attach(peer);
+            peer.Say("hello", "start", new()
+            {
+                ["app"] = "skyreach-client/2", ["deviceId"] = device, ["platform"] = "iOS",
+                ["audioChoices"] = new JsonObject { ["seen"] = 1 }
+            });
+            return peer;
+        }
+        var wrong = HelloFrom("not-paired");
+        Assert.True(wrong.Closed);
+        Assert.Null(desk.AudioChoices);
+        var current = HelloFrom(Phone.Id);
+        Assert.Contains("audioChoices", current.Last("welcome")["data"]!["capabilities"]!.ToJsonString());
+        Assert.Equal(1, (int)current.Last("snapshot")["data"]!["options"]!["audioChoices"]!["seen"]!);
+        current.Say("options.set", "edit", new() { ["audioChoices"] = new JsonObject { ["seen"] = 2 } });
+        Assert.Equal(2, (int)current.Last("options.changed")["data"]!["audioChoices"]!["seen"]!);
+        session.Detach(null);
+        current.Say("options.set", "old", new() { ["audioChoices"] = new JsonObject { ["seen"] = 3 } });
+        Assert.Equal(2, (int)desk.AudioChoices!["seen"]!);
     }
 
     [Fact]

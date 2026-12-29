@@ -1159,8 +1159,8 @@
                 <c:PhoneGlyph Width="20" Height="20" Indicator="{Binding PhoneIndicator}" />
               </Button>
               <StackPanel Orientation="Horizontal" Spacing="4" IsVisible="{Binding PcAudio}">
-                <Button x:Name="FreeMicButton" AutomationProperties.HelpText="{Binding AudioStatus}" Classes="icon mode" Classes.active="{Binding FreeMicOn}" Classes.waiting="{Binding FreeMicWaiting}"
-                        IsEnabled="{Binding !MicPanel.Pending}" Classes.hearing="{Binding FreeMicHearing}" Command="{Binding ToggleFreeMicCommand}"
+                <Button x:Name="FreeMicButton" AutomationProperties.HelpText="{Binding AudioStatus}" Classes="icon mode" Classes.active="{Binding FreeMicSelected}" Classes.waiting="{Binding FreeMicWaiting}"
+                        Classes.hearing="{Binding FreeMicHearing}" Command="{Binding ToggleFreeMicCommand}"
                         ToolTip.Tip="{Binding FreeMicTip}" AutomationProperties.Name="{l:Tr 'Free mic'}">
                   <PathIcon Data="{StaticResource IconFreeMic}" />
                 </Button>

@@ -8,7 +8,7 @@ using Skyreach.Core.Voice;
 namespace Skyreach.App.Services;
 
 /// <summary>Only the phone holding the audio grant may feed the recognizer or receive speech.</summary>
-internal sealed class PhoneSpeech : IPhoneSpeech
+internal sealed partial class PhoneSpeech : IPhoneSpeech
 {
     /// <summary>Above this level somebody probably speaks, in dB.</summary>
     private const double Hearing = -45;

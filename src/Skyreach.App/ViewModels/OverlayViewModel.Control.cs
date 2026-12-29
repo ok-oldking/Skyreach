@@ -31,8 +31,14 @@ public sealed partial class OverlayViewModel
 
     internal void SetFreeMic(bool on)
     {
-        if (on != FreeMicOn) ToggleFreeMic();
+        if (AudioOwner is { SyncChoices: true } owner && !SwitchingAudio && !MicPanel.Active)
+        {
+            RememberFreeMic(on);
+            owner.SetFreeMic(on);
+            return;
+        }
+        if (on != FreeMicSelected) ToggleFreeMic();
         // It stays closed without a speech model, and the choice is still the user's.
-        if (Settings.FreeMic != on) _host.Store.Update(s => s.FreeMic = on);
+        if (Settings.AudioChoices.Free != on || Settings.FreeMic != on) RememberFreeMic(on);
     }
 }
