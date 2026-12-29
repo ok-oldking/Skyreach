@@ -34,6 +34,26 @@ public sealed class TaskDraftTests : IDisposable
     // ------------------------------------------------------------------
     // 1. Dynamic AgentTools.Instructions & AppSettings normalization
 
+    [Theory]
+    [InlineData(TaskConfirmation.Smart)]
+    [InlineData(TaskConfirmation.Immediate)]
+    [InlineData(TaskConfirmation.Always)]
+    public void DispatchLimitsUnproductiveRetriesWithoutStoppingIndependentWork(string mode)
+    {
+        var text = AgentTools.BuildInstructions(mode);
+        Assert.DoesNotContain("two attempts at the same problem", text);
+        Assert.Contains("read only the parts of files that it needs", text);
+        Assert.Contains("Include this guidance in the message's language", text);
+        Assert.Contains("Avoid repeating failed attempts without new evidence or a materially different approach", text);
+        Assert.Contains("After two unproductive attempts, reassess and stop repeating that approach", text);
+        Assert.Contains("Continue safe investigation and independent work", text);
+        Assert.Contains("Safety interruptions are not failed attempts", text);
+        Assert.Contains("Never bypass safeguards", text);
+        Assert.Contains("report what you tried, the blocker and what remains", text);
+        Assert.Contains("Stop the whole task only when no safe, useful work remains", text);
+        Assert.Contains("Never ask it to wait or poll for something slow", text);
+    }
+
     [Fact]
     public void InstructionsClarifyTargetRuleAndInjectActiveConfirmationPolicy()
     {

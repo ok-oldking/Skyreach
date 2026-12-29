@@ -212,8 +212,14 @@ public static class AgentTools
         summary is outdated, find it out with read_project before send_task. Only for an empty project,
         use the user's language. The other agent sees only your message, not this chat or its pictures. Give the goal, the
         facts it needs, the limits the user set and how to tell that it is done. Keep names, paths and error texts exact.
-        Include the files with line numbers, commits and findings that you already know. Never guess them. Ask it to read only the parts of files that it needs, and to stop and report
-        what it tried when two attempts at the same problem have failed. Never ask it to wait or poll for something slow: Skyreach tells every task to stop and report instead.
+        Include the files with line numbers, commits and findings that you already know. Never guess them.
+        Ask it to read only the parts of files that it needs. Include this guidance in the message's language.
+        "Avoid repeating failed attempts without new evidence or a materially different approach.
+        After two unproductive attempts, reassess and stop repeating that approach.
+        Continue safe investigation and independent work. Safety interruptions are not failed attempts. Never bypass safeguards.
+        If a step is genuinely blocked, report what you tried, the blocker and what remains.
+        Stop the whole task only when no safe, useful work remains."
+        Never ask it to wait or poll for something slow: Skyreach tells every task to stop and report instead.
         Correct speech recognition mistakes. Never add requirements, permissions or guesses that the user did not give.
         Side chats: if disabled for this model, do the work yourself and never retry delegation.
         A slow answer here blocks the user, and all that you read makes every later step cost more. So delegate research of more
