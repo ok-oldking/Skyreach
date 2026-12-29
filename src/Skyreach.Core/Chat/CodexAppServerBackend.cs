@@ -13,7 +13,7 @@ namespace Skyreach.Core.Chat;
 /// shows them live. When no app picks a message up, Skyreach runs it in its own app server.
 /// </summary>
 public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat, ISteeringChat, IRecoveringChat, IAudioChat, IEarlySpeechChat, IInterimReplyChat, ITranscriptChat,
-    ICodexVoiceChat, IToolChat, IProactiveChat, IReviewingChat, ICompactingChat, IAgentRelay
+    ICodexVoiceChat, IToolChat, IProactiveChat, IReviewingChat, ICompactingChat, IAgentRelay, IContextCompactionSource
 {
     public const string Id = "codex-app";
     public string ProviderId => Id;
@@ -609,6 +609,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
     // The length of the chat
 
     private readonly CompactionRun _compaction;
+    public event Action<string>? ContextCompacted;
     private volatile int _context;
     private volatile string _measured = "";
     public int ContextTokens => _current?.ThreadId is { } thread && thread == _measured ? _context : 0;
@@ -887,7 +888,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
         if (found.Queued.ValueKind == JsonValueKind.Object)
         {
             var input = found.Queued.Items("input").ToList();
-            text = string.Join("\n", input.Select(i => i.Str("text")).Where(t => t.Length > 0));
+            text = CodexThreads.UserWords(input);
             spoken = input.Any(i => i.Str("type") is "audio" or "localAudio");
             question = spoken ? AgentReport.Message(text).Spoken() : AgentReport.Message(text);
         }
@@ -1254,7 +1255,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
             }
             if (request.SessionId != _sessionId || request.OggOpus != null && !await SupportsAudioAsync(_model, _shutdown.Token)) return false;
             var recording = await RecordingNoteAsync(request, _shutdown.Token);
-            var input = await files.InputAsync(RecordingNote.Add(request.Message, recording), request.Pictures, request.OggOpus, _shutdown.Token);
+            var input = await files.InputAsync(RecordingNote.Add(request.AgentMessage, recording), request.Pictures, request.OggOpus, _shutdown.Token);
             lock (_gate)
             {
                 if (_turn != turn) return false;
@@ -1408,7 +1409,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
             if (_attached != null) (_attached.CanIgnore, _attached.IsReport) = (request.FreeMic, request.Report);
             _onlyFreeMic = request.FreeMic;
             _scope = new(request.FreeMic);
-            return RunTurnAsync(threadId, request.Message, request.Pictures, token, request.OggOpus, report: request.Report, handover: request.Handover, recording: recording);
+            return RunTurnAsync(threadId, request.Message, request.Pictures, token, request.OggOpus, report: request.Report, handover: request.Handover, recording: recording, stamp: request.Stamp);
         }, token);
     }
 
@@ -1495,7 +1496,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
     /// <summary>Queues a message and follows its reply, in the app that has the chat open or in Skyreach's own app server.</summary>
     private async Task<TurnResult> RunTurnAsync(string threadId, string text, IReadOnlyList<byte[]> pictures,
         CancellationToken token, byte[]? oggOpus = null, string? clientId = null, bool report = false, bool now = false, string? handover = null,
-        string? recording = null)
+        string? recording = null, MessageStamp? stamp = null)
     {
         using var attachments = new CodexAttachments();
         clientId ??= Guid.NewGuid().ToString();
@@ -1505,7 +1506,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
         var adding = false;
         try
         {
-            var input = await attachments.InputAsync(HandoverNote.Add(RecordingNote.Add(text, recording), handover), pictures, oggOpus, token);
+            var input = await attachments.InputAsync(HandoverNote.Add(RecordingNote.Add(stamp?.Add(text) ?? text, recording), handover), pictures, oggOpus, token);
             var latest = (await ReadTurnsAsync(threadId, token)).FirstOrDefault();
             before = latest.Str("id");
             // Codex keeps showing a turn as running when its app was closed. Nothing would start the message after it.
@@ -1924,6 +1925,10 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
                     case "item/completed" when data.Prop("item").Str("type") == "mcpToolCall":
                         _presentation?.Receive(data.Prop("item"));
                         break;
+                    case "item/completed" when data.Prop("item").Str("type") == "contextCompaction":
+                    case "thread/compacted":
+                        ContextCompacted?.Invoke(threadId);
+                        break;
                     case "item/agentMessage/delta":
                         var item = data.Str("itemId");
                         if (completed.Contains(item)) break;
@@ -2210,7 +2215,8 @@ internal static class CodexThreads
     }
 
     public static string FullTitle(JsonElement thread) =>
-        AttachmentNote.WithoutNote(RecordingNote.WithoutNote(HandoverNote.WithoutNote(thread.Str("name") is { Length: > 0 } name ? name : thread.Str("preview")))).ReplaceLineEndings(" ").Trim();
+        MessageStamp.Remove(AttachmentNote.WithoutNote(RecordingNote.WithoutNote(HandoverNote.WithoutNote(
+            thread.Str("name") is { Length: > 0 } name ? name : thread.Str("preview"))))).ReplaceLineEndings(" ").Trim();
 
     /// <summary>Skyreach only lists and opens the chats of its own project.</summary>
     public static bool IsManaged(JsonElement thread) => LocalProjects.IsCodexFolder(thread.Str("cwd"));
@@ -2294,8 +2300,11 @@ internal static class CodexThreads
     private static bool HasAudio(JsonElement item) =>
         item.Items("content").Any(c => c.Str("type") is "audio" or "localAudio");
 
-    public static string UserText(JsonElement item) =>
-        RecordingNote.Remove(HandoverNote.Remove(string.Join("\n", item.Items("content").Where(c => c.Str("type") == "text").Select(c => c.Str("text"))).Trim()));
+    public static string UserText(JsonElement item) => UserWords(item.Items("content"));
+
+    internal static string UserWords(IEnumerable<JsonElement> content) =>
+        MessageStamp.Remove(RecordingNote.Remove(HandoverNote.Remove(string.Join("\n",
+            content.Where(c => c.Str("type") == "text").Select(c => c.Str("text"))).Trim())));
 
     /// <summary>All of the turn's messages to the user, including progress notes.</summary>
     public static string ReplyText(JsonElement turn, bool includeProgress = true) =>

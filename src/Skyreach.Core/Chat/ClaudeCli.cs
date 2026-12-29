@@ -326,7 +326,7 @@ internal static class ClaudeCli
         if (request.FreeMic) content.Add(new { type = "text", text = OpenMicrophone });
         foreach (var picture in request.Pictures)
             content.Add(new { type = "image", source = new { type = "base64", media_type = "image/webp", data = picture } });
-        content.Add(new { type = "text", text = request.Message });
+        content.Add(new { type = "text", text = request.AgentMessage });
         return id == null ? JsonSerializer.Serialize(new { type = "user", message = new { role = "user", content } })
             : JsonSerializer.Serialize(new { type = "user", uuid = id, message = new { role = "user", content } });
     }

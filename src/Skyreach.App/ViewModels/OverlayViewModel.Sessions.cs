@@ -45,6 +45,29 @@ public sealed partial class OverlayViewModel
     internal ConversationHistory Past { get; }
     /// <summary>The conversation on the screen, or null while no session of it has an ID.</summary>
     private string? _line;
+    private DateTimeOffset? _unnamedHuman;
+
+    private ChatRequest ForDelivery(ChatRequest request, bool retry = false, MessageStamp? joining = null)
+    {
+        if (request.Stamp is not { } stamp) return request;
+        // A retry into a fresh session keeps its original gap, even if the previous server accepted it first.
+        if (retry) return request with { Stamp = stamp with { Fresh = true } };
+        var line = Lines.Get(_line);
+        var part = line?.Parts.FirstOrDefault(p => p.App == _host.Provider.App && p.Chat == _chatId);
+        var previous = _unnamedHuman ?? line?.LastHuman;
+        // Steering can start before SendFinished reaches the UI. A successful join implies that turn arrived.
+        // If it fails, Hand calculates the gap again when the queued message actually goes out.
+        if (joining != null && (previous == null || joining.Sent > previous))
+            return request with { Stamp = stamp with { Previous = joining.Sent, Fresh = _compacting } };
+        var fresh = _compacting || (_unnamedHuman == null && part?.NeedsDate != false);
+        return request with { Stamp = stamp with { Previous = previous, Fresh = fresh } };
+    }
+
+    private void NoteDelivery(ChatRequest? request)
+    {
+        if (_chatId.Length > 0) Lines.Use(_host.Provider.App, _chatId, request?.Stamp?.Sent);
+        else if (request?.Stamp is { } stamp && (_unnamedHuman == null || stamp.Sent > _unnamedHuman)) _unnamedHuman = stamp.Sent;
+    }
 
     private void ShowLine(string? line)
     {
@@ -228,7 +251,7 @@ public sealed partial class OverlayViewModel
         {
             from.Resend = null;
             MarkHandover();
-            Hand(WithNews(WithHandover(again with { SessionId = session.Id })));
+            Hand(WithNews(WithHandover(again with { SessionId = session.Id })), retry: true);
             CaptionQuestion(again);
         }
         else

@@ -45,6 +45,7 @@ public sealed partial class OverlayViewModel
     private sealed record FreeTurn(int Id, string Session)
     {
         public Utterance? Said { get; set; }
+        public DateTimeOffset Submitted { get; set; }
         public ApprovalSpeech Approval { get; init; }
         public string? Heard { get; init; }
         /// <summary>The automatic screenshots of this speech.</summary>
@@ -350,6 +351,7 @@ public sealed partial class OverlayViewModel
             return;
         }
         turn.Said = said;
+        turn.Submitted = DateTimeOffset.Now;
         _lastFreeTurn = DateTime.UtcNow;
         if (_freeTurns.Count(t => t.Said != null) > MostWaitingTurns)
         {
@@ -404,7 +406,7 @@ public sealed partial class OverlayViewModel
                 // This runs again when the earlier message or hold-to-talk is done.
                 if (FollowUp != null || _stopping || _awaitingSend || IsDictating || _afterReply.Count > 0) return;
                 _freeTurns.Remove(turn);
-                if (turn.Session == Session?.Id) await SendKeepingDraftAsync(said.Text, said.OggOpus, freeMic: true, turn.Heard, SnapshotNote(turn.Snapshots), said.Transcript);
+                if (turn.Session == Session?.Id) await SendKeepingDraftAsync(said.Text, said.OggOpus, freeMic: true, turn.Heard, SnapshotNote(turn.Snapshots), said.Transcript, turn.Submitted);
             }
         }
         finally

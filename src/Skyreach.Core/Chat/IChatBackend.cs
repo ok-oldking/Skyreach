@@ -29,6 +29,9 @@ public sealed record ChatRequest(string SessionId, string Text, IReadOnlyList<by
     public IReadOnlyList<Attachment> Attachments { get; init; } = [];
     /// <summary>What the agent gets: the words of the user, and a note about the attachments.</summary>
     internal string Message => AttachmentNote.Add(Text, Attachments);
+    internal MessageStamp? Stamp { get; init; }
+    /// <summary>Only for the provider input. Delivery matching, drafts and display use the original words.</summary>
+    internal string AgentMessage => Stamp?.Add(Message) ?? Message;
     /// <summary>One line that names the message, also when it only consists of attachments.</summary>
     public string Title => (DisplayText.Length > 0 ? DisplayText : Attachment.Names(Attachments)).ReplaceLineEndings(" ");
 

@@ -52,12 +52,15 @@ public sealed partial class OverlayViewModel
         foreach (var span in _unnamed) _log.Active(ChatKey, span);
         _unnamed.Clear();
         NameLine();
+        if (_unnamedHuman is { } sent) Lines.Use(_host.Provider.App, _chatId, sent);
+        _unnamedHuman = null;
         SaveEarlierMessages();
         ShowEarlierMessages();
     }
 
     internal void OnChatLeft()
     {
+        _unnamedHuman = null;
         _chatId = "";
         (_chatUse, _chatUseAsked, _activeSince) = (null, default, null);
         _unnamed.Clear();

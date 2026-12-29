@@ -191,7 +191,7 @@ internal sealed class PhoneSpeech : IPhoneSpeech
                 return;
             }
             StopReading();
-            Finish(said.Id, _vm.SendFromPhone(new PhoneOrigin(_device, null, "voice"), said.Text, said.OggOpus, turn.Heard));
+            Finish(said.Id, _vm.SendFromPhone(new PhoneOrigin(_device, null, "voice"), said.Text, said.OggOpus, turn.Heard, freeMic: true));
         });
         mic.Failed += _ => Post(() => { SetFreeMic(false); Show("idle", "unavailable"); });
         Show("starting");

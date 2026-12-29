@@ -359,9 +359,11 @@ public sealed class AntigravityChatTests : IDisposable
         await using var backend = Start();
         var chat = await OpenedAsync();
         var recording = VoiceMessage.Encode(Enumerable.Range(0, 16000).Select(i => MathF.Sin(i / 9f) / 2).ToArray())!;
-        var process = await SentAsync(backend, new(chat.Id, "Typed as well", [], recording));
+        var stamp = new MessageStamp(DateTimeOffset.Now, MessageInput.Voice);
+        var process = await SentAsync(backend, new(chat.Id, "Typed as well", [], recording) { Stamp = stamp });
         var parts = process.Called("session/prompt").Single().Items("prompt").ToList();
         Assert.Equal(["audio", "text", "text"], parts.Select(p => p.Str("type")));
+        Assert.Equal(stamp.Add("Typed as well"), parts[1].Str("text"));
         Assert.Equal("audio/ogg", parts[0].Str("mimeType"));
         Assert.Equal(VoiceMessage.WithoutEmptyEnd(recording), Convert.FromBase64String(parts[0].Str("data")));
         process.Call("show_transcript", "What is this?");
@@ -373,7 +375,8 @@ public sealed class AntigravityChatTests : IDisposable
         // One that joins the reply, with nothing typed.
         await SentAsync(backend, new(chat.Id, "Go on.", []));
         process.Work();
-        Assert.True(await backend.SteerAsync(new(chat.Id, "", [], recording)).WaitAsync(Token));
+        Assert.True(await backend.SteerAsync(new(chat.Id, "", [], recording) { Stamp = stamp }).WaitAsync(Token));
+        Assert.Contains(process.Called("session/prompt").Last().Items("prompt"), p => p.Str("text") == stamp.Add(""));
         process.Call("show_transcript", "Stop there.");
         process.Say("Stopped there.");
         process.End();

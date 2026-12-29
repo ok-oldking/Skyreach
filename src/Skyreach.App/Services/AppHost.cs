@@ -293,7 +293,7 @@ public sealed class AppHost : IAsyncDisposable
     {
         ApplyModels();
         if (Chat is ICompactingChat compacting) compacting.CompactAt = Settings.CompactChatAt;
-        Chat.OpeningPrompt = Guide.Compose();
+        Chat.OpeningPrompt = (Guide.Compose() + "\n\n" + MessageStamp.Instructions).TrimStart();
         _undelivered = false;
         Agents.Desktop = Settings.PcControl && Settings.AgentTasks ? Platform.Control : null;
         Agents.ChatApp = _provider.App;

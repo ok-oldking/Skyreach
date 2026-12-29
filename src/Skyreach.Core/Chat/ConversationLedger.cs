@@ -7,12 +7,17 @@ namespace Skyreach.Core.Chat;
 /// <param name="App">Where to look: "codex", "codex@id", "claude" or "antigravity".</param>
 /// <param name="Reason">Why the conversation went on here: "start", "new_session", "switched" or "copied".</param>
 /// <param name="Used">Something was said in it. An agent can forget a session without a message.</param>
-public sealed record ConversationPart(int Number, string App, string Chat, DateTime From, string Reason, bool Used = false, DateTime? To = null, DateTime? Compacted = null);
+public sealed record ConversationPart(int Number, string App, string Chat, DateTime From, string Reason, bool Used = false, DateTime? To = null, DateTime? Compacted = null)
+{
+    public DateTimeOffset? LastHuman { get; init; }
+    public bool NeedsDate { get; init; } = true;
+}
 
 /// <param name="Parts">In the order in which the conversation reached them.</param>
 public sealed record ConversationLine(string Id, IReadOnlyList<ConversationPart> Parts)
 {
     [JsonIgnore] public DateTime Last => Parts.Count == 0 ? default : Parts.Max(p => p.To ?? p.From);
+    [JsonIgnore] public DateTimeOffset? LastHuman => Parts.Max(p => p.LastHuman);
 }
 
 /// <summary>
@@ -67,10 +72,15 @@ public sealed class ConversationLedger
     }
 
     /// <summary>A message arrived in the chat, or its reply ended.</summary>
-    public void Use(string app, string chat) => Change(app, chat, p => p with { Used = true, To = DateTime.UtcNow });
+    public void Use(string app, string chat, DateTimeOffset? human = null) => Change(app, chat, p => p with
+    {
+        Used = true, To = DateTime.UtcNow,
+        LastHuman = p.LastHuman == null || human > p.LastHuman ? human : p.LastHuman,
+        NeedsDate = human == null && p.NeedsDate
+    });
 
     /// <summary>The agent shortened the chat, so it no longer knows all of it. Its record still has everything.</summary>
-    public void Compact(string app, string chat) => Change(app, chat, p => p with { Compacted = DateTime.UtcNow });
+    public void Compact(string app, string chat) => Change(app, chat, p => p with { Compacted = DateTime.UtcNow, NeedsDate = true });
 
     private void Change(string app, string chat, Func<ConversationPart, ConversationPart> change)
     {

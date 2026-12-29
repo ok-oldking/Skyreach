@@ -118,7 +118,7 @@ internal sealed class ClaudeTranscript
     {
         IEnumerable<string> parts = content.ValueKind == JsonValueKind.String ? [content.GetString()!]
             : content.Items().Where(p => p.Str("type") == "text").Select(p => p.Str("text"));
-        return string.Join("\n", parts.Where(p => !IsHidden(p.TrimStart()))).Trim();
+        return string.Join("\n", parts.Where(p => !IsHidden(p.TrimStart())).Select(MessageStamp.Remove)).Trim();
     }
 
     // What Skyreach or Claude Code adds to a message.

@@ -12,7 +12,7 @@ namespace Skyreach.Core.Chat;
 /// with it. It only uses chats in Skyreach's own folder.
 /// </summary>
 public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelChoiceChat, ISteeringChat, IRecoveringChat, IEarlySpeechChat, IInterimReplyChat, IToolChat,
-    IProactiveChat, IReviewingChat, ICompactingChat, IBackgroundWorkChat, IClaudeListener
+    IProactiveChat, IReviewingChat, ICompactingChat, IBackgroundWorkChat, IClaudeListener, IContextCompactionSource
 {
     public const string Id = "claude-code";
     internal const string Name = "Claude Code";
@@ -1013,6 +1013,9 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelChoiceChat, ISt
     }
 
     // What the turn reports
+
+    public event Action<string>? ContextCompacted;
+    void IClaudeListener.Compacted(string chat) => ContextCompacted?.Invoke(chat);
 
     void IClaudeListener.Started(JsonElement init)
     {

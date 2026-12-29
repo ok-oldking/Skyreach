@@ -187,10 +187,13 @@ public partial class CompanionOverlayTests
             await vm.SendKeepingDraftAsync("Second", freeMic: true);
             Assert.Equal("Plain gets your message after this reply.", vm.ChatNotice);
             Assert.Equal("Second", Assert.Single(vm.WaitingMessages).Text);
+            var submitted = vm.WaitingMessages.Single().Stamp!.Sent;
             Assert.Equal(0, chat.Stops);
             chat.Finish();
             await Until(() => chat.Sent.Count == 2);
             Assert.Equal("Second", chat.Sent[1].Text);
+            Assert.Equal(submitted, chat.Sent[1].Stamp!.Sent);
+            Assert.Equal(chat.Sent[0].Stamp!.Sent, chat.Sent[1].Stamp!.Previous);
             chat.Finish();
             await Until(() => !vm.IsReplyPending);
             Assert.False(vm.AwaitingVoice || vm.IsReading);

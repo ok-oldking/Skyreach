@@ -35,6 +35,12 @@ public interface IBackgroundWorkChat
     bool TryInterruptReply();
 }
 
+/// <summary>A provider can also compact the context on its own while a reply is running.</summary>
+internal interface IContextCompactionSource
+{
+    event Action<string>? ContextCompacted;
+}
+
 /// <summary>Can make a long chat shorter: the agent sums it up and goes on with the summary. What the user sees stays as it is. See <see cref="ChatLength"/>.</summary>
 public interface ICompactingChat
 {

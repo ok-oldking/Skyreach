@@ -236,6 +236,7 @@ internal sealed class ClaudeSessions(string config, PromptHistory? prompts = nul
         if (content.ValueKind == JsonValueKind.String && content.GetString()!.StartsWith("<command-name>/rename<", StringComparison.Ordinal)) return "";
         IEnumerable<string> parts = content.ValueKind == JsonValueKind.String ? [content.GetString()!]
             : content.Items().Where(p => p.Str("type") == "text").Select(p => p.Str("text"));
+        if (row.Str("type") == "user") parts = parts.Select(MessageStamp.Remove);
         return HandoverNote.Remove(string.Join("\n", parts.Where(p => !p.TrimStart().StartsWith("<system-reminder>", StringComparison.Ordinal))).Trim());
     }
 

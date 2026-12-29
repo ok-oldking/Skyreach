@@ -58,7 +58,7 @@ internal sealed partial class AntigravityStore(string root, string data)
             where coalesce(parent_conversation_id, '') = '' and coalesce(killed, 0) = 0
             """ + (data == Cli ? $" and app_data_dir = '{Cli}'" : ""), row => (Id: row.Text(0), Title: row.Text(1), Preview: row.Text(2), Folders: row.Text(3), Time: row.Text(4)))
             .Where(c => Guid.TryParse(c.Id, out _) && !Archived(c.Id))
-            .Select(c => new OtherChat(App, c.Id, ClaudeSessions.Preview(c.Title.Length > 0 ? c.Title : c.Preview),
+            .Select(c => new OtherChat(App, c.Id, ClaudeSessions.Preview(MessageStamp.Remove(c.Title.Length > 0 ? c.Title : c.Preview)),
                 ReadJson(c.Folders).Items().Select(u => Folder(u.GetString() ?? "")).FirstOrDefault(f => f.Length > 0) ?? "",
                 DateTimeOffset.TryParse(c.Time, System.Globalization.CultureInfo.InvariantCulture, out var time) && time.Year > 1
                     ? time.UtcDateTime : DateTime.UtcNow)) // A new conversation has no time yet.
@@ -112,7 +112,7 @@ internal sealed partial class AntigravityStore(string root, string data)
 
     private static List<Step> Steps(string path, long after) => SystemSqlite.Query(path,
         "select idx, step_type, status, step_payload from steps where idx > ? order by idx", row => new Step(row.Number(0), row.Number(1), row.Number(2),
-            row.Number(1) switch { UserInput => HandoverNote.Remove(Text(row.Bytes(3), 19, 2)), Response => Text(row.Bytes(3), 20, 1), Failure => Reason(row.Bytes(3)), _ => "" }), after);
+            row.Number(1) switch { UserInput => MessageStamp.Remove(HandoverNote.Remove(Text(row.Bytes(3), 19, 2))), Response => Text(row.Bytes(3), 20, 1), Failure => Reason(row.Bytes(3)), _ => "" }), after);
 
     /// <summary>What an error said. It tells only how long a limit lasts from then on, so the time that comes with it takes that place: this can be read much later.</summary>
     private static string Reason(byte[] payload)
@@ -162,7 +162,7 @@ internal sealed partial class AntigravityStore(string root, string data)
     public IReadOnlyList<ChatMessage> History(string id)
     {
         var rows = SystemSqlite.Query(Conversation(id), "select step_type, step_payload from steps where step_type in (14, 15) order by idx desc limit 60",
-            row => row.Number(0) == UserInput ? new ChatMessage("user", Text(row.Bytes(1), 19, 2)) : new ChatMessage("assistant", Text(row.Bytes(1), 20, 1)));
+            row => row.Number(0) == UserInput ? new ChatMessage("user", MessageStamp.Remove(Text(row.Bytes(1), 19, 2))) : new ChatMessage("assistant", Text(row.Bytes(1), 20, 1)));
         rows.Reverse();
         var messages = new List<ChatMessage>();
         foreach (var message in rows.Where(m => m.Text.Length > 0 && !AntigravityQueue.IsWake(m.Text)))

@@ -144,6 +144,8 @@ public sealed partial class OverlayViewModel : ObservableObject
     [ObservableProperty] [NotifyCanExecuteChangedFor(nameof(SendCommand))]
     [NotifyPropertyChangedFor(nameof(BoxIsEmpty), nameof(ShowsSpeechInBox), nameof(DictatesBesideDraft), nameof(ShowFreeMicRow))]
     private string _composerText = "";
+    private bool _uneditedDictation;
+    partial void OnComposerTextChanged(string value) => _uneditedDictation = false;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowStatus))] private string _status = "";
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowStatus))] private bool _statusIsError;
     /// <summary>That the agent is connected is no news beside the label of free mic, which listens because of it.</summary>
@@ -424,6 +426,11 @@ public sealed partial class OverlayViewModel : ObservableObject
         chat.SessionChanged += session => Post(() => OnChatSessionChanged(session));
         // For a chat that already exists, this comes after its session.
         chat.ChatOpened += id => Post(() => OnChatNamed(id));
+        if (chat is IContextCompactionSource source)
+            source.ContextCompacted += id => Post(() =>
+            {
+                if (!_compacting && id == _chatId) Lines.Compact(_host.Provider.App, id);
+            });
         chat.RecentChatsLoaded += (id, chats, error) => Post(() =>
         {
             if (id != Session?.Id) return;
@@ -446,7 +453,7 @@ public sealed partial class OverlayViewModel : ObservableObject
             _sendingVoice = null;
             _awaitingSend = false;
             if (!success && RetryInNewSession(_handingOver, message)) return;
-            if (success && _chatId.Length > 0) Lines.Use(_host.Provider.App, _chatId);
+            if (success) NoteDelivery(_handingOver);
             if (success && !_stopping) OnHandoverDelivered();
             if (success) OnNewsDelivered();
             if (AgentReport.Visible(text) != text)
@@ -998,14 +1005,19 @@ public sealed partial class OverlayViewModel : ObservableObject
         else if (tooShort) SetStatus(T("Voice input must contain at least 2 characters to send"));
         else
         {
-            ComposerText = recognized;
-            _spokenDraft = !_sendOnFinish;
+            SetDictatedText(recognized, _sendOnFinish);
             SetStatus(recognized.Length > 0 ? T(message) : T("Nothing was heard"));
         }
 
         if (_sendOnFinish && !wasCancelled && effectiveLength >= MinVoiceSendCharacters)
             _ = SendAsync(recognized, fromDictation: true, heard: heard, snapshots: snapshots);
         else AutoHideRequested?.Invoke(6_000);
+    }
+
+    internal void SetDictatedText(string text, bool sendOnFinish)
+    {
+        ComposerText = text;
+        _spokenDraft = _uneditedDictation = !sendOnFinish;
     }
 
     // What the user had heard when they pressed the key.
@@ -1035,9 +1047,11 @@ public sealed partial class OverlayViewModel : ObservableObject
         && (HasRecording || HasAttachments || !_attaching.IsCompleted || !string.IsNullOrWhiteSpace(ComposerText));
 
     private async Task SendAsync(string text, bool fromDictation, byte[]? audio = null,
-        bool freeMic = false, bool keepDraft = false, string? heard = null, string? snapshots = null, string? transcript = null)
+        bool freeMic = false, bool keepDraft = false, string? heard = null, string? snapshots = null, string? transcript = null,
+        DateTimeOffset? submitted = null)
     {
         text = text.Trim();
+        var stamp = Submission(text, fromDictation || audio != null || _uneditedDictation, freeMic, submitted);
         if (Session is not { } tab) { ShowError("Wait for the chat to be ready"); return; }
         // What was pasted goes along with speech from the open microphone too. Only the words in the box stay.
         var attach = !keepDraft || freeMic;
@@ -1069,6 +1083,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         var attachments = attach ? TakeAttachments() : [];
         var request = new ChatRequest(tab.Id, text, attachments.Select(a => a.Picture).OfType<byte[]>().ToList(), audio, freeMic)
         {
+            Stamp = stamp,
             Heard = heard, Snapshots = snapshots, Transcript = transcript, Attachments = attachments, Spoken = fromDictation || audio != null
         };
         if (!fromDictation) PendingAudio = null;
@@ -1100,6 +1115,11 @@ public sealed partial class OverlayViewModel : ObservableObject
         StartReply(request);
     }
 
+    // Only the two human input paths opt in. Reports, recovery, scheduled work and internal commands stay untouched.
+    private static MessageStamp? Submission(string text, bool voice, bool freeMic, DateTimeOffset? submitted = null) =>
+        text.StartsWith('/') ? null : new(submitted ?? DateTimeOffset.Now,
+            freeMic ? MessageInput.Mic : voice ? MessageInput.Voice : MessageInput.Typed);
+
     private void StartReply(ChatRequest request)
     {
         if (_moving)
@@ -1120,8 +1140,9 @@ public sealed partial class OverlayViewModel : ObservableObject
         CaptionQuestion(request);
     }
 
-    private void Hand(ChatRequest request)
+    private void Hand(ChatRequest request, bool retry = false)
     {
+        request = ForDelivery(request, retry);
         _awaitingSend = true;
         _sendingVoice = request.OggOpus == null ? null : request;
         _handingOver = _lastRequest = request;
@@ -1196,11 +1217,13 @@ public sealed partial class OverlayViewModel : ObservableObject
     /// <summary>Speaking adds to the running task, or waits for its end. Only Stop and a typed message end it.</summary>
     private async Task SteerAsync(ChatRequest request)
     {
+        request = ForDelivery(request, joining: _handingOver?.Stamp);
         _awaitingSend = true;
         var added = false;
         try { if (_host.Chat is ISteeringChat steering) added = await steering.SteerAsync(request); }
         finally { _awaitingSend = false; }
         if (request.SessionId != Session?.Id) return;
+        if (added) NoteDelivery(request);
         if (_stopping && !added) KeepAsDraft(request);
         else if (added && !_stopping)
         {

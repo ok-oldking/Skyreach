@@ -73,7 +73,7 @@ internal sealed partial class AntigravityTranscript
         _shortening = text.Trim() == Compact;
         if (Marked().Match(text.Trim()) is { Success: true } mark) Ask(mark.Groups[1].Value, mark.Groups[2].Success, mark.Groups[3].Success);
         else if (text.Trim() == ClaudeCli.OpenMicrophone) _freeMic = true;
-        else if (!IsHidden(text.TrimStart())) _asked.Add(text);
+        else if (!IsHidden(text.TrimStart())) _asked.Add(MessageStamp.Remove(text));
     }
 
     /// <summary>A message as the database has it.</summary>

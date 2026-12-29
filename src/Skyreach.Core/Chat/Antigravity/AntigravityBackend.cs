@@ -749,7 +749,7 @@ public sealed class AntigravityBackend : ILocalChatBackend, IModelChoiceChat, IS
         if (request.FreeMic) parts.Add(Text(ClaudeCli.OpenMicrophone));
         foreach (var picture in request.Pictures) parts.Add(new { type = "image", mimeType = "image/webp", data = Convert.ToBase64String(picture) });
         if (request.OggOpus is { } recording) parts.Add(new { type = "audio", mimeType = "audio/ogg", data = Convert.ToBase64String(VoiceMessage.WithoutEmptyEnd(recording)) });
-        if (request.Message is { Length: > 0 } message) parts.Add(Text(message));
+        if (request.AgentMessage is { Length: > 0 } message) parts.Add(Text(message));
         parts.Add(Text(AntigravityTranscript.Mark(id, request.OggOpus != null, joined)));
         return parts;
     }
@@ -1003,7 +1003,8 @@ public sealed class AntigravityBackend : ILocalChatBackend, IModelChoiceChat, IS
 
     void IAntigravityListener.Named(string title)
     {
-        if (title == _title || _sessionId is not { } session) return;
+        title = MessageStamp.Remove(title);
+        if (title.Length == 0 || title == _title || _sessionId is not { } session) return;
         ConversationTitleChanged?.Invoke(session, _title = title);
     }
 

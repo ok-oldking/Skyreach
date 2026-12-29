@@ -147,6 +147,8 @@ public partial class CompanionOverlayTests
             relay.Show(new ChatSession("s2", two.Id));
             await Until(() => vm.Session?.Id == "s2");
             Say(vm, "And now?");
+            Assert.True(relay.Sent[^1].Stamp!.Fresh);
+            Assert.Equal(own.Sent[^1].Stamp!.Sent, relay.Sent[^1].Stamp!.Previous);
             Assert.Contains("ended in its session 1", relay.Sent[^1].Handover);
             relay.Accept();
             relay.Name("chat-b");
@@ -234,6 +236,9 @@ public partial class CompanionOverlayTests
             else chat.Refuse(ClaudeCodeBackend.Gone);
             await Until(() => chat.Sent.Count == 2);
             Assert.Equal(("new-1", "Question"), (chat.Sent[1].SessionId, chat.Sent[1].Text));
+            Assert.Equal(chat.Sent[0].Stamp!.Sent, chat.Sent[1].Stamp!.Sent);
+            Assert.Equal(chat.Sent[0].Stamp!.Previous, chat.Sent[1].Stamp!.Previous);
+            Assert.True(chat.Sent[1].Stamp!.Fresh);
             Assert.Contains("User: Hello", chat.Sent[1].Handover);
             Assert.DoesNotContain("Question", chat.Sent[1].Handover);
             Assert.True(vm.IsReplyPending);
@@ -327,6 +332,7 @@ public partial class CompanionOverlayTests
             running.SetResult(true);
             await Until(() => vm.IsIdle);
             await Reply(200_000);
+            Assert.True(chat.Sent[^1].Stamp!.Fresh);
             vm.TickSession(DateTime.UtcNow.AddSeconds(40));
             Assert.Equal(1, chat.Compactions);
             await Reply(206_000);
@@ -457,6 +463,7 @@ public partial class CompanionOverlayTests
             await Opened(vm, chat, Talk);
             vm.Deliver(AgentReport.Create("t1", "failed", "Fix it", @"D:\website", "Please fix it", "", "The build fails.", app: "Codex"));
             Assert.True(chat.Sent.Single().Report);
+            Assert.Null(chat.Sent.Single().Stamp);
             Assert.True(vm.IsReplyPending);
         }, provider: Fake(chat));
     }

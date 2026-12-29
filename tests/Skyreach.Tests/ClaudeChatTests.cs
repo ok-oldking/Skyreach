@@ -425,14 +425,15 @@ public sealed class ClaudeChatTests : IDisposable
         var process = await SentAsync(backend, new(chat.Id, "Find the bug.", []));
         process.Init();
         process.Call("speak", "I am looking.");
-        var steering = backend.SteerAsync(new(chat.Id, "Only in the parser.", []) { Heard = "I am looking." });
+        var stamp = new MessageStamp(DateTimeOffset.Now, MessageInput.Voice);
+        var steering = backend.SteerAsync(new(chat.Id, "Only in the parser.", []) { Heard = "I am looking.", Stamp = stamp });
         Assert.False(steering.IsCompleted);
         var lines = process.More.ReadAllAsync(Token).GetAsyncEnumerator(Token);
         Assert.True(await lines.MoveNextAsync());
         var added = lines.Current;
         added.Written = true;
         var content = JsonSerializer.Deserialize<JsonElement>(ClaudeCli.Input(added.Request, added.Id)).Prop("message").Items("content").Select(c => c.Str("text")).ToList();
-        Assert.Equal(["<skyreach_heard>\nI am looking.\n</skyreach_heard>", "Only in the parser."], content);
+        Assert.Equal(["<skyreach_heard>\nI am looking.\n</skyreach_heard>", stamp.Add("Only in the parser.")], content);
         process.Row(new { type = "command_lifecycle", command_uuid = added.Id, state = "queued" });
         Assert.True(await steering.WaitAsync(Token));
         process.Call("display_message", "The parser drops a bracket.");
@@ -956,6 +957,8 @@ public sealed class ClaudeChatTests : IDisposable
         Assert.Contains("\"effortLevel\":\"low\"", (await NextAsync(lines)).Control);
         await AnswerJoinedAsync(process, await NextAsync(lines), "Yes.");
 
+        string? compacted = null;
+        backend.ContextCompacted += id => compacted = id;
         var shortened = backend.CompactAsync();
         var compact = await NextAsync(lines);
         Assert.Equal("/compact", compact.Request.Text);
@@ -964,6 +967,7 @@ public sealed class ClaudeChatTests : IDisposable
         process.Row(new { type = "system", subtype = "compact_boundary", session_id = process.Id, compact_metadata = new { post_tokens = 4_000 } });
         process.End();
         Assert.True(await shortened.WaitAsync(Token));
+        Assert.Equal(process.Id, compacted);
         Assert.Equal(4_000, backend.ContextTokens);
         Assert.True(backend.WorksInBackground);
         Assert.Empty(_late);

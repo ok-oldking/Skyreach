@@ -38,7 +38,11 @@ public sealed class RecordingNoteTests
                 _ => null
             };
             if (method == "thread/queue/add") _sent = data;
-            if (method == "thread/queue/start") Notified?.Invoke("item/agentMessage/delta", Json(new { threadId = "t1", turnId = "turn1", itemId = "a", delta = "Working." }));
+            if (method == "thread/queue/start")
+            {
+                Notified?.Invoke("item/completed", Json(new { threadId = "t1", turnId = "turn1", item = new { type = "contextCompaction", id = "c" } }));
+                Notified?.Invoke("item/agentMessage/delta", Json(new { threadId = "t1", turnId = "turn1", itemId = "a", delta = "Working." }));
+            }
             return Task.FromResult(FullAccess.Grant(method, Json(result ?? new { })));
         }
 
@@ -114,8 +118,10 @@ public sealed class RecordingNoteTests
             transcribed++;
             return Task.FromResult<string?>("WORDS");
         };
-        Assert.Equal("Done", await SendAsync(chat, new(session, "Typed", [], Recording) { Transcript = known ? "WORDS" : null, Handover = "BEFORE" }));
+        var stamp = new MessageStamp(DateTimeOffset.Now, MessageInput.Voice);
+        Assert.Equal("Done", await SendAsync(chat, new(session, "Typed", [], Recording) { Transcript = known ? "WORDS" : null, Handover = "BEFORE", Stamp = stamp }));
         var input = Assert.Single(server.Inputs("thread/queue/add"));
+        Assert.StartsWith(stamp.Tag, Text(input));
         Assert.Equal(1, Recordings(input));
         Assert.Contains("WORDS", Text(input));
         // What free mic already understood is not transcribed again.
@@ -179,11 +185,17 @@ public sealed class RecordingNoteTests
         var (chat, session) = await ConnectAsync(server, "relay");
         await using var cleanup = chat;
         var working = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        string? compacted = null;
+        chat.ContextCompacted += id => compacted = id;
         chat.ResponseChanged += (_, text) => { if (text == "Working.") working.TrySetResult(); };
         chat.RequestSend(new(session, "First", []));
         await working.Task.WaitAsync(Timeout);
-        Assert.True(await chat.SteerAsync(new(session, "", [], Recording, FreeMic: true) { Transcript = "WORDS" }).WaitAsync(Timeout));
+        Assert.Equal("t1", compacted);
+        var stamp = new MessageStamp(DateTimeOffset.Now, MessageInput.Mic);
+        Assert.True(await chat.SteerAsync(new(session, "", [], Recording, FreeMic: true) { Transcript = "WORDS", Stamp = stamp }).WaitAsync(Timeout));
         var input = Assert.Single(server.Inputs("turn/steer"));
+        Assert.StartsWith(stamp.Tag, Text(input));
+        Assert.Empty(CodexThreads.UserText(Json(new { content = input })));
         Assert.Equal(1, Recordings(input));
         Assert.Contains("WORDS", Text(input));
         // The typed message before it has no recording and no note.

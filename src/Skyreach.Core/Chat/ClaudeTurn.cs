@@ -20,6 +20,7 @@ internal interface IClaudeListener
     void Failed(string problem);
     /// <summary>The number of things that run in the background changed.</summary>
     void BackgroundChanged();
+    void Compacted(string chat);
     /// <summary>The process begins another turn.</summary>
     void Begins();
     /// <summary>Claude writes again after a complete answer: to a message that was added, or by itself about something that ran in the background.</summary>
@@ -118,6 +119,7 @@ internal sealed class ClaudeTurn(string id, IClaudeListener listener, string sen
                 break;
             case "system" when row.Str("subtype") == "compact_boundary":
                 Compactions++;
+                listener.Compacted(id);
                 break;
             case "stream_event":
                 Stream(row.Prop("event"));
