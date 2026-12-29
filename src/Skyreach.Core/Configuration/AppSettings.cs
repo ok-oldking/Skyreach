@@ -132,6 +132,30 @@ public sealed class AppSettings
     private string _playingBackend = "";
     /// <summary>Who read before the user turned reading off, for turning it on again.</summary>
     public string PreviousReader { get; set; } = "";
+    // Retain the legacy storage format so older builds also remember the method while muted.
+    [JsonIgnore]
+    public string ReadingMethod
+    {
+        get => AutomaticReading ? PlayingBackend : PreviousReader;
+        set
+        {
+            if (AutomaticReading) PlayingBackend = value;
+            else PreviousReader = value;
+        }
+    }
+    [JsonIgnore]
+    public bool AutomaticReading
+    {
+        get => PlayingBackend != "none";
+        set
+        {
+            if (value == AutomaticReading) return;
+            var method = ReadingMethod;
+            PlayingBackend = value ? method : "none";
+            if (!value) PreviousReader = method;
+        }
+    }
+    public bool PhoneReadAloud { get; set; }
     public string WindowsVoiceId { get; set; } = "";
     public int KokoroSpeaker { get; set; }
 

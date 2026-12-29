@@ -9,7 +9,7 @@ namespace Skyreach.App.ViewModels;
 /// <summary>Choose the GPT-SoVITS that is on this PC, the weights of a voice and what it runs on.</summary>
 public sealed partial class SettingsViewModel
 {
-    public bool UseGptSovits { get => _host.PlayingBackend == "gsv"; set { if (value) SelectReader("gsv"); } }
+    public bool UseGptSovits { get => _host.SelectedReader == "gsv"; set { if (value) SelectReader("gsv"); } }
 
     /// <summary>What the user entered. It is saved, and used, once GPT-SoVITS is there.</summary>
     [ObservableProperty] private string _gptSovitsFolder = "";

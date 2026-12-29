@@ -7,6 +7,7 @@
   <StackPanel Spacing="14">
     <Border Classes="card">
       <StackPanel Spacing="10">
+        <CheckBox IsChecked="{Binding AutomaticReading}" Content="{l:Tr 'Automatically read replies on this computer'}" />
         <TextBlock Classes="cardTitle" Text="{l:Tr 'Who reads replies aloud'}" />
         <TextBlock Classes="caption" TextWrapping="Wrap" IsVisible="{Binding !HasCodexVoice}"
                    Text="{l:Agent 'Codex Read Aloud only reads replies from Codex, so a Windows voice or a voice you choose here reads the replies of {0}.'}" />
@@ -14,11 +15,6 @@
           <StackPanel>
             <TextBlock Text="{l:Tr 'Codex Read Aloud'}" />
             <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Speaks through your Codex sign-in with your ChatGPT voice.'}" />
-          </StackPanel>
-        </RadioButton>
-        <RadioButton GroupName="voice" IsChecked="{Binding NoAutomaticReading}">
-          <StackPanel>
-            <TextBlock Text="{l:Tr 'No automatic reading'}" />
           </StackPanel>
         </RadioButton>
         <RadioButton GroupName="voice" IsChecked="{Binding UseAudioCpp}">

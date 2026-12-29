@@ -9,7 +9,7 @@ namespace Skyreach.App.ViewModels;
 /// <summary>The server that reads aloud with the speech API of OpenAI.</summary>
 public sealed partial class SettingsViewModel
 {
-    public bool UseRemoteVoice { get => _host.PlayingBackend == "remote"; set { if (value) SelectReader("remote"); } }
+    public bool UseRemoteVoice { get => _host.SelectedReader == "remote"; set { if (value) SelectReader("remote"); } }
 
     [ObservableProperty] private string _remoteUrl = "";
     /// <summary>Only what the user types now. A saved key is never shown again.</summary>

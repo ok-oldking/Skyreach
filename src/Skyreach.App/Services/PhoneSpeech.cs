@@ -36,6 +36,7 @@ internal sealed class PhoneSpeech : IPhoneSpeech
     public PhoneSpeech(string device, AppHost host, OverlayViewModel vm, OverlayViewModel.PhoneDesk desk)
     {
         (_device, _host, _vm, _desk) = (device, host, vm, desk);
+        _readAloud = host.Settings.PhoneReadAloud;
         _dictation = host.CreateDictation(_microphone);
         _dictation.Started += (success, _) => Dispatcher.UIThread.Post(() => OnStarted(success));
         _dictation.Finished += result => Dispatcher.UIThread.Post(() => OnFinished(result));
@@ -59,6 +60,18 @@ internal sealed class PhoneSpeech : IPhoneSpeech
     private Action<float[]>? _feed;
     private readonly Lock _audioGate = new();
     public bool SupportsRelease { get; set; } = true;
+    public bool IsAndroid { get; private set; }
+    public string DeviceName { get; private set; } = "";
+    public bool Recording => !FreeMicOn && _state is "starting" or "listening" or "hearing";
+    public void Identify(string? platform, string? name, bool resumed)
+    {
+        IsAndroid = platform == "android";
+        DeviceName = name is { Length: > 0 and <= 64 } && !name.Any(char.IsControl)
+            ? name : IsAndroid ? "Android" : "iPhone";
+        if (!resumed) ChosePc = false;
+        _readerOptions = null;
+    }
+
     public bool ChosePc { get; set; }
     public string AudioOwner => _vm.Owner(this);
     public string AudioEpoch => _vm.AudioEpoch;
@@ -229,7 +242,7 @@ internal sealed class PhoneSpeech : IPhoneSpeech
         if (!commit || _state == "starting")
         {
             Cancel();
-            return null;
+            return commit ? "busy" : null;
         }
         _commit = true;
         Show("transcribing");
@@ -287,10 +300,77 @@ internal sealed class PhoneSpeech : IPhoneSpeech
 
     // ---- Reading
 
+    private JsonObject? _readerOptions;
+    private bool _preview;
+    public JsonObject Reader
+    {
+        get
+        {
+            var options = (JsonObject)(_readerOptions ??= ReaderOptions()).DeepClone();
+            options["preview"] = _preview;
+            return options;
+        }
+    }
+
+    // Send display labels and opaque choices only. Never accept paths, credentials or server URLs.
+    private JsonObject ReaderOptions()
+    {
+        var choices = new JsonObject();
+        var settings = _host.Settings;
+        var selected = settings.ReadingMethod is "" ? "codex" : settings.ReadingMethod;
+        if (_host.Platform.CodexReader != null && _host.Chat is Skyreach.Core.Chat.ICodexVoiceChat)
+            choices["codex"] = "Codex";
+        foreach (var (voice, index) in _host.Platform.SystemVoices.Select((v, i) => (v, i)))
+        {
+            var key = $"windows:{index}";
+            choices[key] = $"Windows · {voice.Device} ({voice.Language})";
+            if (selected == "windows" && voice == _host.WindowsVoice) selected = key;
+        }
+        if (SpeechModels.IsInstalled(KokoroSpeech.Model))
+        {
+            foreach (var (speaker, index) in KokoroSpeaker.All.Select((v, i) => (v, i)))
+                choices[$"sherpa:{index}"] = $"Kokoro · {speaker.ChineseName ?? speaker.Name}";
+            if (selected == "sherpa") selected += $":{settings.KokoroSpeaker}";
+        }
+        if (AppHost.CreateAudioSettings(settings) is { Build: not null, Voice: { } voiceModel } && SpeechModels.IsInstalled(voiceModel.Download))
+            choices["audiocpp"] = $"audio.cpp · {voiceModel.Download.Label}";
+        if (AppHost.GptSovitsStatus(settings).Ok) choices["gsv"] = "GPT-SoVITS";
+        if (AppHost.RemoteStatus(settings).Ok) choices["remote"] = "远程语音服务";
+        return new() { ["selected"] = selected, ["choices"] = choices, ["available"] = CanRead };
+    }
+
+    public string? SelectReader(string id)
+    {
+        if (AudioOwner is not ("phone" or "pc") || _state != "idle") return "busy";
+        if (ReaderOptions()["choices"] is not JsonObject choices || !choices.ContainsKey(id)) return "unavailable";
+        var parts = id.Split(':');
+        _host.Store.Update(s =>
+        {
+            s.ReadingMethod = parts[0];
+            if (parts[0] == "windows") s.WindowsVoiceId = _host.Platform.SystemVoices[int.Parse(parts[1])].Id;
+            if (parts[0] == "sherpa") s.KokoroSpeaker = int.Parse(parts[1]);
+        });
+        _host.ApplyVoiceSettings();
+        return null;
+    }
+
+    public string? PreviewReader()
+    {
+        if (_feed == null || !CanRead) return "unavailable";
+        if (_state != "idle" || _voice.IsPlaying) return "busy";
+        const string sample = "你好，Skyreach！This is a voice preview.";
+        _preview = true;
+        Changed?.Invoke();
+        _voice.SetSynthesizer(_host.PhoneReader, _host.PhoneCodex ? _codex ??= new CodexReadAloud(_output) : null);
+        if (_host.PhoneCodex) _voice.ReadCodexHint(sample);
+        else _voice.Announce(sample);
+        return null;
+    }
+
     private void OnReaderChanged()
     {
         StopReading();
-        if (!CanRead) ReadAloud = false;
+        _readerOptions = null;
         Changed?.Invoke();
     }
 
@@ -301,6 +381,7 @@ internal sealed class PhoneSpeech : IPhoneSpeech
         {
             if (_readAloud == value) return;
             _readAloud = value;
+            _host.Store.Update(s => s.PhoneReadAloud = value);
             if (!value) StopReading();
             else if (_host.PhoneReader is { } reader)
             {
@@ -345,7 +426,7 @@ internal sealed class PhoneSpeech : IPhoneSpeech
 
     private void Read(double progress)
     {
-        if (_feed == null || !_voice.IsPlaying) return;
+        if (_preview || _feed == null || !_voice.IsPlaying) return;
         var started = _readMessage == null;
         if (started) _readMessage = _desk.ReplyId;
         if (_readMessage == null) return;
@@ -357,7 +438,8 @@ internal sealed class PhoneSpeech : IPhoneSpeech
 
     private void EndReading()
     {
-        if (_readMessage == null) return;
+        if (_readMessage == null && !_preview) return;
+        _preview = false;
         (_readMessage, _progress) = (null, 0);
         Changed?.Invoke();
     }

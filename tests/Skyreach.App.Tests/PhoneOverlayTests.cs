@@ -39,6 +39,25 @@ public partial class CompanionOverlayTests
     }
 
     [Fact]
+    public Task PetAudioTipShowsTheOwnerWithoutTakingPointerInput() => OnStage(async s =>
+    {
+        var tip = Assert.IsType<Avalonia.Controls.ToolTip>(Avalonia.Controls.ToolTip.GetTip(s.Pet));
+        Avalonia.Controls.ToolTip.SetIsOpen(s.Pet, true);
+        await Drawn();
+        Assert.False(tip.IsHitTestVisible);
+        Assert.Equal(s.Vm.PetTip, tip.Content);
+        using var speech = s.Vm.CreateDesk().CreateSpeech("phone");
+        speech.Identify("ios", "Test iPhone", false);
+        speech.Peer = new AudioPeer();
+        await Drawn();
+        Assert.Contains("Test iPhone", Assert.IsType<string>(tip.Content));
+        Assert.Contains("Scroll", s.Vm.PetTip);
+        Assert.NotNull(s.Pet.ContextMenu);
+        speech.Peer = null;
+        Avalonia.Controls.ToolTip.SetIsOpen(s.Pet, false);
+    });
+
+    [Fact]
     public Task PhoneAudioStopsPcCaptureAndWaitsForRelease() => Run(async (host, vm, _) =>
     {
         var mic = (SyntheticMicrophone)host.Platform.Microphone;
@@ -46,7 +65,12 @@ public partial class CompanionOverlayTests
         await Until(() => mic.Open == 1);
         using var speech = vm.CreateDesk().CreateSpeech("mobile");
         var peer = new AudioPeer();
+        speech.Identify("android", "Pixel", false);
         speech.Peer = peer;
+        Assert.True(vm.AndroidPhone);
+        Assert.Contains("Pixel", vm.PetTip);
+        Assert.Contains("Scroll", vm.PetTip);
+        Assert.NotNull(vm.LockedMicTip);
         await Until(() => mic.Open == 0);
         Assert.True(peer.AcceptsAudio);
         Assert.False(vm.PcAudio || vm.FreeMicOn || speech.FreeMicOn || speech.ReadAloud);
@@ -56,7 +80,7 @@ public partial class CompanionOverlayTests
         Assert.False(vm.IsDictating || vm.FreeMicOn);
         Assert.Null(speech.SetFreeMic(true));
         Assert.True(speech.FreeMicOn);
-        vm.SwitchAudioCommand.Execute(null);
+        vm.SelectAudio(null);
         Assert.Equal("releasing", speech.AudioOwner);
         Assert.False(vm.PcAudio || peer.AcceptsAudio || speech.FreeMicOn);
         Assert.Equal("unavailable", speech.Start("late"));
@@ -64,8 +88,10 @@ public partial class CompanionOverlayTests
         Assert.True(vm.PcAudio);
         Assert.False(vm.FreeMicOn);
         speech.Peer = null;
+        speech.Identify("android", "Pixel", true);
         speech.Peer = new AudioPeer();
         Assert.Equal("pc", speech.AudioOwner);
+        Assert.Null(vm.LockedMicTip);
         Assert.Equal("unavailable", speech.SetFreeMic(true));
         var keys = (Hotkeys)host.Platform.Hotkeys;
         keys.Press();
@@ -96,8 +122,12 @@ public partial class CompanionOverlayTests
                 host.Settings.PlayingBackend = "codex";
                 host.ApplyVoiceSettings();
                 Assert.Null(host.PhoneReader);
-                host.Settings.PlayingBackend = "windows";
-                host.ApplyVoiceSettings();
+                host.Settings.AutomaticReading = false;
+                Assert.Equal("unavailable", speech.SelectReader("windows:42"));
+                Assert.Null(speech.SelectReader("windows:0"));
+                Assert.False(vm.ReadAloud || speech.ReadAloud);
+                Assert.Equal("windows", host.Settings.ReadingMethod);
+                Assert.Equal("windows:0", speech.Reader!["selected"]!.GetValue<string>());
                 Assert.Same(voice, host.PhoneReader);
                 var peer = new AudioPeer();
                 speech.Peer = peer;

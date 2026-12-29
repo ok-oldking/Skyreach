@@ -488,6 +488,8 @@ public partial class CompanionOverlayTests
         {
             Assert.Null(host.SpeechModelFiles.Fit);
             settings.UseAudioCpp = true;
+            Assert.False(settings.AutomaticReading);
+            settings.AutomaticReading = true;
             await Until(() => settings.CanDownloadProgram);
             Assert.Contains("Test card", settings.ProgramText);
             Assert.Contains("CUDA 12.4", settings.ProgramText);
@@ -571,6 +573,7 @@ public partial class CompanionOverlayTests
         try
         {
             settings.UseGptSovits = true;
+            settings.AutomaticReading = true;
             Assert.Equal("Choose the folder of your GPT-SoVITS.", settings.VoiceStatus);
             await Until(() => settings.GptSovitsDevices.Select(d => d.Value).SequenceEqual(["", "Test card", "cpu"]));
             // Only a folder that can be used is saved.
@@ -643,6 +646,7 @@ public partial class CompanionOverlayTests
         try
         {
             settings.UseRemoteVoice = true;
+            settings.AutomaticReading = true;
             Assert.Equal((false, false), (settings.VoiceStatusOk, host.UsesLocalVoice));
             settings.RemoteKey = key; // Before the address, which it belongs to.
             settings.RemoteUrl = "https://voice.example.com";

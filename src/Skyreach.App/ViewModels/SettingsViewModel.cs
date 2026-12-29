@@ -171,15 +171,27 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private bool _speechModelStatusError;
 
     public bool HasWindowsVoices => _host.Platform.SystemVoices.Count > 0;
-    public bool UseCodexVoice { get => _host.PlayingBackend == "codex"; set { if (value) SelectReader("codex"); } }
+    public bool UseCodexVoice { get => _host.SelectedReader == "codex"; set { if (value) SelectReader("codex"); } }
     public CodexVoicePicker CodexVoices { get; }
     private bool _readingPageOpen;
     public void SetReadingPageOpen(bool open) => CodexVoices.SetActive((_readingPageOpen = open) && UseCodexVoice);
-    public bool ShowLocalVoiceOptions => !NoAutomaticReading && !UseCodexVoice;
-    public bool UseWindowsVoice { get => _host.PlayingBackend == "windows"; set { if (value) SelectReader("windows"); } }
-    public bool UseSherpaVoice { get => _host.PlayingBackend == "sherpa"; set { if (value) SelectReader("sherpa"); } }
-    public bool UseAudioCpp { get => _host.PlayingBackend == "audiocpp"; set { if (value) SelectReader("audiocpp"); } }
-    public bool NoAutomaticReading { get => _host.PlayingBackend == "none"; set { if (value) SelectReader("none"); } }
+    public bool ShowLocalVoiceOptions => !UseCodexVoice;
+    public bool UseWindowsVoice { get => _host.SelectedReader == "windows"; set { if (value) SelectReader("windows"); } }
+    public bool UseSherpaVoice { get => _host.SelectedReader == "sherpa"; set { if (value) SelectReader("sherpa"); } }
+    public bool UseAudioCpp { get => _host.SelectedReader == "audiocpp"; set { if (value) SelectReader("audiocpp"); } }
+    public bool NoAutomaticReading => !AutomaticReading;
+    public bool AutomaticReading
+    {
+        get => S.AutomaticReading;
+        set
+        {
+            if (_loading || value == S.AutomaticReading) return;
+            if (!value) _host.Voice.Stop();
+            Save(s => s.AutomaticReading = value);
+            _host.ApplyVoiceSettings();
+            ShowReader();
+        }
+    }
     public IReadOnlyList<Choice> WindowsVoices { get; }
     [ObservableProperty] private Choice? _windowsVoice;
     public string KokoroDescription => T("Chinese and English on CPU · {0} download", KokoroSpeech.Model.SizeLabel);
@@ -256,7 +268,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         PetIdleSeconds = S.PetIdleSeconds;
         TaskCountdownSeconds = S.TaskCountdownSeconds;
         LoadUpdates();
-        (_shownReader, _shownInput, _shownModels, _shownAudioCpp) = (_host.PlayingBackend, S.SttBackend, SavedModels, SavedAudioCpp);
+        (_shownReader, _shownInput, _shownModels, _shownAudioCpp) = (_host.SelectedReader, S.SttBackend, SavedModels, SavedAudioCpp);
         _host.Store.Changed += OnStoreChanged;
         _loading = false;
         RefreshVoiceStatus();
@@ -672,16 +684,16 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     private void SelectReader(string backend)
     {
-        if (_loading || backend == _host.PlayingBackend) return;
+        if (_loading || backend == S.ReadingMethod) return;
         _testingVoice = VoicePlayed = false;
-        Save(s => s.PlayingBackend = backend);
+        Save(s => s.ReadingMethod = backend);
         _host.ApplyVoiceSettings();
         ShowReader();
     }
 
     private void ShowReader()
     {
-        _shownReader = _host.PlayingBackend;
+        _shownReader = _host.SelectedReader;
         OnPropertyChanged(nameof(UseCodexVoice));
         OnPropertyChanged(nameof(ShowLocalVoiceOptions));
         OnPropertyChanged(nameof(UseWindowsVoice));
@@ -690,6 +702,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         OnPropertyChanged(nameof(UseGptSovits));
         OnPropertyChanged(nameof(UseRemoteVoice));
         OnPropertyChanged(nameof(NoAutomaticReading));
+        OnPropertyChanged(nameof(AutomaticReading));
         CodexVoices.SetActive(_readingPageOpen && UseCodexVoice);
         RefreshVoiceStatus();
     }
@@ -805,7 +818,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         _applyTimer.Stop();
         _host.ApplySettings();
-        if (!_host.UsesLocalVoice) { RefreshVoiceStatus(); return; }
+        if (!_host.HasLocalReader) { RefreshVoiceStatus(); return; }
         if (UseAudioCpp) ChooseShownVoice();
         VoiceStatus = UseAudioCpp || UseGptSovits ? T("Loading the voice model… the first time can take a minute.") : "";
         _host.Voice.Reset();

@@ -153,6 +153,8 @@ public partial class OverlayWindow : Window
         Pet.CursorPosition = () => _host.Platform.Desktop.TryGetCursorPosition(out var x, out var y) ? (x, y) : null;
         WireDrag(Header);
         WireDrag(Pet);
+        Pet.ContextMenu = _audioMenu;
+        _audioMenu.Opening += (_, _) => BuildAudioMenu();
         SetPetHeight(host.Settings.PetHeight);
         MinWidth = MinimumViewWidth;
         Pet.PointerWheelChanged += ZoomPet;
@@ -495,7 +497,7 @@ public partial class OverlayWindow : Window
 
     /// <summary>Keep the full view while pinned, while a menu or the usage popup is open, or while a message is being written.</summary>
     internal bool KeepFullView() =>
-        _vm.KeepExpanded || ModelMenu.IsOpen || Controls.UsageRing.Current != null || ImageViewerWindow.IsOpen
+        _vm.KeepExpanded || ModelMenu.IsOpen || _audioMenu.IsOpen || Controls.UsageRing.Current != null || ImageViewerWindow.IsOpen
         || _vm.HasRecording || _vm.HasAttachments || _vm.ComposerText.Trim().Length > 0;
 
     private void SetView(bool expanded, bool content)
@@ -946,6 +948,38 @@ public partial class OverlayWindow : Window
 
     // ------------------------------------------------------------------
     // Menus
+
+    private readonly ContextMenu _audioMenu = new();
+
+    private void BuildAudioMenu()
+    {
+        _audioMenu.Items.Clear();
+        _audioMenu.Items.Add(new MenuItem { Header = T("Audio device"), IsEnabled = false });
+        void Add(string label, PhoneSpeech? target, bool selected, bool available)
+        {
+            var item = new MenuItem { Header = label, ToggleType = MenuItemToggleType.Radio,
+                GroupName = "audio", IsChecked = selected, IsEnabled = available && !_vm.SwitchingAudio };
+            var epoch = _vm.AudioEpoch;
+            var confirm = !selected && _vm.RecordingNow;
+            var choose = item;
+            if (confirm)
+            {
+                choose = new MenuItem { Header = T("Cancel recording and switch") };
+                item.Items.Add(choose);
+            }
+            choose.Click += (_, _) =>
+            {
+                if (epoch == _vm.AudioEpoch && (confirm || !_vm.RecordingNow)) _vm.SelectAudio(target);
+            };
+            _audioMenu.Items.Add(item);
+        }
+        if (!_vm.HasPhoneAudioControl) Add(T("Phone (disconnected)"), null, false, false);
+        foreach (var phone in _vm.ConnectedPhones)
+            Add($"{T("Phone")} · {phone.DeviceName}", phone, phone.AudioOwner == "phone", phone.SupportsRelease);
+        Add(T("Computer"), null, _vm.PcAudio, _vm.PcAudio || _vm.CanSwitchAudio);
+        _audioMenu.Items.Add(new Separator());
+        _audioMenu.Items.Add(new MenuItem { Header = T("Settings"), Command = _vm.OpenSettingsCommand });
+    }
 
     private void BuildModelMenu()
     {

@@ -116,6 +116,7 @@ public sealed partial class OverlayViewModel : ObservableObject
             SyncFreeMic();
             OnPropertyChanged(nameof(FreeMicTip));
             UpdateProactiveState();
+            OnPropertyChanged(nameof(PetTip));
             OnPropertyChanged(nameof(PetPath));
             OnPropertyChanged(nameof(PetIdleMode));
             OnPropertyChanged(nameof(PetIdleSeconds));

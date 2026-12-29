@@ -5,6 +5,18 @@ public static class ChineseCatalog
 {
     public static readonly IReadOnlyDictionary<string, string> Strings = new Dictionary<string, string>
     {
+        ["Phone audio"] = "手机音频",
+        ["Computer audio"] = "电脑音频",
+        ["Connected to {0} · {1}"] = "已连接 {0} · {1}",
+        ["Phone disconnected · Computer audio"] = "手机未连接 · 电脑音频",
+        ["Right-click to choose the microphone and speaker"] = "右键选择麦克风和扬声器所在设备",
+        ["Scroll to resize the pet"] = "滚动鼠标滚轮可缩放桌宠",
+        ["Phone audio is active. PC microphone, recording and free mic are disabled. Right-click the pet to choose Computer."] = "正在使用手机音频，电脑麦克风、录音和自由麦克风已停用。右键桌宠可切换到电脑。",
+        ["Audio device"] = "音频设备",
+        ["Cancel recording and switch"] = "取消当前录音并切换",
+        ["Phone (disconnected)"] = "手机（未连接）",
+        ["Computer"] = "电脑",
+        ["Automatically read replies on this computer"] = "在电脑上自动朗读回复",
         // Local providers
 
         ["Claude Code is busy in this chat. Wait for the reply to finish."] = "Claude Code 正在此对话中回复，请等待回复完成。",

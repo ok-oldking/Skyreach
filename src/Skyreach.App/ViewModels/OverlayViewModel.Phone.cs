@@ -27,8 +27,35 @@ public sealed partial class OverlayViewModel
     public bool PcAudio => _host.PcAudio;
     public bool HasPhoneAudioControl => _connectedPhones.Count != 0;
     public bool CanSwitchAudio => !_releasing && HasPhoneAudioControl && (_phoneAudio ?? _connectedPhones[0]).SupportsRelease;
-    public string AudioLabel => _releasing ? T("Switching…") : PcAudio ? "PC → " + T("Phone") : T("Phone") + " → PC";
-    public string AudioStatus => PcAudio ? "PC" : T("Phone");
+    private PhoneSpeech? _nextPhone;
+    private PhoneSpeech? ShownPhone => _phoneAudio ?? _connectedPhones.FirstOrDefault();
+    internal IReadOnlyList<PhoneSpeech> ConnectedPhones => _connectedPhones;
+    private bool _lastAndroid;
+    public bool AndroidPhone => ShownPhone?.IsAndroid ?? _lastAndroid;
+    public Controls.PhoneIndicator PhoneIndicator => new(AndroidPhone, !HasPhoneAudioControl, PcAudio, SwitchingAudio);
+    public bool SwitchingAudio => _releasing;
+    public string AudioStatus => _releasing ? T("Switching…") : PcAudio ? T("Computer audio") : T("Phone audio");
+    public string PetTip => (ShownPhone is { } phone
+        ? T("Connected to {0} · {1}", phone.DeviceName, AudioStatus)
+        : T("Phone disconnected · Computer audio")) + "\n" +
+        T("Right-click to choose the microphone and speaker") + "\n" + T("Scroll to resize the pet");
+    public string? LockedMicTip => PcAudio ? null : _releasing ? T("Switching…") :
+        T("Phone audio is active. PC microphone, recording and free mic are disabled. Right-click the pet to choose Computer.");
+    internal bool RecordingNow => IsDictating || _phoneAudio?.Recording == true;
+
+    internal void SelectAudio(PhoneSpeech? target)
+    {
+        if (_releasing || target == _phoneAudio || target is { SupportsRelease: false } ||
+            target != null && !_connectedPhones.Contains(target)) return;
+        if (_phoneAudio == null)
+        {
+            if (target != null) ChooseAudio(target, "phone");
+            return;
+        }
+        if (!_phoneAudio.SupportsRelease) return;
+        _nextPhone = target;
+        ChooseAudio(_phoneAudio, "pc");
+    }
 
     internal string Owner(PhoneSpeech phone) => _phoneAudio == null ? "pc" :
         _phoneAudio != phone ? "other" : _releasing ? "releasing" : "phone";
@@ -43,16 +70,12 @@ public sealed partial class OverlayViewModel
         }
         else
         {
+            _lastAndroid = phone.IsAndroid;
             _connectedPhones.Remove(phone);
-            if (_phoneAudio == phone) RouteAudio(null);
+            if (_nextPhone == phone) _nextPhone = null;
+            if (_phoneAudio == phone) RouteAudio(_nextPhone);
             else ShowAudio();
         }
-    }
-
-    [RelayCommand]
-    private void SwitchAudio()
-    {
-        if (CanSwitchAudio) ChooseAudio(_phoneAudio ?? _connectedPhones[0], PcAudio ? "phone" : "pc");
     }
 
     internal string? ChooseAudio(PhoneSpeech phone, string action)
@@ -60,7 +83,7 @@ public sealed partial class OverlayViewModel
         if (!_connectedPhones.Contains(phone)) return "unavailable";
         if (action == "released" && _releasing && _phoneAudio == phone)
         {
-            RouteAudio(null);
+            RouteAudio(_nextPhone);
             return null;
         }
         if (_releasing) return "busy";
@@ -82,6 +105,8 @@ public sealed partial class OverlayViewModel
     private void RouteAudio(PhoneSpeech? next)
     {
         _releasing = false;
+        _nextPhone = null;
+        if (next != null) next.ChosePc = false;
         AudioEpoch = Guid.NewGuid().ToString("N");
         _phoneAudio?.EnableAudio(false);
         StopPlayback(announce: false);
@@ -104,7 +129,11 @@ public sealed partial class OverlayViewModel
         OnPropertyChanged(nameof(PcAudio));
         OnPropertyChanged(nameof(HasPhoneAudioControl));
         OnPropertyChanged(nameof(CanSwitchAudio));
-        OnPropertyChanged(nameof(AudioLabel));
+        OnPropertyChanged(nameof(PhoneIndicator));
+        OnPropertyChanged(nameof(AndroidPhone));
+        OnPropertyChanged(nameof(SwitchingAudio));
+        OnPropertyChanged(nameof(PetTip));
+        OnPropertyChanged(nameof(LockedMicTip));
         OnPropertyChanged(nameof(AudioStatus));
         foreach (var phone in _connectedPhones) phone.NotifyAudio();
     }

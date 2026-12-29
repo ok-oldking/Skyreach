@@ -49,6 +49,10 @@ internal interface IPhoneDesk
 /// <summary>Speech of one phone: what it says, and the replies that are read there. The sound of this PC is not used.</summary>
 internal interface IPhoneSpeech : IDisposable
 {
+    void Identify(string? platform, string? name, bool resumed) { }
+    JsonObject? Reader => null;
+    string? SelectReader(string id) => "unavailable";
+    string? PreviewReader() => "unavailable";
     bool SupportsRelease { set { } }
     string AudioOwner => "phone";
     string AudioEpoch => "";

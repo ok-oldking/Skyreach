@@ -244,6 +244,9 @@ public partial class CompanionOverlayTests
             Assert.Equal("Next", setup.NextLabel);
 
             reading.UseWindowsVoice = true;
+            Assert.True(reading.NoAutomaticReading);
+            Assert.Equal("windows", host.Settings.ReadingMethod);
+            reading.AutomaticReading = true;
             Assert.Equal("windows", host.Settings.PlayingBackend);
             Assert.Equal("Continue without the test", setup.NextLabel);
             Assert.Equal("Press “Test the voice” and listen.", setup.VoiceHint);

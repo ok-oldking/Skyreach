@@ -65,9 +65,8 @@ public sealed class AppHost : IAsyncDisposable
 
     internal LocalDictation CreateDictation(IMicrophone microphone) => new(microphone, _speechRecognizer);
     // Never substitute a system voice for a different configured engine.
-    internal bool PhoneCodex => PlayingBackend == "codex" && Platform.CodexReader != null;
-    internal ISpeechSynthesizer? PhoneReader => UsesLocalVoice &&
-        Settings.EffectivePlayingBackend(Platform.SystemVoices.Count > 0) == PlayingBackend ? _reader : null;
+    internal bool PhoneCodex => SelectedReader == "codex" && Chat is ICodexVoiceChat && Platform.CodexReader != null;
+    internal ISpeechSynthesizer? PhoneReader => HasLocalReader && Settings.ReadingMethod == SelectedReader ? _reader : null;
 
     internal bool PcAudio { get; private set; } = true;
     private CancellationTokenSource _previews = new();
@@ -327,19 +326,26 @@ public sealed class AppHost : IAsyncDisposable
     /// The voice in use. Codex Read Aloud can only read what Codex wrote, so with another agent a Windows voice stands in for it.
     /// The saved choice stays.
     /// </summary>
-    public string PlayingBackend
+    public string PlayingBackend => Settings.AutomaticReading ? SelectedReader : "none";
+    public string SelectedReader
     {
         get
         {
             var hasWindowsVoices = Platform.SystemVoices.Count > 0;
-            var chosen = Settings.EffectivePlayingBackend(hasWindowsVoices);
+            var chosen = Settings.ReadingMethod switch
+            {
+                "" => "codex",
+                "windows" when !hasWindowsVoices => "none",
+                var method => method
+            };
             return chosen != "codex" || Chat is ICodexVoiceChat ? chosen : hasWindowsVoices ? "windows" : "none";
         }
     }
     public ISystemVoice? WindowsVoice => Platform.SystemVoices.FirstOrDefault(v => v.Id == Settings.WindowsVoiceId)
         ?? Platform.SystemVoices.FirstOrDefault();
 
-    public bool UsesLocalVoice => PlayingBackend switch
+    public bool UsesLocalVoice => Settings.AutomaticReading && HasLocalReader;
+    public bool HasLocalReader => SelectedReader switch
     {
         "windows" => WindowsVoice != null,
         "sherpa" => SpeechModels.IsInstalled(KokoroSpeech.Model),
@@ -354,7 +360,7 @@ public sealed class AppHost : IAsyncDisposable
     public void ApplyVoiceSettings()
     {
         var previous = _reader;
-        _reader = PlayingBackend switch
+        _reader = SelectedReader switch
         {
             "windows" => WindowsVoice,
             "sherpa" => previous as KokoroSpeech ?? new KokoroSpeech(),

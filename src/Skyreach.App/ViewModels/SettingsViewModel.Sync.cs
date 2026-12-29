@@ -92,7 +92,8 @@ public sealed partial class SettingsViewModel
                 ShowRemote();
                 if (UseRemoteVoice) RefreshVoiceStatus();
             }
-            if (_shownReader != _host.PlayingBackend) ShowReader();
+            if (_shownReader != _host.SelectedReader) ShowReader();
+            OnPropertyChanged(nameof(AutomaticReading));
         }
         finally { _loading = false; }
     }
