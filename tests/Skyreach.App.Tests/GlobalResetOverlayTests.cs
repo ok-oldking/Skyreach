@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Text.Json;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
@@ -92,6 +93,47 @@ public partial class CompanionOverlayTests
         }
         finally { Localizer.Instance.SetLanguage("en"); }
         return Task.CompletedTask;
+    });
+
+    [Theory]
+    [InlineData(true, true, "global reset in 20h")]
+    [InlineData(false, true, "resets in 5d")]
+    [InlineData(true, false, "")]
+    public Task CodexAccountsShareOnlyTheAnnouncement(bool announced, bool personalHasTime, string personalWeek) => Run(async (host, vm, _) =>
+    {
+        var profile = Skyreach.Core.AppPaths.ConfigDirectory;
+        var home = Directory.CreateDirectory(Path.Combine(profile, ".codex-personal"));
+        File.WriteAllText(Path.Combine(home.FullName, "config.toml"), "");
+        using var accounts = CodexAccounts.UseForTest(profile, Path.Combine(profile, ".codex"));
+        var codex = vm.ChatUsage!;
+        var personal = new UsageAgent("codex@personal", "Codex (personal)");
+        var now = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        var at = now.AddHours(20).UtcDateTime;
+        var site = new ResetSite(announced ? ResetSite.At(at) : ResetSite.Without("nothing", at));
+        host.GlobalResets = new(new HttpClient(site));
+        host.Limits = new UsageLimits((app, _) =>
+        {
+            var main = app == "codex";
+            var primary = new { usedPercent = main ? 5 : 15, windowDurationMins = 300, resetsAt = now.AddHours(main ? 4 : 3).ToUnixTimeSeconds() };
+            long? week = main || personalHasTime ? now.AddDays(main ? 6 : 5).ToUnixTimeSeconds() : null;
+            var secondary = new { usedPercent = main ? 31 : 42, windowDurationMins = 10080, resetsAt = week };
+            return Task.FromResult(JsonSerializer.SerializeToElement(new { rateLimitsByLimitId = new { codex = new { limitId = "codex", primary, secondary } } }));
+        });
+
+        vm.LookAtUsageCommand.Execute(new[] { codex, personal });
+        await Shown(() => site.Requests.Count > 0 && !codex.IsReading && !personal.IsReading &&
+            (!announced || codex.Announced != null && personal.Announced != null));
+        Assert.Single(site.Requests);
+        OverlayViewModel.ShowUsage(codex, codex.Limits!, now.UtcDateTime);
+        OverlayViewModel.ShowUsage(personal, personal.Limits!, now.UtcDateTime);
+        Assert.Equal([5d, 31d], codex.Rows.Select(r => r.Used));
+        Assert.Equal([15d, 42d], personal.Rows.Select(r => r.Used));
+        Assert.Equal("resets in 4h", codex.Rows[0].Resets);
+        Assert.Equal("resets in 3h", personal.Rows[0].Resets);
+        Assert.Equal(announced ? "global reset in 20h" : "resets in 6d", codex.Rows[1].Resets);
+        Assert.Equal(personalWeek, personal.Rows[1].Resets);
+        Assert.Equal(announced && personalHasTime, personal.Rows[1].IsGlobal);
+        Assert.Equal(personalHasTime ? now.AddDays(5).UtcDateTime : (DateTime?)null, personal.Limits!.Limits[1].Resets);
     });
 
     [Theory]

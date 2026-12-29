@@ -30,7 +30,7 @@ public sealed class GlobalResets(HttpClient http)
     /// <summary>The one that is announced for an agent. Null when there is none, and also when the site does not tell. It never throws.</summary>
     public Task<GlobalReset?> ReadAsync(string app)
     {
-        if (app != "codex") return Task.FromResult<GlobalReset?>(null);
+        if (!CodexAccounts.IsCodex(app)) return Task.FromResult<GlobalReset?>(null);
         lock (_gate) return _last.IsCompleted && Now() >= _askAgain ? _last = Task.Run(AskAsync) : _last;
     }
 

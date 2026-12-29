@@ -133,7 +133,7 @@ public sealed partial class OverlayViewModel
         _usageIsMadeUp = true;
         foreach (var agent in UsageAgents)
         {
-            agent.Announced = agent.App == "codex" ? announced : null;
+            agent.Announced = CodexAccounts.IsCodex(agent.App) ? announced : null;
             ShowUsage(agent, limits.FirstOrDefault(l => l.App == agent.App) ?? new(agent.App, [], default, UsageLimits.NoLimits), DateTime.UtcNow);
         }
     }

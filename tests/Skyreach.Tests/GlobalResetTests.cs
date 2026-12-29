@@ -9,14 +9,16 @@ public class GlobalResetTests
 {
     private static readonly DateTime Start = new(2026, 12, 26, 0, 44, 0, DateTimeKind.Utc), Announced = new(2026, 12, 27, 0, 0, 0, DateTimeKind.Utc);
 
-    [Fact]
-    public async Task TheAnnouncedResetOfCodexNamesItsSource()
+    [Theory]
+    [InlineData("codex")]
+    [InlineData("codex@personal")]
+    public async Task TheAnnouncedResetOfCodexNamesItsSource(string app)
     {
         var site = new ResetSite(ResetSite.Recorded);
-        var reset = await new GlobalResets(new HttpClient(site)).ReadAsync("codex");
+        var reset = await new GlobalResets(new HttpClient(site)).ReadAsync(app);
+        var request = Assert.Single(site.Requests);
         Assert.Equal(new GlobalReset(Announced, "codex-resets.com", "https://codex-resets.com"), reset);
         Assert.Equal(DateTimeKind.Utc, reset!.At.Kind);
-        var request = Assert.Single(site.Requests);
         Assert.Equal((HttpMethod.Get, "https://codex-resets.com/api/v1/status"), (request.Method, request.RequestUri!.AbsoluteUri));
         // Nothing about the user or the account, and not even which program asks.
         Assert.Empty(request.Headers);
@@ -91,7 +93,7 @@ public class GlobalResetTests
         }
 
         // Two that ask at the same time get one answer, which counts for five minutes.
-        var both = new[] { resets.ReadAsync("codex"), resets.ReadAsync("codex") };
+        var both = new[] { resets.ReadAsync("codex"), resets.ReadAsync("codex@personal") };
         gate.SetResult();
         Assert.Same(await both[0], await both[1]);
         await AskAsync(TimeSpan.FromMinutes(4.9), true, 1);
