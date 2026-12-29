@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>星航员 8E · 动作预览</title>
+<style>
+* { box-sizing: border-box }
+body { margin: 0; background: #101729; color: #eef4ff; font: 15px/1.6 "Segoe UI", "Microsoft YaHei", sans-serif }
+main { width: min(940px,94%); margin: 3em auto }
+h1 { margin: .2em 0; font-size: 30px }
+header, footer, small { color: #afbfde }
+header { color: #74ddf7; letter-spacing: .14em; font-weight: 600 }
+label { margin-right: 1.4em; cursor: pointer }
+input { accent-color: #57ddff; vertical-align: middle }
+section { margin: 1.4em 0; display: grid; grid-template-columns: repeat(4,1fr); gap: 12px }
+figure { margin: 0; padding: 18px 0 14px; border: 1px solid #354467; border-radius: 16px; background: #1c2842; text-align: center }
+img { display:block; margin: auto; width:92px; height:100px }
+figcaption { padding: 12px 4px 0; font-weight: 600 }
+span { color: #77dcff; font: 12px Consolas, monospace; margin-right: 8px }
+small { display: block; font-size: 12px; font-weight: normal; margin-top: 3px }
+#blind:checked ~ section figcaption { display: none }
+#light:checked ~ section figure { background: #f3f7ff; color: #142957 }
+#light:checked ~ section small, #light:checked ~ section span { color: #345287 }
+a { color: #76ddff }
+@media(max-width: 760px) { section { grid-template-columns: repeat(2,1fr) } }
+</style>
+<main>
+<header>SKYREACH　/　NAVIGATOR　08 E</header>
+<h1>星航员的飞行日志</h1>
+<p>每格 92 × 100 像素。浏览器缩放设为 100% 可查看默认显示大小。</p>
+<input id="light" type="checkbox"><label for="light">浅色背景</label>
+<input id="blind" type="checkbox"><label for="blind">隐藏标签</label>
+<a href="../preview.webp">连续播放</a>
+<section>
+<figure><img src="waiting.webp" width="92" height="100" alt="征询输入"><figcaption><span>06</span>征询输入<small>自由麦听音 · 听写启动或监听</small></figcaption></figure>
+<figure><img src="running.webp" width="92" height="100" alt="思考处理"><figcaption><span>07</span>思考处理<small>等待回复 · 听写收尾</small></figcaption></figure>
+<figure><img src="review.webp" width="92" height="100" alt="审阅文稿"><figcaption><span>08</span>审阅文稿<small>朗读</small></figcaption></figure>
+<figure><img src="failed.webp" width="92" height="100" alt="出错"><figcaption><span>05</span>出错<small>错误提示</small></figcaption></figure>
+<figure><img src="idle.webp" width="92" height="100" alt="静息"><figcaption><span>00</span>静息<small>空闲</small></figcaption></figure>
+<figure><img src="running-right.webp" width="92" height="100" alt="向右跑"><figcaption><span>01</span>向右跑<small>向右拖动</small></figcaption></figure>
+<figure><img src="running-left.webp" width="92" height="100" alt="向左跑"><figcaption><span>02</span>向左跑<small>向左拖动</small></figcaption></figure>
+<figure><img src="gaze.webp" width="92" height="100" alt="跟随指针"><figcaption><span>09–10</span>跟随指针<small>从正上方顺时针演示</small></figcaption></figure>
+<figure><img src="waving.webp" width="92" height="100" alt="挥手"><figcaption><span>03</span>挥手<small>设置页轮播</small></figcaption></figure>
+<figure><img src="jumping.webp" width="92" height="100" alt="跳跃"><figcaption><span>04</span>跳跃<small>设置页轮播</small></figcaption></figure>
+<figure><img src="listening.webp" width="92" height="100" alt="侧耳点头"><figcaption><span>扩展</span>侧耳点头<small>尚未接入</small></figcaption></figure>
+<figure><img src="speaking.webp" width="92" height="100" alt="开口说话"><figcaption><span>扩展</span>开口说话<small>尚未接入</small></figcaption></figure>
+</section>
+<footer>注视方向由指针选取，这里按每帧 150 毫秒轮播。最后两项是可选扩展，当前 Skyreach 不播放。</footer>
+</main>
+</html>
