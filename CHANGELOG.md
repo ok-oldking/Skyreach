@@ -3,6 +3,19 @@
 The in-app updater shows the sections below for every version newer than the one installed, so each
 release needs a `## vX.Y.Z` heading here before it is tagged.
 
+## v0.7.0
+
+- Direct Windows recordings and free mic now clean up speech with local echo cancellation and noise suppression against live speaker playback, replacing the Windows Voice Clarity prompts. Free mic waits if your selected microphone is disconnected at startup, and pauses reading aloud as soon as you start speaking.
+- **Settings → Recording** and the message toolbar add an optional **Virtual microphone** over VB-CABLE (`CABLE Output`), fed by your PC microphone or a paired iPhone microphone after you allow it on the phone, without changing your Windows default audio devices. You can check or download VB-CABLE and run a five-second level comparison there.
+- Switch audio between your PC and a paired phone from the message toolbar or the pet, and keep your paired audio choices across reconnects without replaying temporary microphone state. While the phone owns audio, PC capture controls step aside and opted-in phone streams run desktop free-mic detection and echo checks.
+- Paired phones keep their current session alive while testing a replacement network path and can renegotiate WebRTC over authenticated IPv6 TLS.
+- Tasks now track open follow-up items by who owns the next step: only items that need your action or failed stay in the active list above the conversation, while routine follow-ups and external waits group under the finished tasks bar.
+- Open reminders close automatically when settled in another chat with verified evidence, when a continued task finishes across a chat switch or restart, or when all tracked public GitHub Actions runs, pull requests and release assets are ready.
+- Single-command review requests from Codex tasks appear in the conversation so you can approve or decline them by button, reply or voice, and single-use local test approvals stay scoped to the exact command you granted. Switching to Claude Code rechecks the command-approval warning, and Codex tool sessions stay alive until an active reply finishes.
+- **Settings → Reading aloud** adds four benchmarked voice-cloning models for audio.cpp (**OmniVoice**, **Qwen3-TTS 1.7B Base**, **VoxCPM 0.5B** and **Chatterbox**) and lists **Higgs Audio v3 4B** first. You can also ask the chat to change the address of a remote voice server.
+- Usage rings and automatic agent selection use Gemini quota by default for Antigravity and match the active Antigravity model, show announced Codex global resets for secondary accounts using each account's own quota windows, and report main-chat and dispatched-task token counts and estimated costs separately.
+- Empty areas of the overlay let clicks pass through to windows behind it. Task details keep the overlay bounds and stay open through new messages until you leave the full view, spoken messages scroll into view with their transcript, main-chat agents receive local message times and speech origin, and Skyreach has a new airplane icon.
+
 ## v0.6.1
 
 - You can send Claude Code another message as soon as it answers, even while a command keeps running in the background.
