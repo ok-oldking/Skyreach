@@ -25,7 +25,9 @@ public sealed class VirtualMicrophone
     public Levels? Result => _levels;
     internal bool Processes(string id) => _outputId == id;
 
-    public void Start()
+    public void Start() => Start(null);
+
+    internal void Start(PhoneMicBuffer? phone)
     {
         if (Active) return;
         Stop();
@@ -36,10 +38,11 @@ public sealed class VirtualMicrophone
         var token = _stop.Token;
         _worker = Task.Factory.StartNew(() =>
         {
-            try { Run(token); }
+            try { Run(token, phone); }
             catch (Exception ex) { _error = ex.Message; }
             finally
             {
+                phone?.Dispose();
                 _started.TrySetResult(false);
                 _outputId = null;
                 _measure = false;
@@ -66,7 +69,7 @@ public sealed class VirtualMicrophone
     }
 
     // Only the three energy sums and counts survive each callback. Never save samples.
-    public sealed record Levels(double RazerDb, double SpeakerDb, double CableDb, long MicFrames, long CableFrames);
+    public sealed record Levels(double InputDb, double SpeakerDb, double CableDb, long MicFrames, long CableFrames);
     private sealed class Meter
     {
         private double _sum;
@@ -86,25 +89,26 @@ public sealed class VirtualMicrophone
         public readonly Meter Mic = new(), Speakers = new(), Cable = new();
     }
 
-    private void Run(CancellationToken token)
+    private void Run(CancellationToken token, PhoneMicBuffer? phone)
     {
         using var owner = new Mutex(false, WriterName, out var created);
         if (!created) throw new IOException("Skyreach is already using VB-CABLE.");
         using var devices = new MMDeviceEnumerator();
-        using var mic = Find(devices, DataFlow.Capture, Razer);
+        using var mic = phone == null ? Find(devices, DataFlow.Capture, Razer) : null;
         using var speakers = Speakers(devices);
         using var input = Find(devices, DataFlow.Render, Cable, "CABLE Input");
         using var output = Find(devices, DataFlow.Capture, Cable, "CABLE Output");
         using var sink = Open(input);
         using var loopback = Open(speakers, loopback: true);
-        using var capture = Open(mic);
+        using var capture = mic == null ? null : Open(mic);
         using var check = Open(output);
         using var processor = new LocalVoiceProcessor();
         var writer = new Writer(sink);
         var reference = new Reader(loopback, loopback.MixFormat.Channels);
-        var source = new Reader(capture, 1);
+        var source = capture == null ? null : new Reader(capture, 1);
         var monitor = new Reader(check, 1);
         var frames = new MicrophoneFrames();
+        long written = 0;
         Comparison? comparison = null;
         var lastMic = Stopwatch.GetTimestamp();
 
@@ -117,6 +121,7 @@ public sealed class VirtualMicrophone
         void OnFrame(long time, ReadOnlySpan<float> samples)
         {
             writer.Write(processor.Process(time, samples));
+            written++;
             lastMic = Stopwatch.GetTimestamp();
             comparison?.Mic.Add(samples);
         }
@@ -127,14 +132,16 @@ public sealed class VirtualMicrophone
         Packet onCable = (_, samples) => comparison?.Cable.Add(samples);
         var routeChecked = lastMic;
         loopback.Start();
-        capture.Start();
+        capture?.Start();
+        phone?.Open();
         var outputId = output.ID;
         var speakerId = speakers.ID;
         while (!token.IsCancellationRequested)
         {
             reference.Drain(onSpeakers);
-            source.Drain(onMic);
-            if (!Ready && frames.Sent >= 3)
+            if (phone != null) phone.Drain(PhoneMicBuffer.Now, send);
+            else source!.Drain(onMic);
+            if (!Ready && written >= 3)
             {
                 _outputId = outputId;
                 _started.TrySetResult(true);
@@ -164,8 +171,8 @@ public sealed class VirtualMicrophone
                 using var current = Speakers(devices);
                 if (current.ID != speakerId || output.State != DeviceState.Active)
                     throw new IOException("Audio device changed. Restart the virtual microphone.");
-                if (Stopwatch.GetElapsedTime(lastMic).TotalSeconds > 2)
-                    throw new IOException("No audio packets from the Razer microphone.");
+                if (Stopwatch.GetElapsedTime(lastMic).TotalSeconds > (phone != null && !Ready ? 20 : 2))
+                    throw new IOException(phone == null ? "No audio packets from the Razer microphone." : "No audio packets from the iPhone.");
                 routeChecked = Stopwatch.GetTimestamp();
             }
             token.WaitHandle.WaitOne(3);

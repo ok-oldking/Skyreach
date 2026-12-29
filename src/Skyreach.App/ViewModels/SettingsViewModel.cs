@@ -632,7 +632,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             : !mic.Active ? T("Stopped")
             : !mic.Ready ? T("Starting the microphone…")
             : mic.Measuring ? T("Measuring locally… No audio is saved.")
-            : mic.Result is { } levels ? T("Razer {0:F1} · Speaker mix {1:F1} · CABLE Output {2:F1} dBFS", levels.RazerDb, levels.SpeakerDb, levels.CableDb)
+            : mic.Result is { } levels ? T("Razer {0:F1} · Speaker mix {1:F1} · CABLE Output {2:F1} dBFS", levels.InputDb, levels.SpeakerDb, levels.CableDb)
             : T("Virtual mic is on");
     }
 
