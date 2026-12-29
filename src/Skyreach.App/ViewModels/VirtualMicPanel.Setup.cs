@@ -1,0 +1,73 @@
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using Skyreach.Platform.Windows;
+using static Skyreach.Core.Localization.Localizer;
+
+namespace Skyreach.App.ViewModels;
+
+public sealed partial class VirtualMicPanel
+{
+    internal Func<CableState> Probe { get; set; } = CableSetup.Probe;
+    internal Func<CancellationToken, Task<CableState>> Install { get; set; } = CableSetup.InstallAsync;
+    [ObservableProperty] private string _cableStatus = "";
+    [ObservableProperty] private bool _canInstall;
+    [ObservableProperty] private bool _installing;
+
+    private void ShowCable(CableState state)
+    {
+        CanInstall = state == CableState.Missing;
+        CableStatus = state switch
+        {
+            CableState.Ready => T("CABLE Input and CABLE Output are available."),
+            CableState.Missing => T("VB-CABLE is missing. Download the signed donationware driver from download.vb-audio.com only if you agree. Confirm UAC, choose Install Driver and approve the Windows driver prompt. Keep Skyreach open until setup finishes."),
+            CableState.Cancelled => T("Setup cancelled. Check again to retry."),
+            CableState.Unavailable => T("VB-CABLE was detected but cannot be opened. Check both endpoints in Windows Sound. If recently installed, restart Windows manually and check again."),
+            CableState.Restart => T("The installer requested a Windows restart. Restart manually and check again."),
+            _ => T("Setup closed without usable endpoints. Check again before retrying.")
+        };
+    }
+
+    private void SetupError(Exception ex)
+    {
+        CanInstall = false;
+        CableStatus = T("VB-CABLE setup failed. Check Windows sound defaults and retry. {0}", ex.Message);
+    }
+
+    private bool CableReady()
+    {
+        if (Installing) return false;
+        try
+        {
+            var state = Probe();
+            ShowCable(state);
+            if (state == CableState.Ready) return true;
+        }
+        catch (Exception ex) { SetupError(ex); }
+        _notice = T("Check VB-CABLE in Recording settings.");
+        return false;
+    }
+
+    [RelayCommand]
+    internal async Task CheckCableAsync()
+    {
+        if (Installing || CheckCableCommand.IsRunning) return;
+        CanInstall = false;
+        CableStatus = T("Checking VB-CABLE…");
+        try { ShowCable(await Task.Run(Probe)); }
+        catch (Exception ex) { SetupError(ex); }
+    }
+
+    [RelayCommand(IncludeCancelCommand = true)]
+    private async Task InstallCableAsync(CancellationToken cancel)
+    {
+        // Only a separate, explicit click after a missing-device result can elevate.
+        if (!CanInstall || Installing || Active || !_host.CanStartVirtualMic) return;
+        Installing = true;
+        CanInstall = false;
+        CableStatus = T("Verifying VB-CABLE and opening setup. To cancel after setup opens, close it there.");
+        try { ShowCable(await Task.Run(() => Install(cancel), cancel)); }
+        catch (OperationCanceledException) when (cancel.IsCancellationRequested) { ShowCable(CableState.Cancelled); }
+        catch (Exception ex) { SetupError(ex); }
+        finally { Installing = false; }
+    }
+}

@@ -572,6 +572,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         if (_levelTimer.IsEnabled == open) return;
         _levelTimer.IsEnabled = open;
         VoiceClarity.SetActive(open);
+        if (open && HasVirtualMic) MicPanel.CheckCableCommand.Execute(null);
         _lastLevel = DateTime.UtcNow;
         if (!open)
         {
@@ -626,7 +627,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     {
         if (_host.VirtualMic is not { } mic) return;
         VirtualMicAction = MicPanel.ActionText;
-        CanToggleVirtualMic = MicPanel.Active || _host.CanStartVirtualMic;
+        CanToggleVirtualMic = MicPanel.Active || (_host.CanStartVirtualMic && !MicPanel.Installing);
         CanCompareVirtualMic = mic.Ready && !mic.Measuring;
         VirtualMicStatus = MicPanel.Source + " · " + (mic.Measuring ? T("Measuring locally… No audio is saved.")
             : mic.Ready && mic.Result is { } levels ? T("Input {0:F1} · Speaker mix {1:F1} · CABLE Output {2:F1} dBFS", levels.InputDb, levels.SpeakerDb, levels.CableDb)

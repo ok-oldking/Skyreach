@@ -77,7 +77,7 @@ public sealed partial class VirtualMicPanel : ObservableObject
     {
         if (Active) { Stop(); return; }
         _notice = null;
-        if (_host.VirtualMic is not { } mic || !Available) { Refresh(); return; }
+        if (_host.VirtualMic is not { } mic || !Available || !CableReady()) { Refresh(); return; }
         if (UseIPhone)
         {
             if (_phones.Count != 1) { Refresh(); return; }
