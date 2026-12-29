@@ -11,8 +11,9 @@
   <ItemGroup>
     <AvaloniaResource Include="Assets\**" />
     <None Include="../../LICENSE" Link="LICENSE" CopyToOutputDirectory="PreserveNewest" />
-    <!-- Keep the artwork notice with the pet in builds and publish output. -->
-    <None Include="../../assets/pets/deepseek-whale/**" LinkBase="pets/deepseek-whale"
+    <!-- Only the runtime pair belongs in builds and publish output. -->
+    <None Include="../../docs/pet-prototype/skyreach-navigator/pet.json;../../docs/pet-prototype/skyreach-navigator/spritesheet.webp"
+          LinkBase="pets/skyreach-navigator"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>

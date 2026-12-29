@@ -55,4 +55,4 @@ There is no recorded end-to-end test on a physical phone. See [pairing and netwo
 
 ## License and artwork
 
-The code is licensed under [AGPL-3.0](LICENSE). DeepSeek Whale is the only bundled pet. Its artwork, character and branding have separate terms. **Redistribution permission is unverified.** Read the [artwork notice](assets/pets/deepseek-whale/NOTICE.md) before distributing source or binaries.
+The code is licensed under [AGPL-3.0](LICENSE). [Skyreach Navigator 8E](docs/pet-prototype/skyreach-navigator/) is the built-in default pet. The repository also contains the former DeepSeek Whale artwork, which is excluded from app builds. **Redistribution permission for DeepSeek Whale is unverified.** See its [artwork notice](assets/pets/deepseek-whale/NOTICE.md) before distributing the source.

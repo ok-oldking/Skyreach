@@ -98,11 +98,30 @@ public partial class CompanionOverlayTests
     }, petHeight: 320);
 
     [Fact]
+    public Task InstalledNavigatorKeepsItsOwnSelectionAlongsideTheDefault() => Run((host, _, _) =>
+    {
+        var installed = Directory.CreateDirectory(Path.Combine(AppPaths.DownloadedPetsDirectory, "skyreach-navigator")).FullName;
+        foreach (var file in new[] { "pet.json", "spritesheet.webp" })
+            File.Copy(Path.Combine(PetCatalog.DefaultPetDirectory, file), Path.Combine(installed, file));
+
+        host.Store.Update(settings => settings.PetPath = installed);
+        var settings = new SettingsViewModel(host);
+        try
+        {
+            Assert.Equal(installed, settings.SelectedPet?.Pet.Directory);
+            Assert.Equal(installed, PetCatalog.LoadSelected(host.Settings.PetPath)?.Directory);
+            Assert.Equal(PetCatalog.DefaultPetDirectory, PetCatalog.LoadSelected("")?.Directory);
+        }
+        finally { settings.Detach(); }
+        return Task.CompletedTask;
+    });
+
+    [Fact]
     public Task SettingsPreviewCyclesActionsAndRestartsOnSelectionWithoutDrivingOverlay() => OnStage(async s =>
     {
         // The user can install a v1 pet with the same name as a retired bundle.
-        var old = Path.Combine(AppPaths.BundledPetsDirectory, "feibi-jiubi");
-        var user = Directory.CreateDirectory(Path.Combine(AppPaths.DownloadedPetsDirectory, "feibi-jiubi")).FullName;
+        var old = Path.Combine(AppPaths.BundledPetsDirectory, "deepseek-whale");
+        var user = Directory.CreateDirectory(Path.Combine(AppPaths.DownloadedPetsDirectory, "deepseek-whale")).FullName;
         File.Copy(Path.Combine(AppContext.BaseDirectory, "pet-sheets", "sheet.png"), Path.Combine(user, "sheet.png"));
         File.WriteAllText(Path.Combine(user, "pet.json"), """{"displayName":"User pet","spritesheetPath":"sheet.png"}""");
         s.Host.Store.Update(settings => settings.PetPath = old);
@@ -247,17 +266,19 @@ public sealed class PetSpriteTests(ChatTranscriptTests.Desktop desktop) : IClass
     }
 
     [Fact]
-    public Task EveryBundledPetHasAllItsFramesOnATransparentSheet() => desktop.Session.Dispatch(() =>
+    public Task OnlyNavigatorRuntimeFilesAreBundledAndAllV2CellsMatchTheLayout() => desktop.Session.Dispatch(() =>
     {
-        var folder = Path.Combine(AppPaths.BundledPetsDirectory, "deepseek-whale");
+        var folder = Path.Combine(AppPaths.BundledPetsDirectory, "skyreach-navigator");
         Assert.Equal(folder, PetCatalog.DefaultPetDirectory);
         var pet = Assert.Single(PetCatalog.Available(), p => Path.GetDirectoryName(p.Directory) == AppPaths.BundledPetsDirectory);
         Assert.Equal(folder, pet.Directory);
-        Assert.Equal("DeepSeek Whale", pet.DisplayName);
+        Assert.Equal("星航员 8E · Skyreach Navigator", pet.DisplayName);
         Assert.Equal(2, pet.SpriteVersion);
+        Assert.Equal(pet, PetCatalog.LoadSelected(null));
         Assert.Equal(pet, PetCatalog.LoadSelected(""));
-        Assert.True(File.Exists(Path.Combine(folder, "NOTICE.md")));
-        Assert.Equal([folder], Directory.GetDirectories(AppPaths.BundledPetsDirectory).Where(d => File.Exists(Path.Combine(d, "pet.json"))));
+        Assert.Equal(pet, PetCatalog.LoadSelected(Path.Combine(AppPaths.DownloadedPetsDirectory, "missing-pet")));
+        Assert.Equal([Path.Combine(folder, "pet.json"), Path.Combine(folder, "spritesheet.webp")],
+            Directory.EnumerateFiles(AppPaths.BundledPetsDirectory, "*", SearchOption.AllDirectories).Order());
         CheckFrames();
         return true;
 
@@ -270,14 +291,17 @@ public sealed class PetSpriteTests(ChatTranscriptTests.Desktop desktop) : IClass
             for (var row = 0; row < pet.Rows; row++)
             {
                 var count = row >= 9 ? 8 : PetAnimations.All.Values.Single(a => a.Row == row).Durations.Length;
-                for (var column = 0; column < count; column++)
+                for (var column = 0; column < 8; column++)
                 {
                     int solid = 0, clear = 0;
                     for (var y = row * PetInfo.FrameHeight; y < (row + 1) * PetInfo.FrameHeight; y++)
                         for (var x = column * PetInfo.FrameWidth; x < (column + 1) * PetInfo.FrameWidth; x++)
                             if (bytes[(y * sheet.PixelSize.Width + x) * 4 + 3] is var alpha && alpha == 0) clear++;
                             else if (alpha == 255) solid++;
-                    Assert.True(solid > 1000 && clear > 1000, $"{pet.DisplayName}: {row} {column} has {solid} solid and {clear} clear pixels");
+                    if (column < count || (row == 0 && column == 6))
+                        Assert.True(solid > 1000 && clear > 1000, $"{pet.DisplayName}: {row} {column} has {solid} solid and {clear} clear pixels");
+                    else
+                        Assert.Equal(PetInfo.FrameWidth * PetInfo.FrameHeight, clear);
                 }
             }
         }
