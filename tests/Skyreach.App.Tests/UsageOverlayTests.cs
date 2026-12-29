@@ -202,6 +202,39 @@ public partial class CompanionOverlayTests
     });
 
     [Fact]
+    public Task HeaderUsesTheCurrentAntigravityModelEvenWhenOtherQuotasAreExhausted() => Run(async (host, vm, _) =>
+    {
+        AddTheme();
+        var window = new OverlayWindow(host, vm) { KeepPosition = true };
+        try
+        {
+            vm.IsExpanded = true;
+            vm.ModelLabel = "Gemini Carbon";
+            var now = DateTime.UtcNow;
+            vm.ShowMadeUpUsage([
+                new("codex", [new("", 300, 0, null)], now),
+                new("antigravity", [new("Claude and GPT models", 300, 0, null),
+                    new("Gemini Models", 300, 88, null), new("Gemini Models", 10080, 95, null)], now)]);
+            window.Show();
+            await Drawn();
+            var header = window.FindControl<UsageRing>("ChatUsageRing")!;
+            var agent = Assert.IsType<UsageAgent>(header.Agent);
+            Assert.Equal("antigravity", agent.App);
+            Assert.Equal(12, agent.RingUsed);
+            Assert.False(agent.RingIsCritical);
+            Assert.Equal([false, true, false], agent.Rows.Select(r => r.InRing));
+            Assert.Contains("Gemini Models", agent.RingTip);
+            vm.ModelLabel = "GPT-OSS";
+            Assert.Equal(100, agent.RingUsed);
+            vm.ModelLabel = "Claude";
+            Assert.True(agent.RingIsCritical);
+            vm.ModelState = new([], "tier:flagship", Current: "Gemini Carbon");
+            Assert.Equal(12, agent.RingUsed);
+        }
+        finally { window.Close(); }
+    }, provider: Fake(new SkilledChat()) with { App = "antigravity" });
+
+    [Fact]
     public void AVeryShortConversationHasNoRate()
     {
         var facts = OverlayViewModel.Facts(new(new(900, 100, 0), null, TimeSpan.FromSeconds(20), false));
