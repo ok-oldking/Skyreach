@@ -26,6 +26,7 @@ public partial class CompanionOverlayTests
         public int Raised;
         public bool Covered, Minimized;
         public nint Desktop = 77;
+        public IReadOnlyList<WindowRegionPart> Region = [];
         public Action? Drawing;
         /// <summary>Gets the place and the pixels of a still picture, and returns what ends it.</summary>
         public Func<PixelRect, byte[], IDisposable?>? Holding;
@@ -37,6 +38,7 @@ public partial class CompanionOverlayTests
             {
                 case nameof(IDesktopIntegration.BringToFront): Raised++; return null;
                 case nameof(IDesktopIntegration.DrawNow): Drawing?.Invoke(); return null;
+                case nameof(IDesktopIntegration.SetOverlayRegion): Region = (IReadOnlyList<WindowRegionPart>)args![1]!; return true;
                 case nameof(IDesktopIntegration.HoldPicture): return Holding?.Invoke(new((int)args![1]!, (int)args[2]!, (int)args[3]!, (int)args[4]!), (byte[])args[5]!);
                 case nameof(IDesktopIntegration.WaitForScreen): return null;
                 case nameof(IDesktopIntegration.OpenUrl): Opened.Add((string)args![0]!); return null;
@@ -62,6 +64,9 @@ public partial class CompanionOverlayTests
         public Border Panel => window.FindControl<Border>("Panel")!;
         public PixelRect Rect => new(window.Position, new PixelSize((int)Math.Ceiling(window.Bounds.Width), (int)Math.Ceiling(window.Bounds.Height)));
         public PixelPoint PetAt => Pet.PointToScreen(default);
+        public Point Center(Control control) => control.TranslatePoint(new Point(control.Bounds.Width / 2, control.Bounds.Height / 2), window)!.Value;
+        public bool InRegion(Point point) => desktop.Region.Any(r =>
+            point.X >= r.Left && point.X < r.Right && point.Y >= r.Top && point.Y < r.Bottom);
 
         public void IsOnScreen() => Assert.True(Screen.Contains(Rect.TopLeft) && Rect.Right <= Screen.Right && Rect.Bottom <= Screen.Bottom, $"{Rect} on {Screen}");
         public async Task Look() { window.UpdateView(); await Drawn(); }
@@ -297,6 +302,52 @@ public partial class CompanionOverlayTests
         s.IsOnScreen();
     }, right: true, top: true, petHeight: 320);
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public Task ExpandedRegionLeavesTheEmptyPartOfThePetColumnFree(bool right, bool top) => OnStage(async s =>
+    {
+        Assert.Single(s.Desktop.Region);
+        await OpenLongView(s);
+        var pet = s.Center(s.Pet);
+        var gap = new Point(pet.X, top ? s.Window.Bounds.Height - 40 : 40);
+        Assert.False(s.InRegion(gap));
+        Assert.True(s.InRegion(pet));
+        Assert.True(s.InRegion(s.Center(s.Window.FindControl<Button>("SettingsButton")!)));
+        foreach (var name in new[] { "TopGrip", "CornerGrip", "ResizeGrip" })
+        {
+            var grip = s.Window.FindControl<Border>(name)!;
+            var edge = grip.TranslatePoint(new Point(right ? 1 : grip.Bounds.Width - 1, top ? grip.Bounds.Height - 1 : 1), s.Window)!.Value;
+            Assert.True(s.InRegion(edge), name);
+        }
+    }, right, top: top);
+
+    [Fact]
+    public Task ReadingRegionFollowsTheSubtitleInsideTheWideWindow() => OnStage(async s =>
+    {
+        s.Vm.Prompt = "Question";
+        s.Vm.IsReading = true;
+        s.Vm.SpokenText = string.Join(" ", Enumerable.Repeat("These are the spoken words.", 20));
+        s.Vm.SpokenCharacters = 5;
+        await s.Point((s.PetAt.X + 40, s.PetAt.Y + 50));
+        Assert.True(s.Vm.IsSmallView);
+        var subtitle = s.Window.FindControl<ScrollViewer>("Subtitle")!;
+        Assert.True(s.InRegion(s.Center(subtitle)));
+        Assert.True(s.InRegion(s.Center(s.Pet)));
+        var width = s.Window.Bounds.Width;
+        var gap = new Point(width - 80, s.Center(s.Panel).Y);
+        Assert.False(s.InRegion(gap));
+
+        s.Vm.SpokenCharacters = s.Vm.SpokenText.Length;
+        await Drawn();
+        Assert.Equal(width, s.Window.Bounds.Width);
+        Assert.True(s.InRegion(gap));
+        Assert.True(s.InRegion(s.Center(subtitle)));
+        s.Vm.SpokenCharacters = 5;
+        await Drawn();
+        Assert.False(s.InRegion(gap));
+    });
+
     [Fact]
     public Task WheelZoomsOnlyThePetAndKeepsItsHitAreaInSync() => OnStage(async s =>
     {
@@ -317,6 +368,7 @@ public partial class CompanionOverlayTests
         Assert.Equal(new Size(294, 320), s.Pet.Bounds.Size);
         Assert.Equal(new Size(294, 334), s.Window.Bounds.Size);
         Assert.Same(s.Pet, s.Window.InputHitTest(new Point(280, 300)));
+        Assert.True(s.InRegion(new Point(280, 300)));
         s.IsOnScreen();
         await Until(() => s.Host.Settings.PetHeight == 320);
 

@@ -14,6 +14,7 @@ using Skyreach.App.Services;
 using Skyreach.App.ViewModels;
 using Skyreach.Core.Chat;
 using Skyreach.Core.Diagnostics;
+using Skyreach.Core.Platform;
 using static Skyreach.Core.Localization.Localizer;
 
 namespace Skyreach.App.Views;
@@ -213,7 +214,8 @@ public partial class OverlayWindow : Window
         PositionChanged += (_, _) => { FollowPosition(); _geometryTimer.Start(); };
         // A screen was removed, or has another size or scaling.
         Screens.Changed += (_, _) => Dispatcher.UIThread.Post(() => Place());
-        ScalingChanged += (_, _) => Dispatcher.UIThread.Post(() => Place());
+        ScalingChanged += (_, _) => Dispatcher.UIThread.Post(() => { Place(); UpdateWindowRegion(); });
+        LayoutUpdated += (_, _) => UpdateWindowRegion();
         Resized += (_, _) =>
         {
             // A native resize during a window drag can turn off automatic height even
@@ -627,6 +629,33 @@ public partial class OverlayWindow : Window
             var fromStart = _vm.IsReading && _vm.SpokenText.Length > 0 && _vm.SpokenCharacters == null;
             Subtitle.Offset = new Vector(0, fromStart ? 0 : Math.Max(0, Subtitle.Extent.Height - Subtitle.Viewport.Height));
         }, DispatcherPriority.Background);
+    }
+
+    private WindowRegionPart[] _windowRegion = [];
+
+    private void UpdateWindowRegion()
+    {
+        if (_closed || !IsVisible || WindowState == WindowState.Minimized) return;
+        // The fit-to-text panel can change size without resizing the window. Keep
+        // the whole pet target and the transparent grips outside the panel edge.
+        var scale = DesktopScaling;
+        ReadOnlySpan<Control> controls = [Pet, Panel, TopGrip, CornerGrip, ResizeGrip];
+        Span<WindowRegionPart> parts = stackalloc WindowRegionPart[controls.Length];
+        var count = 0;
+        foreach (var control in controls)
+        {
+            if (!control.IsVisible || control.Bounds.Width <= 0 || control.Bounds.Height <= 0 ||
+                control.TranslatePoint(default, this) is not { } at) continue;
+            parts[count++] = new(
+                (int)Math.Floor(at.X * scale), (int)Math.Floor(at.Y * scale),
+                (int)Math.Ceiling((at.X + control.Bounds.Width) * scale),
+                (int)Math.Ceiling((at.Y + control.Bounds.Height) * scale),
+                control == Panel ? (int)Math.Round(Panel.CornerRadius.TopLeft * scale) : 0);
+        }
+        if (count == 0 || parts[..count].SequenceEqual(_windowRegion)) return;
+        // SetWindowRgn can itself cause a layout pass.
+        _windowRegion = parts[..count].ToArray();
+        if (!_host.Platform.Desktop.SetOverlayRegion(Handle, _windowRegion)) _windowRegion = [];
     }
 
     private PixelRect ScreenRect(Visual visual)

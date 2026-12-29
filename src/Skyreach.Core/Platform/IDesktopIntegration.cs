@@ -1,5 +1,8 @@
 namespace Skyreach.Core.Platform;
 
+/// <summary>One part of a shaped window, in window-relative pixels. Right and bottom are exclusive.</summary>
+public readonly record struct WindowRegionPart(int Left, int Top, int Right, int Bottom, int Radius = 0);
+
 /// <summary>Small OS services that have no cross-platform API in .NET.</summary>
 public interface IDesktopIntegration
 {
@@ -18,6 +21,8 @@ public interface IDesktopIntegration
     /// <summary>The desktop itself or the taskbar, which is in front after Show desktop.</summary>
     bool IsDesktop(nint window);
     bool IsMinimized(nint window);
+    /// <summary>Limit drawing and mouse input to the union of the overlay's visible and interactive parts.</summary>
+    bool SetOverlayRegion(nint window, IReadOnlyList<WindowRegionPart> parts);
     /// <summary>Draws a window now and returns when that is done. Otherwise its picture changes a moment later than its place.</summary>
     void DrawNow(nint window);
     /// <summary>
