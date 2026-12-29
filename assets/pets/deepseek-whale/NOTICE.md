@@ -22,7 +22,7 @@ Credit and possession of a copy do not establish permission.
   addresses intellectual property and restricts use of service branding,
   including the DeepSeek name, in section 6.2. It supplies no identifiable
   license for this character. Applicability and brand clearance need review.
-- **Generated sprite.** The bundled `pet.json` and `spritesheet.webp` are
+- **Generated sprite.** The formerly bundled `pet.json` and `spritesheet.webp` are
   byte-for-byte copies of the Skyreach prototype in
   `docs/pet-prototype/deepseek-whale/`, introduced in Git commit `3581f9d`.
   The WebP is a 1536 × 2288 v2 animation sheet. Its SHA-256 is

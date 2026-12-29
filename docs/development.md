@@ -163,7 +163,8 @@ src/
   Skyreach.Platform.Windows   Win32 implementations
   Skyreach.App                Avalonia UI: overlay, settings, tray, controls
 tests/Skyreach.Tests          xunit tests for Core
-assets/pets                 DeepSeek Whale and its artwork notice, copied next to the executable
+docs/pet-prototype/skyreach-navigator  Built-in Skyreach Navigator 8E and its previews
+assets/pets                 Former DeepSeek Whale assets and artwork notice (source only)
 ```
 
 **Agent backends.** The overlay uses `ILocalChatBackend` for chat, history, instructions and
@@ -220,9 +221,13 @@ Skyreach's code is licensed under the [GNU Affero General Public License v3.0](.
 
 ### Bundled pet artwork
 
-DeepSeek Whale is the sole bundled pet and the fallback for a missing selection.
-Its artwork, character and branding are separate from the code license. See the
-[artwork notice](../assets/pets/deepseek-whale/NOTICE.md), included as
-`pets/deepseek-whale/NOTICE.md` beside the pet in builds. **Redistribution
-permission remains unverified.** Resolve the rights listed there or omit or
-replace the artwork before distributing source or binaries.
+[Skyreach Navigator 8E](pet-prototype/skyreach-navigator/) is the only built-in pet.
+Build and publish copy just `pet.json` and `spritesheet.webp` into
+`pets/skyreach-navigator/` beside the executable. Empty, missing and retired
+bundled selections fall back to 8E. An explicitly selected user installation
+keeps its own directory, even if its name matches a current or retired bundle.
+
+The former DeepSeek Whale artwork remains in the source tree. Its artwork,
+character and branding are separate from the code license. **Redistribution
+permission remains unverified.** See the [artwork notice](../assets/pets/deepseek-whale/NOTICE.md)
+before distributing any source archive containing it.
