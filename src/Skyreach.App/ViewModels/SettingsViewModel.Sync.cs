@@ -51,6 +51,7 @@ public sealed partial class SettingsViewModel
             }
 
             if ((int)Math.Round(CompactAt * 1000) != S.CompactChatAt) CompactAt = S.CompactChatAt / 1000d;
+            AllowSideChats = S.AllowSideChats;
             PcControl = S.PcControl;
             if (AgentTasks != S.AgentTasks)
             {

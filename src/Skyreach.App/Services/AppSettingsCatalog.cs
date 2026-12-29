@@ -97,7 +97,7 @@ internal sealed class AppSettingsCatalog
         [nameof(AppSettings.ExpandedReplyHeight)] = "The user sizes the window with the mouse.",
         [nameof(AppSettings.CodexChat)] = "Internal. open_chat opens a chat.",
         [nameof(AppSettings.CodexAccountChats)] = "Internal. open_chat opens a chat.",
-        [nameof(AppSettings.SidePermissions)] = "Per-model side chat permissions are controlled only by the user in Settings.",
+        [nameof(AppSettings.AllowSideChats)] = "Side chat permissions are controlled only by the user in Settings.",
         [nameof(AppSettings.SideChatModels)] = "Exposed per agent and account as <app>_side_chat_model and <app>_side_chat_effort.",
         [nameof(AppSettings.CodexAccountModels)] = "Exposed per Codex account as codex@<id>_model and codex@<id>_effort.",
         [nameof(AppSettings.ClaudeChat)] = "Internal. open_chat opens a chat.",
@@ -332,7 +332,7 @@ internal sealed class AppSettingsCatalog
     private static IEnumerable<AppSetting> SideModel(ChatProvider provider, Action apply)
     {
         ModelChoice Saved(AppSettings s) => s.SideChatChoice(provider.App);
-        yield return SideSetting(SideModelKey(provider), $"Side chats only when {provider.Name} runs the main chat. A model ID or tier, initially tier:economy.",
+        yield return SideSetting(SideModelKey(provider), $"Side chats run by {provider.Name}. A model ID or tier, initially tier:economy.",
             s => Saved(s).Model, (s, v) => s.SideChatModels[provider.App] = Saved(s) with { Model = v.Length == 0 ? AgentTasks.DefaultSideModel.Model : v }, apply);
         yield return SideSetting(SideEffortKey(provider), $"Thinking level for {provider.Name} side chats only. Defaults to medium when supported.",
             s => Saved(s).Effort, (s, v) => s.SideChatModels[provider.App] = Saved(s) with { Effort = v }, apply);
@@ -410,7 +410,13 @@ internal sealed class AppSettingsCatalog
     private static AppSetting SideSetting(string key, string description, Func<AppSettings, string> read, Action<AppSettings, string> write, Action apply) =>
         new(key, AppTools.ChatGroup, description + " An empty value restores the default.")
         {
-            CopyEntry = (from, to) => write(to, read(from)), Read = d => read(d.Values), Write = (d, v) => { write(d.Values, v.Trim()); return null; }, Apply = apply
+            CopyEntry = (from, to) => write(to, read(from)), Read = d => read(d.Values), Apply = apply,
+            Write = (d, v) =>
+            {
+                if (!d.Values.AllowSideChats) return "Enable side chats in Settings before changing their model or thinking level.";
+                write(d.Values, v.Trim());
+                return null;
+            }
         };
 
     private AppSetting Hotkey(string key, string description, string name, string property, Func<AppSettings, string> read, Action<AppSettings, string> write) =>

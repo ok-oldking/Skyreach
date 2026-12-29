@@ -422,8 +422,8 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
     {
         await ChooseModelAsync(task, token);
         // A private Codex gateway requires the writer. Leave queued or externally owned chats alone.
-        var lookup = !IsOwn(task.Folder) && task.Integrates.Length == 0 && CanOfferLookup(task)
-            && (!IsCodex(task.App) || task.Chat.Length == 0 || task.Now && IsOpen?.Invoke(task.Chat) == false);
+        var lookup = !IsOwn(task.Folder) && task.Integrates.Length == 0 && AllowSideChats
+            && (!IsCodex(task.App) || ConnectPc != null && (task.Chat.Length == 0 || task.Now && IsOpen?.Invoke(task.Chat) == false));
         if (!task.Pc && !lookup) return await DispatchAsync(task, message, token);
         await using var host = new CodexMcpHost(lifetime: Timeout.InfiniteTimeSpan);
         lock (_gate)
@@ -432,7 +432,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             if (task.Pc && (Desktop == null || !IsCodex(task.App) || IsOwn(task.Folder))) return new(false, NoPc, "");
             if (task.Pc) host.Desktop = Desktop;
             host.RequiresDesktop = task.Pc;
-            if (lookup) host.Lookup = task.Lookup ??= NewLookup(task.App, () => task.Actual?.Model ?? task.Run?.Id ?? "", task.Stop.Token);
+            if (lookup) host.Lookup = task.Lookup ??= NewLookup(task.App, task.Stop.Token);
             task.PcHost = host;
         }
         using var stop = token.Register(() => host.Desktop = null);
@@ -450,7 +450,6 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         finally
         {
             host.Bind(null);
-            if (host.Lookup != null) host.Lookup.ReportedModel = null;
             host.Desktop = null;
             lock (_gate) task.PcHost = null;
         }
@@ -460,6 +459,8 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
     {
         var isNew = task.Chat.Length == 0;
         var isSide = isNew && IsOwn(task.Folder);
+        // Queued tasks may outlive the setting they were created with.
+        if (isSide && !AllowSideChats) return new(false, SideDisabled, "");
         // The message goes to the project of the task, and the agent starts where the task works.
         var folder = FolderOf(task);
         if (!isSide && (isNew || !IsCodex(task.App)) && !Directory.Exists(folder)) return new(false, task.Place is { IsOwn: true } ? $"The worktree of this task, {folder}, no longer exists." : "The project's folder no longer exists.", "");
@@ -1246,7 +1247,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         if (side)
         {
             var active = ChatApp;
-            if (!await MainSideAllowedAsync(active, token)) return new(SideDisabled, true);
+            if (!AllowSideChats) return new(SideDisabled, true);
             if (app.Length > 0 && app != active) return new(SideAccountOnly, true);
             if (WrongApp(active) is { } unavailable) return unavailable;
             (asked, app, project) = (active, active, ManagedFolder(active));

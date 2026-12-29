@@ -15,9 +15,10 @@ public sealed partial class AgentTasksTests
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task DesktopGatewayIsPrivateToOneTask(bool fresh)
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public async Task DesktopGatewayIsPrivateToOneTask(bool fresh, bool allowSideChats)
     {
         var codex = new Codex(_wow) { RunsHere = true };
         using var http = new HttpClient(new HttpClientHandler { UseProxy = false });
@@ -31,6 +32,7 @@ public sealed partial class AgentTasksTests
         await using var tasks = new AgentTasks(_ => Task.FromResult<ICodexAppServer>(codex), _state)
         {
             Desktop = new TestDesktop(),
+            AllowSideChats = allowSideChats,
             ConnectPc = async (_, tools, _) =>
             {
                 host = tools;
@@ -56,7 +58,8 @@ public sealed partial class AgentTasksTests
         var server = config.Prop("mcp_servers").Prop("skyreach");
         Assert.Equal(host.Url, server.Str("url"));
         Assert.True(server.Bool("required"));
-        Assert.Equal(["more_tools", "use_tool"], server.Items("enabled_tools").Select(t => t.GetString()));
+        string[] expected = fresh && allowSideChats ? ["more_tools", "use_tool", ProjectLookup.Tool] : ["more_tools", "use_tool"];
+        Assert.Equal(expected, server.Items("enabled_tools").Select(t => t.GetString()));
         Assert.True(codex.Called("thread/queue/add").HasValue);
         var thread = fresh ? NewId : ChatId;
         object List(string id) => OnDemandToolsTests.Call(host.Groups(), "list_windows", new { }, id);

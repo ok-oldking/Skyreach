@@ -226,7 +226,7 @@ public static class AgentTools
         Stop the whole task only when no safe, useful work remains."
         Never ask it to wait or poll for something slow: Skyreach tells every task to stop and report instead.
         Correct speech recognition mistakes. Never add requirements, permissions or guesses that the user did not give.
-        Side chats: if disabled for this model, do the work yourself and never retry delegation.
+        Side chats: if disabled, do the work yourself and never retry delegation.
         A slow answer here blocks the user, and all that you read makes every later step cost more. So delegate research of more
         than about 20 seconds, several web searches, web pages or documentation, and larger local work, such as searching long logs,
         reading through a repository or analysing session files. Call send_task with work "read" and project "side", or the project

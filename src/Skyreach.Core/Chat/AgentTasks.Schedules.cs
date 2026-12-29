@@ -395,7 +395,7 @@ public sealed partial class AgentTasks
     {
         if (app != TaskSchedule.Automatic && WrongApp(app) is { } unknown) return (null, unknown.Text);
         if (project.Equals(TaskSchedule.Main, StringComparison.OrdinalIgnoreCase)) return app.Length > 0 ? (null, "This chat always uses its own agent. Leave app out.") : (new("", "", "", TaskSchedule.Main), null);
-        if (project.Equals(AgentTools.Side, StringComparison.OrdinalIgnoreCase) && !await MainSideAllowedAsync(ChatApp, token)) return (null, SideDisabled);
+        if (project.Equals(AgentTools.Side, StringComparison.OrdinalIgnoreCase) && !AllowSideChats) return (null, SideDisabled);
         if (project.Equals(AgentTools.Side, StringComparison.OrdinalIgnoreCase)) return app.Length > 0 && app != ChatApp ? (null, SideAccountOnly) : (new(ChatApp, "", "", AgentTools.Side), null);
         if (chat.Length > 0)
         {

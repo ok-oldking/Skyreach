@@ -90,7 +90,6 @@ public interface IChatHistory
 /// <summary>The model picker shows a choice that the settings keep.</summary>
 public interface IModelChoiceChat : IModelPicker
 {
-    string InitiatingModel => "";
     /// <summary>Applies to the next message. Null when the user never chose here.</summary>
     void Choose(ModelChoice? choice);
 }

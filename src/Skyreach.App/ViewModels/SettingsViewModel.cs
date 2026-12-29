@@ -72,19 +72,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             {
                 Save(s => s.SideChatModels[p.App] = c);
                 host.ApplySideModels();
-            }, side: true)
-            {
-                ReadPermission = id => S.SidePermissions.GetValueOrDefault(p.App)?.GetValueOrDefault(id) ?? new(),
-                WritePermission = (id, value) =>
-                {
-                    Save(s =>
-                    {
-                        if (!s.SidePermissions.TryGetValue(p.App, out var models)) s.SidePermissions[p.App] = models = new();
-                        models[id] = value;
-                    });
-                    host.ApplySideModels();
-                }
-            })).ToList();
+            }, side: true))).ToList();
         WindowsVoices = host.Platform.SystemVoices.Select(v => new Choice(v.Id, $"{v.Device} · {v.Language}")).ToList();
         _applyTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(600) };
         _applyTimer.Tick += (_, _) =>
@@ -238,6 +226,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             HotkeyError = T("“{0}” and “{1}” use the same key. Change one of them.", T("Hold to talk"), T("Free mic"));
         FreeMicHeadphones = S.FreeMicHeadphones;
         FreeMicMinLevel = S.FreeMicMinLevel;
+        AllowSideChats = S.AllowSideChats;
         CompactAt = S.CompactChatAt / 1000d;
         IsElevated = _host.Platform.Desktop.IsElevated;
         ShowChatAgent();

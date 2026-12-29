@@ -246,11 +246,7 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityStore 
                     ours = owner._turns.GetOrAdd(chat, _ => new(1));
                     if (!ours.Wait(0, token)) ours = null;
                 }
-                if (LookupHost?.Lookup is { } lookup)
-                {
-                    lookup.ReportedModel = () => Run?.Id ?? opened.Prop("models").Str("currentModelId");
-                    LookupHost.Bind(key);
-                }
+                LookupHost?.Bind(key);
                 if (Run is { Model.Length: > 0 } run)
                 {
                     try { await agent.CallAsync("session/set_model", new { sessionId = chat, modelId = run.Model }, token); }

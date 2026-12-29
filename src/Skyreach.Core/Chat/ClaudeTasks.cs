@@ -248,13 +248,12 @@ internal sealed class ClaudeTasks(ClaudeSessions sessions, Func<string?> find, C
             var info = ClaudeCli.WorkCommand(Exe(), folder, id, newTitle, Run);
             Log.Info($"Claude Code task new={newTitle != null} model={Run?.Label ?? "default"}");
             var input = _input = new ClaudeInput { TurnResult = text => TurnResult?.Invoke(text) };
-            if (LookupHost is { Lookup: { } lookup } host)
+            if (LookupHost is { Lookup: not null } host)
             {
                 info.ArgumentList.Add("--mcp-config");
                 info.ArgumentList.Add(host.ClaudeConfig());
                 info.ArgumentList.Add("--append-system-prompt");
                 info.ArgumentList.Add(ProjectLookup.Instructions);
-                lookup.ReportedModel = () => input.Model;
                 host.BindProcess(info);
             }
             _owns = true;

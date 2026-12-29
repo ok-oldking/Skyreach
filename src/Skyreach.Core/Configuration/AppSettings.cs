@@ -76,8 +76,10 @@ public sealed class AppSettings
     public string AntigravityEffort { get; set; } = "";
     /// <summary>The size, in tokens, from which Skyreach shortens its own chat in a pause, with every agent. See <see cref="Chat.ChatLength"/>.</summary>
     public int CompactChatAt { get; set; } = Chat.ChatLength.Default;
-    /// <summary>Independent side-chat preferences keyed by the full agent ID, including the account.</summary>
-    public Dictionary<string, Dictionary<string, Chat.SidePermission>> SidePermissions { get; set; } = new();
+    // Distinguish an explicit setting from an old file until Normalize has read the legacy permissions.
+    private bool? _allowSideChats;
+    public bool AllowSideChats { get => _allowSideChats ?? true; set => _allowSideChats = value; }
+    /// <summary>Execution preferences keyed by the full agent ID, including the account.</summary>
     public Dictionary<string, Chat.ModelChoice> SideChatModels { get; set; } = new();
     public Chat.ModelChoice SideChatChoice(string app) => SideChatModels.GetValueOrDefault(app) ?? Chat.AgentTasks.DefaultSideModel;
 
@@ -302,7 +304,12 @@ public sealed class AppSettings
         (CodexModel, CodexEffort) = AgentModelOf("codex", CodexModel, CodexEffort);
         (ClaudeModel, ClaudeEffort) = AgentModelOf("claude", ClaudeModel, ClaudeEffort);
         (AntigravityModel, AntigravityEffort) = AgentModelOf("antigravity", AntigravityModel, AntigravityEffort);
-        SidePermissions ??= new();
+        // Never widen an explicit denial when combining main-chat and project permissions across accounts.
+        if (_allowSideChats == null && Unknown?.TryGetValue("side_permissions", out var permissions) == true
+            && permissions.ValueKind == JsonValueKind.Object)
+            AllowSideChats = !permissions.EnumerateObject().Where(a => a.Value.ValueKind == JsonValueKind.Object)
+                .SelectMany(a => a.Value.EnumerateObject()).Any(m => m.Value.ValueKind == JsonValueKind.Object
+                    && m.Value.EnumerateObject().Any(p => p.Name is "main" or "projects" && p.Value.ValueKind == JsonValueKind.False));
         SideChatModels ??= new();
         // The old picker only applied to the default Codex account. Never propagate its fixed model to another account.
         string LegacySide(string key) => Unknown?.TryGetValue(key, out var value) == true && value.ValueKind == JsonValueKind.String ? value.GetString()!.Trim() : "";

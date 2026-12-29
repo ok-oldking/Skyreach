@@ -389,8 +389,8 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
 
     private volatile bool _taskSteered;
 
-    private string NoTaskTools => TaskTools?.Lookup != null && TaskTools.Desktop == null
-        ? "Codex did not discover the private lookup tool. Disable project lookups for this model or use a fresh chat." : "Codex did not discover Skyreach's PC tools. Use a fresh project chat with PC control enabled.";
+    private string NoTaskTools => TaskTools is { Lookup: not null, RequiresDesktop: false }
+        ? "Codex did not discover the private lookup tool. Use a fresh chat or disable side chats in Settings." : "Codex did not discover Skyreach's PC tools. Use a fresh project chat with PC control enabled.";
 
     private async Task ConfigureTaskAsync(Dictionary<string, object> parameters, CancellationToken token)
     {
@@ -1034,8 +1034,6 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
     // Models
 
     // Null when the user never chose. Otherwise the settings keep it, and it applies to every chat that Skyreach runs.
-    public string InitiatingModel => _sending == null && _runsOn is { } actual && actual.Thread == _current?.ThreadId
-        ? actual.Model : _model;
     private volatile ModelChoice? _choice;
     /// <summary>The choice for the message that is being sent, with the list that it was checked with. Only the worker uses it.</summary>
     private sealed record Sending(ModelChoice Choice, AgentModels Models);

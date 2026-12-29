@@ -400,7 +400,7 @@ public sealed class AntigravityTests : IDisposable
         tasks.ChatApp = "antigravity";
         tasks.Choose("antigravity", new("tier:balanced", "low"));
         tasks.ChooseSide("antigravity", new("tier:balanced", "low"));
-        tasks.SetPermissions(new() { ["antigravity"] = new() { ["gemini-4-neon"] = new(true, true) } });
+        tasks.AllowSideChats = true;
         AddChat(NewId, "New", "");
         var sent = await Call(tasks, "send_task", new { project = side ? "side" : _folder, app = "antigravity", message = "Go" });
         Assert.False(sent.Error, sent.Text);

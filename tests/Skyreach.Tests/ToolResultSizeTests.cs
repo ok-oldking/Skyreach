@@ -157,7 +157,7 @@ public sealed class ToolResultSizeTests(ITestOutputHelper output) : IDisposable
         // A quick check, the screen and disabled side chats stay with the main chat.
         Assert.Contains("one or two commands with little output", text);
         Assert.Contains("the user's screen, this chat's pictures", text);
-        Assert.Contains("if disabled for this model, do the work yourself and never retry delegation", text);
+        Assert.Contains("if disabled, do the work yourself and never retry delegation", text);
         // Codex runs the calls of a step only when the whole step is written, so no text may ask for speech together with the long answer.
         var speech = text.IndexOf("first call speak with one short sentence", StringComparison.Ordinal);
         Assert.InRange(text.IndexOf("do not need each other's results in one step", StringComparison.Ordinal), speech, int.MaxValue);

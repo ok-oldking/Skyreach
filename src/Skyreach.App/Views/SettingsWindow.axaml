@@ -198,6 +198,14 @@
                 <TextBlock Classes="caption" TextWrapping="Wrap"
                            Text="{l:Tr 'One of them runs the main chat and answers you in Skyreach. You can ask it to give work to any of the three. The model and thinking level of an agent count for both, from the next message or task on. The conversation goes on when you change the agent.'}" />
                 <TextBlock x:Name="AgentError" Classes="caption error" TextWrapping="Wrap" IsVisible="{Binding !!ChatAgentStatus.Length}" Text="{Binding ChatAgentStatus}" />
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                  <StackPanel Spacing="4">
+                    <TextBlock Classes="cardTitle" Text="{l:Tr 'Allow side chats'}" />
+                    <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Applies to all models and accounts. Project tasks can make up to two independent read-only lookups.'}" />
+                  </StackPanel>
+                  <ToggleSwitch x:Name="AllowSideChatsSwitch" Grid.Column="1" VerticalAlignment="Center" OnContent="" OffContent=""
+                                AutomationProperties.Name="{l:Tr 'Allow side chats'}" IsChecked="{Binding AllowSideChats}" />
+                </Grid>
                 <ItemsControl x:Name="AgentList" ItemsSource="{Binding Agents}">
                   <ItemsControl.ItemTemplate>
                     <DataTemplate x:DataType="vm:AgentCard">
@@ -225,23 +233,8 @@
                           <ContentControl Content="{Binding Picker}" ContentTemplate="{StaticResource ModelPicker}" HorizontalContentAlignment="Stretch" />
                           <TextBlock Classes="caption" TextWrapping="Wrap" IsVisible="{Binding !!Hint.Length}" Text="{Binding Hint}" />
                           <TextBlock Classes="caption" Text="{l:Tr 'Side chats'}" />
-                          <ContentControl Content="{Binding SideModel}" ContentTemplate="{StaticResource ModelPicker}" HorizontalContentAlignment="Stretch" />
-                          <Expander Header="{l:Tr 'Allow side chats by initiating model'}" HorizontalAlignment="Stretch">
-                            <StackPanel Spacing="6">
-                              <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Tiers use the model they resolve to. Project tasks may request two independent read-only lookups.'}" />
-                              <ItemsControl ItemsSource="{Binding SideModel.Permissions}">
-                                <ItemsControl.ItemTemplate>
-                                  <DataTemplate x:DataType="vm:SidePermissionRow">
-                                    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="12">
-                                      <TextBlock Text="{Binding Name}" TextWrapping="Wrap" VerticalAlignment="Center" />
-                                      <CheckBox Grid.Column="1" Content="{l:Tr 'Main chat'}" IsChecked="{Binding Main, Mode=TwoWay}" />
-                                      <CheckBox Grid.Column="2" Content="{l:Tr 'Project tasks'}" IsChecked="{Binding Projects, Mode=TwoWay}" />
-                                    </Grid>
-                                  </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                              </ItemsControl>
-                            </StackPanel>
-                          </Expander>
+                          <ContentControl Content="{Binding SideModel}" ContentTemplate="{StaticResource ModelPicker}" HorizontalContentAlignment="Stretch"
+                                          IsEnabled="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).AllowSideChats}" />
                         </StackPanel>
                       </Border>
                     </DataTemplate>
@@ -250,7 +243,7 @@
                 <TextBlock Classes="caption" TextWrapping="Wrap"
                            Text="{l:Tr 'Default leaves the choice to the agent’s own settings. Flagship, Balanced and Economy follow new versions, and a model you pick yourself stays. A chat that is open in another app keeps what is set there. When a choice does not work, Skyreach tells you.'}" />
                 <TextBlock Classes="caption" TextWrapping="Wrap"
-                           Text="{l:Tr 'Side chats use the main chat’s agent and account. Each account starts with Economy and Medium thinking when available.'}" />
+                           Text="{l:Tr 'Side chats use the requesting chat’s agent and account. Each account starts with Economy and Medium thinking when available.'}" />
               </StackPanel>
             </Border>
             <Border Classes="card">

@@ -135,7 +135,7 @@ public sealed class ClaudeTasksTests : IDisposable
         await using var tasks = Tasks();
         tasks.ChatApp = "claude";
         tasks.Choose("claude", new("tier:economy", "high"));
-        tasks.SetPermissions(new() { ["claude"] = new() { ["claude-sonnet-5-6"] = new(true, enabled) } });
+        tasks.AllowSideChats = enabled;
         var sent = await Call(tasks, "send_task", new { project = side ? "side" : _folder, app = "claude", message = "Go" });
         Assert.False(sent.Error, sent.Text);
         await Until(() => _runs.Count == 1);
