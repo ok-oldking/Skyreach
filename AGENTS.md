@@ -55,3 +55,16 @@ The user authorizes sending harmless test messages through Skyreach and its chat
 ## Release downloads
 
 Keep MirrorChyan and GitHub release checks and downloads disabled during routine work, including partial downloads and CDK queries. Only contact a service when the user explicitly requests it or a change to the related functionality requires live verification. Prefer offline tests. When needed, use a targeted test filter and scope the opt-in to that command with `dotnet test --environment SKYREACH_LIVE_MIRROR=1` for MirrorChyan or `--environment SKYREACH_LIVE=1` for GitHub. The mirror upgrade test needs both because it downloads the older release from GitHub.
+
+# Desktop behavior
+
+- Keep main-chat history and on-demand lookup available across changes of model, provider or account. Do not partition the history by account.
+- Keep task dispatch voice-controlled. The default countdown is 20 seconds. Pause it as soon as the user begins speaking so they can add details.
+- For local GPT-SoVITS, use the configured one-click package directory in place of GSV-TTS-Lite. Share reference audio across TTS settings that use it.
+- Keep platform-specific Windows code isolated for future portability. Linux and macOS support are deferred.
+
+## Phone pairing and audio
+
+- Discover the desktop automatically on the same Wi-Fi and pair by scanning its QR code. Text and audio travel directly between peers with end-to-end encryption. The server handles only the handshake and Apple subscription verification before server-assisted pairing. Local direct pairing requires no payment check.
+- Default to phone audio on connection when there is no saved choice. Full phone audio uses the phone microphone and streams desktop TTS to the phone, with local PC capture and playback disabled. Either device can switch the input and output together. Show the active choice clearly on both devices. Selecting the iPhone as a microphone alone leaves playback independent.
+- Keep Free Mic working while the iPhone app is in the background, including in virtual microphone mode. Remember the last manual choices for Free Mic, virtual microphone and related audio settings. Preserve them through disconnections and temporary unavailability and restore them when available. Never resume after a manual stop. When saved choices conflict, prefer the phone's.
