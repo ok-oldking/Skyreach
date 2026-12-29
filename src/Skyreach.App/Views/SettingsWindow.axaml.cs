@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Media;
 using Skyreach.App.ViewModels;
 using static Skyreach.Core.Localization.Localizer;
@@ -9,7 +10,45 @@ namespace Skyreach.App.Views;
 
 public partial class SettingsWindow : Window
 {
-    public SettingsWindow() => InitializeComponent();
+    public SettingsWindow()
+    {
+        InitializeComponent();
+        // Allow 268 for the frame, 16 for the gap and at least 172 for the instructions.
+        PairingPanel.SizeChanged += (_, e) => DockPanel.SetDock(PairingFrame, e.NewSize.Width < 456 ? Dock.Top : Dock.Left);
+        // Only scroll horizontally when even the stacked layout cannot fit with its padding.
+        PhoneScroll.SizeChanged += (_, e) => PhoneScroll.HorizontalScrollBarVisibility =
+            e.NewSize.Width < PhoneContent.MinWidth + PhoneScroll.Padding.Left + PhoneScroll.Padding.Right
+                ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled;
+        // On short screens reveal the entire code when pairing opens, without fighting manual scrolling.
+        PhoneScroll.ScrollChanged += (_, e) =>
+        {
+            if (PairingFrame.IsEffectivelyVisible && (e.ExtentDelta.Y > 0 || e.ViewportDelta.Y < 0))
+                PairingFrame.BringIntoView();
+        };
+    }
+
+    protected override void OnOpened(EventArgs e)
+    {
+        base.OnOpened(e);
+        // Only fit normal launches. The app also opens Settings deliberately off screen.
+        if (WindowStartupLocation == WindowStartupLocation.CenterScreen &&
+            (Screens.ScreenFromWindow(this) ?? Screens.Primary) is { } screen)
+            FitWorkArea(screen.WorkingArea, screen.Scaling);
+    }
+
+    internal void FitWorkArea(PixelRect area, double scale)
+    {
+        // Leave room for the Windows resize border. Screen pixels include the monitor's DPI scaling.
+        var width = Math.Floor(area.Width / scale) - 16;
+        var height = Math.Floor(area.Height / scale) - 16;
+        if (width <= 0 || height <= 0) return;
+        MinWidth = Math.Min(MinWidth, width);
+        MinHeight = Math.Min(MinHeight, height);
+        Width = Math.Min(Width, width);
+        Height = Math.Min(Height, height);
+        Position = new(area.X + (int)((area.Width - Width * scale) / 2),
+                       area.Y + (int)((area.Height - Height * scale) / 2));
+    }
 
     public SettingsWindow(SettingsViewModel vm) : this()
     {
