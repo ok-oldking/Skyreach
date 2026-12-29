@@ -75,7 +75,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
     private CodexMcpHost? _attached;
     /// <summary>The Codex account whose home and sign-in the chat uses. Null for the default one.</summary>
     public CodexAccount? Account { get; init; }
-    private CodexMcpHost? _outputHost;
+    internal CodexMcpHost? OutputHost { get; private set; }
     private CodexPresentation? _presentation;
     private ReplyScope _scope = new(freeMic: false);
     // The native final answer can differ from both display_message and the speak script.
@@ -108,25 +108,27 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
     /// <summary>Tasks run in chats of the user, which keep Codex's own memory.</summary>
     private IReadOnlyDictionary<string, bool> Memory => _current != null ? CodexProjects.MainChatConfig : CodexProjects.MemoryConfig;
 
-    private async Task<CodexMcpHost?> OutputHostAsync()
+    private async Task<CodexMcpHost?> OutputHostAsync(bool forTurn = false)
     {
         if (!EnablePresentation) return null;
-        if (_outputHost != null)
+        if (OutputHost is { } current)
         {
-            if (!_outputHost.Expiry.IsCancellationRequested) return _outputHost;
-            await _outputHost.DisposeAsync();
-            _outputHost = null;
+            if (forTurn ? current.TryBeginMainTurn() : !current.Expiry.IsCancellationRequested) return current;
+            await current.DisposeAsync();
+            OutputHost = null;
         }
         var host = new CodexMcpHost(presentation: true);
         try
         {
             await host.StartAsync();
-            return _outputHost = host;
+            if (forTurn && !host.TryBeginMainTurn()) throw new TimeoutException();
+            return OutputHost = host;
         }
-        catch (Exception error) when (!_shutdown.IsCancellationRequested)
+        catch (Exception error)
         {
-            Log.Warning($"Presentation tools unavailable ({error.GetType().Name}). Using ordinary replies.");
             await host.DisposeAsync();
+            if (_shutdown.IsCancellationRequested) throw;
+            Log.Warning($"Presentation tools unavailable ({error.GetType().Name}). Using ordinary replies.");
             return null;
         }
     }
@@ -1190,6 +1192,8 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
                 }
                 finally
                 {
+                    // Also release the host if preparing the thread failed before AnswerAsync.
+                    OutputHost?.EndMainTurn();
                     lock (_gate)
                     {
                         _turn = null;
@@ -1371,7 +1375,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
             }
             if (request.OggOpus != null && !await SupportsAudioAsync(_sending is { Choice.Model.Length: > 0 } chosen ? chosen.Models.Find(chosen.Choice.Model)!.Id : _model, token))
                 return new TurnResult(false, "Choose a Codex model with audio input or switch to Sherpa in Settings → Recording.");
-            if (await AttachAsync(await OutputHostAsync()))
+            if (await AttachAsync(await OutputHostAsync(forTurn: true)))
             {
                 // Codex cannot resume a thread that has never received input. Recreate only
                 // this unsent draft with the selected tools before submitting its first turn.
@@ -2196,7 +2200,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
             catch (OperationCanceledException) { }
         }
         await DropServerAsync();
-        if (_outputHost != null) await _outputHost.DisposeAsync();
+        if (OutputHost != null) await OutputHost.DisposeAsync();
         _shutdown.Dispose();
     }
 }

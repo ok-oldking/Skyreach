@@ -54,6 +54,8 @@ public sealed class AgentStepTests
     public void EveryTaskIsToldNotToSleep()
     {
         Assert.Contains(AgentTools.LongWaits, TaskOutcome.Request("Fix it"));
+        Assert.Contains("Do not wait with long or repeated sleep commands", AgentTools.LongWaits);
         Assert.Contains("nohup", AgentTools.LongWaits);
+        Assert.Contains("stop and report what is done, what you wait for and how to check it", AgentTools.LongWaits);
     }
 }

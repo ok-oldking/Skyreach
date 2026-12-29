@@ -20,17 +20,61 @@ public sealed record ToolResult(string Text, bool Error = false, byte[]? Image =
 /// Skyreach's tools for the agent of its main chat. Stateless Streamable HTTP. Only the chat that is bound can call a tool. Codex names
 /// its chat in each call. An agent that does not is told apart by the key that only its process got.
 /// </summary>
-/// <param name="lifetime">How long the server takes calls. One hour unless told otherwise.</param>
-public sealed class CodexMcpHost(bool presentation = false, TimeSpan? lifetime = null) : IAsyncDisposable
+public sealed class CodexMcpHost : IAsyncDisposable
 {
+    public CodexMcpHost(bool presentation = false, TimeSpan? lifetime = null)
+    {
+        PresentationEnabled = presentation;
+        _tools = BuildTools(presentation);
+        _timer = new Timer(_ => Expire(), null, lifetime ?? TimeSpan.FromHours(1), Timeout.InfiniteTimeSpan);
+    }
+
     internal const string TokenVariable = "SKYREACH_MCP_KEY";
     private readonly string _key = NewKey();
     private static string NewKey() => Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-    private readonly CancellationTokenSource _lifetime = new(lifetime ?? TimeSpan.FromHours(1));
+    private readonly CancellationTokenSource _lifetime = new();
+    private readonly Timer _timer;
+    private readonly Lock _expiryGate = new();
+    private bool _expired, _mainTurn;
+    private int _reportedUnauthorized;
     private WebApplication? _app;
     private volatile string? _thread;
     internal string Url { get; private set; } = "";
     public CancellationToken Expiry => _lifetime.Token;
+
+    // Codex gets one endpoint and key for the turn. Reserve them before configuring
+    // the thread so the deadline cannot interrupt setup or an in-flight call.
+    internal bool TryBeginMainTurn()
+    {
+        lock (_expiryGate)
+        {
+            if (_expired) return false;
+            _mainTurn = true;
+            return true;
+        }
+    }
+
+    internal void Expire()
+    {
+        lock (_expiryGate)
+        {
+            _expired = true;
+            if (_mainTurn) return;
+        }
+        _lifetime.Cancel();
+    }
+
+    internal void EndMainTurn()
+    {
+        if (_thread != null) Bind(null);
+        lock (_expiryGate)
+        {
+            _mainTurn = false;
+            if (!_expired) return;
+        }
+        _lifetime.Cancel();
+    }
+
     internal void ConfigureProcess(ProcessStartInfo launch) => launch.Environment[TokenVariable] = _key;
     internal void Bind(string? thread)
     {
@@ -102,10 +146,10 @@ public sealed class CodexMcpHost(bool presentation = false, TimeSpan? lifetime =
     /// <summary>The current message came from an open microphone, so Codex may drop it.</summary>
     internal volatile bool CanIgnore;
 
-    internal bool PresentationEnabled => presentation;
+    internal bool PresentationEnabled { get; }
 
     private sealed record Tool(string Description, Dictionary<string, object> Args);
-    private readonly Dictionary<string, Tool> _tools = BuildTools(presentation);
+    private readonly Dictionary<string, Tool> _tools;
 
     private static Dictionary<string, Tool> BuildTools(bool output)
     {
@@ -118,7 +162,7 @@ public sealed class CodexMcpHost(bool presentation = false, TimeSpan? lifetime =
     }
 
     /// <summary>The tools that wait behind more_tools now.</summary>
-    internal IReadOnlyList<OnDemandTools.Group> Groups() => OnDemandTools.Of(presentation, Desktop != null, Agents != null, Snapshots != null, App != null, History != null);
+    internal IReadOnlyList<OnDemandTools.Group> Groups() => OnDemandTools.Of(PresentationEnabled, Desktop != null, Agents != null, Snapshots != null, App != null, History != null);
 
     /// <summary>The tools as the agent sees them in every message.</summary>
     private Dictionary<string, (string Description, object Properties, IEnumerable<string> Required)> Offered()
@@ -163,7 +207,7 @@ public sealed class CodexMcpHost(bool presentation = false, TimeSpan? lifetime =
 
     /// <summary>The user's prompt and how to use the tools that this chat has now.</summary>
     internal string Instructions(string? prompt, string agent = "Codex") =>
-        string.Join("\n\n", new[] { prompt?.Trim(), Lookup != null ? ProjectLookup.Instructions : null, presentation ? CodexPresentation.Instructions.Replace("Codex", agent) : null,
+        string.Join("\n\n", new[] { prompt?.Trim(), Lookup != null ? ProjectLookup.Instructions : null, PresentationEnabled ? CodexPresentation.Instructions.Replace("Codex", agent) : null,
             Agents != null ? AgentTools.BuildInstructions(Agents.ConfirmationMode, Agents.CountdownSeconds) : null,
             Snapshots != null ? SnapshotTools.Instructions : null,
             OnDemandTools.Instructions(Groups()) }.Where(s => !string.IsNullOrEmpty(s)))
@@ -196,8 +240,14 @@ public sealed class CodexMcpHost(bool presentation = false, TimeSpan? lifetime =
         var authorization = request.Headers.Authorization.ToString();
         var key = authorization.StartsWith("Bearer ", StringComparison.Ordinal) ? authorization["Bearer ".Length..] : "";
         var fromProcess = key.Length > 0 && (key == _processKey || key == _sessionKey);
-        if (Expiry.IsCancellationRequested || !fromProcess && authorization != "Bearer " + _key)
-        { response.StatusCode = 401; return; }
+        var expired = Expiry.IsCancellationRequested;
+        if (expired || !fromProcess && authorization != "Bearer " + _key)
+        {
+            if (Interlocked.Exchange(ref _reportedUnauthorized, 1) == 0)
+                Log.Warning(expired ? "MCP request rejected: host expired." : "MCP request rejected: missing or invalid credentials.");
+            response.StatusCode = 401;
+            return;
+        }
         if (request.Method != "POST") { response.StatusCode = 405; return; }
         if (!request.HasJsonContentType()) { response.StatusCode = 415; return; }
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, Expiry);
@@ -327,9 +377,9 @@ public sealed class CodexMcpHost(bool presentation = false, TimeSpan? lifetime =
         {
             try
             {
-                if (presentation && name == CodexPresentation.StatusTool)
+                if (PresentationEnabled && name == CodexPresentation.StatusTool)
                     answer = ProactiveState?.Invoke() is { } state ? new(state) : new("Watching is unavailable.", true);
-                else if (presentation && CodexPresentation.Tools.ContainsKey(name))
+                else if (PresentationEnabled && CodexPresentation.Tools.ContainsKey(name))
                 {
                     // Codex returns this receipt in the turn's completed MCP item. The
                     // consumer handles it only after the thread and turn both match.
@@ -353,6 +403,8 @@ public sealed class CodexMcpHost(bool presentation = false, TimeSpan? lifetime =
 
     public async ValueTask DisposeAsync()
     {
+        _timer.Dispose();
+        lock (_expiryGate) _expired = true;
         _thread = null;
         _lifetime.Cancel();
         if (_app != null)
