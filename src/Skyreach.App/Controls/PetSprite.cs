@@ -9,19 +9,12 @@ using Skyreach.Core.Pets;
 
 namespace Skyreach.App.Controls;
 
-public readonly record struct PhoneIndicator(bool Android, bool Disconnected, bool Computer, bool Switching);
-
 /// <summary>
 /// Plays a Codex-format pet. Version 2 sheets also have 16 gaze frames: while idle, the pet
 /// looks toward the mouse when it moved recently and is within half a screen.
 /// </summary>
 public sealed class PetSprite : Control
 {
-    public static readonly StyledProperty<PhoneIndicator?> PhoneIndicatorProperty =
-        AvaloniaProperty.Register<PetSprite, PhoneIndicator?>(nameof(PhoneIndicator));
-    public PhoneIndicator? PhoneIndicator { get => GetValue(PhoneIndicatorProperty); set => SetValue(PhoneIndicatorProperty, value); }
-    static PetSprite() => AffectsRender<PetSprite>(PhoneIndicatorProperty);
-
     public static readonly StyledProperty<string?> PetPathProperty = AvaloniaProperty.Register<PetSprite, string?>(nameof(PetPath));
     public static readonly StyledProperty<string> StateProperty = AvaloniaProperty.Register<PetSprite, string>(nameof(State), "idle");
     public static readonly StyledProperty<string> IdleModeProperty = AvaloniaProperty.Register<PetSprite, string>(nameof(IdleMode), "always");
@@ -191,24 +184,6 @@ public sealed class PetSprite : Control
     }
 
     public override void Render(DrawingContext context)
-    {
-        DrawPet(context);
-        if (PhoneIndicator is { } phone)
-        {
-            using var position = context.PushTransform(Matrix.CreateTranslation(0, Bounds.Height - 20));
-            var pen = phone.Disconnected ? Offline : phone.Switching ? Switching : phone.Computer ? Computer : Mobile;
-            context.DrawGeometry(null, pen, phone.Android ? Android : IPhone);
-            if (phone.Disconnected) context.DrawLine(pen, new Point(2, 2), new Point(18, 18));
-        }
-    }
-
-    private static readonly Geometry Android = Geometry.Parse("M4.5,4 H15.5 V18.5 H4.5 Z M4.5,7 H15.5 M7,4 L5.5,1.5 M13,4 L14.5,1.5 M10,4 V7");
-    private static readonly Geometry IPhone = Geometry.Parse("M7,1.5 H13 Q15.5,1.5 15.5,4 V16 Q15.5,18.5 13,18.5 H7 Q4.5,18.5 4.5,16 V4 Q4.5,1.5 7,1.5 Z M8,3 H12");
-    private static Pen Stroke(string color) => new(Brush.Parse(color), 2) { LineCap = PenLineCap.Round };
-    private static readonly Pen Offline = Stroke("#94A3B8"), Switching = Stroke("#60A5FA"),
-        Computer = Stroke("#FACC33"), Mobile = Stroke("#34D399");
-
-    private void DrawPet(DrawingContext context)
     {
         if (_pet is null || _sheet is null) return;
         var (row, column) = CurrentFrame;
