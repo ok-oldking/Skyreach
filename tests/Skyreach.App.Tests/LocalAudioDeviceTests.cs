@@ -47,6 +47,7 @@ public class LocalAudioDeviceTests(ITestOutputHelper log)
         using (var stream = new WindowsMicrophone().Listen(new Skyreach.Core.Platform.MicrophoneDevice(capture.ID, capture.FriendlyName), block => skyreach.Add(block), _ => { }))
         {
             Assert.Equal(capture.ID, stream.Device.Id);
+            Assert.False(stream.CancelsEcho);
             source.Start();
             var watch = Stopwatch.StartNew();
             int sent = 0;

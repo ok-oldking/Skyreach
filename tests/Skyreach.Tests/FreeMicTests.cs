@@ -44,7 +44,7 @@ public class FreeMicTests
         public volatile bool Audible;
         private const string DeviceName = "Synthetic";
         MicrophoneDevice IMicrophoneStream.Device => new("id", DeviceName);
-        public bool CancelsEcho { get; init; } = true;
+        public bool CancelsEcho { get; set; } = true;
         public bool IsAudible => Audible;
         public Action<float[]>? Played;
         public volatile bool MonitorReady = true;
@@ -239,6 +239,21 @@ public class FreeMicTests
             Assert.Equal(("", "What about the other door?"), (test.Last!.Text, test.Last.Transcript));
             Assert.NotNull(test.Last.OggOpus);
         }
+    }
+
+    [Fact]
+    public async Task LosingTheReferenceImmediatelyRestoresTheSpeakerGate()
+    {
+        using var test = new Session(new Device { Audible = true });
+        await test.StartAsync();
+        test.Play(1, true);
+        await test.ExpectAsync("possible 1", "confirmed 1");
+        test.Device.CancelsEcho = false;
+        test.Play(0.1, true);
+        await test.ExpectAsync("rejected 1 speaker audio", "paused");
+        test.Device.CancelsEcho = true;
+        test.Play(1, true);
+        await test.ExpectAsync("resumed", "possible 2", "confirmed 2");
     }
 
     [Fact]

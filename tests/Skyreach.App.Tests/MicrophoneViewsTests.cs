@@ -113,7 +113,8 @@ public partial class CompanionOverlayTests
             var cable = Assert.Single(settings.Microphones, item => item.Value == "CABLE Output (VB-Audio Virtual Cable)");
             settings.Microphone = cable;
             using var stream = host.Platform.Microphone.Listen(cable.Value, _ => { }, _ => { });
-            Assert.True(stream.CancelsEcho);
+            Assert.True(stream.MayCancelEcho);
+            Assert.Equal(mic.CancelsEcho(stream.Device.Id), stream.CancelsEcho);
             await Until(() => settings.CanCompareVirtualMic);
             settings.CompareVirtualMicCommand.Execute(null);
             Assert.True(mic.Measuring);

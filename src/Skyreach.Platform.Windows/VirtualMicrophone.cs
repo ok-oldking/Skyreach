@@ -23,7 +23,9 @@ public sealed class VirtualMicrophone
     public string? Error => _error;
     public bool Measuring => _measure;
     public Levels? Result => _levels;
+    private volatile bool _echo;
     internal bool Processes(string id) => _outputId == id;
+    internal bool CancelsEcho(string id) => Processes(id) && _echo;
 
     public void Start() => Start(null);
 
@@ -102,7 +104,8 @@ public sealed class VirtualMicrophone
         using var loopback = Open(speakers, loopback: true);
         using var capture = mic == null ? null : Open(mic);
         using var check = Open(output);
-        using var processor = new LocalVoiceProcessor();
+        var (echo, noise) = capture == null ? (false, false) : WindowsMicrophone.Effects(capture, mic!.ID);
+        using var processor = new LocalVoiceProcessor(echo: !echo, noise: !noise);
         var writer = new Writer(sink);
         var reference = new Reader(loopback, loopback.MixFormat.Channels);
         var source = capture == null ? null : new Reader(capture, 1);
@@ -121,6 +124,7 @@ public sealed class VirtualMicrophone
         void OnFrame(long time, ReadOnlySpan<float> samples)
         {
             writer.Write(processor.Process(time, samples));
+            _echo = echo || processor.HasReference;
             written++;
             lastMic = Stopwatch.GetTimestamp();
             comparison?.Mic.Add(samples);

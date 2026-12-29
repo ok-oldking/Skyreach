@@ -355,10 +355,10 @@ public sealed class FreeMic : IDisposable
                     lock (_gate)
                         if (!cancel.IsCancellationRequested) (_known, _missing) = ((options.Device, now), false);
                     var gated = !stream.CancelsEcho && !options.Headphones;
-                    using var monitor = gated || options.Headphones ? null : _output.Monitor(played => echo.Played(played));
+                    using var monitor = !stream.MayCancelEcho || options.Headphones ? null : _output.Monitor(played => echo.Played(played));
                     Log.Info($"Free mic listening device={now.Name} cancels_echo={stream.CancelsEcho} waits_for_speakers={gated} checks_echo={monitor != null} returned={again != null} voice_clarity={_microphone.VoiceClarity(now.Name).Status}");
                     Raise(() => Listening?.Invoke(now.Name));
-                    await ListenAsync(blocks.Reader, finished.Writer, detector, options.Headphones ? null : echo, monitor, Raise, cancel);
+                    await ListenAsync(blocks.Reader, finished.Writer, detector, options.Headphones ? null : echo, monitor, stream, Raise, cancel);
                 }
                 finally { _open.Release(); }
             }
@@ -389,7 +389,7 @@ public sealed class FreeMic : IDisposable
     }
 
     private async Task ListenAsync(ChannelReader<float[]> blocks, ChannelWriter<(int, float[], bool)> finished, ISpeechDetector detector,
-        SpeakerEcho? echo, IOutputMonitor? monitor, Action<Action> raise, CancellationToken cancel)
+        SpeakerEcho? echo, IOutputMonitor? monitor, IMicrophoneStream stream, Action<Action> raise, CancellationToken cancel)
     {
         var turns = new SpeechTurns();
         var gate = new LevelGate();
@@ -416,7 +416,7 @@ public sealed class FreeMic : IDisposable
                 var start = position;
                 position += block.Length;
                 // Without headphones the sound of the speakers has to be removed, and this must be checked.
-                var blind = echo != null && (leaks || monitor is not { Ready: true });
+                var blind = echo != null && (!stream.CancelsEcho || leaks || monitor is not { Ready: true });
                 if (blind || paused)
                 {
                     if (_output.IsAudible) lastSound = Stopwatch.GetTimestamp();

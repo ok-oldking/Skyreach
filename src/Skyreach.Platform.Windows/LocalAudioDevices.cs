@@ -43,13 +43,13 @@ internal static class LocalAudioDevices
         throw new IOException("Choose physical speakers as the Windows playback device.");
     }
 
-    public static AudioClient Open(MMDevice device, bool loopback = false)
+    public static AudioClient Open(MMDevice device, bool loopback = false, bool nativeRate = false)
     {
         var client = device.AudioClient;
         try
         {
             var format = loopback ? client.MixFormat : WaveFormat.CreateIeeeFloatWaveFormat(Rate, device.DataFlow == DataFlow.Render ? 2 : 1);
-            if (format.SampleRate != Rate || format.BitsPerSample != 32 ||
+            if ((!nativeRate && format.SampleRate != Rate) || format.BitsPerSample != 32 ||
                 !(format.Encoding == WaveFormatEncoding.IeeeFloat || format is WaveFormatExtensible ext &&
                     ext.SubFormat == NAudio.Dmo.AudioMediaSubtypes.MEDIASUBTYPE_IEEE_FLOAT))
                 throw new IOException("Set the speaker mix format to 48000 Hz.");

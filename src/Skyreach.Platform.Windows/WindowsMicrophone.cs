@@ -28,7 +28,7 @@ public sealed class WindowsMicrophone : IMicrophone
 
     public IMicrophoneRecording Start(string deviceName)
     {
-        return new Recording(Find(deviceName));
+        return new Recording(Find(deviceName), VirtualMic);
     }
 
     public IMicrophoneStream Listen(string deviceName, Action<float[]> samples, Action<bool> lost) => new Stream(Find(deviceName), samples, lost, processing: VirtualMic);
@@ -83,6 +83,21 @@ public sealed class WindowsMicrophone : IMicrophone
         return device ?? enumerator.GetDefaultAudioEndpoint(DataFlow.Capture, Role.Console);
     }
 
+    internal static float[] Resample(float[] source, int from, int to) => Recording.Resample(source, from, to);
+
+    internal static (bool Echo, bool Noise) Effects(AudioClient source, string id)
+    {
+        (bool Echo, bool Noise) effects = default;
+        try { effects = Capture.Effects(source); }
+        catch (Exception ex) { Log.Warning($"Microphone effects unknown: {ex.Message}"); }
+        try
+        {
+            if (VoiceClarityPack.Read(id) == VoiceClarityStatus.On) return (true, true);
+        }
+        catch (Exception ex) { Log.Warning($"Voice Clarity status unavailable: {ex.Message}"); }
+        return effects;
+    }
+
     /// <summary>A shared-mode capture that averages the channels of the device into one.</summary>
     private sealed class Capture : IDisposable
     {
@@ -93,15 +108,25 @@ public sealed class WindowsMicrophone : IMicrophone
         private readonly int _bytesPerSample;
         private readonly ManualResetEventSlim _stopped = new(false);
         private volatile bool _stopping;
+        private readonly object _gate = new();
+        private readonly DirectVoice? _direct;
+        private readonly VirtualMicrophone? _cable;
+        public bool MayCancelEcho => _direct != null || _cable != null;
+        public bool CancelsEcho => _direct?.CancelsEcho ?? (_cable?.CancelsEcho(DeviceId) == true);
 
         /// <param name="lost">The device stopped by itself: true when it was disconnected.</param>
-        public Capture(MMDevice device, Action<float[]> samples, Action<bool>? lost = null, bool speakers = false)
+        public Capture(MMDevice device, Action<float[]> samples, Action<bool>? lost = null, bool speakers = false, VirtualMicrophone? processing = null)
         {
             _samples = samples;
             DeviceName = device.FriendlyName;
             DeviceId = device.ID;
             _capture = speakers ? new WasapiLoopbackCapture(device) : new WasapiCapture(device, useEventSync: true, audioBufferMillisecondsLength: 50);
-            if (!speakers) UseCommunicationsMode(_capture);
+            // The producer can be another Skyreach process. Never filter the
+            // virtual input twice or claim AEC for an unknown external writer.
+            if (!speakers && processing != null && (processing.Processes(DeviceId) ||
+                LocalAudioDevices.Matches(device.DeviceFriendlyName, DeviceName, LocalAudioDevices.Cable, "CABLE Output")))
+                _cable = processing;
+            if (!speakers && _cable == null) UseCommunicationsMode(_capture);
             var format = _capture.WaveFormat;
             _channels = Math.Max(1, format.Channels);
             Rate = format.SampleRate;
@@ -126,7 +151,15 @@ public sealed class WindowsMicrophone : IMicrophone
                 Log.Warning($"The {(speakers ? "speaker monitor" : "microphone")} stopped by itself disconnected={gone} error=0x{e.Exception?.HResult ?? 0:X8}");
                 lost(gone);
             };
-            _capture.StartRecording();
+            lock (_gate)
+            {
+                _capture.StartRecording();
+                if (!speakers && _cable == null)
+                {
+                    var (echo, noise) = WindowsMicrophone.Effects(Client(_capture), DeviceId);
+                    _direct = new DirectVoice(Rate, echo, noise, samples);
+                }
+            }
         }
 
         /// <summary>Windows takes the device from its streams when it is unplugged or its settings change. Other errors are not about that.</summary>
@@ -183,28 +216,33 @@ public sealed class WindowsMicrophone : IMicrophone
         public int Rate { get; }
 
         /// <summary>Windows says that it removes the sound of the default speakers from this running capture. Needs Windows 11.</summary>
-        public unsafe bool CancelsEcho()
+        internal static unsafe (bool Echo, bool Noise) Effects(AudioClient source)
         {
             const int getService = 14, getAudioEffects = 5;
             nint client = 0, manager = 0, effects = 0;
             try
             {
-                client = Marshal.GetIUnknownForObject(ClientInterface(Client(_capture)));
+                client = Marshal.GetIUnknownForObject(ClientInterface(source));
                 Marshal.ThrowExceptionForHR(Marshal.QueryInterface(client, in AudioClientId, out var audio));
                 Guid service = AudioEffectsManagerId;
                 var result = ((delegate* unmanaged<nint, Guid*, nint*, int>)(*(nint**)audio)[getService])(audio, &service, &manager);
                 Marshal.Release(audio);
-                if (result < 0 || manager == 0) return false;
+                if (result < 0 || manager == 0) return default;
                 uint count = 0;
-                if (((delegate* unmanaged<nint, nint*, uint*, int>)(*(nint**)manager)[getAudioEffects])(manager, &effects, &count) < 0) return false;
+                if (((delegate* unmanaged<nint, nint*, uint*, int>)(*(nint**)manager)[getAudioEffects])(manager, &effects, &count) < 0) return default;
+                bool echo = false, noise = false;
                 foreach (var effect in new ReadOnlySpan<AudioEffect>((void*)effects, (int)count))
-                    if (effect.Id == EchoCancellationId && effect.State == 1) return true;
-                return false;
+                {
+                    if (effect.State != 1) continue;
+                    echo |= effect.Id == EchoCancellationId;
+                    noise |= effect.Id == NoiseSuppressionId;
+                }
+                return (echo, noise);
             }
             catch (Exception error) when (error is COMException or InvalidCastException)
             {
                 Log.Warning($"Could not read the microphone effects: {error.Message}");
-                return false;
+                return default;
             }
             finally
             {
@@ -218,6 +256,7 @@ public sealed class WindowsMicrophone : IMicrophone
         private static readonly Guid AudioClientId = new("1CB9AD4C-DBFA-4C32-B178-C2F568A703B2");
         private static readonly Guid AudioEffectsManagerId = new("4460B3AE-4B44-4527-8676-7548A8ACD260");
         private static readonly Guid EchoCancellationId = new("6F64ADBE-8211-11E2-8C70-2C27D7F001FA");
+        private static readonly Guid NoiseSuppressionId = new("6F64ADBF-8211-11E2-8C70-2C27D7F001FA");
 
         private void OnData(object? sender, WaveInEventArgs e)
         {
@@ -229,16 +268,24 @@ public sealed class WindowsMicrophone : IMicrophone
                 for (var channel = 0; channel < _channels; channel++) sum += _sample(e.Buffer, i * frame + channel * _bytesPerSample);
                 mono[i] = sum / _channels;
             }
-            if (mono.Length > 0) _samples(mono);
+            if (mono.Length == 0) return;
+            lock (_gate)
+            {
+                if (_direct != null) _direct.Add(mono, PhoneMicBuffer.Now);
+                else _samples(mono);
+            }
         }
 
         /// <summary>Stop and wait for the last samples.</summary>
         public void Stop()
         {
             _stopping = true;
-            if (_capture.CaptureState == CaptureState.Stopped) return;
-            _capture.StopRecording();
-            _stopped.Wait(TimeSpan.FromSeconds(2));
+            if (_capture.CaptureState != CaptureState.Stopped)
+            {
+                _capture.StopRecording();
+                _stopped.Wait(TimeSpan.FromSeconds(2));
+            }
+            lock (_gate) _direct?.Finish();
         }
 
         public void Dispose()
@@ -246,6 +293,7 @@ public sealed class WindowsMicrophone : IMicrophone
             _stopping = true;
             _capture.DataAvailable -= OnData;
             _capture.Dispose();
+            lock (_gate) _direct?.Dispose();
             _stopped.Dispose();
         }
     }
@@ -266,14 +314,14 @@ public sealed class WindowsMicrophone : IMicrophone
             // The capture thread waits here until the rate is known.
             lock (_resampler)
             {
-                _capture = new Capture(device, OnSamples, lost, speakers);
+                _capture = new Capture(device, OnSamples, lost, speakers, processing);
                 _resampler.SetRates(_capture.Rate, Rate);
             }
-            CancelsEcho = !speakers && (processing?.Processes(device.ID) == true || _capture.CancelsEcho());
         }
 
         public MicrophoneDevice Device => new(_capture.DeviceId, _capture.DeviceName);
-        public bool CancelsEcho { get; }
+        public bool CancelsEcho => _capture.CancelsEcho;
+        public bool MayCancelEcho => _capture.MayCancelEcho;
 
         private void OnSamples(float[] source)
         {
@@ -302,7 +350,7 @@ public sealed class WindowsMicrophone : IMicrophone
         private readonly object _lock = new();
         private float _peak;
 
-        public Recording(MMDevice device) => _capture = new Capture(device, OnSamples);
+        public Recording(MMDevice device, VirtualMicrophone processing) => _capture = new Capture(device, OnSamples, processing: processing);
 
         public string DeviceName => _capture.DeviceName;
         public float Peak => _peak;
