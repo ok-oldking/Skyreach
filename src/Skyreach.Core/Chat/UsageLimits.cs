@@ -19,6 +19,19 @@ public sealed record AgentLimits(string App, IReadOnlyList<UsageLimit> Limits, D
 {
     // Keep just one previous sample alongside the reading, even across concurrent cache refreshes.
     internal AgentLimits? Previous { get; init; }
+
+    internal static string? Family(string? model) => model == null ? null :
+        new[] { "Gemini", "Claude", "GPT" }.FirstOrDefault(f => model.Contains(f, StringComparison.OrdinalIgnoreCase));
+
+    // Antigravity reports independent groups. Default and unresolved tiers use Gemini.
+    // Keep an explicit Claude/GPT selection bound to its own quota.
+    internal AgentLimits ForModel(string? model)
+    {
+        if (App != AntigravityStore.App || !Limits.Any(l => Family(l.Group) != null)) return this;
+        var family = Family(model) ?? "Gemini";
+        return this with { Limits = Limits.Where(l => l.Group.Length == 0 ||
+            l.Group.Contains(family, StringComparison.OrdinalIgnoreCase)).ToArray() };
+    }
 }
 
 /// <summary>
