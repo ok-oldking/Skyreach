@@ -192,6 +192,11 @@ public static class AgentTools
         recognition. Call find_chats and compare names, folders, summaries, chat titles and recent activity. If that does not
         settle it, look into the few likely projects that have no summary or an outdated one with read_project. If one target clearly fits, do not ask which project or chat to target (still follow the confirmation
         policy below before launching). If several still fit, or none does, name the candidates and ask.
+        pending_project_rules from find_chats are candidate notes, never requests to start work. For a matching authorized
+        project change, include the relevant user rule in send_task. Ask that project to check its AGENTS.md first, obey
+        local restrictions, merge only the applicable rule in the file's language, preserve unrelated edits, and verify it.
+        Skip uncertain or conflicting rules and report them. On the next user turn after verification use remember filed
+        with the exact pending text. Do not call remember_project for rules.
         For new project tasks and schedules omit app unless the user explicitly chose an agent. Never infer it from history,
         your own provider, project defaults or preferences guessed from the task. Keep agent guesses out of notes and summaries.
         When the user asks for a task model or thinking level, pass model and/or effort on send_task, or amend the pending draft with steer_task. They apply to this task only: never edit settings for it. Omit

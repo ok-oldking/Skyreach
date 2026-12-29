@@ -156,14 +156,18 @@ internal sealed class AppControl : IAppTools
         };
     }
 
-    private IEnumerable<object> Notes() => _host.Guide.Notes.Select(n => new { section = GuideDocument.Id(n.Section), note = n.Text });
+    private IEnumerable<object> Notes() => _host.Guide.Notes.Select(n => new { section = GuideDocument.Id(n.Section), note = n.Text, handwritten = _host.Guide.ByUser(n) });
 
     private ToolResult Remember(JsonElement args)
     {
         var action = args.Str("action");
-        var problem = _host.Guide.FromAgent(action, args.Str("section"), args.Str("text"), args.Str("note"));
+        var guide = _host.Guide;
+        var problem = guide.FromAgent(action, args.Str("section"), args.Str("text"), args.Str("note"), args.Str("scope"),
+            args.Items("merge").Select(t => t.ToString()).ToArray());
+        var queued = action == "add" && args.Str("scope") == "project";
         Log.Info($"The chat changes its notes action={(problem == null ? action : "refused")}");
-        return Answer(new { status = problem == null ? "applied" : "invalid", message = problem, notes = Notes() }, error: problem != null);
+        return Answer(new { status = problem != null ? "invalid" : queued ? "queued" : "applied", message = problem,
+            compact_when_needed = guide.NearLimit, notes = Notes(), pending_project_rules = guide.ProjectRules }, error: problem != null);
     }
 
     private async Task<AgentModels?> ModelsAsync(string app, CancellationToken token)

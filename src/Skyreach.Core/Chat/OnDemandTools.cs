@@ -52,8 +52,8 @@ internal static class OnDemandTools
         "The Mirror酱 CDK is a secret: never ask for it, look for it or repeat it.",
         AppTools.Instructions, Pick(AppTools.All, AppTools.Status, AppTools.List, AppTools.Change, AppTools.Act));
     private static readonly Group Notes = new("notes",
-        "remember: the lasting notes about the user that all agents share. Use it without being asked, as soon as the user's own words show something that still matters in later chats: a wish or correction that will apply again, " +
-        "which agent gets which work, a lasting project, a name, or a word that dictation gets wrong. Most messages need no note. Never note secrets.",
+        "remember: proactively save shared preferences, names, dictation corrections and cross-project workflows. Route single-project rules to that project's AGENTS.md. " +
+        "When substantial work starts, changes or ends, add, update or remove its recent handoff. Never learn agent assignments or secrets.",
         AppTools.NotesInstructions, Pick(AppTools.All, AppTools.Remember));
     private static readonly Group Schedules = new("schedules",
         "list_schedules, save_schedule, delete_schedule, run_schedule: tasks that Skyreach starts by itself, repeatedly or once a day. Never use another app's timer or a note for that. " +

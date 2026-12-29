@@ -735,6 +735,8 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         return new($"App has to be one of: {string.Join(", ", CodexAccounts.All.Select(a => a.App).Concat(_others.Select(o => o.App)))}. Skyreach supports no other agents yet.", true);
     }
 
+    public Func<IReadOnlyList<string>>? PendingProjectRules { get; set; }
+
     private async Task<ToolResult> FindAsync(string app, string project, string search, bool all, CancellationToken token)
     {
         if (WrongApp(app) is { } wrong) return wrong;
@@ -762,7 +764,8 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                     active = Ago(active), inactive = DateTime.UtcNow - active > InactiveAfter ? true : (bool?)null
                 };
             });
-        return Answer(new { projects, latest_chats = threads.Take(shown).Select(c => Row(c, false)), more_chats = threads.Count > shown ? true : (bool?)null });
+        return Answer(new { projects, pending_project_rules = PendingProjectRules?.Invoke() is { Count: > 0 } rules ? rules : null,
+            latest_chats = threads.Take(shown).Select(c => Row(c, false)), more_chats = threads.Count > shown ? true : (bool?)null });
     }
 
     private async Task<(string App, JsonElement Thread)?> ThreadAsync(string id, CancellationToken token)

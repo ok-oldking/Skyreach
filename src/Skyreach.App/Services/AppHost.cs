@@ -34,7 +34,7 @@ public sealed class AppHost : IAsyncDisposable
             else _undelivered = true;
         };
         Localizer.Instance.SetLanguage(Settings.Language);
-        Agents = new AgentTasks();
+        Agents = new AgentTasks { PendingProjectRules = () => Guide.ProjectRules };
         Limits = new UsageLimits((app, token) => Agents.CodexLimitsAsync(app, token));
         Agents.UsageLimits = Limits;
         Chat = CreateChat();

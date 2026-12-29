@@ -370,7 +370,9 @@ public sealed partial class AgentTasksTests : IDisposable
         codex.Projects.Add(new { id = "p3", name = "old-bot", roots = new[] { new { path = old } }, updatedAt = Days(60) });
         codex.Projects.Add(new { id = "p4", name = "gone", roots = new[] { new { path = Path.Combine(_root.FullName, "gone") } }, updatedAt = Days(1) });
         await using var tasks = Tasks(codex);
+        tasks.PendingProjectRules = () => ["Check the test profile in the old bot."];
         var found = JsonSerializer.Deserialize<JsonElement>((await Call(tasks, "find_chats", new { })).Text);
+        Assert.Equal("Check the test profile in the old bot.", found.Items("pending_project_rules").Single().GetString());
         Assert.Equal([ChatId], found.Items("latest_chats").Select(c => c.Str("id")));
         var projects = found.Items("projects").ToList();
         Assert.Equal([_wow, old], projects.Select(p => p.Str("folder")));
