@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg6" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#041024"/>
+      <stop offset="52%" stop-color="#0A274E"/>
+      <stop offset="100%" stop-color="#134E7A"/>
+    </linearGradient>
+    <linearGradient id="ring6" x1="15%" y1="85%" x2="85%" y2="15%">
+      <stop offset="0%" stop-color="#1D6FE8"/>
+      <stop offset="55%" stop-color="#4CC9F0"/>
+      <stop offset="100%" stop-color="#A6F4FF"/>
+    </linearGradient>
+    <linearGradient id="wake6" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#8AEFFF" stop-opacity="0.92"/>
+      <stop offset="100%" stop-color="#4CC9F0" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#bg6)"/>
+  <path d="M 656 751 A 272 272 0 1 1 273 368" fill="none" stroke="url(#ring6)" stroke-width="62" stroke-linecap="round"/>
+  <g transform="translate(628, 396) rotate(45)">
+    <path d="M -28 148 L 0 112 L 28 148 L 10 426 C 6 440, -6 440, -10 426 Z" fill="url(#wake6)"/>
+    <path d="M 0 -272
+C 16 -272, 36 -214, 44 -146
+L 246 88
+C 258 102, 260 117, 252 132
+C 244 146, 229 150, 212 143
+L 54 80
+L 24 144
+C 18 156, 8 160, 0 148
+C -8 160, -18 156, -24 144
+L -54 80
+L -212 143
+C -229 150, -244 146, -252 132
+C -260 117, -258 102, -246 88
+L -44 -146
+C -36 -214, -16 -272, 0 -272
+Z" fill="#FFFFFF"/>
+  </g>
+</svg>

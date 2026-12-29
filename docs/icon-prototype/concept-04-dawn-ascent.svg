@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg4" x1="50%" y1="0%" x2="50%" y2="88%">
+      <stop offset="0%" stop-color="#091332"/>
+      <stop offset="42%" stop-color="#1A357B"/>
+      <stop offset="74%" stop-color="#5356A8"/>
+      <stop offset="92%" stop-color="#E88546"/>
+      <stop offset="100%" stop-color="#FFC66D"/>
+    </linearGradient>
+    <linearGradient id="earth4" x1="50%" y1="0%" x2="50%" y2="100%">
+      <stop offset="0%" stop-color="#0D1D4B"/>
+      <stop offset="100%" stop-color="#050A1C"/>
+    </linearGradient>
+    <linearGradient id="rim4" x1="0%" y1="50%" x2="100%" y2="50%">
+      <stop offset="0%" stop-color="#4CC9F0" stop-opacity="0.4"/>
+      <stop offset="50%" stop-color="#FFF0C2" stop-opacity="0.95"/>
+      <stop offset="100%" stop-color="#4CC9F0" stop-opacity="0.4"/>
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#bg4)"/>
+  <path d="M -40 856 Q 512 722 1064 856 L 1064 1040 L -40 1040 Z" fill="url(#earth4)"/>
+  <path d="M -20 851 Q 512 719 1044 851" fill="none" stroke="url(#rim4)" stroke-width="14"/>
+  <g transform="translate(524, 444) rotate(-26)">
+    <path d="M 366 12
+C 368 -4, 344 -24, 298 -40
+C 262 -52, 224 -58, 178 -58
+L -196 -54
+L -316 -214
+C -326 -227, -340 -233, -358 -231
+L -384 -226
+C -398 -223, -404 -211, -398 -196
+L -334 -34
+C -352 -23, -358 -7, -349 9
+C -336 31, -298 45, -244 47
+L -82 48
+L -196 184
+C -206 197, -201 212, -185 216
+L -158 222
+C -139 226, -122 220, -108 206
+L 54 48
+L 206 49
+C 298 49, 363 31, 366 12
+Z" fill="#FFFFFF"/>
+    <path d="M 74 30
+L -42 30
+L -72 64
+L -48 64
+L -32 46
+L 58 46
+Z" fill="#243B82"/>
+  </g>
+</svg>

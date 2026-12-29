@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg5" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="60%" stop-color="#F1F6FF"/>
+      <stop offset="100%" stop-color="#DCEAFF"/>
+    </linearGradient>
+    <linearGradient id="jetLeft5" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1D5EFF"/>
+      <stop offset="100%" stop-color="#0C297A"/>
+    </linearGradient>
+    <linearGradient id="jetRight5" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#2979FF"/>
+      <stop offset="100%" stop-color="#123BA6"/>
+    </linearGradient>
+    <linearGradient id="jetCyan5" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38D2F6"/>
+      <stop offset="100%" stop-color="#0891B2"/>
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#bg5)"/>
+  <g transform="translate(526, 498) rotate(45)">
+    <path d="M 0 144
+L 138 236
+C 149 244, 152 256, 146 268
+L 140 279
+C 134 289, 122 291, 109 285
+L 0 232
+L -109 285
+C -122 291, -134 289, -140 279
+L -146 268
+C -152 256, -149 244, -138 236
+Z" fill="url(#jetCyan5)"/>
+    <path d="M 0 -316
+C 20 -316, 44 -246, 46 -168
+L 47 -110
+L 298 66
+C 312 76, 316 90, 310 107
+L 304 122
+C 298 135, 284 139, 268 131
+L 44 26
+L 30 132
+L 0 108
+L -30 132
+L -44 26
+L -268 131
+C -284 139, -298 135, -304 122
+L -310 107
+C -316 90, -312 76, -298 66
+L -47 -110
+L -46 -168
+C -44 -246, -20 -316, 0 -316
+Z" fill="url(#jetLeft5)"/>
+    <path d="M 0 -316
+C 20 -316, 44 -246, 46 -168
+L 47 -110
+L 298 66
+C 312 76, 316 90, 310 107
+L 304 122
+C 298 135, 284 139, 268 131
+L 44 26
+L 30 132
+L 0 108
+Z" fill="url(#jetRight5)"/>
+  </g>
+</svg>
