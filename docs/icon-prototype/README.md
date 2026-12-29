@@ -1,20 +1,37 @@
-# Skyreach 图标概念预览方案 (Icon Prototypes)
+# Skyreach 图标方案与全平台正式导出资源 (Icon Assets & Prototypes)
 
-本目录存放 Skyreach（Windows 桌面端及 iOS / Android 移动端）简化风格新图标的多款候选概念稿，仅用于**预览与选型**，尚未替换正式生产图标资源（如 `src/Skyreach.App/Assets/skyreach.ico` 与 `skyreach.png`）。
+**已选定正式图标方案**：**方案 01 — 经典 45° 斜向起飞客机**（`concept-01-diagonal-takeoff.svg` / `concept-01-diagonal-takeoff.png`）。
 
-## 规格说明
+已由 `concept-01-diagonal-takeoff.svg` 直接多倍超采样生成 **Windows、macOS、iOS、Android** 全套多分辨率生产图标，并写入桌面端正式资源目录 `src/Skyreach.App/Assets/` 与跨端导出目录 `docs/icon-prototype/export/`。
 
-- **PNG 预览图**：`1024 × 1024` 全幅无透明通道（Opaque RGB/RGBA alpha=255），可直接满足 Apple App Store / iOS 圆角矩形（Squircle）蒙版规范及 Google Play 图标底板要求。
-- **SVG 矢量源文件**：`1024 × 1024` `viewBox` 独立矢量路径，选定方案后可直接导出 Windows 多尺寸 `.ico`（16 / 24 / 32 / 48 / 64 / 256 px）、Avalonia 窗口图标及 Android Adaptive Icon 前景/背景分层资源。
-- **多尺寸总览对比图**：`comparison-sheet.png` 同时模拟了 iOS 圆角方形大图标（260 px）、桌面启动图标（64 px）以及 Windows 深色/浅色任务栏实寸（32 px 与 16 px）辨识度。
+## 1. 桌面端与跨平台导出目录结构 (`docs/icon-prototype/export/`)
 
-## 候选方案列表
+- **Windows**：
+  - `src/Skyreach.App/Assets/skyreach.ico`（应用/窗口/托盘/安装包正式多帧 `.ico`：含 `16, 20, 24, 32, 40, 48, 64, 128, 256` px 帧）
+  - `src/Skyreach.App/Assets/skyreach.png`（应用内关于页/设置页/引导窗使用的 `512×512` 圆角透明底 PNG）
+  - `docs/icon-prototype/export/windows/skyreach.ico` 与 `app_icon.ico`（供 `skyreach-client` Windows 端直接复用）
+  - `docs/icon-prototype/export/windows/icon-{16,32,48,64,128,256,512,1024}.png`
+- **macOS**：
+  - `src/Skyreach.App/Assets/skyreach.icns` 与 `docs/icon-prototype/export/macos/skyreach.icns`（Apple `.icns` 完整 10 槽位图标包：`icp4, ic11, icp5, ic12, ic07, ic13, ic08, ic14, ic09, ic10`）
+  - `docs/icon-prototype/export/macos/AppIcon.appiconset/`（`16x16` 至 `512x512@2x` 共 10 张圆角投影 PNG + `Contents.json`）
+- **iOS（供 `skyreach-client` 使用）**：
+  - `docs/icon-prototype/export/ios/AppIcon.appiconset/`（覆盖 iPhone、iPad 与 `1024×1024` App Store 营销图标的全部 PNG + `Contents.json`，**全部为 24-bit RGB 无 Alpha 通道不透明 PNG**）
+- **Android（供 `skyreach-client` 使用）**：
+  - `docs/icon-prototype/export/android/res/mipmap-{mdpi,hdpi,xhdpi,xxhdpi,xxxhdpi}/`：`ic_launcher.png` 与 `ic_launcher_round.png`（`48, 72, 96, 144, 192` px）
+  - `docs/icon-prototype/export/android/res/drawable-{mdpi,hdpi,xhdpi,xxhdpi,xxxhdpi}/`：Android 8.0+ 自适应图标 `ic_launcher_foreground.png`（108dp 安全区居中透明前景：`108, 162, 216, 324, 432` px）与 `ic_launcher_background.png`（天际宝蓝渐变与天青光晕背景层）
+  - `docs/icon-prototype/export/android/res/mipmap-anydpi-v26/`：`ic_launcher.xml` 与 `ic_launcher_round.xml`
+  - `docs/icon-prototype/export/android/res/values/ic_launcher_background.xml`
+  - `docs/icon-prototype/export/android/playstore-icon-512.png`（Google Play 商店 `512×512` 全幅无透明底高分辨率图标）
 
-| 编号 | 方案名称 | PNG 预览文件 | SVG 矢量源 | 视角与配色特点 |
+---
+
+## 2. 早期候选概念稿归档
+
+| 编号 | 方案名称 | PNG 预览文件 | SVG 矢量源 | 状态 |
 |---|---|---|---|---|
-| 01 | 经典 45° 斜向起飞客机 | `concept-01-diagonal-takeoff.png` | `concept-01-diagonal-takeoff.svg` | 45° 右上爬升俯视剪影，天际宝蓝渐变底 + 纯白机身与天青双尾迹 |
-| 02 | 垂直冲天超音速三角翼喷气机 | `concept-02-supersonic-delta.png` | `concept-02-supersonic-delta.svg` | 90° 垂直冲天双三角翼喷气机，深空夜幕蓝底 + 传承原版左白右青双色分面与尾焰 |
-| 03 | 破云飞弧陡升公务喷气机 | `concept-03-banking-climb.png` | `concept-03-banking-climb.svg` | 大后掠翼高仰角爬升剪影，亮天青至深海蓝渐变 + 抛物线上升轨迹飞弧 |
-| 04 | 破晓地平线仰角起飞 | `concept-04-dawn-ascent.png` | `concept-04-dawn-ascent.svg` | 26° 侧视仰角离地起飞剪影，晨曦暖金至深空靛蓝天际 + 弧形地平线光带 |
-| 05 | 极简冰白徽章 · 宝蓝天青喷气机 | `concept-05-light-wing-badge.png` | `concept-05-light-wing-badge.svg` | 全幅冰白微渐变底 + 高对比宝蓝双色机身与天青尾翼，深色任务栏辨识度极高 |
-| 06 | 天际圆环突破 · 极简三角飞翼 | `concept-06-sky-portal-jet.png` | `concept-06-sky-portal-jet.svg` | 深海青蓝底 + 宽开口天青光环与无冗余极简三角翼喷气机穿环而出 |
+| **01** | **经典 45° 斜向起飞客机** | `concept-01-diagonal-takeoff.png` | `concept-01-diagonal-takeoff.svg` | **已选为正式图标** |
+| 02 | 垂直冲天超音速三角翼喷气机 | `concept-02-supersonic-delta.png` | `concept-02-supersonic-delta.svg` | 候选归档 |
+| 03 | 破云飞弧陡升公务喷气机 | `concept-03-banking-climb.png` | `concept-03-banking-climb.svg` | 候选归档 |
+| 04 | 破晓地平线仰角起飞 | `concept-04-dawn-ascent.png` | `concept-04-dawn-ascent.svg` | 候选归档 |
+| 05 | 极简冰白徽章 · 宝蓝天青喷气机 | `concept-05-light-wing-badge.png` | `concept-05-light-wing-badge.svg` | 候选归档 |
+| 06 | 天际圆环突破 · 极简三角飞翼 | `concept-06-sky-portal-jet.png` | `concept-06-sky-portal-jet.svg` | 候选归档 |
