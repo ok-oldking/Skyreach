@@ -201,6 +201,36 @@ public partial class CompanionOverlayTests
     }
 
     [Fact]
+    public Task MainQuotaKeepsPendingProjectRulesAndShowsBothNotices()
+    {
+        var first = new LongChat();
+        var second = new LongChat();
+        return Run(async (host, vm, _) =>
+        {
+            host.Limits = Quotas(("codex", 0), ("claude", 50));
+            await host.Limits.ReadAsync("codex");
+            Assert.True(vm.MainQuota.Blocked("", null));
+            vm.MainQuota = new(host) { Providers = [host.Provider, QuotaProvider(second, "claude")] };
+            await Opened(vm, first, Talk);
+            const string earlier = "Garden uses the green profile";
+            await Remember(vm, new { action = "add", scope = "project", section = "projects", text = earlier });
+            Say(vm, "Another project rule");
+            await Until(() => host.Chat == second);
+            second.Show(new("b", "claude"));
+            await Until(() => second.Sent.Count == 1);
+            second.Accept();
+            const string later = "Garden runs tests offline";
+            await Remember(vm, new { action = "add", scope = "project", section = "projects", text = later });
+            Assert.Equal([earlier, later], host.Agents.PendingProjectRules!());
+            Assert.Empty(host.Guide.Notes);
+            Assert.Contains("switched to claude", vm.ChatNotice);
+            Assert.Contains("pending", vm.ChatNotice);
+            second.End();
+            await Until(() => !vm.IsReplyPending);
+        }, provider: Fake(first));
+    }
+
+    [Fact]
     public Task MainQuotaSkipsUnknownCandidatesAndUsesPanelOrder()
     {
         var first = new LongChat();

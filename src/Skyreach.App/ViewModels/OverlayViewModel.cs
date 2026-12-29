@@ -69,6 +69,11 @@ public sealed partial class OverlayViewModel : ObservableObject
     {
         _host = host;
         MainQuota = new(host);
+        host.Guide.Notice += message =>
+        {
+            var notice = T(message);
+            if (!ChatNotice.Contains(notice)) ChatNotice = (ChatNotice + " " + notice).Trim();
+        };
         SendCommand.CanExecuteChanged += (_, _) => OnPropertyChanged(nameof(SendTip));
         MicPanel.View = this;
         MicPanel.RoutingChanged += ShowAudio;

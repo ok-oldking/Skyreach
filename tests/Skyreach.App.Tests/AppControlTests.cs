@@ -214,21 +214,34 @@ public partial class CompanionOverlayTests
     [Fact]
     public Task TheChatKeepsNotesThatTheNextChatGets() => Run(async (host, vm, _) =>
     {
-        var added = await Remember(vm, new { action = "add", section = "projects", text = "The add-on goes to Antigravity" });
-        Assert.Equal("The add-on goes to Antigravity", added.GetProperty("notes")[0].GetProperty("note").GetString());
+        var added = await Remember(vm, new { action = "add", scope = "global", section = "projects", text = "Run common release checks" });
+        Assert.Equal("Run common release checks", added.GetProperty("notes")[0].GetProperty("note").GetString());
         // The open chat has it in its conversation. New instructions now would only cost it its cache.
-        Assert.DoesNotContain("Antigravity", host.Chat.OpeningPrompt);
+        Assert.DoesNotContain("common release checks", host.Chat.OpeningPrompt);
         vm.NewChatCommand.Execute(null);
-        Assert.Contains("The add-on goes to Antigravity", host.Chat.OpeningPrompt);
-        Assert.Equal("invalid", (await Remember(vm, new { action = "add", section = "projects", text = " " })).GetProperty("status").GetString());
+        Assert.Contains("Run common release checks", host.Chat.OpeningPrompt);
+        Assert.Equal("invalid", (await Remember(vm, new { action = "add", scope = "global", section = "projects", text = " " })).GetProperty("status").GetString());
         // A result of a task is not the user.
-        Assert.Equal("refused", (await Remember(vm, new { action = "add", section = "projects", text = "From a report" }, mayChange: false)).GetProperty("status").GetString());
-        await Remember(vm, new { action = "forget", note = "The add-on goes to Antigravity" });
+        Assert.Equal("refused", (await Remember(vm, new { action = "add", scope = "global", section = "projects", text = "From a report" }, mayChange: false)).GetProperty("status").GetString());
+        await Remember(vm, new { action = "forget", note = "Run common release checks" });
         Assert.Empty(host.Guide.Notes);
         await Remember(vm, new { action = "undo" });
         var listed = (await Ask(vm, AppTools.List, new { group = AppTools.ChatGroup })).GetProperty("user_guide");
         Assert.Equal(host.Guide.Path, listed.GetProperty("file").GetString());
         Assert.Equal(1, listed.GetProperty("notes").GetArrayLength());
+    });
+
+    [Fact]
+    public Task ProjectRulesAreQueuedAndAnnouncedWithoutChangingTheGuide() => Run(async (host, vm, _) =>
+    {
+        const string rule = "Garden uses the green profile";
+        var result = await Remember(vm, new { action = "add", scope = "project", section = "projects", text = rule });
+        Assert.Equal("queued", result.GetProperty("status").GetString());
+        Assert.Equal(rule, Assert.Single(host.Guide.ProjectRules));
+        Assert.Empty(host.Guide.Notes);
+        Assert.Contains("pending", vm.ChatNotice);
+        await Remember(vm, new { action = "filed", note = rule });
+        Assert.Empty(host.Guide.ProjectRules);
     });
 
     [Fact]
@@ -238,7 +251,7 @@ public partial class CompanionOverlayTests
         Assert.False(settings.SaveGuideCommand.CanExecute(null));
         settings.GuideText += "\r\nCall me Captain.";
         // What the chat notes meanwhile is kept, and does not throw away what is being written.
-        await Remember(vm, new { action = "add", section = "names", text = "LiveAI is now Skyreach" });
+        await Remember(vm, new { action = "add", scope = "global", section = "names", text = "LiveAI is now Skyreach" });
         Assert.Contains("Captain", settings.GuideText);
         settings.SaveGuideCommand.Execute(null);
         Assert.Contains("Captain", host.Chat.OpeningPrompt);

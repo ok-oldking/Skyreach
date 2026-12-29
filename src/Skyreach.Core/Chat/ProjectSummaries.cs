@@ -64,17 +64,19 @@ internal static class SavedFile
         }
     }
 
-    public static void Write<T>(string path, T value)
+    public static bool Write<T>(string path, T value)
     {
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             File.WriteAllText(path + ".tmp", JsonSerializer.Serialize(value));
             File.Move(path + ".tmp", path, overwrite: true);
+            return true;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
             Log.Warning($"Could not save {Path.GetFileName(path)} ({error.GetType().Name}).");
+            return false;
         }
     }
 }

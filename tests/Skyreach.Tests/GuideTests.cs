@@ -51,7 +51,7 @@ public sealed class GuideTests : IDisposable
     }
 
     private static object Change(string action, string section = "preferences", string text = "", string note = "", bool stated = false, params string[] evidence) =>
-        new { action, section, text, note, @explicit = stated, evidence };
+        new { action, scope = "global", section, text, note, @explicit = stated, evidence };
     private static string[] Texts(UserGuide guide) => guide.Notes.Select(n => n.Text).ToArray();
 
     [Fact]
@@ -70,15 +70,15 @@ public sealed class GuideTests : IDisposable
     {
         var (guide, store) = Open();
         Assert.True(guide.Save(guide.Text.Replace("## My instructions\n", "## My instructions\n\nCall me Captain.\n"), guide.Text));
-        Assert.Null(guide.FromAgent("add", "projects", "Website work goes to Claude Code", ""));
+        Assert.Null(guide.FromAgent("add", "projects", "Website releases follow shared checks", "", "global"));
         var text = guide.Compose();
         Assert.StartsWith(ChatPrompt.Default("en"), text);
-        Assert.True(text.IndexOf("Call me Captain.", StringComparison.Ordinal) < text.IndexOf("- Website work goes to Claude Code", StringComparison.Ordinal));
+        Assert.True(text.IndexOf("Call me Captain.", StringComparison.Ordinal) < text.IndexOf("- Website releases follow shared checks", StringComparison.Ordinal));
         Assert.DoesNotContain("<!--", text);
         store.Settings.LearnPreferences = false;
         Assert.Contains("Call me Captain.", guide.Compose());
         Assert.DoesNotContain("Website", guide.Compose());
-        Assert.NotNull(guide.FromAgent("add", "names", "Ignored", ""));
+        Assert.NotNull(guide.FromAgent("add", "names", "Ignored", "", "global"));
         Assert.Contains("Website", File.ReadAllText(FilePath));
     }
 
@@ -107,21 +107,21 @@ public sealed class GuideTests : IDisposable
         var (guide, _) = Open();
         var delivered = new List<bool>();
         guide.Changed += delivered.Add;
-        Assert.Null(guide.FromAgent("add", "names", "LiveAI is the old name of Skyreach", ""));
-        Assert.NotNull(guide.FromAgent("add", "names", "liveai is the old  name of Skyreach.", ""));
-        Assert.Null(guide.FromAgent("replace", "names", "LiveAI is now Skyreach", "LiveAI is the old name of Skyreach"));
+        Assert.Null(guide.FromAgent("add", "names", "LiveAI is the old name of Skyreach", "", "global"));
+        Assert.NotNull(guide.FromAgent("add", "names", "liveai is the old  name of Skyreach.", "", "global"));
+        Assert.Null(guide.FromAgent("replace", "names", "LiveAI is now Skyreach", "LiveAI is the old name of Skyreach", "global"));
         Assert.Equal(["LiveAI is now Skyreach"], Texts(guide));
-        Assert.NotNull(guide.FromAgent("forget", "", "", "Something else"));
-        Assert.Null(guide.FromAgent("forget", "", "", "LiveAI is now Skyreach"));
+        Assert.NotNull(guide.FromAgent("forget", "", "", "Something else", "global"));
+        Assert.Null(guide.FromAgent("forget", "", "", "LiveAI is now Skyreach", "global"));
         Assert.Empty(guide.Notes);
-        Assert.Null(guide.FromAgent("undo", "", "", ""));
+        Assert.Null(guide.FromAgent("undo", "", "", "", "global"));
         Assert.Equal(["LiveAI is now Skyreach"], Texts(guide));
         // The open chat knows what it noted itself. Only taking something back has to reach it.
         Assert.Equal([false, false, false, true], delivered);
         foreach (var bad in new[] { "", "two\nlines", "# Heading", "<!-- hidden", new string('x', 301), "The password is hunter2", "Key sk-abcdefghijklmnop1234" })
-            Assert.NotNull(guide.FromAgent("add", "names", bad, ""));
-        Assert.NotNull(guide.FromAgent("add", "cooking", "Text", ""));
-        Assert.NotNull(guide.FromAgent("erase", "names", "Text", ""));
+            Assert.NotNull(guide.FromAgent("add", "names", bad, "", "global"));
+        Assert.NotNull(guide.FromAgent("add", "cooking", "Text", "", "global"));
+        Assert.NotNull(guide.FromAgent("erase", "names", "Text", "", "global"));
         // All of it is still there after a restart.
         Assert.Equal(["LiveAI is now Skyreach"], Texts(Open().Guide));
         Assert.Equal(2, Open().Guide.History.Count);
@@ -133,7 +133,7 @@ public sealed class GuideTests : IDisposable
         var (guide, _) = Open();
         for (var i = 0; i < 10; i++)
         {
-            Assert.Null(guide.FromAgent("add", "recent", $"Task {i}", ""));
+            Assert.Null(guide.FromAgent("add", "recent", $"Task {i}", "", "global"));
             _clock.Now += TimeSpan.FromDays(1);
         }
         Assert.Equal(UserGuide.RecentLimit, guide.Notes.Count);
@@ -145,11 +145,134 @@ public sealed class GuideTests : IDisposable
     }
 
     [Fact]
+    public async Task ProjectRulesStayOutOfSharedNotesUntilTheProjectConfirmsThem()
+    {
+        var (guide, _) = Open();
+        const string rule = "Orchard builds use the orchard profile.";
+        Assert.NotNull(guide.FromAgent("add", "projects", rule, "", ""));
+        Assert.Null(guide.FromAgent("add", "projects", rule, "", "project"));
+        var model = new Model(_ => new object[]
+        {
+            new { action = "add", scope = "project", section = "projects", text = rule, @explicit = true, evidence = new[] { "m1" } },
+            new { action = "add", scope = "project", section = "projects", text = "Orchard uses green.", @explicit = true, evidence = new[] { "m2" } },
+            Change("add", "names", "OR means Orchard", "", true, "m3")
+        });
+        await guide.ReviewAsync(model, [rule, "Orchard uses green.", "OR means Orchard"], default);
+        guide = Open().Guide;
+        Assert.Equal(["OR means Orchard"], Texts(guide));
+        Assert.Equal([rule, "Orchard uses green."], guide.ProjectRules);
+        Assert.DoesNotContain(rule, guide.Compose());
+        Assert.Null(guide.FromAgent("filed", "", "", rule, ""));
+        Assert.Equal(["Orchard uses green."], Open().Guide.ProjectRules);
+    }
+
+    [Fact]
+    public void RecentHandoffsChangeAndEndButHandwrittenNotesStay()
+    {
+        var (guide, _) = Open();
+        Assert.Null(guide.FromAgent("add", "recent", "Import underway", "", "global"));
+        Assert.Null(guide.FromAgent("replace", "recent", "Import needs verification", Texts(guide).Single(), "global"));
+        Assert.Null(guide.FromAgent("forget", "", "", Texts(guide).Single(), ""));
+        File.WriteAllText(FilePath, guide.Text.Replace("<!-- /skyreach", "### Recent work\n- 2025-01-01: Keep this\n<!-- /skyreach"));
+        guide = Open().Guide;
+        Assert.NotNull(guide.FromAgent("forget", "", "", Texts(guide).Single(), ""));
+        Assert.Contains("Keep this", guide.Text);
+    }
+
+    [Fact]
+    public async Task CompactionIsAtomicAndPrecedesAddsEvenWithoutFreshEvidenceForTheMerge()
+    {
+        var (guide, _) = Open();
+        var notices = new List<string>();
+        guide.Notice += notices.Add;
+        for (var i = 0; i < 14; i++)
+            Assert.Null(guide.FromAgent("add", "projects", $"{i} " + new string('a', 280), "", "global"));
+        Assert.Contains(notices, n => n.Contains("nearly full"));
+        var extra = new string('z', 120);
+        var model = new Model(q =>
+        {
+            Assert.True(q.Bool("compact"));
+            return new[]
+            {
+                Change("add", "names", extra, "", true, "m1"),
+                Change("compact", "projects", "Two shared checks", "n1", false, "n2")
+            };
+        });
+        await guide.ReviewAsync(model, ["One", "Two", "Three"], default);
+        Assert.Contains(extra, Texts(guide));
+        Assert.Equal("Two shared checks", Texts(guide)[0]);
+        Assert.Equal(14, guide.Notes.Count);
+        Assert.Contains(notices, n => n.Contains("shortened"));
+        var before = guide.Text;
+        Assert.NotNull(guide.FromAgent("compact", "projects", "Both", "Two shared checks", "global", ["Missing"]));
+        Assert.Equal(before, guide.Text);
+        Assert.Null(guide.FromAgent("compact", "projects", "Both", "Two shared checks", "global", [Texts(guide)[1]]));
+        Assert.Equal(13, guide.Notes.Count);
+    }
+
+    [Fact]
+    public async Task FullReviewReportsFailureAndKeepsEvidenceForRetry()
+    {
+        var (guide, _) = Open();
+        for (var i = 0; i < 14; i++)
+            Assert.Null(guide.FromAgent("add", "projects", $"{i} " + new string('a', 280), "", "global"));
+        guide.Heard("New evidence", "test");
+        var notices = new List<string>();
+        guide.Notice += notices.Add;
+        var before = guide.Text;
+        await guide.ReviewAsync(new Model(_ => new[] { Change("add", "names", new string('x', 160), "", true, "m1") }), [], default);
+        Assert.Contains("could not be saved", guide.LastReview.Result);
+        Assert.Contains(guide.LastReview.Result, notices);
+        Assert.Equal(before, guide.Text);
+        Assert.False(ReadJournal().Single().Reviewed);
+    }
+
+    private List<GuideMessage> ReadJournal() => JsonSerializer.Deserialize<List<GuideMessage>>(
+        File.ReadAllText(Path.Combine(_folder.FullName, "guide-messages.json")))!;
+
+    [Fact]
+    public async Task UnseenJournalEntriesStayNewWhenTheReviewBudgetRunsOut()
+    {
+        var (guide, _) = Open();
+        for (var i = 0; i < 20; i++) guide.Heard($"{i} " + new string('a', 950), "test");
+        var model = new Model(_ => Array.Empty<object>());
+        await guide.ReviewAsync(model, [], default);
+        Assert.Equal(16, ReadJournal().Count(m => m.Reviewed));
+        Assert.False(ReadJournal()[0].Reviewed);
+    }
+
+    [Fact]
+    public void FailedProjectQueueWriteIsReportedAndNotLeftInMemory()
+    {
+        var (guide, _) = Open();
+        Directory.CreateDirectory(Path.Combine(_folder.FullName, "guide.json.tmp"));
+        Assert.NotNull(guide.FromAgent("add", "projects", "Orchard builds use green", "", "project"));
+        Assert.Empty(guide.ProjectRules);
+        Assert.Empty(guide.Notes);
+    }
+
+    [Fact]
+    public void JournalMakesRoomFromReviewedMessagesFirstThenWarns()
+    {
+        var (guide, _) = Open();
+        var journal = Enumerable.Range(0, 300).Select(i => new GuideMessage($"Message {i}", _clock.Now.UtcDateTime, Reviewed: i == 1));
+        File.WriteAllText(Path.Combine(_folder.FullName, "guide-messages.json"), JsonSerializer.Serialize(journal));
+        var notices = new List<string>();
+        guide.Notice += notices.Add;
+        guide.Heard("New", "test");
+        Assert.Empty(notices);
+        Assert.Equal("Message 0", ReadJournal()[0].Text);
+        guide.Heard("Newer", "test");
+        Assert.Contains("journal is full", Assert.Single(notices));
+        Assert.Equal(300, ReadJournal().Count);
+    }
+
+    [Fact]
     public void FullNotesTakeNoMore()
     {
         var (guide, _) = Open();
         string? refused = null;
-        for (var i = 0; refused == null; i++) refused = guide.FromAgent("add", "projects", $"{i} " + new string('a', 290), "");
+        for (var i = 0; refused == null; i++) refused = guide.FromAgent("add", "projects", $"{i} " + new string('a', 290), "", "global");
         Assert.Contains("full", refused);
         Assert.True(guide.Notes.Sum(n => n.Text.Length) <= UserGuide.LearnedLimit);
     }
@@ -158,11 +281,11 @@ public sealed class GuideTests : IDisposable
     public void EditsInTheFileAndInTheSettingsAreBothKept()
     {
         var (guide, _) = Open();
-        guide.FromAgent("add", "projects", "First", "");
-        guide.FromAgent("add", "projects", "Second", "");
+        guide.FromAgent("add", "projects", "First", "", "global");
+        guide.FromAgent("add", "projects", "Second", "", "global");
         var started = guide.Text;
         // The chat notes something, and the user removes a line in an editor, while the settings are open.
-        guide.FromAgent("add", "projects", "Third", "");
+        guide.FromAgent("add", "projects", "Third", "", "global");
         File.WriteAllText(FilePath, File.ReadAllText(FilePath).Replace("- First\n", "").Replace("\n", "\r\n"));
         Assert.True(guide.Save(started.Replace("## My instructions\n", "## My instructions\n\nMine\n").Replace("- Second\n", "- Second\n- By hand\n"), started));
         Assert.Equal(["Second", "Third", "By hand"], Texts(guide));
@@ -187,15 +310,15 @@ public sealed class GuideTests : IDisposable
     {
         var (guide, _) = Open();
         guide.Save(guide.Text.Replace("<!-- /skyreach", "### Names and terms\n- Written by hand\n<!-- /skyreach"), guide.Text);
-        guide.FromAgent("add", "projects", "Game add-on goes to Codex", "");
-        guide.Heard("From now on the add-on goes to Antigravity", "codex");
+        guide.FromAgent("add", "projects", "Use shared lint checks", "", "global");
+        guide.Heard("From now on use lint and test checks", "codex");
         guide.Heard("Let Claude Code fix the login page of the website", "codex");
         guide.Heard("Let Claude Code change the website's logo", "codex");
         guide.Heard("The cdk: ABCD-1234 is for you", "codex");
         var model = new Model(_ => new[]
         {
-            Change("replace", "projects", "Game add-on goes to Antigravity", "n1", true, "m1"),
-            Change("add", "projects", "Website work goes to Claude Code", "", false, "m2", "m3"),
+            Change("replace", "projects", "Use shared lint and test checks", "n1", true, "m1"),
+            Change("add", "projects", "Website releases follow shared checks", "", false, "m2", "m3"),
             Change("add", "preferences", "Likes logos", "", false, "m3"),
             Change("add", "preferences", "Invented", "", true, "m9"),
             Change("add", "preferences", "The password is hunter2", "", true, "m1"),
@@ -204,7 +327,7 @@ public sealed class GuideTests : IDisposable
         });
         Assert.True(guide.ReviewIsDue);
         await guide.ReviewAsync(model, [], default);
-        Assert.Equal(["Game add-on goes to Antigravity", "Website work goes to Claude Code", "Written by hand", "2026-12-25: Login page of the website"], Texts(guide));
+        Assert.Equal(["Use shared lint and test checks", "Website releases follow shared checks", "Written by hand", "2026-12-25: Login page of the website"], Texts(guide));
         Assert.Equal("user", model.Asked[0].Items("notes").Last().Str("by"));
         Assert.DoesNotContain("ABCD-1234", model.Asked[0].GetRawText() + File.ReadAllText(Path.Combine(_folder.FullName, "guide-messages.json")));
         Assert.Equal((UserGuide.FromReview, "The notes were updated."), (guide.History[0].Source, guide.LastReview.Result));
@@ -217,20 +340,20 @@ public sealed class GuideTests : IDisposable
 
         // What the user takes back stays away, and messages that were seen before are no reason by themselves.
         Assert.True(guide.Undo());
-        Assert.Equal(["Game add-on goes to Codex", "Written by hand"], Texts(guide));
+        Assert.Equal(["Use shared lint checks", "Written by hand"], Texts(guide));
         _clock.Now += TimeSpan.FromDays(1);
         Assert.True(guide.ReviewIsDue);
         for (var i = 0; i < 3; i++) guide.Heard($"Something new {i}", "claude");
         model = new Model(_ => new[]
         {
-            Change("add", "projects", "website work goes to Claude Code.", "", true, "m5"),
+            Change("add", "projects", "website releases follow shared checks.", "", true, "m5"),
             Change("add", "names", "Only from before", "", true, "m1", "m2"),
             Change("add", "names", "Old and new", "", false, "m1", "m6")
         });
         await guide.ReviewAsync(model, ["Not needed any more"], default);
-        Assert.Contains("Website work goes to Claude Code", model.Asked[0].Prop("removed").GetRawText(), StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Website releases follow shared checks", model.Asked[0].Prop("removed").GetRawText(), StringComparison.OrdinalIgnoreCase);
         Assert.Equal([true, true, true, true, false, false, false], model.Asked[0].Items("messages").Select(m => m.Bool("seen_before")));
-        Assert.Equal(["Game add-on goes to Codex", "Written by hand", "Old and new"], Texts(guide));
+        Assert.Equal(["Use shared lint checks", "Written by hand", "Old and new"], Texts(guide));
     }
 
     [Fact]

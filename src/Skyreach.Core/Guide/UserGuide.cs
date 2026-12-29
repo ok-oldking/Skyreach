@@ -21,6 +21,7 @@ public sealed class UserGuide
     public const string FileName = "AGENTS.md";
     public const string FromUser = "you", FromChat = "chat", FromReview = "review", FromUpgrade = "upgrade", FromExpiry = "expiry";
     internal const int LearnedLimit = 4_000, RecentLimit = 8, HistoryLimit = 30, FewestMessages = 3;
+    internal const int CompactAt = LearnedLimit * 4 / 5;
     private const int JournalLimit = 300, MessageLimit = 1_000, DroppedLimit = 40;
     private static readonly TimeSpan JournalFor = TimeSpan.FromDays(7), RecentFor = TimeSpan.FromDays(14);
 
@@ -36,6 +37,7 @@ public sealed class UserGuide
         public List<string> ByUser { get; set; } = [];
         /// <summary>What the user took out. It must not come back by itself.</summary>
         public List<string> Dropped { get; set; } = [];
+        public List<string> ProjectRules { get; set; } = [];
         /// <summary>Newest first. Each one has the text from before it.</summary>
         public List<Entry> History { get; set; } = [];
     }
@@ -58,6 +60,16 @@ public sealed class UserGuide
     public bool Failed { get; private set; }
     /// <summary>The text or the state of the review changed. True when the open chat should get it with the next message.</summary>
     public event Action<bool>? Changed;
+    public event Action<string>? Notice;
+    public bool NearLimit => Notes.Sum(n => n.Text.Length) >= CompactAt;
+    public IReadOnlyList<string> ProjectRules => S.LearnPreferences ? _state.ProjectRules : [];
+    public bool ByUser(GuideNote note) => _state.ByUser.Contains(GuideNote.Key(note.Text));
+
+    private const string Full = "Learned notes are nearly full. Merge or shorten related notes.";
+    private const string Compacted = "Skyreach merged or shortened learned notes. See the changes in Settings.";
+    private const string Skipped = "Some notes could not be saved. Check the notes in Settings.";
+    private const string Duplicate = "This is already saved.";
+    private const string Pending = "Project rules are pending for the next matching task. They are separate from shared notes.";
 
     public UserGuide(SettingsStore store, TimeProvider? clock = null)
     {
@@ -116,7 +128,7 @@ public sealed class UserGuide
         Text = _state.Known = text;
     }
 
-    private void SaveState() => SavedFile.Write(StateFile, _state);
+    private bool SaveState() => SavedFile.Write(StateFile, _state);
 
     private void Remember(string source, string before)
     {
@@ -195,7 +207,7 @@ public sealed class UserGuide
         if (Failed) return;
         var document = Document;
         var oldest = Today.AddDays(-(int)RecentFor.TotalDays);
-        var kept = document.Notes.Where(n => n.Section != GuideSection.Recent || Day(n.Text) is not { } day || day >= oldest).ToList();
+        var kept = document.Notes.Where(n => ByUser(n) || n.Section != GuideSection.Recent || Day(n.Text) is not { } day || day >= oldest).ToList();
         if (kept.Count < document.Notes.Count) Apply(document.With(kept), FromExpiry, deliver: true);
     }
 
@@ -239,47 +251,108 @@ public sealed class UserGuide
     private GuideNote Dated(GuideNote note) => note.Section == GuideSection.Recent && Day(note.Text) == null ? note with { Text = $"{Today:yyyy-MM-dd}: {note.Text}" } : note;
 
     /// <summary>Add a note, or say why not. The oldest line about recent work makes room for a new one.</summary>
-    private static string? Add(List<GuideNote> notes, GuideNote note, int at = -1)
+    private string? Add(List<GuideNote> notes, GuideNote note, int at = -1)
     {
-        if (notes.Any(n => GuideNote.Key(n.Text) == GuideNote.Key(note.Text))) return "This is already saved.";
-        if (notes.Sum(n => n.Text.Length) + note.Text.Length > LearnedLimit) return "The notes are full. Replace or forget one that matters less.";
+        if (notes.Any(n => GuideNote.Key(n.Text) == GuideNote.Key(note.Text))) return Duplicate;
+        GuideNote? oldest = null;
+        if (note.Section == GuideSection.Recent && notes.Count(n => n.Section == GuideSection.Recent) >= RecentLimit)
+        {
+            oldest = notes.Where(n => n.Section == GuideSection.Recent && !ByUser(n)).MinBy(n => Day(n.Text) ?? DateOnly.MaxValue);
+            if (oldest == null || Day(oldest.Text) > Day(note.Text)) return "No older automatic recent note can make room.";
+        }
+        if (notes.Sum(n => n.Text.Length) + note.Text.Length - (oldest?.Text.Length ?? 0) > LearnedLimit)
+            return "The notes are full. Compact related notes and retry. Tell the user if the note still cannot be saved.";
         if (at >= 0) notes.Insert(at, note);
         else notes.Add(note);
-        if (notes.Where(n => n.Section == GuideSection.Recent).ToList() is { Count: > RecentLimit } recent) notes.Remove(recent.MinBy(n => Day(n.Text) ?? DateOnly.MaxValue)!);
+        if (oldest != null) notes.Remove(oldest);
         return null;
+    }
+
+    // Validate the entire merge before removing any source, including after an edit during the review.
+    private string? Compact(List<GuideNote> notes, GuideNote[] sources, GuideNote replacement)
+    {
+        if (sources.Distinct().Count() != sources.Length || sources.Any(n => !notes.Contains(n) || ByUser(n) || n.Section != replacement.Section)
+            || replacement.Section == GuideSection.Recent || replacement.Text.Length >= sources.Sum(n => n.Text.Length))
+            return "Shorten related automatic notes from one lasting section only.";
+        if (notes.Except(sources).Any(n => GuideNote.Key(n.Text) == GuideNote.Key(replacement.Text))) return Duplicate;
+        var first = notes.FindIndex(sources.Contains);
+        notes.RemoveAll(sources.Contains);
+        notes.Insert(first, replacement);
+        return null;
+    }
+
+    private string? QueueProject(string text)
+    {
+        if (ProjectRules.Any(n => GuideNote.Key(n) == GuideNote.Key(text))) return null;
+        if (ProjectRules.Count >= GuideReview.MostChanges) return "Pending project rules are full. Check them with find_chats.";
+        return SaveProjectRules([.. ProjectRules, text]);
+    }
+
+    private string? SaveProjectRules(List<string> rules)
+    {
+        var before = _state.ProjectRules;
+        _state.ProjectRules = rules;
+        if (SaveState()) return null;
+        _state.ProjectRules = before;
+        return "Could not save pending project rules.";
     }
 
     /// <summary>A change that the chat makes because of something the user said.</summary>
     /// <param name="note">The note to replace or forget, as it is saved.</param>
     /// <returns>Null when it was saved, or the reason why not.</returns>
-    public string? FromAgent(string action, string section, string text, string note)
+    public string? FromAgent(string action, string section, string text, string note, string scope, string[]? merge = null)
     {
         if (!S.LearnPreferences) return "The user turned learning off (learn_preferences). Turn it on first, if they want that.";
         Reload();
         if (Failed) return $"{FileName} cannot be read or written now.";
         if (action == "undo") return Undo() ? null : "There is nothing to undo.";
+        if (action == "filed")
+        {
+            if (!ProjectRules.Contains(note)) return "No such pending project rule.";
+            return SaveProjectRules(ProjectRules.Where(t => t != note).ToList());
+        }
         var document = Document;
         var notes = document.Notes.ToList();
         var at = -1;
-        if (action is "replace" or "forget")
+        if (action is "replace" or "forget" or "compact")
         {
             at = notes.FindIndex(n => GuideNote.Key(n.Text) == GuideNote.Key(note));
             if (at < 0) return "There is no such note. Give it exactly as the list has it.";
             var old = notes[at];
-            notes.RemoveAt(at);
+            if (ByUser(old)) return "Only the user can edit a handwritten note.";
+            if (action != "compact") notes.RemoveAt(at);
             if (action == "forget")
             {
                 Drop(old);
                 return Apply(document.With(notes), FromChat, deliver: false) ? null : $"{FileName} cannot be written now.";
             }
         }
-        else if (action != "add") return "The actions are add, replace, forget and undo.";
+        else if (action != "add") return "Unknown note action.";
         text = text.Trim();
         if (GuideDocument.Section(section) is not { } kind) return $"The sections are {string.Join(", ", GuideDocument.SectionIds)}.";
         if (Problem(text) is { } problem) return problem;
-        if (Add(notes, Dated(new(kind, text)), at) is { } refused) return refused;
-        _state.Dropped.Remove(GuideNote.Key(text));
-        return Apply(document.With(notes), FromChat, deliver: false) ? null : $"{FileName} cannot be written now.";
+        if (_state.Dropped.Contains(GuideNote.Key(text))) return "This note was removed. Do not restore it automatically.";
+        if (scope == "project")
+        {
+            if (action != "add" || kind != GuideSection.Projects) return "Queue a project rule with add and projects. Keep any original until verified.";
+            if (QueueProject(text) is { } error) return error;
+            Notice?.Invoke(Pending);
+            return null;
+        }
+        if (scope != "global") return "Choose global for shared notes or project for a single project's AGENTS.md.";
+        string? refused;
+        if (action == "compact")
+            refused = Compact(notes, [notes[at], .. (merge ?? []).Select(t => new GuideNote(kind, t))], new(kind, text));
+        else refused = Add(notes, Dated(new(kind, text)), at);
+        if (refused != null)
+        {
+            if (refused != Duplicate) Notice?.Invoke(Skipped);
+            return refused;
+        }
+        if (!Apply(document.With(notes), FromChat, deliver: false)) return $"{FileName} cannot be written now.";
+        if (action == "compact") Notice?.Invoke(Compacted);
+        else if (NearLimit) Notice?.Invoke(Full);
+        return null;
     }
 
     /// <summary>Save what the user wrote in the settings. What changed in the file meanwhile stays.</summary>
@@ -373,6 +446,12 @@ public sealed class UserGuide
         text = GuideReview.Secret().Replace(text, "…");
         var journal = Journal();
         journal.Add(new(text, Now, agent));
+        if (journal.Count > JournalLimit && !journal[0].Reviewed)
+        {
+            var reviewed = journal.FindIndex(m => m.Reviewed);
+            if (reviewed >= 0) journal.RemoveAt(reviewed);
+            else Notice?.Invoke("The message journal is full. The oldest message has not been reviewed.");
+        }
         SavedFile.Write(JournalFile, journal.TakeLast(JournalLimit).ToList());
     }
 
@@ -381,6 +460,8 @@ public sealed class UserGuide
     /// <summary>Learning was turned off, so nothing stays behind for it.</summary>
     public void ForgetMessages()
     {
+        _state.ProjectRules = [];
+        SaveState();
         try { File.Delete(JournalFile); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { Log.Warning($"Could not delete the messages kept for the review ({error.GetType().Name})."); }
     }
@@ -402,50 +483,78 @@ public sealed class UserGuide
             all.InsertRange(0, chat.Select(t => t.Trim()).Where(t => t.Length > 0)
                 .Select(t => GuideReview.Secret().Replace(t.Length > MessageLimit ? t[..MessageLimit] : t, "…")).Where(t => !known.Contains(t)).Select(t => new GuideMessage(t)));
         }
-        if (all.Count(m => !m.Reviewed) < FewestMessages)
+        if (all.Count(m => !m.Reviewed) < FewestMessages && !NearLimit)
         {
             // They wait for the next day, together with what comes until then.
             Finish(_state.Reviewed == null ? null : Today, "Too little was new.");
             return;
         }
         var messages = GuideReview.Select(all);
-        var notes = Document.Notes.Select(n => (Note: n, ByUser: _state.ByUser.Contains(GuideNote.Key(n.Text)))).ToList();
+        var notes = Document.Notes.Select(n => (Note: n, ByUser: ByUser(n))).ToList();
         Log.Info($"Review of the notes started messages={messages.Count(m => !m.Reviewed)} notes={notes.Count}");
         List<GuideReview.Change> changes;
         try
         {
-            var answer = await model.AskAsync(GuideReview.Question(_clock.GetLocalNow().DateTime, Document.Own, notes, _state.Dropped, messages), token);
+            var answer = await model.AskAsync(GuideReview.Question(_clock.GetLocalNow().DateTime, Document.Own, notes, _state.Dropped, messages, ProjectRules), token);
             changes = GuideReview.Read(answer, notes, messages, _state.Dropped);
         }
         catch (Exception error) when (!token.IsCancellationRequested)
         {
             Log.Warning($"The review of the notes failed ({error.GetType().Name}).");
             Finish(null, UserErrors.IsLimit(error.Message) ? error.Message : "The review did not work. Skyreach tries again at the next start.");
+            Notice?.Invoke(_state.Result);
             return;
         }
         // The user may have edited the file or turned learning off while the model worked.
         if (!S.LearnPreferences) return;
         Reload();
+        if (Failed) return;
         var document = Document;
         var now = document.Notes.ToList();
-        foreach (var change in changes.OrderBy(c => c.New != null))
+        var skipped = 0;
+        var compacted = false;
+        var pending = ProjectRules.Count;
+        // Free space before additions, even when the model listed the additions first.
+        foreach (var change in changes.OrderBy(c => c.New == null || c.Merge != null ? 0 : c.New.Text.Length - (c.Old?.Text.Length ?? 0)))
         {
             var at = change.Old == null ? -1 : now.IndexOf(change.Old);
-            if (change.Old != null && at < 0) continue;
+            if (change.Old != null && (at < 0 || ByUser(change.Old))) { skipped++; continue; }
+            if (change.Action == "project")
+            {
+                if (QueueProject(change.New!.Text) != null) skipped++;
+                continue;
+            }
+            if (change.Merge != null)
+            {
+                if (Compact(now, [change.Old!, .. change.Merge], change.New!) == null) compacted = true;
+                else skipped++;
+                continue;
+            }
             if (at >= 0) now.RemoveAt(at);
-            if (change.New != null && Add(now, Dated(change.New), at) != null && at >= 0) now.Insert(at, change.Old!);
+            if (change.New != null && Add(now, Dated(change.New), at) is { } problem)
+            {
+                if (at >= 0) now.Insert(at, change.Old!);
+                if (at >= 0 || problem != Duplicate) skipped++;
+            }
         }
         var before = document.Notes;
-        if (Failed || !Apply(document.With(now), FromReview, deliver: true))
+        if (!Apply(document.With(now), FromReview, deliver: true))
         {
             Finish(null, "The review did not work. Skyreach tries again at the next start.");
+            Notice?.Invoke(_state.Result);
             return;
         }
-        Log.Info($"Review of the notes completed proposed={changes.Count} added={now.Except(before).Count()} removed={before.Except(now).Count()}");
-        // What was said meanwhile stays new.
-        var seen = journal.ToHashSet();
-        SavedFile.Write(JournalFile, Journal().Select(m => seen.Contains(m) ? m with { Reviewed = true } : m).ToList());
-        Finish(Today, now.SequenceEqual(before) ? "Nothing needed to change." : "The notes were updated.");
+        Log.Info($"Review of the notes completed proposed={changes.Count} added={now.Except(before).Count()} removed={before.Except(now).Count()} skipped={skipped}");
+        // Keep unseen messages and retry after a failed save. A busy day can exceed the model's character budget.
+        var seen = messages.ToHashSet();
+        if (skipped == 0) SavedFile.Write(JournalFile, Journal().Select(m => seen.Contains(m) ? m with { Reviewed = true } : m).ToList());
+        var notices = new List<string>();
+        if (skipped > 0) notices.Add(Skipped);
+        if (compacted) notices.Add(Compacted);
+        else if (NearLimit) notices.Add(Full);
+        if (pending < ProjectRules.Count) notices.Add(Pending);
+        Finish(Today, notices.FirstOrDefault() ?? (now.SequenceEqual(before) ? "Nothing needed to change." : "The notes were updated."));
+        foreach (var notice in notices) Notice?.Invoke(notice);
     }
 
     private void Finish(DateOnly? completed, string result)
