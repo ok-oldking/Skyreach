@@ -21,7 +21,40 @@ public sealed class PhonePlaybackFeedbackTests(ITestOutputHelper log)
         }
     }
 
+    [Fact]
+    public void LateLoopbackWaitIsBoundedAndDrainsEveryPhoneSample()
+    {
+        const long start = 10_000_000;
+        var speaker = new WindowsAudioOutput { SelectedDevice = "pc" };
+        var stream = new WindowsAudioOutput.Pauser(new Source([0.1f]), speaker, "pc", () => start);
+        stream.Read(new float[9600], 0, 9600);
+        using var output = new PhoneAudioOutput { Local = speaker };
+        var heard = new List<float>();
+        bool caughtUp = false;
+        using var phone = new PhoneVoice(output, heard.AddRange, timeline =>
+        {
+            if (caughtUp) timeline.Add(start, new float[9600]);
+            return true;
+        });
+        void Send(int n) => phone.Add(new(7, (uint)n * 960, start + (n + 1) * 200_000L, new float[320]));
+        Send(0);
+        Send(1);
+        Assert.Empty(heard);
+        Send(2);
+        Send(3);
+        Assert.Equal(320, heard.Count); // A stalled loopback cannot hold more than 60 ms.
+        caughtUp = true;
+        Send(4);
+        Assert.Equal(4 * 320, heard.Count);
+        phone.Finish();
+        Assert.Equal(5 * 320, heard.Count);
+    }
+
     [SkippableTheory]
+    // A 60 ms loopback burst can arrive after both the normal capture buffer
+    // and the 20 ms lookback. The queued signal leads actual playout by 30 ms.
+    [InlineData(0, 15, 6, false)]
+    [InlineData(0, 15, 6, true)]
     [InlineData(0, 6, 3, false)]
     [InlineData(0, 15, 3, false)]
     [InlineData(6, 15, 0, false)]

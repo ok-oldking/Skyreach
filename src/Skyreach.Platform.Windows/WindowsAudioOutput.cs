@@ -64,6 +64,11 @@ public sealed class WindowsAudioOutput : IAudioOutput
         }
     }
 
+    internal bool HasRender(string? endpoint, long time)
+    {
+        lock (_renderGate) return _renderEndpoint == endpoint && _render?.LatestEnd >= time;
+    }
+
     internal bool ReadRender(string? endpoint, long time, Span<float> samples)
     {
         lock (_renderGate)

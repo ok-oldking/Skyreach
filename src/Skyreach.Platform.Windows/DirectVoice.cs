@@ -67,7 +67,23 @@ internal sealed class DirectVoice : IDisposable
         samples.CopyTo(_pending, _count);
         _count += samples.Length;
         var available = Reference(end);
-        Emit(_count / _frame - (available ? 2 : 0), available);
+        int complete = _count / _frame;
+        int frames = complete - (available ? 2 : 0);
+        if (_hybrid && available && frames > 0 && _processor != null && _playback != null)
+        {
+            // While PC playback is queued, let a late loopback burst catch up before
+            // mixing samples from two different clocks. Keep capture bounded if it stalls.
+            const int maxPendingFrames = 6; // 60 ms total, including the normal 20 ms
+            const long ticksPerFrame = 10 * TimeSpan.TicksPerMillisecond;
+            long last = _processor.Speakers.LatestEnd;
+            long endTime = _time + frames * ticksPerFrame;
+            if (last < endTime && _playback.HasRender(_endpoint ?? _selection, endTime))
+            {
+                int covered = (int)(Math.Max(0, last - _time) / ticksPerFrame);
+                frames = Math.Max(covered, complete - maxPendingFrames);
+            }
+        }
+        Emit(frames, available);
     }
 
     public void Finish(bool drainReference = true)
