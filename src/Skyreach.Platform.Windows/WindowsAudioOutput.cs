@@ -44,6 +44,36 @@ public sealed class WindowsAudioOutput : IAudioOutput
     private volatile bool _paused;
     public bool Paused { get => _paused; set => _paused = value; }
 
+    // WASAPI can start returning loopback packets after capture already needed
+    // them. Retain the last half second submitted to this endpoint, after pause
+    // and gain, so the first render frame is available before the device plays it.
+    private readonly Lock _renderGate = new();
+    private SpeakerTimeline? _render;
+    private string? _renderEndpoint;
+
+    private void Render(string endpoint, long time, ReadOnlySpan<float> samples, int rate)
+    {
+        lock (_renderGate)
+        {
+            if (_render == null || _renderEndpoint != endpoint)
+            {
+                _renderEndpoint = endpoint;
+                _render = new SpeakerTimeline();
+            }
+            _render.Add(time, samples, rate);
+        }
+    }
+
+    internal bool ReadRender(string? endpoint, long time, Span<float> samples)
+    {
+        lock (_renderGate)
+        {
+            if (_render == null || _renderEndpoint != endpoint) return false;
+            _render.Read(time, samples);
+            return true;
+        }
+    }
+
     public IDisposable? Monitor(Action<float[]> played) => new SpeakerMonitor(this, played);
 
     /// <summary>Follows the selected output. It opens again when that changes or stops.</summary>
@@ -109,13 +139,27 @@ public sealed class WindowsAudioOutput : IAudioOutput
     }
 
     /// <summary>Plays silence while <see cref="Paused"/>, and leaves the source where it is. Short ramps avoid clicks.</summary>
-    internal sealed class Pauser(ISampleProvider source, IAudioOutput output) : ISampleProvider
+    internal sealed class Pauser(ISampleProvider source, WindowsAudioOutput output, string endpoint,
+        Func<long> clock) : ISampleProvider
     {
         private float _volume = 1;
         private float _last;
+        private long _next;
         public WaveFormat WaveFormat => source.WaveFormat;
 
         public int Read(float[] buffer, int offset, int count)
+        {
+            var now = clock();
+            var read = Fill(buffer, offset, count);
+            // Timestamp contiguous device reads in sample time. A callback can
+            // pull multiple blocks at once. Re-anchor after an underrun.
+            if (_next == 0 || Math.Abs(now - _next) > 40 * TimeSpan.TicksPerMillisecond) _next = now;
+            output.Render(endpoint, _next, buffer.AsSpan(offset, read), WaveFormat.SampleRate);
+            _next += read * TimeSpan.TicksPerSecond / WaveFormat.SampleRate;
+            return read;
+        }
+
+        private int Fill(float[] buffer, int offset, int count)
         {
             if (output.Paused)
             {
@@ -179,7 +223,7 @@ public sealed class WindowsAudioOutput : IAudioOutput
             };
             _endpoint = owner.Resolve();
             _output = new WasapiOut(_endpoint, AudioClientShareMode.Shared, useEventSync: true, latency: 30);
-            _source = new Pauser(_buffer.ToSampleProvider(), owner);
+            _source = new Pauser(_buffer.ToSampleProvider(), owner, _endpoint.ID, () => PhoneMicBuffer.Now);
             _output.Init(this);
             _output.Play();
         }

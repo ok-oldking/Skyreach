@@ -94,7 +94,7 @@ internal sealed class DirectVoice : IDisposable
                         input.CopyTo(padded);
                         input = padded;
                     }
-                    _processor.Process(_time, input)[..size].CopyTo(target);
+                    _processor.Process(_time, input, _playback, _endpoint ?? _selection)[..size].CopyTo(target);
                     _aligned = available && _processor.HasReference;
                     if (_aligned && !_reported)
                     {

@@ -114,6 +114,7 @@ public sealed class VirtualMicrophone : IVirtualMicrophone
         using var processor = new LocalVoiceProcessor(echo: true, noise: true);
         var writer = new Writer(sink);
         var reference = new Reader(loopback, loopback.MixFormat.Channels);
+        var speakerId = speakers.ID;
         var monitor = new Reader(check, 1);
         long written = 0;
         Comparison? comparison = null;
@@ -127,7 +128,7 @@ public sealed class VirtualMicrophone : IVirtualMicrophone
 
         void OnFrame(long time, ReadOnlySpan<float> samples)
         {
-            writer.Write(processor.Process(time, samples));
+            writer.Write(processor.Process(time, samples, Playback, speakerId));
             _echo = processor.HasReference;
             written++;
             lastMic = Stopwatch.GetTimestamp();
@@ -141,7 +142,6 @@ public sealed class VirtualMicrophone : IVirtualMicrophone
         loopback.Start();
         phone.Open();
         var outputId = output.ID;
-        var speakerId = speakers.ID;
         while (!token.IsCancellationRequested)
         {
             reference.Drain(onSpeakers);

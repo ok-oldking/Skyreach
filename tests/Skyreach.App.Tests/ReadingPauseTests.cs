@@ -344,7 +344,7 @@ public partial class CompanionOverlayTests
     {
         var output = new WindowsAudioOutput();
         var source = new Counter();
-        var pauser = new WindowsAudioOutput.Pauser(source, output);
+        var pauser = new WindowsAudioOutput.Pauser(source, output, "test", () => PhoneMicBuffer.Now);
         var buffer = new float[100];
         Assert.Equal(100, pauser.Read(buffer, 0, 100));
         Assert.Equal(100, buffer[99]);
