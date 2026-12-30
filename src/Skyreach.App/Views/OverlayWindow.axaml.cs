@@ -1068,10 +1068,9 @@ public partial class OverlayWindow : Window
         _modelItems.Add(new Separator());
         _modelItems.Add(new MenuItem { Header = T("Model"), IsEnabled = false });
         var state = _vm.ModelState;
-        if (state.Models.Count == 0)
+        if (state.Models.Count == 0 || _vm.ModelLoadError.Length > 0)
         {
             _modelItems.Add(new MenuItem { Header = T(_vm.ModelLoadError.Length > 0 ? _vm.ModelLoadError : "Loading models…"), IsEnabled = false });
-            return;
         }
         foreach (var model in state.Models)
         {

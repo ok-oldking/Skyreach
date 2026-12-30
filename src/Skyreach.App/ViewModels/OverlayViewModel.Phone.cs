@@ -352,7 +352,11 @@ public sealed partial class OverlayViewModel
             using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(40));
             try { _models[app] = await Task.Run(() => _host.Agents.ModelsAsync(app, false, limit.Token), limit.Token); }
             // An agent that is not installed has none.
-            catch (Exception error) { Log.Debug($"The models of {app} could not be read for a phone ({error.GetType().Name})"); }
+            catch (Exception error)
+            {
+                if (app == ChatProviders.DeepSeekHarness.App) _models.Remove(app);
+                Log.Debug($"The models of {app} could not be read for a phone ({error.GetType().Name})");
+            }
         }
 
         // ---- Messages
@@ -508,14 +512,15 @@ public sealed partial class OverlayViewModel
                 {
                     if (models.All(m => (string?)m!["id"] != id)) models.Add(new JsonObject { ["id"] = id, ["name"] = name, ["efforts"] = new JsonArray(efforts.Select(e => (JsonNode)JsonValue.Create(e)).ToArray()) });
                 }
-                Add("", T("Default"), list?.AnyEfforts ?? []);
+                var dsh = provider == ChatProviders.DeepSeekHarness;
+                if (!dsh || list?.DefaultAvailable == true) Add("", T("Default"), list?.AnyEfforts ?? []);
                 if (list != null)
                 {
                     foreach (var tier in AgentModels.TierNames)
                         if (list.Tiers.TryGetValue(tier, out var model)) Add(AgentModels.OfTier(tier), AgentModelPicker.Title(new ModelOption(AgentModels.OfTier(tier), model.Name)), model.Efforts);
                     foreach (var model in list.Models) Add(model.Id, model.Name, model.Efforts);
                 }
-                if (choice.Model.Length > 0) Add(choice.Model, AgentModels.Tier(choice.Model) is { } chosenTier ? AgentModelPicker.TierName(chosenTier) : choice.Model, choice.Effort.Length > 0 ? [choice.Effort] : []);
+                if (!dsh && choice.Model.Length > 0) Add(choice.Model, AgentModels.Tier(choice.Model) is { } chosenTier ? AgentModelPicker.TierName(chosenTier) : choice.Model, choice.Effort.Length > 0 ? [choice.Effort] : []);
                 var now = DateTime.UtcNow;
                 var limits = (_vm.UsageOf(provider.App)?.Limits?.Limits ?? []).Where(l => l.Resets == null || l.Resets > now).Select(l =>
                 {

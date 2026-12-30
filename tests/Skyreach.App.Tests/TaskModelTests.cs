@@ -18,6 +18,48 @@ public partial class CompanionOverlayTests
     }
 
     [Fact]
+    public Task DshSettingsAndDraftRefreshOnlyAuthorizedModelsWithoutChangingASavedChoice() => Run(async (host, _, _) =>
+    {
+        var root = Skyreach.Core.AppPaths.ConfigDirectory;
+        var dsh = new UiFakeOther(root, "dsh");
+        var models = new AgentModels([Model_("a", "Alpha", "low", "max"), Model_("b", "Beta")],
+            new Dictionary<string, AgentModel>(), []) { DefaultAvailable = false };
+        dsh.Catalog = models;
+        await host.Agents.DisposeAsync();
+        host.Agents = new AgentTasks(_ => throw new CodexAppServerException("No Codex"), root, dsh);
+        var settings = new SettingsViewModel(host);
+        try
+        {
+            host.ChooseModel(ChatProviders.DeepSeekHarness, new("a", "max"));
+            var card = settings.Agents.Single(a => a.Provider == ChatProviders.DeepSeekHarness);
+            var draft = new AgentModelPicker("dsh", dsh.Name, host.Agents, () => host.Agents.Choice("dsh"),
+                _ => throw new InvalidOperationException("Refresh changed a draft"), draft: true);
+            foreach (var picker in new[] { card.Picker, card.SideModel, draft })
+            {
+                dsh.Catalog = models;
+                await picker.RefreshAsync();
+                Assert.Equal(["Alpha", "Beta"], picker.Models.Select(m => m.Label));
+                Assert.Equal(["", "low", "max"], picker.Efforts.Select(m => m.Value));
+                dsh.Catalog = models with { Models = [models.Models[1]] };
+                await picker.RefreshAsync();
+                Assert.True(picker.Failed);
+                Assert.Null(picker.Model);
+                Assert.Equal("Beta", Assert.Single(picker.Models).Label);
+                dsh.Catalog = null;
+                await picker.RefreshAsync();
+                Assert.Empty(picker.Models);
+                Assert.Contains("Sign in", picker.Status);
+                dsh.Catalog = models;
+                await picker.RefreshAsync();
+                Assert.Equal(("a", "max"), (picker.Model!.Value, picker.Effort!.Value));
+                Assert.False(picker.Failed);
+            }
+            Assert.Equal(("a", "max"), (host.Settings.DshModel, host.Settings.DshEffort));
+        }
+        finally { settings.Detach(); }
+    });
+
+    [Fact]
     public Task AnAgentHasOneModelForTheMenuTheSettingsAndItsTasks() => Run(async (host, vm, _) =>
     {
         Assert.Null(host.Settings.CodexModel);

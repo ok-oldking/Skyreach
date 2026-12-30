@@ -490,6 +490,8 @@ public static class ChineseCatalog
         ["DeepSeek Harness could not authenticate. Sign in to DeepSeek Harness and choose an authorized model in Skyreach, or configure the official DSH CLI for its API key route."] = "DeepSeek Harness 认证失败。请登录 DeepSeek Harness，并在 Skyreach 中选择已授权的模型，或为官方 DSH 命令行配置 API 密钥。",
         ["This DeepSeek Harness connection does not accept images. Select a model with image support or remove the images."] = "当前 DeepSeek Harness 连接不接受图片。请选择支持图片的模型，或移除图片。",
         ["DeepSeek Harness requested permission. Skyreach declined the action."] = "DeepSeek Harness 请求额外权限，Skyreach 已拒绝这次操作。",
+        ["DeepSeek Harness could not confirm this model or thinking level. Refresh the list and choose an available model."] = "DeepSeek Harness 无法确认该模型或思考等级。请刷新列表，选择可用的模型。",
+        ["No authorized DeepSeek Harness models. Sign in or configure a provider in DeepSeek Harness, then refresh the model list."] = "没有已授权的 DeepSeek Harness 模型。请在 DeepSeek Harness 中登录或配置模型服务，再刷新模型列表。",
         ["Default leaves the choice to the agent’s own settings. Flagship, Balanced and Economy follow new versions, and a model you pick yourself stays. A chat that is open in another app keeps what is set there. When a choice does not work, Skyreach tells you."] = "“默认”由智能体自己的设置决定。“旗舰”“均衡”“经济”会自动跟随新版本，手动选择的具体型号保持不变。在其他应用中打开的对话沿用那里的设置。如果所选内容无法生效，Skyreach 会告诉你。",
         ["Side chats use the requesting chat’s agent and account. Each account starts with Economy and Medium thinking when available."] = "旁路对话沿用发起对话的服务和账号。每个账号默认使用经济档，支持时采用中等推理强度。",
         ["Work in your other chats"] = "在其他对话中工作",

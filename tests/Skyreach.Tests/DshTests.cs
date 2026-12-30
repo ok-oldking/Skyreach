@@ -23,6 +23,7 @@ public sealed class DshTests : IDisposable
         public bool Closed, Killed, Disposed;
         public string Id = Guid.NewGuid().ToString();
         public string Model = "m1", Effort = "high";
+        public Func<Server, JsonElement>? Catalog;
         public string Reason = "end_turn";
         public JsonElement Open, Prompt;
         public readonly List<string> Calls = [];
@@ -43,7 +44,7 @@ public sealed class DshTests : IDisposable
             return Task.CompletedTask;
         }
 
-        private JsonElement Options() => Json(new
+        private JsonElement Options() => Catalog?.Invoke(this) ?? Json(new
         {
             sessionId = Id,
             configOptions = new object[]
@@ -90,6 +91,108 @@ public sealed class DshTests : IDisposable
     }
 
     [Fact]
+    public async Task DiscoveryConfirmsTheCatalogAndEachModelsOwnLevelsWithoutInference()
+    {
+        var flash = JsonSerializer.Serialize(new[] { "deepseek-official", "flash" });
+        var account = JsonSerializer.Serialize(new[] { "deepseek-account", "account" });
+        var relay = JsonSerializer.Serialize(new[] { "openai", "relay" });
+        bool signedIn = false, configured = true;
+        var probes = new List<Server>();
+        Task<IAcp> Connect(string folder, bool read, bool task, CancellationToken token)
+        {
+            var probe = new Server { Model = flash, Catalog = s =>
+            {
+                var options = new List<object>();
+                // The selected route appears even without credentials.
+                if (s.Model == flash || signedIn) options.Add(new { value = flash, name = "flash" });
+                if (signedIn) options.Add(new { value = account, name = "Account model" });
+                if (configured) options.Add(new { value = relay, name = "Relay model" });
+                var levels = s.Model == relay ? new[] { "low", "max" } : s.Model == flash ? ["high"] : [];
+                return Json(new
+                {
+                    sessionId = s.Id,
+                    configOptions = new object[]
+                    {
+                        new { id = "model", currentValue = s.Model, options = new[] { new { name = "Test", options } } },
+                        new { id = "reasoning_effort", options = levels.Select(value => new { value }) }
+                    }
+                });
+            }};
+            probes.Add(probe);
+            return probe.Connect(folder, read, task, token);
+        }
+        var list = await DshCli.ModelsAsync(Connect, Folder, default);
+        Assert.False(list.DefaultAvailable);
+        Assert.Equal(relay, Assert.Single(list.Models).Id);
+        Assert.Equal("Test · Relay model", list.Find(relay)!.Name);
+        Assert.Equal(["low", "max"], list.Efforts(relay));
+        Assert.Empty(list.AnyEfforts);
+        Assert.Throws<AgentError>(() => list.Resolve(new(account), "dsh"));
+
+        configured = false;
+        var none = await Assert.ThrowsAsync<AgentError>(() => DshCli.ModelsAsync(Connect, Folder, default));
+        Assert.Equal(DshCli.NoModels, none.Message);
+        signedIn = true;
+        var refreshed = await DshCli.ModelsAsync(Connect, Folder, default);
+        Assert.True(refreshed.DefaultAvailable);
+        Assert.Equal(["high"], refreshed.Efforts(flash));
+        Assert.Empty(refreshed.Efforts(account)!);
+        Assert.Null(refreshed.Find(relay));
+        var turn = new DshTurn(Connect);
+        var error = await Assert.ThrowsAsync<AgentError>(() => turn.RunAsync(Folder, null, true, true, new("", "test", []),
+            new(relay), null, null, default));
+        Assert.Equal(DshCli.Model, error.Message);
+        Assert.All(probes, p =>
+        {
+            Assert.DoesNotContain("session/prompt", p.Calls);
+            Assert.True(p.Closed && p.Disposed);
+        });
+    }
+
+    [Fact]
+    public async Task MenuRefreshDropsStaleRoutesKeepsTheChoiceAndRecovers()
+    {
+        var online = true;
+        Task<IAcp> Connect(string folder, bool read, bool task, CancellationToken token)
+        {
+            var server = new Server();
+            if (!online) server.Catalog = s => Json(new { sessionId = s.Id, configOptions = Array.Empty<object>() });
+            return server.Connect(folder, read, task, token);
+        }
+        await using var main = new DshBackend(Store, Folder, Connect, () => "dsh");
+        var ready = new TaskCompletionSource<ChatSession>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var states = System.Threading.Channels.Channel.CreateUnbounded<ModelPickerState>();
+        main.Choose(new("m2", "low"));
+        main.SessionChanged += chat => { if (chat != null) ready.TrySetResult(chat); };
+        main.ModelStateChanged += (_, state) =>
+        {
+            if (state.Models.Count > 0 || state.LoadError.Length > 0) states.Writer.TryWrite(state);
+        };
+        main.Start();
+        using var limit = new CancellationTokenSource(Limit);
+        var session = await ready.Task.WaitAsync(limit.Token);
+        foreach (var available in new[] { true, false, true })
+        {
+            online = available;
+            main.RequestModelOptions(session.Id);
+            var menu = await states.Reader.ReadAsync(limit.Token);
+            Assert.Equal(("m2", "low"), (menu.SelectedModelId, menu.SelectedThinkingId));
+            if (available)
+            {
+                Assert.Equal(["", "m1", "m2"], menu.Models.Select(m => m.Id));
+                Assert.Equal("Account · Pro", menu.Selected!.Label);
+                Assert.Equal(["", "high", "low"], menu.Selected.Levels.Select(e => e.Id));
+                Assert.Empty(menu.LoadError);
+            }
+            else
+            {
+                Assert.Empty(menu.Models);
+                Assert.Equal(DshCli.NoModels, menu.LoadError);
+            }
+        }
+    }
+
+    [Fact]
     public void SettingsRoundTripAndCliDiscoveryAreIndependent()
     {
         var settings = new AppSettings { DefaultProvider = "dsh", CodexChat = "old", ClaudeChat = "other", AntigravityChat = "third" };
@@ -109,7 +212,14 @@ public sealed class DshTests : IDisposable
         var path = Path.Combine(Folder, name);
         File.WriteAllText(path, "");
         Assert.Equal(path, DshCli.Find(Folder, _root.FullName));
-        var info = DshCli.Command(path, Folder, true, true);
+        var info = DshCli.Command(path, Folder, true, true, home: _root.FullName);
+        Assert.DoesNotContain("--patch", info.ArgumentList);
+        var profile = _root.CreateSubdirectory("profiles/desktop");
+        File.WriteAllText(Path.Combine(profile.FullName, "cordis.patch.yml"), "[]");
+        var overlay = DshCli.Command(path, Folder, true, true, home: _root.FullName);
+        Assert.Contains("--patch", overlay.ArgumentList);
+        Assert.DoesNotContain(profile.FullName, string.Join(" ", overlay.ArgumentList));
+        Assert.Equal("read-only", overlay.Environment["DSH_PERMISSION_MODE"]);
         Assert.Equal("read-only", info.Environment["DSH_PERMISSION_MODE"]);
         Assert.Equal("1", info.Environment[CliProcess.TaskVariable]);
         Assert.Equal("workspace-write", DshCli.Command(path, Folder, false, true).Environment["DSH_PERMISSION_MODE"]);
@@ -311,7 +421,7 @@ public sealed class DshTests : IDisposable
             $init = Read-Frame
             Send-Frame @{jsonrpc='2.0';id=$init.id;result=@{protocolVersion=1;agentCapabilities=@{sessionCapabilities=@{resume=@{}}}}}
             $open = Read-Frame
-            Send-Frame @{jsonrpc='2.0';id=$open.id;result=@{sessionId='abc'}}
+            Send-Frame @{jsonrpc='2.0';id=$open.id;result=@{sessionId='abc';configOptions=@(@{id='model';currentValue='m';options=@(@{name='Test';value='m'})})}}
             $prompt = Read-Frame
             Send-Frame @{jsonrpc='2.0';method='session/update';params=@{sessionId='other';update=@{sessionUpdate='agent_message_chunk';content=@{type='text';text='wrong chat'}}}}
             Send-Frame @{jsonrpc='2.0';method='session/request_permission';id='ask';params=@{sessionId='abc';options=@(@{kind='allow_once';optionId='yes'},@{kind='reject_once';optionId='no'})}}

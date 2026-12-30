@@ -1857,6 +1857,12 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             relays = _tasks.Where(t => t.Ended == null).Select(t => t.Relay).OfType<IAgentRelay>().ToList();
         }
         _shutdown.Cancel();
+        // A catalog probe owns an ACP process in the managed project until it has closed its temporary session.
+        if (_models.TryGetValue(Dsh.DshBackend.Id, out var dsh))
+        {
+            await dsh.Reading.WaitAsync();
+            dsh.Reading.Release();
+        }
         await _cleanup;
         await StopMergesAsync();
         await Task.WhenAll(relays.Select(r => r.DisposeAsync().AsTask()));

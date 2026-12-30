@@ -83,7 +83,8 @@ public sealed class AppSettings
     public bool AllowSideChats { get => _allowSideChats ?? true; set => _allowSideChats = value; }
     /// <summary>Execution preferences keyed by the full agent ID, including the account.</summary>
     public Dictionary<string, Chat.ModelChoice> SideChatModels { get; set; } = new();
-    public Chat.ModelChoice SideChatChoice(string app) => SideChatModels.GetValueOrDefault(app) ?? Chat.AgentTasks.DefaultSideModel;
+    public Chat.ModelChoice SideChatChoice(string app) => SideChatModels.GetValueOrDefault(app) ??
+        (app == Chat.Dsh.DshBackend.Id ? new(DshModel ?? "", DshEffort) : Chat.AgentTasks.DefaultSideModel);
 
     /// <summary>The prompt and preferences of an older version, until <see cref="Guide.UserGuide"/> has them in AGENTS.md.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -325,7 +326,8 @@ public sealed class AppSettings
         if (legacy.Length > 0 || level.Length > 0)
             SideChatModels.TryAdd("codex", new(legacy is "" or "gpt-6.2-astra" ? Chat.AgentTasks.DefaultSideModel.Model : legacy, level));
         foreach (var (app, choice) in SideChatModels.ToArray())
-            SideChatModels[app] = new(string.IsNullOrWhiteSpace(choice?.Model) ? Chat.AgentTasks.DefaultSideModel.Model : choice.Model.Trim(),
+            SideChatModels[app] = app == Chat.Dsh.DshBackend.Id ? new(choice?.Model?.Trim() ?? "", choice?.Effort?.Trim() ?? "") :
+                new(string.IsNullOrWhiteSpace(choice?.Model) ? Chat.AgentTasks.DefaultSideModel.Model : choice.Model.Trim(),
                 string.IsNullOrWhiteSpace(choice?.Effort) ? "medium" : choice.Effort.Trim());
         if (WindowGeometry.Count is not (0 or 4)) WindowGeometry = new();
         // From here on both are set, and changing one never moves the other.

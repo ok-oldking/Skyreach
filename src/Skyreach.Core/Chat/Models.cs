@@ -19,6 +19,7 @@ public sealed record ModelPickerState(
     string Current = "")
 {
     public static ModelPickerState Empty { get; } = new([]);
+    public string LoadError { get; init; } = "";
     public ModelOption? Selected => Models.FirstOrDefault(m => m.Id == SelectedModelId);
 }
 

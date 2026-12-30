@@ -311,13 +311,16 @@ public partial class CompanionOverlayTests
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
-    private sealed class UiFakeOther(string project) : IOtherAgent
+    private sealed class UiFakeOther(string project, string app = "claude") : IOtherAgent
     {
-        public string App => "claude";
-        public string Name => "Claude Code";
+        public string App => app;
+        public string Name => app == "dsh" ? "DeepSeek Harness" : "Claude Code";
+        public AgentModels? Catalog;
+        public Task<AgentModels> ModelsAsync(CancellationToken token) =>
+            Task.FromResult(Catalog ?? throw new AgentError(Skyreach.Core.Chat.Dsh.DshCli.NoModels));
         public int Starts;
         public string Project => project;
-        public Task<List<OtherChat>> ChatsAsync(CancellationToken token) => Task.FromResult<List<OtherChat>>([new("claude", "c1", "Chat", project, DateTime.UtcNow)]);
+        public Task<List<OtherChat>> ChatsAsync(CancellationToken token) => Task.FromResult<List<OtherChat>>([new(App, "c1", "Chat", project, DateTime.UtcNow)]);
         public Task<IReadOnlyList<ChatMessage>> HistoryAsync(OtherChat chat, CancellationToken token) => Task.FromResult<IReadOnlyList<ChatMessage>>([]);
         public Task<ChatRest?> RestAsync(OtherChat chat, CancellationToken token) => Task.FromResult<ChatRest?>(null);
         public Task<ChatTurn?> LatestAsync(OtherChat chat, CancellationToken token) => Task.FromResult<ChatTurn?>(null);

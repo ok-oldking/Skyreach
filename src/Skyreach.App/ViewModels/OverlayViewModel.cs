@@ -731,11 +731,11 @@ public sealed partial class OverlayViewModel : ObservableObject
     private void OnModelStateChanged(string tabId, ModelPickerState state)
     {
         if (Session is not { } session || tabId != session.Id) return;
-        ModelLoadError = "";
+        ModelLoadError = state.LoadError;
         ModelState = state;
         var selected = state.Selected;
         // The name of the model only comes with the list of them.
-        if (state.Models.Count > 0 || _quietModels) _quietModels = false;
+        if (state.Models.Count > 0 || _quietModels || state.LoadError.Length > 0) _quietModels = false;
         else LoadModelsQuietly();
         if (state.Current.Length > 0 || selected is { Label.Length: 0 } or { Available: false })
         {

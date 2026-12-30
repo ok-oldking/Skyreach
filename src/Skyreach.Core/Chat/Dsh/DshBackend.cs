@@ -23,6 +23,7 @@ internal sealed class DshBackend(DshStore store, string folder, DshCli.Connect c
     private string? _session, _chat;
     private volatile ModelChoice? _choice;
     private AgentModels? _models;
+    private string _modelError = "";
     private string _current = "";
 
     public string ProviderId => Id;
@@ -93,6 +94,8 @@ internal sealed class DshBackend(DshStore store, string folder, DshCli.Connect c
         try
         {
             var target = _session == null ? RestoreChat : _chat;
+            _models = null;
+            _modelError = "";
             ConnectionChanged?.Invoke(false);
             if (find() == null) throw new AgentError(DshCli.Missing);
             Directory.CreateDirectory(folder);
@@ -143,7 +146,7 @@ internal sealed class DshBackend(DshStore store, string folder, DshCli.Connect c
     public void Choose(ModelChoice? choice)
     {
         _choice = choice;
-        Enqueue(() => { ShowModel(); return Task.CompletedTask; });
+        Enqueue(() => { _current = ""; ShowModel(); return Task.CompletedTask; });
     }
 
     public void RequestSelectModel(string sessionId, string modelId, string thinkingId)
@@ -156,14 +159,31 @@ internal sealed class DshBackend(DshStore store, string folder, DshCli.Connect c
     public void RequestModelOptions(string sessionId) => Enqueue(async () =>
     {
         if (_session != sessionId) return;
-        try { _models = await DshCli.ModelsAsync(connect, folder, _shutdown.Token); ShowModel(); }
-        catch (Exception error) { ModelSelected?.Invoke(false, DshCli.Error(error)); }
+        try
+        {
+            _models = Agents is AgentTasks tasks
+                ? await tasks.ModelsAsync(Id, true, _shutdown.Token)
+                : await DshCli.ModelsAsync(connect, folder, _shutdown.Token);
+            _modelError = "";
+        }
+        catch (Exception error)
+        {
+            _models = null;
+            _modelError = DshCli.Error(error);
+        }
+        ShowModel();
     });
 
     private void ShowModel()
     {
         var choice = _choice ?? new();
-        if (_session != null) ModelStateChanged?.Invoke(_session, new(_models?.Options(choice) ?? [], choice.Model, choice.Effort, Current: _current));
+        if (_session == null) return;
+        var options = _models?.Options(choice) ?? [];
+        options.RemoveAll(o => !o.Available || o.Id.Length == 0 && _models?.DefaultAvailable == false);
+        var unavailable = _models != null && (options.All(o => o.Id != choice.Model)
+            || choice.Effort.Length > 0 && _models.Efforts(choice.Model)?.Contains(choice.Effort) != true);
+        ModelStateChanged?.Invoke(_session, new(options, choice.Model, choice.Effort, Current: unavailable ? "" : _current)
+            { LoadError = unavailable ? DshCli.Model : _modelError });
     }
 
     public void RequestSend(ChatRequest request)

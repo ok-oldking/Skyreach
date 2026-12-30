@@ -333,9 +333,10 @@ internal sealed class AppSettingsCatalog
     private static IEnumerable<AppSetting> SideModel(ChatProvider provider, Action apply)
     {
         ModelChoice Saved(AppSettings s) => s.SideChatChoice(provider.App);
-        yield return SideSetting(SideModelKey(provider), $"Side chats run by {provider.Name}. A model ID or tier, initially tier:economy.",
-            s => Saved(s).Model, (s, v) => s.SideChatModels[provider.App] = Saved(s) with { Model = v.Length == 0 ? AgentTasks.DefaultSideModel.Model : v }, apply);
-        yield return SideSetting(SideEffortKey(provider), $"Thinking level for {provider.Name} side chats only. Defaults to medium when supported.",
+        var dsh = provider == ChatProviders.DeepSeekHarness;
+        yield return SideSetting(SideModelKey(provider), dsh ? "DeepSeek Harness side chats initially follow its main model." : $"Side chats run by {provider.Name}. A model ID or tier, initially tier:economy.",
+            s => Saved(s).Model, (s, v) => s.SideChatModels[provider.App] = Saved(s) with { Model = v.Length == 0 && !dsh ? AgentTasks.DefaultSideModel.Model : v }, apply);
+        yield return SideSetting(SideEffortKey(provider), dsh ? "DeepSeek Harness side chats initially follow its main thinking level." : $"Thinking level for {provider.Name} side chats only. Defaults to medium when supported.",
             s => Saved(s).Effort, (s, v) => s.SideChatModels[provider.App] = Saved(s) with { Effort = v }, apply);
     }
 

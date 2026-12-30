@@ -21,7 +21,7 @@ public sealed class DshCheck(ITestOutputHelper log)
             var token = timeout.Token;
             Task<IAcp> Connect(string cwd, bool read, bool task, CancellationToken stop)
             {
-                var command = DshCli.Command(exe, cwd, read, task);
+                var command = DshCli.Command(exe, cwd, read, task, home: Path.Combine(home, ".dsh"));
                 var env = command.Environment;
                 foreach (var key in env.Keys.ToList())
                     if (key.StartsWith("DSH_", StringComparison.OrdinalIgnoreCase) && key != "DSH_PERMISSION_MODE"
@@ -42,12 +42,18 @@ public sealed class DshCheck(ITestOutputHelper log)
             var turn = new DshTurn(Connect) { Opened = value => id = value };
             var error = await Assert.ThrowsAnyAsync<Exception>(() => turn.RunAsync(folder, null, true, true,
                 new("", "合成测试。不要使用工具，只回答明白。", []), null, tools, null, token));
-            Assert.True(turn.Submitted, $"{DshCli.Error(error)} ({error.GetType().Name})");
+            Assert.False(turn.Submitted);
             Assert.False(turn.Confirmed);
-            Assert.Equal(DshCli.Auth, DshCli.Error(error));
-            Assert.NotNull(id);
+            Assert.Equal(DshCli.NoModels, DshCli.Error(error));
+            Assert.Null(id);
             Assert.True(tools.Listed.Task.IsCompletedSuccessfully);
-            log.WriteLine("Official ACP initialized, MCP listed, synthetic prompt rejected for missing credentials.");
+            log.WriteLine("Official ACP initialized, MCP listed, no authorized model. No prompt submitted.");
+            await using (var first = await Connect(folder, true, true, token))
+            {
+                var session = await first.CallAsync("session/new", new { cwd = folder, mcpServers = Array.Empty<object>() }, token);
+                id = session.Str("sessionId");
+                await first.CallAsync("session/close", new { sessionId = id }, token);
+            }
 
             await using var next = await Connect(folder, true, true, token);
             Assert.False(next.TakesAudio);

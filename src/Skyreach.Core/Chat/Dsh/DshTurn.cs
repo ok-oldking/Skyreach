@@ -105,6 +105,7 @@ internal sealed class DshTurn(DshCli.Connect connect)
         {
             acp.ListenTo(id);
             var options = opened;
+            if (DshCli.Models(opened).Models.Count == 0) throw new AgentError(DshCli.NoModels);
             string Current(string field) => DshCli.Option(options, field).Str("currentValue");
             async Task Select(string field, string value)
             {
@@ -118,10 +119,17 @@ internal sealed class DshTurn(DshCli.Connect connect)
             {
                 await Select("model", choice.Model);
                 await Select("reasoning_effort", choice.Effort);
+                if (choice.Model.Length > 0 && choice.Model != Current("model")) throw new AgentError(DshCli.Model);
             }
+            // Resume can retain a now unauthorized selection. Check it without changing
+            // this conversation or sending anything to a different provider.
+            if (Current("model") == DshCli.Option(opened, "model").Str("currentValue") && DshCli.MayBePlaceholder(opened)
+                && (await DshCli.ModelsAsync(connect, folder, start.Token)).Find(Current("model")) == null)
+                throw new AgentError(DshCli.Model);
             var prompt = Input(request, host?.Instructions(instructions, DshCli.Name) ?? instructions ?? "", acp.TakesImages);
             var model = Current("model");
-            Used?.Invoke(new(DshCli.Models(options).Find(model)?.Name ?? model, Current("reasoning_effort")));
+            var selected = DshCli.Models(options).Find(model) ?? throw new AgentError(DshCli.Model);
+            Used?.Invoke(new(task ? model : selected.Name, Current("reasoning_effort")));
             token.ThrowIfCancellationRequested();
             Opened?.Invoke(id);
             acp.Updated += Update;
