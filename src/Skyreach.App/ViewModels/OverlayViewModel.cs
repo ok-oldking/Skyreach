@@ -117,6 +117,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         };
         _isLocked = host.Settings.WindowLocked;
         _autoHide = host.Settings.AutoHide;
+        _keepExpanded = host.Settings.KeepExpanded;
         ConversationTitle = T("New conversation");
         ModelLabel = T("Model");
         WireChat(host.Chat);
@@ -158,6 +159,7 @@ public sealed partial class OverlayViewModel : ObservableObject
             ShowReadAloud();
             if (IsLocked != Settings.WindowLocked) IsLocked = Settings.WindowLocked;
             if (AutoHide != Settings.AutoHide) AutoHide = Settings.AutoHide;
+            if (KeepExpanded != Settings.KeepExpanded) KeepExpanded = Settings.KeepExpanded;
         });
     }
 
@@ -1581,6 +1583,7 @@ public sealed partial class OverlayViewModel : ObservableObject
 
     partial void OnIsLockedChanged(bool value) => _host.Store.Update(s => s.WindowLocked = value);
     partial void OnAutoHideChanged(bool value) => _host.Store.Update(s => s.AutoHide = value);
+    partial void OnKeepExpandedChanged(bool value) => _host.Store.Update(s => s.KeepExpanded = value);
 
     [RelayCommand] private void OpenSettings() => SettingsRequested?.Invoke();
     [RelayCommand] private void Close() => CloseRequested?.Invoke();

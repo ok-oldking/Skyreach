@@ -87,7 +87,7 @@ public partial class App : Application
             }
             else
             {
-                if (!minimized || !store.Settings.AutoHide) _overlay.Show();
+                _overlay.ShowOnStartup(minimized);
                 if (demo) _overlayViewModel.LoadDemo();
                 else
                 {

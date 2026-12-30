@@ -114,6 +114,7 @@ public sealed class AppSettings
 
     public List<int> WindowGeometry { get; set; } = new();
     public bool WindowLocked { get; set; }
+    public bool KeepExpanded { get; set; }
     /// <summary>What the overlay's close button does: "ask", "hide" (to the tray) or "quit".</summary>
     public string CloseAction { get; set; } = "ask";
     /// <summary>Quit without a warning that scheduled tasks do not run then.</summary>

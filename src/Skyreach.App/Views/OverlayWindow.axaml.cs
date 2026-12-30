@@ -284,6 +284,11 @@ public partial class OverlayWindow : Window
         return handles;
     }
 
+    internal void ShowOnStartup(bool minimized)
+    {
+        if (!minimized || !_vm.AutoHide || _vm.KeepExpanded) Show();
+    }
+
     protected override void OnOpened(EventArgs e)
     {
         base.OnOpened(e);
@@ -297,9 +302,8 @@ public partial class OverlayWindow : Window
         }
         Dispatcher.UIThread.Post(() => Infrastructure.AccessibleNames.FromToolTips(this), DispatcherPriority.Background);
         _focusTimer.Start();
-        // Snapshots show the full view; the live overlay follows the mouse.
-        if (KeepPosition) SetView(expanded: true, content: true);
-        else _viewTimer.Start();
+        if (KeepPosition || _vm.KeepExpanded) SetView(expanded: true, content: true);
+        if (!KeepPosition) _viewTimer.Start();
     }
 
     protected override void OnClosing(WindowClosingEventArgs e)

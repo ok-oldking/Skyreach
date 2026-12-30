@@ -6,9 +6,12 @@ using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using Skyreach.App.Services;
+using Skyreach.App.ViewModels;
 using Skyreach.App.Views;
 using Skyreach.Core.Configuration;
 using Skyreach.Core;
+using Skyreach.Platform.Windows;
 
 namespace Skyreach.App.Tests;
 
@@ -353,6 +356,66 @@ public partial class CompanionOverlayTests
             window.Close();
         }
     });
+
+    [Fact]
+    public Task HeaderTogglesSurviveClosingAndStartingSkyreach() => desktop.Session.Dispatch(async () =>
+    {
+        var previous = AppPaths.ConfigDirectory;
+        var folder = Directory.CreateTempSubdirectory("skyreach-header-");
+        AppPaths.ConfigDirectory = folder.FullName;
+        try
+        {
+            File.WriteAllText(AppPaths.ConfigFile, """
+                { "auto_hide": true, "window_locked": false, "check_updates": false, "free_mic": false, "playing_backend": "none" }
+                """);
+            // Start with an older config, then close the window and dispose the host between starts.
+            await Start(false, true, false, change: (true, false, true));
+            await Start(true, false, true, change: (true, true, true));
+            await Start(true, true, true, minimized: true);
+            await Start(true, true, true, change: (false, false, false));
+            await Start(false, false, false);
+            return true;
+        }
+        finally
+        {
+            AppPaths.ConfigDirectory = previous;
+            folder.Delete(true);
+        }
+
+        async Task Start(bool pinned, bool autoHide, bool locked, (bool Pin, bool Idle, bool Lock)? change = null, bool minimized = false)
+        {
+            var store = new SettingsStore(AppPaths.ConfigFile);
+            var services = WindowsDesktop.CreateServices() with
+            {
+                Hotkeys = new Hotkeys(), Microphone = new SyntheticMicrophone(), Capture = new Synthetic(), CodexReader = null
+            };
+            await using var host = new AppHost(services, store, Fake(new PlainChat()));
+            var vm = new OverlayViewModel(host);
+            var window = new OverlayWindow(host, vm) { CursorSource = () => null, ForegroundSource = () => 0 };
+            try
+            {
+                window.ShowOnStartup(minimized);
+                vm.Start();
+                await Drawn();
+                window.UpdateView();
+                Assert.True(window.IsVisible);
+                Assert.Equal(pinned, vm.IsExpanded);
+                var pin = window.FindControl<ToggleButton>("PinButton")!;
+                var idle = window.FindControl<ToggleButton>("AutoHideButton")!;
+                var position = window.FindControl<ToggleButton>("LockButton")!;
+                Assert.Equal(pinned, pin.IsChecked);
+                Assert.Equal(autoHide, idle.IsChecked);
+                Assert.Equal(locked, position.IsChecked);
+                if (change is not { } next) return;
+                window.ShowFull();
+                pin.IsChecked = next.Pin;
+                idle.IsChecked = next.Idle;
+                position.IsChecked = next.Lock;
+                await Drawn();
+            }
+            finally { window.Close(); }
+        }
+    }, CancellationToken.None);
 
     [Fact]
     public Task PinButtonKeepsOverlayExpandedUntilUnpinnedOrHidden() => Run(async (host, vm, _) =>
