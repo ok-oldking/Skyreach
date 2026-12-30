@@ -65,6 +65,9 @@ Keep MirrorChyan and GitHub release checks and downloads disabled during routine
 
 ## Phone pairing and audio
 
+- Ordinary phone input for Skyreach needs no virtual audio driver. Offer the bundled VB-CABLE installer only on explicit request to share the phone microphone with other Windows apps. Never download a fallback or install automatically.
+- Pause TTS during recording, including Free Mic speech that starts mid-playback. Default to echo cancellation and noise suppression for all inputs, including PC and iPhone. Do not prompt users to enable Windows AEC.
+
 - Discover the desktop automatically on the same Wi-Fi and pair by scanning its QR code. Text and audio travel directly between peers with end-to-end encryption. The server handles only the handshake and Apple subscription verification before server-assisted pairing. Local direct pairing requires no payment check.
 - Default to phone audio on connection when there is no saved choice. Full phone audio uses the phone microphone and streams desktop TTS to the phone, with local PC capture and playback disabled. Either device can switch the input and output together. Show the active choice clearly on both devices. Selecting the iPhone as a microphone alone leaves playback independent.
 - Keep Free Mic working while the iPhone app is in the background, including in virtual microphone mode. Remember the last manual choices for Free Mic, virtual microphone and related audio settings. Preserve them through disconnections and temporary unavailability and restore them when available. Never resume after a manual stop. When saved choices conflict, prefer the phone's.

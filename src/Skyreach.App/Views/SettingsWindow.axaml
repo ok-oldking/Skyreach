@@ -299,18 +299,19 @@
                 <StackPanel Spacing="6" IsVisible="{Binding HasVirtualMic}">
                   <Separator />
                   <TextBlock Classes="cardTitle" Text="{l:Tr 'iPhone virtual microphone'}" />
-                  <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Skyreach uses CABLE Output while running. Select it in other apps too. Keep PC speakers as output and microphone monitoring off.'}" />
+                  <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Only other apps such as Discord need VB-CABLE. For Skyreach alone, use phone input without a driver. After setup, select the iPhone virtual microphone here and CABLE Output in the other app. Keep microphone monitoring off.'}" />
                   <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Runs until stopped, phone takeover or exit, even with Settings closed.'}" />
                   <StackPanel Orientation="Horizontal" Spacing="8">
                     <Button Command="{Binding CompareVirtualMicCommand}" Content="{l:Tr 'Compare for 5 seconds'}"
                             IsVisible="{Binding CanCompareVirtualMic}" />
                   </StackPanel>
                   <TextBlock Text="{Binding VirtualMicStatus}" TextWrapping="Wrap" />
+                  <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'VB-CABLE is donationware by VB-Audio. You can donate or buy a license at www.vb-cable.com.'}" />
                   <TextBlock Classes="caption" Text="{Binding MicPanel.CableStatus}" TextWrapping="Wrap" />
                   <WrapPanel>
                     <Button Command="{Binding MicPanel.CheckCableCommand}" Content="{l:Tr 'Check VB-CABLE'}"
                             Margin="0,0,8,4" IsEnabled="{Binding !MicPanel.Installing}" />
-                    <Button Command="{Binding MicPanel.InstallCableCommand}" Content="{l:Tr 'Download and open official installer'}"
+                    <Button Command="{Binding MicPanel.InstallCableCommand}" Content="{l:Tr 'Verify and open VB-CABLE setup'}"
                             IsVisible="{Binding MicPanel.CanInstall}" IsEnabled="{Binding CanToggleVirtualMic}" />
                     <Button Command="{Binding MicPanel.InstallCableCancelCommand}" Content="{l:Tr 'Cancel'}"
                             IsVisible="{Binding MicPanel.Installing}" />
