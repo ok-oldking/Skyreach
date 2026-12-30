@@ -67,7 +67,18 @@ public sealed class PhonePlaybackFeedbackTests(ITestOutputHelper log)
     [InlineData(15, 6, 3, false)]
     [InlineData(0, 6, 3, true)]
     [InlineData(0, 15, 3, true)]
-    public async Task OnlyAnInterruptionPausesPlayback(int initial, int delay, int late, bool interrupt)
+    public Task OnlyAnInterruptionPausesPlayback(int initial, int delay, int late, bool interrupt) =>
+        CheckPlayback("hybrid", initial, delay, late, interrupt);
+
+    [SkippableTheory]
+    [InlineData("pc", 2, false)]
+    [InlineData("pc", 2, true)]
+    [InlineData("phone", 10, false)]
+    [InlineData("phone", 10, true)]
+    public Task SameDevicePlayback(string route, int delay, bool interrupt) =>
+        CheckPlayback(route, 0, delay, 0, interrupt);
+
+    private async Task CheckPlayback(string route, int initial, int delay, int late, bool interrupt)
     {
         Skip.If(!SpeechModels.IsInstalled(SpeechModels.Silero));
         var synth = WindowsVoice.Installed().FirstOrDefault(v => v.Language.StartsWith("en"));
@@ -88,8 +99,9 @@ public sealed class PhonePlaybackFeedbackTests(ITestOutputHelper log)
         var random = new Random(15);
         var pauses = new List<int>();
         var speaker = new WindowsAudioOutput { SelectedDevice = "pc" };
-        var stream = new WindowsAudioOutput.Pauser(new Source(reply), speaker, "pc", () => Time(n));
-        using var output = new PhoneAudioOutput { Local = speaker };
+        var source = new Source(reply);
+        var stream = new WindowsAudioOutput.Pauser(source, speaker, "pc", () => Time(n));
+        using var output = new PhoneAudioOutput { Local = route == "phone" ? null : speaker };
         using var vad = new SileroDetector();
         var turns = new SpeechTurns();
         var gate = new LevelGate();
@@ -109,12 +121,12 @@ public sealed class PhonePlaybackFeedbackTests(ITestOutputHelper log)
                 if (stage == SpeechStage.Ended) utterances.Add(audio!);
                 if (stage == SpeechStage.Possible)
                 {
-                    speaker.Paused = true;
+                    output.Paused = true;
                     pauses.Add(n * 10);
                 }
                 if (stage is SpeechStage.Ended or SpeechStage.TooShort)
                 {
-                    speaker.Paused = false;
+                    output.Paused = false;
                     resumes++;
                 }
             }
@@ -126,7 +138,11 @@ public sealed class PhonePlaybackFeedbackTests(ITestOutputHelper log)
             delivered = end;
             return true;
         }
-        using var phone = new PhoneVoice(output, Listen, Reference);
+        using var pc = route == "pc" ? new DirectVoice(16000, false, false, Listen, Reference, speaker) : null;
+        using var phone = pc == null ? new PhoneVoice(output, Listen, Reference) : null;
+        using var downlink = route == "phone" ? OpusCodecFactory.CreateEncoder(48000, 1, OpusApplication.OPUS_APPLICATION_AUDIO) : null;
+        using var receiver = downlink != null ? OpusCodecFactory.CreateDecoder(48000, 1) : null;
+        var mix = new float[frame * 2];
         using var encoder = OpusCodecFactory.CreateEncoder(16000, 1, OpusApplication.OPUS_APPLICATION_VOIP);
         var decoder = new OpusReceiver(16000);
         var packet = new byte[1275];
@@ -136,9 +152,20 @@ public sealed class PhonePlaybackFeedbackTests(ITestOutputHelper log)
             if (initial > 0 && n is >= 30 and < 90)
                 for (int j = 0; j < frame * 2; j++)
                     render[n * frame + j] = (random.NextSingle() - 0.5f) * 0.15f;
-            // 30 ms queued for playout. Reference() delivers the resulting
-            // loopback in bursts, on its actual presentation clock.
-            if (n is >= 240 and < 1300) stream.Read(render, (n + 3) * frame, 2 * frame);
+            if (n is >= 240 and < 1300)
+            {
+                // PC loopback is delivered in bursts, 30 ms after submission.
+                if (downlink == null) stream.Read(render, (n + 3) * frame, 2 * frame);
+                else if (!output.Paused)
+                {
+                    // The phone gets Opus audio scheduled 60 ms ahead. Only the
+                    // original mix is available to the desktop as a reference.
+                    source.Read(mix, 0, mix.Length);
+                    phone!.OnRendered(Time(n + 6), mix);
+                    int length = downlink.Encode(mix, mix.Length, packet, packet.Length);
+                    receiver!.Decode(packet.AsSpan(0, length), render.AsSpan((n + 6) * frame, mix.Length), mix.Length, false);
+                }
+            }
             var block = new float[320];
             for (int j = 0; j < block.Length; j++)
             {
@@ -148,9 +175,14 @@ public sealed class PhonePlaybackFeedbackTests(ITestOutputHelper log)
                 int at = (n - 480) * 160 + j;
                 if (interrupt && at >= 0 && at < near.Length) block[j] += near[at];
             }
+            if (pc != null)
+            {
+                pc.Add(block, Time(n + 2));
+                continue;
+            }
             int bytes = encoder.Encode(block, block.Length, packet, packet.Length);
             var arrival = Time(n + 2) + random.Next(150000) + 10L * n;
-            phone.Add(Assert.Single(decoder.Add(new RtpPacket(7, n / 2, 111, packet[..bytes]), (uint)n * frame, arrival)));
+            phone!.Add(Assert.Single(decoder.Add(new RtpPacket(7, n / 2, 111, packet[..bytes]), (uint)n * frame, arrival)));
             if (n == 380 || pauses.LastOrDefault() == n * 10 && n > 0)
                 log.WriteLine($"{n * 10} ms {phone.EchoDiagnostics}");
         }
@@ -161,7 +193,7 @@ public sealed class PhonePlaybackFeedbackTests(ITestOutputHelper log)
         if (!interrupt) return;
         Assert.InRange(pauses[0], 4800, 5200);
         var captured = Assert.Single(utterances);
-        double best = 0;
+        double best = 0, level = double.NegativeInfinity;
         for (int lag = 0; lag < 16000; lag++)
         {
             double xx = 0, yy = 0, xy = 0;
@@ -172,9 +204,14 @@ public sealed class PhonePlaybackFeedbackTests(ITestOutputHelper log)
                 yy += y * y;
                 xy += x * y;
             }
-            if (yy > 0) best = Math.Max(best, xy / Math.Sqrt(xx * yy));
+            if (yy > 0 && xy / Math.Sqrt(xx * yy) > best)
+            {
+                best = xy / Math.Sqrt(xx * yy);
+                level = 10 * Math.Log10(yy / xx);
+            }
         }
-        log.WriteLine($"First syllable correlation={best:F2}");
+        log.WriteLine($"First syllable correlation={best:F2}, relative level={level:F1} dB");
         Assert.True(best > 0.5);
+        Assert.True(level > -15); // Correlation alone would also pass nearly muted audio.
     }
 }

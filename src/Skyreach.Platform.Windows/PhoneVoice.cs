@@ -61,7 +61,7 @@ internal sealed class PhoneVoice(PhoneAudioOutput output, Action<float[]> delive
 
     // The phone sender runs ahead in bursts. Preserve its scheduled render times
     // and copy the reusable mix buffer before the next packet overwrites it.
-    private void OnRendered(long time, float[] frame)
+    internal void OnRendered(long time, float[] frame)
     {
         lock (_rendered)
         {
