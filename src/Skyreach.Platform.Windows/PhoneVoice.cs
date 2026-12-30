@@ -42,14 +42,18 @@ internal sealed class PhoneVoice(PhoneAudioOutput output, Action<float[]> delive
         }
         else
         {
-            // Advance in RTP sample time, independent of packet batching and worker delays.
-            // The earliest arrival bounds capture from above. Leave the residual codec,
-            // propagation and acoustic delay to AEC3. Slew slowly with independent clocks.
-            _end = Math.Min(expected, block.Arrival);
+            // Settle on the earliest arrival until the PC filter starts. After that,
+            // a shorter network queue must not make AEC reread past loopback audio.
+            // Keep RTP time even between words, when the filter retains its delay.
+            bool followRtp = local != null && _voice.ReferenceStarted;
+            _end = followRtp ? expected : Math.Min(expected, block.Arrival);
             _earliest = Math.Min(_earliest, block.Arrival - _end);
             if (_end - _window >= TimeSpan.TicksPerSecond)
             {
-                _end += Math.Min(_earliest, Ms / 2);
+                // As in PhoneMicBuffer, bound drift correction in both directions.
+                // Limit a live reference to 100 ppm (under two 16 kHz samples per second).
+                var limit = followRtp ? Ms / 10 : Ms / 2;
+                _end += Math.Clamp(_earliest, -limit, limit);
                 _window = _end;
                 _earliest = long.MaxValue;
             }

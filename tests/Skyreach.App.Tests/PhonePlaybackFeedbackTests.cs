@@ -78,7 +78,21 @@ public sealed class PhonePlaybackFeedbackTests(ITestOutputHelper log)
     public Task SameDevicePlayback(string route, int delay, bool interrupt) =>
         CheckPlayback(route, 0, delay, 0, interrupt);
 
-    private async Task CheckPlayback(string route, int initial, int delay, int late, bool interrupt)
+    [SkippableTheory]
+    [InlineData("external", 0, false)]
+    [InlineData("hybrid", 0, false)]
+    [InlineData("external", 15, false)]
+    [InlineData("hybrid", 15, false)]
+    [InlineData("external", 40, false)]
+    [InlineData("hybrid", 40, false)]
+    [InlineData("external", 15, true)]
+    [InlineData("hybrid", 15, true)]
+    [InlineData("external", 40, true)]
+    [InlineData("hybrid", 40, true)]
+    public Task ShorterPacketDelayDuringPcPlaybackOnlyTriggersOnNearSpeech(string route, int dropMs, bool interrupt) =>
+        CheckPlayback(route, 0, 10, 3, interrupt, dropMs);
+
+    private async Task CheckPlayback(string route, int initial, int delay, int late, bool interrupt, int? dropMs = null)
     {
         Skip.If(!SpeechModels.IsInstalled(SpeechModels.Silero));
         var synth = WindowsVoice.Installed().FirstOrDefault(v => v.Language.StartsWith("en"));
@@ -96,6 +110,7 @@ public sealed class PhonePlaybackFeedbackTests(ITestOutputHelper log)
         static long Time(int n) => 10000000 + n * 100000L;
         var render = new float[1605 * frame];
         int n = 0, delivered = 0, resumes = 0;
+        long lastArrival = 0;
         var random = new Random(15);
         var pauses = new List<int>();
         var speaker = new WindowsAudioOutput { SelectedDevice = "pc" };
@@ -133,7 +148,8 @@ public sealed class PhonePlaybackFeedbackTests(ITestOutputHelper log)
         }
         bool Reference(SpeakerTimeline timeline)
         {
-            int end = Math.Max(delivered, n + 2 - (n % 8 == 0 ? 0 : late));
+            int now = dropMs == null ? n + 2 : (int)((lastArrival - Time(0)) / 100000);
+            int end = Math.Clamp(now - (n % 8 == 0 ? 0 : late), delivered, n + 5);
             timeline.Add(Time(delivered), render.AsSpan(delivered * frame, (end - delivered) * frame));
             delivered = end;
             return true;
@@ -155,7 +171,9 @@ public sealed class PhonePlaybackFeedbackTests(ITestOutputHelper log)
             if (n is >= 240 and < 1300)
             {
                 // PC loopback is delivered in bursts, 30 ms after submission.
-                if (downlink == null) stream.Read(render, (n + 3) * frame, 2 * frame);
+                // Another app neither submits a Skyreach reference nor pauses for Free Mic.
+                if (route == "external") source.Read(render, (n + 3) * frame, 2 * frame);
+                else if (downlink == null) stream.Read(render, (n + 3) * frame, 2 * frame);
                 else if (!output.Paused)
                 {
                     // The phone gets Opus audio scheduled 60 ms ahead. Only the
@@ -182,6 +200,14 @@ public sealed class PhonePlaybackFeedbackTests(ITestOutputHelper log)
             }
             int bytes = encoder.Encode(block, block.Length, packet, packet.Length);
             var arrival = Time(n + 2) + random.Next(150000) + 10L * n;
+            if (dropMs is { } drop)
+            {
+                // 100 ms path + 40 ms transport + Opus. Drain the network queue
+                // without changing RTP, the acoustic path or packet order.
+                int changeAt = interrupt ? 470 : 570;
+                arrival += (n < changeAt ? 40 : 40 - drop) * TimeSpan.TicksPerMillisecond;
+                lastArrival = arrival = Math.Max(lastArrival, arrival);
+            }
             phone!.Add(Assert.Single(decoder.Add(new RtpPacket(7, n / 2, 111, packet[..bytes]), (uint)n * frame, arrival)));
             if (n == 380 || pauses.LastOrDefault() == n * 10 && n > 0)
                 log.WriteLine($"{n * 10} ms {phone.EchoDiagnostics}");

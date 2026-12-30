@@ -62,6 +62,7 @@ internal sealed class LocalVoiceProcessor : IDisposable
 {
     public const int Rate = 48_000;
     public const int Frame = Rate / 100;
+    internal const int PhoneLookbackMs = 20;
     private readonly AudioProcessingModule _apm = new();
     private readonly StreamConfig _mono = new(Rate, 1);
     private readonly float[][] _reference = [new float[Frame]], _discard = [new float[Frame]];
@@ -143,7 +144,7 @@ internal sealed class LocalVoiceProcessor : IDisposable
         // ahead here alternates between the pre-DAC queue and a later loopback
         // clock on every burst. Keep this measurement clock fixed even when
         // the reference passed to AEC3 needs a different offset.
-        int lookback = hybrid ? 20 : -10;
+        int lookback = hybrid ? PhoneLookbackMs : -10;
         int coverage = 0, offset = lookback;
         if (_echo)
         {

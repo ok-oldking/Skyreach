@@ -54,10 +54,11 @@ public partial class CompanionOverlayTests
     }
 
     [Theory]
-    [InlineData(true, true)]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    public async Task ProcessingPrecedesFreeMicAndOnlyNearSpeechPausesAndSends(bool hybrid, bool native)
+    [InlineData(true, true, 0)]
+    [InlineData(true, true, 15)]
+    [InlineData(true, false, 0)]
+    [InlineData(false, true, 0)]
+    public async Task ProcessingPrecedesFreeMicAndOnlyNearSpeechPausesAndSends(bool hybrid, bool native, int dropMs)
     {
         var chat = new SkilledChat();
         var speakers = new Speakers();
@@ -109,7 +110,11 @@ public partial class CompanionOverlayTests
                         }
                         raw.AddRange(block);
                         var end = start + (n + 2) * 100000L;
-                        if (peer != null) peer.Feed(block, end + 600000 + n % 7 * 10000);
+                        if (peer != null)
+                        {
+                            int transport = 60 + n % 7 - (n >= 310 ? dropMs : 0);
+                            peer.Feed(block, end + transport * TimeSpan.TicksPerMillisecond);
+                        }
                         else desktop!.Add(block, end);
                     }
                 }

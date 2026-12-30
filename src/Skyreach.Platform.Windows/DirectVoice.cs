@@ -18,12 +18,13 @@ internal sealed class DirectVoice : IDisposable
     private string? _endpoint, _selection;
     private int _speakerRate;
     private long _nextCheck;
-    private bool _missing, _reported;
+    private bool _missing;
     private volatile bool _aligned;
     private float[] _pending;
     private int _count;
     private long _time;
     public bool CancelsEcho => _aligned;
+    internal bool ReferenceStarted { get; private set; }
     public string Diagnostics => _processor?.Diagnostics ?? "aec=unavailable";
     internal bool Processing => _processor != null;
 
@@ -77,7 +78,11 @@ internal sealed class DirectVoice : IDisposable
             const long ticksPerFrame = 10 * TimeSpan.TicksPerMillisecond;
             long last = _processor.Speakers.LatestEnd;
             long endTime = _time + frames * ticksPerFrame;
-            if (last < endTime && _playback.HasRender(_endpoint ?? _selection, endTime))
+            // An early RTP burst can put endTime beyond the submitted queue while
+            // the first delay measurement still overlaps it. Wait for that loopback
+            // too, or a resume can lock onto the pre-DAC clock instead.
+            long firstReference = _time - LocalVoiceProcessor.PhoneLookbackMs * TimeSpan.TicksPerMillisecond;
+            if (last < endTime && _playback.HasRender(_endpoint ?? _selection, firstReference))
             {
                 int covered = (int)(Math.Max(0, last - _time) / ticksPerFrame);
                 frames = Math.Max(covered, complete - maxPendingFrames);
@@ -115,10 +120,10 @@ internal sealed class DirectVoice : IDisposable
                     }
                     _processor.Process(_time, input, _playback, _endpoint ?? _selection, _hybrid)[..size].CopyTo(target);
                     _aligned = available && _processor.HasReference;
-                    if (_aligned && !_reported)
+                    if (_aligned && !ReferenceStarted)
                     {
                         Log.Info("Microphone WebRTC AEC received non-silent reference; cancels_echo=True");
-                        _reported = true;
+                        ReferenceStarted = true;
                     }
                 }
                 catch (Exception ex) { Failed(ex); }
@@ -181,7 +186,7 @@ internal sealed class DirectVoice : IDisposable
 
     private void CloseReference(bool reset = true)
     {
-        _aligned = _reported = false;
+        _aligned = ReferenceStarted = false;
         _reader = null;
         _endpoint = null;
         _loopback?.Dispose();
