@@ -125,6 +125,7 @@ public sealed class WindowsMicrophone : IMicrophone
         private readonly DirectVoice? _direct;
         private readonly VirtualMicrophone? _cable;
         public bool CancelsEcho => _direct?.CancelsEcho ?? (_cable?.CancelsEcho(DeviceId) == true);
+        public string? EchoDiagnostics => _direct != null ? $"route=pc {_direct.Diagnostics}" : _cable?.EchoDiagnostics(DeviceId);
 
         /// <param name="lost">The device stopped by itself: true when it was disconnected.</param>
         public Capture(MMDevice device, Action<float[]> samples, Action<bool>? lost = null, bool speakers = false, VirtualMicrophone? processing = null)
@@ -337,6 +338,7 @@ public sealed class WindowsMicrophone : IMicrophone
 
         public MicrophoneDevice Device => new(_capture.DeviceId, _capture.DeviceName);
         public bool CancelsEcho => _capture.CancelsEcho;
+        public string? EchoDiagnostics => _capture.EchoDiagnostics;
 
         private void OnSamples(float[] source)
         {

@@ -384,7 +384,7 @@ public sealed class FreeMic : IDisposable
                     using var monitor = echo == null ? null : _output.Monitor(played => echo.Played(played));
                     Log.Info($"Free mic listening device={now.Name} cancels_echo={stream.CancelsEcho} checks_echo={monitor != null} returned={again != null} voice_clarity={_microphone.VoiceClarity(now.Name).Status}");
                     Raise(() => Listening?.Invoke(now.Name));
-                    await ListenAsync(blocks.Reader, finished.Writer, detector, monitor == null ? null : echo, Raise, cancel);
+                    await ListenAsync(blocks.Reader, finished.Writer, detector, monitor == null ? null : echo, stream, Raise, cancel);
                 }
                 finally { _open.Release(); }
             }
@@ -415,7 +415,7 @@ public sealed class FreeMic : IDisposable
     }
 
     private async Task ListenAsync(ChannelReader<float[]> blocks, ChannelWriter<(int, float[], bool)> finished, ISpeechDetector detector,
-        SpeakerEcho? echo, Action<Action> raise, CancellationToken cancel)
+        SpeakerEcho? echo, IMicrophoneStream stream, Action<Action> raise, CancellationToken cancel)
     {
         var turns = new SpeechTurns();
         var gate = new LevelGate();
@@ -489,6 +489,7 @@ public sealed class FreeMic : IDisposable
                     {
                         case SpeechStage.Possible:
                             id = Interlocked.Increment(ref _lastId);
+                            Log.Info($"Free mic possible id={id} playback_paused={_output.Paused} {stream.EchoDiagnostics ?? "aec=unknown"}");
                             raise(() => Possible?.Invoke(id));
                             break;
                         case SpeechStage.Confirmed: raise(() => Confirmed?.Invoke(id)); break;

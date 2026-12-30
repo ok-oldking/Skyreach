@@ -8,6 +8,7 @@ namespace Skyreach.Platform.Windows;
 internal sealed class DirectVoice : IDisposable
 {
     private readonly int _rate, _frame;
+    private readonly bool _hybrid;
     private readonly WindowsAudioOutput? _playback;
     private readonly Action<float[]> _deliver;
     private readonly Func<SpeakerTimeline, bool>? _readReference;
@@ -23,12 +24,14 @@ internal sealed class DirectVoice : IDisposable
     private int _count;
     private long _time;
     public bool CancelsEcho => _aligned;
+    public string Diagnostics => _processor?.Diagnostics ?? "aec=unavailable";
     internal bool Processing => _processor != null;
 
     internal DirectVoice(int rate, bool systemEcho, bool systemNoise, Action<float[]> deliver,
-        Func<SpeakerTimeline, bool>? readReference = null, WindowsAudioOutput? playback = null)
+        Func<SpeakerTimeline, bool>? readReference = null, WindowsAudioOutput? playback = null, bool hybrid = false)
     {
         _rate = rate;
+        _hybrid = hybrid;
         _frame = rate / 100;
         _deliver = deliver;
         _readReference = readReference;
@@ -94,11 +97,11 @@ internal sealed class DirectVoice : IDisposable
                         input.CopyTo(padded);
                         input = padded;
                     }
-                    _processor.Process(_time, input, _playback, _endpoint ?? _selection)[..size].CopyTo(target);
+                    _processor.Process(_time, input, _playback, _endpoint ?? _selection, _hybrid)[..size].CopyTo(target);
                     _aligned = available && _processor.HasReference;
                     if (_aligned && !_reported)
                     {
-                        Log.Info("Microphone WebRTC AEC active with aligned speaker audio; cancels_echo=True");
+                        Log.Info("Microphone WebRTC AEC received non-silent reference; cancels_echo=True");
                         _reported = true;
                     }
                 }

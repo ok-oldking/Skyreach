@@ -9,6 +9,7 @@ internal sealed class SpeakerTimeline
     private const int Capacity = LocalVoiceProcessor.Rate / 2;
     private readonly float[] _samples = new float[Capacity];
     private readonly long[] _positions = new long[Capacity];
+    public long LatestEnd { get; private set; }
 
     private static long Position(long ticks) => (long)Math.Round(ticks * (LocalVoiceProcessor.Rate / 1e7));
 
@@ -17,6 +18,7 @@ internal sealed class SpeakerTimeline
         var position = Position(time);
         // Keep the render callback allocation-free for 24 kHz TTS as well.
         int length = (int)Math.Round(samples.Length * (double)LocalVoiceProcessor.Rate / rate);
+        LatestEnd = time + samples.Length * TimeSpan.TicksPerSecond / rate;
         double step = (samples.Length - 1) / (double)Math.Max(1, length - 1);
         for (int i = 0; i < length; i++)
         {
@@ -32,22 +34,26 @@ internal sealed class SpeakerTimeline
         }
     }
 
-    public void Read(long time, Span<float> destination)
+    public int Read(long time, Span<float> destination)
     {
         destination.Clear();
-        Overlay(time, destination);
+        return Overlay(time, destination);
     }
 
     // A real loopback packet, including explicit silence, supersedes the
     // provisional render samples. Holes retain the render callback's audio.
-    public void Overlay(long time, Span<float> destination)
+    public int Overlay(long time, Span<float> destination)
     {
         var position = Position(time);
+        int copied = 0;
         for (var i = 0; i < destination.Length; i++, position++)
         {
             var slot = (int)(position % Capacity);
-            if (_positions[slot] == position) destination[i] = _samples[slot];
+            if (_positions[slot] != position) continue;
+            destination[i] = _samples[slot];
+            copied++;
         }
+        return copied;
     }
 }
 
@@ -64,7 +70,10 @@ internal sealed class LocalVoiceProcessor : IDisposable
     private readonly bool _echo;
     private const int FilterDelayMs = 30;
     private readonly RenderDelay _path = new();
-    private long _lastReference;
+    private long _lastReference, _lastRender;
+    private readonly EchoMetrics _metrics = new();
+    private bool _submitted;
+    public string Diagnostics => _metrics.Describe();
     public bool HasReference { get; private set; }
     public SpeakerTimeline Speakers { get; } = new();
 
@@ -119,34 +128,41 @@ internal sealed class LocalVoiceProcessor : IDisposable
         _apm.SetStreamDelayMs(FilterDelayMs);
     }
 
-    private void ReadReference(long time, WindowsAudioOutput? playback, string? endpoint)
+    private int ReadReference(long time, WindowsAudioOutput? playback, string? endpoint)
     {
-        if (playback?.ReadRender(endpoint, time, _reference[0]) == true)
-            Speakers.Overlay(time, _reference[0]);
-        else Speakers.Read(time, _reference[0]);
+        _submitted = playback?.ReadRender(endpoint, time, _reference[0]) == true;
+        return _submitted ? Speakers.Overlay(time, _reference[0]) : Speakers.Read(time, _reference[0]);
     }
 
     public ReadOnlySpan<float> Process(long time, ReadOnlySpan<float> mic,
-        WindowsAudioOutput? playback = null, string? endpoint = null)
+        WindowsAudioOutput? playback = null, string? endpoint = null, bool hybrid = false)
     {
         if (mic.Length != _input[0].Length) throw new ArgumentException("Expected 10 ms of microphone audio.", nameof(mic));
-        // Feed the reference one frame ahead to cover small endpoint timestamp offsets.
-        // The adaptive filter tracks the remaining DAC, acoustic and capture delay.
+        // A phone packet is already behind playout by capture, encoding and transit.
+        // Spend 20 ms of that delay on reading complete WASAPI packets. Reading
+        // ahead here alternates between the pre-DAC queue and a later loopback
+        // clock on every burst. This moves only the reverse clock, never capture.
+        int lookback = hybrid ? 20 : -10;
+        int coverage = 0, offset = lookback;
         if (_echo)
         {
-            var renderTime = time + TimeSpan.TicksPerMillisecond * 10;
-            // Move only the bulk delay into the timeline. Leave a small,
-            // causal tail for AEC3 and never ask for unavailable future audio.
-            var established = _path.DelayMs;
+            var renderTime = time - TimeSpan.TicksPerMillisecond * lookback;
             int lag;
-            if (established is { } known) lag = known;
+            if (!hybrid && _path.DelayMs is { } known) lag = known;
             else
             {
-                ReadReference(renderTime, playback, endpoint);
-                lag = _path.Update(_reference[0], mic);
+                coverage = ReadReference(renderTime, playback, endpoint);
+                if (_reference[0].AsSpan().ContainsAnyExcept(0f)) _lastRender = time;
+                else if (hybrid && _lastRender != 0 && time - _lastRender > TimeSpan.TicksPerSecond)
+                {
+                    _path.Reacquire();
+                    _lastRender = 0;
+                }
+                lag = _path.Update(_reference[0], mic, hybrid);
             }
-            if (established.HasValue || lag > FilterDelayMs)
-                ReadReference(renderTime - Math.Max(0, lag - FilterDelayMs) * TimeSpan.TicksPerMillisecond, playback, endpoint);
+            offset += Math.Max(0, lag - FilterDelayMs);
+            if (offset != lookback || (!hybrid && _path.DelayMs.HasValue))
+                coverage = ReadReference(time - offset * TimeSpan.TicksPerMillisecond, playback, endpoint);
             Reverse();
             if (_reference[0].AsSpan().ContainsAnyExcept(0f)) _lastReference = time;
             HasReference = _lastReference > 0 && time - _lastReference is >= 0 and < 1_500_000;
@@ -155,6 +171,9 @@ internal sealed class LocalVoiceProcessor : IDisposable
         Check(_apm.ProcessStream(_input, _capture, _capture, _voice));
         // A hardware mute must also silence filter history and AEC comfort noise.
         if (!mic.ContainsAnyExcept(0f)) Array.Clear(_voice[0]);
+        if (_echo) _metrics.Add(mic, _voice[0], coverage, _submitted, _lastReference == time,
+            _path.DelayMs + lookback, offset, Speakers.LatestEnd == 0 ? null :
+                (time + 100_000 - Speakers.LatestEnd) / TimeSpan.TicksPerMillisecond);
         return _voice[0];
     }
 

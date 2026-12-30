@@ -91,7 +91,8 @@ public sealed class PhoneVoiceTests(ITestOutputHelper log)
         using var voice = new PhoneVoice(output, heard.AddRange, timeline =>
         {
             if (playback.SelectedDevice == "missing") throw new IOException("No loopback");
-            if (available) timeline.Add(Start, Enumerable.Repeat(0.1f, 9600).ToArray());
+            // Hybrid capture reads the speaker packet 20 ms before the first mic frame.
+            if (available) timeline.Add(Start - 200000, Enumerable.Repeat(0.1f, 9600).ToArray());
             return true;
         });
         void Send(int index) => voice.Add(new(7, (uint)index * 1440, Start + (index + 1) * 300000L,
@@ -123,7 +124,8 @@ public sealed class PhoneVoiceTests(ITestOutputHelper log)
         var phone = new PhoneMicrophone(deliver => new PhoneVoice(output, deliver, timeline =>
         {
             reads++;
-            timeline.Add(Start + 400000, LocalVoiceProcessorTests.Speech(4, 197));
+            // First reference available to the fourth processed 10 ms mic frame.
+            timeline.Add(Start + 100000, LocalVoiceProcessorTests.Speech(1, 197));
             return true;
         }));
         var onset = LocalVoiceProcessorTests.Speech(0, 123);

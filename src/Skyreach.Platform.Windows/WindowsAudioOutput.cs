@@ -69,8 +69,7 @@ public sealed class WindowsAudioOutput : IAudioOutput
         lock (_renderGate)
         {
             if (_render == null || _renderEndpoint != endpoint) return false;
-            _render.Read(time, samples);
-            return true;
+            return _render.Read(time, samples) > 0;
         }
     }
 

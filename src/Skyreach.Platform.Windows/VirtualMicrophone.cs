@@ -26,8 +26,10 @@ public sealed class VirtualMicrophone : IVirtualMicrophone
     public bool Measuring => _measure;
     public CableLevels? Result => _levels;
     private volatile bool _echo;
+    private volatile LocalVoiceProcessor? _processor;
     internal bool Processes(string id) => _outputId == id;
     internal bool CancelsEcho(string id) => Processes(id) && _echo;
+    internal string? EchoDiagnostics(string id) => Processes(id) ? $"route=virtual {_processor?.Diagnostics}" : null;
 
     public Action<uint, uint, byte[]> StartPhone()
     {
@@ -57,6 +59,7 @@ public sealed class VirtualMicrophone : IVirtualMicrophone
                 phone.Dispose();
                 _started.TrySetResult(false);
                 _outputId = null;
+                _processor = null;
                 _measure = false;
             }
         }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
@@ -112,6 +115,7 @@ public sealed class VirtualMicrophone : IVirtualMicrophone
         using var loopback = Open(speakers, loopback: true);
         using var check = Open(output);
         using var processor = new LocalVoiceProcessor(echo: true, noise: true);
+        _processor = processor;
         var writer = new Writer(sink);
         var reference = new Reader(loopback, loopback.MixFormat.Channels);
         var speakerId = speakers.ID;

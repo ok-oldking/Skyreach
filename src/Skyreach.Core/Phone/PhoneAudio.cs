@@ -42,6 +42,10 @@ internal sealed class PhoneMicrophone(Func<Action<float[]>, IPhoneVoice>? create
         {
             get { lock (owner._gate) return owner._listener == this && owner._voice?.CancelsEcho == true; }
         }
+        public string? EchoDiagnostics
+        {
+            get { lock (owner._gate) return owner._listener == this ? owner._voice?.EchoDiagnostics : null; }
+        }
         public void Feed(float[] block) => samples(block);
         public void Dispose()
         {
@@ -148,6 +152,7 @@ internal sealed class PhoneMicrophone(Func<Action<float[]>, IPhoneVoice>? create
 internal interface IPhoneVoice : IDisposable
 {
     bool CancelsEcho { get; }
+    string? EchoDiagnostics => null;
     void Add(DecodedAudio block);
     void Finish();
 }

@@ -65,6 +65,9 @@ public interface IMicrophoneStream : IDisposable
 
     /// <summary>The system says that it removes the sound of the speakers from this stream. Some devices report this and remove nothing.</summary>
     bool CancelsEcho { get; }
+
+    /// <summary>Recent capture processing statistics only, without speech or samples.</summary>
+    string? EchoDiagnostics => null;
 }
 
 public interface IMicrophoneRecording : IDisposable

@@ -13,9 +13,10 @@ internal sealed class PhoneVoice(PhoneAudioOutput output, Action<float[]> delive
     private DirectVoice? _voice;
     private IAudioOutput? _local;
     private uint _source, _next;
-    private long _end, _earliest, _window;
+    private long _end, _earliest, _window, _arrivalOffset;
 
     public bool CancelsEcho => _voice?.CancelsEcho == true;
+    public string EchoDiagnostics => $"route=phone-{(_local == null ? "phone" : "pc")} rtp_late_ms={_arrivalOffset / Ms} {_voice?.Diagnostics}";
 
     public void Add(DecodedAudio block)
     {
@@ -37,7 +38,7 @@ internal sealed class PhoneVoice(PhoneAudioOutput output, Action<float[]> delive
             var reference = speakers;
             if (local == null) reference = ReadPhone;
             else if (local is not WindowsAudioOutput) reference ??= _ => false;
-            _voice = new DirectVoice(16_000, false, false, deliver, reference, local as WindowsAudioOutput);
+            _voice = new DirectVoice(16_000, false, false, deliver, reference, local as WindowsAudioOutput, hybrid: local != null);
         }
         else
         {
@@ -54,6 +55,7 @@ internal sealed class PhoneVoice(PhoneAudioOutput output, Action<float[]> delive
             }
         }
         _next = unchecked(block.Timestamp + (uint)block.Samples.Length * 3);
+        _arrivalOffset = block.Arrival - _end;
         _voice.Add(block.Samples, _end);
     }
 

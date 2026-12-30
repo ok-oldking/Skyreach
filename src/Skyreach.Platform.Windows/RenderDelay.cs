@@ -10,7 +10,19 @@ internal sealed class RenderDelay
     private int _candidate, _consistent, _active, _estimate;
     public int? DelayMs { get; private set; }
 
-    public int Update(ReadOnlySpan<float> reference, ReadOnlySpan<float> mic)
+    // Keep the last bulk offset through a pause. A resumed RTP stream can
+    // have a different latency. Relearn the path without resetting WebRTC.
+    public void Reacquire()
+    {
+        Array.Clear(_path);
+        Array.Clear(_render);
+        _lastRender = _lastMic = 0;
+        _candidate = _consistent = _active = 0;
+        _estimate = DelayMs ?? 0;
+        DelayMs = null;
+    }
+
+    public int Update(ReadOnlySpan<float> reference, ReadOnlySpan<float> mic, bool hybrid = false)
     {
         // Establish one bulk offset per endpoint. Let WebRTC follow small
         // changes thereafter, without moving the clock during double-talk.
@@ -55,7 +67,12 @@ internal sealed class RenderDelay
         }
         // Require a resolved path above the adaptation noise floor, stable
         // to within 1 ms. No identifiable path leaves the original timing.
-        if (_path[peak] * _path[peak] > 0.06f * (energy + 0.01f))
+        // Opus and room reflections spread the impulse over several taps.
+        float direct = _path[peak] * _path[peak];
+        if (hybrid)
+            for (int j = Math.Max(0, peak - 2); j <= Math.Min(Length - 1, peak + 2); j++)
+                if (j != peak) direct += _path[j] * _path[j];
+        if (direct > (hybrid ? 0.08f : 0.06f) * (energy + 0.01f))
         {
             _consistent = Math.Abs(peak - _candidate) <= 4 ? _consistent + 1 : 1;
             _candidate = peak;
