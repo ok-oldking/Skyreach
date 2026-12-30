@@ -70,8 +70,14 @@ internal static class SavedFile
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             File.WriteAllText(path + ".tmp", JsonSerializer.Serialize(value));
-            File.Move(path + ".tmp", path, overwrite: true);
-            return true;
+            // Somebody who reads the old one right now, such as a virus scanner, keeps it from being replaced for a moment.
+            for (var tries = 0; ; tries++)
+                try
+                {
+                    File.Move(path + ".tmp", path, overwrite: true);
+                    return true;
+                }
+                catch (Exception error) when (tries < 10 && error is IOException or UnauthorizedAccessException) { Thread.Sleep(10); }
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
