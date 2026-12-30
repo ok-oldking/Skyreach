@@ -66,6 +66,7 @@ public partial class CompanionOverlayTests
             await Drawn();
             var preview = Assert.Single(window.GetVisualDescendants().OfType<PetSprite>());
             var live = Assert.IsType<PetSprite>(s.Pet);
+            Hurry(preview);
             Assert.Equal(info.Directory, preview.PetPath);
             Assert.Equal(info.Directory, live.PetPath);
             Assert.Equal(new Size(294, 320), live.Bounds.Size);
@@ -98,16 +99,21 @@ public partial class CompanionOverlayTests
         }
     }, petHeight: 320);
 
-    [Theory]
-    [InlineData("en", "Idle", "Running right", "Running left", "Waving", "Jumping", "Stuck", "Listening", "Thinking", "Reading aloud", "Looking around", "Looking around")]
-    [InlineData("zh", "空闲", "向右跑", "向左跑", "挥手", "跳跃", "出错", "聆听", "思考", "朗读", "环顾四周", "环顾四周")]
-    public Task SettingsNamesTheAnimationInThePreview(string language, params string[] names) => OnStage(async s =>
+    /// <summary>Four times as fast. Every action still takes several ticks of the timer.</summary>
+    private static void Hurry(PetSprite pet)
     {
+        var start = DateTime.UtcNow;
+        pet.Clock = () => start + (DateTime.UtcNow - start) * 4;
+    }
+
+    [Fact]
+    public Task SettingsNamesTheAnimationInThePreview() => OnStage(async s =>
+    {
+        string[] english = ["Idle", "Running right", "Running left", "Waving", "Jumping", "Stuck", "Listening", "Thinking", "Reading aloud", "Looking around", "Looking around"];
+        string[] chinese = ["空闲", "向右跑", "向左跑", "挥手", "跳跃", "出错", "聆听", "思考", "朗读", "环顾四周", "环顾四周"];
         var user = Directory.CreateDirectory(Path.Combine(AppPaths.DownloadedPetsDirectory, "v1")).FullName;
         File.Copy(Path.Combine(AppContext.BaseDirectory, "pet-sheets", "sheet.png"), Path.Combine(user, "sheet.png"));
         File.WriteAllText(Path.Combine(user, "pet.json"), """{"displayName":"User pet","spritesheetPath":"sheet.png"}""");
-        s.Host.Store.Update(settings => settings.Language = language);
-        Instance.SetLanguage(language);
         var settings = new SettingsViewModel(s.Host);
         var window = new SettingsWindow(settings);
         try
@@ -116,36 +122,45 @@ public partial class CompanionOverlayTests
             window.ShowPage("pet");
             var preview = window.PetPreview;
             var label = window.PetAnimationLabel;
+            Hurry(preview);
+            void Named(int row)
+            {
+                // The name follows a change of the language too.
+                foreach (var (language, names) in new[] { ("zh", chinese), ("en", english) })
+                {
+                    Instance.SetLanguage(language);
+                    window.UpdateLayout();
+                    Assert.Equal(names[row], label.Text);
+                    Assert.True(label.IsEffectivelyVisible);
+                    Assert.InRange(label.Bounds.Width, 1, preview.Bounds.Width);
+                }
+            }
             // The page comes into the window with its first layout, which loads the pet.
             await Until(() => preview.IsAttachedToVisualTree());
             Assert.Equal(0, preview.CurrentFrame.Row);
-            Assert.Equal(names[0], label.Text);
-            await Drawn();
-            Look(window, $"pet-animation-{language}");
-            for (var row = 0; row < names.Length; row++)
+            Named(0);
+            Look(window, "pet-animation-en");
+            Instance.SetLanguage("zh");
+            Look(window, "pet-animation-zh");
+            for (var row = 0; row < english.Length; row++)
             {
                 await Until(() => preview.CurrentFrame.Row == row);
-                Assert.Equal(names[row], label.Text);
-                Assert.True(label.IsEffectivelyVisible);
-                Assert.InRange(label.Bounds.Width, 1, preview.Bounds.Width);
+                Named(row);
             }
             await Until(() => preview.CurrentFrame.Row == 1);
-            Assert.Equal(names[1], label.Text);
-            Instance.SetLanguage(language == "en" ? "zh" : "en");
-            Assert.Equal(language == "en" ? "向右跑" : "Running right", label.Text);
-            Instance.SetLanguage(language);
+            Named(1);
 
             // Another pet starts over. A version 1 pet has no gaze and goes back to idle after reading.
             settings.SelectedPet = settings.Pets.Single(p => p.Pet.Directory == user);
             await Until(() => preview.PetPath == user);
-            Assert.Equal(names[0], label.Text);
+            Named(0);
             for (var row = 1; row <= 8; row++)
             {
                 await Until(() => preview.CurrentFrame.Row == row);
-                Assert.Equal(names[row], label.Text);
+                Named(row);
             }
             await Until(() => preview.CurrentFrame.Row != 8);
-            Assert.Equal(names[0], label.Text);
+            Named(0);
         }
         finally
         {
@@ -196,6 +211,7 @@ public partial class CompanionOverlayTests
             await Drawn();
             var preview = Assert.Single(window.GetVisualDescendants().OfType<PetSprite>());
             var live = Assert.IsType<PetSprite>(s.Pet);
+            Hurry(preview);
             Assert.True(preview.IsEffectivelyVisible);
             Assert.Equal(PetCatalog.DefaultPetDirectory, preview.PetPath);
             for (int row = 1; row <= 10; row++)

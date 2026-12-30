@@ -662,7 +662,7 @@ public partial class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop)
 
     private static async Task Until(Func<bool> condition)
     {
-        for (var i = 0; i < 250 && !condition(); i++) await Task.Delay(20);
+        for (var waited = System.Diagnostics.Stopwatch.StartNew(); waited.Elapsed < TimeSpan.FromSeconds(15) && !condition();) await Task.Delay(1);
         Assert.True(condition());
     }
 

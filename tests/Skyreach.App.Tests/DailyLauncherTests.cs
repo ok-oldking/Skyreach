@@ -154,17 +154,6 @@ public sealed class DailyLauncherTests : IDisposable
         Assert.Contains("up to date", Launch().Output);
     }
 
-    [Fact]
-    public void ACurrentCopyStartsWithoutARefresh()
-    {
-        Install(_head);
-        var (code, output) = Launch();
-        Assert.True(code == 0, output);
-        Assert.Contains("up to date", output);
-        Assert.Contains("Ready to start", output);
-        Assert.False(File.Exists(Calls));
-    }
-
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -233,6 +222,7 @@ public sealed class DailyLauncherTests : IDisposable
         var (code, output) = Launch();
         Assert.True(code == 0, output);
         Assert.Contains("up to date", output);
+        Assert.Contains("Ready to start", output);
         Assert.False(File.Exists(Calls));
     }
 

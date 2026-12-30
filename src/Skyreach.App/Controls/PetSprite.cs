@@ -45,6 +45,9 @@ public sealed class PetSprite : Control
 
     public bool PreviewActions { get; set; }
 
+    /// <summary>The time that the animation follows. Tests let it run faster.</summary>
+    internal Func<DateTime> Clock { get; set; } = () => DateTime.UtcNow;
+
     /// <summary>The animation of the frame shown: a name in <see cref="PetAnimations.All"/>, "gaze", or empty without a pet.</summary>
     public string CurrentAnimation { get; private set => SetAndRaise(CurrentAnimationProperty, ref field, value); } = "";
 
@@ -82,7 +85,7 @@ public sealed class PetSprite : Control
         base.OnPropertyChanged(change);
         if (change.Property == PetPathProperty && this.IsAttachedToVisualTree()) Load();
         else if (change.Property == StateProperty && DragAnimation is null) Animate(State);
-        else if (change.Property == IdleModeProperty || change.Property == IdleSecondsProperty) _idleStarted = DateTime.UtcNow;
+        else if (change.Property == IdleModeProperty || change.Property == IdleSecondsProperty) _idleStarted = Clock();
     }
 
     private void Load()
@@ -109,7 +112,7 @@ public sealed class PetSprite : Control
         {
             Log.Warning($"Could not load pet {pet.SpritesheetPath}: {error.Message}");
         }
-        _lastTick = DateTime.UtcNow;
+        _lastTick = Clock();
         Refresh();
     }
 
@@ -121,7 +124,7 @@ public sealed class PetSprite : Control
             _animation = animation;
             _frame = 0;
             _elapsed = 0;
-            if (animation == "idle") _idleStarted = DateTime.UtcNow;
+            if (animation == "idle") _idleStarted = Clock();
         }
         _look = null;
         Refresh();
@@ -129,7 +132,7 @@ public sealed class PetSprite : Control
 
     private void Tick()
     {
-        var now = DateTime.UtcNow;
+        var now = Clock();
         var delta = (now - _lastTick).TotalMilliseconds;
         _lastTick = now;
         if (_pet is null || !IsEffectivelyVisible) return;
