@@ -579,10 +579,24 @@ chat. If the work has already ended, you get the result at once. What you ask in
 Skyreach to stop following, and the work goes on without it. Skyreach also goes on following after a restart. A result says
 whether the work was completed, stopped or failed, for example because its app was closed.
 
-**Several tasks and changes of mind.** Tasks run side by side, also in one project, and each brings its own result. Say what you
-want changed while a task runs, such as “tell it to keep the old button”, and the agent in Skyreach's chat adds that to the running
-task where the app allows it. It also decides whether new work joins a running task, waits behind it or gets a chat of its own. Two chats that change the same files at
-once can overwrite each other. The agent is told to avoid that, but nothing enforces it.
+**Project queues.** Skyreach runs one development task at a time in each project. Different projects and independent
+read-only checks can run together. For Git projects the agent works in the local `master` checkout, or the repository default
+when there is no `master`. Name an existing local branch to use it for one task. Skyreach can open a linked checkout of that
+branch without switching the branch in your folder. If an existing chat points at the wrong branch, use a new project chat.
+The agent is asked to check and locally commit each finished change separately unless your instructions say otherwise.
+
+- **Change the order.** Drag the handle on a pending card above or below another in the same project. Or say “Move the
+  login fix before the settings page.” The agent considers urgency, impact and dependencies when placing new requests.
+  Your order takes priority. Moving a task leaves running work alone and cannot put it before its prerequisite.
+- **Related requests.** The agent can add a compatible request to a pending card to share context or tests. The card
+  explains the addition. Open the request to see the individual acceptance criteria, tested revisions and reported checks.
+- **Recover.** When a failure pauses a project, ask the agent to continue the failed task. Use **Retry** when the message
+  never arrived. **Resume queue** lets independent work continue without resending or accepting the failed task. Work
+  that depends on it still needs its prerequisite. If delivery is uncertain, check the original chat before telling
+  Skyreach that it is idle and asking to resume. The order and groups survive a restart. Unsent drafts wait for confirmation.
+
+**Changes of mind.** Say what you want changed while a task runs, such as “tell it to keep the old button”.
+The agent in Skyreach's chat adds that to the running task where the app allows it.
 
 - Tasks that Skyreach runs itself and tasks in a chat that is open in Claude Code take a message while they work.
 - Another app that has a Codex chat open takes none during its own turn, and only you can stop that turn. Skyreach then sends nothing by itself. The
@@ -631,10 +645,10 @@ unless you name another folder.
   app keeps the model set there, and the result says so. A chat that Skyreach ran with another model stays on it afterwards.
 - Codex reads the titles and recent messages of your other chats for this, also those of Claude Code. A result from another chat can never send a
   further task by itself.
-- **Confirming tasks.** **Settings → Other chats → Confirm tasks before sending** decides whether a task waits for you. With **Smart**, simple tasks start at once, larger ones wait for
+- **Confirming tasks.** **Settings → Other chats → Confirm tasks before sending** decides whether a task waits for you. With **Smart**, simple tasks join the queue immediately, larger ones wait for
   your confirmation, and medium ones count down for 20 seconds, which you can change there or by voice. The countdown starts when the reply has been read
   aloud. It pauses while you speak and until your message has been handled, so you can still change or cancel the task. **Send now** and **Cancel** always work.
-- **Merging completed tasks.** Tasks that change the same Git repository at the same time each commit on a branch of their own. **Settings → Other chats → Automatically merge completed tasks** is one switch for
+- **Merging completed tasks.** If you request parallel edits or a separate preview, Skyreach can give a task its own worktree and branch. **Settings → Other chats → Automatically merge completed tasks** is one switch for
   all projects, and it is on unless you turn it off. Skyreach then combines a clearly completed task with the latest local main branch, builds and tests the result in a separate folder, and only merges it when that passes.
   Nothing is pushed, and no branch is deleted. A conflict, a failed check, uncommitted files, an unclear result or a wish not to merge yet stops it, and the task list says why.
   - Skyreach chooses the check from the build files on the main branch (.NET, npm, pnpm, Yarn, Bun, Cargo, Go, Maven and Gradle), never from what a task says. You can enter another command under **Checks before merging (optional)**.
