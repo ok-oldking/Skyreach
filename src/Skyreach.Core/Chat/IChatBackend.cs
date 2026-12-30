@@ -16,7 +16,8 @@ public sealed record ChatRequest(string SessionId, string Text, IReadOnlyList<by
     public string? Heard { get; init; }
     /// <summary>The phone that sent it. The reply is read there and not on this PC, and a failure never ends up in the draft here.</summary>
     public Phone.PhoneOrigin? Origin { get; init; }
-    /// <summary>What Skyreach already understood of <see cref="OggOpus"/> itself, or null. Only for an agent that may not get the recording: see <see cref="RecordingNote"/>.</summary>
+    /// <summary>What Skyreach already understood of <see cref="OggOpus"/> itself, or null.
+    /// Free mic shows it until the agent sends its own transcript. An agent only gets it if it may not get the recording: see <see cref="RecordingNote"/>.</summary>
     public string? Transcript { get; init; }
     /// <summary>In Auto screenshot mode, tells Codex which pictures Skyreach saved while the user spoke this. Never part of their message.</summary>
     public string? Snapshots { get; init; }

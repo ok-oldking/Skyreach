@@ -262,7 +262,8 @@ public sealed partial class OverlayViewModel
     }
 
     /// <summary>Like a message from the box or from speech here. Returns an error code of the phone protocol, or null.</summary>
-    internal string? SendFromPhone(PhoneOrigin origin, string text, byte[]? audio = null, string? heard = null, bool freeMic = false)
+    internal string? SendFromPhone(PhoneOrigin origin, string text, byte[]? audio = null, string? heard = null, bool freeMic = false,
+        string? transcript = null)
     {
         text = text.Trim();
         if (InSetup) return "unavailable";
@@ -277,7 +278,7 @@ public sealed partial class OverlayViewModel
         Log.Info($"Send requested by a phone tab={tab.Id} characters={text.Length}");
         var request = new ChatRequest(tab.Id, text, [], audio, freeMic)
         {
-            Origin = origin, Heard = heard, Stamp = Submission(text, origin.Input == "voice" || audio != null, freeMic)
+            Origin = origin, Heard = heard, Transcript = transcript, Stamp = Submission(text, origin.Input == "voice" || audio != null, freeMic)
         };
         if (!IsReplyPending) StartReply(request);
         else if (origin.Input == "voice") _ = SteerAsync(request);

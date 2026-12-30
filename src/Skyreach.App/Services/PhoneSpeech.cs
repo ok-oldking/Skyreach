@@ -227,7 +227,7 @@ internal sealed partial class PhoneSpeech : IPhoneSpeech
                 Finish(said.Id);
                 return;
             }
-            Finish(said.Id, _vm.SendFromPhone(new PhoneOrigin(_device, null, "voice"), said.Text, said.OggOpus, turn.Heard, freeMic: true));
+            Finish(said.Id, _vm.SendFromPhone(new PhoneOrigin(_device, null, "voice"), said.Text, said.OggOpus, turn.Heard, freeMic: true, said.Transcript));
         });
         mic.Failed += _ => Post(() => { SetFreeMic(false); Show("idle", "unavailable"); });
         Show("starting");
