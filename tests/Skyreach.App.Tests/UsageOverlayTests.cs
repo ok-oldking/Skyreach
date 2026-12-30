@@ -498,6 +498,47 @@ public partial class CompanionOverlayTests
         finally { window.Close(); }
     });
 
+    private static string[] ShownAccounts(UsageRing header) => header.Body.GetVisualDescendants()
+        .OfType<TextBlock>().Where(t => t.DataContext is UsageAgent agent && t.Text == agent.Title)
+        .Select(t => ((UsageAgent)t.DataContext!).App).ToArray();
+
+    [Fact]
+    public async Task TheHeaderMovesOnlyTheSelectedAccountToTheTop()
+    {
+        var profile = Directory.CreateTempSubdirectory("skyreach-usage-");
+        try
+        {
+            File.WriteAllText(Path.Combine(profile.CreateSubdirectory(".codex-personal").FullName, "config.toml"), "");
+            using var accounts = CodexAccounts.UseForTest(profile.FullName, Path.Combine(profile.FullName, ".codex"));
+            await Run(async (host, vm, _) =>
+            {
+                host.Limits = new(vm.UsageAgents.ToDictionary(a => a.App,
+                    _ => (Func<CancellationToken, Task<IReadOnlyList<UsageLimit>>>)(_ => Task.FromResult<IReadOnlyList<UsageLimit>>([]))));
+                var original = vm.UsageAgents.Select(a => a.App).ToArray();
+                var window = new OverlayWindow(host, vm) { KeepPosition = true };
+                try
+                {
+                    window.Show();
+                    await Drawn();
+                    var header = window.FindControl<UsageRing>("ChatUsageRing")!;
+                    header.Open();
+                    await Drawn();
+                    foreach (var app in new[] { "codex@personal", "antigravity", "codex" })
+                    {
+                        Assert.True(host.SwitchProvider(ChatProviders.All.Single(p => p.App == app)));
+                        await Drawn();
+                        Assert.True(header.IsOpen);
+                        Assert.Equal(app, header.Agent?.App);
+                        Assert.Equal(original.Where(a => a != app).Prepend(app), ShownAccounts(header));
+                        Assert.Equal(original, vm.UsageAgents.Select(a => a.App));
+                    }
+                }
+                finally { window.Close(); }
+            });
+        }
+        finally { profile.Delete(true); }
+    }
+
     [Fact]
     public Task AnotherAgentTakesOverFromThePopupOfTheHeader() => Run(async (host, vm, _) =>
     {
@@ -567,6 +608,7 @@ public partial class CompanionOverlayTests
             await Drawn();
             Assert.True(header.IsOpen);
             Assert.Equal(["Codex", "Claude Code (main chat)", "Antigravity", "DeepSeek Harness"], Titles());
+            Assert.Equal(["claude", "codex", "antigravity", "dsh"], ShownAccounts(header));
             Assert.Equal(["Codex", "Antigravity", "DeepSeek Harness"], Offered());
             AssertNightPalette();
             root.MouseMove(new Point(-50, -50));

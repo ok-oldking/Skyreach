@@ -58,7 +58,9 @@ public partial class UsageRing : UserControl
     private double _nearest;
     private bool _byKeyboard;
 
-    private IReadOnlyList<UsageAgent> Shown => All ?? (Agent is { } agent ? [agent] : []);
+    // Only the header lists every account. Keep the shared list in provider order.
+    private IReadOnlyList<UsageAgent> Shown => All?.OrderByDescending(a => a == Agent).ToArray()
+        ?? (Agent is { } agent ? [agent] : []);
 
     public UsageRing()
     {
@@ -103,9 +105,7 @@ public partial class UsageRing : UserControl
                 // It would stay in front of the browser.
                 Close();
             }
-            if (e.Source is not Button { DataContext: UsageAgent agent } button) return;
-            TakeOver?.Execute(agent);
-            if (_byKeyboard && !button.IsVisible) FocusButton();
+            if (e.Source is Button { DataContext: UsageAgent agent }) TakeOver?.Execute(agent);
         });
     }
 
@@ -153,6 +153,8 @@ public partial class UsageRing : UserControl
     {
         if (GetValue(MouseProperty)?.Invoke() is not { } at || TopLevel.GetTopLevel(SheetBody) == null || TopLevel.GetTopLevel(Ring) == null) return false;
         var (ring, sheet) = (OnScreen(Ring), OnScreen(SheetBody));
+        // Moving the selected account can detach the button under a stationary pointer.
+        if (sheet.Contains(new PixelPoint(at.X, at.Y))) return true;
         if (at.X >= sheet.X && at.X < sheet.Right && at.Y >= Math.Min(ring.Bottom, sheet.Bottom) && at.Y <= Math.Max(ring.Y, sheet.Y)) return true;
         double x = Math.Max(0, Math.Max(sheet.X - at.X, at.X - sheet.Right)), y = Math.Max(0, Math.Max(sheet.Y - at.Y, at.Y - sheet.Bottom));
         var distance = Math.Sqrt(x * x + y * y);
@@ -211,5 +213,7 @@ public partial class UsageRing : UserControl
         Ring.IsVisible = Agent != null;
         Accounts.ItemTemplate = (IDataTemplate)Resources[All == null ? "OneAccount" : "EveryAccount"]!;
         Accounts.ItemsSource = Shown;
+        // Reordering replaces the focused button even when the switch came from outside the popup.
+        if (_byKeyboard && IsOpen) FocusButton();
     }
 }
