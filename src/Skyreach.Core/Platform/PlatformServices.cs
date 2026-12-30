@@ -19,5 +19,6 @@ public sealed record PlatformServices(
     internal Func<Phone.IPhoneEntrance>? PhoneRadio { get; init; }
     /// <summary>Shows this PC to phones in the same network.</summary>
     internal Func<Phone.IPhoneBeacon>? PhoneBeacon { get; init; }
+    internal Func<Phone.PhoneAudioOutput, Action<float[]>, Phone.IPhoneVoice>? PhoneVoice { get; init; }
     internal Chat.BuildOutputCleanup? CleanBuildOutputs { get; init; }
 }

@@ -13,6 +13,7 @@ using DataChannelDotnet.Bindings;
 using DataChannelDotnet.Data;
 using DataChannelDotnet.Impl;
 using Skyreach.Core.Phone;
+using Skyreach.Core.Voice;
 
 namespace Skyreach.Tests;
 
@@ -459,7 +460,7 @@ public class PhoneTests : IDisposable
         public bool Closed;
         public void Send(string frame) => Got.Add((JsonObject)JsonNode.Parse(frame)!);
         public void SendAudio(ReadOnlySpan<byte> opus, uint timestamp, bool first) { }
-        public event Action<float[]>? Audio { add { } remove { } }
+        public event Action<DecodedAudio>? Audio { add { } remove { } }
         public event Action<string>? Received;
         event Action? IPhonePeer.Closed { add { } remove { } }
         public void Say(string type, string id, JsonObject? data = null) => Received?.Invoke(new JsonObject { ["v"] = 1, ["id"] = id, ["type"] = type, ["at"] = "2026-12-27T03:00:00.000Z", ["data"] = data }.ToJsonString());
@@ -666,16 +667,24 @@ public class PhoneTests : IDisposable
     }
 
     [Fact]
-    public void PhoneEchoCancellationRequiresConfirmationForEachTrack()
+    public void PhoneEchoCancellationRequiresAReferenceForEachTrack()
     {
-        var phone = new PhoneMicrophone();
+        var phone = new PhoneMicrophone(deliver => new Voice(deliver));
         using var listener = phone.Listen("", _ => { }, _ => { });
         Assert.False(listener.CancelsEcho);
-        phone.ProcessingActive = true;
+        phone.Feed(new(1, 0, 0, [0.2f]));
         Assert.True(listener.CancelsEcho);
         phone.Forget();
         using var next = phone.Listen("", _ => { }, _ => { });
         Assert.False(next.CancelsEcho);
+    }
+
+    private sealed class Voice(Action<float[]> deliver) : IPhoneVoice
+    {
+        public bool CancelsEcho { get; private set; }
+        public void Add(DecodedAudio block) { CancelsEcho = true; deliver(block.Samples); }
+        public void Finish() { }
+        public void Dispose() { }
     }
 
     [Fact]
@@ -685,10 +694,10 @@ public class PhoneTests : IDisposable
         using var empty = microphone.Start("");
         Assert.Empty(empty.Stop());
         using var quiet = microphone.Start("");
-        microphone.Feed(new float[320]);
+        microphone.Feed(new(1, 0, 0, new float[320]));
         Assert.Null(Skyreach.Core.Voice.VoiceMessage.Encode(quiet.Stop()));
         using var speech = microphone.Start("");
-        microphone.Feed(Enumerable.Repeat(0.1f, 3200).ToArray());
+        microphone.Feed(new(1, 960, 0, Enumerable.Repeat(0.1f, 3200).ToArray()));
         Assert.NotNull(Skyreach.Core.Voice.VoiceMessage.Encode(speech.Stop()));
     }
 
@@ -735,7 +744,7 @@ public class PhoneTests : IDisposable
         {
             p.Opened += () => opened.TrySetResult();
             p.Received += message => text.TrySetResult(message);
-            p.Audio += samples => { loudest = Math.Max(loudest, samples.Max()); if (loudest > 0.2f) heard.TrySetResult(); };
+            p.Audio += block => { loudest = Math.Max(loudest, block.Samples.Max()); if (loudest > 0.2f) heard.TrySetResult(); };
         });
         using (peer)
         {

@@ -18,7 +18,7 @@ internal sealed partial class PhoneSpeech : IPhoneSpeech
     private readonly AppHost _host;
     private readonly OverlayViewModel _vm;
     private readonly OverlayViewModel.PhoneDesk _desk;
-    private readonly PhoneMicrophone _microphone = new();
+    private readonly PhoneMicrophone _microphone;
     private readonly PhoneAudioOutput _output = new();
     private readonly LocalDictation _dictation;
     private readonly LocalVoice _voice;
@@ -38,6 +38,7 @@ internal sealed partial class PhoneSpeech : IPhoneSpeech
     {
         (_device, _host, _vm, _desk) = (device, host, vm, desk);
         _readAloud = host.Settings.PhoneReadAloud;
+        _microphone = new(host.Platform.PhoneVoice is { } create ? deliver => create(_output, deliver) : null);
         _dictation = host.CreateDictation(_microphone);
         _dictation.Started += (success, _) => Dispatcher.UIThread.Post(() => OnStarted(success));
         _dictation.Finished += result => Dispatcher.UIThread.Post(() => OnFinished(result));
@@ -58,12 +59,11 @@ internal sealed partial class PhoneSpeech : IPhoneSpeech
     public bool CanRead => _host.PhoneReader != null || _host.PhoneCodex;
     public void ReportProcessing(bool active)
     {
-        _microphone.ProcessingActive = active && !IsAndroid && _feed != null;
-        Log.Info($"Phone native voice processing verified={_microphone.ProcessingActive}; unverified input waits for playback");
+        Log.Info($"Phone native voice processing reported={active} platform={Kind}");
     }
     private CodexReadAloud? _codex;
     private bool _readsCodex;
-    private Action<float[]>? _feed;
+    private Action<DecodedAudio>? _feed;
     private readonly Lock _audioGate = new();
     private volatile bool _receivedSamples;
     public bool SupportsRelease { get; set; } = true;
@@ -126,18 +126,19 @@ internal sealed partial class PhoneSpeech : IPhoneSpeech
             if (enabled && _peer != null)
             {
                 var epoch = AudioEpoch;
-                void Feed(float[] samples)
+                Action<DecodedAudio>? receive = null;
+                receive = block =>
                 {
                     lock (_audioGate)
                     {
-                        if (_feed == null || epoch != AudioEpoch || samples.Length == 0) return;
-                        _microphone.Feed(samples);
+                        if (_feed != receive || epoch != AudioEpoch || block.Samples.Length == 0) return;
+                        _microphone.Feed(block);
                         _receivedSamples = true;
                     }
-                }
-                _peer.Audio += _feed = Feed;
+                };
                 _output.Local = Saved.PhoneInputPcOutput ? _host.Platform.Audio : null;
                 _output.Peer = _peer;
+                _peer.Audio += _feed = receive;
                 return;
             }
         }

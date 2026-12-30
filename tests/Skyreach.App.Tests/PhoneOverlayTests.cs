@@ -24,9 +24,14 @@ public partial class CompanionOverlayTests
         public void SendMic(uint timestamp, byte[] payload) => Uplink?.Invoke(100, timestamp, payload);
         public void Send(string frame) { }
         public void SendAudio(ReadOnlySpan<byte> opus, uint timestamp, bool first) => Interlocked.Increment(ref Packets);
-        public event Action<float[]>? Audio;
+        public event Action<DecodedAudio>? Audio;
         public bool AcceptsAudio => Audio != null;
-        public void Feed(float[] block) => Audio?.Invoke(block);
+        private uint _timestamp;
+        public void Feed(float[] block, long? arrival = null)
+        {
+            Audio?.Invoke(new(100, _timestamp, arrival ?? System.Diagnostics.Stopwatch.GetElapsedTime(0).Ticks, block));
+            _timestamp += (uint)block.Length * 3;
+        }
         public event Action<string>? Received { add { } remove { } }
         public event Action? Closed { add { } remove { } }
         public void Dispose() { }

@@ -29,7 +29,20 @@ public partial class CompanionOverlayTests
             }
         }, null, 0, 10);
         public volatile bool Held;
-        public bool Paused { get => Held; set { lock (_waiting) Held = value; } }
+        public int Pauses, Resumes;
+        public bool Paused
+        {
+            get => Held;
+            set
+            {
+                lock (_waiting)
+                {
+                    if (Held == value) return;
+                    if (value) Pauses++; else Resumes++;
+                    Held = value;
+                }
+            }
+        }
         public float[] Heard { get { lock (_waiting) return _heard.ToArray(); } }
         public int SampleRate => 100;
         public IAudioStream Open(int sampleRate) { lock (_waiting) _played = _written = 0; return this; }

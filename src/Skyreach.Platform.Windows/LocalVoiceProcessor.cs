@@ -12,8 +12,10 @@ internal sealed class SpeakerTimeline
 
     private static long Position(long ticks) => (long)Math.Round(ticks * (LocalVoiceProcessor.Rate / 1e7));
 
-    public void Add(long time, ReadOnlySpan<float> samples)
+    public void Add(long time, ReadOnlySpan<float> samples, int rate = LocalVoiceProcessor.Rate)
     {
+        if (rate != LocalVoiceProcessor.Rate)
+            samples = WindowsMicrophone.Resample(samples.ToArray(), rate, LocalVoiceProcessor.Rate);
         var position = Position(time);
         foreach (var sample in samples)
         {

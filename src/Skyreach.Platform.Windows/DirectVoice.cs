@@ -10,7 +10,7 @@ internal sealed class DirectVoice : IDisposable
     private readonly int _rate, _frame;
     private readonly WindowsAudioOutput? _playback;
     private readonly Action<float[]> _deliver;
-    private readonly Func<SpeakerTimeline, bool>? _testReference;
+    private readonly Func<SpeakerTimeline, bool>? _readReference;
     private LocalVoiceProcessor? _processor;
     private AudioClient? _loopback;
     private Reader? _reader;
@@ -26,12 +26,12 @@ internal sealed class DirectVoice : IDisposable
     internal bool Processing => _processor != null;
 
     internal DirectVoice(int rate, bool systemEcho, bool systemNoise, Action<float[]> deliver,
-        Func<SpeakerTimeline, bool>? testReference = null, WindowsAudioOutput? playback = null)
+        Func<SpeakerTimeline, bool>? readReference = null, WindowsAudioOutput? playback = null)
     {
         _rate = rate;
         _frame = rate / 100;
         _deliver = deliver;
-        _testReference = testReference;
+        _readReference = readReference;
         _playback = playback;
         _pending = new float[8 * _frame];
         try
@@ -67,10 +67,10 @@ internal sealed class DirectVoice : IDisposable
         Emit(_count / _frame - (available ? 2 : 0), available);
     }
 
-    public void Finish()
+    public void Finish(bool drainReference = true)
     {
         if (_count == 0) return;
-        var available = _processor != null && Reference(PhoneMicBuffer.Now);
+        var available = drainReference && _processor != null && Reference(PhoneMicBuffer.Now);
         Emit((_count + _frame - 1) / _frame, available);
     }
 
@@ -116,16 +116,25 @@ internal sealed class DirectVoice : IDisposable
     {
         try
         {
-            if (_testReference != null) return _testReference(_processor!.Speakers);
-            if (now >= _nextCheck || _selection != _playback?.SelectedDevice)
+            // Explicit selections take effect immediately. Also follow changes to
+            // the default device and fallback from a disconnected named endpoint.
+            if (_selection != _playback?.SelectedDevice)
             {
+                if (_selection != null) CloseReference();
                 _selection = _playback?.SelectedDevice;
+                _nextCheck = 0;
+            }
+            if (_processor == null) return false;
+            if (_readReference != null) return _readReference(_processor.Speakers);
+            if (now >= _nextCheck)
+            {
                 _nextCheck = now + TimeSpan.TicksPerSecond / 2;
                 using var devices = new MMDeviceEnumerator();
                 using var device = Speakers(devices, _playback);
                 if (device.ID != _endpoint)
                 {
                     if (_endpoint != null) CloseReference();
+                    if (_processor == null) return false;
                     _loopback = Open(device, loopback: true, nativeRate: true);
                     var format = _loopback.MixFormat;
                     _speakerRate = format.SampleRate;
@@ -148,16 +157,8 @@ internal sealed class DirectVoice : IDisposable
         }
     }
 
-    private void OnSpeakers(long time, ReadOnlySpan<float> samples)
-    {
-        var timeline = _processor!.Speakers;
-        if (_speakerRate == LocalVoiceProcessor.Rate) timeline.Add(time, samples);
-        else
-        {
-            var converted = WindowsMicrophone.Resample(samples.ToArray(), _speakerRate, LocalVoiceProcessor.Rate);
-            timeline.Add(time, converted);
-        }
-    }
+    private void OnSpeakers(long time, ReadOnlySpan<float> samples) =>
+        _processor!.Speakers.Add(time, samples, _speakerRate);
 
     private void CloseReference(bool reset = true)
     {

@@ -22,7 +22,7 @@ public class FreeMicTests
         await ready.Task.WaitAsync(TimeSpan.FromSeconds(5));
         void Feed(int blocks, float value)
         {
-            for (var i = 0; i < blocks; i++) phone.Feed(Enumerable.Repeat(value, SpeechTurns.FrameSize).ToArray());
+            for (var i = 0; i < blocks; i++) phone.Feed(new(1, 0, 0, Enumerable.Repeat(value, SpeechTurns.FrameSize).ToArray()));
         }
         Feed(90, 0);
         for (var i = 0; i < 2; i++) { Feed(30, 0.25f); Feed(105, 0); }

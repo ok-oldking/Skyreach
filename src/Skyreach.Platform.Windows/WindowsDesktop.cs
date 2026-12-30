@@ -19,6 +19,7 @@ public sealed partial class WindowsDesktop : IDesktopIntegration
             WindowsVoice.Installed(), new Core.Voice.CodexReadAloud(audio), Control: new WindowsDesktopControl())
         {
             PhoneRadio = () => new WindowsPhoneRadio(), PhoneBeacon = () => new WindowsPhoneBeacon(),
+            PhoneVoice = (output, deliver) => new PhoneVoice(output, deliver),
             CleanBuildOutputs = WindowsBuildOutputs.CleanAsync
         };
     }

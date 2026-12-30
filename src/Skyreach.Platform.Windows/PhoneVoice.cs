@@ -1,0 +1,90 @@
+using Skyreach.Core.Phone;
+using Skyreach.Core.Platform;
+using Skyreach.Core.Voice;
+
+namespace Skyreach.Platform.Windows;
+
+/// <summary>One direct phone track, decoded at 16 kHz. Only the hybrid route opens PC loopback.</summary>
+internal sealed class PhoneVoice(PhoneAudioOutput output, Action<float[]> deliver,
+    Func<SpeakerTimeline, bool>? speakers = null) : IPhoneVoice
+{
+    private const long Ms = TimeSpan.TicksPerMillisecond;
+    private readonly Queue<(long Time, float[] Frame)> _rendered = [];
+    private DirectVoice? _voice;
+    private IAudioOutput? _local;
+    private uint _source, _next;
+    private long _end, _earliest, _window;
+
+    public bool CancelsEcho => _voice?.CancelsEcho == true;
+
+    public void Add(DecodedAudio block)
+    {
+        var local = output.Local;
+        var duration = block.Samples.Length * TimeSpan.TicksPerSecond / 16_000;
+        var expected = _end + duration;
+        // The decoder has already reordered RTP and filled small losses. A remaining
+        // timestamp jump (including DTX) starts a new timeline, never replay a gap.
+        if (_voice == null || _local != local || block.Source != _source || block.Timestamp != _next ||
+            Math.Abs(block.Arrival - expected) > 250 * Ms)
+        {
+            if (block.Source == _source) _voice?.Finish(drainReference: false);
+            Close();
+            _local = local;
+            _source = block.Source;
+            _window = _end = block.Arrival;
+            _earliest = long.MaxValue;
+            if (local == null) output.Rendered += OnRendered;
+            var reference = speakers;
+            if (local == null) reference = ReadPhone;
+            else if (local is not WindowsAudioOutput) reference ??= _ => false;
+            _voice = new DirectVoice(16_000, false, false, deliver, reference, local as WindowsAudioOutput);
+        }
+        else
+        {
+            // Advance in RTP sample time, independent of packet batching and worker delays.
+            // The earliest arrival bounds capture from above. Leave the residual codec,
+            // propagation and acoustic delay to AEC3. Slew slowly with independent clocks.
+            _end = Math.Min(expected, block.Arrival);
+            _earliest = Math.Min(_earliest, block.Arrival - _end);
+            if (_end - _window >= TimeSpan.TicksPerSecond)
+            {
+                _end += Math.Min(_earliest, Ms / 2);
+                _window = _end;
+                _earliest = long.MaxValue;
+            }
+        }
+        _next = unchecked(block.Timestamp + (uint)block.Samples.Length * 3);
+        _voice.Add(block.Samples, _end);
+    }
+
+    // The phone sender runs ahead in bursts. Preserve its scheduled render times
+    // and copy the reusable mix buffer before the next packet overwrites it.
+    private void OnRendered(long time, float[] frame)
+    {
+        lock (_rendered)
+        {
+            if (_rendered.Count == 25) _rendered.Dequeue();
+            _rendered.Enqueue((time, (float[])frame.Clone()));
+        }
+    }
+
+    private bool ReadPhone(SpeakerTimeline timeline)
+    {
+        lock (_rendered)
+            while (_rendered.TryDequeue(out var packet)) timeline.Add(packet.Time, packet.Frame);
+        return true;
+    }
+
+    public void Finish() => _voice?.Finish();
+
+    private void Close()
+    {
+        if (_voice == null) return;
+        if (_local == null) output.Rendered -= OnRendered;
+        lock (_rendered) _rendered.Clear();
+        _voice.Dispose();
+        _voice = null;
+    }
+
+    public void Dispose() => Close();
+}
