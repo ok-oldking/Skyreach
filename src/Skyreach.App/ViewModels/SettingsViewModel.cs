@@ -188,15 +188,16 @@ public sealed partial class SettingsViewModel : ObservableObject
     [ObservableProperty] private bool _kokoroInstalled;
     [ObservableProperty] private bool _isDownloadingKokoro;
     [ObservableProperty] private double _kokoroDownloadPercent;
-    private bool _testingVoice;
+    private CancellationTokenSource? _voiceTest;
+    private bool _testingVoice => _voiceTest != null;
     /// <summary>The test of the voice in use was played to its end.</summary>
     [ObservableProperty] private bool _voicePlayed;
     /// <summary>End a test that is still playing.</summary>
     public void StopVoiceTest()
     {
-        if (!_testingVoice) return;
-        _testingVoice = false;
-        _host.Voice.Reset();
+        if (_voiceTest is not { } test) return;
+        _voiceTest = null;
+        test.Cancel();
         RefreshVoiceStatus();
     }
     [ObservableProperty] private string _voiceStatus = "";
@@ -241,7 +242,6 @@ public sealed partial class SettingsViewModel : ObservableObject
         _host.AudioCppDownload.Changed += OnAudioCppDownloadChanged;
         _host.AudioCppVoiceDownload.Changed += OnAudioCppDownloadChanged;
         _host.AudioCppAlignerDownload.Changed += OnAudioCppDownloadChanged;
-        _host.Voice.Completed += OnVoiceCompleted;
         _host.Guide.Changed += OnGuideChanged;
         _host.Agents.Schedules.Changed += OnSchedulesChanged;
         _host.Agents.Changed += OnMergesChanged;
@@ -359,7 +359,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         _host.AudioCppDownload.Changed -= OnAudioCppDownloadChanged;
         _host.AudioCppVoiceDownload.Changed -= OnAudioCppDownloadChanged;
         _host.AudioCppAlignerDownload.Changed -= OnAudioCppDownloadChanged;
-        _host.Voice.Completed -= OnVoiceCompleted;
+        StopVoiceTest();
         _host.Guide.Changed -= OnGuideChanged;
         _host.Agents.Schedules.Changed -= OnSchedulesChanged;
         _host.Agents.Changed -= OnMergesChanged;
@@ -672,7 +672,8 @@ public sealed partial class SettingsViewModel : ObservableObject
     private void SelectReader(string backend)
     {
         if (_loading || backend == S.ReadingMethod) return;
-        _testingVoice = VoicePlayed = false;
+        StopVoiceTest();
+        VoicePlayed = false;
         Save(s => s.ReadingMethod = backend);
         _host.ApplyVoiceSettings();
         ShowReader();
@@ -800,17 +801,22 @@ public sealed partial class SettingsViewModel : ObservableObject
         _loading = false;
     }
 
-    [RelayCommand]
-    private void TestVoice()
+    [RelayCommand(AllowConcurrentExecutions = true)]
+    private async Task TestVoice()
     {
+        StopVoiceTest();
+        VoicePlayed = false;
+        var phone = _host.PhoneAudio;
+        var problem = phone != null ? phone.PreviewProblem
+            : _host.Voice.IsPlaying ? "Wait for playback to finish before testing the voice."
+            : _host.Dictation.IsRecording || _host.Platform.Audio.Paused ? "Wait for recording to finish before testing the voice."
+            : null;
+        if (problem != null) { VoiceStatus = T(problem); return; }
+
+        if (UseAudioCpp) ChooseShownVoice();
         _applyTimer.Stop();
         _host.ApplySettings();
         if (!_host.HasLocalReader) { RefreshVoiceStatus(); return; }
-        if (UseAudioCpp) ChooseShownVoice();
-        VoiceStatus = UseAudioCpp || UseGptSovits ? T("Loading the voice model… the first time can take a minute.") : "";
-        _host.Voice.Reset();
-        VoicePlayed = false;
-        _testingVoice = true;
         const string sample = "Hello! This is how Skyreach will read replies to you.";
         var preview = UseWindowsVoice ? _host.WindowsVoice?.Language.Split('-')[0] switch
         {
@@ -818,15 +824,17 @@ public sealed partial class SettingsViewModel : ObservableObject
             "zh" => "你好！Skyreach 会用这个声音为你朗读回复。",
             _ => T(sample),
         } : UseSherpaVoice ? "你好！现在可以用中文和 English 朗读回复。" : T(sample);
-        _host.Voice.Announce(preview);
-    }
-
-    private void OnVoiceCompleted(bool success, string message) => Dispatcher.UIThread.Post(() =>
-    {
-        if (!_testingVoice) return;
-        _testingVoice = false;
+        // Allow audio.cpp's ten-minute cold start, but also bound a stalled output or server.
+        using var test = new CancellationTokenSource(TimeSpan.FromMinutes(12));
+        _voiceTest = test;
+        VoiceStatus = UseAudioCpp || UseGptSovits ? T("Loading the voice model… the first time can take a minute.") : "";
+        var (success, message) = await (phone != null ? phone.PreviewAsync(preview, test.Token)
+            : _host.Voice.PreviewAsync(preview, test.Token));
+        if (_voiceTest != test) return;
+        _voiceTest = null;
+        if (test.IsCancellationRequested) { VoiceStatus = T("The voice test timed out. Try again."); return; }
         VoicePlayed = success;
         if (success) RefreshVoiceStatus();
         else VoiceStatus = UserErrors.Explain(message);
-    });
+    }
 }

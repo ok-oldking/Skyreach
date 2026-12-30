@@ -242,6 +242,43 @@ public sealed class LocalVoice : IDisposable
         }
     }
 
+    /// <summary>Play one sample on an idle reader. Reset suppresses Completed, so wait on this session directly.</summary>
+    internal async Task<(bool Success, string Message)> PreviewAsync(string message, CancellationToken cancel)
+    {
+        Session preview;
+        lock (_gate)
+        {
+            if (_server == null) return (false, "This voice is unavailable on the current audio device.");
+            if (_session is { Finished: false }) return (false, "Wait for playback to finish before testing the voice.");
+            _session = preview = new Session(this, _server, message) { IsReply = false, IsPreview = true };
+            preview.Enqueue(message);
+            preview.Close();
+        }
+
+        void StopPreview()
+        {
+            lock (_gate)
+            {
+                if (_session == preview) _session = null;
+                preview.Stop();
+            }
+        }
+
+        using var registration = cancel.Register(StopPreview);
+        try
+        {
+            var result = await preview.Playback!.WaitAsync(preview.Cancellation);
+            return preview.Stopped ? (false, "Stopped") : result;
+        }
+        catch (OperationCanceledException) when (preview.Stopped) { return (false, "Stopped"); }
+        catch (Exception error)
+        {
+            StopPreview();
+            Log.Error("Voice preview failed", error);
+            return (false, $"Local voice failed: {error.Message}");
+        }
+    }
+
     /// <summary>Speak a short status line, such as an error, before or instead of a reply.</summary>
     public void Announce(string message)
     {
@@ -326,7 +363,10 @@ public sealed class LocalVoice : IDisposable
         public bool IsEarly { get; }
         /// <summary>It reads the assistant's words in the open chat, not a hint or a status line. Guarded by the owner's gate.</summary>
         public bool IsReply { get; set; } = true;
+        public bool IsPreview { get; init; }
         public bool Stopped => _cancel.IsCancellationRequested;
+        public CancellationToken Cancellation => _cancel.Token;
+        public Task<(bool Success, string Message)>? Playback { get; }
         /// <summary>The session that has to end before this one speaks. Guarded by the owner's gate.</summary>
         public Session? Waiting { get; private set; }
         private readonly TaskCompletionSource _ended = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -349,7 +389,8 @@ public sealed class LocalVoice : IDisposable
             _server = server;
             _fullText = text;
             _readsLines = readsLines;
-            _ = readsLines ? Task.Run(() => ReadWithCodex(codex)) : Task.Run(RunAsync);
+            if (readsLines) _ = Task.Run(() => ReadWithCodex(codex));
+            else Playback = Task.Run(RunAsync);
         }
 
         /// <summary>
@@ -480,7 +521,7 @@ public sealed class LocalVoice : IDisposable
             Finish(error == null, error ?? "Codex Read Aloud");
         }
 
-        private async Task RunAsync()
+        private async Task<(bool Success, string Message)> RunAsync()
         {
             var ct = _cancel.Token;
             var reader = _sentences.Reader;
@@ -571,7 +612,7 @@ public sealed class LocalVoice : IDisposable
                 }
                 ct.ThrowIfCancellationRequested();
                 if (stream is not null) await stream.DrainAsync(ct);
-                result = (true, "Local voice finished");
+                result = IsPreview && stream == null ? (false, "The voice produced no audio.") : (true, "Local voice finished");
             }
             catch (OperationCanceledException)
             {
@@ -607,6 +648,7 @@ public sealed class LocalVoice : IDisposable
             }
             Log.Info($"{result.Message} characters={_spokenCharacters} sentences={timings.Count} measured={timings.Count(t => t.IsMeasured)}");
             Finish(result.Success, result.Message);
+            return result;
 
             int Heard(double played)
             {

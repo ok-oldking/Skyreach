@@ -463,14 +463,34 @@ internal sealed partial class PhoneSpeech : IPhoneSpeech
         return null;
     }
 
+    // Settings must check before applying the reader, which stops any current phone speech.
+    internal string? PreviewProblem => _feed == null ? "Wait for the audio device to finish switching."
+        : _voice.IsPlaying ? "Wait for playback to finish before testing the voice."
+        : _state != "idle" || _preparing != null || _output.Paused ? "Wait for recording to finish before testing the voice."
+        : null;
+
+    private void BeginPreview(ISpeechSynthesizer? reader, ICodexReadAloud? codex = null)
+    {
+        _voice.SetSynthesizer(reader, codex);
+        _preview = true;
+        Changed?.Invoke();
+    }
+
+    internal async Task<(bool Success, string Message)> PreviewAsync(string sample, CancellationToken cancel)
+    {
+        if (PreviewProblem is { } problem) return (false, problem);
+        if (_host.PhoneReader is not { } reader) return (false, "This voice is unavailable on the current audio device.");
+        BeginPreview(reader);
+        try { return await _voice.PreviewAsync(sample, cancel); }
+        finally { if (!_voice.IsPlaying) EndReading(); }
+    }
+
     public string? PreviewReader()
     {
         if (_feed == null || !CanRead) return "unavailable";
         if (_state != "idle" || _voice.IsPlaying) return "busy";
         const string sample = "你好，Skyreach！This is a voice preview.";
-        _preview = true;
-        Changed?.Invoke();
-        _voice.SetSynthesizer(_host.PhoneReader, _host.PhoneCodex ? _codex ??= new CodexReadAloud(_output) : null);
+        BeginPreview(_host.PhoneReader, _host.PhoneCodex ? _codex ??= new CodexReadAloud(_output) : null);
         if (_host.PhoneCodex) _voice.ReadCodexHint(sample);
         else _voice.Announce(sample);
         return null;

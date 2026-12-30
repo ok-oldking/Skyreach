@@ -212,7 +212,7 @@ public sealed partial class OverlayViewModel
             CancelTalking();
             if (Dictation == DictationPhase.Finishing) CancelDictation("");
         }
-        _host.SetPcAudio(next == null);
+        _host.SetAudioOwner(next);
         _host.Platform.Hotkeys.SetTalkBlocked(FreeMicOn);
         next?.EnableAudio(true);
         if (next is { SyncChoices: true, Selected: true } && Settings.AudioChoices is { Owner: "phone", Free: true, Virtual: not true, FreeOnVirtual: false })

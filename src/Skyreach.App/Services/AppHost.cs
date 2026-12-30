@@ -75,7 +75,8 @@ public sealed class AppHost : IAsyncDisposable
     internal IVirtualMicrophone? VirtualMic => Platform.Microphone.VirtualMic;
     internal bool CanStartVirtualMic => !_closing && PcAudio && !FreeMic.IsRunning && !Dictation.IsRecording;
 
-    internal bool PcAudio { get; private set; } = true;
+    internal PhoneSpeech? PhoneAudio { get; private set; }
+    internal bool PcAudio => PhoneAudio == null;
     private CancellationTokenSource _previews = new();
     internal async Task PlayPreviewAsync(Uri source, CancellationToken cancel)
     {
@@ -84,11 +85,12 @@ public sealed class AppHost : IAsyncDisposable
         await Platform.Audio.PlayPreviewAsync(source, linked.Token);
     }
 
-    internal void SetPcAudio(bool enabled)
+    internal void SetAudioOwner(PhoneSpeech? phone)
     {
-        if (enabled == PcAudio) return;
-        PcAudio = enabled;
-        if (!enabled)
+        var wasPc = PcAudio;
+        PhoneAudio = phone;
+        if (wasPc == PcAudio) return;
+        if (!PcAudio)
         {
             MicPanel.Stop();
             _previews.Cancel();
