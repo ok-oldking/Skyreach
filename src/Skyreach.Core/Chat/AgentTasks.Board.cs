@@ -126,8 +126,8 @@ public sealed partial class AgentTasks
         lock (_gate)
         {
             var scheduled = Waiting();
-            var shown = _tasks.Where(t => !t.Dismissed && (!t.Past || t.IsOpen || Paused(t)) && t.Problem != BecameBusy && Continuation(t) == null).ToList();
-            return scheduled.Concat(MergeRows()).Concat(shown.Where(t => t.Ended == null).Reverse().OrderBy(t => t.Development is { Claimed: false } d ? d.Order : int.MaxValue).Concat(shown.Where(t => t.Ended != null).OrderByDescending(t => t.EndedAt).Where((t, i) => i < ShownEnded || t.IsOpen || Paused(t))).Select(View)).ToList();
+            var shown = _tasks.Where(t => !t.Dismissed && (!t.Past || t.IsOpen || NeededByQueue(t)) && t.Problem != BecameBusy && Continuation(t) == null).ToList();
+            return scheduled.Concat(MergeRows()).Concat(shown.Where(t => t.Ended == null).Reverse().OrderBy(t => t.Development is { Claimed: false } d ? d.Order : int.MaxValue).Concat(shown.Where(t => t.Ended != null).OrderByDescending(t => t.EndedAt).Where((t, i) => i < ShownEnded || t.IsOpen || NeededByQueue(t))).Select(View)).ToList();
         }
     }
 
@@ -286,10 +286,12 @@ public sealed partial class AgentTasks
     public async Task<bool> RetryAsync(string id, CancellationToken token = default)
     {
         AgentTask? task;
+        string continues;
         lock (_gate)
         {
             task = _tasks.FirstOrDefault(t => t.Id == id && !t.Dismissed);
             if (task == null || !CanRetry(task)) return false;
+            continues = task.Earlier == null && !NeededByQueue(task) ? "" : task.Id;
             // A second click finds nothing to send.
             task.Dismissed = true;
         }
@@ -306,7 +308,7 @@ public sealed partial class AgentTasks
         try
         {
             result = await SendAsync(isNew && !IsOwn(task.Folder) ? task.App : "", task.Chat, !isNew ? "" : IsOwn(task.Folder) ? AgentTools.Side : task.Folder,
-                task.Message, task.Pc || isNew || task.Now ? AgentTools.Now : AgentTools.Queue, task.Summary, "", task.Earlier == null && !Paused(task) ? "" : task.Id, token, bypassDraft: true, overrides: task.Overrides, pc: task.Pc,
+                task.Message, task.Pc || isNew || task.Now ? AgentTools.Now : AgentTools.Queue, task.Summary, "", continues, token, bypassDraft: true, overrides: task.Overrides, pc: task.Pc,
                 branch: task.Development?.Branch ?? "", work: task.Read ? AgentTools.WorkRead : "", sameWork: !isNew ? "" : task.Place != null ? task.Id : task.Shares, holdMerge: task.HoldMerge,
                 // Skyreach chose the agent, so the same request may have gone to another one since.
                 asked: task.Selection.Length > 0 ? "" : null);

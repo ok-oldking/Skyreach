@@ -115,6 +115,38 @@ public sealed class DevelopmentQueueTests : ParallelWork
     }
 
     [Fact]
+    public async Task ResumingIndependentWorkKeepsAnUndeliveredPrerequisiteAvailableForRetryAfterRestart()
+    {
+        string first;
+        await using (var tasks = Tasks())
+        {
+            await Edit(tasks, "Busy");
+            var busy = await StartedAsync("Busy");
+            first = await Edit(tasks, "First", branch: "topic");
+            await Edit(tasks, "Depends", after: first);
+            var later = await Edit(tasks, "Later");
+            busy.Finish();
+            await ReportAsync(tasks, first);
+            Assert.True(tasks.ResumeProject(first));
+            (await StartedAsync("Later")).Finish();
+            await ReportAsync(tasks, later);
+            Assert.Equal(["Busy", "Later"], _runs.Select(r => r.Message));
+        }
+        Git(_project, "branch", "topic");
+        await using var restarted = Tasks();
+        restarted.Start();
+        Assert.True(restarted.Snapshot().Single(t => t.Id == first).CanRetry);
+        Assert.True(await restarted.RetryAsync(first));
+        var retry = await StartedAsync("First");
+        Assert.Equal("topic", Git(retry.Folder, "branch", "--show-current"));
+        retry.Finish();
+        var dependent = await StartedAsync("Depends");
+        Assert.Equal(retry.Folder, dependent.Folder);
+        dependent.Finish();
+        Assert.Equal(["Busy", "Later", "First", "Depends"], _runs.Select(r => r.Message));
+    }
+
+    [Fact]
     public async Task LegacyDraftAndReminderStayIdleAndCannotHoldTheNewQueue()
     {
         var now = DateTime.UtcNow;

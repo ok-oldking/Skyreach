@@ -24,6 +24,11 @@ public sealed partial class AgentTasks
         && (task.Ended is "failed" or Unverified || task.Delivery == Delivery.Unconfirmed && task.Ended != null
             || task.IsOpen && Criteria(task).Any(c => c.Owner != "optional"));
 
+    // Resuming independent work does not discharge an unsatisfied dependency. Keep even
+    // a pre-dispatch failure (no chat id) until its last dependent is cancelled or transferred.
+    private bool NeededByQueue(AgentTask task) => Paused(task) ||
+        task is { Ended: not null, Development: not null } && _tasks.Any(t => t.Ended == null && t.After == task.Id);
+
     private static bool Pending(AgentTask task) => task is { Ended: null, Development.Claimed: false };
 
     private IEnumerable<AgentTask> Line(Development entry) => _tasks
@@ -89,7 +94,7 @@ public sealed partial class AgentTasks
         var pending = Line(entry).Where(Pending).ToList();
         var index = pending.Count;
         if (prior?.Development is { } previous && SameProject(entry, previous)
-            && (Paused(prior) || _tasks.Any(t => t.Ended == null && t.After == prior.Id)))
+            && NeededByQueue(prior))
         {
             // A continuation takes the failed slot. An unrelated request never releases it.
             index = 0;

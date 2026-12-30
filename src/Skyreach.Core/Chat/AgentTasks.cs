@@ -342,7 +342,8 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         if (Interlocked.Exchange(ref _started, 1) != 0) return;
         var interruptedMerges = InterruptedMerges();
         var saved = (SavedFile.Read<List<Saved>>(_path) ?? []).Where(s => s.Development != null || UtcNow - s.Created <= Forget).DistinctBy(s => s.Id).ToList();
-        var interrupted = (SavedFile.Read<List<Interrupted>>(_interruptedPath) ?? []).Where(i => (i.Development is { Released: false, Claimed: true } && i.Ended is "failed" or Unverified || UtcNow - i.EndedAt <= Forget || i is { Ended: "completed", Attention: not null } || UtcNow - i.SettledAt <= ForgetSettled) && saved.All(s => s.Id != i.Id)).OrderBy(i => i.EndedAt).ToList();
+        var prerequisites = saved.Where(s => s.After != null).Select(s => s.After).ToHashSet();
+        var interrupted = (SavedFile.Read<List<Interrupted>>(_interruptedPath) ?? []).Where(i => (prerequisites.Contains(i.Id) || i.Development is { Released: false, Claimed: true } && i.Ended is "failed" or Unverified || UtcNow - i.EndedAt <= Forget || i is { Ended: "completed", Attention: not null } || UtcNow - i.SettledAt <= ForgetSettled) && saved.All(s => s.Id != i.Id)).OrderBy(i => i.EndedAt).ToList();
         var past = interrupted.Select(i => new AgentTask(i.App, i.Id, i.Chat, i.ClientId ?? "", i.Created)
         {
             Development = i.Development, HoldMerge = i.HoldMerge, Work = i.Work, Dismissed = i.Dismissed, Attention = i.Attention, Waiting = i.Waiting, PublicRun = i.PublicRun, ResolvedBy = i.ResolvedBy, SupersededBy = i.SupersededBy, Reminder = i.Reminder, Evidence = i.Evidence, SettledAt = i.SettledAt, Done = i.Done, Result = i.Attention != null || i.ResolvedBy != null || i.SupersededBy != null ? i.Written : "",
@@ -1408,6 +1409,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             {
                 var shared = _tasks.FirstOrDefault(t => t.Id == sameWork);
                 var inherited = earlier ?? shared;
+                var original = earlier?.Development;
                 var separate = inherited?.Development == null && (task.Place?.IsOwn == true || inherited?.Place?.IsOwn == true);
                 if (separate && branch.Length > 0 && branch != (task.Place ?? earlier?.Place ?? shared?.Place)?.Branch)
                     return new("The task already belongs to a different worktree.", true);
@@ -1424,10 +1426,10 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                     if (task.Development != null && !Save())
                     {
                         _tasks.Remove(task);
-                        if (earlier is { Development: { } previous } && !earlier.IsOpen && previous.Released)
+                        if (earlier != null && original != null && !earlier.IsOpen && earlier.Development?.Released == true)
                         {
                             TransferSlot(task, earlier);
-                            earlier.Development = previous with { Released = false };
+                            earlier.Development = original;
                         }
                         return new("Could not save the project queue. Nothing was sent.", true);
                     }
@@ -1747,9 +1749,9 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
     {
         var kept = _tasks.Where(IsKept).ToLookup(t => IsDone(Newest(t.Id)!));
         var settled = _tasks.Where(t => t.SettledAt != null).OrderByDescending(t => t.SettledAt).Take(KeptSettled).ToHashSet();
-        var interrupted = kept[false].OrderByDescending(t => t.EndedAt).Where((t, i) => i < KeptInterrupted || Paused(t))
+        var interrupted = kept[false].OrderByDescending(t => t.EndedAt).Where((t, i) => i < KeptInterrupted || NeededByQueue(t))
             .Concat(kept[true].OrderByDescending(t => t.EndedAt)
-                .Where((t, i) => i < KeptDone || settled.Contains(t) || settled.Contains(Newest(t.Id)!) || StaysOpen(t) || ActionAttempt(t) != null || StaysOpen(Newest(t.Id)!))).ToList();
+                .Where((t, i) => i < KeptDone || NeededByQueue(t) || settled.Contains(t) || settled.Contains(Newest(t.Id)!) || StaysOpen(t) || ActionAttempt(t) != null || StaysOpen(Newest(t.Id)!))).ToList();
         // They hardly ever change, and their texts can be long.
         if (string.Join(' ', interrupted.Select(t => $"{t.Id}:{t.Delivery}:{IsDone(Newest(t.Id)!)}:{StaysOpen(t)}:{t.ResolvedBy}:{t.SupersededBy}:{t.Done}:{t.ResumesAction?.Id}:{Arrived(t)?.Id}:{t.Work?.Revision}:{t.Dismissed}:{t.Development?.Released}")) is var ids && ids != _savedInterrupted)
         {
@@ -1760,7 +1762,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         return true;
         bool IsKept(AgentTask task)
         {
-            return task is { Reported: true, EndedAt: not null } && Paused(task) || task is { Ended: "failed" or "stopped" or "completed" or Unverified, EndedAt: not null, Reported: true, Followed: false, Here: null, Chat.Length: > 0 } && task.Delivery != Delivery.NotSent;
+            return task is { Reported: true, EndedAt: not null } && NeededByQueue(task) || task is { Ended: "failed" or "stopped" or "completed" or Unverified, EndedAt: not null, Reported: true, Followed: false, Here: null, Chat.Length: > 0 } && task.Delivery != Delivery.NotSent;
         }
         static bool StaysOpen(AgentTask task) => task is { IsOpen: true, Dismissed: false };
         bool HasTexts(AgentTask task) => task.ResolvedBy != null || task.SupersededBy != null || !IsDone(Newest(task.Id)!) || StaysOpen(task);
