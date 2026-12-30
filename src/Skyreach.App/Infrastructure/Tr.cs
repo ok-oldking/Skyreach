@@ -27,6 +27,27 @@ public sealed class TrExtension(string key) : MarkupExtension
     }
 }
 
+/// <summary>The label for a pet animation name, followed by the language so that it changes with it.</summary>
+public sealed class PetAnimationConverter : IMultiValueConverter
+{
+    public static readonly PetAnimationConverter Instance = new();
+
+    public object Convert(IList<object?> values, Type targetType, object? parameter, CultureInfo culture) => values[0] switch
+    {
+        "idle" => Localizer.T("Idle"),
+        "running-right" => Localizer.T("Running right"),
+        "running-left" => Localizer.T("Running left"),
+        "waving" => Localizer.T("Waving"),
+        "jumping" => Localizer.T("Jumping"),
+        "failed" => Localizer.T("Stuck"),
+        "waiting" => Localizer.T("Listening"),
+        "running" => Localizer.T("Thinking"),
+        "review" => Localizer.T("Reading aloud"),
+        "gaze" => Localizer.T("Looking around"),
+        _ => ""
+    };
+}
+
 /// <summary>
 /// {l:Agent 'Ask {0}'} — a translated string with the name of the agent that runs the main chat. The view model gives it as AgentName.
 /// </summary>

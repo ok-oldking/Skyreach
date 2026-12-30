@@ -754,8 +754,18 @@
                 <TextBlock Classes="pageTitle" Text="{l:Tr 'Pet'}" />
                 <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Your pet shows what Skyreach is doing: listening, thinking, reading or stuck.'}" />
               </StackPanel>
-              <c:PetSprite Grid.Column="1" Width="120" Height="130" PreviewActions="True"
-                           PetPath="{Binding SelectedPet.Pet.Directory}" IsHitTestVisible="False" />
+              <StackPanel Grid.Column="1" Spacing="4">
+                <c:PetSprite x:Name="PetPreview" Width="120" Height="130" PreviewActions="True"
+                             PetPath="{Binding SelectedPet.Pet.Directory}" IsHitTestVisible="False" />
+                <TextBlock x:Name="PetAnimationLabel" Classes="caption" HorizontalAlignment="Center">
+                  <TextBlock.Text>
+                    <MultiBinding Converter="{x:Static l:PetAnimationConverter.Instance}">
+                      <Binding ElementName="PetPreview" Path="CurrentAnimation" />
+                      <Binding Source="{x:Static loc:Localizer.Instance}" Path="Language" />
+                    </MultiBinding>
+                  </TextBlock.Text>
+                </TextBlock>
+              </StackPanel>
             </Grid>
             <ListBox Classes="pets" ItemsSource="{Binding Pets}" SelectedItem="{Binding SelectedPet}" Background="Transparent">
               <ListBox.ItemsPanel>

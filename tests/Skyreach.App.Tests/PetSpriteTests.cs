@@ -11,6 +11,7 @@ using Skyreach.App.ViewModels;
 using Skyreach.App.Views;
 using Skyreach.Core;
 using Skyreach.Core.Pets;
+using static Skyreach.Core.Localization.Localizer;
 
 namespace Skyreach.App.Tests;
 
@@ -96,6 +97,63 @@ public partial class CompanionOverlayTests
             vm.Detach();
         }
     }, petHeight: 320);
+
+    [Theory]
+    [InlineData("en", "Idle", "Running right", "Running left", "Waving", "Jumping", "Stuck", "Listening", "Thinking", "Reading aloud", "Looking around", "Looking around")]
+    [InlineData("zh", "空闲", "向右跑", "向左跑", "挥手", "跳跃", "出错", "聆听", "思考", "朗读", "环顾四周", "环顾四周")]
+    public Task SettingsNamesTheAnimationInThePreview(string language, params string[] names) => OnStage(async s =>
+    {
+        var user = Directory.CreateDirectory(Path.Combine(AppPaths.DownloadedPetsDirectory, "v1")).FullName;
+        File.Copy(Path.Combine(AppContext.BaseDirectory, "pet-sheets", "sheet.png"), Path.Combine(user, "sheet.png"));
+        File.WriteAllText(Path.Combine(user, "pet.json"), """{"displayName":"User pet","spritesheetPath":"sheet.png"}""");
+        s.Host.Store.Update(settings => settings.Language = language);
+        Instance.SetLanguage(language);
+        var settings = new SettingsViewModel(s.Host);
+        var window = new SettingsWindow(settings);
+        try
+        {
+            window.Show();
+            window.ShowPage("pet");
+            var preview = window.PetPreview;
+            var label = window.PetAnimationLabel;
+            // The page comes into the window with its first layout, which loads the pet.
+            await Until(() => preview.IsAttachedToVisualTree());
+            Assert.Equal(0, preview.CurrentFrame.Row);
+            Assert.Equal(names[0], label.Text);
+            await Drawn();
+            Look(window, $"pet-animation-{language}");
+            for (var row = 0; row < names.Length; row++)
+            {
+                await Until(() => preview.CurrentFrame.Row == row);
+                Assert.Equal(names[row], label.Text);
+                Assert.True(label.IsEffectivelyVisible);
+                Assert.InRange(label.Bounds.Width, 1, preview.Bounds.Width);
+            }
+            await Until(() => preview.CurrentFrame.Row == 1);
+            Assert.Equal(names[1], label.Text);
+            Instance.SetLanguage(language == "en" ? "zh" : "en");
+            Assert.Equal(language == "en" ? "向右跑" : "Running right", label.Text);
+            Instance.SetLanguage(language);
+
+            // Another pet starts over. A version 1 pet has no gaze and goes back to idle after reading.
+            settings.SelectedPet = settings.Pets.Single(p => p.Pet.Directory == user);
+            await Until(() => preview.PetPath == user);
+            Assert.Equal(names[0], label.Text);
+            for (var row = 1; row <= 8; row++)
+            {
+                await Until(() => preview.CurrentFrame.Row == row);
+                Assert.Equal(names[row], label.Text);
+            }
+            await Until(() => preview.CurrentFrame.Row != 8);
+            Assert.Equal(names[0], label.Text);
+        }
+        finally
+        {
+            window.Close();
+            settings.Detach();
+            Instance.SetLanguage("en");
+        }
+    });
 
     [Fact]
     public Task InstalledNavigatorKeepsItsOwnSelectionAlongsideTheDefault() => Run((host, _, _) =>
@@ -272,7 +330,7 @@ public sealed class PetSpriteTests(ChatTranscriptTests.Desktop desktop) : IClass
         Assert.Equal(folder, PetCatalog.DefaultPetDirectory);
         var pet = Assert.Single(PetCatalog.Available(), p => Path.GetDirectoryName(p.Directory) == AppPaths.BundledPetsDirectory);
         Assert.Equal(folder, pet.Directory);
-        Assert.Equal("星航员 8E · Skyreach Navigator", pet.DisplayName);
+        Assert.Equal("Skyreach", pet.DisplayName);
         Assert.Equal(2, pet.SpriteVersion);
         Assert.Equal(pet, PetCatalog.LoadSelected(null));
         Assert.Equal(pet, PetCatalog.LoadSelected(""));

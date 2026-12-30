@@ -1,4 +1,4 @@
-# 星航员 8E · Skyreach Navigator
+# Skyreach
 
 [打开 92×100 动作对照](preview/index.html) · [连续播放](preview.webp) · [查看原尺寸图集](spritesheet.webp)
 
