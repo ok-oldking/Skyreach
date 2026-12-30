@@ -114,8 +114,8 @@ public sealed partial class GuideDocument
         return new()
         {
             Before = (zh ? Titles[1] : Titles[0]) + "\n\n"
-                + (zh ? "<!-- Codex、Claude Code 和 Antigravity 在 Skyreach 主对话中共用这个文件。 -->\n\n## 我的说明\n\n<!-- 在下面写任何长期有效的要求。Skyreach 不会改动这一部分。 -->\n"
-                      : "<!-- Codex, Claude Code and Antigravity share this file in Skyreach's main chat. -->\n\n## My instructions\n\n<!-- Write anything below that should always apply. Skyreach never changes this part. -->\n")
+                + (zh ? "<!-- Codex、Claude Code、Antigravity 和 DeepSeek Harness 在 Skyreach 主对话中共用这个文件。 -->\n\n## 我的说明\n\n<!-- 在下面写任何长期有效的要求。Skyreach 不会改动这一部分。 -->\n"
+                      : "<!-- Codex, Claude Code, Antigravity and DeepSeek Harness share this file in Skyreach's main chat. -->\n\n## My instructions\n\n<!-- Write anything below that should always apply. Skyreach never changes this part. -->\n")
                 + (own.Trim().Length > 0 ? "\n" + own.Trim().ReplaceLineEndings("\n") + "\n" : "")
         };
     }

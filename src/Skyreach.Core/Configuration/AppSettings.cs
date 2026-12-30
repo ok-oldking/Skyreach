@@ -74,6 +74,8 @@ public sealed class AppSettings
     public string ClaudeEffort { get; set; } = "";
     public string? AntigravityModel { get; set; }
     public string AntigravityEffort { get; set; } = "";
+    public string? DshModel { get; set; }
+    public string DshEffort { get; set; } = "";
     /// <summary>The size, in tokens, from which Skyreach shortens its own chat in a pause, with every agent. See <see cref="Chat.ChatLength"/>.</summary>
     public int CompactChatAt { get; set; } = Chat.ChatLength.Default;
     // Distinguish an explicit setting from an old file until Normalize has read the legacy permissions.
@@ -101,6 +103,7 @@ public sealed class AppSettings
     public string ClaudeChat { get; set; } = "";
     /// <summary>The same for Antigravity (conversation ID).</summary>
     public string AntigravityChat { get; set; } = "";
+    public string DshChat { get; set; } = "";
 
     /// <summary>The user went through the setup wizard and agreed to what Skyreach may do. Until then it opens at every start.</summary>
     public bool SetupCompleted { get; set; }
@@ -303,6 +306,8 @@ public sealed class AppSettings
         CompactChatAt = Chat.ChatLength.Fit(CompactChatAt);
         ClaudeChat ??= "";
         AntigravityChat ??= "";
+        DshChat ??= "";
+        (DshModel, DshEffort) = AgentModelOf("dsh", DshModel, DshEffort);
         (CodexModel, CodexEffort) = AgentModelOf("codex", CodexModel, CodexEffort);
         (ClaudeModel, ClaudeEffort) = AgentModelOf("claude", ClaudeModel, ClaudeEffort);
         (AntigravityModel, AntigravityEffort) = AgentModelOf("antigravity", AntigravityModel, AntigravityEffort);

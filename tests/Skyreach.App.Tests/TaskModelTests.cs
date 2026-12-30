@@ -24,8 +24,8 @@ public partial class CompanionOverlayTests
         var settings = new SettingsViewModel(host);
         try
         {
-            Assert.Equal(["Codex", "Claude Code", "Antigravity"], settings.Agents.Select(a => a.Name));
-            Assert.Equal([true, false, false], settings.Agents.Select(a => a.IsMain));
+            Assert.Equal(["Codex", "Claude Code", "Antigravity", "DeepSeek Harness"], settings.Agents.Select(a => a.Name));
+            Assert.Equal([true, false, false, false], settings.Agents.Select(a => a.IsMain));
             var codex = settings.Agents[0].Picker;
             // Looking at the settings is no choice.
             codex.Show();

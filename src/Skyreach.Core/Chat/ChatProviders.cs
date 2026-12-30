@@ -1,4 +1,5 @@
 using Skyreach.Core.Chat.Antigravity;
+using Skyreach.Core.Chat.Dsh;
 using Skyreach.Core.Configuration;
 
 namespace Skyreach.Core.Chat;
@@ -92,6 +93,19 @@ public static class ChatProviders
         SaveModel = (settings, choice) => (settings.AntigravityModel, settings.AntigravityEffort) = (choice.Model, choice.Effort)
     };
 
+    public static ChatProvider DeepSeekHarness { get; } = new(DshBackend.Id)
+    {
+        Name = DshCli.Name,
+        App = DshBackend.Id,
+        Setup = AgentSetup.DeepSeekHarness,
+        CreateChat = store => new DshBackend { RestoreChat = store.Settings.DshChat },
+        CreateWorkspace = store => new DshWorkspace(store),
+        SavedChat = settings => settings.DshChat,
+        SaveChat = (settings, chat) => settings.DshChat = chat,
+        SavedModel = settings => settings.DshModel is { } model ? new(model, settings.DshEffort) : null,
+        SaveModel = (settings, choice) => (settings.DshModel, settings.DshEffort) = (choice.Model, choice.Effort)
+    };
+
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<IReadOnlyList<CodexAccount>, IReadOnlyList<ChatProvider>> _byAccounts = new();
 
     public static ChatProvider CodexOf(CodexAccount account) => account.IsDefault ? Codex : new(CodexAppServerBackend.Id + "@" + account.Id)
@@ -119,7 +133,7 @@ public static class ChatProviders
     };
 
     public static ChatProvider Default => Codex;
-    public static IReadOnlyList<ChatProvider> All => _byAccounts.GetValue(CodexAccounts.All, accounts => [.. accounts.Select(CodexOf), ClaudeCode, Antigravity]);
+    public static IReadOnlyList<ChatProvider> All => _byAccounts.GetValue(CodexAccounts.All, accounts => [.. accounts.Select(CodexOf), ClaudeCode, Antigravity, DeepSeekHarness]);
     /// <summary>Null for a provider that this version does not offer.</summary>
     public static ChatProvider? Find(string? id) => All.FirstOrDefault(p => p.Id == id);
     /// <summary>Resolves the saved main-chat provider, including a secondary Codex account when configured.</summary>

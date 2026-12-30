@@ -27,6 +27,7 @@ public static class LocalProjects
 
     /// <summary>Antigravity gets its own, because it also reads instruction files that Skyreach writes for others.</summary>
     internal static string AntigravityFolder => Path.Combine(Root, "Skyreach - Antigravity");
+    internal static string DshFolder => Path.Combine(Root, "Skyreach - DSH");
 
     internal static string Fingerprint(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
 

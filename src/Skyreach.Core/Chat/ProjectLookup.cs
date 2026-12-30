@@ -67,6 +67,9 @@ public sealed partial class AgentTasks
                     new { type = "object", properties = new { answer = new { type = "string" } }, required = new[] { "answer" }, additionalProperties = false }), token);
                 return result.Str("answer") is { Length: > 0 } answer ? answer : throw new AgentError(NoAnswer);
             }
+            if (app == Dsh.DshBackend.Id)
+                return await new Dsh.DshTurn(Dsh.DshCli.StartAsync).RunAsync(folder.FullName, null, true, true, new("", prompt, []),
+                    run == null ? null : new(run.Model, run.Effort), null, null, token);
             var exe = app == "claude" ? ClaudeCli.Find() : AntigravityCli.Find();
             var command = ResearchCommand(app, exe ?? throw new AgentError(NoAnswer), folder.FullName, run);
             using var process = CliProcess.Start(command, keepTree: true);

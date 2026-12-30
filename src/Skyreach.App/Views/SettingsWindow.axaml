@@ -453,7 +453,7 @@
               <StackPanel Spacing="4">
                 <TextBlock Classes="cardTitle" Text="{l:Tr 'Work in your other chats'}" />
                 <TextBlock Classes="caption" TextWrapping="Wrap"
-                           Text="{l:Agent 'Ask for work in another project in your own words, such as “let the website project fix its login page”. Skyreach finds the chat, writes the task in its language and brings back the result. It can also create projects. {0} reads the titles and recent messages of your Codex, Claude Code and Antigravity chats for this. The command line versions of these agents do the work. To turn this off, tell {0} in the chat.'}" />
+                           Text="{l:Agent 'Ask for work in another project in your own words, such as “let the website project fix its login page”. Skyreach finds the chat, writes the task in its language and brings back the result. It can also create projects. {0} reads the titles and recent messages of your Codex, Claude Code, Antigravity and DeepSeek Harness chats for this. The command line versions of these agents do the work. To turn this off, tell {0} in the chat.'}" />
                 <StackPanel x:Name="AgentTasksOff" Spacing="8" Margin="0,8,0,0" IsVisible="{Binding !AgentTasks}">
                   <TextBlock TextWrapping="Wrap" Foreground="{StaticResource WarningBrush}"
                              Text="{l:Agent 'This is turned off now. {0} does not read your other chats or give them work, and scheduled tasks do not run.'}" />
@@ -736,7 +736,7 @@
           <StackPanel Classes="page">
             <TextBlock Classes="pageTitle" Text="{l:Tr 'Memory'}" />
             <TextBlock Classes="caption" TextWrapping="Wrap"
-                       Text="{l:Tr 'Codex, Claude Code and Antigravity share this file in Skyreach’s own chat. Write lasting instructions at the top. Skyreach keeps its notes about you in the part below.'}" />
+                       Text="{l:Tr 'Codex, Claude Code, Antigravity and DeepSeek Harness share this file in Skyreach’s own chat. Write lasting instructions at the top. Skyreach keeps its notes about you in the part below.'}" />
             <Border Classes="card">
               <StackPanel Spacing="12">
                 <TextBlock Classes="cardTitle" Text="AGENTS.md" />

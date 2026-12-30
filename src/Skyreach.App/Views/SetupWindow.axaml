@@ -176,7 +176,7 @@
               <StackPanel IsVisible="{Binding AgentTasks}" Margin="0,10,0,0">
                 <TextBlock Classes="cardTitle" Text="{l:Tr 'Work in your other chats'}" />
                 <TextBlock Classes="caption" TextWrapping="Wrap"
-                           Text="{l:Agent '{}{0} reads the titles and recent messages of your Codex, Claude Code and Antigravity chats, and gives them tasks when you ask for work there. To turn this off later, tell {0} in the chat.'}" />
+                           Text="{l:Agent '{}{0} reads the titles and recent messages of your Codex, Claude Code, Antigravity and DeepSeek Harness chats, and gives them tasks when you ask for work there. To turn this off later, tell {0} in the chat.'}" />
               </StackPanel>
             </StackPanel>
           </Border>

@@ -47,6 +47,8 @@ internal interface IOtherRelay : IAgentRelay
 {
     /// <summary>Only a new side chat may keep its account default after an explicit pre-send model refusal.</summary>
     CodexMcpHost? LookupHost { get => null; set { } }
+    /// <summary>Apply a read-only sandbox when the agent supports it.</summary>
+    bool ReadOnly { get => false; set { } }
     Action<Exception>? ModelFallback { get => null; set { } }
     /// <summary>A final answer that can precede the end of the task. Never a delta or a tool result.</summary>
     event Action<string>? TurnResult { add { } remove { } }

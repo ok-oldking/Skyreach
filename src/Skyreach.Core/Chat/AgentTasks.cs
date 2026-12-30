@@ -251,7 +251,8 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
     public event Action? ReportReady;
 
     public AgentTasks()
-        : this(async (account, token) => await CodexAppServer.StartAsync(token, forTasks: true, account: account), AppPaths.ConfigDirectory, TimeProvider.System, new ClaudeTasks(ClaudeSessions.Local(), ClaudeCli.Find), Antigravity.AntigravityTasks.Local())
+        : this(async (account, token) => await CodexAppServer.StartAsync(token, forTasks: true, account: account), AppPaths.ConfigDirectory, TimeProvider.System,
+            new ClaudeTasks(ClaudeSessions.Local(), ClaudeCli.Find), Antigravity.AntigravityTasks.Local(), Dsh.DshTasks.Local())
     {
         IsOpen = CodexThreads.IsOpen;
         ConnectPc = async (account, host, token) => await CodexAppServer.StartAsync(token, host, forTasks: true, account: account);
@@ -622,6 +623,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
     private static string Clean(string folder) => folder.Length == 0 ? "" : Path.TrimEndingDirectorySeparator(folder);
     private const string SideAccountOnly = "Side chats follow the main chat's agent and account. Leave app out.";
     private static string ManagedFolder(string app) => IsCodex(app) ? LocalProjects.CodexFolder
+        : app == Dsh.DshBackend.Id ? LocalProjects.DshFolder
         : app == "antigravity" ? LocalProjects.AntigravityFolder : LocalProjects.DefaultFolder;
 
     private static bool IsOwn(string folder) => LocalProjects.IsManaged(new ChatProject(folder, "", ""));
@@ -659,7 +661,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         foreach (var account in CodexAccounts.All)
         {
             try { all.AddRange(await ProjectsAsync(account.App, token)); }
-            catch (Exception error) when (!account.IsDefault && error is CodexAppServerException or AgentError or IOException)
+            catch (Exception error) when ((!account.IsDefault || ChatApp == Dsh.DshBackend.Id) && error is CodexAppServerException or AgentError or IOException)
             {
                 Log.Warning($"Could not list projects of {account.App} ({error.GetType().Name}).");
             }
@@ -711,7 +713,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                     chats = [.. chats, .. (await ThreadsAsync(account.App, project, search, limit, token))
                         .Select(t => new OtherChat(account.App, t.Str("id"), CodexThreads.Title(t), _worktrees.ProjectOf(Clean(t.Str("cwd"))), Updated(t)))];
                 }
-                catch (Exception error) when (!account.IsDefault && error is CodexAppServerException or AgentError or IOException)
+                catch (Exception error) when ((!account.IsDefault || ChatApp == Dsh.DshBackend.Id) && error is CodexAppServerException or AgentError or IOException)
                 {
                     Log.Warning($"Could not list chats of {account.App} ({error.GetType().Name}).");
                 }
@@ -732,6 +734,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             return (await QueryAsync(app, "thread/list", new { limit = 50, cwd = LocalProjects.CodexFolder }, token)).Items("data").Where(CodexThreads.IsManaged)
                 .Select(t => new RecentChat(CodexThreads.Title(t), t.Str("id"), false)).ToList();
         if (_others.FirstOrDefault(o => o.App == app) is not { } other) return [];
+        if (other is Dsh.DshTasks dsh) return dsh.MainChats();
         return (await other.ChatsAsync(token)).Where(c => c.CannotContinue == null && IsOwn(c.Folder)).OrderByDescending(c => c.Active).Take(50).Select(c => new RecentChat(c.Title, c.Id, false)).ToList();
     }
 
@@ -1105,6 +1108,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
     private IOtherRelay OtherRelay(AgentTask task, IOtherAgent other)
     {
         var relay = other.NewRelay();
+        relay.ReadOnly = task.Read;
         relay.TurnResult += answer => PromptUser(task, answer);
         relay.Run = task.Run;
         relay.Used += use => Used(task, use);

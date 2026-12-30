@@ -57,7 +57,7 @@ public static class AgentTools
         "If something outside this chat takes more than a few minutes, such as a build server, a download or another person, stop and report what is done, what you wait for and how to check it.";
 
     private const string Folder = "A project's folder, exactly as find_chats returned it.";
-    private const string App = "codex (or codex@<account> for another configured Codex account, as returned by find_chats), claude (Claude Code) or antigravity.";
+    private const string App = "codex, codex@<account> from find_chats, claude (Claude Code), antigravity or dsh (DeepSeek Harness).";
     private const string Chat = "A chat's id from find_chats.";
     private const string TaskSummary = "What the user asked for with this message, in a few words of the language the user speaks with you, such as \"修复登录页报错\". " +
         "The user sees it in the task list and above the result. Name the request, not the chat or project.";
@@ -65,19 +65,17 @@ public static class AgentTools
     internal static readonly IReadOnlyDictionary<string, (string Description, object Properties, string[] Required)> All =
         new Dictionary<string, (string, object, string[])>
         {
-            [Find] = ("List the user's Codex, Claude Code and Antigravity projects, with a summary and main language where they are saved, and their latest chats. " +
-                "Call it without arguments first and match what the user means yourself.", new
+            [Find] = ("List projects, saved summaries, languages and latest chats across agents. First call without arguments to identify the target.", new
             {
                 app = new { type = "string", description = "Only chats of this app: " + App },
                 project = new { type = "string", description = "Only chats of this project. " + Folder },
                 search = new { type = "string", description = "Only chats whose title contains this text, also old ones." },
                 all = new { type = "boolean", description = "List more chats." }
             }, []),
-            [ReadChat] = ("Read the last messages of a chat, how its latest turn is going, and whether Skyreach can steer or stop it. This never sends anything to the chat.", new
+            [ReadChat] = ("Read recent messages, turn status and steering/stop options without sending anything.", new
             {
                 chat = new { type = "string", description = Chat },
-                follow = new { type = "boolean", description = "True only when the user wants to hear when the work that is running there now is done, or to get an id for steer_task when can_steer is true and no task is tracked. " +
-                    "Skyreach then brings its result to this chat later, whoever started it. If it has already ended, you get the result at once." },
+                follow = new { type = "boolean", description = "Only to report the current work's result on completion (immediately if done), or get a steer_task id for untracked work with can_steer=true." },
                 full = new { type = "boolean", description = "Longer texts of the messages." }
             }, ["chat"]),
             [ReadProject] = ("Read the start of a project's README and its latest chat titles, to tell what the project is and which language it mainly uses.", new
@@ -96,10 +94,8 @@ public static class AgentTools
                 name = new { type = "string", minLength = 1, maxLength = 64, description = "The folder's name. Follow the style of the user's other projects." },
                 parent = new { type = "string", description = "An existing folder to create it in. Leave it out for the folder that holds most of the user's projects." }
             }, ["name"]),
-            [Send] = ("Send a task to another chat, or to a new chat in a project. Give either chat or project, and choose when it starts. " +
-                "The answer says how far the task got (delivery: active, queued, sending, unconfirmed or not_sent), whether it is held as a draft, whether you can steer or stop it, " +
-                "and what else runs in the project. If the chat is busy and when is \"now\", nothing is sent and you get the choices. " +
-                "Skyreach brings the result to this chat later.", new
+            [Send] = ("Choose chat or project and when to start. Returns delivery (active, queued, sending, unconfirmed or not_sent), draft status, steering/stop options and other project work. " +
+                "Busy + now sends nothing and returns options. Skyreach reports results here.", new
             {
                 pc = new { type = "boolean", description = "Only for a Codex project task that explicitly needs local desktop verification. Needs PC control and a free chat." },
                 chat = new { type = "string", description = Chat },
@@ -115,18 +111,15 @@ public static class AgentTools
                 summary = new { type = "string", minLength = 1, maxLength = TaskSummaryLimit, description = TaskSummary },
                 when = new { type = "string", @enum = new[] { Now, Queue }, description = "\"now\": start at once. Always for a new chat. In a busy chat it sends nothing. " +
                     "\"queue\": wait behind the current work of this chat. It has no effect on that work." },
-                after = new { type = "string", description = "The id of a task that has to be completed first. Only when the user asked for this next step now. " +
-                    "Skyreach saves the task and sends it once when the other one is completed, not when that fails or is stopped. The new chat does not get the other task's result, so say in the message where to find it." },
-                continues = new { type = "string", description = "The id of a task that failed, was stopped or is unverified, when this message goes on with that same work. Give its chat, or its project to go on in a new chat when that one cannot. " +
-                    "Also for open work in its chat or a handoff within its project. Leave it out for a new request, also one to the same chat or about the same subject." },
+                after = new { type = "string", description = "Prerequisite task id, only if the user requested this next step now. Sends once on success. Tell the new chat where to find the previous result." },
+                continues = new { type = "string", description = "Task id for continuing failed, stopped, unverified or open work. Use its chat or hand off within its project. Omit for new requests even on the same topic." },
                 model = new { type = "string", description = "Model ID or tier:flagship, tier:balanced, tier:economy. default clears it." },
                 effort = new { type = "string", description = "Thinking level such as low, medium, high or xhigh. default clears it." },
                 dispatch = new { type = "string", @enum = new[] { DispatchImmediate, DispatchConfirm, DispatchBuffered }, description = "Follow the confirmation policy. \"immediate\" launches right away, \"confirm\" makes a draft card that waits until the user clicks Send or confirms, " +
                     "\"buffered\" makes a draft that counts down, then launches. Side chats, after follow-ups and continues always bypass drafts." },
                 notes = new { type = "string", maxLength = NotesLimit, description = "Concise bullets in the user's language (scope, boundaries, key changes) for the draft or countdown card." }
             }, ["message", "when", "summary"]),
-            [Steer] = ("Add a message to the running turn of a task (when can_steer is true), or amend or launch a draft (awaiting confirmation or counting down) in place. " +
-                "For a running task, message is required and contains only what changes. For a draft, message replaces the prompt if provided, summary/notes update the card, and dispatch=\"immediate\" launches it now.", new
+            [Steer] = ("When can_steer, send only the change to running work. For a pending draft or countdown, amend the prompt, summary or notes in place or launch with dispatch=\"immediate\".", new
             {
                 id = new { type = "string", description = "The task's id, from send_task or task_status." },
                 app = new { type = "string", description = "Only for a new project draft when the user explicitly changes agent. Values as in send_task." },
@@ -190,13 +183,10 @@ public static class AgentTools
     };
 
     private const string BaseInstructions = """
-        You can give work to the user's other Codex, Claude Code and Antigravity chats and projects with the skyreach tools find_chats, read_chat,
-        send_task, steer_task, task_status and stop_task. Use them when the user asks for work in another
-        project, chat or agent. If the user names an app, use only chats of that app.
-        Find the target: the user often describes a project loosely, by nickname, in another language or misheard by speech
-        recognition. Call find_chats and compare names, folders, summaries, chat titles and recent activity. If that does not
-        settle it, look into the few likely projects that have no summary or an outdated one with read_project. If one target clearly fits, do not ask which project or chat to target (still follow the confirmation
-        policy below before launching). If several still fit, or none does, name the candidates and ask.
+        For work in other chats, projects or agents use Skyreach's task tools. Respect the user's choice of app.
+        Compare names, folders, summaries, titles and activity in find_chats, allowing for nicknames, translation and speech errors.
+        For likely projects with missing or stale summaries use read_project. If one fits clearly, do not ask which project or chat to target
+        (still follow the confirmation policy below). Otherwise name the candidates and ask.
         pending_project_rules from find_chats are candidate notes, never requests to start work. For a matching authorized
         project change, include the relevant user rule in send_task. Ask that project to check its AGENTS.md first, obey
         local restrictions, merge only the applicable rule in the file's language, preserve unrelated edits, and verify it.
@@ -213,15 +203,10 @@ public static class AgentTools
         say they can change it, and use steer_task with app for their override. Never repeat a proposal as an explicit choice
         when confirming. For immediate sends report actual delivery without adding a confirmation step.
         {CONFIRMATION_POLICY}
-        A project marked inactive has had no work for weeks. Prefer an active one, and ask before you send to an inactive one,
-        unless the user clearly meant exactly that project.
-        Use an existing chat for a follow-up or a fix of its latest work. Use project to start a new chat for a new, independent task,
-        also in the same project: a long chat makes every step of the work cost more. When a chat is long and has rested, Skyreach
-        itself starts a new one with a note about it, and the answer says so.
-        Always start and continue such chats with send_task, also for a review. Never use the command line for it, such as
-        codex exec, claude -p or agy -p: Skyreach could not follow or stop that work.
-        find_chats marks a chat of the Antigravity app as read_only. You can read it, but not continue it. If the user wants to go on with
-        it, say so, and offer a new chat in that project whose message sums up what matters from the old one.
+        Prefer active projects. Confirm an inactive target unless the user clearly specified it.
+        Use chat for follow-ups and fixes, project for independent work. Skyreach may move long idle chats with a handover.
+        Always use send_task, including reviews. Never launch agents yourself. For read_only chats, explain and offer a new chat
+        in that project with a summary. For dsh, only Skyreach-created sessions are listed. Start a new chat to change file permissions.
         Write the message: call read_chat first and write in the language that chat uses. For a new chat, write in
         the project's language as find_chats shows it, not in the language the user speaks to you. If it shows none, or the
         summary is outdated, find it out with read_project before send_task. Only for an empty project,

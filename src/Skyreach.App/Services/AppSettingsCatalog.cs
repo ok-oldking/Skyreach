@@ -101,6 +101,7 @@ internal sealed class AppSettingsCatalog
         [nameof(AppSettings.SideChatModels)] = "Exposed per agent and account as <app>_side_chat_model and <app>_side_chat_effort.",
         [nameof(AppSettings.CodexAccountModels)] = "Exposed per Codex account as codex@<id>_model and codex@<id>_effort.",
         [nameof(AppSettings.ClaudeChat)] = "Internal. open_chat opens a chat.",
+        [nameof(AppSettings.DshChat)] = "Internal. open_chat opens a chat.",
         [nameof(AppSettings.AntigravityChat)] = "Internal. open_chat opens a chat.",
         [nameof(AppSettings.MirrorCdk)] = "A secret. Only whether it is set is told.",
         [nameof(AppSettings.RemoteTtsKey)] = "A secret. Only whether it is set is told.",
@@ -172,12 +173,12 @@ internal sealed class AppSettingsCatalog
                 Confirm = (before, after) => after.Values.PcControl && !before.Values.PcControl
                     ? "Turns on PC control. From the next message on, this chat and Codex project tasks requesting local verification can see and operate every window without asking each time." : null
             },
-            Switch("agent_tasks", AppTools.ChatGroup, "Let this chat read the user's other Codex, Claude Code and Antigravity chats and give them work. Scheduled tasks need it too. On from the next message, off at once. Running tasks go on. The settings window only offers to turn it on again.",
+            Switch("agent_tasks", AppTools.ChatGroup, "Let this chat read the user's other Codex, Claude Code, Antigravity and DeepSeek Harness chats and give them work. Scheduled tasks need it too. On from the next message, off at once. Running tasks go on. The settings window only offers to turn it on again.",
                 nameof(AppSettings.AgentTasks), s => s.AgentTasks, (s, v) => s.AgentTasks = v) with
             {
                 ConfirmRule = "to turn it on", Apply = Chat,
                 Confirm = (before, after) => after.Values.AgentTasks && !before.Values.AgentTasks
-                    ? "Turns on work in other chats. From the next message on, this chat can read the user's other Codex, Claude Code and Antigravity chats and send them tasks. Tasks can run without approval. Codex can request a user decision for a specific command." : null
+                    ? "Turns on work in other chats. From the next message on, this chat can read the user's other Codex, Claude Code, Antigravity and DeepSeek Harness chats and send them tasks. Tasks can run without approval. Codex can request a user decision for a specific command." : null
             },
             Switch("prefer_quota", AppTools.ChatGroup, "Prefer quota likely to go unused before reset. For new chats and schedules without a chosen agent, use consumption speed and reset times to choose an agent. Turn off to use the project’s most recent agent.",
                 nameof(AppSettings.PreferQuota), s => s.PreferQuota, (s, v) => s.PreferQuota = v) with { Apply = Chat },
@@ -443,6 +444,7 @@ internal sealed class AppSettingsCatalog
         {
             "codex" => [nameof(AppSettings.CodexModel), nameof(AppSettings.CodexEffort)],
             "claude" => [nameof(AppSettings.ClaudeModel), nameof(AppSettings.ClaudeEffort)],
+            "dsh" => [nameof(AppSettings.DshModel), nameof(AppSettings.DshEffort)],
             _ => [nameof(AppSettings.AntigravityModel), nameof(AppSettings.AntigravityEffort)]
         };
         const string both = "It counts for the main chat when this agent runs it, and for the tasks given to it.";

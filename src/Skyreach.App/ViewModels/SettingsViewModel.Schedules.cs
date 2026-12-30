@@ -145,7 +145,7 @@ public sealed partial class SettingsViewModel
         var schedules = Source;
         (item.Name, item.Timing, item.IsPaused) = (schedule.Name, Timing(schedule), schedule.Paused);
         item.Target = schedule.IsMain ? T("In Skyreach’s own chat") : schedule.Project == "side" ? T("In a side chat")
-            : string.Join(" · ", new[] { schedule.App switch { TaskSchedule.Automatic => T("Automatic"), "claude" => "Claude Code", "antigravity" => "Antigravity", _ => "Codex" }, Path.GetFileName(schedule.Project), schedule.ChatTitle }.Where(t => t.Length > 0));
+            : string.Join(" · ", new[] { schedule.App switch { TaskSchedule.Automatic => T("Automatic"), "claude" => "Claude Code", "antigravity" => "Antigravity", "dsh" => "DeepSeek Harness", _ => "Codex" }, Path.GetFileName(schedule.Project), schedule.ChatTitle }.Where(t => t.Length > 0));
         var active = schedule.Active;
         item.Next = schedule.Paused ? T("Paused") : active?.State == ScheduleRunState.Queued ? T("Starts in a moment") : active != null ? T("Running now")
             : schedules.Next(schedule) is { } next ? T("Next: {0}", OverlayViewModel.When(next, now)) : T("Next: on another day");

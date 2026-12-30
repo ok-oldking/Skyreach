@@ -61,6 +61,7 @@ internal sealed class PastChats(Func<string, string, string?, CancellationToken,
             await _one.WaitAsync(token);
             locked = true;
             return CodexAccounts.IsCodex(app) ? await CodexAsync(app, chat, token)
+                : app == Dsh.DshBackend.Id ? await Task.Run(() => Dsh.DshStore.Local().Past(chat), token)
                 : app == "claude" ? await Task.Run(() => Claude(chat, token), token)
                 : app == AntigravityStore.App ? await Task.Run(() => Antigravity(chat), token)
                 : PastChat.Without(PastState.Unavailable);
