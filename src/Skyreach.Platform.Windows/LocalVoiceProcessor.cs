@@ -141,7 +141,8 @@ internal sealed class LocalVoiceProcessor : IDisposable
         // A phone packet is already behind playout by capture, encoding and transit.
         // Spend 20 ms of that delay on reading complete WASAPI packets. Reading
         // ahead here alternates between the pre-DAC queue and a later loopback
-        // clock on every burst. This moves only the reverse clock, never capture.
+        // clock on every burst. Keep this measurement clock fixed even when
+        // the reference passed to AEC3 needs a different offset.
         int lookback = hybrid ? 20 : -10;
         int coverage = 0, offset = lookback;
         if (_echo)
@@ -160,7 +161,13 @@ internal sealed class LocalVoiceProcessor : IDisposable
                 }
                 lag = _path.Update(_reference[0], mic, hybrid);
             }
-            offset += Math.Max(0, lag - FilterDelayMs);
+            // A fast phone can have less than 30 ms left after the lookback.
+            // Once measured, give that time back to the filter, using at most
+            // the current mic frame. Keep the initial lookback until a match.
+            if (hybrid && (lag > 0 || _path.DelayMs.HasValue))
+                offset = Math.Max(0, lookback + lag - FilterDelayMs);
+            else
+                offset += Math.Max(0, lag - FilterDelayMs);
             if (offset != lookback || (!hybrid && _path.DelayMs.HasValue))
                 coverage = ReadReference(time - offset * TimeSpan.TicksPerMillisecond, playback, endpoint);
             Reverse();

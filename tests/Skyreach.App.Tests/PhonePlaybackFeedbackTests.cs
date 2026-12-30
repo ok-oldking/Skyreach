@@ -51,6 +51,12 @@ public sealed class PhonePlaybackFeedbackTests(ITestOutputHelper log)
     }
 
     [SkippableTheory]
+    [InlineData(0, 2, 3, false)]
+    [InlineData(0, 2, 3, true)]
+    [InlineData(0, 3, 3, false)]
+    [InlineData(0, 3, 3, true)]
+    [InlineData(0, 3, 6, false)]
+    [InlineData(0, 4, 3, false)]
     // A 60 ms loopback burst can arrive after both the normal capture buffer
     // and the 20 ms lookback. The queued signal leads actual playout by 30 ms.
     [InlineData(0, 15, 6, false)]
