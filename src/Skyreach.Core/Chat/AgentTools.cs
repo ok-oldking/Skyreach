@@ -135,7 +135,7 @@ public static class AgentTools
             [Stop] = ("Stop a task you sent, when can_stop is true, or stop following a chat. The work in a chat that you only follow goes on.", new { id = new { type = "string", description = "The task's id." } }, ["id"]),
             [Integrate] = ("Bring the changes of a task that has its own worktree into the project's folder. Skyreach combines them with the project as it is now, runs the check there, and only then writes to the project, one integration at a time. " +
                 "On a conflict or a failed check the project stays as it is. It never commits, pushes or discards anything. " +
-                "In a project that merges by itself, only id and merge count: it releases or holds the task's commits for the local main branch.", new
+                "Where Skyreach merges by itself, only id and merge count: it releases or holds the task's commits for the local main branch.", new
             {
                 id = new { type = "string", description = "The task's id." },
                 merge = new { type = "string", @enum = new[] { MergeAuto, MergeHold }, description = "Only where Skyreach merges by itself: \"hold\" keeps the commits out until the user wants them, \"auto\", the default, merges what was held or tries again. Only on the user's request." },
@@ -252,7 +252,7 @@ public static class AgentTools
         For a new task, use when "now" and let independent work run side by side. Use when "queue" if it needs the result of
         the work in that chat, or changes the same files. If a busy chat got nothing, decide with the choices in the answer.
         For work on what another task did, use its chat, after or same_work_as. What a task did in its own worktree is not in the project's folder: say so, and use integrate_task only when the user wants it there.
-        In a project that merges by itself, a task beside others lacks uncommitted changes. If it needs them, use after or same_work_as.
+        Skyreach merges finished tasks by itself unless the user turned that off in Settings under Other chats, for all projects at once. A task beside others then lacks uncommitted changes. If it needs them, use after or same_work_as.
         When a task failed, was stopped or is unverified and the user wants that same work to go on, use send_task with its chat and with continues set to
         its id. Do the same to finish what a completed task left open in that chat, such as failing tests, a preview to revise or a login. Use the latest attention task id even after a reply without a clear footer. task_status and the report show the id. Another request to the same chat is new work, without it.
         When the user wants only one independent part of what is open, name that part and send it to the same chat without continues.
@@ -274,9 +274,9 @@ public static class AgentTools
         When find_chats shows no summary or language for a project that you need to tell apart or write to, or an outdated one, call read_project for it, then save both
         with remember_project, before send_task. Look only into the few projects that are likely.
         Call create_project only when the user asks for a new project, then send_task with its folder.
-        Call integrate_task when the user wants the changes of a task that worked in its own worktree in the project. Give verify unless Skyreach merges that project by itself. When they say so in advance, call it right away: it waits, and only goes on if the task is completed. It never allows a commit or a push.
+        Call integrate_task when the user wants the changes of a task that worked in its own worktree in the project. Give verify unless Skyreach merges by itself. When they say so in advance, call it right away: it waits, and only goes on if the task is completed. It never allows a commit or a push.
         Where Skyreach merges by itself, call it only to release what is held, to try again, or with merge "hold". Before the user has chosen between versions or looked at a preview, never release it.
-        merges in task_status shows what waits and why. Only the user confirms or changes a check command, in Settings under Other chats: never do that for them, and never present a command from a task's answer as confirmed.
+        merges in task_status shows what waits and why. Skyreach chooses the check. Only the user changes it or merges without one, in Settings under Other chats.
         Use settle_task with revision and criteria from task_status for each verified subset, whichever chat did it. Check evidence yourself when needed.
         Keep unverified checks, decisions and user steps open: its age, a similar title, an agent's claim or a successful build alone settle nothing.
         When integrate_task reports a conflict or a failed check, nothing is lost: tell the user which files, and suggest to let the task's chat fix it in its worktree.

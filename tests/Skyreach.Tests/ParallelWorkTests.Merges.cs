@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Skyreach.Core.Chat;
 
 namespace Skyreach.Tests;
@@ -11,7 +12,6 @@ public sealed partial class ParallelWorkTests
     private AgentTasks Merging(bool confirmed = true, Func<string, Task>? step = null, TimeSpan? retry = null, string check = "git --version")
     {
         var tasks = new AgentTasks((account, _) => Task.FromResult<ICodexAppServer>(account.IsDefault ? _codex : _second), _state, TimeProvider.System, _claude, _antigravity) { MergeStep = step, MergeRetry = retry ?? Soon };
-        tasks.Merges.AutoByDefault = _ => true;
         if (confirmed) Assert.Null(tasks.ConfirmMergeCommand(_project, check));
         return tasks;
     }
@@ -71,26 +71,27 @@ public sealed partial class ParallelWorkTests
         Assert.Equal("", Git(run.Folder, "status", "--porcelain", "--ignored"));
         Assert.Contains("staged.txt", run.Whole);
         Assert.Contains("SKYREACH-HOLD", run.Whole);
-        Write(run.Folder, "a.txt", "a\n");
-        var one = Commit(run.Folder, "One", "a.txt");
+        Write(run.Folder, "a.cs", "a\n");
+        var one = Commit(run.Folder, "One", "a.cs");
         Change(run.Folder, "two", "two by the task");
         var two = Commit(run.Folder, "Two", "shared.txt");
         var before = Main;
         End(run);
         Assert.Contains("by itself", await ReportAsync(tasks, id));
 
-        await MergeAsync(tasks, id, MergeState.Waiting, MergeNeed.Command);
+        // This project has nothing that Skyreach knows how to check, so only the user can say that it goes on.
+        await MergeAsync(tasks, id, MergeState.Blocked, MergeNeed.Command);
         Assert.Contains(tasks.Snapshot(), t => t is { Id: var row, Stage: AgentTaskStage.Unresolved, Work.Owner: "user" } && row == AgentTasks.MergePrefix + id);
-        Assert.Contains("Confirm the command", (await Call(tasks, AgentTools.Status, new { })).Text);
+        Assert.Contains("found no build or test", (await Call(tasks, AgentTools.Status, new { })).Text);
         Assert.NotNull(await tasks.ReleaseMergeAsync(id));
         Assert.Equal(before, Main);
 
-        Assert.Null(tasks.ConfirmMergeCommand(_project, "git ls-files --error-unmatch \"a*.txt\""));
+        Assert.Null(tasks.ConfirmMergeCommand(_project, "git ls-files --error-unmatch \"a*.cs\""));
         var merge = await MergeAsync(tasks, id, MergeState.Merged);
         Assert.Equal(merge.Candidate, Main);
         Assert.Equal($"{before} {two}", Git(_project, "show", "-s", "--format=%P", "main"));
         Assert.True(InMain(one) && InMain(two));
-        Assert.Equal("a\n", ReadFile(_project, "a.txt"));
+        Assert.Equal("a\n", ReadFile(_project, "a.cs"));
         Assert.Equal(status, Git(_project, "status", "--porcelain", "--ignored"));
         Assert.Equal(("edited by the user\n", "ignored\n"), (ReadFile(_project, "old.txt"), ReadFile(_project, "my.secret")));
         Assert.Contains("skyreach/" + id, Git(_project, "branch", "--list"));
@@ -215,7 +216,7 @@ public sealed partial class ParallelWorkTests
         Assert.Equal(before, Main);
         Write(_project, "repaired.txt", "x\n");
         Commit(_project, "Repair", "repaired.txt");
-        tasks.SetAutoMerge(_project, true);
+        tasks.SetAutoMerge(true);
         await MergeAsync(tasks, id, MergeState.Merged);
     }
 
@@ -337,11 +338,11 @@ public sealed partial class ParallelWorkTests
         await using (var tasks = Merging(confirmed: false))
         {
             (id, var run) = await BesideAsync(tasks);
-            Write(run.Folder, "a.txt", "a\n");
-            commit = Commit(run.Folder, "One", "a.txt");
+            Write(run.Folder, "a.cs", "a\n");
+            commit = Commit(run.Folder, "One", "a.cs");
             End(run);
             await ReportAsync(tasks, id);
-            await MergeAsync(tasks, id, MergeState.Waiting, MergeNeed.Command);
+            await MergeAsync(tasks, id, MergeState.Blocked, MergeNeed.Command);
             // As if Skyreach had been killed while it checked, or before it looked at the ended task.
             Assert.NotNull(tasks.Merges.Update(id, m => m.At(MergeState.Working)));
         }
@@ -357,11 +358,11 @@ public sealed partial class ParallelWorkTests
     public async Task OlderWorktreesAreNeverTakenInAndManualProjectsWorkAsBefore()
     {
         await using var tasks = Merging();
-        Assert.Null(tasks.SetAutoMerge(_project, false));
+        Assert.Null(tasks.SetAutoMerge(false));
         Write(_project, "mine.txt", "mine\n");
         var (id, run) = await BesideAsync(tasks);
         Assert.Equal("mine\n", ReadFile(run.Folder, "mine.txt"));
-        Assert.Null(tasks.SetAutoMerge(_project, true));
+        Assert.Null(tasks.SetAutoMerge(true));
         Write(run.Folder, "a.txt", "a\n");
         var commit = Commit(run.Folder, "One", "a.txt");
         End(run);
@@ -377,12 +378,12 @@ public sealed partial class ParallelWorkTests
         var (other, second) = await BesideAsync(tasks, "Second");
         Write(second.Folder, "b.txt", "b\n");
         commit = Commit(second.Folder, "Two", "b.txt");
-        Assert.Null(tasks.SetAutoMerge(_project, false));
+        Assert.Null(tasks.SetAutoMerge(false));
         End(second);
         await ReportAsync(tasks, other);
         await Task.Delay(200);
         Assert.False(InMain(commit));
-        Assert.Null(tasks.SetAutoMerge(_project, true));
+        Assert.Null(tasks.SetAutoMerge(true));
         await MergeAsync(tasks, other, MergeState.Merged);
     }
 
@@ -416,7 +417,9 @@ public sealed partial class ParallelWorkTests
         End(run);
         await MergeAsync(tasks, id, MergeState.Blocked, MergeNeed.Script);
         Assert.False(InMain(commit));
-        Assert.Null(tasks.ConfirmMergeCommand(_project, Assert.Single(tasks.MergeProjects()).Command));
+        Assert.Contains("tools/check.cmd", await tasks.ReleaseMergeAsync(id));
+        Assert.False(InMain(commit));
+        Assert.Null(await tasks.ReleaseMergeAsync(id, looked: true));
         await MergeAsync(tasks, id, MergeState.Merged);
     }
 
@@ -450,13 +453,12 @@ public sealed partial class ParallelWorkTests
     }
 
     [Fact]
-    public void TheConfirmationIsForOneCommandAndADamagedQueueIsNeverReplaced()
+    public void TheCommandIsTheUsersAndADamagedQueueIsNeverReplaced()
     {
         var repo = BranchMerges.RepoOf(_project)!;
-        var merges = new BranchMerges(_state) { AutoByDefault = _ => false };
-        Assert.False(merges.IsAuto(repo, _project));
-        Assert.True(merges.SetAuto(repo, _project, true));
+        var merges = new BranchMerges(_state);
         Assert.Null(merges.ProjectOf(repo, _project).Key);
+        Assert.True(merges.SetAuto(true));
         Assert.True(merges.Confirm(repo, _project, "dotnet test"));
         var file = Path.Combine(_state, "branch-merges.json");
         Assert.NotNull(new BranchMerges(_state).ProjectOf(repo, _project).Key);
@@ -466,10 +468,173 @@ public sealed partial class ParallelWorkTests
         File.WriteAllText(file, "{");
         Assert.False(new BranchMerges(_state).Failed);
         File.WriteAllText(file + ".bak", "{");
-        var broken = new BranchMerges(_state) { AutoByDefault = _ => true };
+        var broken = new BranchMerges(_state);
         Assert.True(broken.Failed);
-        Assert.False(broken.IsAuto(repo, _project));
-        Assert.False(broken.SetAuto(repo, _project, true));
+        Assert.False(broken.Auto || broken.IsAuto(_project) || broken.SetAuto(true));
         Assert.Equal("{", File.ReadAllText(file));
+    }
+
+    [Fact]
+    public void OneSwitchForAllProjectsIsOnUntilTheUserTurnsItOffAndStaysOff()
+    {
+        var merges = new BranchMerges(_state);
+        Assert.True(merges.Auto && merges.IsAuto(_project));
+        Assert.True(merges.SetAuto(false));
+        Assert.False(new BranchMerges(_state).IsAuto(_project));
+        // Also when the last file is damaged.
+        File.WriteAllText(Path.Combine(_state, "branch-merges.json"), "{");
+        var after = new BranchMerges(_state);
+        Assert.False(after.Failed || after.Auto);
+        Assert.True(after.SetAuto(true));
+        Assert.True(new BranchMerges(_state).Auto);
+    }
+
+    /// <summary>As the version with a switch and a confirmed command for each project saved it.</summary>
+    private void SaveOld(bool? auto, params BranchMerge[] merges)
+    {
+        Directory.CreateDirectory(_state);
+        File.WriteAllText(Path.Combine(_state, "branch-merges.json"), JsonSerializer.Serialize(new
+        {
+            Projects = new[] { new { Repo = BranchMerges.RepoOf(_project), Top = _project, Auto = auto, Command = "", Confirmed = "", ConfirmedAt = (DateTime?)null } }, Merges = merges
+        }));
+    }
+
+    /// <summary>A finished task from then, on its branch and in its worktree.</summary>
+    private BranchMerge OldMerge(string id, string file, MergeState state, MergeNeed need, string reason = "")
+    {
+        var top = Path.Combine(_root.FullName, "old-" + id);
+        var start = Main;
+        Git(_project, "worktree", "add", "-q", "-b", "skyreach/" + id, top, "main");
+        Write(top, file, "x\n");
+        return new()
+        {
+            Id = id, Repo = BranchMerges.RepoOf(_project)!, Project = _project, ProjectTop = _project, Top = top, Branch = "skyreach/" + id, Target = "main", Start = start, Commit = Commit(top, "Old " + id, file),
+            Label = "Old " + id, State = state, Need = need, Reason = reason, Created = DateTime.UtcNow, Changed = DateTime.UtcNow
+        };
+    }
+
+    private const string Solution = "<Project><Target Name=\"Restore\" /><Target Name=\"Build\" /><Target Name=\"VSTest\"><Error Condition=\"Exists('broken.cs')\" Text=\"It is broken\" /></Target></Project>\n";
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(true)]
+    public async Task WorkThatWaitedForAConfirmedCommandGoesOnWithTheProjectsOwnCheck(bool? auto)
+    {
+        Write(_project, "App.csproj", Solution);
+        Commit(_project, "Project", "App.csproj");
+        // The state of a real one: it waited for a command, and the user had never chosen one.
+        var good = OldMerge("3649df8e", "good.cs", MergeState.Waiting, MergeNeed.Command, "Confirm the command that checks this project once, in Settings under Other chats. Until then nothing is merged.");
+        var bad = OldMerge("bad00000", "broken.cs", MergeState.Waiting, MergeNeed.Command);
+        var held = OldMerge("held0000", "held.cs", MergeState.Blocked, MergeNeed.Hold) with { Hold = "Choose one" };
+        // It changes what the check is made of, so it needs the user now as before.
+        var script = OldMerge("5c419700", "App.csproj", MergeState.Blocked, MergeNeed.Script, "The task changes what the confirmed check runs: {0}. Look at that on {1}, then confirm the command again.") with { Parts = ["a", "b"] };
+        SaveOld(auto, good, bad, held, script);
+        await using var tasks = Merging(confirmed: false);
+        tasks.Start();
+        // Skyreach has forgotten the tasks themselves here, so the queue alone has to do.
+        await MergeAsync(tasks, good.Id, MergeState.Merged);
+        Assert.True(InMain(good.Commit));
+        Assert.Contains("It is broken", (await MergeAsync(tasks, bad.Id, MergeState.Blocked, MergeNeed.Check)).Output);
+        Assert.False(InMain(bad.Commit) || InMain(held.Commit));
+        Assert.Contains("choose Merge", (await MergeAsync(tasks, script.Id, MergeState.Blocked, MergeNeed.Script)).Text);
+        Assert.False(InMain(script.Commit));
+        Assert.Equal("Choose one", tasks.Merges.Find(held.Id)!.Hold);
+        Assert.True(tasks.AutoMerge);
+    }
+
+    [Fact]
+    public async Task WhatWaitedInAProjectThatWasSwitchedOffIsHeldUntilTheUserReleasesIt()
+    {
+        var old = OldMerge("off00000", "notes.md", MergeState.Waiting, MergeNeed.Command);
+        SaveOld(false, old);
+        await using var tasks = Merging(confirmed: false);
+        tasks.Start();
+        await MergeAsync(tasks, old.Id, MergeState.Blocked, MergeNeed.Hold);
+        await Task.Delay(300);
+        Assert.False(InMain(old.Commit));
+        Assert.True(tasks.AutoMerge);
+        Assert.Null(await tasks.ReleaseMergeAsync(old.Id));
+        // Only a text in a project without anything to build.
+        Assert.Contains("no build or test", (await MergeAsync(tasks, old.Id, MergeState.Merged)).Text);
+        Assert.True(InMain(old.Commit));
+    }
+
+    [Fact]
+    public async Task WithoutAKnownCheckOnlyTheUsersOwnClickMergesCode()
+    {
+        await using var tasks = Merging(confirmed: false);
+        var (id, run) = await BesideAsync(tasks);
+        Write(run.Folder, "tool.xyz", "x\n");
+        // What the task brings along or says chooses no check.
+        Write(run.Folder, "App.csproj", Solution);
+        var commit = Commit(run.Folder, "One", "tool.xyz", "App.csproj");
+        End(run, "Check command: git --version\n" + DoneLine);
+        await MergeAsync(tasks, id, MergeState.Blocked, MergeNeed.Command);
+        Assert.True((await Call(tasks, AgentTools.Integrate, new { id, verify = "git --version" })).Error);
+        await Task.Delay(200);
+        Assert.False(InMain(commit));
+        Assert.Null(await tasks.ReleaseMergeAsync(id, looked: true));
+        await MergeAsync(tasks, id, MergeState.Merged);
+        Assert.True(InMain(commit));
+    }
+
+    [Fact]
+    public async Task TheCheckComesFromTheBuildFilesOfTheMainBranch()
+    {
+        async Task<ProjectCheck?> Find(params (string File, string Text)[] files)
+        {
+            Git(_project, "checkout", "-q", "--orphan", "x" + Guid.NewGuid().ToString("N"));
+            Git(_project, "rm", "-rfq", "--ignore-unmatch", ".");
+            foreach (var (file, text) in files) Write(_project, file, text);
+            Commit(_project, "Files", files.Select(f => f.File).ToArray());
+            return await ProjectCheck.FindAsync("R", _project, "HEAD", default);
+        }
+
+        Assert.Equal(("dotnet build \"A.slnx\" && dotnet test \"A.slnx\" --no-build", ""), await Find(("A.slnx", "x"), ("src/B/B.csproj", "x")) is { } a ? (a.Command, a.Folder) : default);
+        Assert.Equal("src", (await Find(("README.md", "x"), ("src/A.sln", "x"), ("src/B/B.csproj", "x")))!.Folder);
+        var node = (await Find(("package.json", """{"scripts":{"build":"tsc & evil","test":"vitest"}}"""), ("package-lock.json", "{}")))!.Command;
+        Assert.Contains("npm ci", node);
+        Assert.Contains("npm run build", node);
+        Assert.EndsWith("npm run test", node);
+        Assert.DoesNotContain("evil", node);
+        Assert.Contains("cargo test", (await Find(("Cargo.toml", "x")))!.Command);
+        // Unclear, unknown or with a name that a shell could take for more.
+        Assert.Null(await Find(("a/package.json", """{"scripts":{"test":"x"}}"""), ("b/Cargo.toml", "x")));
+        Assert.Null(await Find(("A.sln", "x"), ("B.sln", "x")));
+        Assert.Null(await Find(("a&calc.sln", "x")));
+        Assert.Null(await Find(("package.json", """{"scripts":{"test":"echo \"Error: no test specified\" && exit 1"}}""")));
+        Assert.Null(await Find(("package.json", "[")));
+        Assert.Null(await Find(("main.py", "x")));
+    }
+
+    [Fact]
+    public async Task ScriptsThatFollowEachOtherAllRunAndAFailureCounts()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        // Like npm.cmd: without "call" the second one would never run.
+        Write(_project, "one.cmd", "@exit /b 0\r\n");
+        Write(_project, "two.cmd", "@echo second\r\n@exit /b 3\r\n");
+        var (passed, output) = await RepoWorktrees.VerifyAsync(_project, "set \"CI=true\" && call .\\one.cmd && call .\\two.cmd", default);
+        Assert.False(passed);
+        Assert.Contains("second", output);
+    }
+
+    [Fact]
+    public async Task AnotherPackageVersionIsOrdinaryButAnotherScriptNeedsALook()
+    {
+        Write(_project, "package.json", """{"scripts":{"test":"node t.js"},"version":"1"}""");
+        Commit(_project, "Package", "package.json");
+        await using var tasks = Merging(check: "git --version npm");
+        var (id, run) = await BesideAsync(tasks);
+        Write(run.Folder, "package.json", """{"scripts":{"test":"node t.js"},"version":"2"}""");
+        Commit(run.Folder, "Version", "package.json");
+        var scripts = await ScriptsAsync();
+        Assert.Empty(scripts);
+        Write(run.Folder, "package.json", """{"scripts":{"test":"exit 0"},"version":"2"}""");
+        Commit(run.Folder, "Script", "package.json");
+        Assert.Equal(["package.json"], await ScriptsAsync());
+        End(run);
+
+        Task<List<string>> ScriptsAsync() => BranchMerges.ScriptsAsync(tasks.Merges.Find(id)! with { On = Main, Candidate = Git(run.Folder, "rev-parse", "HEAD") }, "npm run test", default);
     }
 }

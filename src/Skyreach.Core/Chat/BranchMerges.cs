@@ -27,7 +27,7 @@ public enum MergeState
 public enum MergeNeed
 {
     None,
-    /// <summary>The user has to confirm the project's check command.</summary>
+    /// <summary>Skyreach knows no check for this project, so the user decides.</summary>
     Command,
     /// <summary>The user or the agent asked not to merge it yet.</summary>
     Hold,
@@ -40,7 +40,7 @@ public enum MergeNeed
     Check,
     /// <summary>The check fails on the main branch already.</summary>
     Baseline,
-    /// <summary>The task changes a file that the confirmed command runs.</summary>
+    /// <summary>The task changes a file that the check itself runs.</summary>
     Script,
     /// <summary>The project's folder is not ready.</summary>
     Folder,
@@ -75,11 +75,11 @@ internal sealed record BranchMerge
     public string? Hold { get; init; }
     /// <summary>The commit whose unclear outcome the user accepted.</summary>
     public string Accepted { get; init; } = "";
-    /// <summary>The commit whose changes to the check itself the user has looked at.</summary>
+    /// <summary>The commit that the user merges although it changes the check itself, or although there is no check.</summary>
     public string Reviewed { get; init; } = "";
     /// <summary>The task's last commit. A ref keeps it as well.</summary>
     public string Commit { get; init; } = "";
-    /// <summary>The merge commit, what it was made on, and the confirmed command that it passed.</summary>
+    /// <summary>The merge commit, what it was made on, and the check that it passed.</summary>
     public string Candidate { get; init; } = "";
     public string On { get; init; } = "";
     public string Passed { get; init; } = "";
@@ -96,8 +96,9 @@ internal sealed record BranchMerge
 /// <summary>The user's choices for one repository.</summary>
 internal sealed record MergeProject(string Repo, string Top)
 {
-    /// <summary>Null while the user has not chosen.</summary>
-    public bool? Auto { get; init; }
+    /// <summary>Only in files from before there was one switch for all projects. See <see cref="BranchMerges"/>.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public bool? Auto { get; init; }
+    /// <summary>What the user wants instead of the check that Skyreach finds, or "".</summary>
     public string Command { get; init; } = "";
     /// <summary>Binds the user's confirmation to this command in this repository.</summary>
     public string Confirmed { get; init; } = "";
@@ -112,7 +113,9 @@ internal sealed record MergeProject(string Repo, string Top)
 /// </summary>
 internal sealed class BranchMerges
 {
-    private sealed record Saved(List<MergeProject> Projects, List<BranchMerge> Merges);
+    /// <param name="Auto">The switch for all projects. Null in files from before there was one.</param>
+    private sealed record Saved(List<MergeProject> Projects, List<BranchMerge> Merges, bool? Auto = null);
+    internal const string WasOff = "Automatic merging was off for this project before.";
     private const int KeptMerged = 100;
     private readonly string _path;
     private readonly Lock _gate = new();
@@ -121,8 +124,9 @@ internal sealed class BranchMerges
 
     /// <summary>The saved queue exists but cannot be read, so nothing is merged and nothing is written over it.</summary>
     public bool Failed { get; }
-    /// <summary>The first stage of the rollout: only Skyreach itself is automatic unless the user chooses. Any project still needs a confirmed command.</summary>
-    internal Func<string, bool> AutoByDefault { get; set; } = top => File.Exists(Path.Combine(top, "Skyreach.slnx")) && Directory.Exists(Path.Combine(top, "src", "Skyreach.Core"));
+    /// <summary>The user's switch for all projects.</summary>
+    public bool Auto { get { lock (_gate) return _auto && !Failed; } }
+    private bool _auto = true;
 
     public BranchMerges(string directory)
     {
@@ -130,7 +134,24 @@ internal sealed class BranchMerges
         if (!File.Exists(_path) && !File.Exists(_path + ".bak")) return;
         var saved = SavedFile.Read<Saved>(_path) ?? SavedFile.Read<Saved>(_path + ".bak");
         if (saved is not { Projects: not null, Merges: not null }) Failed = true;
-        else (_projects, _merges) = (saved.Projects, saved.Merges);
+        else
+        {
+            (_projects, _merges, _auto) = (saved.Projects, saved.Merges, saved.Auto ?? true);
+            if (saved.Auto == null) LeaveProjectSwitches();
+        }
+    }
+
+    /// <summary>
+    /// Every project had a switch once. Now all follow the one switch, which is on. Only what already waited in a project that the user had switched off is held, because nobody asked for that.
+    /// </summary>
+    private void LeaveProjectSwitches()
+    {
+        var off = _projects.Where(p => p.Auto == false).Select(p => p.Repo).ToList();
+        _merges = _merges.Select(m => m.Hold != null || m.State is MergeState.Merged or MergeState.Nothing || !off.Any(o => Same(o, Key(m.Repo))) ? m
+            : (m.State is MergeState.Queued or MergeState.Checking or MergeState.Waiting ? m.At(MergeState.Blocked, MergeNeed.Hold, WasOff) : m) with { Hold = WasOff }).ToList();
+        // What waited for a confirmed command, or for the same one to be confirmed again, is looked at anew.
+        _merges = _merges.Select(m => m is { State: MergeState.Waiting, Need: MergeNeed.Command } or { State: MergeState.Blocked, Need: MergeNeed.Script } ? m.At(MergeState.Queued) : m).ToList();
+        _projects = _projects.Select(p => p with { Auto = null }).ToList();
     }
 
     internal static string Key(string repo) => RepoWorktrees.RealPath(repo);
@@ -145,7 +166,7 @@ internal sealed class BranchMerges
             Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
             using (var file = new FileStream(_path + ".tmp", FileMode.Create, FileAccess.Write))
             {
-                JsonSerializer.Serialize(file, new Saved(_projects, _merges));
+                JsonSerializer.Serialize(file, new Saved(_projects, _merges, _auto));
                 file.Flush(flushToDisk: true);
             }
             if (File.Exists(_path)) File.Replace(_path + ".tmp", _path, _path + ".bak");
@@ -169,7 +190,7 @@ internal sealed class BranchMerges
         lock (_gate) return _projects.FirstOrDefault(p => Same(p.Repo, Key(repo))) ?? new(Key(repo), top);
     }
 
-    public bool IsAuto(string repo, string top) => !Failed && RepoOf(top) != null && (ProjectOf(repo, top).Auto ?? AutoByDefault(top));
+    public bool IsAuto(string top) => Auto && RepoOf(top) != null;
 
     public IReadOnlyList<string> Tops()
     {
@@ -188,17 +209,32 @@ internal sealed class BranchMerges
         }
     }
 
-    public bool SetAuto(string repo, string top, bool auto) => Change(repo, top, p => p with { Auto = auto });
+    public bool SetAuto(bool auto)
+    {
+        lock (_gate)
+        {
+            var before = _auto;
+            _auto = auto;
+            if (Save())
+            {
+                // Also in the file that is read when this one is damaged, so that "off" never comes back as "on".
+                if (before != auto) Save();
+                return true;
+            }
+            _auto = before;
+            return false;
+        }
+    }
 
-    /// <summary>Only the user's click leads here.</summary>
+    /// <summary>Only the user's click leads here. "" goes back to the check that Skyreach finds.</summary>
     public bool Confirm(string repo, string top, string command)
     {
         lock (_gate)
         {
-            if (!Change(repo, top, p => p with { Command = command, Confirmed = MergeProject.Fingerprint(p.Repo, command), ConfirmedAt = DateTime.UtcNow })) return false;
+            if (!Change(repo, top, p => p with { Command = command, Confirmed = command.Length == 0 ? "" : MergeProject.Fingerprint(p.Repo, command), ConfirmedAt = command.Length == 0 ? null : DateTime.UtcNow })) return false;
             // The user has seen why these waited.
-            foreach (var merge in _merges.Where(m => Same(Key(m.Repo), Key(repo)) && m is { State: MergeState.Blocked, Need: MergeNeed.Script }).ToList())
-                Update(merge, m => m.At(MergeState.Queued) with { Reviewed = m.Commit });
+            foreach (var merge in _merges.Where(m => Same(Key(m.Repo), Key(repo)) && m is { State: MergeState.Blocked, Need: MergeNeed.Script or MergeNeed.Command or MergeNeed.Baseline }).ToList())
+                Update(merge, m => m.At(MergeState.Queued) with { Reviewed = m.Need == MergeNeed.Script && command.Length > 0 ? m.Commit : m.Reviewed });
             return true;
         }
     }
@@ -347,11 +383,19 @@ internal sealed class BranchMerges
         return parts.Chunk(2).Where(c => c.Length == 2).Select(c => (Raw: c[0].Split(' '), File: c[1])).Select(c => new FileChange(c.File, c.Raw[2], c.Raw[3])).ToList();
     }
 
-    /// <summary>The files of the change that the confirmed command names, such as a script. A task must not choose what that runs.</summary>
+    /// <summary>The files of the change that the check names, such as a script. A task must not choose what that runs.</summary>
     public static async Task<List<string>> ScriptsAsync(BranchMerge merge, string command, CancellationToken token)
     {
         var text = command.Replace('\\', '/');
-        return (await ChangesAsync(merge.ProjectTop, merge.On, merge.Candidate, token)).Select(c => c.File).Where(IsRun).ToList();
+        List<string> found = [];
+        foreach (var file in (await ChangesAsync(merge.ProjectTop, merge.On, merge.Candidate, token)).Select(c => c.File).Where(IsRun))
+        {
+            // Another version of a package is ordinary work. Only the scripts there decide what runs.
+            if (Path.GetFileName(file) == "package.json" && await ScriptsOf(merge.On) is var before && await ScriptsOf(merge.Candidate) is var after && before.Count == after.Count && !before.Except(after).Any()) continue;
+            found.Add(file);
+            Task<Dictionary<string, string>> ScriptsOf(string commit) => ProjectCheck.ScriptsAsync(merge.ProjectTop, commit, file, token);
+        }
+        return found;
 
         bool Names(params string[] words) => words.Any(w => text.Contains(w, StringComparison.OrdinalIgnoreCase));
         bool IsRun(string file)
@@ -361,6 +405,7 @@ internal sealed class BranchMerges
             return name.ToLowerInvariant() switch
             {
                 "package.json" => Names("npm", "yarn", "bun"),
+                "gradlew" or "gradle-wrapper.properties" or "gradle-wrapper.jar" => Names("gradle"),
                 "makefile" => Names("make"),
                 "justfile" => Names("just"),
                 "taskfile.yml" => Names("task"),
@@ -370,9 +415,9 @@ internal sealed class BranchMerges
     }
 
     /// <summary>
-    /// Runs the confirmed command on exactly this commit, in a worktree that is only for that and is emptied before each check. Null output when another Skyreach uses it.
+    /// Runs the check on exactly this commit, in a worktree that is only for that and is emptied before each check. Null output when another Skyreach uses it.
     /// </summary>
-    public static async Task<(bool Passed, string? Output)> CheckAsync(BranchMerge merge, string commit, string command, CancellationToken token)
+    public static async Task<(bool Passed, string? Output)> CheckAsync(BranchMerge merge, string commit, ProjectCheck check, CancellationToken token)
     {
         using var only = LockFile(merge.Repo, "skyreach-merge-check.lock");
         if (only == null) return (false, null);
@@ -389,8 +434,8 @@ internal sealed class BranchMerges
             await MustAsync(folder, token, "-c", "core.longpaths=true", "clean", "-ffdxq");
         }
         if (await MustAsync(folder, token, "rev-parse", "HEAD") != commit || (await DirtyAsync(folder, token)).Count > 0) throw new AgentError($"{folder} could not be prepared for the check.");
-        var at = Path.Combine(folder, Path.GetRelativePath(merge.ProjectTop, merge.Project));
-        return !Directory.Exists(at) ? (false, "The project's folder is not in this commit.") : await RepoWorktrees.VerifyAsync(at, command, token);
+        var at = Path.Combine(folder, check.Folder);
+        return !Directory.Exists(at) ? (false, "The project's folder is not in this commit.") : await RepoWorktrees.VerifyAsync(at, check.Command, token);
     }
 
     /// <summary>Another Skyreach can have other settings and does not see this queue.</summary>

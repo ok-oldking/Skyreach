@@ -9,17 +9,16 @@ using Skyreach.Core.Localization;
 
 namespace Skyreach.App.Tests;
 
-/// <summary>The user's switch, confirmation and reminders for merges.</summary>
+/// <summary>The user's one switch, the optional checks and the reminders for merges.</summary>
 public partial class CompanionOverlayTests
 {
     [Fact]
-    public Task OnlyTheUsersClickConfirmsACheckCommand() => Run(async (host, vm, _) =>
+    public Task OneSwitchMergesInAllProjectsAndACheckCommandIsOptional() => Run(async (host, vm, _) =>
     {
         AddTheme();
         var top = Directory.CreateTempSubdirectory("skyreach-merge-settings-");
         top.CreateSubdirectory(".git");
         var repo = BranchMerges.RepoOf(top.FullName)!;
-        Assert.Null(host.Agents.SetAutoMerge(top.FullName, true));
         Assert.True(host.Agents.Merges.Add(new() { Id = "aaaaaaaa", Repo = repo, Project = top.FullName, ProjectTop = top.FullName, Top = Path.Combine(top.FullName, "gone"), Branch = "skyreach/aaaaaaaa", Target = "main",
             Label = "Fix the login page", State = MergeState.Blocked, Need = MergeNeed.Commit,
             Reason = "Not everything in the worktree {0} is committed: {1}. Commit or remove it there. Nothing was merged.", Parts = ["W", "a.txt"] }));
@@ -33,8 +32,9 @@ public partial class CompanionOverlayTests
             settings.SetTasksPageOpen(true);
             await Drawn();
             var item = Assert.Single(settings.MergeProjects);
-            Assert.Equal((true, "", false), (item.Auto, item.Confirmed, item.CanConfirm));
-            Assert.Contains("还有未提交的内容：a.txt", Assert.Single(item.Merges).Reason);
+            Assert.Equal((true, "", false), (settings.AutoMerge, item.Confirmed, item.CanConfirm));
+            Assert.True(window.GetVisualDescendants().OfType<ToggleSwitch>().Single(t => t.Name == "AutoMergeSwitch").IsChecked);
+            Assert.Contains("还有未提交的内容：a.txt", Assert.Single(settings.Merges).Reason);
             var card = window.GetVisualDescendants().OfType<Border>().Single(b => b.Name == "MergesCard");
             card.BringIntoView();
             await Drawn();
@@ -50,11 +50,19 @@ public partial class CompanionOverlayTests
             item.Command = "dotnet build";
             Assert.True(item.CanConfirm);
             Assert.Equal("dotnet test", Assert.Single(host.Agents.MergeProjects()).Command);
-            item.Auto = false;
-            Assert.False(Assert.Single(host.Agents.MergeProjects()).Auto);
+            // An empty box is the choice of Skyreach again.
+            item.Command = " ";
+            settings.ConfirmMergeCommandCommand.Execute(item);
+            Assert.Equal(("", ""), (item.Confirmed, Assert.Single(host.Agents.MergeProjects()).Command));
+            settings.AutoMerge = false;
+            await Drawn();
+            Assert.False(host.Agents.AutoMerge || settings.AutoMerge || Assert.Single(settings.Merges).CanMerge);
+            vm.RefreshTasks();
+            Assert.Empty(vm.ActiveTasks);
 
-            // The list of tasks has the reminder while the project merges by itself.
-            item.Auto = true;
+            // The list of tasks has the reminder while Skyreach merges by itself.
+            settings.AutoMerge = true;
+            Assert.True(host.Agents.AutoMerge);
             vm.IsExpanded = true;
             vm.RefreshTasks();
             var row = Assert.Single(vm.ActiveTasks);
@@ -63,7 +71,7 @@ public partial class CompanionOverlayTests
             vm.DismissTaskCommand.Execute(row);
             Assert.Empty(vm.ActiveTasks);
             // It is only off the list. The settings still have it.
-            Assert.Single(item.Merges);
+            Assert.Single(settings.Merges);
         }
         finally
         {

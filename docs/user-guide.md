@@ -634,6 +634,12 @@ unless you name another folder.
 - **Confirming tasks.** **Settings → Other chats → Confirm tasks before sending** decides whether a task waits for you. With **Smart**, simple tasks start at once, larger ones wait for
   your confirmation, and medium ones count down for 20 seconds, which you can change there or by voice. The countdown starts when the reply has been read
   aloud. It pauses while you speak and until your message has been handled, so you can still change or cancel the task. **Send now** and **Cancel** always work.
+- **Merging completed tasks.** Tasks that change the same Git repository at the same time each commit on a branch of their own. **Settings → Other chats → Automatically merge completed tasks** is one switch for
+  all projects, and it is on unless you turn it off. Skyreach then combines a clearly completed task with the latest local main branch, builds and tests the result in a separate folder, and only merges it when that passes.
+  Nothing is pushed, and no branch is deleted. A conflict, a failed check, uncommitted files, an unclear result or a wish not to merge yet stops it, and the task list says why.
+  - Skyreach chooses the check from the build files on the main branch (.NET, npm, pnpm, Yarn, Bun, Cargo, Go, Maven and Gradle), never from what a task says. You can enter another command under **Checks before merging (optional)**.
+  - If it knows no check for a project, only documents and pictures are merged by themselves. For anything else, look at the changes and click **Merge**. The same goes for a task that changes what the check runs.
+  - When it is off, commits stay on their branches until you ask the chat to bring them into the project. Skyreach never takes in worktrees from before automatic merging.
 - Quitting Skyreach ends the tasks it runs itself, and it warns you first. Tasks in a chat that is open in another app go on, and Skyreach
   reports them after the next start.
 

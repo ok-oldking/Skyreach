@@ -60,14 +60,20 @@ public sealed partial class ParallelWorkTests : IDisposable
         _root.Delete(recursive: true);
     }
 
-    private AgentTasks Tasks() => new((account, _) => Task.FromResult<ICodexAppServer>(account.IsDefault ? _codex : _second), _state, TimeProvider.System, _claude, _antigravity)
+    /// <summary>With automatic merging off. <see cref="Merging"/> has it on.</summary>
+    private AgentTasks Tasks()
     {
-        ConnectPc = (account, tools, _) =>
+        var tasks = new AgentTasks((account, _) => Task.FromResult<ICodexAppServer>(account.IsDefault ? _codex : _second), _state, TimeProvider.System, _claude, _antigravity)
         {
-            tools.Listed.TrySetResult();
-            return Task.FromResult<ICodexAppServer>(account.IsDefault ? _codex : _second);
-        }
-    };
+            ConnectPc = (account, tools, _) =>
+            {
+                tools.Listed.TrySetResult();
+                return Task.FromResult<ICodexAppServer>(account.IsDefault ? _codex : _second);
+            }
+        };
+        Assert.Null(tasks.SetAutoMerge(false));
+        return tasks;
+    }
 
     private static string Git(string folder, params string[] arguments)
     {
