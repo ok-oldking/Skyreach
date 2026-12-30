@@ -120,7 +120,7 @@ public sealed partial class AgentTasks
         {
             var scheduled = Waiting();
             var shown = _tasks.Where(t => !t.Dismissed && (!t.Past || t.IsOpen) && t.Problem != BecameBusy && Continuation(t) == null).ToList();
-            return scheduled.Concat(shown.Where(t => t.Ended == null).Reverse().Concat(shown.Where(t => t.Ended != null).OrderByDescending(t => t.EndedAt).Where((t, i) => i < ShownEnded || t.IsOpen)).Select(View)).ToList();
+            return scheduled.Concat(MergeRows()).Concat(shown.Where(t => t.Ended == null).Reverse().Concat(shown.Where(t => t.Ended != null).OrderByDescending(t => t.EndedAt).Where((t, i) => i < ShownEnded || t.IsOpen)).Select(View)).ToList();
         }
     }
 
@@ -152,7 +152,7 @@ public sealed partial class AgentTasks
         lock (_gate)
         {
             task = _tasks.FirstOrDefault(t => t.Id == id);
-            if (task == null) return ReadWaiting(id);
+            if (task == null) return ReadWaiting(id) ?? ReadMerge(id);
             (request, result, ended) = (task.Message, task.Result, task.Ended);
             before = Before(task).Where(t => t.Delivery != Delivery.NotSent).Reverse().ToList();
         }
@@ -292,7 +292,7 @@ public sealed partial class AgentTasks
         {
             result = await SendAsync(isNew && !IsOwn(task.Folder) ? task.App : "", task.Chat, !isNew ? "" : IsOwn(task.Folder) ? AgentTools.Side : task.Folder,
                 task.Message, task.Pc || isNew || task.Now ? AgentTools.Now : AgentTools.Queue, task.Summary, "", task.Earlier == null ? "" : task.Id, token, bypassDraft: true, overrides: task.Overrides, pc: task.Pc,
-                work: task.Read ? AgentTools.WorkRead : "", sameWork: !isNew ? "" : task.Place != null ? task.Id : task.Shares,
+                work: task.Read ? AgentTools.WorkRead : "", sameWork: !isNew ? "" : task.Place != null ? task.Id : task.Shares, holdMerge: task.HoldMerge,
                 // Skyreach chose the agent, so the same request may have gone to another one since.
                 asked: task.Selection.Length > 0 ? "" : null);
         }
@@ -313,6 +313,7 @@ public sealed partial class AgentTasks
     /// <summary>Take a task that has ended off the list. Its result still comes.</summary>
     public void Dismiss(string id)
     {
+        if (id.StartsWith(MergePrefix, StringComparison.Ordinal)) _merges.Update(id[MergePrefix.Length..], m => m with { Dismissed = true });
         lock (_gate)
             if (_tasks.FirstOrDefault(t => t.Id == id && t.Ended != null) is { } task)
             {

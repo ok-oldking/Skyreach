@@ -34,7 +34,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         string Summary = "", string Title = "", string Folder = "", string? After = null, string? Message = null, List<SavedAddition>? Added = null, ModelRun? Run = null, string? Continues = null, RunOf? Scheduled = null,
         DateTime? ResumeAt = null, int ResumeCount = 0, int ImmediateLimitRetries = 0, bool ResumeDelivered = false, bool IsPostResetRetry = false, string? Problem = null, string? Written = null, TokenUse? Tokens = null,
         bool IsDraft = false, string? DraftNotes = null, string? OldChat = null, string? MovedFrom = null, string? Hash = null, string? Selection = null, ModelChoice? Overrides = null, ModelUse? Actual = null, bool Pc = false,
-        bool Read = false, string? Shares = null, WorkPlace? Place = null, bool Waits = false, string? Integrates = null, string? Awaited = null, string? ModelNote = null);
+        bool Read = false, string? Shares = null, WorkPlace? Place = null, bool Waits = false, string? Integrates = null, string? Awaited = null, string? ModelNote = null, bool HoldMerge = false);
     /// <summary>
     /// A task that failed or was stopped, kept for a week so that a later one can continue it, also after a restart. It has the texts too, because
     /// the chat goes on in the same place, and what came before the interruption could no longer be told apart there. One that was completed is here
@@ -154,6 +154,8 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         public bool Pc;
         /// <summary>It changes no files, so it works beside everything else.</summary>
         public bool Read;
+        /// <summary>The user does not want its commits in the main branch yet.</summary>
+        public bool HoldMerge;
         /// <summary>The task whose files this one works on, or "".</summary>
         public string Shares = "";
         /// <summary>The task that this one was sent to follow, or "". Unlike <see cref="After"/>, it stays when that one is completed.</summary>
@@ -264,6 +266,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         _clock = clock;
         Schedules = new(directory, clock);
         _worktrees = new(directory);
+        _merges = new(directory);
         Schedules.Changed += () => Changed?.Invoke();
         _others = others;
         _connect = connect;
@@ -333,6 +336,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
     /// <summary>Go on waiting for the tasks from before Skyreach was closed.</summary>
     public void Start()
     {
+        var interruptedMerges = InterruptedMerges();
         var saved = (SavedFile.Read<List<Saved>>(_path) ?? []).Where(s => UtcNow - s.Created <= Forget).ToList();
         var interrupted = (SavedFile.Read<List<Interrupted>>(_interruptedPath) ?? []).Where(i => (UtcNow - i.EndedAt <= Forget || i is { Ended: "completed", Attention: not null } || UtcNow - i.SettledAt <= ForgetSettled) && saved.All(s => s.Id != i.Id)).OrderBy(i => i.EndedAt).ToList();
         var past = interrupted.Select(i => new AgentTask(i.App, i.Id, i.Chat, i.ClientId ?? "", i.Created)
@@ -344,7 +348,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         var tasks = saved
             .Select(s => new AgentTask(s.App, s.Id, s.Chat, s.ClientId, s.Created)
             {
-                Read = s.Read, Shares = s.Shares ?? "", Awaited = s.Awaited ?? "", Place = s.Place, Integrates = s.Integrates ?? "",
+                Read = s.Read, Shares = s.Shares ?? "", Awaited = s.Awaited ?? "", Place = s.Place, Integrates = s.Integrates ?? "", HoldMerge = s.HoldMerge,
                 Pc = s.Pc, RanHere = s.RanHere, Followed = s.Followed, Rejoined = s.ResumeAt == null && !s.IsDraft && !s.Waits, Summary = s.Summary, Title = s.Title, Folder = s.Folder, After = s.After, Message = s.Message ?? "", Run = s.Run, ModelNote = s.ModelNote ?? "", Overrides = s.Overrides ?? new(), Actual = s.Actual,
                 // Stale countdown drafts never auto-fire after an app restart: there is no countdown, so they await explicit Send or Cancel.
                 Selection = s.Selection ?? "", IsDraft = s.IsDraft, DraftNotes = s.DraftNotes ?? "",
@@ -417,6 +421,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                     : await relay.RejoinAsync(task.Chat, task.ClientId, task.RanHere, token);
             });
         }
+        _mergeLoop = Task.Run(() => MergeLoopAsync(interruptedMerges, _shutdown.Token));
         if (CleanBuildOutputs != null) _cleanup = Task.Run(() => CleanupLoopAsync(_shutdown.Token));
     }
 
@@ -538,8 +543,8 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                     new("This message is a report, not a request from the user. Suggest the change and let the user decide.", true),
                 AgentTools.Remember => await RememberAsync(Field("project"), Field("summary"), Field("language"), token),
                 AgentTools.Create => await CreateAsync(Field("name"), Field("parent"), token),
-                AgentTools.Send => await SendAsync(Field("app"), Field("chat"), Field("project"), Field("message"), Field("when"), Field("summary"), Field("after"), Field("continues"), token, dispatch: Field("dispatch"), notes: Field("notes"), workload: Field("workload"), pc: args.Prop("pc").ValueKind == JsonValueKind.True, overrides: new(Field("model"), Field("effort")), work: Field("work"), sameWork: Field("same_work_as")),
-                AgentTools.Integrate => Integrate(Field("id"), Field("verify"), Field("conflicts")),
+                AgentTools.Send => await SendAsync(Field("app"), Field("chat"), Field("project"), Field("message"), Field("when"), Field("summary"), Field("after"), Field("continues"), token, dispatch: Field("dispatch"), notes: Field("notes"), workload: Field("workload"), pc: args.Prop("pc").ValueKind == JsonValueKind.True, overrides: new(Field("model"), Field("effort")), work: Field("work"), sameWork: Field("same_work_as"), holdMerge: Field("merge") == AgentTools.MergeHold),
+                AgentTools.Integrate => await MergeByHandAsync(Field("id"), Field("merge"), token) ?? Integrate(Field("id"), Field("verify"), Field("conflicts")),
                 AgentTools.Steer when !maySend => new("This message is a report, not a request from the user. Suggest the change and let the user decide.", true),
                 AgentTools.Steer => await SteerAsync(Field("id"), Field("message"), Field("summary"), Field("notes"), Field("dispatch"), Field("app"), new(Field("model"), Field("effort")), token),
                 AgentTools.Settle => SettleReminder(Field("id"), Field("reminder"), Field("evidence"), Field("verified_by"), maySend, Field("criteria"), Field("revision"), Field("combine_into"), Field("target_revision"), Field("owner")),
@@ -1220,7 +1225,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         for (var earlier = task.Earlier; earlier != null; earlier = earlier.Earlier) yield return earlier;
     }
 
-    private async Task<ToolResult> SendAsync(string app, string chat, string project, string message, string when, string summary, string after, string continues, CancellationToken token, RunOf? scheduled = null, string dispatch = "", string notes = "", bool bypassDraft = false, string workload = "", ModelChoice? overrides = null, bool pc = false, string work = "", string sameWork = "", string? asked = null)
+    private async Task<ToolResult> SendAsync(string app, string chat, string project, string message, string when, string summary, string after, string continues, CancellationToken token, RunOf? scheduled = null, string dispatch = "", string notes = "", bool bypassDraft = false, string workload = "", ModelChoice? overrides = null, bool pc = false, string work = "", string sameWork = "", string? asked = null, bool holdMerge = false)
     {
         // What the caller named, before Skyreach chooses.
         asked ??= app;
@@ -1322,7 +1327,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             IsDraft = isDraft, DraftNotes = notes, Delivery = isDraft ? Delivery.NotSent : Delivery.Sending
         };
         if (pc && (!IsCodex(task.App) || IsOwn(task.Folder))) return new("Desktop verification is only available in Codex project chats.", true);
-        (task.Pc, task.Read, task.Shares, task.Awaited) = (pc, work == AgentTools.WorkRead, sameWork, after);
+        (task.Pc, task.Read, task.Shares, task.Awaited, task.HoldMerge) = (pc, work == AgentTools.WorkRead, sameWork, after, holdMerge);
         task.Selection = selection;
         lock (_gate)
         {
@@ -1531,7 +1536,11 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
     {
         try { await FinishAsync(task, work); }
         // The next one looks at how this one ended.
-        finally { task.Turn?.Dispose(); }
+        finally
+        {
+            task.Turn?.Dispose();
+            PumpMerges();
+        }
     }
 
     private async Task FinishAsync(AgentTask task, Func<CancellationToken, Task<RelayResult>> work)
@@ -1552,6 +1561,13 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         if (result.Message.Length > 0) task.Message = result.Message;
         if (IsCodex(task.App) && !task.Followed && result.Error?.Contains("blocked by policy", StringComparison.OrdinalIgnoreCase) == true)
             result = result with { Error = Localization.Localizer.T("Codex blocked the action by policy. There is no pending approval. Ask the Codex administrator to review the policy.") };
+        var answer = result.Answer;
+        // It counts also when the rest of the answer does not.
+        if (!task.Followed && TakeHold(ref answer) is { } hold)
+        {
+            result = result with { Answer = answer };
+            if (!task.Read && MergeOf(task) is { } held) HoldMerge(held.Id, hold);
+        }
         var done = false;
         ((task.Result, task.Say, task.Attention, task.Waiting), task.Problem) = (task.Followed ? (result.Answer, null, null, false) : TaskOutcome.Read(result.Answer, out done), result.Error);
         task.Done = done;
@@ -1604,6 +1620,8 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         if (task is { Scheduled: { } run, PromptAnswer: not null, Reported: true }) Schedules.Told([run.Run]);
         lock (_gate) task.Settling = false;
         Log.Info($"Task {task.Id} {task.Ended} delivery={Name(task.Delivery)} minutes={(DateTime.UtcNow - task.Created).TotalMinutes:F1} characters={result.Answer.Length}");
+        // Follow-ups in the same worktree are listed already, so this waits for them.
+        await SettleMergeAsync(task);
         if (Save()) StartFollowUps(next);
         Changed?.Invoke();
         if (task.Relay is { } relay) await relay.DisposeAsync();
@@ -1622,7 +1640,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                     t.Added.Count == 0 ? null : t.Added.Where(a => a.Summary.Length > 0).Select(a => new SavedAddition(a.Summary, a.State)).ToList(), t.Run, t.ResumesAction?.Id ?? Arrived(t)?.Id, t.Scheduled,
                     t.ResumeAt, t.ResumeCount, t.ImmediateLimitRetries, t.ResumeDelivered, t.IsPostResetRetry, t.ResumeAt != null ? t.Problem : null, t.ResumeAt != null ? t.Written : null, t.ResumeAt != null ? t.Tokens : null,
                     t.IsDraft, Optional(t.DraftNotes), t.OldChat, t.MovedFrom, Optional(t.Message.Length > 0 ? HashOf(t.Message) : t.Hash), Optional(t.Selection), t.Overrides.IsDefault ? null : t.Overrides, t.Actual, t.Pc,
-                    t.Read, Optional(t.Shares), t.Place, t.Ticket != null, Optional(t.Integrates), Optional(t.Awaited), Optional(t.ModelNote))).ToList());
+                    t.Read, Optional(t.Shares), t.Place, t.Ticket != null, Optional(t.Integrates), Optional(t.Awaited), Optional(t.ModelNote), t.HoldMerge)).ToList());
             return true;
         }
     }
@@ -1679,7 +1697,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                         criteria = pending.Criteria.Select(c => new { number = c.Number, owner = c.Owner, check = c.Text, target = c.Target })
                     } : null, audit = id.Length > 0 ? t.Work?.History : null, dismissed = t.Dismissed ? true : (bool?)null,
                     attention = t.IsOpen && !t.Dismissed ? t.Attention : null, waits_for_outside = t.IsOpen && !t.Dismissed && t.Waiting ? true : (bool?)null, settled = id.Length > 0 && (t.ResolvedBy ?? t.SupersededBy) is { } by ? new { reminder = t.Reminder, by, evidence = t.Evidence } : null, model = Brief(t) ? null : Optional(t.Run?.Label ?? ""), requested = Brief(t) || t.Overrides.IsDefault ? null : t.Overrides, actual = Brief(t) ? null : t.Actual, model_note = Optional(t.ModelNote)
-                }).Where(t => id.Length == 0 || t.id == id)
+                }).Where(t => id.Length == 0 || t.id == id), merges = id.Length == 0 ? MergeStatus() : null
             });
         }
     }
@@ -1836,6 +1854,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         }
         _shutdown.Cancel();
         await _cleanup;
+        await StopMergesAsync();
         await Task.WhenAll(relays.Select(r => r.DisposeAsync().AsTask()));
         foreach (var pool in _codex.Values)
         {

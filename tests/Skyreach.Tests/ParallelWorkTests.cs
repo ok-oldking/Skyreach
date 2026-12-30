@@ -10,7 +10,7 @@ namespace Skyreach.Tests;
 
 /// <summary>Several agents in one repository, with real Git in repositories that only live as long as a test.</summary>
 [Collection("Codex waits")]
-public sealed class ParallelWorkTests : IDisposable
+public sealed partial class ParallelWorkTests : IDisposable
 {
     private const string Second = "codex@second";
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
@@ -745,6 +745,7 @@ public sealed class ParallelWorkTests : IDisposable
         public string Whole => whole;
         public string Message { get; } = HandoverNote.Remove(whole);
         public readonly TaskCompletionSource<string?> Done = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public string Answer = "Done";
         public void Finish(string? problem = null) => Done.TrySetResult(problem);
     }
 
@@ -788,7 +789,7 @@ public sealed class ParallelWorkTests : IDisposable
                 Delivered?.Invoke(Delivery.Active);
                 var problem = await run.Done.Task.WaitAsync(token);
                 OwnsRunningTask = false;
-                return new(true, problem, problem == null ? "Done" : "");
+                return new(true, problem, problem == null ? run.Answer : "");
             }
 
             public Task<RelayResult> StartAsync(string folder, string title, string task, string message, CancellationToken token)

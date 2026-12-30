@@ -61,7 +61,7 @@ internal static class OnDemandTools
         ScheduleTools.Instructions, ScheduleTools.All);
     private static readonly Group Projects = new("projects",
         "read_project (what a project is and its language), remember_project (save that for find_chats), create_project (only when the user asks for a new one), " +
-        "integrate_task (bring what a task did in its own worktree into the project, checked and without a commit), settle_task (close a reminder of task_status when every point is verified as settled, also by another chat).",
+        "integrate_task (bring what a task did in its own worktree into the project, checked and without a commit, or release or hold a merge), settle_task (close a reminder of task_status when every point is verified as settled, also by another chat).",
         AgentTools.ProjectInstructions, Pick(AgentTools.All, AgentTools.ReadProject, AgentTools.Remember, AgentTools.Create, AgentTools.Integrate, AgentTools.Settle));
     private static readonly Group History = new(HistoryTools.Group, HistoryTools.Index, HistoryTools.Rules, HistoryTools.All);
     private static readonly Group Watch = new("watching",

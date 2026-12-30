@@ -79,6 +79,17 @@ internal sealed class RepoWorktrees
             saved.Integrated == work.Integrated && saved.Place == work.Place && saved.ProjectTop == work.ProjectTop && saved.Project == work.Project;
     }
 
+    /// <summary>The task's commits are in the project now.</summary>
+    internal void Integrated(string top, string commit)
+    {
+        lock (_gate)
+        {
+            if (Of(top) is not { } work) return;
+            (work.Base, work.Integrated, work.ReusedSinceIntegration) = (commit, DateTime.UtcNow, false);
+            Save();
+        }
+    }
+
     // Completion of an earlier integration says nothing about a new turn, even if it fails.
     internal void Reusing(TaskWorktree work)
     {
@@ -180,8 +191,14 @@ internal sealed class RepoWorktrees
         (await MustAsync(top, token, "-c", "user.name=Skyreach", "-c", "user.email=skyreach@localhost", "commit-tree", tree, "-p", parent, "-m", "Skyreach snapshot")).Trim();
 
     /// <summary>A new worktree on its own branch, with the project as it is in <paramref name="start"/> or now, and what is not committed there. Call it inside the <see cref="Gate"/>.</summary>
-    public async Task<TaskWorktree> CreateAsync(Repository repo, string id, string project, string? start, CancellationToken token)
+    /// <param name="committed">Only takes what is committed. It gets the new worktree and the commit, and saves them, or the worktree is taken back.</param>
+    public async Task<TaskWorktree> CreateAsync(Repository repo, string id, string project, string? start, CancellationToken token, Func<TaskWorktree, string, bool>? committed = null)
     {
+        if (committed != null)
+        {
+            var head = (await MustAsync(repo.Top, token, "rev-parse", "HEAD")).Trim();
+            start = await CommitAsync(repo.Top, (await MustAsync(repo.Top, token, "rev-parse", head + "^{tree}")).Trim(), head, token);
+        }
         start ??= (await SnapshotAsync(repo.Top, "base/" + id, token)).Commit;
         await MustAsync(repo.Top, token, "update-ref", "refs/skyreach/base/" + id, start);
         var branch = "skyreach/" + id;
@@ -211,6 +228,7 @@ internal sealed class RepoWorktrees
             var folder = Path.Combine(top, Path.GetRelativePath(repo.Top, project) is var inside and not "." ? inside : "");
             Directory.CreateDirectory(folder);
             var worktree = new TaskWorktree { Id = id, Repo = repo.Common, Project = project, ProjectTop = repo.Top, Top = top, Folder = Path.TrimEndingDirectorySeparator(folder), Branch = branch, Base = start };
+            if (committed != null && !committed(worktree, (await MustAsync(top, token, "rev-parse", "HEAD")).Trim())) throw new AgentError("Skyreach could not save the new worktree.");
             lock (_gate) _known.Add(worktree);
             Save();
             Log.Info($"Created a worktree for task {id}");
@@ -375,7 +393,7 @@ internal sealed class RepoWorktrees
     }
 
     /// <summary>It is never cut short, because that would leave half of a change.</summary>
-    private static async Task WriteAsync(string top, IReadOnlyList<string> delete, IReadOnlyList<string> write, string source)
+    internal static async Task WriteAsync(string top, IReadOnlyList<string> delete, IReadOnlyList<string> write, string source)
     {
         foreach (var file in delete)
         {
@@ -391,7 +409,7 @@ internal sealed class RepoWorktrees
     }
 
     /// <summary>Runs the project's own check, such as its tests, and returns the end of what it printed.</summary>
-    private static async Task<(bool Passed, string Output)> VerifyAsync(string folder, string command, CancellationToken token)
+    internal static async Task<(bool Passed, string Output)> VerifyAsync(string folder, string command, CancellationToken token)
     {
         string? script = null;
         try
@@ -429,7 +447,7 @@ internal sealed class RepoWorktrees
         }
     }
 
-    private static Task<string> MustAsync(string folder, CancellationToken token, params string[] arguments) => MustWithAsync(folder, token, null, null, arguments);
+    internal static Task<string> MustAsync(string folder, CancellationToken token, params string[] arguments) => MustWithAsync(folder, token, null, null, arguments);
 
     internal static async Task<string> MustWithAsync(string folder, CancellationToken token, string? index, string? input, params string[] arguments)
     {
@@ -437,7 +455,7 @@ internal sealed class RepoWorktrees
         return code == 0 ? output : throw new AgentError($"Git failed in {folder}. {Short(error)}");
     }
 
-    private static Task<(int Code, string Output, string Error)> GitAsync(string folder, CancellationToken token, params string[] arguments) => GitAsync(folder, token, null, null, arguments);
+    internal static Task<(int Code, string Output, string Error)> GitAsync(string folder, CancellationToken token, params string[] arguments) => GitAsync(folder, token, null, null, arguments);
 
     private static async Task<(int Code, string Output, string Error)> GitAsync(string folder, CancellationToken token, string? index, string? input, string[] arguments)
     {

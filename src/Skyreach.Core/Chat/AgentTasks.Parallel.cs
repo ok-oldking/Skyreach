@@ -62,7 +62,7 @@ public sealed partial class AgentTasks
         try
         {
             if (place == null && repo is { HasCommits: true } && task.Chat.Length == 0 && await IsOccupiedAsync(task, repo.Top, token))
-                try { place = (await _worktrees.CreateAsync(repo, task.Id, task.Folder, StartOf(task, repo.Top), token)).Place; }
+                try { place = await CreateCommittedAsync(task, repo, token) ?? (await _worktrees.CreateAsync(repo, task.Id, task.Folder, StartOf(task, repo.Top), token)).Place; }
                 catch (AgentError error)
                 {
                     // Taking turns in the project's folder is safe as well.
@@ -70,6 +70,7 @@ public sealed partial class AgentTasks
                 }
             task.Place = place ??= new(repo!.Common, repo.Top, task.Folder);
             if (_worktrees.Of(place.Top) is { } reused) _worktrees.Reusing(reused);
+            WorksAgain(task);
             // Inside the gate, so that the next task sees it.
             ticket = _queue.Enter(task, ClaimsOf(task, place));
         }
@@ -165,9 +166,10 @@ public sealed partial class AgentTasks
     }
 
     /// <summary>What the agent has to know about where it works, for its first message there.</summary>
-    private static string PlaceNote(AgentTask task) => task switch
+    private string PlaceNote(AgentTask task) => task switch
     {
         { Read: true } => "This task only reads. Do not change, create or delete files of the project, and do not change its Git state. Other tasks may be changing files at the same time.\n\n",
+        _ when MergeOf(task) is { } merge && IsAuto(merge) => MergeNote(merge),
         { Place: { IsOwn: true } place } => $"""
             Skyreach gave this task a Git worktree of its own, because other tasks work in the same repository now. Work only in {place.Top}, on its branch {place.Branch}. Never change
             files in the project's own folder {task.Folder} or in another worktree, also when the message names paths there: use the same path in your worktree. Do not switch
@@ -182,7 +184,9 @@ public sealed partial class AgentTasks
 
     /// <summary>Its changes are in a worktree that the project does not have yet.</summary>
     private static bool IsApart(AgentTask task) => task is { Read: false, Followed: false, Integrates: "", Place.IsOwn: true };
-    private static string? Apart(AgentTask task) => IsApart(task)
+    private string? Apart(AgentTask task) => MergeOf(task) is { } merge && IsApart(task) && IsAuto(merge)
+        ? $"This task worked in its own worktree {merge.Top} on branch {merge.Branch}. Skyreach merges its commits into the local {merge.Target} by itself after the project's check, so do not integrate or merge them. State: {merge.State.ToString().ToLowerInvariant()}. {merge.Text}".TrimEnd()
+        : IsApart(task)
         ? $"This task worked in its own worktree {task.Place!.Top} on branch {task.Place.Branch}. Its changes are not in the project's folder. When the user wants them there, use integrate_task with id {task.Id}." : null;
 
     private string? WaitsFor(AgentTask task) => task.Ticket?.Blocker is not { } first ? null
