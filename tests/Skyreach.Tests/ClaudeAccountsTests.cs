@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text.Json;
 using System.Threading.Channels;
@@ -271,22 +272,23 @@ public sealed class ClaudeAccountsTests : IDisposable
         var defaultChat = WriteChat(defaultHome, _project, "Default project chat", DateTime.UtcNow.AddMinutes(-10));
         var workChat = WriteChat(workHome, _project, "Work project chat", DateTime.UtcNow.AddMinutes(-1));
 
-        var launched = new List<(string App, string ConfigDir, string SessionId, string? Model)>();
+        var launched = new ConcurrentQueue<(string App, string ConfigDir, string SessionId, string? Model)>();
         var failSignedOutForWork = false;
-        var failInterruptedForWork = false;
+        TaskCompletionSource? interruption = null;
         var failQuotaForWork = false;
 
         ClaudeTasks MakeTasks(ClaudeAccount account, string modelId) => new(
             new ClaudeSessions(account.Home, agentName: account.Name),
             () => "claude.exe",
-            (info, _, id, sent, update, _) =>
+            (info, _, id, sent, update, cancel) =>
             {
                 var cfg = info.Environment.TryGetValue("CLAUDE_CONFIG_DIR", out var dir) ? dir ?? "" : "";
                 var model = info.ArgumentList.SkipWhile(a => a != "--model").Skip(1).FirstOrDefault();
-                lock (launched) launched.Add((account.App, cfg, id, model));
+                launched.Enqueue((account.App, cfg, id, model));
                 if (!account.IsDefault && failSignedOutForWork) throw new ClaudeError(ClaudeCli.SignedOut);
+                var pending = interruption;
                 sent();
-                if (!account.IsDefault && failInterruptedForWork) throw new ClaudeError(ClaudeCli.Failed);
+                if (!account.IsDefault && pending != null) return pending.Task.WaitAsync(cancel);
                 if (!account.IsDefault && failQuotaForWork) throw new ClaudeError("Claude Code usage limit. Resets in 1h.");
                 update($"OK from {account.App}");
                 return Task.CompletedTask;
@@ -372,12 +374,17 @@ public sealed class ClaudeAccountsTests : IDisposable
 
             // Continuing an interrupted task on claude@work in a new project chat (omitting app) retains claude@work.
             launched.Clear();
-            failInterruptedForWork = true;
-            await Call(tasks, AgentTools.Send, new { project = _project, app = "claude@work", work = "read", message = "Interrupted work", when = "now", summary = "InterruptedWork", dispatch = "immediate" });
+            // A delivery receipt can return to the caller before the relay reports the interruption.
+            interruption = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            var receipt = await Call(tasks, AgentTools.Send, new { project = _project, app = "claude@work", work = "read", message = "Interrupted work", when = "now", summary = "InterruptedWork", dispatch = "immediate" });
+            Assert.False(receipt.Error, receipt.Text);
+            Assert.Equal(AgentTaskStage.Working, tasks.Snapshot().Single(t => t.Summary == "InterruptedWork").Stage);
+            interruption.SetException(new ClaudeError(ClaudeCli.Failed));
+            await UntilAsync(() => tasks.Snapshot().Single(t => t.Summary == "InterruptedWork").Stage != AgentTaskStage.Working);
             var interrupted = tasks.Snapshot().Single(t => t.Summary == "InterruptedWork");
             Assert.Equal(("claude@work", AgentTaskStage.Failed), (interrupted.App, interrupted.Stage));
 
-            failInterruptedForWork = false;
+            interruption = null;
             launched.Clear();
             var continued = await Call(tasks, AgentTools.Send, new { project = _project, continues = interrupted.Id, work = "read", message = "Continue interrupted work", when = "now", summary = "ContinuedWork", dispatch = "immediate" });
             Assert.False(continued.Error, continued.Text);
@@ -386,17 +393,18 @@ public sealed class ClaudeAccountsTests : IDisposable
             // Quota-reset auto-resume retains claude@work and uses claude@work's reset window.
             launched.Clear();
             failQuotaForWork = true;
-            var resetTime = clock.GetUtcNow().UtcDateTime.AddMinutes(30);
+            // Later than the message's 1h estimate, so the work account's meter decides the reset.
+            var resetTime = clock.GetUtcNow().UtcDateTime.AddMinutes(61);
             tasks.UsageLimits = new UsageLimits(new Dictionary<string, Func<CancellationToken, Task<IReadOnlyList<UsageLimit>>>>
             {
                 ["claude"] = _ => Task.FromResult<IReadOnlyList<UsageLimit>>([new("", 300, 90, resetTime.AddHours(3))]),
                 ["claude@work"] = _ => Task.FromResult<IReadOnlyList<UsageLimit>>([new("", 300, 0, resetTime)])
             }) { Now = () => clock.GetUtcNow().UtcDateTime };
             await Call(tasks, AgentTools.Send, new { chat = workChat, work = "read", message = "Hit work quota", when = "now", summary = "QuotaWork", dispatch = "immediate" });
-            for (var i = 0; i < 40 && tasks.Snapshot().Single(t => t.Summary == "QuotaWork").Stage == AgentTaskStage.Working; i++)
-                await Task.Delay(25);
+            await UntilAsync(() => tasks.Snapshot().Single(t => t.Summary == "QuotaWork").Stage != AgentTaskStage.Working);
             var waitingTask = tasks.Snapshot().Single(t => t.Summary == "QuotaWork");
             Assert.Equal(("claude@work", AgentTaskStage.WaitsForReset), (waitingTask.App, waitingTask.Stage));
+            Assert.Equal(resetTime.AddMinutes(2), waitingTask.ResumeAt);
 
             // Schedules: explicit claude@work is saved and retained; missing account is rejected immediately.
             var badSchedule = await Call(tasks, ScheduleTools.Save, new
@@ -424,8 +432,9 @@ public sealed class ClaudeAccountsTests : IDisposable
             restarted.Start();
             clock.Advance(TimeSpan.FromSeconds(20));
             restarted.CheckSchedules(userIsActive: true, chatIsFree: true);
-            for (var i = 0; i < 40 && launched.Count < 2; i++) await Task.Delay(25);
+            await UntilAsync(() => launched.Count >= 2);
             Assert.Equal(2, launched.Count);
+            Assert.Single(launched, l => l.SessionId == workChat);
             Assert.All(launched, l =>
             {
                 Assert.Equal("claude@work", l.App);
@@ -463,6 +472,12 @@ public sealed class ClaudeAccountsTests : IDisposable
         Assert.Empty(deleted.Limits);
         Assert.Contains(".claude-work", deleted.Problem);
         Assert.False(Directory.Exists(workHome));
+    }
+
+    private static async Task UntilAsync(Func<bool> condition, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(condition))] string? description = null)
+    {
+        for (var timer = Stopwatch.StartNew(); !condition(); await Task.Delay(15))
+            Assert.True(timer.Elapsed < TimeSpan.FromSeconds(8), $"Timed out waiting for {description}");
     }
 
     private static Task<ToolResult> Call(AgentTasks tasks, string tool, object args) =>
