@@ -36,12 +36,12 @@ public sealed partial class VirtualMicPanel
     }
 
     public string InputLabel => View?.SwitchingAudio == true ? T("Switching…") :
-        View?.AudioOwner is { } owner ? T("Phone audio · {0}", owner.DeviceName) :
+        View?.AudioOwner is { } owner ? View.PhoneOnPc ? T("{0} → PC", owner.DeviceName) : T("Phone audio · {0}", owner.DeviceName) :
         Waiting ? T("iPhone waiting") : Ready ? Source : PcName;
     /// <summary>The full name of the input, which the picker can cut off, and where the sound plays.</summary>
     public string Tip => (View?.SwitchingAudio == true ? InputLabel :
         T("Microphone") + " · " + (View?.AudioOwner?.DeviceName ?? InputLabel) + "\n" +
-        T("Playback") + " · " + (View?.AudioOwner?.DeviceName ?? T("Computer"))) + (Requested ? "\n" + Status : "");
+        T("Playback") + " · " + (View?.Muted == true ? T("No playback") : View?.PhoneOnPc == true ? T("Computer") : View?.AudioOwner?.DeviceName ?? T("Computer"))) + (Requested ? "\n" + Status : "");
 
     internal bool Busy => View.HasPendingCapture || View.AudioOwner?.HasPendingCapture == true;
     internal IReadOnlyList<MicInput> Inputs()

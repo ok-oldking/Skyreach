@@ -104,7 +104,11 @@ internal sealed partial class PhoneSpeech : IPhoneSpeech
         set
         {
             if (_peer == value) return;
-            if (_peer != null) _vm.PhonePresence(this, false);
+            if (_peer != null)
+            {
+                _vm.EndRemoteTalk(this, "cancel");
+                _vm.PhonePresence(this, false);
+            }
             _peer = value;
             if (value != null) _vm.PhonePresence(this, true);
         }
@@ -117,6 +121,7 @@ internal sealed partial class PhoneSpeech : IPhoneSpeech
             if (_peer != null && _feed != null) _peer.Audio -= _feed;
             _feed = null;
             _output.Peer = null;
+            _output.Local = null;
             _microphone.Forget();
             if (enabled && _peer != null)
             {
@@ -131,6 +136,7 @@ internal sealed partial class PhoneSpeech : IPhoneSpeech
                     }
                 }
                 _peer.Audio += _feed = Feed;
+                _output.Local = Saved.PhoneInputPcOutput ? _host.Platform.Audio : null;
                 _output.Peer = _peer;
                 return;
             }
@@ -245,6 +251,7 @@ internal sealed partial class PhoneSpeech : IPhoneSpeech
     private void Show(string state, string error = "")
     {
         (_state, _error) = (state, error);
+        _vm.RefreshScene();
         Changed?.Invoke();
     }
 
@@ -283,6 +290,7 @@ internal sealed partial class PhoneSpeech : IPhoneSpeech
         _approval = _vm.BeginApprovalSpeech(_voice.IsPlaying);
         _output.Paused = true;
         _receivedSamples = false;
+        _draft = _mobileDraft = false;
         (_turn, _commit, _since, _lastSound) = (turn, false, DateTime.UtcNow, default);
         Show("starting");
         _dictation.Start(_host.UsesDirectAudio ? null : _host.Settings.SttModel, "");
@@ -374,6 +382,13 @@ internal sealed partial class PhoneSpeech : IPhoneSpeech
             };
             Log.Info($"Phone audio: recording not sent ({reason})");
             End(reason);
+            return;
+        }
+        if (_draft)
+        {
+            if (_mobileDraft) KeepDraft(text, result.OggOpus);
+            else _vm.StorePhoneDraft(text, result.OggOpus);
+            End();
             return;
         }
         var turn = _turn;

@@ -159,11 +159,33 @@ internal sealed class PhoneAudioOutput : IAudioOutput, IDisposable
         }
     }
 
+    // Keep the same capture session and reader when moving TTS to the PC.
+    private volatile IAudioOutput? _local;
+    internal IAudioOutput? Local
+    {
+        get => _local;
+        set
+        {
+            if (_local == value) return;
+            if (_local != null) _local.Paused = false;
+            _local = value;
+            if (value != null) value.Paused = _paused;
+        }
+    }
     private volatile bool _paused;
-    public bool Paused { get => _paused; set { _paused = value; if (!value) Wake(); } }
+    public bool Paused
+    {
+        get => _paused;
+        set
+        {
+            _paused = value;
+            if (_local is { } local) local.Paused = value;
+            if (!value) Wake();
+        }
+    }
     private volatile Reference? _reference;
 
-    public IDisposable Monitor(Action<float[]> played) => _reference = new Reference(this, played);
+    public IDisposable? Monitor(Action<float[]> played) => _local is { } local ? local.Monitor(played) : _reference = new Reference(this, played);
 
     // The actual mixed signal sent to this phone, never the speakers of this PC.
     private sealed class Reference(PhoneAudioOutput owner, Action<float[]> played) : IDisposable
@@ -180,6 +202,7 @@ internal sealed class PhoneAudioOutput : IAudioOutput, IDisposable
 
     public IAudioStream Open(int sampleRate)
     {
+        if (_local is { } local) return local.Open(sampleRate);
         var stream = new Stream(this, sampleRate);
         lock (_gate) _streams.Add(stream);
         return stream;

@@ -39,6 +39,16 @@ public sealed partial class VirtualMicPanel
         };
     }
 
+    internal event Action? SetupRequested;
+    internal bool CheckSharing(Services.PhoneSpeech phone)
+    {
+        if (CableReady()) return true;
+        phone.VirtualError = CableStatus;
+        phone.NotifyAudio();
+        SetupRequested?.Invoke();
+        return false;
+    }
+
     private bool CableReady()
     {
         if (Installing) return false;

@@ -39,11 +39,13 @@ public partial class App : Application
             _overlayViewModel = new OverlayViewModel(_host);
             _overlay = new OverlayWindow(_host, _overlayViewModel);
             _overlayViewModel.SettingsRequested += () => OpenSettings();
-            _overlay.VirtualMicSettingsRequested += () =>
+            void OpenVirtualMicSettings()
             {
                 OpenSettings();
                 _settings?.ShowPage("recording");
-            };
+            }
+            _overlay.VirtualMicSettingsRequested += OpenVirtualMicSettings;
+            _host.MicPanel.SetupRequested += OpenVirtualMicSettings;
             _overlayViewModel.CloseRequested += OnCloseRequested;
             _overlayViewModel.ExitRequested += Exit;
             _overlayViewModel.RestartRequested += () =>

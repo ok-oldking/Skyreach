@@ -184,8 +184,7 @@ public sealed partial class VirtualMicPanel : ObservableObject
         if (action == "mic.start")
         {
             if (Active) return "busy";
-            Remember(phone);
-            Start(phone);
+            Start(phone, manual: true);
             return null;
         }
         if (_source != phone) return "conflict";
@@ -258,5 +257,6 @@ public sealed partial class VirtualMicPanel : ObservableObject
         OnPropertyChanged(nameof(Status));
         OnPropertyChanged(nameof(Waiting));
         OnPropertyChanged(nameof(InputLabel));
+        View?.RefreshScene();
     }
 }

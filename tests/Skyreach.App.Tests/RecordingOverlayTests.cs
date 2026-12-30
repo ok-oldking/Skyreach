@@ -242,7 +242,7 @@ public partial class CompanionOverlayTests
                 Assert.Equal(size, composer.Bounds.Size);
                 Assert.False(HintShows());
                 Assert.Equal(!vm.FreeMicOn, window.FindControl<Button>("Mic")!.IsEffectivelyVisible);
-                Assert.All(new[] { "AutoScreenshotsSwitch", "ReadAloudSwitch", "FreeMicButton", "SendButton" },
+                Assert.All(new[] { "AutoScreenshotsSwitch", "MicrophonePicker", "SendButton" },
                     name => Assert.True(window.GetVisualDescendants().OfType<Control>().Single(c => c.Name == name).IsEffectivelyVisible, name));
             }
             void Quiet(bool hasDraft, Size size)

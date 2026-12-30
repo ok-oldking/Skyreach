@@ -1150,29 +1150,28 @@
                 <ToolTip.Tip>
                   <ToolTip IsHitTestVisible="False" Content="{Binding MicPanel.Tip}" />
                 </ToolTip.Tip>
-                <Grid ColumnDefinitions="*,Auto">
-                  <TextBlock Text="{Binding MicPanel.InputLabel}" TextTrimming="CharacterEllipsis" FontSize="12" VerticalAlignment="Center" />
-                  <PathIcon Grid.Column="1" Data="{StaticResource IconChevronDown}" Width="10" Height="10" Margin="4,0,0,0" />
+                <Grid ColumnDefinitions="*,Auto,Auto">
+                  <TextBlock Text="{Binding SceneLabel}" TextTrimming="CharacterEllipsis" FontSize="12" VerticalAlignment="Center" />
+                  <PathIcon Grid.Column="1" IsVisible="{Binding Muted}" Data="{StaticResource IconSpeakerOff}" Width="12" Height="12" Margin="3,0,0,0" />
+                  <PathIcon Grid.Column="2" Data="{StaticResource IconChevronDown}" Width="10" Height="10" Margin="4,0,0,0" />
                 </Grid>
               </Button>
-              <StackPanel Orientation="Horizontal" Spacing="4" IsVisible="{Binding PcAudio}">
-                <Button x:Name="FreeMicButton" AutomationProperties.HelpText="{Binding AudioStatus}" Classes="icon mode" Classes.active="{Binding FreeMicSelected}" Classes.waiting="{Binding FreeMicWaiting}"
-                        Classes.hearing="{Binding FreeMicHearing}" Command="{Binding ToggleFreeMicCommand}"
-                        ToolTip.Tip="{Binding FreeMicTip}" AutomationProperties.Name="{l:Tr 'Free mic'}">
-                  <PathIcon Data="{StaticResource IconFreeMic}" />
-                </Button>
-                <Button x:Name="Mic" AutomationProperties.Name="{Binding DictateTip}" AutomationProperties.HelpText="{Binding AudioStatus}" IsVisible="{Binding !FreeMicOn}" Classes="icon" Classes.listening="{Binding IsListening}"
-                        IsEnabled="{Binding CanUseMic}" Command="{Binding ToggleDictationCommand}" ToolTip.Tip="{Binding DictateTip}">
-                  <PathIcon Data="{StaticResource IconMic}" Width="16" Height="16" />
-                </Button>
-              </StackPanel>
-              <ToggleButton x:Name="ReadAloudSwitch" IsEnabled="{Binding PcAudio}" AutomationProperties.HelpText="{Binding AudioStatus}" Classes="icon" IsChecked="{Binding ReadAloud}"
-                            ToolTip.Tip="{Binding ReadAloudTip}" AutomationProperties.Name="{l:Tr 'Read replies aloud'}">
+              <Button x:Name="FreeMicButton" Classes="chip mode" Classes.active="{Binding StopVisible}" IsVisible="{Binding StopVisible}"
+                      Height="30" MinHeight="0" Padding="6,0" Classes.waiting="{Binding FreeMicWaiting}" Classes.hearing="{Binding FreeMicHearing}"
+                      ToolTip.Tip="{l:Tr 'Stop free mic'}" AutomationProperties.Name="{l:Tr 'Stop free mic'}">
+                <StackPanel Orientation="Horizontal" Spacing="4">
+                  <TextBlock Text="{Binding StopLabel}" FontSize="12" VerticalAlignment="Center" />
+                  <TextBlock Text="■" VerticalAlignment="Center" />
+                </StackPanel>
+              </Button>
+              <Button x:Name="Mic" AutomationProperties.Name="{Binding DictateTip}" IsVisible="{Binding !StopVisible}" Classes="icon"
+                      Classes.listening="{Binding TalkActive}" IsEnabled="{Binding CanUseMic}" Command="{Binding ToggleDictationCommand}"
+                      ToolTip.Tip="{l:Tr 'Hold to send. Click twice to record a draft.'}">
                 <Panel>
-                  <PathIcon Data="{StaticResource IconSpeaker}" IsVisible="{Binding ReadAloud}" />
-                  <PathIcon Data="{StaticResource IconSpeakerOff}" IsVisible="{Binding !ReadAloud}" />
+                  <PathIcon IsVisible="{Binding !TalkActive}" Data="{StaticResource IconMic}" Width="16" Height="16" />
+                  <TextBlock IsVisible="{Binding TalkActive}" Text="■" />
                 </Panel>
-              </ToggleButton>
+              </Button>
               <Button x:Name="SendButton" Classes="primary" Width="30" Height="30" CornerRadius="15" Command="{Binding SendCommand}" ToolTip.Tip="{Binding SendTip}" AutomationProperties.Name="{Binding SendTip}" IsDefault="False">
                 <PathIcon Data="{StaticResource IconSend}" Width="15" Height="15" />
               </Button>

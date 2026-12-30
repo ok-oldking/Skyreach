@@ -422,6 +422,9 @@ public class PhoneTests : IDisposable
         public void ClearTasks(IReadOnlyList<string> ids) { }
         public string? Select(string agent, string model, string? effort) => null;
         public IPhoneSpeech CreateSpeech(string device) => this;
+        public string AudioEpoch => "route";
+        public JsonObject? Scenes { get; private set; }
+        public string? SceneAction(JsonObject action) { Scenes = action.DeepClone().AsObject(); return null; }
         public JsonObject? AudioChoices { get; private set; }
         public void NegotiateAudio(JsonObject? edits) => AudioChoices = edits;
         public string? ApplyAudio(JsonObject edits) { AudioChoices = edits; return null; }
@@ -497,6 +500,10 @@ public class PhoneTests : IDisposable
         var current = HelloFrom(Phone.Id);
         Assert.Contains("audioChoices", current.Last("welcome")["data"]!["capabilities"]!.ToJsonString());
         Assert.Equal(1, (int)current.Last("snapshot")["data"]!["options"]!["audioChoices"]!["seen"]!);
+        current.Say("options.set", "stale", new() { ["audioEpoch"] = "old", ["scene"] = new JsonObject { ["target"] = "pc" } });
+        Assert.Null(desk.Scenes);
+        current.Say("options.set", "pick", new() { ["audioEpoch"] = "route", ["scene"] = new JsonObject { ["target"] = "hybrid" } });
+        Assert.Equal("hybrid", (string?)current.Last("options.changed")["data"]!["scenes"]!["target"]);
         current.Say("options.set", "edit", new() { ["audioChoices"] = new JsonObject { ["seen"] = 2 } });
         Assert.Equal(2, (int)current.Last("options.changed")["data"]!["audioChoices"]!["seen"]!);
         session.Detach(null);

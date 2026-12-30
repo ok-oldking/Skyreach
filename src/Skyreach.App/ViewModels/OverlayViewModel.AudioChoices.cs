@@ -57,7 +57,7 @@ public sealed partial class OverlayViewModel
         (!MicPanel.Requested && Settings.AudioChoices.Owner == "phone" && AudioOwner == null &&
          !Settings.AudioChoices.FreeOnVirtual);
 
-    public bool FreeMicSelected => FreeMicOn || (WaitingForInput && Settings.AudioChoices.Free == true);
+    public bool FreeMicSelected => AudioOwner?.FreeMicOn == true || FreeMicOn || (WaitingForInput && Settings.AudioChoices.Free == true);
 
     private void RememberFreeMic(bool on)
     {

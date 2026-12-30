@@ -9,6 +9,7 @@ internal sealed class DirectVoice : IDisposable
 {
     private readonly int _rate, _frame;
     private readonly bool _systemEcho, _systemNoise;
+    private readonly WindowsAudioOutput? _playback;
     private readonly Action<float[]> _deliver;
     private readonly Func<SpeakerTimeline, bool>? _testReference;
     private LocalVoiceProcessor? _processor;
@@ -26,7 +27,7 @@ internal sealed class DirectVoice : IDisposable
     internal bool Processing => _processor != null;
 
     internal DirectVoice(int rate, bool systemEcho, bool systemNoise, Action<float[]> deliver,
-        Func<SpeakerTimeline, bool>? testReference = null)
+        Func<SpeakerTimeline, bool>? testReference = null, WindowsAudioOutput? playback = null)
     {
         _rate = rate;
         _frame = rate / 100;
@@ -34,6 +35,7 @@ internal sealed class DirectVoice : IDisposable
         _systemEcho = systemEcho;
         _systemNoise = systemNoise;
         _testReference = testReference;
+        _playback = playback;
         _pending = new float[8 * _frame];
         try
         {
@@ -122,7 +124,7 @@ internal sealed class DirectVoice : IDisposable
             {
                 _nextCheck = now + TimeSpan.TicksPerSecond;
                 using var devices = new MMDeviceEnumerator();
-                using var device = Speakers(devices);
+                using var device = Speakers(devices, _playback);
                 if (device.ID != _endpoint)
                 {
                     CloseReference();

@@ -5,6 +5,8 @@ public sealed class AudioChoices
 {
     public string? Owner { get; set; }
     public string? Device { get; set; }
+    public bool PhoneInputPcOutput { get; set; }
+    public string PcOutput { get; set; } = "";
     public bool IPhone { get; set; }
     public bool? Virtual { get; set; }
     public bool? Free { get; set; }

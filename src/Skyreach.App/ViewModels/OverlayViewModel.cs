@@ -9,6 +9,7 @@ using Skyreach.Core.Configuration;
 using Skyreach.Core.Diagnostics;
 using Skyreach.Core.Localization;
 using Skyreach.Core.Platform;
+using Skyreach.Core.Phone;
 using Skyreach.Core.Voice;
 using static Skyreach.Core.Localization.Localizer;
 
@@ -68,6 +69,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     public OverlayViewModel(AppHost host)
     {
         _host = host;
+        host.Platform.Audio.SelectedDevice = host.Settings.AudioChoices.PcOutput;
         MainQuota = new(host);
         host.Guide.Notice += message =>
         {
@@ -108,6 +110,7 @@ public sealed partial class OverlayViewModel : ObservableObject
             TickStatistics(DateTime.UtcNow);
             MicPanel.Recover();
             if (IsExpanded) _ = MicPanel.CheckInputAsync();
+            PollDevices();
             Control.RunWaiting();
             TickSchedules();
             TickSession(DateTime.UtcNow);
@@ -426,6 +429,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     }
     partial void OnDictationChanged(DictationPhase value)
     {
+        RefreshScene();
         OnPropertyChanged(nameof(CanUseMic));
         OnPropertyChanged(nameof(DictateTip));
         HoldPlayback();
@@ -849,14 +853,14 @@ public sealed partial class OverlayViewModel : ObservableObject
         switch (action)
         {
             // Until its microphone page, the setup wizard hides what would be recorded and sent.
-            case HotkeyAction.HoldToTalk: if (!InSetup || InSetupTest) StartDictation(sendOnFinish: true); break;
+            case HotkeyAction.HoldToTalk: if (!InSetup || InSetupTest) BeginTalk(); break;
             case HotkeyAction.ToggleFreeMic: ToggleFreeMic(); break;
         }
     }
 
     private void OnHotkeyReleased(HotkeyAction action)
     {
-        if (!FreeMicOn && _sendOnFinish && action is HotkeyAction.HoldToTalk) FinishDictation();
+        if (_holding && action is HotkeyAction.HoldToTalk) EndTalk("send");
     }
 
     private void CheckElevatedForeground()
@@ -896,6 +900,12 @@ public sealed partial class OverlayViewModel : ObservableObject
     [RelayCommand]
     private void ToggleDictation()
     {
+        if (AudioOwner != null)
+        {
+            if (RecordingNow) EndTalk("draft");
+            else BeginTalk(draft: true);
+            return;
+        }
         if (!PcAudio || FreeMicOn || !CanUseMic) return;
         if (Dictation == DictationPhase.Idle)
         {
@@ -996,6 +1006,8 @@ public sealed partial class OverlayViewModel : ObservableObject
     private async void OnDictationFinished(DictationResult result)
     {
         if (_dictationTabId == null) return;
+        var remote = _remoteTalk;
+        _remoteTalk = null;
         var (success, message, text, audio) = result;
         var approval = _dictationApproval;
         var final = success && _sendOnFinish && Dictation == DictationPhase.Finishing && audio != null
@@ -1021,6 +1033,12 @@ public sealed partial class OverlayViewModel : ObservableObject
             return;
         }
         if (finalInput && TrySpokenDecision(approval, final)) return;
+        if (!wasCancelled && remote != null)
+        {
+            if (_sendOnFinish) SendFromPhone(new PhoneOrigin(remote.Device, null, "voice"), text, audio);
+            else remote.KeepDraft(text, audio);
+            return;
+        }
         if (audio != null)
         {
             if (wasCancelled || !_host.UsesDirectAudio) SetStatus(T("Dictation cancelled"));

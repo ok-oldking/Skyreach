@@ -7,17 +7,46 @@ using Windows.Media.Playback;
 
 namespace Skyreach.Platform.Windows;
 
-/// <summary>Plays mono float audio through the default WASAPI device as it arrives.</summary>
+/// <summary>Plays mono float audio through the selected WASAPI device as it arrives.</summary>
 public sealed class WindowsAudioOutput : IAudioOutput
 {
     public IAudioStream Open(int sampleRate) => new Stream(sampleRate, this);
 
+    private volatile string _device = "";
+    public string SelectedDevice { get => _device; set => _device = value; }
+
+    public IReadOnlyDictionary<string, string> Devices()
+    {
+        var names = new Dictionary<string, string>();
+        using var devices = new MMDeviceEnumerator();
+        foreach (var endpoint in devices.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active))
+            using (endpoint) names[endpoint.ID] = endpoint.FriendlyName;
+        return names;
+    }
+
+    internal MMDevice Resolve()
+    {
+        using var devices = new MMDeviceEnumerator();
+        var id = _device;
+        if (!string.IsNullOrEmpty(id))
+        {
+            try
+            {
+                var endpoint = devices.GetDevice(id);
+                if (endpoint.State == DeviceState.Active) return endpoint;
+                endpoint.Dispose();
+            }
+            catch (System.Runtime.InteropServices.COMException) { }
+        }
+        return devices.GetDefaultAudioEndpoint(DataFlow.Render, Role.Console);
+    }
+
     private volatile bool _paused;
     public bool Paused { get => _paused; set => _paused = value; }
 
-    public IDisposable? Monitor(Action<float[]> played) => new SpeakerMonitor(played);
+    public IDisposable? Monitor(Action<float[]> played) => new SpeakerMonitor(this, played);
 
-    /// <summary>Follows the default output. It opens again when that changes or stops.</summary>
+    /// <summary>Follows the selected output. It opens again when that changes or stops.</summary>
     private sealed class SpeakerMonitor : IDisposable
     {
         private readonly Action<float[]> _played;
@@ -28,8 +57,10 @@ public sealed class WindowsAudioOutput : IAudioOutput
         private bool _disposed;
         private string _error = "";
 
-        public SpeakerMonitor(Action<float[]> played)
+        private readonly WindowsAudioOutput _owner;
+        public SpeakerMonitor(WindowsAudioOutput owner, Action<float[]> played)
         {
+            _owner = owner;
             _played = played;
             _timer = new Timer(_ => Check());
             Check();
@@ -42,8 +73,7 @@ public sealed class WindowsAudioOutput : IAudioOutput
                 if (_disposed) return;
                 try
                 {
-                    using var devices = new MMDeviceEnumerator();
-                    var device = devices.GetDefaultAudioEndpoint(DataFlow.Render, Role.Console);
+                    var device = _owner.Resolve();
                     if (!_ready || _stream?.Device.Id != device.ID)
                     {
                         _ready = false;
@@ -127,6 +157,7 @@ public sealed class WindowsAudioOutput : IAudioOutput
     {
         private readonly BufferedWaveProvider _buffer;
         private readonly WasapiOut _output;
+        private readonly MMDevice _endpoint;
         private readonly Pauser _source;
         private readonly Lock _gate = new();
         /// <summary>What the sound device took and has not played yet: until which second of its own, and how much of the audio that was.</summary>
@@ -146,7 +177,8 @@ public sealed class WindowsAudioOutput : IAudioOutput
                 DiscardOnBufferOverflow = false,
                 ReadFully = true,
             };
-            _output = new WasapiOut(AudioClientShareMode.Shared, useEventSync: true, latency: 30);
+            _endpoint = owner.Resolve();
+            _output = new WasapiOut(_endpoint, AudioClientShareMode.Shared, useEventSync: true, latency: 30);
             _source = new Pauser(_buffer.ToSampleProvider(), owner);
             _output.Init(this);
             _output.Play();
@@ -222,6 +254,7 @@ public sealed class WindowsAudioOutput : IAudioOutput
             _disposed = true;
             try { _output.Stop(); } catch (InvalidOperationException) { }
             _output.Dispose();
+            _endpoint.Dispose();
         }
     }
 }

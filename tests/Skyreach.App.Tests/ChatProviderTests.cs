@@ -255,7 +255,7 @@ public partial class CompanionOverlayTests
             lockButton.IsChecked = !vm.IsLocked;
             Assert.Equal(lockButton.IsChecked, vm.IsLocked);
             Assert.False(window.FindControl<ToggleButton>("AutoScreenshotsSwitch")!.IsVisible);
-            Assert.True(window.FindControl<Button>("FreeMicButton")!.IsVisible);
+            Assert.Equal(vm.StopVisible, window.FindControl<Button>("FreeMicButton")!.IsVisible);
         }
         finally { window.Close(); }
     }, provider: Fake(new PlainChat()));

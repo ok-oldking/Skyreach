@@ -55,6 +55,8 @@ internal interface IPhoneSpeech : IDisposable
     string? PreviewReader() => "unavailable";
     bool SupportsRelease { set { } }
     bool SupportsVirtualMic { set { } }
+    JsonObject? Scenes => null;
+    string? SceneAction(JsonObject action) => "unavailable";
     JsonObject? AudioChoices => null;
     void NegotiateAudio(JsonObject? edits) { }
     string? ApplyAudio(JsonObject edits) => "unavailable";

@@ -55,8 +55,8 @@ public sealed partial class OverlayViewModel
     internal PhoneSpeech? ShownPhone => _phoneAudio ?? MicPanel.SourcePhone ?? _connectedPhones.FirstOrDefault();
     internal IReadOnlyList<PhoneSpeech> ConnectedPhones => _connectedPhones;
     public bool SwitchingAudio => _releasing;
-    public string PlaybackLabel => _releasing ? T("Switching…") : PcAudio ? T("PC playback") : T("Phone mic + audio");
-    public string AudioStatus => _releasing ? T("Switching…") : !PcAudio ? T("Phone audio") :
+    public string PlaybackLabel => _releasing ? T("Switching…") : PcAudio || PhoneOnPc ? T("PC playback") : T("Phone mic + audio");
+    public string AudioStatus => _releasing ? T("Switching…") : !PcAudio ? PhoneOnPc ? T("{0} → PC", _phoneAudio?.Kind ?? T("Phone")) : T("Phone audio") :
         MicPanel.Requested ? MicPanel.InputLabel + " · " + PlaybackLabel : T("Computer audio");
     private string PhoneStatus => ShownPhone is { } phone
         ? T("Connected to {0} · {1}", phone.DeviceName, AudioStatus)
@@ -122,6 +122,7 @@ public sealed partial class OverlayViewModel
         if (connected)
         {
             _connectedPhones.Add(phone);
+            PollDevices();
             var saved = Settings.AudioChoices;
             if (phone.SyncChoices && phone.Selected) ApplySavedAudio(phone);
             else if (_connectedPhones.Count == 1 && !phone.ChosePc && !MicPanel.Active &&
@@ -196,6 +197,8 @@ public sealed partial class OverlayViewModel
 
     private void RouteAudio(PhoneSpeech? next)
     {
+        _holding = false;
+        _remoteTalk = null;
         _releasing = false;
         _nextPhone = null;
         if (next != null) next.ChosePc = false;
@@ -211,7 +214,7 @@ public sealed partial class OverlayViewModel
             if (Dictation == DictationPhase.Finishing) CancelDictation("");
         }
         _host.SetPcAudio(next == null);
-        _host.Platform.Hotkeys.SetTalkBlocked(next != null);
+        _host.Platform.Hotkeys.SetTalkBlocked(FreeMicOn);
         next?.EnableAudio(true);
         if (next is { SyncChoices: true, Selected: true } && Settings.AudioChoices is { Owner: "phone", Free: true, Virtual: not true, FreeOnVirtual: false })
             next.SetFreeMic(true);
@@ -220,6 +223,7 @@ public sealed partial class OverlayViewModel
 
     private void ShowAudio()
     {
+        RefreshScene();
         MicPanel.Refresh();
         OnPropertyChanged(nameof(PcAudio));
         OnPropertyChanged(nameof(ReadAloudTip));

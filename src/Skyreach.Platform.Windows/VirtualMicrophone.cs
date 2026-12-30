@@ -10,6 +10,7 @@ namespace Skyreach.Platform.Windows;
 public sealed class VirtualMicrophone : IVirtualMicrophone
 {
     internal const string WriterName = @"Local\Skyreach.VirtualMicrophone";
+    internal WindowsAudioOutput? Playback { get; set; }
     private CancellationTokenSource? _stop;
     private Task? _worker;
     private volatile string? _outputId;
@@ -104,7 +105,7 @@ public sealed class VirtualMicrophone : IVirtualMicrophone
         using var owner = new Mutex(false, WriterName, out var created);
         if (!created) throw new IOException("Skyreach is already using VB-CABLE.");
         using var devices = new MMDeviceEnumerator();
-        using var speakers = Speakers(devices);
+        using var speakers = Speakers(devices, Playback);
         using var input = Find(devices, DataFlow.Render, Cable, "CABLE Input");
         using var output = Find(devices, DataFlow.Capture, Cable, "CABLE Output");
         using var sink = Open(input);
@@ -172,7 +173,7 @@ public sealed class VirtualMicrophone : IVirtualMicrophone
             }
             if (Stopwatch.GetElapsedTime(routeChecked).TotalMilliseconds >= 500)
             {
-                using var current = Speakers(devices);
+                using var current = Speakers(devices, Playback);
                 if (current.ID != speakerId || output.State != DeviceState.Active)
                     throw new IOException("Audio device changed. Restart the virtual microphone.");
                 if (Stopwatch.GetElapsedTime(lastMic).TotalSeconds > (!Ready ? 20 : 2))

@@ -194,8 +194,8 @@ public partial class CompanionOverlayTests
             window.Show();
             await Drawn();
             var composer = window.FindControl<Border>("Composer")!;
-            var (camera, speaker) = (window.FindControl<ToggleButton>("AutoScreenshotsSwitch")!, window.FindControl<ToggleButton>("ReadAloudSwitch")!);
-            foreach (var button in new[] { camera, speaker })
+            var camera = window.FindControl<ToggleButton>("AutoScreenshotsSwitch")!;
+            foreach (var button in new[] { camera })
             {
                 Assert.True(button.IsChecked);
                 Assert.Empty(button.GetVisualDescendants().OfType<TextBlock>());
@@ -209,13 +209,18 @@ public partial class CompanionOverlayTests
                 Assert.EndsWith(button == camera ? "Click to turn them on." : "Click to have them read aloud.", (string)ToolTip.GetTip(button)!);
                 Assert.Single(button.GetVisualDescendants().OfType<PathIcon>(), i => i.IsVisible);
             }
+            var menu = Assert.IsType<Flyout>(window.MicrophonePicker.Flyout);
+            menu.ShowAt(window.MicrophonePicker);
+            await Drawn();
+            PressScene(SceneButtons(menu).Single(b => AutomationProperties.GetName(b) == "No playback"));
+            Assert.False(menu.IsOpen);
             Assert.Equal((false, "none"), (host.Settings.AutoScreenshots, host.Settings.PlayingBackend));
 
             // During a reply there is the same button to send, and none to stop.
             vm.IsReplyPending = true;
             await Drawn();
             var buttons = composer.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible && b.TemplatedParent == null).ToList();
-            Assert.Equal(["AutoScreenshotsSwitch", "MicrophonePicker", "FreeMicButton", "Mic", "ReadAloudSwitch", "SendButton"], buttons.Select(b => b.Name));
+            Assert.Equal(["AutoScreenshotsSwitch", "MicrophonePicker", "Mic", "SendButton"], buttons.Select(b => b.Name));
             for (var i = 1; i < buttons.Count; i++)
                 Assert.True(buttons[i - 1].TranslatePoint(new Point(buttons[i - 1].Bounds.Width, 0), composer)!.Value.X <= buttons[i].TranslatePoint(default, composer)!.Value.X);
             Assert.True(window.FindControl<TextBox>("Input")!.Bounds.Width >= 150);

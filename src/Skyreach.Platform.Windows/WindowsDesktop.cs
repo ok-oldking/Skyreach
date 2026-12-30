@@ -15,7 +15,7 @@ public sealed partial class WindowsDesktop : IDesktopIntegration
     public static PlatformServices CreateServices()
     {
         var audio = new WindowsAudioOutput();
-        return new(new WindowsHotkeyService(), new WindowsScreenCapture(), audio, new WindowsDesktop(), new WindowsMicrophone(),
+        return new(new WindowsHotkeyService(), new WindowsScreenCapture(), audio, new WindowsDesktop(), new WindowsMicrophone(audio),
             WindowsVoice.Installed(), new Core.Voice.CodexReadAloud(audio), Control: new WindowsDesktopControl())
         {
             PhoneRadio = () => new WindowsPhoneRadio(), PhoneBeacon = () => new WindowsPhoneBeacon(),

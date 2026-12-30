@@ -17,6 +17,9 @@ public interface IAudioStream : IDisposable
 
 public interface IAudioOutput
 {
+    IReadOnlyDictionary<string, string> Devices() => new Dictionary<string, string>();
+    string SelectedDevice { get => ""; set { } }
+
     IAudioStream Open(int sampleRate);
 
     /// <summary>

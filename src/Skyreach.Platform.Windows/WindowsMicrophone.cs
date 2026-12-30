@@ -17,6 +17,9 @@ namespace Skyreach.Platform.Windows;
 /// </summary>
 public sealed class WindowsMicrophone : IMicrophone
 {
+    public WindowsMicrophone() { }
+    internal WindowsMicrophone(WindowsAudioOutput audio) => VirtualMic.Playback = audio;
+
     public VirtualMicrophone VirtualMic { get; } = new();
     IVirtualMicrophone? IMicrophone.VirtualMic => VirtualMic;
 
@@ -166,7 +169,7 @@ public sealed class WindowsMicrophone : IMicrophone
                 if (!speakers && _cable == null)
                 {
                     var (echo, noise) = WindowsMicrophone.Effects(Client(_capture), DeviceId);
-                    _direct = new DirectVoice(Rate, echo, noise, samples);
+                    _direct = new DirectVoice(Rate, echo, noise, samples, playback: processing?.Playback);
                 }
             }
         }

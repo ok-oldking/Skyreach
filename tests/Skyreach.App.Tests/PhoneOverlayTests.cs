@@ -93,7 +93,7 @@ public partial class CompanionOverlayTests
         var peer = new AudioPeer();
 
         // Open the closed picker with a real click and choose a route in its menu.
-        async Task<MenuItem> Choose(bool phone)
+        async Task<Button> Choose(bool phone)
         {
             s.Cursor = (s.Rect.Center.X, s.Rect.Center.Y);
             await s.Look();
@@ -101,15 +101,16 @@ public partial class CompanionOverlayTests
             s.Window.MouseDown(at, MouseButton.Left);
             s.Window.MouseUp(at, MouseButton.Left);
             await Drawn();
-            var menu = Assert.IsType<MenuFlyout>(picker.Flyout);
+            var menu = Assert.IsType<Flyout>(picker.Flyout);
             Assert.True(menu.IsOpen && s.Window.KeepFullView());
-            var routes = menu.ItemsSource!.OfType<MenuItem>().Where(i => i.ToggleType == MenuItemToggleType.Radio).ToArray();
-            var item = phone ? routes[^1] : routes.Single(i => Equals(i.Header, "System default"));
-            Assert.True(item.IsEnabled && !item.IsChecked);
-            if (item.Items.Count == 0) item.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
-            menu.Hide();
+            var item = SceneButtons(menu).First(b => phone ?
+                Avalonia.Automation.AutomationProperties.GetName(b)?.EndsWith("mic · phone playback") == true :
+                Avalonia.Automation.AutomationProperties.GetName(b) == "System default");
+            Assert.True(item.IsEnabled);
+            PressScene(item);
             await Drawn();
-            return item;
+            if (!menu.IsOpen) return item;
+            return SceneButtons(menu).Single(b => Avalonia.Automation.AutomationProperties.GetName(b) == "Cancel recording and switch");
         }
 
         async Task Check(string owner, string name = "Pixel")
@@ -118,9 +119,9 @@ public partial class CompanionOverlayTests
             var pc = owner is "pc" or "offline";
             Assert.Equal(pc, s.Vm.PcAudio);
             Assert.Equal(pc ? localHint : "Ask anything", input.PlaceholderText);
-            Assert.Equal(pc, speaker.IsEffectivelyEnabled);
-            Assert.Equal(pc, free.IsEffectivelyVisible);
-            Assert.Equal(pc, mic.IsEffectivelyVisible);
+            Assert.Null(speaker);
+            Assert.False(free.IsEffectivelyVisible);
+            Assert.True(mic.IsEffectivelyVisible);
             Assert.Equal(owner == "phone", peer.AcceptsAudio);
             Assert.True(picker.IsEffectivelyVisible && picker.IsEffectivelyEnabled);
             Assert.True(picker.TranslatePoint(default, send)!.Value.X < 0);
@@ -194,10 +195,10 @@ public partial class CompanionOverlayTests
         await Until(() => speech.Voice["state"]!.GetValue<string>() == "listening");
         Assert.True(s.Vm.RecordingNow);
         var toPc = await Choose(phone: false);
-        var cancel = Assert.IsType<MenuItem>(Assert.Single(toPc.Items));
+        var cancel = toPc;
         Assert.Equal("phone", speech.AudioOwner);
         Assert.True(((Skyreach.App.Services.PhoneSpeech)speech).Recording);
-        cancel.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+        PressScene(cancel);
         await Check("releasing");
         Assert.False(((Skyreach.App.Services.PhoneSpeech)speech).Recording);
         Assert.Null(speech.SwitchAudio("released"));
@@ -311,7 +312,6 @@ public partial class CompanionOverlayTests
         Assert.False(vm.PcAudio || vm.FreeMicOn || speech.FreeMicOn || speech.ReadAloud);
         Assert.True(speech.CanFreeMic);
         vm.ToggleFreeMicCommand.Execute(null);
-        vm.ToggleDictationCommand.Execute(null);
         Assert.False(vm.IsDictating || vm.FreeMicOn);
         Assert.Null(speech.SetFreeMic(true));
         Assert.True(speech.FreeMicOn);

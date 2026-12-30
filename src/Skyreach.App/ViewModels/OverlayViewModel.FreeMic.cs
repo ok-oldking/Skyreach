@@ -26,7 +26,7 @@ public sealed partial class OverlayViewModel
     {
         _host.Platform.Hotkeys.SetTalkBlocked(value);
         // A held key must neither send the old recording nor restart it after cancellation.
-        if (value) CancelTalking();
+        if (value) { _holding = false; CancelTalking(); }
     }
 
 
@@ -80,6 +80,7 @@ public sealed partial class OverlayViewModel
 
     private void HoldPlayback()
     {
+        if (!PcAudio) return;
         var hold = UserIsTalking || _openingPause != null;
         if (_host.Platform.Audio.Paused == hold) return;
         _host.Platform.Audio.Paused = hold;
@@ -198,7 +199,7 @@ public sealed partial class OverlayViewModel
         if (InSetup) return;
         if (AudioOwner is { SyncChoices: true } owner && !SwitchingAudio && !MicPanel.Active)
         {
-            var enable = Settings.AudioChoices.Free != true;
+            var enable = !owner.FreeMicOn;
             RememberFreeMic(enable);
             owner.SetFreeMic(enable);
             return;
@@ -330,6 +331,7 @@ public sealed partial class OverlayViewModel
     {
         FreeMicWaiting = FreeMicOn && (_freeOptions == null || _freeMicMissing != null);
         FreeMicStatus = FreeMicStatusText();
+        RefreshScene();
     }
 
     private string FreeMicStatusText() => !FreeMicOn ? ""

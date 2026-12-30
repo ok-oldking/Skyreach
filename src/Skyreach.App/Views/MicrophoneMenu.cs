@@ -22,7 +22,7 @@ internal static class MicrophoneMenu
             {
                 var item = new MenuItem
                 {
-                    Header = input.Label, ToggleType = MenuItemToggleType.Radio,
+                    Header = input.Phone == null || input.Full ? input.Label : T("Share with other apps · {0}", input.Phone.DeviceName), ToggleType = MenuItemToggleType.Radio,
                     GroupName = "input", IsChecked = input.Selected, IsEnabled = input.Enabled
                 };
                 AutomationProperties.SetName(item, group == null ? input.Label : $"{group} · {input.Label}");
