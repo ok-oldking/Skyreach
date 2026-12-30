@@ -512,7 +512,13 @@ public static class Snapshots
         var (request, result) = chinese ? (TaskSampleChinese.Request, TaskSampleChinese.Result) : (TaskSampleEnglish.Request, TaskSampleEnglish.Result);
         var steps = chinese ? "我先看一下登录页的代码。\n\n找到原因了：会话过期后没有**重新登录**。现在修复 `Login.cs`。"
             : "I'll look at the code of the login page first.\n\nFound it: an expired session never **signs in again**. Fixing `Login.cs` now.";
-        vm.ReadTask = _ => new(request, steps, false, false);
+        var began = DateTime.UtcNow;
+        AgentTaskStep Step(string id, string zh, string en, int ago, int took) => new(id, chinese ? zh : en, began.AddSeconds(-ago), took < 0 ? null : began.AddSeconds(took - ago), took < 0);
+        vm.ReadTask = _ => new(request, steps, false, false)
+        {
+            Steps = [Step("1", "Read: Login.cs", "Read: Login.cs", 190, 0), Step("2", "查找会话过期的处理", "Find where an expired session is handled", 171, 4),
+                Step("3", "Edit: Login.cs", "Edit: Login.cs", 140, 1), Step("4", "运行登录页的测试", "Run the tests of the login page", 128, -1)]
+        };
         vm.ShowTaskCommand.Execute(vm.Tasks[1]);
         // Off the screen, the window finds no room to grow.
         vm.ReplyMaxHeight = 520;

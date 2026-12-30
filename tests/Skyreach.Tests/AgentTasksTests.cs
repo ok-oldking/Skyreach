@@ -93,15 +93,19 @@ public sealed partial class AgentTasksTests : IDisposable
         public void Say(string id, string text) => Notify("item/completed", new { threadId = ChatId, turnId = "own", item = new { type = "agentMessage", id, text, phase = "final_answer" } });
         public JsonElement? Called(string method) => Calls.Where(c => c.Method == method).Select(c => (JsonElement?)c.Params).LastOrDefault();
 
+        /// <summary>What another app did in the turn so far.</summary>
+        public object[] Work { get; set; } = [];
+        public bool ListsItems { get; init; }
         private object Turn() => new
         {
             id = "turn-" + ClientId, status = _noAccess ? "failed" : Status, completedAt = _noAccess || Ended || Status == "completed" ? 1_800_000_000 : (long?)null,
             error = _noAccess ? new { message = $"The '{NoAccess}' model is not supported when using Codex with a ChatGPT account." } : null,
-            items = new object[]
-            {
+            items = (object[])
+            [
                 new { type = "userMessage", id = "u", clientId = ClientId, content = new[] { new { type = "text", text = Whole ?? Sent } } },
+                .. Work,
                 new { type = "agentMessage", id = "a", phase = Phase, text = _noAccess ? "" : Answer }
-            }
+            ]
         };
 
         public Task<JsonElement> CallAsync(string method, object parameters, CancellationToken token)
@@ -133,6 +137,9 @@ public sealed partial class AgentTasksTests : IDisposable
                 "thread/turns/list" when IdleLooks > 0 && IdleLooks-- > 0 => new { data = Array.Empty<object>() },
                 "thread/queue/delete" => new { deleted = !Keeps },
                 "thread/turns/list" => new { data = ClientId != null && Picked ? new[] { Turn() } : [] },
+                "thread/items/list" when ListsItems => new { data = Work.Append(new { type = "agentMessage", id = "a", phase = Phase, text = Answer })
+                    .Select(i => Json(i)).SkipWhile(i => data.Prop("cursor").Str("itemId") is var after && after != "u" && Work.Any(w => Json(w).Str("id") == after) && i.Str("id") != after)
+                    .Where(i => i.Str("id") != data.Prop("cursor").Str("itemId") && (i.Str("type") != "agentMessage" || Answer.Length > 0)).Select(item => new { item }) },
                 "thread/items/list" => throw new CodexAppServerException("no anchors", refused: true),
                 "thread/queue/list" => new { data = ClientId != null && !Picked ? new[] { new { id = "q1", clientUserMessageId = ClientId, input = new[] { new { type = "text", text = Sent } } } } : [] },
                 "thread/queue/start" when RunsHere => new { turn = new { id = "own" } },
@@ -593,6 +600,49 @@ public sealed partial class AgentTasksTests : IDisposable
         codex.Say("4", "All done.");
         codex.Notify("turn/completed", new { threadId = ChatId, turn = new { id = "own", status = "completed" } });
         Assert.Contains("All done.", (await ReportAsync(tasks)).Text);
+    }
+
+    [Fact]
+    public async Task DetailsShowTheStepsOfACodexTurnThatWritesNoText()
+    {
+        var codex = new Codex(_wow) { Picked = false, RunsHere = true };
+        await using var tasks = Tasks(codex);
+        await Call(tasks, "send_task", new { chat = ChatId, message = "Work" });
+        await UntilAsync(() => tasks.Snapshot().Single().Stage == AgentTaskStage.Working);
+        var id = tasks.Snapshot().Single().Id;
+        var at = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        codex.Notify("item/started", new { threadId = ChatId, turnId = "own", startedAtMs = at, item = new { type = "commandExecution", id = "go", command = "dotnet build", status = "inProgress" } });
+        await UntilAsync(() => tasks.Read(id)!.Steps.Count == 1);
+        var started = DateTimeOffset.FromUnixTimeMilliseconds(at).UtcDateTime;
+        Assert.Equal("", tasks.Read(id)!.Text);
+        Assert.Equal([new("go", "Shell: dotnet build", started, null, true)], tasks.Read(id)!.Steps);
+        codex.Notify("item/completed", new { threadId = ChatId, turnId = "own", completedAtMs = at + 2000, item = new { type = "commandExecution", id = "go", command = "dotnet build", status = "completed" } });
+        await UntilAsync(() => tasks.Read(id)!.Steps is [{ Runs: false }]);
+        Assert.Equal(started.AddSeconds(2), tasks.Read(id)!.Steps[0].Ended);
+        codex.Say("4", "All done.");
+        codex.Notify("turn/completed", new { threadId = ChatId, turn = new { id = "own", status = "completed" } });
+        Assert.Contains("All done.", (await ReportAsync(tasks)).Text);
+        Assert.True(tasks.Read(id) is { Text: "All done.", IsResult: true, Steps.Count: 0 });
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DetailsShowTheStepsOfACodexTurnInAnotherApp(bool lists)
+    {
+        var codex = new Codex(_wow) { Status = "inProgress", Answer = "", ListsItems = lists };
+        object Build(string status, int? took = null) => new { type = "commandExecution", id = "go", command = "dotnet build", status, durationMs = took };
+        codex.Work = [Build("inProgress")];
+        await using var tasks = Tasks(codex);
+        await Call(tasks, "send_task", new { chat = ChatId, message = "Work" });
+        var id = tasks.Snapshot().Single().Id;
+        await UntilAsync(() => tasks.Read(id)!.Steps is [{ Runs: true, Text: "Shell: dotnet build" }]);
+        codex.Work = [Build("completed", 2000), new { type = "webSearch", id = "web", query = "docs" }];
+        await UntilAsync(() => tasks.Read(id)!.Steps is [{ Runs: false }, { Runs: false, Text: "WebSearch: docs" }]);
+        Assert.Equal("", tasks.Read(id)!.Text);
+        (codex.Answer, codex.Status) = ("All done.", "completed");
+        Assert.Contains("All done.", (await ReportAsync(tasks)).Text);
+        Assert.True(tasks.Read(id) is { Text: "All done.", IsResult: true, Steps.Count: 0 });
     }
 
     [Fact]

@@ -1042,6 +1042,78 @@ public partial class CompanionOverlayTests
     });
 
     [Fact]
+    public Task DetailsShowTheLatestStepsApartFromTheTextAndTheResult() => Run((host, vm, _) => InChinese(async () =>
+    {
+        var window = new OverlayWindow(host, vm) { KeepPosition = true };
+        try
+        {
+            window.Show();
+            vm.IsExpanded = true;
+            await Drawn();
+            var now = DateTime.UtcNow;
+            AgentTaskStep Step(int i, bool runs = false) => new($"{i}", $"Step {i}", now.AddSeconds(-125), runs ? null : now.AddSeconds(-122), runs);
+            var earlier = new AgentTaskAttempt("Fix the page", "Half done", "");
+            var content = new AgentTaskContent("Go on", "", false, false) { Earlier = [earlier], Steps = [Step(1), Step(2, runs: true)] };
+            vm.ReadTask = _ => content;
+            vm.ShowTaskList([Task_("a", AgentTaskStage.Working, "Fix it")], Now);
+            vm.ShowTaskCommand.Execute(vm.Tasks[0]);
+            await Drawn();
+            var steps = window.FindControl<Control>("TaskSteps")!;
+            var scroller = window.FindControl<ScrollViewer>("TaskScroller")!;
+            List<string> Drawn_() => steps.GetVisualDescendants().OfType<TextBlock>().Where(b => b.IsEffectivelyVisible).Select(b => b.Text ?? "").ToList();
+            Assert.Equal("还没有文字内容，最近的步骤见下方。", vm.TaskTextLabel);
+            Assert.Equal("最近步骤", Drawn_()[0]);
+            var time = now.AddSeconds(-125).ToLocalTime().ToString("T", System.Globalization.CultureInfo.CurrentCulture);
+            Assert.Equal([time, "Step 1", "3 秒"], Drawn_().Skip(1).Take(3));
+            Assert.Equal([time, "Step 2"], Drawn_().Skip(4).Take(2));
+            Assert.StartsWith("进行中，已运行 2 分", Drawn_()[6]);
+            // Only the one that runs stands out.
+            Assert.Equal([false, true], steps.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Ellipse>().Select(e => e.Classes.Contains("working")));
+
+            // The same row goes on, and only its time changes.
+            var row = vm.TaskSteps[1];
+            vm.FillTaskSteps(content.Steps, now.AddMinutes(1));
+            Assert.Same(row, vm.TaskSteps[1]);
+            Assert.Equal("进行中，已运行 3 分 5 秒", row.State);
+            content = content with { Steps = [Step(2), Step(3, runs: true)] };
+            vm.RefreshOpenTask();
+            Assert.Same(row, vm.TaskSteps[0]);
+            Assert.Equal((false, "3 秒"), (row.IsRunning, row.State));
+            Assert.Equal(["Step 2", "Step 3"], vm.TaskSteps.Select(s => s.Text));
+
+            // The agent's own text stays apart. The steps follow it, and someone who reads the end goes on seeing the newest one.
+            content = content with { Text = string.Join("\n\n", Enumerable.Repeat("My own words", 60)) };
+            vm.RefreshOpenTask();
+            await Drawn();
+            Assert.Equal("目前进展", vm.TaskTextLabel);
+            Assert.DoesNotContain("Step", vm.TaskPlainText);
+            Assert.True(steps.TranslatePoint(default, window)!.Value.Y >= window.FindControl<Control>("TaskText")!.TranslatePoint(new Point(0, window.FindControl<Control>("TaskText")!.Bounds.Height), window)!.Value.Y);
+            scroller.ScrollToEnd();
+            await Drawn();
+            content = content with { Steps = [.. Enumerable.Range(2, 8).Select(i => Step(i, i == 9))] };
+            vm.RefreshOpenTask();
+            await Drawn();
+            Assert.InRange(scroller.Extent.Height - scroller.Viewport.Height - scroller.Offset.Y, -1, 1);
+            // Someone who scrolled up is left alone.
+            scroller.Offset = new Vector(0, 100);
+            await Drawn();
+            content = content with { Steps = [.. Enumerable.Range(2, 9).Select(i => Step(i, i == 10))] };
+            vm.RefreshOpenTask();
+            await Drawn();
+            Assert.Equal(100, scroller.Offset.Y);
+
+            Assert.Equal("Half done", vm.TaskEarlier.Single().Text);
+            content = new("Go on", "Fixed.", true, true) { Earlier = [earlier] };
+            vm.ShowTaskList([Task_("a", AgentTaskStage.Completed, "Fix it", ended: true)], Now);
+            await Drawn();
+            Assert.Equal(("结果", "Fixed.", "Half done"), (vm.TaskTextLabel, vm.TaskPlainText, vm.TaskEarlier.Single().Text));
+            Assert.Empty(vm.TaskSteps);
+            Assert.False(steps.IsEffectivelyVisible);
+        }
+        finally { vm.ShowTaskList([], Now); window.Close(); }
+    }));
+
+    [Fact]
     public Task DetailsFollowATaskFromItsProgressToItsResult() => Run(async (host, vm, _) =>
     {
         var window = new OverlayWindow(host, vm) { KeepPosition = true };

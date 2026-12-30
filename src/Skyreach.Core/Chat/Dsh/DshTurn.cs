@@ -28,7 +28,7 @@ internal sealed class DshTurn(DshCli.Connect connect)
 
     private void Update(JsonElement update)
     {
-        Steps.Antigravity(update);
+        Steps.Acp(update);
         switch (update.Str("sessionUpdate"))
         {
             case "tool_call":

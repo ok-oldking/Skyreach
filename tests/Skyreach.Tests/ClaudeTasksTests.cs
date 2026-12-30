@@ -660,6 +660,34 @@ public sealed class ClaudeTasksTests : IDisposable
         Assert.Equal(new AgentTaskContent("Fix it", "Fixed it.", true, true) { Folder = _folder }, tasks.Read(id));
     }
 
+    [Fact]
+    public async Task DetailsShowTheStepsOfAnOpenChatThatWritesNoText()
+    {
+        Open("idle");
+        await using var tasks = Tasks();
+        var id = (await Call(tasks, "send_task", new { chat = ChatId, message = "Fix it" })).Text.Split(' ')[1];
+        await Until(() => _delivered.Count == 1);
+        void Tool(string call, string about, string at) => Write(new { type = "assistant", uuid = Guid.NewGuid().ToString(), sessionId = ChatId, timestamp = at,
+            message = new { role = "assistant", stop_reason = "tool_use", content = new[] { new { type = "tool_use", id = call, name = "Bash", input = new { command = "dotnet test", description = about } } } } });
+        Tool("old", "An earlier turn", "2026-01-01T11:00:00Z");
+        Open("busy");
+        Deliver();
+        Tool("a", "Run the tests", "2026-01-01T12:00:00Z");
+        await Until(() => tasks.Read(id)!.Steps.Count == 1);
+        var noon = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
+        var content = tasks.Read(id)!;
+        Assert.Equal(("", false, false), (content.Text, content.Ended, content.IsResult));
+        Assert.Equal([new("a", "Run the tests", noon, null, true)], content.Steps);
+        Write(new { type = "user", uuid = Guid.NewGuid().ToString(), sessionId = ChatId, timestamp = "2026-01-01T12:00:07Z",
+            message = new { role = "user", content = new[] { new { type = "tool_result", tool_use_id = "a", content = "passed" } } } });
+        await Until(() => tasks.Read(id)!.Steps is [{ Runs: false }]);
+        Assert.Equal(noon.AddSeconds(7), tasks.Read(id)!.Steps[0].Ended);
+        Says("Fixed it.");
+        Open("idle");
+        await Until(() => tasks.Read(id)!.Ended);
+        Assert.Equal(new AgentTaskContent("Fix it", "Fixed it.", true, true) { Folder = _folder }, tasks.Read(id));
+    }
+
     [Theory]
     [InlineData("same")]
     [InlineData("later")]
@@ -733,9 +761,13 @@ public sealed class ClaudeTasksTests : IDisposable
         Assert.Equal("I'll look\n\nFound it", stream.Written);
         _runs[0].Request.More!.Written = stream.Written;
         Assert.Equal(new AgentTaskContent("Fix it", "I'll look\n\nFound it", false, false) { Folder = _folder }, tasks.Read(id));
+        _runs[0].Request.More!.Steps.Claude(JsonSerializer.SerializeToElement(new { type = "assistant", message = new { content = new[] { new { type = "tool_use", id = "a", name = "Read", input = new { file_path = "a.cs" } } } } }));
+        var content = tasks.Read(id)!;
+        Assert.Equal(("I'll look\n\nFound it", "Read: a.cs", true), (content.Text, content.Steps.Single().Text, content.Steps.Single().Runs));
         _answer.SetResult("Fixed it.");
         await Until(() => tasks.Read(id)!.Ended);
         Assert.Equal("Fixed it.", tasks.Read(id)!.Text);
+        Assert.Empty(tasks.Read(id)!.Steps);
     }
 
     [Theory]

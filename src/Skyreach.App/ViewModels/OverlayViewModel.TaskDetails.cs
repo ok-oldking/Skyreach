@@ -1,3 +1,5 @@
+using System.Collections.ObjectModel;
+using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Skyreach.Core.Chat;
@@ -8,6 +10,18 @@ namespace Skyreach.App.ViewModels;
 
 /// <summary>What was asked and done before a task was interrupted.</summary>
 public sealed record EarlierAttempt(string Title, string Request, string Problem, string TextLabel, string Text, string Html);
+
+/// <summary>One of the latest steps of a running task.</summary>
+public sealed partial class TaskStepRow(string id) : ObservableObject
+{
+    public string Id { get; } = id;
+    /// <summary>When it began, or ended when only that is known. "" when nothing told.</summary>
+    [ObservableProperty] private string _time = "";
+    [ObservableProperty] private string _text = "";
+    /// <summary>How long it took, or that it runs and for how long.</summary>
+    [ObservableProperty] private string _state = "";
+    [ObservableProperty] private bool _isRunning;
+}
 
 /// <summary>One task in full: what was asked, what it has written so far, and its result. It is shown in place of the conversation and the task list.</summary>
 public sealed partial class OverlayViewModel
@@ -31,6 +45,8 @@ public sealed partial class OverlayViewModel
     [ObservableProperty] private string _taskHtml = "";
     [ObservableProperty] private IReadOnlyList<EarlierAttempt> _taskEarlier = [];
     private IReadOnlyList<AgentTaskAttempt> _earlier = [];
+    /// <summary>What the agent does while the task runs, oldest first. It tells something also when the agent writes nothing.</summary>
+    public ObservableCollection<TaskStepRow> TaskSteps { get; } = [];
     public bool TaskIsRunning { get; private set; }
     /// <summary>True when this is another text, such as the result after the progress, and false when the same one goes on.</summary>
     public event Action<bool>? TaskTextChanged;
@@ -81,6 +97,32 @@ public sealed partial class OverlayViewModel
         _reported = null;
     }
 
+    /// <summary>Changes the rows in place, because the time of a running step changes each second. True when there is another step.</summary>
+    internal bool FillTaskSteps(IReadOnlyList<AgentTaskStep> steps, DateTime now)
+    {
+        var changed = !steps.Select(s => s.Id).SequenceEqual(TaskSteps.Select(r => r.Id));
+        for (var i = 0; i < steps.Count; i++)
+        {
+            while (i < TaskSteps.Count && TaskSteps[i].Id != steps[i].Id && !steps.Skip(i).Any(s => s.Id == TaskSteps[i].Id)) TaskSteps.RemoveAt(i);
+            if (i == TaskSteps.Count || TaskSteps[i].Id != steps[i].Id) TaskSteps.Insert(i, new(steps[i].Id));
+            var (row, step) = (TaskSteps[i], steps[i]);
+            var took = step.Took(now) is { } time ? StepTime(time) : "";
+            row.Time = (step.Started ?? step.Ended)?.ToLocalTime().ToString("T", CultureInfo.CurrentCulture) ?? "";
+            row.State = !step.Runs ? took : took.Length > 0 ? T("running for {0}", took) : T("running");
+            (row.Text, row.IsRunning) = (step.Text, step.Runs);
+        }
+        while (TaskSteps.Count > steps.Count) TaskSteps.RemoveAt(TaskSteps.Count - 1);
+        return changed;
+    }
+
+    private static string StepTime(TimeSpan time) => time switch
+    {
+        { TotalSeconds: < 1 } => T("under 1 s"),
+        { TotalMinutes: < 1 } => T("{0} s", (int)time.TotalSeconds),
+        { TotalHours: < 1 } => T("{0} min {1} s", (int)time.TotalMinutes, time.Seconds),
+        _ => Elapsed(time)
+    };
+
     internal void RefreshOpenTask(bool opened = false)
     {
         if (OpenTask is not { } task || ((ReadTask ?? _host.Agents.Read)(task.Id) ?? _reported) is not { } content) return;
@@ -104,6 +146,7 @@ public sealed partial class OverlayViewModel
             { Text.Length: 0, Ended: false } when task.IsPendingDispatch => T("Counting down before launch. Click Send now or Cancel in the task list."),
             { Text.Length: 0, Ended: false } when task.CanRun => T("It has not started. Run it now, or skip it, in the task list."),
             { Text.Length: 0, Ended: false } when task.IsWaitingForReset => T("Waiting for the usage limit to reset. It will resume automatically."),
+            { Text.Length: 0, Ended: false, Steps.Count: > 0 } => T("No text yet. The latest steps are below."),
             { Text.Length: 0, Ended: false } => T("Nothing written yet. New progress appears here."),
             { Text.Length: 0 } => T("It ended without writing anything."),
             { IsResult: true } => T("Result"),
@@ -113,7 +156,12 @@ public sealed partial class OverlayViewModel
         };
         var isNew = opened || TaskIsRunning == content.Ended;
         TaskIsRunning = !content.Ended;
-        if (!isNew && content.Text == TaskMarkdown) return;
+        var stepped = FillTaskSteps(content.Ended ? [] : content.Steps, DateTime.UtcNow);
+        if (!isNew && content.Text == TaskMarkdown)
+        {
+            if (stepped) TaskTextChanged?.Invoke(false);
+            return;
+        }
         TaskMarkdown = content.Text;
         var shown = content.Formatted();
         (TaskPlainText, TaskHtml) = (shown.Text, shown.Html);

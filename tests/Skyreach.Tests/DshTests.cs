@@ -35,6 +35,8 @@ public sealed class DshTests : IDisposable
         public void Deny() => Refused?.Invoke("edit");
         public void Say(string text, string kind = "agent_message_chunk") =>
             Updated?.Invoke(Json(new { sessionUpdate = kind, content = new { type = "text", text } }));
+        public void Tool(string id, string kind, string status, string? title = null) =>
+            Updated?.Invoke(Json(new { sessionUpdate = kind, toolCallId = id, status, title }));
         public void EndAll() => Killed = true;
         public ValueTask DisposeAsync() { Disposed = true; return ValueTask.CompletedTask; }
 
@@ -468,6 +470,29 @@ public sealed class DshTests : IDisposable
         Assert.Equal(DshCli.Auth, result.Error);
         Assert.True(server.Closed && server.Disposed);
         Assert.Empty(relay.Written);
+    }
+
+    [Fact]
+    public async Task StepsAreToldWhileItWorksAndAreNoPartOfTheAnswer()
+    {
+        IReadOnlyList<AgentTaskStep> during = [];
+        IAgentRelay? relay = null;
+        var server = new Server { Reply = (s, _) =>
+        {
+            s.Tool("a", "tool_call", "in_progress", "Run the tests");
+            during = relay!.Steps;
+            s.Tool("a", "tool_call_update", "completed");
+            s.Say("Done.");
+            return Task.CompletedTask;
+        } };
+        await using var own = new DshTasks(Store, server.Connect, () => "dsh").NewRelay();
+        relay = own;
+        Assert.Empty(relay.Steps);
+        var result = await own.StartAsync(Folder, "Test", "1", "test", default);
+        Assert.Equal((null, "Done."), (result.Error, result.Answer));
+        Assert.True(during.Single() is { Text: "Run the tests", Runs: true, Started: not null });
+        Assert.True(relay.Steps.Single() is { Text: "Run the tests", Runs: false, Ended: not null });
+        Assert.Equal("Done.", relay.Written);
     }
 
     [Theory]

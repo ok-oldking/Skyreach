@@ -30,6 +30,8 @@ internal interface IAgentRelay : IAsyncDisposable
     string Written { get; }
     /// <summary>What the turn does now, or null when nothing tells. Reading it takes no lock.</summary>
     AgentStep? Step => null;
+    /// <summary>The latest steps of the turn, oldest first. Empty when nothing tells. Reading it takes no lock.</summary>
+    IReadOnlyList<AgentTaskStep> Steps => [];
     /// <summary>The tokens of this turn so far, or null when the agent has not told. It stays after the turn has ended. Reading it takes no lock.</summary>
     TokenUse? Tokens { get; }
     /// <summary>

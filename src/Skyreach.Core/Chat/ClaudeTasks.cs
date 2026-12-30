@@ -371,6 +371,7 @@ internal sealed class ClaudeTasks : IOtherAgent
         private volatile string _seen = "";
         public string Written => _input?.Written ?? _seen;
         public AgentStep? Step => (_input?.Steps ?? _reader?.Steps)?.Now;
+        public IReadOnlyList<AgentTaskStep> Steps => (_input?.Steps ?? _reader?.Steps)?.Latest ?? [];
         private volatile string? _chat;
         private volatile TokenUse? _tokens;
         public TokenUse? Tokens => _tokens ?? (_input?.Tokens ?? _reader?.Tokens)?.Use;

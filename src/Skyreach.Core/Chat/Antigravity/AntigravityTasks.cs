@@ -295,6 +295,7 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityStore 
         private volatile bool _agents, _tookTooLong;
         private readonly AgentSteps _steps = new();
         public AgentStep? Step => _steps.Now;
+        public IReadOnlyList<AgentTaskStep> Steps => _steps.Latest;
         public TokenUse? Tokens => _counted ?? _tokens;
 
         private void Count(AntigravityStore of, string id, long after, long? before, bool agents)
@@ -422,7 +423,7 @@ internal sealed class AntigravityTasks(AntigravityStore store, AntigravityStore 
             lock (_gate)
             {
                 if (_prompts.Count == 0) return;
-                _steps.Antigravity(update);
+                _steps.Acp(update);
                 switch (update.Str("sessionUpdate"))
                 {
                     case "agent_message_chunk":

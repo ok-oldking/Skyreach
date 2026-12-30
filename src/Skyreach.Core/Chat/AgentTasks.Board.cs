@@ -104,6 +104,8 @@ public sealed record AgentTaskContent(string Request, string Text, bool Ended, b
     /// <summary>The text for the overlay, with the same formatting as a reply.</summary>
     public ChatMessage Formatted() => CodexReply.Format(new ChatMessage("assistant", Text), Folder);
     public string Folder { get; init; } = "";
+    /// <summary>What its agent did last and does now, oldest first. Only while the task runs, and never a part of the text.</summary>
+    public IReadOnlyList<AgentTaskStep> Steps { get; init; } = [];
 }
 
 /// <summary>What the overlay shows of the tasks and what the user can do with them, and the tasks that wait for another one.</summary>
@@ -168,7 +170,7 @@ public sealed partial class AgentTasks
         if (ended == "completed" && result.Length > 0) return new(request, result, true, true) { Earlier = earlier, Folder = FolderOf(task) };
         // Outside the lock, because a relay reports to this class while it holds its own.
         var written = task.Written ?? task.Here?.Written() ?? task.Relay?.Written ?? "";
-        return new(request, ended == null ? Latest(written) : Written(written, result), ended != null, false) { Earlier = earlier, Folder = FolderOf(task) };
+        return new(request, ended == null ? Latest(written) : Written(written, result), ended != null, false) { Earlier = earlier, Folder = FolderOf(task), Steps = ended == null ? StepsOf(task) : [] };
     }
 
     /// <summary>What a failed task answered can hold more than its messages, such as what was refused.</summary>
@@ -224,6 +226,14 @@ public sealed partial class AgentTasks
         { Works: true, Note: "" } => task.Relay?.Step,
         _ => null
     };
+
+    private static IReadOnlyList<AgentTaskStep> StepsOf(AgentTask task)
+    {
+        var steps = task.Relay?.Steps ?? [];
+        // Its turn is over, whatever the agent told last.
+        if (!task.Works && steps.Any(s => s.Runs)) steps = steps.Select(s => s with { Runs = false }).ToList();
+        return task.IntegrationStep is { } own ? [.. steps, new("skyreach", Localization.Localizer.T(own.Text), own.Progress, null, true)] : steps;
+    }
 
     private static TokenUse? Tokens(AgentTask task)
     {

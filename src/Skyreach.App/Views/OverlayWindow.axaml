@@ -468,6 +468,9 @@
     <Style Selector="Run.stage.failed">
       <Setter Property="Foreground" Value="{StaticResource DangerBrush}" />
     </Style>
+    <Style Selector="TextBlock.stepState.running">
+      <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
+    </Style>
     <Style Selector="SelectableTextBlock.taskDetail">
       <Setter Property="Foreground" Value="{StaticResource WarningBrush}" />
     </Style>
@@ -916,6 +919,28 @@
                 </ItemsControl>
                 <TextBlock Classes="caption" FontWeight="SemiBold" Margin="0,6,0,0" Text="{Binding TaskTextLabel}" />
                 <c:ReplyView x:Name="TaskText" IsCompact="True" Html="{Binding TaskHtml}" Text="{Binding TaskPlainText}" />
+                <!-- After the text, because progress is read from its end. -->
+                <StackPanel x:Name="TaskSteps" Spacing="4" Margin="0,6,0,0" IsVisible="{Binding !!TaskSteps.Count}">
+                  <TextBlock Classes="caption" FontWeight="SemiBold" Text="{l:Tr 'Latest steps'}" />
+                  <ItemsControl ItemsSource="{Binding TaskSteps}" Grid.IsSharedSizeScope="True">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="vm:TaskStepRow">
+                        <Grid ColumnSpacing="8" Margin="0,2">
+                          <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="8" />
+                            <ColumnDefinition Width="Auto" SharedSizeGroup="StepTime" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                          </Grid.ColumnDefinitions>
+                          <Ellipse Classes="task" Classes.running="{Binding IsRunning}" Classes.working="{Binding IsRunning}" Margin="0" VerticalAlignment="Center" />
+                          <TextBlock Grid.Column="1" Classes="caption" Text="{Binding Time}" VerticalAlignment="Center" />
+                          <TextBlock Grid.Column="2" Text="{Binding Text}" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" ToolTip.Tip="{Binding Text}" />
+                          <TextBlock Grid.Column="3" Classes="caption stepState" Classes.running="{Binding IsRunning}" Text="{Binding State}" VerticalAlignment="Center" />
+                        </Grid>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </StackPanel>
               </c:ChatTranscript>
             </ScrollViewer>
           </Grid>

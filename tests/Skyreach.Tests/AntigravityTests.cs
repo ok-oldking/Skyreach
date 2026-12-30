@@ -1141,7 +1141,9 @@ public sealed class AntigravityTests : IDisposable
         agent.Says("m1", "Looking ", "at it.");
         agent.Works();
         agent.Says("m2", "Done.");
-        Assert.Equal(new AgentTaskContent("Go", "Looking at it.\n\nDone.", false, false) { Folder = _folder }, tasks.Read(id));
+        var content = tasks.Read(id)!;
+        Assert.Equal(("run_command", true), (content.Steps.Single().Text, content.Steps.Single().Runs));
+        Assert.Equal(new AgentTaskContent("Go", "Looking at it.\n\nDone.", false, false) { Folder = _folder, Steps = content.Steps }, content);
         agent.End();
         tasks.Reported((await ReportAsync(tasks)).Id);
         Assert.Equal(new AgentTaskContent("Go", "Done.", true, true) { Folder = _folder }, tasks.Read(id));

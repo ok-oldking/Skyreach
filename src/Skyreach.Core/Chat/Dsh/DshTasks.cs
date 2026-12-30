@@ -44,6 +44,7 @@ internal sealed class DshTasks(DshStore store, DshCli.Connect connect, Func<stri
         private volatile string _written = "";
         public string Written => _written;
         public AgentStep? Step => _turn?.Steps.Now;
+        public IReadOnlyList<AgentTaskStep> Steps => _turn?.Steps.Latest ?? [];
         public TokenUse? Tokens => _turn?.Tokens;
         public bool OwnsRunningTask => _running is { IsCompleted: false };
         public bool RunsElsewhere => false;

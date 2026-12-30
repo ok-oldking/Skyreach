@@ -1903,7 +1903,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IVoiceCorrections
                 }
                 if (method is "item/started" or "item/completed")
                 {
-                    NoteWork(data.Prop("item"));
+                    NoteWork(data.Prop("item"), data, method == "item/completed", DateTime.UtcNow);
                     NoteOrder(data.Prop("item"));
                     tokens.Item(data.Prop("item"));
                 }
@@ -1977,6 +1977,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IVoiceCorrections
                         break;
                     case "turn/completed":
                         _ownTurn = null;
+                        _steps.Finish();
                         // An answer that was ready before a message was added is a response of its own.
                         if (_taskSteered && order.Where(finals.Contains).ToList() is { Count: > 1 } several)
                             return new TurnResult(true, CodexThreads.TurnError(data.Prop("turn")), string.Join("\n\n", several.Select(id => replies[id])));
@@ -1994,6 +1995,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IVoiceCorrections
         return new TurnResult(true, Unavailable, Lost: true);
     }
 
+    private bool _readItems;
     private sealed record OwnTurn(string ThreadId, string TurnId);
     private volatile OwnTurn? _ownTurn;
     private CodexReply? _reply;
@@ -2002,6 +2004,11 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IVoiceCorrections
     private async Task<string> AppendRepliesAsync(string threadId, string turnId, string lastItem,
         Dictionary<string, JsonElement> replies, CancellationToken token)
     {
+        // What was there before Skyreach looked happened at an unknown time, unless Codex tells it.
+        DateTime? seen = _readItems ? DateTime.UtcNow : null;
+        _readItems = true;
+        // One that still runs is read again, because only then its end shows.
+        var unfinished = false;
         object? cursor = lastItem.Length == 0 ? null : new { type = "item", itemId = lastItem };
         do
         {
@@ -2009,11 +2016,13 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IVoiceCorrections
             foreach (var entry in page.Items("data"))
             {
                 var item = entry.Prop("item");
-                lastItem = item.Str("id");
-                NoteWork(item);
+                var id = item.Str("id");
+                unfinished |= item.Str("status") == "inProgress";
+                if (!unfinished) lastItem = id;
+                NoteWork(item, entry, seen: seen);
                 NoteOrder(item);
                 _presentation?.Receive(item);
-                if (item.Str("type") == "agentMessage") replies[lastItem] = item;
+                if (item.Str("type") == "agentMessage") replies[id] = item;
             }
             cursor = page.Str("nextCursor") is { Length: > 0 } next ? next : null;
         } while (cursor != null);
@@ -2035,6 +2044,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IVoiceCorrections
         await TellKeptModelAsync(threadId, token);
         _followedTurn = turnId;
         _following = true;
+        _readItems = false;
         Delivered?.Invoke(Delivery.Active);
         while (true)
         {
@@ -2067,7 +2077,11 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IVoiceCorrections
                 foreach (var item in turn.Items("items"))
                 {
                     NoteOrder(item);
-                    if (_presentation == null) continue;
+                    if (_presentation == null)
+                    {
+                        _steps.Codex(item);
+                        continue;
+                    }
                     NoteWork(item);
                     _presentation.Receive(item);
                 }
@@ -2101,7 +2115,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IVoiceCorrections
                 return new TurnResult(true, AgentTasks.AppClosed, CodexThreads.ReplyParts(messages, includeProgress: false).LastOrDefault() ?? "");
             }
             if (_quiet is { } quiet)
-                await quiet.LookAsync($"{turnId}/{(useItems ? lastItem : turn.Items("items").Count())}", () => QuietReasonAsync(threadId, token));
+                await quiet.LookAsync($"{turnId}/{(useItems ? $"{lastItem}/{_steps.Now?.Progress.Ticks}" : turn.Items("items").Count())}", () => QuietReasonAsync(threadId, token));
             if (DateTime.UtcNow >= deadline) return new TurnResult(true, TimedOut, Lost: true);
             await Task.Delay(useItems ? PollInterval : PollInterval * 2, token);
             var recent = await ReadTurnsAsync(threadId, token, useItems ? "notLoaded" : "full", throughId: turnId);
@@ -2111,10 +2125,11 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IVoiceCorrections
 
     private readonly AgentSteps _steps = new();
     AgentStep? IAgentRelay.Step => _steps.Now;
+    IReadOnlyList<AgentTaskStep> IAgentRelay.Steps => _steps.Latest;
 
-    private void NoteWork(JsonElement item)
+    private void NoteWork(JsonElement item, JsonElement times = default, bool? done = null, DateTime? seen = null)
     {
-        _steps.Codex(item);
+        _steps.Codex(item, times, done, seen);
         if (CodexThreads.IsWork(item)) _scope.Work(item.Str("id"));
     }
 
