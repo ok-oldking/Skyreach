@@ -1318,26 +1318,26 @@ public sealed partial class OverlayViewModel : ObservableObject
         var added = false;
         // The agent can emit a tool result before the join acknowledgement reaches the UI.
         var id = request.Stamp?.VoiceId;
-        if (id != null) _joining[id] = null;
-        string? early = null;
+        if (id != null) _joining[id] = new(request);
+        JoiningVoice? joining = null;
         try { if (_host.Chat is ISteeringChat steering) added = await steering.SteerAsync(request); }
         finally
         {
             _awaitingSend = false;
-            if (id != null) _joining.Remove(id, out early);
+            if (id != null) _joining.Remove(id, out joining);
         }
         if (request.SessionId != Session?.Id) return;
+        if (id != null && joining == null)
+        {
+            // Already shown in order with the provider's answer.
+            _ = SendFreeTurnsAsync();
+            return;
+        }
         if (added) NoteDelivery(request);
         if (_stopping && !added) KeepAsDraft(request);
         else if (added && !_stopping)
         {
-            _steeredFrom = new Exchange(History.Count, _voiceId, Prompt, LocalCaption, _typedWithAudio, PromptAttachments, PromptTask, ReplyText, ReplyHtml, _freeMicQuestion, PromptIsReport, TakeInterim(), _steeredFrom);
-            ShowQuestion(request, joined: true);
-            KeepInterim(_steeredFrom.Interim);
-            if (IsReplyPending) ReplyActivity = T("Added to the current task…");
-            CaptionQuestion(request);
-            if (early != null) CorrectVoice(id!, early);
-            MessageAccepted?.Invoke(request);
+            ShowJoined(request, joining?.Correction);
         }
         else if (!added && IsReplyPending)
         {
@@ -1345,6 +1345,17 @@ public sealed partial class OverlayViewModel : ObservableObject
         }
         else if (!added) StartReply(request);
         _ = SendFreeTurnsAsync();
+    }
+
+    private void ShowJoined(ChatRequest request, string? early)
+    {
+        _steeredFrom = new Exchange(History.Count, _voiceId, Prompt, LocalCaption, _typedWithAudio, PromptAttachments, PromptTask, ReplyText, ReplyHtml, _freeMicQuestion, PromptIsReport, TakeInterim(), _steeredFrom);
+        ShowQuestion(request, joined: true);
+        KeepInterim(_steeredFrom.Interim);
+        if (IsReplyPending) ReplyActivity = T("Added to the current task…");
+        CaptionQuestion(request);
+        if (early != null && request.Stamp?.VoiceId is { } id) CorrectVoice(id, early);
+        MessageAccepted?.Invoke(request);
     }
 
     private void SendAfterReply(ChatRequest request)

@@ -1054,7 +1054,7 @@ public partial class CodexAppServerTests
         chat.ResponseFinished += (ok, _) => done.TrySetResult(ok);
         chat.LocalVoiceUpdated += (text, final) => { if (final) output.Enqueue("voice: " + text); };
         chat.SpeechLineReady += (text, answer) => output.Enqueue((answer ? "answer: " : "early: ") + text);
-        chat.AnswerRestarted += () => output.Enqueue("restarted");
+        chat.AnswerRestarted += _ => output.Enqueue("restarted");
         chat.Start();
         var session = await opened.Task.WaitAsync(Timeout);
         var stamp = new MessageStamp(DateTimeOffset.Now, MessageInput.Voice);
@@ -1274,7 +1274,7 @@ public partial class CodexAppServerTests
         chat.Notice += notices.Add;
         chat.ResponseFinished += (ok, _) => done.TrySetResult(ok);
         var voice = new List<string>();
-        chat.AnswerRestarted += () => voice.Add("restarted");
+        chat.AnswerRestarted += _ => voice.Add("restarted");
         chat.LocalVoiceUpdated += (text, _) => voice.Add(text);
         chat.Start();
         var session = await opened.Task.WaitAsync(Timeout);

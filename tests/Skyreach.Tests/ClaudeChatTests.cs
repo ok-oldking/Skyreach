@@ -159,7 +159,7 @@ public sealed class ClaudeChatTests : IDisposable
         backend.ChatOpened += _opened.Enqueue;
         backend.SpeechLineReady += (line, answer) => _log.Enqueue($"{(answer ? "answer" : "early")}: {line}");
         backend.LocalVoiceUpdated += (text, final) => { if (final) _log.Enqueue("voice: " + text.Trim()); };
-        backend.AnswerRestarted += () => _log.Enqueue("restarted");
+        backend.AnswerRestarted += _ => _log.Enqueue("restarted");
         backend.UtteranceIgnored += () => _log.Enqueue("ignored");
         backend.Notice += text => _log.Enqueue("notice: " + text);
         backend.Progress += text => _log.Enqueue("progress: " + text);

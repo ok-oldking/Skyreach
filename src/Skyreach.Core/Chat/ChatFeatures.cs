@@ -12,7 +12,7 @@ public interface ISteeringChat
     /// <summary>False when it could not join, so Skyreach sends it after the reply.</summary>
     Task<bool> SteerAsync(ChatRequest request);
     /// <summary>A message joined the task. The speech events after this belong to a new answer.</summary>
-    event Action? AnswerRestarted;
+    event Action<ChatRequest>? AnswerRestarted;
 }
 
 /// <summary>

@@ -550,7 +550,7 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IVoiceCorrections, IM
     public bool SeparatesEarlyMessages => _presentation != null;
     public bool ShowsEarlyMessage => _presentation?.IsPreview == true;
     public event Action<ChatMessage>? InterimReply;
-    public event Action? AnswerRestarted;
+    public event Action<ChatRequest>? AnswerRestarted;
 
     private async Task SendAsync(ChatRequest request, Turn turn)
     {
@@ -997,7 +997,7 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IVoiceCorrections, IM
                 // The answer before may be complete, although its turn has not ended.
                 if (_answered) FinishAnswer(last: false);
                 _live?.Reader?.Restart();
-                AnswerRestarted?.Invoke();
+                AnswerRestarted?.Invoke(request);
                 _scope.Join(request.FreeMic);
                 Expect(request);
                 if (_open is { } open) SetOpen(open with { ClientId = id, Report = false });

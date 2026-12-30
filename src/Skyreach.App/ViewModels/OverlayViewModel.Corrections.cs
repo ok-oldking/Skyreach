@@ -4,15 +4,20 @@ namespace Skyreach.App.ViewModels;
 
 public sealed partial class OverlayViewModel
 {
-    private readonly Dictionary<string, string?> _joining = [];
+    private sealed class JoiningVoice(ChatRequest request)
+    {
+        public readonly string? Original = request.OggOpus == null ? request.Text : request.Transcript?.Trim();
+        public string? Correction;
+    }
+    private readonly Dictionary<string, JoiningVoice> _joining = [];
 
     // A call can finish after the next message joined. Only consider the current reply's voice IDs.
     private void CorrectVoice(string id, string words)
     {
         if (!IsReplyPending || _stopping || _ignored || string.IsNullOrWhiteSpace(words)) return;
-        if (_joining.ContainsKey(id))
+        if (_joining.TryGetValue(id, out var joining))
         {
-            _joining[id] ??= words;
+            if (words != joining.Original) joining.Correction ??= words;
             return;
         }
         if (id == _voiceId)
@@ -21,6 +26,7 @@ public sealed partial class OverlayViewModel
             var current = CurrentQuestion();
             var updated = Apply(current, _typedWithAudio, words);
             if (updated == current) return;
+            LocalCaption = null;
             Prompt = updated.Text;
             OriginalPrompt = updated.OriginalText;
             if (_phoneQuestion == null) SpokenMessageShown?.Invoke(false);

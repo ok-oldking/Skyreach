@@ -38,7 +38,7 @@ public partial class CompanionOverlayTests
         public event Action? BackgroundChanged;
         public event Action? BackgroundStopped;
         public event Action<ChatMessage, string>? LateAnswer;
-        public event Action? AnswerRestarted;
+        public event Action<ChatRequest>? AnswerRestarted;
     }
 #pragma warning restore CS0067
 

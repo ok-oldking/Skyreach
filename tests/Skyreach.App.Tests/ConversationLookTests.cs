@@ -25,7 +25,7 @@ public partial class CompanionOverlayTests
     {
         public bool ShowsEarlyMessage { get; private set; }
         public event Action<ChatMessage>? InterimReply;
-        public event Action? AnswerRestarted;
+        public event Action<ChatRequest>? AnswerRestarted;
         public Task<bool> SteerAsync(ChatRequest request) => Task.FromResult(true);
         public void Speak(string text) => InterimReply?.Invoke(new("assistant", text));
         public void Early(string text, bool complete = true)

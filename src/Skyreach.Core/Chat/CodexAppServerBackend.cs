@@ -86,7 +86,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IVoiceCorrections
     /// </summary>
     public event Action<string, bool>? SpeechLineReady;
     /// <summary>A message joined the task. The speech events after this belong to a new answer.</summary>
-    public event Action? AnswerRestarted;
+    public event Action<ChatRequest>? AnswerRestarted;
     /// <summary>False when <see cref="LocalVoiceUpdated"/> already includes the messages from before the answer.</summary>
     public bool SeparatesEarlyMessages => _presentation != null;
     public bool ShowsEarlyMessage => _presentation?.IsPreview == true;
@@ -1926,7 +1926,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IVoiceCorrections
                     case SteeredEvent when _steered.TryDequeue(out var steered):
                         earlier.UnionWith(started);
                         order.Clear();
-                        AnswerRestarted?.Invoke();
+                        AnswerRestarted?.Invoke(steered.Request);
                         _scope.Join(steered.Request.FreeMic);
                         ExpectReply(steered.Request.Text, steered.RawAudio);
                         break;

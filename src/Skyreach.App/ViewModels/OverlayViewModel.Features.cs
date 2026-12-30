@@ -70,7 +70,17 @@ public sealed partial class OverlayViewModel
                 Post(() => OnSpeechLine(line, answer, separate));
             };
         if (chat is IInterimReplyChat interim) interim.InterimReply += message => Post(() => OnInterimReply(message));
-        if (chat is ISteeringChat steering) steering.AnswerRestarted += () => Post(NextReply);
+        if (chat is ISteeringChat steering) steering.AnswerRestarted += request => Post(() =>
+        {
+            if (request.SessionId != Session?.Id) return;
+            NextReply();
+            // The following output is already for this message. SteerAsync may still be awaiting its receipt.
+            if (IsReplyPending && !_stopping && request.Stamp?.VoiceId is { } id && _joining.Remove(id, out var joining))
+            {
+                NoteDelivery(request);
+                ShowJoined(request, joining.Correction);
+            }
+        });
         if (chat is ICodexVoiceChat voice)
             voice.NativeReplyReady += reply => Post(() =>
             {

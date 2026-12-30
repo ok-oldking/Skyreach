@@ -695,7 +695,7 @@ public sealed class AntigravityBackend : ILocalChatBackend, IVoiceCorrections, I
     public bool SeparatesEarlyMessages => _presentation != null;
     public bool ShowsEarlyMessage => _presentation?.IsPreview == true;
     public event Action<ChatMessage>? InterimReply;
-    public event Action? AnswerRestarted;
+    public event Action<ChatRequest>? AnswerRestarted;
 
     private async Task SendAsync(ChatRequest request, Turn turn)
     {
@@ -981,7 +981,7 @@ public sealed class AntigravityBackend : ILocalChatBackend, IVoiceCorrections, I
                 if (_reader is not { } reader) return true;
                 reader.Restart(_presentation?.HasPresented == true);
                 if (_answered) FinishAnswer(last: false);
-                AnswerRestarted?.Invoke();
+                AnswerRestarted?.Invoke(request);
                 _scope.Join(request.FreeMic);
                 Expect(request);
                 if (_open is { } open) SetOpen(open with { ClientId = id, Report = false });

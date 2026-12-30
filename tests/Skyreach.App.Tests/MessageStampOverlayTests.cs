@@ -86,6 +86,32 @@ public partial class CompanionOverlayTests
     }
 
     [Fact]
+    public Task ADelayedJoinReceiptCannotMoveTheNewAnswerOrLoseItsCorrection()
+    {
+        var chat = new SkilledChat { JoinReceipt = new(TaskCreationOptions.RunContinuationsAsynchronously) };
+        return Run(async (_, vm, _) =>
+        {
+            await Opened(vm, chat);
+            Say(vm, "First");
+            chat.Accept();
+            chat.Answer("Earlier answer");
+            Dispatcher.UIThread.RunJobs();
+            var joining = vm.SendKeepingDraftAsync("AB store");
+            var id = Assert.Single(chat.Steered).Stamp!.VoiceId!;
+            chat.Correct(id, "AB store");
+            chat.Correct(id, "App Store");
+            chat.Restart();
+            chat.Answer("New answer");
+            chat.End();
+            await Until(() => !vm.IsReplyPending);
+            chat.JoinReceipt.SetResult(true);
+            await joining;
+            Assert.Equal(["First", "Earlier answer"], vm.History.Select(m => m.Text));
+            Assert.Equal(("App Store", "AB store", "New answer"), (vm.DisplayPrompt, vm.OriginalPrompt, vm.ReplyText));
+        }, provider: Fake(chat));
+    }
+
+    [Fact]
     public Task UnchangedVoiceHasNoMarkAndOriginalOpensOnlyAfterAnEdit()
     {
         var chat = new SkilledChat();

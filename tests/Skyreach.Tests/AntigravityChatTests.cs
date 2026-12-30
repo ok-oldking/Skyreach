@@ -202,7 +202,7 @@ public sealed class AntigravityChatTests : IDisposable
         backend.LocalVoiceUpdated += (text, final) => { if (final) _log.Enqueue("voice: " + text.Trim()); };
         backend.VoicePromptUpdated += (_, text) => _log.Enqueue("heard: " + text);
         backend.ConversationTitleChanged += (_, title) => _log.Enqueue("title: " + title);
-        backend.AnswerRestarted += () => _log.Enqueue("restarted");
+        backend.AnswerRestarted += _ => _log.Enqueue("restarted");
         backend.UtteranceIgnored += () => _log.Enqueue("ignored");
         backend.Notice += text => _log.Enqueue("notice: " + text);
         backend.OpeningFailed += text => _log.Enqueue("failed: " + text);

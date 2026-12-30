@@ -86,13 +86,14 @@ public partial class CompanionOverlayTests
     {
         public Func<byte[], CancellationToken, Task<string?>>? Transcribe { get; set; }
         public readonly List<ChatRequest> Steered = [];
+        public TaskCompletionSource<bool>? JoinReceipt;
         public readonly SilentObserver Observer = new();
         public string? ObservedFolder;
         public bool Forgotten;
         public Task<bool> SteerAsync(ChatRequest request)
         {
             Steered.Add(request);
-            return Task.FromResult(true);
+            return JoinReceipt?.Task ?? Task.FromResult(true);
         }
         public void ForgetInterrupted() => Forgotten = true;
         public IWindowObserver CreateObserver(string folder)
@@ -115,7 +116,8 @@ public partial class CompanionOverlayTests
         public void Correct(string id, string text) => VoiceCorrected?.Invoke(id, text);
         public void Hear(string session, string text) => VoicePromptUpdated?.Invoke(session, text);
 
-        public event Action? AnswerRestarted;
+        public event Action<ChatRequest>? AnswerRestarted;
+        public void Restart() => AnswerRestarted?.Invoke(Steered[^1]);
         public event Action<string, RecoveredReply, ChatMessage?>? ReplyRecovered;
         public event Action<string, string>? VoicePromptUpdated;
         public event Action<string>? Operating;
