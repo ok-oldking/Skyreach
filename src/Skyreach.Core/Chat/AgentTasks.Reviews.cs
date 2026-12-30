@@ -158,7 +158,7 @@ public sealed partial class AgentTasks
                     return new("Use current criterion numbers and revision from task_status. Nothing changed.", true);
             }
             else Settle(prior, source, evidence);
-            SaveHistory();
+            SaveReview(prior);
             Log.Info($"The chat reviewed the reminder of task {id} verified_by={(by.Length > 0 ? by : "none")}");
         }
         Changed?.Invoke();

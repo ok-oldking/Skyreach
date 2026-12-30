@@ -94,7 +94,7 @@ public sealed partial class AgentTasks
         {
             if (_closing || !_tasks.Contains(task) || !CanCheckItems(task) || !task.Work!.Open.Contains(item)) return;
             Accept(task, item.Number.ToString(), task.Id, "GitHub: " + target.Value);
-            SaveHistory();
+            SaveReview(task);
         }
         Changed?.Invoke();
     }
@@ -107,7 +107,7 @@ public sealed partial class AgentTasks
         {
             if (_closing || !_tasks.Contains(task) || !OutsideWait(task) || task.PublicRun != saved) return;
             Settle(task, task.Id, "GitHub: " + string.Join(", ", targets.Select(t => t.Value)));
-            SaveHistory();
+            SaveReview(task);
         }
         Log.Info($"Task {task.Id} waited for {targets.Count} public GitHub results, and all are there");
         Changed?.Invoke();

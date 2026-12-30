@@ -44,6 +44,11 @@ public sealed record AgentTaskView(string Id, string App, string AppName, string
     /// <summary>What is open is only something outside that still runs, such as a build server. The user is not needed for it now.</summary>
     public bool Waiting { get; init; }
     public PendingWork? Work { get; init; }
+    public int Position { get; init; }
+    public bool Movable { get; init; }
+    public bool CanResumeProject { get; init; }
+    public string Branch { get; init; } = "";
+    public string Blocked { get; init; } = "";
     public string Selection { get; init; } = "";
     /// <summary>The interrupted tasks that this one continues. They have no line of their own any more.</summary>
     public IReadOnlyList<string> Continues { get; init; } = [];
@@ -119,8 +124,8 @@ public sealed partial class AgentTasks
         lock (_gate)
         {
             var scheduled = Waiting();
-            var shown = _tasks.Where(t => !t.Dismissed && (!t.Past || t.IsOpen) && t.Problem != BecameBusy && Continuation(t) == null).ToList();
-            return scheduled.Concat(MergeRows()).Concat(shown.Where(t => t.Ended == null).Reverse().Concat(shown.Where(t => t.Ended != null).OrderByDescending(t => t.EndedAt).Where((t, i) => i < ShownEnded || t.IsOpen)).Select(View)).ToList();
+            var shown = _tasks.Where(t => !t.Dismissed && (!t.Past || t.IsOpen || Paused(t)) && t.Problem != BecameBusy && Continuation(t) == null).ToList();
+            return scheduled.Concat(MergeRows()).Concat(shown.Where(t => t.Ended == null).Reverse().OrderBy(t => t.Development is { Claimed: false } d ? d.Order : int.MaxValue).Concat(shown.Where(t => t.Ended != null).OrderByDescending(t => t.EndedAt).Where((t, i) => i < ShownEnded || t.IsOpen || Paused(t))).Select(View)).ToList();
         }
     }
 
@@ -188,6 +193,10 @@ public sealed partial class AgentTasks
         task.StartedAt ?? task.Created, task.EndedAt, task.Followed, task.CanStop, CanRetry(task),
         task.Added.Select(a => new AgentTaskChange(FirstText(a.Summary, ClaudeSessions.Preview(a.Text)), a.State)).ToList())
     {
+        Position = task.Development is { } d ? Line(d).ToList().IndexOf(task) + 1 : 0,
+        Movable = Pending(task), CanResumeProject = Paused(task) && task.Delivery != Delivery.Unconfirmed,
+        Branch = task.Development is { } dev ? FirstText(dev.Target, dev.Branch) : "",
+        Blocked = DevelopmentWait(task) ?? "",
         Continues = Before(task).Select(t => t.Id).ToList(), Tokens = Tokens(task), OwnTokens = task.Tokens ?? task.Relay?.Tokens, NeverSent = task.Delivery == Delivery.NotSent, Ran = Ran(task),
         Schedule = task.Scheduled?.Schedule ?? "", Here = task.Here != null, Step = StepOf(task),
         ResumeAt = task.ResumeAt, ResumeRetry = task.IsPostResetRetry ? task.ImmediateLimitRetries : 0,
@@ -291,8 +300,8 @@ public sealed partial class AgentTasks
         try
         {
             result = await SendAsync(isNew && !IsOwn(task.Folder) ? task.App : "", task.Chat, !isNew ? "" : IsOwn(task.Folder) ? AgentTools.Side : task.Folder,
-                task.Message, task.Pc || isNew || task.Now ? AgentTools.Now : AgentTools.Queue, task.Summary, "", task.Earlier == null ? "" : task.Id, token, bypassDraft: true, overrides: task.Overrides, pc: task.Pc,
-                work: task.Read ? AgentTools.WorkRead : "", sameWork: !isNew ? "" : task.Place != null ? task.Id : task.Shares, holdMerge: task.HoldMerge,
+                task.Message, task.Pc || isNew || task.Now ? AgentTools.Now : AgentTools.Queue, task.Summary, "", task.Earlier == null && !Paused(task) ? "" : task.Id, token, bypassDraft: true, overrides: task.Overrides, pc: task.Pc,
+                branch: task.Development?.Branch ?? "", work: task.Read ? AgentTools.WorkRead : "", sameWork: !isNew ? "" : task.Place != null ? task.Id : task.Shares, holdMerge: task.HoldMerge,
                 // Skyreach chose the agent, so the same request may have gone to another one since.
                 asked: task.Selection.Length > 0 ? "" : null);
         }
@@ -318,6 +327,7 @@ public sealed partial class AgentTasks
             if (_tasks.FirstOrDefault(t => t.Id == id && t.Ended != null) is { } task)
             {
                 if (task.Dismissed) return;
+                if (Paused(task)) return;
                 task.Dismissed = true;
                 if (task.IsOpen)
                 {
@@ -339,6 +349,11 @@ public sealed partial class AgentTasks
     {
         var waiting = _tasks.Where(t => t.Ended == null && t.After == first.Id).ToList();
         if (waiting.Count == 0) return [];
+        if (Paused(first) && !_denied)
+        {
+            first.Next = "Paused pending recovery: " + Names(waiting);
+            return [];
+        }
         if (first.Ended == "completed" && !_denied)
         {
             foreach (var task in waiting) (task.After, task.Delivery, task.StartedAt) = (null, Delivery.Sending, DateTime.UtcNow);

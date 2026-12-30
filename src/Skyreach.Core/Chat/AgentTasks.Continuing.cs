@@ -74,12 +74,12 @@ public sealed partial class AgentTasks
 
     /// <summary>What a call of send_task asks for, as far as it tells a repeated call from a new one.</summary>
     /// <param name="App">The agent or account that the caller named, or "" when Skyreach chooses.</param>
-    private sealed record Request(string App, string Chat, string Folder, string Message, string After, string Shares, bool Read);
+    private sealed record Request(string App, string Chat, string Folder, string Message, string After, string Shares, bool Read, string Branch);
 
     /// <summary>Whether a task came from this same request. Call it inside the lock.</summary>
     private bool IsFrom(AgentTask task, Request request)
     {
-        if (!Asks(task, request.Message)) return false;
+        if ((task.Development?.Branch ?? "") != request.Branch || !Asks(task, request.Message)) return false;
         // Once it has started, a repeated call can no longer name the task that it waited for.
         var started = task.Awaited.Length > 0 && task.After == null && request.After.Length == 0;
         if (!started && task.Awaited != request.After) return false;

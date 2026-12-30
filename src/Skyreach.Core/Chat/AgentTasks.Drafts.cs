@@ -317,7 +317,7 @@ public sealed partial class AgentTasks
     {
         Sending?.Invoke(task.Label);
         _ = RunAsync(task, stop => DeliverAsync(task, stop));
-        if (await SettleAsync(task, () => task.Delivery == Delivery.Active || !task.Now && task.Delivery == Delivery.Queued || task.ResumeAt != null || task.Ticket != null, token) is { } failed)
+        if (await SettleAsync(task, () => task.Delivery == Delivery.Active || !task.Now && task.Delivery == Delivery.Queued || task.ResumeAt != null || task.Ticket != null || Pending(task) && task.Delivery == Delivery.Queued, token) is { } failed)
             return failed == BecameBusy ? Busy(At(task.App, task.Chat, other), task.Title, task.Folder)
                 : new($"Task {task.Id} for \"{task.Title}\" ({AppName(task.App)}) failed. {failed}\n" + Details(task), true);
 

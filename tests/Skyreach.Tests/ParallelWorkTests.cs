@@ -81,7 +81,7 @@ public sealed class ParallelWorkTests : ParallelWork
         await Task.WhenAll(Enumerable.Range(0, 4).Select(i => NewAsync(tasks, "claude", "S" + i)));
         var part = Path.Combine(_project, "part");
         _codex.Projects.Add(part);
-        await SendAsync(tasks, new { project = part, app = "codex", message = "Sub", when = "now", summary = "Sub" });
+        await SendAsync(tasks, new { parallel = true, project = part, app = "codex", message = "Sub", when = "now", summary = "Sub" });
         var runs = new List<Run>();
         for (var i = 0; i < 4; i++) runs.Add(await StartedAsync("S" + i));
         runs.Add(await StartedAsync("Sub"));
@@ -504,7 +504,7 @@ public sealed class ParallelWorkTests : ParallelWork
         await using var tasks = Tasks();
         const string Same = "Build the feature";
         string[] apps = ["claude", "codex", Second, "antigravity"];
-        object Args(string? app) => new { project = _project, app, message = Same, when = "now", summary = Same };
+        object Args(string? app) => new { parallel = true, project = _project, app, message = Same, when = "now", summary = Same };
         var ids = new List<string>();
         foreach (var app in apps) ids.Add(await SendAsync(tasks, Args(app)));
         await UntilAsync(() => _runs.Count(r => r.Message == Same) == 4, "all four start");

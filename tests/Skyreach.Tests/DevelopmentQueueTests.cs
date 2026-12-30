@@ -1,0 +1,132 @@
+using Skyreach.Core.Chat;
+
+namespace Skyreach.Tests;
+
+public sealed class DevelopmentQueueTests : ParallelWork
+{
+    private Task<string> Edit(AgentTasks tasks, string message, string before = "", string branch = "", string after = "", string app = "claude") =>
+        SendAsync(tasks, new { project = _project, message, summary = message, app, before, branch, after });
+
+    [Fact]
+    public async Task ConcurrentEditsTakeTurnsAcrossAgentsAndProjectsAreIndependent()
+    {
+        await using var tasks = Tasks();
+        var ids = await Task.WhenAll(Edit(tasks, "A"), Edit(tasks, "B", app: "antigravity"));
+        var running = Assert.Single(_runs);
+        Assert.Equal(_project, running.Folder);
+        var queued = Assert.Single(tasks.Snapshot(), t => t.Movable);
+        Assert.Contains(queued.Id, ids);
+        Assert.Contains(running.Message, queued.Blocked);
+        Assert.Equal(2, queued.Position);
+        var other = Plain("other");
+        await EditAsync(tasks, other, "claude", "Other");
+        (await StartedAsync("Other")).Finish();
+        Assert.Equal(2, _runs.Count);
+        running.Finish();
+        var next = await StartedAsync(queued.Summary);
+        Assert.Equal(_project, next.Folder);
+        Assert.Contains("full regression", next.Whole);
+        next.Finish();
+        await ReportAsync(tasks, queued.Id);
+    }
+
+    [Fact]
+    public async Task ActualLocalMasterAndExplicitBranchAreUsedWithoutSwitchingOrMerging()
+    {
+        Git(_project, "branch", "master");
+        Git(_project, "branch", "topic/a");
+        Write(_project, "user.txt", "keep");
+        await using var tasks = Tasks();
+        var id = await Edit(tasks, "Default");
+        var first = await StartedAsync("Default");
+        Assert.Equal("master", Git(first.Folder, "branch", "--show-current"));
+        Assert.Equal("master", tasks.Snapshot().Single(t => t.Id == id).Branch);
+        await Edit(tasks, "Topic", branch: "topic/a");
+        await Edit(tasks, "Again");
+        Assert.Single(_runs);
+        first.Finish();
+        var next = await StartedAsync("Topic");
+        Assert.Equal("topic/a", Git(next.Folder, "branch", "--show-current"));
+        next.Finish();
+        var again = await StartedAsync("Again");
+        Assert.Equal(first.Folder, again.Folder);
+        Assert.Equal("main", Git(_project, "branch", "--show-current"));
+        Assert.Equal("keep", ReadFile(_project, "user.txt"));
+        again.Finish();
+    }
+
+    [Fact]
+    public async Task PriorityAndUserMovesAreDurableAndRespectDependencies()
+    {
+        string a, b, urgent, follow;
+        await using (var tasks = Tasks())
+        {
+            await Edit(tasks, "Work");
+            await StartedAsync("Work");
+            a = await Edit(tasks, "A");
+            b = await Edit(tasks, "B");
+            urgent = await Edit(tasks, "Urgent", a);
+            follow = await Edit(tasks, "Then", before: a, after: a);
+            Assert.Equal([urgent, a, b, follow], tasks.Snapshot().Where(t => t.Movable).Select(t => t.Id));
+            Assert.False(tasks.MoveTask(follow, a, false));
+            Assert.False(tasks.MoveTask(a, follow, true));
+            var move = new { id = b, action = "before", relative = urgent };
+            Assert.True((await Call(tasks, AgentTools.Order, move, false)).Error);
+            Assert.False((await Call(tasks, AgentTools.Order, move)).Error);
+            Assert.True(tasks.MoveTask(urgent, a, true));
+            await Edit(tasks, "Automatic", before: b);
+            Assert.Single(_runs);
+        }
+        await using var later = Tasks();
+        later.Start();
+        later.Start();
+        Assert.Equal(["B", "A", "Urgent", "Then", "Automatic"], later.Snapshot().Where(t => t.Movable).Select(t => t.Summary));
+        foreach (var name in new[] { "Work", "B", "A", "Urgent", "Then", "Automatic" })
+        {
+            var run = await StartedAsync(name);
+            Assert.Single(_runs, r => !r.Done.Task.IsCompleted);
+            run.Finish();
+        }
+        Assert.Equal(6, _runs.Count);
+    }
+
+    [Fact]
+    public async Task FailureSurvivesReportingAndRestartAndAContinuationRecoversItsDependencies()
+    {
+        string first;
+        await using (var tasks = Tasks())
+        {
+            first = await Edit(tasks, "First");
+            await Edit(tasks, "Depends", after: first);
+            await Edit(tasks, "Later");
+            (await StartedAsync("First")).Finish("Test failed");
+            await ReportAsync(tasks, first);
+            Assert.True(tasks.Snapshot().Single(t => t.Id == first).CanResumeProject);
+        }
+        await using var later = Tasks();
+        later.Start();
+        Assert.Contains("Test failed", later.Snapshot().Single(t => t.Summary == "Later").Blocked);
+        await SendAsync(later, new { project = _project, app = "claude", message = "Repair", continues = first });
+        (await StartedAsync("Repair")).Finish();
+        (await StartedAsync("Depends")).Finish();
+        (await StartedAsync("Later")).Finish();
+        Assert.Equal(["First", "Repair", "Depends", "Later"], _runs.Select(r => r.Message));
+    }
+
+    [Fact]
+    public async Task LegacyDraftAndReminderStayIdleAndCannotHoldTheNewQueue()
+    {
+        var now = DateTime.UtcNow;
+        SavedFile.Write(Path.Combine(_state, "agent-tasks.json"), new[] {
+            new AgentTasks.Saved("draft", "", "", now, false, "claude", Folder: _project, Message: "Old", IsDraft: true) });
+        SavedFile.Write(Path.Combine(_state, "interrupted-tasks.json"), new[] {
+            new AgentTasks.Interrupted("reminder", "claude", "old", now, now, "completed", "", "Old", "", _project, "", "", null, Attention: "Open") });
+        await using var tasks = Tasks();
+        tasks.Start();
+        await Edit(tasks, "New");
+        (await StartedAsync("New")).Finish();
+        Assert.Single(_runs);
+        Assert.Equal(AgentTaskStage.Draft, tasks.Snapshot().Single(t => t.Id == "draft").Stage);
+        Assert.Equal(AgentTaskStage.Unresolved, tasks.Snapshot().Single(t => t.Id == "reminder").Stage);
+    }
+}

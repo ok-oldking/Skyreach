@@ -41,7 +41,7 @@ internal sealed class TaskWorktree
 /// Gives tasks their own Git worktrees and brings their changes together. It works on snapshots: commits that no branch has, kept under refs/skyreach. So it needs
 /// no commit of the user or the agent, sees uncommitted work as well, and never changes a branch or the index of the project.
 /// </summary>
-internal sealed class RepoWorktrees
+internal sealed partial class RepoWorktrees
 {
     internal const string Holder = ".skyreach-worktrees";
     private static readonly TimeSpan GitLimit = TimeSpan.FromMinutes(5);

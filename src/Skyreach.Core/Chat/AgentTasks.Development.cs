@@ -1,0 +1,180 @@
+namespace Skyreach.Core.Chat;
+
+public sealed partial class AgentTasks
+{
+    // Null on old records. Only an admitted edit can hold a project or resume from this queue.
+    internal sealed record Development(string Key, int Order, string Branch, bool Git, bool Manual = false,
+        bool Claimed = false, bool Sending = false, bool Released = false, string Target = "", bool Now = true);
+    internal sealed record DevelopmentResult(string Ended, DateTime At, Delivery Delivery, string? Problem, string Result,
+        string? Attention, bool Waiting, bool? Done, WorkLog? Work, string? PublicRun);
+
+    private TaskCompletionSource _developmentChanged = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    // Called under _gate after a durable change. No agent, Git or desktop resource is held while waiting.
+    private void WakeDevelopment()
+    {
+        if (_developmentChanged.TrySetResult())
+            _developmentChanged = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
+    private static bool SameProject(Development a, Development b) => a.Key.Equals(b.Key, StringComparison.OrdinalIgnoreCase);
+
+    private static bool Paused(AgentTask task) => task is { Development: { Released: false, Claimed: true, Git: true }, Problem: not BecameBusy }
+        && (task.Ended is "failed" or Unverified || task.Delivery == Delivery.Unconfirmed && task.Ended != null
+            || task.IsOpen && Criteria(task).Any(c => c.Owner != "optional"));
+
+    private static bool Pending(AgentTask task) => task is { Ended: null, Development.Claimed: false };
+
+    private IEnumerable<AgentTask> Line(Development entry) => _tasks
+        .Where(t => t.Development is { } d && SameProject(d, entry) && (t.Ended == null || Paused(t)))
+        .OrderBy(t => !t.Development!.Claimed).ThenBy(t => t.Development!.Order);
+
+    private AgentTask? Blocker(AgentTask task)
+    {
+        if (!Pending(task)) return null;
+        return Line(task.Development!).TakeWhile(t => t != task).FirstOrDefault(t => !t.IsDraft && t.After == null);
+    }
+
+    private string? DevelopmentWait(AgentTask task)
+    {
+        lock (_gate)
+        {
+            if (Blocker(task) is not { } first) return null;
+            return Paused(first) ? $"paused by task {first.Id}: {first.Attention ?? first.Problem}"
+                : $"waiting for task {first.Id} ({first.Label})";
+        }
+    }
+
+    private async Task ClaimDevelopmentAsync(AgentTask task, CancellationToken token)
+    {
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token, _shutdown.Token);
+        while (true)
+        {
+            Task changed;
+            lock (_gate)
+            {
+                lifetime.Token.ThrowIfCancellationRequested();
+                if (_denied) throw new AgentError(NotAllowed);
+                if (Blocker(task) == null)
+                {
+                    task.Development = task.Development! with { Claimed = true };
+                    task.Delivery = Delivery.Sending;
+                    break;
+                }
+                task.Delivery = Delivery.Queued;
+                changed = _developmentChanged.Task;
+            }
+            await changed.WaitAsync(lifetime.Token);
+        }
+        Changed?.Invoke();
+    }
+
+    private ToolResult? Enqueue(AgentTask task, string key, bool git, string branch, string before, bool manual)
+    {
+        var prior = task.Earlier ?? task.ResumesAction;
+        var shared = _tasks.FirstOrDefault(t => t.Id == task.Shares);
+        var source = prior ?? shared;
+        if (source?.Development is { } original)
+        {
+            if (branch.Length > 0 && branch != (original.Target.Length > 0 ? original.Target : original.Branch))
+                return new("This branch conflicts with the task whose files you requested.", true);
+            branch = original.Branch;
+        }
+        var entry = new Development(key, 0, branch, git, Manual: manual, Now: task.Now, Target: source?.Development?.Target ?? "");
+        var pending = Line(entry).Where(Pending).ToList();
+        var index = pending.Count;
+        if (prior?.Development is { } previous && SameProject(entry, previous)
+            && (Paused(prior) || _tasks.Any(t => t.Ended == null && t.After == prior.Id)))
+        {
+            // A continuation takes the failed slot. An unrelated request never releases it.
+            index = 0;
+            TransferSlot(prior, task);
+        }
+        else if (before.Length > 0)
+        {
+            var at = pending.FindIndex(t => t.Id == before);
+            if (at >= 0 && (manual || !pending.Skip(at).Any(t => t.Development!.Manual))
+                && !pending.Skip(at).Any(t => t.Id == task.After || t.Id == task.Shares))
+                index = at;
+        }
+        task.Development = entry;
+        pending.Insert(index, task);
+        Number(pending);
+        return null;
+    }
+
+    private void TransferSlot(AgentTask previous, AgentTask next)
+    {
+        if (previous.Development is { } entry) previous.Development = entry with { Released = true };
+        foreach (var follow in _tasks.Where(t => t.Ended == null && t.After == previous.Id))
+        {
+            follow.After = next.Id;
+            if (follow.Shares == previous.Id) follow.Shares = next.Id;
+        }
+    }
+
+    private static void Number(List<AgentTask> pending)
+    {
+        for (var i = 0; i < pending.Count; i++)
+            pending[i].Development = pending[i].Development! with { Order = i + 1 };
+    }
+
+    public bool MoveTask(string id, string relative, bool after)
+    {
+        lock (_gate)
+        {
+            if (_closing || _denied || id == relative || _tasks.FirstOrDefault(t => t.Id == id) is not { Development: { } entry } task || !Pending(task)) return false;
+            var pending = Line(entry).Where(Pending).ToList();
+            pending.Remove(task);
+            var at = pending.FindIndex(t => t.Id == relative);
+            if (at < 0) return false;
+            pending.Insert(after ? at + 1 : at, task);
+            if (pending.Where((t, i) => pending.Skip(i + 1).Any(p => p.Id == t.After || p.Id == t.Shares)).Any()) return false;
+            var old = pending.Select(t => t.Development).ToArray();
+            Number(pending);
+            task.Development = task.Development! with { Manual = true };
+            if (!Save())
+            {
+                for (var i = 0; i < pending.Count; i++) pending[i].Development = old[i];
+                return false;
+            }
+        }
+        Changed?.Invoke();
+        return true;
+    }
+
+    public bool ResumeProject(string id)
+    {
+        lock (_gate)
+        {
+            if (_closing || _denied || _tasks.FirstOrDefault(t => t.Id == id) is not { Development: { } entry } task
+                || !Paused(task) || task.Delivery == Delivery.Unconfirmed) return false;
+            task.Development = entry with { Released = true };
+            if (!Save())
+            {
+                task.Development = entry;
+                return false;
+            }
+        }
+        Changed?.Invoke();
+        return true;
+    }
+
+    // Reviewed work can meet an explicit prerequisite even after the original report.
+    private void SaveReview(AgentTask task)
+    {
+        if (task.Development == null) { SaveHistory(); return; }
+        var ready = task is { Ended: "completed", IsOpen: false, ResolvedBy: not null } ? SettleFollowUps(task) : [];
+        if (Save()) StartFollowUps(ready);
+    }
+
+    private object? QueueInfo(AgentTask task) => task.Development is not { } d ? null : new
+    {
+        position = Line(d).ToList().IndexOf(task) + 1, movable = Pending(task), manual = d.Manual,
+        branch = FirstText(d.Target, d.Branch, d.Git ? "master or repository default" : ""),
+        prerequisite = task.After, paused = Paused(task), blocked = DevelopmentWait(task)
+    };
+
+    private static DevelopmentResult? OutcomeOf(AgentTask t) => t.Development != null && t.EndedAt is { } at && t.Ended != null
+        ? new(t.Ended, at, t.Delivery, t.Problem, t.Result, t.Attention, t.Waiting, t.Done, t.Work, t.PublicRun) : null;
+}

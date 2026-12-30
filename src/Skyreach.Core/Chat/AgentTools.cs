@@ -36,7 +36,7 @@ public interface IAgentTools
 public static class AgentTools
 {
     public const string Find = "find_chats", ReadChat = "read_chat", ReadProject = "read_project", Remember = "remember_project",
-        Create = "create_project", Send = "send_task", Steer = "steer_task", Status = "task_status", Stop = "stop_task", Integrate = "integrate_task", Settle = "settle_task";
+        Create = "create_project", Send = "send_task", Steer = "steer_task", Status = "task_status", Order = "order_task", Stop = "stop_task", Integrate = "integrate_task", Settle = "settle_task";
 
     internal const int TimeoutSeconds = 30, MessageLimit = 8000, SummaryLimit = 300, LanguageLimit = 40, TaskSummaryLimit = 60, NotesLimit = 1000;
 
@@ -102,8 +102,11 @@ public static class AgentTools
                 project = new { type = "string", description = "Start a new chat in this project. " + Folder +
                     $" Or \"{Side}\" for a lookup on this chat's agent and account. Leave app out." },
                 workload = new { type = "string", @enum = new[] { "small", "medium", "large" }, description = "Effort of a new project task, in any confirmation mode: small for quick lookups, medium for focused fixes, large for multi-step reviews, features or refactors." },
-                work = new { type = "string", @enum = new[] { WorkEdit, WorkRead }, description = "\"read\" if it changes no files, such as a question or a review: it starts at once. Otherwise \"edit\", the default: beside other work in the same Git repository, " +
-                    "a new chat then gets its own worktree." },
+                work = new { type = "string", @enum = new[] { WorkEdit, WorkRead }, description = "Read for no file changes, otherwise edit. Edits queue per project." },
+                branch = new { type = "string", description = "Only when the user names a local branch. Still serial. Otherwise master or repository default." },
+                parallel = new { type = "boolean", description = "Only for explicitly requested parallel work in a new independent chat, allowing a separate worktree." },
+                before = new { type = "string", description = "Pending task id to insert before. Otherwise append. Dependencies and manual order take precedence." },
+                manual = new { type = "boolean", description = "True only for a position explicitly chosen by the user." },
                 same_work_as = new { type = "string", description = "Only with project: the id of a task whose files this new chat needs, such as to review its work or hand it to another agent. It waits while they are being changed. after and continues imply it." },
                 merge = new { type = "string", @enum = new[] { MergeHold }, description = "\"hold\" for a preview, a choice between versions, or when the user says not to merge." },
                 app = new { type = "string", description = "For a new chat: " + App + " Only when the user explicitly chose it. Otherwise omit it for automatic selection." },
@@ -130,6 +133,12 @@ public static class AgentTools
                 effort = new { type = "string", description = "Draft only. As in send_task." },
                 dispatch = new { type = "string", @enum = new[] { DispatchImmediate, DispatchConfirm, DispatchBuffered }, description = "For a draft only: \"immediate\" launches now, \"confirm\" pauses in confirmation draft, \"buffered\" starts/resets the countdown. Omit to keep the current mode (resets the countdown if buffered)." }
             }, ["id"]),
+            [Order] = ("Move pending work within a project as the user requested, or resume a paused project without resending or accepting failed work.", new
+            {
+                id = new { type = "string", description = "Task id to move or the failed task id for resume." },
+                action = new { type = "string", @enum = new[] { "before", "after", "resume" } },
+                relative = new { type = "string", description = "Pending reference task id for before or after." }
+            }, ["id", "action"]),
             [Status] = ("Read how the tasks you sent and the chats you follow are going, how far each message got (delivery) and what you can do now (can_steer, can_stop, limits). step is its latest action, and no_progress_minutes tells that nothing came from it for so long: it may be stuck or wait. " +
                 "work lists outstanding criteria by owner. Only user needs action now. Handling means an agent is assigned. Use id for evidence and history.", new { id = new { type = "string", description = "Only this task, in full." } }, []),
             [Stop] = ("Stop a task you sent, when can_stop is true, or stop following a chat. The work in a chat that you only follow goes on.", new { id = new { type = "string", description = "The task's id." } }, ["id"]),
@@ -233,8 +242,13 @@ public static class AgentTools
         When the user only asks how the work in another chat is going, call read_chat. When the user wants to hear when it is done
         ("check on it and tell me when it finishes"), call read_chat with follow, never send_task. That covers only the work running
         now, not what the user asks there later.
-        Several tasks can run at once, also in one project, and each brings back its own result. You decide which chat gets a
-        task and when it starts. Do not ask the user about that. If the user names the app, the chat or the time, such as "after
+        Track each new feature and bug fix individually with send_task. Edits run serially per project, across agents and branches.
+        Different projects and independent reads can run together. Use task_status to check queue positions, dependencies and manual choices.
+        Choose where to insert each request by urgency, impact and prerequisites. Use before for priority without interrupting running work.
+        For a user-specified insertion set manual=true. For a spoken or typed reorder of existing work use order_task with before/after and relative.
+        Never move manual choices yourself. Use parallel only on explicit request. Default to the actual local master checkout or repository default.
+        A failure pauses that project. Use continues for recovery, order_task resume only on explicit user request to proceed without retrying.
+        Do not launch old drafts or open reminders as new requests. If the user names the app, the chat or the time, such as "after
         that" or "in a new chat", do exactly that.
         When the user corrects, changes or adds to running work, act at once, so that it does not go on with something outdated.
         Look at can_steer in the last answer, or in task_status. If it is true, use steer_task. If it is false, or steer_task
@@ -249,10 +263,10 @@ public static class AgentTools
         Tasks can run without asking for approval, so what the user did not ask for must not be in the message. Name the limits that
         the user set, and first confirm with the user what cannot be undone or reaches other people, unless they clearly asked for exactly that.
         If a result says that an action was refused because of permissions, tell the user. Never send it again in another way.
-        For a new task, use when "now" and let independent work run side by side. Use when "queue" if it needs the result of
+        For a new task use when "now" to join its project queue. Use when "queue" if it needs the result of
         the work in that chat, or changes the same files. If a busy chat got nothing, decide with the choices in the answer.
         For work on what another task did, use its chat, after or same_work_as. What a task did in its own worktree is not in the project's folder: say so, and use integrate_task only when the user wants it there.
-        Skyreach merges finished tasks by itself unless the user turned that off in Settings under Other chats, for all projects at once. A task beside others then lacks uncommitted changes. If it needs them, use after or same_work_as.
+        Skyreach merges separate task worktrees by itself unless the user turned that off in Settings under Other chats, for all projects at once. A task beside others then lacks uncommitted changes. If it needs them, use after or same_work_as.
         When a task failed, was stopped or is unverified and the user wants that same work to go on, use send_task with its chat and with continues set to
         its id. Do the same to finish what a completed task left open in that chat, such as failing tests, a preview to revise or a login. Use the latest attention task id even after a reply without a clear footer. task_status and the report show the id. Another request to the same chat is new work, without it.
         When the user wants only one independent part of what is open, name that part and send it to the same chat without continues.

@@ -107,7 +107,7 @@ public abstract class ParallelWork : IDisposable
         return Details(sent).Str("id");
     }
 
-    private protected Task<string> NewAsync(AgentTasks tasks, string app, string message) => SendAsync(tasks, new { project = _project, app, message, when = "now", summary = message });
+    private protected Task<string> NewAsync(AgentTasks tasks, string app, string message) => SendAsync(tasks, new { parallel = true, project = _project, app, message, when = "now", summary = message });
 
     private protected static async Task UntilAsync(Func<bool> done, string what)
     {
