@@ -7,7 +7,6 @@ using Skyreach.Core.Chat;
 
 namespace Skyreach.Tests;
 
-[Collection("Codex waits")]
 public sealed partial class AgentTasksTests : IDisposable
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(8);

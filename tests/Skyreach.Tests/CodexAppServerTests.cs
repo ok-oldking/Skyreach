@@ -5,7 +5,6 @@ using Skyreach.Core.Voice;
 
 namespace Skyreach.Tests;
 
-[Collection("Codex waits")] // Both classes shorten the same static times.
 public partial class CodexAppServerTests
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(6);
