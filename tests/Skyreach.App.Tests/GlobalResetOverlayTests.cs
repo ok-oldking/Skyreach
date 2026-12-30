@@ -179,7 +179,7 @@ public partial class CompanionOverlayTests
         host.GlobalResets = new(new HttpClient(site));
         host.Limits = new(new[] { "codex", "claude", "antigravity" }.ToDictionary(a => a, _ => (Func<CancellationToken, Task<IReadOnlyList<UsageLimit>>>)(_ => throw new AgentError(UsageLimits.NotInstalled))));
         vm.LookAtUsageCommand.Execute(vm.UsageAgents);
-        await Shown(() => vm.UsageAgents.All(a => a.Note == "Not installed"));
+        await Shown(() => vm.UsageAgents.All(a => a.Note == (a.App == "dsh" ? "Quota unknown" : "Not installed")));
         Assert.Empty(site.Requests);
     });
 
@@ -207,7 +207,7 @@ public partial class CompanionOverlayTests
                 await Drawn();
                 var ring = header.GetVisualDescendants().OfType<Border>().First(b => b.Classes.Contains("usage"));
                 window.MouseMove(ring.TranslatePoint(new Point(15, 15), window)!.Value);
-                await Shown(() => header.IsOpen && vm.UsageAgents[0].GlobalReset != null && vm.UsageAgents.All(a => a.Rows.Count > 0 && !a.IsReading));
+                await Shown(() => header.IsOpen && vm.UsageAgents[0].GlobalReset != null && vm.UsageAgents.All(a => (a.App == "dsh" || a.Rows.Count > 0) && !a.IsReading));
                 var popup = header.Body;
                 var texts = popup.GetVisualDescendants().OfType<TextBlock>().Where(t => t.IsEffectivelyVisible && !string.IsNullOrEmpty(t.Text)).ToList();
                 double Top(Visual text) => text.TranslatePoint(default, popup)!.Value.Y;

@@ -282,7 +282,7 @@ public partial class CompanionOverlayTests
             foreach (var report in new[] { Report("a", "Claude Code"), Report("", "Antigravity"), Report("c", "") })
                 vm.History.Add(new ChatMessage(ChatMessage.ReportRole, "Task finished") { Task = report });
             vm.KeepRingsFresh(Now);
-            for (var until = DateTime.UtcNow.AddSeconds(5); vm.UsageAgents.Any(a => double.IsNaN(a.RingUsed)); await Task.Delay(20)) Assert.True(DateTime.UtcNow < until);
+            for (var until = DateTime.UtcNow.AddSeconds(5); vm.UsageAgents.Any(a => UsageLimits.ReportsUsage(a.App) && double.IsNaN(a.RingUsed)); await Task.Delay(20)) Assert.True(DateTime.UtcNow < until);
             // Codex runs the chat.
             Assert.Equal(["antigravity", "claude", "codex"], asked.Order());
 
@@ -542,8 +542,14 @@ public partial class CompanionOverlayTests
             Assert.True(window.KeepFullView());
             Assert.Null(ToolTip.GetTip(ring));
             await Drawn();
-            Assert.Equal(["Claude Code", "Antigravity"], Offered());
-            Assert.Equal(["Codex (main chat)", "Claude Code", "Antigravity"], Titles());
+            Assert.Equal(["Claude Code", "Antigravity", "DeepSeek Harness"], Offered());
+            Assert.Equal(["Codex (main chat)", "Claude Code", "Antigravity", "DeepSeek Harness"], Titles());
+            var dsh = vm.UsageAgents.Single(a => a.App == "dsh");
+            Assert.Equal("Use DeepSeek Harness for the main chat", dsh.TakeOverLabel);
+            await Until(() => dsh.Note == "Quota unknown");
+            Assert.Empty(dsh.Rows);
+            Assert.True(double.IsNaN(dsh.RingUsed));
+            Assert.DoesNotContain("%", dsh.RingTip);
             window.MouseMove(new Point(1, 1));
             Assert.True(header.IsOpen);
             // On its way into the popup, which is a window of its own on a real screen.
@@ -571,8 +577,8 @@ public partial class CompanionOverlayTests
             Assert.Equal(("claude", ""), (host.Provider.App, vm.TakeOverError));
             await Drawn();
             Assert.True(header.IsOpen);
-            Assert.Equal(["Codex", "Claude Code (main chat)", "Antigravity"], Titles());
-            Assert.Equal(["Codex", "Antigravity"], Offered());
+            Assert.Equal(["Codex", "Claude Code (main chat)", "Antigravity", "DeepSeek Harness"], Titles());
+            Assert.Equal(["Codex", "Antigravity", "DeepSeek Harness"], Offered());
             AssertNightPalette();
             root.MouseMove(new Point(-50, -50));
             window.MouseMove(new Point(1, 1));
@@ -594,6 +600,9 @@ public partial class CompanionOverlayTests
             root.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
             Assert.False(header.IsOpen);
             Assert.True(ring.IsFocused);
+            vm.TakeOverCommand.Execute(dsh);
+            Assert.Same(dsh, vm.ChatUsage);
+            Assert.True(dsh.IsMain && vm.ShowChatUsage);
         }
         finally { window.Close(); }
 

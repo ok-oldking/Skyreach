@@ -96,7 +96,7 @@ internal sealed partial class MainChatQuota(AppHost host)
 
         // In panel order, take the first confirmed subscription. A failed or ambiguous reading
         // is not permission to spend money. Only the explicitly allowed relay can be billed.
-        var checks = candidates.Where(p => CodexAccounts.Of(p.App)?.ReportsUsage != false).Select(Check).ToArray();
+        var checks = candidates.Where(p => UsageLimits.ReportsUsage(p.App)).Select(Check).ToArray();
         var unknown = false;
         foreach (var check in checks)
         {

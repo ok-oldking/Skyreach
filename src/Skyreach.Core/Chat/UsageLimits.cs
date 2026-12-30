@@ -46,7 +46,10 @@ public sealed class UsageLimits : IAsyncDisposable
     private static readonly TimeSpan Minimum = TimeSpan.FromMinutes(1);
     internal static readonly TimeSpan Fresh = TimeSpan.FromMinutes(5);
     public static IReadOnlyList<(string App, string Name)> Agents =>
-        [.. CodexAccounts.All.Select(a => (a.App, a.Name)), ("claude", "Claude Code"), (AntigravityStore.App, "Antigravity")];
+        ChatProviders.All.Select(p => (p.App, p.Name)).ToArray();
+
+    // Unmetered routes can cost money. A missing meter is different from a temporarily failed reading.
+    internal static bool ReportsUsage(string app) => app != Dsh.DshBackend.Id && CodexAccounts.Of(app)?.ReportsUsage != false;
 
     private readonly IReadOnlyDictionary<string, Func<CancellationToken, Task<IReadOnlyList<UsageLimit>>>> _readers;
     private readonly ConcurrentDictionary<string, AgentLimits> _known = new();
@@ -151,6 +154,7 @@ public sealed class UsageLimits : IAsyncDisposable
         string problem;
         try
         {
+            if (app == Dsh.DshBackend.Id) return _known[app] = new(app, [], Now(), "Quota unknown");
             if (!_readers.TryGetValue(app, out var reader)) return _known[app] = new(app, [], Now(), NoLimits);
             using var limit = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
             limit.CancelAfter(TimeSpan.FromSeconds(40));

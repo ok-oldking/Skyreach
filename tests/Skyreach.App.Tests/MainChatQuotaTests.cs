@@ -103,7 +103,7 @@ public partial class CompanionOverlayTests
             host.Limits = left == null ? Quotas(("codex", 0)) : Quotas(("codex", 0), ("claude", left.Value));
             vm.MainQuota = new(host)
             {
-                Providers = [host.Provider, QuotaProvider(new(), "codex@other"), relay, subscription],
+                Providers = [host.Provider, ChatProviders.DeepSeekHarness, QuotaProvider(new(), "codex@other"), relay, subscription],
                 Models = (app, _) => Task.FromResult(new AgentModels([new("model", "Model", [])], new Dictionary<string, AgentModel>(), []))
             };
             await host.Limits.ReadAsync("codex");

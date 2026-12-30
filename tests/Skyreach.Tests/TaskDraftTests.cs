@@ -713,9 +713,26 @@ public sealed class TaskDraftTests : IDisposable
         Assert.Null(AgentTasks.Remaining(read with { Problem = UsageLimits.Failed }, "sonnet", now).Left);
     }
 
-    private sealed class FakeOther(string project) : IOtherAgent
+    [Fact]
+    public async Task UnmeteredDshIsManualOnlyWhenChoosingByQuota()
     {
-        public string App => "claude";
+        await using var limits = Quotas(0, 0);
+        var read = await limits.ReadAsync("dsh");
+        Assert.Equal("Quota unknown", read.Problem);
+        Assert.Null(AgentTasks.Remaining(read, "", DateTime.UtcNow).Left);
+        await using var tasks = new AgentTasks(_ => Task.FromResult<ICodexAppServer>(new DummyCodex()), _state, new FakeOther(_project, "dsh"))
+            { UsageLimits = limits };
+        var result = await Call(tasks, AgentTools.Send, new { project = _project, message = "Review", dispatch = "confirm" });
+        Assert.True(result.Error);
+        Assert.Empty(tasks.Snapshot());
+        var manual = await Call(tasks, AgentTools.Send, new { project = _project, app = "dsh", message = "Review", dispatch = "confirm" });
+        Assert.False(manual.Error, manual.Text);
+        Assert.Equal("dsh", Assert.Single(tasks.Snapshot()).App);
+    }
+
+    private sealed class FakeOther(string project, string app = "claude") : IOtherAgent
+    {
+        public string App => app;
         public string Name => "Claude Code";
         public int Starts;
         public int Sends;
@@ -723,7 +740,7 @@ public sealed class TaskDraftTests : IDisposable
         public ConcurrentQueue<RelayResult> Results { get; } = new();
 
         public Task<List<OtherChat>> ChatsAsync(CancellationToken token) =>
-            Task.FromResult<List<OtherChat>>([new("claude", "chat-1", "Existing chat", project, DateTime.UtcNow)]);
+            Task.FromResult<List<OtherChat>>([new(App, "chat-1", "Existing chat", project, DateTime.UtcNow)]);
         public Task<IReadOnlyList<ChatMessage>> HistoryAsync(OtherChat chat, CancellationToken token) =>
             Task.FromResult<IReadOnlyList<ChatMessage>>([]);
         public Task<ChatRest?> RestAsync(OtherChat chat, CancellationToken token) => Task.FromResult<ChatRest?>(null);
