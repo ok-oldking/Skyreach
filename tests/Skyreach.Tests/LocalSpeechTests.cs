@@ -59,7 +59,8 @@ public class LocalSpeechTests
         input.Start(model, microphone.DeviceName);
         Assert.True(await started.Task.WaitAsync(TimeSpan.FromSeconds(5)));
         input.Stop(cancel);
-        var result = await finished.Task.WaitAsync(TimeSpan.FromSeconds(15));
+        // Loading a model takes nine seconds on an idle computer. This only ends a test that hangs.
+        var result = await finished.Task.WaitAsync(TimeSpan.FromSeconds(60));
         Assert.True(microphone.Disposed);
         return result;
     }

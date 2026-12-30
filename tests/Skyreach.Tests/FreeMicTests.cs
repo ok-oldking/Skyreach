@@ -158,8 +158,9 @@ public class FreeMicTests
 
         public async Task ExpectAsync(params string[] expected)
         {
+            // A minute of sound takes five seconds on an idle computer. This only ends a test that hangs.
             foreach (var text in expected)
-                Assert.Equal(text, await _events.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)));
+                Assert.Equal(text, await _events.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(30)));
         }
 
         public void ExpectNothing() => Assert.False(_events.Reader.TryRead(out var text), text);

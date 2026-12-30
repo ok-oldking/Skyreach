@@ -168,6 +168,8 @@ public sealed class QuotaResumeTests : IDisposable
         public readonly ConcurrentQueue<Func<CancellationToken, Task<RelayResult>>> Outcomes = new();
         public string? WrittenOnNext = "";
         public int Sends;
+        /// <summary>How many of them are known to be in the chat. Their time counts from then on, which is a little after they are shown as working.</summary>
+        public int Arrived;
         /// <summary>The chat is busy until this is done.</summary>
         public Task? Free;
         public Task<RelayResult>? Rejoined;
@@ -214,7 +216,10 @@ public sealed class QuotaResumeTests : IDisposable
                     // Pending turns are running. An immediate rejection never reached the chat,
                     // so advertising it as active would let the send settle before quota handling.
                     if (!outcome.IsCompleted || outcome.IsCompletedSuccessfully && outcome.Result.Sent)
+                    {
                         Delivered?.Invoke(Delivery.Active);
+                        Interlocked.Increment(ref owner.Arrived);
+                    }
                     return await outcome;
                 }
                 finally { OwnsRunningTask = false; }
@@ -377,7 +382,7 @@ public sealed class QuotaResumeTests : IDisposable
             tasks.CheckResumes();
             clock.Now += TimeSpan.FromSeconds(16);
             tasks.CheckResumes();
-            await UntilAsync(() => claude.Sends == 2 && tasks.Snapshot().Single().Stage == AgentTaskStage.Working);
+            await UntilAsync(() => Volatile.Read(ref claude.Arrived) == 2 && tasks.Snapshot().Single().Stage == AgentTaskStage.Working);
             clock.Now += TimeSpan.FromMinutes(5);
             done.SetResult(new(true, null, "All good."));
         }
