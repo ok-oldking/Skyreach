@@ -529,6 +529,67 @@ public sealed class ClaudeChatTests : IDisposable
         Assert.Equal(["early: Once more.", "answer: It still works.", "voice: It still works."], _log);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)] // The last text is then the answer.
+    public async Task AWorkingNoteIsHiddenOnceClaudeHasSpoken(bool displays)
+    {
+        await using var backend = Start();
+        var chat = await OpenedAsync();
+        var process = await SentAsync(backend, new(chat.Id, "Fix the layout.", []));
+        process.Init();
+        var (shown, interim) = (new ConcurrentQueue<string>(), new ConcurrentQueue<string>());
+        backend.ResponseChanged += (_, text) => shown.Enqueue(text);
+        backend.InterimReply += m => interim.Enqueue(m.Text);
+        process.Call("speak", "I send it on.", say: "Let me look.");
+        Work(process);
+        var before = shown.Count;
+        Work(process, "Now the layout task goes back in with Claude Code.");
+        process.Call("set_progress", "Sending", say: "One more note.");
+        process.Call("speak", "It is on its way.", say: "And another one.");
+        Assert.Equal(before, shown.Count);
+        if (displays) process.Call("display_message", "The task runs again.");
+        process.Say("Told the user.");
+        process.End("Told the user.");
+        Exit(process);
+        Assert.True((await _replies.Reader.ReadAsync(Token)).Success);
+        Assert.Equal(displays ? "The task runs again." : "Told the user.", Assert.Single(shown.Skip(before)));
+        Assert.Equal(["Let me look.", "I send it on.", "It is on its way."], interim);
+        Assert.Equal(["early: Let me look.", "answer: I send it on.", "progress: Sending", "answer: It is on its way.", "voice: I send it on.\n\nIt is on its way."], _log);
+    }
+
+    [Theory]
+    [InlineData("speak")]
+    [InlineData("display_message")]
+    public async Task AnAddedMessageDoesNotBringWorkingNotesBack(string tool)
+    {
+        await using var backend = Start();
+        var chat = await OpenedAsync();
+        var process = await SentAsync(backend, new(chat.Id, "Find the bug.", []));
+        process.Init();
+        process.Call(tool, "I am looking.");
+        var steering = backend.SteerAsync(new(chat.Id, "Only in the parser.", []));
+        var lines = process.More.ReadAllAsync(Token).GetAsyncEnumerator(Token);
+        await lines.MoveNextAsync();
+        lines.Current.Written = true;
+        process.Row(new { type = "command_lifecycle", command_uuid = lines.Current.Id, state = "queued" });
+        Assert.True(await steering.WaitAsync(Token));
+        process.Row(new { type = "command_lifecycle", command_uuid = lines.Current.Id, state = "started" });
+        _log.Clear();
+        var output = new ConcurrentQueue<string>();
+        backend.ResponseChanged += (_, text) => output.Enqueue(text);
+        backend.InterimReply += m => output.Enqueue(m.Text);
+        Work(process, "Only the parser, then.");
+        Work(process, "A note.");
+        Assert.Empty(output);
+        process.Say("Found it.");
+        process.End("Found it.");
+        Exit(process);
+        Assert.True((await _replies.Reader.ReadAsync(Token)).Success);
+        Assert.Equal(["Found it."], output);
+        Assert.Equal(["voice: Found it."], _log);
+    }
+
     [Fact]
     public async Task TheFirstSentenceAfterAnAddedMessageIsReadAlthoughTheWorkHadBegun()
     {

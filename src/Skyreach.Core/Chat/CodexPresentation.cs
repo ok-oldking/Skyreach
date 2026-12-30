@@ -174,7 +174,7 @@ public sealed class CodexPresentation(Action<ChatMessage> display, Action<string
         display(message);
     }
 
-    /// <summary>True once this turn has presented spoken or displayed output through Skyreach tools.</summary>
+    /// <summary>True once this answer has spoken or displayed output through Skyreach tools. <see cref="ReplyScope.HasPresented"/> covers the whole reply.</summary>
     internal bool HasPresented => _spoken.Length > 0 || _display != null;
 
     public void Receive(JsonElement item)
@@ -211,6 +211,7 @@ public sealed class CodexPresentation(Action<ChatMessage> display, Action<string
                 break;
             case "display_message":
                 _display = text;
+                _scope.Present();
                 _scope.Answer(unread: _spoken.Length == 0 ? text : "");
                 Show(CodexReply.Format(new ChatMessage("assistant", text)));
                 break;
@@ -229,6 +230,7 @@ public sealed class CodexPresentation(Action<ChatMessage> display, Action<string
         if (script.Length > Tools["speak"].Limit) return;
         foreach (var sentence in fresh) _phrases.Add(SpeechText.Key(sentence));
         _spoken = script;
+        _scope.Present();
         _scope.Read();
         // A complete MCP phrase is a paragraph, even without terminal punctuation.
         // Keep the reader open until Finish, including during gaps between calls.
@@ -237,11 +239,11 @@ public sealed class CodexPresentation(Action<ChatMessage> display, Action<string
         if (_display == null && _fallback.Length == 0) interim?.Invoke(new ChatMessage("assistant", phrase));
     }
 
-    /// <summary>Show an early message on screen until the answer replaces it.</summary>
+    /// <summary>Show an early message on screen until the answer replaces it. Once the agent has presented something, it is only a working note and stays hidden.</summary>
     /// <param name="complete">Nothing more comes of this message, so it can stay when the next one is shown.</param>
     public void Preview(string markdown, bool complete = false)
     {
-        if (_finished || _scope.IsQuiet || _display != null || _fallback.Length > 0 || markdown.Length == 0) return;
+        if (_finished || _scope.IsQuiet || _scope.HasPresented || _fallback.Length > 0 || markdown.Length == 0) return;
         var message = CodexReply.Format(new ChatMessage("assistant", markdown));
         Show(message, preview: true);
         if (complete) interim?.Invoke(message);
