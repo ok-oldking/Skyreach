@@ -12,6 +12,7 @@ public sealed class DevelopmentQueueTests : ParallelWork
     {
         await using var tasks = Tasks();
         var ids = await Task.WhenAll(Edit(tasks, "A"), Edit(tasks, "B", app: "antigravity"));
+        await UntilAsync(() => !_runs.IsEmpty, "first checkout ready");
         var running = Assert.Single(_runs);
         Assert.Equal(_project, running.Folder);
         var queued = Assert.Single(tasks.Snapshot(), t => t.Movable);

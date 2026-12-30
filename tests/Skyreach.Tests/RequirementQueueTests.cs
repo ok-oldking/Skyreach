@@ -16,6 +16,7 @@ public sealed class RequirementQueueTests : ParallelWork
         await using (var tasks = Tasks())
         {
             await SendAsync(tasks, new { project = _project, app = "claude", message = "Busy" });
+            await StartedAsync("Busy");
             id = Details(await Request(tasks, "One")).Str("id");
             var added = await Request(tasks, "Two", id);
             Assert.Equal(id, Details(added).Str("id"));
@@ -55,6 +56,7 @@ public sealed class RequirementQueueTests : ParallelWork
     {
         await using var tasks = Tasks();
         var running = Details(await Request(tasks, "Work")).Str("id");
+        await StartedAsync("Work");
         var pending = Details(await Request(tasks, "Next", running)).Str("id");
         Assert.NotEqual(running, pending);
         foreach (var result in new[] {
