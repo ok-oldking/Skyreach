@@ -168,6 +168,8 @@ public sealed class DshTests : IDisposable
         main.RequestSend(new((await opened.Task.WaitAsync(Limit)).Id, "AB store", []) { Stamp = stamp });
         Assert.Equal("", await finished.Task.WaitAsync(Limit));
         Assert.Single(server.Calls, c => c == "session/prompt");
+        Assert.Contains(CodexPresentation.CorrectionRule, server.Prompt.Items("prompt").First().Str("text"));
+        Assert.Contains(CodexPresentation.CorrectionRule, CodexPresentation.Instructions);
         Assert.Equal((stamp.VoiceId, "App Store"), Assert.Single(edits));
         Assert.All(output, text => Assert.True(text.Trim() is "" or "Answer.", text));
         var messages = Store.Past(server.Id).Messages;
@@ -409,5 +411,9 @@ public sealed class DshTests : IDisposable
         Assert.Equal("转写", text[0].Str("text").Trim());
         Assert.Equal("typed", text[1].Str("text"));
         Assert.All(text.Items(), block => Assert.Equal("text", block.Str("type")));
+        var stamp = new MessageStamp(DateTimeOffset.Now, MessageInput.Mic);
+        var mixed = Json(DshTurn.Input(audio with { Transcript = "转写", Stamp = stamp }, "", false));
+        Assert.Equal(stamp.Add("转写"), mixed[0].Str("text").Trim());
+        Assert.Equal("Typed text and attachments:\ntyped", mixed[1].Str("text"));
     }
 }

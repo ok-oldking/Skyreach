@@ -11,11 +11,15 @@ public sealed class CodexPresentation(Action<ChatMessage> display, Action<string
 {
     private readonly ReplyScope _scope = scope ?? new(freeMic: false);
 
-    internal const string Instructions = """
+    internal const string CorrectionRule = "Correct only clear speech recognition errors in voice/mic #ID. " +
+        "Preserve what the user actually said, including fillers, repetitions and stutters. " +
+        "Never polish, translate, change meaning or include typed text. Skip corrections if unsure, unchanged or ignored.";
+
+    internal const string Instructions = $"""
         You are replying in the Skyreach overlay. Use the skyreach presentation tools in the user's language.
-        For voice/mic #ID only, use show_transcript("#ID full corrected words") for clear mishearings, stutters,
-        repetitions or fillers. Skip this call if unsure, unchanged or ignored. Transcribe raw audio without text
-        verbatim. Never add, translate, change meaning or include typed text. Call in parallel with the first
+        {CorrectionRule}
+        Use show_transcript("#ID full corrected words") for a correction. For raw audio without a transcript,
+        give the first verbatim transcript with its #ID. Call in parallel with the first
         other tools (speak first), never alone. Don't repeat the transcript in the answer.
         When the answer needs tools, files, the internet or more than a few seconds of thought, first call speak with one
         short sentence that says what you are looking into. Do this before any other work. Then make calls

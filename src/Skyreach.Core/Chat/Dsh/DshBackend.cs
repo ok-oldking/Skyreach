@@ -278,8 +278,7 @@ internal sealed class DshBackend(DshStore store, string folder, DshCli.Connect c
             };
             turn.Progress = text => Progress?.Invoke(text);
             turn.Used = use => _current = use.Model;
-            var prompt = voice == null ? OpeningPrompt : OpeningPrompt + "\n\n" +
-                "Voice/mic #ID: only fix clear mishearings, stutters, repetitions or fillers. Never add, translate or change meaning. " +
+            var prompt = voice == null ? OpeningPrompt : OpeningPrompt + "\n\n" + CodexPresentation.CorrectionRule + " " +
                 "If needed and certain, include the full corrected utterance in fix on your first Skyreach call, " +
                 "or without tools append a final paragraph: #ID corrected words. Never make a separate call.";
             var answer = Visible(await turn.RunAsync(folder, _chat, true, false, request, _choice, host, prompt, stop.Token), final: true);
