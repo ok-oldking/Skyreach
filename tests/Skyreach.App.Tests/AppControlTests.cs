@@ -487,14 +487,21 @@ public partial class CompanionOverlayTests
     public Task TheSettingsPageGoesFromNothingToAVoiceThatCanBeTested() => Run((host, _, _) => WithModels(async () =>
     {
         HasCard(host, "6.1");
-        var started = new List<string>();
-        var ready = new TaskCompletionSource();
+        var started = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finishProgram = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         host.AudioCppDownload.Install = host.AudioCppVoiceDownload.Install = host.AudioCppAlignerDownload.Install = async (model, _, progress, cancel) =>
         {
-            started.Add(model.Key);
+            started.Enqueue(model.Key);
             progress!.Report(new(model.Size / 2, model.Size, SpeechModelSource.GitHub));
             await ready.Task.WaitAsync(cancel);
             await PretendAudioCpp(model);
+            if (model == AudioCppCatalog.Cuda12.Download)
+            {
+                // Publish the files before the installer finishes, even when the voice finishes first.
+                progress.Report(new(model.Size, model.Size, SpeechModelSource.GitHub));
+                await finishProgram.Task.WaitAsync(cancel);
+            }
         };
         var settings = new SettingsViewModel(host);
         try
@@ -520,7 +527,12 @@ public partial class CompanionOverlayTests
             Assert.Equal("Download cancelled", settings.ProgramStatus);
             settings.DownloadProgramCommand.Execute(null);
             ready.SetResult();
-            await Until(() => settings.VoiceStatusOk);
+            await Until(() => settings.VoiceStatusOk && !settings.IsDownloadingVoice);
+            Assert.True(settings.IsDownloadingProgram);
+            Assert.False(settings.CanDeleteProgram);
+            finishProgram.SetResult();
+            await Until(() => !settings.IsDownloadingProgram);
+            Assert.True(settings.VoiceStatusOk);
             Assert.True(host.UsesLocalVoice && settings.CanDeleteProgram && settings.CanDeleteVoice && !settings.CanDownloadVoice);
             Assert.StartsWith("✓", settings.VoiceModel!.Label);
 
@@ -549,7 +561,7 @@ public partial class CompanionOverlayTests
                 Assert.Equal(speaker.Value, AudioCppCatalog.Magpie.Speaker(AppHost.CreateAudioSettings(host.Settings).Speaker)!.Id);
             }
             settings.DownloadVoiceCommand.Execute(null);
-            await Until(() => settings.VoiceStatusOk);
+            await Until(() => settings.VoiceStatusOk && !settings.IsDownloadingVoice);
             Assert.Equal(AudioCppCatalog.Magpie.Key, host.Settings.AudiocppModel);
 
             // Another card: the program goes on working until the better one is there, which then replaces it.
