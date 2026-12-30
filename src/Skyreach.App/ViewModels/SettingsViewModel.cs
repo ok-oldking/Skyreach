@@ -97,6 +97,8 @@ public sealed partial class SettingsViewModel : ObservableObject
     public void SetTasksPageOpen(bool open)
     {
         if (open) ShowSchedules();
+        _mergesShown = open;
+        if (open) ShowMerges();
     }
 
     public IReadOnlyList<Choice> Languages { get; } =
@@ -242,6 +244,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         _host.Voice.Completed += OnVoiceCompleted;
         _host.Guide.Changed += OnGuideChanged;
         _host.Agents.Schedules.Changed += OnSchedulesChanged;
+        _host.Agents.Changed += OnMergesChanged;
         ShowSchedules();
         _host.ConnectionChanged += OnConnectionChanged;
         ShowAudioCpp();
@@ -359,6 +362,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         _host.Voice.Completed -= OnVoiceCompleted;
         _host.Guide.Changed -= OnGuideChanged;
         _host.Agents.Schedules.Changed -= OnSchedulesChanged;
+        _host.Agents.Changed -= OnMergesChanged;
         // The window has no question to ask when it closes, so what was written there is not lost.
         if (GuideEdited) SaveGuide();
         _host.ConnectionChanged -= OnConnectionChanged;
@@ -429,6 +433,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             LoadKokoroSpeakers();
             LoadTaskConfirmations();
             ShowSchedules();
+            if (_mergesShown) ShowMerges();
         }
         finally { _loading = loading; }
         foreach (var agent in Agents) agent.Translate();

@@ -483,6 +483,58 @@
                 </Grid>
               </StackPanel>
             </Border>
+            <Border x:Name="MergesCard" Classes="card">
+              <StackPanel Spacing="12">
+                <StackPanel Spacing="4">
+                  <TextBlock Classes="cardTitle" Text="{l:Tr 'Merge finished tasks'}" />
+                  <TextBlock Classes="caption" TextWrapping="Wrap"
+                             Text="{l:Tr 'Tasks that run beside each other commit on branches of their own. When this is on for a project, Skyreach merges what a new task has finished into the local main branch, after the command below has passed on the result. Nothing is pushed, and no branch is deleted.'}" />
+                </StackPanel>
+                <TextBlock Classes="caption error" TextWrapping="Wrap" IsVisible="{Binding MergesFailed}" Text="{l:Tr 'The saved merge queue cannot be read, so nothing is merged. The commits are still on their branches.'}" />
+                <TextBlock Classes="caption" TextWrapping="Wrap" IsVisible="{Binding !HasMergeProjects}" Text="{l:Tr 'A Git project appears here after its first task.'}" />
+                <ItemsControl x:Name="MergeProjectList" ItemsSource="{Binding MergeProjects}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:MergeProjectItem">
+                      <StackPanel Spacing="8" Margin="0,0,0,12">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                          <StackPanel>
+                            <TextBlock Classes="label" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Classes="caption" Text="{Binding Top}" TextTrimming="CharacterEllipsis" />
+                          </StackPanel>
+                          <ToggleSwitch Grid.Column="1" VerticalAlignment="Center" OnContent="" OffContent="" IsChecked="{Binding Auto}" AutomationProperties.Name="{Binding Name}" />
+                        </Grid>
+                        <StackPanel Spacing="8" IsVisible="{Binding Auto}">
+                          <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'Command that builds and tests this project. It runs on this PC by itself after each task, so only confirm one that you trust.'}" />
+                          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                            <TextBox Text="{Binding Command}" MaxLength="1000" PlaceholderText="dotnet test" AutomationProperties.Name="{l:Tr 'Check command'}" />
+                            <Button Grid.Column="1" Content="{l:Tr 'Confirm'}" IsEnabled="{Binding CanConfirm}" Command="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).ConfirmMergeCommandCommand}" CommandParameter="{Binding}" />
+                          </Grid>
+                          <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding Status}" />
+                        </StackPanel>
+                        <TextBlock Classes="caption error" TextWrapping="Wrap" IsVisible="{Binding !!Error.Length}" Text="{Binding Error}" />
+                        <ItemsControl ItemsSource="{Binding Merges}">
+                          <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:MergeItem">
+                              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" Margin="12,0,0,8">
+                                <StackPanel>
+                                  <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
+                                  <TextBlock Classes="caption" Text="{Binding State}" />
+                                  <SelectableTextBlock FontSize="13" TextWrapping="Wrap" IsVisible="{Binding !!Reason.Length}" Text="{Binding Reason}" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Top">
+                                  <Button Content="{l:Tr 'Merge'}" IsVisible="{Binding CanMerge}" Command="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).ReleaseMergeCommand}" CommandParameter="{Binding}" />
+                                  <Button Content="{l:Tr 'Do not merge yet'}" IsVisible="{Binding CanHold}" Command="{Binding $parent[Window].((vm:SettingsViewModel)DataContext).HoldMergeCommand}" CommandParameter="{Binding}" />
+                                </StackPanel>
+                              </Grid>
+                            </DataTemplate>
+                          </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                      </StackPanel>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
+            </Border>
             <Border x:Name="SchedulesCard" Classes="card">
               <StackPanel Spacing="12">
                 <Grid ColumnDefinitions="*,Auto">
