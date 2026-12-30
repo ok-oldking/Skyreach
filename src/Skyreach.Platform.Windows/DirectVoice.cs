@@ -4,18 +4,17 @@ using static Skyreach.Platform.Windows.LocalAudioDevices;
 
 namespace Skyreach.Platform.Windows;
 
-/// <summary>Missing effects on a physical input. Never run this on a loopback or our own cable.</summary>
+/// <summary>One WebRTC pass per capture. Never run this on a loopback or our own cable.</summary>
 internal sealed class DirectVoice : IDisposable
 {
     private readonly int _rate, _frame;
-    private readonly bool _systemEcho, _systemNoise;
     private readonly WindowsAudioOutput? _playback;
     private readonly Action<float[]> _deliver;
     private readonly Func<SpeakerTimeline, bool>? _testReference;
     private LocalVoiceProcessor? _processor;
     private AudioClient? _loopback;
     private Reader? _reader;
-    private string? _endpoint;
+    private string? _endpoint, _selection;
     private int _speakerRate;
     private long _nextCheck;
     private bool _missing, _reported;
@@ -23,7 +22,7 @@ internal sealed class DirectVoice : IDisposable
     private float[] _pending;
     private int _count;
     private long _time;
-    public bool CancelsEcho => _systemEcho || _aligned;
+    public bool CancelsEcho => _aligned;
     internal bool Processing => _processor != null;
 
     internal DirectVoice(int rate, bool systemEcho, bool systemNoise, Action<float[]> deliver,
@@ -32,8 +31,6 @@ internal sealed class DirectVoice : IDisposable
         _rate = rate;
         _frame = rate / 100;
         _deliver = deliver;
-        _systemEcho = systemEcho;
-        _systemNoise = systemNoise;
         _testReference = testReference;
         _playback = playback;
         _pending = new float[8 * _frame];
@@ -43,15 +40,15 @@ internal sealed class DirectVoice : IDisposable
                 throw new NotSupportedException($"Unsupported 10 ms frame rate {rate}");
             // APM requires integral frames. At e.g. 22050 Hz a 220-sample frame
             // lasts 9.977 ms. Keep its actual QPC duration and every input sample.
-            _processor = new(_frame * 100, !systemEcho, !systemNoise);
-            Log.Info($"Microphone {rate} Hz AEC={(systemEcho ? "system" : "waiting for speaker reference")} NS={(systemNoise ? "system" : "WebRTC high")} HPF=WebRTC");
+            _processor = new(_frame * 100);
+            Log.Info($"Microphone {rate} Hz WebRTC AEC waiting for reference, NS=high HPF=on, reported native AEC={systemEcho} NS={systemNoise}");
         }
         catch (Exception ex) { Failed(ex); }
     }
 
     private void Failed(Exception error)
     {
-        Log.Warning($"Microphone processing failed AEC={_systemEcho} NS={_systemNoise} HPF=False. Continuing capture: {error.Message}");
+        Log.Warning($"WebRTC microphone processing unavailable. Continuing capture: {error.Message}");
         Dispose();
     }
 
@@ -66,14 +63,14 @@ internal sealed class DirectVoice : IDisposable
         if (_pending.Length < samples.Length + _count) Array.Resize(ref _pending, samples.Length + _count);
         samples.CopyTo(_pending, _count);
         _count += samples.Length;
-        var available = !_systemEcho && Reference(end);
+        var available = Reference(end);
         Emit(_count / _frame - (available ? 2 : 0), available);
     }
 
     public void Finish()
     {
         if (_count == 0) return;
-        var available = !_systemEcho && _processor != null && Reference(PhoneMicBuffer.Now);
+        var available = _processor != null && Reference(PhoneMicBuffer.Now);
         Emit((_count + _frame - 1) / _frame, available);
     }
 
@@ -120,14 +117,15 @@ internal sealed class DirectVoice : IDisposable
         try
         {
             if (_testReference != null) return _testReference(_processor!.Speakers);
-            if (now >= _nextCheck)
+            if (now >= _nextCheck || _selection != _playback?.SelectedDevice)
             {
-                _nextCheck = now + TimeSpan.TicksPerSecond;
+                _selection = _playback?.SelectedDevice;
+                _nextCheck = now + TimeSpan.TicksPerSecond / 2;
                 using var devices = new MMDeviceEnumerator();
                 using var device = Speakers(devices, _playback);
                 if (device.ID != _endpoint)
                 {
-                    CloseReference();
+                    if (_endpoint != null) CloseReference();
                     _loopback = Open(device, loopback: true, nativeRate: true);
                     var format = _loopback.MixFormat;
                     _speakerRate = format.SampleRate;
@@ -143,7 +141,7 @@ internal sealed class DirectVoice : IDisposable
         }
         catch (Exception error)
         {
-            CloseReference();
+            if (!_missing || _loopback != null) CloseReference();
             if (!_missing) Log.Warning($"Microphone AEC unavailable, keeping NS and HPF: {error.Message}");
             _missing = true;
             return false;
@@ -161,18 +159,27 @@ internal sealed class DirectVoice : IDisposable
         }
     }
 
-    private void CloseReference()
+    private void CloseReference(bool reset = true)
     {
         _aligned = _reported = false;
         _reader = null;
         _endpoint = null;
         _loopback?.Dispose();
         _loopback = null;
+        // A new endpoint has a different acoustic path. Drop stale reverse audio
+        // and filter history, keeping every pending microphone sample.
+        if (reset && _processor != null)
+        {
+            _processor.Dispose();
+            _processor = null;
+            try { _processor = new(_frame * 100); }
+            catch (Exception ex) { Failed(ex); }
+        }
     }
 
     public void Dispose()
     {
-        CloseReference();
+        CloseReference(reset: false);
         _processor?.Dispose();
         _processor = null;
     }

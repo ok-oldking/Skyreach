@@ -78,7 +78,7 @@ public sealed class LocalVoiceProcessorTests(ITestOutputHelper log)
     }
 
     // Independent, pitch-modulated harmonic signals. No recordings.
-    private static float[] Speech(int frame, int pitch)
+    internal static float[] Speech(int frame, int pitch)
     {
         var samples = new float[Frame];
         for (var i = 0; i < Frame; i++)

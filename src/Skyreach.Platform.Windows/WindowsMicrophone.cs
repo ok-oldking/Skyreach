@@ -13,7 +13,7 @@ namespace Skyreach.Platform.Windows;
 /// <summary>
 /// Records over WASAPI shared mode in the device's own format and converts to 16 kHz mono at
 /// the end. (Virtual cables driven at 48 kHz can deliver silence to a stream opened at 16 kHz.)
-/// Uses the communications mode of Windows, which removes echo from the speakers if the device supports it.
+/// Prefer unprocessed device audio so WebRTC receives the signal before optional system effects.
 /// </summary>
 public sealed class WindowsMicrophone : IMicrophone
 {
@@ -138,7 +138,7 @@ public sealed class WindowsMicrophone : IMicrophone
             if (!speakers && processing != null && (processing.Processes(DeviceId) ||
                 LocalAudioDevices.Matches(device.DeviceFriendlyName, DeviceName, LocalAudioDevices.Cable, "CABLE Output")))
                 _cable = processing;
-            if (!speakers && _cable == null) UseCommunicationsMode(_capture);
+            if (!speakers && _cable == null) PreferRawInput(_capture);
             var format = _capture.WaveFormat;
             _channels = Math.Max(1, format.Channels);
             Rate = format.SampleRate;
@@ -188,13 +188,17 @@ public sealed class WindowsMicrophone : IMicrophone
         }
 
         /// <summary>
-        /// Ask Windows for echo cancellation, noise suppression and automatic gain, as calling apps do. It applies
-        /// to this stream only and must be set before recording starts. The device decides which effects it has.
+        /// Bypass optional APOs for this stream only. Unsupported endpoints keep their default mode.
         /// </summary>
-        private static unsafe void UseCommunicationsMode(WasapiCapture capture)
+        private static unsafe void PreferRawInput(WasapiCapture capture)
         {
             const int setClientProperties = 16; // IUnknown has 3 methods, IAudioClient 12 and IsOffloadCapable comes first.
-            var properties = new AudioClientProperties { cbSize = (uint)sizeof(AudioClientProperties), eCategory = AudioStreamCategory.Communications };
+            var properties = new AudioClientProperties
+            {
+                cbSize = (uint)sizeof(AudioClientProperties),
+                eCategory = AudioStreamCategory.Other,
+                Options = AudioClientStreamOptions.Raw
+            };
             nint client = 0, client2 = 0;
             try
             {
@@ -206,7 +210,7 @@ public sealed class WindowsMicrophone : IMicrophone
             }
             catch (Exception error) when (error is COMException or InvalidCastException or ArgumentException)
             {
-                Log.Warning($"The microphone does not support communications mode: {error.Message}");
+                Log.Info($"Using default microphone mode, raw input unavailable: {error.Message}");
             }
             finally
             {

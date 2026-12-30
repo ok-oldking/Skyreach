@@ -40,17 +40,61 @@ public sealed class DirectVoiceTests(ITestOutputHelper log)
         Assert.Equal(rate / 100 * 10 + 19, count);
     }
 
-    [Fact]
-    public void SystemEffectsDoNotOpenAnotherReferenceAndFailureKeepsSamples()
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public void NativeFlagsNeverReplaceWebRtcOrProveAnAlignedReference(bool echo, bool noise)
     {
         var result = new List<float>();
         bool opened = false;
-        using var system = new DirectVoice(48000, true, true, result.AddRange, _ => opened = true);
-        system.Add(new float[480], 1000000);
-        Assert.True(system.Processing && system.CancelsEcho);
-        Assert.False(opened);
-        Assert.Equal(480, result.Count);
-        result.Clear();
+        using var system = new DirectVoice(48000, echo, noise, result.AddRange, _ => opened = true);
+        var random = new Random(80);
+        var input = Enumerable.Range(0, 96000).Select(_ => (random.NextSingle() - 0.5f) * 0.02f).ToArray();
+        for (int i = 0; i < input.Length; i += 480)
+            system.Add(input[i..(i + 480)], 1000000 + i / 480 * 100000);
+        system.Finish();
+        Assert.True(system.Processing && opened);
+        Assert.False(system.CancelsEcho);
+        Assert.Equal(input.Length, result.Count);
+        Assert.True(result.Skip(48000).Sum(x => x * x) < input.Skip(48000).Sum(x => x * x) * 0.5);
+    }
+
+    [Fact]
+    public void NativeEffectsStillUseTheSelectedSpeakersForRepeatedShortEchoes()
+    {
+        var result = new List<float>();
+        var input = new List<float>();
+        int frame = 0;
+        static float[] Render(int n) => n % 125 is >= 0 and < 85
+            ? LocalVoiceProcessorTests.Speech(n, 197) : new float[480];
+        using var voice = new DirectVoice(48000, true, true, result.AddRange, timeline =>
+        {
+            timeline.Add((frame + 10) * 100000L, Render(frame));
+            return true;
+        });
+        for (; frame < 750; frame++)
+        {
+            var mic = Render(frame - 5).Select(x => x * 0.45f).ToArray();
+            input.AddRange(mic);
+            voice.Add(mic, (frame + 11) * 100000L);
+        }
+        voice.Finish();
+        Assert.Equal(input.Count, result.Count);
+        for (int start = 125 * 480; start < input.Count; start += 125 * 480)
+        {
+            var before = input.GetRange(start, 125 * 480).Sum(x => x * x);
+            var after = result.GetRange(start, 125 * 480).Sum(x => x * x);
+            log.WriteLine($"PC short echo reduction {10 * Math.Log10(before / after):F1} dB");
+            Assert.True(after < before * 0.1);
+        }
+    }
+
+    [Fact]
+    public void FailureKeepsSamples()
+    {
+        var result = new List<float>();
         using var failed = new DirectVoice(4000, false, false, result.AddRange);
         failed.Add([0.25f, -0.5f], 1000000);
         Assert.False(failed.Processing || failed.CancelsEcho);
