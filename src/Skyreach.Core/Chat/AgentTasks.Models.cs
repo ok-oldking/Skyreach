@@ -41,7 +41,7 @@ public sealed partial class AgentTasks
             if (!refresh && list.Models is { } known && DateTime.UtcNow - list.Read < ModelsKeep) return known;
             if (app == Dsh.DshBackend.Id) list.Models = null;
             var models = IsCodex(app) ? await AgentModels.ReadCodexAsync((method, parameters) => QueryAsync(app, method, parameters, token))
-                : await (_others.FirstOrDefault(o => o.App == app) ?? throw new AgentError("Skyreach does not support this app.")).ModelsAsync(token);
+                : await (_others.FirstOrDefault(o => o.App == app) ?? throw new AgentError(IsClaude(app) ? ClaudeAccounts.Missing(app) : "Skyreach does not support this app.")).ModelsAsync(token);
             (list.Models, list.Read) = (models, DateTime.UtcNow);
             Log.Info($"Models of {app}: {models.Models.Count}, tiers: {string.Join(", ", models.Tiers.Select(t => $"{t.Key}={t.Value.Id}"))}");
             ModelsRead?.Invoke(app, models);

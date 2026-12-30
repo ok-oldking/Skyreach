@@ -17,6 +17,8 @@ internal static class TestSetup
             Skyreach.Core.Chat.Antigravity.AntigravityStore.LocalFolder = Path.Combine(AppPaths.ConfigDirectory, "no-antigravity");
             Skyreach.Core.Chat.CodexAccounts.Profile = Path.Combine(AppPaths.ConfigDirectory, "no-codex-accounts");
             Skyreach.Core.Chat.CodexAccounts.Reload();
+            Skyreach.Core.Chat.ClaudeAccounts.Profile = Path.Combine(AppPaths.ConfigDirectory, "no-claude-accounts");
+            Skyreach.Core.Chat.ClaudeAccounts.Reload();
         }
     }
 }

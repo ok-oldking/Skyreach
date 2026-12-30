@@ -491,8 +491,8 @@ The next way is tried only when one is unreachable or does not answer. A refusal
 This is on by default. To turn it off, say so in the chat. If it is off, also from an earlier version, it stays off until you choose **Settings → Other chats → Turn on** or ask for it.
 Ask in your own words, by
 text or voice: “In the website project, fix the login page”, “Ask the bot project which tests fail” or “Create a project
-for a recipe app and set it up”. You do not need the exact name. Say “Claude”, “Codex” or “Antigravity” to choose the app. Otherwise the
-chat that fits decides, and a new chat uses the app that the project used last.
+for a recipe app and set it up”. You do not need the exact name. Say “Claude”, “Codex” or “Antigravity” (or a named account such as `claude@work` or `codex@work`) to choose the app. Otherwise the
+chat that fits decides, and a new chat uses automatic quota selection or the app that the project used last (additional `claude@<name>` accounts are manual-only and are never selected automatically).
 
 1. **Find.** Codex compares your words with your projects, chat titles and recent activity. If that is not enough, it reads
    the project's README and saves a short summary with the project's main language, which it uses from then on until the
@@ -800,6 +800,7 @@ and work in your other chats. A message sent by voice joins a running reply, and
   another local voice. Your choice for Codex comes back with Codex, unless you pick another voice.
 - **Model.** The button in the overlay and **Settings → Chat** change the same choice, which also counts for tasks in Claude Code and is apart from the one for Codex. With
   **Default**, Claude Code's own settings decide.
+- **Multiple accounts.** Each folder `%USERPROFILE%\.claude-<name>` (for example `.claude-work`) appears automatically as **Claude Code (`<name>`)** (`claude@<name>`) alongside your default **Claude Code** (`claude`). Sign in once for that folder in a terminal—for example `$env:CLAUDE_CONFIG_DIR="$HOME\.claude-work"; claude auth login` in PowerShell—so its sign-in, chats, model choice and usage limits stay completely separate from your default `.claude` folder. Skyreach starts each account's processes using only that account's configuration folder, without passing ambient Claude or Anthropic credentials across accounts. You can choose an account explicitly for the main chat, for a project task or for a scheduled task, and Skyreach keeps that account across follow-ups, usage-limit resumes and restarts. Additional Claude Code accounts are manual-only: Skyreach never selects them automatically or switches to them when another account reaches its quota, and shows an error without falling back if the folder is missing or not signed in.
 - **Chats that are open elsewhere.** If a chat is also open in a terminal, Skyreach continues in a copy with the same history. If it is
   still replying there, wait for it to finish.
 - **Each message starts Claude Code anew**, which takes a second or two. Skyreach sets no time limit for a reply. A new message interrupts it.

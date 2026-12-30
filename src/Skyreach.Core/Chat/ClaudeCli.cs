@@ -48,34 +48,57 @@ internal static class ClaudeCli
     /// <summary>
     /// Ask Claude Code which models this account can use and which levels each one has. It answers this without asking a model.
     /// </summary>
-    internal static async Task<AgentModels> ModelsAsync(string exe, CancellationToken token)
+    internal static Task<AgentModels> ModelsAsync(string exe, CancellationToken token) => ModelsAsync(exe, token, null);
+
+    internal static async Task<AgentModels> ModelsAsync(string exe, CancellationToken token, ClaudeAccount? account)
     {
-        var models = AgentModels.Claude((await AskAsync(exe, "initialize", NoModels, token)).Items("models"));
+        var response = await AskAsync(exe, ["initialize"], NoModels, token, account);
+        if (response[0].Prop("account").Str("tokenSource") == "none") throw new ClaudeError(ClaudeAccounts.SignedOut(account));
+        var models = AgentModels.Claude(response[0].Items("models"));
         return models.Models.Count > 0 ? models : throw new ClaudeError(NoModels);
     }
 
     /// <summary>How much of the subscription is used, as /usage shows it. Claude Code asks its service with its own sign-in, and no model.</summary>
-    internal static Task<JsonElement> UsageAsync(string exe, CancellationToken token) => AskAsync(exe, "get_usage", UsageLimits.Failed, token);
+    internal static Task<JsonElement> UsageAsync(string exe, CancellationToken token) => UsageAsync(exe, token, null);
+
+    internal static async Task<JsonElement> UsageAsync(string exe, CancellationToken token, ClaudeAccount? account)
+    {
+        var responses = await AskAsync(exe, ["get_usage", "initialize"], UsageLimits.Failed, token, account);
+        if (responses[0].Prop("rate_limits").ValueKind != JsonValueKind.Object && responses[1].Prop("account").Str("tokenSource") == "none")
+            throw new ClaudeError(ClaudeAccounts.SignedOut(account));
+        return responses[0];
+    }
 
     /// <summary>Ask Claude Code itself something, in a process that gets no message.</summary>
-    private static async Task<JsonElement> AskAsync(string exe, string question, string failure, CancellationToken token)
+    private static async Task<JsonElement[]> AskAsync(string exe, string[] questions, string failure, CancellationToken token, ClaudeAccount? account)
     {
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
         limit.CancelAfter(TimeSpan.FromSeconds(25));
-        using var process = Start(ModelsCommand(exe));
+        using var process = Start(ModelsCommand(exe, account));
         try
         {
             _ = process.StandardError.BaseStream.CopyToAsync(Stream.Null, limit.Token);
-            await process.StandardInput.WriteLineAsync(JsonSerializer.Serialize(new { type = "control_request", request_id = question, request = new { subtype = question } }).AsMemory(), limit.Token);
-            await process.StandardInput.FlushAsync(limit.Token);
-            while (await process.StandardOutput.ReadLineAsync(limit.Token) is { } line)
+            var answers = new JsonElement[questions.Length];
+            for (var i = 0; i < questions.Length; i++)
             {
-                JsonElement row;
-                try { row = JsonSerializer.Deserialize<JsonElement>(line); }
-                catch (JsonException) { continue; }
-                if (row.Str("type") == "control_response" && row.Prop("response").Str("request_id") == question) return row.Prop("response").Prop("response");
+                var question = questions[i];
+                if (i == 1 && answers[0].Prop("rate_limits").ValueKind == JsonValueKind.Object) break;
+                await process.StandardInput.WriteLineAsync(JsonSerializer.Serialize(new { type = "control_request", request_id = question, request = new { subtype = question } }).AsMemory(), limit.Token);
+                await process.StandardInput.FlushAsync(limit.Token);
+                var answered = false;
+                while (await process.StandardOutput.ReadLineAsync(limit.Token) is { } line)
+                {
+                    JsonElement row;
+                    try { row = JsonSerializer.Deserialize<JsonElement>(line); }
+                    catch (JsonException) { continue; }
+                    if (row.Str("type") != "control_response" || row.Prop("response").Str("request_id") != question) continue;
+                    answers[i] = row.Prop("response").Prop("response");
+                    answered = true;
+                    break;
+                }
+                if (!answered) throw new ClaudeError(failure);
             }
-            throw new ClaudeError(failure);
+            return answers;
         }
         catch (Exception error) when (error is IOException || error is OperationCanceledException && !token.IsCancellationRequested) { throw new ClaudeError(failure); }
         finally
@@ -86,9 +109,9 @@ internal static class ClaudeCli
 
     internal const string NoModels = "Claude Code did not tell which models it offers. Update it or sign in again.";
 
-    internal static ProcessStartInfo ModelsCommand(string exe)
+    internal static ProcessStartInfo ModelsCommand(string exe, ClaudeAccount? account = null)
     {
-        var info = Hidden(exe, Path.GetTempPath());
+        var info = Hidden(exe, Path.GetTempPath(), account);
         foreach (var argument in (string[])["-p", "--no-session-persistence", "--no-chrome", "--strict-mcp-config", "--settings", """{"disableAllHooks":true}""",
             "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"])
             info.ArgumentList.Add(argument);
@@ -109,9 +132,9 @@ internal static class ClaudeCli
     /// <param name="instructions">A file, because a command line is visible to other programs.</param>
     /// <param name="compactAt">The size in tokens at which Claude Code shortens the chat by itself, or 0 for its own limit.</param>
     internal static ProcessStartInfo ChatCommand(string exe, string folder, string id, string? newTitle, string? copyTo, ModelRun? run, string mcp,
-        string instructions, IReadOnlyCollection<string> withoutTools, int compactAt = 0)
+        string instructions, IReadOnlyCollection<string> withoutTools, int compactAt = 0, ClaudeAccount? account = null)
     {
-        var info = WorkCommand(exe, folder, id, newTitle, run);
+        var info = WorkCommand(exe, folder, id, newTitle, run, account);
         // The main chat remembers in the user's AGENTS.md, which other agents share.
         info.Environment["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1";
         // Otherwise a continued chat keeps the instructions that it started with.
@@ -139,9 +162,9 @@ internal static class ClaudeCli
     /// Do a task with the chat's own tools and settings, without asking for approval. Rules that refuse something still apply, and
     /// what they leave to the user is refused too. Only this process works that way.
     /// </summary>
-    internal static ProcessStartInfo WorkCommand(string exe, string folder, string id, string? newTitle, ModelRun? run = null)
+    internal static ProcessStartInfo WorkCommand(string exe, string folder, string id, string? newTitle, ModelRun? run = null, ClaudeAccount? account = null)
     {
-        var info = Hidden(exe, folder);
+        var info = Hidden(exe, folder, account);
         foreach (var argument in (string[])["-p", "--no-chrome", "--input-format", "stream-json", "--output-format", "stream-json",
             "--verbose", "--replay-user-messages", "--permission-mode", FullAccess, "--permission-prompts", "none", newTitle == null ? "--resume" : "--session-id", id])
             info.ArgumentList.Add(argument);
@@ -175,7 +198,7 @@ internal static class ClaudeCli
         throw new ClaudeError(NoFullAccess);
     }
 
-    internal static ProcessStartInfo Hidden(string exe, string folder)
+    internal static ProcessStartInfo Hidden(string exe, string folder, ClaudeAccount? account = null)
     {
         var info = CliProcess.Command(exe, folder);
         // Started by Claude Code, Skyreach would pass on that session's identity and sign-in.
@@ -183,6 +206,7 @@ internal static class ClaudeCli
             foreach (var name in info.Environment.Keys.Where(k => k != "CLAUDE_CONFIG_DIR" &&
                 (k.StartsWith("CLAUDE", StringComparison.OrdinalIgnoreCase) || k.StartsWith("ANTHROPIC", StringComparison.OrdinalIgnoreCase))).ToList())
                 info.Environment.Remove(name);
+        ClaudeAccounts.Configure(info, account);
         info.Environment["DISABLE_AUTOUPDATER"] = "1";
         return info;
     }
@@ -191,13 +215,16 @@ internal static class ClaudeCli
     /// Only a Claude session can message another one. A small one makes the call, and Skyreach fills in the address and the
     /// text when Claude Code asks for permission, so no model copies them.
     /// </summary>
-    internal static async Task<string?> DeliverAsync(string exe, string pipe, string message, Func<bool> arrived, CancellationToken token)
+    internal static Task<string?> DeliverAsync(string exe, string pipe, string message, Func<bool> arrived, CancellationToken token) =>
+        DeliverAsync(exe, pipe, message, arrived, token, null);
+
+    internal static async Task<string?> DeliverAsync(string exe, string pipe, string message, Func<bool> arrived, CancellationToken token, ClaudeAccount? account)
     {
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
         limit.CancelAfter(TimeSpan.FromSeconds(60));
-        return await DeliverAsync(async () =>
+        var problem = await DeliverAsync(async () =>
         {
-            using var process = Start(DeliverCommand(exe));
+            using var process = Start(DeliverCommand(exe, account));
             try
             {
                 _ = process.StandardError.BaseStream.CopyToAsync(Stream.Null, limit.Token);
@@ -208,6 +235,7 @@ internal static class ClaudeCli
                 process.Kill();
             }
         });
+        return problem == SignedOut ? ClaudeAccounts.SignedOut(account) : problem;
     }
 
     /// <summary>Whether the message was submitted, and what went wrong. Again: nothing was submitted, and another try may work.</summary>
@@ -227,9 +255,9 @@ internal static class ClaudeCli
         }
     }
 
-    internal static ProcessStartInfo DeliverCommand(string exe)
+    internal static ProcessStartInfo DeliverCommand(string exe, ClaudeAccount? account = null)
     {
-        var info = Hidden(exe, Path.GetTempPath());
+        var info = Hidden(exe, Path.GetTempPath(), account);
         foreach (var argument in (string[])["-p", "--model", "haiku", "--no-session-persistence", "--no-chrome", "--strict-mcp-config",
             "--disable-slash-commands", "--setting-sources", "", "--tools", "SendMessage", "--permission-mode", "manual",
             "--permission-prompt-tool", "stdio", "--settings", """{"permissions":{"ask":["SendMessage"]}}""",

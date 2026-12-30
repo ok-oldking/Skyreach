@@ -57,7 +57,7 @@ public static class AgentTools
         "If something outside this chat takes more than a few minutes, such as a build server, a download or another person, stop and report what is done, what you wait for and how to check it.";
 
     private const string Folder = "A project's folder, exactly as find_chats returned it.";
-    private const string App = "codex, codex@<account> from find_chats, claude (Claude Code), antigravity or dsh (DeepSeek Harness).";
+    private const string App = "codex, codex@<account>, claude (Claude Code), claude@<account> from find_chats, antigravity or dsh (DeepSeek Harness).";
     private const string Chat = "A chat's id from find_chats.";
     private const string TaskSummary = "What the user asked for with this message, in a few words of the language the user speaks with you, such as \"修复登录页报错\". " +
         "The user sees it in the task list and above the result. Name the request, not the chat or project.";

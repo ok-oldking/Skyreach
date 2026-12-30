@@ -100,8 +100,11 @@ public sealed class AppSettings
     public string CodexAccount { get; set; } = "";
     public Dictionary<string, string> CodexAccountChats { get; set; } = new();
     public Dictionary<string, Chat.ModelChoice> CodexAccountModels { get; set; } = new();
-    /// <summary>The same for Claude Code (session ID).</summary>
+    /// <summary>The same for Claude Code (session ID) and additional <see cref="Chat.ClaudeAccounts"/>.</summary>
     public string ClaudeChat { get; set; } = "";
+    public string ClaudeAccount { get; set; } = "";
+    public Dictionary<string, string> ClaudeAccountChats { get; set; } = new();
+    public Dictionary<string, Chat.ModelChoice> ClaudeAccountModels { get; set; } = new();
     /// <summary>The same for Antigravity (conversation ID).</summary>
     public string AntigravityChat { get; set; } = "";
     public string DshChat { get; set; } = "";
@@ -306,6 +309,9 @@ public sealed class AppSettings
         CodexAccountModels ??= new();
         CompactChatAt = Chat.ChatLength.Fit(CompactChatAt);
         ClaudeChat ??= "";
+        ClaudeAccount = (ClaudeAccount ?? "").Trim().ToLowerInvariant();
+        ClaudeAccountChats ??= new();
+        ClaudeAccountModels ??= new();
         AntigravityChat ??= "";
         DshChat ??= "";
         (DshModel, DshEffort) = AgentModelOf("dsh", DshModel, DshEffort);

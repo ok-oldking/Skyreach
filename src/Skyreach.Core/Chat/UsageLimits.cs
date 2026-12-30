@@ -70,9 +70,17 @@ public sealed class UsageLimits : IAsyncDisposable
     {
         var readers = new Dictionary<string, Func<CancellationToken, Task<IReadOnlyList<UsageLimit>>>>
         {
-            ["claude"] = async token => OfClaude(await ClaudeCli.UsageAsync(ClaudeCli.Find() ?? throw new AgentError(NotInstalled), token)),
             [AntigravityStore.App] = async token => OfAntigravity(await AntigravityCli.UsageAsync(token))
         };
+        foreach (var account in ClaudeAccounts.All)
+        {
+            var current = account;
+            readers[current.App] = async token =>
+            {
+                if (!ClaudeAccounts.Exists(current)) throw new AgentError(ClaudeAccounts.Missing(current.App));
+                return OfClaude(await ClaudeCli.UsageAsync(ClaudeCli.Find() ?? throw new AgentError(NotInstalled), token, current));
+            };
+        }
         foreach (var account in CodexAccounts.All)
         {
             var current = account;
@@ -155,7 +163,8 @@ public sealed class UsageLimits : IAsyncDisposable
         try
         {
             if (app == Dsh.DshBackend.Id) return _known[app] = new(app, [], Now(), "Quota unknown");
-            if (!_readers.TryGetValue(app, out var reader)) return _known[app] = new(app, [], Now(), NoLimits);
+            if (!_readers.TryGetValue(app, out var reader))
+                return _known[app] = new(app, [], Now(), ClaudeAccounts.IsSecondary(app) ? ClaudeAccounts.Missing(app) : NoLimits);
             using var limit = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
             limit.CancelAfter(TimeSpan.FromSeconds(40));
             limit.Token.ThrowIfCancellationRequested();
@@ -178,6 +187,8 @@ public sealed class UsageLimits : IAsyncDisposable
             problem = error switch
             {
                 AgentError { Message: NotInstalled or SignedOut or NoLimits } => error.Message,
+                AgentError or ClaudeError when ClaudeAccounts.IsSignedOutError(error.Message) => SignedOut,
+                AgentError or ClaudeError when ClaudeAccounts.IsMissingError(error.Message) => error.Message,
                 AgentError or ClaudeError when error.Message is AntigravityCli.Missing or ClaudeCli.Missing => NotInstalled,
                 CodexAppServerException { Refused: true } when error.Message.Contains("authentication required", StringComparison.OrdinalIgnoreCase) => NoLimits,
                 _ => Failed

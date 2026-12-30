@@ -16,7 +16,7 @@ namespace Skyreach.App.Services;
 public sealed class AppHost : IAsyncDisposable
 {
     public AppHost(PlatformServices platform, SettingsStore store)
-        : this(platform, store, ChatProviders.Find(store.Settings.DefaultProvider, store.Settings.CodexAccount) ?? ChatProviders.Default) { }
+        : this(platform, store, ChatProviders.Find(store.Settings.DefaultProvider, store.Settings.CodexAccount, store.Settings.ClaudeAccount) ?? ChatProviders.Default) { }
 
     internal AppHost(PlatformServices platform, SettingsStore store, ChatProvider provider)
     {
@@ -242,6 +242,7 @@ public sealed class AppHost : IAsyncDisposable
         {
             s.DefaultProvider = provider.StorageId;
             if (provider.StorageId == CodexAppServerBackend.Id) s.CodexAccount = provider.AccountId;
+            if (provider.StorageId == ClaudeCodeBackend.Id) s.ClaudeAccount = provider.AccountId;
         });
         if (ChatToOpen?.Invoke(provider) is { } open) Store.Update(s => provider.SaveChat(s, open));
         Workspace = provider.CreateWorkspace(Store);

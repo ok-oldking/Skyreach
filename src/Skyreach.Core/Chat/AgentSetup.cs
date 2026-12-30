@@ -34,8 +34,19 @@ public sealed record AgentSetup(string Program, string SignIn, string Guide, Fun
         return ByExitCode(await Ask(exe, token, "login", "status"));
     }, token));
 
-    public static AgentSetup ClaudeCode { get; } = new("Claude Code CLI", "claude auth login", "https://code.claude.com/docs/en/setup", token => Try(async () =>
-        ClaudeCli.Find() is { } exe ? ByLoggedIn(await Ask(exe, token, "auth", "status", "--json")) : AgentReadiness.Missing, token));
+    public static AgentSetup ClaudeCode { get; } = ClaudeOf(null);
+
+    public static AgentSetup ClaudeOf(ClaudeAccount? account) => account is null or { IsDefault: true }
+        ? new("Claude Code CLI", "claude auth login", "https://code.claude.com/docs/en/setup", token => Try(async () =>
+            ClaudeCli.Find() is { } exe ? ByLoggedIn(await Ask(exe, token, "auth", "status", "--json")) : AgentReadiness.Missing, token))
+        : new("Claude Code CLI", account.SignInCommand, "https://code.claude.com/docs/en/setup", token => Try(async () =>
+        {
+            if (ClaudeCli.Find() is not { } exe) return AgentReadiness.Missing;
+            if (!ClaudeAccounts.Exists(account)) return AgentReadiness.SignedOut;
+            var command = ClaudeCli.Hidden(exe, Path.GetTempPath(), account);
+            foreach (var argument in (string[])["auth", "status", "--json"]) command.ArgumentList.Add(argument);
+            return ByLoggedIn(await CliProcess.RunAsync(command, Limit, token));
+        }, token));
 
     public static AgentSetup Antigravity { get; } = new("Antigravity CLI (agy)", "agy login", "https://antigravity.google/docs/getting-started", token => Try(async () =>
         AntigravityCli.Find() is { } exe ? ByExitCode(await Ask(exe, token, "login", "--status")) : AgentReadiness.Missing, token));

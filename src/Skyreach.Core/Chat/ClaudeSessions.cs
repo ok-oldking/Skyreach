@@ -17,13 +17,17 @@ internal sealed record ClaudeLive(string Status, string Pipe, bool Rereads = fal
 }
 
 /// <summary>Read-only view of local Claude Code transcripts.</summary>
-internal sealed class ClaudeSessions(string config, PromptHistory? prompts = null)
+internal sealed class ClaudeSessions(string config, PromptHistory? prompts = null, string agentName = ClaudeCodeBackend.Name)
 {
+    public string ConfigDirectory => config;
     public PromptHistory? Prompts => prompts;
 
-    public static ClaudeSessions Local()
+    public static ClaudeSessions Local(ClaudeAccount? account = null)
     {
-        var config = Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR");
+        if (account is { IsDefault: false })
+            return new ClaudeSessions(account.Home, new PromptHistory(Path.Combine(AppPaths.ConfigDirectory, $"claude-prompts-{account.Id}.json")), account.Name);
+        var config = account?.Home;
+        if (string.IsNullOrWhiteSpace(config)) config = Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR");
         if (string.IsNullOrWhiteSpace(config))
             config = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude");
         return new ClaudeSessions(config, new PromptHistory(Path.Combine(AppPaths.ConfigDirectory, "claude-prompts.json")));
@@ -192,7 +196,7 @@ internal sealed class ClaudeSessions(string config, PromptHistory? prompts = nul
                 if (string.IsNullOrWhiteSpace(cwd) || !Path.IsPathFullyQualified(cwd)) continue;
                 cwd = Path.TrimEndingDirectorySeparator(cwd);
                 var name = Path.GetFileName(cwd);
-                var project = new ChatProject(cwd, name.Length == 0 ? cwd : name, "Claude Code");
+                var project = new ChatProject(cwd, name.Length == 0 ? cwd : name, agentName);
                 sessions.Add(new ClaudeSession(id, string.IsNullOrWhiteSpace(title) ? id : title,
                     project, file, File.GetLastWriteTimeUtc(file)) { Scripted = scripted });
             }

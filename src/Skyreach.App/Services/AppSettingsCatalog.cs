@@ -101,6 +101,8 @@ internal sealed class AppSettingsCatalog
         [nameof(AppSettings.SideChatModels)] = "Exposed per agent and account as <app>_side_chat_model and <app>_side_chat_effort.",
         [nameof(AppSettings.CodexAccountModels)] = "Exposed per Codex account as codex@<id>_model and codex@<id>_effort.",
         [nameof(AppSettings.ClaudeChat)] = "Internal. open_chat opens a chat.",
+        [nameof(AppSettings.ClaudeAccountChats)] = "Internal. open_chat opens a chat.",
+        [nameof(AppSettings.ClaudeAccountModels)] = "Exposed per Claude Code account as claude@<id>_model and claude@<id>_effort.",
         [nameof(AppSettings.DshChat)] = "Internal. open_chat opens a chat.",
         [nameof(AppSettings.AntigravityChat)] = "Internal. open_chat opens a chat.",
         [nameof(AppSettings.MirrorCdk)] = "A secret. Only whether it is set is told.",
@@ -153,15 +155,16 @@ internal sealed class AppSettingsCatalog
             // Chat
             new(ChatAgent, AppTools.ChatGroup, "The agent that runs Skyreach's main chat. Each one keeps its own model. After a change, another agent answers the user, not you. It gets the latest part of this conversation.")
             {
-                Properties = [nameof(AppSettings.DefaultProvider), nameof(AppSettings.CodexAccount)], Choices = () => ChatProviders.All.Select(p => new SettingChoice(p.Id, p.Name)),
-                Read = d => ChatProviders.Find(d.Values.DefaultProvider, d.Values.CodexAccount)?.Id ?? d.Values.DefaultProvider,
+                Properties = [nameof(AppSettings.DefaultProvider), nameof(AppSettings.CodexAccount), nameof(AppSettings.ClaudeAccount)], Choices = () => ChatProviders.All.Select(p => new SettingChoice(p.Id, p.Name)),
+                Read = d => ChatProviders.Find(d.Values.DefaultProvider, d.Values.CodexAccount, d.Values.ClaudeAccount)?.Id ?? d.Values.DefaultProvider,
                 Write = (d, v) => Choose(v, ChatProviders.All.Select(p => new SettingChoice(p.Id, p.Name)), id =>
                 {
                     var picked = ChatProviders.Find(id)!;
                     d.Values.DefaultProvider = picked.StorageId;
                     if (picked.StorageId == CodexAppServerBackend.Id) d.Values.CodexAccount = picked.AccountId;
+                    if (picked.StorageId == ClaudeCodeBackend.Id) d.Values.ClaudeAccount = picked.AccountId;
                 }),
-                Timing = Timing.AfterReply, Commit = d => host.SwitchProvider(ChatProviders.Find(d.Values.DefaultProvider, d.Values.CodexAccount)!)
+                Timing = Timing.AfterReply, Commit = d => host.SwitchProvider(ChatProviders.Find(d.Values.DefaultProvider, d.Values.CodexAccount, d.Values.ClaudeAccount)!)
             },
             .. ChatProviders.All.SelectMany(p => AgentModel(p, host.ApplyModels)),
             Number("compact_chat_at", AppTools.ChatGroup, "The size in tokens from which Skyreach shortens this chat in a pause after a reply, with every agent. The chat keeps a summary, and the user still sees every message. The default is the lowest. Higher keeps more detail and uses more of the plan.",
@@ -350,7 +353,7 @@ internal sealed class AppSettingsCatalog
         var s = draft.Values;
         if ((changed.Contains(HotkeyTalk) || changed.Contains(HotkeyFreeMic)) && _host.Platform.Hotkeys.Conflict(s.HotkeyTalk, s.HotkeyFreeMic))
             return $"{HotkeyTalk} \"{s.HotkeyTalk}\" and {HotkeyFreeMic} \"{s.HotkeyFreeMic}\" use the same key. One key cannot do both.";
-        var sameAgent = (ChatProviders.Find(s.DefaultProvider, s.CodexAccount)?.Id ?? s.DefaultProvider) == _host.Provider.Id;
+        var sameAgent = (ChatProviders.Find(s.DefaultProvider, s.CodexAccount, s.ClaudeAccount)?.Id ?? s.DefaultProvider) == _host.Provider.Id;
         if (changed.Contains(SttBackend) && s.SttBackend == "codex" && sameAgent && _host.Chat is not IAudioChat)
             return $"{_host.ChatName} cannot hear recordings, so stt_backend has to stay sherpa.";
         var transcribes = s.SttBackend == "sherpa" || sameAgent && _host.Chat is not IAudioChat;
@@ -440,23 +443,29 @@ internal sealed class AppSettingsCatalog
     /// <summary>The one model and level of an agent.</summary>
     private static IEnumerable<AppSetting> AgentModel(ChatProvider provider, Action apply)
     {
-        ModelChoice Saved(SettingsDraft d) => provider.SavedModel!(d.Values) ?? new();
+        ModelChoice SavedOf(AppSettings s) => provider.SavedModel!(s) ?? new();
+        ModelChoice Saved(SettingsDraft d) => SavedOf(d.Values);
         string[] names = provider.App switch
         {
             "codex" => [nameof(AppSettings.CodexModel), nameof(AppSettings.CodexEffort)],
             "claude" => [nameof(AppSettings.ClaudeModel), nameof(AppSettings.ClaudeEffort)],
             "dsh" => [nameof(AppSettings.DshModel), nameof(AppSettings.DshEffort)],
-            _ => [nameof(AppSettings.AntigravityModel), nameof(AppSettings.AntigravityEffort)]
+            "antigravity" => [nameof(AppSettings.AntigravityModel), nameof(AppSettings.AntigravityEffort)],
+            _ => []
         };
         const string both = "It counts for the main chat when this agent runs it, and for the tasks given to it.";
         const string from = "\"\" leaves it to the agent. Applies to the next message and the next task.";
         yield return new(ModelKey(provider), AppTools.ChatGroup, $"The model of {provider.Name}. {both} {from} A tier follows new versions.")
         {
-            Properties = [names[0]], Read = d => Saved(d).Model, Write = (d, v) => { provider.SaveModel!(d.Values, Saved(d) with { Model = v.Trim() }); return null; }, Apply = apply
+            Properties = names.Length > 0 ? [names[0]] : [],
+            CopyEntry = names.Length > 0 ? null : (src, dst) => provider.SaveModel!(dst, SavedOf(dst) with { Model = SavedOf(src).Model }),
+            Read = d => Saved(d).Model, Write = (d, v) => { provider.SaveModel!(d.Values, Saved(d) with { Model = v.Trim() }); return null; }, Apply = apply
         };
         yield return new(EffortKey(provider), AppTools.ChatGroup, $"The thinking level of {provider.Name}. {both} {from}")
         {
-            Properties = [names[1]], Read = d => Saved(d).Effort, Write = (d, v) => { provider.SaveModel!(d.Values, Saved(d) with { Effort = v.Trim() }); return null; }, Apply = apply
+            Properties = names.Length > 0 ? [names[1]] : [],
+            CopyEntry = names.Length > 0 ? null : (src, dst) => provider.SaveModel!(dst, SavedOf(dst) with { Effort = SavedOf(src).Effort }),
+            Read = d => Saved(d).Effort, Write = (d, v) => { provider.SaveModel!(d.Values, Saved(d) with { Effort = v.Trim() }); return null; }, Apply = apply
         };
     }
 

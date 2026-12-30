@@ -65,6 +65,8 @@ public static partial class UserErrors
         var translated = Localizer.T(message);
         // What is in the catalog is a text of Skyreach, in every language.
         if (translated != message || HasChinese(message) || ChineseCatalog.Strings.ContainsKey(message)) return translated;
+        if (Chat.ClaudeAccounts.IsMissingError(message) || Chat.ClaudeAccounts.IsSignedOutError(message)
+            || message.StartsWith("The Codex account ", StringComparison.Ordinal)) return message;
         if (message.IndexOf(RemoteVoice, StringComparison.Ordinal) is >= 0 and var at)
             return message.Contains("the key was refused", StringComparison.Ordinal) ? Localizer.T("The voice server refused the API key. Check it in Settings → Reading aloud.")
                 : Localizer.T("The voice server could not read this. Check it in Settings → Reading aloud. It said: {0}", message[(at + RemoteVoice.Length)..]);

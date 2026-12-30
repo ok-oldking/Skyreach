@@ -33,6 +33,7 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IVoiceCorrections, IM
     private readonly CancellationTokenSource _shutdown = new();
     private readonly Lock _gate = new();
     private readonly ClaudeSessions _sessions;
+    private readonly ClaudeAccount? _account;
     private readonly Func<string?> _find;
     private readonly RunTurn _run;
     private readonly string _folder;
@@ -43,12 +44,17 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IVoiceCorrections, IM
     private string _title = "";
 
     public ClaudeCodeBackend() : this(ClaudeSessions.Local(), ClaudeCli.Find) { }
-    internal ClaudeCodeBackend(ClaudeSessions sessions, Func<string?> find, RunTurn? run = null, string? folder = null) =>
-        (_sessions, _find, _run, _folder, _compaction) = (sessions, find, run ?? ClaudeCli.FollowAsync, folder ?? LocalProjects.DefaultFolder, new(_gate, () => _turn != null, _shutdown.Token));
+    public ClaudeCodeBackend(ClaudeAccount account) : this(ClaudeSessions.Local(account), ClaudeCli.Find, account: account) { }
+    internal ClaudeCodeBackend(ClaudeSessions sessions, Func<string?> find, RunTurn? run = null, string? folder = null, ClaudeAccount? account = null)
+    {
+        (_sessions, _account, _find, _run, _folder, _compaction) = (sessions, account, find, run ?? ClaudeCli.FollowAsync, folder ?? LocalProjects.DefaultFolder, new(_gate, () => _turn != null, _shutdown.Token));
+        ReadModels = (exe, token) => ClaudeCli.ModelsAsync(exe, token, _account);
+    }
 
+    private string AccountName => _account?.Name ?? Name;
     public string ProviderId => Id;
-    public string DisplayName(string providerId) => Name;
-    public ChatProject SkyreachProject() => new(_folder, ChatProject.ManagedName, Name);
+    public string DisplayName(string providerId) => AccountName;
+    public ChatProject SkyreachProject() => new(_folder, ChatProject.ManagedName, AccountName);
     public bool IsConnecting { get; private set; } = true;
     /// <summary>A reply runs in a child process, so it never outlives Skyreach.</summary>
     public bool OwnsRunningTask { get { lock (_gate) return _turn is { Follows: false } || _live is { Works: true }; } }
@@ -92,10 +98,10 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IVoiceCorrections, IM
         catch (OperationCanceledException) when (_shutdown.IsCancellationRequested) { }
     }
 
-    private static string ErrorText(Exception error)
+    private string ErrorText(Exception error)
     {
-        if (error is ClaudeError) return error.Message;
-        Log.Warning($"Claude Code request failed ({error.GetType().Name}).");
+        if (error is ClaudeError) return error.Message == ClaudeCli.SignedOut ? ClaudeAccounts.SignedOut(_account) : error.Message;
+        Log.Warning($"{AccountName} request failed ({error.GetType().Name}).");
         return ClaudeCli.Failed;
     }
 
@@ -115,8 +121,9 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IVoiceCorrections, IM
         var first = _sessionId == null;
         ClearSession();
         ConnectionChanged?.Invoke(false);
-        StatusChanged?.Invoke("Connecting to Claude Code…");
+        StatusChanged?.Invoke($"Connecting to {AccountName}…");
         if (_find() == null) throw new ClaudeError(ClaudeCli.Missing);
+        if (_account != null && !ClaudeAccounts.Exists(_account)) throw new ClaudeError(ClaudeAccounts.Missing(_account.App));
         if (first && !_readOpen && RecoveryFile != null)
             _open = SavedFile.Read<OpenReply>(RecoveryFile) is { Thread.Length: > 0, ClientId.Length: > 0 } saved ? saved : null;
         _readOpen = true;
@@ -148,7 +155,7 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IVoiceCorrections, IM
         (_context, LastUsed, CacheLasts) = (context, chat?.Modified.ToUniversalTime(), lasts);
         var session = _sessionId = Guid.NewGuid().ToString("N");
         var project = SkyreachProject();
-        var label = $"{Name} · {project.Name}";
+        var label = $"{AccountName} · {project.Name}";
         ConnectionChanged?.Invoke(true);
         StatusChanged?.Invoke(label);
         SessionChanged?.Invoke(new ChatSession(session, Id, history, label, chat?.Title, project));
@@ -261,11 +268,12 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IVoiceCorrections, IM
         catch (ClaudeError error)
         {
             Log.Warning($"Could not check the model chosen for Skyreach's chat: {error.Message}");
-            throw new ClaudeError(error.Message == ClaudeCli.Missing ? error.Message : ModelsUnread);
+            throw new ClaudeError(error.Message == ClaudeCli.Missing || ClaudeAccounts.IsMissingError(error.Message) || ClaudeAccounts.IsSignedOutError(error.Message)
+                ? (error.Message == ClaudeCli.SignedOut ? ClaudeAccounts.SignedOut(_account) : error.Message) : ModelsUnread);
         }
         if (choice.Model.Length > 0 && models.Find(choice.Model) == null) throw new ClaudeError(ModelGone);
         if (choice.Effort.Length > 0 && models.Efforts(choice.Model)?.Contains(choice.Effort) != true) throw new ClaudeError(CodexAppServerBackend.LevelUnfit);
-        return models.Resolve(choice, Name);
+        return models.Resolve(choice, AccountName);
     }
 
     // Tools
@@ -302,8 +310,8 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IVoiceCorrections, IM
     public Func<string>? ProactiveState { get; set; }
     public Func<string, string?>? WatchProblem { get; set; }
     public event Action<string, string>? ProactiveRequested;
-    public IWindowObserver CreateObserver(string folder) => new ClaudeObserver();
-    public IPrivateModel CreatePrivateModel(string folder) => new ClaudeObserver();
+    public IWindowObserver CreateObserver(string folder) => new ClaudeObserver { Account = _account };
+    public IPrivateModel CreatePrivateModel(string folder) => new ClaudeObserver { Account = _account };
 
     private CodexMcpHost? _output;
 
@@ -503,9 +511,10 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IVoiceCorrections, IM
     public int CompactAt { get; set; } = ChatLength.Default;
     public bool HasWorked => _scope.HasWorked;
 
+    /// <summary>True when <see cref="ClaudeCodeBackend.CompactAsync"/> can run: the chat is closed, there is no open reply, and the account folder exists.</summary>
     public Task<bool> CompactAsync() => _compaction.StartAsync(_queue.Writer.TryWrite, async token =>
     {
-        if (_conversation is not { } chat || _open != null || _find() is not { } exe) return false;
+        if (_conversation is not { } chat || _open != null || _account != null && !ClaudeAccounts.Exists(_account) || _find() is not { } exe) return false;
         if (_live is { } live)
         {
             if (live.Works) return await CompactLiveAsync(live, token);
@@ -629,6 +638,7 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IVoiceCorrections, IM
         var token = turn.Stop.Token;
         token.ThrowIfCancellationRequested();
         var exe = _find() ?? throw new ClaudeError(ClaudeCli.Missing);
+        if (_account != null && !ClaudeAccounts.Exists(_account)) throw new ClaudeError(ClaudeAccounts.Missing(_account.App));
         _wanted = await ModelRunAsync(token);
         if (_live is { } still)
         {
@@ -922,13 +932,13 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IVoiceCorrections, IM
         var instructions = Path.Combine(Path.GetTempPath(), $"skyreach-{Guid.NewGuid():N}.md");
         try
         {
-            var text = tools?.Instructions(OpeningPrompt, Name) ?? OpeningPrompt?.Trim() ?? "";
+            var text = tools?.Instructions(OpeningPrompt, AccountName) ?? OpeningPrompt?.Trim() ?? "";
             try { if (text.Length > 0) await File.WriteAllTextAsync(instructions, text, token); }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException) { throw new ClaudeError(CannotWrite); }
             ProcessStartInfo Command()
             {
                 var command = ClaudeCli.ChatCommand(exe, _folder, id, newTitle, copy, model, tools?.ClaudeConfig() ?? "", text.Length > 0 ? instructions : "", WithoutTools(),
-                    _ownLimit ? 0 : ChatLength.ClaudeLimit(CompactAt));
+                    _ownLimit ? 0 : ChatLength.ClaudeLimit(CompactAt), _account);
                 tools?.BindProcess(command);
                 return command;
             }
