@@ -323,10 +323,13 @@ public partial class CompanionOverlayTests
                 await Until(() => !vm.IsTakingSpeech);
                 // It is sent like any other, and the draft stays.
                 await Until(() => chat.Sent.Count == (empty ? 1 : 2));
+                Assert.True(chat.Sent[^1].FreeMic);
+                Assert.NotEmpty(chat.Sent[^1].OggOpus!);
                 chat.Finish();
                 await Until(() => !vm.IsReplyPending);
                 await Drawn();
                 Quiet(!empty, size);
+                Assert.Equal(draft, vm.ComposerText);
             }
         }
         finally
@@ -334,7 +337,15 @@ public partial class CompanionOverlayTests
             Localizer.Instance.SetLanguage("en");
             window.Close();
         }
-    }, provider: Fake(chat));
+    }, services => services with { Audio = new SilentSpeakers() }, Fake(chat));
+    }
+
+    // Keep echo detection active without comparing the synthetic microphone with real desktop audio.
+    private sealed class SilentSpeakers : IAudioOutput, IDisposable
+    {
+        public IAudioStream Open(int sampleRate) => throw new NotSupportedException();
+        public IDisposable Monitor(Action<float[]> played) => this;
+        public void Dispose() { }
     }
 
     private sealed class AlwaysSpeech : ISpeechDetector
