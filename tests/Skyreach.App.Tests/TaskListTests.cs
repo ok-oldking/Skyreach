@@ -413,7 +413,8 @@ public partial class CompanionOverlayTests
     [InlineData(520)]
     public Task ActiveTasksAreAllInViewAndTheirPartsDoNotOverlap(int width) => Run(async (host, vm, _) =>
     {
-        var window = new OverlayWindow(host, vm) { Width = width };
+        // A real foreground change collapses the list even with a draft. Keep the desktop still while measuring it.
+        var window = new OverlayWindow(host, vm) { Width = width, CursorSource = () => (5, 5), ForegroundSource = () => 0 };
         try
         {
             window.Show();
