@@ -263,6 +263,26 @@ public sealed class ConversationHistoryTests : IDisposable
     }
 
     [Fact]
+    public async Task ReadingAnActiveTurnDoesNotFreezeItsRecognitionOrLoseTheAnswer()
+    {
+        var stamp = new MessageStamp(Start, MessageInput.Voice);
+        var items = new List<object>
+        {
+            new { type = "userMessage", content = new[] { new { type = "text", text = stamp.Add("AB store") } } }
+        };
+        var status = "inProgress";
+        var chats = new PastChats((_, _, _, _) => Task.FromResult(Json(new { data = new[] { new { id = "t", status, items } } })));
+        var running = await chats.ReadAsync("codex", "a", default);
+        Assert.Equal("AB store", Assert.Single(running.Messages).Message.Text);
+        items.Add(PresentationTests.Output("edit", "show_transcript", $"#{stamp.VoiceId} App Store"));
+        items.Add(PresentationTests.Output("answer", "display_message", "Done"));
+        status = "completed";
+        var finished = await chats.ReadAsync("codex", "a", default);
+        Assert.Equal(["App Store", "Done"], finished.Messages.Select(m => m.Message.Text));
+        Assert.Equal("AB store", finished.Messages[0].Message.OriginalText);
+    }
+
+    [Fact]
     public async Task ALongChatIsReadOnWhereTheTimeWasOver()
     {
         var server = new Account(Enumerable.Range(1, 6).Select(i => Turn(i, $"Question {i}", $"Answer {i}")).ToArray());
