@@ -556,6 +556,43 @@ public sealed class AntigravityChatTests : IDisposable
         Assert.Equal(["answer: Still fine.", "voice: Still fine."], _log);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)] // The last text is then the answer.
+    public async Task AWorkingNoteIsHiddenOnceAntigravityHasSpoken(bool displays)
+    {
+        await using var backend = Start();
+        var chat = await OpenedAsync();
+        var process = await SentAsync(backend, new(chat.Id, "Fix the layout.", []));
+        _log.Clear();
+        var output = new ConcurrentQueue<string>();
+        backend.ResponseChanged += (_, text) => output.Enqueue(text);
+        backend.InterimReply += m => output.Enqueue("interim: " + m.Text);
+        process.Say("Let me look.");
+        process.Call("speak", "I send it on.");
+        process.Work();
+        Assert.Equal(["Let me", "Let me look.", "interim: Let me look.", "interim: I send it on."], output.Distinct());
+        output.Clear();
+        process.Say("Now the layout task goes back in.");
+        process.Work();
+        Assert.True(await backend.SteerAsync(new(chat.Id, "Hurry.", [])).WaitAsync(Token));
+        process.Work();
+        process.Say("Hurrying, then.");
+        process.Work();
+        Assert.Empty(output);
+        process.Call("speak", "It is on its way.");
+        process.Say("Another note.");
+        process.Work();
+        Assert.Equal(["interim: It is on its way."], output);
+        output.Clear();
+        if (displays) process.Call("display_message", "The task runs again.");
+        process.Say("Told the user.");
+        process.End();
+        Assert.True((await RepliedAsync(backend)).Success);
+        Assert.Equal([displays ? "The task runs again." : "Told the user."], output);
+        Assert.Equal(["early: Let me look.", "answer: I send it on.", "restarted", "answer: It is on its way.", "voice: It is on its way."], _log);
+    }
+
     [Fact]
     public async Task AMessageThatAnErrorLeftBehindIsAnsweredWithoutAnotherOne()
     {
