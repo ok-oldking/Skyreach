@@ -94,23 +94,22 @@ public static class AgentTools
                 name = new { type = "string", minLength = 1, maxLength = 64, description = "The folder's name. Follow the style of the user's other projects." },
                 parent = new { type = "string", description = "An existing folder to create it in. Leave it out for the folder that holds most of the user's projects." }
             }, ["name"]),
-            [Send] = ("Choose chat or project and when to start. Returns delivery (active, queued, sending, unconfirmed or not_sent), draft status, steering/stop options and other project work. " +
-                "Busy + now sends nothing and returns options. Skyreach reports results here.", new
+            [Send] = ("Send to chat or project. Returns delivery, draft, controls and other project work. Results come here.", new
             {
                 pc = new { type = "boolean", description = "Only for a Codex project task that explicitly needs local desktop verification. Needs PC control and a free chat." },
                 chat = new { type = "string", description = Chat },
                 project = new { type = "string", description = "Start a new chat in this project. " + Folder +
                     $" Or \"{Side}\" for a lookup on this chat's agent and account. Leave app out." },
-                workload = new { type = "string", @enum = new[] { "small", "medium", "large" }, description = "Effort of a new project task, in any confirmation mode: small for quick lookups, medium for focused fixes, large for multi-step reviews, features or refactors." },
+                workload = new { type = "string", @enum = new[] { "small", "medium", "large" }, description = "Small lookup, medium fix or large review/feature/refactor." },
                 work = new { type = "string", @enum = new[] { WorkEdit, WorkRead }, description = "Read for no file changes, otherwise edit. Edits queue per project." },
-                acceptance = new { type = "string", maxLength = NotesLimit, description = "Verifiable acceptance criteria for this feature or fix, in the user's language." },
-                group_into = new { type = "string", description = "Compatible pending task id for sharing context and checks at its existing position. Falls back to a separate task." },
-                reason = new { type = "string", maxLength = 300, description = "With group_into, a short user-language explanation of the time or tokens saved." },
-                branch = new { type = "string", description = "Only when the user names a local branch. Still serial. Otherwise master or repository default." },
-                parallel = new { type = "boolean", description = "Only for explicitly requested parallel work in a new independent chat, allowing a separate worktree." },
-                before = new { type = "string", description = "Pending task id to insert before. Otherwise append. Dependencies and manual order take precedence." },
-                manual = new { type = "boolean", description = "True only for a position explicitly chosen by the user." },
-                same_work_as = new { type = "string", description = "Only with project: the id of a task whose files this new chat needs, such as to review its work or hand it to another agent. It waits while they are being changed. after and continues imply it." },
+                acceptance = new { type = "string", maxLength = NotesLimit, description = "Testable criteria in the user’s language." },
+                group_into = new { type = "string", description = "Compatible pending id to share context/checks in place, else separate." },
+                reason = new { type = "string", maxLength = 300, description = "For group_into: time or tokens saved, in user language." },
+                branch = new { type = "string", description = "User-named local branch. Default master or repo default." },
+                parallel = new { type = "boolean", description = "Only on explicit request for parallel edits." },
+                before = new { type = "string", description = "Insert before pending id, else append." },
+                manual = new { type = "boolean", description = "Only for user-chosen position." },
+                same_work_as = new { type = "string", description = "Project only: wait for this task’s files. Implied by after/continues." },
                 merge = new { type = "string", @enum = new[] { MergeHold }, description = "\"hold\" for a preview, a choice between versions, or when the user says not to merge." },
                 app = new { type = "string", description = "For a new chat: " + App + " Only when the user explicitly chose it. Otherwise omit it for automatic selection." },
                 message = new { type = "string", minLength = 1, maxLength = MessageLimit, description = "The complete prompt for the other agent." },
@@ -118,11 +117,10 @@ public static class AgentTools
                 when = new { type = "string", @enum = new[] { Now, Queue }, description = "\"now\": start at once. Always for a new chat. In a busy chat it sends nothing. " +
                     "\"queue\": wait behind the current work of this chat. It has no effect on that work." },
                 after = new { type = "string", description = "Prerequisite task id, only if the user requested this next step now. Sends once on success. Tell the new chat where to find the previous result." },
-                continues = new { type = "string", description = "Task id for continuing failed, stopped, unverified or open work. Use its chat or hand off within its project. Omit for new requests even on the same topic." },
+                continues = new { type = "string", description = "Resume task id within its chat or project." },
                 model = new { type = "string", description = "Model ID or tier:flagship, tier:balanced, tier:economy. default clears it." },
                 effort = new { type = "string", description = "Thinking level such as low, medium, high or xhigh. default clears it." },
-                dispatch = new { type = "string", @enum = new[] { DispatchImmediate, DispatchConfirm, DispatchBuffered }, description = "Follow the confirmation policy. \"immediate\" launches right away, \"confirm\" makes a draft card that waits until the user clicks Send or confirms, " +
-                    "\"buffered\" makes a draft that counts down, then launches. Side chats, after follow-ups and continues always bypass drafts." },
+                dispatch = new { type = "string", @enum = new[] { DispatchImmediate, DispatchConfirm, DispatchBuffered }, description = "Follow confirmation policy. Confirm awaits Send, buffered counts down. Side, after and continues bypass drafts." },
                 notes = new { type = "string", maxLength = NotesLimit, description = "Concise bullets in the user's language (scope, boundaries, key changes) for the draft or countdown card." }
             }, ["message", "when", "summary"]),
             [Steer] = ("When can_steer, send only the change to running work. For a pending draft or countdown, amend the prompt, summary or notes in place or launch with dispatch=\"immediate\".", new
@@ -246,36 +244,24 @@ public static class AgentTools
         When the user only asks how the work in another chat is going, call read_chat. When the user wants to hear when it is done
         ("check on it and tell me when it finishes"), call read_chat with follow, never send_task. That covers only the work running
         now, not what the user asks there later.
-        Track each new feature and bug fix individually with send_task. Edits run serially per project, across agents and branches.
-        Different projects and independent reads can run together. Use task_status to check queue positions, dependencies and manual choices.
-        Give each feature or fix its own summary, message and acceptance. For related work where shared context or checks save time or tokens,
-        use group_into and reason on the new request only if the pending task has compatible scope, restrictions, agent, branch, dependencies and confirmation.
-        Do not change its position. Keep unrelated requests separate. Tell the user which requirement was added and why.
-        Choose where to insert each request by urgency, impact and prerequisites. Use before for priority without interrupting running work.
-        For a user-specified insertion set manual=true. For a spoken or typed reorder of existing work use order_task with before/after and relative.
-        Never move manual choices yourself. Use parallel only on explicit request. Default to the actual local master checkout or repository default.
-        A failure pauses that project. Use continues for recovery, order_task resume only on explicit user request to proceed without retrying.
-        Do not launch old drafts or open reminders as new requests. If the user names the app, the chat or the time, such as "after
+        Use send_task per feature or fix, with acceptance. Edits queue per project across branches and agents. Other projects and reads can run concurrently.
+        Check task_status. Place new work by urgency, impact and dependencies without interrupting running work or overriding manual order.
+        When compatible, use group_into and explain shared savings. Use projects/order_task for user-requested moves or resume after failure.
+        Never auto-start old drafts or reminders. If the user names the app, the chat or the time, such as "after
         that" or "in a new chat", do exactly that.
-        When the user corrects, changes or adds to running work, act at once, so that it does not go on with something outdated.
-        Look at can_steer in the last answer, or in task_status. If it is true, use steer_task. If it is false, or steer_task
-        says that nothing was added, choose yourself:
-        - can_stop is true and the running work is now wrong: stop_task, then send the whole corrected task.
-        - The change concerns files that the running work still changes: send_task to the same chat with when "queue". Never let
-          another chat correct those files meanwhile, because the two would overwrite each other. Tell the user that the
-          running work goes on unchanged, that your message waits behind it, and that they can stop it where it runs if it must not finish.
-        - It is independent, or only a question or a check that changes nothing: another or a new chat with when "now".
+        For corrections to running work check can_steer and use steer_task immediately if possible. If nothing was added:
+        - If the work is now wrong and can_stop, stop_task and resend the complete corrected task.
+        - For the same files, queue in that chat. Explain that work continues unchanged until then and the user can stop it in its app.
+        - For independent work or read-only checks use another chat.
         When the user already says what is to follow a running task, such as "and when it is done, have a new chat review it", call
         send_task with after right away. You cannot send anything later, when the result comes. Never use it for your own ideas.
         Tasks can run without asking for approval, so what the user did not ask for must not be in the message. Name the limits that
         the user set, and first confirm with the user what cannot be undone or reaches other people, unless they clearly asked for exactly that.
         If a result says that an action was refused because of permissions, tell the user. Never send it again in another way.
-        For a new task use when "now" to join its project queue. Use when "queue" if it needs the result of
-        the work in that chat, or changes the same files. If a busy chat got nothing, decide with the choices in the answer.
-        For work on what another task did, use its chat, after or same_work_as. What a task did in its own worktree is not in the project's folder: say so, and use integrate_task only when the user wants it there.
-        Skyreach merges separate task worktrees by itself unless the user turned that off in Settings under Other chats, for all projects at once. A task beside others then lacks uncommitted changes. If it needs them, use after or same_work_as.
-        When a task failed, was stopped or is unverified and the user wants that same work to go on, use send_task with its chat and with continues set to
-        its id. Do the same to finish what a completed task left open in that chat, such as failing tests, a preview to revise or a login. Use the latest attention task id even after a reply without a clear footer. task_status and the report show the id. Another request to the same chat is new work, without it.
+        Use when "now" for new work, "queue" behind a busy chat. For another task's files use its chat, after or same_work_as.
+        Separate worktrees may lack uncommitted changes. Report that their changes are separate. Auto-merge is global and on by default.
+        Use integrate_task only on request. To resume failed, stopped, unverified or open work use its chat and continues with
+        the latest task id from task_status or the report, even after a reply without a clear footer. Omit continues for new work.
         When the user wants only one independent part of what is open, name that part and send it to the same chat without continues.
         If a task hits a usage limit with a known reset time, Skyreach holds it and resumes it automatically once the limit resets unless the
         user cancels it with stop_task, so do not send it again.
@@ -294,6 +280,9 @@ public static class AgentTools
     internal const string ProjectInstructions = """
         When find_chats shows no summary or language for a project that you need to tell apart or write to, or an outdated one, call read_project for it, then save both
         with remember_project, before send_task. Look only into the few projects that are likely.
+        For user-requested reordering, use order_task with the pending task id, action before or after and the relative id in the same project.
+        Keep dependencies first. For a failed task use continues to recover. Use resume only when explicitly asked to let independent work proceed.
+        Group only when restrictions, agent, confirmation, branch, manual order and dependencies agree. Preserve each requirement's acceptance.
         Call create_project only when the user asks for a new project, then send_task with its folder.
         Call integrate_task when the user wants the changes of a task that worked in its own worktree in the project. Give verify unless Skyreach merges by itself. When they say so in advance, call it right away: it waits, and only goes on if the task is completed. It never allows a commit or a push.
         Where Skyreach merges by itself, call it only to release what is held, to try again, or with merge "hold". Before the user has chosen between versions or looked at a preview, never release it.
