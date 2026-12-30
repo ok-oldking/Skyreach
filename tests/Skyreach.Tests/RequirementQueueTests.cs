@@ -81,12 +81,13 @@ public sealed class RequirementQueueTests : ParallelWork
         Assert.True(await tasks.SendDraftAsync(first));
         var run = await StartedAsync("One");
         await Request(tasks, "Later");
-        run.Answer = $"OK\nSKYREACH-CHECK {first} | pass | abc | Release | test A\nSKYREACH: done | All good.";
+        run.Answer = $"OK\nSKYREACH-CHECK {first} | pass | abc | Release | test A\nSKYREACH-ITEM optional | Check color\nSKYREACH: done | All good.";
         run.Finish();
         await ReportAsync(tasks, first);
         var failed = tasks.Snapshot().Single(t => t.Id == first);
         Assert.True(failed.CanResumeProject);
         Assert.Contains("Two", failed.Attention);
+        Assert.Equal(["agent", "optional"], failed.Work!.Criteria.Select(c => c.Owner));
         Assert.Single(_runs);
         Assert.True((await Call(tasks, AgentTools.Order, new { id = first, action = "resume" }, false)).Error);
         Assert.False((await Call(tasks, AgentTools.Order, new { id = first, action = "resume" })).Error);

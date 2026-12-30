@@ -76,9 +76,13 @@ public sealed partial class AgentTasks
         if (end > start) task.Result = string.Join("\n", lines).TrimEnd();
         var missing = checkedRequests.Where(r => r.Outcome != "pass").ToList();
         if (missing.Count == 0 || task.IsOpen) return;
-        // A generic done footer cannot stand in for the individual checks.
+        // A generic done footer or an optional follow-up cannot stand in for the individual checks.
         task.Done = false;
         task.Say = null;
-        task.Attention = Localization.Localizer.T("Verification outstanding for {0}", string.Join(", ", missing.Select(r => r.Summary)));
+        var issues = missing.Select(r => Localization.Localizer.T("Verification outstanding for {0}", $"{r.Summary} ({r.Id})")).ToArray();
+        task.Attention = string.Join("\n", issues);
+        var items = issues.Select(issue => ItemPrefix + "agent | " + issue);
+        lines.InsertRange(start, items);
+        task.Result = string.Join("\n", lines);
     }
 }

@@ -341,8 +341,8 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
     {
         if (Interlocked.Exchange(ref _started, 1) != 0) return;
         var interruptedMerges = InterruptedMerges();
-        var saved = (SavedFile.Read<List<Saved>>(_path) ?? []).Where(s => s.Development != null || UtcNow - s.Created <= Forget).ToList();
-        var interrupted = (SavedFile.Read<List<Interrupted>>(_interruptedPath) ?? []).Where(i => (i.Development is { Released: false, Git: true } && i.Ended != "completed" || UtcNow - i.EndedAt <= Forget || i is { Ended: "completed", Attention: not null } || UtcNow - i.SettledAt <= ForgetSettled) && saved.All(s => s.Id != i.Id)).OrderBy(i => i.EndedAt).ToList();
+        var saved = (SavedFile.Read<List<Saved>>(_path) ?? []).Where(s => s.Development != null || UtcNow - s.Created <= Forget).DistinctBy(s => s.Id).ToList();
+        var interrupted = (SavedFile.Read<List<Interrupted>>(_interruptedPath) ?? []).Where(i => (i.Development is { Released: false, Claimed: true } && i.Ended is "failed" or Unverified || UtcNow - i.EndedAt <= Forget || i is { Ended: "completed", Attention: not null } || UtcNow - i.SettledAt <= ForgetSettled) && saved.All(s => s.Id != i.Id)).OrderBy(i => i.EndedAt).ToList();
         var past = interrupted.Select(i => new AgentTask(i.App, i.Id, i.Chat, i.ClientId ?? "", i.Created)
         {
             Development = i.Development, HoldMerge = i.HoldMerge, Work = i.Work, Dismissed = i.Dismissed, Attention = i.Attention, Waiting = i.Waiting, PublicRun = i.PublicRun, ResolvedBy = i.ResolvedBy, SupersededBy = i.SupersededBy, Reminder = i.Reminder, Evidence = i.Evidence, SettledAt = i.SettledAt, Done = i.Done, Result = i.Attention != null || i.ResolvedBy != null || i.SupersededBy != null ? i.Written : "",
@@ -423,7 +423,8 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                         task.Turn = ticket;
                         var relay = OtherRelay(task, other);
                         if ((await other.ChatsAsync(token)).FirstOrDefault(c => c.Id == task.Chat) is not { } chat) return new(false, Gone, "");
-                        (task.Title, task.Folder) = (chat.Title, _worktrees.ProjectOf(chat.Folder));
+                        task.Title = chat.Title;
+                        if (task.Development == null) task.Folder = _worktrees.ProjectOf(chat.Folder);
                         return task.Followed ? await relay.FollowAsync(chat, task.ClientId, token)
                             : await relay.RejoinAsync(chat, task.Id, task.ClientId, task.RanHere, token);
                     });
@@ -1165,8 +1166,14 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         ?? CodexAccounts.Of(app)?.Name
         ?? (app.StartsWith(CodexAccount.Prefix, StringComparison.Ordinal) ? $"Codex ({app[CodexAccount.Prefix.Length..]})" : "Codex");
 
-    private void Describe(AgentTask task, JsonElement read) =>
-        (task.Title, task.Folder) = (CodexThreads.Title(read.Prop("thread")), _worktrees.ProjectOf(Clean(read.Prop("thread").Str("cwd"))));
+    private void Describe(AgentTask task, JsonElement read)
+    {
+        var thread = read.Prop("thread");
+        task.Title = CodexThreads.Title(thread);
+        // A named branch can have a different checkout. Keep the registered project for
+        // duplicate detection, later continuations and the task list.
+        if (task.Development == null) task.Folder = _worktrees.ProjectOf(Clean(thread.Str("cwd")));
+    }
 
     /// <summary>What can be done about the work that runs in a chat, whoever started it.</summary>
     private sealed record Work(string App, string Chat, string? Task, bool CanSteer, bool CanStop, string? Limits, IReadOnlyList<string> Waiting);
@@ -1411,7 +1418,20 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                         grouped = AppendRequirement(target, task, group);
                     else if (Enqueue(task, key, repo != null, branch, before, manual, group?.Acceptance ?? "") is { } conflict) return conflict;
                 }
-                if (grouped == null) Add(task);
+                if (grouped == null)
+                {
+                    Add(task);
+                    if (task.Development != null && !Save())
+                    {
+                        _tasks.Remove(task);
+                        if (earlier is { Development: { } previous } && !earlier.IsOpen && previous.Released)
+                        {
+                            TransferSlot(task, earlier);
+                            earlier.Development = previous with { Released = false };
+                        }
+                        return new("Could not save the project queue. Nothing was sent.", true);
+                    }
+                }
             }
             // The change now goes this way, so it is no longer missing.
             if (chat.Length > 0 && (!busy || !now) && !isDraft) foreach (var waiting in _tasks.Where(t => t.Chat == chat)) waiting.Added.RemoveAll(a => a.State == Delivery.NotSent);
@@ -1426,19 +1446,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             Log.Info($"Nothing sent to a busy chat app={task.App} characters={message.Length}");
             return Busy(At(task.App, chat, other), task.Title, task.Folder);
         }
-        if (!Save() && task.Development != null)
-        {
-            lock (_gate)
-            {
-                _tasks.Remove(task);
-                if ((task.Earlier ?? task.ResumesAction) is { Development: { } previous } prior)
-                {
-                    TransferSlot(task, prior);
-                    prior.Development = previous with { Released = false };
-                }
-            }
-            return new("Could not save the project queue. Nothing was sent.", true);
-        }
+        if (task.Development == null) Save();
         Log.Info($"Task {id} for another chat app={task.App} characters={message.Length} new={chat.Length == 0} busy={busy} when={(now ? AgentTools.Now : AgentTools.Queue)} dispatch={effectiveDispatch}");
         Changed?.Invoke();
         if (after.Length > 0)

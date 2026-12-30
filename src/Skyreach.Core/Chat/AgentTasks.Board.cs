@@ -198,7 +198,7 @@ public sealed partial class AgentTasks
         Requirements = task.Development?.Requests ?? [],
         Position = task.Development is { } d ? Line(d).ToList().IndexOf(task) + 1 : 0,
         Movable = Pending(task), PausedProject = Paused(task), CanResumeProject = Paused(task) && task.Delivery != Delivery.Unconfirmed,
-        Branch = task.Development is { } dev ? FirstText(dev.Target, dev.Branch) : "",
+        Branch = task.Development is { } dev ? FirstText(dev.Target, dev.Branch, task.Place?.Branch ?? "") : "",
         Blocked = Blocker(task) is { } first
             ? Paused(first) ? Localization.Localizer.T("Queue paused by {0} · {1}", first.Label, first.Attention ?? first.Problem ?? "")
                 : Localization.Localizer.T("Waiting for {0}", first.Label)
@@ -265,7 +265,7 @@ public sealed partial class AgentTasks
         { Works: true } or { Delivery: Delivery.Active } => AgentTaskStage.Working,
         { Rejoined: true } => AgentTaskStage.Reconnecting,
         { Followed: true } => AgentTaskStage.Working,
-        { Delivery: Delivery.Queued } => AgentTaskStage.Queued,
+        { Delivery: Delivery.Queued } or { Development.Claimed: false } => AgentTaskStage.Queued,
         { Delivery: Delivery.Unconfirmed } => AgentTaskStage.Unconfirmed,
         _ => AgentTaskStage.Sending
     };
