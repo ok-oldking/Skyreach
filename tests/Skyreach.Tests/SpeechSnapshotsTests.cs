@@ -110,10 +110,11 @@ public class SpeechSnapshotsTests
         Assert.Equal(TimeSpan.FromSeconds(1), snapshots.Interval);
         var start = camera.Clock.Elapsed;
         var utterance = snapshots.Begin();
-        while (camera.Sets.Count < 4) await Task.Delay(10);
+        // Wait for published pictures. The camera records a call before producing its bytes.
+        while (snapshots.Of(utterance).Count(p => p.View == "foreground") < 4) await Task.Delay(10);
         // Pictures change while the user speaks.
         camera.Version = 1;
-        while (camera.Sets.Count < 5) await Task.Delay(10);
+        while (snapshots.Of(utterance).Count(p => p.View == "foreground") < 5) await Task.Delay(10);
         snapshots.End(utterance);
         var ended = camera.Clock.Elapsed;
         await snapshots.Finished(utterance);
