@@ -67,6 +67,7 @@ public sealed class ConversationHistoryTests : IDisposable
         {
             User(first, original), User(next, "嗯好"), User(typed, original),
             PresentationTests.Output("s", "speak", "好的。"),
+            PresentationTests.Output("same", "show_transcript", $"#{first.VoiceId} {original}"),
             PresentationTests.Output("f", "show_transcript", $"#{first.VoiceId} {fixedText}"),
             PresentationTests.Output("n", "show_transcript", $"#{next.VoiceId} 嗯好"),
             PresentationTests.Output("t", "show_transcript", "Overwrite typed"),
@@ -96,9 +97,24 @@ public sealed class ConversationHistoryTests : IDisposable
             items = new object[] { new { type = "userMessage", content = new object[] { new { type = "text", text = input }, new { type = "localAudio" } } } }.Concat(calls)
         })]).Single();
         Assert.Equal("AB store\nTyped", Reload().Text);
+        Assert.Equal("AB store\nTyped", Reload(PresentationTests.Output("old", "show_transcript", "wrong bubble")).Text);
         var corrected = Reload(PresentationTests.Output("f", "show_transcript", $"#{request.Stamp.VoiceId} App Store"));
         Assert.Equal("App Store\nTyped", corrected.Text);
         Assert.Equal("AB store\nTyped", corrected.OriginalText);
+        var withoutAudio = Json(new { type = "userMessage", content = new[] { new { type = "text", text = input } } });
+        var edit = PresentationTests.Output("f", "show_transcript", $"#{request.Stamp.VoiceId} App Store");
+        Assert.Equal(corrected, Assert.Single(CodexThreads.History([Json(new { items = new object[] { withoutAudio, edit } })])));
+        Assert.Equal("AB store\nTyped", CodexThreads.Question(withoutAudio.Items("content")).Message.Text);
+    }
+
+    [Fact]
+    public void PastingARecordingNoteDoesNotTruncateATypedMessage()
+    {
+        var text = RecordingNote.Add("Explain this", RecordingNote.Compose("example"));
+        var typed = new MessageStamp(Start, MessageInput.Typed);
+        var user = new { type = "userMessage", content = new[] { new { type = "text", text = typed.Add(text) } } };
+        Assert.Equal(text, CodexThreads.UserText(Json(user)));
+        Assert.Equal(text, Assert.Single(CodexThreads.History([Json(new { items = new[] { user } })])).Text);
     }
 
     [Fact]

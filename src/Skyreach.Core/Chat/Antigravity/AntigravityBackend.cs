@@ -936,7 +936,8 @@ public sealed class AntigravityBackend : ILocalChatBackend, IVoiceCorrections, I
         (tools.CanIgnore, tools.IsReport) = (request.FreeMic, request.Report);
         var typed = request.Text;
         _presentation = new CodexPresentation(Display, LocalVoiceUpdated, value => Progress?.Invoke(value), value => Notice?.Invoke(value),
-            request.OggOpus == null ? null : transcript => VoicePromptUpdated?.Invoke(request.SessionId, ChatRequest.VoicePrompt(typed, transcript)),
+            request.OggOpus == null || !string.IsNullOrWhiteSpace(request.Transcript) ? null
+                : transcript => VoicePromptUpdated?.Invoke(request.SessionId, ChatRequest.VoicePrompt(typed, transcript)),
             line => { _canSpeakEarly = false; SpeechLineReady?.Invoke(line, true); },
             (tool, value) => ProactiveRequested?.Invoke(tool, value), () => UtteranceIgnored?.Invoke(), _scope, message => InterimReply?.Invoke(message),
             (id, words) => VoiceCorrected?.Invoke(id, words));

@@ -79,7 +79,11 @@ internal sealed class ClaudeTranscript
                                 for (var i = _parts.Count - 1; i >= 0; i--)
                                 {
                                     var target = _parts[i];
-                                    if (target.VoiceId == edit.Id) { target.Correction ??= edit.Words; break; }
+                                    if (target.VoiceId == edit.Id)
+                                    {
+                                        if (edit.Words != AgentReport.Message(target.Text).Text) target.Correction ??= edit.Words;
+                                        break;
+                                    }
                                     if (!target.Joined) break;
                                 }
                                 break;

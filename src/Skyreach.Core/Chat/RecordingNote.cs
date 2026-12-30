@@ -19,11 +19,14 @@ internal static class RecordingNote
         request.OggOpus != null && request.Stamp?.VoiceId != null && !string.IsNullOrWhiteSpace(request.Transcript)
             ? Compose(request.Transcript) : null;
 
+    internal static bool HasWords(string? note) => note?.StartsWith(Words, StringComparison.Ordinal) == true;
+
     internal static string? Original(string text)
     {
         var prefix = Open + Words;
         var at = text.LastIndexOf(prefix, StringComparison.Ordinal);
-        return at >= 0 && text.EndsWith(Close, StringComparison.Ordinal) ? text[(at + prefix.Length)..^Close.Length] : null;
+        return at >= 0 && (at == 0 || text[at - 1] == '\n') && text.EndsWith(Close, StringComparison.Ordinal)
+            ? text[(at + prefix.Length)..^Close.Length] : null;
     }
 
     internal static string Compose(string? transcript) => string.IsNullOrWhiteSpace(transcript) ? Intro + NoWords

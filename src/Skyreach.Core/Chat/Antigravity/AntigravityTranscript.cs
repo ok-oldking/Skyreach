@@ -44,7 +44,7 @@ internal sealed partial class AntigravityTranscript
     private readonly List<Part> _parts = [];
     private readonly List<string> _asked = [];
     private bool _freeMic;
-    private string? _voiceId, _original;
+    private string? _voiceId;
     private DateTime? _now;
     /// <summary>What comes next is about the shortening, until the next message.</summary>
     private bool _shortening;
@@ -83,8 +83,7 @@ internal sealed partial class AntigravityTranscript
         else if (!IsHidden(text.TrimStart()))
         {
             _voiceId ??= MessageStamp.ReadVoiceId(text);
-            _original ??= RecordingNote.Original(text);
-            _asked.Add(MessageStamp.Remove(RecordingNote.Remove(text)));
+            _asked.Add(MessageStamp.Remove(text));
         }
     }
 
@@ -122,8 +121,10 @@ internal sealed partial class AntigravityTranscript
 
     private void Ask(string id, bool spoken, bool joined)
     {
-        _parts.Add(new(id, string.Join("\n", _asked).Trim(), spoken, joined, _freeMic, _now) { VoiceId = _voiceId, Original = _original });
-        _voiceId = _original = null;
+        var text = string.Join("\n", _asked).Trim();
+        _parts.Add(new(id, spoken ? RecordingNote.Remove(text) : text, spoken, joined, _freeMic, _now)
+            { VoiceId = _voiceId, Original = spoken ? RecordingNote.Original(text) : null });
+        _voiceId = null;
         _asked.Clear();
         _freeMic = false;
     }
@@ -137,11 +138,15 @@ internal sealed partial class AntigravityTranscript
                 for (var i = _parts.Count - 1; i >= 0; i--)
                 {
                     var target = _parts[i];
-                    if (target.VoiceId == edit.Id) { target.Transcript ??= edit.Words; break; }
+                    if (target.VoiceId == edit.Id)
+                    {
+                        if (edit.Words != (target.Spoken ? target.Original : AgentReport.Message(target.Text).Text)) target.Transcript ??= edit.Words;
+                        break;
+                    }
                     if (!target.Joined) break;
                 }
                 break;
-            case "show_transcript" when part.Spoken: part.Transcript = output; break;
+            case "show_transcript" when part.Spoken && part.Original == null: part.Transcript ??= output; break;
             case "speak" when !part.Speech.Contains(output): part.Speech.Add(output); break;
             case CodexPresentation.IgnoreTool:
                 // The call is about the latest message. A second one can be about a message that came right before it.

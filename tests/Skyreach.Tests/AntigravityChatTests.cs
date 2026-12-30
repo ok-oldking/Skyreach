@@ -380,6 +380,26 @@ public sealed class AntigravityChatTests : IDisposable
     }
 
     [Fact]
+    public async Task OnlyAddressedCorrectionsCanReplaceAKnownRecording()
+    {
+        await using var backend = Start();
+        var chat = await OpenedAsync();
+        var recording = VoiceMessage.Encode(Enumerable.Range(0, 16000).Select(i => MathF.Sin(i / 9f) / 2).ToArray())!;
+        var stamp = new MessageStamp(DateTimeOffset.Now, MessageInput.Mic);
+        var process = await SentAsync(backend, new(chat.Id, "Typed", [], recording) { Stamp = stamp, Transcript = "AB store" });
+        process.Call("show_transcript", "unrelated");
+        process.Call("show_transcript", $"#{stamp.VoiceId} AB store");
+        process.Call("show_transcript", $"#{stamp.VoiceId} App Store");
+        process.Call("display_message", "OK");
+        process.End();
+        await RepliedAsync(backend);
+        Assert.DoesNotContain(_log, line => line.Contains("unrelated"));
+        backend.RequestReconnect();
+        var message = (await OpenedAsync()).History![0];
+        Assert.Equal(("App Store\nTyped", "AB store\nTyped"), (message.Text, message.OriginalText));
+    }
+
+    [Fact]
     public async Task ARecordingGoesToTheModelAndItsTranscriptBecomesTheMessage()
     {
         await using var backend = Start();
