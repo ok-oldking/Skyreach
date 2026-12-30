@@ -47,6 +47,7 @@ public sealed record AgentTaskView(string Id, string App, string AppName, string
     public IReadOnlyList<TaskRequirement> Requirements { get; init; } = [];
     public int Position { get; init; }
     public bool Movable { get; init; }
+    public bool PausedProject { get; init; }
     public bool CanResumeProject { get; init; }
     public string Branch { get; init; } = "";
     public string Blocked { get; init; } = "";
@@ -196,9 +197,12 @@ public sealed partial class AgentTasks
     {
         Requirements = task.Development?.Requests ?? [],
         Position = task.Development is { } d ? Line(d).ToList().IndexOf(task) + 1 : 0,
-        Movable = Pending(task), CanResumeProject = Paused(task) && task.Delivery != Delivery.Unconfirmed,
+        Movable = Pending(task), PausedProject = Paused(task), CanResumeProject = Paused(task) && task.Delivery != Delivery.Unconfirmed,
         Branch = task.Development is { } dev ? FirstText(dev.Target, dev.Branch) : "",
-        Blocked = DevelopmentWait(task) ?? "",
+        Blocked = Blocker(task) is { } first
+            ? Paused(first) ? Localization.Localizer.T("Queue paused by {0} · {1}", first.Label, first.Attention ?? first.Problem ?? "")
+                : Localization.Localizer.T("Waiting for {0}", first.Label)
+            : task.Ticket?.Blocker is { } owner ? Localization.Localizer.T("Waiting for {0}", owner.Label) : "",
         Continues = Before(task).Select(t => t.Id).ToList(), Tokens = Tokens(task), OwnTokens = task.Tokens ?? task.Relay?.Tokens, NeverSent = task.Delivery == Delivery.NotSent, Ran = Ran(task),
         Schedule = task.Scheduled?.Schedule ?? "", Here = task.Here != null, Step = StepOf(task),
         ResumeAt = task.ResumeAt, ResumeRetry = task.IsPostResetRetry ? task.ImmediateLimitRetries : 0,

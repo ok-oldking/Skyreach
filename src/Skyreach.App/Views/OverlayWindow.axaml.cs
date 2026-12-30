@@ -212,6 +212,7 @@ public partial class OverlayWindow : Window
             await PasteAsync(Clipboard);
         };
         AddHandler(Controls.SentMessage.AttachmentClickedEvent, (_, e) => vm.ShowAttachment(e.Attachment));
+        EnableTaskReordering();
         ActiveTaskItems.SizeChanged += (_, e) =>
         {
             if (!e.HeightChanged) return;

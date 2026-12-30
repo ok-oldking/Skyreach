@@ -84,7 +84,7 @@ public sealed partial class OverlayViewModel
     internal void RefreshOpenTask(bool opened = false)
     {
         if (OpenTask is not { } task || ((ReadTask ?? _host.Agents.Read)(task.Id) ?? _reported) is not { } content) return;
-        TaskRequest = content.Request;
+        TaskRequest = task.Requirements.Length == 0 ? content.Request : (content.Request + "\n\n" + task.Requirements).Trim();
         if (!content.Earlier.SequenceEqual(_earlier))
         {
             _earlier = content.Earlier;

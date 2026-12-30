@@ -62,7 +62,12 @@
             <ColumnDefinition Width="Auto" />
           </Grid.ColumnDefinitions>
           <!-- As high as the first line of the title, so the dot is beside the middle of that line, however long the title is. -->
-          <Panel VerticalAlignment="Top">
+          <Border Grid.RowSpan="3" Classes="queueHandle" Background="Transparent" Cursor="SizeAll" IsVisible="{Binding Movable}"
+                  Width="20" MinHeight="24" ToolTip.Tip="{l:Tr 'Drag to reorder within this project'}">
+            <PathIcon Width="10" Height="16" Foreground="{StaticResource MutedTextBrush}"
+                      Data="M0 0h3v3h-3z M6 0h3v3h-3z M0 6h3v3h-3z M6 6h3v3h-3z M0 12h3v3h-3z M6 12h3v3h-3z" />
+          </Border>
+          <Panel VerticalAlignment="Top" IsVisible="{Binding !Movable}">
             <TextBlock Classes="taskTitle" Text=" " AutomationProperties.AccessibilityView="Raw" />
             <Ellipse Classes="task" Margin="0" VerticalAlignment="Center" Classes.running="{Binding IsRunning}" Classes.working="{Binding IsWorking}" Classes.needsUser="{Binding NeedsUser}"
                      Classes.pendingDispatch="{Binding IsPendingDispatch}" Classes.waiting="{Binding WaitsForOutside}" Classes.done="{Binding IsDone}" Classes.failed="{Binding HasFailed}" />
@@ -127,6 +132,9 @@
                     Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).RunLateTaskCommand}" CommandParameter="{Binding}" />
             <Button Classes="chip" Content="{l:Tr 'Skip'}" IsVisible="{Binding CanRun}"
                     Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).SkipLateTaskCommand}" CommandParameter="{Binding}" />
+            <Button Classes="chip" Content="{l:Tr 'Resume queue'}" IsVisible="{Binding CanResumeProject}"
+                    ToolTip.Tip="{l:Tr 'Continue independent work without retrying or accepting this task'}"
+                    Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).ResumeProjectCommand}" CommandParameter="{Binding}" />
             <Button Classes="chip" Content="{l:Tr 'Retry'}" IsVisible="{Binding CanRetry}" ToolTip.Tip="{l:Tr 'It never arrived, so it can be sent again'}"
                     Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).RetryTaskCommand}" CommandParameter="{Binding}" />
             <Button Classes="chip" Content="{Binding StopLabel}" IsVisible="{Binding CanStop}"
@@ -507,6 +515,17 @@
       <Setter Property="Background" Value="{StaticResource SurfaceHoverBrush}" />
       <Setter Property="BorderBrush" Value="{StaticResource PanelBorderBrush}" />
       <Setter Property="Foreground" Value="{StaticResource TextBrush}" />
+    </Style>
+    <Style Selector="Border.task.insertBefore, Border.task.insertAfter">
+      <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+    </Style>
+    <Style Selector="Border.task.insertBefore">
+      <Setter Property="BorderThickness" Value="0,2,0,0" />
+      <Setter Property="Margin" Value="0,0,8,2" />
+    </Style>
+    <Style Selector="Border.task.insertAfter">
+      <Setter Property="BorderThickness" Value="0,0,0,2" />
+      <Setter Property="Margin" Value="0,2,8,0" />
     </Style>
     <Style Selector="Button.chip.sendDraft">
       <Setter Property="Background" Value="#334CC9F0" />

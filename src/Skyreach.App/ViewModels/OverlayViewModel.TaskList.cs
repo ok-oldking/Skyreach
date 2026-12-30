@@ -99,6 +99,9 @@ public sealed partial class TaskItem(string id) : ObservableObject
     [ObservableProperty] private bool _hasFailed;
     [ObservableProperty] private bool _canStop;
     [ObservableProperty] private bool _canRetry;
+    [ObservableProperty] private bool _movable;
+    [ObservableProperty] private bool _canResumeProject;
+    internal string Requirements = "";
     [ObservableProperty] private bool _canDismiss;
     /// <summary>Skyreach started it by a schedule.</summary>
     [ObservableProperty] private bool _isScheduled;
@@ -241,9 +244,10 @@ public sealed partial class OverlayViewModel
     {
         var problems = Tasks.Where(t => t is { IsAttention: true, IsEnded: true }).OrderByDescending(t => t.NeedsUser).ToList();
         if (problems.Count <= MostProblems) AllProblemsOpen = false;
-        var asks = Tasks.Where(t => t is { IsAttention: true, IsEnded: false });
+        var asks = Tasks.Where(t => t is { IsAttention: true, IsEnded: false, Movable: false });
         Arrange(ActiveTasks, [.. asks, .. AllProblemsOpen ? problems : problems.Take(MostProblems),
-            .. Tasks.Where(t => t is { IsAttention: false, IsEnded: false }).OrderBy(t => t.IsWaiting)]);
+            .. Tasks.Where(t => t is { IsAttention: false, IsEnded: false, Movable: false }).OrderBy(t => t.IsWaiting),
+            .. Tasks.Where(t => t.Movable)]);
         Arrange(EndedTasks, Tasks.Where(t => t is { IsAttention: false, IsEnded: true })
             .OrderBy(t => t.WorkOwner switch { "review" => 0, "handling" => 1, "agent" => 2, "external" => 3, "optional" => 4, _ => 5 }).ToList());
         TaskNeedsUser = Tasks.Any(t => t is { IsAttention: true, IsEnded: false, IsPendingDispatch: false });
@@ -273,11 +277,19 @@ public sealed partial class OverlayViewModel
             foreach (var task in bucket) (task.IsShown, task.GroupHeader, task.GroupMore, task.GroupCanClear) = (true, "", "", false);
             if (bucket.Key != null && bucket.Count() > 1) bucket.First().GroupHeader = $"{OwnerLabel(bucket.Key)} · {bucket.Count()}";
         }
-        var (firstNeed, firstRoutine) = (ActiveTasks.FirstOrDefault(t => t.IsAttention), ActiveTasks.FirstOrDefault(t => !t.IsAttention));
+        var firstNeed = ActiveTasks.FirstOrDefault(t => t.IsAttention && !t.Movable);
+        var firstRoutine = ActiveTasks.FirstOrDefault(t => !t.IsAttention && !t.Movable);
+        var pending = ActiveTasks.Where(t => t.Movable).ToList();
         foreach (var task in ActiveTasks)
         {
             task.IsShown = IsExpanded || task is { IsAttention: true, IsEnded: false };
-            var group = !IsExpanded || task != firstNeed && task != firstRoutine ? [] : Tasks.Where(t => t.IsAttention ? task.IsAttention : !task.IsAttention && !t.IsEnded).ToList();
+            if (task.Movable)
+            {
+                task.GroupHeader = IsExpanded && pending.Count > 1 && task == pending[0] ? T("Project queues · {0} pending", pending.Count) : "";
+                (task.GroupMore, task.GroupCanClear) = ("", false);
+                continue;
+            }
+            var group = !IsExpanded || task != firstNeed && task != firstRoutine ? [] : Tasks.Where(t => !t.Movable && (t.IsAttention ? task.IsAttention : !task.IsAttention && !t.IsEnded)).ToList();
             var problems = task.IsAttention ? group.Count(t => t.IsEnded) : 0;
             task.GroupHeader = group.Count < 2 ? "" : string.Join(" · ", new (int Number, string One)[]
             {
@@ -345,6 +357,10 @@ public sealed partial class OverlayViewModel
             AgentTaskStage.NoLongerFollowed => T("No longer followed"),
             _ => task.CanRetry ? T("Not delivered") : T("Failed")
         };
+        item.Movable = task.Movable;
+        item.CanResumeProject = task.CanResumeProject;
+        if (task.PausedProject) state = T("Queue paused") + " · " + state;
+        if (task.Position > 0) state = $"#{task.Position} · " + state;
         if (task.Schedule.Length > 0) state = T("Scheduled") + " · " + state;
         if (task.Continues.Count > 0) state += " · " + T("continued");
         item.UpdatePicker(_host.Agents, task);
@@ -354,6 +370,7 @@ public sealed partial class OverlayViewModel
         var where = task.AppName;
         if (!isDraftStage && !task.Here) where += $" · {item.ModelSummary}";
         if (task.Project.Length > 0) where += $" · {task.Project}";
+        if (task.Branch.Length > 0) where += $" · {task.Branch}";
         if (isDraftStage && task.ChatId.Length > 0 && task.Title.Length > 0) where += $" · {Shorten(task.Title)}";
         // Once it is over, only the work counts, and no time is better than a wrong one.
         var time = isDraftStage ? null : task.Ended == null ? now - task.Since : task.Ran;
@@ -369,13 +386,21 @@ public sealed partial class OverlayViewModel
         };
         var selection = task.Selection.Length == 0 ? "" :
             (isDraftStage ? T("Proposed agent: {0}", task.AppName) : T("Selected agent: {0}", task.AppName)) + " · " + task.Selection;
-        item.Notes = string.Join("\n", new[] { selection, isDraftStage ? task.Notes : "" }.Where(s => s.Length > 0));
+        item.Requirements = string.Join("\n", task.Requirements.Select(r => string.Join("\n",
+            new[] { $"{r.Id} · {r.Summary}", r.Message, T("Acceptance · {0}", r.Acceptance), r.Reason,
+                r.Evidence.Length > 0 ? $"{(r.Outcome == "pass" ? "✓" : "…")} {r.Revision} · {r.Configuration} · {r.Evidence}" : "" }.Where(s => s.Length > 0))));
+        var additions = task.Requirements.Skip(1).Select(r => $"+ {r.Summary} · {r.Reason}");
+        item.Notes = string.Join("\n", additions.Concat([selection, isDraftStage ? task.Notes : ""]).Where(s => s.Length > 0));
         FillStep(item, task.Stage == AgentTaskStage.Working ? task.Step : null, now);
         item.Tokens = task.Tokens is { } use ? TokensAndCost(use, task.Ended != null) : task.Ended == null || task.NeverSent || task.Here ? "" : TaskItem.NoTokens;
         var facts = task.NeverSent ? null : TaskFacts(task.Tokens, task.Here ? T(CountsHere) : task.Ended == null ? T("Nothing is counted yet.") : T("{0} did not tell how many tokens this task used.", task.AppName), task.Ended != null);
         if (facts?.Text != item.Facts?.Text) item.Facts = facts;
         item.Usage = UsageOf(task.App);
         List<string> details = [];
+        if (task.Blocked.Length > 0) details.Add(task.Blocked);
+        if (task.CanResumeProject) details.Add(T("Resolve this task or resume the queue to continue independent work."));
+        if (task.Requirements.Count > 0 && task.Ended != null)
+            details.Add(T("{0} of {1} requirements verified", task.Requirements.Count(r => r.Outcome == "pass"), task.Requirements.Count));
         if (task.ModelNote.Length > 0) details.Add(task.ModelNote);
         if (task.Stage == AgentTaskStage.Missed) details.Add(T("It was due {0} and did not run. Run it now, or skip it?", When(new DateTimeOffset(task.Since, TimeSpan.Zero), now)));
         if (task.Stage == AgentTaskStage.WaitsForReset && task.ResumeAt is { } resetAt)
@@ -403,7 +428,7 @@ public sealed partial class OverlayViewModel
         item.Tracked = task.Stage == AgentTaskStage.Unresolved;
         var asks = item.Tracked && !task.Waiting && task.Work?.Owner is null or "user";
         item.NeedsUser = task.CanRetry || task.Stage is AgentTaskStage.NeedsUser or AgentTaskStage.Missed or AgentTaskStage.Draft or AgentTaskStage.Quiet or AgentTaskStage.Unconfirmed or AgentTaskStage.Unverified || asks || task.Ended == null && task.Changes.Any(c => c.State == Delivery.NotSent);
-        item.IsAttention = task.Stage is AgentTaskStage.NeedsUser or AgentTaskStage.Missed or AgentTaskStage.Draft or AgentTaskStage.PendingDispatch or AgentTaskStage.Failed or AgentTaskStage.Unverified
+        item.IsAttention = task.PausedProject || task.Stage is AgentTaskStage.NeedsUser or AgentTaskStage.Missed or AgentTaskStage.Draft or AgentTaskStage.PendingDispatch or AgentTaskStage.Failed or AgentTaskStage.Unverified
             || task is { Stage: AgentTaskStage.Unconfirmed, Ended: not null } || asks || task.Ended == null && task.Changes.Any(c => c.State == Delivery.NotSent);
         item.IsWaiting = task.Stage is AgentTaskStage.WaitsForTask or AgentTaskStage.WaitsForReset or AgentTaskStage.Queued;
         item.WaitsForOutside = item.Tracked && task.Waiting && task.Work?.Handling == null;
@@ -422,7 +447,7 @@ public sealed partial class OverlayViewModel
         item.CanStop = task.Ended == null && (task.CanStop || task.Followed);
         item.CanRetry = task.CanRetry;
         (item.IsScheduled, item.CanRun) = (task.Schedule.Length > 0, task.Stage == AgentTaskStage.Missed);
-        item.CanDismiss = task.Ended != null;
+        item.CanDismiss = task.Ended != null && !task.PausedProject;
         item.StopLabel = task.Followed ? T("Stop following") : task.Stage is AgentTaskStage.Draft or AgentTaskStage.PendingDispatch or AgentTaskStage.WaitsForTask or AgentTaskStage.WaitsForReset ? T("Cancel") : T("Stop");
     }
 
@@ -491,6 +516,20 @@ public sealed partial class OverlayViewModel
     {
         task.CanRetry = false;
         if (!await _host.Agents.RetryAsync(task.Id)) ShowError("The task still could not be delivered. Its line shows why.");
+        RefreshTasks();
+    }
+
+    internal void MoveTask(string id, string relative, bool after)
+    {
+        if (!_host.Agents.MoveTask(id, relative, after))
+            ShowError("Move pending tasks within one project and keep prerequisites first.");
+        RefreshTasks();
+    }
+
+    [RelayCommand]
+    private void ResumeProject(TaskItem task)
+    {
+        if (!_host.Agents.ResumeProject(task.Id)) ShowError("Check the task status before resuming.");
         RefreshTasks();
     }
 
