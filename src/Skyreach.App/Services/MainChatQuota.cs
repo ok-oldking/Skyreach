@@ -60,7 +60,8 @@ internal sealed partial class MainChatQuota(AppHost host)
     {
         _tried.Add(host.Provider.App);
         var candidates = Providers.Where(p => !_tried.Contains(p.App) && !RecentlyRefused(p.App)
-            && !(audio && p.App == "claude") && (CodexAccounts.Of(p.App) is not { } account || CodexAccounts.CanConfigure(account))).ToList();
+            && !ClaudeAccounts.IsSecondary(p.App)
+            && !(audio && ClaudeAccounts.IsClaude(p.App)) && (CodexAccounts.Of(p.App) is not { } account || CodexAccounts.CanConfigure(account))).ToList();
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop);
         timeout.CancelAfter(AgentTasks.LimitsLookupTimeout);
         var token = timeout.Token;

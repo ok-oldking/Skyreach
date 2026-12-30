@@ -43,7 +43,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
     internal sealed record Interrupted(string Id, string App, string Chat, DateTime Created, DateTime EndedAt, string Ended, string Problem, string Summary, string Title, string Folder,
         string Message, string Written, string? Continues, TokenUse? Tokens = null, RunOf? Scheduled = null, Delivery Delivery = Delivery.Active, string? ClientId = null, string? OldChat = null, string? MovedFrom = null, ModelChoice? Overrides = null, ModelUse? Actual = null, bool Pc = false, bool Read = false, WorkPlace? Place = null, string? Attention = null, bool Waiting = false, string? ResolvedBy = null, string? SupersededBy = null, bool? Done = null, string? ResumesAction = null, string? PublicRun = null, string? Reminder = null, string? Evidence = null, DateTime? SettledAt = null, WorkLog? Work = null, bool Dismissed = false, Development? Development = null, bool HoldMerge = false);
     internal sealed record SavedAddition(string Summary, Delivery State);
-    internal const string Codex = "codex", Gone = "The chat no longer exists.", TurnGone = "This turn is no longer in the chat.",
+    internal const string Codex = "codex", Claude = "claude", Gone = "The chat no longer exists.", TurnGone = "This turn is no longer in the chat.",
         TooLong = "The task took too long.", AppClosed = "The app that ran this was closed before it finished.",
         BecameBusy = "The chat is working on something else.";
 
@@ -254,7 +254,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
 
     public AgentTasks()
         : this(async (account, token) => await CodexAppServer.StartAsync(token, forTasks: true, account: account), AppPaths.ConfigDirectory, TimeProvider.System,
-            new ClaudeTasks(ClaudeSessions.Local(), ClaudeCli.Find), Antigravity.AntigravityTasks.Local(), Dsh.DshTasks.Local())
+            [.. ClaudeAccounts.All.Select(ClaudeTasks.Local), Antigravity.AntigravityTasks.Local(), Dsh.DshTasks.Local()])
     {
         IsOpen = CodexThreads.IsOpen;
         ConnectPc = async (account, host, token) => await CodexAppServer.StartAsync(token, host, forTasks: true, account: account);
@@ -279,7 +279,10 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
     }
 
     private static bool IsCodex(string app) => CodexAccounts.IsCodex(app);
+    private static bool IsClaude(string app) => ClaudeAccounts.IsClaude(app);
     private static CodexAccount RequireCodex(string app) => CodexAccounts.Of(app) ?? throw new AgentError(CodexAccounts.Missing(app));
+    private static ClaudeAccount RequireClaude(string app) =>
+        ClaudeAccounts.Of(app) is { } account && ClaudeAccounts.Exists(account) ? account : throw new AgentError(ClaudeAccounts.Missing(app));
 
     private volatile bool _denied;
 
@@ -409,7 +412,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                 _ = RunAsync(task, stop => DeliverAsync(task, stop));
                 continue;
             }
-            if (task is { Development.Sending: true } && (task.Chat.Length == 0 || (IsCodex(task.App) ? CodexAccounts.Of(task.App) == null : _others.All(o => o.App != task.App))))
+            if (task is { Development.Sending: true } && (task.Chat.Length == 0 || (IsCodex(task.App) ? CodexAccounts.Of(task.App) == null : _others.FirstOrDefault(o => o.App == task.App) is not { } known || known is ClaudeTasks { AccountExists: false })))
             {
                 _ = RunAsync(task, _ => Task.FromResult(new RelayResult(false, ClosedEarly, "", Unsure: true)));
                 continue;
@@ -422,12 +425,19 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                     _ = RunAsync(task, async token =>
                     {
                         task.Turn = ticket;
+                        if (other is ClaudeTasks { AccountExists: false }) return new(false, ClaudeAccounts.Missing(task.App), "");
                         var relay = OtherRelay(task, other);
                         if ((await other.ChatsAsync(token)).FirstOrDefault(c => c.Id == task.Chat) is not { } chat) return new(false, Gone, "");
                         task.Title = chat.Title;
                         if (task.Development == null) task.Folder = _worktrees.ProjectOf(chat.Folder);
                         return task.Followed ? await relay.FollowAsync(chat, task.ClientId, token)
                             : await relay.RejoinAsync(chat, task.Id, task.ClientId, task.RanHere, token);
+                    });
+                else if (IsClaude(task.App))
+                    _ = RunAsync(task, _ =>
+                    {
+                        task.Turn = ticket;
+                        return Task.FromResult(new RelayResult(false, ClaudeAccounts.Missing(task.App), ""));
                     });
                 continue;
             }
@@ -504,7 +514,9 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         if (!isSide && (isNew || !IsCodex(task.App)) && !Directory.Exists(folder)) return new(false, task.Place is { IsOwn: true } ? $"The worktree of this task, {folder}, no longer exists." : "The project's folder no longer exists.", "");
         if (!IsCodex(task.App))
         {
-            if (_others.FirstOrDefault(o => o.App == task.App) is not { } other) return new(false, "Skyreach does not support this app.", "");
+            if (_others.FirstOrDefault(o => o.App == task.App) is not { } other)
+                return new(false, IsClaude(task.App) ? ClaudeAccounts.Missing(task.App) : "Skyreach does not support this app.", "");
+            if (other is ClaudeTasks { AccountExists: false }) return new(false, ClaudeAccounts.Missing(task.App), "");
             if (isSide) LocalProjects.EnsureWorkspace(new(folder, ChatProject.ManagedName, other.Name));
             var relay = OtherRelay(task, other);
             relay.LookupHost = task.PcHost;
@@ -778,7 +790,10 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
 
     private ToolResult? WrongApp(string app)
     {
-        if (app.Length == 0 || _others.Any(o => o.App == app)) return null;
+        if (app.Length == 0) return null;
+        if (IsClaude(app))
+            return _others.FirstOrDefault(o => o.App == app) is { } claude && (claude is not ClaudeTasks ct || ct.AccountExists) ? null : new(ClaudeAccounts.Missing(app), true);
+        if (_others.Any(o => o.App == app)) return null;
         if (IsCodex(app)) return CodexAccounts.Of(app) != null ? null : new(CodexAccounts.Missing(app), true);
         return new($"App has to be one of: {string.Join(", ", CodexAccounts.All.Select(a => a.App).Concat(_others.Select(o => o.App)))}. Skyreach supports no other agents yet.", true);
     }
@@ -833,10 +848,13 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         return null;
     }
 
-    private async Task<(IOtherAgent Agent, OtherChat Chat)?> OtherChatAsync(string id, CancellationToken token)
+    private async Task<(IOtherAgent Agent, OtherChat Chat)?> OtherChatAsync(string id, CancellationToken token, string app = "")
     {
         foreach (var other in _others)
+        {
+            if (app.Length > 0 && other.App != app) continue;
             if ((await other.ChatsAsync(token)).FirstOrDefault(c => c.Id == id) is { } chat && !IsOwn(chat.Folder)) return (other, chat);
+        }
         return null;
     }
 
@@ -1162,8 +1180,10 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         return relay;
     }
 
-    private string AppName(string app) => app == TaskSchedule.Automatic ? Skyreach.Core.Localization.Localizer.T("Automatic")
+    internal string AppName(string app) => app == TaskSchedule.Automatic ? Skyreach.Core.Localization.Localizer.T("Automatic")
         : _others.FirstOrDefault(o => o.App == app)?.Name
+        ?? ClaudeAccounts.Of(app)?.Name
+        ?? (app.StartsWith(ClaudeAccount.Prefix, StringComparison.Ordinal) ? $"{ClaudeCodeBackend.Name} ({app[ClaudeAccount.Prefix.Length..]})" : null)
         ?? CodexAccounts.Of(app)?.Name
         ?? (app.StartsWith(CodexAccount.Prefix, StringComparison.Ordinal) ? $"Codex ({app[CodexAccount.Prefix.Length..]})" : "Codex");
 
@@ -1332,7 +1352,9 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         var clientId = Guid.NewGuid().ToString();
         AgentTask task;
         var busy = false;
-        var found = chat.Length > 0 ? await OtherChatAsync(chat, token) : null;
+        var found = chat.Length > 0 ? await OtherChatAsync(chat, token, app) : null;
+        if (found == null && chat.Length > 0 && continues.Length > 0 && NewestLocked(continues) is { } priorChat && IsClaude(priorChat.App) && WrongApp(priorChat.App) is { } missingChatAccount)
+            return missingChatAccount;
         if (found != null && !Directory.Exists(found.Value.Chat.Folder)) return new("The folder of this chat no longer exists.", true);
         if (found?.Chat.CannotContinue is { } closed) return new(closed, true);
         var other = side ? _others.FirstOrDefault(o => o.App == app) : found?.Agent;
@@ -1346,7 +1368,11 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                 (app, selection) = await SelectAgentAsync(folder, demand, token);
                 if (app.Length == 0) return new(selection, true);
             }
-            else if (app.Length == 0) app = await LastAppAsync(folder, token);
+            else if (app.Length == 0)
+            {
+                app = NewestLocked(continues)?.App ?? await LastAppAsync(folder, token);
+                if (WrongApp(app) is { } unavailable) return unavailable;
+            }
             other = _others.FirstOrDefault(o => o.App == app);
             if (other?.CannotStart(folder) is { } reason) return new(reason, true);
         }
@@ -1476,9 +1502,10 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         return await LaunchAndSettleAsync(task, side, other, token);
     }
 
-    /// <summary>The app that the project used last and that can start a chat there.</summary>
+    /// <summary>The automatic-eligible app that the project used last and that can start a chat there.</summary>
     private async Task<string> LastAppAsync(string folder, CancellationToken token) =>
-        (await ChatsAsync("", folder, "", 1, token)).Select(c => c.App).FirstOrDefault(a => _others.FirstOrDefault(o => o.App == a)?.CannotStart(folder) == null) ?? Codex;
+        (await ChatsAsync("", folder, "", 10, token)).Select(c => c.App)
+            .FirstOrDefault(a => !ClaudeAccounts.IsSecondary(a) && _others.FirstOrDefault(o => o.App == a)?.CannotStart(folder) == null) ?? Codex;
 
     /// <summary>What the agent needs to decide about this task and the ones beside it.</summary>
     private string Details(AgentTask task)

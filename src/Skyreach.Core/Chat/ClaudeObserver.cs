@@ -8,14 +8,15 @@ namespace Skyreach.Core.Chat;
 public sealed class ClaudeObserver : IWindowObserver, IPrivateModel
 {
     internal const string Model = "sonnet";
+    internal ClaudeAccount? Account { get; init; }
     internal Func<string?> Find { get; init; } = ClaudeCli.Find;
     internal Func<ProcessStartInfo, string, CancellationToken, Task<JsonElement>> Ask { get; init; } = AskAsync;
 
     public string LastReason { get; private set; } = "";
 
-    internal static ProcessStartInfo Command(string exe, PrivateQuestion question)
+    internal static ProcessStartInfo Command(string exe, PrivateQuestion question, ClaudeAccount? account = null)
     {
-        var info = ClaudeCli.Hidden(exe, Path.GetTempPath());
+        var info = ClaudeCli.Hidden(exe, Path.GetTempPath(), account);
         foreach (var argument in (string[])["-p", "--safe-mode", "--tools", "", "--strict-mcp-config", "--no-chrome", "--disable-slash-commands", "--no-session-persistence",
             "--model", Model, "--effort", question.Careful ? "medium" : "low", "--json-schema", JsonSerializer.Serialize(question.Schema), "--system-prompt", question.Rules,
             "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"])
@@ -44,7 +45,9 @@ public sealed class ClaudeObserver : IWindowObserver, IPrivateModel
     public async Task<JsonElement> AskAsync(PrivateQuestion question, CancellationToken token)
     {
         var exe = Find() ?? throw new ClaudeError(ClaudeCli.Missing);
-        var result = await Ask(Command(exe, question), Input(question), token);
+        JsonElement result;
+        try { result = await Ask(Command(exe, question, Account), Input(question), token); }
+        catch (ClaudeError error) when (error.Message == ClaudeCli.SignedOut) { throw new ClaudeError(ClaudeAccounts.SignedOut(Account)); }
         return result.Prop("structured_output") is { ValueKind: JsonValueKind.Object } answer ? answer : throw new InvalidOperationException("Observation failed.");
     }
 

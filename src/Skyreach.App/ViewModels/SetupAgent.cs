@@ -47,7 +47,7 @@ public sealed partial class SetupAgent(ChatProvider provider) : ObservableObject
     };
 
     /// <summary>How it takes the user's voice, which is what the choice changes most.</summary>
-    public string Voice => Provider.Id switch
+    public string Voice => Provider.StorageId switch
     {
         CodexAppServerBackend.Id => T("Hears your voice directly and can read its replies aloud with your ChatGPT voice."),
         AntigravityBackend.Id => T("Hears your voice directly with its Gemini models."),

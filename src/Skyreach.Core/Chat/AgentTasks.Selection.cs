@@ -87,8 +87,9 @@ public sealed partial class AgentTasks
     private async Task<(string App, string Reason)> SelectAgentAsync(string folder, int demand, CancellationToken token)
     {
         if (!PreferQuota || UsageLimits is not { } reader) return (await LastAppAsync(folder, token), "");
-        // DSH has no subscription meter and can route to paid models. Never choose it as the unknown-quota fallback.
-        var candidates = CodexAccounts.All.Select(a => a.App).Concat(_others.Select(o => o.App).Where(UsageLimits.ReportsUsage));
+        // DSH has no subscription meter and can route to paid models. Additional Claude Code accounts are manual-only.
+        var candidates = CodexAccounts.All.Select(a => a.App)
+            .Concat(_others.Select(o => o.App).Where(app => !ClaudeAccounts.IsSecondary(app) && UsageLimits.ReportsUsage(app)));
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(LimitsLookupTimeout);
 

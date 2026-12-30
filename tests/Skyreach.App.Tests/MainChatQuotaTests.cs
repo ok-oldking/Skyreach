@@ -295,4 +295,87 @@ public partial class CompanionOverlayTests
             Assert.True(vm.StatusIsError);
         }, provider: Fake(first));
     }
+
+    [Fact]
+    public Task MainQuotaNeverSwitchesToAdditionalClaudeAccountsOnExhaustion()
+    {
+        var first = new LongChat();
+        var workChat = new LongChat();
+        var workProvider = QuotaProvider(workChat, "claude@work") with { AccountId = "work" };
+        return Run(async (host, vm, _) =>
+        {
+            host.Limits = Quotas(("codex", 0), ("claude", 0), ("claude@work", 95));
+            vm.MainQuota = new(host) { Providers = [host.Provider, QuotaProvider(new(), "claude"), workProvider] };
+            await host.Limits.ReadAsync("codex");
+            await Opened(vm, first, Talk);
+            Say(vm, "Question");
+            await Until(() => !vm.IsReplyPending);
+            Assert.Empty(first.Sent);
+            Assert.Empty(workChat.Sent);
+            Assert.Same(first, host.Chat);
+            Assert.NotEqual(workProvider, host.Provider);
+            Assert.Equal("Question", vm.ComposerText);
+            Assert.True(vm.StatusIsError);
+        }, provider: Fake(first));
+    }
+
+    [Fact]
+    public async Task AppHostAndSettingsCatalogPersistExplicitSecondaryClaudeAccountAndDoNotFallbackWhenSignedOut()
+    {
+        var profile = Directory.CreateTempSubdirectory("skyreach-app-claude-accounts-");
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(profile.FullName, ".claude"));
+            Directory.CreateDirectory(Path.Combine(profile.FullName, ".claude-work"));
+            using var claudeScope = ClaudeAccounts.UseForTest(profile.FullName, Path.Combine(profile.FullName, ".claude"));
+            var workAccount = ClaudeAccounts.Find("work")!;
+            var workChat = new LongChat();
+            var workProvider = Fake(workChat) with
+            {
+                Id = ClaudeCodeBackend.Id + "@work",
+                Name = workAccount.Name,
+                App = workAccount.App,
+                AccountId = workAccount.Id,
+                SavedChat = s => s.ClaudeAccountChats.GetValueOrDefault("work", ""),
+                SaveChat = (s, c) => s.ClaudeAccountChats["work"] = c,
+                SavedModel = s => s.ClaudeAccountModels.GetValueOrDefault("work"),
+                SaveModel = (s, m) => s.ClaudeAccountModels["work"] = m
+            };
+            await Run(async (host, vm, _) =>
+            {
+                var catalog = new AppSettingsCatalog(host, vm, () => null, _ => { });
+                Assert.NotNull(catalog.Find("claude@work_model"));
+                Assert.NotNull(catalog.Find("claude@work_effort"));
+                Assert.NotNull(catalog.Find("claude@work_side_chat_model"));
+
+                var draft = new SettingsDraft(new Core.Configuration.AppSettings());
+                Assert.Null(catalog.Find("claude@work_model")!.Write(draft, "claude-opus-5-6"));
+                Assert.Null(catalog.Find("claude@work_effort")!.Write(draft, "high"));
+                var applied = new Core.Configuration.AppSettings();
+                catalog.Find("claude@work_model")!.Copy(draft.Values, applied);
+                catalog.Find("claude@work_effort")!.Copy(draft.Values, applied);
+                Assert.Equal(new ModelChoice("claude-opus-5-6", "high"), applied.ClaudeAccountModels["work"]);
+
+                Assert.True(host.SwitchProvider(workProvider));
+                Assert.Equal((ClaudeCodeBackend.Id, "work"), (host.Settings.DefaultProvider, host.Settings.ClaudeAccount));
+
+                var defaultClaude = new LongChat();
+                host.Limits = Quotas(("claude@work", 50), ("claude", 90));
+                vm.MainQuota = new(host) { Providers = [workProvider, QuotaProvider(defaultClaude, "claude")] };
+                await Opened(vm, workChat, Talk);
+                Say(vm, "Check work account");
+                Assert.Single(workChat.Sent);
+                workChat.Refuse(ClaudeAccounts.SignedOut(workAccount));
+                await Until(() => !vm.IsReplyPending);
+                Assert.Same(workChat, host.Chat);
+                Assert.Empty(defaultClaude.Sent);
+                Assert.True(vm.StatusIsError);
+                Assert.Contains(".claude-work", vm.Status);
+            });
+        }
+        finally
+        {
+            profile.Delete(true);
+        }
+    }
 }

@@ -70,8 +70,9 @@ public sealed partial class AgentTasks
             if (app == Dsh.DshBackend.Id)
                 return await new Dsh.DshTurn(Dsh.DshCli.StartAsync).RunAsync(folder.FullName, null, true, true, new("", prompt, []),
                     run == null ? null : new(run.Model, run.Effort), null, null, token);
-            var exe = app == "claude" ? ClaudeCli.Find() : AntigravityCli.Find();
-            var command = ResearchCommand(app, exe ?? throw new AgentError(NoAnswer), folder.FullName, run);
+            var claude = IsClaude(app) ? RequireClaude(app) : null;
+            var exe = claude != null ? ClaudeCli.Find() : AntigravityCli.Find();
+            var command = ResearchCommand(app, exe ?? throw new AgentError(NoAnswer), folder.FullName, run, claude);
             using var process = CliProcess.Start(command, keepTree: true);
             try
             {
@@ -92,17 +93,21 @@ public sealed partial class AgentTasks
         }
     }
 
-    internal static ProcessStartInfo ResearchCommand(string app, string exe, string folder, ModelRun? run)
+    internal static ProcessStartInfo ResearchCommand(string app, string exe, string folder, ModelRun? run, ClaudeAccount? claude = null)
     {
-        var info = app switch
+        ProcessStartInfo info;
+        if (IsClaude(app))
         {
-            "claude" => CliProcess.Command(exe, folder,
-                "-p", "--tools", "WebSearch,WebFetch", "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence",
-                "--allowedTools", "WebSearch,WebFetch", "--max-turns", "5", "--settings", """{"disableAllHooks":true}"""),
-            "antigravity" => CliProcess.Command(exe, folder,
-                "-p", "--mode", "plan", "--sandbox", "--disable-slash-commands", "--print-timeout", "80s"),
-            _ => throw new AgentError(NoAnswer)
-        };
+            info = ClaudeCli.Hidden(exe, folder, claude);
+            foreach (var argument in (string[])["-p", "--tools", "WebSearch,WebFetch", "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence",
+                "--allowedTools", "WebSearch,WebFetch", "--max-turns", "5", "--settings", """{"disableAllHooks":true}"""])
+                info.ArgumentList.Add(argument);
+        }
+        else if (app == "antigravity")
+        {
+            info = CliProcess.Command(exe, folder, "-p", "--mode", "plan", "--sandbox", "--disable-slash-commands", "--print-timeout", "80s");
+        }
+        else throw new AgentError(NoAnswer);
         info.Environment[CliProcess.TaskVariable] = "1";
         if (run is { Model.Length: > 0 }) { info.ArgumentList.Add("--model"); info.ArgumentList.Add(run.Model); }
         if (run is { Effort.Length: > 0 }) { info.ArgumentList.Add("--effort"); info.ArgumentList.Add(run.Effort); }
