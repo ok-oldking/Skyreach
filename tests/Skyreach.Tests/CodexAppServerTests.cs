@@ -1053,10 +1053,14 @@ public partial class CodexAppServerTests
         chat.ResponseFinished += (ok, _) => done.TrySetResult(ok);
         chat.LocalVoiceUpdated += (text, final) => { if (final) output.Enqueue("voice: " + text); };
         chat.SpeechLineReady += (text, answer) => output.Enqueue((answer ? "answer: " : "early: ") + text);
-        chat.AnswerRestarted += () => output.Enqueue("restarted");
+        chat.AnswerRestarted += _ => output.Enqueue("restarted");
         chat.Start();
         var session = await opened.Task.WaitAsync(Timeout);
-        chat.RequestSend(new(session.Id, "One", []));
+        var stamp = new MessageStamp(DateTimeOffset.Now, MessageInput.Voice);
+        var edit = Tool("edit", "show_transcript", $"#{stamp.VoiceId} Won");
+        var corrections = new List<(string, string)>();
+        chat.VoiceCorrected += (id, words) => corrections.Add((id, words));
+        chat.RequestSend(new(session.Id, "One", []) { Stamp = stamp });
         await UntilAsync(() => chat.OwnsRunningTask);
         Item(Tool("p", "set_progress", "Looking"));
         if (saysFirst) Item(Note("n1", "Let me look."));
@@ -1064,8 +1068,10 @@ public partial class CodexAppServerTests
         Item(Command("c1"));
         Item(Note("n2", "A note."));
         Item(Command("c2"), "item/started");
+        Item(edit, "item/started");
         Assert.True(await chat.SteerAsync(new(session.Id, "Two", [])));
         // Codex takes the message only after the steps that it had already asked for.
+        Item(edit);
         Item(Command("c2"));
         Item(Command("c3"));
         Item(Said("u2", "Two"));
@@ -1075,6 +1081,8 @@ public partial class CodexAppServerTests
         Item(Answer("Both are done."));
         server.Notify("turn/completed", new { threadId = "t1", turn = new { id = "turn1", status = "completed" } });
         Assert.True(await done.Task.WaitAsync(Timeout));
+        Assert.Equal((stamp.VoiceId, "Won"), Assert.Single(corrections));
+        Assert.Single(server.Calls, c => c.Method == "thread/queue/start");
         Assert.Equal([.. saysFirst ? ["early: Let me look."] : Array.Empty<string>(), "restarted", "early: Two as well, then.", "voice: Both are done."], output);
     }
 
@@ -1265,7 +1273,7 @@ public partial class CodexAppServerTests
         chat.Notice += notices.Add;
         chat.ResponseFinished += (ok, _) => done.TrySetResult(ok);
         var voice = new List<string>();
-        chat.AnswerRestarted += () => voice.Add("restarted");
+        chat.AnswerRestarted += _ => voice.Add("restarted");
         chat.LocalVoiceUpdated += (text, _) => voice.Add(text);
         chat.Start();
         var session = await opened.Task.WaitAsync(Timeout);

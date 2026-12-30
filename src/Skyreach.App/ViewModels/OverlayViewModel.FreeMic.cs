@@ -484,11 +484,16 @@ public sealed partial class OverlayViewModel
             _steeredFrom = before.Before;
             _freeMicQuestion = before.FreeMic;
             _droppedLast = true;
+            var archived = History.Count > before.HistoryCount ? History[before.HistoryCount] : null;
             while (History.Count > before.HistoryCount) History.RemoveAt(History.Count - 1);
             LocalCaption = null;
-            Prompt = before.Prompt;
+            // The previous bubble may have received its transcript while this one was on screen.
+            var changed = archived is { IsUser: true } && archived.Text != (before.Caption ?? before.Prompt);
+            Prompt = changed ? archived!.Text : before.Prompt;
+            OriginalPrompt = archived?.OriginalText;
+            _voiceId = before.VoiceId;
             PromptIsReport = before.IsReport;
-            LocalCaption = before.Caption;
+            if (!changed) LocalCaption = before.Caption;
             _typedWithAudio = before.TypedWithAudio;
             PromptAttachments = before.Attachments;
             PromptTask = before.Task;

@@ -12,7 +12,7 @@ public interface ISteeringChat
     /// <summary>False when it could not join, so Skyreach sends it after the reply.</summary>
     Task<bool> SteerAsync(ChatRequest request);
     /// <summary>A message joined the task. The speech events after this belong to a new answer.</summary>
-    event Action? AnswerRestarted;
+    event Action<ChatRequest>? AnswerRestarted;
 }
 
 /// <summary>
@@ -65,6 +65,12 @@ public interface IRecoveringChat
     event Action<string, RecoveredReply, ChatMessage?>? ReplyRecovered;
     /// <summary>The user does not want to continue the reply that was cut off.</summary>
     void ForgetInterrupted();
+}
+
+/// <summary>Transcripts addressed to one voice or mic message, including messages added during a reply.</summary>
+public interface IVoiceCorrections
+{
+    event Action<string, string>? VoiceCorrected;
 }
 
 /// <summary>Takes <see cref="ChatRequest.OggOpus"/>. Without this, Skyreach transcribes speech on this PC.</summary>

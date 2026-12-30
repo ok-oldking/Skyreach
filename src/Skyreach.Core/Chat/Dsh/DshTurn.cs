@@ -67,7 +67,9 @@ internal sealed class DshTurn(DshCli.Connect connect)
         if (request.Heard is { Length: > 0 } heard) Text(ClaudeCli.Note(ClaudeCli.HeardNote, heard));
         if (request.Snapshots is { Length: > 0 } snapshots) Text(ClaudeCli.Note(ClaudeCli.SnapshotsNote, snapshots));
         if (request.FreeMic) Text(ClaudeCli.OpenMicrophone);
-        if (request.OggOpus != null && request.Transcript != request.Text) Text(request.Transcript);
+        var recording = request.OggOpus != null && request.Stamp?.VoiceId != null;
+        if (recording) Text(request.Stamp!.Add(request.Transcript!.Trim()));
+        else if (request.OggOpus != null && request.Transcript != request.Text) Text(request.Transcript);
         foreach (var bytes in request.Pictures)
         {
             var data = bytes.AsSpan();
@@ -78,7 +80,8 @@ internal sealed class DshTurn(DshCli.Connect connect)
                 : throw new AgentError(DshCli.Images);
             parts.Add(new { type = "image", mimeType = mime, data = Convert.ToBase64String(bytes) });
         }
-        if (request.AgentMessage is { Length: > 0 } message) parts.Add(new { type = "text", text = message });
+        if ((recording ? request.Message : request.AgentMessage) is { Length: > 0 } message)
+            parts.Add(new { type = "text", text = recording ? "Typed text and attachments:\n" + message : message });
         return parts;
     }
 

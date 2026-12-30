@@ -163,7 +163,7 @@ public sealed partial class OverlayViewModel
     private List<ChatMessage> Conversation()
     {
         var messages = History.ToList();
-        if (HasPrompt) messages.Add(new ChatMessage(PromptIsReport ? ChatMessage.ReportRole : "user", DisplayPrompt) { Attachments = PromptAttachments, Task = PromptTask });
+        if (HasPrompt) messages.Add(CurrentQuestion());
         if (HasAnswer) messages.Add(new ChatMessage("assistant", ReplyText, ReplyHtml));
         return messages;
     }
@@ -171,7 +171,13 @@ public sealed partial class OverlayViewModel
     /// <summary>The first message in a new session gets the note along.</summary>
     private ChatRequest WithHandover(ChatRequest request)
     {
-        if (_handover is not { } from) return request;
+        if (_handover is not { } from)
+        {
+            if (request.Stamp != null && (_compacting || Lines.Get(_line)?.Parts.LastOrDefault() is { NeedsDate: true, Compacted: not null } part
+                && part.Chat == _chatId && part.App == _host.Provider.App))
+                return request with { Handover = HandoverNote.AfterCompaction(Conversation()) ?? request.Handover };
+            return request;
+        }
         if (from.Delivered)
         {
             _handover = null;

@@ -300,6 +300,33 @@ public partial class CompanionOverlayTests
     }
 
     [Fact]
+    public Task CorrectedHistorySurvivesRestartAndGoesOnceToTheShortenedChat()
+    {
+        var chat = new LongChat { ContextTokens = 200_000, IsConnecting = false };
+        return Run(async (_, vm, _) =>
+        {
+            var message = new ChatMessage("user", "AB store").Correct("App Store");
+            new SavedConversation("plain", "chat-a", [message]).Save();
+            var restored = SavedConversation.Read()!.Messages.Single();
+            Assert.Equal((message.Text, message.OriginalText), (restored.Text, restored.OriginalText));
+            await Opened(vm, chat, restored, new("assistant", "OK"));
+            Assert.Equal((message.Text, message.OriginalText), (vm.DisplayPrompt, vm.OriginalPrompt));
+            Say(vm, "More");
+            chat.Finish();
+            await Until(() => !vm.IsReplyPending);
+            vm.TickSession(DateTime.UtcNow.AddSeconds(40));
+            Assert.Equal(1, chat.Compactions);
+            Say(vm, "Next");
+            Assert.Contains("App Store", chat.Sent[^1].Handover);
+            Assert.DoesNotContain("AB store", chat.Sent[^1].Handover);
+            chat.Finish();
+            await Until(() => !vm.IsReplyPending);
+            Say(vm, "Again");
+            Assert.Null(chat.Sent[^1].Handover);
+        }, provider: Fake(chat));
+    }
+
+    [Fact]
     public Task ALongChatIsShortenedInAPauseAndNotTooOften()
     {
         var chat = new LongChat { ContextTokens = 200_000, IsConnecting = false };

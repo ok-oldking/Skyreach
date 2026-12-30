@@ -11,6 +11,11 @@ internal sealed partial record MessageStamp(DateTimeOffset Sent, MessageInput In
     internal const string Instructions = "Skyreach prefixes user messages with [local time, optional +Nm since the previous user message, optional input]. " +
         "Date and UTC offset appear when needed. No input label means typed, voice means deliberate speech, mic means open microphone and may be unrelated. Never mention or repeat this prefix.";
 
+    // A reply may cover several messages, even within the same minute. Retries keep the same ID.
+    private static int _next = Random.Shared.Next(90_000_000);
+    private readonly string _id = (10_000_000 + Interlocked.Increment(ref _next) % 90_000_000).ToString(CultureInfo.InvariantCulture);
+    internal string? VoiceId => Input == MessageInput.Typed ? null : _id;
+
     internal DateTimeOffset? Previous { get; init; }
     internal bool Fresh { get; init; }
 
@@ -23,7 +28,7 @@ internal sealed partial record MessageStamp(DateTimeOffset Sent, MessageInput In
             var gap = Previous is { } before && (Sent - before).TotalMinutes is >= 5 and var minutes
                 ? FormattableString.Invariant($" +{(long)minutes}m") : "";
             var source = Input switch { MessageInput.Mic => " mic", MessageInput.Voice => " voice", _ => "" };
-            return $"[{when}{gap}{source}]";
+            return $"[{when}{gap}{source}{(VoiceId == null ? "" : " #" + VoiceId)}]";
         }
     }
 
@@ -31,8 +36,10 @@ internal sealed partial record MessageStamp(DateTimeOffset Sent, MessageInput In
     // Remove exactly one, even when the user's first words are another copy of the tag.
     internal string Add(string text) => Tag + "\u2063" + (text.Length == 0 ? "" : " " + text);
 
-    [GeneratedRegex(@"^\[(?:[0-9]{4}-[0-9]{2}-[0-9]{2} )?[0-9]{2}:[0-9]{2}(?: [+-][0-9]{2}:[0-9]{2})?(?: \+[0-9]+m)?(?: voice| mic)?\]\u2063 ?")]
+    [GeneratedRegex(@"^\[(?:[0-9]{4}-[0-9]{2}-[0-9]{2} )?[0-9]{2}:[0-9]{2}(?: [+-][0-9]{2}:[0-9]{2})?(?: \+[0-9]+m)?(?:(?: voice| mic)(?: #([0-9]{8}))?)?\]\u2063 ?")]
     private static partial Regex Prefix();
+
+    internal static string? ReadVoiceId(string text) => Prefix().Match(text).Groups[1] is { Success: true } id ? id.Value : null;
 
     internal static string Remove(string text) => Prefix().Replace(text, "", 1);
 }

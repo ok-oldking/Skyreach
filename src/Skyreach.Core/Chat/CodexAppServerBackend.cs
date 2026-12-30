@@ -12,7 +12,7 @@ namespace Skyreach.Core.Chat;
 /// Messages go into the chat's queue, so an app that has the chat open runs them and
 /// shows them live. When no app picks a message up, Skyreach runs it in its own app server.
 /// </summary>
-public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat, ISteeringChat, IRecoveringChat, IAudioChat, IEarlySpeechChat, IInterimReplyChat, ITranscriptChat,
+public sealed class CodexAppServerBackend : ILocalChatBackend, IVoiceCorrections, IModelChoiceChat, ISteeringChat, IRecoveringChat, IAudioChat, IEarlySpeechChat, IInterimReplyChat, ITranscriptChat,
     ICodexVoiceChat, IToolChat, IProactiveChat, IReviewingChat, ICompactingChat, IAgentRelay, IContextCompactionSource
 {
     public const string Id = "codex-app";
@@ -86,13 +86,14 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
     /// </summary>
     public event Action<string, bool>? SpeechLineReady;
     /// <summary>A message joined the task. The speech events after this belong to a new answer.</summary>
-    public event Action? AnswerRestarted;
+    public event Action<ChatRequest>? AnswerRestarted;
     /// <summary>False when <see cref="LocalVoiceUpdated"/> already includes the messages from before the answer.</summary>
     public bool SeparatesEarlyMessages => _presentation != null;
     public bool ShowsEarlyMessage => _presentation?.IsPreview == true;
     public event Action<ChatMessage>? InterimReply;
     public event Action<string, string>? VoicePromptUpdated;
     public bool EnablePresentation { get; init; }
+    public event Action<string, string>? VoiceCorrected;
     public event Action<string>? Notice;
     internal event Action<string>? TaskAnswer;
     public event Action<string>? Progress;
@@ -890,9 +891,8 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
         if (found.Queued.ValueKind == JsonValueKind.Object)
         {
             var input = found.Queued.Items("input").ToList();
-            text = CodexThreads.UserWords(input);
+            (question, text) = CodexThreads.Question(input);
             spoken = input.Any(i => i.Str("type") is "audio" or "localAudio");
-            question = spoken ? AgentReport.Message(text).Spoken() : AgentReport.Message(text);
         }
         Report(RecoveredReply.Following, question);
         TurnResult result;
@@ -1223,7 +1223,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
 
     // Codex reads attachments when it takes the message, which can be long after the call returns.
     private readonly List<CodexAttachments> _steerFiles = [];
-    private readonly ConcurrentQueue<ChatRequest> _steered = new();
+    private readonly ConcurrentQueue<(ChatRequest Request, bool RawAudio)> _steered = new();
     private const string SteeredEvent = "skyreach/steered";
     internal static TimeSpan SteerWait = TimeSpan.FromSeconds(3);
     internal const string HeardKey = "skyreach_heard", SnapshotsKey = "skyreach_snapshots";
@@ -1295,7 +1295,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
             }
             if (!request.FreeMic) _onlyFreeMic = false;
             // Handled in order with the output, so text from before does not appear as the new answer.
-            _steered.Enqueue(request);
+            _steered.Enqueue((request, request.OggOpus != null && !RecordingNote.HasWords(recording)));
             _events.Writer.TryWrite((SteeredEvent, JsonSerializer.SerializeToElement(new { threadId = own.ThreadId, turnId = own.TurnId }), null));
             Log.Info("Added a message to the running Codex task");
             return true;
@@ -1313,7 +1313,8 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
     /// </summary>
     private async Task<string?> RecordingNoteAsync(ChatRequest request, CancellationToken token)
     {
-        if (request.OggOpus is not { } recording || Account is null or { Provider: "" or "openai" }) return null;
+        if (request.OggOpus is not { } recording) return null;
+        if (Account is null or { Provider: "" or "openai" }) return RecordingNote.Known(request);
         var words = request.Transcript;
         if (string.IsNullOrWhiteSpace(words) && Transcribe is { } transcribe)
         {
@@ -1551,7 +1552,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
         }
         Delivered?.Invoke(Delivery.Queued);
         SendFinished?.Invoke(true, text, "");
-        ExpectReply(text, oggOpus != null);
+        ExpectReply(text, oggOpus != null && !RecordingNote.HasWords(recording));
         ResponseChanged?.Invoke("Waiting for the reply…", "");
         return await WaitForTurnAsync(threadId, text, oggOpus != null, clientId, submission, before, token);
     }
@@ -1722,7 +1723,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
     }
 
     /// <summary>Start with an empty answer to a new message.</summary>
-    private void ExpectReply(string text, bool spoken)
+    private void ExpectReply(string text, bool rawAudio)
     {
         text = AttachmentNote.Split(text).Text;
         _canSpeakEarly = true;
@@ -1731,14 +1732,15 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
         {
             var session = _sessionId;
             _presentation = new CodexPresentation(Display, LocalVoiceUpdated, value => Progress?.Invoke(value),
-                value => Notice?.Invoke(value), !spoken || session == null ? null
+                value => Notice?.Invoke(value), !rawAudio || session == null ? null
                     : transcript => VoicePromptUpdated?.Invoke(session, ChatRequest.VoicePrompt(text, transcript)),
                 line => { _canSpeakEarly = false; SpeechLineReady?.Invoke(line, true); },
                 (tool, value) => ProactiveRequested?.Invoke(tool, value), () =>
                 {
                     _ignoredSpeech = true;
                     UtteranceIgnored?.Invoke();
-                }, _scope, message => InterimReply?.Invoke(message));
+                }, _scope, message => InterimReply?.Invoke(message),
+                (id, words) => VoiceCorrected?.Invoke(id, words));
         }
         else _reply = new CodexReply(LocalVoiceUpdated);
     }
@@ -1889,7 +1891,14 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
                 _steps.Seen();
                 if (data.Str("itemId", data.Prop("item").Str("id")) is { Length: > 0 } itemId)
                 {
-                    if (earlier.Contains(itemId)) continue;
+                    if (earlier.Contains(itemId))
+                    {
+                        // A correction names its own bubble even if another message has since joined.
+                        var previous = data.Prop("item");
+                        if (method == "item/completed" && CodexPresentation.IsCorrection(previous.Str("tool"), previous.Prop("arguments")))
+                            _presentation?.Receive(previous);
+                        continue;
+                    }
                     started.Add(itemId);
                 }
                 if (method is "item/started" or "item/completed")
@@ -1917,9 +1926,9 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
                     case SteeredEvent when _steered.TryDequeue(out var steered):
                         earlier.UnionWith(started);
                         order.Clear();
-                        AnswerRestarted?.Invoke();
-                        _scope.Join(steered.FreeMic);
-                        ExpectReply(steered.Text, steered.OggOpus != null);
+                        AnswerRestarted?.Invoke(steered.Request);
+                        _scope.Join(steered.Request.FreeMic);
+                        ExpectReply(steered.Request.Text, steered.RawAudio);
                         break;
                     case "item/started" when data.Prop("item").Str("phase") == "commentary":
                         commentary.Add(data.Prop("item").Str("id"));
@@ -2230,24 +2239,14 @@ internal static class CodexThreads
         {
             var items = turn.Items("items").ToList();
             var ignored = Ignored(items);
+            var edits = CodexPresentation.Transcripts(items).Select(CodexPresentation.Addressed).OfType<(string Id, string Words)>().ToList();
             if (ignored.Count > 0 && ignored.Count == items.Count(i => i.Str("type") == "userMessage")) continue;
             for (var i = 0; i < items.Count; i++)
             {
                 var item = items[i];
                 if (item.Str("type") != "userMessage" || ignored.Contains(i)) continue;
-                var message = AgentReport.Message(UserText(item));
-                var text = message.Text;
-                if (HasAudio(item))
-                {
-                    // Each message added to a running task has its own transcript.
-                    var transcript = CodexPresentation.SavedTranscript(items.Skip(i + 1).TakeWhile(x => x.Str("type") != "userMessage"));
-                    var audio = item.Items("content").FirstOrDefault(c => c.Str("type") == "audio");
-                    messages.Add(message.Spoken(transcript) with
-                    {
-                        PendingCaption = transcript == null ? VoiceCaption.FromHistory(audio.Str("url"), text) : null
-                    });
-                }
-                else if (text.Length > 0 || message.Attachments.Count > 0) messages.Add(message);
+                var message = Question(item.Items("content"), edits, items.Skip(i + 1).TakeWhile(x => x.Str("type") != "userMessage")).Message;
+                if (message.Text.Length > 0 || message.Attachments.Count > 0) messages.Add(message);
             }
             var reply = CodexPresentation.SavedDisplay(turn) ?? ReplyText(turn);
             // An answer that was cut off before its text was written may already have been heard.
@@ -2304,9 +2303,34 @@ internal static class CodexThreads
 
     public static string UserText(JsonElement item) => UserWords(item.Items("content"));
 
-    internal static string UserWords(IEnumerable<JsonElement> content) =>
-        MessageStamp.Remove(RecordingNote.Remove(HandoverNote.Remove(string.Join("\n",
-            content.Where(c => c.Str("type") == "text").Select(c => c.Str("text"))).Trim())));
+    internal static string UserWords(IEnumerable<JsonElement> content) => Input(content).Text;
+
+    private static (string Text, string? Id, bool Spoken, string? Original) Input(IEnumerable<JsonElement> content)
+    {
+        var raw = HandoverNote.Remove(string.Join("\n", content.Where(c => c.Str("type") == "text").Select(c => c.Str("text"))).Trim());
+        var id = MessageStamp.ReadVoiceId(raw);
+        var audio = content.Any(c => c.Str("type") is "audio" or "localAudio");
+        // A relay may retain the recognition but drop the audio. A typed example of a note is user text.
+        var original = audio || id != null ? RecordingNote.Original(raw) : null;
+        var spoken = audio || original != null;
+        return (MessageStamp.Remove(spoken ? RecordingNote.Remove(raw) : raw), id, spoken, original);
+    }
+
+    internal static (ChatMessage Message, string Text) Question(IEnumerable<JsonElement> content,
+        IReadOnlyList<(string Id, string Words)>? edits = null, IEnumerable<JsonElement>? following = null)
+    {
+        var (text, id, spoken, original) = Input(content);
+        var message = AgentReport.Message(text);
+        var edit = id == null ? null : edits?.FirstOrDefault(e => e.Id == id && e.Words != (spoken ? original : message.Text)).Words;
+        if (!spoken) return (message.Correct(edit), text);
+        // Unaddressed tool output is only a first transcript for audio without recognized words.
+        var transcript = edit ?? original ?? CodexPresentation.SavedTranscript(following ?? []);
+        var audio = content.FirstOrDefault(c => c.Str("type") == "audio");
+        return (message.Spoken(transcript, original) with
+        {
+            PendingCaption = transcript == null ? VoiceCaption.FromHistory(audio.Str("url"), message.Text) : null
+        }, text);
+    }
 
     /// <summary>All of the turn's messages to the user, including progress notes.</summary>
     public static string ReplyText(JsonElement turn, bool includeProgress = true) =>

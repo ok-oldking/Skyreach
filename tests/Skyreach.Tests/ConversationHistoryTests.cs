@@ -56,6 +56,68 @@ public sealed class ConversationHistoryTests : IDisposable
     }
 
     [Fact]
+    public async Task VoiceEditsFollowTheirOwnMessageIntoSearchAndHandover()
+    {
+        const string original = "刚才 scary 做的图标", fixedText = "刚才 Skyreach 做的图标";
+        var first = new MessageStamp(DateTimeOffset.Now, MessageInput.Voice);
+        var next = new MessageStamp(first.Sent, MessageInput.Mic);
+        var typed = new MessageStamp(first.Sent, MessageInput.Typed);
+        object User(MessageStamp stamp, string text) => new { type = "userMessage", content = new[] { new { type = "text", text = stamp.Add(text) } } };
+        var turn = Json(new { items = new object[]
+        {
+            User(first, original), User(next, "嗯好"), User(typed, original),
+            PresentationTests.Output("s", "speak", "好的。"),
+            PresentationTests.Output("same", "show_transcript", $"#{first.VoiceId} {original}"),
+            PresentationTests.Output("f", "show_transcript", $"#{first.VoiceId} {fixedText}"),
+            PresentationTests.Output("n", "show_transcript", $"#{next.VoiceId} 嗯好"),
+            PresentationTests.Output("t", "show_transcript", "Overwrite typed"),
+            PresentationTests.Output("x", "show_transcript", $"#{next.VoiceId} Wrong", status: "failed")
+        } });
+        var history = CodexThreads.History([turn]);
+        Assert.Equal([fixedText, "嗯好", original, "好的。"], history.Select(m => m.Text));
+        Assert.Equal(original, history[0].OriginalText);
+        Assert.All(history.Skip(1), m => Assert.Null(m.OriginalText));
+        Assert.Equal(original, CodexThreads.UserText(turn.Items("items").First()));
+        var note = HandoverNote.Compose(history.Take(2).ToList(), [], 1);
+        Assert.Contains(fixedText, note);
+        Assert.DoesNotContain(original, note);
+        var (_, records, search, _) = Three();
+        records.Chats["codex@relay:b"] = new(PastState.Read, [new("v", Start, history[0])]);
+        Assert.Equal([fixedText], Texts(await Search(search, "Skyreach")));
+        Assert.Empty(Texts(await Search(search, "scary")));
+    }
+
+    [Fact]
+    public void CorrectedRecordingPreservesTheRecognitionAndAnyTypedPart()
+    {
+        var request = new ChatRequest("s", "Typed", [], [1]) { Stamp = new(Start, MessageInput.Mic), Transcript = "AB store" };
+        var input = RecordingNote.Add(request.AgentMessage, RecordingNote.Known(request));
+        ChatMessage Reload(params object[] calls) => CodexThreads.History([Json(new
+        {
+            items = new object[] { new { type = "userMessage", content = new object[] { new { type = "text", text = input }, new { type = "localAudio" } } } }.Concat(calls)
+        })]).Single();
+        Assert.Equal("AB store\nTyped", Reload().Text);
+        Assert.Equal("AB store\nTyped", Reload(PresentationTests.Output("old", "show_transcript", "wrong bubble")).Text);
+        var corrected = Reload(PresentationTests.Output("f", "show_transcript", $"#{request.Stamp.VoiceId} App Store"));
+        Assert.Equal("App Store\nTyped", corrected.Text);
+        Assert.Equal("AB store\nTyped", corrected.OriginalText);
+        var withoutAudio = Json(new { type = "userMessage", content = new[] { new { type = "text", text = input } } });
+        var edit = PresentationTests.Output("f", "show_transcript", $"#{request.Stamp.VoiceId} App Store");
+        Assert.Equal(corrected, Assert.Single(CodexThreads.History([Json(new { items = new object[] { withoutAudio, edit } })])));
+        Assert.Equal("AB store\nTyped", CodexThreads.Question(withoutAudio.Items("content")).Message.Text);
+    }
+
+    [Fact]
+    public void PastingARecordingNoteDoesNotTruncateATypedMessage()
+    {
+        var text = RecordingNote.Add("Explain this", RecordingNote.Compose("example"));
+        var typed = new MessageStamp(Start, MessageInput.Typed);
+        var user = new { type = "userMessage", content = new[] { new { type = "text", text = typed.Add(text) } } };
+        Assert.Equal(text, CodexThreads.UserText(Json(user)));
+        Assert.Equal(text, Assert.Single(CodexThreads.History([Json(new { items = new[] { user } })])).Text);
+    }
+
+    [Fact]
     public async Task AllOfTheConversationIsFoundWhicheverAccountRanIt()
     {
         var (_, _, history, _) = Three();
@@ -214,6 +276,26 @@ public sealed class ConversationHistoryTests : IDisposable
         var lost = ledger.Open(line, "codex@old", "z", "switched", true);
         Assert.Contains("cannot be reached", (await Search(history, "marlin")).Items("not_read").First().Str("reason"));
         Assert.Equal(line, lost);
+    }
+
+    [Fact]
+    public async Task ReadingAnActiveTurnDoesNotFreezeItsRecognitionOrLoseTheAnswer()
+    {
+        var stamp = new MessageStamp(Start, MessageInput.Voice);
+        var items = new List<object>
+        {
+            new { type = "userMessage", content = new[] { new { type = "text", text = stamp.Add("AB store") } } }
+        };
+        var status = "inProgress";
+        var chats = new PastChats((_, _, _, _) => Task.FromResult(Json(new { data = new[] { new { id = "t", status, items } } })));
+        var running = await chats.ReadAsync("codex", "a", default);
+        Assert.Equal("AB store", Assert.Single(running.Messages).Message.Text);
+        items.Add(PresentationTests.Output("edit", "show_transcript", $"#{stamp.VoiceId} App Store"));
+        items.Add(PresentationTests.Output("answer", "display_message", "Done"));
+        status = "completed";
+        var finished = await chats.ReadAsync("codex", "a", default);
+        Assert.Equal(["App Store", "Done"], finished.Messages.Select(m => m.Message.Text));
+        Assert.Equal("AB store", finished.Messages[0].Message.OriginalText);
     }
 
     [Fact]

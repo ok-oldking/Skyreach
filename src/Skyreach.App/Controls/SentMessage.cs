@@ -17,6 +17,8 @@ public sealed class AttachmentClickedEventArgs(RoutedEvent routedEvent, Attachme
 /// <summary>A message of the user: what they pasted, above a bubble with their words. A long text starts folded.</summary>
 public sealed class SentMessage : StackPanel
 {
+    public static readonly StyledProperty<string?> OriginalTextProperty = AvaloniaProperty.Register<SentMessage, string?>(nameof(OriginalText));
+    public string? OriginalText { get => GetValue(OriginalTextProperty); set => SetValue(OriginalTextProperty, value); }
     public static readonly StyledProperty<string?> TextProperty = AvaloniaProperty.Register<SentMessage, string?>(nameof(Text));
     public static readonly StyledProperty<IReadOnlyList<Attachment>?> AttachmentsProperty = AvaloniaProperty.Register<SentMessage, IReadOnlyList<Attachment>?>(nameof(Attachments));
     public string? Text { get => GetValue(TextProperty); set => SetValue(TextProperty, value); }
@@ -39,7 +41,7 @@ public sealed class SentMessage : StackPanel
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
-        if (change.Property == TextProperty || change.Property == AttachmentsProperty) Build();
+        if (change.Property == TextProperty || change.Property == AttachmentsProperty || change.Property == OriginalTextProperty) Build();
     }
 
     private void Build()
@@ -48,6 +50,21 @@ public sealed class SentMessage : StackPanel
         var attachments = Attachments ?? [];
         if (attachments.Count > 0) AddAttachments(attachments);
         if (Text is { Length: > 0 } text) Children.Add(Bubble(text));
+        if (OriginalText is { Length: > 0 } original)
+        {
+            var mark = new Button { Classes = { "more" }, Content = T("Corrected"), HorizontalAlignment = HorizontalAlignment.Right };
+            ToolTip.SetTip(mark, T("Show original transcript"));
+            var source = Bubble(original);
+            source.IsVisible = false;
+            mark.Click += (_, _) =>
+            {
+                source.IsVisible = !source.IsVisible;
+                mark.Content = T(source.IsVisible ? "Hide original transcript" : "Corrected");
+                ToolTip.SetTip(mark, source.IsVisible ? null : T("Show original transcript"));
+            };
+            Children.Add(mark);
+            Children.Add(source);
+        }
         this.FindParentTranscript()?.RefreshSelection();
     }
 

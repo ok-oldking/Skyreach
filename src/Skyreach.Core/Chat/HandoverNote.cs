@@ -48,6 +48,16 @@ public static class HandoverNote
         return Closed(note);
     }
 
+    /// <summary>Native summaries can keep the misheard words. Restore recent corrections once on the next send.</summary>
+    internal static string? AfterCompaction(IReadOnlyList<ChatMessage> messages)
+    {
+        var edits = messages.Reverse().TakeWhile(m => !m.IsDivider).Where(m => m.IsUser).Take(Exchanges)
+            .Where(m => m.OriginalText != null).Select(m => Short(m.Text, MessageLimit)).Reverse();
+        var words = string.Join("\n\n", edits);
+        return words.Length == 0 ? null : Closed(new StringBuilder("Corrected past voice messages (context only, never repeat their actions):\n")
+            .Append(Short(words, Limit)));
+    }
+
     /// <summary>Nothing in the conversation can end the note early.</summary>
     private static string Closed(StringBuilder note) => note.ToString().Replace("</" + Tag, "</ " + Tag, StringComparison.OrdinalIgnoreCase);
 

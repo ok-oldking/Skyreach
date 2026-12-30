@@ -52,10 +52,12 @@ public sealed partial class OverlayViewModel
     private void WireFeatures(ILocalChatBackend chat)
     {
         void Post(Action action) => PostFrom(chat, action);
+        if (chat is IVoiceCorrections corrections)
+            corrections.VoiceCorrected += (id, words) => Post(() => CorrectVoice(id, words));
         if (chat is IAudioChat audio)
             audio.VoicePromptUpdated += (session, prompt) => Post(() =>
             {
-                if (session == Session?.Id && IsReplyPending && !_stopping && !_ignored && _typedWithAudio != null)
+                if (session == Session?.Id && IsReplyPending && !_stopping && !_ignored && _typedWithAudio != null && OriginalPrompt == null)
                 {
                     Prompt = prompt;
                     if (_phoneQuestion == null) SpokenMessageShown?.Invoke(false);
@@ -68,7 +70,17 @@ public sealed partial class OverlayViewModel
                 Post(() => OnSpeechLine(line, answer, separate));
             };
         if (chat is IInterimReplyChat interim) interim.InterimReply += message => Post(() => OnInterimReply(message));
-        if (chat is ISteeringChat steering) steering.AnswerRestarted += () => Post(NextReply);
+        if (chat is ISteeringChat steering) steering.AnswerRestarted += request => Post(() =>
+        {
+            if (request.SessionId != Session?.Id) return;
+            NextReply();
+            // The following output is already for this message. SteerAsync may still be awaiting its receipt.
+            if (IsReplyPending && !_stopping && request.Stamp?.VoiceId is { } id && _joining.Remove(id, out var joining))
+            {
+                NoteDelivery(request);
+                ShowJoined(request, joining.Correction);
+            }
+        });
         if (chat is ICodexVoiceChat voice)
             voice.NativeReplyReady += reply => Post(() =>
             {

@@ -159,7 +159,7 @@ public sealed class ClaudeChatTests : IDisposable
         backend.ChatOpened += _opened.Enqueue;
         backend.SpeechLineReady += (line, answer) => _log.Enqueue($"{(answer ? "answer" : "early")}: {line}");
         backend.LocalVoiceUpdated += (text, final) => { if (final) _log.Enqueue("voice: " + text.Trim()); };
-        backend.AnswerRestarted += () => _log.Enqueue("restarted");
+        backend.AnswerRestarted += _ => _log.Enqueue("restarted");
         backend.UtteranceIgnored += () => _log.Enqueue("ignored");
         backend.Notice += text => _log.Enqueue("notice: " + text);
         backend.Progress += text => _log.Enqueue("progress: " + text);
@@ -415,6 +415,41 @@ public sealed class ClaudeChatTests : IDisposable
         await using var backend = Start(restore: other);
         Assert.Empty((await OpenedAsync()).History!);
         Assert.Empty(_opened);
+    }
+
+    [Fact]
+    public async Task VoiceCorrectionIsParallelWithSpeechAndReplayed()
+    {
+        await using var backend = Start();
+        var chat = await OpenedAsync();
+        var stamp = new MessageStamp(DateTimeOffset.Now, MessageInput.Voice);
+        var edits = new List<(string, string)>();
+        backend.VoiceCorrected += (id, words) => edits.Add((id, words));
+        var process = await SentAsync(backend, new(chat.Id, "上传 AB store", []) { Stamp = stamp });
+        process.Init();
+        process.Say("", true, ("s", "speak", new { text = "好的。" }),
+            ("f", "show_transcript", new { text = $"#{stamp.VoiceId} 上传 App Store" }));
+        process.Result("s");
+        Assert.Contains("answer: 好的。", _log);
+        Assert.Empty(edits);
+        var steering = backend.SteerAsync(new(chat.Id, "Next", []));
+        var lines = process.More.ReadAllAsync(Token).GetAsyncEnumerator(Token);
+        Assert.True(await lines.MoveNextAsync());
+        var added = lines.Current;
+        added.Written = true;
+        process.Row(new { type = "command_lifecycle", command_uuid = added.Id, state = "queued" });
+        Assert.True(await steering.WaitAsync(Token));
+        process.Joined(added.Id, JsonSerializer.Deserialize<JsonElement>(ClaudeCli.Input(added.Request, added.Id)));
+        process.Result("f");
+        process.Row(new { type = "command_lifecycle", command_uuid = added.Id, state = "completed" });
+        process.Say("Done.");
+        process.End("Done.");
+        Exit(process);
+        Assert.True((await _replies.Reader.ReadAsync(Token)).Success);
+        Assert.Equal((stamp.VoiceId, "上传 App Store"), Assert.Single(edits));
+        backend.RequestReconnect();
+        var message = (await OpenedAsync()).History![0];
+        Assert.Equal(("上传 App Store", "上传 AB store"), (message.Text, message.OriginalText));
     }
 
     [Fact]

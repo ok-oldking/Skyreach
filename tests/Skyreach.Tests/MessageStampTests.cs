@@ -15,10 +15,10 @@ public class MessageStampTests
         Assert.Equal("[14:40]", (first with { Previous = Sent.AddSeconds(-299) }).Tag);
         Assert.Equal("[14:40 +5m]", (first with { Previous = Sent.AddMinutes(-5) }).Tag);
         var spoken = first with { Input = MessageInput.Voice, Previous = Sent.AddSeconds(-2159) };
-        Assert.Equal("[14:40 +35m voice]", spoken.Tag);
-        Assert.Equal("[2026-12-29 14:40 +08:00 +35m voice]", (spoken with { Fresh = true }).Tag);
+        Assert.Equal($"[14:40 +35m voice #{spoken.VoiceId}]", spoken.Tag);
+        Assert.Equal($"[2026-12-29 14:40 +08:00 +35m voice #{spoken.VoiceId}]", (spoken with { Fresh = true }).Tag);
         var midnight = first with { Sent = Sent.AddHours(10), Previous = Sent.AddHours(9), Input = MessageInput.Mic };
-        Assert.Equal("[2026-12-30 00:40 +08:00 +60m mic]", midnight.Tag);
+        Assert.Equal($"[2026-12-30 00:40 +08:00 +60m mic #{midnight.VoiceId}]", midnight.Tag);
         Assert.Equal("[2026-12-29 14:40 +08:00 +5m]", (first with { Previous = Sent.AddMinutes(-5).ToOffset(TimeSpan.FromHours(9)) }).Tag);
     }
 
