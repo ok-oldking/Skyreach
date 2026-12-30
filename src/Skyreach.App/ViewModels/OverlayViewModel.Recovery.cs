@@ -25,6 +25,7 @@ public sealed partial class OverlayViewModel
                 ArchiveCurrentExchange();
                 LocalCaption = null;
                 Prompt = question.Text;
+                OriginalPrompt = question.OriginalText;
                 PromptIsReport = question.IsReport;
                 PromptAttachments = question.Attachments;
                 PromptTask = question.Task;

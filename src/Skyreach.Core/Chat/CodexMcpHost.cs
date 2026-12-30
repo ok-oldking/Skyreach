@@ -148,6 +148,9 @@ public sealed class CodexMcpHost : IAsyncDisposable
 
     internal bool PresentationEnabled { get; }
 
+    // DSH has no presentation tools. Carry the correction on a call it was already making.
+    internal Action<string>? VoiceFix { get; init; }
+
     private sealed record Tool(string Description, Dictionary<string, object> Args);
     private readonly Dictionary<string, Tool> _tools;
 
@@ -167,12 +170,19 @@ public sealed class CodexMcpHost : IAsyncDisposable
     /// <summary>The tools as the agent sees them in every message.</summary>
     private Dictionary<string, (string Description, object Properties, IEnumerable<string> Required)> Offered()
     {
-        var offered = _tools.Where(t => !OnDemandTools.Has(t.Key)).ToDictionary(t => t.Key, t => (t.Value.Description, (object)t.Value.Args, (IEnumerable<string>)t.Value.Args.Keys));
+        var offered = _tools.Where(t => !OnDemandTools.Has(t.Key)).ToDictionary(t => t.Key, t => (t.Value.Description, Properties: (object)t.Value.Args, Required: (IEnumerable<string>)t.Value.Args.Keys));
         foreach (var (name, tool) in AgentTools.All.Where(_ => Agents != null).Concat(SnapshotTools.All.Where(_ => Snapshots != null)).Where(t => !OnDemandTools.Has(t.Key))
             .Concat(OnDemandTools.Gateway(Groups())))
             offered.Add(name, (tool.Description, tool.Properties, tool.Required));
         if (Lookup != null)
             offered.Add(ProjectLookup.Tool, (ProjectLookup.Instructions, new { question = new { type = "string", maxLength = 1500 } }, new[] { "question" }));
+        if (VoiceFix != null)
+            foreach (var (name, spec) in offered.ToArray())
+            {
+                var properties = JsonSerializer.SerializeToNode(spec.Properties)!.AsObject();
+                properties["fix"] = JsonSerializer.SerializeToNode(new { type = "string" });
+                offered[name] = (spec.Description, properties, spec.Required);
+            }
         return offered;
     }
 
@@ -300,6 +310,12 @@ public sealed class CodexMcpHost : IAsyncDisposable
         var args = parameters.Prop("arguments");
         ToolResult answer = new("Tool unavailable or invalid arguments.", true);
         var bound = !string.IsNullOrEmpty(thread) && caller == thread;
+        if (bound && VoiceFix != null && args.Prop("fix").ValueKind != JsonValueKind.Undefined)
+        {
+            var fix = args.Str("fix").Trim();
+            if (fix.Length is > 0 and <= 16000 && !fix.Any(char.IsControl) && Offered().ContainsKey(name)) VoiceFix(fix);
+            args = JsonSerializer.SerializeToElement(args.EnumerateObject().Where(p => p.Name != "fix").ToDictionary(p => p.Name, p => p.Value));
+        }
         var held = bound ? OnDemandTools.Check(Groups(), name, args) : null;
         (name, args) = OnDemandTools.Unwrap(name, args);
         if (bound && Lookup is { } lookup && name == ProjectLookup.Tool)

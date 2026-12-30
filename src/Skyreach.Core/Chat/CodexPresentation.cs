@@ -6,15 +6,17 @@ namespace Skyreach.Core.Chat;
 /// <summary>Output tools have no access to Skyreach settings, windows, or other conversations.</summary>
 public sealed class CodexPresentation(Action<ChatMessage> display, Action<string, bool>? voice,
     Action<string> progress, Action<string> notify, Action<string>? transcript = null, Action<string>? line = null,
-    Action<string, string>? proactive = null, Action? ignored = null, ReplyScope? scope = null, Action<ChatMessage>? interim = null)
+    Action<string, string>? proactive = null, Action? ignored = null, ReplyScope? scope = null, Action<ChatMessage>? interim = null,
+    Action<string, string>? corrected = null)
 {
     private readonly ReplyScope _scope = scope ?? new(freeMic: false);
 
     internal const string Instructions = """
         You are replying in the Skyreach overlay. Use the skyreach presentation tools in the user's language.
-        If the current user message includes spoken audio, first call show_transcript once with just the
-        spoken words in their original language. Do not translate, paraphrase, or include typed text.
-        Then answer the request normally. Do not repeat the transcript in the answer unless asked.
+        For voice/mic #ID only, use show_transcript("#ID full corrected words") for clear mishearings, stutters,
+        repetitions or fillers. Skip this call if unsure, unchanged or ignored. Transcribe raw audio without text
+        verbatim. Never add, translate, change meaning or include typed text. Call in parallel with the first
+        other tools (speak first), never alone. Don't repeat the transcript in the answer.
         When the answer needs tools, files, the internet or more than a few seconds of thought, first call speak with one
         short sentence that says what you are looking into. Do this before any other work. Then make calls
         that do not need each other's results in one step.
@@ -79,7 +81,7 @@ public sealed class CodexPresentation(Action<ChatMessage> display, Action<string
     internal static readonly Dictionary<string, (string Description, int Limit)> Tools = new()
     {
         ["display_message"] = ("Show the complete answer as Markdown in the overlay. Replaces the previous display.", 16000),
-        ["show_transcript"] = ("Show a verbatim transcript of this turn's voice recording in the user's bubble. Only for audio input.", 16000),
+        ["show_transcript"] = ("Voice/mic only. #ID and corrected full transcript, or first transcript of raw audio.", 16000),
         ["speak"] = ("Play the next short spoken phrase now. Each call appends new words in order. Send the first before display_message.", 800),
         ["set_progress"] = ("Show a brief public status update until the reply arrives.", 200),
         [StartTool] = ("Start watching a window, change the focus, or move to another window. Text: what to watch for in this session, from the user's request. " +
@@ -132,6 +134,9 @@ public sealed class CodexPresentation(Action<ChatMessage> display, Action<string
         return Text(tool, args);
     }
 
+    internal static bool IsCorrection(string tool, JsonElement args) =>
+        tool == "show_transcript" && Text(tool, args) is { } text && Addressed(text) != null;
+
     internal static bool IsIgnore(JsonElement item) => item.Str("tool") == IgnoreTool && Read(item) != null;
 
     private static string? Saved(IEnumerable<JsonElement> items, string tool) =>
@@ -141,7 +146,13 @@ public sealed class CodexPresentation(Action<ChatMessage> display, Action<string
     /// <summary>Everything that was said aloud in this turn.</summary>
     public static string SavedSpeech(JsonElement turn) =>
         string.Join("\n", turn.Items("items").Where(i => i.Str("tool") == "speak").Select(Read).OfType<string>().Distinct());
-    public static string? SavedTranscript(IEnumerable<JsonElement> items) => Saved(items, "show_transcript");
+    internal static IEnumerable<string> Transcripts(IEnumerable<JsonElement> items) =>
+        items.Where(i => i.Str("tool") == "show_transcript").Select(Read).OfType<string>();
+    public static string? SavedTranscript(IEnumerable<JsonElement> items) => Transcripts(items).LastOrDefault(t => Addressed(t) == null);
+
+    internal static (string Id, string Words)? Addressed(string text) =>
+        text.Length > 10 && text[0] == '#' && text[9] == ' ' && text.AsSpan(1, 8).IndexOfAnyExceptInRange('0', '9') < 0
+            ? (text[1..9], text[10..].Trim()) : null;
 
     private readonly HashSet<string> _seen = [];
     private string? _display;
@@ -175,7 +186,8 @@ public sealed class CodexPresentation(Action<ChatMessage> display, Action<string
         switch (tool)
         {
             case "show_transcript":
-                transcript?.Invoke(text);
+                if (Addressed(text) is { } edit) corrected?.Invoke(edit.Id, edit.Words);
+                else transcript?.Invoke(text);
                 break;
             case "set_progress" when _display == null:
                 progress(text);

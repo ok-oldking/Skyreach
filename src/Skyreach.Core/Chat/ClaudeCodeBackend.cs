@@ -11,7 +11,7 @@ namespace Skyreach.Core.Chat;
 /// without approvals, and gets Skyreach's tools. A process that still has work in the background gets the next messages too, because that work ends
 /// with it. It only uses chats in Skyreach's own folder.
 /// </summary>
-public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelChoiceChat, ISteeringChat, IRecoveringChat, IEarlySpeechChat, IInterimReplyChat, IToolChat,
+public sealed class ClaudeCodeBackend : ILocalChatBackend, IVoiceCorrections, IModelChoiceChat, ISteeringChat, IRecoveringChat, IEarlySpeechChat, IInterimReplyChat, IToolChat,
     IProactiveChat, IReviewingChat, ICompactingChat, IBackgroundWorkChat, IClaudeListener, IContextCompactionSource
 {
     public const string Id = "claude-code";
@@ -296,6 +296,7 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelChoiceChat, ISt
     public IAppTools? App { get; set; }
     public event Action<string>? Operating;
     public event Action<string>? Progress;
+    public event Action<string, string>? VoiceCorrected;
     public event Action<string>? Notice;
     public event Action? UtteranceIgnored;
     public Func<string>? ProactiveState { get; set; }
@@ -967,7 +968,8 @@ public sealed class ClaudeCodeBackend : ILocalChatBackend, IModelChoiceChat, ISt
         if (request != null) tools.IsReport = request.Report;
         _presentation = new CodexPresentation(own ? reply => _late = reply : Display, voice, value => { if (!own) Progress?.Invoke(value); }, value => Notice?.Invoke(value), null,
             line => { _canSpeakEarly = false; if (!own) SpeechLineReady?.Invoke(line, true); },
-            (tool, value) => ProactiveRequested?.Invoke(tool, value), () => UtteranceIgnored?.Invoke(), _scope, message => { if (!own) InterimReply?.Invoke(message); });
+            (tool, value) => ProactiveRequested?.Invoke(tool, value), () => UtteranceIgnored?.Invoke(), _scope, message => { if (!own) InterimReply?.Invoke(message); },
+            (id, words) => VoiceCorrected?.Invoke(id, words));
     }
 
     /// <summary>

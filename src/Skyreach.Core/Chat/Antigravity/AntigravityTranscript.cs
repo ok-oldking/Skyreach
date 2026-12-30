@@ -30,7 +30,13 @@ internal sealed partial class AntigravityTranscript
         public readonly bool Joined = joined;
         public readonly List<(string Id, string Text)> Texts = [];
         public readonly List<string> Speech = [];
-        public string? Display, Transcript;
+        public string? Display, Transcript, VoiceId, Original;
+        public ChatMessage Question()
+        {
+            var message = AgentReport.Message(Text);
+            if (!Spoken) return message.Correct(Transcript);
+            return message.Spoken(Transcript, Original);
+        }
         public readonly bool FreeMic = freeMic;
         public bool Ignored, Worked;
     }
@@ -38,6 +44,7 @@ internal sealed partial class AntigravityTranscript
     private readonly List<Part> _parts = [];
     private readonly List<string> _asked = [];
     private bool _freeMic;
+    private string? _voiceId, _original;
     private DateTime? _now;
     /// <summary>What comes next is about the shortening, until the next message.</summary>
     private bool _shortening;
@@ -73,7 +80,12 @@ internal sealed partial class AntigravityTranscript
         _shortening = text.Trim() == Compact;
         if (Marked().Match(text.Trim()) is { Success: true } mark) Ask(mark.Groups[1].Value, mark.Groups[2].Success, mark.Groups[3].Success);
         else if (text.Trim() == ClaudeCli.OpenMicrophone) _freeMic = true;
-        else if (!IsHidden(text.TrimStart())) _asked.Add(MessageStamp.Remove(text));
+        else if (!IsHidden(text.TrimStart()))
+        {
+            _voiceId ??= MessageStamp.ReadVoiceId(text);
+            _original ??= RecordingNote.Original(text);
+            _asked.Add(MessageStamp.Remove(RecordingNote.Remove(text)));
+        }
     }
 
     /// <summary>A message as the database has it.</summary>
@@ -110,7 +122,8 @@ internal sealed partial class AntigravityTranscript
 
     private void Ask(string id, bool spoken, bool joined)
     {
-        _parts.Add(new(id, string.Join("\n", _asked).Trim(), spoken, joined, _freeMic, _now));
+        _parts.Add(new(id, string.Join("\n", _asked).Trim(), spoken, joined, _freeMic, _now) { VoiceId = _voiceId, Original = _original });
+        _voiceId = _original = null;
         _asked.Clear();
         _freeMic = false;
     }
@@ -120,7 +133,15 @@ internal sealed partial class AntigravityTranscript
         switch (tool)
         {
             case "display_message": part.Display = output; break;
-            case "show_transcript": part.Transcript = output; break;
+            case "show_transcript" when CodexPresentation.Addressed(output) is { } edit:
+                for (var i = _parts.Count - 1; i >= 0; i--)
+                {
+                    var target = _parts[i];
+                    if (target.VoiceId == edit.Id) { target.Transcript ??= edit.Words; break; }
+                    if (!target.Joined) break;
+                }
+                break;
+            case "show_transcript" when part.Spoken: part.Transcript = output; break;
             case "speak" when !part.Speech.Contains(output): part.Speech.Add(output); break;
             case CodexPresentation.IgnoreTool:
                 // The call is about the latest message. A second one can be about a message that came right before it.
@@ -178,8 +199,7 @@ internal sealed partial class AntigravityTranscript
         var messages = new List<PastMessage>();
         foreach (var (asked, answers) in shown.TakeLast(turns))
         {
-            var message = AgentReport.Message(asked.Text);
-            messages.Add(new(asked.Id, asked.At, asked.Spoken ? message.Spoken(asked.Transcript) : message));
+            messages.Add(new(asked.Id, asked.At, asked.Question()));
             var reply = answers.Select(p => p.Display).LastOrDefault(d => d != null)
                 ?? string.Join("\n\n", answers.SelectMany(p => p.Texts).Select(t => t.Text.Trim()).Where(t => t.Length > 0));
             // An answer that was cut off before its text was written may already have been heard.
@@ -194,8 +214,9 @@ internal sealed partial class AntigravityTranscript
     {
         AskUnmarked();
         IgnoreTheRest();
-        return _parts.Where(p => !p.Ignored).Select(p => (Message: AgentReport.Message(p.Text), p.Transcript)).Where(p => p.Message.IsUser)
-            .Select(p => string.Join("\n", new[] { p.Transcript, p.Message.Text }.Where(t => !string.IsNullOrWhiteSpace(t)))).Where(t => t.Length > 0).ToList();
+        return _parts.Where(p => !p.Ignored).Select(p => p.Spoken && p.Transcript == null && p.Original == null
+                ? AgentReport.Message(p.Text) : p.Question())
+            .Where(m => m.IsUser && m.Text.Length > 0).Select(m => m.Text).ToList();
     }
 
     /// <summary>What became of a message. Null when the chat went on after it, or when it was not meant for Antigravity, so it needs no attention.</summary>

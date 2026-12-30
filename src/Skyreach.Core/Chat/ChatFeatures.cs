@@ -67,6 +67,12 @@ public interface IRecoveringChat
     void ForgetInterrupted();
 }
 
+/// <summary>Transcripts addressed to one voice or mic message, including messages added during a reply.</summary>
+public interface IVoiceCorrections
+{
+    event Action<string, string>? VoiceCorrected;
+}
+
 /// <summary>Takes <see cref="ChatRequest.OggOpus"/>. Without this, Skyreach transcribes speech on this PC.</summary>
 public interface IAudioChat
 {

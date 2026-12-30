@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Net.Http.Json;
 using Skyreach.Core.Chat;
 using Skyreach.Core.Chat.Dsh;
 using Skyreach.Core.Configuration;
@@ -114,6 +115,64 @@ public sealed class DshTests : IDisposable
         Assert.Equal("1", info.Environment[CliProcess.TaskVariable]);
         Assert.Equal("workspace-write", DshCli.Command(path, Folder, false, true).Environment["DSH_PERMISSION_MODE"]);
         Assert.DoesNotContain(Folder, string.Join(" ", info.ArgumentList));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task VoiceCorrectionTravelsWithTheFirstToolOrAnswer(bool tool)
+    {
+        var stamp = new MessageStamp(DateTimeOffset.Now, MessageInput.Voice);
+        var server = new Server();
+        server.Reply = async (s, token) =>
+        {
+            if (tool)
+            {
+                var mcp = Assert.Single(s.Open.Items("mcpServers"));
+                using var client = new HttpClient(new HttpClientHandler { UseProxy = false });
+                client.DefaultRequestHeaders.Add("Authorization", mcp.Items("headers").Single().Str("value"));
+                async Task<JsonElement> Call(string method, object args)
+                {
+                    using var response = await client.PostAsJsonAsync(mcp.Str("url"), new { jsonrpc = "2.0", id = 1, method, @params = args }, token);
+                    return (await response.Content.ReadFromJsonAsync<JsonElement>(token)).Prop("result");
+                }
+                var list = await Call("tools/list", new { });
+                Assert.Equal("string", list.Items("tools").First(t => t.Str("name") == "more_tools").Prop("inputSchema").Prop("properties").Prop("fix").Str("type"));
+                var result = await Call("tools/call", new { name = "more_tools", arguments = new { group = "history", fix = "App Store" } });
+                Assert.False(result.Bool("isError"));
+            }
+            s.Say("Answer.");
+            if (!tool)
+            {
+                s.Say("\n\n#");
+                s.Say(stamp.VoiceId + " App");
+                s.Say(" Store");
+                s.Say("\n");
+            }
+        };
+        await using var main = new DshBackend(Store, Folder, server.Connect, () => "dsh")
+        {
+            History = new ConversationHistory(new ConversationLedger(Path.Combine(_root.FullName, "ledger")), () => throw new InvalidOperationException())
+        };
+        var opened = new TaskCompletionSource<ChatSession>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finished = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var edits = new List<(string, string)>();
+        var output = new List<string>();
+        main.SessionChanged += chat => { if (chat != null) opened.TrySetResult(chat); };
+        main.VoiceCorrected += (id, text) => edits.Add((id, text));
+        main.LocalVoiceUpdated += (text, _) => output.Add(text);
+        main.ResponseChanged += (_, text) => output.Add(text);
+        main.SendFinished += (ok, _, error) => { if (!ok) finished.TrySetResult(error); };
+        main.ResponseFinished += (_, error) => finished.TrySetResult(error);
+        main.Start();
+        main.RequestSend(new((await opened.Task.WaitAsync(Limit)).Id, "AB store", []) { Stamp = stamp });
+        Assert.Equal("", await finished.Task.WaitAsync(Limit));
+        Assert.Single(server.Calls, c => c == "session/prompt");
+        Assert.Equal((stamp.VoiceId, "App Store"), Assert.Single(edits));
+        Assert.All(output, text => Assert.True(text.Trim() is "" or "Answer.", text));
+        var messages = Store.Past(server.Id).Messages;
+        Assert.Equal(("App Store", "AB store"), (messages[0].Message.Text, messages[0].Message.OriginalText));
+        Assert.Equal("Answer.", messages[1].Message.Text);
     }
 
     [Fact]

@@ -196,9 +196,20 @@ public sealed partial class OverlayViewModel : ObservableObject
     /// <summary>One line for what the reply does now. The message box already tells about a recording, so nothing is said twice.</summary>
     public string Activity => ShowsBackground ? T("Still working in the background. You can go on talking.") : IsDictating || !IsReplyPending ? "" : IsReading && ReplyActivity == T("Waiting for the reply…") ? T("Reading aloud. The rest is still being written…") : ReplyActivity;
     public string DisplayPrompt => LocalCaption ?? Prompt;
+
+    [ObservableProperty] private string? _originalPrompt;
+    private string? _voiceId;
+    private ChatMessage CurrentQuestion() => new(PromptIsReport ? ChatMessage.ReportRole : "user", DisplayPrompt)
+    {
+        Attachments = PromptAttachments, Task = PromptTask, OriginalText = OriginalPrompt
+    };
     /// <summary>The small view has no room for the card of a report, so its text says who wrote it.</summary>
     public string SubtitlePrompt => PromptIsReport ? T("Skyreach task notification") + "\n" + Prompt : DisplayPrompt.Length > 0 ? DisplayPrompt : Attachment.Names(PromptAttachments);
-    partial void OnPromptChanged(string value) => LocalCaption = null;
+    partial void OnPromptChanged(string value)
+    {
+        LocalCaption = OriginalPrompt = null;
+        _voiceId = null;
+    }
     private CancellationTokenSource? _captions;
     /// <summary>What the user pasted into <see cref="Prompt"/>.</summary>
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasConversation), nameof(ShowPromptBubble), nameof(SubtitlePrompt))] private IReadOnlyList<Attachment> _promptAttachments = [];
@@ -670,6 +681,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         {
             var question = messages[--end];
             Prompt = question.Text;
+            OriginalPrompt = question.OriginalText;
             PromptIsReport = question.IsReport;
             PromptTask = question.Task;
             PromptAttachments = question.Attachments;
@@ -832,7 +844,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     /// <param name="joined">The next message joined the same reply, so an early message on the screen is not its answer.</param>
     private void ArchiveCurrentExchange(bool joined = false)
     {
-        if (HasPrompt) History.Add(new ChatMessage(PromptIsReport ? ChatMessage.ReportRole : "user", DisplayPrompt) { Attachments = PromptAttachments, Task = PromptTask });
+        if (HasPrompt) History.Add(CurrentQuestion());
         if (HasAnswer && !(joined && _replyIsEarly)) History.Add(new ChatMessage("assistant", ReplyText, ReplyHtml));
         OnPropertyChanged(nameof(ShowPromptBubble));
     }
@@ -1228,6 +1240,8 @@ public sealed partial class OverlayViewModel : ObservableObject
         LocalCaption = null;
         if (ConversationTitle == T("New conversation")) ConversationTitle = request.Title;
         Prompt = request.DisplayText;
+        OriginalPrompt = null;
+        _voiceId = request.Stamp?.VoiceId;
         PromptIsReport = request.Report;
         _typedWithAudio = request.OggOpus == null ? null : request.Text;
         _freeMicQuestion = request.FreeMic;
@@ -1272,7 +1286,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         _questionCaption = null;
         // Free mic already recognized the whole utterance. The recording that is sent has less silence around it,
         // and recognizing it again can lose a word.
-        if (request.FreeMic && !string.IsNullOrWhiteSpace(request.Transcript))
+        if (!string.IsNullOrWhiteSpace(request.Transcript))
         {
             if (Prompt != request.DisplayText) return; // The agent's transcript is there already.
             LocalCaption = ChatRequest.VoicePrompt(request.Text, request.Transcript.Trim());
@@ -1286,7 +1300,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     // Spoken messages that could not join the running task. They are sent after it instead of stopping it.
     private readonly Queue<ChatRequest> _afterReply = new();
     internal IEnumerable<ChatRequest> WaitingMessages => _afterReply;
-    private sealed record Exchange(int HistoryCount, string Prompt, string? Caption, string? TypedWithAudio, IReadOnlyList<Attachment> Attachments, TaskReport? Task, string Text, string Html,
+    private sealed record Exchange(int HistoryCount, string? VoiceId, string Prompt, string? Caption, string? TypedWithAudio, IReadOnlyList<Attachment> Attachments, TaskReport? Task, string Text, string Html,
         bool FreeMic, bool IsReport, Interim Interim, Exchange? Before);
     // What was on the screen before the last added message, in case Codex ignores that message.
     private Exchange? _steeredFrom;
@@ -1302,18 +1316,27 @@ public sealed partial class OverlayViewModel : ObservableObject
         request = ForDelivery(request, joining: _handingOver?.Stamp);
         _awaitingSend = true;
         var added = false;
+        // The agent can emit a tool result before the join acknowledgement reaches the UI.
+        var id = request.Stamp?.VoiceId;
+        if (id != null) _joining[id] = null;
+        string? early = null;
         try { if (_host.Chat is ISteeringChat steering) added = await steering.SteerAsync(request); }
-        finally { _awaitingSend = false; }
+        finally
+        {
+            _awaitingSend = false;
+            if (id != null) _joining.Remove(id, out early);
+        }
         if (request.SessionId != Session?.Id) return;
         if (added) NoteDelivery(request);
         if (_stopping && !added) KeepAsDraft(request);
         else if (added && !_stopping)
         {
-            _steeredFrom = new Exchange(History.Count, Prompt, LocalCaption, _typedWithAudio, PromptAttachments, PromptTask, ReplyText, ReplyHtml, _freeMicQuestion, PromptIsReport, TakeInterim(), _steeredFrom);
+            _steeredFrom = new Exchange(History.Count, _voiceId, Prompt, LocalCaption, _typedWithAudio, PromptAttachments, PromptTask, ReplyText, ReplyHtml, _freeMicQuestion, PromptIsReport, TakeInterim(), _steeredFrom);
             ShowQuestion(request, joined: true);
             KeepInterim(_steeredFrom.Interim);
             if (IsReplyPending) ReplyActivity = T("Added to the current task…");
             CaptionQuestion(request);
+            if (early != null) CorrectVoice(id!, early);
             MessageAccepted?.Invoke(request);
         }
         else if (!added && IsReplyPending)
@@ -1363,7 +1386,8 @@ public sealed partial class OverlayViewModel : ObservableObject
         var said = new List<string>();
         if (!ignored && !_isReport) said.Add(WordsOf(Prompt, _typedWithAudio, LocalCaption));
         for (var before = _steeredFrom; before != null; before = before.Before)
-            if (!before.IsReport) said.Add(WordsOf(before.Prompt, before.TypedWithAudio, before.Caption));
+            if (!before.IsReport) said.Add(before.HistoryCount < History.Count && History[before.HistoryCount].OriginalText != null
+                ? History[before.HistoryCount].Text : WordsOf(before.Prompt, before.TypedWithAudio, before.Caption));
         said.Reverse();
         foreach (var words in said) _host.Guide.Heard(words, _host.Provider.App);
     }

@@ -25,6 +25,14 @@ public sealed record ModelPickerState(
 /// <summary>One message in this session.</summary>
 public sealed record ChatMessage(string Role, string Text, string Html = "")
 {
+    /// <summary>The original recognition, kept only when the displayed words changed.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? OriginalText { get; init; }
+
+    internal ChatMessage Correct(string? words) =>
+        !IsUser || OriginalText != null || string.IsNullOrWhiteSpace(words) || words == Text || Text.Length == 0
+            ? this : this with { Text = words, OriginalText = Text, PendingCaption = null };
+
     /// <summary>What the user pasted into this message.</summary>
     public IReadOnlyList<Attachment> Attachments { get; init; } = [];
     /// <summary>The task of a report. Null when only its heading is known.</summary>
@@ -44,7 +52,11 @@ public sealed record ChatMessage(string Role, string Text, string Html = "")
     internal string Author => IsUser ? "user" : IsReport ? "skyreach" : "agent";
 
     /// <summary>The same message when it came with a recording.</summary>
-    internal ChatMessage Spoken(string? transcript = null) => this with { Text = ChatRequest.VoicePrompt(Text, transcript) };
+    internal ChatMessage Spoken(string? transcript = null, string? original = null) => this with
+    {
+        Text = ChatRequest.VoicePrompt(Text, transcript ?? original),
+        OriginalText = original != null && transcript != null && transcript != original ? ChatRequest.VoicePrompt(Text, original) : null
+    };
 
     [System.Text.Json.Serialization.JsonIgnore]
     public Voice.VoiceCaption? PendingCaption { get; init; }

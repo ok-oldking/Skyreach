@@ -513,6 +513,19 @@ public class PhoneTests : IDisposable
     }
 
     [Fact]
+    public void CorrectedUserMessageIsSentAgainWithTheSameId()
+    {
+        var user = new PhoneMessage("v", "AB store", "complete", new() { ["role"] = "user" });
+        var desk = new Desk { Messages = [user, Message("2", "OK")] };
+        using var session = new PhoneSession(Phone.Id, "PC", desk, action => action(), () => _now);
+        var peer = Connect(session);
+        desk.Messages[0] = user with { Text = "App Store" };
+        session.Tick();
+        var update = peer.Last("message.added")["data"]!["message"]!;
+        Assert.Equal(("v", "App Store"), ((string)update["id"]!, (string)update["text"]!));
+    }
+
+    [Fact]
     public void APhoneSeesTheConversationAndGoesOnAfterABreak()
     {
         var desk = new Desk { Messages = [Message("1", "Hello")] };

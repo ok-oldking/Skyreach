@@ -52,10 +52,12 @@ public sealed partial class OverlayViewModel
     private void WireFeatures(ILocalChatBackend chat)
     {
         void Post(Action action) => PostFrom(chat, action);
+        if (chat is IVoiceCorrections corrections)
+            corrections.VoiceCorrected += (id, words) => Post(() => CorrectVoice(id, words));
         if (chat is IAudioChat audio)
             audio.VoicePromptUpdated += (session, prompt) => Post(() =>
             {
-                if (session == Session?.Id && IsReplyPending && !_stopping && !_ignored && _typedWithAudio != null)
+                if (session == Session?.Id && IsReplyPending && !_stopping && !_ignored && _typedWithAudio != null && OriginalPrompt == null)
                 {
                     Prompt = prompt;
                     if (_phoneQuestion == null) SpokenMessageShown?.Invoke(false);

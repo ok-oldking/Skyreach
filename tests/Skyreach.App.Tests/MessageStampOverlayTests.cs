@@ -48,6 +48,69 @@ public partial class CompanionOverlayTests
     }
 
     [Fact]
+    public Task CorrectionFollowsTheBubbleThroughSteeringIgnoringAndPhoneSync()
+    {
+        var chat = new SkilledChat();
+        return Run(async (_, vm, _) =>
+        {
+            await Opened(vm, chat);
+            var desk = vm.CreateDesk();
+            await vm.SendKeepingDraftAsync("刚才 scary 做的图标");
+            var first = Assert.Single(chat.Sent);
+            Assert.Equal(first.Text, vm.DisplayPrompt);
+            Assert.Null(vm.OriginalPrompt);
+            chat.Accept();
+            Dispatcher.UIThread.RunJobs();
+            var shown = desk.Look().Messages.Last();
+            await vm.SendKeepingDraftAsync("噪声", freeMic: true);
+            chat.Correct(first.Stamp!.VoiceId!, "刚才 Skyreach 做的图标");
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal("噪声", vm.DisplayPrompt);
+            var archived = Assert.Single(vm.History);
+            Assert.Equal(("刚才 Skyreach 做的图标", first.Text), (archived.Text, archived.OriginalText));
+            Assert.Equal(archived.Text, desk.Look().Messages.Single(m => m.Id == shown.Id).Text);
+            chat.Ignore();
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal((archived.Text, first.Text), (vm.DisplayPrompt, vm.OriginalPrompt));
+            chat.Correct(chat.Steered[0].Stamp!.VoiceId!, "late");
+            chat.End();
+            await Until(() => !vm.IsReplyPending);
+            Assert.Equal(archived.Text, vm.DisplayPrompt);
+            Say(vm, "typed");
+            chat.Correct(first.Stamp.VoiceId!, "wrong turn");
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal("typed", vm.DisplayPrompt);
+            Assert.Null(vm.OriginalPrompt);
+            Assert.Equal(archived, vm.History[0]);
+        }, provider: Fake(chat));
+    }
+
+    [Fact]
+    public Task UnchangedVoiceHasNoMarkAndOriginalOpensOnlyAfterAnEdit()
+    {
+        var chat = new SkilledChat();
+        return Run(async (_, vm, _) =>
+        {
+            await Opened(vm, chat);
+            await vm.SendKeepingDraftAsync("AB store", freeMic: true);
+            var id = chat.Sent.Single().Stamp!.VoiceId!;
+            chat.Correct(id, "AB store");
+            Dispatcher.UIThread.RunJobs();
+            Assert.Null(vm.OriginalPrompt);
+            chat.Correct(id, "App Store");
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(("App Store", "AB store"), (vm.DisplayPrompt, vm.OriginalPrompt));
+            var bubble = new Skyreach.App.Controls.SentMessage { Text = vm.DisplayPrompt, OriginalText = vm.OriginalPrompt };
+            var mark = Assert.Single(bubble.Children.OfType<Avalonia.Controls.Button>());
+            var original = Assert.IsType<Avalonia.Controls.Border>(bubble.Children.Last());
+            Assert.False(original.IsVisible);
+            mark.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Avalonia.Controls.Button.ClickEvent));
+            Assert.True(original.IsVisible);
+            Assert.Equal("AB store", Assert.IsType<Avalonia.Controls.SelectableTextBlock>(original.Child).Text);
+        }, provider: Fake(chat));
+    }
+
+    [Fact]
     public Task EditedDictationCountsAsTypedAndFailedDeliveryLeavesOnlyTheOriginalDraft()
     {
         var chat = new PlainChat();

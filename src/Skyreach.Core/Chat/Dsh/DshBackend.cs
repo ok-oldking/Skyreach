@@ -10,7 +10,7 @@ internal sealed class DshWorkspace(SettingsStore store) : ManagedWorkspace(store
 }
 
 internal sealed class DshBackend(DshStore store, string folder, DshCli.Connect connect, Func<string?> find) :
-    ILocalChatBackend, IToolChat, IModelChoiceChat
+    ILocalChatBackend, IVoiceCorrections, IToolChat, IModelChoiceChat
 {
     internal const string Id = "dsh";
     internal DshBackend() : this(DshStore.Local(), LocalProjects.DshFolder, DshCli.StartAsync, DshCli.Find) { }
@@ -49,6 +49,7 @@ internal sealed class DshBackend(DshStore store, string folder, DshCli.Connect c
     public event Action<string, IReadOnlyList<RecentChat>, string>? RecentChatsLoaded;
     public event Action<string>? Operating;
     public event Action<string>? Progress;
+    public event Action<string, string>? VoiceCorrected;
     public event Action<string>? Notice;
     // ACP has no equivalent of Skyreach's presentation-specific ignore tool.
     public event Action? UtteranceIgnored { add { } remove { } }
@@ -192,11 +193,38 @@ internal sealed class DshBackend(DshStore store, string folder, DshCli.Connect c
         string? failure = null;
         DshStore.Chat? chat = null;
         SemaphoreSlim? held = null;
+        var voice = request.Stamp?.VoiceId;
+        var original = request.OggOpus == null ? request.Text : request.Transcript?.Trim();
         var entry = new DshStore.Entry(Guid.NewGuid().ToString("N"), "", DateTime.UtcNow,
-            new(request.Report ? ChatMessage.ReportRole : "user", request.DisplayText)
+            new(request.Report ? ChatMessage.ReportRole : "user", voice != null && request.OggOpus != null ? ChatRequest.VoicePrompt(request.Text, original) : request.DisplayText)
             {
                 Attachments = request.Attachments.Select(a => a with { Picture = null }).ToList()
             });
+        string? correction = null;
+        void Correct(string words)
+        {
+            if (voice == null || string.IsNullOrWhiteSpace(words) || words.Any(char.IsControl) || words == original ||
+                Interlocked.CompareExchange(ref correction, words, null) != null) return;
+            var text = request.OggOpus == null ? words : ChatRequest.VoicePrompt(request.Text, words);
+            entry = entry with { Input = entry.Input.Correct(text) };
+            VoiceCorrected?.Invoke(voice, words);
+        }
+        // An answer without tools can end with a private line. Hide even a partial marker while streaming.
+        string Visible(string text, bool final)
+        {
+            if (voice == null) return text;
+            var prefix = "#" + voice + " ";
+            var trimmed = text.AsSpan().TrimEnd("\r\n");
+            var start = trimmed.LastIndexOf('\n') + 1;
+            var tail = trimmed[start..];
+            if (start == 0 || tail.IsEmpty) return text;
+            if (tail.StartsWith(prefix))
+            {
+                if (final && tail.Length <= 16000 + prefix.Length) Correct(tail[prefix.Length..].Trim().ToString());
+            }
+            else if (final || !prefix.AsSpan().StartsWith(tail, StringComparison.Ordinal)) return text;
+            return final ? text[..start].TrimEnd() : text[..start];
+        }
         try
         {
             if (_session != request.SessionId) throw new AgentError("The chat changed. Check the conversation before retrying.");
@@ -208,7 +236,8 @@ internal sealed class DshBackend(DshStore store, string folder, DshCli.Connect c
             }
             await using var host = new CodexMcpHost(lifetime: Timeout.InfiniteTimeSpan)
             {
-                Snapshots = Snapshots, History = History, App = App, IsReport = request.Report
+                Snapshots = Snapshots, History = History, App = App, IsReport = request.Report,
+                VoiceFix = voice == null ? null : Correct
             };
             lock (_gate)
             {
@@ -243,13 +272,17 @@ internal sealed class DshBackend(DshStore store, string folder, DshCli.Connect c
             };
             turn.Output = text =>
             {
-                var message = reply.Update(text, streaming: true);
+                var message = reply.Update(Visible(text, final: false), streaming: true);
                 ResponseChanged?.Invoke("", message.Text);
                 ResponseHtmlChanged?.Invoke(message.Html, []);
             };
             turn.Progress = text => Progress?.Invoke(text);
             turn.Used = use => _current = use.Model;
-            var answer = await turn.RunAsync(folder, _chat, true, false, request, _choice, host, OpeningPrompt, stop.Token);
+            var prompt = voice == null ? OpeningPrompt : OpeningPrompt + "\n\n" +
+                "Voice/mic #ID: only fix clear mishearings, stutters, repetitions or fillers. Never add, translate or change meaning. " +
+                "If needed and certain, include the full corrected utterance in fix on your first Skyreach call, " +
+                "or without tools append a final paragraph: #ID corrected words. Never make a separate call.";
+            var answer = Visible(await turn.RunAsync(folder, _chat, true, false, request, _choice, host, prompt, stop.Token), final: true);
             chat!.Entries[^1] = entry with { Confirmed = true, Answer = answer, Error = null };
             store.Save(chat);
         }

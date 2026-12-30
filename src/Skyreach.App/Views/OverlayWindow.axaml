@@ -921,7 +921,7 @@
                     <ItemsControl.ItemTemplate>
                       <DataTemplate x:DataType="chat:ChatMessage">
                         <Panel Margin="0,0,0,10">
-                          <c:SentMessage IsVisible="{Binding IsUser}" Text="{Binding Text}" Attachments="{Binding Attachments}" />
+                          <c:SentMessage IsVisible="{Binding IsUser}" Text="{Binding Text}" OriginalText="{Binding OriginalText}" Attachments="{Binding Attachments}" />
                           <c:TaskReportCard IsVisible="{Binding IsReport}" Heading="{Binding Text}" Task="{Binding Task}"
                                             Decide="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).DecideCommand}"
                                             Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).ShowReportCommand}"
@@ -946,7 +946,7 @@
                       <ItemsPanelTemplate><StackPanel Spacing="8" /></ItemsPanelTemplate>
                     </ItemsControl.ItemsPanel>
                   </ItemsControl>
-                  <c:SentMessage IsVisible="{Binding ShowPromptBubble}" Text="{Binding DisplayPrompt}" Attachments="{Binding PromptAttachments}" Margin="0,0,0,2" />
+                  <c:SentMessage IsVisible="{Binding ShowPromptBubble}" Text="{Binding DisplayPrompt}" OriginalText="{Binding OriginalPrompt}" Attachments="{Binding PromptAttachments}" Margin="0,0,0,2" />
                   <c:TaskReportCard IsVisible="{Binding ShowPromptReport}" Heading="{Binding Prompt}" Task="{Binding PromptTask}" Margin="0,0,6,2"
                                     Decide="{Binding DecideCommand}"
                                     Command="{Binding ShowReportCommand}" Agents="{Binding UsageAgents}" Facts="{Binding ReportFacts}" Review="{Binding ReviewReport}" Needs="{Binding TasksWithNeeds}" UsageCommand="{Binding LookAtUsageCommand}" />

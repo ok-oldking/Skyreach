@@ -124,7 +124,9 @@ public sealed class AntigravityChatTests : IDisposable
             Tell(new { sessionUpdate = "agent_message_chunk", messageId, content = new { type = "text", text } });
         public void Think(string text = "Thinking...") =>
             Updated?.Invoke(Json(new { sessionUpdate = "agent_thought_chunk", content = new { type = "text", text } }));
-        public void Call(string tool, string text, string answer = "Skyreach accepted this output.", string server = "skyreach")
+        public void Call(string tool, string text, string answer = "Skyreach accepted this output.", string server = "skyreach") =>
+            BeginCall(tool, text, answer, server)();
+        public Action BeginCall(string tool, string text, string answer = "Skyreach accepted this output.", string server = "skyreach")
         {
             var id = $"call-{++_steps}";
             // Both ways in which Antigravity offers the tools of a server.
@@ -132,7 +134,7 @@ public sealed class AntigravityChatTests : IDisposable
             var name = direct ? $"mcp_{server}_{tool}" : "call_mcp_tool";
             object input = direct ? new { text, toolSummary = "Does it" } : new { ServerName = server, ToolName = tool, Arguments = new { text } };
             Updated?.Invoke(Json(new { sessionUpdate = "tool_call", toolCallId = id, name, status = "in_progress", rawInput = input }));
-            Tell(new { sessionUpdate = "tool_call_update", toolCallId = id, name, status = "completed", rawInput = input, rawOutput = answer });
+            return () => Tell(new { sessionUpdate = "tool_call_update", toolCallId = id, name, status = "completed", rawInput = input, rawOutput = answer });
         }
         public void Work() => Updated?.Invoke(Json(new { sessionUpdate = "tool_call", toolCallId = $"call-{++_steps}", name = "run_command", status = "in_progress" }));
         public void Use(int tokens) => Updated?.Invoke(Json(new { sessionUpdate = "usage_update", used = tokens, size = 1_000_000 }));
@@ -351,6 +353,30 @@ public sealed class AntigravityChatTests : IDisposable
         next.Say("Later.");
         next.End();
         Assert.True((await RepliedAsync(backend)).Success);
+    }
+
+    [Fact]
+    public async Task VoiceCorrectionIsNotAnAnswerAndSurvivesReopening()
+    {
+        await using var backend = Start();
+        var chat = await OpenedAsync();
+        var stamp = new MessageStamp(DateTimeOffset.Now, MessageInput.Mic);
+        var edits = new List<(string, string)>();
+        backend.VoiceCorrected += (id, words) => edits.Add((id, words));
+        var process = await SentAsync(backend, new(chat.Id, "SS 跟 S 二那个图标", [], FreeMic: true) { Stamp = stamp });
+        process.Call("speak", "好的。");
+        var finish = process.BeginCall("show_transcript", $"#{stamp.VoiceId} S 跟 SR 那个图标");
+        Assert.True(await backend.SteerAsync(new(chat.Id, "Next", [])).WaitAsync(Token));
+        finish();
+        process.Call("display_message", "Next answer.");
+        process.End();
+        Assert.True((await RepliedAsync(backend)).Success);
+        Assert.Equal((stamp.VoiceId, "S 跟 SR 那个图标"), Assert.Single(edits));
+        backend.RequestReconnect();
+        var again = await OpenedAsync();
+        Assert.Equal(["S 跟 SR 那个图标", "好的。", "Next", "Next answer."], again.History!.Select(m => m.Text));
+        Assert.Equal("SS 跟 S 二那个图标", again.History![0].OriginalText);
+        Assert.Equal(["S 跟 SR 那个图标", "Next"], again.Said);
     }
 
     [Fact]
