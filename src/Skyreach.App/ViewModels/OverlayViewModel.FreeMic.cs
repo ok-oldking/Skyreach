@@ -478,6 +478,7 @@ public sealed partial class OverlayViewModel
         Log.Info($"{_host.ChatName} ignored a free mic message.");
         if (_steeredFrom is { } before)
         {
+            _questionCaption?.Cancel();
             // Codex carries on with its task. Show that again.
             ReturnAttachments(PromptAttachments);
             _steeredFrom = before.Before;
@@ -499,6 +500,7 @@ public sealed partial class OverlayViewModel
             return;
         }
         if (!_freeMicQuestion) return; // A typed question stays, whatever Codex says.
+        _questionCaption?.Cancel();
         _ignored = true;
         DropReply();
         HideIgnored();

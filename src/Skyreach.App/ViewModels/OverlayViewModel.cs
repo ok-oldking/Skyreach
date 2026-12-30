@@ -1262,10 +1262,25 @@ public sealed partial class OverlayViewModel : ObservableObject
         if (_readCodexReply) _host.Voice.PrepareCodexReply();
     }
 
+    // Ends the recognition for the question on the screen when the agent ignores that question.
+    // The next one takes its place, so a late result would look like the words of the next one.
+    private CancellationTokenSource? _questionCaption;
+
     private void CaptionQuestion(ChatRequest request)
     {
-        if (request.OggOpus is { } audio)
-            _ = CaptionAsync(new VoiceCaption(audio, request.Text), History.Count, Prompt, CaptionToken, request.Spoken);
+        if (request.OggOpus is not { } audio) return;
+        _questionCaption = null;
+        // Free mic already recognized the whole utterance. The recording that is sent has less silence around it,
+        // and recognizing it again can lose a word.
+        if (request.FreeMic && !string.IsNullOrWhiteSpace(request.Transcript))
+        {
+            if (Prompt != request.DisplayText) return; // The agent's transcript is there already.
+            LocalCaption = ChatRequest.VoicePrompt(request.Text, request.Transcript.Trim());
+            if (request.Spoken) SpokenMessageShown?.Invoke(false);
+            return;
+        }
+        _questionCaption = CancellationTokenSource.CreateLinkedTokenSource(CaptionToken);
+        _ = CaptionAsync(new VoiceCaption(audio, request.Text), History.Count, Prompt, _questionCaption.Token, request.Spoken);
     }
 
     // Spoken messages that could not join the running task. They are sent after it instead of stopping it.
