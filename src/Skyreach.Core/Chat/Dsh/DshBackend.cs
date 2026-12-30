@@ -209,21 +209,37 @@ internal sealed class DshBackend(DshStore store, string folder, DshCli.Connect c
             entry = entry with { Input = entry.Input.Correct(text) };
             VoiceCorrected?.Invoke(voice, words);
         }
-        // An answer without tools can end with a private line. Hide even a partial marker while streaming.
+        var visible = "";
+        void Publish(string text)
+        {
+            if (visible == text) return;
+            visible = text;
+            var message = reply.Update(text, streaming: true);
+            ResponseChanged?.Invoke("", message.Text);
+            ResponseHtmlChanged?.Invoke(message.Html, []);
+        }
+        // Hide the private line even when it arrives first or straddles several chunks.
         string Visible(string text, bool final)
         {
-            if (voice == null) return text;
+            if (voice == null || !text.Contains('#')) return text;
             var prefix = "#" + voice + " ";
-            var trimmed = text.AsSpan().TrimEnd("\r\n");
-            var start = trimmed.LastIndexOf('\n') + 1;
-            var tail = trimmed[start..];
-            if (start == 0 || tail.IsEmpty) return text;
-            if (tail.StartsWith(prefix))
+            var lines = text.ReplaceLineEndings("\n").Split('\n');
+            var hidden = false;
+            for (var i = 0; i < lines.Length; i++)
             {
-                if (final && tail.Length <= 16000 + prefix.Length) Correct(tail[prefix.Length..].Trim().ToString());
+                var line = lines[i].AsSpan().TrimStart();
+                if (line.IsEmpty) continue;
+                if (line.StartsWith(prefix))
+                {
+                    if (final && line.Length <= 16000 + prefix.Length) Correct(line[prefix.Length..].Trim().ToString());
+                }
+                else if (final || i != lines.Length - 1 || !prefix.AsSpan().StartsWith(line, StringComparison.Ordinal)) continue;
+                lines[i] = "";
+                hidden = true;
             }
-            else if (final || !prefix.AsSpan().StartsWith(tail, StringComparison.Ordinal)) return text;
-            return final ? text[..start].TrimEnd() : text[..start];
+            if (!hidden) return text;
+            var result = string.Join('\n', lines).TrimStart('\n');
+            return final ? result.TrimEnd('\n') : result;
         }
         try
         {
@@ -270,18 +286,15 @@ internal sealed class DshBackend(DshStore store, string folder, DshCli.Connect c
                 SendFinished?.Invoke(true, request.Text, "");
                 ResponseChanged?.Invoke("Waiting for the reply…", "");
             };
-            turn.Output = text =>
-            {
-                var message = reply.Update(Visible(text, final: false), streaming: true);
-                ResponseChanged?.Invoke("", message.Text);
-                ResponseHtmlChanged?.Invoke(message.Html, []);
-            };
+            turn.Output = text => Publish(Visible(text, final: false));
             turn.Progress = text => Progress?.Invoke(text);
             turn.Used = use => _current = use.Model;
             var prompt = voice == null ? OpeningPrompt : OpeningPrompt + "\n\n" + CodexPresentation.CorrectionRule + " " +
                 "If needed and certain, include the full corrected utterance in fix on your first Skyreach call, " +
                 "or without tools append a final paragraph: #ID corrected words. Never make a separate call.";
             var answer = Visible(await turn.RunAsync(folder, _chat, true, false, request, _choice, host, prompt, stop.Token), final: true);
+            if (string.IsNullOrWhiteSpace(answer)) throw new AgentError("DeepSeek Harness ended without a final text answer.");
+            Publish(answer);
             chat!.Entries[^1] = entry with { Confirmed = true, Answer = answer, Error = null };
             store.Save(chat);
         }
@@ -291,7 +304,7 @@ internal sealed class DshBackend(DshStore store, string folder, DshCli.Connect c
             if (chat?.Entries.LastOrDefault()?.Place == entry.Place)
             {
                 if (!turn.Confirmed && (failure == DshCli.Auth || turn.Cancelled)) chat.Entries.RemoveAt(chat.Entries.Count - 1);
-                else chat.Entries[^1] = entry with { Confirmed = turn.Confirmed, Error = failure };
+                else chat.Entries[^1] = entry with { Confirmed = turn.Confirmed, Answer = visible, Error = failure };
                 try { store.Save(chat); } catch (AgentError e) { failure = e.Message; }
             }
         }

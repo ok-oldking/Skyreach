@@ -177,6 +177,38 @@ public sealed class DshTests : IDisposable
         Assert.Equal("Answer.", messages[1].Message.Text);
     }
 
+    [Theory]
+    [InlineData("end_turn", "", false)]
+    [InlineData("max_tokens", "Partial answer.", false)]
+    [InlineData("end_turn", "Answer.", true)]
+    public async Task PrivateCorrectionLinesNeverBecomeAnswersAndVisiblePartialRepliesSurvive(string reason, string answer, bool ok)
+    {
+        var stamp = new MessageStamp(DateTimeOffset.Now, MessageInput.Voice);
+        var server = new Server { Reason = reason, Reply = (s, _) =>
+        {
+            s.Say("#");
+            s.Say(stamp.VoiceId + " App Store");
+            if (answer.Length > 0) s.Say("\r\n\r\n" + answer);
+            return Task.CompletedTask;
+        }};
+        await using var main = new DshBackend(Store, Folder, server.Connect, () => "dsh");
+        var opened = new TaskCompletionSource<ChatSession>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finished = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var output = new List<string>();
+        main.SessionChanged += chat => { if (chat != null) opened.TrySetResult(chat); };
+        main.LocalVoiceUpdated += (text, _) => output.Add(text);
+        main.ResponseChanged += (_, text) => output.Add(text);
+        main.ResponseFinished += (success, _) => finished.TrySetResult(success);
+        main.Start();
+        main.RequestSend(new((await opened.Task.WaitAsync(Limit)).Id, "AB store", []) { Stamp = stamp });
+        Assert.Equal(ok, await finished.Task.WaitAsync(Limit));
+        Assert.All(output, text => Assert.True(text.Trim() == "" || text.Trim() == answer, text));
+        var entry = Assert.Single(Store.Read(server.Id)!.Entries);
+        Assert.Equal(answer, entry.Answer);
+        Assert.Equal(ok, entry.Error == null);
+        Assert.Single(server.Calls, c => c == "session/prompt");
+    }
+
     [Fact]
     public async Task MainChatRestoresOnlyItsOwnHistoryAndRebindsMcp()
     {
