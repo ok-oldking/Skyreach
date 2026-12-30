@@ -103,6 +103,9 @@ public static class AgentTools
                     $" Or \"{Side}\" for a lookup on this chat's agent and account. Leave app out." },
                 workload = new { type = "string", @enum = new[] { "small", "medium", "large" }, description = "Effort of a new project task, in any confirmation mode: small for quick lookups, medium for focused fixes, large for multi-step reviews, features or refactors." },
                 work = new { type = "string", @enum = new[] { WorkEdit, WorkRead }, description = "Read for no file changes, otherwise edit. Edits queue per project." },
+                acceptance = new { type = "string", maxLength = NotesLimit, description = "Verifiable acceptance criteria for this feature or fix, in the user's language." },
+                group_into = new { type = "string", description = "Compatible pending task id for sharing context and checks at its existing position. Falls back to a separate task." },
+                reason = new { type = "string", maxLength = 300, description = "With group_into, a short user-language explanation of the time or tokens saved." },
                 branch = new { type = "string", description = "Only when the user names a local branch. Still serial. Otherwise master or repository default." },
                 parallel = new { type = "boolean", description = "Only for explicitly requested parallel work in a new independent chat, allowing a separate worktree." },
                 before = new { type = "string", description = "Pending task id to insert before. Otherwise append. Dependencies and manual order take precedence." },
@@ -244,6 +247,9 @@ public static class AgentTools
         now, not what the user asks there later.
         Track each new feature and bug fix individually with send_task. Edits run serially per project, across agents and branches.
         Different projects and independent reads can run together. Use task_status to check queue positions, dependencies and manual choices.
+        Give each feature or fix its own summary, message and acceptance. For related work where shared context or checks save time or tokens,
+        use group_into and reason on the new request only if the pending task has compatible scope, restrictions, agent, branch, dependencies and confirmation.
+        Do not change its position. Keep unrelated requests separate. Tell the user which requirement was added and why.
         Choose where to insert each request by urgency, impact and prerequisites. Use before for priority without interrupting running work.
         For a user-specified insertion set manual=true. For a spoken or typed reorder of existing work use order_task with before/after and relative.
         Never move manual choices yourself. Use parallel only on explicit request. Default to the actual local master checkout or repository default.

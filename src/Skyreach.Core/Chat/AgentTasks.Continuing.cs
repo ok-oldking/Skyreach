@@ -79,7 +79,7 @@ public sealed partial class AgentTasks
     /// <summary>Whether a task came from this same request. Call it inside the lock.</summary>
     private bool IsFrom(AgentTask task, Request request)
     {
-        if ((task.Development?.Branch ?? "") != request.Branch || !Asks(task, request.Message)) return false;
+        if ((task.Development?.Branch ?? "") != request.Branch || !Asks(task, request.Message) && task.Development?.Requests?.Any(r => r.Message == request.Message) != true) return false;
         // Once it has started, a repeated call can no longer name the task that it waited for.
         var started = task.Awaited.Length > 0 && task.After == null && request.After.Length == 0;
         if (!started && task.Awaited != request.After) return false;

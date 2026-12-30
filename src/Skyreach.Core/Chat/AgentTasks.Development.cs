@@ -4,7 +4,7 @@ public sealed partial class AgentTasks
 {
     // Null on old records. Only an admitted edit can hold a project or resume from this queue.
     internal sealed record Development(string Key, int Order, string Branch, bool Git, bool Manual = false,
-        bool Claimed = false, bool Sending = false, bool Released = false, string Target = "", bool Now = true);
+        bool Claimed = false, bool Sending = false, bool Released = false, string Target = "", bool Now = true, TaskRequirement[]? Requests = null);
     internal sealed record DevelopmentResult(string Ended, DateTime At, Delivery Delivery, string? Problem, string Result,
         string? Attention, bool Waiting, bool? Done, WorkLog? Work, string? PublicRun);
 
@@ -69,7 +69,7 @@ public sealed partial class AgentTasks
         Changed?.Invoke();
     }
 
-    private ToolResult? Enqueue(AgentTask task, string key, bool git, string branch, string before, bool manual)
+    private ToolResult? Enqueue(AgentTask task, string key, bool git, string branch, string before, bool manual, string acceptance)
     {
         var prior = task.Earlier ?? task.ResumesAction;
         var shared = _tasks.FirstOrDefault(t => t.Id == task.Shares);
@@ -80,7 +80,9 @@ public sealed partial class AgentTasks
                 return new("This branch conflicts with the task whose files you requested.", true);
             branch = original.Branch;
         }
-        var entry = new Development(key, 0, branch, git, Manual: manual, Now: task.Now, Target: source?.Development?.Target ?? "");
+        var entry = new Development(key, 0, branch, git, Manual: manual, Now: task.Now, Target: source?.Development?.Target ?? "",
+            Requests: prior?.Development?.Requests?.Select(r => r with { Outcome = "", Revision = "", Configuration = "", Evidence = "" }).ToArray()
+                ?? (acceptance.Length > 0 ? [Requirement(task, acceptance)] : null));
         var pending = Line(entry).Where(Pending).ToList();
         var index = pending.Count;
         if (prior?.Development is { } previous && SameProject(entry, previous)
@@ -172,7 +174,9 @@ public sealed partial class AgentTasks
     {
         position = Line(d).ToList().IndexOf(task) + 1, movable = Pending(task), manual = d.Manual,
         branch = FirstText(d.Target, d.Branch, d.Git ? "master or repository default" : ""),
-        prerequisite = task.After, paused = Paused(task), blocked = DevelopmentWait(task)
+        prerequisite = task.After, paused = Paused(task), blocked = DevelopmentWait(task),
+        requirements = d.Requests?.Select(r => new { id = r.Id, summary = r.Summary, acceptance = r.Acceptance, reason = r.Reason,
+            outcome = r.Outcome, revision = r.Revision, configuration = r.Configuration, evidence = r.Evidence })
     };
 
     private static DevelopmentResult? OutcomeOf(AgentTask t) => t.Development != null && t.EndedAt is { } at && t.Ended != null

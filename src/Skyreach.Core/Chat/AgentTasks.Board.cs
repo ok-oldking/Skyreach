@@ -44,6 +44,7 @@ public sealed record AgentTaskView(string Id, string App, string AppName, string
     /// <summary>What is open is only something outside that still runs, such as a build server. The user is not needed for it now.</summary>
     public bool Waiting { get; init; }
     public PendingWork? Work { get; init; }
+    public IReadOnlyList<TaskRequirement> Requirements { get; init; } = [];
     public int Position { get; init; }
     public bool Movable { get; init; }
     public bool CanResumeProject { get; init; }
@@ -193,6 +194,7 @@ public sealed partial class AgentTasks
         task.StartedAt ?? task.Created, task.EndedAt, task.Followed, task.CanStop, CanRetry(task),
         task.Added.Select(a => new AgentTaskChange(FirstText(a.Summary, ClaudeSessions.Preview(a.Text)), a.State)).ToList())
     {
+        Requirements = task.Development?.Requests ?? [],
         Position = task.Development is { } d ? Line(d).ToList().IndexOf(task) + 1 : 0,
         Movable = Pending(task), CanResumeProject = Paused(task) && task.Delivery != Delivery.Unconfirmed,
         Branch = task.Development is { } dev ? FirstText(dev.Target, dev.Branch) : "",

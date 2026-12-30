@@ -573,7 +573,8 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                 AgentTools.Remember => await RememberAsync(Field("project"), Field("summary"), Field("language"), token),
                 AgentTools.Create => await CreateAsync(Field("name"), Field("parent"), token),
                 AgentTools.Send => await SendAsync(Field("app"), Field("chat"), Field("project"), Field("message"), Field("when"), Field("summary"), Field("after"), Field("continues"), token, dispatch: Field("dispatch"), notes: Field("notes"), workload: Field("workload"), pc: args.Prop("pc").ValueKind == JsonValueKind.True, overrides: new(Field("model"), Field("effort")), work: Field("work"), sameWork: Field("same_work_as"), holdMerge: Field("merge") == AgentTools.MergeHold,
-                    branch: Field("branch"), parallel: args.Bool("parallel"), before: Field("before"), manual: args.Bool("manual")),
+                    branch: Field("branch"), parallel: args.Bool("parallel"), before: Field("before"), manual: args.Bool("manual"),
+                    group: new(Field("group_into"), Field("reason"), Field("acceptance"))),
                 AgentTools.Order => Field("action") switch
                 {
                     "resume" when ResumeProject(Field("id")) => new("Project resumed. No failed task was resent or accepted."),
@@ -1264,11 +1265,12 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         for (var earlier = task.Earlier; earlier != null; earlier = earlier.Earlier) yield return earlier;
     }
 
-    private async Task<ToolResult> SendAsync(string app, string chat, string project, string message, string when, string summary, string after, string continues, CancellationToken token, RunOf? scheduled = null, string dispatch = "", string notes = "", bool bypassDraft = false, string workload = "", ModelChoice? overrides = null, bool pc = false, string work = "", string sameWork = "", string? asked = null, bool holdMerge = false, string branch = "", bool parallel = false, string before = "", bool manual = false)
+    private async Task<ToolResult> SendAsync(string app, string chat, string project, string message, string when, string summary, string after, string continues, CancellationToken token, RunOf? scheduled = null, string dispatch = "", string notes = "", bool bypassDraft = false, string workload = "", ModelChoice? overrides = null, bool pc = false, string work = "", string sameWork = "", string? asked = null, bool holdMerge = false, string branch = "", bool parallel = false, string before = "", bool manual = false, Grouping? group = null)
     {
         // What the caller named, before Skyreach chooses.
         asked ??= app;
         summary = ClaudeSessions.Preview(summary);
+        if (group is { Acceptance.Length: > AgentTools.NotesLimit }) return new("Shorten the acceptance criteria.", true);
         if (WrongApp(app) is { } wrong) return wrong;
         if (when is not ("" or AgentTools.Now or AgentTools.Queue)) return new($"when has to be \"{AgentTools.Now}\" or \"{AgentTools.Queue}\".", true);
         if (when == AgentTools.Queue && chat.Length == 0) return new($"Only an existing chat has something to wait for. Use when \"{AgentTools.Now}\" for a new chat.", true);
@@ -1374,6 +1376,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         var repo = projectEdit && !parallel ? await RepoWorktrees.FindAsync(task.Folder, token) : null;
         if (branch.Length > 0 && (repo == null || branch.StartsWith('-') || branch.Any(char.IsControl) || branch.Length > 240))
             return new("Give a local branch name in a Git project.", true);
+        ToolResult? grouped = null;
         var key = projectEdit ? RepoWorktrees.RealPath(repo?.Common ?? task.Folder) : "";
         lock (_gate)
         {
@@ -1402,12 +1405,19 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                     return new("The task already belongs to a different worktree.", true);
                 if (projectEdit && (repo != null || chat.Length == 0) && !parallel && !separate && (!holdMerge || branch.Length > 0 || chat.Length > 0 || earlier != null || shared != null))
                 {
-                    if (Enqueue(task, key, repo != null, branch, before, manual) is { } conflict) return conflict;
+                    if (!manual && before.Length == 0 && group is { Into.Length: > 0 } && GroupTarget(task, key, branch, group) is { } target)
+                        grouped = AppendRequirement(target, task, group);
+                    else if (Enqueue(task, key, repo != null, branch, before, manual, group?.Acceptance ?? "") is { } conflict) return conflict;
                 }
-                Add(task);
+                if (grouped == null) Add(task);
             }
             // The change now goes this way, so it is no longer missing.
             if (chat.Length > 0 && (!busy || !now) && !isDraft) foreach (var waiting in _tasks.Where(t => t.Chat == chat)) waiting.Added.RemoveAll(a => a.State == Delivery.NotSent);
+        }
+        if (grouped != null)
+        {
+            Changed?.Invoke();
+            return grouped;
         }
         if (busy && now)
         {
@@ -1672,6 +1682,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             if (task.Stop.IsCancellationRequested && (task.Followed || ending != "completed" && result.Error != CodexAppServerBackend.NotStopped)) task.Reported = true;
             (task.EndedAt, task.Rejoined) = (UtcNow, false);
             task.Ended = ending;
+            ReadChecks(task);
             ReadWork(task);
             ReviewAnswer(task);
             RecordPublicRun(task);

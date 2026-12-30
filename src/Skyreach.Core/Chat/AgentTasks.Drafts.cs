@@ -267,6 +267,8 @@ public sealed partial class AgentTasks
             }
             if (summary.Length > 0) task.Summary = ClaudeSessions.Preview(summary);
             if (notes.Length > 0) task.DraftNotes = notes;
+            if (task.Development is { Requests: { Length: > 0 } requests } entry)
+                task.Development = entry with { Requests = [requests[0] with { Summary = task.Label }, .. requests.Skip(1)] };
 
             if (dispatch == AgentTools.DispatchImmediate)
             {
