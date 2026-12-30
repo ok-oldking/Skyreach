@@ -1,115 +1,213 @@
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Controls.Primitives.PopupPositioning;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Skyreach.App.Controls;
 using Skyreach.App.Services;
 using Skyreach.App.ViewModels;
 using static Skyreach.Core.Localization.Localizer;
 
 namespace Skyreach.App.Views;
 
-internal static class SceneMenu
+internal sealed class SceneMenu(OverlayViewModel vm, Action setup)
 {
-    public static Flyout Create(OverlayViewModel vm, Action setup)
+    private readonly StackPanel _rows = new() { Width = 308 };
+    private readonly Flyout _flyout = new() { Placement = PlacementMode.TopEdgeAlignedRight };
+    private object? _state;
+    private PhoneSpeech? _probed;
+    private Control? _message;
+    private string _epoch = "";
+
+    public static Flyout Create(OverlayViewModel vm, Action setup) => new SceneMenu(vm, setup).Build();
+
+    private Flyout Build()
     {
-        var rows = new StackPanel { Spacing = 4, Width = 298 };
-        var flyout = new Flyout { Content = new ScrollViewer { Content = rows, MaxHeight = 450 } };
-        flyout.Opening += (_, _) =>
+        _flyout.FlyoutPresenterClasses.Add("audio");
+        _flyout.Content = new ScrollViewer { Content = _rows, MaxHeight = 490 };
+        _flyout.Opening += (_, _) =>
         {
-            rows.Children.Clear();
             vm.ReadDevices();
-            var epoch = vm.AudioEpoch;
-            var error = new TextBlock { IsVisible = false, TextWrapping = TextWrapping.Wrap };
-            Button Item(string label, Action run, bool enabled = true)
-            {
-                var button = new Button { Content = new TextBlock { Text = label, TextTrimming = TextTrimming.CharacterEllipsis },
-                    HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left,
-                    IsEnabled = enabled, MinHeight = 32, Padding = new Thickness(9, 5) };
-                AutomationProperties.SetName(button, label);
-                button.Click += (_, _) => run();
-                return button;
-            }
-            void Done(Action run) { flyout.Hide(); run(); }
-            var top = new Grid { ColumnDefinitions = new("*,*"), ColumnSpacing = 4 };
-            var stop = vm.StopVisible;
-            top.Children.Add(Item(stop ? T("Stop free mic") : T("Start free mic"),
-                () => Done(() => { if (stop == vm.StopVisible) vm.ToggleFreeMicCommand.Execute(null); }), stop || !vm.RecordingNow));
-            var read = vm.Narrating;
-            var toggle = Item(read ? T("No playback") : T("Resume reading"), () => Done(() => vm.SetNarration(!read)));
-            Grid.SetColumn(toggle, 1);
-            top.Children.Add(toggle);
-            rows.Children.Add(top);
-            rows.Children.Add(error);
-            StackPanel? expanded = null;
-            void Scene(string title, PhoneSpeech? phone, string target, string? input, bool selected, bool enabled)
-            {
-                var line = new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = 4 };
-                var details = new StackPanel { IsVisible = false, Margin = new Thickness(14, 0, 0, 0), Spacing = 2 };
-                void Pick(string? output, bool confirmed = false, bool mute = false)
-                {
-                    if (vm.RecordingNow && !confirmed)
-                    {
-                        details.Children.Clear();
-                        details.Children.Add(Item(T("Cancel recording and switch"), () => Pick(output, true, mute)));
-                        details.IsVisible = true;
-                        return;
-                    }
-                    if (epoch != vm.AudioEpoch || vm.ChooseScene(phone, target, input, output, confirmed) != null)
-                    {
-                        error.Text = T("Device unavailable. Check the connection and try again.");
-                        error.IsVisible = true;
-                        return;
-                    }
-                    if (mute) vm.SetNarration(false);
-                    flyout.Hide();
-                }
-                line.Children.Add(Item((selected ? "✓ " : "") + title, () => Pick(null), enabled));
-                var arrow = Item("▾", () =>
-                {
-                    if (expanded != null && expanded != details) expanded.IsVisible = false;
-                    expanded = details;
-                    details.IsVisible = !details.IsVisible;
-                    if (!details.IsVisible) return;
-                    details.Children.Clear();
-                    var mobile = target == "phone";
-                    var current = mobile ? phone!.CurrentOutput : vm.PcOutput;
-                    void Output(string id, string name) => details.Children.Add(Item(
-                        (selected && current == id && vm.Narrating ? "✓ " : "") + name, () => Pick(id)));
-                    if (!mobile)
-                    {
-                        if (current is { Length: > 0 } && !vm.Outputs.ContainsKey(current))
-                            details.Children.Add(Item(T("Output disconnected · using system default"), () => {}, false));
-                        Output("", T("System default"));
-                    }
-                    foreach (var (id, label) in mobile ? phone!.Outputs : vm.Outputs) Output(id, label);
-                    if (details.Children.Count == 0) details.Children.Add(Item(T("Output devices unavailable"), () => {}, false));
-                    details.Children.Add(Item((selected && vm.Muted ? "✓ " : "") + T("No playback"), () => Pick(null, mute: true)));
-                }, enabled);
-                AutomationProperties.SetName(arrow, T("Choose playback device") + " · " + title);
-                ToolTip.SetTip(arrow, T("Choose playback device"));
-                Grid.SetColumn(arrow, 1);
-                line.Children.Add(arrow);
-                rows.Children.Add(line);
-                rows.Children.Add(details);
-            }
-            rows.Children.Add(new Separator());
-            if (!vm.HasPhoneAudioControl) rows.Children.Add(Item(T("No phone connected"), () => {}, false));
-            foreach (var phone in vm.ConnectedPhones)
-            {
-                var name = phone.Kind + (vm.ConnectedPhones.Count > 1 ? " · " + phone.DeviceName : "");
-                var enabled = !vm.SwitchingAudio && phone.SupportsRelease;
-                if (!phone.SupportsRelease) name += " · " + T("Update Skyreach Client on the phone.");
-                Scene(T("{0} mic · PC playback", name), phone, "hybrid", null, vm.AudioOwner == phone && vm.PhoneOnPc, enabled);
-                Scene(T("{0} mic · phone playback", name), phone, "phone", null, vm.AudioOwner == phone && !vm.PhoneOnPc, enabled);
-            }
-            rows.Children.Add(new Separator());
-            rows.Children.Add(new TextBlock { Text = T("Computer") });
-            foreach (var i in vm.MicPanel.Inputs().Where(i => i.Device != null))
-                Scene(i.Label, null, "pc", i.Device, i.Selected, i.Enabled);
-            rows.Children.Add(new Separator());
-            rows.Children.Add(Item(T("Virtual microphone for other apps"), () => Done(setup)));
+            _state = null;
+            _probed = null;
+            Refresh();
+            vm.DevicesChanged += Refresh;
         };
-        return flyout;
+        _flyout.Closed += (_, _) => vm.DevicesChanged -= Refresh;
+        return _flyout;
+    }
+
+    private static IBrush Brush(string key) => (IBrush)Application.Current!.FindResource(key)!;
+    private static TextBlock Text(string text, double size, string brush = "TextBrush") =>
+        new() { Text = text, FontSize = size, Foreground = Brush(brush), VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis };
+    private static AudioIcon Icon(AudioIconKind kind, bool selected) => new()
+    {
+        Kind = kind, Width = 18, Height = 18, VerticalAlignment = VerticalAlignment.Center,
+        Foreground = Brush(selected ? "AccentBrush" : "TextBrush")
+    };
+
+    private static Grid Line(Control left, Control center, Control right, string columns = "Auto,*,Auto")
+    {
+        Grid.SetColumn(center, 1);
+        Grid.SetColumn(right, 2);
+        return new Grid { ColumnDefinitions = new(columns), ColumnSpacing = 8, Children = { left, center, right } };
+    }
+
+    private static Button Row(string name, Control content, Action click, bool selected = false, bool enabled = true)
+    {
+        var button = new Button { Content = content, Classes = { "audioRow" }, IsEnabled = enabled };
+        if (selected) button.Classes.Add("selected");
+        AutomationProperties.SetName(button, name);
+        button.Click += (_, _) => { if (button.IsEnabled) click(); };
+        return button;
+    }
+
+    private ToggleButton Switch(string label, bool on, bool enabled, Action toggle)
+    {
+        var button = new ToggleButton { Classes = { "audioSwitch" }, IsChecked = on, IsEnabled = enabled };
+        AutomationProperties.SetName(button, label);
+        button.Click += (_, _) =>
+        {
+            // A switch may need confirmation or fail. Only show the applied state.
+            button.IsChecked = on;
+            if (enabled) toggle();
+            Refresh();
+        };
+        return button;
+    }
+
+    private void Header(string title, string label, bool on, bool enabled, Action toggle)
+    {
+        var heading = Text(title, 14);
+        heading.FontWeight = FontWeight.Bold;
+        var line = Line(heading, Text(label, 13, "MutedTextBrush"), Switch(label, on, enabled, toggle), "*,Auto,Auto");
+        line.Margin = new Thickness(8, 3, 5, 4);
+        _rows.Children.Add(line);
+    }
+
+    private void Pick(Control anchor, Func<bool, bool> apply, bool confirmed = false, bool cancels = true)
+    {
+        if (_message != null) _rows.Children.Remove(_message);
+        if (_epoch != vm.AudioEpoch || !_rows.Children.Contains(anchor)) return;
+        if (cancels && vm.RecordingNow && !confirmed)
+        {
+            var label = T("Cancel recording and switch");
+            _message = Row(label, Text(label, 13, "WarningBrush"), () => Pick(anchor, apply, true));
+        }
+        else
+        {
+            if (apply(confirmed)) { Refresh(); return; }
+            _message = Text(T("Device unavailable. Check the connection and try again."), 12, "WarningBrush");
+            ((TextBlock)_message).TextWrapping = TextWrapping.Wrap;
+        }
+        _rows.Children.Insert(_rows.Children.IndexOf(anchor) + 1, _message);
+        _message.BringIntoView();
+    }
+
+    private void Device(AudioDevice device, bool selected, Func<bool, bool> apply, string? reason = null, bool cancels = true)
+    {
+        var mark = reason != null ? Text(reason, 12, "TextBrush") : Text(selected ? "✓" : "", 14, "AccentBrush");
+        mark.MaxWidth = 176;
+        mark.TextWrapping = TextWrapping.Wrap;
+        var line = Line(Icon(device.Icon, selected), Text(device.ShortName, 14), mark);
+        Button button = null!;
+        button = Row(device.Name, line, () => { if (!selected) Pick(button, apply, cancels: cancels); },
+            selected, reason == null && !vm.SwitchingAudio && (!vm.MicPanel.Busy || vm.RecordingNow || !cancels));
+        ToolTip.SetTip(button, reason == null ? device.Name : device.Name + "\n" + reason);
+        _rows.Children.Add(button);
+    }
+
+    private void Sharing(PhoneSpeech? phone)
+    {
+        var panel = vm.MicPanel;
+        var on = panel.Requested;
+        var reason = phone == null ? null : panel.SetupReason(phone, phone != _probed);
+        _probed = phone;
+        var note = reason ?? (phone == null ? T("Waiting for iPhone to connect…") :
+            panel.Ready ? T("iPhone mic available to other apps") : on ? panel.Status : T("Let other apps use the iPhone mic"));
+        var sub = Text(note, 11, reason != null || phone == null ? "WarningBrush" : "MutedTextBrush");
+        sub.TextWrapping = TextWrapping.Wrap;
+        var title = T("Virtual microphone");
+        var labels = new StackPanel { Spacing = 2, Children = { Text(title, 14), sub } };
+        var box = new Border { Margin = new Thickness(28, 3, 0, 5), CornerRadius = new CornerRadius(7),
+            BorderBrush = Brush("MenuFlyoutPresenterBorderBrush"), BorderThickness = new Thickness(1),
+            Background = panel.Ready ? Brush("AudioSelectedBrush") : Brushes.Transparent };
+        if (reason != null)
+        {
+            var link = T("Go to settings ›");
+            box.Child = Row(link, Line(Icon(AudioIconKind.Cable, false), labels, Text(link, 13, "AccentBrush")),
+                () => { _flyout.Hide(); setup(); });
+        }
+        else
+        {
+            var toggle = Switch(title, on, on || phone != null && !vm.SwitchingAudio,
+                () => Pick(box, confirmed => vm.ToggleSharing(phone, confirmed)));
+            box.Padding = new Thickness(8, 7, 5, 7);
+            box.Child = Line(Icon(AudioIconKind.Cable, on), labels, toggle);
+        }
+        _rows.Children.Add(box);
+    }
+
+    private void Refresh()
+    {
+        var panel = vm.MicPanel;
+        var recording = vm.RecordingPhone;
+        // The virtual microphone publishes status on a timer. Leave focus, scrolling
+        // and a pending confirmation alone until a visible choice actually changes.
+        object state = (vm.AudioEpoch, vm.Inputs, vm.Outputs, vm.ConnectedPhones.Count, recording,
+            vm.OfflinePhone, vm.PcInput, vm.PcOutput, vm.ReadingOnPhone, vm.Narrating, vm.StopVisible,
+            vm.RecordingNow, panel.Busy, panel.Requested, panel.Status, panel.Installing, panel.CableStatus,
+            recording?.Outputs, recording?.SelectedOutput, Instance.Language);
+        if (state.Equals(_state)) return;
+        _state = state;
+        _epoch = vm.AudioEpoch;
+        if (recording != _probed) _probed = null;
+        _rows.Children.Clear();
+        _message = null;
+
+        Header(T("Recording"), T("Free mic"), vm.StopVisible, !vm.SwitchingAudio && (vm.StopVisible || !vm.RecordingNow),
+            () => vm.ToggleFreeMicCommand.Execute(null));
+        if (vm.OfflinePhone)
+        {
+            Device(vm.RecordingDevice, true, _ => false, T("Disconnected"));
+            if (vm.OfflineIPhone) Sharing(null);
+        }
+        foreach (var phone in vm.ConnectedPhones)
+        {
+            Device(AudioDevice.Phone(phone, true), phone == recording, confirmed => vm.PickInput(phone, "", confirmed),
+                phone.SupportsRelease ? null : T("Update Skyreach Client on the phone."));
+            if (phone == recording && phone.IsIos) Sharing(phone);
+        }
+        foreach (var name in vm.Inputs.Prepend(""))
+            Device(AudioDevice.Input(name), recording == null && !vm.OfflinePhone && name == vm.PcInput,
+                confirmed => vm.PickInput(null, name, confirmed));
+        if (vm.PcInput.Length > 0 && !vm.Inputs.Contains(vm.PcInput))
+            Device(AudioDevice.Input(vm.PcInput), recording == null && !vm.OfflinePhone, _ => false, T("Disconnected"));
+
+        _rows.Children.Add(new Border { Height = 1, Background = Brush("MenuFlyoutPresenterBorderBrush"), Margin = new Thickness(0, 8) });
+        Header(T("Reading aloud"), T("Read replies aloud"), vm.Narrating, true, () => vm.SetNarration(!vm.Narrating));
+        if (vm.OfflinePhone)
+            Device(vm.RecordingDevice with { Icon = AudioIconKind.PhoneSpeaker }, vm.ReadingOnPhone, _ => false, T("Disconnected"));
+        foreach (var phone in vm.ConnectedPhones)
+        {
+            var reason = phone != recording ? T("Record with {0} first", phone.Kind) :
+                panel.Requested ? T("Turn off virtual microphone first") : null;
+            var device = AudioDevice.Phone(phone, false);
+            if (reason != null || phone.Outputs.Count == 0)
+                Device(device, phone == recording && vm.ReadingOnPhone, confirmed => vm.PickReading(phone, null, confirmed), reason);
+            else
+                foreach (var (id, label) in phone.Outputs)
+                    Device(device with { Name = device.Name + " · " + label }, vm.ReadingOnPhone && phone.SelectedOutput == id,
+                        confirmed => vm.PickReading(phone, id, confirmed));
+        }
+        void PcOutput(string id, string name) => Device(AudioDevice.Output(name), !vm.ReadingOnPhone && id == vm.PcOutput,
+            confirmed => vm.PickReading(null, id, confirmed), cancels: vm.ReadingOnPhone);
+        PcOutput("", T("System default"));
+        foreach (var (id, name) in vm.Outputs) PcOutput(id, name);
+        if (vm.PcOutput.Length > 0 && !vm.Outputs.ContainsKey(vm.PcOutput))
+            Device(vm.PcSpeaker, !vm.ReadingOnPhone, _ => false, T("Disconnected"));
     }
 }

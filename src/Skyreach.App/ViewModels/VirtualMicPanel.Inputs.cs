@@ -13,6 +13,7 @@ public sealed partial class VirtualMicPanel
     private string? _missingDevice;
     private DateTime _nextCheck;
     private bool _checking;
+    internal bool InputMissing => _missingDevice != null && _missingDevice == _host.Settings.SttInputDevice;
     private string PcName => _host.Settings.SttInputDevice is not { Length: > 0 } name ? T("System default") :
         _missingDevice == name ? T("{0} (not connected)", name) : name;
 
@@ -27,12 +28,18 @@ public sealed partial class VirtualMicPanel
             var names = await Task.Run(_host.Dictation.InputDevices);
             if (_host.IsClosing || name != _host.Settings.SttInputDevice) return;
             _nextCheck = DateTime.UtcNow.AddSeconds(3);
-            var missing = names.Contains(name) ? null : name;
-            if (missing == _missingDevice) return;
-            _missingDevice = missing;
-            Refresh();
+            UpdateInputStatus(names);
         }
         finally { _checking = false; }
+    }
+
+    internal void UpdateInputStatus(IReadOnlyList<string> names)
+    {
+        var name = _host.Settings.SttInputDevice;
+        var missing = name.Length == 0 || names.Contains(name) ? null : name;
+        if (missing == _missingDevice) return;
+        _missingDevice = missing;
+        Refresh();
     }
 
     public string InputLabel => View?.SwitchingAudio == true ? T("Switching…") :
@@ -116,6 +123,12 @@ public sealed partial class VirtualMicPanel
             return;
         }
         if (input.Device is not { } name || name.Length > 0 && name != _host.Settings.SttInputDevice && !_host.Dictation.InputDevices().Contains(name)) return;
+        UsePc(name);
+    }
+
+    internal void UsePc(string name)
+    {
+        var leaving = View.SwitchingAudio;
         var resume = View.FreeMicSelected;
         if (name != _host.Settings.SttInputDevice) _missingDevice = null;
         _host.Store.Update(s =>
@@ -123,7 +136,7 @@ public sealed partial class VirtualMicPanel
             s.SttInputDevice = name;
             var saved = s.AudioChoices;
             saved.Owner = "pc";
-            saved.Virtual = saved.FreeOnVirtual = false;
+            saved.SuspendVirtual();
         });
         ClearVirtual();
         if (leaving) View.ReleaseToPc();

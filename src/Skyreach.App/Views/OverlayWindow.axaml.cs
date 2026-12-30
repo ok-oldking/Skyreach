@@ -227,14 +227,12 @@ public partial class OverlayWindow : Window
         };
         Composer.SizeChanged += (_, e) =>
         {
-            // Reserve room for the draft, its recording hint and the level meter.
-            var narrow = e.NewSize.Width < 550;
+            // Reserve room for the draft alongside the widest recording button.
+            var narrow = e.NewSize.Width < 580;
             Grid.SetColumnSpan(ComposerEntry, narrow ? 3 : 1);
             Grid.SetRow(ComposerTools, narrow ? 2 : 1);
             Grid.SetColumn(ComposerTools, narrow ? 0 : 2);
             Grid.SetColumnSpan(ComposerTools, narrow ? 3 : 1);
-            // The picker is as wide as its text, up to what the buttons beside it leave.
-            MicrophonePicker.MaxWidth = Math.Clamp(e.NewSize.Width - (narrow ? 195 : 360), 84, 200);
             if (e.HeightChanged && vm.IsExpanded) FitConversation();
         };
         // The window is not resizable by the system (that would stop it sizing to its content),

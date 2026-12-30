@@ -13,8 +13,10 @@ public sealed partial class VirtualMicPanel
     [ObservableProperty] private bool _canInstall;
     [ObservableProperty] private bool _installing;
 
+    private bool _cableReady;
     private void ShowCable(CableState state)
     {
+        _cableReady = state == CableState.Ready;
         CanInstall = state == CableState.Missing;
         CableStatus = state switch
         {
@@ -29,6 +31,7 @@ public sealed partial class VirtualMicPanel
 
     private void SetupError(Exception ex)
     {
+        _cableReady = false;
         CanInstall = false;
         CableStatus = ex switch
         {
@@ -47,6 +50,20 @@ public sealed partial class VirtualMicPanel
         phone.NotifyAudio();
         SetupRequested?.Invoke();
         return false;
+    }
+
+    internal string? SetupReason(Services.PhoneSpeech phone, bool check)
+    {
+        if (!phone.SupportsVirtualMic) return T("Update Skyreach Client on the phone.");
+        if (Installing) return T("Setting up VB-CABLE…");
+        if (Active) return null;
+        if (check)
+        {
+            try { ShowCable(Probe()); }
+            catch (Exception ex) { SetupError(ex); }
+        }
+        if (_cableReady) return null;
+        return CanInstall ? T("Driver not installed") : T("VB-CABLE is unavailable");
     }
 
     private bool CableReady()

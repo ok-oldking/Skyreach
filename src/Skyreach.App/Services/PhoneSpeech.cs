@@ -69,6 +69,8 @@ internal sealed partial class PhoneSpeech : IPhoneSpeech
     public bool SupportsRelease { get; set; } = true;
     public bool IsAndroid { get; private set; }
     public string DeviceName { get; private set; } = "";
+    internal double RecordingLevel => _free?.Level ?? _dictation.Level;
+    internal bool TakingSpeech => _state == "hearing" || !FreeMicOn && _state == "listening";
     public bool Recording => !FreeMicOn && _state is "starting" or "listening" or "hearing";
     public void Identify(string? platform, string? name, bool resumed)
     {
@@ -488,6 +490,7 @@ internal sealed partial class PhoneSpeech : IPhoneSpeech
         {
             if (_readAloud == value) return;
             _readAloud = value;
+            _vm.RefreshDevices();
             _host.Store.Update(s => s.PhoneReadAloud = value);
             if (!value) StopReading();
             else if (_host.PhoneReader is { } reader)

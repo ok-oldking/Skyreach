@@ -6,6 +6,7 @@ using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Styling;
 using Avalonia.VisualTree;
+using Skyreach.App.Controls;
 using Skyreach.App.Services;
 using Skyreach.App.ViewModels;
 using Skyreach.App.Views;
@@ -67,9 +68,12 @@ public partial class CompanionOverlayTests
             await Drawn();
             var menu = Assert.IsType<Flyout>(window.MicrophonePicker.Flyout);
             Assert.True(menu.IsOpen);
-            PressScene(Assert.Single(SceneButtons(menu), b => AutomationProperties.GetName(b) == Localizer.T("Start free mic")));
+            PressScene(Assert.Single(SceneButtons(menu), b => AutomationProperties.GetName(b) == Localizer.T("Free mic")));
             await Drawn();
-            Assert.False(menu.IsOpen || window.Mic.IsEffectivelyVisible);
+            Assert.True(menu.IsOpen);
+            menu.Hide();
+            await Drawn();
+            Assert.False(window.Mic.IsEffectivelyVisible);
             Assert.True(window.FreeMicButton.IsEffectivelyVisible);
             Tap(window.FreeMicButton);
             await Drawn();
@@ -162,114 +166,316 @@ public partial class CompanionOverlayTests
     [InlineData(520)]
     [InlineData(700)]
     [InlineData(920)]
-    public Task AudioPickerFitsItsTextAndCutsOffOnlyLongNames(int width) => Run(async (host, vm, _) =>
+    public Task AudioButtonsStayRightAlignedAcrossRecordingStates(int width) => Run(async (host, vm, _) =>
     {
-        ((SyntheticMicrophone)host.Platform.Microphone).VirtualMic = new TestCable();
+        var microphone = (SyntheticMicrophone)host.Platform.Microphone;
+        microphone.VirtualMic = new TestCable();
+        host.Settings.SttBackend = "codex";
+        vm.RecordingClock = new HandClock();
         var window = new OverlayWindow(host, vm) { KeepPosition = true, Width = width, RequestedThemeVariant = ThemeVariant.Dark };
+        var picker = window.MicrophonePicker;
+        var composer = window.FindControl<Border>("Composer")!;
+        double[] Positions() => new Control[] { picker, window.AutoScreenshotsSwitch, window.SendButton }
+            .Select(b => b.TranslatePoint(default, composer)!.Value.X).ToArray();
+        async Task CheckRecording(Button button, string look)
+        {
+            await Drawn();
+            Assert.True(button.IsEffectivelyVisible);
+            Assert.True(button.TranslatePoint(default, composer)!.Value.X >= 0);
+            Assert.True(window.Input.Bounds.Width >= 150);
+            var wave = Assert.Single(button.GetVisualDescendants().OfType<LevelWave>(), w => w.IsEffectivelyVisible);
+            Assert.True(wave.Bounds.Width > 0);
+            Assert.Contains(button.GetVisualDescendants().OfType<TextBlock>(), t => t.IsEffectivelyVisible && t.Text == "0:07");
+            Look(window, $"audio-{width}-{look}");
+        }
         try
         {
             Localizer.Instance.SetLanguage("zh");
             window.Show();
             await Drawn();
-            var picker = window.MicrophonePicker;
-            var text = picker.GetVisualDescendants().OfType<TextBlock>().Single();
-            var composer = window.FindControl<Border>("Composer")!;
-            async Task<double> Fits(string label, bool cut, string look)
-            {
-                await Drawn();
-                Look(window, $"picker-{width}-{look}");
-                Assert.Equal(label, text.Text);
-                Assert.Equal(cut, text.TextLayout.TextLines[0].HasCollapsed);
-                Assert.InRange(picker.Bounds.Width, 30, 200);
-                // The text, the 14 pixels of arrow and gap, the padding and the border. Nothing else.
-                if (!cut) Assert.InRange(picker.Bounds.Width - text.TextLayout.Width, 14, 47);
-                var buttons = composer.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible && b.TemplatedParent == null).ToArray();
-                Assert.All(buttons, b => Assert.InRange(b.TranslatePoint(default, composer)!.Value.X, 0, composer.Bounds.Width - b.Bounds.Width));
-                Assert.True(window.FindControl<TextBox>("Input")!.Bounds.Width >= 150);
-                return picker.Bounds.Width;
-            }
+            Assert.Equal(width, window.Bounds.Width);
+            Assert.Empty(picker.GetVisualDescendants().OfType<TextBlock>());
+            Assert.Equal(AudioIconKind.Microphone, vm.RecordingDevice.Icon);
+            var positions = Positions();
+            microphone.Level = -20;
+            vm.BeginTalk(draft: true);
+            await Until(() => vm.IsTakingSpeech);
+            ((HandClock)vm.RecordingClock).Advance(7);
+            await Until(() => vm.ElapsedTime == "0:07" && vm.RecordingLevels[^1] > 0.5);
+            await CheckRecording(window.Mic, "pc");
+            Assert.Equal(positions, Positions());
+            vm.EndTalk("cancel");
+            await Until(() => !vm.IsDictating);
 
-            var idle = await Fits("系统默认", false, "default");
             var (phone, peer) = ConnectIPhone(vm, "a", "iPhone");
-            using (phone)
+            using var lifetime = phone;
+            await Drawn();
+            Assert.Equal(AudioIconKind.PhoneMic, vm.RecordingDevice.Icon);
+            Assert.Equal(vm.DeviceTip, AutomationProperties.GetName(picker));
+            ToolTip.SetIsOpen(picker, true);
+            await Drawn();
+            var tip = Assert.IsType<ToolTip>(ToolTip.GetTip(picker));
+            Assert.Equal(vm.DeviceTip, tip.Content);
+            Assert.Contains("录音：iPhone\n朗读：", vm.DeviceTip);
+            Assert.Same(Application.Current!.FindResource("PopupBrush"), tip.Background);
+            Assert.Same(Application.Current!.FindResource("TextBrush"), tip.Foreground);
+            Assert.Same(Application.Current!.FindResource("MenuFlyoutPresenterBorderBrush"), tip.BorderBrush);
+            Look(TopLevel.GetTopLevel(tip)!, "audio-tooltip");
+            ToolTip.SetIsOpen(picker, false);
+            for (var i = 0; i < 2; i++)
             {
-                var full = await Fits("手机录放 · iPhone", false, "phone");
-                var panel = host.MicPanel;
-                panel.Select(panel.Inputs()[0]);
-                await Fits("切换中…", false, "switching");
-                Assert.Null(phone.SwitchAudio("released"));
-                OpenVirtual(panel, phone, peer);
-                var virtualMic = await Fits("iPhone 麦克风", false, "virtual");
-                Assert.True(idle < virtualMic && idle < full);
-                phone.Peer = null;
-                panel.Select(panel.Inputs()[1]);
+                vm.BeginTalk(draft: true);
+                peer.Feed(new float[320]);
+                await Until(() => vm.IsTakingSpeech);
+                Assert.Equal("0:00", vm.ElapsedTime);
+                peer.Feed(Enumerable.Repeat(0.4f, 320).ToArray());
+                ((HandClock)vm.RecordingClock).Advance(7);
+                await Until(() => vm.ElapsedTime == "0:07" && vm.RecordingLevels[^1] > 0.5);
+                await CheckRecording(window.Mic, "phone");
+                Assert.Equal(positions, Positions());
+                vm.EndTalk("cancel");
+                await Until(() => !vm.IsTakingSpeech && phone.State == "idle");
             }
-            const string name = "A phone with a very long name that no toolbar could show in full";
-            var (other, _) = ConnectIPhone(vm, "b", name);
-            using (other)
-            {
-                vm.SelectAudio(other);
-                await Fits("手机录放 · " + name, true, "long");
-                ToolTip.SetIsOpen(picker, true);
-                await Drawn();
-                Assert.Contains(name, Assert.IsType<string>(Assert.IsType<ToolTip>(ToolTip.GetTip(picker)).Content));
-                ToolTip.SetIsOpen(picker, false);
-                Assert.Contains(name, AutomationProperties.GetName(picker));
-                other.Peer = null;
-            }
-        }
-        finally
-        {
-            window.Close();
+            Assert.True(vm.ToggleSharing(phone, false));
+            Assert.Null(phone.SwitchAudio("released"));
+            OpenVirtual(host.MicPanel, phone, peer);
             Localizer.Instance.SetLanguage("en");
+            await Drawn();
+            var sharing = Positions();
+            Assert.Contains(picker.GetVisualDescendants().OfType<AudioIcon>(), a => a.IsEffectivelyVisible && a.Kind == AudioIconKind.Cable);
+            vm.BeginTalk(draft: true);
+            await Until(() => vm.IsTakingSpeech);
+            ((HandClock)vm.RecordingClock).Advance(7);
+            await Until(() => vm.ElapsedTime == "0:07");
+            await CheckRecording(window.Mic, "virtual");
+            Assert.Equal(sharing, Positions());
+            vm.EndTalk("cancel");
+            await Until(() => !vm.IsDictating);
+            phone.Peer = null;
+            await Drawn();
+            Assert.Single(picker.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Ellipse>(), e => e.IsEffectivelyVisible);
+            Look(window, $"audio-{width}-offline");
         }
+        finally { window.Close(); Localizer.Instance.SetLanguage("en"); }
+    }, services => services with { PhoneVoice = null }, Fake(new SkilledChat()));
+
+    [Fact]
+    public Task SharedTooltipWrapsPlainTextOutsideTheOverlay() => Run(async (_, _, _) =>
+    {
+        var button = new Button { Content = "Settings" };
+        var window = new Window { Content = button, Width = 620, Height = 320, RequestedThemeVariant = ThemeVariant.Light };
+        var message = "First line\n" + string.Concat(Enumerable.Repeat("A long tooltip should wrap. ", 7));
+        ToolTip.SetTip(button, message);
+        try
+        {
+            window.Show();
+            await Drawn();
+            ToolTip.SetIsOpen(button, true);
+            await Drawn();
+            var tip = Assert.Single(window.GetVisualDescendants().OfType<ToolTip>());
+            Assert.Same(Application.Current!.FindResource("PopupBrush"), tip.Background);
+            Assert.Same(Application.Current!.FindResource("TextBrush"), tip.Foreground);
+            Assert.Same(Application.Current!.FindResource("MenuFlyoutPresenterBorderBrush"), tip.BorderBrush);
+            Assert.InRange(tip.Bounds.Width, 100, 480);
+            Assert.True(tip.Bounds.Height > 62);
+            Look(window, "audio-long-tooltip");
+        }
+        finally { window.Close(); }
     });
 
     [Fact]
-    public Task AudioMenuGroupsBothPhoneModesWithoutAStopAction() => Run(async (host, vm, _) =>
+    public Task AudioMenuRestoresOnlyManualChoicesAcrossCableLossAndPhoneEdits() => Run((host, vm, _) =>
     {
         ((SyntheticMicrophone)host.Platform.Microphone).VirtualMic = new TestCable();
-        var window = new OverlayWindow(host, vm) { KeepPosition = true, Width = 700 };
         var (phone, peer) = ConnectIPhone(vm, "a", "Pocket");
-        var (second, _) = ConnectIPhone(vm, "b", "Desk phone");
-        using var _1 = phone;
-        using var _2 = second;
+        using var lifetime = phone;
+        var panel = host.MicPanel;
+        Assert.True(vm.ToggleSharing(phone, false));
+        Assert.Null(phone.SwitchAudio("released"));
+        OpenVirtual(panel, phone, peer);
+        phone.Peer = null;
+        panel.Probe = () => Skyreach.Core.Platform.CableState.Missing;
+        phone.Peer = peer;
+        Assert.True(peer.AcceptsAudio && !panel.Requested && host.Settings.AudioChoices.ResumeVirtual);
+        Assert.True(vm.PickInput(null, "", false));
+        Assert.Null(phone.SwitchAudio("released"));
+        var saved = System.Text.Json.JsonSerializer.Serialize(host.Settings.AudioChoices);
+        host.Settings.AudioChoices = System.Text.Json.JsonSerializer.Deserialize<Skyreach.Core.Configuration.AudioChoices>(saved)!;
+        panel.Probe = () => Skyreach.Core.Platform.CableState.Ready;
+        Assert.True(vm.PickInput(phone, "", false));
+        Assert.True(phone.VirtualMicRequested);
+        OpenVirtual(panel, phone, peer);
+        Assert.Null(phone.ApplyAudio(Edit("virtual", 1, false)));
+        Assert.False(panel.Requested || host.Settings.AudioChoices.ResumeVirtual);
+        Assert.True(vm.PickInput(phone, "", false));
+        Assert.True(peer.AcceptsAudio && !phone.VirtualMicRequested);
+        phone.Peer = null;
+        return Task.CompletedTask;
+    });
+
+    [Fact]
+    public Task AudioMenuShowsPhoneFreeMicSpeechAndResetsOnStop() => Run(async (host, vm, _) =>
+    {
+        host.Settings.SttBackend = "codex";
+        var clock = new HandClock();
+        vm.RecordingClock = clock;
+        var (phone, peer) = ConnectIPhone(vm, "a", "Pocket");
+        using var lifetime = phone;
+        vm.SetFreeMic(true);
+        peer.Feed(new float[320]);
+        await Until(() => phone.State == "listening");
+        Assert.Equal("Free mic ■", vm.StopLabel);
+        Assert.False(vm.IsTakingSpeech);
+        peer.Feed(Enumerable.Range(0, 16000).Select(i => 0.25f * MathF.Sin(i * 0.15f)).ToArray());
+        await Until(() => vm.IsTakingSpeech);
+        clock.Advance(7);
+        await Until(() => vm.ElapsedTime == "0:07" && vm.RecordingLevels[^1] > 0.5);
+        vm.SetFreeMic(false);
+        Assert.False(vm.IsTakingSpeech || vm.StopVisible);
+        phone.Peer = null;
+        phone.Peer = peer;
+        Assert.False(vm.StopVisible);
+        phone.Peer = null;
+    }, services => services with { PhoneVoice = null }, Fake(new SkilledChat()));
+
+    private sealed class MenuSpeakers : Skyreach.Core.Platform.IAudioOutput
+    {
+        public string SelectedDevice { get; set; } = "";
+        public bool Connected { get; set; } = true;
+        public IReadOnlyDictionary<string, string> Devices() =>
+            Connected ? new Dictionary<string, string> { ["desk"] = "电脑音箱", ["bt"] = "耳机 (Bluetooth)" } :
+                new Dictionary<string, string>();
+        public Skyreach.Core.Platform.IAudioStream Open(int sampleRate) => throw new NotSupportedException();
+    }
+
+    [Fact]
+    public Task AudioMenuSeparatesDevicesAndRemembersSharing() => Run(async (host, vm, _) =>
+    {
+        ((SyntheticMicrophone)host.Platform.Microphone).VirtualMic = new TestCable();
+        var window = new OverlayWindow(host, vm) { KeepPosition = true, Width = 520, RequestedThemeVariant = ThemeVariant.Dark };
+        var (phone, peer) = ConnectIPhone(vm, "a", "iPhone");
+        using var lifetime = phone;
         var menu = Assert.IsType<Flyout>(window.MicrophonePicker.Flyout);
-        async Task<Button[]> Open()
+        var panel = host.MicPanel;
+        Button Item(string label, bool last = false) => last ? SceneButtons(menu).Last(b => AutomationProperties.GetName(b) == label)
+            : SceneButtons(menu).First(b => AutomationProperties.GetName(b) == label);
+        async Task Click(string label, bool last = false)
         {
-            menu.ShowAt(window.MicrophonePicker);
+            var item = Item(label, last);
+            Assert.True(item.IsEnabled, label);
+            PressScene(item);
             await Drawn();
             Assert.True(menu.IsOpen);
-            return SceneButtons(menu);
+        }
+        void Picture(string name)
+        {
+            var presenter = ((Control)menu.Content!).FindAncestorOfType<FlyoutPresenter>()!;
+            Assert.Same(Application.Current!.FindResource("MenuFlyoutPresenterBackground"), presenter.Background);
+            if (Environment.GetEnvironmentVariable("SKYREACH_LOOK") is not { Length: > 0 } folder) return;
+            using var frame = new Avalonia.Media.Imaging.RenderTargetBitmap(PixelSize.FromSize(presenter.Bounds.Size, 1));
+            frame.Render(presenter);
+            frame.Save(Path.Combine(folder, $"audio-menu-{name}.png"), Avalonia.Media.Imaging.PngBitmapEncoderOptions.Default);
         }
         try
         {
             Localizer.Instance.SetLanguage("zh");
             window.Show();
             await Drawn();
-            var items = await Open();
-            Assert.Contains(items, b => AutomationProperties.GetName(b) == "虚拟麦克风设置 · 供其他应用使用");
-            Assert.DoesNotContain(items, b => AutomationProperties.GetName(b)!.Contains("串流"));
-            var arrow = items.First(b => AutomationProperties.GetName(b)!.StartsWith("选择播放设备") &&
-                AutomationProperties.GetName(b)!.Contains("Pocket"));
-            PressScene(arrow);
+            menu.ShowAt(window.MicrophonePicker);
+            await Drawn();
+            Assert.Contains("录音", ((Control)menu.Content!).GetVisualDescendants().OfType<TextBlock>().Select(t => t.Text));
+            Assert.Contains("朗读", ((Control)menu.Content!).GetVisualDescendants().OfType<TextBlock>().Select(t => t.Text));
+            Assert.False(panel.Requested);
+            await Click("朗读回复");
+            Assert.True(vm.Narrating);
+            await Click("系统默认", true);
+            Assert.True(phone.LocalPlayback && peer.AcceptsAudio);
+            Picture("phone");
+            await Click("耳机 (Bluetooth)");
+            Assert.Equal("bt", host.Platform.Audio.SelectedDevice);
+            Assert.Equal(AudioIconKind.Headphones, vm.ReadingDevice.Icon);
+            Assert.True(phone.LocalPlayback && peer.AcceptsAudio);
+            var speakers = (MenuSpeakers)host.Platform.Audio;
+            speakers.Connected = false;
+            vm.ReadDevices();
+            await Drawn();
+            Assert.Equal(new AudioDevice("耳机 (Bluetooth)", AudioIconKind.Headphones, true), vm.ReadingDevice);
+            Assert.False(Item("耳机 (Bluetooth)").IsEnabled);
+            Assert.Contains("耳机 (Bluetooth)", vm.DeviceTip);
+            speakers.Connected = true;
+            vm.ReadDevices();
+            await Drawn();
+            Assert.False(vm.ReadingDevice.Disconnected);
+            await Click("iPhone", true);
+            Assert.False(phone.LocalPlayback);
+            await Click("虚拟麦克风");
+            Assert.Null(phone.SwitchAudio("released"));
+            OpenVirtual(panel, phone, peer);
+            await Drawn();
+            Assert.True(panel.Requested && !vm.ReadingOnPhone);
+            Assert.False(Item("iPhone", true).IsEnabled);
+            await Click("电脑音箱");
+            Assert.True(panel.Ready && peer.AcceptsUplink);
+            Assert.Equal("desk", host.Platform.Audio.SelectedDevice);
+            Picture("sharing");
+            await Click("Synthetic");
+            Assert.False(panel.Active || panel.Requested);
+            Assert.DoesNotContain(SceneButtons(menu), b => AutomationProperties.GetName(b) == "虚拟麦克风");
+            Assert.False(Item("iPhone", true).IsEnabled);
+            Assert.Contains("需用 iPhone 录音", ToolTip.GetTip(Item("iPhone", true))!.ToString());
+            Picture("pc");
+            var phoneRow = Item("iPhone");
+            var point = phoneRow.TranslatePoint(new Point(20, 12), window)!.Value;
+            window.MouseMove(point);
+            await Drawn();
+            Picture("hover");
+            window.MouseDown(point, MouseButton.Left);
+            window.MouseUp(point, MouseButton.Left);
             await Drawn();
             Assert.True(menu.IsOpen);
-            PressScene(SceneButtons(menu).First(b => AutomationProperties.GetName(b) == "系统默认"));
+            Assert.True(phone.VirtualMicRequested);
+            OpenVirtual(panel, phone, peer);
+            phone.Peer = null;
+            await Drawn();
+            Assert.True(vm.RecordingDevice.Disconnected && panel.Requested);
+            Picture("waiting");
+            await Click("虚拟麦克风");
+            Assert.False(panel.Requested);
+            Assert.True(vm.OfflineIPhone);
+            Assert.False(Item("虚拟麦克风").IsEnabled);
+            phone.Peer = peer;
+            await Drawn();
+            Assert.True(peer.AcceptsAudio && !phone.VirtualMicRequested);
+            await Click("Synthetic");
+            Assert.Null(phone.SwitchAudio("released"));
+            await Drawn();
+            await Click("iPhone");
+            Assert.True(phone.LocalPlayback && peer.AcceptsAudio && !panel.Requested);
+            await Click("虚拟麦克风");
+            Assert.Null(phone.SwitchAudio("released"));
+            OpenVirtual(panel, phone, peer);
+            await Drawn();
+            await Click("系统默认");
+            panel.Probe = () => Skyreach.Core.Platform.CableState.Missing;
+            panel.Install = _ => throw new InvalidOperationException();
+            await Click("iPhone");
+            Assert.True(peer.AcceptsAudio && !panel.Requested && !panel.Active);
+            Assert.DoesNotContain(SceneButtons(menu), b => AutomationProperties.GetName(b) == "虚拟麦克风");
+            Picture("setup");
+            var requested = false;
+            window.VirtualMicSettingsRequested += () => requested = true;
+            PressScene(Item("去设置 ›"));
+            Assert.True(requested);
+            Assert.False(menu.IsOpen);
+            menu.ShowAt(window.MicrophonePicker);
+            await Drawn();
+            window.MouseDown(new Point(8, 8), MouseButton.Left);
+            window.MouseUp(new Point(8, 8), MouseButton.Left);
             await Drawn();
             Assert.False(menu.IsOpen);
-            Assert.True(phone.LocalPlayback && peer.AcceptsAudio && !peer.AcceptsUplink);
-            PressScene((await Open()).First(b => AutomationProperties.GetName(b) == "iPhone · Pocket 收音 · 手机播放"));
-            Assert.False(menu.IsOpen || phone.LocalPlayback || host.MicPanel.Requested);
-            Assert.True(peer.AcceptsAudio && !peer.AcceptsUplink && !vm.PcAudio);
         }
-        finally
-        {
-            phone.Peer = second.Peer = null;
-            window.Close();
-            Localizer.Instance.SetLanguage("en");
-        }
-    });
+        finally { phone.Peer = null; window.Close(); Localizer.Instance.SetLanguage("en"); }
+    }, services => services with { Audio = new MenuSpeakers() });
 
     [Fact]
     public Task AudioMenuLeavesAPendingVirtualMicForEveryOtherRoute() => Run((host, vm, _) =>

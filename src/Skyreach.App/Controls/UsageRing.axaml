@@ -75,8 +75,7 @@
           ToolTip.ShowDelay="200" ToolTip.Placement="Top" ToolTip.VerticalOffset="-4">
     <ToolTip.Tip>
       <!-- Looks like the menus of the overlay. -->
-      <ToolTip x:Name="TipHost" MaxWidth="480" Padding="14,10,14,12" CornerRadius="12" Background="#FA0E1738" BorderBrush="#665A78B4" BorderThickness="1"
-               Foreground="{StaticResource TextBrush}">
+      <ToolTip x:Name="TipHost" Padding="14,10,14,12">
         <StackPanel x:Name="Tip" Width="320" Spacing="4">
           <StackPanel x:Name="Own" x:DataType="vm:UsageFacts" Spacing="4" IsVisible="False">
             <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="14" />

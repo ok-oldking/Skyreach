@@ -73,18 +73,25 @@ public sealed partial class VirtualMicPanel : ObservableObject
         {
             var saved = s.AudioChoices;
             saved.Virtual = saved.IPhone = true;
+            saved.ResumeVirtual = false;
             saved.Device = source.Device;
             saved.FreeOnVirtual = true;
         });
     }
 
-    internal void StopByUser()
+    internal void StopByUser(bool keepPhone = false)
     {
         _retryAt = null;
         _host.Store.Update(s =>
         {
             s.AudioChoices.Virtual = false;
-            s.AudioChoices.Owner = View.AudioOwner != null && !View.SwitchingAudio ? "phone" : "pc";
+            s.AudioChoices.ResumeVirtual = false;
+            s.AudioChoices.Owner = keepPhone || View.AudioOwner != null && !View.SwitchingAudio ? "phone" : "pc";
+            if (keepPhone)
+            {
+                s.AudioChoices.FreeOnVirtual = false;
+                s.AudioChoices.PhoneInputPcOutput = true;
+            }
         });
         Stop(restore: false);
         _notice = null;
@@ -99,12 +106,23 @@ public sealed partial class VirtualMicPanel : ObservableObject
         if (source != null) Start(source);
     }
 
+    internal bool EnableSharing(PhoneSpeech phone)
+    {
+        if (Active || !Available(phone)) return false;
+        Start(phone, manual: true);
+        return Active;
+    }
+
+    internal void RetrySharing() => _retryAt = DateTime.UtcNow.AddSeconds(10);
+
     private DateTime? _retryAt;
     internal void Recover()
     {
         if (_retryAt is not { } at || DateTime.UtcNow < at) return;
         _retryAt = null;
-        Restore();
+        if (_host.Settings.AudioChoices.ResumeVirtual && View.AudioOwner is { IsIos: true, Selected: true } phone)
+            EnableSharing(phone);
+        else Restore();
     }
 
     private void Start(PhoneSpeech source, bool manual = false)

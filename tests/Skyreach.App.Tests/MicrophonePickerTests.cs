@@ -44,11 +44,12 @@ public partial class CompanionOverlayTests
             flyout.ShowAt(window.MicrophonePicker);
             await Drawn();
             var scenes = SceneButtons(flyout);
-            Assert.False(scenes.Single(i => Avalonia.Automation.AutomationProperties.GetName(i) == "手机未连接").IsEnabled);
-            Assert.Contains(scenes, i => Avalonia.Automation.AutomationProperties.GetName(i) == "✓ 系统默认");
+            Assert.DoesNotContain(scenes, i => Avalonia.Automation.AutomationProperties.GetName(i) == "虚拟麦克风");
+            Assert.Contains(scenes, i => i.Classes.Contains("selected") && Avalonia.Automation.AutomationProperties.GetName(i) == "系统默认");
             Assert.Null(host.Settings.AudioChoices.Owner);
             PressScene(scenes.Single(i => Avalonia.Automation.AutomationProperties.GetName(i) == "Synthetic"));
-            Assert.False(flyout.IsOpen);
+            Assert.True(flyout.IsOpen);
+            flyout.Hide();
             Assert.Equal("Synthetic", host.RecordingInput);
             vm.ToggleDictationCommand.Execute(null);
             await Until(() => vm.IsListening);
@@ -64,7 +65,7 @@ public partial class CompanionOverlayTests
             (await Open(page))[1].RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             await Drawn();
             Assert.Equal("", host.RecordingInput);
-            Assert.Equal("系统默认", window.MicrophonePicker.GetVisualDescendants().OfType<TextBlock>().Single().Text);
+            Assert.StartsWith("录音：系统默认", Avalonia.Automation.AutomationProperties.GetName(window.MicrophonePicker));
             Look(window, "composer-zh");
         }
         finally

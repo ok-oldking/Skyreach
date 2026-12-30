@@ -33,14 +33,16 @@ public sealed class LevelWave : Control
     {
         if (Levels is not { Count: > 0 } levels) return;
         var glides = !double.IsNaN(Shift) && levels.Count > 1;
-        var step = Bounds.Width / (glides ? levels.Count - 1 : levels.Count);
+        // Keep the bars distinct on compact recording buttons.
+        var first = glides ? Math.Max(0, levels.Count - 1 - Math.Max(1, (int)(Bounds.Width / 4))) : 0;
+        var step = Bounds.Width / (glides ? levels.Count - 1 - first : levels.Count);
         var start = glides ? -Shift * step : 0;
         var width = Math.Max(1, step * 0.6);
-        for (var i = 0; i < levels.Count; i++)
+        for (var i = first; i < levels.Count; i++)
         {
             // Silence is a row of dots, so it is clear where the bars will be.
             var height = Math.Max(width, Math.Clamp(levels[i], 0, 1) * Bounds.Height);
-            context.DrawRectangle(Heard ? Loud : Quiet, null, new RoundedRect(new Rect(start + i * step + (step - width) / 2, (Bounds.Height - height) / 2, width, height), width / 2));
+            context.DrawRectangle(Heard ? Loud : Quiet, null, new RoundedRect(new Rect(start + (i - first) * step + (step - width) / 2, (Bounds.Height - height) / 2, width, height), width / 2));
         }
     }
 }

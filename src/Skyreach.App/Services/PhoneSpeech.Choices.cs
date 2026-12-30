@@ -80,6 +80,7 @@ internal sealed partial class PhoneSpeech
                         saved.Device = _device;
                         saved.IPhone = true;
                         saved.Virtual = flag;
+                        saved.ResumeVirtual = false;
                         if (flag == true) saved.FreeOnVirtual = true;
                         break;
                     case "free":

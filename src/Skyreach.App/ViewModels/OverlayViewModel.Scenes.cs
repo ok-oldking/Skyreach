@@ -10,26 +10,27 @@ public sealed partial class OverlayViewModel
     public bool StopVisible => FreeMicSelected;
     public bool TalkActive => RecordingNow;
     public bool Muted => !Narrating;
-    public string SceneLabel => WaitingForInput && !MicPanel.Requested && !SwitchingAudio ?
-        T("Phone (disconnected)") : MicPanel.InputLabel;
     internal string ListeningState => !StopVisible ? "off" : SwitchingAudio || WaitingForInput ? "waiting" :
         AudioOwner?.State ?? (FreeMicWaiting ? "waiting" : FreeMicHearing ? "hearing" :
         _freeMicStarting ? "starting" : "listening");
+    public string RecordingLabel => Instance.Language == "zh" ? T("Recording now") : T("Recording");
     public string StopLabel => ListeningState switch
     {
-        "hearing" => T("Hearing you"),
-        "listening" => T("Listening"),
-        "transcribing" => T("Transcribing…"),
-        "starting" => T("Starting…"),
-        _ => T("Waiting…")
+        "hearing" => T("Recording now"),
+        "listening" => T("Free mic ■"),
+        "transcribing" => T("Transcribing…") + " ■",
+        "starting" => T("Starting…") + " ■",
+        _ => T("Waiting…") + " ■"
     };
 
     internal void RefreshScene()
     {
-        OnPropertyChanged(nameof(SceneLabel));
+        SyncRecording();
+        RefreshDevices();
         OnPropertyChanged(nameof(Muted));
         OnPropertyChanged(nameof(StopVisible));
         OnPropertyChanged(nameof(StopLabel));
+        OnPropertyChanged(nameof(RecordingLabel));
         OnPropertyChanged(nameof(TalkActive));
         foreach (var phone in _connectedPhones) phone.NotifyAudio();
     }
@@ -43,23 +44,27 @@ public sealed partial class OverlayViewModel
     internal void ReadDevices()
     {
         Inputs = _host.Dictation.InputDevices();
+        MicPanel.UpdateInputStatus(Inputs);
         try { Outputs = _host.Platform.Audio.Devices(); }
         catch (Exception e)
         {
             Outputs = new Dictionary<string, string>();
             Skyreach.Core.Diagnostics.Log.Warning(e.Message);
         }
+        RefreshDevices();
     }
 
     private async void PollDevices()
     {
-        if (_checkingDevices || !HasPhoneAudioControl || DateTime.UtcNow < _nextDevices) return;
+        if (_checkingDevices || DateTime.UtcNow < _nextDevices) return;
+        if (!HasPhoneAudioControl && DevicesChanged == null && (!IsExpanded || PcOutput.Length == 0)) return;
         _checkingDevices = true;
         try
         {
             var devices = await Task.Run(() => (_host.Dictation.InputDevices(), _host.Platform.Audio.Devices()));
             if (_host.IsClosing || Inputs.SequenceEqual(devices.Item1) && Outputs.SequenceEqual(devices.Item2)) return;
             (Inputs, Outputs) = devices;
+            MicPanel.UpdateInputStatus(Inputs);
             RefreshScene();
         }
         catch (Exception e) { Skyreach.Core.Diagnostics.Log.Warning(e.Message); }
@@ -107,12 +112,7 @@ public sealed partial class OverlayViewModel
         if (output != null)
         {
             if (scene == "phone") phone!.RequestOutput(output);
-            else
-            {
-                if (output != PcOutput) { StopPlayback(announce: false); AudioOwner?.StopReading(); }
-                _host.Store.Update(s => s.AudioChoices.PcOutput = output);
-                _host.Platform.Audio.SelectedDevice = output;
-            }
+            else SetPcOutput(output);
             if (!Narrating) SetNarration(true);
         }
         RefreshScene();

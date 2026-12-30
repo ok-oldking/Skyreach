@@ -17,16 +17,29 @@ public sealed partial class OverlayViewModel
         _host.Store.Update(s =>
         {
             s.AudioChoices.Device = phone.Device;
+            s.AudioChoices.IPhone = phone.IsIos;
             s.AudioChoices.Owner = owner;
             s.AudioChoices.FreeOnVirtual = false;
         });
     }
 
-    internal void ApplySavedAudio(PhoneSpeech phone)
+    internal void ApplySavedAudio(PhoneSpeech phone, bool reconnecting = false)
     {
         if (!phone.SyncChoices || !phone.Selected || !_connectedPhones.Contains(phone) ||
             _phoneAudio != null && _phoneAudio != phone || _host.IsClosing) return;
         var saved = Settings.AudioChoices;
+        if (reconnecting && phone.IsIos && (saved.Virtual == true || saved.Owner == "phone" && saved.ResumeVirtual))
+        {
+            if (MicPanel.EnableSharing(phone)) return;
+            // The phone can still serve as a normal mic if the cable went away.
+            _host.Store.Update(s =>
+            {
+                s.AudioChoices.SuspendVirtual();
+                s.AudioChoices.Owner = "phone";
+                s.AudioChoices.PhoneInputPcOutput = true;
+            });
+            MicPanel.RetrySharing();
+        }
         if (saved.Virtual == true)
         {
             MicPanel.Restore();

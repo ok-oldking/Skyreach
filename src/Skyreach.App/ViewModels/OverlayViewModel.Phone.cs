@@ -102,8 +102,7 @@ public sealed partial class OverlayViewModel
     {
         _host.Store.Update(s =>
         {
-            s.AudioChoices.Virtual = false;
-            s.AudioChoices.FreeOnVirtual = false;
+            s.AudioChoices.SuspendVirtual();
             s.AudioChoices.Owner = target == null ? "pc" : "phone";
             s.AudioChoices.Device = (target ?? _phoneAudio)?.Device;
         });
@@ -124,7 +123,7 @@ public sealed partial class OverlayViewModel
             _connectedPhones.Add(phone);
             PollDevices();
             var saved = Settings.AudioChoices;
-            if (phone.SyncChoices && phone.Selected) ApplySavedAudio(phone);
+            if (phone.SyncChoices && phone.Selected) ApplySavedAudio(phone, reconnecting: true);
             else if (_connectedPhones.Count == 1 && !phone.ChosePc && !MicPanel.Active &&
                      saved.Virtual != true && (saved.Owner == null || !phone.SyncChoices && saved.Device == null && saved.Virtual == null)) RouteWhenQuiet(phone);
             else ShowAudio();

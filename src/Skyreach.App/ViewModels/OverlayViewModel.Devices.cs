@@ -1,0 +1,162 @@
+using Skyreach.App.Services;
+using static Skyreach.Core.Localization.Localizer;
+
+namespace Skyreach.App.ViewModels;
+
+public enum AudioIconKind { Microphone, PhoneMic, Cable, Speaker, Headphones, PhoneSpeaker, Muted }
+
+public sealed record AudioDevice(string Name, AudioIconKind Icon, bool Disconnected = false)
+{
+    public string Description => Disconnected ? T("{0} (not connected)", Name) : Name;
+    public string ShortName
+    {
+        get
+        {
+            var split = Name.IndexOf(" (", StringComparison.Ordinal);
+            if (split <= 0 || !Name.EndsWith(')')) return Name;
+            var prefix = Name[..split];
+            return prefix is "Microphone" or "Speakers" or "麦克风" or "扬声器" ? Name[(split + 2)..^1] : prefix;
+        }
+    }
+
+    internal static AudioDevice Input(string name, bool missing = false) =>
+        new(name.Length == 0 ? T("System default") : name,
+            name.Contains("cable", StringComparison.OrdinalIgnoreCase) ? AudioIconKind.Cable : AudioIconKind.Microphone, missing);
+
+    internal static AudioDevice Output(string name, bool missing = false)
+    {
+        var headphones = name.Contains("headphone", StringComparison.OrdinalIgnoreCase) ||
+            name.Contains("headset", StringComparison.OrdinalIgnoreCase) || name.Contains("耳机") ||
+            name.Contains("耳麦") || name.Contains("AirPods", StringComparison.OrdinalIgnoreCase);
+        return new(name, headphones ? AudioIconKind.Headphones : AudioIconKind.Speaker, missing);
+    }
+
+    internal static AudioDevice Phone(PhoneSpeech phone, bool input) =>
+        new(phone.Kind == phone.DeviceName ? phone.Kind : $"{phone.Kind} · {phone.DeviceName}",
+            input ? AudioIconKind.PhoneMic : AudioIconKind.PhoneSpeaker);
+}
+
+public sealed partial class OverlayViewModel
+{
+    internal PhoneSpeech? RecordingPhone => MicPanel.Requested
+        ? MicPanel.SourcePhone ?? ConnectedPhones.FirstOrDefault(p => p.Selected && p.IsIos)
+        : SwitchingAudio ? _nextPhone : AudioOwner;
+    internal bool OfflinePhone => RecordingPhone == null && WaitingForInput && !SwitchingAudio;
+    internal bool OfflineIPhone => OfflinePhone && Settings.AudioChoices.IPhone;
+    internal bool ReadingOnPhone => !MicPanel.Requested && !PhoneOnPc && (RecordingPhone != null || OfflinePhone);
+    public AudioDevice RecordingDevice => RecordingPhone is { } phone ? AudioDevice.Phone(phone, true) :
+        OfflinePhone ? new(OfflineIPhone ? "iPhone" : T("Phone"), AudioIconKind.PhoneMic, true) :
+        AudioDevice.Input(PcInput, MicPanel.InputMissing);
+    internal AudioDevice PcSpeaker => PcOutput.Length == 0 ? AudioDevice.Output(T("System default")) :
+        Outputs.TryGetValue(PcOutput, out var label) ? AudioDevice.Output(label) :
+        AudioDevice.Output(Settings.AudioChoices.PcOutputName is { Length: > 0 } saved ? saved : T("Reading device"), true);
+    public AudioDevice ReadingDevice
+    {
+        get
+        {
+            if (Muted) return new(T("Off"), AudioIconKind.Muted);
+            if (!ReadingOnPhone) return PcSpeaker;
+            var device = RecordingDevice with { Icon = AudioIconKind.PhoneSpeaker };
+            return RecordingPhone is { SelectedOutput: { } id } phone && phone.Outputs.TryGetValue(id, out var name)
+                ? device with { Name = device.Name + " · " + name } : device;
+        }
+    }
+    public string DeviceTip => T("Recording: {0}\nReading aloud: {1}", RecordingDevice.Description +
+        (MicPanel.Requested ? " · " + T("Virtual microphone") : ""), ReadingDevice.Description);
+
+    internal event Action? DevicesChanged;
+    internal void RefreshDevices()
+    {
+        OnPropertyChanged(nameof(RecordingDevice));
+        OnPropertyChanged(nameof(ReadingDevice));
+        OnPropertyChanged(nameof(DeviceTip));
+        DevicesChanged?.Invoke();
+    }
+
+    internal bool PickInput(PhoneSpeech? phone, string input, bool confirmed)
+    {
+        if (SwitchingAudio || RecordingNow && !confirmed || MicPanel.Busy && !RecordingNow) return false;
+        if (phone == null)
+        {
+            if (input.Length != 0 && !_host.Dictation.InputDevices().Contains(input)) return false;
+            if (IsDictating && confirmed && AudioOwner == null)
+            {
+                if (!IsListening && Dictation != DictationPhase.Starting) return false;
+                CancelTalking();
+                MicPanel.UsePc(input);
+                return true;
+            }
+            return ChooseScene(null, "pc", input, null, confirmed) == null;
+        }
+
+        if (!ConnectedPhones.Contains(phone) || !phone.SupportsRelease) return false;
+        var share = phone.IsIos && (Settings.AudioChoices.ResumeVirtual || MicPanel.Requested);
+        if (share && phone.SupportsVirtualMic)
+        {
+            if (confirmed && IsDictating) CancelTalking();
+            if (confirmed) AudioOwner?.CancelManualCapture();
+            if (MicPanel.Active) MicPanel.ClearVirtual();
+            if (MicPanel.EnableSharing(phone)) return true;
+        }
+        // Selecting a microphone keeps local reading local, including a muted device.
+        if (ChooseScene(phone, ReadingOnPhone ? "phone" : "hybrid", null, null, confirmed) != null) return false;
+        if (share && !MicPanel.Requested) MicPanel.RetrySharing();
+        return true;
+    }
+
+    internal bool PickReading(PhoneSpeech? phone, string? output, bool confirmed)
+    {
+        if (SwitchingAudio || phone != null && (MicPanel.Requested || phone != AudioOwner)) return false;
+        if (phone != null && output != null && !phone.Outputs.ContainsKey(output)) return false;
+        if (phone == null && (output == null || output.Length > 0 && !_host.Platform.Audio.Devices().ContainsKey(output)))
+            return false;
+
+        // Moving the reading route leaves the input grant and the read-aloud switch intact.
+        var readOnPhone = phone != null;
+        if (ReadingOnPhone != readOnPhone)
+        {
+            if (AudioOwner is { } owner)
+            {
+                if (owner.HasPendingCapture && !(owner.Recording && confirmed)) return false;
+                if (owner.Recording) owner.CancelManualCapture();
+                owner.MovePlayback(!readOnPhone);
+                SaveRoute(owner, "phone");
+            }
+            _host.Store.Update(s => s.AudioChoices.PhoneInputPcOutput = !readOnPhone);
+        }
+        if (phone == null) SetPcOutput(output!);
+        else if (output != null) phone.RequestOutput(output);
+        RefreshScene();
+        return true;
+    }
+
+    internal bool ToggleSharing(PhoneSpeech? phone, bool confirmed)
+    {
+        if (RecordingNow && !confirmed || MicPanel.Busy && !RecordingNow) return false;
+        if (confirmed && IsDictating) CancelTalking();
+        if (confirmed) AudioOwner?.CancelManualCapture();
+        if (!MicPanel.Requested) return phone != null && phone == AudioOwner && MicPanel.EnableSharing(phone);
+
+        // A manual stop keeps the same input, even while it is offline.
+        MicPanel.StopByUser(keepPhone: true);
+        if (phone != null)
+        {
+            if (SwitchingAudio) _nextPhone = phone;
+            else SelectAudio(phone);
+        }
+        ShowAudio();
+        return true;
+    }
+
+    private void SetPcOutput(string output)
+    {
+        if (output != PcOutput) { StopPlayback(announce: false); AudioOwner?.StopReading(); }
+        // Windows endpoint IDs do not describe the device once it has been unplugged.
+        _host.Store.Update(s =>
+        {
+            s.AudioChoices.PcOutput = output;
+            s.AudioChoices.PcOutputName = Outputs.GetValueOrDefault(output, "");
+        });
+        _host.Platform.Audio.SelectedDevice = output;
+    }
+}

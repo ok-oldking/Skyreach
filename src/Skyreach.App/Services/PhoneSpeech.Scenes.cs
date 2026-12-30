@@ -11,6 +11,7 @@ internal sealed partial class PhoneSpeech
     internal bool LocalPlayback => _output.Local != null;
     internal Dictionary<string, string> Outputs { get; private set; } = [];
     internal string? CurrentOutput { get; private set; }
+    internal string? SelectedOutput => _requestedOutput ?? CurrentOutput;
     private string? _requestedOutput, _desktopTurn;
     private bool _draft, _mobileDraft;
     private (string Text, byte[]? Audio)? _pendingDraft;
@@ -88,6 +89,7 @@ internal sealed partial class PhoneSpeech
             Outputs = names;
             CurrentOutput = data.Text("current");
             if (data.Text("applied") == _requestedOutput) _requestedOutput = null;
+            _vm.RefreshDevices();
             NotifyAudio();
             return null;
         }

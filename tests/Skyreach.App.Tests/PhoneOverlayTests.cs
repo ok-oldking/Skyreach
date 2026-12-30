@@ -109,13 +109,16 @@ public partial class CompanionOverlayTests
             var menu = Assert.IsType<Flyout>(picker.Flyout);
             Assert.True(menu.IsOpen && s.Window.KeepFullView());
             var item = SceneButtons(menu).First(b => phone ?
-                Avalonia.Automation.AutomationProperties.GetName(b)?.EndsWith("mic · phone playback") == true :
+                Avalonia.Automation.AutomationProperties.GetName(b)?.Contains(((Skyreach.App.Services.PhoneSpeech)speech).DeviceName) == true :
                 Avalonia.Automation.AutomationProperties.GetName(b) == "System default");
             Assert.True(item.IsEnabled);
             PressScene(item);
             await Drawn();
-            if (!menu.IsOpen) return item;
-            return SceneButtons(menu).Single(b => Avalonia.Automation.AutomationProperties.GetName(b) == "Cancel recording and switch");
+            Assert.True(menu.IsOpen);
+            if (s.Vm.RecordingNow)
+                return SceneButtons(menu).Single(b => Avalonia.Automation.AutomationProperties.GetName(b) == "Cancel recording and switch");
+            menu.Hide();
+            return item;
         }
 
         async Task Check(string owner, string name = "Pixel")
@@ -130,15 +133,15 @@ public partial class CompanionOverlayTests
             Assert.Equal(owner == "phone", peer.AcceptsAudio);
             Assert.True(picker.IsEffectivelyVisible && picker.IsEffectivelyEnabled);
             Assert.True(picker.TranslatePoint(default, send)!.Value.X < 0);
-            Assert.Equal(s.Host.MicPanel.Tip, Avalonia.Automation.AutomationProperties.GetName(picker));
+            Assert.Equal(s.Vm.DeviceTip, Avalonia.Automation.AutomationProperties.GetName(picker));
             Assert.False(Assert.IsType<ToolTip>(ToolTip.GetTip(picker)).IsHitTestVisible);
             // Check actual layout across the nested capture group, even when it disappears.
             var controls = s.Window.FindControl<Border>("Composer")!.GetVisualDescendants()
                 .OfType<Button>().Where(b => b.IsEffectivelyVisible && b.TemplatedParent == null).ToArray();
             Assert.Contains(send, controls);
             Assert.Contains(s.Window.FindControl<Button>("MicrophonePicker")!, controls);
-            Assert.Equal(owner switch { "phone" => "Phone audio · " + name, "releasing" => "Switching…", _ => "System default" },
-                picker.GetVisualDescendants().OfType<TextBlock>().Single().Text);
+            Assert.Empty(picker.GetVisualDescendants().OfType<TextBlock>());
+            Assert.Contains(owner == "phone" ? name : "System default", s.Vm.DeviceTip);
             Assert.All(controls, b => Assert.Equal(30, b.Bounds.Height));
             foreach (var (left, right) in controls.Zip(controls.Skip(1)))
             {
@@ -150,15 +153,6 @@ public partial class CompanionOverlayTests
 
         await Check("offline");
         Assert.Contains("Enter a message", ToolTip.GetTip(send)?.ToString());
-        var presenter = picker.GetVisualDescendants().OfType<Avalonia.Controls.Presenters.ContentPresenter>().First();
-        picker.Classes.Add("waiting");
-        await Drawn();
-        Assert.Equal(Color.Parse("#F0A04B"), Assert.IsAssignableFrom<ISolidColorBrush>(presenter.Foreground).Color);
-        picker.IsEnabled = false;
-        await Drawn();
-        Assert.Equal(Color.Parse("#94A3B8"), Assert.IsAssignableFrom<ISolidColorBrush>(presenter.Foreground).Color);
-        picker.IsEnabled = true;
-        picker.Classes.Remove("waiting");
         speech.Identify("android", "Pixel", false);
         speech.Peer = peer;
         await Check("phone");
@@ -204,6 +198,7 @@ public partial class CompanionOverlayTests
         Assert.Equal("phone", speech.AudioOwner);
         Assert.True(((Skyreach.App.Services.PhoneSpeech)speech).Recording);
         PressScene(cancel);
+        Assert.IsType<Flyout>(picker.Flyout).Hide();
         await Check("releasing");
         Assert.False(((Skyreach.App.Services.PhoneSpeech)speech).Recording);
         Assert.Null(speech.SwitchAudio("released"));

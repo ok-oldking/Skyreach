@@ -162,10 +162,13 @@ public partial class CompanionOverlayTests
         try
         {
             window.Show();
-            RecordingMeter Shown() => Assert.Single(window.GetVisualDescendants().OfType<RecordingMeter>(), m => m.IsEffectivelyVisible);
+            Control Shown() => vm.IsSmallView && !vm.ShowComposer
+                ? Assert.Single(window.GetVisualDescendants().OfType<RecordingMeter>(), m => m.IsEffectivelyVisible)
+                : vm.FreeMicOn ? window.FreeMicButton : window.Mic;
             void Fits()
             {
                 var meter = Shown();
+                Assert.Single(meter.GetVisualDescendants().OfType<LevelWave>(), w => w.IsEffectivelyVisible);
                 var panel = window.FindControl<Border>("Panel")!;
                 var at = meter.TranslatePoint(default, panel)!.Value;
                 Assert.True(meter.Bounds.Width > 140 && at.X > 0 && at.X + meter.Bounds.Width <= panel.Bounds.Width, $"{at} {meter.Bounds} {panel.Bounds}");
@@ -174,7 +177,10 @@ public partial class CompanionOverlayTests
             {
                 vm.IsExpanded = expanded;
                 await Drawn();
-                Assert.DoesNotContain(window.GetVisualDescendants().OfType<RecordingMeter>(), m => m.IsEffectivelyVisible);
+                Assert.DoesNotContain(window.GetVisualDescendants().OfType<LevelWave>(), m => m.IsEffectivelyVisible);
+                await Until(() => vm.ListeningState == "listening");
+                Assert.Equal(language == "zh" ? "自由麦 ■" : "Free mic ■", vm.StopLabel);
+                if (expanded) Look(window, $"audio-free-{language}");
                 microphone.Speak(0.5);
                 await Until(() => vm.IsTakingSpeech);
                 for (var i = 0; i < 12; i++) { if (i % 3 == 2) microphone.Pause(0.1); else microphone.Speak(0.1); await Task.Delay(90); }
@@ -230,13 +236,12 @@ public partial class CompanionOverlayTests
             Rect In(Control c) => new(c.TranslatePoint(default, window)!.Value, c.Bounds.Size);
             var idle = vm.ComposerHint;
 
-            // The buttons stay where they are, and exactly one recording shows: in the box, or above it.
+            // The button holds the only meter. The draft and hint keep their space.
             void Shows(bool inBox, Size size)
             {
-                var meter = Assert.Single(window.GetVisualDescendants().OfType<RecordingMeter>(), m => m.IsEffectivelyVisible);
-                Assert.Equal(inBox, In(composer).Contains(In(meter)));
-                if (inBox) Assert.True(In(input).Contains(In(meter)), $"{In(input)} {In(meter)}");
-                else Assert.True(In(meter).Bottom <= In(composer).Y);
+                var meter = Assert.Single(window.GetVisualDescendants().OfType<LevelWave>(), w => w.IsEffectivelyVisible);
+                Assert.True(In(vm.FreeMicOn ? window.FreeMicButton : window.Mic).Contains(In(meter)));
+                Assert.Equal(inBox, vm.BoxIsEmpty);
                 Assert.Equal(size, composer.Bounds.Size);
                 Assert.False(HintShows());
                 Assert.Equal(!vm.FreeMicOn, window.FindControl<Button>("Mic")!.IsEffectivelyVisible);
@@ -245,7 +250,7 @@ public partial class CompanionOverlayTests
             }
             void Quiet(bool hasDraft, Size size)
             {
-                Assert.DoesNotContain(window.GetVisualDescendants().OfType<RecordingMeter>(), m => m.IsEffectivelyVisible);
+                Assert.DoesNotContain(window.GetVisualDescendants().OfType<LevelWave>(), m => m.IsEffectivelyVisible);
                 Assert.Equal((!hasDraft, idle, true), (HintShows(), hint.Text, input.IsEffectivelyEnabled));
                 Assert.Equal(size, composer.Bounds.Size);
             }

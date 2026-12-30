@@ -14,7 +14,7 @@ public sealed partial class OverlayViewModel
     internal TimeProvider RecordingClock = TimeProvider.System;
     // Hold-to-talk or the number of the utterance. Another one starts from zero.
     private int? _recordingOf;
-    private const int HeldKey = -1;
+    private const int HeldKey = -1, PhoneTurn = -2;
     private long _recordingStart;
     private TimeSpan _barSince;
     private double _smoothLevel;
@@ -25,14 +25,16 @@ public sealed partial class OverlayViewModel
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(BoxIsEmpty), nameof(ShowsSpeechInBox), nameof(DictatesBesideDraft), nameof(ShowFreeMicRow))] private bool _isComposing;
     /// <summary>Only the hint is in the message box, so the recording can take its place.</summary>
     public bool BoxIsEmpty => ComposerText.Length == 0 && !IsComposing;
-    /// <summary>The recording is where the hint of the message box is otherwise.</summary>
+    /// <summary>Hide the idle hint during speech. Keep any draft visible.</summary>
     public bool ShowsSpeechInBox => BoxIsEmpty && (IsDictating || IsTakingSpeech);
-    /// <summary>The message box keeps the draft, and the recording is in the row above it.</summary>
+    /// <summary>Keep the recording instructions above a draft.</summary>
     public bool DictatesBesideDraft => IsDictating && !BoxIsEmpty;
     /// <summary>Free mic has its own status row in the full view.</summary>
     public bool ShowFreeMicRow => FreeMicOn && !IsSmallView && !DictatesBesideDraft;
     /// <summary>The length of this recording, as minutes and seconds.</summary>
-    [ObservableProperty] private string _recordingTime = "00:00";
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ElapsedTime))] private string _recordingTime = "00:00";
+    public string ElapsedTime => RecordingTime.StartsWith('0') ? RecordingTime[1..] : RecordingTime;
+
     /// <summary>The last moments of the level, from 0 to 1, the newest at the end.</summary>
     [ObservableProperty] private IReadOnlyList<double> _recordingLevels = new double[RecordingBars];
     /// <summary>How far the bars have moved toward the next place, from 0 to 1.</summary>
@@ -41,7 +43,8 @@ public sealed partial class OverlayViewModel
     /// <summary>Follow the state of hold-to-talk and free mic.</summary>
     private void SyncRecording()
     {
-        int? now = Dictation == DictationPhase.Listening ? HeldKey : FreeMicHearing && !IsDictating ? _hearingId : null;
+        int? now = AudioOwner?.TakingSpeech == true ? PhoneTurn :
+            Dictation == DictationPhase.Listening ? HeldKey : FreeMicHearing && !IsDictating ? _hearingId : null;
         if (now == _recordingOf) return;
         _recordingOf = now;
         _recordingTimer.Stop();
@@ -60,7 +63,12 @@ public sealed partial class OverlayViewModel
     {
         var elapsed = RecordingClock.GetElapsedTime(_recordingStart);
         RecordingTime = $"{(int)elapsed.TotalMinutes:00}:{elapsed.Seconds:00}";
-        var level = _recordingOf == HeldKey ? _host.Dictation.Level : _host.FreeMic.Level;
+        var level = _recordingOf switch
+        {
+            PhoneTurn => AudioOwner?.RecordingLevel ?? double.NegativeInfinity,
+            HeldKey => _host.Dictation.Level,
+            _ => _host.FreeMic.Level
+        };
         var target = double.IsNaN(level) ? 0 : Math.Clamp((level - LevelGate.Off) / (LevelGate.Highest - LevelGate.Off), 0, 1);
         // Up at once with a syllable, down a little slower.
         _smoothLevel += (target - _smoothLevel) * (target > _smoothLevel ? 0.7 : 0.35);
