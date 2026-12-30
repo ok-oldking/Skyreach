@@ -163,7 +163,7 @@ src/
   Skyreach.Platform.Windows   Win32 implementations
   Skyreach.App                Avalonia UI: overlay, settings, tray, controls
 tests/Skyreach.Tests          xunit tests for Core
-docs/pet-prototype/skyreach-navigator  Built-in Skyreach Navigator 8E and its previews
+docs/pet-prototype/skyreach-navigator  Built-in Skyreach pet and its previews
 assets/pets                 Former DeepSeek Whale assets and artwork notice (source only)
 ```
 
@@ -221,10 +221,10 @@ Skyreach's code is licensed under the [GNU Affero General Public License v3.0](.
 
 ### Bundled pet artwork
 
-[Skyreach Navigator 8E](pet-prototype/skyreach-navigator/) is the only built-in pet.
+The only built-in pet is [Skyreach](pet-prototype/skyreach-navigator/).
 Build and publish copy just `pet.json` and `spritesheet.webp` into
 `pets/skyreach-navigator/` beside the executable. Empty, missing and retired
-bundled selections fall back to 8E. An explicitly selected user installation
+bundled selections fall back to it. An explicitly selected user installation
 keeps its own directory, even if its name matches a current or retired bundle.
 
 The former DeepSeek Whale artwork remains in the source tree. Its artwork,

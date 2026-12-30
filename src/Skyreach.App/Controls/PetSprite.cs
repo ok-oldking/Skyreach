@@ -19,6 +19,8 @@ public sealed class PetSprite : Control
     public static readonly StyledProperty<string> StateProperty = AvaloniaProperty.Register<PetSprite, string>(nameof(State), "idle");
     public static readonly StyledProperty<string> IdleModeProperty = AvaloniaProperty.Register<PetSprite, string>(nameof(IdleMode), "always");
     public static readonly StyledProperty<int> IdleSecondsProperty = AvaloniaProperty.Register<PetSprite, int>(nameof(IdleSeconds), 10);
+    public static readonly DirectProperty<PetSprite, string> CurrentAnimationProperty =
+        AvaloniaProperty.RegisterDirect<PetSprite, string>(nameof(CurrentAnimation), pet => pet.CurrentAnimation);
 
     private readonly DispatcherTimer _timer;
     private PetInfo? _pet;
@@ -39,7 +41,12 @@ public sealed class PetSprite : Control
         .. Enumerable.Repeat(Enumerable.Repeat(120, 8).ToArray(), 2)
     ];
 
+    private static readonly string[] AnimationRows = [.. PetAnimations.All.OrderBy(action => action.Value.Row).Select(action => action.Key)];
+
     public bool PreviewActions { get; set; }
+
+    /// <summary>The animation of the frame shown: a name in <see cref="PetAnimations.All"/>, "gaze", or empty without a pet.</summary>
+    public string CurrentAnimation { get; private set => SetAndRaise(CurrentAnimationProperty, ref field, value); } = "";
 
     public PetSprite()
     {
@@ -91,7 +98,7 @@ public sealed class PetSprite : Control
             _pet = null;
         }
         var pet = PetCatalog.LoadSelected(PetPath);
-        if (pet is null) { _pet = null; _sheet = null; InvalidateVisual(); return; }
+        if (pet is null) { _pet = null; _sheet = null; Refresh(); return; }
         try
         {
             var sheet = new Bitmap(pet.SpritesheetPath);
@@ -103,7 +110,7 @@ public sealed class PetSprite : Control
             Log.Warning($"Could not load pet {pet.SpritesheetPath}: {error.Message}");
         }
         _lastTick = DateTime.UtcNow;
-        InvalidateVisual();
+        Refresh();
     }
 
     private void Animate(string animation)
@@ -117,7 +124,7 @@ public sealed class PetSprite : Control
             if (animation == "idle") _idleStarted = DateTime.UtcNow;
         }
         _look = null;
-        InvalidateVisual();
+        Refresh();
     }
 
     private void Tick()
@@ -139,7 +146,7 @@ public sealed class PetSprite : Control
                     _previewRow = (_previewRow + 1) % _pet.Rows;
                 }
             }
-            InvalidateVisual();
+            Refresh();
             return;
         }
         _elapsed += delta;
@@ -156,7 +163,7 @@ public sealed class PetSprite : Control
             _elapsed = 0;
         }
         UpdateLook(now);
-        InvalidateVisual();
+        Refresh();
     }
 
     private void UpdateLook(DateTime now)
@@ -172,6 +179,13 @@ public sealed class PetSprite : Control
         if (distance <= 0 || distance >= screenHeight / 2.0) return;
         var angle = (Math.Atan2(dx, -dy) * 180 / Math.PI + 360) % 360;
         _look = (int)(angle / 22.5 + 0.5) % 16;
+    }
+
+    private void Refresh()
+    {
+        var row = CurrentFrame.Row;
+        CurrentAnimation = _pet is null ? "" : row < AnimationRows.Length ? AnimationRows[row] : "gaze";
+        InvalidateVisual();
     }
 
     internal (int Row, int Column) CurrentFrame => PreviewActions ? (_previewRow, _frame)

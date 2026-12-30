@@ -55,4 +55,4 @@ Skyreach 把 **Codex、Claude Code 和 Antigravity** 放进 Windows 悬浮窗。
 
 ## 许可证与美术素材
 
-代码采用 [AGPL-3.0](LICENSE) 许可证。内置默认桌宠为[星航员 8E](docs/pet-prototype/skyreach-navigator/)。原 DeepSeek Whale 素材仍保留在仓库中，应用打包时已排除。**DeepSeek Whale 的再分发授权尚未核实。** 分发源码前，请阅读[美术素材声明](assets/pets/deepseek-whale/NOTICE.md)。
+代码采用 [AGPL-3.0](LICENSE) 许可证。内置默认桌宠为 [Skyreach](docs/pet-prototype/skyreach-navigator/)。原 DeepSeek Whale 素材仍保留在仓库中，应用打包时已排除。**DeepSeek Whale 的再分发授权尚未核实。** 分发源码前，请阅读[美术素材声明](assets/pets/deepseek-whale/NOTICE.md)。
