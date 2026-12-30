@@ -129,4 +129,60 @@ public sealed class DevelopmentQueueTests : ParallelWork
         Assert.Equal(AgentTaskStage.Draft, tasks.Snapshot().Single(t => t.Id == "draft").Stage);
         Assert.Equal(AgentTaskStage.Unresolved, tasks.Snapshot().Single(t => t.Id == "reminder").Stage);
     }
+
+    [Fact]
+    public async Task PreviewWaitsForItsProjectAndKeepsItsChangesSeparate()
+    {
+        await using var tasks = Tasks();
+        await Edit(tasks, "First");
+        await SendAsync(tasks, new { project = _project, app = "claude", message = "Preview", merge = "hold" });
+        await Edit(tasks, "Last");
+        Assert.Equal(2, tasks.Snapshot().Count(t => t.Movable));
+        (await StartedAsync("First")).Finish();
+        var preview = await StartedAsync("Preview");
+        Assert.NotEqual(_project, preview.Folder);
+        Assert.Equal(2, _runs.Count);
+        preview.Finish();
+        var last = await StartedAsync("Last");
+        Assert.Equal(_project, last.Folder);
+        last.Finish();
+    }
+
+    [Fact]
+    public async Task AContinuationWithoutEvidenceDoesNotReleaseTheDependency()
+    {
+        await using var tasks = Tasks();
+        var first = await Edit(tasks, "First");
+        await Edit(tasks, "Next", after: first);
+        var run = await StartedAsync("First");
+        run.Answer = "Check failed.\nSKYREACH: attention | Tests failed";
+        run.Finish();
+        await ReportAsync(tasks, first);
+        var retry = await SendAsync(tasks, new { project = _project, app = "claude", message = "Repair", continues = first });
+        (await StartedAsync("Repair")).Finish();
+        await ReportAsync(tasks, retry);
+        Assert.Equal(2, _runs.Count);
+        Assert.True(tasks.Snapshot().Single(t => t.Id == first).PausedProject);
+        var settled = await Call(tasks, AgentTools.Settle, new { id = first, reminder = "Tests failed", evidence = "Verified on a clean checkout" });
+        Assert.False(settled.Error, settled.Text);
+        (await StartedAsync("Next")).Finish();
+    }
+
+    [Fact]
+    public async Task AnUncertainDispatchIsNeverRepeatedAndOnlyVerifiedIdleAllowsIndependentWork()
+    {
+        var repo = await RepoWorktrees.FindAsync(_project, default);
+        var slot = new AgentTasks.Development(RepoWorktrees.RealPath(repo!.Common), 1, "", true, Claimed: true, Sending: true);
+        SavedFile.Write(Path.Combine(_state, "agent-tasks.json"), new[] {
+            new AgentTasks.Saved("uncertain", "", "", DateTime.UtcNow, false, "claude", Folder: _project, Message: "Maybe sent", Development: slot) });
+        await using var tasks = Tasks();
+        tasks.Start();
+        await ReportAsync(tasks, "uncertain");
+        await Edit(tasks, "Independent");
+        Assert.Empty(_runs);
+        Assert.False(tasks.ResumeProject("uncertain"));
+        Assert.False((await Call(tasks, AgentTools.Order, new { id = "uncertain", action = "resume", verified_idle = true })).Error);
+        (await StartedAsync("Independent")).Finish();
+        Assert.Single(_runs);
+    }
 }

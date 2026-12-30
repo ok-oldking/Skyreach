@@ -4,7 +4,7 @@ public sealed partial class AgentTasks
 {
     // Null on old records. Only an admitted edit can hold a project or resume from this queue.
     internal sealed record Development(string Key, int Order, string Branch, bool Git, bool Manual = false,
-        bool Claimed = false, bool Sending = false, bool Released = false, string Target = "", bool Now = true, TaskRequirement[]? Requests = null);
+        bool Claimed = false, bool Sending = false, bool Released = false, string Target = "", bool Now = true, TaskRequirement[]? Requests = null, bool Isolated = false);
     internal sealed record DevelopmentResult(string Ended, DateTime At, Delivery Delivery, string? Problem, string Result,
         string? Attention, bool Waiting, bool? Done, WorkLog? Work, string? PublicRun);
 
@@ -19,7 +19,8 @@ public sealed partial class AgentTasks
 
     private static bool SameProject(Development a, Development b) => a.Key.Equals(b.Key, StringComparison.OrdinalIgnoreCase);
 
-    private static bool Paused(AgentTask task) => task is { Development: { Released: false, Claimed: true, Git: true }, Problem: not BecameBusy }
+    private static bool Paused(AgentTask task) => task is { Development: { Released: false, Claimed: true } entry, Problem: not BecameBusy }
+        && (entry.Git || entry.Requests != null)
         && (task.Ended is "failed" or Unverified || task.Delivery == Delivery.Unconfirmed && task.Ended != null
             || task.IsOpen && Criteria(task).Any(c => c.Owner != "optional"));
 
@@ -32,7 +33,8 @@ public sealed partial class AgentTasks
     private AgentTask? Blocker(AgentTask task)
     {
         if (!Pending(task)) return null;
-        return Line(task.Development!).TakeWhile(t => t != task).FirstOrDefault(t => !t.IsDraft && t.After == null);
+        var recovery = task.ResumesAction ?? Before(task).Select(t => t.ResumesAction).FirstOrDefault(t => t != null);
+        return Line(task.Development!).TakeWhile(t => t != task).FirstOrDefault(t => t != recovery && !t.IsDraft && t.After == null);
     }
 
     private string? DevelopmentWait(AgentTask task)
@@ -80,7 +82,8 @@ public sealed partial class AgentTasks
                 return new("This branch conflicts with the task whose files you requested.", true);
             branch = original.Branch;
         }
-        var entry = new Development(key, 0, branch, git, Manual: manual, Now: task.Now, Target: source?.Development?.Target ?? "",
+        var isolated = source?.Development?.Isolated == true || task.HoldMerge && source == null && task.Chat.Length == 0 && git && branch.Length == 0;
+        var entry = new Development(key, 0, branch, git, Manual: manual, Now: task.Now, Target: source?.Development?.Target ?? "", Isolated: isolated,
             Requests: prior?.Development?.Requests?.Select(r => r with { Outcome = "", Revision = "", Configuration = "", Evidence = "" }).ToArray()
                 ?? (acceptance.Length > 0 ? [Requirement(task, acceptance)] : null));
         var pending = Line(entry).Where(Pending).ToList();
@@ -90,7 +93,8 @@ public sealed partial class AgentTasks
         {
             // A continuation takes the failed slot. An unrelated request never releases it.
             index = 0;
-            TransferSlot(prior, task);
+            // A reminder and its prerequisites still need evidence. Merely continuing it is not acceptance.
+            if (!prior.IsOpen) TransferSlot(prior, task);
         }
         else if (before.Length > 0)
         {
@@ -145,12 +149,12 @@ public sealed partial class AgentTasks
         return true;
     }
 
-    public bool ResumeProject(string id)
+    public bool ResumeProject(string id, bool verifiedIdle = false)
     {
         lock (_gate)
         {
             if (_closing || _denied || _tasks.FirstOrDefault(t => t.Id == id) is not { Development: { } entry } task
-                || !Paused(task) || task.Delivery == Delivery.Unconfirmed) return false;
+                || !Paused(task) || task.Delivery == Delivery.Unconfirmed && !verifiedIdle) return false;
             task.Development = entry with { Released = true };
             if (!Save())
             {
@@ -173,7 +177,7 @@ public sealed partial class AgentTasks
     private object? QueueInfo(AgentTask task) => task.Development is not { } d ? null : new
     {
         position = Line(d).ToList().IndexOf(task) + 1, movable = Pending(task), manual = d.Manual,
-        branch = FirstText(d.Target, d.Branch, d.Git ? "master or repository default" : ""),
+        branch = d.Isolated ? task.Place?.Branch : FirstText(d.Target, d.Branch, d.Git ? "master or repository default" : ""),
         prerequisite = task.After, paused = Paused(task), blocked = DevelopmentWait(task),
         requirements = d.Requests?.Select(r => new { id = r.Id, summary = r.Summary, acceptance = r.Acceptance, reason = r.Reason,
             outcome = r.Outcome, revision = r.Revision, configuration = r.Configuration, evidence = r.Evidence })

@@ -375,7 +375,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         }
         foreach (var task in tasks.Where(t => t.Integrates.Length > 0)) (task.Problem, task.EndedAt, task.Delivery, task.Rejoined, task.Ended) = (ClosedIntegrating, UtcNow, Delivery.Active, false, "failed");
         // These never left. The ones that run already come first, so they keep their files.
-        var held = saved.Where(s => s.Waits).Select(s => s.Id).ToHashSet();
+        var held = saved.Where(s => s.Waits && s.Development?.Sending != true).Select(s => s.Id).ToHashSet();
         var directory = Path.GetDirectoryName(_path)!;
         var links = SavedFile.Read<List<TaskLink>>(Path.Combine(directory, "task-links.json")) ?? [];
         links.AddRange(SavedFile.Read<List<TaskLink>>(Path.Combine(directory, "task-links.local.json")) ?? []);
@@ -577,7 +577,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                     group: new(Field("group_into"), Field("reason"), Field("acceptance"))),
                 AgentTools.Order => Field("action") switch
                 {
-                    "resume" when ResumeProject(Field("id")) => new("Project resumed. No failed task was resent or accepted."),
+                    "resume" when ResumeProject(Field("id"), args.Bool("verified_idle")) => new("Project resumed. No failed task was resent or accepted."),
                     "before" or "after" when MoveTask(Field("id"), Field("relative"), Field("action") == "after") => Status(Field("id")),
                     _ => new("Cannot change that queue. Check task_status for pending tasks in one project, prerequisites or an unresolved failure.", true)
                 },
@@ -1281,7 +1281,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         if (after.Length > 0)
             lock (_gate)
                 if (_tasks.FirstOrDefault(t => t.Id == after) is not { } first) return new("Unknown task in after. Use an id from task_status.", true);
-                else if (first.Ended != null && _tasks.FirstOrDefault(t => t is { Ended: null, Followed: false } && t.Awaited == after && Asks(t, message)
+                else if (first.Ended != null && _tasks.FirstOrDefault(t => t is { Ended: null, Followed: false } && t.Awaited == after && (t.Development?.Branch ?? "") == branch && Asks(t, message)
                     && (chat.Length > 0 ? t.Chat == chat : t.Folder.Equals(_worktrees.ProjectOf(Clean(project)), StringComparison.OrdinalIgnoreCase)
                         && (asked.Length == 0 || t.App == asked) && t.Read == (work == AgentTools.WorkRead))) is { } sent) return AlreadySent(sent);
                 else if (first.Ended != null) return new($"Task {after} has already ended: {first.Ended}. Nothing was sent. If the user's condition is met, send this task without after.", true);
@@ -1313,7 +1313,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         {
             chat = ChatNow(continues, chat);
             // A next step needs the files that the one before it leaves.
-            var shares = sameWork.Length == 0 && chat.Length == 0 && _tasks.FirstOrDefault(t => t.Id == after || after.Length == 0 && t.Id == continues && t.CanGoOn) is { } prerequisite && prerequisite.Folder.Equals(folder, StringComparison.OrdinalIgnoreCase) ? prerequisite.Id : sameWork;
+            var shares = sameWork.Length == 0 && branch.Length == 0 && chat.Length == 0 && _tasks.FirstOrDefault(t => t.Id == after || after.Length == 0 && t.Id == continues && t.CanGoOn) is { } prerequisite && prerequisite.Folder.Equals(folder, StringComparison.OrdinalIgnoreCase) ? prerequisite.Id : sameWork;
             request = new(asked, chat, folder, message, after, shares, work == AgentTools.WorkRead, branch);
             if ((Refused(request) ?? CannotContinue(continues, chat, folder, out _) ?? CannotShare(sameWork, chat, folder)) is { } refused) return refused;
             sameWork = shares;
@@ -1400,10 +1400,12 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             if (!busy || !now)
             {
                 var shared = _tasks.FirstOrDefault(t => t.Id == sameWork);
-                var separate = task.Place?.IsOwn == true || earlier?.Place?.IsOwn == true || shared?.Place?.IsOwn == true;
+                var inherited = earlier ?? shared;
+                var separate = inherited?.Development == null && (task.Place?.IsOwn == true || inherited?.Place?.IsOwn == true);
                 if (separate && branch.Length > 0 && branch != (task.Place ?? earlier?.Place ?? shared?.Place)?.Branch)
                     return new("The task already belongs to a different worktree.", true);
-                if (projectEdit && (repo != null || chat.Length == 0) && !parallel && !separate && (!holdMerge || branch.Length > 0 || chat.Length > 0 || earlier != null || shared != null))
+                if (projectEdit && !parallel && !separate &&
+                    (repo != null || chat.Length == 0 || group is { Acceptance.Length: > 0 } || inherited?.Development != null))
                 {
                     if (!manual && before.Length == 0 && group is { Into.Length: > 0 } && GroupTarget(task, key, branch, group) is { } target)
                         grouped = AppendRequirement(target, task, group);
@@ -1688,6 +1690,8 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             RecordPublicRun(task);
             task.Settling = task.Scheduled != null;
             next = SettleFollowUps(task);
+            foreach (var prior in _tasks.Where(t => t.Development != null && t.ResolvedBy == task.Id))
+                next.AddRange(SettleFollowUps(prior));
             // A later answer, failure, refusal or follow-up still needs its own report.
             if (task.PromptAnswer != null && (ending != "completed" || task.PromptAnswer != result.Answer || task.Next != null || task.ModelNote.Length > 0
                 || task.Added.Any(a => a.State != Delivery.Active) || IsApart(task) || task.MovedFrom != null && !task.MoveTold))

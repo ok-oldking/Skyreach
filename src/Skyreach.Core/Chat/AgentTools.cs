@@ -140,6 +140,7 @@ public static class AgentTools
             {
                 id = new { type = "string", description = "Task id to move or the failed task id for resume." },
                 action = new { type = "string", @enum = new[] { "before", "after", "resume" } },
+                verified_idle = new { type = "boolean", description = "If delivery was uncertain, resume only after the user explicitly verified that no work is running. Never resend an uncertain request." },
                 relative = new { type = "string", description = "Pending reference task id for before or after." }
             }, ["id", "action"]),
             [Status] = ("Read how the tasks you sent and the chats you follow are going, how far each message got (delivery) and what you can do now (can_steer, can_stop, limits). step is its latest action, and no_progress_minutes tells that nothing came from it for so long: it may be stuck or wait. " +

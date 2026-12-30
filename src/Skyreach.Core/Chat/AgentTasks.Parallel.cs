@@ -50,11 +50,12 @@ public sealed partial class AgentTasks
             while (place == null && with is { Ended: null, Place: null, Read: false }) await Task.Delay(50, token);
             place ??= with?.Place;
         }
-        if (task.Development is { Git: true }) place = null; // Resolve again after every wait or restart.
+        if (task.Development is { Git: true, Isolated: false }) place = null; // Resolve again after every wait or restart.
         if (task.Read && place == null) return claims.Count == 0 ? null : await WaitAsync(task, _queue.Enter(task, claims), token);
 
         var repo = place != null ? null : await RepoWorktrees.FindAsync(task.Folder, token);
-        if (task.Development is { Git: true } entry && (repo == null || !entry.Key.Equals(RepoWorktrees.RealPath(repo.Common), StringComparison.OrdinalIgnoreCase)))
+        if (task.Development is { Git: true } entry && ((repo?.Common ?? place?.Repo) is not { } common ||
+            !entry.Key.Equals(RepoWorktrees.RealPath(common), StringComparison.OrdinalIgnoreCase)))
             throw new AgentError("The project repository changed while this task waited.");
         if (place == null && repo == null)
         {
@@ -68,17 +69,19 @@ public sealed partial class AgentTasks
         await gate.WaitAsync(token);
         try
         {
-            if (task.Development is { } dev && repo != null)
+            if (task.Development is { Isolated: true } && place == null && repo is not { HasCommits: true })
+                throw new AgentError("A separate worktree requires a local commit.");
+            if (task.Development is { Isolated: false } dev && repo != null)
             {
                 var (checkout, target) = await RepoWorktrees.CheckoutAsync(repo, task.Folder, FirstText(dev.Target, dev.Branch), task.Chat.Length > 0, token);
                 place = checkout;
                 task.Development = dev with { Target = target };
             }
-            else if (place == null && repo is { HasCommits: true } && task.Chat.Length == 0 && (task.HoldMerge || await IsOccupiedAsync(task, repo.Top, token)))
+            else if (place == null && repo is { HasCommits: true } && task.Chat.Length == 0 && (task.Development?.Isolated == true || task.HoldMerge || await IsOccupiedAsync(task, repo.Top, token)))
                 try { place = await CreateCommittedAsync(task, repo, token) ?? (await _worktrees.CreateAsync(repo, task.Id, task.Folder, StartOf(task, repo.Top), token)).Place; }
                 catch (AgentError error)
                 {
-                    if (task.HoldMerge) throw;
+                    if (task.HoldMerge || task.Development?.Isolated == true) throw;
                     // Taking turns in the project's folder is safe as well.
                     Log.Warning($"Task {task.Id} gets no worktree and waits for the project's folder instead. {error.Message}");
                 }
@@ -93,7 +96,7 @@ public sealed partial class AgentTasks
         await WaitAsync(task, ticket, token);
         try
         {
-            if (task.Development is { Git: true } dev)
+            if (task.Development is { Git: true, Isolated: false } dev)
             {
                 var head = await RepoWorktrees.MustAsync(place.Top, token, "symbolic-ref", "-q", "HEAD");
                 if (head.Trim() != "refs/heads/" + dev.Target) throw new AgentError("The checkout changed branch. Check it before retrying.");
@@ -190,7 +193,7 @@ public sealed partial class AgentTasks
     private string PlaceNote(AgentTask task) => task switch
     {
         { Read: true } => "This task only reads. Do not change, create or delete files of the project, and do not change its Git state. Other tasks may be changing files at the same time.\n\n",
-        { Development: { Git: true } development } => $"Work in the actual local checkout {FolderOf(task)} on branch {development.Target}. Check the branch before editing. Do not switch branches or edit other checkouts.\n\n",
+        { Development: { Git: true, Isolated: false } development } => $"Work in the actual local checkout {FolderOf(task)} on branch {development.Target}. Check the branch before editing. Do not switch branches or edit other checkouts.\n\n",
         _ when MergeOf(task) is { } merge && IsAuto(merge) => MergeNote(merge),
         { Place: { IsOwn: true } place } => $"""
             Skyreach gave this task a Git worktree of its own, because other tasks work in the same repository now. Work only in {place.Top}, on its branch {place.Branch}. Never change

@@ -63,7 +63,7 @@ public sealed partial class AgentTasks
     {
         if (task is not { Ended: "completed", Delivery: Delivery.Active, Development.Requests: { Length: > 0 } requests }) return;
         var lines = task.Result.ReplaceLineEndings("\n").Split('\n').ToList();
-        var end = lines.FindLastIndex(l => !l.StartsWith(ItemPrefix, StringComparison.Ordinal) && !l.StartsWith(ReviewPrefix, StringComparison.Ordinal)) + 1;
+        var end = lines.FindLastIndex(l => !l.StartsWith(ItemPrefix, StringComparison.Ordinal) && !l.StartsWith(WaitPrefix, StringComparison.Ordinal) && !l.StartsWith(ReviewPrefix, StringComparison.Ordinal)) + 1;
         var start = end;
         while (start > 0 && lines[start - 1].StartsWith(CheckPrefix, StringComparison.Ordinal)) start--;
         var records = lines[start..end].Select(l => l[CheckPrefix.Length..].Split(" | ")).ToLookup(fields => fields[0]);
@@ -79,6 +79,6 @@ public sealed partial class AgentTasks
         // A generic done footer cannot stand in for the individual checks.
         task.Done = false;
         task.Say = null;
-        task.Attention = "Verification outstanding: " + string.Join(", ", missing.Select(r => r.Summary));
+        task.Attention = Localization.Localizer.T("Verification outstanding for {0}", string.Join(", ", missing.Select(r => r.Summary)));
     }
 }

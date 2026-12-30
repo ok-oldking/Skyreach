@@ -247,6 +247,7 @@ public static class ChineseCatalog
         ["Being delivered"] = "正在送达",
         ["Queue paused by {0} · {1}"] = "队列已暂停，{0} · {1}",
         ["Waiting for {0}"] = "等待{0}",
+        ["Verification outstanding for {0}"] = "以下需求仍待验证：{0}",
         ["Queue paused"] = "队列暂停",
         ["Resume queue"] = "恢复队列",
         ["Continue independent work without retrying or accepting this task"] = "继续独立任务，不重试或验收此任务",
