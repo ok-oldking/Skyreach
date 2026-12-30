@@ -6,8 +6,6 @@ public sealed record ChatRequest(string SessionId, string Text, IReadOnlyList<by
 {
     /// <summary>Skyreach sends the result of a task in another chat: see <see cref="AgentReport"/>.</summary>
     public bool Report { get; init; }
-    /// <summary>The user spoke it on this PC, whether it goes out as a recording or as recognized words.</summary>
-    public bool Spoken { get; init; }
     /// <summary>The user pressed Continue for a reply that was cut off: see <see cref="Continue"/>.</summary>
     public bool Continues { get; init; }
     /// <summary>Asks Codex to check what the reply that was cut off already did, and to finish the rest.</summary>

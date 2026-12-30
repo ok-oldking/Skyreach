@@ -995,7 +995,7 @@
                     </ItemsControl.ItemsPanel>
                   </ItemsControl>
                   <c:ReplyView x:Name="Reply" IsVisible="{Binding ShowReply}" Html="{Binding ReplyHtml}" Text="{Binding ReplyText}" />
-                  <ItemsControl ItemsSource="{Binding Links}">
+                  <ItemsControl ItemsSource="{Binding Links}" IsVisible="{Binding !!Links.Count}">
                     <ItemsControl.ItemsPanel>
                       <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
                     </ItemsControl.ItemsPanel>

@@ -29,7 +29,6 @@ public sealed partial class OverlayViewModel
             LocalCaption = null;
             Prompt = updated.Text;
             OriginalPrompt = updated.OriginalText;
-            if (_phoneQuestion == null) SpokenMessageShown?.Invoke(false);
             return;
         }
         for (var before = _steeredFrom; before != null; before = before.Before)

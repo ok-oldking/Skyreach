@@ -709,7 +709,7 @@ public sealed partial class OverlayViewModel : ObservableObject
                 await CaptionAsync(caption, i, messages[i].Text, cancel);
     }
 
-    private async Task CaptionAsync(VoiceCaption caption, int index, string placeholder, CancellationToken cancel, bool sentNow = false)
+    private async Task CaptionAsync(VoiceCaption caption, int index, string placeholder, CancellationToken cancel)
     {
         var text = await (Transcriber ?? _host.CaptionAsync)(caption, cancel);
         if (cancel.IsCancellationRequested || string.IsNullOrWhiteSpace(text)) return;
@@ -719,8 +719,6 @@ public sealed partial class OverlayViewModel : ObservableObject
             LocalCaption = text;
         else if (index < History.Count && History[index] is { IsUser: true } message && message.Text == placeholder)
             History[index] = message with { Text = text, PendingCaption = null };
-        else return;
-        if (sentNow) SpokenMessageShown?.Invoke(false);
     }
 
     /// <summary>Replaces the speech recognition in tests.</summary>
@@ -835,10 +833,8 @@ public sealed partial class OverlayViewModel : ObservableObject
         _host.Chat.OpenChat(_host.Chat.ProviderId);
     }
 
-    /// <summary>The conversation was replaced; the window scrolls to its end.</summary>
+    /// <summary>The conversation was replaced or a user message was shown. Resume following the end.</summary>
     public event Action? HistoryChanged;
-    /// <summary>What the user just said is in the conversation: true for the new message, and false when its transcript arrives later.</summary>
-    public event Action<bool>? SpokenMessageShown;
 
     /// <summary>Keep the finished exchange visible above the next one.</summary>
     /// <param name="joined">The next message joined the same reply, so an early message on the screen is not its answer.</param>
@@ -1154,7 +1150,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         var request = new ChatRequest(tab.Id, text, attachments.Select(a => a.Picture).OfType<byte[]>().ToList(), audio, freeMic)
         {
             Stamp = stamp,
-            Heard = heard, Snapshots = snapshots, Transcript = transcript, Attachments = attachments, Spoken = fromDictation || audio != null
+            Heard = heard, Snapshots = snapshots, Transcript = transcript, Attachments = attachments
         };
         if (!fromDictation) PendingAudio = null;
         if (!keepDraft && (!fromDictation || audio == null)) ComposerText = "";
@@ -1250,7 +1246,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         PromptAttachments = request.Attachments;
         NotePhoneQuestion(request.Origin);
         ExpectAnswer(forPhone: request.Origin != null && !HasPhoneAudioControl);
-        if (request.Spoken) SpokenMessageShown?.Invoke(true);
+        if (!request.Report && !request.Continues) HistoryChanged?.Invoke();
     }
 
     /// <summary>Clear the answer on the screen and get the voice ready for the next one.</summary>
@@ -1290,11 +1286,10 @@ public sealed partial class OverlayViewModel : ObservableObject
         {
             if (Prompt != request.DisplayText) return; // The agent's transcript is there already.
             LocalCaption = ChatRequest.VoicePrompt(request.Text, request.Transcript.Trim());
-            if (request.Spoken) SpokenMessageShown?.Invoke(false);
             return;
         }
         _questionCaption = CancellationTokenSource.CreateLinkedTokenSource(CaptionToken);
-        _ = CaptionAsync(new VoiceCaption(audio, request.Text), History.Count, Prompt, _questionCaption.Token, request.Spoken);
+        _ = CaptionAsync(new VoiceCaption(audio, request.Text), History.Count, Prompt, _questionCaption.Token);
     }
 
     // Spoken messages that could not join the running task. They are sent after it instead of stopping it.

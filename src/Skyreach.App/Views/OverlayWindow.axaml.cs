@@ -76,18 +76,16 @@ public partial class OverlayWindow : Window
         vm.OwnWindows = OwnHandles;
         vm.RevealRequested += Reveal;
         vm.HideRequested += Hide;
-        vm.HistoryChanged += () => Dispatcher.UIThread.Post(() =>
+        vm.HistoryChanged += () =>
         {
             Transcript.ClearSelection();
-            ReplyScroller.ScrollToEnd();
-        }, DispatcherPriority.Background);
+            _readsReplyEnd = true;
+            ScrollReplyToEnd();
+        };
         vm.InterimReplies.CollectionChanged += (_, e) =>
         {
-            // A selection counts blocks, and the ones after these move up.
-            if (e.Action == System.Collections.Specialized.NotifyCollectionChangedAction.Reset) Transcript.ClearSelection();
-            else ScrollReplyToEnd();
+            if (e.Action == System.Collections.Specialized.NotifyCollectionChangedAction.Reset) Transcript.RefreshSelection();
         };
-        vm.SpokenMessageShown += ScrollToSpokenMessage;
         vm.TaskTextChanged += ScrollTaskDetails;
         TaskDetails.KeyDown += (_, e) =>
         {
@@ -95,11 +93,12 @@ public partial class OverlayWindow : Window
             e.Handled = true;
             vm.CloseTaskCommand.Execute(null);
         };
-        // The list above can take room from the conversation. Someone who reads its end goes on seeing it.
+        // A late transcript, picture or change in available space can move the end again.
         ReplyScroller.ScrollChanged += (_, e) =>
         {
-            if (e.ViewportDelta.Y == 0 && e.ExtentDelta.Y == 0) _readsReplyEnd = IsAtEnd(ReplyScroller);
-            else if (e.ViewportDelta.Y != 0 && _readsReplyEnd && !Transcript.IsSelecting) ReplyScroller.ScrollToEnd();
+            if (e.ViewportDelta.Y == 0 && e.ExtentDelta.Y == 0)
+                _readsReplyEnd = ReplyScroller.Offset.Y >= ReplyScroller.ScrollBarMaximum.Y - 1;
+            else if (vm.IsExpanded && _readsReplyEnd && !Transcript.IsSelecting) ReplyScroller.ScrollToEnd();
         };
         TaskTitle.Tapped += (_, _) => vm.ToggleTaskRequestCommand.Execute(null);
         // On the window, because the entry that opened the details has the focus, which is hidden with the list then.
@@ -147,7 +146,6 @@ public partial class OverlayWindow : Window
             else if (e.PropertyName is nameof(OverlayViewModel.EndedOpen) or nameof(OverlayViewModel.HasTasks) or nameof(OverlayViewModel.ShowTasks) or nameof(OverlayViewModel.ShowEndedTasks) && vm.IsExpanded) FitConversation();
             else if (e.PropertyName == nameof(OverlayViewModel.IsReplyPending) && vm.IsReplyPending) Transcript.ClearSelection();
             else if (e.PropertyName is nameof(OverlayViewModel.FitsText) or nameof(OverlayViewModel.IsExpanded)) ShapeSmallView();
-            else if (e.PropertyName == nameof(OverlayViewModel.ReplyText)) ScrollReplyToEnd();
             else if (e.PropertyName == nameof(OverlayViewModel.Caption))
                 FollowVoice();
         };
@@ -576,7 +574,7 @@ public partial class OverlayWindow : Window
             UpdateLayout();
             Place();
         }
-        if (expanded) Dispatcher.UIThread.Post(() => ReplyScroller.ScrollToEnd(), DispatcherPriority.Background);
+        if (expanded) ScrollReplyToEnd();
         else FollowVoice();
     }
 
@@ -968,17 +966,6 @@ public partial class OverlayWindow : Window
 
     private void ScrollReplyToEnd()
     {
-        if (!_vm.IsReplyPending) return;
-        Dispatcher.UIThread.Post(() =>
-        {
-            if (!Transcript.IsSelecting) ReplyScroller.ScrollToEnd();
-        }, DispatcherPriority.Background);
-    }
-
-    /// <summary>A new spoken message comes into view. Its transcript can come much later and take more lines, and only moves the view of someone who still reads the end.</summary>
-    private void ScrollToSpokenMessage(bool isNew)
-    {
-        if (isNew) _readsReplyEnd = true;
         Dispatcher.UIThread.Post(() =>
         {
             if (!_vm.IsExpanded || !_readsReplyEnd || Transcript.IsSelecting) return;
