@@ -27,7 +27,6 @@ public partial class CompanionOverlayTests
         Assert.Equal(["smart", "immediate", "always"], choices);
 
         // Open SettingsViewModel + rendered SettingsWindow and verify live sync + ComboBox
-        AddTheme();
         var settingsVm = new SettingsViewModel(host);
         var window = new SettingsWindow(settingsVm);
         try
@@ -93,7 +92,6 @@ public partial class CompanionOverlayTests
         var chat = new PlainChat();
         return Run(async (host, vm, _) =>
         {
-            AddTheme();
             var window = new OverlayWindow(host, vm) { KeepPosition = true };
             try
             {

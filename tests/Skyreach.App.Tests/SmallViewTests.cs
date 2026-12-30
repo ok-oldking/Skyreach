@@ -18,7 +18,6 @@ public partial class CompanionOverlayTests
     [Fact]
     public Task TheSmallViewIsEasyToReachFromThePet() => Run(async (host, vm, _) =>
     {
-        AddTheme();
         var (cursor, front) = (((int X, int Y)?)(5, 5), (nint)0);
         var window = new OverlayWindow(host, vm) { CursorSource = () => cursor, ForegroundSource = () => front };
         try
@@ -155,7 +154,6 @@ public partial class CompanionOverlayTests
     [Fact]
     public Task TheListeningLabelIsAboveTheWordsOfTheSmallView() => Run(async (host, vm, _) =>
     {
-        AddTheme();
         var window = new OverlayWindow(host, vm) { KeepPosition = true };
         try
         {
@@ -186,7 +184,6 @@ public partial class CompanionOverlayTests
     [InlineData(920)]
     public Task ComposerGroupsRecordingAndPlaybackAndFits(int width) => Run(async (host, vm, _) =>
     {
-        AddTheme();
         host.Settings.PlayingBackend = "codex";
         var window = new OverlayWindow(host, vm) { KeepPosition = true, Width = width, RequestedThemeVariant = Avalonia.Styling.ThemeVariant.Dark };
         try
@@ -276,7 +273,6 @@ public partial class CompanionOverlayTests
     [InlineData(520)]
     public Task TopRightHeaderHasStandaloneIconTogglesWithoutMoreMenuOrWatchingNotes(int width) => Run(async (host, vm, _) =>
     {
-        AddTheme();
         var window = new OverlayWindow(host, vm) { KeepPosition = true, Width = width };
         try
         {
@@ -360,7 +356,6 @@ public partial class CompanionOverlayTests
     [Fact]
     public Task PinButtonKeepsOverlayExpandedUntilUnpinnedOrHidden() => Run(async (host, vm, _) =>
     {
-        AddTheme();
         var (cursor, front) = (((int X, int Y)?)(5, 5), (nint)100);
         var window = new OverlayWindow(host, vm) { CursorSource = () => cursor, ForegroundSource = () => front };
         try

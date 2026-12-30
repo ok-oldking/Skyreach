@@ -123,7 +123,6 @@ public partial class CompanionOverlayTests
     [InlineData("failed", null, false, "DangerBrush")]
     public Task TheColourOfAReportTellsWhetherTheUserIsNeeded(string state, string? open, bool waiting, string brush) => Run(async (host, vm, _) =>
     {
-        AddTheme();
         var window = new OverlayWindow(host, vm) { KeepPosition = true };
         window.Show();
         vm.IsExpanded = true;
@@ -170,7 +169,6 @@ public partial class CompanionOverlayTests
     [Fact]
     public Task AFinishedTaskShowsHowLongItRan() => Run(async (host, vm, _) =>
     {
-        AddTheme();
         var window = new OverlayWindow(host, vm) { KeepPosition = true };
         window.Show();
         vm.IsExpanded = true;
@@ -203,7 +201,6 @@ public partial class CompanionOverlayTests
     [Fact]
     public Task ARunningTaskShowsItsStepAndWhenNothingComesAnyMore() => Run((host, vm, _) => InChinese(async () =>
     {
-        AddTheme();
         var window = new OverlayWindow(host, vm) { KeepPosition = true };
         try
         {
@@ -309,7 +306,6 @@ public partial class CompanionOverlayTests
     [Fact]
     public Task ActiveTasksCannotBeFoldedAndFinishedOnesCan() => Run(async (host, vm, _) =>
     {
-        AddTheme();
         var window = new OverlayWindow(host, vm) { KeepPosition = true };
         try
         {
@@ -417,7 +413,6 @@ public partial class CompanionOverlayTests
     [InlineData(520)]
     public Task ActiveTasksAreAllInViewAndTheirPartsDoNotOverlap(int width) => Run(async (host, vm, _) =>
     {
-        AddTheme();
         var window = new OverlayWindow(host, vm) { Width = width };
         try
         {
@@ -477,7 +472,6 @@ public partial class CompanionOverlayTests
     [Fact]
     public Task TheDotIsBesideTheFirstLineAndPulsesOnlyWhileTheAgentWorks() => Run(async (host, vm, _) =>
     {
-        AddTheme();
         var window = new OverlayWindow(host, vm) { KeepPosition = true, Width = 520 };
         try
         {
@@ -661,7 +655,6 @@ public partial class CompanionOverlayTests
     [Fact]
     public Task TaskDetailsAreStillOpenWhenTheFullViewComesBack() => Run(async (host, vm, _) =>
     {
-        AddTheme();
         var window = new OverlayWindow(host, vm) { KeepPosition = true, CursorSource = () => (5, 5), ForegroundSource = () => 0 };
         try
         {
@@ -748,7 +741,6 @@ public partial class CompanionOverlayTests
     [Fact]
     public Task TheMouseAndTheKeysGoBackFromTaskDetails() => Run(async (host, vm, _) =>
     {
-        AddTheme();
         var window = new OverlayWindow(host, vm) { KeepPosition = true, CursorSource = () => (5, 5), ForegroundSource = () => 0 };
         try
         {
@@ -873,7 +865,6 @@ public partial class CompanionOverlayTests
         var chat = new PlainChat();
         return Run(async (host, vm, _) =>
         {
-            AddTheme();
             var window = new OverlayWindow(host, vm) { KeepPosition = true, CursorSource = () => (5, 5), ForegroundSource = () => 0 };
             try
             {
@@ -953,7 +944,6 @@ public partial class CompanionOverlayTests
     [InlineData(true)]
     public Task TheTasksAreAboveTheChatWhichStaysAtItsEnd(bool light) => Run(async (host, vm, _) =>
     {
-        AddTheme();
         var window = new OverlayWindow(host, vm) { RequestedThemeVariant = light ? ThemeVariant.Light : ThemeVariant.Dark };
         try
         {
@@ -1025,7 +1015,6 @@ public partial class CompanionOverlayTests
     [Fact]
     public Task TheSmallViewShowsTasksBelowTheReply() => Run(async (host, vm, _) =>
     {
-        AddTheme();
         var window = new OverlayWindow(host, vm) { KeepPosition = true, CursorSource = () => (5, 5), ForegroundSource = () => 0 };
         try
         {
@@ -1054,9 +1043,6 @@ public partial class CompanionOverlayTests
     [Fact]
     public Task DetailsFollowATaskFromItsProgressToItsResult() => Run(async (host, vm, _) =>
     {
-        if (!Application.Current!.Styles.OfType<Fluent2Theme>().Any()) Application.Current.Styles.Add(new Fluent2Theme());
-        var theme = new Avalonia.Markup.Xaml.Styling.StyleInclude((Uri?)null) { Source = new Uri("avares://Skyreach/Styles/Theme.axaml") };
-        Application.Current.Styles.Add(theme);
         var window = new OverlayWindow(host, vm) { KeepPosition = true };
         try
         {
@@ -1164,7 +1150,6 @@ public partial class CompanionOverlayTests
         finally
         {
             window.Close();
-            Application.Current.Styles.Remove(theme);
         }
 
         static async Task Settle(OverlayViewModel? again = null)

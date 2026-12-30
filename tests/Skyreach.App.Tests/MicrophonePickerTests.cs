@@ -16,7 +16,6 @@ public partial class CompanionOverlayTests
     [Fact]
     public Task MicrophonePickerKeepsBothViewsAndActualCaptureInSync() => Run(async (host, vm, _) =>
     {
-        AddTheme();
         host.Settings.SttBackend = "codex";
         var mic = (SyntheticMicrophone)host.Platform.Microphone;
         var settings = new SettingsViewModel(host);

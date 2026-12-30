@@ -44,7 +44,6 @@ public partial class CompanionOverlayTests
     [Fact]
     public Task SceneClickTwiceKeepsADraftAndStopIsOneClick() => Run(async (host, vm, _) =>
     {
-        AddTheme();
         host.Settings.SttBackend = "codex";
         var window = new OverlayWindow(host, vm) { KeepPosition = true, Width = 700 };
         try
@@ -165,7 +164,6 @@ public partial class CompanionOverlayTests
     [InlineData(920)]
     public Task AudioPickerFitsItsTextAndCutsOffOnlyLongNames(int width) => Run(async (host, vm, _) =>
     {
-        AddTheme();
         ((SyntheticMicrophone)host.Platform.Microphone).VirtualMic = new TestCable();
         var window = new OverlayWindow(host, vm) { KeepPosition = true, Width = width, RequestedThemeVariant = ThemeVariant.Dark };
         try
@@ -230,7 +228,6 @@ public partial class CompanionOverlayTests
     [Fact]
     public Task AudioMenuGroupsBothPhoneModesWithoutAStopAction() => Run(async (host, vm, _) =>
     {
-        AddTheme();
         ((SyntheticMicrophone)host.Platform.Microphone).VirtualMic = new TestCable();
         var window = new OverlayWindow(host, vm) { KeepPosition = true, Width = 700 };
         var (phone, peer) = ConnectIPhone(vm, "a", "Pocket");

@@ -436,7 +436,6 @@ public partial class CompanionOverlayTests
     [InlineData("zh")]
     public Task TheWizardShowsEveryPageInBothLanguages(string language) => Run(async (host, vm, _) =>
     {
-        AddTheme();
         Localizer.Instance.SetLanguage(language);
         var setup = new SetupViewModel(host, vm);
         var window = new SetupWindow(setup);

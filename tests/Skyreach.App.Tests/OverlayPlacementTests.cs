@@ -132,7 +132,6 @@ public partial class CompanionOverlayTests
         var desktop = (FakeDesktop)DispatchProxy.Create<IDesktopIntegration, FakeDesktop>();
         return Run(async (host, vm, _) =>
         {
-            AddTheme();
             host.Settings.PetWasOnRight = wasOnRight;
             host.Settings.PetHeight = petHeight;
             if (geometry != null) host.Settings.WindowGeometry = geometry;

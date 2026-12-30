@@ -15,7 +15,6 @@ public partial class CompanionOverlayTests
     [Fact]
     public Task OneSwitchMergesInAllProjectsAndACheckCommandIsOptional() => Run(async (host, vm, _) =>
     {
-        AddTheme();
         var top = Directory.CreateTempSubdirectory("skyreach-merge-settings-");
         top.CreateSubdirectory(".git");
         var repo = BranchMerges.RepoOf(top.FullName)!;

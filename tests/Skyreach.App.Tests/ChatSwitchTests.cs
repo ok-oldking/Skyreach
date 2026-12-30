@@ -92,7 +92,6 @@ public partial class CompanionOverlayTests
         await host.Agents.DisposeAsync();
         host.Agents = new AgentTasks(_ => throw new CodexAppServerException("No Codex here"), Skyreach.Core.AppPaths.ConfigDirectory);
         var settings = new SettingsViewModel(host);
-        AddTheme();
         var window = new Skyreach.App.Views.SettingsWindow(settings);
         try
         {

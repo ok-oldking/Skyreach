@@ -19,9 +19,6 @@ public partial class CompanionOverlayTests
     [Fact]
     public Task TheTokensOfATaskAreInTheTipOfItsRing() => Run(async (host, vm, _) =>
     {
-        if (!Application.Current!.Styles.OfType<Fluent2Theme>().Any()) Application.Current.Styles.Add(new Fluent2Theme());
-        var theme = new Avalonia.Markup.Xaml.Styling.StyleInclude((Uri?)null) { Source = new Uri("avares://Skyreach/Styles/Theme.axaml") };
-        Application.Current.Styles.Add(theme);
         var window = new OverlayWindow(host, vm) { KeepPosition = true };
         try
         {
@@ -56,7 +53,6 @@ public partial class CompanionOverlayTests
             // A later change of the language refreshes the list, which a closed window cannot take.
             vm.ShowTaskList([], Now);
             window.Close();
-            Application.Current.Styles.Remove(theme);
         }
 
         static async Task Drawn()
@@ -68,7 +64,6 @@ public partial class CompanionOverlayTests
     [Fact]
     public Task TheRingOfATaskShowsTheAccountOfItsAgentAndIgnoresClicks() => Run(async (host, vm, _) =>
     {
-        AddTheme();
         List<string> asked = [];
         var reset = DateTime.UtcNow.AddHours(1);
         Func<CancellationToken, Task<IReadOnlyList<UsageLimit>>> Answer(string app, double left) => _ =>
@@ -144,7 +139,6 @@ public partial class CompanionOverlayTests
     [Fact]
     public Task TheRingInTheHeaderTellsAboutTheWholeConversation() => Run(async (host, vm, _) =>
     {
-        AddTheme();
         host.Limits = new(new Dictionary<string, Func<CancellationToken, Task<IReadOnlyList<UsageLimit>>>> { ["codex"] = _ => Task.FromResult<IReadOnlyList<UsageLimit>>([]) }) { Now = () => Now };
         var now = DateTime.UtcNow;
         List<string> read = [];
@@ -204,7 +198,6 @@ public partial class CompanionOverlayTests
     [Fact]
     public Task HeaderUsesTheCurrentAntigravityModelEvenWhenOtherQuotasAreExhausted() => Run(async (host, vm, _) =>
     {
-        AddTheme();
         var window = new OverlayWindow(host, vm) { KeepPosition = true };
         try
         {
@@ -262,7 +255,6 @@ public partial class CompanionOverlayTests
     [Fact]
     public Task TheReportOfATaskHasTheRingOfItsAgentWithBarsInTheTip() => Run(async (host, vm, _) =>
     {
-        AddTheme();
         List<string> asked = [];
         Func<CancellationToken, Task<IReadOnlyList<UsageLimit>>> Answer(string app) => _ =>
         {
@@ -382,7 +374,6 @@ public partial class CompanionOverlayTests
     [InlineData("zh")]
     public Task TheTipOfTheHeaderHasAllAgentsBelowEachOther(string language) => Run(async (host, vm, _) =>
     {
-        AddTheme();
         var now = DateTime.UtcNow;
         List<string> asked = [];
         Func<CancellationToken, Task<IReadOnlyList<UsageLimit>>> Answer(string app, params UsageLimit[] limits) => _ => { lock (asked) asked.Add(app); return Task.FromResult<IReadOnlyList<UsageLimit>>(limits); };
@@ -442,7 +433,6 @@ public partial class CompanionOverlayTests
     [InlineData("slow")] // The mouse needs longer than the popup lingers.
     public Task ThePopupOfTheHeaderStaysWhileTheMouseMovesIntoIt(string way) => Run(async (host, vm, _) =>
     {
-        AddTheme();
         host.Limits = new(new[] { "codex", "claude", "antigravity" }.ToDictionary(a => a, _ => (Func<CancellationToken, Task<IReadOnlyList<UsageLimit>>>)(_ => Task.FromResult<IReadOnlyList<UsageLimit>>([]))));
         PixelPoint mouse = default;
         var window = new OverlayWindow(host, vm) { KeepPosition = true, CursorSource = () => (mouse.X, mouse.Y) };
@@ -511,7 +501,6 @@ public partial class CompanionOverlayTests
     [Fact]
     public Task AnotherAgentTakesOverFromThePopupOfTheHeader() => Run(async (host, vm, _) =>
     {
-        AddTheme();
         host.Limits = new(new[] { "codex", "claude", "antigravity" }.ToDictionary(a => a, _ => (Func<CancellationToken, Task<IReadOnlyList<UsageLimit>>>)(_ => Task.FromResult<IReadOnlyList<UsageLimit>>([]))));
         var window = new OverlayWindow(host, vm) { KeepPosition = true };
         try

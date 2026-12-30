@@ -45,7 +45,6 @@ public partial class CompanionOverlayTests
     [Fact]
     public Task ManyProblemsStayShortAndClearingTheFinishedOnesKeepsThem() => Run(async (host, vm, _) =>
     {
-        AddTheme();
         var window = new OverlayWindow(host, vm) { KeepPosition = true };
         try
         {
@@ -136,7 +135,6 @@ public partial class CompanionOverlayTests
     [InlineData(520, "en")]
     public Task TheTaskAreaFitsAtEveryWidth(int width, string language) => Run(async (host, vm, _) =>
     {
-        AddTheme();
         Skyreach.Core.Localization.Localizer.Instance.SetLanguage(language);
         var window = new OverlayWindow(host, vm) { Width = width };
         try

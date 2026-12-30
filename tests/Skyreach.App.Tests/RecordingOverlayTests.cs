@@ -155,7 +155,6 @@ public partial class CompanionOverlayTests
     [InlineData("zh", 520)]
     public Task TheOverlayHasRoomForTheRecording(string language, int width) => Run(async (host, vm, _) =>
     {
-        AddTheme();
         host.Settings.Language = language;
         Localizer.Instance.SetLanguage(language);
         var microphone = await ListenFreelyAsync(host, vm);
@@ -214,7 +213,6 @@ public partial class CompanionOverlayTests
         var chat = new SkilledChat();
         return Run(async (host, vm, _) =>
     {
-        AddTheme();
         host.Settings.Language = language;
         Localizer.Instance.SetLanguage(language);
         var microphone = await ListenFreelyAsync(host, vm);

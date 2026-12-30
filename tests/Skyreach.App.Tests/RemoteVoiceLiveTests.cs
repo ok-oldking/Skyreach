@@ -95,7 +95,6 @@ public partial class CompanionOverlayTests
         var speakers = new Skyreach.Platform.Windows.WindowsAudioOutput();
         await Run((host, _, _) => InChinese(async () =>
         {
-            AddTheme();
             var settings = new Skyreach.App.ViewModels.SettingsViewModel(host);
             try
             {

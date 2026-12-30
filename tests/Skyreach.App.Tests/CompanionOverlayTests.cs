@@ -22,7 +22,7 @@ using SkiaSharp;
 namespace Skyreach.App.Tests;
 
 [Collection("Avalonia")]
-public partial class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) : IClassFixture<ChatTranscriptTests.Desktop>
+public partial class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop)
 {
     private sealed class Synthetic : IScreenCapture, IWindowCapture
     {
@@ -232,10 +232,6 @@ public partial class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) 
         host.ApplyVoiceSettings();
         var reader = new PacedReader();
         host.Voice.SetSynthesizer(null, reader);
-        var styles = Avalonia.Application.Current!.Styles;
-        var existing = styles.Count;
-        styles.Add(new Fluent2Theme());
-        styles.Add(new Avalonia.Markup.Xaml.Styling.StyleInclude((Uri?)null) { Source = new Uri("avares://Skyreach/Styles/Theme.axaml") });
         // Keep the real mouse out of the test.
         var window = new Skyreach.App.Views.OverlayWindow(host, vm) { KeepPosition = true };
         window.Show();
@@ -281,7 +277,6 @@ public partial class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) 
         {
             host.Voice.Stop();
             window.Close();
-            while (styles.Count > existing) styles.RemoveAt(styles.Count - 1);
         }
     });
 
@@ -497,7 +492,6 @@ public partial class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) 
         var chat = new SkilledChat();
         return Run(async (host, vm, _) =>
         {
-            AddTheme();
             vm.IsExpanded = true;
             var window = new Skyreach.App.Views.OverlayWindow(host, vm) { KeepPosition = true };
             window.Show();
@@ -927,19 +921,11 @@ public partial class CompanionOverlayTests(ChatTranscriptTests.Desktop desktop) 
         finally { folder.Delete(true); }
     }
 
-    private static void AddTheme()
-    {
-        if (Application.Current!.Styles.OfType<Fluent2Theme>().Any()) return;
-        Application.Current.Styles.Add(new Fluent2Theme());
-        Application.Current.Styles.Add(new Avalonia.Markup.Xaml.Styling.StyleInclude(new Uri("avares://Skyreach/"))
-            { Source = new Uri("avares://Skyreach/Styles/Theme.axaml") });
-    }
 
     /// <summary>The real overlay: one switch, no pickers, and only the two shortcuts on show.</summary>
     [Fact]
     public Task TheOverlayHasOneScreenshotSwitchAndTwoShortcuts() => Run(async (host, vm, _) =>
     {
-        AddTheme();
         host.Store.Update(s => s.FreeMic = false);
         var window = new Skyreach.App.Views.OverlayWindow(host, vm) { KeepPosition = true };
         window.Show();

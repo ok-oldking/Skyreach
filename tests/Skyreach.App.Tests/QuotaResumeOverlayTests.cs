@@ -110,7 +110,6 @@ public partial class CompanionOverlayTests
     [Fact]
     public Task WaitingForResetCardRendersUncollapsedAndKeepsItsLineOnContinuation() => Run(async (host, vm, _) =>
     {
-        AddTheme();
         var window = new OverlayWindow(host, vm) { KeepPosition = true };
         try
         {

@@ -33,7 +33,6 @@ public partial class CompanionOverlayTests
         var chat = new SkilledChat();
         return Run(async (host, vm, _) =>
         {
-            AddTheme();
             vm.IsExpanded = true;
             var window = new OverlayWindow(host, vm) { KeepPosition = true };
             window.Show();

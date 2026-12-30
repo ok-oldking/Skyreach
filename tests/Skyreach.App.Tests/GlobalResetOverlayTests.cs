@@ -188,7 +188,6 @@ public partial class CompanionOverlayTests
     [InlineData("zh", @"^23 小时 5\d 分钟后全局重置$", "官方已宣布全局重置。", "来源：")]
     public Task ThePopupOfTheHeaderMarksTheGlobalResetAndOpensItsSource(string language, string reset, string announced, string source) => WithDesktop(async (host, vm, desktop) =>
     {
-        AddTheme();
         var now = DateTime.UtcNow;
         UsageLimit[] limits = [new("", 300, 70, now.AddHours(2.3)), new("", 10080, 20, now.AddDays(6.9))];
         host.Limits = LimitsOf(new() { ["codex"] = limits, ["claude"] = limits, ["antigravity"] = [new("Gemini Models", 300, 100, null), new("Gemini Models", 10080, 5, now.AddDays(6.9))] });
@@ -265,7 +264,6 @@ public partial class CompanionOverlayTests
     [InlineData("zh", "23 小时 59 分钟后全局重置", "官方已宣布全局重置。", "6 天 21 小时后重置")]
     public Task TheTipOfATaskLetsTheMouseInWhileItHasALink(string language, string reset, string announced, string usual) => WithDesktop(async (host, vm, desktop) =>
     {
-        AddTheme();
         var now = DateTime.UtcNow;
         host.Limits = LimitsOf(new() { ["codex"] = [new("", 300, 70, now.AddHours(2.3)), new("", 10080, 20, now.AddDays(6.9))], ["claude"] = [new("", 10080, 20, now.AddDays(6.9))] });
         var answer = new TaskCompletionSource<HttpResponseMessage>();

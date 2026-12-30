@@ -231,7 +231,7 @@ public partial class CompanionOverlayTests
 
 /// <summary>Pets that users add can have a sheet in other formats than the bundled ones.</summary>
 [Collection("Avalonia")]
-public sealed class PetSpriteTests(ChatTranscriptTests.Desktop desktop) : IClassFixture<ChatTranscriptTests.Desktop>
+public sealed class PetSpriteTests(ChatTranscriptTests.Desktop desktop)
 {
     [Theory]
     [InlineData(1, 1536, 1872, 1)]

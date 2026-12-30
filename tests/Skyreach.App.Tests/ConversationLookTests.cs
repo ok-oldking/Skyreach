@@ -47,7 +47,6 @@ public partial class CompanionOverlayTests
         var desktop = (FakeDesktop)DispatchProxy.Create<IDesktopIntegration, FakeDesktop>();
         return Run(async (host, vm, _) =>
         {
-            AddTheme();
             var window = new OverlayWindow(host, vm) { KeepPosition = true, RequestedThemeVariant = ThemeVariant.Dark };
             try
             {

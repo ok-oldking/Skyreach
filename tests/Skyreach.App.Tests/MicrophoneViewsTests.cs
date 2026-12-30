@@ -41,7 +41,6 @@ public partial class CompanionOverlayTests
         var chat = new SkilledChat();
         return Run(async (host, vm, _) =>
         {
-            AddTheme();
             host.Settings.Language = language;
             Localizer.Instance.SetLanguage(language);
             var microphone = (SyntheticMicrophone)host.Platform.Microphone;

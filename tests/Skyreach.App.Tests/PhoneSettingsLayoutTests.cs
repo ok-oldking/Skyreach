@@ -24,7 +24,6 @@ public partial class CompanionOverlayTests
     [InlineData("zh", 2.0, 1440, 864)]
     public Task PhonePairingLayout(string language, double scale, int width, int height) => Run((host, _, _) =>
     {
-        AddTheme();
         Instance.SetLanguage(language);
         host.Settings.Language = language;
         host.Settings.PhoneAccess = true;

@@ -103,7 +103,6 @@ public partial class CompanionOverlayTests
     [Fact]
     public Task WorkInOtherChatsThatWasTurnedOffStaysOffUntilTheUserTurnsItOn() => Run(async (host, _, _) =>
     {
-        AddTheme();
         host.Store.Update(s => s.AgentTasks = false);
         var settings = new SettingsViewModel(host);
         var window = new Skyreach.App.Views.SettingsWindow(settings);
@@ -146,7 +145,6 @@ public partial class CompanionOverlayTests
     [Fact]
     public Task OneSwitchControlsAllSidePickersAndKeepsTheirChoices() => Run(async (host, vm, _) =>
     {
-        AddTheme();
         var choice = new ModelChoice("tier:balanced", "high");
         host.Store.Update(s =>
         {

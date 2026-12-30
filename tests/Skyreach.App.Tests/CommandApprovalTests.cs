@@ -99,7 +99,6 @@ public partial class CompanionOverlayTests
     [Fact]
     public Task ApprovalButtonsTargetTheirOwnCardsEvenInHistory() => Reviewing(async (host, vm, chat, server) =>
     {
-        AddTheme();
         var window = new OverlayWindow(host, vm) { KeepPosition = true };
         try
         {

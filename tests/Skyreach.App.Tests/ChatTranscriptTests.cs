@@ -13,15 +13,31 @@ using Skyreach.App.Controls;
 
 namespace Skyreach.App.Tests;
 
+[CollectionDefinition("Avalonia")]
+public sealed class AvaloniaTests : ICollectionFixture<ChatTranscriptTests.Desktop>;
+
 [Collection("Avalonia")]
-public sealed class ChatTranscriptTests : IClassFixture<ChatTranscriptTests.Desktop>
+public sealed class ChatTranscriptTests
 {
+    /// <summary>
+    /// One for all of them. With a new application for each test, a thread that an earlier one left behind could take the new dispatcher before it was set up,
+    /// and then some of the next tests failed.
+    /// </summary>
     public sealed class Desktop : IDisposable
     {
-        public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<Application>().UseSkia()
+        public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<Themed>().UseSkia()
             .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false });
 
-        public HeadlessUnitTestSession Session { get; } = HeadlessUnitTestSession.StartNew(typeof(Desktop));
+        private sealed class Themed : Application
+        {
+            public override void Initialize()
+            {
+                Styles.Add(new Fluent2Theme());
+                Styles.Add(new Avalonia.Markup.Xaml.Styling.StyleInclude((Uri?)null) { Source = new Uri("avares://Skyreach/Styles/Theme.axaml") });
+            }
+        }
+
+        public HeadlessUnitTestSession Session { get; } = HeadlessUnitTestSession.StartNew(typeof(Desktop), AvaloniaTestIsolationLevel.PerAssembly);
         public void Dispose() => Session.Dispose();
     }
 
@@ -31,7 +47,6 @@ public sealed class ChatTranscriptTests : IClassFixture<ChatTranscriptTests.Desk
     private Task Run(string html, Func<Window, ChatTranscript, ReplyView, Task> test, bool codex = false) =>
         _desktop.Session.Dispatch(async () =>
         {
-            Application.Current!.Styles.Add(new Fluent2Theme());
             var reply = new ReplyView { IsCodex = codex, Html = html };
             var chat = new ChatTranscript
             {

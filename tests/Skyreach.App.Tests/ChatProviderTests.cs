@@ -239,7 +239,6 @@ public partial class CompanionOverlayTests
     [Fact]
     public Task TheOverlayLeavesOutTheButtonsOfMissingFeatures() => Run(async (host, vm, _) =>
     {
-        AddTheme();
         host.Store.Update(s => s.FreeMic = false);
         var window = new Skyreach.App.Views.OverlayWindow(host, vm) { KeepPosition = true };
         window.Show();
@@ -268,7 +267,6 @@ public partial class CompanionOverlayTests
         var chat = new SkilledChat();
         return Run(async (host, vm, _) =>
         {
-            AddTheme();
             vm.IsExpanded = true;
             var window = new Skyreach.App.Views.OverlayWindow(host, vm) { KeepPosition = true };
             window.Show();

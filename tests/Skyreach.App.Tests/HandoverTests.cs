@@ -495,7 +495,6 @@ public partial class CompanionOverlayTests
         var chat = new PickingChat();
         return Run(async (host, vm, _) =>
         {
-            AddTheme();
             vm.IsExpanded = true;
             var window = new Skyreach.App.Views.OverlayWindow(host, vm) { KeepPosition = true };
             window.Show();
