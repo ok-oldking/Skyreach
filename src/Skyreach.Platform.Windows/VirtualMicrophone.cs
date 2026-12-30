@@ -31,6 +31,8 @@ public sealed class VirtualMicrophone : IVirtualMicrophone
     internal bool CancelsEcho(string id) => Processes(id) && _echo;
     internal string? EchoDiagnostics(string id) => Processes(id) ? $"route=virtual {_processor?.Diagnostics}" : null;
 
+    internal Func<float[]>? Recheck(string id, double seconds) => Processes(id) ? _processor?.Recheck(seconds) : null;
+
     public Action<uint, uint, byte[]> StartPhone()
     {
         var phone = new PhoneMicBuffer();
@@ -132,7 +134,7 @@ public sealed class VirtualMicrophone : IVirtualMicrophone
 
         void OnFrame(long time, ReadOnlySpan<float> samples)
         {
-            writer.Write(processor.Process(time, samples, Playback, speakerId));
+            writer.Write(processor.Process(time, samples, Playback, speakerId, hybrid: true));
             _echo = processor.HasReference;
             written++;
             lastMic = Stopwatch.GetTimestamp();

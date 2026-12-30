@@ -18,6 +18,8 @@ internal sealed class PhoneVoice(PhoneAudioOutput output, Action<float[]> delive
     public bool CancelsEcho => _voice?.CancelsEcho == true;
     public string EchoDiagnostics => $"route=phone-{(_local == null ? "phone" : "pc")} rtp_late_ms={_arrivalOffset / Ms} {_voice?.Diagnostics}";
 
+    public Func<float[]>? Recheck(double seconds) => _voice?.Recheck(seconds);
+
     public void Add(DecodedAudio block)
     {
         var local = output.Local;
@@ -50,9 +52,8 @@ internal sealed class PhoneVoice(PhoneAudioOutput output, Action<float[]> delive
             _earliest = Math.Min(_earliest, block.Arrival - _end);
             if (_end - _window >= TimeSpan.TicksPerSecond)
             {
-                // As in PhoneMicBuffer, bound drift correction in both directions.
-                // Limit a live reference to 100 ppm (under two 16 kHz samples per second).
-                var limit = followRtp ? Ms / 10 : Ms / 2;
+                // As in PhoneMicBuffer, a live reference only follows the drift between the two sample clocks.
+                var limit = followRtp ? PhoneMicBuffer.MaxDrift : Ms / 2;
                 _end += Math.Clamp(_earliest, -limit, limit);
                 _window = _end;
                 _earliest = long.MaxValue;

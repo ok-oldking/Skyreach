@@ -44,6 +44,8 @@ public class FreeMicTests
         public volatile bool Absent;
         public volatile bool Disposed;
         public bool NoMonitor;
+        public Func<double, Func<float[]>?> Again = _ => null;
+        public Func<float[]>? Recheck(double seconds) => Again(seconds);
         private const string DeviceName = "Synthetic";
         MicrophoneDevice IMicrophoneStream.Device => new("id", DeviceName);
         public bool CancelsEcho { get; set; } = true;
@@ -417,6 +419,37 @@ public class FreeMicTests
             Assert.DoesNotContain(lines, line => line.Contains(test.Transcript));
         }
         finally { Log.Written -= Record; }
+    }
+
+    [Theory]
+    [InlineData("echo", "rejected 1 speaker audio")]
+    [InlineData("person", "accepted 1")]
+    [InlineData("error", "accepted 1")]
+    [InlineData("silent speakers", "accepted 1")]
+    public async Task ATurnIsOnlyDroppedWhenASecondPassLeavesNoSpeech(string left, string expected)
+    {
+        var asked = 0.0;
+        using var test = new Session(new Device
+        {
+            Again = seconds =>
+            {
+                asked = seconds;
+                return left switch
+                {
+                    "echo" => () => new float[(int)(seconds * 16_000)],
+                    "person" => () => [.. new float[16_000], .. Voice(2, 0.4), .. new float[16_000]],
+                    "error" => () => throw new InvalidOperationException("test"),
+                    _ => null,
+                };
+            }
+        });
+        await test.StartAsync(model: "m");
+        test.Play(1, true);
+        test.Play(2.2, false);
+        await test.ExpectAsync("possible 1", "confirmed 1", "ended 1", expected);
+        Assert.Equal(expected.StartsWith("rejected"), test.Recognized == null);
+        Assert.InRange(asked, 3.2, 3.6);
+        test.ExpectNothing();
     }
 
     [Theory]

@@ -313,7 +313,7 @@ public sealed class FreeMic : IDisposable
         var cancel = run.Token;
         // An event must not follow Stop.
         void Raise(Action action) { lock (_gate) if (!cancel.IsCancellationRequested) action(); }
-        var finished = Channel.CreateUnbounded<(int Id, float[] Audio, bool CutOff)>();
+        var finished = Channel.CreateUnbounded<(int Id, float[] Audio, bool CutOff, Func<float[]>? Recheck)>();
         Task? finishing = null;
         try
         {
@@ -414,7 +414,7 @@ public sealed class FreeMic : IDisposable
         }
     }
 
-    private async Task ListenAsync(ChannelReader<float[]> blocks, ChannelWriter<(int, float[], bool)> finished, ISpeechDetector detector,
+    private async Task ListenAsync(ChannelReader<float[]> blocks, ChannelWriter<(int, float[], bool, Func<float[]>?)> finished, ISpeechDetector detector,
         SpeakerEcho? echo, IMicrophoneStream stream, Action<Action> raise, CancellationToken cancel)
     {
         var turns = new SpeechTurns();
@@ -445,7 +445,8 @@ public sealed class FreeMic : IDisposable
         {
             var audio = turns.Take();
             raise(() => Ended?.Invoke(id));
-            finished.TryWrite((id, audio, cutOff));
+            // The virtual microphone delivers its audio a little later than it was processed.
+            finished.TryWrite((id, audio, cutOff, echo == null ? null : stream.Recheck(audio.Length / 16_000.0 + 0.3)));
         }
         try
         {
@@ -517,9 +518,9 @@ public sealed class FreeMic : IDisposable
     private static void LogDrop(int id, int samples, string reason) =>
         Log.Info($"Free mic utterance {id} seconds={samples / 16_000.0:F1} ignored: {reason}");
 
-    private async Task FinishAsync(ChannelReader<(int Id, float[] Audio, bool CutOff)> finished, FreeMicOptions options, Action<Action> raise, CancellationToken cancel)
+    private async Task FinishAsync(ChannelReader<(int Id, float[] Audio, bool CutOff, Func<float[]>? Recheck)> finished, FreeMicOptions options, Action<Action> raise, CancellationToken cancel)
     {
-        await foreach (var (id, audio, cutOff) in finished.ReadAllAsync(CancellationToken.None))
+        await foreach (var (id, audio, cutOff, recheck) in finished.ReadAllAsync(CancellationToken.None))
         {
             if (cancel.IsCancellationRequested)
             {
@@ -528,6 +529,12 @@ public sealed class FreeMic : IDisposable
             }
             try
             {
+                if (recheck != null && !StillSpeech(id, recheck))
+                {
+                    LogDrop(id, audio.Length, "speaker audio (second pass)");
+                    raise(() => Rejected?.Invoke(id, "speaker audio"));
+                    continue;
+                }
                 var started = Stopwatch.GetTimestamp();
                 string? text = null;
                 var failed = false;
@@ -568,6 +575,43 @@ public sealed class FreeMic : IDisposable
                 raise(() => Rejected?.Invoke(id, "speech recognition failed"));
             }
         }
+    }
+
+    /// <summary>
+    /// The echo filter needs some seconds to learn a room and lets speech from the speakers through until then. A person is
+    /// still there when the same audio passes a filter that has learned it. The same measure of speech as for a turn applies.
+    /// </summary>
+    private bool StillSpeech(int id, Func<float[]> recheck)
+    {
+        try
+        {
+            var started = Stopwatch.GetTimestamp();
+            var audio = recheck();
+            using var detector = _createDetector();
+            var speech = HasSpeech(audio, detector, MinLevel?.Invoke() ?? LevelGate.Off);
+            Log.Info($"Free mic second pass id={id} speech={speech} latency_ms={Stopwatch.GetElapsedTime(started).TotalMilliseconds:F0}");
+            return speech;
+        }
+        // Better an echo too many than something the user said too few.
+        catch (Exception error)
+        {
+            Log.Warning($"Free mic could not check utterance {id} for echo ({error.GetType().Name}: {error.Message})");
+            return true;
+        }
+    }
+
+    internal static bool HasSpeech(float[] audio, ISpeechDetector detector, int minLevel)
+    {
+        var turns = new SpeechTurns();
+        var gate = new LevelGate();
+        for (var i = 0; i + SpeechTurns.FrameSize <= audio.Length; i += SpeechTurns.FrameSize)
+        {
+            var frame = audio[i..(i + SpeechTurns.FrameSize)];
+            gate.Add(frame);
+            if (turns.Advance(frame, detector.IsSpeech(frame) && gate.Passes(minLevel, turns.Active)) == SpeechStage.TooShort) turns.Reset();
+            else if (turns.Active && turns.EnoughSpeech) return true;
+        }
+        return false;
     }
 
     private static readonly HashSet<string> Fillers = new(StringComparer.Ordinal)

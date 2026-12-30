@@ -10,12 +10,14 @@ internal sealed class PhoneMicBuffer : IDisposable
 {
     private const long Ms = TimeSpan.TicksPerMillisecond;
     private const long Delay = 80 * Ms;
+    /// <summary>The most that the time of the echo reference moves per second of sound. Two sample clocks differ less than this.</summary>
+    internal const long MaxDrift = Ms / 4;
     private readonly Lock _gate = new();
     private readonly SortedDictionary<long, byte[]> _pending = [];
     private readonly float[] _decoded = new float[Rate * 120 / 1000];
     private readonly IOpusDecoder _decoder = OpusCodecFactory.CreateDecoder(Rate, 1);
     private uint _source, _origin;
-    private long _position, _clock, _earliest = long.MaxValue, _lastArrival;
+    private long _position, _clock, _earliest = long.MaxValue, _lastArrival, _captured;
     private int _offset, _length, _observations;
     private bool _initialized, _playing;
     internal static long Now => (long)(Stopwatch.GetTimestamp() * (1e7 / Stopwatch.Frequency));
@@ -58,9 +60,14 @@ internal sealed class PhoneMicBuffer : IDisposable
 
             // Estimate drift from the lower envelope, not from late packets.
             _earliest = Math.Min(_earliest, arrival - Ticks(index) - 20 * Ms);
+            // The first packet is often late. Nothing has been read yet, so settle at once.
+            if (!_playing) _clock = _captured = _earliest;
             if (++_observations >= 50)
             {
                 _clock += Math.Clamp(_earliest - _clock, -Ms / 2, Ms / 2);
+                // The playout deadline has to follow the network. To the echo filter each such step is a
+                // speaker that moved, so the capture time follows only the drift of the two sample clocks.
+                _captured += Math.Clamp(_earliest - _captured, -MaxDrift, MaxDrift);
                 _observations = 0;
                 _earliest = long.MaxValue;
             }
@@ -76,9 +83,10 @@ internal sealed class PhoneMicBuffer : IDisposable
             long time;
             lock (_gate)
             {
-                time = _clock + Ticks(_position);
-                if (!_initialized || now < time + Delay || now - _lastArrival > 250 * Ms) return;
-                if (now - time > 450 * Ms) throw new IOException("iPhone audio stalled.");
+                var due = _clock + Ticks(_position);
+                time = _captured + Ticks(_position);
+                if (!_initialized || now < due + Delay || now - _lastArrival > 250 * Ms) return;
+                if (now - due > 450 * Ms) throw new IOException("iPhone audio stalled.");
                 _playing = true;
                 int filled = 0;
                 while (filled < Frame)

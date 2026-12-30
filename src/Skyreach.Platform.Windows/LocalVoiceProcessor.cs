@@ -73,6 +73,8 @@ internal sealed class LocalVoiceProcessor : IDisposable
     private readonly RenderDelay _path = new();
     private long _lastReference, _lastRender;
     private readonly EchoMetrics _metrics = new();
+    private readonly ReferenceGain _gain = new();
+    private readonly EchoReplay _replay = new();
     private bool _submitted;
     public string Diagnostics => _metrics.Describe();
     public bool HasReference { get; private set; }
@@ -146,6 +148,7 @@ internal sealed class LocalVoiceProcessor : IDisposable
         // the reference passed to AEC3 needs a different offset.
         int lookback = hybrid ? PhoneLookbackMs : -10;
         int coverage = 0, offset = lookback;
+        float gain = 1;
         if (_echo)
         {
             var renderTime = time - TimeSpan.TicksPerMillisecond * lookback;
@@ -171,6 +174,8 @@ internal sealed class LocalVoiceProcessor : IDisposable
                 offset += Math.Max(0, lag - FilterDelayMs);
             if (offset != lookback || (!hybrid && _path.DelayMs.HasValue))
                 coverage = ReadReference(time - offset * TimeSpan.TicksPerMillisecond, playback, endpoint);
+            _replay.Add(mic, _reference[0]);
+            gain = _gain.Apply(_reference[0]);
             Reverse();
             if (_reference[0].AsSpan().ContainsAnyExcept(0f)) _lastReference = time;
             HasReference = _lastReference > 0 && time - _lastReference is >= 0 and < 1_500_000;
@@ -179,10 +184,35 @@ internal sealed class LocalVoiceProcessor : IDisposable
         Check(_apm.ProcessStream(_input, _capture, _capture, _voice));
         // A hardware mute must also silence filter history and AEC comfort noise.
         if (!mic.ContainsAnyExcept(0f)) Array.Clear(_voice[0]);
-        if (_echo) _metrics.Add(mic, _voice[0], coverage, _submitted, _lastReference == time,
+        if (_echo) _metrics.Add(mic, _voice[0], _reference[0], gain, coverage, _submitted, _lastReference == time,
             _path.DelayMs + lookback, offset, Speakers.LatestEnd == 0 ? null :
                 (time + 100_000 - Speakers.LatestEnd) / TimeSpan.TicksPerMillisecond);
         return _voice[0];
+    }
+
+    /// <summary>See <see cref="Core.Platform.IMicrophoneStream.Recheck"/>. Any thread may call this.</summary>
+    public Func<float[]>? Recheck(double seconds)
+    {
+        if (_replay.Last(seconds) is not { } frames) return null;
+        return () =>
+        {
+            var size = frames[0].Mic.Length;
+            using var again = new LocalVoiceProcessor(size * 100);
+            var voice = new float[frames.Length * size];
+            var gain = ReferenceGain.For(frames.Max(frame => frame.Reference.Max(Math.Abs)));
+            // The first pass only learns the room. The time between the two signals is already settled.
+            for (int pass = 0; pass < 2; pass++)
+                for (int i = 0; i < frames.Length; i++)
+                {
+                    for (int j = 0; j < Frame; j++) again._reference[0][j] = frames[i].Reference[j] * gain;
+                    again.Reverse();
+                    frames[i].Mic.CopyTo(again._input[0], 0);
+                    Check(again._apm.ProcessStream(again._input, again._capture, again._capture, again._voice));
+                    again._voice[0].CopyTo(voice, i * size);
+                }
+            var wanted = Math.Min(voice.Length, (int)Math.Ceiling(seconds * 100) * size);
+            return WindowsMicrophone.Resample(voice[^wanted..], size * 100, 16_000);
+        };
     }
 
     private static void Check(ApmError error)

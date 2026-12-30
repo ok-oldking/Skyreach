@@ -68,6 +68,12 @@ public interface IMicrophoneStream : IDisposable
 
     /// <summary>Recent capture processing statistics only, without speech or samples.</summary>
     string? EchoDiagnostics => null;
+
+    /// <summary>
+    /// The last seconds once more, with the sound of the speakers removed by a filter that has heard all of them before. It
+    /// gives 16 kHz mono audio and takes a moment, so it runs later. Null when the speakers were silent, or it is too long ago.
+    /// </summary>
+    Func<float[]>? Recheck(double seconds) => null;
 }
 
 public interface IMicrophoneRecording : IDisposable
