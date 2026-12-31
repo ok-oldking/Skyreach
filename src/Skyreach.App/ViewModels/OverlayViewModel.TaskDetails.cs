@@ -29,7 +29,13 @@ public sealed partial class OverlayViewModel
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasOpenTask), nameof(ConversationMinHeight), nameof(ShowTasks), nameof(ShowEndedTasks))] private TaskItem? _openTask;
     public bool HasOpenTask => OpenTask != null;
     /// <summary>A task opened before the first layout has no measured height to inherit.</summary>
-    public double ConversationMinHeight => HasOpenTask && double.IsNaN(ReplyHeight) ? 200 : 0;
+    public double ConversationMinHeight => IsHeightFixed ? 0 : HasOpenTask ? double.IsNaN(ReplyHeight) ? 200 : 0 : LeastBesideTasks;
+    /// <summary>The conversation keeps a third of what it shares with the tasks above it, so it is at least half as high as they are.</summary>
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ConversationMinHeight))] private double _leastBesideTasks;
+    /// <summary>The pinned view keeps its height, and the conversation gets what the other parts leave.</summary>
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ConversationMinHeight), nameof(TaskRequestMaxHeight))] private bool _isHeightFixed;
+    /// <summary>How high the conversation is in a view with a fixed height.</summary>
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(TaskRequestMaxHeight))] private double _fixedReplyHeight = 200;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(HasTaskRequest), nameof(ShowTaskRequest))] private string _taskRequest = "";
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowTaskRequest), nameof(TaskRequestTip))] private bool _taskRequestOpen;
     /// <summary>After a restart Skyreach may not have read it again yet.</summary>
@@ -37,7 +43,7 @@ public sealed partial class OverlayViewModel
     public bool ShowTaskRequest => HasTaskRequest && TaskRequestOpen;
     public string TaskRequestTip => TaskRequestOpen ? T("Hide what was asked") : T("Show what was asked");
     /// <summary>The result below keeps more than half of the room.</summary>
-    public double TaskRequestMaxHeight => Math.Clamp((double.IsNaN(ReplyHeight) ? ReplyMaxHeight : ReplyHeight) * 0.4, 60, 240);
+    public double TaskRequestMaxHeight => IsHeightFixed ? Math.Clamp(FixedReplyHeight * 0.4, 20, 240) : Math.Clamp((double.IsNaN(ReplyHeight) ? ReplyMaxHeight : ReplyHeight) * 0.4, 60, 240);
     /// <summary>What the text below it is, or why there is none.</summary>
     [ObservableProperty] private string _taskTextLabel = "";
     [ObservableProperty] private string _taskMarkdown = "";

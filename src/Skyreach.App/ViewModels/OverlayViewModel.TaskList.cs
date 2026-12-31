@@ -156,8 +156,10 @@ public sealed partial class OverlayViewModel
     internal double ActiveTasksHeight { get; set; }
     [ObservableProperty] private double _activeTasksMaxHeight = double.PositiveInfinity;
     internal double ActiveTasksRoom => ActiveTasks.Count == 0 || HasOpenTask ? 0 : Math.Min(ActiveTasksHeight, ActiveTasksMaxHeight) + 10;
+    /// <summary>The line between the tasks and the conversation, with its margins.</summary>
+    internal const double DividerRoom = 7;
     /// <summary>What the conversation has to leave free for the lists above and below it.</summary>
-    internal double ListRoom => ActiveTasksRoom + (EndedTasks.Count == 0 || HasOpenTask ? 0 : EndedOpen ? Math.Min(EndedTasksHeight, EndedTasksMaxHeight) + 40 : 32);
+    internal double ListRoom => (HasTasks && !HasOpenTask ? DividerRoom : 0) + ActiveTasksRoom + (EndedTasks.Count == 0 || HasOpenTask ? 0 : EndedOpen ? Math.Min(EndedTasksHeight, EndedTasksMaxHeight) + 40 : 32);
     public bool HasTasks => Tasks.Count > 0;
     // Attention and the pet-to-panel grace period can keep the small view visible
     // after an exit. Task updates alone must never open its list.

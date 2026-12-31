@@ -426,6 +426,8 @@ public partial class CompanionOverlayTests
         {
             window.Show();
             vm.IsConnected = true;
+            // High enough to keep its size with the pin and without it.
+            (vm.Prompt, vm.ReplyText) = ("Question", Lines(12));
             await Drawn();
             var screen = window.Screens.Primary!.WorkingArea;
             window.Position = new PixelPoint(300, screen.Bottom - 300);

@@ -100,6 +100,11 @@ public partial class OverlayWindow : Window
                 _readsReplyEnd = ReplyScroller.Offset.Y >= ReplyScroller.ScrollBarMaximum.Y - 1;
             else if (vm.IsExpanded && _readsReplyEnd && !Transcript.IsSelecting) ReplyScroller.ScrollToEnd();
         };
+        TaskScroller.ScrollChanged += (_, e) =>
+        {
+            if (e.ViewportDelta.Y == 0 && e.ExtentDelta.Y == 0) _readsTaskEnd = TaskScroller.Offset.Y >= TaskScroller.ScrollBarMaximum.Y - 1;
+            else if (vm.IsExpanded && vm.TaskIsRunning && _readsTaskEnd && !TaskTranscript.IsSelecting) TaskScroller.ScrollToEnd();
+        };
         TaskTitle.Tapped += (_, _) => vm.ToggleTaskRequestCommand.Execute(null);
         // On the window, because the entry that opened the details has the focus, which is hidden with the list then.
         // Before the text boxes, which take these keys also when they do nothing there.
@@ -143,6 +148,7 @@ public partial class OverlayWindow : Window
                     ? Conversation.Bounds.Height + TaskList.DesiredSize.Height : 0;
                 if (vm.IsExpanded) FitConversation();
             }
+            else if (e.PropertyName == nameof(OverlayViewModel.KeepExpanded)) FollowPin();
             else if (e.PropertyName is nameof(OverlayViewModel.EndedOpen) or nameof(OverlayViewModel.HasTasks) or nameof(OverlayViewModel.ShowTasks) or nameof(OverlayViewModel.ShowEndedTasks) && vm.IsExpanded) FitConversation();
             else if (e.PropertyName == nameof(OverlayViewModel.IsReplyPending) && vm.IsReplyPending) Transcript.ClearSelection();
             else if (e.PropertyName is nameof(OverlayViewModel.FitsText) or nameof(OverlayViewModel.IsExpanded)) ShapeSmallView();
@@ -211,6 +217,8 @@ public partial class OverlayWindow : Window
         };
         AddHandler(Controls.SentMessage.AttachmentClickedEvent, (_, e) => vm.ShowAttachment(e.Attachment));
         EnableTaskReordering();
+        PanelContent.Tasks = TaskList;
+        Conversation.SizeChanged += (_, e) => { if (e.HeightChanged && vm.IsHeightFixed) vm.FixedReplyHeight = e.NewSize.Height; };
         ActiveTaskItems.SizeChanged += (_, e) =>
         {
             if (!e.HeightChanged) return;
@@ -228,7 +236,7 @@ public partial class OverlayWindow : Window
             // Reserve room for the draft alongside the widest recording button.
             var narrow = e.NewSize.Width < 580;
             Grid.SetColumnSpan(ComposerEntry, narrow ? 3 : 1);
-            Grid.SetRow(ComposerTools, narrow ? 2 : 1);
+            Grid.SetRow(ComposerTools, narrow ? 1 : 0);
             Grid.SetColumn(ComposerTools, narrow ? 0 : 2);
             Grid.SetColumnSpan(ComposerTools, narrow ? 3 : 1);
             if (e.HeightChanged && vm.IsExpanded) FitConversation();
@@ -250,8 +258,8 @@ public partial class OverlayWindow : Window
         SetValue(Controls.UsageRing.MouseProperty, MousePosition);
         PositionChanged += (_, _) => { FollowPosition(); _geometryTimer.Start(); };
         // A screen was removed, or has another size or scaling.
-        Screens.Changed += (_, _) => Dispatcher.UIThread.Post(() => Place());
-        ScalingChanged += (_, _) => Dispatcher.UIThread.Post(() => { Place(); UpdateWindowRegion(); });
+        Screens.Changed += (_, _) => Dispatcher.UIThread.Post(FollowScreens);
+        ScalingChanged += (_, _) => Dispatcher.UIThread.Post(() => { FollowScreens(); UpdateWindowRegion(); });
         LayoutUpdated += (_, _) => UpdateWindowRegion();
         Resized += (_, _) =>
         {
@@ -572,6 +580,7 @@ public partial class OverlayWindow : Window
         }
         _vm.IsContentVisible = content;
         _vm.IsExpanded = expanded;
+        FollowPin();
         if (!KeepPosition && IsVisible)
         {
             // Size and place change together, so the pet stays where it is on the screen.
@@ -621,8 +630,77 @@ public partial class OverlayWindow : Window
     /// <summary>Not wider than the room beside the pet, which would push the pet away. The chosen width stays for another place.</summary>
     private void FitWidth()
     {
+        if (_pinned != null)
+        {
+            FitPinned();
+            return;
+        }
         MinWidth = MinimumViewWidth;
         Width = _openedWidth = Math.Clamp(Math.Min(_contentWidth > 0 ? _contentWidth : 700, WidestView(MinWidth)), MinWidth, MaxWidth);
+    }
+
+    /// <summary>The size of the pinned view, without the margins around it: what it had when it was pinned, or what the user chose since.
+    /// It can be smaller for a while on a screen without the room.</summary>
+    private Size? _pinned;
+    /// <summary>The height from the last run, for a view that is still pinned.</summary>
+    private double _savedHeight;
+    /// <summary>Enough for a long draft with attachments, and for some of everything else.</summary>
+    private const double LeastPinnedHeight = 360;
+
+    /// <summary>
+    /// The window is as high as its content. While the full view is pinned, the content gets a fixed height instead, so that nothing that
+    /// comes or goes in it changes the window.
+    /// </summary>
+    private void FollowPin()
+    {
+        var pinned = _vm.KeepExpanded && _vm.IsExpanded;
+        if (_closed || pinned == _pinned.HasValue) return;
+        if (pinned)
+        {
+            UpdateLayout();
+            _pinned = new Size(Width, Math.Max(LeastPinnedHeight, _savedHeight > 0 ? _savedHeight : Root.Bounds.Height));
+            FitPinned();
+        }
+        else
+        {
+            _pinned = null;
+            Root.Height = double.NaN;
+            if (_vm.HasOpenTask) _taskHeight = Conversation.Bounds.Height;
+        }
+        _savedHeight = 0;
+        _vm.IsHeightFixed = PanelContent.Fills = pinned;
+        if (_vm.IsExpanded) FitConversation();
+        _geometryTimer.Start();
+    }
+
+    private void FitPinned()
+    {
+        if (_pinned is not { } size) return;
+        var (width, height) = (size.Width, size.Height);
+        if (!KeepPosition && _placed && ScreenAt(PetHome().Center) is { } screen)
+        {
+            width = Math.Min(width, screen.Bounds.Width / DesktopScaling);
+            height = Math.Min(height, screen.WorkingArea.Height / DesktopScaling - RootMargins);
+        }
+        _contentWidth = ChosenWidth;
+        MinWidth = MinimumViewWidth;
+        Width = _openedWidth = Math.Clamp(width, MinWidth, MaxWidth);
+        // A pet that is higher than the panel still shows in full.
+        Root.Height = Math.Max(height, Pet.Height - 6);
+    }
+
+    /// <summary>Above and below the content of the window.</summary>
+    private const double RootMargins = 20;
+
+    /// <summary>There can be another screen, or another size or scaling of it.</summary>
+    internal void FollowScreens()
+    {
+        if (_pinned != null)
+        {
+            FitPinned();
+            UpdateLayout();
+        }
+        Place();
     }
 
     private double _taskHeight;
@@ -631,11 +709,21 @@ public partial class OverlayWindow : Window
     {
         // A queued task refresh can still notify the view after its screen is gone.
         if (_closed) return;
-        // Active tasks come first: all of them are in view as long as the least of everything else fits as well.
+        if (_pinned != null)
+        {
+            // The panel shares its height out itself.
+            _vm.ActiveTasksMaxHeight = _vm.ReplyMaxHeight = double.PositiveInfinity;
+            _vm.EndedTasksMaxHeight = OverlayViewModel.EndedTasksLimit;
+            _vm.ReplyHeight = double.NaN;
+            return;
+        }
+        // Active tasks come first: all of them are in view as long as the conversation keeps its third and the least of everything else fits as well.
         _vm.EndedTasksMaxHeight = LeastEndedHeight;
-        _vm.ActiveTasksMaxHeight = Math.Max(LeastTasksHeight, FullViewRoom() + _vm.ActiveTasksRoom - LeastReplyHeight);
+        var shared = FullViewRoom() + _vm.ListRoom;
+        _vm.ActiveTasksMaxHeight = Math.Max(LeastTasksHeight, shared - Math.Max(LeastReplyHeight, shared / 3) - (_vm.ListRoom - _vm.ActiveTasksRoom) - 10);
         // The finished ones get what the conversation can spare.
-        _vm.EndedTasksMaxHeight = Math.Clamp(LeastEndedHeight + FullViewRoom() - MinReplyHeight, LeastEndedHeight, OverlayViewModel.EndedTasksLimit);
+        _vm.EndedTasksMaxHeight = Math.Clamp(LeastEndedHeight + FullViewRoom() - Math.Max(MinReplyHeight, shared / 3), LeastEndedHeight, OverlayViewModel.EndedTasksLimit);
+        _vm.LeastBesideTasks = Math.Ceiling(_vm.ListRoom / 2);
         _vm.ReplyMaxHeight = Math.Max(_taskHeight, FullReplyMaxHeight());
         // Only the main view uses the saved height or fits the conversation.
         var chosen = _vm.HasOpenTask ? _taskHeight : _host?.Settings.ExpandedReplyHeight ?? 0;
@@ -723,11 +811,18 @@ public partial class OverlayWindow : Window
             {
                 _host.Store.Update(s => s.ExpandedReplyHeight = 0);
                 _vm.ReplyHeight = double.NaN;
+                if (_pinned is { } pinned)
+                {
+                    // As if it was pinned now.
+                    (_pinned, Root.Height, _vm.IsHeightFixed, PanelContent.Fills) = (null, double.NaN, false, false);
+                    FitConversation();
+                    FollowPin();
+                }
                 e.Handled = true;
                 return;
             }
             _resizeStart = new ResizeDrag(this.PointToScreen(e.GetPosition(this)), Bounds.Width,
-                Conversation.Bounds.Height, horizontal, vertical);
+                _pinned != null ? Root.Height : Conversation.Bounds.Height, horizontal, vertical);
             e.Pointer.Capture(grip);
             e.Handled = true;
         };
@@ -737,9 +832,21 @@ public partial class OverlayWindow : Window
             var at = this.PointToScreen(e.GetPosition(this));
             if (drag.Horizontal)
                 Width = Math.Clamp(drag.Width + (_petOnRight ? drag.Start.X - at.X : at.X - drag.Start.X) / DesktopScaling, MinWidth, WidestView(drag.Width));
-            if (drag.Vertical)
-                // Dragging away from the pet makes it taller; the edge at the pet stays where it is.
-                _vm.ReplyHeight = Math.Clamp(drag.Height + (_petOnTop ? at.Y - drag.Start.Y : drag.Start.Y - at.Y) / DesktopScaling, 80, FullReplyMaxHeight());
+            // Dragging away from the pet makes it taller; the edge at the pet stays where it is.
+            var height = drag.Height + (_petOnTop ? at.Y - drag.Start.Y : drag.Start.Y - at.Y) / DesktopScaling;
+            if (_pinned is { } pinned)
+            {
+                var most = ScreenAt(PetHome().Center) is { } screen && !KeepPosition ? HeightFrom(_petOnTop, screen) / DesktopScaling - RootMargins : double.PositiveInfinity;
+                if (drag.Vertical) pinned = pinned.WithHeight(Math.Clamp(height, LeastPinnedHeight, Math.Max(Math.Max(most, drag.Height), LeastPinnedHeight)));
+                if (drag.Horizontal) pinned = pinned.WithWidth(Width);
+                _pinned = pinned;
+                FitPinned();
+            }
+            else if (drag.Vertical)
+            {
+                var least = Math.Max(80, _vm.ConversationMinHeight);
+                _vm.ReplyHeight = Math.Clamp(height, least, Math.Max(least, FullReplyMaxHeight()));
+            }
         };
         grip.PointerReleased += (_, e) => EndResize(e.Pointer);
         grip.PointerCaptureLost += (_, _) => EndResize(null);
@@ -821,6 +928,8 @@ public partial class OverlayWindow : Window
         // Onto another screen once the mouse is there.
         if (ScreenAt(new PixelPoint(cursor.X, cursor.Y)) is not { } screen) return;
         _home = move.ByPet ? Inside(Moved(move.Home), PetOnlySize, screen.Bounds) : HomeOf(Inside(Moved(move.Position), WindowSize, screen.Bounds));
+        // Another screen can have less room, or enough again.
+        if (_pinned != null && !move.ByPet) FollowScreens();
         if (move.ByPet && _vm.IsExpanded) TakeViewAlong();
         else Place();
     }
@@ -980,7 +1089,7 @@ public partial class OverlayWindow : Window
     }
 
     /// <summary>Where the last scrolling of the conversation went, whatever its size did since.</summary>
-    private bool _readsReplyEnd = true;
+    private bool _readsReplyEnd = true, _readsTaskEnd;
 
     private static bool IsAtEnd(ScrollViewer scroller) => scroller.Offset.Y >= scroller.Extent.Height - scroller.Viewport.Height - 24;
     private bool TaskTextAtEnd => IsAtEnd(TaskScroller);
@@ -991,8 +1100,13 @@ public partial class OverlayWindow : Window
         // The new text is not laid out yet, so this is still the place in the old one.
         var atEnd = TaskTextAtEnd;
         if (isNew) TaskTranscript.ClearSelection();
-        else if (!atEnd || TaskTranscript.IsSelecting) return;
+        else if (!atEnd || TaskTranscript.IsSelecting)
+        {
+            _readsTaskEnd = atEnd;
+            return;
+        }
         var toEnd = !isNew || _vm.TaskIsRunning;
+        _readsTaskEnd = toEnd;
         Dispatcher.UIThread.Post(() =>
         {
             if (toEnd) TaskScroller.ScrollToEnd();
@@ -1262,6 +1376,7 @@ public partial class OverlayWindow : Window
         if (_host.Settings.WindowGeometry is [var x, var y, var width, var height])
         {
             Width = Math.Clamp(width / DesktopScaling, MinWidth, MaxWidth);
+            if (_vm.KeepExpanded) _savedHeight = height / DesktopScaling - RootMargins;
             _home = new(x, y + height - PetOnlySize.Height);
             // A version before the sides were automatic saved the window of a pet at its right end.
             if (_host.Settings.PetWasOnRight) _home = new(x + width - PetOnlySize.Width, _home.Y);
@@ -1285,7 +1400,10 @@ public partial class OverlayWindow : Window
     {
         if (_host is null || !IsVisible || KeepPosition || !_placed || WindowState == WindowState.Minimized) return;
         // The place of the pet, as the lower left corner of a window with the size of the views.
-        var (width, height) = (InPixels(ChosenWidth, 0).Width, WindowSize.Height);
+        // A pinned view comes back with its size, whatever this screen has room for.
+        var (width, height) = _pinned is { } pinned
+            ? (InPixels(pinned.Width, 0).Width, InPixels(0, pinned.Height + RootMargins).Height)
+            : (InPixels(ChosenWidth, 0).Width, WindowSize.Height);
         var geometry = new List<int> { _home.X, _home.Y + PetOnlySize.Height - height, width, height };
         var heightDip = (int)Pet.Height;
         if (!geometry.SequenceEqual(_host.Settings.WindowGeometry) || heightDip != _host.Settings.PetHeight)
