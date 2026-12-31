@@ -56,6 +56,7 @@ public sealed partial class AgentTasks
     {
         lock (_gate)
         {
+            if (ManuallyPaused(task) && (Pending(task) || task.WaitingForResume)) return "waiting for the user to resume the project queue";
             if (Blocker(task) is not { } first) return null;
             var shown = Front(first.Id) ?? first;
             return Paused(first) && (shown == first || shown.Ended != null) ? $"paused by task {first.Id}: {PauseReason(first)}"
@@ -75,7 +76,7 @@ public sealed partial class AgentTasks
                 // Another card has this request now and sends it.
                 if (task.JoinedTo.Length > 0) throw new OperationCanceledException();
                 if (_denied) throw new AgentError(NotAllowed);
-                if (Blocker(task) == null)
+                if (!QueueBlocked(task))
                 {
                     task.Development = task.Development! with { Claimed = true };
                     task.Delivery = Delivery.Sending;
@@ -206,7 +207,7 @@ public sealed partial class AgentTasks
         position = Line(d).ToList().IndexOf(task) + 1, movable = Pending(task), manual = d.Manual,
         branch = d.Isolated ? task.Place?.Branch : FirstText(d.Target, d.Branch, d.Git ? "master or repository default" : ""),
         parallel = AdviceOf(task) is { } advice ? new { running = d.Parallel ? true : (bool?)null, possible = advice.Possible, recommended = advice.Recommended, reason = advice.Reason } : null,
-        prerequisite = task.After, paused = Paused(task), blocked = DevelopmentWait(task),
+        prerequisite = task.After, paused = Paused(task), manually_paused = ManuallyPaused(task) ? true : (bool?)null, blocked = DevelopmentWait(task),
         requirements = d.Requests?.Select(r => new { id = r.Id, summary = r.Summary, acceptance = r.Acceptance, reason = r.Reason,
             outcome = r.Outcome, revision = r.Revision, configuration = r.Configuration, evidence = r.Evidence })
     };

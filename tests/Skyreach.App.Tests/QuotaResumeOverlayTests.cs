@@ -30,7 +30,7 @@ public partial class CompanionOverlayTests
         Assert.Equal(2, vm.ActiveTasks.Count);
         Assert.Empty(vm.EndedTasks);
         Assert.False(vm.TaskNeedsUser);
-        Assert.Equal("2 waiting", vm.ActiveTasks[0].GroupHeader);
+        Assert.Equal("Queue 2", vm.QueueTitle);
 
         var first = vm.ActiveTasks[0];
         Assert.Equal((true, "Cancel", false, true), (first.CanStop, first.StopLabel, first.IsRunning, first.IsWaitingForReset));
@@ -59,7 +59,7 @@ public partial class CompanionOverlayTests
         {
             await Task.CompletedTask;
             vm.ShowTaskList([waiting, retryWaiting], now);
-            Assert.Equal("2 个等待中", vm.ActiveTasks[0].GroupHeader);
+            Assert.Equal("队列 2", vm.QueueTitle);
             Assert.Equal("等待额度重置 · 28 分钟后继续", vm.ActiveTasks[0].Stage);
             Assert.Equal("取消", vm.ActiveTasks[0].StopLabel);
             Assert.Contains("Claude Code 的用量额度已用完。将在", vm.ActiveTasks[0].Detail);
@@ -123,14 +123,13 @@ public partial class CompanionOverlayTests
             };
             var ended = Task_("done1", AgentTaskStage.Completed, "Old task", ended: true);
 
+            vm.SelectedTab = TaskTab.Queue;
             vm.ShowTaskList([waiting, ended], now);
             await Drawn();
 
             var active = window.FindControl<ScrollViewer>("ActiveTaskList")!;
-            var history = window.FindControl<ScrollViewer>("EndedTaskList")!;
             Assert.True(active.IsEffectivelyVisible);
-            Assert.False(vm.EndedOpen);
-            Assert.False(history.IsEffectivelyVisible);
+            Assert.True(vm.IsQueueTab);
 
             var cards = active.GetVisualDescendants().OfType<Border>().Where(b => b.Classes.Contains("task") && b.IsEffectivelyVisible).ToList();
             var card = Assert.Single(cards);

@@ -170,9 +170,12 @@ public sealed partial class AgentTasks
     private IEnumerable<AgentTaskView> Waiting() => Schedules.Known.SelectMany(s => s.Runs.Where(r => r.State is ScheduleRunState.Asking or ScheduleRunState.Queued or ScheduleRunState.Starting).Select(r =>
     {
         var app = s.IsMain || s.Project == AgentTools.Side ? ChatApp : s.App.Length > 0 ? s.App : Codex;
+        // Before dispatch a scheduled run can already belong to a visible project queue.
+        var project = s.IsMain || s.Project == AgentTools.Side ? null :
+            _tasks.LastOrDefault(t => t.ProjectKey.Length > 0 && t.Folder.Equals(s.Project, StringComparison.OrdinalIgnoreCase));
         return new AgentTaskView(r.Id, app, AppName(app), "", s.Name, s.IsMain || s.Project == AgentTools.Side ? "" : Path.GetFileName(s.Project), s.Name,
             r.State == ScheduleRunState.Asking ? AgentTaskStage.Missed : r.State == ScheduleRunState.Queued ? AgentTaskStage.Queued : AgentTaskStage.Sending,
-            "", "", "", r.Due.UtcDateTime, null, false, r.State == ScheduleRunState.Queued, false, []) { Schedule = s.Id, NeverSent = true, Effective = Merge(s.Project == AgentTools.Side ? SideChoice(app) : Choice(app), r.Overrides ?? new()) };
+            "", "", "", r.Due.UtcDateTime, null, false, r.State == ScheduleRunState.Queued, false, []) { ProjectKey = project?.ProjectKey ?? "", Schedule = s.Id, NeverSent = true, Effective = Merge(s.Project == AgentTools.Side ? SideChoice(app) : Choice(app), r.Overrides ?? new()) };
     })).ToList();
 
     private AgentTaskContent? ReadWaiting(string run) => Schedules.FindRun(run) is { } found ? new(found.Schedule.Instructions, "", false, false) : null;

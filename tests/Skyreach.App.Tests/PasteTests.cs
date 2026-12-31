@@ -295,6 +295,6 @@ public partial class CompanionOverlayTests
         vm.ShowTaskList([], Now);
         Assert.True(vm.HasOpenTask);
         vm.CloseTaskCommand.Execute(null);
-        Assert.Equal((false, false), (vm.HasOpenTask, vm.EndedOpen));
+        Assert.Equal((false, false), (vm.HasOpenTask, vm.IsCompletedTab));
     });
 }

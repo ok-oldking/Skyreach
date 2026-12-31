@@ -16,6 +16,91 @@ public partial class CompanionOverlayTests
     private static string[] Ids(IEnumerable<TaskItem> tasks) => tasks.Select(t => t.Id).ToArray();
 
     [Fact]
+    public Task CompletionLabelsUseTheLocalCalendarAndTheRecordedFinish() => Run(async (_, vm, _) =>
+    {
+        var noon = new DateTime(2026, 12, 31, 12, 0, 0, DateTimeKind.Local).ToUniversalTime();
+        var finish = noon.AddMinutes(-5);
+        var done = Task_("a", AgentTaskStage.Completed, ended: true) with { Ended = finish };
+        vm.IsExpanded = true;
+        vm.SelectedTab = TaskTab.Completed;
+        foreach (var (now, label) in new[]
+        {
+            (finish.AddSeconds(59), "Just now"), (noon, "5 min ago"),
+            (finish.AddHours(2), "2 hr ago"), (noon.AddHours(12), "Yesterday"),
+            (noon.AddHours(36), finish.ToLocalTime().ToString("d"))
+        })
+        {
+            vm.ShowTaskList([done], now);
+            var item = Assert.Single(vm.VisibleTasks);
+            Assert.Equal(label, item.CardTime);
+            Assert.Contains(finish.ToLocalTime().ToString("G"), item.FullState);
+        }
+        await InChinese(async () =>
+        {
+            await Task.CompletedTask;
+            vm.ShowTaskList([done], noon);
+            Assert.Equal("5 分钟前", Assert.Single(vm.VisibleTasks).CardTime);
+        });
+        vm.ShowTaskList([done with { Ended = null }], noon);
+        Assert.Empty(Assert.Single(vm.VisibleTasks).CardTime);
+    });
+
+    [Fact]
+    public Task ProjectTabsKeepQueueOrderAndScopeAcrossRefresh() => Run(async (host, vm, _) =>
+    {
+        var window = new OverlayWindow(host, vm) { KeepPosition = true, Width = 520 };
+        try
+        {
+            window.Show();
+            var name = new string('A', 100);
+            AgentTaskView Queued(string id, string key) => Task_(id, AgentTaskStage.Queued, canStop: true) with
+            {
+                Movable = true, Project = name, ProjectKey = key, Joins = [("other", 1, "Other")], Position = 2,
+                Blocked = "Waiting for X", Parallel = new(true, false, "Same files")
+            };
+            var a = Queued("a", "one");
+            var b = Queued("b", "two") with { BlockedByPause = true, CanResumeProject = true, Blocked = "Queue paused by X" };
+            var more = Enumerable.Range(3, 12).Select(i => Queued($"q{i}", $"p{i}")).ToArray();
+            vm.ShowTaskList([a, b, .. more], Now);
+            Assert.True(vm.IsRunningTab && vm.EmptyTab && !vm.ShowProjects);
+            vm.SelectTabCommand.Execute(TaskTab.Queue);
+            Assert.Equal("Queue 14 Ⅱ", vm.QueueTitle);
+            Assert.Equal("a", Assert.Single(vm.VisibleTasks).Id);
+            vm.StepProjectCommand.Execute("next");
+            vm.ShowTaskList([b, a, b with { Id = "third", Position = 3 }, .. more], Now);
+            Assert.Equal(["b", "third"], Ids(vm.VisibleTasks));
+            vm.SelectTabCommand.Execute(TaskTab.NeedsYou);
+            vm.SelectTabCommand.Execute(TaskTab.Queue);
+            await Drawn();
+            Assert.Equal("two", Assert.Single(vm.QueueProjects, p => p.Selected).Key);
+            var list = window.FindControl<ItemsControl>("ActiveTaskItems")!;
+            Assert.All(vm.VisibleTasks, row =>
+            {
+                Assert.True(row.Movable && row.CanJoin && !row.ShowCombine && row.CanResumeProject);
+                Assert.Equal("Queue paused by X", row.Caption);
+            });
+            var buttons = list.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible).ToList();
+            Assert.DoesNotContain(buttons, b => b.Classes.Contains("combineTask"));
+            Assert.Equal(2, buttons.Count(b => b.Command == vm.ResumeProjectCommand));
+            Assert.All(buttons, button =>
+            {
+                Assert.True(button.Bounds.Height >= 20);
+                var left = button.TranslatePoint(default, list)!.Value.X;
+                Assert.InRange(left, 0, list.Bounds.Width - button.Bounds.Width + 0.5);
+            });
+            vm.SelectProjectCommand.Execute("p14");
+            await Drawn();
+            Assert.Equal("q14", Assert.Single(vm.VisibleTasks).Id);
+            var scroll = window.FindControl<ScrollViewer>("ProjectScroller")!;
+            Assert.True(scroll.Offset.X > 0);
+            vm.ShowTaskList([a], Now);
+            Assert.Equal("a", Assert.Single(vm.VisibleTasks).Id);
+            Assert.Equal("Queue 1", vm.QueueTitle);
+        }
+        finally { window.Close(); }
+    });
+
+    [Fact]
     public Task ATaskMovesOnByItselfWhenItsRequestIsSettled() => Run(async (_, vm, _) =>
     {
         await Task.CompletedTask;
@@ -38,12 +123,12 @@ public partial class CompanionOverlayTests
         vm.ShowTaskList([other, Task_("a", AgentTaskStage.Completed, ended: true)], Now);
         Assert.Same(item, Assert.Single(vm.EndedTasks));
         vm.ShowTaskList([other, Task_("a", AgentTaskStage.Completed, ended: true)], Now.AddHours(2));
-        Assert.Empty(vm.EndedTasks);
+        Assert.Same(item, Assert.Single(vm.EndedTasks));
         vm.ShowTaskList([], Now);
     });
 
     [Fact]
-    public Task ManyProblemsStayShortAndClearingTheFinishedOnesKeepsThem() => Run(async (host, vm, _) =>
+    public Task AllProblemsStayReachableAndClearingTheFinishedOnesKeepsThem() => Run(async (host, vm, _) =>
     {
         var window = new OverlayWindow(host, vm) { KeepPosition = true };
         try
@@ -54,25 +139,24 @@ public partial class CompanionOverlayTests
                 Task_("ok", AgentTaskStage.Completed, ended: true), Task_("off", AgentTaskStage.Stopped, ended: true)];
             vm.ShowTaskList(tasks, Now);
             await Drawn();
-            var first = vm.ActiveTasks[0];
-            Assert.Equal(["ask", "p1", "p2", "p3"], Ids(vm.ActiveTasks));
-            Assert.Equal(("1 need you · 5 issues", "Show 2 more", false), (first.GroupHeader, first.GroupMore, first.GroupCanClear));
-            var more = window.GetVisualDescendants().OfType<Button>().Single(b => b.IsEffectivelyVisible && b.Content as string == "Show 2 more");
-            var at = more.TranslatePoint(new(8, 8), window)!.Value;
-            window.MouseDown(at, MouseButton.Left);
-            window.MouseUp(at, MouseButton.Left);
+            vm.SelectedTab = TaskTab.NeedsYou;
             await Drawn();
-            Assert.Equal(["ask", "p1", "p2", "p3", "p4", "p5"], Ids(vm.ActiveTasks));
-            Assert.Equal(("Show less", true), (first.GroupMore, first.GroupCanClear));
+            Assert.Equal(["ask", "p1", "p2", "p3", "p4", "p5"], Ids(vm.VisibleTasks));
+            Assert.Equal("Needs you 6", vm.NeedsTitle);
+            Assert.True(vm.CanClearProblems);
+            Assert.False(vm.CanClearTasks);
+            vm.SelectedTab = TaskTab.Completed;
+            Assert.True(vm.CanClearTasks);
+            Assert.False(vm.CanClearProblems);
+            vm.SelectedTab = TaskTab.NeedsYou;
             // What it removes is only what is finished, never something that still needs the user.
             Assert.Equal(["ok", "off"], Ids(vm.EndedTasks));
-            // With few left there is nothing to unfold any more.
+            // Clearing issues is only offered when several ended.
             vm.ShowTaskList(tasks[..3], Now);
-            Assert.Equal((false, "", true), (vm.AllProblemsOpen, first.GroupMore, first.GroupCanClear));
+            Assert.True(vm.CanClearProblems);
             // The small view only shows what asks now, without counts of what it does not show.
             vm.IsExpanded = false;
             Assert.Equal(["ask"], Ids(vm.ActiveTasks.Where(t => t.IsShown)));
-            Assert.Equal("", first.GroupHeader);
             vm.IsExpanded = true;
             Assert.All(vm.ActiveTasks, t => Assert.True(t.IsShown));
         }
@@ -165,21 +249,39 @@ public partial class CompanionOverlayTests
             if (Environment.GetEnvironmentVariable("SKYREACH_RENDER") is { Length: > 0 } folder)
             {
                 Save("groups");
-                vm.EndedOpen = true;
+                vm.SelectedTab = TaskTab.Completed;
                 await Drawn();
                 Save("groups-open");
-                vm.EndedOpen = false;
+                vm.SelectedTab = TaskTab.Running;
                 vm.ReadTask = _ => new("Record", "Recording.", false, false);
                 vm.ShowTaskCommand.Execute(vm.ActiveTasks[0]);
                 await Drawn();
                 Save("groups-details");
+                vm.CloseTaskCommand.Execute(null);
+                vm.SelectedTab = TaskTab.Queue;
+                await Drawn();
+                Save("queue");
+                vm.SelectedTab = TaskTab.NeedsYou;
+                await Drawn();
+                Save("needs");
                 void Save(string name)
                 {
                     using var frame = window.CaptureRenderedFrame()!;
                     frame.Save(Path.Combine(folder, $"{name}-{width}-{language}.png"), new Avalonia.Media.Imaging.PngBitmapEncoderOptions());
                 }
             }
-            Assert.All(new[] { "run", "run2", "limit", "next" }, id => Assert.True(Card(id).Bounds.Height is > 0 and <= 46, $"{id} {Card(id).Bounds.Height}"));
+            foreach (var tab in Enum.GetValues<TaskTab>())
+            {
+                vm.SelectedTab = tab;
+                await Drawn();
+                Assert.All(vm.VisibleTasks, item =>
+                {
+                    var card = Card(item.Id);
+                    Assert.InRange(card.Bounds.Height, 30, 62);
+                    Assert.All(card.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible), b =>
+                        Assert.InRange(b.TranslatePoint(default, card)!.Value.X + b.Bounds.Width, 0, card.Bounds.Width + 0.5));
+                });
+            }
             Border Card(string id) => list.GetVisualDescendants().OfType<Border>().Single(b => b.Classes.Contains("task") && b.DataContext is TaskItem t && t.Id == id);
         }
         finally

@@ -197,10 +197,10 @@ public partial class CompanionOverlayTests
         var grip = s.Window.FindControl<Border>("TopGrip")!;
         var from = grip.TranslatePoint(new Point(40, 4), s.Window)!.Value;
         Assert.InRange(from.Y, top ? s.Window.Bounds.Height - 30 : 0, top ? s.Window.Bounds.Height : 30);
-        var height = s.Window.FindControl<Panel>("Conversation")!.Bounds.Height;
+        var height = s.Window.FindControl<Grid>("Root")!.Height;
         s.Window.MouseDown(from, MouseButton.Left);
         s.Window.MouseMove(new Point(from.X, from.Y + (top ? -40 : 40)));
-        Assert.Equal(height - 40, s.Vm.ReplyHeight, 1.0);
+        Assert.Equal(height - 40, s.Window.FindControl<Grid>("Root")!.Height, 1.0);
         s.Window.MouseUp(new Point(from.X, from.Y + (top ? -40 : 40)), MouseButton.Left);
         await Drawn();
         Assert.Equal(pet, s.PetAt);
@@ -541,14 +541,19 @@ public partial class CompanionOverlayTests
     [Fact]
     public Task TheEndOfALongAnswerStaysInViewWithLessRoom() => OnStage(async s =>
     {
+        // On a tall desktop both positions have room for the maximum expanded height.
+        const int bottom = 900;
+        ChangedScreen.Set(s.Window, new PixelRect(0, 0, s.Screen.Width, bottom));
+        s.Window.FollowScreens();
+        s.Host.Settings.ExpandedReplyHeight = 632;
         await OpenLongView(s);
         var scroller = s.Window.FindControl<ScrollViewer>("ReplyScroller")!;
         var x = s.Screen.Width / 2;
-        await s.Drag(s.Pet, new Point(46, 50), (x, s.Screen.Height - 60));
+        await s.Drag(s.Pet, new Point(46, 50), (x, bottom - 60));
         scroller.ScrollToEnd();
         await Drawn();
         var height = s.Rect.Height;
-        await s.Drag(s.Pet, new Point(46, 50), [(x, s.Screen.Height - 200), (x, s.Screen.Height - 440)], () => Assert.Equal(scroller.Extent.Height - scroller.Viewport.Height, scroller.Offset.Y, 1.0));
+        await s.Drag(s.Pet, new Point(46, 50), [(x, bottom - 200), (x, bottom - 440)], () => Assert.Equal(scroller.Extent.Height - scroller.Viewport.Height, scroller.Offset.Y, 1.0));
         Assert.True(s.Rect.Height < height - 200);
     });
 

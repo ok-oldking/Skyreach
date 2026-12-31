@@ -18,7 +18,7 @@ public sealed partial class AgentTasks
     {
         lock (_gate)
         {
-            if (task.Development is not { Queued: false } entry || Blocker(task) == null) return;
+            if (task.Development is not { Queued: false } entry || !QueueBlocked(task)) return;
             task.Development = entry with { Queued = true };
         }
         Save();

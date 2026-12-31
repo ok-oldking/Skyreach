@@ -35,7 +35,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         DateTime? ResumeAt = null, int ResumeCount = 0, int ImmediateLimitRetries = 0, bool ResumeDelivered = false, bool IsPostResetRetry = false, string? Problem = null, string? Written = null, TokenUse? Tokens = null, int Recoveries = 0,
         bool IsDraft = false, string? DraftNotes = null, string? OldChat = null, string? MovedFrom = null, string? Hash = null, string? Selection = null, ModelChoice? Overrides = null, ModelUse? Actual = null, bool Pc = false,
         bool Read = false, string? Shares = null, WorkPlace? Place = null, bool Waits = false, string? Integrates = null, string? Awaited = null, string? ModelNote = null, bool HoldMerge = false, Development? Development = null, DevelopmentResult? Outcome = null, string? Repairs = null,
-        DateTime? Began = null, TimeSpan? Waited = null, DateTime? WaitsSince = null, TimeSpan? Worked = null, TimeSpan? InQueue = null, bool Hidden = false, List<AgentTaskStep>? Decisions = null);
+        DateTime? Began = null, TimeSpan? Waited = null, DateTime? WaitsSince = null, TimeSpan? Worked = null, TimeSpan? InQueue = null, bool Hidden = false, List<AgentTaskStep>? Decisions = null, string? QueueKey = null);
     /// <summary>
     /// A task that failed or was stopped, kept for a week so that a later one can continue it, also after a restart. It has the texts too, because
     /// the chat goes on in the same place, and what came before the interruption could no longer be told apart there. One that was completed is here
@@ -182,6 +182,9 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         /// <summary>The user does not want its commits in the main branch yet.</summary>
         public bool HoldMerge;
         public volatile Development? Development;
+        public string QueueKey = "";
+        public volatile bool WaitingForResume;
+        public string ProjectKey => Development?.Key ?? QueueKey;
         /// <summary>The task whose files this one works on, or "".</summary>
         public string Shares = "";
         /// <summary>The task that this one was sent to follow, or "". Unlike <see cref="After"/>, it stays when that one is completed.</summary>
@@ -315,6 +318,8 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         _others = others;
         _connect = connect;
         _path = Path.Combine(directory, "agent-tasks.json");
+        _pausePath = Path.Combine(directory, "paused-project-queues.json");
+        _manualPauses = new(SavedFile.Read<Dictionary<string, string>>(_pausePath) ?? [], StringComparer.OrdinalIgnoreCase);
         _interruptedPath = Path.Combine(directory, "interrupted-tasks.json");
         _summaries = new(Path.Combine(directory, "project-summaries.json"));
     }
@@ -384,7 +389,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
     public void Start()
     {
         if (Interlocked.Exchange(ref _started, 1) != 0) return;
-        var saved = (SavedFile.Read<List<Saved>>(_path) ?? []).Where(s => s.Development != null || UtcNow - s.Created <= Forget).DistinctBy(s => s.Id).ToList();
+        var saved = (SavedFile.Read<List<Saved>>(_path) ?? []).Where(s => s.Development != null || s.Waits && s.QueueKey != null && _manualPauses.ContainsKey(s.QueueKey) || UtcNow - s.Created <= Forget).DistinctBy(s => s.Id).ToList();
         var prerequisites = saved.Where(s => s.After != null).Select(s => s.After).ToHashSet();
         var history = SavedFile.Read<List<Interrupted>>(_interruptedPath) ?? [];
         var interrupted = history.Where(i => (prerequisites.Contains(i.Id) || i.Development is { Released: false, Claimed: true } && i.Ended is "failed" or Unverified || UtcNow - i.EndedAt <= Forget || i is { Ended: "completed", Attention: not null } || UtcNow - i.SettledAt <= ForgetSettled || i is { SettledAt: null, Dismissed: false } && ArchivedChecks(i.Work).Length > 0 || StandsForOpen(i, history)) && saved.All(s => s.Id != i.Id)).OrderBy(i => i.EndedAt).ToList();
@@ -398,7 +403,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             .Select(s => new AgentTask(s.App, s.Id, s.Chat, s.ClientId, s.Created)
             {
                 Repairs = s.Repairs ?? "", Reached = s.Message == null && !s.IsDraft && !s.Waits && s.After == null || s.ResumeDelivered,
-                Development = s.Development, Now = s.Development?.Now ?? false, Read = s.Read, Shares = s.Shares ?? "", Awaited = s.Awaited ?? "", Place = s.Place, Integrates = s.Integrates ?? "", HoldMerge = s.HoldMerge,
+                Development = s.Development, QueueKey = s.QueueKey ?? (s.Waits && s.Place != null ? RepoWorktrees.RealPath(s.Place.Repo) : ""), Now = s.Development?.Now ?? false, Read = s.Read, Shares = s.Shares ?? "", Awaited = s.Awaited ?? "", Place = s.Place, Integrates = s.Integrates ?? "", HoldMerge = s.HoldMerge,
                 Pc = s.Pc, RanHere = s.RanHere, Followed = s.Followed, Rejoined = s.ResumeAt == null && !s.IsDraft && !s.Waits, Summary = s.Summary, Title = s.Title, Folder = s.Folder, After = s.After, Message = s.Message ?? "", Run = s.Run, ModelNote = s.ModelNote ?? "", Overrides = s.Overrides ?? new(), Actual = s.Actual,
                 // Stale countdown drafts never auto-fire after an app restart: there is no countdown, so they await explicit Send or Cancel.
                 Selection = s.Selection ?? "", IsDraft = s.IsDraft, DraftNotes = s.DraftNotes ?? "",
@@ -544,15 +549,26 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
 
     private async Task<RelayResult> DispatchAsync(AgentTask task, string message, CancellationToken token)
     {
-        if (task.Development != null)
+        // Account choice and message preparation can take time. Commit the start under
+        // the same lock as Pause, and give back any resources if Pause won the race.
+        while (task.ProjectKey.Length > 0)
         {
             lock (_gate)
             {
                 if (_closing || _denied) return new(false, TurnedOff, "");
-                // From this write on we may only rejoin, never submit the prompt again.
-                task.Development = task.Development with { Sending = true };
-                if (!Save()) throw new AgentError("Could not save dispatch state. Nothing was sent.");
+                if (!ManuallyPaused(task))
+                {
+                    if (task.Development is { } entry)
+                    {
+                        // From this write on we may only rejoin, never submit the prompt again.
+                        task.Development = entry with { Sending = true };
+                        if (!Save()) throw new AgentError("Could not save dispatch state. Nothing was sent.");
+                    }
+                    break;
+                }
             }
+            task.Turn?.Dispose();
+            task.Turn = await AdmitAsync(task, token);
         }
         var isNew = task.Chat.Length == 0;
         var isSide = isNew && IsOwn(task.Folder);
@@ -1466,14 +1482,16 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         if (pc && (!IsCodex(task.App) || IsOwn(task.Folder))) return new("Desktop verification is only available in Codex project chats.", true);
         (task.Pc, task.Read, task.Shares, task.Awaited, task.HoldMerge) = (pc, work == AgentTools.WorkRead, sameWork, after, holdMerge);
         task.Selection = selection;
-        var projectEdit = !task.Read && !IsOwn(task.Folder) && Directory.Exists(task.Folder);
+        var inProject = !IsOwn(task.Folder) && Directory.Exists(task.Folder);
+        var projectEdit = !task.Read && inProject;
         if ((parallel || branch.Length > 0) && (!projectEdit || parallel && (chat.Length > 0 || branch.Length > 0 || continues.Length > 0 || sameWork.Length > 0)))
             return new("Choose a project edit. Parallel work needs an independent new chat without a named branch.", true);
-        var repo = projectEdit && !parallel ? await RepoWorktrees.FindAsync(task.Folder, token) : null;
+        var repo = inProject ? await RepoWorktrees.FindAsync(task.Folder, token) : null;
         if (branch.Length > 0 && (repo == null || branch.StartsWith('-') || branch.Any(char.IsControl) || branch.Length > 240))
             return new("Give a local branch name in a Git project.", true);
         ToolResult? grouped = null;
-        var key = projectEdit ? RepoWorktrees.RealPath(repo?.Common ?? task.Folder) : "";
+        var key = inProject ? RepoWorktrees.RealPath(repo?.Common ?? task.Folder) : "";
+        task.QueueKey = key;
         lock (_gate)
         {
             if (_closing) return new("Skyreach is closing.", true);
@@ -1522,7 +1540,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                     Add(task);
                     if (group != null) group.Sent = task;
                     // A place in the queue leaves enough time for changes, so nothing counts down to it.
-                    var blocked = Blocker(task) != null;
+                    var blocked = QueueBlocked(task);
                     if (blocked && task.Development is { } waiting) task.Development = waiting with { Queued = true };
                     if (task.Countdown != null && blocked)
                     {
@@ -1884,14 +1902,14 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         {
             if (_closing) return false;
             if (!SaveHistory()) return false;
-            var written = SavedFile.Write(_path, _tasks.Where(t => !t.Reported && t.Here == null && (t.Development != null || t.Chat.Length > 0 || !IsCodex(t.App) || t.After != null || t.ResumeAt != null || t.IsDraft || t.Ticket != null || t.Integrates.Length > 0)).Select(t =>
+            var written = SavedFile.Write(_path, _tasks.Where(t => !t.Reported && t.Here == null && (t.Development != null || t.Chat.Length > 0 || !IsCodex(t.App) || t.After != null || t.ResumeAt != null || t.IsDraft || t.Ticket != null || t.WaitingForResume || t.Integrates.Length > 0)).Select(t =>
                 new Saved(t.Id, t.Chat, t.ClientId, t.Created, t.RanHere, t.App, t.Followed, t.Summary, t.Title == ClaudeSessions.Preview(t.Message) ? "" : t.Title, t.Folder, t.After, t.After == null && t.ResumeAt == null && !t.IsDraft && (t.Followed || t.Delivery is Delivery.Active or Delivery.NewTurn) ? null : Optional(t.Message),
                     t.Added.Count == 0 ? null : t.Added.Where(a => a.Summary.Length > 0).Select(a => new SavedAddition(a.Summary, a.State)).ToList(), t.Run, t.ResumesAction?.Id ?? Arrived(t)?.Id, t.Scheduled,
                     t.ResumeAt, t.ResumeCount, t.ImmediateLimitRetries, t.ResumeDelivered, t.IsPostResetRetry, t.ResumeAt != null ? t.Problem : null, t.ResumeAt != null ? t.Written : null, t.ResumeAt != null ? t.Tokens : null, t.Recoveries,
                     t.IsDraft, Optional(t.DraftNotes), t.OldChat, t.MovedFrom, Optional(t.Message.Length > 0 ? HashOf(t.Message) : t.Hash), Optional(t.Selection), t.Overrides.IsDefault ? null : t.Overrides, t.Actual, t.Pc,
-                    t.Read, Optional(t.Shares), t.Place, t.Ticket != null || t is { Development.Sending: false, Ended: null, IsDraft: false, After: null, ResumeAt: null },
+                    t.Read, Optional(t.Shares), t.Place, t.Ticket != null || t.WaitingForResume && t.Ended == null || t is { Development.Sending: false, Ended: null, IsDraft: false, After: null, ResumeAt: null },
                     Optional(t.Integrates), Optional(t.Awaited), Optional(t.ModelNote), t.HoldMerge, t.Development, OutcomeOf(t), Optional(t.Repairs),
-                    t.Began, t.Waited > TimeSpan.Zero ? t.Waited : null, t.WaitsSince, OwnTime(t), t.InQueue, t.Hidden, t.Decisions.Count == 0 ? null : DecisionsOf(t))).ToList());
+                    t.Began, t.Waited > TimeSpan.Zero ? t.Waited : null, t.WaitsSince, OwnTime(t), t.InQueue, t.Hidden, t.Decisions.Count == 0 ? null : DecisionsOf(t), t.Development == null ? Optional(t.QueueKey) : null)).ToList());
             if (written) WakeDevelopment();
             return written;
         }

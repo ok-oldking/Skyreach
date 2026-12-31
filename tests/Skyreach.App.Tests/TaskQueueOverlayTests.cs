@@ -13,6 +13,112 @@ namespace Skyreach.App.Tests;
 public partial class CompanionOverlayTests
 {
     [Fact]
+    public Task ManualQueueActionFollowsTheSelectedProjectAndRemainsReachableWhenEmpty() => Run(async (host, vm, _) =>
+    {
+        using var state = new TempState();
+        var one = state.Directory.CreateSubdirectory("first project").FullName;
+        var two = state.Directory.CreateSubdirectory("second project").FullName;
+        var first = new UiFakeOther(one);
+        var second = new UiFakeOther(two, "dsh");
+        await using var agents = new AgentTasks(_ => Task.FromResult<ICodexAppServer>(new UiDummyCodex()), state.Directory.FullName, first, second);
+        host.Agents = agents;
+        foreach (var other in new[] { first, second })
+        {
+            var sent = await agents.CallAsync(AgentTools.Send, JsonSerializer.SerializeToElement(new
+            {
+                project = other.Project, app = other.App, message = "Test " + other.App, summary = "Test " + other.App, dispatch = "confirm"
+            }), true, default);
+            Assert.False(sent.Error, sent.Text);
+        }
+        var window = new OverlayWindow(host, vm) { KeepPosition = true, Width = 520, Height = 400 };
+        try
+        {
+            window.Show();
+            vm.RefreshTasks();
+            var a = agents.Snapshot().Single(t => t.App == first.App);
+            var b = agents.Snapshot().Single(t => t.App == second.App);
+            Assert.True(vm.IsNeedsYouTab);
+            vm.SelectTabCommand.Execute(TaskTab.Queue);
+            var button = window.FindControl<Button>("QueueAction")!;
+            async Task Click(string label)
+            {
+                await Drawn();
+                Assert.True(button.IsEffectivelyVisible && button.Bounds.Height >= 20);
+                Assert.Equal(label, Avalonia.Automation.AutomationProperties.GetName(button));
+                var point = button.TranslatePoint(new Rect(button.Bounds.Size).Center, window)!.Value;
+                Assert.InRange(point.X, 0, window.Bounds.Width);
+                window.MouseDown(point, MouseButton.Left);
+                window.MouseUp(point, MouseButton.Left);
+                await Drawn();
+                Assert.Null(vm.OpenTask);
+            }
+            vm.SelectProjectCommand.Execute(a.ProjectKey);
+            await Click("Pause queue");
+            vm.SelectProjectCommand.Execute(b.ProjectKey);
+            await Click("Pause queue");
+            Assert.Equal(("Queue 0 Ⅱ", "Needs you 2"), (vm.QueueTitle, vm.NeedsTitle));
+            Assert.True(await agents.SendDraftAsync(a.Id));
+            vm.RefreshTasks();
+            Assert.Equal(("Queue 1 Ⅱ", "Needs you 1"), (vm.QueueTitle, vm.NeedsTitle));
+            Assert.Empty(vm.VisibleTasks);
+            await Click("Resume queue");
+            agents.Snapshot(out var held);
+            Assert.Equal(a.ProjectKey, Assert.Single(held).Key);
+            vm.SelectProjectCommand.Execute(a.ProjectKey);
+            vm.SelectTabCommand.Execute(TaskTab.Running);
+            vm.RefreshTasks();
+            vm.SelectTabCommand.Execute(TaskTab.Queue);
+            var row = Assert.Single(vm.VisibleTasks);
+            Assert.StartsWith("Queue paused", row.Caption);
+            Assert.DoesNotContain(a.Project, row.Caption);
+            Assert.True(await agents.StopTaskAsync(a.Id));
+            Assert.True(await agents.StopTaskAsync(b.Id));
+            vm.RefreshTasks();
+            Assert.Equal("Queue 0 Ⅱ", vm.QueueTitle);
+            Assert.True(vm.EmptyTab);
+            await Click("Resume queue");
+            Assert.Equal("Queue 0", vm.QueueTitle);
+            Assert.Equal(0, first.Starts + second.Starts);
+        }
+        finally { window.Close(); }
+    });
+
+    [Fact]
+    public Task CancelOnADraftRemovesItsCountWithoutOpeningDetailsOrDispatching() => Run(async (host, vm, _) =>
+    {
+        using var state = new TempState();
+        var project = state.Directory.CreateSubdirectory("project").FullName;
+        var other = new UiFakeOther(project);
+        await using var agents = new AgentTasks(_ => Task.FromResult<ICodexAppServer>(new UiDummyCodex()), state.Directory.FullName, other);
+        host.Agents = agents;
+        var window = new OverlayWindow(host, vm) { KeepPosition = true, Width = 520 };
+        try
+        {
+            window.Show();
+            var answer = await agents.CallAsync(AgentTools.Send, JsonSerializer.SerializeToElement(new
+            {
+                project, app = "claude", message = "Test only", summary = "Test only", acceptance = "Cancel", dispatch = "confirm"
+            }), true, default);
+            Assert.False(answer.Error, answer.Text);
+            vm.RefreshTasks();
+            await Drawn();
+            Assert.Equal(("Needs you 1", "Queue 0"), (vm.NeedsTitle, vm.QueueTitle));
+            var cancel = Assert.Single(window.FindControl<ItemsControl>("ActiveTaskItems")!.GetVisualDescendants().OfType<Button>(),
+                b => b.IsEffectivelyVisible && b.Content as string == "Cancel");
+            Assert.Same(vm.StopTaskCommand, cancel.Command);
+            var point = cancel.TranslatePoint(new Rect(cancel.Bounds.Size).Center, window)!.Value;
+            window.MouseDown(point, MouseButton.Left);
+            window.MouseUp(point, MouseButton.Left);
+            await Drawn();
+            Assert.Null(vm.OpenTask);
+            Assert.True(vm.IsNeedsYouTab && vm.EmptyTab);
+            Assert.Equal(("Needs you 0", "Queue 0", "Running 0"), (vm.NeedsTitle, vm.QueueTitle, vm.RunningTitle));
+            Assert.Equal(0, other.Starts);
+        }
+        finally { window.Close(); }
+    });
+
+    [Fact]
     public Task DragAndMessageReorderTheSameGroupedDraftCards() => Run(async (host, vm, _) =>
     {
         using var state = new TempState();
@@ -38,6 +144,7 @@ public partial class CompanionOverlayTests
         try
         {
             window.Show();
+            vm.SelectedTab = TaskTab.NeedsYou;
             vm.ComposerText = "Keep expanded";
             (vm.IsContentVisible, vm.IsExpanded) = (true, true);
             vm.RefreshTasks();
@@ -134,8 +241,10 @@ public partial class CompanionOverlayTests
         try
         {
             window.Show();
+            vm.SelectedTab = TaskTab.NeedsYou;
             vm.ComposerText = "Keep expanded";
             (vm.IsContentVisible, vm.IsExpanded) = (true, true);
+            vm.SelectedTab = TaskTab.Queue;
             vm.ShowTaskList([queued], Now);
             await Drawn();
             var button = Assert.Single(window.FindControl<ItemsControl>("ActiveTaskItems")!.GetVisualDescendants().OfType<Button>(), b => b.Classes.Contains("runParallel") && b.IsEffectivelyVisible);
@@ -161,6 +270,7 @@ public partial class CompanionOverlayTests
         try
         {
             window.Show();
+            vm.SelectedTab = TaskTab.NeedsYou;
             vm.ComposerText = "Keep expanded";
             (vm.IsContentVisible, vm.IsExpanded) = (true, true);
             vm.RefreshTasks();

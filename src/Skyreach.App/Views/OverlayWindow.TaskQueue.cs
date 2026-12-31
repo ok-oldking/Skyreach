@@ -9,6 +9,14 @@ namespace Skyreach.App.Views;
 
 public partial class OverlayWindow
 {
+    private void DraftEditorOpened(object? sender, EventArgs e) => _vm.EditingDraft = true;
+
+    private void DraftEditorClosed(object? sender, EventArgs e)
+    {
+        _vm.EditingDraft = false;
+        _vm.RevealDraftWhenReady();
+    }
+
     private void OnCombineTask(object? sender, RoutedEventArgs e)
     {
         if (sender is not Button { DataContext: TaskItem task } button) return;

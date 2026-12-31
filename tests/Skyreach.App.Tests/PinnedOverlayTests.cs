@@ -3,7 +3,10 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
+using Avalonia.VisualTree;
+using Skyreach.App.Controls;
 using Skyreach.App.Views;
+using Skyreach.App.ViewModels;
 using Skyreach.Core.Chat;
 
 namespace Skyreach.App.Tests;
@@ -41,7 +44,7 @@ public partial class CompanionOverlayTests
         if (Part(s, "NoticesScroller") is { Height: > 0 } notices) Assert.True(notices.Y >= chat.Bottom - 0.5 && notices.Bottom <= composer.Y + 0.5, $"{step}: notices {notices}, chat {chat}, composer {composer}");
         if (Part(s, "DraftAttachments") is { Height: > 0 } files) Assert.True(files.Height >= 38 && files.Y >= composer.Y && files.Bottom <= input.Y + 0.5, $"{step}: attachments {files}, input {input}");
         if (list.Height > 0) ChatKeepsItsShare(s, step);
-        foreach (var name in new[] { "ActiveTaskList", "EndedTaskList" })
+        foreach (var name in new[] { "ActiveTaskList" })
         {
             if (Part(s, name) is not { Height: > 0 }) continue;
             // With very little room all of the tasks scroll as well.
@@ -56,7 +59,7 @@ public partial class CompanionOverlayTests
     {
         var (list, chat) = (Part(s, "TaskArea"), Part(s, "Conversation"));
         Assert.True(list.Bottom <= chat.Y + 0.5, $"{step}: list {list}, chat {chat}");
-        Assert.True(list.Height <= (chat.Bottom - list.Y) * 2 / 3 + 1, $"{step}: the list {list} takes more than two thirds with the chat {chat}");
+        Assert.True(chat.Height >= 30, $"{step}: list {list}, chat {chat}");
     }
 
     [Theory]
@@ -90,7 +93,7 @@ public partial class CompanionOverlayTests
         var chat = s.Window.FindControl<ScrollViewer>("ReplyScroller")!;
         Assert.InRange(chat.Extent.Height - chat.Viewport.Height - chat.Offset.Y, -1, 1);
         foreach (var count in new[] { 1, 4, 25 }) await Step($"{count} tasks", () => vm.ShowTaskList([.. Working(count), .. Finished(8)], Now));
-        await Step("finished tasks", () => vm.EndedOpen = true);
+        await Step("finished tasks", () => vm.SelectedTab = TaskTab.Completed);
         Assert.InRange(chat.Extent.Height - chat.Viewport.Height - chat.Offset.Y, -1, 1);
         await Step("a sent message", () => { vm.ComposerText = ""; vm.Attachments.Clear(); vm.IsReplyPending = false; });
         vm.ReadTask = _ => new("Request", Lines(60), false, false);
@@ -106,15 +109,15 @@ public partial class CompanionOverlayTests
         await Step("no status", () => { vm.Status = ""; vm.StatusIsError = false; });
         await Step("a new chat", () => (vm.Prompt, vm.ReplyText) = ("", ""));
         Assert.True(wrong.Count == 0, $"Pinned at {before}, pet {pet}, and then\n{string.Join('\n', wrong)}");
-        // Without the pin it fits its content again.
+        // End the edit before exercising automatic fit. A draft holds the current height.
+        vm.ComposerText = "";
         vm.KeepExpanded = false;
-        vm.ComposerText = "Draft";
         (vm.Prompt, vm.ReplyText) = ("Question", Lines(60));
         await Drawn();
         Assert.True(s.Rect.Height > before.Height && s.PetAt == pet, $"{s.Rect} after {before}");
         vm.ReplyText = "Short";
         await Drawn();
-        Assert.True(s.Rect.Height <= before.Height + 60, $"{s.Rect} after {before}");
+        Assert.True(s.Rect.Height <= before.Height + 60, $"{s.Rect} after {before}, chat {Part(s, "Transcript")}, wanted {s.Window.FindControl<Control>("Transcript")!.DesiredSize}, editing {!vm.BoxIsEmpty}");
     }, right, top: top);
 
     [Theory]
@@ -122,7 +125,7 @@ public partial class CompanionOverlayTests
     [InlineData(true)]
     public Task OnlyTheUserResizesThePinnedOverlay(bool top) => OnStage(async s =>
     {
-        (s.Vm.Prompt, s.Vm.ReplyText) = ("Question", Lines(12));
+        (s.Vm.Prompt, s.Vm.ReplyText) = ("Question", Lines(5));
         await Pin(s);
         var (before, pet) = (s.Rect, s.PetAt);
         var pulls = 0;
@@ -172,7 +175,7 @@ public partial class CompanionOverlayTests
         for (var i = 0; i < 2; i++) { s.Window.MouseDown(edge, MouseButton.Left); s.Window.MouseUp(edge, MouseButton.Left); }
         await Drawn();
         var fitted = s.Rect.Size;
-        Assert.True(fitted.Height < chosen.Height, $"{fitted} after {chosen}");
+        Assert.Equal(600, fitted.Height);
         s.Vm.ReplyText = Lines(60);
         await Drawn();
         Assert.Equal(fitted, s.Rect.Size);
@@ -186,7 +189,7 @@ public partial class CompanionOverlayTests
         for (var i = 1; i <= 9; i++) s.Vm.Attachments.Add(new(AttachmentKind.Text, $"Pasted text {i}", Text: "Words"));
         (s.Vm.Status, s.Vm.StatusIsError) = ("Something went wrong", true);
         s.Vm.ShowTaskList([.. Working(20), .. Finished(8)], Now);
-        s.Vm.EndedOpen = true;
+        s.Vm.SelectedTab = TaskTab.Completed;
         await Pin(s);
         var layouts = 0;
         s.Window.LayoutUpdated += (_, _) => layouts++;
@@ -207,7 +210,7 @@ public partial class CompanionOverlayTests
             await Drawn();
             Assert.True(layouts < 10, $"{s.Rect.Height} high: {layouts} layouts without a change");
         }
-        Assert.Equal(Enumerable.Range(0, 24).Select(i => heights[0] + 27 * i), heights);
+        Assert.Equal(Enumerable.Range(0, 24).Select(i => Math.Min(860, heights[0] + 27 * i)), heights);
     });
 
     [Fact]
@@ -270,6 +273,57 @@ public partial class CompanionOverlayTests
     }
 
     [Fact]
+    public Task ExpandedHeightMeasuresCardsAndProtectsTheComposer() => OnStage(async s =>
+    {
+        Assert.Equal(600, OverlayWindow.ExpandedHeight(0, 1080));
+        Assert.Equal(400, OverlayWindow.ExpandedHeight(220, 1080));
+        Assert.Equal(860, OverlayWindow.ExpandedHeight(1080, 1080));
+        Assert.Equal(340, OverlayWindow.ExpandedHeight(600, 680 / 2.0));
+        s.Window.ShowFull();
+        s.Window.Width = 520;
+        s.Vm.ShowTaskList(Working(10), Now);
+        await Drawn();
+        var list = s.Window.FindControl<ScrollViewer>("ActiveTaskList")!;
+        var tabs = s.Window.FindControl<Grid>("TaskTabs")!;
+        foreach (var (height, cap) in new[] { (400, 2), (519, 2), (520, 3), (639, 3), (640, 4), (759, 4), (760, 5), (860, 5) })
+        {
+            s.Host.Settings.ExpandedReplyHeight = height - 228;
+            s.Window.FollowScreens();
+            await Drawn();
+            Assert.Equal(height, s.Rect.Height);
+            Assert.Equal(cap, TaskRows.Cap(height));
+            Assert.True(Math.Abs(list.Extent.Height * cap / 10 - list.Viewport.Height) <= 1,
+                $"{height}: {cap} rows, extent {list.Extent}, viewport {list.Viewport}, tasks {Part(s, "TaskArea")}, chat {Part(s, "Conversation")}, composer {Part(s, "Composer")}");
+            Assert.Equal(4, tabs.Children.Count);
+            Assert.All(tabs.Children.Cast<Button>(), b =>
+            {
+                Assert.True(b.IsEffectivelyVisible && b.Bounds.Width > 60 && b.Bounds.Right <= tabs.Bounds.Width + 0.5);
+                Assert.False(string.IsNullOrWhiteSpace(Avalonia.Automation.AutomationProperties.GetName(b)));
+            });
+            AllIsReachable(s, height.ToString());
+        }
+
+        s.Host.Settings.ExpandedReplyHeight = 292;
+        s.Window.FollowScreens();
+        await Drawn();
+        foreach (var text in list.GetVisualDescendants().OfType<TextBlock>().Where(b => b.Classes.Contains("taskTitle") || b.Classes.Contains("taskState")))
+            text.FontSize = 26;
+        await Drawn();
+        Assert.InRange(list.Viewport.Height, list.Extent.Height / 10 - 1, 2 * list.Extent.Height / 10 + 1);
+        AllIsReachable(s, "large type");
+        s.Vm.ComposerText = Lines(12);
+        await Drawn();
+        Assert.Equal(520, s.Rect.Height);
+        AllIsReachable(s, "long draft");
+
+        ChangedScreen.Set(s.Window, new PixelRect(0, 0, 700, 360));
+        s.Window.FollowScreens();
+        await Drawn();
+        Assert.True(s.Rect.Height <= 360 && s.Rect.Y >= 0 && s.Rect.Bottom <= 360);
+        AllIsReachable(s, "small work area");
+    });
+
+    [Fact]
     public Task ThePinnedOverlayStaysOnAScreenThatChanges() => OnStage(async s =>
     {
         var full = s.Screen;
@@ -295,7 +349,7 @@ public partial class CompanionOverlayTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public Task ALongTaskListLeavesAThirdToTheChat(bool pinned) => OnStage(async s =>
+    public Task ALongTaskListLeavesRoomForTheChat(bool pinned) => OnStage(async s =>
     {
         var vm = s.Vm;
         (vm.Prompt, vm.ReplyText) = ("Question", Lines(pinned ? 20 : 1));
@@ -322,7 +376,7 @@ public partial class CompanionOverlayTests
         foreach (var (name, open) in new[] { ("long", false), ("long-open", true) })
         {
             vm.ShowTaskList([.. Working(40), .. Finished(12)], Now);
-            vm.EndedOpen = open;
+            vm.SelectedTab = open ? TaskTab.Completed : TaskTab.Running;
             await Drawn();
             Picture(s.Window, $"list-{name}-{(pinned ? "pinned" : "free")}");
             ChatKeepsItsShare(s, name);
@@ -335,11 +389,12 @@ public partial class CompanionOverlayTests
             s.IsOnScreen();
             // It takes the room that it may have.
             var (list, chat) = (Part(s, "TaskArea"), Part(s, "Conversation"));
-            Assert.InRange(list.Height / (chat.Bottom - list.Y), 0.55, 0.67);
+            Assert.InRange(active.Viewport.Height, 40, 310);
+            Assert.True(chat.Height >= 120);
         }
-        vm.EndedOpen = false;
+        vm.SelectedTab = TaskTab.Running;
         vm.ShowTaskList([], Now);
         await Drawn();
-        Assert.False(s.Window.FindControl<Control>("TaskDivider")!.IsEffectivelyVisible);
+        Assert.True(s.Window.FindControl<Control>("TaskTabs")!.IsEffectivelyVisible && vm.EmptyTab);
     });
 }

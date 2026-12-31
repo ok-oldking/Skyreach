@@ -1,0 +1,145 @@
+using System.Collections.ObjectModel;
+using System.Globalization;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using static Skyreach.Core.Localization.Localizer;
+
+namespace Skyreach.App.ViewModels;
+
+public enum TaskTab { Running, NeedsYou, Queue, Completed }
+
+public sealed record QueueProject(string Key, string Label, bool Selected, bool Held, bool CanPause);
+
+public sealed partial class OverlayViewModel
+{
+    public ObservableCollection<TaskItem> VisibleTasks { get; } = [];
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsRunningTab), nameof(IsNeedsYouTab), nameof(IsQueueTab), nameof(IsCompletedTab))]
+    private TaskTab _selectedTab;
+    public bool IsRunningTab => SelectedTab == TaskTab.Running;
+    public bool IsNeedsYouTab => SelectedTab == TaskTab.NeedsYou;
+    public bool IsQueueTab => SelectedTab == TaskTab.Queue;
+    public bool IsCompletedTab => SelectedTab == TaskTab.Completed;
+    [ObservableProperty] private string _runningTitle = T("Running") + " 0";
+    [ObservableProperty] private string _needsTitle = T("Needs you") + " 0";
+    [ObservableProperty] private string _queueTitle = T("Queue") + " 0";
+    [ObservableProperty] private string _completedTitle = T("Completed") + " 0";
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(SeveralProjects))] private IReadOnlyList<QueueProject> _queueProjects = [];
+    [ObservableProperty] private bool _canClearTasks;
+    [ObservableProperty] private bool _canClearProblems;
+    [ObservableProperty] private bool _emptyTab;
+    [ObservableProperty] private bool _showProjects;
+    public bool SeveralProjects => QueueProjects.Count > 1;
+    public event Action? FirstDraftShown;
+    public bool EditingDraft { get; set; }
+
+    private static readonly StringComparer ProjectComparer = StringComparer.OrdinalIgnoreCase;
+    private IReadOnlyDictionary<string, string> _manualPauses = new Dictionary<string, string>();
+    private string? _selectedProject;
+    private bool _hadDraft, _revealDraft;
+    [ObservableProperty] private string _queueAction = "";
+    [ObservableProperty] private bool _showQueueAction;
+
+    [RelayCommand]
+    private void ToggleQueue()
+    {
+        if (QueueProjects.FirstOrDefault(p => p.Selected && p.CanPause) is not { } project) return;
+        if (!_host.Agents.SetQueuePaused(project.Key, !project.Held)) ShowError("Could not change the project queue.");
+        RefreshTasks();
+    }
+
+    private void UpdateTabs()
+    {
+        var queued = ActiveTasks.Where(t => t.Tab == TaskTab.Queue).ToList();
+        // Queued projects first. Keep an empty project available while it runs or is held.
+        var names = new Dictionary<string, string>(ProjectComparer);
+        foreach (var item in queued.Concat(ActiveTasks.Where(t => t.HasQueue && !t.IsEnded)))
+            names.TryAdd(item.ProjectKey, item.Project);
+        foreach (var project in _manualPauses) names.TryAdd(project.Key, project.Value);
+        if (_selectedProject == null || !names.ContainsKey(_selectedProject)) _selectedProject = names.Keys.FirstOrDefault();
+        var duplicates = names.Values.GroupBy(n => n, ProjectComparer).Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet(ProjectComparer);
+        var paused = ActiveTasks.Where(t => t.Paused).Select(t => t.ProjectKey).ToHashSet(ProjectComparer);
+        var available = ActiveTasks.Where(t => t.HasQueue).Select(t => t.ProjectKey).ToHashSet(ProjectComparer);
+        var projects = names.Select((p, index) =>
+        {
+            var name = duplicates.Contains(p.Value) ? $"{index + 1} · {p.Value}" : p.Value;
+            var held = _manualPauses.ContainsKey(p.Key);
+            return new QueueProject(p.Key, (held || paused.Contains(p.Key) ? "Ⅱ " : "") + name,
+                ProjectComparer.Equals(p.Key, _selectedProject), held, held || available.Contains(p.Key));
+        }).ToList();
+        if (!QueueProjects.SequenceEqual(projects)) QueueProjects = projects;
+        RunningTitle = $"{T("Running")} {ActiveTasks.Count(t => t.Tab == TaskTab.Running)}";
+        NeedsTitle = $"{T("Needs you")} {ActiveTasks.Count(t => t.Tab == TaskTab.NeedsYou)}";
+        QueueTitle = $"{T("Queue")} {queued.Count}" + (_manualPauses.Count > 0 || paused.Count > 0 ? " Ⅱ" : "");
+        CompletedTitle = $"{T("Completed")} {EndedTasks.Count}";
+
+        var draft = ActiveTasks.Any(t => t.IsDraft);
+        if (!draft || !_hadDraft) _revealDraft = draft;
+        _hadDraft = draft;
+        RevealDraftWhenReady();
+        UpdateVisibleTasks();
+    }
+
+    internal void RevealDraftWhenReady()
+    {
+        if (!_revealDraft || EditingDraft || HasOpenTask || !BoxIsEmpty || HasAttachments || IsDictating || HasRecording || IsTakingSpeech) return;
+        _revealDraft = false;
+        SelectedTab = TaskTab.NeedsYou;
+        FirstDraftShown?.Invoke();
+    }
+
+    [RelayCommand]
+    private void SelectTab(TaskTab tab)
+    {
+        _revealDraft = false;
+        SelectedTab = tab;
+    }
+
+    partial void OnSelectedTabChanged(TaskTab value) => UpdateVisibleTasks();
+
+    public event Action? ProjectSelected;
+
+    [RelayCommand]
+    private void SelectProject(string key)
+    {
+        _selectedProject = key;
+        QueueProjects = QueueProjects.Select(p => p with { Selected = ProjectComparer.Equals(p.Key, key) }).ToList();
+        UpdateVisibleTasks();
+        ProjectSelected?.Invoke();
+    }
+
+    [RelayCommand]
+    private void StepProject(string direction)
+    {
+        var index = QueueProjects.ToList().FindIndex(p => p.Selected);
+        if (index < 0) return;
+        SelectProject(QueueProjects[(index + (direction == "next" ? 1 : -1) + QueueProjects.Count) % QueueProjects.Count].Key);
+    }
+
+    private void UpdateVisibleTasks()
+    {
+        var selection = QueueProjects.FirstOrDefault(p => p.Selected);
+        ShowProjects = IsExpanded && SelectedTab == TaskTab.Queue && selection != null;
+        ShowQueueAction = selection?.CanPause == true;
+        QueueAction = T(selection?.Held == true ? "Resume queue" : "Pause queue");
+        CanClearTasks = IsExpanded && SelectedTab == TaskTab.Completed && EndedTasks.Count > 1;
+        CanClearProblems = IsExpanded && SelectedTab == TaskTab.NeedsYou && ActiveTasks.Count(t => t.IsAttention && t.CanDismiss) > 1;
+        foreach (var item in ActiveTasks.Concat(EndedTasks))
+            item.IsShown = IsExpanded ? item.Tab == SelectedTab && (SelectedTab != TaskTab.Queue || ProjectComparer.Equals(item.ProjectKey, _selectedProject))
+                : item.IsAttention && !item.IsEnded;
+        Arrange(VisibleTasks, ActiveTasks.Concat(EndedTasks).Where(t => t.IsShown).ToList());
+        EmptyTab = IsExpanded && VisibleTasks.Count == 0;
+    }
+
+    internal static string CompletionTime(DateTime? ended, DateTime now)
+    {
+        if (ended is not { } finish) return "";
+        var local = finish.ToLocalTime();
+        var days = (now.ToLocalTime().Date - local.Date).Days;
+        if (days == 1) return T("Yesterday");
+        if (days != 0) return local.ToString("d", CultureInfo.CurrentCulture);
+        var elapsed = now - finish;
+        if (elapsed.TotalMinutes < 1) return T("Just now");
+        return elapsed.TotalHours < 1 ? T("{0} min ago", (int)elapsed.TotalMinutes) : T("{0} hr ago", (int)elapsed.TotalHours);
+    }
+}

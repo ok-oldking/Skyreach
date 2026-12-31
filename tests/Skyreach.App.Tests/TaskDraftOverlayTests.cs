@@ -87,7 +87,7 @@ public partial class CompanionOverlayTests
     });
 
     [Fact]
-    public Task DraftAndCountdownCardsRenderUncollapsedWithButtonsNotesAndLocalization()
+    public Task DraftAndCountdownCardsKeepButtonsNotesAndLocalization()
     {
         var chat = new PlainChat();
         return Run(async (host, vm, _) =>
@@ -136,11 +136,9 @@ public partial class CompanionOverlayTests
                 await Drawn();
 
                 var active = window.FindControl<ScrollViewer>("ActiveTaskList")!;
-                var history = window.FindControl<ScrollViewer>("EndedTaskList")!;
                 Assert.True(active.IsEffectivelyVisible);
-                Assert.False(vm.EndedOpen);
-                Assert.False(history.IsEffectivelyVisible);
-                Assert.Equal("1 need you · 1 sending soon", vm.ActiveTasks[0].GroupHeader);
+                Assert.True(vm.IsNeedsYouTab);
+                Assert.Equal("Needs you 2", vm.NeedsTitle);
 
                 var cards = active.GetVisualDescendants().OfType<Border>().Where(b => b.Classes.Contains("task") && b.IsEffectivelyVisible).ToList();
                 Assert.Equal(2, cards.Count);
@@ -152,15 +150,22 @@ public partial class CompanionOverlayTests
                 Assert.Contains("Claude Code · skyreach · Settings refactor", draftItem.Place);
                 Assert.Contains("Split settings cards", draftItem.Notes);
                 var draftButtons = cards[0].GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible && b.Classes.Contains("chip")).Select(b => b.Content?.ToString() ?? "").ToArray();
-                Assert.Equal(["Send", "Cancel"], draftButtons);
+                Assert.Equal(["Edit", "Send", "Cancel"], draftButtons);
 
                 // Second card: PendingDispatch (15s live countdown + Send now + Cancel)
                 var pendingItem = vm.ActiveTasks[1];
                 Assert.Equal(("p1", "Sending in 15s", "Send now", "Cancel", true, true),
                     (pendingItem.Id, pendingItem.Stage, pendingItem.SendLabel, pendingItem.StopLabel, pendingItem.CanSend, pendingItem.CanStop));
                 var pendingButtons = cards[1].GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible && b.Classes.Contains("chip")).Select(b => b.Content?.ToString() ?? "").ToArray();
-                Assert.Equal(UsageLimits.Agents.Select(a => a.App == "codex" ? "✓ Codex" : a.Name).Concat(["Send now", "Cancel"]), pendingButtons);
-                Assert.Equal(2, cards[1].GetVisualDescendants().OfType<ComboBox>().Count(b => b.IsEffectivelyVisible));
+                Assert.Equal(["Edit", "Send now", "Cancel"], pendingButtons);
+                var edit = cards[1].GetVisualDescendants().OfType<Button>().Single(b => b.Content as string == "Edit");
+                edit.Flyout!.ShowAt(edit);
+                await Drawn();
+                var options = Assert.IsType<ScrollViewer>(Assert.IsType<Flyout>(edit.Flyout).Content);
+                Assert.Equal(2, options.GetVisualDescendants().OfType<ComboBox>().Count(b => b.IsEffectivelyVisible));
+                Assert.Equal(UsageLimits.Agents.Select(a => a.App == "codex" ? "✓ Codex" : a.Name),
+                    options.GetVisualDescendants().OfType<Button>().Where(b => b.Classes.Contains("chip")).Select(b => b.Content));
+                edit.Flyout.Hide();
                 Assert.Contains("Proposed agent: Codex", pendingItem.Notes);
                 Assert.Contains("Most remaining quota (82%)", pendingItem.Notes);
 
@@ -208,7 +213,7 @@ public partial class CompanionOverlayTests
                 {
                     await Task.CompletedTask;
                     vm.ShowTaskList([draft, pending, ended], now);
-                    Assert.Equal("1 个需要你处理 · 1 个即将发送", vm.ActiveTasks[0].GroupHeader);
+                    Assert.Equal("需要你处理 2", vm.NeedsTitle);
                     Assert.Equal(("等待确认", "发送", "取消"), (vm.ActiveTasks[0].Stage, vm.ActiveTasks[0].SendLabel, vm.ActiveTasks[0].StopLabel));
                     Assert.Equal(("15 秒后发送", "立即发送", "取消"), (vm.ActiveTasks[1].Stage, vm.ActiveTasks[1].SendLabel, vm.ActiveTasks[1].StopLabel));
                     vm.ShowTaskCommand.Execute(vm.ActiveTasks[0]);
@@ -285,6 +290,10 @@ public partial class CompanionOverlayTests
                 // Click Send on the card -> launches directly in C#, ZERO main-chat LLM messages!
                 await vm.SendDraftCommand.ExecuteAsync(card);
                 await Until(() => other.Starts == 1);
+                vm.RefreshTasks();
+                Assert.Equal(("Needs you 0", "Queue 0"), (vm.NeedsTitle, vm.QueueTitle));
+                Assert.True(vm.IsNeedsYouTab && vm.EmptyTab);
+                Assert.Single(vm.Tasks, t => t.Id == card.Id);
                 Assert.Empty(chat.Sent);
                 Assert.False(vm.IsReplyPending);
             }

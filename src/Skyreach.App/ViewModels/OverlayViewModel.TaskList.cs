@@ -61,7 +61,7 @@ public sealed partial class TaskItem(string id) : ObservableObject
     /// <summary>How long it waited before its agent began, which is no part of the time in the list.</summary>
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(FullState))] private string _queueTime = "";
     /// <summary>For the details, which have no other place for the branch, the time in the queue and the tokens.</summary>
-    public string FullState => string.Join(" · ", new[] { State, BranchDetail, QueueTime, Tokens == NoTokens ? "" : Tokens }.Where(t => t.Length > 0));
+    public string FullState => string.Join(" · ", new[] { State, BranchDetail, QueueTime, FinishedAt, Tokens == NoTokens ? "" : Tokens }.Where(t => t.Length > 0));
     /// <summary>The waiting tasks that can take this one in.</summary>
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(CanJoin))] private IReadOnlyList<Choice> _joinChoices = [];
     public bool CanJoin => JoinChoices.Count > 0;
@@ -82,11 +82,13 @@ public sealed partial class TaskItem(string id) : ObservableObject
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(Line), nameof(ShowDetail), nameof(Remark))] private bool _isAttention;
     /// <summary>The small view only has room for what waits for the user now.</summary>
     [ObservableProperty] private bool _isShown = true;
-    /// <summary>How many there are in its group. Only the first entry of a group with several has it.</summary>
-    [ObservableProperty] private string _groupHeader = "";
-    /// <summary>The button beside it, which shows the rest of a long group or hides it again.</summary>
-    [ObservableProperty] private string _groupMore = "";
-    [ObservableProperty] private bool _groupCanClear;
+    internal string ProjectKey = "", Project = "";
+    internal bool Paused, HasQueue;
+    internal TaskTab? Tab;
+    [ObservableProperty] private string _caption = "";
+    [ObservableProperty] private string _cardTime = "";
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(FullState))] private string _finishedAt = "";
+    [ObservableProperty] private bool _showCombine;
     /// <summary>The place without the model and the project, which the step takes the room of.</summary>
     internal string ShortPlace = "";
     /// <summary>What follows the stage in the entry.</summary>
@@ -139,47 +141,20 @@ public sealed partial class TaskItem(string id) : ObservableObject
 /// <summary>The work that other chats do for the user. It stays visible until it is done, whatever the open chat shows.</summary>
 public sealed partial class OverlayViewModel
 {
-    /// <summary>What went well needs no attention for long. What failed or left something open stays until the user takes it away.</summary>
-    private static readonly TimeSpan DoneLifetime = TimeSpan.FromHours(1);
-    /// <summary>These stay until the user takes them away, so they could fill the view. The others are one click away.</summary>
-    private const int MostProblems = 3;
     private const int TaskRefreshSeconds = 15;
 
     public ObservableCollection<TaskItem> Tasks { get; } = [];
-    /// <summary>What needs the user, then what goes on, then what waits. It is always in the full view, except while the details of a task are open, and nothing can fold it.
-    /// What ended without being settled is here as well, because nothing else tells the user about it for good.</summary>
     public ObservableCollection<TaskItem> ActiveTasks { get; } = [];
-    /// <summary>What is over and settled. Only these can be folded. One that left something open which needs no decision is in neither list: the agent of the chat
-    /// decides what the user hears of it, and its details and the history have all of it.</summary>
     public ObservableCollection<TaskItem> EndedTasks { get; } = [];
-    [ObservableProperty] private bool _endedOpen;
-    [ObservableProperty] private bool _allProblemsOpen;
     /// <summary>The tasks that need the user now. A card in the conversation about another one is only history.</summary>
     [ObservableProperty] private IReadOnlyList<string> _tasksWithNeeds = [];
-    [ObservableProperty] private string _endedSummary = "";
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowTasks))] private bool _taskNeedsUser;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowTasks))] private bool _hasPendingDispatch;
-    [ObservableProperty] private bool _canClearTasks;
-    [ObservableProperty] private bool _tasksDone;
-    internal const double EndedTasksLimit = 168;
-    [ObservableProperty] private double _endedTasksMaxHeight = EndedTasksLimit;
-    /// <summary>What the finished tasks would take, as measured by the window.</summary>
-    internal double EndedTasksHeight { get; set; }
-    /// <summary>How high all active entries are, as the window measured them, and how much of that the screen has room for.</summary>
-    internal double ActiveTasksHeight { get; set; }
-    [ObservableProperty] private double _activeTasksMaxHeight = double.PositiveInfinity;
-    internal double ActiveTasksRoom => ActiveTasks.Count == 0 || HasOpenTask ? 0 : Math.Min(ActiveTasksHeight, ActiveTasksMaxHeight) + 10;
-    /// <summary>The line between the tasks and the conversation, with its margins.</summary>
-    internal const double DividerRoom = 7;
-    /// <summary>What the conversation has to leave free for the lists above and below it.</summary>
-    internal double ListRoom => (HasTasks && !HasOpenTask ? DividerRoom : 0) + ActiveTasksRoom + (EndedTasks.Count == 0 || HasOpenTask ? 0 : EndedOpen ? Math.Min(EndedTasksHeight, EndedTasksMaxHeight) + 40 : 32);
-    /// <summary>Something is in the list. A task that only has follow-ups for the agent is not.</summary>
     public bool HasTasks => ActiveTasks.Count + EndedTasks.Count > 0;
     // Attention and the pet-to-panel grace period can keep the small view visible
     // after an exit. Task updates alone must never open its list.
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowTasks))] private bool _overSmallView;
-    public bool ShowTasks => ActiveTasks.Count > 0 && (IsExpanded ? !HasOpenTask : OverSmallView && (TaskNeedsUser || HasPendingDispatch));
-    public bool ShowEndedTasks => EndedTasks.Count > 0 && IsExpanded && !HasOpenTask;
+    public bool ShowTasks => IsExpanded ? !HasOpenTask : OverSmallView && (TaskNeedsUser || HasPendingDispatch);
     private int _taskTicks;
 
     partial void OnIsExpandedChanged(bool value)
@@ -191,9 +166,8 @@ public sealed partial class OverlayViewModel
             RefreshOpenTask();
         }
         OnPropertyChanged(nameof(ShowTasks));
-        OnPropertyChanged(nameof(ShowEndedTasks));
         OnPropertyChanged(nameof(ShowChatNotice));
-        Group();
+        UpdateVisibleTasks();
     }
 
     private void TickTasks()
@@ -216,7 +190,7 @@ public sealed partial class OverlayViewModel
 
     internal void RefreshTasks()
     {
-        var (tasks, now) = (_host.Agents.Snapshot(), DateTime.UtcNow);
+        var (tasks, now) = (_host.Agents.Snapshot(out _manualPauses), DateTime.UtcNow);
         // What has not started yet is no work, and what this conversation does itself is counted with it.
         _log.Tasks(ChatKey, tasks.Where(t => !t.Here && t.Stage != AgentTaskStage.WaitsForReset && !(t.NeverSent && t.Ended == null)).ToList(), now);
         ShowTaskList(tasks, now);
@@ -233,7 +207,8 @@ public sealed partial class OverlayViewModel
             _workVersion = version;
             OnPropertyChanged(nameof(ReviewReport));
         }
-        var shown = tasks.Where(t => t.Ended is not { } ended || now - ended < DoneLifetime || t.Id == (OpenTask?.Id ?? _reopening) || t.Stage is AgentTaskStage.Failed or AgentTaskStage.Unconfirmed or AgentTaskStage.Unverified or AgentTaskStage.Unresolved).ToList();
+        // Snapshot already applies dismissal, takeover and archive rules.
+        var shown = tasks;
         for (var i = 0; i < shown.Count; i++)
         {
             var at = i;
@@ -246,12 +221,10 @@ public sealed partial class OverlayViewModel
         }
         while (Tasks.Count > shown.Count) Tasks.RemoveAt(Tasks.Count - 1);
         Arrange();
-        if (EndedTasks.Count == 0) EndedOpen = false;
         if (OpenTask != null && _reported == null && !Tasks.Contains(OpenTask)) OpenTask = null;
         RefreshOpenTask();
         ExpireTaskNotice(now);
         OnPropertyChanged(nameof(HasTasks));
-        OnPropertyChanged(nameof(ShowEndedTasks));
         OnPropertyChanged(nameof(ShowChatNotice));
     }
 
@@ -259,62 +232,17 @@ public sealed partial class OverlayViewModel
     private void Arrange()
     {
         var problems = Tasks.Where(t => t is { IsAttention: true, IsEnded: true }).OrderByDescending(t => t.NeedsUser).ToList();
-        if (problems.Count <= MostProblems) AllProblemsOpen = false;
-        var asks = Tasks.Where(t => t is { IsAttention: true, IsEnded: false, Movable: false });
-        Arrange(ActiveTasks, [.. asks, .. AllProblemsOpen ? problems : problems.Take(MostProblems),
-            .. Tasks.Where(t => t is { IsAttention: false, IsEnded: false, Movable: false }).OrderBy(t => t.IsWaiting),
-            .. Tasks.Where(t => t.Movable)]);
-        Arrange(EndedTasks, Tasks.Where(t => t is { IsAttention: false, IsEnded: true, Tracked: false }).ToList());
+        var asks = Tasks.Where(t => t is { IsAttention: true, IsEnded: false });
+        Arrange(ActiveTasks, [.. asks.OrderByDescending(t => t.IsDraft), .. problems,
+            .. Tasks.Where(t => !t.IsAttention && !t.IsEnded).OrderBy(t => t.Tab == TaskTab.Queue)]);
+        Arrange(EndedTasks, Tasks.Where(t => t.Tab == TaskTab.Completed).ToList());
         TaskNeedsUser = Tasks.Any(t => t is { IsAttention: true, IsEnded: false, IsPendingDispatch: false });
         HasPendingDispatch = Tasks.Any(t => t.IsPendingDispatch);
-        EndedSummary = EndedTasks.Count > 0 ? T("{0} finished", EndedTasks.Count) : "";
-        TasksDone = EndedTasks.Count > 0 && EndedTasks.All(t => t.IsDone);
-        CanClearTasks = EndedTasks.Count > 1;
         var needs = Tasks.Where(t => t.IsAttention && t.NeedsUser).Select(t => t.Id).ToList();
         if (!needs.SequenceEqual(TasksWithNeeds)) TasksWithNeeds = needs;
-        Group();
+        UpdateTabs();
         OnPropertyChanged(nameof(ShowTasks));
     }
-
-    /// <summary>Tells how many there are above each group with several. A single entry says everything itself.</summary>
-    private void Group()
-    {
-        foreach (var task in EndedTasks) (task.IsShown, task.GroupHeader, task.GroupMore, task.GroupCanClear) = (true, "", "", false);
-        var firstNeed = ActiveTasks.FirstOrDefault(t => t.IsAttention && !t.Movable);
-        var firstRoutine = ActiveTasks.FirstOrDefault(t => !t.IsAttention && !t.Movable);
-        var pending = ActiveTasks.Where(t => t.Movable).ToList();
-        foreach (var task in ActiveTasks)
-        {
-            task.IsShown = IsExpanded || task is { IsAttention: true, IsEnded: false };
-            if (task.Movable)
-            {
-                task.GroupHeader = IsExpanded && pending.Count > 1 && task == pending[0] ? T("Project queues · {0} pending", pending.Count) : "";
-                (task.GroupMore, task.GroupCanClear) = ("", false);
-                continue;
-            }
-            var group = !IsExpanded || task != firstNeed && task != firstRoutine ? [] : Tasks.Where(t => !t.Movable && (t.IsAttention ? task.IsAttention : !task.IsAttention && !t.IsEnded)).ToList();
-            var problems = task.IsAttention ? group.Count(t => t.IsEnded) : 0;
-            task.GroupHeader = group.Count < 2 ? "" : string.Join(" · ", new (int Number, string One)[]
-            {
-                (group.Count(t => t is { IsAttention: true, NeedsUser: true, IsPendingDispatch: false }), "{0} need you"),
-                (group.Count(t => t is { IsAttention: true, NeedsUser: false, IsPendingDispatch: false }), "{0} issues"),
-                (group.Count(t => t.IsPendingDispatch), "{0} sending soon"),
-                (group.Count(t => t is { IsAttention: false, IsWaiting: false }), "{0} running"),
-                (group.Count(t => t is { IsAttention: false, IsWaiting: true }), "{0} waiting")
-            }.Where(p => p.Number > 0).Select(p => T(p.One, p.Number)));
-            task.GroupMore = problems <= MostProblems ? "" : AllProblemsOpen ? T("Show less") : T("Show {0} more", problems - MostProblems);
-            // Only when all of them are in view, so nothing is removed unseen.
-            task.GroupCanClear = problems > 1 && (problems <= MostProblems || AllProblemsOpen);
-        }
-    }
-
-    partial void OnAllProblemsOpenChanged(bool value)
-    {
-        if (Tasks.Count(t => t is { IsAttention: true, IsEnded: true }) > MostProblems) Arrange();
-    }
-
-    [RelayCommand]
-    private void ToggleProblems() => AllProblemsOpen = !AllProblemsOpen;
 
     /// <summary>In place, so that the entries that stay are not built again.</summary>
     private static void Arrange(ObservableCollection<TaskItem> list, List<TaskItem> wanted)
@@ -454,14 +382,32 @@ public sealed partial class OverlayViewModel
         item.WaitsForOutside = item.Tracked && task.Waiting && task.Work?.Handling == null;
         item.HasFailed = task.Stage == AgentTaskStage.Failed;
         item.IsDone = task.Stage == AgentTaskStage.Completed;
-        item.IsEnded = task.Ended != null;
+        item.IsEnded = task.Ended != null || task.Stage is AgentTaskStage.Completed or AgentTaskStage.Stopped or AgentTaskStage.NoLongerFollowed;
+        item.Tab = item.IsAttention || item.NeedsUser ? TaskTab.NeedsYou :
+            item.Tracked ? null : item.IsEnded ? TaskTab.Completed :
+            item.IsWaiting || item.Movable ? TaskTab.Queue : TaskTab.Running;
+        item.ProjectKey = task.ProjectKey.Length > 0 ? task.ProjectKey : task.Project;
+        item.Project = task.Project.Length > 0 ? task.Project : T("No project");
+        item.HasQueue = task.ProjectKey.Length > 0;
+        var held = _manualPauses.ContainsKey(item.ProjectKey);
+        item.Paused = held || task.PausedProject || task.BlockedByPause || task.CanResumeProject;
+        item.ShowCombine = item.CanJoin && item.Tab != TaskTab.Queue;
+        item.FinishedAt = task.Ended?.ToLocalTime().ToString("G", CultureInfo.CurrentCulture) ?? "";
+        item.CardTime = item.Tab == TaskTab.Completed ? CompletionTime(task.Ended, now) :
+            time is { } runtime ? Elapsed(runtime) : "";
+        item.Caption = item.Tab switch
+        {
+            TaskTab.Running => item.Project,
+            TaskTab.Queue => (held ? T("Queue paused") + " · " : "") + (task.Blocked.Length > 0 ? task.Blocked.ReplaceLineEndings(" ") : state),
+            _ => $"{state} · {item.Project}"
+        };
         item.IsWaitingForReset = task.Stage == AgentTaskStage.WaitsForReset;
         item.IsDraft = task.Stage == AgentTaskStage.Draft;
         item.IsPendingDispatch = task.Stage == AgentTaskStage.PendingDispatch;
         item.IsCountdownHeld = task.CountdownLeft != null;
         item.CanSend = task.CanSend;
         item.SendLabel = task.Stage == AgentTaskStage.PendingDispatch ? T("Send now") : T("Send");
-        item.IsRunning = task.Ended == null && !item.NeedsUser && task.Stage is not (AgentTaskStage.Draft or AgentTaskStage.PendingDispatch or AgentTaskStage.WaitsForTask or AgentTaskStage.WaitsForReset or AgentTaskStage.Queued);
+        item.IsRunning = item.Tab == TaskTab.Running;
         item.IsWorking = item.IsRunning && task.Stage == AgentTaskStage.Working;
         // Following is Skyreach's own part, so it can always end.
         item.CanStop = task.Ended == null && (task.CanStop || task.Followed);

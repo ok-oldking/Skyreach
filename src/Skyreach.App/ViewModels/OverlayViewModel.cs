@@ -123,6 +123,11 @@ public sealed partial class OverlayViewModel : ObservableObject
         ModelLabel = T("Model");
         WireChat(host.Chat);
         WireAgentTasks();
+        PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName is nameof(HasOpenTask) or nameof(BoxIsEmpty) or nameof(HasAttachments)
+                or nameof(IsDictating) or nameof(HasRecording) or nameof(IsTakingSpeech)) RevealDraftWhenReady();
+        };
         ShowMainAgent();
         host.ChatIsBusy = () => ChatIsBusy;
         host.ChatChanging += OnChatChanging;
@@ -301,9 +306,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     // (header, whole conversation and composer).
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsSmallView), nameof(ShowComposer), nameof(FitsText), nameof(ShowStatus), nameof(ShowFreeMicRow), nameof(ShowRecordingNote), nameof(ShowRecordingRow))] private bool _isExpanded;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsSmallView), nameof(FitsText), nameof(ShowStatus), nameof(ShowFreeMicRow))] private bool _isContentVisible = true;
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(TaskRequestMaxHeight))] private double _replyMaxHeight = 520;
-    /// <summary>The chosen conversation height or the space inherited by a task. NaN fits the content.</summary>
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ConversationMinHeight), nameof(TaskRequestMaxHeight))] private double _replyHeight = double.NaN;
+    [ObservableProperty] private double _replyMaxHeight = double.PositiveInfinity;
 
     public bool IsSmallView => IsContentVisible && !IsExpanded;
     public bool ShowComposer => IsExpanded || IsDictating;

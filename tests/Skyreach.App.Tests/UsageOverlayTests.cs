@@ -30,22 +30,23 @@ public partial class CompanionOverlayTests
                 Task_("d", AgentTaskStage.Working),
                 Task_("e", AgentTaskStage.Failed, ended: true) with { NeverSent = true }
             ], Now);
-            vm.EndedOpen = true;
             // While it runs, every count is only what there is so far.
             Assert.Equal(["184k", "≥2.4M", "–", "", ""], vm.Tasks.Select(t => t.Tokens));
             Assert.Contains("240k new input · 2.1M from cache · 31k output", vm.Tasks[1].Facts!.Note);
             foreach (var width in new[] { 700, 520 })
+            foreach (var tab in Enum.GetValues<TaskTab>())
             {
+                vm.SelectedTab = tab;
                 window.Width = width;
                 await Drawn();
                 // The entry stays clean. The number is in the tip of its ring. What failed is first, then the active tasks.
                 var list = window.FindControl<StackPanel>("TaskList")!.GetVisualDescendants().ToList();
                 Assert.DoesNotContain(list.OfType<TextBlock>(), t => t.IsEffectivelyVisible && t.Text is "184k" or "≥2.4M" or "–");
-                Assert.Equal([null, "184k", "–", "≥2.4M", "–"], list.OfType<UsageRing>().Select(r => r.Facts?.Items.Single().Value));
+                Assert.Equal(vm.VisibleTasks.Select(t => t.Facts?.Items.Single().Value), list.OfType<UsageRing>().Select(r => r.Facts?.Items.Single().Value));
             }
             // The details have no other place for the number, and say nothing about an unknown one.
             Assert.EndsWith(" · 184k", vm.Tasks[0].FullState);
-            Assert.Equal(vm.Tasks[2].State, vm.Tasks[2].FullState);
+            Assert.Equal(vm.Tasks[2].State + " · " + vm.Tasks[2].FinishedAt, vm.Tasks[2].FullState);
             Assert.Equal(vm.Tasks[3].State, vm.Tasks[3].FullState);
         }
         finally

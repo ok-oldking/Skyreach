@@ -8,6 +8,136 @@ public sealed class DevelopmentQueueTests : ParallelWork
         SendAsync(tasks, new { project = _project, message, summary = message, app, before, branch, after });
 
     [Fact]
+    public async Task ManualQueuePauseLetsActiveWorkFinishAndKeepsTheLineAcrossRestart()
+    {
+        string key, first, second, dependent;
+        await using (var tasks = Tasks())
+        {
+            var active = await Edit(tasks, "Active");
+            var run = await StartedAsync("Active");
+            key = Assert.Single(tasks.Snapshot()).ProjectKey;
+            first = await Edit(tasks, "First");
+            Assert.True(tasks.SetQueuePaused(key, true));
+            Assert.False(run.Done.Task.IsCompleted);
+            second = await Edit(tasks, "Second");
+            dependent = await Edit(tasks, "Dependent", after: first);
+            Assert.False(tasks.MoveTask(dependent, first, false));
+            Assert.Equal("Queue paused", await tasks.StartParallelAsync(second));
+            var other = await EditAsync(tasks, Plain("other"), "claude", "Other");
+            (await StartedAsync("Other")).Finish();
+            await ReportAsync(tasks, other);
+            run.Finish();
+            await ReportAsync(tasks, active);
+            Assert.Equal([first, second, dependent], tasks.Snapshot().Where(t => t.Movable).Select(t => t.Id));
+            Assert.Equal(["Active", "Other"], _runs.Select(r => r.Message));
+        }
+        await using var restored = Tasks();
+        restored.Start();
+        var rows = restored.Snapshot(out var paused);
+        Assert.Equal(key, Assert.Single(paused).Key);
+        Assert.Equal([first, second, dependent], rows.Where(t => t.Movable).Select(t => t.Id));
+        restored.Allow(false);
+        Assert.False(restored.SetQueuePaused(key, false));
+        restored.Allow(true);
+        Assert.True(restored.SetQueuePaused(key, false));
+        foreach (var name in new[] { "First", "Second", "Dependent" })
+        {
+            var run = await StartedAsync(name);
+            Assert.Single(_runs, r => !r.Done.Task.IsCompleted);
+            run.Finish();
+        }
+        await ReportAsync(restored, dependent);
+        Assert.Equal(["Active", "Other", "First", "Second", "Dependent"], _runs.Select(r => r.Message));
+    }
+
+    [Fact]
+    public async Task ManualQueuePauseCatchesAnExistingFolderWaitAndReleasesTheFolder()
+    {
+        await using var tasks = Tasks();
+        var parent = Plain("parent");
+        var child = Plain("parent", "child");
+        var writer = await EditAsync(tasks, parent, "claude", "Parent");
+        var run = await StartedAsync("Parent");
+        var id = await EditAsync(tasks, child, "claude", "Child");
+        var waiting = tasks.Snapshot().Single(t => t.Id == id);
+        Assert.Equal(AgentTaskStage.Queued, waiting.Stage);
+        Assert.Contains("Parent", waiting.Blocked);
+        Assert.True(tasks.SetQueuePaused(waiting.ProjectKey, true));
+        run.Finish();
+        await ReportAsync(tasks, writer);
+        var other = await EditAsync(tasks, parent, "claude", "Parent again");
+        (await StartedAsync("Parent again")).Finish();
+        await ReportAsync(tasks, other);
+        Assert.Equal(["Parent", "Parent again"], _runs.Select(r => r.Message));
+        Assert.True(tasks.SetQueuePaused(waiting.ProjectKey, false));
+        (await StartedAsync("Child")).Finish();
+        await ReportAsync(tasks, id);
+    }
+
+    [Fact]
+    public async Task ManualQueueResumeNeverReleasesFailureHoldsOrUnsatisfiedDependencies()
+    {
+        await using var tasks = Tasks();
+        var active = await Edit(tasks, "Active");
+        var run = await StartedAsync("Active");
+        var key = Assert.Single(tasks.Snapshot()).ProjectKey;
+        Assert.True(tasks.SetQueuePaused(key, true));
+        var depends = await Edit(tasks, "Depends", after: active);
+        var later = await Edit(tasks, "Later");
+        run.Finish("Test failed");
+        await ReportAsync(tasks, active);
+        Assert.True(tasks.SetQueuePaused(key, false));
+        Assert.True(tasks.Snapshot().Single(t => t.Id == active).CanResumeProject);
+        Assert.Contains("Test failed", tasks.Snapshot().Single(t => t.Id == later).Blocked);
+        Assert.True(tasks.SetQueuePaused(key, true));
+        Assert.True(tasks.ResumeProject(active));
+        var last = await Edit(tasks, "Last");
+        Assert.Single(_runs);
+        Assert.True(tasks.SetQueuePaused(key, false));
+        (await StartedAsync("Later")).Finish();
+        (await StartedAsync("Last")).Finish();
+        await ReportAsync(tasks, last);
+        Assert.Equal(AgentTaskStage.WaitsForTask, tasks.Snapshot().Single(t => t.Id == depends).Stage);
+        Assert.Equal(["Active", "Later", "Last"], _runs.Select(r => r.Message));
+    }
+
+    [Fact]
+    public async Task ManualQueuePauseSurvivesEmptyRestartAndHoldsIndependentArrivals()
+    {
+        string key, parallel, read;
+        await using (var tasks = Tasks())
+        {
+            var active = await Edit(tasks, "Active");
+            var run = await StartedAsync("Active");
+            key = Assert.Single(tasks.Snapshot()).ProjectKey;
+            Assert.True(tasks.SetQueuePaused(key, true));
+            run.Finish();
+            await ReportAsync(tasks, active);
+            tasks.Dismiss(active);
+            Assert.Empty(tasks.Snapshot());
+        }
+        await using (var tasks = Tasks())
+        {
+            tasks.Start();
+            tasks.Snapshot(out var paused);
+            Assert.Equal(key, Assert.Single(paused).Key);
+            parallel = await NewAsync(tasks, "claude", "Parallel");
+            read = await SendAsync(tasks, new { project = _project, app = "claude", message = "Read", work = "read" });
+            Assert.Equal(2, tasks.Snapshot().Count(t => t.ProjectKey == key && t.Stage == AgentTaskStage.Queued));
+            Assert.Single(_runs);
+        }
+        await using var later = Tasks();
+        later.Start();
+        Assert.Equal(2, later.Snapshot().Count(t => t.ProjectKey == key && t.Stage == AgentTaskStage.Queued));
+        Assert.True(later.SetQueuePaused(key, false));
+        (await StartedAsync("Parallel")).Finish();
+        (await StartedAsync("Read")).Finish();
+        await ReportAsync(later, parallel);
+        await ReportAsync(later, read);
+        Assert.Equal(3, _runs.Count);
+    }
+
+    [Fact]
     public async Task ConcurrentEditsTakeTurnsAcrossAgentsAndProjectsAreIndependent()
     {
         await using var tasks = Tasks();

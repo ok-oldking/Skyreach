@@ -14,7 +14,7 @@ public sealed partial class AgentTasks
     /// <summary>Its message is not written yet, so a change still reaches the agent. Call it inside the lock.</summary>
     private static bool Unstarted(AgentTask task) =>
         task is { Ended: null, Followed: false, Here: null, Integrates: "", Composed: false, ResumeAt: null, Scheduled: null }
-        && (task.IsDraft || task.After != null || task.Ticket != null || task is { Development.Sending: false });
+        && (task.IsDraft || task.After != null || task.Ticket != null || task.WaitingForResume || task is { Development.Sending: false });
 
     private static bool NeedsConfirmation(AgentTask task) => task is { IsDraft: true, Countdown: null };
 
@@ -210,7 +210,7 @@ public sealed partial class AgentTasks
                 // Amending a buffered draft resets the countdown without spawning a sub-agent.
                 else if (!launch && (dispatch == AgentTools.DispatchBuffered || task.Countdown != null)) SetCountdown(task);
                 // Nothing counts down to a place in the queue.
-                launch |= task.Countdown != null && Blocker(task) != null;
+                launch |= task.Countdown != null && QueueBlocked(task);
                 if (launch)
                 {
                     if (_denied) launch = false;

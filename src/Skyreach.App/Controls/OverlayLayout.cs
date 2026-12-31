@@ -59,10 +59,8 @@ public sealed class OverlayContent : Grid
 {
     protected override Type StyleKeyOverride => typeof(Grid);
 
-    /// <summary>What the tasks may take of the room for them and the conversation.</summary>
-    public const double TaskShare = 2.0 / 3;
-    /// <summary>What stays for the conversation, the tasks and the notices when the draft is long, and what the composer needs in any case.</summary>
-    private const double LeastMiddle = 170, LeastComposer = 130;
+    public TaskRows? Rows { get; set; }
+    public double TotalHeight { get; set; }
 
     public static readonly StyledProperty<bool> FillsProperty = AvaloniaProperty.Register<OverlayContent, bool>(nameof(Fills));
     public bool Fills { get => GetValue(FillsProperty); set => SetValue(FillsProperty, value); }
@@ -83,6 +81,7 @@ public sealed class OverlayContent : Grid
         if (!Fills || double.IsInfinity(availableSize.Height))
         {
             Tasks?.SetLimit(double.PositiveInfinity, this);
+            if (Rows != null) Rows.RowLimit = int.MaxValue;
             return base.MeasureOverride(availableSize);
         }
         double Take(int row, double height)
@@ -97,10 +96,13 @@ public sealed class OverlayContent : Grid
             return taken;
         }
         var rest = availableSize.Height - Take(0, double.PositiveInfinity);
-        rest -= Take(5, Math.Max(rest - LeastMiddle, LeastComposer));
-        rest -= Take(4, rest * 0.4);
-        Tasks?.SetLimit(Math.Max(0, Math.Floor(rest * TaskShare) - Tasks.Margin.Top - Tasks.Margin.Bottom), this);
-        rest -= Take(1, Math.Floor(rest * TaskShare));
+        // Measure the composer first. Its own scrollers handle attachments and long drafts.
+        rest -= Take(5, Math.Max(rest - 164, 132));
+        rest -= Take(4, Math.Max(0, rest - 154));
+        if (Rows != null) Rows.RowLimit = TaskRows.Cap(TotalHeight);
+        var room = Math.Max(0, rest - Math.Clamp(rest - 152, 42, 126));
+        Tasks?.SetLimit(Math.Max(0, room - Tasks.Margin.Top - Tasks.Margin.Bottom), this);
+        rest -= Take(1, room);
         Take(2, _rest = Math.Max(0, rest));
         return availableSize;
     }

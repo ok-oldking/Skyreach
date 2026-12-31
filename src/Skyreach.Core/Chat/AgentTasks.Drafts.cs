@@ -153,7 +153,7 @@ public sealed partial class AgentTasks
             {
                 var running = _tasks.Count(t => t is { Ended: null, Followed: false, ResumeAt: null, IsDraft: false } && !RunsApart(t));
                 // What has to queue behind work that began meanwhile needs no countdown for that. It can still be changed there.
-                foreach (var task in pending.Where(t => t.DispatchAt <= nowUtc || _countdownHold == CountdownHold.None && Blocker(t) != null).OrderBy(t => t.DispatchAt ?? DateTime.MaxValue))
+                foreach (var task in pending.Where(t => t.DispatchAt <= nowUtc || _countdownHold == CountdownHold.None && QueueBlocked(t)).OrderBy(t => t.DispatchAt ?? DateTime.MaxValue))
                 {
                     if (running >= MostRunning) break;
                     running++;
@@ -243,7 +243,7 @@ public sealed partial class AgentTasks
     {
         Sending?.Invoke(task.Label);
         _ = RunAsync(task, stop => DeliverAsync(task, stop));
-        if (await SettleAsync(task, () => task.Delivery == Delivery.Active || !task.Now && task.Delivery == Delivery.Queued || task.ResumeAt != null || task.Ticket != null || Pending(task) && task.Delivery == Delivery.Queued, token) is { } failed)
+        if (await SettleAsync(task, () => task.Delivery == Delivery.Active || !task.Now && task.Delivery == Delivery.Queued || task.ResumeAt != null || task.Ticket != null || task.WaitingForResume || Pending(task) && task.Delivery == Delivery.Queued, token) is { } failed)
             return failed == BecameBusy ? Busy(At(task.App, task.Chat, other), task.Title, task.Folder)
                 : new($"Task {task.Id} for \"{task.Title}\" ({AppName(task.App)}) failed. {failed}\n" + Details(task), true);
 

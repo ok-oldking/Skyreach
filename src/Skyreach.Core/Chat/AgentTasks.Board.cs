@@ -55,6 +55,9 @@ public sealed record AgentTaskView(string Id, string App, string AppName, string
     public IReadOnlyList<TaskRequirement> Requirements { get; init; } = [];
     public int Position { get; init; }
     public bool Movable { get; init; }
+    /// <summary>Display names can coincide. The overlay groups by the actual project.</summary>
+    public string ProjectKey { get; init; } = "";
+    public bool BlockedByPause { get; init; }
     public bool PausedProject { get; init; }
     public bool CanResumeProject { get; init; }
     /// <summary>Where it works, or "" while nobody knows yet.</summary>
@@ -150,10 +153,13 @@ public sealed partial class AgentTasks
 
     /// <summary>What still runs first, then what ended last. A task that a busy chat did not take is left out: the agent sent it another way.
     /// So is a task that another one has taken over: the user sees one line for the same work. One with something open stays, however many ended later and also after a restart.</summary>
-    public IReadOnlyList<AgentTaskView> Snapshot()
+    public IReadOnlyList<AgentTaskView> Snapshot() => Snapshot(out _);
+
+    public IReadOnlyList<AgentTaskView> Snapshot(out IReadOnlyDictionary<string, string> manualPauses)
     {
         lock (_gate)
         {
+            manualPauses = _manualPauses.AsReadOnly();
             var scheduled = Waiting();
             var shown = _tasks.Where(t => !t.Dismissed && !t.Hidden && (!t.Past || t.IsOpen || NeededByQueue(t) || Carries(t)) && t.Problem != BecameBusy && !IsShownElsewhere(t)).ToList();
             return scheduled.Concat(MergeRows()).Concat(shown.Where(t => t.Ended == null).Reverse().OrderBy(t => t.Development is { Claimed: false } d ? d.Order : int.MaxValue).Concat(shown.Where(t => t.Ended != null).OrderByDescending(t => t.EndedAt).Where((t, i) => i < ShownEnded || t.IsOpen || NeededByQueue(t) || Carries(t))).Select(View)).ToList();
@@ -225,20 +231,22 @@ public sealed partial class AgentTasks
         // Nothing tells when it goes on after a question that was answered in its app.
         CountWait(task);
         return Carry(task, View(task, task.After is { } first ? _tasks.FirstOrDefault(t => t.Id == first)?.Label ?? first :
-            task is { Ended: null, Integrates.Length: > 0 } ? task.Ticket?.Blocker?.Label : null));
+            task is { Ended: null, Integrates.Length: > 0 } ? task.Ticket?.Blocker?.Label : null, Blocker(task)));
     }
 
-    private AgentTaskView View(AgentTask task, string? waitsFor) => new(task.Id, task.App, ShownApp(task), task.Chat, task.Title, IsOwn(task.Folder) ? "" : Path.GetFileName(task.Folder), task.Label,
+    private AgentTaskView View(AgentTask task, string? waitsFor, AgentTask? blocker) => new(task.Id, task.App, ShownApp(task), task.Chat, task.Title, IsOwn(task.Folder) ? "" : Path.GetFileName(task.Folder), task.Label,
         Stage(task, waitsFor), task.Note, task.Problem ?? "", waitsFor ?? "",
         task.StartedAt ?? task.Created, task.EndedAt, task.Followed, task.CanStop, CanRetry(task),
         task.Added.Select(a => new AgentTaskChange(FirstText(a.Summary, ClaudeSessions.Preview(a.Text)), a.State)).ToList())
     {
         Requirements = task.Development?.Requests ?? [],
         Position = task.Development is { } d ? Line(d).ToList().IndexOf(task) + 1 : 0,
+        ProjectKey = task.ProjectKey,
+        BlockedByPause = blocker != null && Paused(blocker) && Front(blocker.Id) is not { Ended: null },
         Movable = Pending(task), PausedProject = Paused(task), CanResumeProject = (Paused(task) ? task : HiddenPause(task)) is { } pause && pause.Delivery != Delivery.Unconfirmed,
         Branch = BranchOf(task), IsUsualBranch = IsUsual(task), ChoosesBranch = task is { Ended: null, Development.Git: true } && BranchOf(task).Length == 0,
         Joins = JoinsOf(task), Parallel = AdviceOf(task),
-        Blocked = Blocker(task) is { } first
+        Blocked = blocker is { } first
             ? Paused(first) && Front(first.Id) is not { Ended: null } ? Localization.Localizer.T("Queue paused by {0} · {1}", (Front(first.Id) ?? first).Label, PauseReason(first))
                 : Localization.Localizer.T("Waiting for {0}", (Front(first.Id) ?? first).Label)
             : task.Ticket?.Blocker is { } owner ? Localization.Localizer.T("Waiting for {0}", owner.Label) : "",
