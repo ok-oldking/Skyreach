@@ -414,6 +414,15 @@ internal sealed partial class RepoWorktrees
             await MustWithAsync(top, default, null, string.Join('\0', write), "--literal-pathspecs", "-c", "core.longpaths=true", "restore", "--source=" + source, "--worktree", "--pathspec-from-file=-", "--pathspec-file-nul");
     }
 
+    [System.Text.RegularExpressions.GeneratedRegex(@"^\s*Failed ([\w.+]+).* \[[^\]\n]*\d m?s\]\s*$", System.Text.RegularExpressions.RegexOptions.Multiline)] private static partial System.Text.RegularExpressions.Regex FailedTest();
+
+    /// <summary>The names of the tests that "dotnet test" calls failed, without their arguments. Several projects at once print them long before the end.</summary>
+    internal static string FailedTests(string output)
+    {
+        var names = FailedTest().Matches(output).Select(m => m.Groups[1].Value).Distinct().ToList();
+        return string.Join(", ", names.Take(10)) + (names.Count > 10 ? $" and {names.Count - 10} more" : "");
+    }
+
     /// <summary>Runs the project's own check, such as its tests, and returns the end of what it printed.</summary>
     internal static async Task<(bool Passed, string Output)> VerifyAsync(string folder, string command, CancellationToken token)
     {
@@ -440,7 +449,10 @@ internal sealed partial class RepoWorktrees
                 // What it left running can keep the pipes open.
                 process.Kill();
                 var text = (await output).Trim() + "\n" + (await errors).Trim();
-                return (process.ExitCode == 0, text.Length > 3000 ? "…" + text[^3000..] : text.Trim());
+                var failed = process.ExitCode == 0 ? "" : FailedTests(text);
+                // A second try can pass, and then nothing else tells which test is not reliable.
+                if (failed.Length > 0) Log.Info($"The check failed in {failed}.");
+                return (process.ExitCode == 0, text.Length <= 3000 ? text.Trim() : failed.Length == 0 ? "…" + text[^3000..] : $"…{text[^2000..]}\nFailed tests: {failed}");
             }
             catch (OperationCanceledException) when (!token.IsCancellationRequested) { return (false, "It took too long and was stopped."); }
             finally { process.Kill(); }

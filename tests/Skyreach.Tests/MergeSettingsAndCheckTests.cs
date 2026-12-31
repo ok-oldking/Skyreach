@@ -125,6 +125,18 @@ public sealed class MergeSettingsAndCheckTests : ParallelWork
     }
 
     [Fact]
+    public async Task ACheckKeepsTheNamesOfTheTestsThatFailedLongBeforeItsEnd()
+    {
+        Write(_project, "output.txt", "Failed to read a file\n  Failed App.Tests.Clock.Ticks(at: \"noon\", ok: True) [< 1 ms]\n  Failed App.Tests.Clock.Ticks(at: \"one\", ok: True) [1 m 2 s]\n  Failed App.Tests.Door [16 s]\n"
+            + string.Join('\n', Enumerable.Repeat("  Passed something else", 300)) + "\nFailed!  - Failed:     3, Passed:   300\n");
+        var (passed, output) = await RepoWorktrees.VerifyAsync(_project, (OperatingSystem.IsWindows() ? "type" : "cat") + " output.txt && exit 1", default);
+        Assert.False(passed);
+        Assert.EndsWith("\nFailed tests: App.Tests.Clock.Ticks, App.Tests.Door", output);
+        Assert.Contains("Failed:     3", output);
+        Assert.InRange(output.Length, 2000, 3000);
+    }
+
+    [Fact]
     public async Task WithoutAKnownCheckOnlyTheUsersOwnClickMergesCode()
     {
         await using var tasks = Merging(confirmed: false);
