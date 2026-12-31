@@ -60,7 +60,7 @@ public sealed class ParallelWorkTests : ParallelWork
         Change(first.Folder, "one by Claude, half done", "one by Claude");
         first.Finish();
         await ReportAsync(tasks, a);
-        foreach (var id in integrations) Assert.Contains("\"state\": \"completed\"", await ReportAsync(tasks, id));
+        foreach (var id in integrations) Assert.Contains("\"state\": \"completed\"", await IntegrationReportAsync(tasks, id));
 
         Assert.Equal("one by Claude\ntwo\nthree by Codex\nfour\nfive of the user\nsix\nseven by the second account\neight\nnine by Antigravity\n", ReadFile(_project, "shared.txt"));
         Assert.Equal("new\n", ReadFile(_project, "new folder/näw.txt"));

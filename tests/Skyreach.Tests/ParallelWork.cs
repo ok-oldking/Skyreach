@@ -155,12 +155,25 @@ public abstract class ParallelWork : IDisposable
         return _reports[id];
     }
 
+    private protected async Task<string> IntegrationReportAsync(AgentTasks tasks, string id)
+    {
+        // Combining, verifying and applying each start real processes. Detect a stalled step
+        // without charging the next step for time spent on the previous one.
+        while (tasks.Read(id) is { Ended: false } current)
+        {
+            var step = current.Steps.LastOrDefault()?.Text;
+            await UntilAsync(() => tasks.Read(id) is not { Ended: false } next || next.Steps.LastOrDefault()?.Text != step,
+                $"integration {id} to finish {step ?? "waiting to start"}");
+        }
+        return await ReportAsync(tasks, id);
+    }
+
     private protected async Task<(bool Done, string Text)> IntegrateAsync(AgentTasks tasks, string id, string verify = "git --version", string conflicts = "stop")
     {
         var sent = await Call(tasks, AgentTools.Integrate, new { id, verify, conflicts });
         Assert.False(sent.Error, sent.Text);
         var task = Details(sent).Str("id");
-        var text = await ReportAsync(tasks, task);
+        var text = await IntegrationReportAsync(tasks, task);
         return (text.Contains("\"state\": \"completed\""), text);
     }
 
