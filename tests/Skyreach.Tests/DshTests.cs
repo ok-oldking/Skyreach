@@ -282,6 +282,10 @@ public sealed class DshTests : IDisposable
         Assert.Single(server.Calls, c => c == "session/prompt");
         Assert.Contains(CodexPresentation.CorrectionRule, server.Prompt.Items("prompt").First().Str("text"));
         Assert.Contains(CodexPresentation.CorrectionRule, CodexPresentation.Instructions);
+        // Grammar goes along with a correction and never causes one.
+        Assert.Contains("fix grammar, such as tense, agreement and articles, with the smallest change. Grammar alone is no reason to correct.", CodexPresentation.CorrectionRule);
+        Assert.Contains("fillers, repetitions and stutters", CodexPresentation.CorrectionRule);
+        Assert.Contains("first verbatim transcript", CodexPresentation.Instructions);
         Assert.Equal((stamp.VoiceId, "App Store"), Assert.Single(edits));
         Assert.All(output, text => Assert.True(text.Trim() is "" or "Answer.", text));
         var messages = Store.Past(server.Id).Messages;

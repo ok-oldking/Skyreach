@@ -92,5 +92,7 @@ public partial class SettingsWindow : Window
     /// <summary>The pages in the order of the list, for <see cref="ShowPage"/>.</summary>
     public static readonly IReadOnlyList<string> Pages = ["chat", "recording", "reading", "shortcuts", "tasks", "phone", "guide", "pet", "general", "about"];
 
+    /// <summary>The page in view.</summary>
+    internal string Page => Pages[Math.Clamp(NavList.SelectedIndex, 0, Pages.Count - 1)];
     public void ShowPage(string page) => NavList.SelectedIndex = Math.Max(0, Pages.ToList().IndexOf(page));
 }

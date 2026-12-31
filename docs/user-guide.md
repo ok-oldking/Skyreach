@@ -403,6 +403,11 @@ check that you answered. The result of a task in another chat can neither change
 A change that would interrupt a reply applies when the reply ends. Turning a permission off works
 at once. Turning it on works from your next message. The chat cannot read your Mirror酱 CDK, only whether one is set.
 
+Ask what something in Skyreach itself is, such as “What does the button beside Send do?” or “Where do I change this in the settings?”. The agent can then take
+one picture of the overlay or of the settings window as you have it open, and explains it. The picture shows only that window, without its open menus, and never
+another app. Codes for pairing a phone, keys and account addresses are covered. The agent cannot click there. This works with **automatic screenshots** and
+**PC control** off as well, and changes neither of them. It is told to look only when you ask about Skyreach.
+
 For **audio.cpp**, ask the chat to set it up. It asks you before it downloads the version for your graphics card and a voice model, the same ones as in
 **Settings → Reading aloud**. Skyreach always starts the audio.cpp server with your normal rights, also when Skyreach runs as administrator.
 
@@ -458,7 +463,7 @@ it is using. Turning the setting off ends it at once. Turning it on applies from
 - A browser or Electron app that is completely covered carries out actions but does not show the result until it can be
   seen again.
 - Apps that run as administrator can only be controlled when Skyreach runs as administrator too.
-- Skyreach's own windows are off limits. A chat that another app is running does not get these tools.
+- Skyreach's own windows are off limits. To explain them, the agent has [a picture of its own](#control-skyreach-from-the-chat). A chat that another app is running does not get these tools.
 
 ### Use Skyreach from your phone
 

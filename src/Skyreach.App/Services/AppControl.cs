@@ -40,6 +40,9 @@ internal sealed class AppControl : IAppTools
     private sealed record Undoable(IReadOnlyList<AppSetting> Settings, SettingsDraft Before);
     private Undoable? _undo;
 
+    /// <summary>The overlay or the settings window while there is one, for <see cref="AppTools.View"/>. Set by the app.</summary>
+    internal Func<string, Avalonia.Controls.Window?> OwnWindow = _ => null;
+
     private CodexVoiceList? _codexVoices;
     private bool _loadingVoices;
     /// <summary>Replaced in tests, which touch no account.</summary>
@@ -72,6 +75,8 @@ internal sealed class AppControl : IAppTools
         {
             case AppTools.Status: return Answer(Status());
             case AppTools.List: return await ListAsync(args.Str("group"), token);
+            case AppTools.View when !mayChange: return new("This message is a report, not a question of the user, so no picture was taken.", true);
+            case AppTools.View: return See(args.Str("window"));
         }
         if (!mayChange && !(tool == AppTools.Act && args.Str("action") == AppTools.ListChats))
             return new("This message is a report, not a request from the user, so nothing in Skyreach was changed and nothing was confirmed. Suggest it and let the user decide.", true);
@@ -86,6 +91,18 @@ internal sealed class AppControl : IAppTools
     }
 
     // Reading
+
+    private ToolResult See(string view)
+    {
+        if (view is not (AppTools.OverlayView or AppTools.SettingsView)) return Refuse("invalid", $"window is {AppTools.OverlayView} or {AppTools.SettingsView}.");
+        Log.Info($"The chat looks at Skyreach's own window: {view}");
+        try { return OwnView.Take(view, OwnWindow(view)); }
+        catch (Exception error)
+        {
+            Log.Warning($"Skyreach could not draw its own window ({error.GetType().Name}).");
+            return new("Skyreach could not take the picture. Answer without it.", true);
+        }
+    }
 
     private object Status() => new
     {

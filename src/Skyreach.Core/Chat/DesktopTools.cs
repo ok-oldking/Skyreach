@@ -95,6 +95,7 @@ public static class DesktopTools
         The user lets you see and control this PC with the skyreach tools list_windows, inspect_window, screenshot,
         control_window, obs_scale_filter and open_app. You may use any window without asking for permission. Use only these tools for it,
         never ok-use, computer use, or a script that sends clicks or keys.
+        Skyreach's own windows are not among them. To help the user with those, use view_skyreach of the group settings.
         Read with inspect_window first. Take a screenshot when the elements do not tell enough, such as in games and
         drawings. Combine steps in one control_window call, then check the result once with inspect_window.
         For OBS scene item scale filtering use only obs_scale_filter. If unavailable, report it and stop. Never open a menu for it.

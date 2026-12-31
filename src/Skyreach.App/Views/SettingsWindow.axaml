@@ -698,14 +698,14 @@
                   </StackPanel>
                 </StackPanel>
                 <DockPanel x:Name="PairingPanel" IsVisible="{Binding IsPairing}" HorizontalSpacing="16" VerticalSpacing="12">
-                  <Border x:Name="PairingFrame" Background="White" Padding="4" CornerRadius="8" HorizontalAlignment="Left" VerticalAlignment="Center">
+                  <Border x:Name="PairingFrame" Classes="secret" Background="White" Padding="4" CornerRadius="8" HorizontalAlignment="Left" VerticalAlignment="Center">
                     <Image AutomationProperties.Name="{l:Tr 'Pairing code'}" Source="{Binding PairingPicture}" Width="260" Height="260" Stretch="Uniform" />
                   </Border>
                   <StackPanel Spacing="8" VerticalAlignment="Center">
                     <TextBlock Classes="cardTitle" Text="{l:Tr 'Scan with Skyreach on your phone'}" TextWrapping="Wrap" />
                     <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'On the same Wi-Fi, you can also select this PC in the app. If it is missing, allow Skyreach through Windows Firewall for this network.'}" />
                     <TextBlock Classes="caption" TextWrapping="Wrap" Text="{Binding PairingUntil}" />
-                    <TextBox x:Name="PairingCodeBox" AutomationProperties.Name="{l:Tr 'Pairing code'}" Text="{Binding PairingCode, Mode=OneWay}" IsReadOnly="True" />
+                    <TextBox x:Name="PairingCodeBox" Classes="secret" AutomationProperties.Name="{l:Tr 'Pairing code'}" Text="{Binding PairingCode, Mode=OneWay}" IsReadOnly="True" />
                     <TextBlock Classes="caption" TextWrapping="Wrap" Text="{l:Tr 'No camera? Paste this code into the app. Keep it private.'}" />
                     <Button Command="{Binding StopPairingCommand}" Content="{l:Tr 'Cancel'}" />
                   </StackPanel>

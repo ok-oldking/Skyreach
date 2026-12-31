@@ -12,8 +12,9 @@ public sealed class CodexPresentation(Action<ChatMessage> display, Action<string
     private readonly ReplyScope _scope = scope ?? new(freeMic: false);
 
     internal const string CorrectionRule = "Correct only clear speech recognition errors in voice/mic #ID. " +
-        "Preserve what the user actually said, including fillers, repetitions and stutters. " +
-        "Never polish, translate, change meaning or include typed text. Skip corrections if unsure, unchanged or ignored.";
+        "Then also fix grammar, such as tense, agreement and articles, with the smallest change. Grammar alone is no reason to correct. " +
+        "Otherwise keep what the user said: meaning, language, wording, fillers, repetitions and stutters. " +
+        "Never polish, translate or include typed text. Skip corrections if unsure, unchanged or ignored.";
 
     internal const string Instructions = $"""
         You are replying in the Skyreach overlay. Use the skyreach presentation tools in the user's language.

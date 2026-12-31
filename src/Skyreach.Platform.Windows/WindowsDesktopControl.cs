@@ -117,7 +117,8 @@ public sealed class WindowsDesktopControl : IDesktopControl
             w => w.Title.Contains(wanted, StringComparison.OrdinalIgnoreCase)
         ];
         var found = tests.Select(test => windows.Where(test).ToList()).FirstOrDefault(matches => matches.Count > 0)
-            ?? throw new DesktopException($"No open window matches \"{wanted}\". Call list_windows.");
+            ?? throw new DesktopException($"No open window matches \"{wanted}\". Call list_windows." + (wanted.Contains("skyreach", StringComparison.OrdinalIgnoreCase)
+                ? $" Skyreach's own windows are never among them. To explain one to the user, use {AppTools.View}." : ""));
         return found.Count == 1 ? found[0] : throw new DesktopException("Several windows match. Use an id:\n" + string.Join('\n', found.Select(Line)));
     }
 

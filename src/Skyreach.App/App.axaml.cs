@@ -39,6 +39,7 @@ public partial class App : Application
             _overlayViewModel = new OverlayViewModel(_host);
             _overlay = new OverlayWindow(_host, _overlayViewModel);
             _overlayViewModel.SettingsRequested += () => OpenSettings();
+            _overlayViewModel.Control.OwnWindow = view => view == Skyreach.Core.Chat.AppTools.SettingsView ? _settings : _overlay;
             void OpenVirtualMicSettings()
             {
                 OpenSettings();

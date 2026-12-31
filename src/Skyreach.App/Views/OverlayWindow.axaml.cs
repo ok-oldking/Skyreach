@@ -253,6 +253,7 @@ public partial class OverlayWindow : Window
 
     /// <summary>Skip restoring the saved position (used when rendering snapshots off-screen).</summary>
     public bool KeepPosition { get; set; }
+    internal bool ShowsOnlyThePet => !_vm.IsContentVisible;
 
     public IReadOnlySet<nint> OwnHandles()
     {
