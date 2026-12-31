@@ -287,7 +287,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                 foreach (var task in _tasks)
                 {
                     task.Grant = null;
-                    foreach (var command in task.Commands) command.Request.Decide(false);
+                    foreach (var command in task.Commands) command.Request.Cancel();
                 }
         }
     }

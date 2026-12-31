@@ -35,6 +35,21 @@ public partial class CompanionOverlayTests
             return Task.FromResult(JsonSerializer.SerializeToElement(answer));
         }
 
+        public Task<object?> AskTool() => Reviews.ReplyAsync(JsonSerializer.SerializeToElement(new
+        {
+            id = 9, method = "mcpServer/elicitation/request",
+            @params = new
+            {
+                threadId = _thread, turnId = "turn", mode = "form", serverName = "codex_apps", message = "Create draft?",
+                requestedSchema = new { type = "object", properties = new { }, required = Array.Empty<string>() },
+                _meta = new
+                {
+                    codex_request_type = "approval_request", codex_approval_kind = "mcp_tool_call",
+                    tool_name = "create_draft", tool_params = new { title = "Synthetic title" }
+                }
+            }
+        }));
+
         public async Task<Task<string>> Ask(OverlayViewModel vm, AgentTasks tasks, string id, bool cancel = false)
         {
             var answer = Reviews.ReplyAsync(JsonSerializer.SerializeToElement(new
@@ -94,6 +109,43 @@ public partial class CompanionOverlayTests
         Assert.Contains("off for this task", vm.Status);
         Assert.Empty(vm.ComposerText);
         return Task.CompletedTask;
+    });
+
+    [Fact]
+    public Task McpToolCardApprovesOnlyTheDisplayedCall() => Reviewing(async (host, vm, chat, server) =>
+    {
+        AddTheme();
+        var window = new OverlayWindow(host, vm) { KeepPosition = true };
+        try
+        {
+            window.Show();
+            vm.IsExpanded = true;
+            var pending = server.AskTool();
+            await Until(() => host.Agents.NextReport() != null);
+            vm.Deliver(host.Agents.NextReport()!);
+            await Drawn();
+            Assert.Contains("codex_apps", vm.ReplyText);
+            Assert.Contains("create_draft", vm.ReplyText);
+            Assert.Contains("Synthetic title", vm.ReplyText);
+            Assert.False(pending.IsCompleted);
+            var buttons = window.GetVisualDescendants().OfType<TaskReportCard>()
+                .Where(c => c.IsEffectivelyVisible).SelectMany(c => c.GetVisualDescendants().OfType<Button>()).ToList();
+            Assert.Contains(buttons, b => b.Content as string == "Deny");
+            var approve = buttons.First(b => b.Content as string == "Approve once");
+            approve.RaiseEvent(new(Button.ClickEvent));
+            var reply = JsonSerializer.SerializeToElement(await pending.WaitAsync(TimeSpan.FromSeconds(2)));
+            Assert.Equal(9, reply.Prop("id").GetInt32());
+            Assert.Equal("accept", reply.Prop("result").Str("action"));
+            Assert.Equal("{}", reply.Prop("result").Prop("content").GetRawText());
+            Assert.False(reply.Prop("result").TryGetProperty("_meta", out _));
+            var next = server.AskTool();
+            await Until(() => host.Agents.NextReport() != null);
+            approve.RaiseEvent(new(Button.ClickEvent));
+            Assert.False(next.IsCompleted);
+            server.Reviews.Close();
+            Assert.Null(await next);
+        }
+        finally { window.Close(); }
     });
 
     [Fact]

@@ -122,7 +122,7 @@ internal sealed class CodexAppServer : ICodexAppServer
                     if (hasId && message.Num("id") is { } id && _pending.TryGetValue((long)id, out var reply))
                         reply.TrySetResult(message);
                 }
-                else if (hasId && method == CodexCommandReview.Method && Reviews.Requested != null)
+                else if (hasId && Reviews.Handles(method))
                     _ = ReviewAsync(message);
                 else if (hasId) await DeclineAsync(message, method);
                 else
@@ -147,7 +147,7 @@ internal sealed class CodexAppServer : ICodexAppServer
         }
         catch (Exception error) when (error is IOException or ObjectDisposedException or InvalidOperationException)
         {
-            Log.Warning("Could not send a command review to Codex.");
+            Log.Warning("Could not send an approval response to Codex.");
         }
     }
 

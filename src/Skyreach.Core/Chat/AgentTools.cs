@@ -360,9 +360,9 @@ public sealed record AgentReport(string Id, string Text)
     internal System.Threading.Tasks.Task? ReviewFinished { get; private init; }
     internal bool DenialStopsTurn { get; private init; }
     internal TaskCompletionSource<(CommandAssessment? Assessment, bool Automatic)>? Check { get; private init; }
-    internal AgentReport ForCommand(string text, System.Threading.Tasks.Task? finished = null, bool cancelsTurn = false) =>
+    internal AgentReport ForCommand(string text, System.Threading.Tasks.Task? finished = null, bool cancelsTurn = false, bool assess = true) =>
         this with { CommandReview = text, News = "", ReviewFinished = finished, DenialStopsTurn = cancelsTurn,
-            Check = new(TaskCreationOptions.RunContinuationsAsynchronously) };
+            Check = assess ? new(TaskCreationOptions.RunContinuationsAsynchronously) : null };
     /// <summary>What the agent has to know about it later.</summary>
     public string News { get; private init; } = "";
 

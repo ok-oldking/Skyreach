@@ -6,6 +6,94 @@ namespace Skyreach.Tests;
 
 public sealed partial class AgentTasksTests
 {
+    private static JsonElement Elicitation(string mode = "form", object? fields = null, string? turn = "own",
+        string kind = "mcp_tool_call", string? persist = null, bool strict = false, bool input = false) =>
+        Json(new
+        {
+            id = "rpc", method = "mcpServer/elicitation/request",
+            @params = new
+            {
+                threadId = ChatId, turnId = turn, serverName = "example", mode, message = "Publish? ```",
+                requestedSchema = new { type = "object", properties = fields ?? new { } },
+                _meta = new
+                {
+                    codex_request_type = "approval_request", codex_approval_kind = kind, persist,
+                    codex_strict_auto_review = strict, codex_requires_user_input = input,
+                    tool_name = "publish", tool_params = new { branch = "sample-branch" }
+                }
+            }
+        });
+
+    [Fact]
+    public async Task McpReviewIsLocalAndBoundToTheActiveTurn()
+    {
+        var codex = new Codex(_wow) { Picked = false, RunsHere = true };
+        await using var tasks = Tasks(codex);
+        await Call(tasks, "send_task", new { chat = ChatId, message = "Check" });
+        await UntilAsync(() => codex.Called("thread/queue/start") != null);
+        var mismatch = await codex.Reviews.ReplyAsync(Elicitation(turn: "other")).WaitAsync(Timeout);
+        Assert.Equal("cancel", Json(mismatch!).Prop("result").Str("action"));
+        Assert.Null(tasks.NextReport());
+
+        var pending = codex.Reviews.ReplyAsync(Elicitation());
+        var report = await ReportAsync(tasks);
+        Assert.Contains("sample-branch", report.CommandReview);
+        Assert.Contains("Publish? \\u0060", report.CommandReview);
+        Assert.DoesNotContain("sample-branch", report.Say);
+        Assert.Empty(report.News);
+        Assert.Null(report.Check);
+        tasks.Reported(report.Id);
+        codex.Reviews.Observe("item/completed", Json(new { threadId = ChatId, turnId = "own", item = new { } }));
+        Assert.False(pending.IsCompleted);
+        tasks.AnswerCommand(report, false);
+        var response = Json((await pending.WaitAsync(Timeout))!);
+        Assert.Equal("rpc", response.Str("id"));
+        Assert.Equal("decline", response.Prop("result").Str("action"));
+        Assert.Equal(JsonValueKind.Null, response.Prop("result").Prop("content").ValueKind);
+    }
+
+    [Fact]
+    public async Task McpReviewRefusesUnsupportedFormsAndCannotBeReplayed()
+    {
+        var reviews = new CodexCommandReviews();
+        Assert.False(reviews.Handles("mcpServer/elicitation/request"));
+        CodexCommandReview? shown = null;
+        reviews.Requested = request => shown = request;
+        Assert.True(reviews.Handles("mcpServer/elicitation/request"));
+        Assert.False(reviews.Handles("item/permissions/requestApproval"));
+        foreach (var request in new[] { Elicitation("url"), Elicitation("openai/form"), Elicitation(turn: null),
+            Elicitation(fields: new { name = new { type = "string" } }), Elicitation(kind: "browser_auth"),
+            Elicitation(persist: "session"), Elicitation(strict: true), Elicitation(input: true) })
+        {
+            var reply = await reviews.ReplyAsync(request).WaitAsync(Timeout);
+            Assert.Equal(-32601, Json(reply!).Prop("error").Prop("code").GetInt32());
+            Assert.Null(shown);
+        }
+        var pending = reviews.ReplyAsync(Elicitation());
+        Assert.Null(await reviews.ReplyAsync(Elicitation()));
+        reviews.Observe("serverRequest/resolved", Json(new { threadId = ChatId, requestId = "rpc" }));
+        Assert.Null(await pending.WaitAsync(Timeout));
+        Assert.False(shown!.Decide(true));
+        pending = reviews.ReplyAsync(Elicitation());
+        reviews.Observe("turn/completed", Json(new { threadId = ChatId, turn = new { id = "own" } }));
+        Assert.Null(await pending.WaitAsync(Timeout));
+        Assert.False(shown!.Decide(true));
+        pending = reviews.ReplyAsync(Elicitation());
+        reviews.Close();
+        Assert.Null(await pending.WaitAsync(Timeout));
+        Assert.False(shown!.Decide(true));
+    }
+
+    [Fact]
+    public async Task McpReviewTimesOutAsCancelWithoutAUserDecision()
+    {
+        CodexCommandReview? shown = null;
+        var reviews = new CodexCommandReviews { ReviewTimeout = TimeSpan.FromMilliseconds(30), Requested = r => shown = r };
+        var reply = await reviews.ReplyAsync(Elicitation()).WaitAsync(Timeout);
+        Assert.Equal("cancel", Json(reply!).Prop("result").Str("action"));
+        Assert.False(shown!.Decide(true));
+    }
+
     private static JsonElement Command(object id, string threadId = ChatId, string turnId = "own", string[]? choices = null) =>
         Json(new
         {

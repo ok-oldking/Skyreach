@@ -599,7 +599,11 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
         _legacyHistory = false;
         // A request can arrive before queue/start returns the turn id. Process it in stream order.
         if (ReviewCommand != null && server.Reviews is { } reviews)
-            reviews.Requested = review => _events.Writer.TryWrite((CodexCommandReview.Method, review.Data, review));
+            reviews.Requested = review =>
+            {
+                var method = review.IsMcp ? CodexCommandReview.Elicitation : CodexCommandReview.Method;
+                if (!_events.Writer.TryWrite((method, review.Data, review))) review.Cancel();
+            };
         server.Notified += (method, parameters) =>
         {
             if (method == "thread/tokenUsage/updated") Measure(parameters);
@@ -1882,7 +1886,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
                 {
                     if (review.Thread == threadId && review.Turn == turnId && ReviewCommand != null && !timeout.IsCancellationRequested)
                         ReviewCommand(review);
-                    else review.Decide(false);
+                    else review.Cancel();
                     continue;
                 }
                 if (data.Str("threadId") != threadId) continue;
@@ -2035,7 +2039,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IModelChoiceChat,
             // live text well before the first agent message is persisted.
             while (_events.Reader.TryRead(out var notification))
             {
-                notification.Review?.Decide(false);
+                notification.Review?.Cancel();
                 if (notification.Method == "turn/started" && notification.Params.Str("threadId") == threadId
                     && notification.Params.Prop("turn").Str("id") == turnId)
                 {

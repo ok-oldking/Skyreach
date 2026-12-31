@@ -17,12 +17,20 @@ public sealed partial class AgentTasks
     {
         var key = task.Id + "-" + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(6));
         var data = request.Data;
-        var say = T("Codex needs your approval for one command. Check the command in the chat and decide within five minutes.");
+        var say = request.IsMcp
+            ? T("Codex needs approval for one MCP tool call. Check the server, tool and arguments within five minutes.")
+            : T("Codex needs your approval for one command. Check the command in the chat and decide within five minutes.");
         // Quote the action as data. A command or reason may itself contain Markdown, links, or instructions.
-        var action = JsonSerializer.Serialize(new
+        var meta = data.Prop("_meta");
+        object details = request.IsMcp ? new
+        {
+            server = data.Str("serverName"), environment = data.Str("environmentId"), connector = meta.Str("connector_id"),
+            tool = meta.Str("tool_name"), arguments = meta.Prop("tool_params"), message = data.Str("message")
+        } : new
         {
             command = data.Str("command"), cwd = data.Str("cwd"), environment = data.Str("environmentId"), reason = data.Str("reason")
-        }, new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping })
+        };
+        var action = JsonSerializer.Serialize(details, new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping })
             .Replace("`", "\\u0060");
         var text = $"{say}\n\n{task.App} · {task.Id}\n\n```json\n{action}\n```";
         if (request.CancelsTurn) text += "\n\n" + T("For this request, refusing or timing out stops the entire turn.");
@@ -35,21 +43,22 @@ public sealed partial class AgentTasks
             if (_closing || _denied || task.Ended != null || task.Stop.IsCancellationRequested || task.Followed ||
                 task.Chat != request.Thread || request.Answer.IsCompleted)
             {
-                request.Decide(false);
+                request.Cancel();
                 return;
             }
-            var report = NewPrompt(task, say).ForCommand(text, request.Answer, request.CancelsTurn);
+            var report = NewPrompt(task, say).ForCommand(text, request.Answer, request.CancelsTurn, assess: !request.IsMcp);
             prompt = new(key, request, report);
             task.Commands.Add(prompt);
-            grant = task.Grant is { Reserved: null } available ? available : null;
+            grant = !request.IsMcp && task.Grant is { Reserved: null } available ? available : null;
             if (grant != null) grant.Reserved = request;
             else task.Grant = null;
         }
-        using var stop = task.Stop.Token.Register(() => request.Decide(false));
+        using var stop = task.Stop.Token.Register(request.Cancel);
         NeedsUser?.Invoke(task.Label, say);
         Changed?.Invoke();
         ReportReady?.Invoke();
-        _ = AssessCommandAsync(task, prompt, grant);
+        // MCP arguments stay in the local prompt. Never pass them to the command reviewer or a test grant.
+        if (!request.IsMcp) _ = AssessCommandAsync(task, prompt, grant);
         await request.Answer;
         lock (_gate) task.Commands.Remove(prompt);
         Changed?.Invoke();
@@ -113,6 +122,9 @@ public sealed partial class AgentTasks
             {
                 if (!matches(prompt) || !prompt.Request.Decide(allow)) continue;
                 task.Grant = null;
+                if (prompt.Request.IsMcp)
+                    return allow ? T("Approved one MCP tool call for task {0}.", task.Id)
+                        : T("Declined the MCP tool call for task {0}.", task.Id);
                 Log.Info($"Task {task.Id} Codex command review: manual {(allow ? "accept" : prompt.Request.CancelsTurn ? "cancel" : "decline")}.");
                 if (!allow && prompt.Request.CancelsTurn) return T("You declined the command and requested cancellation of the turn for task {0}.", task.Id);
                 return allow ? T("Approved one command for task {0}. Codex still enforces its policies.", task.Id)
