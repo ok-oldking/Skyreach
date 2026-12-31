@@ -9,7 +9,7 @@ using Skyreach.Core.Platform;
 namespace Skyreach.Tests;
 
 /// <summary>Automatic merging: which work may be merged, and what stops it.</summary>
-[Collection("Merges 2")]
+[Collection("Merges 3")]
 public sealed class MergeDecisionTests : ParallelWork
 {
     [Fact]
@@ -79,6 +79,31 @@ public sealed class MergeDecisionTests : ParallelWork
         Commit(_project, "Repair", "repaired.txt");
         tasks.SetAutoMerge(true);
         await MergeAsync(tasks, id, MergeState.Merged);
+    }
+
+    [Fact]
+    public async Task AMergeThatIsHeldDuringItsCheckGetsNoSecondTryAndNoCheckOfMain()
+    {
+        var count = Path.Combine(_root.FullName, "checks.txt");
+        var id = "";
+        AgentTasks? tasks = null;
+        await using (tasks = Merging(check: $"echo x>>\"{count}\" & exit 1", step: step =>
+        {
+            if (step == "check") Assert.Null(tasks!.HoldMerge(id));
+            return Task.CompletedTask;
+        }))
+        {
+            (id, var run) = await BesideAsync(tasks);
+            Write(run.Folder, "a.txt", "a\n");
+            Commit(run.Folder, "One", "a.txt");
+            End(run);
+            await MergeAsync(tasks, id, MergeState.Blocked, MergeNeed.Hold);
+            await UntilAsync(() => File.Exists(count), "the check runs");
+            // The next one in the queue is only checked when this one is over.
+            Assert.Null(await tasks.ReleaseMergeAsync(id));
+            await UntilAsync(() => File.ReadAllLines(count).Length == 2 && tasks.Merges.Find(id)!.Hold != null, "the second check runs");
+        }
+        Assert.Equal(2, File.ReadAllLines(count).Length);
     }
 
     [Theory]

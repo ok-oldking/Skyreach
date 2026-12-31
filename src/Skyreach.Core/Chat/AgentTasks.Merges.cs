@@ -308,11 +308,12 @@ public sealed partial class AgentTasks
             try
             {
                 await StepAsync("check");
-                var (passed, output) = await CheckTwiceAsync(merge, merge.Candidate, check, token);
+                var (passed, output) = await CheckTwiceAsync([merge], merge.Candidate, check, token);
                 if (output == null) Wait(MergeNeed.None, "Another Skyreach checks something in this repository.");
                 else if (passed) return Set(merge with { Passed = check.Key }) != null;
                 else
                 {
+                    if (!AreCurrent([merge])) return false;
                     // Whether the main branch passes on its own tells whose failure this is.
                     var (before, _) = await BranchMerges.CheckAsync(merge, merge.On, check, token);
                     token.ThrowIfCancellationRequested();
@@ -332,11 +333,12 @@ public sealed partial class AgentTasks
     }
 
     /// <summary>A check can fail for a reason that has nothing to do with the change, so it gets a second try.</summary>
-    private static async Task<(bool Passed, string? Output)> CheckTwiceAsync(BranchMerge merge, string commit, ProjectCheck check, CancellationToken token)
+    private async Task<(bool Passed, string? Output)> CheckTwiceAsync(List<BranchMerge> group, string commit, ProjectCheck check, CancellationToken token)
     {
+        var merge = group[0];
         var result = await BranchMerges.CheckAsync(merge, commit, check, token);
         token.ThrowIfCancellationRequested();
-        if (result is { Passed: false, Output: not null })
+        if (result is { Passed: false, Output: not null } && AreCurrent(group))
         {
             Log.Info($"The check of merge {merge.Id} failed and is tried once more.");
             result = await BranchMerges.CheckAsync(merge, commit, check, token);
@@ -344,6 +346,9 @@ public sealed partial class AgentTasks
         }
         return result;
     }
+
+    /// <summary>Whether nobody has changed them since, such as the user who put one on hold. Otherwise nothing uses the result of another long check.</summary>
+    private bool AreCurrent(List<BranchMerge> group) => group.All(m => ReferenceEquals(_merges.Find(m.Id), m));
 
     /// <summary>
     /// Moves the project's folder to a checked commit that has the work of one or more tasks. A task of the serial queue may go on there meanwhile: only files that it has not changed
@@ -498,7 +503,7 @@ public sealed partial class AgentTasks
                     try
                     {
                         await StepAsync("check");
-                        (passed, _) = await CheckTwiceAsync(group[0], candidate, check!, token);
+                        (passed, _) = await CheckTwiceAsync(group, candidate, check!, token);
                     }
                     finally { _checks.Release(); }
                     if (!passed)
