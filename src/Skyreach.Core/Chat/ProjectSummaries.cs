@@ -64,7 +64,8 @@ internal static class SavedFile
         }
     }
 
-    public static bool Write<T>(string path, T value)
+    /// <param name="wait">For tests: what happens before the next try.</param>
+    public static bool Write<T>(string path, T value, Action? wait = null)
     {
         try
         {
@@ -77,7 +78,11 @@ internal static class SavedFile
                     File.Move(path + ".tmp", path, overwrite: true);
                     return true;
                 }
-                catch (Exception error) when (tries < 10 && error is IOException or UnauthorizedAccessException) { Thread.Sleep(10); }
+                catch (Exception error) when (tries < 10 && error is IOException or UnauthorizedAccessException)
+                {
+                    if (wait != null) wait();
+                    else Thread.Sleep(10);
+                }
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {

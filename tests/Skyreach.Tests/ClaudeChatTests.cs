@@ -136,6 +136,7 @@ public sealed class ClaudeChatTests : IDisposable
     private readonly ConcurrentQueue<string> _log = new();
     private readonly ConcurrentQueue<string> _opened = new();
     private string _shown = "";
+    private bool? _connecting;
 
     private ClaudeCodeBackend Start(string restore = "", bool recover = false, AgentModels? models = null, ModelChoice? choice = null)
     {
@@ -152,7 +153,12 @@ public sealed class ClaudeChatTests : IDisposable
             ReadModels = (_, _) => models != null ? Task.FromResult(models) : throw new ClaudeError(ClaudeCli.NoModels)
         };
         backend.Choose(choice);
-        backend.SessionChanged += s => { if (s != null) _sessions.Writer.TryWrite(s); };
+        backend.SessionChanged += s =>
+        {
+            if (s == null) return;
+            _connecting ??= backend.IsConnecting;
+            _sessions.Writer.TryWrite(s);
+        };
         backend.SendFinished += (ok, _, error) => _sends.Writer.TryWrite((ok, error));
         backend.ResponseFinished += (ok, error) => _replies.Writer.TryWrite((ok, error));
         backend.ResponseChanged += (_, text) => _shown = text;
@@ -183,8 +189,9 @@ public sealed class ClaudeChatTests : IDisposable
     public async Task ANewChatStartsWithItsFirstMessageAndTheNextOneContinuesIt()
     {
         await using var backend = Start();
-        Assert.True(backend.IsConnecting);
         var draft = await OpenedAsync();
+        // Asked while it opened the chat. After Start returns, it can be done already.
+        Assert.True(_connecting);
         Assert.Equal((Folder, "Claude Code"), (draft.Project!.Id, draft.Project.Source));
         Assert.Empty(_opened);
 

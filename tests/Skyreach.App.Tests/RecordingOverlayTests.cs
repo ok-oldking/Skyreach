@@ -127,9 +127,12 @@ public partial class CompanionOverlayTests
             clock.Advance(7);
             await Until(() => vm.RecordingTime == "00:07");
             microphone.Pause(0.3);
-            await Task.Delay(200);
-            clock.Advance(0.1);
-            await Until(() => vm.RecordingLevels[^1] < 0.05);
+            // A bar keeps the loudest moment of its time, and the level falls over several ticks. So the bars have to go on until a quiet one comes.
+            await Until(() =>
+            {
+                clock.Advance(0.1);
+                return vm.RecordingLevels[^1] < 0.05;
+            });
             Assert.True(vm.IsTakingSpeech);
             var keys = (Hotkeys)host.Platform.Hotkeys;
             keys.Press();

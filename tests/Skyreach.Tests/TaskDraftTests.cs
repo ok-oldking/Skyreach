@@ -391,6 +391,8 @@ public sealed class TaskDraftTests : IDisposable
         Assert.False((await Call(tasks, AgentTools.Stop, new { id = ids[2] })).Error);
         Assert.True(await tasks.SendDraftAsync(ids[3]));
         await UntilAsync(() => other.Starts == 2);
+        // While one of them still runs, the rest would go into the queue instead of counting down.
+        await UntilAsync(() => tasks.Snapshot().Where(t => t.Id == ids[1] || t.Id == ids[3]).All(t => t.Ended != null));
         // The changed one gets its full time again, once the reply is over. The other one keeps what it had.
         Pass(tasks, clock, 30);
         Assert.Equal(2, other.Starts);

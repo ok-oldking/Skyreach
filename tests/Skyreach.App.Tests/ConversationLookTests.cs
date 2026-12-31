@@ -165,9 +165,9 @@ public partial class CompanionOverlayTests
             var block = window.FindControl<ReplyView>("TaskText")!.GetVisualDescendants().OfType<SelectableTextBlock>().Single();
             await LinkAction(window, block, Path.Combine(root, "docs", "pet-from-one-image.zh-CN.md"));
             Click(window, block, new Point(15, 10));
+            await Until(() => viewer != null);
             await Drawn();
-            Assert.NotNull(viewer);
-            Assert.Equal("pet-from-one-image.zh-CN.md", viewer.Title);
+            Assert.Equal("pet-from-one-image.zh-CN.md", viewer!.Title);
             Assert.Contains(viewer.GetVisualDescendants().OfType<SelectableTextBlock>(), b => b.Inlines?.Text == title);
             Assert.Empty(desktop.Opened);
         }
