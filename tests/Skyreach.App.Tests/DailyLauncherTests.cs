@@ -167,8 +167,8 @@ public sealed class DailyLauncherTests : IDisposable
         Assert.Equal("new", File.ReadAllText(Exe));
     }
 
+    // An edit that is not staged is in the next test.
     [Theory]
-    [InlineData("edit")]
     [InlineData("add")]
     [InlineData("delete")]
     [InlineData("stage")]

@@ -9,7 +9,7 @@ using Skyreach.Core.Platform;
 namespace Skyreach.Tests;
 
 /// <summary>Automatic merging: how checked commits get into the local main branch, also across a crash, without touching anything else.</summary>
-[Collection("Merges 1")] // These classes start many processes. More than two at once leave too little for the tests with real speech.
+[Collection("Merges 1")] // These classes start many processes. More than three at once leave too little for the tests with real speech.
 public sealed class MergeLandingTests : ParallelWork
 {
     [Fact]

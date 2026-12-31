@@ -9,7 +9,7 @@ using Skyreach.Core.Platform;
 namespace Skyreach.Tests;
 
 /// <summary>Who works where and when, and how changes get into a project by hand.</summary>
-[Collection("Merges 2")]
+[Collection("Merges 3")]
 public sealed class ParallelWorkTests : ParallelWork
 {
     [Fact]

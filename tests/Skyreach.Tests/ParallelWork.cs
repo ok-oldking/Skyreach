@@ -44,22 +44,37 @@ public abstract class ParallelWork : IDisposable
         (_claude, _antigravity) = (new("claude", "Claude Code", _project, _runs), new("antigravity", "Antigravity", _project, _runs));
         (_codex, _second) = (new("codex", _project, _runs), new(Second, _project, _runs));
 
-        Git(_project, "init", "-q", "-b", "main");
-        // Written by hand, because each call of Git costs more than the rest of this.
-        File.AppendAllText(Path.Combine(_project, ".git", "config"), "[user]\n\tname = Test\n\temail = test@localhost\n[core]\n\tautocrlf = false\n[commit]\n\tgpgsign = false\n");
-        Write(_project, "shared.txt", "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\n");
-        Write(_project, "old.txt", "old\n");
-        Write(_project, ".gitignore", "*.secret\n");
-        Git(_project, "add", "-A");
-        Git(_project, "commit", "-q", "-m", "Start");
+        foreach (var folder in Directory.EnumerateDirectories(Template.Value, "*", SearchOption.AllDirectories)) Directory.CreateDirectory(_project + folder[Template.Value.Length..]);
+        foreach (var file in Directory.EnumerateFiles(Template.Value, "*", SearchOption.AllDirectories)) File.Copy(file, _project + file[Template.Value.Length..]);
     }
+
+    /// <summary>The repository that every test starts with. It is made once and copied, because each call of Git costs more than the copy.</summary>
+    private static readonly Lazy<string> Template = new(() =>
+    {
+        var folder = Directory.CreateTempSubdirectory("skyreach-template-").FullName;
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => Delete(new(folder));
+        Git(folder, "init", "-q", "-b", "main");
+        Directory.Delete(Path.Combine(folder, ".git", "hooks"), recursive: true); // Only samples.
+        File.AppendAllText(Path.Combine(folder, ".git", "config"), "[user]\n\tname = Test\n\temail = test@localhost\n[core]\n\tautocrlf = false\n[commit]\n\tgpgsign = false\n");
+        Write(folder, "shared.txt", "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\n");
+        Write(folder, "old.txt", "old\n");
+        Write(folder, ".gitignore", "*.secret\n");
+        Git(folder, "add", "-A");
+        Git(folder, "commit", "-q", "-m", "Start");
+        return folder;
+    });
 
     public void Dispose()
     {
         _accounts.Dispose();
+        Delete(_root);
+    }
+
+    private static void Delete(DirectoryInfo folder)
+    {
         // Git makes its objects read-only.
-        foreach (var file in _root.EnumerateFiles("*", SearchOption.AllDirectories)) file.Attributes = FileAttributes.Normal;
-        _root.Delete(recursive: true);
+        foreach (var file in folder.EnumerateFiles("*", SearchOption.AllDirectories)) file.Attributes = FileAttributes.Normal;
+        folder.Delete(recursive: true);
     }
 
     /// <summary>With automatic merging off. <see cref="Merging"/> has it on.</summary>

@@ -116,7 +116,13 @@ public partial class CompanionOverlayTests
             {
                 Cursor = step;
                 window.MouseMove(grip.TranslatePoint(on, window)!.Value);
-                await Drawn();
+                // The view follows the mouse at once, so a step needs a drawn picture and no time.
+                for (var frame = 0; frame < 2; frame++)
+                {
+                    Dispatcher.UIThread.RunJobs();
+                    AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+                }
+                Dispatcher.UIThread.RunJobs();
                 if (onScreen) IsOnScreen();
                 look?.Invoke();
             }
