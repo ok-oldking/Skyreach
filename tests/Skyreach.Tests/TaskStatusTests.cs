@@ -330,6 +330,24 @@ public sealed class TaskStatusTests : QueuedAgents
     }
 
     [Fact]
+    public async Task TheLookAtUnfinishedChangesEndsWithSkyreach()
+    {
+        var tasks = Tasks(Account("claude"));
+        await Edit(tasks, "Fails");
+        var run = await RunAsync(1);
+        // A slow filter keeps Git busy in the project.
+        File.WriteAllText(Path.Combine(_project, ".git", "info", "attributes"), "* filter=slow\n");
+        Git("config", "filter.slow.clean", "touch .git/looking; sleep 2; cat");
+        Write("shared.txt", "half\n");
+        run.Fail("The compiler crashed.", Broken);
+        await UntilAsync(() => File.Exists(Path.Combine(_project, ".git", "looking")));
+        Assert.Null(tasks.NextReport());
+        await tasks.DisposeAsync();
+        // The report waits for the look, so that has ended too.
+        Assert.NotNull(tasks.NextReport());
+    }
+
+    [Fact]
     public async Task WhatOnlyTheUserCanSettleIsSetAsideAndNeverRetried()
     {
         await using var tasks = Tasks(Account("claude"));

@@ -1813,7 +1813,17 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         if (Save()) StartFollowUps(next);
         LookAtFiles(task);
         Changed?.Invoke();
-        if (looks) await LookAtRestAsync(task);
+        if (looks)
+        {
+            Task look;
+            // Nothing of this may still run in the project once Skyreach has ended.
+            lock (_gate)
+            {
+                look = _closing ? Task.CompletedTask : Task.Run(() => LookAtRestAsync(task));
+                Track(look);
+            }
+            await look;
+        }
         if (task.Relay is { } relay) await relay.DisposeAsync();
         if (report) ReportReady?.Invoke();
     }

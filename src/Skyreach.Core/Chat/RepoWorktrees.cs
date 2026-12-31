@@ -498,7 +498,15 @@ internal sealed partial class RepoWorktrees
                 return (process.ExitCode, await output, await errors);
             }
             catch (OperationCanceledException) when (!token.IsCancellationRequested) { return (-1, "", "Git took too long."); }
-            finally { if (!process.HasExited) process.Kill(); }
+            finally
+            {
+                if (!process.HasExited)
+                {
+                    process.Kill();
+                    // Until it is really gone, it holds the folder.
+                    await process.WaitForExitAsync(CancellationToken.None);
+                }
+            }
         }
         catch (Exception error) when (error is Win32Exception or IOException) { return (-1, "", error.Message); }
     }
