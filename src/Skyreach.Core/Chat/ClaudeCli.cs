@@ -32,6 +32,7 @@ internal static class ClaudeCli
 
     internal static string? Find()
     {
+        if (InstalledAgents.Hidden) return null;
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         var folders = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator)
             .Append(Path.Combine(home, ".local", "bin"));

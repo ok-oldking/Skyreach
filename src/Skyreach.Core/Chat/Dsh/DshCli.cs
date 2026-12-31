@@ -18,7 +18,7 @@ internal static class DshCli
     internal const string Gone = "DeepSeek Harness could not resume this chat in its original folder. Start a new chat.";
     internal static readonly AcpConnection.Errors Errors = new(Name, Unavailable, Auth, Ended);
 
-    internal static string? Find() => Find(Environment.GetEnvironmentVariable("PATH") ?? "", Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
+    internal static string? Find() => InstalledAgents.Hidden ? null : Find(Environment.GetEnvironmentVariable("PATH") ?? "", Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
 
     internal static string? Find(string path, string localData) =>
         path.Split(Path.PathSeparator).Select(f => f.Trim().Trim('"'))

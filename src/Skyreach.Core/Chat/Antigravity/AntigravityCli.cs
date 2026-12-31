@@ -14,7 +14,7 @@ internal static class AntigravityCli
 
     internal static string? Find(string path, string localData) => path.Split(Path.PathSeparator).Select(f => f.Trim().Trim('"')).Append(Path.Combine(localData, "agy", "bin"))
         .Where(Path.IsPathFullyQualified).Select(f => Path.Combine(f, OperatingSystem.IsWindows() ? "agy.exe" : "agy")).FirstOrDefault(File.Exists);
-    public static string? Find() => Find(Environment.GetEnvironmentVariable("PATH") ?? "", Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
+    public static string? Find() => InstalledAgents.Hidden ? null : Find(Environment.GetEnvironmentVariable("PATH") ?? "", Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
 
     /// <summary>Only this process works without approvals. What the user's rules forbid stays forbidden.</summary>
     internal static ProcessStartInfo Command(string exe, string folder) => CliProcess.Command(exe, folder, "acp", "--dangerously-skip-permissions");

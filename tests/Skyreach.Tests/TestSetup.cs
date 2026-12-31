@@ -5,10 +5,17 @@ namespace Skyreach.Tests;
 
 internal static class TestSetup
 {
+    /// <summary>What turns on the checks that need the installed agents.</summary>
+    private static readonly string[] ChecksWithAgents =
+        ["SKYREACH_CLAUDE", "SKYREACH_AGY", "SKYREACH_CHECK_DSH", "SKYREACH_CHECK_DSH_RELAY", "SKYREACH_GUIDE_CHAT", "SKYREACH_PROBE",
+         "SKYREACH_CODEX_APP_THREAD", "SKYREACH_CODEX_LOCAL_PROJECT", "SKYREACH_LIVE_CODEX_ACCOUNTS"];
+
     /// <summary>Keep tests out of the user's real settings and log folder.</summary>
     [ModuleInitializer]
     internal static void UseTemporaryConfigFolder()
     {
+        TestProcesses.Prepare();
+        Skyreach.Core.Chat.InstalledAgents.Hidden = !ChecksWithAgents.Any(name => Environment.GetEnvironmentVariable(name) != null);
         AppPaths.ConfigDirectory = Path.Combine(Path.GetTempPath(), "skyreach-tests");
         Skyreach.Core.Chat.CodexAccounts.Profile = Path.Combine(AppPaths.ConfigDirectory, "no-codex-accounts");
         Skyreach.Core.Chat.CodexAccounts.Reload();
