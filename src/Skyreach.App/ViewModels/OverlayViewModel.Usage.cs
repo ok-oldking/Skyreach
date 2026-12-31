@@ -193,7 +193,7 @@ public sealed partial class OverlayViewModel
         bool Known(UsageLimit limit) => limit.Resets == null || limit.Resets > now;
         var global = agent.Announced is { } announced && announced.At > now ? announced : null;
         // One that resets earlier by itself keeps its own time.
-        bool IsGlobal(UsageLimit limit) => limit.Resets > global?.At;
+        bool IsGlobal(UsageLimit limit) => global?.EarlierThan(limit, now) == true;
         string Resets(UsageLimit limit) => IsGlobal(limit) ? T("global reset in {0}", Countdown(global!.At - now)) : limit.Resets is not { } at ? "" : ResetsIn(at - now);
         // Keep all account rows in the popover. Only the active model's windows
         // compete for the main ring. Never borrow an exhausted sibling bucket.

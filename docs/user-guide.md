@@ -611,9 +611,14 @@ While a reply or your message is under way, the agent does not change and the po
 Everything that uses these accounts counts, not only Skyreach. Skyreach asks the command line version of each agent, which takes a few seconds and uses no model. Skyreach checks at startup and every ten minutes.
 Pointing at a ring requests a refresh, with at least one minute between successful readings for the same agent. Concurrent requests share a read and failed checks back off.
 When Skyreach chooses an agent automatically for a project task, it can favor quota likely to go unused before a reset. Accounts that pay by API key have no such limits.
+Each applicable window has to cover the task. Skyreach estimates how many similar tasks fit in the tightest window when it has comparable measurements for at least two accounts.
+It uses recent usage readings around repeated tasks with the same workload estimate, a known model and effort on each account, and similar input, cached and output token counts.
+Other activity on the account can affect the estimate. Without comparable readings it uses the remaining percentages and reset times. It never infers capacity from account names or prices.
+An added requirement inherits its group's provider. A queued Claude task still checks Claude accounts when it starts, using the combined request.
 
 **Global resets.** When OpenAI has officially announced a time at which it resets the Codex limits of everyone, each Codex limit that would reset later by itself shows that time in blue, such as “global reset in 23h 12m”. A limit that
 resets earlier by itself keeps its own time. The announced time can be the latest one, and a global reset does not always include every account, so it is not certain for yours. A reset that you redeem yourself does not count, and neither does a forecast.
+A recent announcement from the usage display can break a tie in projected waste at account resets. It cannot make an account eligible or shorten a wait for quota.
 The announcements come from [codex-resets.com](https://codex-resets.com), a website of the community, and a link to it is below the limits. While it is there, the tip of a task's ring stays open for the mouse as well.
 Skyreach asks the website when it reads the limits of Codex, keeps an answer for five minutes, and sends nothing about you or your account. When it does not answer, you see the usual times. Claude Code and Antigravity always show their own times:
 claude-resets.com, which collects their announcements, does not tell when a coming reset happens. A task that waits for a limit goes by the time of the provider.

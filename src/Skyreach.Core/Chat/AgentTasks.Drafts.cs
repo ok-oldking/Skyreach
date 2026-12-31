@@ -268,7 +268,7 @@ public sealed partial class AgentTasks
             text += " " + moved + " Tell the user that in a few words. For what follows on this work, use the new chat.";
         }
         if (AccountIsOpen(task)) text += $" Tell the user: {ShownSelection(task)}.";
-        else if (task.Selection.Length > 0) text += $" Tell the user why {AppName(task.App)} was selected ({task.Selection}).";
+        else if (!IsNamed(task)) text += $" Tell the user why {AppName(task.App)} was selected ({ShownSelection(task)}).";
         return new(text.TrimEnd() + " Skyreach brings the result to this chat later. " + (side
             ? "Tell the user in a few words that you are looking into it, then end your turn, so they can go on talking."
             : "Tell the user where it went, what you asked for and whether it has started or waits, then end your turn.") + "\n" + Details(task));

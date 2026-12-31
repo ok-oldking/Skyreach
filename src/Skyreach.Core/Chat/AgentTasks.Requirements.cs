@@ -34,11 +34,12 @@ public sealed partial class AgentTasks
         return group.Refused == null ? target : null;
     }
 
-    private ToolResult AppendRequirement(AgentTask target, AgentTask task, Grouping group)
+    private ToolResult AppendRequirement(AgentTask target, AgentTask task, Grouping group, int demand)
     {
         var entry = target.Development!;
         var countdown = (target.Countdown, target.DispatchAt, target.CountdownBegun);
-        target.Development = entry with { Requests = [.. entry.Requests ?? [Requirement(target, "")], Requirement(task, group.Acceptance, group.Reason)] };
+        target.Development = entry with { Demand = Math.Max(entry.Demand, demand),
+            Requests = [.. entry.Requests ?? [Requirement(target, "")], Requirement(task, group.Acceptance, group.Reason)] };
         if (target.Countdown != null) SetCountdown(target);
         if (!Save())
         {
@@ -46,7 +47,8 @@ public sealed partial class AgentTasks
             (target.Countdown, target.DispatchAt, target.CountdownBegun) = countdown;
             return new("Could not save the addition. Nothing was added.", true);
         }
-        return new($"Added requirement {task.Id} to pending task {target.Id} in place. Tell the user what was added and why: {group.Reason}. " +
+        Diagnostics.Log.Info($"Requirement {task.Id} inherited the provider of task {target.Id} app={target.App}");
+        return new($"Added requirement {task.Id} to pending task {target.Id} in place. It inherited the group's provider without a separate quota ranking. Tell the user what was added and why: {group.Reason}. " +
             "Its confirmation policy still applies. Do not send it again.\n" + Details(target));
     }
 

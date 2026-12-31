@@ -5,11 +5,13 @@ namespace Skyreach.Core.Chat;
 public sealed partial class AgentTasks
 {
     public volatile bool PreferQuota = true;
+    internal Func<string, DateTime, GlobalReset?>? AnnouncedReset { get; set; }
 
     /// <param name="Short">The window with the least left of those that do not cover the task's estimated need.</param>
     /// <param name="Until">When all of those have reset, or null when nobody knows.</param>
     internal readonly record struct Budget(double? Left, bool Estimated,
-        double Priority = 0, UsageLimit? Expiring = null, double Minutes = 0, UsageLimit? Short = null, DateTime? Until = null);
+        double Priority = 0, UsageLimit? Expiring = null, double Minutes = 0, UsageLimit? Short = null, DateTime? Until = null,
+        double Work = 0, bool Measured = false, double PossiblePriority = 0, GlobalReset? Possible = null);
 
     // Compare the same provider window only. A changed reset, an increase, or too little
     // history (under a minute) falls back to even usage over the advertised length.
@@ -34,7 +36,8 @@ public sealed partial class AgentTasks
 
     // A default model may be chosen by the CLI. When its group is ambiguous, use
     // the lowest reported value conservatively and disclose that approximation.
-    internal static Budget Remaining(AgentLimits read, string model, DateTime now, int demand = 0)
+    internal static Budget Remaining(AgentLimits read, string model, DateTime now, int demand = 0,
+        GlobalReset? announced = null, IReadOnlyDictionary<UsageLimit, double>? costs = null)
     {
         var scoped = read.ForModel(model);
         if (scoped != read)
@@ -57,6 +60,12 @@ public sealed partial class AgentTasks
         var missing = applicable.Where(l => !Covers(read, l, demand, now)).ToList();
         if (missing.Count > 0)
             return budget with { Short = missing.MinBy(l => l.Left), Until = missing.All(l => l.Resets != null) ? missing.Max(l => l.Resets) : null };
+        // Costs are percentage points per comparable task on THIS account.
+        // They already reflect its capacity. Keep the admission budget above,
+        // including the short bridge to an actual reset, independent of ranking.
+        double Cost(UsageLimit window) => costs != null && costs.TryGetValue(window, out var cost) && cost > 0 ? cost : Math.Max(1, demand);
+        var work = applicable.Min(l => l.Left / Cost(l));
+        budget = budget with { Work = work, Measured = applicable.Any(l => costs?.ContainsKey(l) == true) };
         foreach (var window in applicable)
         {
             var minutes = (window.Resets - now)?.TotalMinutes;
@@ -66,12 +75,21 @@ public sealed partial class AgentTasks
             // 10% or the task budget. This only removes the preference, not eligibility.
             if (applicable.Any(other => other != window && other.Left < Math.Max(10, demand))) continue;
 
-            // Project from the reading, including time spent in the cache. Rank by
-            // percentage points likely to expire per minute remaining until reset.
-            var unused = window.Left - rate.Value * (window.Resets!.Value - read.Read).TotalMinutes;
-            var priority = unused / minutes.Value;
+            // The burn rate includes all activity. It forecasts waste, never plan
+            // size. Even an expiring window cannot spend more than its siblings allow.
+            double Priority(DateTime at) => Math.Min(work, (window.Left - rate.Value * (at - read.Read).TotalMinutes) / Cost(window))
+                / (at - now).TotalMinutes;
+            var priority = Priority(window.Resets!.Value);
             if (priority > budget.Priority)
                 budget = budget with { Priority = priority, Expiring = window, Minutes = minutes.Value };
+            // A possible earlier reset can break a tie on confirmed waste only.
+            // It never shortens the coverage check or changes a wait.
+            if (announced != null && CodexAccounts.IsCodex(read.App) && announced.EarlierThan(window, now))
+            {
+                var possible = Priority(announced.At);
+                if (possible > budget.PossiblePriority)
+                    budget = budget with { PossiblePriority = possible, Possible = announced };
+            }
         }
         return budget;
     }
@@ -90,7 +108,7 @@ public sealed partial class AgentTasks
         return Math.Max(floor, (int)Math.Ceiling(minutes[minutes.Length / 2] * 200 / 300));
     }
 
-    private sealed record Quota(string App, Budget Budget, string Problem)
+    private sealed record Quota(string App, Budget Budget, string Problem, WorkEstimate? Estimate = null)
     {
         public bool Enough => Budget.Left > LimitReset.ExhaustedThreshold;
         public bool Unknown => Budget.Left == null;
@@ -99,14 +117,28 @@ public sealed partial class AgentTasks
     private static string Describe(IEnumerable<Quota> results, Func<string, string> name) =>
         string.Concat(results.Where(r => r.Problem.Length > 0).Select(r => $" · {name(r.App)}: {r.Problem}"));
 
-    private static Quota? Best(IEnumerable<Quota> results) =>
-        results.Where(r => r.Enough).OrderByDescending(r => r.Budget.Priority).ThenByDescending(r => r.Budget.Left).FirstOrDefault();
+    private static Quota? Best(IEnumerable<Quota> results)
+    {
+        var eligible = results.Where(r => r.Enough).ToList();
+        // Do not compare the consumption of a large turn to a small one just
+        // because the two had the same workload hint.
+        var samples = eligible.Select(r => r.Estimate).OfType<WorkEstimate>().ToList();
+        var comparable = samples.Count >= 2 && samples.All(a => samples.All(b => Comparable(a.Tokens, b.Tokens)));
+        return eligible.Select(r => comparable && r.Estimate is { } estimate ? r with { Budget = estimate.Budget } : r)
+            .OrderByDescending(r => r.Budget.Priority).ThenByDescending(r => r.Budget.PossiblePriority)
+            .ThenByDescending(r => r.Budget.Work).ThenByDescending(r => r.Budget.Left).FirstOrDefault();
+    }
 
     private static string Reason(Budget budget)
     {
         var reason = budget.Expiring is { } window
             ? Localizer.T("Quota likely to go unused ({0}% left, resets in {1} min)", window.Left.ToString("0.#"), Math.Ceiling(budget.Minutes))
-            : Localizer.T("Most remaining quota ({0}%)", budget.Left!.Value.ToString("0.#"));
+            : budget.Possible != null || budget.Measured
+                ? Localizer.T("Remaining quota ({0}%)", budget.Left!.Value.ToString("0.#"))
+                : Localizer.T("Most remaining quota ({0}%)", budget.Left!.Value.ToString("0.#"));
+        if (budget.Measured) reason += " · " + Localizer.T("About {0} similar tasks left, based on measured usage", budget.Work.ToString("0.#"));
+        if (budget.Possible is { } notice)
+            reason += " · " + Localizer.T("Possible earlier global reset ({0} UTC, {1})", notice.At.ToString("MM-dd HH:mm"), notice.Url);
         return budget.Estimated ? reason + " · " + Localizer.T("Conservative estimate across model groups") : reason;
     }
 
@@ -121,13 +153,13 @@ public sealed partial class AgentTasks
             return new(app, rejected, Localizer.T("Unavailable"));
         if (_others.FirstOrDefault(o => o.App == app)?.CannotStart(folder) != null)
             return new(app, rejected, Localizer.T("Unavailable"));
-        string id = choice.Model;
+        ModelRun? run = null;
         try
         {
             if (!choice.IsDefault)
             {
                 var models = await ModelsAsync(app, false, timeout);
-                id = models.Resolve(choice, AppName(app)).Model;
+                run = models.Resolve(choice, AppName(app));
             }
             // Share a just-made proposal on immediate dispatch. A queue wait or refusal can invalidate even a very recent reading.
             var read = await (when switch
@@ -138,12 +170,15 @@ public sealed partial class AgentTasks
             }).WaitAsync(timeout);
             if (read.Problem is UsageLimits.NotInstalled or UsageLimits.SignedOut) return new(app, rejected, Localizer.T("Unavailable"));
             var now = reader.Now();
-            var budget = Remaining(read, id, now, demand);
+            var id = run?.Model ?? "";
+            var announced = AnnouncedReset?.Invoke(app, now);
+            var budget = Remaining(read, id, now, demand, announced);
             // A failed refresh cannot give a score. A previously depleted window
             // whose reset is still in the future can still rule out fallback.
-            if (budget.Left == null && read.Limits.Any(l => l.Resets > now))
+            if (budget.Left == null && read.Limits.Count > 0)
             {
-                var pending = read with { Read = now, Problem = "", Limits = read.Limits.Where(l => l.Resets > now).ToArray() };
+                var pending = read with { Read = now, Problem = "", Limits = read.Limits.Where(l =>
+                    l.Resets > now || l.Resets == null && now - read.Read < UsageLimits.Fresh).ToArray() };
                 if (Remaining(pending, id, now, demand) is { Short: not null } previous)
                     return new(app, rejected with { Until = previous.Until }, Localizer.T("Last known quota insufficient"));
             }
@@ -152,7 +187,9 @@ public sealed partial class AgentTasks
                     ? Localizer.T("5h quota {0}% below estimated {1}%", window.Left.ToString("0.#"), demand)
                     : Localizer.T("Quota {0}% below estimated {1}%", window.Left.ToString("0.#"), demand));
             if (budget.Left <= LimitReset.ExhaustedThreshold) return new(app, rejected, Localizer.T("Quota exhausted"));
-            return new(app, budget, budget.Left == null ? Localizer.T("Quota unknown") : "");
+            var estimate = budget.Left != null && run is { Model.Length: > 0 }
+                ? EstimateWork(reader, read, run, demand, now, announced) : null;
+            return new(app, budget, budget.Left == null ? Localizer.T("Quota unknown") : "", estimate);
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested) { return new(app, default, Localizer.T("Quota unknown")); }
         catch (Exception e) when (e is AgentError or ClaudeError or CodexAppServerException or IOException or System.ComponentModel.Win32Exception)
@@ -161,7 +198,7 @@ public sealed partial class AgentTasks
         }
     }
 
-    private async Task<(string App, string Reason)> SelectAgentAsync(string folder, int demand, CancellationToken token)
+    private async Task<(string App, string Reason)> SelectAgentAsync(string folder, int demand, ModelChoice? overrides, CancellationToken token)
     {
         if (!PreferQuota || UsageLimits is not { } reader) return (await LastAppAsync(folder, token), "");
         // Every configured subscription account counts with its own quota. DSH has no subscription meter and can route to paid models.
@@ -170,7 +207,7 @@ public sealed partial class AgentTasks
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(LimitsLookupTimeout);
 
-        var results = await Task.WhenAll(candidates.Select(app => QuotaAsync(reader, app, folder, demand, Choice(app), QuotaRead.Proposal, timeout.Token, token)));
+        var results = await Task.WhenAll(candidates.Select(app => QuotaAsync(reader, app, folder, demand, Merge(Choice(app), overrides ?? new()), QuotaRead.Proposal, timeout.Token, token)));
         token.ThrowIfCancellationRequested();
         var details = Describe(results, AppName);
         if (Best(results) is { } best) return (best.App, Reason(best.Budget) + details);

@@ -25,7 +25,7 @@ public sealed partial class AgentTasks
         if (!entry.Key.Equals(key, StringComparison.OrdinalIgnoreCase) || !source.Folder.Equals(target.Folder, StringComparison.OrdinalIgnoreCase)) return "They belong to different projects or folders.";
         if (entry.Branch != branch) return "They are for different branches.";
         // An agent that Skyreach picked by quota is no wish of the user.
-        if (source.App != target.App && (source.Selection.Length == 0 || source.Selection == YourChoice || source.Selection == Localizer.T(YourChoice))) return "They are for different agents.";
+        if (source.App.Length > 0 && source.App != target.App && IsNamed(source)) return "They are for different agents.";
         if (source.Overrides != target.Overrides) return "They ask for different models or thinking levels.";
         if (source.Chat.Length > 0 || target.Chat.Length > 0) return "One of them belongs to an existing chat.";
         if (source.Pc || target.Pc) return "Desktop verification needs a task of its own.";
@@ -79,7 +79,8 @@ public sealed partial class AgentTasks
             var before = (source.IsDraft, source.Countdown, source.DispatchAt, source.CountdownBegun, source.Problem, source.Delivery, source.EndedAt, source.Reported, source.Dismissed);
             var follow = _tasks.Where(t => t.Ended == null && (t.After == source.Id || t.Shares == source.Id)).Select(t => (Task: t, t.After, t.Shares)).ToList();
 
-            target.Development = entry with { Requests = [.. entry.Requests ?? [Requirement(target, "")], own[0] with { Reason = reason, Message = source.Message }, .. own.Skip(1)], Files = entry.Files == null && from.Files == null ? null : [.. (entry.Files ?? []).Union(from.Files ?? [])] };
+            target.Development = entry with { Demand = Math.Max(entry.Demand, from.Demand),
+                Requests = [.. entry.Requests ?? [Requirement(target, "")], own[0] with { Reason = reason, Message = source.Message }, .. own.Skip(1)], Files = entry.Files == null && from.Files == null ? null : [.. (entry.Files ?? []).Union(from.Files ?? [])] };
             if (target.Countdown != null) SetCountdown(target);
             if (target.IsDraft && source.DraftNotes.Length > 0 && notes.Length + source.DraftNotes.Length < AgentTools.NotesLimit) target.DraftNotes = (notes + "\n" + source.DraftNotes).Trim();
             foreach (var next in follow)
@@ -107,7 +108,7 @@ public sealed partial class AgentTasks
             Log.Info($"Task {source.Id} is a part of waiting task {target.Id} now");
         }
         Changed?.Invoke();
-        return new($"Task {id} is now a part of task {into}, which kept its id and place. Both requests and their acceptance criteria are complete, and nothing was started by this. " +
+        return new($"Task {id} is now a part of task {into}, which kept its id, place and provider. Both requests and their acceptance criteria are complete, and nothing was started by this. " +
             (target.IsDraft ? "The card still waits for its own confirmation or countdown. " : "It starts by itself when its turn comes. ") + $"Tell the user what was combined and why: {reason}.\n" + Details(target));
     }
 

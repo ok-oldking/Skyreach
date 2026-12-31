@@ -1226,8 +1226,8 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         if (arrived)
         {
             Save();
-            if (!task.Answering && task.Selection.Length > 0)
-                TaskNotice?.Invoke(new(task.Id, task.App, AppName(task.App), task.Label, TaskNoticeKind.Dispatched, Selection: task.Selection));
+            if (!task.Answering && !IsNamed(task))
+                TaskNotice?.Invoke(new(task.Id, task.App, AppName(task.App), task.Label, TaskNoticeKind.Dispatched, Selection: ShownSelection(task)));
         }
         Changed?.Invoke();
     }
@@ -1452,17 +1452,21 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         if (found != null && !Directory.Exists(found.Value.Chat.Folder)) return new("The folder of this chat no longer exists.", true);
         if (found?.Chat.CannotContinue is { } closed) return new(closed, true);
         var other = side ? _others.FirstOrDefault(o => o.App == app) : found?.Agent;
-        var selection = "";
+        var selection = asked.Length > 0 && chat.Length == 0 && !side && continues.Length == 0 ? YourChoice : "";
         var demand = FiveHourDemand(message, workload.Length > 0 ? workload : dispatch, scheduled == null ? null : Schedules.Find(scheduled.Schedule));
+        // An addition can inherit the pending card's provider even if no
+        // standalone proposal would have enough quota. Claim it under _gate.
+        var tryGroupFirst = group is { Into.Length: > 0 } && !manual && !parallel && before.Length == 0 &&
+            !pc && !side && chat.Length == 0 && app.Length == 0 && continues.Length == 0 && work != AgentTools.WorkRead;
         if (chat.Length == 0 && !side)
         {
             if (!await KnownAsync(folder, token)) return new(UnknownProject, true);
-            if (app.Length == 0 && continues.Length == 0)
+            if (app.Length == 0 && continues.Length == 0 && !tryGroupFirst)
             {
-                (app, selection) = await SelectAgentAsync(folder, demand, token);
+                (app, selection) = await SelectAgentAsync(folder, demand, overrides, token);
                 if (app.Length == 0) return new(selection, true);
             }
-            else if (app.Length == 0)
+            else if (app.Length == 0 && !tryGroupFirst)
             {
                 app = NewestLocked(continues)?.App ?? await LastAppAsync(folder, token);
                 if (WrongApp(app) is { } unavailable) return unavailable;
@@ -1490,7 +1494,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                 IsDraft = isDraft, DraftNotes = notes, Delivery = isDraft ? Delivery.NotSent : Delivery.Sending
             };
         }
-        else task = new AgentTask(app.Length > 0 ? app : Codex, id, "", clientId, UtcNow)
+        else task = new AgentTask(app, id, "", clientId, UtcNow)
         {
             Title = ClaudeSessions.Preview(message), Folder = folder, Message = message, Now = now, Answering = answering && !isDraft, Summary = summary, After = Optional(after), Scheduled = scheduled,
             IsDraft = isDraft, DraftNotes = notes, Delivery = isDraft ? Delivery.NotSent : Delivery.Sending
@@ -1510,7 +1514,24 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         ToolResult? grouped = null;
         var key = inProject ? RepoWorktrees.RealPath(repo?.Common ?? task.Folder) : "";
         task.QueueKey = key;
-        lock (_gate)
+        if (tryGroupFirst)
+        {
+            lock (_gate)
+                if (Register(groupOnly: true) is { } error) return error;
+            if (grouped == null)
+            {
+                (app, selection) = await SelectAgentAsync(folder, demand, overrides, token);
+                if (app.Length == 0) return new(selection, true);
+                other = _others.FirstOrDefault(o => o.App == app);
+                if (other?.CannotStart(folder) is { } reason) return new(reason, true);
+                (task.App, task.Selection, task.ClientId) = (app, selection, other == null ? clientId : "");
+            }
+        }
+        if (grouped == null)
+            lock (_gate)
+                if (Register(groupOnly: false) is { } error) return error;
+
+        ToolResult? Register(bool groupOnly)
         {
             if (_closing) return new("Skyreach is closing.", true);
             // Another call may have sent something since the first look.
@@ -1544,14 +1565,14 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                 if (projectEdit && !parallel && !separate &&
                     (repo != null || chat.Length == 0 || group is { Acceptance.Length: > 0 } || inherited?.Development != null))
                 {
-                    if (!manual && before.Length == 0 && group is { Into.Length: > 0 } && GroupTarget(task, key, branch, group) is { } target)
+                    if ((!tryGroupFirst || groupOnly) && !manual && before.Length == 0 && group is { Into.Length: > 0 } && GroupTarget(task, key, branch, group) is { } target)
                     {
-                        grouped = AppendRequirement(target, task, group);
+                        grouped = AppendRequirement(target, task, group, demand);
                         group.Sent = target;
                     }
-                    else if (Enqueue(task, key, repo != null, branch, before, manual, group?.Acceptance ?? "") is { } conflict) return conflict;
+                    else if (!groupOnly && Enqueue(task, key, repo != null, branch, before, manual, group?.Acceptance ?? "") is { } conflict) return conflict;
                 }
-                if (grouped == null)
+                if (!groupOnly && grouped == null)
                 {
                     if (task.Development is { } sized) task.Development = sized with { Demand = demand };
                     if (task.Development is { } queued && Expected(files) is { } expected) task.Development = queued with { Files = expected };
@@ -1575,6 +1596,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             }
             // The change now goes this way, so it is no longer missing.
             if (chat.Length > 0 && (!busy || !now) && !isDraft) foreach (var waiting in _tasks.Where(t => t.Chat == chat)) waiting.Added.RemoveAll(a => a.State == Delivery.NotSent);
+            return null;
         }
         if (grouped != null)
         {

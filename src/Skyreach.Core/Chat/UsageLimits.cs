@@ -66,6 +66,14 @@ public sealed class UsageLimits : IAsyncDisposable
 
     private readonly IReadOnlyDictionary<string, Func<CancellationToken, Task<Reading>>> _readers;
     private readonly ConcurrentDictionary<string, AgentLimits> _known = new();
+    // A short, in-memory history for comparing the work done between readings.
+    // Do not retain manual reset details or collect any additional usage data.
+    internal sealed record Sample(DateTime Started, DateTime Ended, IReadOnlyList<UsageLimit> Limits);
+    private readonly Dictionary<string, Queue<Sample>> _recent = [];
+    internal Sample[] Recent(string app)
+    {
+        lock (_gate) return _recent.TryGetValue(app, out var reads) ? reads.ToArray() : [];
+    }
     private readonly Dictionary<string, Task<AgentLimits>> _running = [];
     private readonly CancellationTokenSource _stop = new();
     private readonly Dictionary<string, DateTime> _retryAfter = [];
@@ -216,17 +224,26 @@ public sealed class UsageLimits : IAsyncDisposable
             using var limit = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
             limit.CancelAfter(TimeSpan.FromSeconds(40));
             limit.Token.ThrowIfCancellationRequested();
+            var started = Now();
             var (limits, resets) = await reader(limit.Token);
             if (limits.Count > 0)
             {
                 var previous = Known(app);
-                return _known[app] = new(app, limits, Now())
+                var current = new AgentLimits(app, limits, Now());
+                lock (_gate)
+                {
+                    if (!_recent.TryGetValue(app, out var reads)) _recent[app] = reads = new();
+                    reads.Enqueue(new(started, current.Read, limits));
+                    while (reads.Count > 32 || current.Read - reads.Peek().Ended > TimeSpan.FromHours(5)) reads.Dequeue();
+                }
+                return _known[app] = current with
                 {
                     ManualResets = resets,
                     Previous = previous is { Limits.Count: > 0 } ? previous with { Previous = null } : null
                 };
             }
             // What was known belongs to another sign-in.
+            lock (_gate) _recent.Remove(app);
             return _known[app] = new(app, [], Now(), NoLimits) { ManualResets = resets };
         }
         catch (Exception error)
@@ -244,6 +261,7 @@ public sealed class UsageLimits : IAsyncDisposable
             };
             if (problem == Failed && Known(app)?.Problem != Failed) Log.Warning($"Could not read the limits of {app} ({error.GetType().Name}).");
         }
+        lock (_gate) _recent.Remove(app);
         var before = problem == Failed ? _known.GetValueOrDefault(app) : null;
         return _known[app] = new(app, before?.Limits ?? [], before?.Read ?? Now(), problem) { ManualResets = before?.ManualResets };
     }

@@ -37,6 +37,7 @@ public sealed class AppHost : IAsyncDisposable
         Agents = new AgentTasks { PendingProjectRules = () => Guide.ProjectRules, CleanBuildOutputs = platform.CleanBuildOutputs };
         Limits = new UsageLimits((app, token) => Agents.CodexLimitsAsync(app, token), (app, token) => Agents.CodexResetsAsync(app, token));
         Agents.UsageLimits = Limits;
+        Agents.AnnouncedReset = (app, now) => GlobalResets.Known(app, now);
         Chat = CreateChat();
         Agents.MainReviewer = () => (Chat as CodexAppServerBackend)?.MainReviewer();
         Agents.MainCanReview = () => Chat is CodexAppServerBackend;

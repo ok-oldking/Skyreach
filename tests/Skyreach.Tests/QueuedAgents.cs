@@ -128,6 +128,7 @@ public abstract class QueuedAgents : IDisposable
         public string Name => ClaudeAccounts.IsSecondary(app) ? "Claude Code (work)" : app == "claude" ? "Claude Code" : app;
         public string? Problem;
         public string Model = "model-a";
+        public TokenUse Usage = new(100, 0, 10);
         public string? CannotStart(string folder) => Problem;
         public Task<List<OtherChat>> ChatsAsync(CancellationToken token) => Task.FromResult(_chats.ToList());
         public Task<IReadOnlyList<ChatMessage>> HistoryAsync(OtherChat chat, CancellationToken token) => Task.FromResult<IReadOnlyList<ChatMessage>>([]);
@@ -158,7 +159,7 @@ public abstract class QueuedAgents : IDisposable
                 var run = new Run(agent.App, isNew, chat.Id, HandoverNote.Remove(message), Run is { } model ? $"{model.Model}/{model.Effort}" : "", token);
                 OwnsRunningTask = true;
                 RunsHere?.Invoke();
-                Tokens = new(100, 0, 10);
+                Tokens = agent.Usage;
                 Written = $"Wrote {owner._runs.Count + 1}";
                 owner._runs.Enqueue(run);
                 try

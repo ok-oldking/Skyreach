@@ -44,7 +44,14 @@ public sealed partial class AgentTasks
     private bool AccountIsOpen(AgentTask task) => task is { IsDraft: false, Composed: false, ResumeAt: null } && ChoosesAccount(task);
 
     private string ShownApp(AgentTask task) => AccountIsOpen(task) ? ClaudeCodeBackend.Name : AppName(task.App);
-    private string ShownSelection(AgentTask task) => AccountIsOpen(task) ? Localizer.T("The Claude account is chosen when the task starts, by the quota left then") : task.Selection;
+    private string ShownSelection(AgentTask task)
+    {
+        var reason = AccountIsOpen(task) ? Localizer.T("The Claude account is chosen when the task starts, by the quota left then")
+            : task.Selection == YourChoice ? Localizer.T(YourChoice) : task.Selection;
+        if (task.Development?.Requests is not { Length: > 1 }) return reason;
+        var inherited = Localizer.T("Added requirements inherit the group's provider without a separate quota ranking");
+        return reason.Length > 0 ? $"{inherited} · {reason}" : inherited;
+    }
 
     private static int DemandOf(AgentTask task) =>
         Math.Max(task.Development?.Demand ?? 0, FiveHourDemand(task.Message + string.Concat((task.Development?.Requests ?? []).Skip(1).Select(r => r.Message)), "", null));
