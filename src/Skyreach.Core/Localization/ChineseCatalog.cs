@@ -157,6 +157,7 @@ public static class ChineseCatalog
         ["Not confirmed"] = "未确认完成",
         ["{0} follow-ups"] = "{0} 项跟进",
         ["{0} issues"] = "{0} 个问题",
+        ["Optional check archived"] = "可选检查已归档",
         ["Reminder dismissed"] = "提醒已移除",
         ["Tracked in {0}"] = "由任务 {0} 继续跟踪",
         ["Your action"] = "需要你处理",

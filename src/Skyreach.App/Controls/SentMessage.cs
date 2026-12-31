@@ -227,12 +227,12 @@ public sealed class TaskReportCard : Border
     private void Build()
     {
         var task = Task is { IsUnresolved: true } original && Review != null ? Review(original) : Task;
-        Classes.Set("done", task is { IsDone: true, Disposition: not ("dismissed" or "transferred") });
+        Classes.Set("done", task is { IsDone: true, Disposition: not ("dismissed" or "transferred" or "archived") });
         Classes.Set("failed", task is { HasFailed: true });
         var settled = _isSettled = IsSettled;
         Classes.Set("stopped", settled || task is { IsStopped: true });
         Classes.Set("needsUser", !settled && task is { IsUnresolved: true, IsWaiting: false } && task.Work?.Owner is null or "user");
-        var icon = task switch { null => "IconInfo", _ when settled => "IconCheck", { Disposition: "dismissed" or "transferred" } => "IconInfo", { IsDone: true } => "IconCheck", { IsStopped: true } => "IconStop", { IsHere: true } => "IconClock", { IsWaiting: true } => "IconInfo", _ => "IconAlert" };
+        var icon = task switch { null => "IconInfo", _ when settled => "IconCheck", { Disposition: "dismissed" or "transferred" or "archived" } => "IconInfo", { IsDone: true } => "IconCheck", { IsStopped: true } => "IconStop", { IsHere: true } => "IconClock", { IsWaiting: true } => "IconInfo", _ => "IconAlert" };
         var title = task is { Title.Length: > 0 } ? task.Title : Heading ?? "";
         var state = T(task switch { null => "Skyreach task notification", { IsPrompt: true } => settled ? "No longer waiting for you" : "Needs you", { IsHere: true } => "Scheduled task", { IsScheduled: true, IsDone: true } => "Scheduled task finished",
             { IsScheduled: true, IsStopped: true } => "Scheduled task stopped", { IsScheduled: true, IsUnverified: true } => "Scheduled task ended without a final answer", { IsUnverified: true } => "Task ended without a final answer",

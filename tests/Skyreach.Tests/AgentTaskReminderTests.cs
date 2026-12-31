@@ -350,7 +350,7 @@ public sealed partial class AgentTasksTests
             await using var tasks = Tasks(new Codex(_wow));
             tasks.Start();
             Assert.Equal([negative.Id, upload.Id], tasks.Snapshot().Select(t => t.Id).Order());
-            Assert.Equal([negative.Id, upload.Id], Parse(await Call(tasks, "task_status", new { })).Items("tasks").Where(t => t.TryGetProperty("attention", out _)).Select(t => t.Str("id")).Order());
+            Assert.Equal([negative.Id, upload.Id], Parse(await Call(tasks, "task_status", new { list = "follow_ups" })).Items("tasks").Select(t => t.Str("id")).Order());
             foreach (var row in rows.Where(r => r.Attention != null)) await CheckAsync(tasks, row, row == negative || row == upload);
             Assert.Equal(built.Id, Row((await Call(tasks, "task_status", new { id = license.Id })), license.Id).Prop("settled").Str("by"));
             // The result is kept in the history itself.

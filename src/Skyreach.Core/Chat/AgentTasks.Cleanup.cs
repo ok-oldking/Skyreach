@@ -17,6 +17,7 @@ public sealed partial class AgentTasks
             using var timer = new PeriodicTimer(TimeSpan.FromHours(1), _clock);
             do
             {
+                lock (_gate) ArchiveChecks();
                 try { await CleanWorktreesAsync(token); }
                 catch (Exception error) when (!token.IsCancellationRequested)
                 {

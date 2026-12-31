@@ -523,6 +523,8 @@ chat that fits decides, and a new chat uses automatic quota selection or the app
 come close together are one message, and none is reported twice, also after a restart. Tasks that started, resumed or simply finished use none of your plan: the chat learns of them with your next message. The same goes for a limit that Skyreach
 solves itself, such as by choosing another account for a Claude Code task that has not begun. Such a message never allows new work.
 
+**What the chat looks up.** When the chat checks its tasks, it gets those that run, wait or need a decision, and only the number of the others. It finds ended tasks, their results and what they left open when you ask about them or it needs them. An optional check that nobody has settled is archived 7 days after its task ended. It then no longer counts as open, but the chat can still find it, and it is never shown as verified. Your decisions, work for an agent, reviews and what waits for something outside stay open until they are settled.
+
 **When something goes wrong while you are away.** The chat can handle the problem without you, within what you already asked for:
 
 - It can go on with the same work in its chat, or in a new one, also on another account of the same provider. It does so at most twice for a piece of work, and restarting Skyreach does not start the count again. After that it needs you. Your own “go on” is always possible.

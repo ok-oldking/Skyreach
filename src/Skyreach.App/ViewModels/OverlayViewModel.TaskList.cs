@@ -597,6 +597,7 @@ public sealed partial class OverlayViewModel
     internal static string ReviewedLabel(TaskReport report) => report.Disposition switch
     {
         "dismissed" => T("Reminder dismissed"),
+        "archived" => T("Optional check archived"),
         "transferred" => T("Tracked in {0}", report.ReviewedBy ?? ""),
         _ => T("Done")
     };

@@ -158,6 +158,7 @@ public sealed partial class AgentTasks
                     Disposition = task.Dismissed ? "dismissed" : task.SupersededBy != null ? "transferred" : "accepted",
                     ReviewedBy = task.ResolvedBy ?? task.SupersededBy
                 }
+                : task is { IsOpen: false } && HasArchive(task) ? report with { Attention = null, Waiting = false, Work = null, Disposition = ArchivedKind }
                 : task is { IsOpen: true } ? report with { Attention = task.Attention, Waiting = task.Waiting, Work = WorkOf(task) } : report;
         }
     }

@@ -366,7 +366,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         if (Interlocked.Exchange(ref _started, 1) != 0) return;
         var saved = (SavedFile.Read<List<Saved>>(_path) ?? []).Where(s => s.Development != null || UtcNow - s.Created <= Forget).DistinctBy(s => s.Id).ToList();
         var prerequisites = saved.Where(s => s.After != null).Select(s => s.After).ToHashSet();
-        var interrupted = (SavedFile.Read<List<Interrupted>>(_interruptedPath) ?? []).Where(i => (prerequisites.Contains(i.Id) || i.Development is { Released: false, Claimed: true } && i.Ended is "failed" or Unverified || UtcNow - i.EndedAt <= Forget || i is { Ended: "completed", Attention: not null } || UtcNow - i.SettledAt <= ForgetSettled) && saved.All(s => s.Id != i.Id)).OrderBy(i => i.EndedAt).ToList();
+        var interrupted = (SavedFile.Read<List<Interrupted>>(_interruptedPath) ?? []).Where(i => (prerequisites.Contains(i.Id) || i.Development is { Released: false, Claimed: true } && i.Ended is "failed" or Unverified || UtcNow - i.EndedAt <= Forget || i is { Ended: "completed", Attention: not null } || UtcNow - i.SettledAt <= ForgetSettled || i is { SettledAt: null, Dismissed: false } && ArchivedChecks(i.Work).Length > 0) && saved.All(s => s.Id != i.Id)).OrderBy(i => i.EndedAt).ToList();
         var past = interrupted.Select(i => new AgentTask(i.App, i.Id, i.Chat, i.ClientId ?? "", i.Created)
         {
             Development = i.Development, HoldMerge = i.HoldMerge, Work = i.Work, Dismissed = i.Dismissed, Attention = i.Attention, Waiting = i.Waiting, PublicRun = i.PublicRun, ResolvedBy = i.ResolvedBy, SupersededBy = i.SupersededBy, Reminder = i.Reminder, Evidence = i.Evidence, SettledAt = i.SettledAt, Done = i.Done, Result = i.Attention != null || i.ResolvedBy != null || i.SupersededBy != null ? i.Written : "",
@@ -416,6 +416,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             if (RestoreActions(past, links)) SaveHistory();
             if (RestoreReviews(past, links, SavedFile.Read<List<TaskReview>>(Path.Combine(directory, "task-reviews.local.json")) ?? []))
                 SaveHistory();
+            ArchiveChecks();
         }
         foreach (var named in tasks.Where(t => t is { Ended: null, Development: { Git: true, Branch.Length: > 0 } }).DistinctBy(t => t.Development!.Key)) Track(LearnBranchAsync(named.Development!.Key, named.Folder));
         _summaryUntil = DateTime.UtcNow + SummaryWait;
@@ -478,7 +479,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             });
         }
         _mergeLoop = Task.Run(() => MergeLoopAsync(_shutdown.Token));
-        if (CleanBuildOutputs != null) _cleanup = Task.Run(() => CleanupLoopAsync(_shutdown.Token));
+        _cleanup = Task.Run(() => CleanupLoopAsync(_shutdown.Token));
     }
 
     private async Task<RelayResult> DeliverAsync(AgentTask task, string message, CancellationToken token, bool recovering = false)
@@ -625,7 +626,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                 AgentTools.Integrate => await MergeByHandAsync(Field("id"), Field("merge"), token) ?? Integrate(Field("id"), Field("verify"), Field("conflicts")),
                 AgentTools.Steer => await SteerAsync(Field("id"), Field("message"), Field("summary"), Field("notes"), Field("dispatch"), Field("app"), new(Field("model"), Field("effort")), token, Field("acceptance"), Field("requirement"), Field("group_into"), Field("reason"), args.Bool("manual"), Field("files")),
                 AgentTools.Settle => SettleReminder(Field("id"), Field("reminder"), Field("evidence"), Field("verified_by"), maySend, Field("criteria"), Field("revision"), Field("combine_into"), Field("target_revision"), Field("owner")),
-                AgentTools.Status => Status(Current(Field("id"))),
+                AgentTools.Status => Status(Current(Field("id")), Field("list"), Field("search"), (int)Math.Clamp(args.Num("skip") ?? 0, 0, 10000)),
                 AgentTools.Stop => ReviewedAfter(await StopAsync(Field("id"), token), Field("id")),
                 ScheduleTools.List or ScheduleTools.Save or ScheduleTools.Delete or ScheduleTools.Run => await ScheduleAsync(tool, args, maySend, token),
                 _ => new("Unknown tool.", true)
@@ -1045,7 +1046,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
     {
         _tasks.Add(task);
         // What is completed has nothing left to go on with.
-        if (_tasks.Count > 80 && (_tasks.FirstOrDefault(t => t is { Reported: true, Ended: "completed" } && (!t.IsOpen || t.Dismissed)) ?? _tasks.FirstOrDefault(t => t.Reported && !t.IsOpen && !NeededByQueue(t))) is { } old) _tasks.Remove(old);
+        if (_tasks.Count(t => !HasArchive(t)) > 80 && (_tasks.FirstOrDefault(t => t is { Reported: true, Ended: "completed" } && (!t.IsOpen || t.Dismissed) && !HasArchive(t)) ?? _tasks.FirstOrDefault(t => t.Reported && !t.IsOpen && !HasArchive(t) && !NeededByQueue(t))) is { } old) _tasks.Remove(old);
     }
 
     private async Task<ToolResult> ReadProjectAsync(string project, CancellationToken token)
@@ -1861,9 +1862,9 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
     {
         var kept = _tasks.Where(IsKept).ToLookup(t => IsDone(Newest(t.Id)!));
         var settled = _tasks.Where(t => t.SettledAt != null).OrderByDescending(t => t.SettledAt).Take(KeptSettled).ToHashSet();
-        var interrupted = kept[false].OrderByDescending(t => t.EndedAt).Where((t, i) => i < KeptInterrupted || NeededByQueue(t))
+        var interrupted = kept[false].OrderByDescending(t => t.EndedAt).Where((t, i) => i < KeptInterrupted || HasArchive(t) || NeededByQueue(t))
             .Concat(kept[true].OrderByDescending(t => t.EndedAt)
-                .Where((t, i) => i < KeptDone || NeededByQueue(t) || settled.Contains(t) || settled.Contains(Newest(t.Id)!) || StaysOpen(t) || ActionAttempt(t) != null || StaysOpen(Newest(t.Id)!))).ToList();
+                .Where((t, i) => i < KeptDone || NeededByQueue(t) || settled.Contains(t) || settled.Contains(Newest(t.Id)!) || HasArchive(t) || StaysOpen(t) || ActionAttempt(t) != null || StaysOpen(Newest(t.Id)!))).ToList();
         // They hardly ever change, and their texts can be long.
         if (string.Join(' ', interrupted.Select(t => $"{t.Id}:{t.Delivery}:{IsDone(Newest(t.Id)!)}:{StaysOpen(t)}:{t.ResolvedBy}:{t.SupersededBy}:{t.Done}:{t.ResumesAction?.Id}:{Arrived(t)?.Id}:{t.Work?.Revision}:{t.Dismissed}:{t.Development?.Released}")) is var ids && ids != _savedInterrupted)
         {
@@ -1877,36 +1878,37 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             return task is { Reported: true, EndedAt: not null } && NeededByQueue(task) || task is { Ended: "failed" or "stopped" or "completed" or Unverified, EndedAt: not null, Reported: true, Followed: false, Here: null, Chat.Length: > 0 } && task.Delivery != Delivery.NotSent;
         }
         static bool StaysOpen(AgentTask task) => task is { IsOpen: true, Dismissed: false };
-        bool HasTexts(AgentTask task) => task.ResolvedBy != null || task.SupersededBy != null || !IsDone(Newest(task.Id)!) || StaysOpen(task);
+        bool HasTexts(AgentTask task) => HasArchive(task) || task.ResolvedBy != null || task.SupersededBy != null || !IsDone(Newest(task.Id)!) || StaysOpen(task);
         static bool IsDone(AgentTask newest) => newest is { Ended: "completed", Reported: true };
     }
 
-    /// <param name="id">Only this task, with everything. Otherwise a task whose result was already told has only what the agent needs to go on with it.</param>
-    private ToolResult Status(string id)
+    /// <param name="id">Only this task, with everything. Otherwise only what runs, waits or needs a decision, and how many others there are.</param>
+    private ToolResult Status(string id, string list = "", string search = "", int skip = 0)
     {
         lock (_gate)
         {
-            if (id.Length > 0 && _tasks.All(t => t.Id != id)) return new("Unknown task. Call task_status without id to see the latest ones.", true);
-            bool Brief(AgentTask t) => id.Length == 0 && t is { Ended: not null, Reported: true };
-            var ended = _tasks.Where(t => t.Ended != null && (id.Length == 0 || t.Id == id)).OrderBy(t => t.EndedAt).TakeLast(10).ToHashSet();
+            if (id.Length > 0 && _tasks.All(t => t.Id != id)) return new("Unknown task. Call task_status without id for the current ones, or with search for older ones.", true);
+            ArchiveChecks();
+            if (id.Length == 0 && (list.Length > 0 || search.Length > 0)) return History(list, search, skip);
             return Answer(new
             {
-                tasks = _tasks.Where(t => id.Length > 0 ? t.Id == id : !t.Dismissed && (t.Ended == null || t.IsOpen || ended.Contains(t))).Select(t => new
+                tasks = _tasks.Where(t => id.Length > 0 ? t.Id == id : t.Ended == null).Select(t => new
                 {
-                    id = t.Id, queue = QueueInfo(t), app = t.App, chat = Brief(t) ? ShortTitle(t.Title) : t.Title, chat_id = Optional(t.Chat), earlier_chat_id = t.OldChat, project = t.Folder, state = t.State, delivery = t.Followed ? null : Name(t.Delivery),
+                    id = t.Id, queue = QueueInfo(t), app = t.App, chat = t.Title, chat_id = Optional(t.Chat), earlier_chat_id = t.OldChat, project = t.Folder, state = t.State, delivery = t.Followed ? null : Name(t.Delivery),
                     read_only = t.Read ? true : (bool?)null, worktree = t.Place is { IsOwn: true } place ? new { folder = place.Top, branch = place.Branch } : null, integrates = Optional(t.Integrates),
-                    selection_reason = Brief(t) ? null : Optional(ShownSelection(t)), last_progress = t.Ended is null or "completed" ? null : Optional(Tail(t.Written ?? "")), is_draft = t.IsDraft ? true : (bool?)null, dispatch_at = t.DispatchAt is { } sendAt ? Time(new DateTimeOffset(sendAt, TimeSpan.Zero)) : null, notes = Brief(t) ? null : Optional(t.DraftNotes),
-                    can_steer = t.CanSteer, can_stop = t.CanStop, limits = Limits(t), sent_by_skyreach = Brief(t) && !t.Followed ? (bool?)null : !t.Followed, schedule = t.Scheduled?.Schedule, continues = t.ResumesAction?.Id ?? t.Earlier?.Id, since = Ago(t.Created), summary = Optional(t.Summary), task = Brief(t) && t.Summary.Length > 0 ? null : Short(t.Message),
+                    selection_reason = Optional(ShownSelection(t)), last_progress = t.Ended is null or "completed" ? null : Optional(Tail(t.Written ?? "")), is_draft = t.IsDraft ? true : (bool?)null, dispatch_at = t.DispatchAt is { } sendAt ? Time(new DateTimeOffset(sendAt, TimeSpan.Zero)) : null, notes = Optional(t.DraftNotes),
+                    can_steer = t.CanSteer, can_stop = t.CanStop, limits = Limits(t), sent_by_skyreach = !t.Followed, schedule = t.Scheduled?.Schedule, continues = t.ResumesAction?.Id ?? t.Earlier?.Id, since = Ago(t.Created), summary = Optional(t.Summary), task = Short(t.Message),
                     resume_at = t.ResumeAt is { } at ? Time(new DateTimeOffset(at, TimeSpan.Zero)) : null, auto_resumes = t.ResumeCount > 0 ? t.ResumeCount : (int?)null,
-                    added = t.Added.Where(a => !Brief(t) || a.State != Delivery.Active).ToList() is { Count: > 0 } added ? added.Select(a => new { message = Short(FirstText(a.Text, a.Summary)), delivery = Name(a.State) }) : null,
+                    added = t.Added.ToList() is { Count: > 0 } added ? added.Select(a => new { message = Short(FirstText(a.Text, a.Summary)), delivery = Name(a.State) }) : null,
                     step = Optional(StepOf(t)?.Text ?? ""), no_progress_minutes = StepOf(t)?.Stalled(DateTime.UtcNow) is { } quiet ? (int)quiet.TotalMinutes : (int?)null,
                     note = t.Note.Length > 0 ? t.Note : null, problem = t.Problem, work = WorkOf(t) is { } pending ? new
                     {
                         owner = pending.Owner, revision = pending.Revision.ToString(), handling = pending.Handling,
                         criteria = pending.Criteria.Select(c => new { number = c.Number, owner = c.Owner, check = c.Text, target = c.Target })
                     } : null, audit = id.Length > 0 ? t.Work?.History : null, dismissed = t.Dismissed ? true : (bool?)null,
-                    attention = t.IsOpen && !t.Dismissed ? t.Attention : null, waits_for_outside = t.IsOpen && !t.Dismissed && t.Waiting ? true : (bool?)null, settled = id.Length > 0 && (t.ResolvedBy ?? t.SupersededBy) is { } by ? new { reminder = t.Reminder, by, evidence = t.Evidence } : null, model = Brief(t) ? null : Optional(t.Run?.Label ?? ""), requested = Brief(t) || t.Overrides.IsDefault ? null : t.Overrides, actual = Brief(t) ? null : t.Actual, model_note = Optional(t.ModelNote)
-                }).Where(t => id.Length == 0 || t.id == id), merges = id.Length == 0 ? MergeStatus() : null
+                    attention = t.IsOpen && !t.Dismissed ? t.Attention : null, waits_for_outside = t.IsOpen && !t.Dismissed && t.Waiting ? true : (bool?)null, archived = ArchivedChecks(t.Work) is { Length: > 0 } old ? old.Select(c => c.Text) : null, result = t.Ended != null ? Optional(Latest(FirstText(t.Result, t.Written ?? ""))) : null, texts = t is { Past: true, Message: "", Result: "", Chat.Length: > 0 } && string.IsNullOrEmpty(t.Written) ? "Its request and result are only in its chat now. Use read_chat with chat_id." : null, merge = id.Length > 0 && MergeOf(t) is { State: not (MergeState.Working or MergeState.Nothing) } into ? new { state = into.State.ToString().ToLowerInvariant(), into = into.Target, reason = Optional(into.Text) } : null, settled = id.Length > 0 && (t.ResolvedBy ?? t.SupersededBy) is { } by ? new { reminder = t.Reminder, by, evidence = t.Evidence } : null, model = Optional(t.Run?.Label ?? ""), requested = t.Overrides.IsDefault ? null : t.Overrides, actual = t.Actual, model_note = Optional(t.ModelNote)
+                }), need_decision = id.Length == 0 && _tasks.Where(NeedsDecision).OrderByDescending(t => t.EndedAt).Select(Short).ToList() is { Count: > 0 } decide ? decide : null,
+                merges = id.Length == 0 ? MergeStatus() : null, rest = id.Length == 0 ? Rest() : null
             });
         }
     }

@@ -1164,7 +1164,7 @@ public sealed partial class AgentTasksTests : IDisposable
         await using var tasks = Tasks(codex);
         var read = Parse(await Call(tasks, "read_chat", new { chat = ChatId }, maySend: false));
         Assert.Equal("working", read.Prop("latest_turn").Str("state"));
-        Assert.Empty(Parse(await Call(tasks, "task_status", new { })).Items("tasks"));
+        Assert.Equal("{\"tasks\":[]}", (await Call(tasks, "task_status", new { })).Text);
 
         Assert.True((await Call(tasks, "read_chat", new { chat = ChatId, follow = true }, maySend: false)).Error);
         var first = Parse(await Call(tasks, "read_chat", new { chat = ChatId, follow = true }));
@@ -1203,7 +1203,7 @@ public sealed partial class AgentTasksTests : IDisposable
         Assert.False(answer.Bool("following"));
         Assert.Equal((state, "All tests pass."), (answer.Str("state"), answer.Str("result")));
         Assert.Equal(open == false, answer.Str("problem") == AgentTasks.AppClosed);
-        Assert.Empty(Parse(await Call(tasks, "task_status", new { })).Items("tasks"));
+        Assert.Equal("{\"tasks\":[]}", (await Call(tasks, "task_status", new { })).Text);
         Assert.Null(tasks.NextReport());
     }
 
@@ -1214,8 +1214,8 @@ public sealed partial class AgentTasksTests : IDisposable
         await using var tasks = Tasks(codex);
         var id = Parse(await Call(tasks, "read_chat", new { chat = ChatId, follow = true })).Str("id");
         Assert.Contains("goes on", (await Call(tasks, "stop_task", new { id })).Text);
-        for (var until = DateTime.UtcNow + Timeout; !(await Call(tasks, "task_status", new { })).Text.Contains("no longer followed") && DateTime.UtcNow < until;) await Task.Delay(10);
-        Assert.Contains("no longer followed", (await Call(tasks, "task_status", new { })).Text);
+        for (var until = DateTime.UtcNow + Timeout; !(await Call(tasks, "task_status", new { id })).Text.Contains("no longer followed") && DateTime.UtcNow < until;) await Task.Delay(10);
+        Assert.Contains("no longer followed", (await Call(tasks, "task_status", new { id })).Text);
         Assert.DoesNotContain("from-desktop", File.ReadAllText(Path.Combine(_state, "agent-tasks.json")));
         var next = Parse(await Call(tasks, "read_chat", new { chat = ChatId, follow = true }));
         Assert.NotEqual(id, next.Str("id"));

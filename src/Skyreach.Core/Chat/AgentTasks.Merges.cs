@@ -864,7 +864,7 @@ public sealed partial class AgentTasks
             merge.Output.Length > 0 ? CheckOutput.Block(CheckOutput.Hide(merge.Output)) : ProgressOf(merge)?.Text ?? ""
         }.Where(t => t.Length > 0)), merge.State == MergeState.Merged || merge.NeedsUser, false) { Folder = merge.Project, Steps = ProgressOf(merge)?.Steps ?? [], Output = ProgressOf(merge)?.Output };
 
-    private object[]? MergeStatus() => _merges.All.Where(m => m.State is not (MergeState.Working or MergeState.Nothing) && (m.State != MergeState.Merged || DateTime.UtcNow - m.Merged < MergedShown))
+    private object[]? MergeStatus() => _merges.All.Where(m => m.State is not (MergeState.Working or MergeState.Nothing or MergeState.Merged))
         .OrderByDescending(m => m.NeedsUser).ThenByDescending(m => m.Changed).Take(10).Select(object (m) => new
         {
             id = m.Id, task = m.Label, branch = m.Branch, into = m.Target, state = m.State.ToString().ToLowerInvariant(), needs = m.Need == MergeNeed.None ? null : m.Need.ToString().ToLowerInvariant(),

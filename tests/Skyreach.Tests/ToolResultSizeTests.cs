@@ -84,30 +84,36 @@ public sealed class ToolResultSizeTests(ITestOutputHelper output) : IDisposable
         await using var tasks = Tasks();
         var sent = await tasks.CallAsync(AgentTools.Send, Json(new { project = Project(3), app = "codex", message = Text("Draft text", 900), when = "now", dispatch = "confirm", notes = "Only the login page", summary = "Draft" }), true, default);
         Assert.False(sent.Error, sent.Text);
-        var listed = (await CallAsync(tasks, AgentTools.Status, new { })).Items("tasks").ToList();
-        // The ten latest results, the draft and an older task that still needs attention.
-        Assert.Equal(12, listed.Count);
-        Assert.Equal("The user has to log in.", listed.Single(t => t.Str("id") == "task0002").Str("attention"));
-        Assert.DoesNotContain(listed, t => t.Str("id") == "task0001");
+        var status = await CallAsync(tasks, AgentTools.Status, new { });
+        // Only the draft is current, and only the failed task needs a decision. The others are counted: two of them have a follow-up.
+        var draft = Assert.Single(status.Items("tasks"));
+        Assert.Equal(("Only the login page", true, true), (draft.Str("notes"), draft.Bool("is_draft"), draft.Str("task").StartsWith("Draft text", StringComparison.Ordinal)));
+        Assert.All(new[] { "id", "app", "project", "state", "delivery", "can_steer", "can_stop", "summary", "since" }, name => Assert.True(Has(draft, name), $"{name}: {draft}"));
+        var failed = Assert.Single(status.Items("need_decision"));
+        Assert.Equal(("task0010", "failed", "The build failed.", "chat-10"), (failed.Str("id"), failed.Str("state"), failed.Str("problem"), failed.Str("chat_id")));
+        Assert.Equal((2, 9), ((int)status.Prop("rest").Prop("follow_ups").Num("review")!, (int)status.Prop("rest").Num("ended")!));
 
-        // What the rules need stays, whatever the state.
-        foreach (var task in listed)
-            Assert.All(new[] { "id", "app", "chat", "project", "state", "delivery", "can_steer", "can_stop", "summary", "since" }, name => Assert.True(Has(task, name), $"{name}: {task}"));
-        var open = listed.Single(t => t.Str("id") == "task0009");
-        Assert.Equal(("completed", "The user has to log in.", "chat-9", "skyreach/task0009"), (open.Str("state"), open.Str("attention"), open.Str("chat_id"), open.Prop("worktree").Str("branch")));
-        Assert.Equal(("failed", "The build failed."), (listed.Single(t => t.Str("id") == "task0010").Str("state"), listed.Single(t => t.Str("id") == "task0010").Str("problem")));
-        Assert.True(Has(listed.Single(t => t.Str("id") == "task0010"), "last_progress"));
-        // One that has not ended is complete.
-        var draft = listed.Single(t => t.Bool("is_draft"));
-        Assert.Equal(("Only the login page", true), (draft.Str("notes"), draft.Str("task").StartsWith("Draft text", StringComparison.Ordinal)));
+        // A list has what continues, repairs and settle_task need, and no long text.
+        var followUps = await CallAsync(tasks, AgentTools.Status, new { list = AgentTools.FollowUps });
+        Assert.Equal(["task0009", "task0002"], followUps.Items("tasks").Select(t => t.Str("id")));
+        var open = followUps.Items("tasks").First();
+        Assert.Equal(("completed", "The user has to log in.", "chat-9", "skyreach/task0009", "review", "0"), (open.Str("state"), open.Str("attention"), open.Str("chat_id"), open.Str("branch"), open.Str("owner"), open.Str("revision")));
+        var over = await CallAsync(tasks, AgentTools.Status, new { list = AgentTools.EndedTasks });
+        Assert.Equal((10, 10, false), ((int)over.Num("total")!, over.Items("tasks").Count(), Has(over, "next_skip")));
+        Assert.All(over.Items("tasks").Concat(followUps.Items("tasks")), t => Assert.All(new[] { "task", "requested", "actual", "result" }, name => Assert.False(Has(t, name), name)));
+        var all = await CallAsync(tasks, AgentTools.Status, new { search = "LOGIN fix" });
+        Assert.Equal((12, 10), ((int)all.Num("total")!, (int)all.Num("next_skip")!));
+        Assert.Equal(["task0002", "task0001"], (await CallAsync(tasks, AgentTools.Status, new { search = "LOGIN fix", skip = 10 })).Items("tasks").Select(t => t.Str("id")));
+        Assert.Empty((await CallAsync(tasks, AgentTools.Status, new { search = "login nowhere" })).Items("tasks"));
+        Assert.True((await tasks.CallAsync(AgentTools.Status, Json(new { list = "nope" }), true, default)).Error);
 
-        Assert.All(listed.Where(t => t.Str("state") is "completed" or "failed"), t => Assert.All(new[] { "task", "requested", "actual" }, name => Assert.False(Has(t, name), name)));
         // The id brings the rest, also of a task that the list leaves out.
         foreach (var id in new[] { "task0009", "task0002", "task0001" })
         {
             var whole = Assert.Single((await CallAsync(tasks, AgentTools.Status, new { id })).Items("tasks"));
             Assert.Equal((id, true), (whole.Str("id"), whole.Str("task").StartsWith("Task text", StringComparison.Ordinal)));
             Assert.Equal("claude-opus-5-6", whole.Prop("actual").Str("Model"));
+            Assert.StartsWith("Written", whole.Str("result"));
         }
         Assert.True((await tasks.CallAsync(AgentTools.Status, Json(new { id = "nope" }), true, default)).Error);
     }
