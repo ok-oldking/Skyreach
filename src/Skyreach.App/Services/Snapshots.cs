@@ -202,7 +202,7 @@ public static class Snapshots
     {
         var now = DateTime.UtcNow;
         vm.ShowMadeUpUsage([
-            new("codex", [new("", 300, 36, now.AddHours(2.3)), new("", 10080, 41, now.AddDays(3))], now),
+            new("codex", [new("", 300, 36, now.AddHours(2.3)), new("", 10080, 41, now.AddDays(3))], now) { ManualResets = new(2, [new("made-up", now.AddHours(5.2))]) },
             new("claude", [new("", 300, 0.4, now.AddMinutes(-1)), new("", 10080, 10, now.AddDays(5.4))], now.AddHours(-1), UsageLimits.Failed),
             new("antigravity", [new("Gemini Models", 300, 100, null), new("Gemini Models", 10080, 21, now.AddDays(6.5)), new("Claude and GPT models", 300, 100, null), new("Claude and GPT models", 10080, 88, now.AddDays(6.5))], now)
         ], announced);
@@ -470,9 +470,11 @@ public static class Snapshots
         save("");
         foreach (var ring in overlay.GetVisualDescendants().OfType<Border>().Where(b => b.Classes.Contains("usage") && b.IsEffectivelyVisible).ToList())
         {
-            if (ring.FindAncestorOfType<Controls.UsageRing>() is { TakeOver: not null } header)
+            // With something to press, it has a popup instead of a tip.
+            if (ToolTip.GetTip(ring) == null && ring.FindAncestorOfType<Controls.UsageRing>() is { } header)
             {
-                await SaveSheetAsync(header, "chat");
+                await SaveSheetAsync(header, header.TakeOver != null ? "chat" : header.Agent!.App);
+                if (header.TakeOver != null) await SaveSheetAsync(header, "chat-reset", () => header.Agent!.AskResetCommand.Execute(null));
                 continue;
             }
             ToolTip.SetIsOpen(ring, true);
@@ -489,9 +491,10 @@ public static class Snapshots
         vm.ShowMadeUpUsage([new("codex", [], default), new("claude", [], now, UsageLimits.NotInstalled), new("antigravity", [], now, UsageLimits.SignedOut)]);
         await SaveSheetAsync(overlay.FindControl<Controls.UsageRing>("ChatUsageRing")!, "chat-empty");
         ShowUsage(vm);
-        async Task SaveSheetAsync(Controls.UsageRing header, string name)
+        async Task SaveSheetAsync(Controls.UsageRing header, string name, Action? then = null)
         {
             header.Open();
+            then?.Invoke();
             await Settle();
             saveTip(header.Body, name);
             header.Close();

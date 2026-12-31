@@ -19,6 +19,25 @@
         </StackPanel>
       </StackPanel>
     </DataTemplate>
+    <!-- The resets that the user has earned, below the limits. The button needs a confirmation. -->
+    <DataTemplate x:Key="ManualResets" x:DataType="vm:UsageAgent">
+      <StackPanel>
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10" MinHeight="24" Margin="0,2,0,0" IsVisible="{Binding HasManualResets}">
+          <TextBlock Classes="caption" Text="{Binding ManualResets}" TextWrapping="Wrap" VerticalAlignment="Center" />
+          <Button Grid.Column="1" Classes="chip useReset" Background="#4D466CB4" Height="22" MinHeight="22" Padding="9,0" CornerRadius="11" IsVisible="{Binding ShowsUseReset}"
+                  Content="{Binding UseResetText}" Command="{Binding AskResetCommand}" AutomationProperties.Name="{Binding UseResetLabel}" />
+        </Grid>
+        <StackPanel Spacing="6" Margin="0,4,0,2" IsVisible="{Binding ConfirmsReset}">
+          <TextBlock Text="{Binding ResetQuestion}" FontSize="12" TextWrapping="Wrap" />
+          <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+            <Button Classes="chip cancelReset" Height="22" MinHeight="22" Padding="9,0" CornerRadius="11" Content="{l:Tr 'Cancel'}" Command="{Binding CancelResetCommand}" />
+            <Button Classes="chip confirmReset" Background="#4D466CB4" Height="22" MinHeight="22" Padding="9,0" CornerRadius="11" Content="{l:Tr 'Spend one reset'}" Command="{Binding ConfirmResetCommand}" />
+          </StackPanel>
+        </StackPanel>
+        <TextBlock Classes="caption" Classes.error="{Binding ResetFailed}" Text="{Binding ResetResult}" TextWrapping="Wrap" Margin="0,2,0,0" IsVisible="{Binding HasResetResult}"
+                   AutomationProperties.LiveSetting="Polite" />
+      </StackPanel>
+    </DataTemplate>
     <!-- One agent, with a wide bar for each limit. -->
     <DataTemplate x:Key="OneAccount" x:DataType="vm:UsageAgent">
       <StackPanel Spacing="4">
@@ -29,6 +48,7 @@
         <TextBlock Classes="caption" Text="{l:Tr 'Limits of the account, not of a single task'}" TextWrapping="Wrap" />
         <c:UsageRows />
         <ContentControl Content="{Binding GlobalReset}" ContentTemplate="{StaticResource GlobalReset}" IsVisible="{Binding GlobalReset, Converter={x:Static ObjectConverters.IsNotNull}}" />
+        <ContentControl Content="{Binding}" ContentTemplate="{StaticResource ManualResets}" />
         <TextBlock Text="{l:Tr 'Its limits are not known yet.'}" FontSize="12" TextWrapping="Wrap" IsVisible="{Binding IsUnknown}" />
       </StackPanel>
     </DataTemplate>
@@ -66,6 +86,7 @@
           </ItemsControl.ItemTemplate>
         </ItemsControl>
         <ContentControl Content="{Binding GlobalReset}" ContentTemplate="{StaticResource GlobalReset}" IsVisible="{Binding GlobalReset, Converter={x:Static ObjectConverters.IsNotNull}}" />
+        <ContentControl Content="{Binding}" ContentTemplate="{StaticResource ManualResets}" />
       </StackPanel>
     </DataTemplate>
   </UserControl.Resources>

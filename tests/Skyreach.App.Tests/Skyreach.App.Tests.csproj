@@ -17,6 +17,7 @@
   <ItemGroup>
     <Compile Include="..\Skyreach.Tests\Recordings.cs" Link="Recordings.cs" />
     <Compile Include="..\Skyreach.Tests\ResetSite.cs" Link="ResetSite.cs" />
+    <Compile Include="..\Skyreach.Tests\FakeResets.cs" Link="FakeResets.cs" />
     <Compile Include="..\Skyreach.Tests\TestProcesses.cs" Link="TestProcesses.cs" />
   </ItemGroup>
   <ItemGroup>
