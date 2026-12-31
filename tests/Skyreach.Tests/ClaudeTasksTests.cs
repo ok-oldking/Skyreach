@@ -1189,7 +1189,9 @@ public sealed class ClaudeTasksTests : IDisposable
         Says("I started them and wait.");
         // Claude goes on by itself when its background work reports back.
         Write(new { type = "user", uuid = "n", sessionId = ChatId, origin = new { kind = "task-notification" }, message = new { role = "user", content = "<task-notification>done</task-notification>" } });
-        await Task.Delay(100);
+        // The follower reads the transcript and clears the previous approval alert on its next poll.
+        await Until(() => tasks.Read(first.Str("id"))?.Text.Contains("I started them and wait.") == true
+            && tasks.Snapshot().Single().Stage == AgentTaskStage.Working);
         Assert.Null(tasks.NextReport());
         Says("12 passed.");
         Asks("Now deploy", "t2");
