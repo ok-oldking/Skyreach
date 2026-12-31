@@ -589,10 +589,10 @@ public partial class CompanionOverlayTests
         HasCard(host, "12.0");
         var folder = Path.Combine(AppPaths.ConfigDirectory, "GPT-SoVITS");
         string File_(string name) { var path = Path.Combine(folder, name); Directory.CreateDirectory(Path.GetDirectoryName(path)!); File.WriteAllText(path, "PK"); return path; }
-        // Voice warm-up can launch Python. Use a console program that exits immediately
-        // so Windows never shows an invalid executable dialog during the settings test.
-        var runtime = Directory.CreateDirectory(Path.Combine(folder, "runtime"));
-        File.Copy(Path.Combine(Environment.SystemDirectory, "hostname.exe"), Path.Combine(runtime.FullName, "python.exe"));
+        // This checks the configured package and sample. Detached warm-up could still be
+        // running the fixture's executable when the test removes its temporary folder.
+        host.ReaderChanged += () => host.Voice.SetSynthesizer(null);
+        File_("runtime/python.exe");
         foreach (var name in new[] { "GPT_SoVITS/TTS_infer_pack/TTS.py", "GPT_SoVITS/pretrained_models/chinese-hubert-base/config.json", "GPT_SoVITS/pretrained_models/chinese-roberta-wwm-ext-large/config.json" }) File_(name);
         var settings = new SettingsViewModel(host);
         try
