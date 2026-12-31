@@ -248,6 +248,7 @@ public sealed partial class AgentTasksTests
     [InlineData("draft", false)]
     [InlineData("file missing", false)]
     [InlineData("file uploading", false)]
+    [InlineData("extra unfinished file", true)]
     [InlineData("not merged", false)]
     [InlineData("run cancelled", false)]
     [InlineData("other target", false)]
@@ -256,6 +257,7 @@ public sealed partial class AgentTasksTests
     {
         const string repo = "https://github.com/example/app", api = "https://api.github.com/repos/example/app";
         var files = Enumerable.Range(0, state == "file missing" ? 3 : 4).Select(i => new { name = "f" + i, state = i == 0 && state == "file uploading" ? "starter" : "uploaded" });
+        if (state == "extra unfinished file") files = files.Append(new { name = "extra", state = "starter" });
         var pages = new Dictionary<string, object>
         {
             [api + "/actions/runs/42"] = new { id = 42, status = "completed", conclusion = "success", html_url = repo + "/actions/runs/42" },

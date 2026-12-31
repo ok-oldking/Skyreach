@@ -136,8 +136,9 @@ public sealed partial class AgentTasks
         if (run.Length > 0) return Is("id", run) && found.Str("status") == "completed" && found.Str("conclusion") == "success";
         if (pull.Length > 0) return Is("number", pull) && found.Prop("merged").ValueKind == JsonValueKind.True;
         // A draft has no public page yet, and a file is listed before it is uploaded.
-        var files = found.Items("assets").ToList();
+        var files = found.Items("assets");
+        static bool Uploaded(JsonElement file) => file.Str("state") == "uploaded";
         return found.Str("tag_name") == tag && found.Prop("draft").ValueKind == JsonValueKind.False && found.Str("published_at").Length > 0
-            && files.All(f => f.Str("state") == "uploaded") && files.Count >= (Part("files") is { Length: > 0 } least ? int.Parse(least) : 0);
+            && (Part("files") is { Length: > 0 } least ? files.Count(Uploaded) >= int.Parse(least) : files.All(Uploaded));
     }
 }
