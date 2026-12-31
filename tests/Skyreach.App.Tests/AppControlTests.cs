@@ -766,12 +766,33 @@ public partial class CompanionOverlayTests
         Assert.True(host.Updates.Ready);
         Assert.Equal(1, installs);
 
+        var installed = host.Updates.Status;
+        await host.Updates.CheckAsync();
+        await host.Updates.InstallAsync();
+        Assert.Equal((1, 1, installed), (checks, installs, host.Updates.Status));
+
         // The settings window shows the same state, and does not begin another check.
         host.Settings.CheckUpdates = true;
         var settings = new SettingsViewModel(host);
         Assert.True(settings.UpdateReady && settings.RestartForUpdateCommand.CanExecute(null) && !settings.InstallUpdateCommand.CanExecute(null));
+        Assert.False(settings.CheckUpdateCommand.CanExecute(null));
+        settings.MirrorCdk = "test";
+        Assert.Equal(installed, settings.UpdateStatus);
         Assert.Equal(1, checks);
         settings.Detach();
+    });
+
+    [Fact]
+    public Task AFailedRecheckRetiresThePreviousOffer() => Run(async (host, _, _) =>
+    {
+        host.Updates.Check = () => Task.FromResult<AppUpdate?>(NewUpdate());
+        await host.Updates.CheckAsync();
+        Assert.True(host.Updates.CanInstall);
+        host.Updates.Check = () => throw new HttpRequestException("403 Forbidden");
+        await host.Updates.CheckAsync();
+        Assert.True(host.Updates.Failed);
+        Assert.False(host.Updates.CanInstall);
+        Assert.Null(host.Updates.Update);
     });
 
     [Fact]

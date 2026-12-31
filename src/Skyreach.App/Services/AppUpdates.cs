@@ -36,14 +36,15 @@ public sealed class AppUpdates(Func<string?> mirrorCdk)
     /// <summary>Show a text and forget the last answer, which was about another source.</summary>
     public void Forget(string status)
     {
+        if (Ready) return;
         (Update, Checked, Failed, Status) = (null, false, false, status);
         Changed?.Invoke();
     }
 
     public async Task CheckAsync()
     {
-        if (IsBusy) return;
-        (IsBusy, Failed, Ready, Status) = (true, false, false, T("Looking for a newer Skyreach…"));
+        if (IsBusy || Ready) return;
+        (IsBusy, Failed, Status) = (true, false, T("Looking for a newer Skyreach…"));
         Changed?.Invoke();
         try
         {
@@ -65,6 +66,7 @@ public sealed class AppUpdates(Func<string?> mirrorCdk)
         }
         catch (Exception error) when (error is not OperationCanceledException)
         {
+            Update = null;
             Failed = true;
             Status = T("Could not check for updates: {0}", error.Message);
             Log.Warning($"The update check failed: {error.Message}");
