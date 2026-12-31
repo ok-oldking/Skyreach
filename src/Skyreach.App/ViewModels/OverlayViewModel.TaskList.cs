@@ -421,6 +421,8 @@ public sealed partial class OverlayViewModel
         item.Usage = UsageOf(task.App);
         List<string> details = [];
         if (task.Blocked.Length > 0) details.Add(task.Blocked);
+        if (task.Repairs.Length > 0) details.Add(T("Takes over: {0}", task.Repairs));
+        if (task.StillOpen.Length > 0) details.Add(T("Open there until this is done:") + "\n" + task.StillOpen);
         if (task.Parallel is { } advice) details.Add(T(advice.Recommended ? "Parallel: recommended. {0}" : advice.Possible ? "Parallel: better wait. {0}" : "Parallel: not possible. {0}", advice.Reason));
         item.CanRunParallel = task.Parallel is { Possible: true };
         item.ParallelTip = T("Start it now in a worktree of its own. Its checked commits are merged by themselves.") + (task.Parallel is { } why ? "\n" + why.Reason : "");
@@ -597,6 +599,7 @@ public sealed partial class OverlayViewModel
     internal static string ReviewedLabel(TaskReport report) => report.Disposition switch
     {
         "dismissed" => T("Reminder dismissed"),
+        "archived" => T("Optional check archived"),
         "transferred" => T("Tracked in {0}", report.ReviewedBy ?? ""),
         _ => T("Done")
     };

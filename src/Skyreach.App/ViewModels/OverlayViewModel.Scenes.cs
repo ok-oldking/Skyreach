@@ -169,14 +169,20 @@ public sealed partial class OverlayViewModel
     {
         if (_remoteTalk == phone) EndTalk(action);
     }
-    internal void BeginTalk(PhoneSpeech? remote = null)
+    /// <param name="down">When the key went down, as a timestamp of <see cref="System.Diagnostics.Stopwatch"/>.</param>
+    internal void BeginTalk(PhoneSpeech? remote = null, long? down = null)
     {
-        if (StopVisible || SwitchingAudio || !CanUseMic || RecordingNow || _holding || HasRecording) return;
+        if (StopVisible || SwitchingAudio || !CanUseMic || RecordingNow || _holding || HasRecording)
+        {
+            if (AudioOwner is { } owner && !_holding)
+                owner.LogRefusedPress(StopVisible ? "free_mic" : SwitchingAudio ? "switching_audio" : !CanUseMic ? "virtual_microphone" : RecordingNow ? "recording" : "unsent_recording");
+            return;
+        }
         if (remote != null && !PcAudio) return;
         _remoteTalk = remote;
         if (AudioOwner is { } phone)
         {
-            if (phone.StartDesktopTurn() != null) return;
+            if (phone.StartDesktopTurn(down) != null) return;
         }
         else StartDictation();
         _holding = RecordingNow;

@@ -89,10 +89,11 @@ public sealed class MergeSettingsAndCheckTests : ParallelWork
         Commit(_project, "Project", "App.csproj");
         var bad = OldMerge("bad00000", "broken.cs", MergeState.Waiting, MergeNeed.Command);
         var check = Assert.IsType<ProjectCheck>(await ProjectCheck.FindAsync(bad.Repo, _project, bad.Start, default));
-        var (passed, output) = await BranchMerges.CheckAsync(bad, bad.Commit, check, default);
+        var progress = new MergeProgress(TimeProvider.System);
+        var (passed, output) = await BranchMerges.CheckAsync(bad, bad.Commit, check, progress, ["Running the project's check"], default);
         Assert.False(passed);
         Assert.Contains("It is broken", output);
-        var baseline = await BranchMerges.CheckAsync(bad, bad.Start, check, default);
+        var baseline = await BranchMerges.CheckAsync(bad, bad.Start, check, progress, ["Checking {0} without these changes", bad.Target], default);
         Assert.True(baseline.Passed, baseline.Output);
         var changed = OldMerge("5c419700", "App.csproj", MergeState.Blocked, MergeNeed.Script);
         Assert.Equal(["App.csproj"], await BranchMerges.ScriptsAsync(changed with { On = changed.Start, Candidate = changed.Commit }, check.Command, default));

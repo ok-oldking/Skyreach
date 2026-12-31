@@ -140,7 +140,12 @@ public sealed partial class OverlayViewModel : ObservableObject
             PendingAudio = null;
             _log.Save(DateTime.UtcNow);
         };
-        host.Platform.Hotkeys.Pressed += action => Dispatcher.UIThread.Post(() => OnHotkeyPressed(action));
+        host.Platform.Hotkeys.Pressed += action =>
+        {
+            // The log counts from the key itself, also when the app is busy.
+            var down = System.Diagnostics.Stopwatch.GetTimestamp();
+            Dispatcher.UIThread.Post(() => OnHotkeyPressed(action, down));
+        };
         host.Platform.Hotkeys.Released += action => Dispatcher.UIThread.Post(() => OnHotkeyReleased(action));
         Instance.LanguageChanged += () => Dispatcher.UIThread.Post(RefreshLocalizedText);
         host.Store.Changed += () => Dispatcher.UIThread.Post(() =>
@@ -798,7 +803,6 @@ public sealed partial class OverlayViewModel : ObservableObject
         _typedWithAudio = null;
         OpenTask = null;
         History.Clear();
-        _told.Clear();
         Prompt = "";
         PromptIsReport = false;
         PromptTask = null;
@@ -857,12 +861,12 @@ public sealed partial class OverlayViewModel : ObservableObject
     // ------------------------------------------------------------------
     // Hotkeys
 
-    internal void OnHotkeyPressed(HotkeyAction action)
+    internal void OnHotkeyPressed(HotkeyAction action, long? down = null)
     {
         switch (action)
         {
             // Until its microphone page, the setup wizard hides what would be recorded and sent.
-            case HotkeyAction.HoldToTalk: if (!InSetup || InSetupTest) BeginTalk(); break;
+            case HotkeyAction.HoldToTalk: if (!InSetup || InSetupTest) BeginTalk(down: down); break;
             case HotkeyAction.ToggleFreeMic: ToggleFreeMic(); break;
         }
     }
@@ -1178,6 +1182,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         _host.PrepareMessage();
         _steeredFrom = null;
         NextReply();
+        _host.Agents.BeginReport(request.Report ? _sendingReport?.Id : null, away: IdleTime() >= InUse);
         request = WithNews(WithHandover(request));
         ShowQuestion(request);
         ReplyActivity = T("Sending…");

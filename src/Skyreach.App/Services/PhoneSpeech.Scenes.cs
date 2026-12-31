@@ -30,7 +30,7 @@ internal sealed partial class PhoneSpeech
 
     internal void CancelManualCapture()
     {
-        if (Recording) Cancel();
+        if (Recording) Cancel("interrupted");
         _desktopTurn = null;
     }
 
@@ -43,10 +43,10 @@ internal sealed partial class PhoneSpeech
         if (free) SetFreeMic(true);
     }
 
-    internal string? StartDesktopTurn()
+    internal string? StartDesktopTurn(long? down = null)
     {
         var id = Guid.NewGuid().ToString("N");
-        _desktopTurn = id;
+        (_desktopTurn, _keyDown) = (id, down);
         var error = Start(id);
         if (error != null) _desktopTurn = null;
         return error;

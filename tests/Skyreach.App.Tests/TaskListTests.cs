@@ -968,6 +968,12 @@ public partial class CompanionOverlayTests
             {
                 await Drawn();
                 Assert.True(vm.IsExpanded, name);
+                // Windows changes the size of the window by itself, which takes longer on a busy computer.
+                for (var until = DateTime.UtcNow.AddSeconds(10); Bottom(input) > window.Bounds.Height && DateTime.UtcNow < until;)
+                {
+                    await Drawn();
+                    Assert.True(vm.IsExpanded, name);
+                }
                 Picture(window, $"main-{name}-{(light ? "light" : "dark")}");
                 AtEnd();
                 Assert.True(chat.Viewport.Height >= 115, $"{chat.Viewport}");
@@ -1111,6 +1117,49 @@ public partial class CompanionOverlayTests
             Assert.Equal(("结果", "Fixed.", "Half done"), (vm.TaskTextLabel, vm.TaskPlainText, vm.TaskEarlier.Single().Text));
             Assert.Empty(vm.TaskSteps);
             Assert.False(steps.IsEffectivelyVisible);
+        }
+        finally { vm.ShowTaskList([], Now); window.Close(); }
+    }));
+
+    [Fact]
+    public Task DetailsOfAMergeTellTheQuietTimeAndKeepItsSteps() => Run((host, vm, _) => InChinese(async () =>
+    {
+        var window = new OverlayWindow(host, vm) { KeepPosition = true };
+        try
+        {
+            window.Show();
+            vm.IsExpanded = true;
+            await Drawn();
+            var now = DateTime.UtcNow;
+            var step = new AgentTaskStep("merge-1", "Check", now.AddSeconds(-125), null, true);
+            var content = new AgentTaskContent("", "```\nline 1\nline 2\n```", false, false) { Steps = [step], Output = new(now, true) };
+            vm.ReadTask = _ => content;
+            vm.ShowTaskList([Task_("merge:a", AgentTaskStage.Working, "Merge")], Now);
+            vm.ShowTaskCommand.Execute(vm.Tasks[0]);
+            await Drawn();
+            var quiet = window.FindControl<TextBlock>("TaskQuiet")!;
+            Assert.False(quiet.IsVisible);
+            Assert.Contains("line 1\nline 2", vm.TaskPlainText.ReplaceLineEndings("\n"));
+
+            content = content with { Output = new(now.AddSeconds(-90), true) };
+            vm.RefreshOpenTask();
+            await Drawn();
+            Assert.True(quiet.IsEffectivelyVisible);
+            Assert.Matches("^1 分 3\\d 秒前有最后输出$", quiet.Text);
+            Assert.Equal("已有 40 秒没有输出", OverlayViewModel.QuietFor(new(now.AddSeconds(-40), false), now));
+
+            // More lines arrive while it runs.
+            content = content with { Text = "```\nline 2\nline 3\n```", Output = new(DateTime.UtcNow, true) };
+            vm.RefreshOpenTask();
+            await Drawn();
+            Assert.Contains("line 3", vm.TaskPlainText);
+            Assert.False(quiet.IsVisible);
+
+            content = new("", "```\nline 3\n```", true, false) { Steps = [step with { Text = "Check passed", Ended = now, Runs = false }] };
+            vm.ShowTaskList([Task_("merge:a", AgentTaskStage.Completed, "Merge", ended: true)], Now);
+            await Drawn();
+            Assert.False(quiet.IsVisible);
+            Assert.Equal(("Check passed", "2 分 5 秒", false), (vm.TaskSteps.Single().Text, vm.TaskSteps.Single().State, vm.TaskSteps.Single().IsRunning));
         }
         finally { vm.ShowTaskList([], Now); window.Close(); }
     }));

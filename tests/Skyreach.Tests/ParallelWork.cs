@@ -145,10 +145,27 @@ public abstract class ParallelWork : IDisposable
             {
                 tasks.Reported(next.Id);
                 _reports[next.Id] = next.Text;
+                // Several that ended close together come in one message.
+                if (!next.Id.StartsWith("updates:", StringComparison.Ordinal)) continue;
+                var updates = JsonSerializer.Deserialize<JsonElement>(next.Text[(next.Text.IndexOf("\n{", StringComparison.Ordinal) + 1)..(next.Text.LastIndexOf('}') + 1)]).Items("updates").ToList();
+                foreach (var part in next.Id["updates:".Length..].Split(',').Where(p => !p.Contains(':'))) _reports[part] = updates.First(u => u.Str("task_id") == part).GetRawText();
             }
             return _reports.ContainsKey(id);
         }, "report of " + id);
         return _reports[id];
+    }
+
+    private protected async Task<string> IntegrationReportAsync(AgentTasks tasks, string id)
+    {
+        // Combining, verifying and applying each start real processes. Detect a stalled step
+        // without charging the next step for time spent on the previous one.
+        while (tasks.Read(id) is { Ended: false } current)
+        {
+            var step = current.Steps.LastOrDefault()?.Text;
+            await UntilAsync(() => tasks.Read(id) is not { Ended: false } next || next.Steps.LastOrDefault()?.Text != step,
+                $"integration {id} to finish {step ?? "waiting to start"}");
+        }
+        return await ReportAsync(tasks, id);
     }
 
     private protected async Task<(bool Done, string Text)> IntegrateAsync(AgentTasks tasks, string id, string verify = "git --version", string conflicts = "stop")
@@ -156,7 +173,7 @@ public abstract class ParallelWork : IDisposable
         var sent = await Call(tasks, AgentTools.Integrate, new { id, verify, conflicts });
         Assert.False(sent.Error, sent.Text);
         var task = Details(sent).Str("id");
-        var text = await ReportAsync(tasks, task);
+        var text = await IntegrationReportAsync(tasks, task);
         return (text.Contains("\"state\": \"completed\""), text);
     }
 
@@ -350,7 +367,17 @@ public abstract class ParallelWork : IDisposable
     private protected static async Task<BranchMerge> MergeAsync(AgentTasks tasks, string id, MergeState state, MergeNeed need = MergeNeed.None)
     {
         BranchMerge? merge = null;
-        try { await UntilAsync(() => (merge = tasks.Merges.Find(id)) is { } m && m.State == state && m.Need == need, $"merge is {state} {need}"); }
+        // A check starts real programs, which take long on a busy computer. Only a merge that does not get any further is late.
+        var (at, until) = ("", DateTime.UtcNow + Timeout);
+        bool Reached()
+        {
+            merge = tasks.Merges.Find(id);
+            if (merge?.State == state && merge.Need == need) return true;
+            var now = $"{merge?.State} {tasks.Read(AgentTasks.MergePrefix + id)?.Steps.LastOrDefault()?.Id}";
+            if (now != at) (at, until) = (now, DateTime.UtcNow + Timeout);
+            return false;
+        }
+        try { for (; !Reached(); await Task.Delay(20)) Assert.True(DateTime.UtcNow < until, $"Timed out: merge is {state} {need}\n" + string.Join('\n', Warnings.TakeLast(10))); }
         catch (Exception error) { throw new InvalidOperationException($"{merge?.State} {merge?.Need}: {merge?.Text}\n{merge?.Output}", error); }
         return merge!;
     }

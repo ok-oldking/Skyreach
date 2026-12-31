@@ -129,6 +129,8 @@ public partial class CompanionOverlayTests
     public Task HoldToTalkAtThePcShowsWhenThePhoneMicrophoneIsReallyOpen(string proof) => Run(async (host, vm, _) =>
     {
         host.Settings.SttBackend = "codex";
+        var clock = new HandClock();
+        vm.RecordingClock = clock;
         var (phone, peer) = ConnectIPhone(vm, "a", "iPhone");
         using var lifetime = phone;
         // Some connections send silence all the time, long before the microphone opens.
@@ -139,13 +141,14 @@ public partial class CompanionOverlayTests
         for (var i = 0; i < 25; i++)
         {
             peer.Feed(new float[320]);
-            await Task.Delay(20);
+            clock.Advance(0.02);
         }
         Assert.Equal("starting", phone.State);
         Assert.True(vm.TalkActive && !vm.IsTakingSpeech);
         Assert.Equal("Starting…", vm.MicLabel);
         // The report about the end of the turn before can come late.
         phone.ReportProcessing(false);
+        clock.Advance(0.25);
         await Task.Delay(250);
         Assert.Equal("starting", phone.State);
         if (proof == "release")
@@ -167,6 +170,8 @@ public partial class CompanionOverlayTests
     [Fact]
     public Task ASilentPhoneMicrophoneIsShownAfterItsOpeningTime() => Run(async (_, vm, _) =>
     {
+        var clock = new HandClock();
+        vm.RecordingClock = clock;
         var (phone, peer) = ConnectIPhone(vm, "a", "iPhone");
         using var lifetime = phone;
         // At the phone, the microphone is open before the turn starts.
@@ -180,6 +185,10 @@ public partial class CompanionOverlayTests
         vm.BeginTalk();
         await Until(() => phone.RecordingLevel > double.NegativeInfinity);
         peer.Feed(new float[320]);
+        clock.Advance(1.999);
+        await Task.Delay(250);
+        Assert.Equal("starting", phone.State);
+        clock.Advance(0.001);
         await Until(() => phone.State == "listening");
         vm.EndTalk("cancel");
     }, services => services with { PhoneVoice = null }, Fake(new SkilledChat()));

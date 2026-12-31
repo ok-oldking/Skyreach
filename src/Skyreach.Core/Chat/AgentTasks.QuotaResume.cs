@@ -6,7 +6,7 @@ namespace Skyreach.Core.Chat;
 /// <summary>What Skyreach tells the user locally about a task waiting for or resuming after a usage limit reset.</summary>
 public enum TaskNoticeKind { WaitingForReset, Resumed, Dispatched }
 
-/// <summary>A local notification for the overlay, shown without invoking the main chat model.</summary>
+/// <summary>A local notification for the overlay, shown without invoking the main chat model. What that model learns is in <see cref="AgentTasks.News"/> and <see cref="AgentTasks.NextReport"/>.</summary>
 public sealed record TaskNotice(string TaskId, string App, string AppName, string Label, TaskNoticeKind Kind, DateTime? ResumeAt = null, int Retry = 0, string Selection = "");
 
 /// <summary>Automatic hold-and-resume when a delegated task hits a provider usage/quota limit.</summary>
@@ -106,12 +106,14 @@ public sealed partial class AgentTasks
             task.Relay = null;
             // A snapshot can lead straight to shutdown. Persist the wait before either can see it.
             Save();
+            LearnHold(task, answering);
         }
         Log.Info($"Task {task.Id} hit usage limit; auto-resume scheduled at {plan.ResumeAtUtc:O} retry={plan.IsPostResetRetry} attempt={task.ResumeCount + 1}");
         Changed?.Invoke();
         if (relay != null) await relay.DisposeAsync();
         if (!answering)
             TaskNotice?.Invoke(new(task.Id, task.App, AppName(task.App), task.Label, TaskNoticeKind.WaitingForReset, plan.ResumeAtUtc, retry));
+        ReportReady?.Invoke();
         return true;
     }
 
@@ -170,6 +172,7 @@ public sealed partial class AgentTasks
                 lock (_gate) task.Settling = false;
             }
             Save();
+            PumpMerges();
             Changed?.Invoke();
             ReportReady?.Invoke();
         }
@@ -190,6 +193,7 @@ public sealed partial class AgentTasks
     {
         (task.ResumeAt, task.IsPostResetRetry, task.Problem, task.EndedAt, task.Reported) = (null, false, problem, nowUtc, false);
         task.Ended = "failed";
+        Wakes(task);
         task.Settling = task.Scheduled != null;
         SettleFollowUps(task);
     }
@@ -237,6 +241,7 @@ public sealed partial class AgentTasks
         }
         EndRun(task);
         Save();
+        PumpMerges();
         Changed?.Invoke();
         Log.Info($"Task {task.Id} auto-resume cancelled by user");
         return true;

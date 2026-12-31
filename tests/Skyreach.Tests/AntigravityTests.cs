@@ -849,7 +849,8 @@ public sealed class AntigravityTests : IDisposable
         {
             tasks.Start();
             Assert.False(tasks.HasOpenTasks);
-            var known = JsonSerializer.Deserialize<JsonElement>((await Call(tasks, "task_status", new { })).Text).Items("tasks").Single();
+            Assert.Equal(first, JsonSerializer.Deserialize<JsonElement>((await Call(tasks, "task_status", new { })).Text).Items("need_decision").Single().Str("id"));
+            var known = JsonSerializer.Deserialize<JsonElement>((await Call(tasks, "task_status", new { id = first })).Text).Items("tasks").Single();
             Assert.Equal((first, "failed", ChatId, "I look at the detector."), (known.Str("id"), known.Str("state"), known.Str("chat_id"), known.Str("last_progress")));
             Assert.Contains("Individual quota reached", known.Str("problem"));
             var sent = await Call(tasks, "send_task", new { project = _folder, app = "antigravity", message = "Go on", summary = "继续", when = "now", continues = first });
@@ -873,7 +874,7 @@ public sealed class AntigravityTests : IDisposable
             var report = await ReportAsync(tasks);
             Assert.Contains(AgentTasks.ClosedEarly, report.Text);
             tasks.Reported(report.Id);
-            var status = (await Call(tasks, "task_status", new { })).Text;
+            var status = (await Call(tasks, "task_status", new { id = second })).Text;
             Assert.Contains($"\"earlier_chat_id\":\"{ChatId}\"", status);
             // The agent still names the first task and its chat. The work is in the new one.
             var third = IdOf(await Call(tasks, "send_task", new { chat = ChatId, message = "Finish it", summary = "完成", continues = first }));

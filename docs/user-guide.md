@@ -489,8 +489,9 @@ The next way is tried only when one is unreachable or does not answer. A refusal
   signature covers the certificate of the encrypted connection. The private key of this PC is encrypted for your Windows account.
 - **Remove** a phone in the same place. It is disconnected at once and cannot come back without a new pairing.
 - **Hold to talk at the PC with the phone's microphone.** The phone opens its microphone when you press the key, which takes up
-  to a second and a half. The button shows **Starting…** until then. What you say before is not recorded. Skyreach has to be
-  open on the screen of the phone.
+  to a second and a half. The button shows **Starting…** until then. What you say before is not recorded. A current iPhone app
+  then keeps the microphone open for a minute, or as long as the iPhone is on power, so the next press starts at once. In
+  between it only sends silence, and nothing is recorded. If the microphone is closed, Skyreach has to be open on the screen of the phone.
 - **What stays apart.** A phone uses the same conversation, but not your draft, microphone or speakers. Speech from the phone is transcribed or sent as you chose in
   **Settings → Recording**. Whether replies are read on the phone is set there, with the voice of this PC or a Windows voice, and this PC stays quiet for them.
 - A paired phone can have the agents work on this PC, with the same rights as you have in Skyreach. Pair only your own.
@@ -517,6 +518,22 @@ chat that fits decides, and a new chat uses automatic quota selection or the app
    project, and why it failed. Click the card to open the whole result.
    When a task simply succeeded, Skyreach reads you its closing sentence itself, without asking the chat's model, which saves some of your plan. The chat learns of it with
    your next message. Failures, questions and results that need more than a sentence still go through the chat.
+
+**What the chat learns by itself.** A task that failed, left something open, waits for a usage limit or cannot be merged reaches the chat at once, also while you are away, but never in the middle of a reply or while you speak. Changes that
+come close together are one message, and none is reported twice, also after a restart. Tasks that started, resumed or simply finished use none of your plan: the chat learns of them with your next message. The same goes for a limit that Skyreach
+solves itself, such as by choosing another account for a Claude Code task that has not begun. Such a message never allows new work.
+
+**What the chat looks up.** When the chat checks its tasks, it gets those that run, wait or need a decision, and only the number of the others. It finds ended tasks, their results and what they left open when you ask about them or it needs them. An optional check that nobody has settled is archived 7 days after its task ended. It then no longer counts as open, but the chat can still find it, and it is never shown as verified. Your decisions, work for an agent, reviews and what waits for something outside stay open until they are settled.
+
+**When something goes wrong while you are away.** The chat can handle the problem without you, within what you already asked for:
+
+- It can go on with the same work in its chat, or in a new one, also on another account of the same provider. It does so at most twice for a piece of work, and restarting Skyreach does not start the count again. After that it needs you. Your own “go on” is always possible.
+- It can set a failed task aside, so that the tasks that do not need it go on. The ones that need it wait. When the task left unfinished changes in the project, or Skyreach cannot tell, the queue stays paused, because the next task could
+  mix them into its commit. The task list then names the files. Skyreach never removes or moves such changes. In a project without Git, a failed task always pauses the queue.
+- What you stopped stays stopped, and a message whose arrival nobody confirmed is not sent again.
+- Approvals, refused actions, publishing, deleting, spending money, another provider and anything new wait for you.
+
+When you are back, the reply to your next message sums up what went wrong, what was done and what still needs you.
 
 A long chat (more than 100,000 tokens) that has rested as long as described in [One conversation](#one-conversation) gets no more tasks, because its agent would have to read all of it again.
 Skyreach starts a new chat with a note about the latest work and says so. A task that a usage limit interrupted goes on in its own chat.
@@ -588,7 +605,7 @@ restarted, for a week. The agent in Skyreach's chat says that a message continue
 never guesses, so another request to the same chat gets its own entry. For this, Skyreach saves the request and the progress of the last 20 interrupted tasks on this PC.
 
 **What comes next.** Ask for a follow-up in advance, such as “review it when the fix is done”. Skyreach sends it once, when the first task completes,
-and drops it if that task fails or is stopped. The list shows it and can cancel it. A result alone never starts new work.
+and drops it if that task fails or is stopped. The list shows it and can cancel it. A result alone never starts new work. At most, the chat goes on with work that failed.
 
 **Work you started yourself.** Ask “How is the website chat doing?” and Skyreach only reads the chat. Say “Check on it and tell
 me when it finishes” and Skyreach follows what is running there now and brings you the result once. It sends nothing to that
@@ -609,7 +626,9 @@ The agent is asked to check and locally commit each finished change separately u
   explains the addition. Open the request to see the individual acceptance criteria, tested revisions and reported checks.
 - **Review with each new task.** Whenever you add a task, the agent looks at all tasks of that project that have not
   started, checks whether to combine or reorder them, and tells you its conclusion in a sentence. Running work and the
-  positions you chose stay as they are.
+  positions you chose stay as they are. The same happens when a task ends and at least two others of the project have not
+  started, with what that task changed. The queue does not wait for this. The agent can also add to a waiting request, but
+  never drops anything from it, and tells you only when it changed something. Work in parallel still needs your word.
 - **Combine waiting tasks.** Say “do the login fix together with number 7” or click **Combine** on a waiting card and
   choose the other one. That card keeps its position and takes over the full request with its own acceptance criteria.
   A draft can join a queued task too. Your click or your word confirms it, and nothing starts because of it. Tasks for
@@ -626,7 +645,12 @@ The agent is asked to check and locally commit each finished change separately u
   run. A task for an existing chat or a named branch, and one that belongs to another waiting task, stays in the queue.
   When such a task is done, its commits are merged as described under **Merging completed tasks**. A failure there does not
   pause the queue.
-- **Recover.** When a failure pauses a project, ask the agent to continue the failed task. Use **Retry** when the message
+- **Repair blocked work.** Ask for a fix of a failed task or a blocked merge, in the same chat or a new one. The agent links
+  the two. While the fix waits, the blocked card stays in the list. Once the fix has started, its card replaces the blocked
+  one, names what it takes over and shows everything that follows: the merge that is tried again, another failure, or
+  something you have to do, also after a restart. What was open stays open until there is evidence for it. If the fix is
+  cancelled before it starts, nothing changes. A task without a link never hides a blocked one.
+- **Recover.** When a failure pauses a project and the agent could not solve it by itself, ask it to continue the failed task. Use **Retry** when the message
   never arrived. **Resume queue** lets independent work continue without resending or accepting the failed task. Work
   that depends on it still needs its prerequisite. If delivery is uncertain, check the original chat before telling
   Skyreach that it is idle and asking to resume. The order and groups survive a restart. Unsent drafts wait for confirmation.
@@ -687,9 +711,11 @@ unless you name another folder.
 - **Merging completed tasks.** If you request parallel edits or a separate preview, Skyreach can give a task its own worktree and branch. **Settings → Other chats → Automatically merge completed tasks** is one switch for
   all projects, and it is on unless you turn it off. Skyreach then combines a clearly completed task with the latest local main branch, builds and tests the result in a separate folder, and only merges it when that passes.
   Nothing is pushed, and no branch is deleted. A conflict, a failed check, uncommitted files, an unclear result or a wish not to merge yet stops it, and the task list says why.
-  - A checked result goes in at once, even while a serial task works in the project's folder, as long as they change different files. Skyreach looks at the folder again right before that and never touches
-    uncommitted changes. If the files overlap, or the main branch keeps moving, the result goes in after the running task and before the next one.
+  - Read-only tasks can run throughout a merge. Skyreach can check a merge separately while a task edits the project's folder, but waits for that task to finish before updating the folder, also while the task waits for its usage limit.
+    Ready merges go before the next edit. If the main branch changed during a check, Skyreach combines and checks the new result first. It leaves uncommitted changes alone.
   - Several finished tasks are checked together. If that fails, Skyreach tries again once and then checks each by itself, so only the one with the problem stays out.
+  - While a merge is checked, its entry shows the current step and how long it has run. Open it for each step with its time, the latest lines that the check printed, earlier errors, a second try, and how long nothing
+    has come. What looks like a password or key is left out. The steps and the last lines stay there after the merge, until Skyreach restarts. A failure keeps the end of its output.
   - A failed check runs a second time before it counts. A conflict goes back to the task's own chat, up to two times. After that Skyreach stops and the task list tells you.
   - Skyreach chooses the check from the build files on the main branch (.NET, npm, pnpm, Yarn, Bun, Cargo, Go, Maven and Gradle), never from what a task says. You can enter another command under **Checks before merging (optional)**.
   - If it knows no check for a project, only documents and pictures are merged by themselves. For anything else, look at the changes and click **Merge**. The same goes for a task that changes what the check runs.
@@ -697,7 +723,7 @@ unless you name another folder.
 - Quitting Skyreach ends the tasks it runs itself, and it warns you first. Tasks in a chat that is open in another app go on, and Skyreach
   reports them after the next start.
 
-A task report alone cannot authorize stopping tasks, changing project summaries, sending new tasks, creating projects or integrating changes. Ask for these actions in a user message.
+A task report alone cannot authorize stopping tasks, changing project summaries, sending new tasks, creating projects or integrating changes. Ask for these actions in a user message. It only lets the chat go on with the work it is about, set that aside, and arrange the waiting tasks of its project, as described above.
 
 ### Scheduled tasks
 

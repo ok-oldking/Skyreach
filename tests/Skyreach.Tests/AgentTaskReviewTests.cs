@@ -41,10 +41,9 @@ public sealed partial class AgentTasksTests
             var only = Assert.Single(tasks.Snapshot());
             Assert.Equal((release.Id, false, release.Attention), (only.Id, only.Waiting, only.Attention));
             Assert.Equal(prs.Id, Assert.Single(only.Continues));
-            var rows = Parse(await Call(tasks, "task_status", new { })).Items("tasks").ToList();
-            Assert.Equal(3, rows.Count);
-            Assert.Equal(release.Id, Assert.Single(rows, t => t.TryGetProperty("attention", out _)).Str("id"));
-            Assert.DoesNotContain(rows, t => t.TryGetProperty("waits_for_outside", out _));
+            var open = Assert.Single(Parse(await Call(tasks, "task_status", new { list = "follow_ups" })).Items("tasks"));
+            Assert.Equal((release.Id, true), (open.Str("id"), open.Str("owner") != "external"));
+            Assert.Equal(new[] { build.Id, prs.Id }.Order(), Parse(await Call(tasks, "task_status", new { list = "ended" })).Items("tasks").Select(t => t.Str("id")).Order());
             File.Delete(path);
         }
     }
@@ -62,7 +61,7 @@ public sealed partial class AgentTasksTests
         const string decision = "A failed check blocks release. Decide whether to proceed.";
         async Task Check(AgentTasks tasks)
         {
-            var rows = Parse(await Call(tasks, "task_status", new { })).Items("tasks").ToList();
+            var rows = Parse(await Call(tasks, "task_status", new { list = "follow_ups" })).Items("tasks").Concat(Parse(await Call(tasks, "task_status", new { list = "ended" })).Items("tasks")).ToList();
             Assert.Equal(replaced ? "" : prior.Attention, rows.Single(t => t.Str("id") == prior.Id).Str("attention"));
             Assert.Contains(rows, t => t.Str("attention") == decision);
             Assert.Contains(rows, t => t.Str("attention") == login.Attention);
@@ -116,7 +115,8 @@ public sealed partial class AgentTasksTests
         string taskId;
         async Task Check(AgentTasks tasks)
         {
-            var row = Parse(await Call(tasks, "task_status", new { })).Items("tasks").Single();
+            var row = Parse(await Call(tasks, "task_status", new { id = taskId })).Items("tasks").Single();
+            Assert.Equal(settled ? null : 1, Parse(await Call(tasks, "task_status", new { })).Prop("rest").Prop("follow_ups").Num("external"));
             Assert.Equal(!settled, row.TryGetProperty("attention", out _));
             Assert.Equal(!settled, row.TryGetProperty("waits_for_outside", out _));
             Assert.Equal(!settled, tasks.Snapshot().Any(t => t.Waiting));

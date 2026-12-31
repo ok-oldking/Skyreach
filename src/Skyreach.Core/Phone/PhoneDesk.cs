@@ -71,6 +71,8 @@ internal interface IPhoneSpeech : IDisposable
     bool FreeMicOn { get; }
     string? SetFreeMic(bool on);
     void ReportProcessing(bool active) { }
+    /// <summary>The phone tells whether it is in the foreground, on power and what its microphone does. Changes no setting.</summary>
+    void ReportState(PhoneState state) { }
     bool CanRead { get; }
     bool ReadAloud { get; set; }
     /// <summary>Null while no phone is connected. Recording and reading end then.</summary>

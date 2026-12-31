@@ -53,6 +53,9 @@ public sealed partial class OverlayViewModel
     private IReadOnlyList<AgentTaskAttempt> _earlier = [];
     /// <summary>What the agent does while the task runs, oldest first. It tells something also when the agent writes nothing.</summary>
     public ObservableCollection<TaskStepRow> TaskSteps { get; } = [];
+    /// <summary>How long the check of a merge has printed nothing, once that is worth a line.</summary>
+    [ObservableProperty] private string _taskQuiet = "";
+    private static readonly TimeSpan QuietAfter = TimeSpan.FromSeconds(5);
     public bool TaskIsRunning { get; private set; }
     /// <summary>True when this is another text, such as the result after the progress, and false when the same one goes on.</summary>
     public event Action<bool>? TaskTextChanged;
@@ -121,6 +124,9 @@ public sealed partial class OverlayViewModel
         return changed;
     }
 
+    internal static string QuietFor(AgentTaskOutput? output, DateTime now) => output is { } last && now - last.At is var quiet && quiet >= QuietAfter
+        ? T(last.Any ? "Last output {0} ago" : "No output for {0} yet", StepTime(quiet)) : "";
+
     private static string StepTime(TimeSpan time) => time switch
     {
         { TotalSeconds: < 1 } => T("under 1 s"),
@@ -162,7 +168,9 @@ public sealed partial class OverlayViewModel
         };
         var isNew = opened || TaskIsRunning == content.Ended;
         TaskIsRunning = !content.Ended;
-        var stepped = FillTaskSteps(content.Ended ? [] : content.Steps, DateTime.UtcNow);
+        var now = DateTime.UtcNow;
+        var stepped = FillTaskSteps(content.Steps, now);
+        TaskQuiet = QuietFor(content.Output, now);
         if (!isNew && content.Text == TaskMarkdown)
         {
             if (stepped) TaskTextChanged?.Invoke(false);

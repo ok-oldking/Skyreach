@@ -28,7 +28,8 @@ internal sealed partial class PhoneSpeech : IPhoneSpeech
     private string? _turn, _readMessage;
     private bool _commit;
     private OverlayViewModel.ApprovalSpeech _approval;
-    private DateTime _since, _lastSound, _progressTold;
+    private long _since;
+    private DateTime _lastSound, _progressTold;
     private double _progress;
     private bool _readsThis, _readAloud;
 
@@ -39,6 +40,7 @@ internal sealed partial class PhoneSpeech : IPhoneSpeech
         (_device, _host, _vm, _desk) = (device, host, vm, desk);
         _readAloud = host.Settings.PhoneReadAloud;
         _microphone = new(host.Platform.PhoneVoice is { } create ? deliver => create(_output, deliver) : null);
+        _microphone.Recorded += (samples, sound) => _press?.Recorded(samples, sound);
         _dictation = host.CreateDictation(_microphone);
         _dictation.Started += (success, _) => Dispatcher.UIThread.Post(() => OnStarted(success));
         _dictation.Finished += result => Dispatcher.UIThread.Post(() => OnFinished(result));
@@ -61,8 +63,48 @@ internal sealed partial class PhoneSpeech : IPhoneSpeech
     {
         Log.Info($"Phone native voice processing reported={active} platform={Kind}");
         // The phone reports this when its microphone is open. A late report about the end of an earlier turn says false.
-        if (active) _inputLive = true;
+        if (active) ConfirmInput("processing");
     }
+
+    private volatile PhoneState? _phone;
+    /// <summary>
+    /// The phone keeps its microphone open between two turns, for hours while it charges, and only sends silence. Removing echo
+    /// from that would run all the time, and on the PC speakers it would also keep capturing them.
+    /// </summary>
+    private bool RestsOpen => _phone?.Mic == "held" && _state == "idle" && _free == null && _preparing == null;
+    /// <summary>What the phone last said about itself, for the log. Any thread may read it.</summary>
+    internal string StateText => _phone?.Short ?? PhoneState.Unreported;
+
+    public void ReportState(PhoneState state)
+    {
+        var before = _phone;
+        _phone = state;
+        // The time that is left changes with every report. "opening" only lasts a moment.
+        Log.Write(state.Mic == "opening" || before?.Short == state.Short && before.Reason == state.Reason ? LogLevel.Debug : LogLevel.Info,
+            $"Phone state {state.Full}");
+        // Also ends the processing of the last sounds of a turn.
+        if (RestsOpen) _microphone.Forget();
+        if (state.IsOpen && before?.IsOpen != true) ConfirmInput("state", state.OpenMs);
+        else if (state.CannotOpen && _state == "starting") _press?.Problem($"phone cannot open its microphone reason={state.Reason}");
+    }
+
+    private void ConfirmInput(string by, long? openMs = null)
+    {
+        _inputLive = true;
+        _press?.Confirmed(by, openMs);
+        ShowOpenInput();
+    }
+
+    // A microphone that the phone kept open is ready at once, so do not wait for the next tick.
+    private void ShowOpenInput()
+    {
+        if (_state == "starting" && !FreeMicOn && _timer.IsEnabled) Listen();
+    }
+
+    private volatile PhonePressLog? _press;
+    private long? _keyDown;
+
+    internal void LogRefusedPress(string reason) => Log.Info($"Phone press refused reason={reason} {StateText}");
     private CodexReadAloud? _codex;
     private bool _readsCodex;
     private Action<DecodedAudio>? _feed;
@@ -120,6 +162,7 @@ internal sealed partial class PhoneSpeech : IPhoneSpeech
                 _vm.PhonePresence(this, false);
             }
             _peer = value;
+            _phone = null;
             if (value != null) _vm.PhonePresence(this, true);
         }
     }
@@ -142,10 +185,15 @@ internal sealed partial class PhoneSpeech : IPhoneSpeech
                     lock (_audioGate)
                     {
                         if (_feed != receive || epoch != AudioEpoch || block.Samples.Length == 0) return;
-                        _microphone.Feed(block);
-                        if (!_inputLive && block.Samples.AsSpan().ContainsAnyExceptInRange(-Silence, Silence)) _inputLive = true;
-                        Volatile.Write(ref _lastSamples, Environment.TickCount64);
+                        if (!RestsOpen) _microphone.Feed(block);
+                        var press = _press;
+                        var sound = (!_inputLive || press?.Waiting == true) && block.Samples.AsSpan().ContainsAnyExceptInRange(-Silence, Silence);
+                        Volatile.Write(ref _lastSamples, _vm.RecordingClock.GetTimestamp());
                         _receivedSamples = true;
+                        press?.Packet(sound);
+                        if (!sound || _inputLive) return;
+                        _inputLive = true;
+                        if (_waitsForInput) Dispatcher.UIThread.Post(ShowOpenInput);
                     }
                 };
                 _output.Local = Saved.PhoneInputPcOutput ? _host.Platform.Audio : null;
@@ -156,7 +204,7 @@ internal sealed partial class PhoneSpeech : IPhoneSpeech
         }
         ClearPreparation();
         SetFreeMic(false);
-        Cancel();
+        Cancel("interrupted");
         StopReading();
     }
 
@@ -176,6 +224,7 @@ internal sealed partial class PhoneSpeech : IPhoneSpeech
             _pendingTurns = 0;
             _microphone.Forget();
             _output.Paused = false;
+            Log.Info("Phone free mic off");
             Show("idle");
             return null;
         }
@@ -185,6 +234,8 @@ internal sealed partial class PhoneSpeech : IPhoneSpeech
         _microphone.Forget();
         _receivedSamples = false;
         var mic = _free = _host.CreatePhoneListener(_microphone, _output);
+        mic.PhoneState = () => StateText;
+        Log.Info($"Phone free mic on route=phone-{(LocalPlayback ? "pc" : "phone")} reading={_voice.IsPlaying} {StateText}");
         // A new connection or a manual recording must never inherit pending turns.
         void Post(Action action) => Dispatcher.UIThread.Post(() => { if (_free == mic) action(); });
         var turns = new Dictionary<int, (string? Heard, OverlayViewModel.ApprovalSpeech Approval)>();
@@ -210,7 +261,7 @@ internal sealed partial class PhoneSpeech : IPhoneSpeech
         mic.Listening += _ => Post(() =>
         {
             if (_state != "starting") { Show("listening"); return; }
-            _since = DateTime.UtcNow;
+            _since = _vm.RecordingClock.GetTimestamp();
             _timer.Start();
             Listen();
         });
@@ -230,17 +281,23 @@ internal sealed partial class PhoneSpeech : IPhoneSpeech
         mic.Accepted += said => Post(() =>
         {
             if (!turns.TryGetValue(said.Id, out var turn)) return;
+            // What became of a turn that free mic accepted. The other reasons are in its own lines.
+            void Outcome(string result) => Log.Info($"Phone free mic turn id={said.Id} result={result}");
             if (said.CutOff || said.Unchecked)
             {
+                Outcome(said.CutOff ? "too_long" : "unchecked");
                 Finish(said.Id, said.CutOff ? "too_large" : "no_speech");
                 return;
             }
             if (_vm.TrySpokenDecision(turn.Approval, said.OggOpus == null ? said.Text : said.Transcript, _voice.IsPlaying, _voice.Heard))
             {
+                Outcome("decision");
                 Finish(said.Id);
                 return;
             }
-            Finish(said.Id, _vm.SendFromPhone(new PhoneOrigin(_device, null, "voice"), said.Text, said.OggOpus, turn.Heard, freeMic: true, said.Transcript));
+            var problem = _vm.SendFromPhone(new PhoneOrigin(_device, null, "voice"), said.Text, said.OggOpus, turn.Heard, freeMic: true, said.Transcript);
+            Outcome(problem ?? "sent");
+            Finish(said.Id, problem);
         });
         mic.Failed += _ => Post(() => { SetFreeMic(false); Show("idle", "unavailable"); });
         Show("starting");
@@ -297,17 +354,30 @@ internal sealed partial class PhoneSpeech : IPhoneSpeech
 
     public string? Start(string turn)
     {
-        if (!CanListen || _feed == null) return "unavailable";
-        if (FreeMicOn || _state != "idle" || (_preparing != null && _preparing != turn)) return "busy";
+        if (!CanListen || _feed == null)
+        {
+            LogRefusedPress("unavailable");
+            return "unavailable";
+        }
+        if (FreeMicOn || _state != "idle" || (_preparing != null && _preparing != turn))
+        {
+            LogRefusedPress(FreeMicOn ? "free_mic" : _state != "idle" ? _state : "preparing");
+            return "busy";
+        }
         ClearPreparation(recording: true);
         _approval = _vm.BeginApprovalSpeech(_voice.IsPlaying);
         _output.Paused = true;
         // Sound that only begins after the request shows that the microphone has just opened.
-        _waitsForInput = turn == _desktopTurn && Environment.TickCount64 - Volatile.Read(ref _lastSamples) < 300;
+        var lastSamples = Volatile.Read(ref _lastSamples);
+        _waitsForInput = turn == _desktopTurn && lastSamples != 0 && _vm.RecordingClock.GetElapsedTime(lastSamples) < TimeSpan.FromMilliseconds(300);
         _receivedSamples = _inputLive = false;
+        var fromPc = turn == _desktopTurn;
+        _press = new(fromPc ? "pc" : "phone", $"route=phone-{(LocalPlayback ? "pc" : "phone")} silent_stream={_waitsForInput} {StateText}", fromPc ? _keyDown : null);
         _draft = _mobileDraft = false;
-        (_turn, _commit, _since, _lastSound) = (turn, false, DateTime.UtcNow, default);
+        (_turn, _commit, _since, _lastSound) = (turn, false, _vm.RecordingClock.GetTimestamp(), default);
         Show("starting");
+        // Showing it told the phone, which opens its microphone for a key at the PC.
+        if (fromPc) _press?.Requested();
         _dictation.Start(_host.UsesDirectAudio ? null : _host.Settings.SttModel, "");
         return null;
     }
@@ -329,21 +399,22 @@ internal sealed partial class PhoneSpeech : IPhoneSpeech
             if (!_receivedSamples)
             {
                 // Free mic may still be waiting for the user's first iOS permission prompt.
-                if (DateTime.UtcNow - _since < TimeSpan.FromSeconds(FreeMicOn ? 30 : 5)) return;
-                Log.Info("Phone audio: timed out waiting for the first decoded samples");
+                if (_vm.RecordingClock.GetElapsedTime(_since) < TimeSpan.FromSeconds(FreeMicOn ? 30 : 5)) return;
+                if (FreeMicOn) Log.Warning($"Phone audio: timed out waiting for the first decoded samples {StateText}");
+                else _press?.Problem("timeout, no audio from the phone");
                 _timer.Stop();
                 if (FreeMicOn) SetFreeMic(false);
                 else _dictation.Stop(cancel: true);
                 End("no_audio");
                 return;
             }
-            var waited = DateTime.UtcNow - _since;
+            var waited = _vm.RecordingClock.GetElapsedTime(_since);
             if (!FreeMicOn && _waitsForInput && !_inputLive && waited < InputOpensWithin) return;
-            if (!FreeMicOn) Log.Info($"Phone audio: microphone live after_ms={waited.TotalMilliseconds:F0} from_pc={_turn == _desktopTurn} silent_stream={_waitsForInput} proven={!_waitsForInput || _inputLive}");
+            if (!FreeMicOn) _press?.Shown(_inputLive ? "microphone_open" : _waitsForInput ? "waited_long_enough" : "stream_started");
             Show("listening");
         }
         if (FreeMicOn || _state is not ("listening" or "hearing")) { _timer.Stop(); return; }
-        if (DateTime.UtcNow - _since > Longest) { Stop(_turn!, commit: true); return; }
+        if (_vm.RecordingClock.GetElapsedTime(_since) > Longest) { _press?.Problem("longest recording reached"); Stop(_turn!, commit: true); return; }
         if (_dictation.Level > Hearing) _lastSound = DateTime.UtcNow;
         var state = DateTime.UtcNow - _lastSound < TimeSpan.FromMilliseconds(600) ? "hearing" : "listening";
         if (state != _state) Show(state);
@@ -355,10 +426,11 @@ internal sealed partial class PhoneSpeech : IPhoneSpeech
         if (turn != _turn) return "conflict";
         if (_state is not ("starting" or "listening" or "hearing")) return "conflict";
         _timer.Stop();
+        _press?.Released(!commit ? "cancel" : _draft ? "draft" : "send");
         // What a short press recorded still counts, although nothing has shown yet that the microphone is open.
         if (!commit || _state == "starting" && !(turn == _desktopTurn && _receivedSamples))
         {
-            Cancel();
+            Cancel(commit ? "released_before_open" : "cancelled");
             return commit ? "busy" : null;
         }
         _commit = true;
@@ -367,18 +439,21 @@ internal sealed partial class PhoneSpeech : IPhoneSpeech
         return null;
     }
 
-    private void Cancel()
+    /// <param name="why">For the log.</param>
+    private void Cancel(string why)
     {
         if (_state == "idle") return;
         _commit = false;
         _timer.Stop();
         _dictation.Stop(cancel: true);
-        End();
+        End(result: why);
     }
 
     /// <summary>The phone still sees the turn that has ended.</summary>
-    private void End(string error = "")
+    private void End(string error = "", string result = "sent")
     {
+        _press?.Ended(error.Length > 0 ? error : result);
+        _press = null;
         _output.Paused = false;
         _microphone.Forget();
         Show("idle", error);
@@ -399,7 +474,6 @@ internal sealed partial class PhoneSpeech : IPhoneSpeech
                 _ when !result.Success => "internal",
                 _ => "no_speech"
             };
-            Log.Info($"Phone audio: recording not sent ({reason})");
             End(reason);
             return;
         }
@@ -407,7 +481,7 @@ internal sealed partial class PhoneSpeech : IPhoneSpeech
         {
             if (_mobileDraft) KeepDraft(text, result.OggOpus);
             else _vm.StorePhoneDraft(text, result.OggOpus);
-            End();
+            End(result: "draft");
             return;
         }
         var turn = _turn;
@@ -416,10 +490,9 @@ internal sealed partial class PhoneSpeech : IPhoneSpeech
         if (_turn != turn || _state != "transcribing") return;
         if (_vm.TrySpokenDecision(approval, final, _voice.IsPlaying, _voice.Heard))
         {
-            End();
+            End(result: "decision");
             return;
         }
-        Log.Info(result.OggOpus != null ? "Phone audio: voice message encoded" : "Phone audio: speech recognized");
         End(_vm.SendFromPhone(new PhoneOrigin(_device, null, "voice"), text, result.OggOpus) ?? "");
     }
 

@@ -129,6 +129,8 @@ public sealed class CliProcessTests : CliProcessFixture
             "nohup bash -c 'while true; do echo x >> beat.txt; sleep 0.3; done' >/dev/null 2>&1 & disown; echo started; sleep 0.5"), keepTree: true);
         Assert.Equal("started", await process.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(30)));
         Assert.True(process.WaitForExit(10_000));
+        // The loop is a program of its own, which starts later on a busy computer.
+        for (var until = DateTime.UtcNow.AddSeconds(30); !File.Exists(beat) && DateTime.UtcNow < until;) await Task.Delay(50);
         async Task<bool> Beats()
         {
             var before = new FileInfo(beat).Length;

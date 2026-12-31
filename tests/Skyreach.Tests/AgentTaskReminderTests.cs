@@ -30,8 +30,14 @@ public sealed partial class AgentTasksTests
     /// <summary>The list, the attention in task_status and what the conversation shows of the old report have to agree.</summary>
     private static async Task CheckAsync(AgentTasks tasks, AgentTasks.Interrupted prior, bool open)
     {
-        Assert.Equal(open, tasks.Snapshot().Any(t => t.Id == prior.Id && t.Stage == AgentTaskStage.Unresolved && t.Attention == prior.Attention && t.Waiting == prior.Waiting));
         var row = Row((await Call(tasks, "task_status", new { id = prior.Id })), prior.Id);
+        // A task that goes on with it has the card, and tells there what is still open.
+        if (row.Str("taken_over_by") is { Length: > 0 } card)
+        {
+            Assert.DoesNotContain(tasks.Snapshot(), t => t.Id == prior.Id);
+            Assert.Equal(open, tasks.Snapshot().Any(t => t.Id == card && t.Stage == AgentTaskStage.Unresolved && t.Attention.Contains(prior.Attention!)));
+        }
+        else Assert.Equal(open, tasks.Snapshot().Any(t => t.Id == prior.Id && t.Stage == AgentTaskStage.Unresolved && t.Attention == prior.Attention && t.Waiting == prior.Waiting));
         Assert.Equal(open ? prior.Attention : "", row.Str("attention"));
         Assert.Equal(open ? "" : prior.Attention, row.Prop("settled").Str("reminder"));
         var told = new TaskReport(prior.Id, "completed", "", "", "", "", "", "", false) { Attention = prior.Attention, Waiting = prior.Waiting };
@@ -350,7 +356,7 @@ public sealed partial class AgentTasksTests
             await using var tasks = Tasks(new Codex(_wow));
             tasks.Start();
             Assert.Equal([negative.Id, upload.Id], tasks.Snapshot().Select(t => t.Id).Order());
-            Assert.Equal([negative.Id, upload.Id], Parse(await Call(tasks, "task_status", new { })).Items("tasks").Where(t => t.TryGetProperty("attention", out _)).Select(t => t.Str("id")).Order());
+            Assert.Equal([negative.Id, upload.Id], Parse(await Call(tasks, "task_status", new { list = "follow_ups" })).Items("tasks").Select(t => t.Str("id")).Order());
             foreach (var row in rows.Where(r => r.Attention != null)) await CheckAsync(tasks, row, row == negative || row == upload);
             Assert.Equal(built.Id, Row((await Call(tasks, "task_status", new { id = license.Id })), license.Id).Prop("settled").Str("by"));
             // The result is kept in the history itself.

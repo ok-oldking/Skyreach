@@ -379,7 +379,7 @@ public sealed partial class OverlayViewModel
             ["id"] = report.Id, ["title"] = report.Title,
             ["stage"] = report.IsHere ? "working" : report.IsPrompt ? "needsUser" : report.IsUnresolved ? "unresolved" : report.IsDone ? "completed" : report.IsStopped ? "stopped" : report.IsUnverified ? "unverified" : "failed",
             ["agent"] = report.App, ["project"] = report.Project, ["owner"] = report.Work?.Owner, ["disposition"] = report.Disposition, ["reviewedBy"] = report.ReviewedBy,
-            ["detail"] = report.Problem.Length > 0 ? UserErrors.Explain(report.Problem, report.App) : report.Attention ?? ""
+            ["detail"] = report.Problem.Length > 0 ? UserErrors.Explain(report.Problem, report.App) : report.Disposition == "archived" ? ReviewedLabel(report) : report.Attention ?? ""
         };
 
         /// <summary>The conversation from an index on, with the question and the reply that are not part of the history yet.</summary>

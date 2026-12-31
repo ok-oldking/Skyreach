@@ -33,6 +33,7 @@ public sealed partial class AgentTasks
             task.OfferedAt = UtcNow;
             // A link assigns responsibility, never acceptance. Offer its current revision first.
             var continued = task.ResumesAction ?? ActionAttempt(task)?.ResumesAction;
+            continued ??= _tasks.FirstOrDefault(t => t.Id == task.Repairs);
             var pending = _tasks.Where(p => p != task && IsReminder(p) && (p == continued || SameLine(task, p) || SameProject(task, p)))
                 .OrderByDescending(p => p == continued).ThenByDescending(p => SameLine(task, p)).ThenByDescending(p => p.EndedAt).Take(12)
                 .Select(p => $"{ReviewKey(task, p)} | {(p.Waiting ? "waiting" : "attention")} | {(SameLine(task, p) ? "" : $"another chat, \"{p.Label.ReplaceLineEndings(" ")}\": ")}{ReviewText(p)}").ToList();

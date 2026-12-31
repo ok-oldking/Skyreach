@@ -130,29 +130,85 @@ public sealed class ParallelQueueTests : ParallelWork
         Assert.Single(_runs);
     }
 
-    [Fact]
-    public async Task CheckedWorkLandsBesideTheRunningTaskAndLeavesItsChangesAlone()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CheckedWorkWaitsForTheWriterEvenWhenNothingOverlaps(bool dirty)
     {
-        await using var tasks = Merging();
+        await using var tasks = Merging(retry: TimeSpan.FromHours(1));
         tasks.Start();
         await Edit(tasks, "Serial");
         var serial = await StartedAsync("Serial");
         var id = await Edit(tasks, "Apart");
         var run = await ApartAsync(tasks, id, "Apart");
-        Change(_project, "two", "two in work");
-        Write(_project, "staged.txt", "staged\n");
-        Git(_project, "add", "staged.txt");
+        await Edit(tasks, "Next");
+        if (dirty)
+        {
+            Change(_project, "two", "two in work");
+            Write(_project, "staged.txt", "staged\n");
+            Git(_project, "add", "staged.txt");
+        }
         var status = Git(_project, "status", "--porcelain");
+        var before = Main;
         var commit = CommitFile(run, "apart.txt", "apart\n");
         End(run);
-        await MergeAsync(tasks, id, MergeState.Merged);
-        Assert.True(InMain(commit));
-        Assert.Equal(AgentTaskStage.Working, tasks.Snapshot().Single(t => t.Summary == "Serial").Stage);
-        Assert.Equal((status, "apart\n"), (Git(_project, "status", "--porcelain"), ReadFile(_project, "apart.txt")));
-        // The running task commits on top of it.
-        var own = Commit(_project, "Serial", "shared.txt", "staged.txt");
-        Assert.True(InMain(own) && InMain(commit));
+        var ready = await MergeAsync(tasks, id, MergeState.Waiting);
+        Assert.NotEmpty(ready.Passed);
+        Assert.Equal(before, Main);
+        Assert.False(File.Exists(Path.Combine(_project, "apart.txt")));
         serial.Finish();
+        await StartedAsync("Next");
+        Assert.True(InMain(commit));
+        Assert.Equal(ready.Candidate, Main);
+        Assert.Equal((status, "apart\n"), (Git(_project, "status", "--porcelain"), ReadFile(_project, "apart.txt")));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ReadsRunThroughoutTheMergeAndTheNextWriterResumesEvenAfterFailure(bool fails)
+    {
+        var checking = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var moving = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var tasks = Merging(retry: TimeSpan.FromHours(1),
+            check: fails ? "if exist *.bad (exit 1) else (exit 0)" : "git --version",
+            step: step => step switch { "check" => checking.Task, "move" => moving.Task, _ => Task.CompletedTask });
+        var (id, run) = await BesideAsync(tasks);
+        var commit = CommitFile(run, fails ? "wrong.bad" : "good.txt", "change\n");
+        End(run);
+        try
+        {
+            await MergeAsync(tasks, id, MergeState.Checking);
+            var next = await Edit(tasks, "Next");
+            await UntilAsync(() => View(tasks, next).Blocked.Length > 0, "writer waits for the check");
+            Assert.True(View(tasks, next).Movable);
+            var independent = await Edit(tasks, "Independent");
+            await ApartAsync(tasks, independent, "Independent");
+            await SendAsync(tasks, new { project = _project, app = "claude", message = "Read", work = "read" });
+            Assert.Equal(_project, (await StartedAsync("Read")).Folder);
+            await SendAsync(tasks, new { project = _project, app = "claude", message = "Review", work = "read", same_work_as = id });
+            Assert.Equal(run.Folder, (await StartedAsync("Review")).Folder);
+            Assert.DoesNotContain(_runs, r => r.Message == "Next");
+            checking.TrySetResult();
+            if (!fails)
+            {
+                await MergeAsync(tasks, id, MergeState.Landing);
+                await SendAsync(tasks, new { project = _project, app = "claude", message = "Read main", work = "read" });
+                Assert.Equal(_project, (await StartedAsync("Read main")).Folder);
+                await SendAsync(tasks, new { project = _project, app = "claude", message = "Inspect", work = "read", same_work_as = id });
+                Assert.Equal(run.Folder, (await StartedAsync("Inspect")).Folder);
+                Assert.DoesNotContain(_runs, r => r.Message == "Next");
+                moving.TrySetResult();
+            }
+            await StartedAsync("Next");
+            Assert.Equal(fails ? MergeState.Blocked : MergeState.Merged, tasks.Merges.Find(id)!.State);
+            Assert.Equal(!fails, InMain(commit));
+        }
+        finally
+        {
+            checking.TrySetResult();
+            moving.TrySetResult();
+        }
     }
 
     [Fact]
@@ -170,7 +226,7 @@ public sealed class ParallelQueueTests : ParallelWork
         var commit = Commit(run.Folder, "Apart", "shared.txt");
         End(run);
         var waits = await MergeAsync(tasks, id, MergeState.Waiting);
-        Assert.Contains("shared.txt", waits.Text);
+        Assert.NotEmpty(waits.Passed);
         // Nothing for the user to do.
         Assert.DoesNotContain(tasks.Snapshot(), t => t.Id == AgentTasks.MergePrefix + id && t.Stage == AgentTaskStage.Unresolved);
         Assert.False(InMain(commit));
@@ -180,6 +236,8 @@ public sealed class ParallelQueueTests : ParallelWork
         // It goes in before the next task starts.
         await StartedAsync("Serial 1");
         Assert.True(InMain(commit));
+        Assert.NotEqual(waits.Candidate, Main);
+        Assert.Equal(waits.Passed, tasks.Merges.Find(id)!.Passed);
         Assert.Contains("two in work", ReadFile(_project, "shared.txt"));
         Assert.Contains("eight apart", ReadFile(_project, "shared.txt"));
     }
@@ -206,17 +264,12 @@ public sealed class ParallelQueueTests : ParallelWork
     }
 
     [Fact]
-    public async Task MainThatMovesAllTheTimeGivesWayAfterAFewTries()
+    public async Task ACommitByTheWriterRequiresANewCheckBeforeTheNextWriter()
     {
-        var moves = 0;
+        var checks = 0;
         await using var tasks = Merging(step: step =>
         {
-            // The running task commits during every check.
-            if (step == "land" && _runs.Any(r => r.Message == "Serial 0" && !r.Done.Task.IsCompleted))
-            {
-                Write(_project, $"serial{++moves}.txt", "x\n");
-                Commit(_project, "Serial " + moves, $"serial{moves}.txt");
-            }
+            if (step == "check") Interlocked.Increment(ref checks);
             return Task.CompletedTask;
         }, retry: TimeSpan.FromHours(1));
         tasks.Start();
@@ -228,10 +281,13 @@ public sealed class ParallelQueueTests : ParallelWork
         var commit = CommitFile(run, "apart.txt", "apart\n");
         End(run);
         await MergeAsync(tasks, id, MergeState.Waiting);
-        Assert.InRange(moves, 3, 4);
+        Assert.Equal(1, checks);
+        Write(_project, "late.txt", "late\n");
+        var late = Commit(_project, "Serial", "late.txt");
         serial.Finish();
         await StartedAsync("Serial 1");
-        Assert.True(InMain(commit));
+        Assert.Equal(2, checks);
+        Assert.Equal($"{late} {commit}", Git(_project, "show", "-s", "--format=%P", "main"));
     }
 
     [Theory]
@@ -256,7 +312,10 @@ public sealed class ParallelQueueTests : ParallelWork
             // The first one is in its check while the others end.
             await MergeAsync(tasks, id, name == "first" ? MergeState.Checking : MergeState.Queued);
         }
+        await Edit(tasks, "Next");
+        (await StartedAsync("Serial")).Finish();
         hold.SetResult();
+        await StartedAsync("Next");
         foreach (var (id, commit) in done)
         {
             var bad = broken && id == done[3].Id;
@@ -310,6 +369,7 @@ public sealed class ParallelQueueTests : ParallelWork
                 Write(run.Folder, "shared.txt", ReadFile(_project, "shared.txt").Replace("two serial", "two serial and apart"));
                 Commit(run.Folder, "Resolve", "shared.txt");
                 End(back);
+                serial.Finish();
                 await MergeAsync(tasks, id, MergeState.Merged);
                 Assert.Contains("two serial and apart", ReadFile(_project, "shared.txt"));
                 Assert.Equal(0, tasks.Merges.Find(id)!.Returns);
@@ -319,13 +379,89 @@ public sealed class ParallelQueueTests : ParallelWork
             End(back);
         }
         await UntilAsync(() => tasks.Merges.Find(id) is { State: MergeState.Blocked } m && m.Text.Contains("2 times"), "given up");
-        Assert.Contains(tasks.Snapshot(), t => t.Id == AgentTasks.MergePrefix + id && t is { Stage: AgentTaskStage.Unresolved, Work.Owner: "user" });
+        // The last attempt has the only card for it.
+        Assert.Contains("2 times", Assert.Single(tasks.Snapshot(), t => t is { Stage: AgentTaskStage.Unresolved, Work.Owner: "user", Summary: "Resolve merge conflict: Apart" }).Attention);
+        Assert.DoesNotContain(tasks.Snapshot(), t => t.Id == AgentTasks.MergePrefix + id);
         // Another commit on main does not start it all over again.
         Write(_project, "more.txt", "more\n");
         Commit(_project, "More", "more.txt");
         await Task.Delay(1000);
         Assert.Equal(3, _runs.Count(r => r.Chat == run.Chat));
         serial.Finish();
+    }
+
+    [Fact]
+    public async Task AWriterThatWaitsForItsUsageLimitKeepsTheFolder()
+    {
+        await using var tasks = Merging(retry: TimeSpan.FromHours(1));
+        tasks.Start();
+        var paused = await Edit(tasks, "Serial");
+        var serial = await StartedAsync("Serial");
+        var id = await Edit(tasks, "Apart");
+        var run = await ApartAsync(tasks, id, "Apart");
+        await Edit(tasks, "Next");
+        serial.Finish("Claude Code usage limit. Resets in 1h.");
+        await UntilAsync(() => View(tasks, paused).Stage == AgentTaskStage.WaitsForReset, "the writer waits for its limit");
+        var before = Main;
+        var commit = CommitFile(run, "apart.txt", "apart\n");
+        End(run);
+        Assert.NotEmpty((await MergeAsync(tasks, id, MergeState.Waiting)).Passed);
+        Assert.Equal(before, Main);
+        Assert.DoesNotContain(_runs, r => r.Message == "Next");
+        Assert.False((await Call(tasks, AgentTools.Stop, new { id = paused })).Error);
+        await StartedAsync("Next");
+        Assert.True(InMain(commit));
+    }
+
+    [Fact]
+    public void ReadersPassAWriterThatWaitsForAMerge()
+    {
+        var queue = new WorkQueue<string>((_, _) => false);
+        WorkQueue<string>.Claim read = new("main", Shared: true), write = new("main");
+        var first = queue.Enter("first", write);
+        var next = queue.Enter("next", write);
+        var merge = queue.EnterMerge("merge", read);
+        var early = queue.Enter("early", read);
+        Assert.Equal((false, false, false), (merge.Granted, next.Granted, early.Granted));
+        first.Dispose();
+        var late = queue.Enter("late", read);
+        Assert.Equal((true, false, true, true), (merge.Granted, next.Granted, early.Granted, late.Granted));
+        merge.Dispose();
+        early.Dispose();
+        Assert.False(next.Granted);
+        // Without a merge, the order counts again.
+        var last = queue.Enter("last", read);
+        Assert.False(last.Granted);
+        late.Dispose();
+        Assert.Equal((true, false), (next.Granted, last.Granted));
+        next.Dispose();
+        Assert.True(last.Granted);
+    }
+
+    [Fact]
+    public async Task RecoveryWaitsForAnAlreadyRunningWriterBeforeTheNextQueuedEdit()
+    {
+        Run serial;
+        await using (var tasks = Merging())
+        {
+            tasks.Start();
+            await Edit(tasks, "Serial");
+            serial = await StartedAsync("Serial");
+            await Edit(tasks, "Next");
+        }
+        // An older build could begin landing while this chat was still writing.
+        var old = OldMerge("01dea111", "land.txt", MergeState.Queued, MergeNeed.None);
+        var ready = await BranchMerges.CombineAsync(old, default);
+        SaveOld(true, ready.At(MergeState.Landing));
+        await using var later = Merging(confirmed: false, retry: TimeSpan.FromHours(1));
+        later.Start();
+        await SendAsync(later, new { project = _project, app = "claude", message = "Read", work = "read" });
+        await StartedAsync("Read");
+        Assert.Equal(ready.On, Main);
+        serial.Finish();
+        await StartedAsync("Next");
+        Assert.Equal(ready.Candidate, Main);
+        Assert.Equal(MergeState.Merged, later.Merges.Find(old.Id)!.State);
     }
 
     [Fact]
@@ -351,6 +487,10 @@ public sealed class ParallelQueueTests : ParallelWork
         later.Start();
         Assert.Equal((0, 2), (View(later, apart).Position, View(later, last).Position));
         Assert.Equal("skyreach/" + apart, View(later, apart).Branch);
+        await MergeAsync(later, ready, MergeState.Waiting);
+        Assert.False(InMain(commit));
+        (await StartedAsync("Serial")).Finish();
+        await StartedAsync("Last");
         await MergeAsync(later, ready, MergeState.Merged);
         Assert.True(InMain(commit));
         var own = CommitFile(run, "apart.txt", "apart\n");
@@ -359,9 +499,9 @@ public sealed class ParallelQueueTests : ParallelWork
         // Its answer after a restart has no clear end here, so its commits wait for the user.
         await MergeAsync(later, apart, MergeState.Blocked, MergeNeed.Task);
         Assert.Null(await later.ReleaseMergeAsync(apart, looked: true));
+        (await StartedAsync("Last")).Finish();
         await MergeAsync(later, apart, MergeState.Merged);
         Assert.True(InMain(own));
-        (await StartedAsync("Serial")).Finish();
         Assert.Equal(_project, (await StartedAsync("Last")).Folder);
         Assert.Equal(4, _runs.Count);
     }

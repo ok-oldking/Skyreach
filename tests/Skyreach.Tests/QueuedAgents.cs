@@ -68,7 +68,7 @@ public abstract class QueuedAgents : IDisposable
         _state = _root.CreateSubdirectory("state").FullName;
     }
 
-    public void Dispose()
+    public virtual void Dispose()
     {
         GC.SuppressFinalize(this);
         _root.Delete(recursive: true);

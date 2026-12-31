@@ -51,6 +51,7 @@ public class FreeMicTests
         private const string DeviceName = "Synthetic";
         MicrophoneDevice IMicrophoneStream.Device => new("id", DeviceName);
         public bool CancelsEcho { get; set; } = true;
+        public string? Route => "test";
         public Action<float[]>? Played;
         private sealed class Follower(Device device) : IDisposable
         {
@@ -478,6 +479,7 @@ public class FreeMicTests
     public async Task ARealEchoIsRejectedAndEveryDropHasADurationAndReason()
     {
         using var test = new Session(new Device());
+        test.Mic.PhoneState = () => "app=background power=on mic=open";
         await test.StartAsync(model: "m");
         var lines = new System.Collections.Concurrent.ConcurrentQueue<string>();
         void Record(LogLevel level, string line) => lines.Enqueue(line);
@@ -499,6 +501,17 @@ public class FreeMicTests
             Assert.Contains(lines, line => line.StartsWith("Free mic utterance 1 seconds=") && line.Contains("ignored: speaker audio (end of speech)"));
             Assert.Contains(lines, line => line.StartsWith("Free mic utterance 2 seconds=") && line.Contains("ignored: too little speech"));
             Assert.Contains(lines, line => line.StartsWith("Free mic utterance 3 seconds=") && line.Contains("ignored: empty, short or filler transcript"));
+            // Each decision tells whether the PC was playing, and what the phone was doing.
+            const string where = "route=test app=background power=on mic=open";
+            Assert.Contains(lines, line => line.StartsWith("Free mic possible id=1 ") && line.Contains($"playback=on {where}"));
+            Assert.Contains(lines, line => line.StartsWith("Free mic utterance 1 ") && line.Contains($"playback=on {where} ignored"));
+            Assert.Contains(lines, line => line.StartsWith("Free mic utterance 3 ") && line.Contains($"playback=off {where} ignored"));
+            Assert.DoesNotContain(lines, line => line.Contains(test.Transcript));
+            test.Transcript = "Open the synthetic page";
+            test.Play(1, true);
+            test.Play(2.2, false);
+            await test.ExpectAsync("possible 4", "confirmed 4", "ended 4", "accepted 4");
+            Assert.Contains(lines, line => line.StartsWith("Free mic utterance 4 ") && line.Contains(" accepted ") && line.EndsWith($"playback=off {where}"));
             Assert.DoesNotContain(lines, line => line.Contains(test.Transcript));
         }
         finally { Log.Written -= Record; }

@@ -180,6 +180,23 @@ public partial class CompanionOverlayTests
     });
 
     [Fact]
+    public Task ARepairTellsWhatItTakesOverAndWhatIsStillOpenThere() => Run((_, vm, _) => InChinese(async () =>
+    {
+        var repair = Task_("repair", AgentTaskStage.Working) with { Repairs = "合并：Claude 账号", StillOpen = "• 检查未通过" };
+        vm.ShowTaskList([repair], Now);
+        var row = Assert.Single(vm.ActiveTasks);
+        // It works on that, so nothing asks for the user yet.
+        Assert.False(row.IsAttention || row.NeedsUser);
+        Assert.Contains("接替：合并：Claude 账号", row.Detail);
+        Assert.Contains("完成前仍待解决：\n• 检查未通过", row.Detail);
+        vm.ShowTaskList([repair with { Stage = AgentTaskStage.Unresolved, Ended = Now, StillOpen = "", Attention = "1. 检查未通过", Work = new("user", 0, [new(1, "user", "检查未通过")], null) }], Now);
+        row = Assert.Single(vm.ActiveTasks);
+        Assert.True(row.IsAttention && row.NeedsUser);
+        Assert.Contains("检查未通过", row.Detail);
+        await Task.CompletedTask;
+    }));
+
+    [Fact]
     public Task QueueStatusExplainsWhatIsBlockedAndShowsVerification() => Run((_, vm, _) => InChinese(async () =>
     {
         var blocked = Task_("failed", AgentTaskStage.Failed, ended: true) with { PausedProject = true, CanResumeProject = true };

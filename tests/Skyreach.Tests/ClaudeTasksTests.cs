@@ -1027,7 +1027,7 @@ public sealed class ClaudeTasksTests : IDisposable
         {
             tasks.Start();
             Assert.Empty(tasks.Snapshot());
-            Assert.Contains($"\"id\":\"{first}\"", (await Call(tasks, "task_status", new { })).Text);
+            Assert.Contains($"\"id\":\"{first}\"", (await Call(tasks, "task_status", new { list = "ended" })).Text);
             Assert.Contains("not interrupted", (await Call(tasks, "send_task", new { chat = ChatId, message = "More", continues = first })).Text);
         }
 
