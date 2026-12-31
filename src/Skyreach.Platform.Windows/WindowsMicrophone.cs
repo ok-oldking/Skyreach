@@ -127,6 +127,8 @@ public sealed class WindowsMicrophone : IMicrophone
         public bool CancelsEcho => _direct?.CancelsEcho ?? (_cable?.CancelsEcho(DeviceId) == true);
         public string? EchoDiagnostics => _direct != null ? $"route=pc {_direct.Diagnostics}" : _cable?.EchoDiagnostics(DeviceId);
 
+        public bool SpeakersOnly => _direct?.SpeakersOnly ?? (_cable?.SpeakersOnly(DeviceId) == true);
+
         public Func<SpeakerCheck>? Recheck(double seconds)
         {
             if (_cable != null) return _cable.Recheck(DeviceId, seconds);
@@ -345,6 +347,7 @@ public sealed class WindowsMicrophone : IMicrophone
         public MicrophoneDevice Device => new(_capture.DeviceId, _capture.DeviceName);
         public bool CancelsEcho => _capture.CancelsEcho;
         public string? EchoDiagnostics => _capture.EchoDiagnostics;
+        public bool SpeakersOnly => _capture.SpeakersOnly;
         public Func<SpeakerCheck>? Recheck(double seconds) => _capture.Recheck(seconds);
 
         private void OnSamples(float[] source)

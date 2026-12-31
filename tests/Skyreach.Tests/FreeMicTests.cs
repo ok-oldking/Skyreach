@@ -44,6 +44,8 @@ public class FreeMicTests
         public volatile bool Absent;
         public volatile bool Disposed;
         public bool NoMonitor;
+        private volatile bool _speakersOnly;
+        public bool SpeakersOnly { get => _speakersOnly; set => _speakersOnly = value; }
         public Func<double, Func<SpeakerCheck>?> Again = _ => null;
         public Func<SpeakerCheck>? Recheck(double seconds) => Again(seconds);
         private const string DeviceName = "Synthetic";
@@ -320,9 +322,88 @@ public class FreeMicTests
     }
 
     [Fact]
+    public async Task ABriefSoundFromTheSpeakersIsNeverShown()
+    {
+        var device = new Device { SpeakersOnly = true };
+        using var test = new Session(device);
+        await test.StartAsync(model: "m");
+        test.Play(0.2, true);
+        var heard = device.AfterSamples(3 * 16_000);
+        test.Play(3.2, false);
+        await heard;
+        test.ExpectNothing();
+        // Without playback to compare, the next sound counts at once.
+        device.SpeakersOnly = false;
+        test.Play(1, true);
+        test.Play(2.2, false);
+        await test.ExpectAsync("possible 2", "confirmed 2", "ended 2", "accepted 2");
+    }
+
+    [Fact]
+    public async Task WordsOverTheSpeakersAreShownAtOnceWithTheirFirstSyllable()
+    {
+        var device = new Device { SpeakersOnly = true };
+        using var test = new Session(device);
+        await test.StartAsync(model: "m");
+        // Echo for a while, then somebody talks over it.
+        var heard = device.AfterSamples(6 * 16_000 - 512);
+        test.Play(6, true, 0.2f);
+        await heard;
+        test.ExpectNothing();
+        device.SpeakersOnly = false;
+        var person = Voice(2, 1);
+        test.PlayOver([], person);
+        await test.ExpectAsync("possible 1", "confirmed 1");
+        test.Play(2.2, false);
+        await test.ExpectAsync("ended 1", "accepted 1");
+        var at = test.Recognized.AsSpan().IndexOf(person);
+        // The long echo before it is gone.
+        Assert.InRange(at, 1, 16_000 * 3 / 2);
+        test.ExpectNothing();
+    }
+
+    [Theory]
+    [InlineData("Where is the exit?", true)]
+    [InlineData("Um...", false)]
+    public async Task QuietWordsUnderTheSpeakersAreCheckedAtTheirEnd(string transcript, bool sent)
+    {
+        var device = new Device { SpeakersOnly = true };
+        var turns = 0;
+        using var test = new Session(device) { Other = _ => turns++ == 0 ? transcript : "Where is the exit?" };
+        await test.StartAsync(model: "m");
+        var heard = device.AfterSamples(51_200);
+        test.Play(1, true);
+        test.Play(2.2, false);
+        await heard;
+        if (sent) await test.ExpectAsync("possible 1", "ended 1", "accepted 1");
+        // Turns are checked in order, so the first one is done by now.
+        device.SpeakersOnly = false;
+        test.Play(1, true);
+        test.Play(2.2, false);
+        await test.ExpectAsync("possible 2", "confirmed 2", "ended 2", "accepted 2");
+        test.ExpectNothing();
+    }
+
+    [Fact]
+    public async Task AnEchoOfAWholeReplyStaysShortEnoughForTheCheckAtItsEnd()
+    {
+        var asked = new List<double>();
+        var device = new Device { SpeakersOnly = true, Again = seconds => { asked.Add(seconds); return () => new(new float[16_000], []); } };
+        using var test = new Session(device);
+        await test.StartAsync(model: "m");
+        var heard = device.AfterSamples(33 * 16_000);
+        test.Play(30, true);
+        test.Play(4, false);
+        await heard;
+        Assert.InRange(Assert.Single(asked), 9, 14.9);
+        Assert.Null(test.Recognized);
+        test.ExpectNothing();
+    }
+
+    [Fact]
     public async Task HeadphonesSkipSpeakerComparison()
     {
-        using var test = new Session(new Device());
+        using var test = new Session(new Device { SpeakersOnly = true });
         await test.StartAsync(model: "m", headphones: true);
         Assert.Null(test.Device.Played);
         test.Play(1, true);

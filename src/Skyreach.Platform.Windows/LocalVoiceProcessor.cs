@@ -10,6 +10,10 @@ internal sealed class SpeakerTimeline
     private const int Capacity = LocalVoiceProcessor.Rate / 2;
     private readonly float[] _samples = new float[Capacity];
     private readonly long[] _positions = new long[Capacity];
+    /// <summary>In samples. Timestamps are off by up to 20 us, and a resampled packet by one sample more.</summary>
+    private const int Rounding = 4;
+    private long _end;
+    private float _last;
     public long LatestEnd { get; private set; }
 
     private static long Position(long ticks) => (long)Math.Round(ticks * (LocalVoiceProcessor.Rate / 1e7));
@@ -17,6 +21,15 @@ internal sealed class SpeakerTimeline
     public void Add(long time, ReadOnlySpan<float> samples, int rate = LocalVoiceProcessor.Rate)
     {
         var position = Position(time);
+        // Packet times are rounded, so adjacent ones can leave out a sample. That is not a pause.
+        var missing = position - _end;
+        if (missing is > 0 and <= Rounding && samples.Length > 0)
+            for (int i = 1; i <= missing; i++)
+            {
+                var slot = (int)((_end + i - 1) % Capacity);
+                _positions[slot] = _end + i - 1;
+                _samples[slot] = float.Lerp(_last, samples[0], i / (missing + 1f));
+            }
         // Keep the render callback allocation-free for 24 kHz TTS as well.
         int length = (int)Math.Round(samples.Length * (double)LocalVoiceProcessor.Rate / rate);
         LatestEnd = time + samples.Length * TimeSpan.TicksPerSecond / rate;
@@ -33,6 +46,7 @@ internal sealed class SpeakerTimeline
                 _samples[slot] = float.Lerp(samples[a], samples[Math.Min(a + 1, samples.Length - 1)], (float)(index - a));
             }
         }
+        if (samples.Length > 0) (_end, _last) = (position, samples[^1]);
     }
 
     public int Read(long time, Span<float> destination)
@@ -77,14 +91,18 @@ internal sealed class LocalVoiceProcessor : IDisposable
     private readonly ReferenceGain _gain = new();
     private readonly EchoReplay _replay = new();
     private bool _submitted;
+    private readonly NearSpeech _near;
     public string Diagnostics => _metrics.Describe();
     public bool HasReference { get; private set; }
+    /// <summary>See <see cref="IMicrophoneStream.SpeakersOnly"/>. Any thread may read this.</summary>
+    public bool SpeakersOnly => _near.SpeakersOnly;
     public SpeakerTimeline Speakers { get; } = new();
 
     public LocalVoiceProcessor(int captureRate = Rate, bool echo = true, bool noise = true)
     {
         _echo = echo;
         _capture = new(captureRate, 1);
+        _near = new(captureRate / 100 * 100);
         _input = [new float[captureRate / 100]];
         _voice = [new float[captureRate / 100]];
         try
@@ -134,6 +152,11 @@ internal sealed class LocalVoiceProcessor : IDisposable
 
     private int ReadReference(long time, WindowsAudioOutput? playback, string? endpoint)
     {
+        // The submitted samples are from before the volume of Windows and from another clock. Mixed into a frame
+        // of loopback they are clicks, louder than the sound itself, that no filter can follow.
+        int covered = Speakers.Read(time, _reference[0]);
+        _submitted = false;
+        if (covered > Frame / 2) return covered;
         _submitted = playback?.ReadRender(endpoint, time, _reference[0]) == true;
         return _submitted ? Speakers.Overlay(time, _reference[0]) : Speakers.Read(time, _reference[0]);
     }
@@ -176,6 +199,7 @@ internal sealed class LocalVoiceProcessor : IDisposable
             if (offset != lookback || (!hybrid && _path.DelayMs.HasValue))
                 coverage = ReadReference(time - offset * TimeSpan.TicksPerMillisecond, playback, endpoint);
             _replay.Add(mic, _reference[0]);
+            _near.Add(mic, _reference[0]);
             gain = _gain.Apply(_reference[0]);
             Reverse();
             if (_reference[0].AsSpan().ContainsAnyExcept(0f)) _lastReference = time;

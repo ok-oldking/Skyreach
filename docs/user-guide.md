@@ -284,6 +284,8 @@ Free mic keeps listening during playback, even when the playback reference is un
 and noise suppression, Skyreach compares microphone audio with available speaker audio to filter out matching echoes.
 With an installed speech model, it also drops what it heard during playback if there are no words in it, or only words that
 the PC has just played.
+A sound that is no louder than the speakers usually are in your microphone does not show a recording or pause a reply. Speak at
+about the level of the speakers or louder to interrupt a reply at once. Quieter words are only checked when you stop.
 The comparison runs in memory on this PC and saves nothing. Select **I use headphones** in **Settings → Recording**
 to skip this extra comparison.
 

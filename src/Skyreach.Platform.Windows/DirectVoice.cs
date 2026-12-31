@@ -28,6 +28,7 @@ internal sealed class DirectVoice : IDisposable
     internal bool ReferenceStarted { get; private set; }
     public string Diagnostics => _processor?.Diagnostics ?? "aec=unavailable";
     public Func<SpeakerCheck>? Recheck(double seconds) => _processor?.Recheck(seconds);
+    public bool SpeakersOnly => _processor?.SpeakersOnly == true;
     internal bool Processing => _processor != null;
 
     internal DirectVoice(int rate, bool systemEcho, bool systemNoise, Action<float[]> deliver,

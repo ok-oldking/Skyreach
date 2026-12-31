@@ -18,8 +18,10 @@ public sealed class EchoPathTests(ITestOutputHelper log) : IDisposable
 
     /// <param name="Level">The peak of what the PC plays. The speakers make up for it, so the echo stays the same.</param>
     /// <param name="Start">When the sound begins and ends, in seconds after the microphone.</param>
+    /// <param name="Own">Skyreach reads it. Its samples are also known before they play, but louder, from before the volume of Windows.</param>
+    /// <param name="Quiet">The second in which the sound goes on after a pause of four.</param>
     /// <param name="Leveled">The phone changes its level all the time, as its own voice processing does. No linear filter can follow that.</param>
-    private sealed record Setup(string Route, float Level = 0.5f, float Echo = 0.15f, double ShiftMs = 0, bool Talk = false, int Start = 3, double Stop = Seconds, bool Leveled = false);
+    private sealed record Setup(string Route, float Level = 0.5f, float Echo = 0.15f, double ShiftMs = 0, bool Talk = false, int Start = 3, double Stop = Seconds, bool Leveled = false, bool Own = false, double Quiet = 0, float Person = 0.3f);
 
     [SkippableTheory]
     // A player at a low volume, with the speakers turned up.
@@ -116,6 +118,68 @@ public sealed class EchoPathTests(ITestOutputHelper log) : IDisposable
         Assert.InRange(heard.Count(turns => turns.Any(at => at is > 13.4 and < 15.5)), Rooms.Length - 1, Rooms.Length);
     }
 
+    /// <summary>The same sound, once read by Skyreach and once played by another app. Neither shows a recording or pauses a reply.</summary>
+    [SkippableTheory]
+    [InlineData("pc", 0.05f, false)]
+    [InlineData("pc", 0.5f, false)]
+    [InlineData("direct", 0.05f, false)]
+    [InlineData("direct", 0.5f, false)]
+    [InlineData("direct", 0.5f, true)]
+    [InlineData("virtual", 0.05f, false)]
+    [InlineData("virtual", 0.5f, false)]
+    [InlineData("virtual", 0.5f, true)]
+    public async Task TheSpeakersAloneNeverLookLikeARecording(string route, float echo, bool leveled)
+    {
+        foreach (var own in new[] { true, false })
+        {
+            var heard = await HearAsync(new(route, 0.15f, echo, Leveled: leveled, Own: own, Quiet: 13));
+            Assert.InRange(heard.Sum(result => result.Shown.Count), 0, 1);
+        }
+    }
+
+    [SkippableTheory]
+    [InlineData("pc", 0.15f, 0)]
+    [InlineData("pc", 0.5f, 0)]
+    [InlineData("direct", 0.15f, 0)]
+    [InlineData("direct", 0.5f, 0)]
+    [InlineData("virtual", 0.15f, 0)]
+    [InlineData("virtual", 0.5f, 0)]
+    // The reply goes on shortly before the words.
+    [InlineData("pc", 0.15f, 13.8)]
+    [InlineData("direct", 0.15f, 13.8)]
+    [InlineData("virtual", 0.15f, 13.8)]
+    public async Task WordsOverAReplyInterruptItAtOnceAndAreComplete(string route, float echo, double quiet)
+    {
+        var heard = await HearAsync(new(route, 0.15f, echo, Talk: true, Own: true, Quiet: quiet));
+        var prompt = 0;
+        foreach (var result in heard)
+        {
+            var at = result.Shown.FindIndex(time => time is > 14 and < 14.6);
+            if (at < 0) continue;
+            prompt++;
+            // Everything from before the first syllable is still there.
+            Assert.InRange(result.From[at], 11.5, 14);
+        }
+        Assert.InRange(prompt, Rooms.Length - 1, Rooms.Length);
+    }
+
+    [Fact]
+    public void ASampleLostToRoundingIsNeitherSilenceNorSoundFromBeforeTheVolume()
+    {
+        const long start = 10_000_000;
+        var output = new WindowsAudioOutput { SelectedDevice = "pc" };
+        var submitted = new Submission([.. Enumerable.Repeat(0.1f, 10 * Frame)]);
+        new WindowsAudioOutput.Pauser(submitted, output, "pc", () => start).Read(new float[8 * Frame], 0, 8 * Frame);
+        using var processor = new LocalVoiceProcessor();
+        // The second packet is stamped 20 us late, almost one sample, and the third one is missing.
+        processor.Speakers.Add(start, [.. Enumerable.Repeat(0.1f, Frame)]);
+        processor.Speakers.Add(start + Tick + 200, [.. Enumerable.Repeat(0.1f, Frame)]);
+        var frame = new float[Frame];
+        Assert.Equal(Frame, processor.Speakers.Read(start + Tick, frame));
+        Assert.All(frame, sample => Assert.Equal(0.1f, sample, 5));
+        Assert.InRange(processor.Speakers.Read(start + 2 * Tick, frame), 0, 2);
+    }
+
     [Fact]
     public void OnlyAQuietReferenceIsAmplified()
     {
@@ -168,7 +232,14 @@ public sealed class EchoPathTests(ITestOutputHelper log) : IDisposable
         return Array.ConvertAll(speech, x => x / peak);
     }
 
-    private async Task<List<double>[]> RunAsync(Setup setup)
+    /// <param name="Sent">When the turns started that free mic would send.</param>
+    /// <param name="Shown">When it would show a recording and pause a reply.</param>
+    /// <param name="From">Where the audio of each of these turns begins.</param>
+    private sealed record Result(List<double> Sent, List<double> Shown, List<double> From);
+
+    private async Task<List<double>[]> RunAsync(Setup setup) => [.. (await HearAsync(setup)).Select(result => result.Sent)];
+
+    private async Task<Result[]> HearAsync(Setup setup)
     {
         Skip.If(!SpeechModels.IsInstalled(SpeechModels.Silero));
         var voices = Voices();
@@ -176,37 +247,43 @@ public sealed class EchoPathTests(ITestOutputHelper log) : IDisposable
             "eight thousand, and now it is only two thousand, so what should we do? Many people thought that it would never succeed.");
         var person = await SayAsync(voices[^1], "Please open this file and check it for me");
         var result = await Task.WhenAll(Rooms.Select(room => Task.Run(() => Hear(setup, room, video, person))));
-        for (var i = 0; i < result.Length; i++) log.WriteLine($"room {Rooms[i]}: sent speech from [{string.Join(", ", result[i].Select(t => t.ToString("F1")))}] s");
+        for (var i = 0; i < result.Length; i++) log.WriteLine($"room {Rooms[i]}: sent speech from [{string.Join(", ", result[i].Sent.Select(t => t.ToString("F1")))}] s, shown at [{string.Join(", ", result[i].Shown.Select(t => t.ToString("F2")))}] s");
         return result;
     }
 
-    /// <summary>When the turns started that free mic would send.</summary>
-    private List<double> Hear(Setup setup, int room, float[] video, float[] person)
+    private Result Hear(Setup setup, int room, float[] video, float[] person)
     {
         const int total = Seconds * 48_000;
         var random = new Random(room);
         var played = new float[total];
         for (var i = setup.Start * 48_000; i < Math.Min(total, setup.Stop * 48_000); i++) played[i] = video[(i - setup.Start * 48_000) % video.Length] * setup.Level;
+        if (setup.Quiet > 0) Array.Clear(played, (int)((setup.Quiet - 4) * 48_000), 4 * 48_000);
         var microphone = Microphone(setup, random, played, person);
 
         var now = Origin;
         var delivered = 0;
+        var speaker = new WindowsAudioOutput { SelectedDevice = "pc" };
+        var submit = new Submission(played);
+        // Before the volume of Windows, which this output device applies ahead of the loopback.
+        var stream = new WindowsAudioOutput.Pauser(submit, speaker, "pc", () => Origin + (submit.Frames - 3) * Tick);
         bool Speakers(SpeakerTimeline timeline)
         {
+            for (; setup.Own && submit.Frames < total / Frame && Origin + (submit.Frames - 3) * Tick <= now; submit.Frames++) stream.Read(new float[Frame], 0, Frame);
             // Packets of 10 ms with the timestamp noise of a real loopback, read a little after they end.
             for (; delivered < total / Frame && Origin + (delivered + 1) * Tick + 40_000 <= now; delivered++)
-                timeline.Add(Origin + delivered * Tick + random.Next(-100, 101), played.AsSpan(delivered * Frame, Frame));
+                timeline.Add(Origin + delivered * Tick + random.Next(-200, 201), played.AsSpan(delivered * Frame, Frame));
             return true;
         }
         using var detector = new SileroDetector();
         var turns = new SpeechTurns();
         var gate = new LevelGate();
         var pending = new List<float>();
-        var sent = new List<double>();
+        var (sent, shown, from) = (new List<double>(), new List<double>(), new List<double>());
+        var held = false;
         var position = 0;
         var started = 0;
         // As in FreeMic, with the same second pass.
-        void Deliver(float[] samples, Func<double, Func<SpeakerCheck>?> recheck)
+        void Deliver(float[] samples, Func<double, Func<SpeakerCheck>?> recheck, bool speakersOnly)
         {
             pending.AddRange(samples);
             for (; pending.Count >= SpeechTurns.FrameSize; position += SpeechTurns.FrameSize)
@@ -214,8 +291,17 @@ public sealed class EchoPathTests(ITestOutputHelper log) : IDisposable
                 var frame = pending.GetRange(0, SpeechTurns.FrameSize).ToArray();
                 pending.RemoveRange(0, SpeechTurns.FrameSize);
                 gate.Add(frame);
-                var (stage, audio) = turns.Add(frame, detector.IsSpeech(frame) && gate.Passes(LevelGate.Default, turns.Active));
-                if (stage == SpeechStage.Possible) started = position;
+                var speech = detector.IsSpeech(frame) && gate.Passes(LevelGate.Default, turns.Active);
+                var (stage, audio) = turns.Add(frame, speech);
+                if (stage == SpeechStage.Possible) (started, held) = (position, true);
+                if (held && speech && turns.Active && !speakersOnly)
+                {
+                    held = false;
+                    if (stage != SpeechStage.Possible) turns.KeepLast(24_000);
+                    var until = position + SpeechTurns.FrameSize;
+                    shown.Add(until / 16_000.0);
+                    from.Add((until - turns.Samples) / 16_000.0);
+                }
                 if (stage != SpeechStage.Ended) continue;
                 using var second = new SileroDetector();
                 if (recheck(audio!.Length / 16_000.0 + 0.3) is { } again)
@@ -232,11 +318,10 @@ public sealed class EchoPathTests(ITestOutputHelper log) : IDisposable
                 sent.Add(started / 16_000.0);
             }
         }
-        var speaker = new WindowsAudioOutput { SelectedDevice = "pc" };
         if (setup.Route == "pc")
         {
             DirectVoice pc = null!;
-            using var owner = pc = new DirectVoice(48_000, false, false, x => Deliver(WindowsMicrophone.Resample(x, 48_000, 16_000), pc.Recheck), Speakers, speaker);
+            using var owner = pc = new DirectVoice(48_000, false, false, x => Deliver(WindowsMicrophone.Resample(x, 48_000, 16_000), pc.Recheck, pc.SpeakersOnly), Speakers, speaker);
             for (var i = 0; i < total; i += Frame)
             {
                 now = Origin + (i / Frame + 1) * Tick + random.Next(20_000, 50_000);
@@ -249,13 +334,13 @@ public sealed class EchoPathTests(ITestOutputHelper log) : IDisposable
             if (setup.Route == "direct") Direct(packets);
             else Virtual(packets);
         }
-        return sent;
+        return new(sent, shown, from);
 
         void Direct(List<(long Arrival, uint Timestamp, byte[] Data)> packets)
         {
             using var phoneOutput = new PhoneAudioOutput { Local = speaker };
             PhoneVoice phone = null!;
-            using var owner = phone = new PhoneVoice(phoneOutput, x => Deliver(x, phone.Recheck), Speakers);
+            using var owner = phone = new PhoneVoice(phoneOutput, x => Deliver(x, phone.Recheck, phone.SpeakersOnly), Speakers);
             var decoder = new OpusReceiver(16_000);
             foreach (var (arrival, timestamp, data) in packets)
             {
@@ -275,8 +360,19 @@ public sealed class EchoPathTests(ITestOutputHelper log) : IDisposable
                 Speakers(processor.Speakers);
                 for (; next < packets.Count && packets[next].Arrival <= now; next++) buffer.Insert(7, packets[next].Timestamp, packets[next].Data, packets[next].Arrival);
                 buffer.Drain(now, (time, samples) => Deliver(WindowsMicrophone.Resample(
-                    processor.Process(time, samples, speaker, "pc", hybrid: true).ToArray(), 48_000, 16_000), processor.Recheck));
+                    processor.Process(time, samples, speaker, "pc", hybrid: true).ToArray(), 48_000, 16_000), processor.Recheck, processor.SpeakersOnly));
             }
+        }
+    }
+
+    private sealed class Submission(float[] played) : NAudio.Wave.ISampleProvider
+    {
+        public int Frames;
+        public NAudio.Wave.WaveFormat WaveFormat { get; } = NAudio.Wave.WaveFormat.CreateIeeeFloatWaveFormat(48_000, 1);
+        public int Read(float[] buffer, int offset, int count)
+        {
+            for (var i = 0; i < count; i++) buffer[offset + i] = played[Frames * Frame + i] * 3.5f;
+            return count;
         }
     }
 
@@ -300,7 +396,7 @@ public sealed class EchoPathTests(ITestOutputHelper log) : IDisposable
         if (setup.Leveled)
             for (var i = 0; i < result.Length; i++) result[i] = MathF.Tanh(4 * result[i]) / 4 * MathF.Pow(10, 0.4f * MathF.Sin(i * (0.00025f + 0.00003f * random.Next(2))));
         for (var i = 0; i < result.Length; i++) result[i] += (random.NextSingle() - 0.5f) * 0.001f;
-        if (setup.Talk) for (var i = 0; i < person.Length; i++) result[14 * 48_000 + i] += person[i] * 0.3f;
+        if (setup.Talk) for (var i = 0; i < person.Length; i++) result[14 * 48_000 + i] += person[i] * setup.Person;
         return result;
     }
 

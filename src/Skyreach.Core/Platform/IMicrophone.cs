@@ -75,6 +75,12 @@ public interface IMicrophoneStream : IDisposable
     string? EchoDiagnostics => null;
 
     /// <summary>
+    /// The last moments were no louder than the speakers alone usually are in this microphone. False when somebody talks and
+    /// when it is not known, such as while nothing plays or without the sound of the speakers to compare. Costs nothing.
+    /// </summary>
+    bool SpeakersOnly => false;
+
+    /// <summary>
     /// The last seconds once more, with the sound of the speakers removed by a filter that has heard all of them before. It
     /// takes a moment, so it runs later. Null when the speakers were silent, or it is too long ago.
     /// </summary>
