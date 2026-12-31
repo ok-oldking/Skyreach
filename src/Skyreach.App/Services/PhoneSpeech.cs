@@ -28,7 +28,8 @@ internal sealed partial class PhoneSpeech : IPhoneSpeech
     private string? _turn, _readMessage;
     private bool _commit;
     private OverlayViewModel.ApprovalSpeech _approval;
-    private DateTime _since, _lastSound, _progressTold;
+    private long _since;
+    private DateTime _lastSound, _progressTold;
     private double _progress;
     private bool _readsThis, _readAloud;
 
@@ -187,7 +188,7 @@ internal sealed partial class PhoneSpeech : IPhoneSpeech
                         if (!RestsOpen) _microphone.Feed(block);
                         var press = _press;
                         var sound = (!_inputLive || press?.Waiting == true) && block.Samples.AsSpan().ContainsAnyExceptInRange(-Silence, Silence);
-                        Volatile.Write(ref _lastSamples, Environment.TickCount64);
+                        Volatile.Write(ref _lastSamples, _vm.RecordingClock.GetTimestamp());
                         _receivedSamples = true;
                         press?.Packet(sound);
                         if (!sound || _inputLive) return;
@@ -260,7 +261,7 @@ internal sealed partial class PhoneSpeech : IPhoneSpeech
         mic.Listening += _ => Post(() =>
         {
             if (_state != "starting") { Show("listening"); return; }
-            _since = DateTime.UtcNow;
+            _since = _vm.RecordingClock.GetTimestamp();
             _timer.Start();
             Listen();
         });
@@ -367,12 +368,13 @@ internal sealed partial class PhoneSpeech : IPhoneSpeech
         _approval = _vm.BeginApprovalSpeech(_voice.IsPlaying);
         _output.Paused = true;
         // Sound that only begins after the request shows that the microphone has just opened.
-        _waitsForInput = turn == _desktopTurn && Environment.TickCount64 - Volatile.Read(ref _lastSamples) < 300;
+        var lastSamples = Volatile.Read(ref _lastSamples);
+        _waitsForInput = turn == _desktopTurn && lastSamples != 0 && _vm.RecordingClock.GetElapsedTime(lastSamples) < TimeSpan.FromMilliseconds(300);
         _receivedSamples = _inputLive = false;
         var fromPc = turn == _desktopTurn;
         _press = new(fromPc ? "pc" : "phone", $"route=phone-{(LocalPlayback ? "pc" : "phone")} silent_stream={_waitsForInput} {StateText}", fromPc ? _keyDown : null);
         _draft = _mobileDraft = false;
-        (_turn, _commit, _since, _lastSound) = (turn, false, DateTime.UtcNow, default);
+        (_turn, _commit, _since, _lastSound) = (turn, false, _vm.RecordingClock.GetTimestamp(), default);
         Show("starting");
         // Showing it told the phone, which opens its microphone for a key at the PC.
         if (fromPc) _press?.Requested();
@@ -397,7 +399,7 @@ internal sealed partial class PhoneSpeech : IPhoneSpeech
             if (!_receivedSamples)
             {
                 // Free mic may still be waiting for the user's first iOS permission prompt.
-                if (DateTime.UtcNow - _since < TimeSpan.FromSeconds(FreeMicOn ? 30 : 5)) return;
+                if (_vm.RecordingClock.GetElapsedTime(_since) < TimeSpan.FromSeconds(FreeMicOn ? 30 : 5)) return;
                 if (FreeMicOn) Log.Warning($"Phone audio: timed out waiting for the first decoded samples {StateText}");
                 else _press?.Problem("timeout, no audio from the phone");
                 _timer.Stop();
@@ -406,13 +408,13 @@ internal sealed partial class PhoneSpeech : IPhoneSpeech
                 End("no_audio");
                 return;
             }
-            var waited = DateTime.UtcNow - _since;
+            var waited = _vm.RecordingClock.GetElapsedTime(_since);
             if (!FreeMicOn && _waitsForInput && !_inputLive && waited < InputOpensWithin) return;
             if (!FreeMicOn) _press?.Shown(_inputLive ? "microphone_open" : _waitsForInput ? "waited_long_enough" : "stream_started");
             Show("listening");
         }
         if (FreeMicOn || _state is not ("listening" or "hearing")) { _timer.Stop(); return; }
-        if (DateTime.UtcNow - _since > Longest) { _press?.Problem("longest recording reached"); Stop(_turn!, commit: true); return; }
+        if (_vm.RecordingClock.GetElapsedTime(_since) > Longest) { _press?.Problem("longest recording reached"); Stop(_turn!, commit: true); return; }
         if (_dictation.Level > Hearing) _lastSound = DateTime.UtcNow;
         var state = DateTime.UtcNow - _lastSound < TimeSpan.FromMilliseconds(600) ? "hearing" : "listening";
         if (state != _state) Show(state);
