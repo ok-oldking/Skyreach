@@ -61,6 +61,8 @@ public sealed partial class AgentTasks
             lock (_gate)
             {
                 lifetime.Token.ThrowIfCancellationRequested();
+                // Another card has this request now and sends it.
+                if (task.JoinedTo.Length > 0) throw new OperationCanceledException();
                 if (_denied) throw new AgentError(NotAllowed);
                 if (Blocker(task) == null)
                 {
@@ -130,20 +132,24 @@ public sealed partial class AgentTasks
             pending[i].Development = pending[i].Development! with { Order = i + 1 };
     }
 
-    public bool MoveTask(string id, string relative, bool after)
+    /// <param name="optimize">Skyreach's agent moves it to save work. Then every position that the user chose stays as it is.</param>
+    public bool MoveTask(string id, string relative, bool after, bool optimize = false)
     {
         lock (_gate)
         {
             if (_closing || _denied || id == relative || _tasks.FirstOrDefault(t => t.Id == id) is not { Development: { } entry } task || !Pending(task)) return false;
             var pending = Line(entry).Where(Pending).ToList();
+            if (optimize && entry.Manual) return false;
+            var ahead = pending.TakeWhile(t => t != task).Where(t => t.Development!.Manual).ToList();
             pending.Remove(task);
             var at = pending.FindIndex(t => t.Id == relative);
             if (at < 0) return false;
             pending.Insert(after ? at + 1 : at, task);
             if (pending.Where((t, i) => pending.Skip(i + 1).Any(p => p.Id == t.After || p.Id == t.Shares)).Any()) return false;
+            if (optimize && !pending.TakeWhile(t => t != task).Where(t => t.Development!.Manual).SequenceEqual(ahead)) return false;
             var old = pending.Select(t => t.Development).ToArray();
             Number(pending);
-            task.Development = task.Development! with { Manual = true };
+            if (!optimize) task.Development = task.Development! with { Manual = true };
             if (!Save())
             {
                 for (var i = 0; i < pending.Count; i++) pending[i].Development = old[i];

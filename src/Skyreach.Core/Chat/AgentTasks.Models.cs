@@ -62,7 +62,7 @@ public sealed partial class AgentTasks
     private ModelChoice DisplayChoice(AgentTask task)
     {
         var choice = task.Run is { } run ? new ModelChoice(run.Name, run.Effort)
-            : task.IsDraft || task.After != null || task.ResumeAt != null ? Effective(task) : new();
+            : task.IsDraft || task.After != null || task.ResumeAt != null || Unstarted(task) ? Effective(task) : new();
         if (task.Actual is not { } use) return choice;
         var actual = task.App == Dsh.DshBackend.Id ? Listed(task, use.Model)?.Name ?? use.Model : use.Model;
         return new(actual.Length > 0 ? actual : choice.Model,

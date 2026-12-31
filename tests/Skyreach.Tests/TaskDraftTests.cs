@@ -281,6 +281,8 @@ public sealed class TaskDraftTests : IDisposable
         Assert.Equal(0, other.Starts);
         Assert.True(await tasks.SendDraftAsync(sendNowId));
         await UntilAsync(() => other.Starts == 1);
+        // While it runs, the next one would go into the queue without a countdown.
+        await UntilAsync(() => View(tasks, sendNowId).Ended != null);
 
         // Cancel during countdown -> never fires even after time advances
         var cancelId = Id(await Call(tasks, AgentTools.Send, new

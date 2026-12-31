@@ -123,23 +123,29 @@ public static class AgentTools
                 dispatch = new { type = "string", @enum = new[] { DispatchImmediate, DispatchConfirm, DispatchBuffered }, description = "Follow confirmation policy. Confirm awaits Send, buffered counts down. Side, after and continues bypass drafts." },
                 notes = new { type = "string", maxLength = NotesLimit, description = "Concise bullets in the user's language (scope, boundaries, key changes) for the draft or countdown card." }
             }, ["message", "when", "summary"]),
-            [Steer] = ("When can_steer, send only the change to running work. For a pending draft or countdown, amend the prompt, summary or notes in place or launch with dispatch=\"immediate\".", new
+            [Steer] = ("When can_steer, send only the change to running work. Work that has not started (draft, countdown or queued) is edited in place and keeps its id and position. dispatch=\"immediate\" launches a draft. group_into makes it a part of another waiting task.", new
             {
                 id = new { type = "string", description = "The task's id, from send_task or task_status." },
                 app = new { type = "string", description = "Only for a new project draft when the user explicitly changes agent. Values as in send_task." },
-                message = new { type = "string", minLength = 1, maxLength = MessageLimit, description = "For a running task: what changes (do not repeat the task). For a draft: optional updated complete prompt." },
+                message = new { type = "string", minLength = 1, maxLength = MessageLimit, description = "For a running task: what changes (do not repeat the task). Before the start: optional updated complete prompt." },
                 summary = new { type = "string", minLength = 1, maxLength = TaskSummaryLimit, description = "As in send_task." },
                 notes = new { type = "string", maxLength = NotesLimit, description = "For a draft: updated bullets for its card, in the user's language." },
-                model = new { type = "string", description = "Draft only. As in send_task." },
-                effort = new { type = "string", description = "Draft only. As in send_task." },
+                acceptance = new { type = "string", maxLength = NotesLimit, description = "Before the start: updated testable criteria." },
+                requirement = new { type = "string", description = "Before the start: which requirement id of a combined task to edit. Omit for the first." },
+                group_into = new { type = "string", description = "Waiting task that takes this waiting task in. It keeps its id and position. Needs reason, with nothing else to edit. If this one still awaits confirmation, add dispatch \"immediate\" once the user agreed. That starts nothing." },
+                reason = new { type = "string", maxLength = 300, description = "As in send_task." },
+                manual = new { type = "boolean", description = "Only when the user asked to combine a task whose position they chose." },
+                model = new { type = "string", description = "Before the start only. As in send_task." },
+                effort = new { type = "string", description = "Before the start only. As in send_task." },
                 dispatch = new { type = "string", @enum = new[] { DispatchImmediate, DispatchConfirm, DispatchBuffered }, description = "For a draft only: \"immediate\" launches now, \"confirm\" pauses in confirmation draft, \"buffered\" starts/resets the countdown. Omit to keep the current mode (resets the countdown if buffered)." }
             }, ["id"]),
-            [Order] = ("Move pending work within a project as the user requested, or resume a paused project without resending or accepting failed work.", new
+            [Order] = ("Move pending work within a project as the user requested or to optimize it, or resume a paused project without resending or accepting failed work.", new
             {
                 id = new { type = "string", description = "Task id to move or the failed task id for resume." },
                 action = new { type = "string", @enum = new[] { "before", "after", "resume" } },
                 verified_idle = new { type = "boolean", description = "If delivery was uncertain, resume only after the user explicitly verified that no work is running. Never resend an uncertain request." },
-                relative = new { type = "string", description = "Pending reference task id for before or after." }
+                relative = new { type = "string", description = "Pending reference task id for before or after." },
+                optimize = new { type = "boolean", description = "For your own move after a review, to save work. It never changes positions that the user chose." }
             }, ["id", "action"]),
             [Status] = ("Read how the tasks you sent and the chats you follow are going, how far each message got (delivery) and what you can do now (can_steer, can_stop, limits). step is its latest action, and no_progress_minutes tells that nothing came from it for so long: it may be stuck or wait. " +
                 "work lists outstanding criteria by owner. Only user needs action now. Handling means an agent is assigned. Use id for evidence and history.", new { id = new { type = "string", description = "Only this task, in full." } }, []),
@@ -188,7 +194,7 @@ public static class AgentTools
             Choose the dispatch mode on send_task by task size and clarity:
             - Immediate (dispatch "immediate"): side chats, simple single-point fixes or read-only lookups, chained after follow-ups, continues, or whenever the user explicitly asks to send immediately.
             - Confirm first (dispatch "confirm"): larger tasks, new features, architectural or UX changes, multi-part requests, or tasks with key ambiguities. Put 3–5 concise user-language bullets in notes (target project, scope, boundaries), summarize briefly, and ask at most 1–2 focused clarifying questions. The user can click Send on the card, refine it or cancel it.
-            - {COUNTDOWN}-second buffer (dispatch "buffered"): clear medium-sized tasks with no open design questions, so that the user can add an afterthought. The countdown starts when your reply has ended and was read aloud. It pauses while the user speaks and until you have handled what they said, so do not hurry them. Include brief notes when helpful.
+            - {COUNTDOWN}-second buffer (dispatch "buffered"): clear medium-sized tasks with no open design questions, so that the user can add an afterthought. Work that has to queue skips it. The countdown starts when your reply has ended and was read aloud. It pauses while the user speaks and until you have handled what they said, so do not hurry them. Include brief notes when helpful.
             When the user refines a draft that waits or counts down, update it in place with steer_task, which also restarts a countdown. When they say to send it, call steer_task with its id and dispatch "immediate". stop_task cancels it.
             """
     };
@@ -247,6 +253,10 @@ public static class AgentTools
         Use send_task per feature or fix, with acceptance. Edits queue per project across branches and agents. Other projects and reads can run concurrently.
         Check task_status. Place new work by urgency, impact and dependencies without interrupting running work or overriding manual order.
         When compatible, use group_into and explain shared savings. Use projects/order_task for user-requested moves or resume after failure.
+        Each send returns the unstarted tasks of the project. Review them all, also against each other: combine two with steer_task and group_into,
+        or move one with order_task and optimize, only when that saves work and stays within what the user asked for. Then tell the user the conclusion in one short sentence.
+        Work that has to queue enters the queue without a countdown. Until a task starts, edit it in place with steer_task. It keeps its position.
+        If something was not combined, say why. Never cancel and send again for that.
         Never auto-start old drafts or reminders. If the user names the app, the chat or the time, such as "after
         that" or "in a new chat", do exactly that.
         For corrections to running work check can_steer and use steer_task immediately if possible. If nothing was added:

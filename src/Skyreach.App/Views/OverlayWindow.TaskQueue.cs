@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.VisualTree;
 using Skyreach.App.ViewModels;
 
@@ -8,6 +9,16 @@ namespace Skyreach.App.Views;
 
 public partial class OverlayWindow
 {
+    private void OnCombineTask(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { DataContext: TaskItem task } button) return;
+        new MenuFlyout
+        {
+            Placement = PlacementMode.BottomEdgeAlignedRight,
+            ItemsSource = task.JoinChoices.Select(c => new MenuItem { Header = c.Label, Command = task.JoinCommand, CommandParameter = c.Value }).ToList()
+        }.ShowAt(button);
+    }
+
     private void EnableTaskReordering()
     {
         string? source = null;

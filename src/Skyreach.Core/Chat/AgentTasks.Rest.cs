@@ -12,6 +12,8 @@ public sealed partial class AgentTasks
     private async Task<RelayResult> DeliverAsync(AgentTask task, CancellationToken token)
     {
         task.Turn = await TakeTurnAsync(task, token);
+        // From here on the message is being written, so a change would come too late for it.
+        lock (_gate) task.Composed = true;
         var from = task.Chat;
         // Work that a usage limit cut off goes on where it was: a note cannot replace what its agent had in mind.
         var note = from.Length > 0 && !task.ResumeDelivered ? await LeaveAsync(task, token) : "";

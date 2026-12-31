@@ -39,7 +39,7 @@ public partial class CompanionOverlayTests
         Assert.Contains("unless you cancel.", first.Detail);
         // Nothing is needed for it, so the entry only says when it goes on. The details and the tip have the rest.
         Assert.Equal((false, false, ""), (first.IsAttention, first.ShowDetail, first.Remark));
-        Assert.Equal($" · {OverlayViewModel.When(new DateTimeOffset(resumeAt), now)} · Claude Code · Default · Default · web", first.Line);
+        Assert.Equal($" · {OverlayViewModel.When(new DateTimeOffset(resumeAt), now)} · Claude Code · web", first.Line);
         Assert.Contains("unless you cancel.", first.Tip);
 
         var second = vm.ActiveTasks[1];

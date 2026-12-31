@@ -56,8 +56,15 @@ public sealed partial class TaskItem(string id) : ObservableObject
     /// <summary>The same for the tip of the ring. The entry itself does not show the number.</summary>
     [ObservableProperty] private UsageFacts? _facts;
     internal const string NoTokens = "–";
-    /// <summary>For the details, which have no other place for the tokens.</summary>
-    public string FullState => Tokens.Length == 0 || Tokens == NoTokens ? State : $"{State} · {Tokens}";
+    /// <summary>The branch, for the details only. The entry shows just an unusual one.</summary>
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(FullState))] private string _branchDetail = "";
+    /// <summary>For the details, which have no other place for the branch and the tokens.</summary>
+    public string FullState => string.Join(" · ", new[] { State, BranchDetail, Tokens == NoTokens ? "" : Tokens }.Where(t => t.Length > 0));
+    /// <summary>The waiting tasks that can take this one in.</summary>
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(CanJoin))] private IReadOnlyList<Choice> _joinChoices = [];
+    public bool CanJoin => JoinChoices.Count > 0;
+    internal Action<string>? JoinInto;
+    [RelayCommand] private void Join(string id) => JoinInto?.Invoke(id);
     /// <summary>The account of its agent, for the ring. Null when it has no limits that Skyreach can read.</summary>
     [ObservableProperty] private UsageAgent? _usage;
     /// <summary>What the user should know or do. Empty when all is well.</summary>
@@ -369,18 +376,29 @@ public sealed partial class OverlayViewModel
         var model = task.Effective.Model.Length > 0 ? task.Effective.Model : T("Default");
         var effort = task.Effective.Effort.Length > 0 ? AgentModelPicker.Level(task.Effective.Effort) : T("Default");
         item.ModelSummary = $"{model} · {effort}";
-        var where = task.AppName;
-        if (!isDraftStage && !task.Here) where += $" · {item.ModelSummary}";
-        if (task.Project.Length > 0) where += $" · {task.Project}";
-        if (task.Branch.Length > 0) where += $" · {task.Branch}";
-        if (isDraftStage && task.ChatId.Length > 0 && task.Title.Length > 0) where += $" · {Shorten(task.Title)}";
-        // Once it is over, only the work counts, and no time is better than a wrong one.
-        var time = isDraftStage ? null : task.Ended == null ? now - task.Since : task.Ran;
+        var waits = task.Stage is AgentTaskStage.WaitsForTask or AgentTaskStage.WaitsForReset or AgentTaskStage.Queued;
+        // One that waits only tells what was chosen for it.
+        var chosen = isDraftStage || task.Here ? "" : !waits ? item.ModelSummary : string.Join(" · ", new[]
+        {
+            AgentModels.Tier(task.Effective.Model) is { } tier ? AgentModelPicker.TierName(tier) : task.Effective.Model, task.Effective.Effort.Length > 0 ? effort : ""
+        }.Where(t => t.Length > 0));
+        var branch = task.IsUsualBranch ? "" : task.Branch;
+        var where = string.Join(" · ", new[] { task.AppName, chosen, task.Project, branch, isDraftStage && task.ChatId.Length > 0 && task.Title.Length > 0 ? Shorten(task.Title) : "" }.Where(t => t.Length > 0));
+        item.BranchDetail = branch.Length > 0 ? "" : task.ChoosesBranch ? T("Auto-select at start") : task.Branch;
+        // Once it is over, only the work counts, and no time is better than a wrong one. How long it has waited tells nothing.
+        var time = isDraftStage || waits ? null : task.Ended == null ? now - task.Since : task.Ran;
         // For one that waits for its limit, when it goes on says more than how long ago it was sent.
         var when = task is { Stage: AgentTaskStage.WaitsForReset, ResumeAt: { } goesOn } && goesOn > now ? $" · {When(new DateTimeOffset(goesOn, TimeSpan.Zero), now)}" : time is { } spent ? $" · {Elapsed(spent)}" : "";
         item.ShortPlace = $"{when} · {task.AppName}";
         (item.Stage, item.Place) = (state, $"{when} · {where}");
         item.State = item.Stage + item.Place;
+        var joins = task.Joins.Select(j => new Choice(j.Id, $"#{j.Position} · {Shorten(j.Summary)}")).ToList();
+        if (!item.JoinChoices.SequenceEqual(joins)) item.JoinChoices = joins;
+        item.JoinInto ??= into =>
+        {
+            if (_host.Agents.JoinTasks(item.Id, into) != null) ShowError("These tasks can no longer be combined, because one of them has started or changed. Both are kept.");
+            RefreshTasks();
+        };
         item.CanChooseAgent = isDraftStage && task.CanSend && task.ChatId.Length == 0 && task.Project.Length > 0;
         item.ChooseAgent ??= app =>
         {

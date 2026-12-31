@@ -110,10 +110,7 @@ public sealed partial class AgentTasks
             if (_closing || _denied) return Task.FromResult(false);
             task = _tasks.FirstOrDefault(t => t.Id == id && t is { Ended: null, IsDraft: true });
             if (task == null) return Task.FromResult(false);
-            task.IsDraft = false;
-            EndCountdown(task);
-            task.Delivery = Delivery.Sending;
-            task.StartedAt = UtcNow;
+            Launch(task);
         }
         Save();
         Changed?.Invoke();
@@ -153,14 +150,12 @@ public sealed partial class AgentTasks
             else
             {
                 var running = _tasks.Count(t => t is { Ended: null, Followed: false, ResumeAt: null, IsDraft: false });
-                foreach (var task in pending.Where(t => t.DispatchAt <= nowUtc).OrderBy(t => t.DispatchAt))
+                // What has to queue behind work that began meanwhile needs no countdown for that. It can still be changed there.
+                foreach (var task in pending.Where(t => t.DispatchAt <= nowUtc || Blocker(t) != null).OrderBy(t => t.DispatchAt ?? DateTime.MaxValue))
                 {
                     if (running >= MostRunning) break;
                     running++;
-                    task.IsDraft = false;
-                    EndCountdown(task);
-                    task.Delivery = Delivery.Sending;
-                    task.StartedAt = nowUtc;
+                    Launch(task);
                     toStart.Add(task);
                 }
             }
@@ -238,81 +233,8 @@ public sealed partial class AgentTasks
         if (task.App != app) task.Overrides = new();
         task.App = app;
         task.ClientId = IsCodex(app) ? Guid.NewGuid().ToString() : "";
-        task.Selection = Localizer.T("Your choice");
+        task.Selection = Localizer.T(YourChoice);
         return null;
-    }
-
-    private async Task<ToolResult?> TrySteerDraftAsync(AgentTask task, string message, string summary, string notes, string dispatch, string app, ModelChoice overrides, CancellationToken token)
-    {
-        if (dispatch is not ("" or AgentTools.DispatchImmediate or AgentTools.DispatchConfirm or AgentTools.DispatchBuffered))
-            return new($"dispatch has to be \"{AgentTools.DispatchImmediate}\", \"{AgentTools.DispatchConfirm}\" or \"{AgentTools.DispatchBuffered}\".", true);
-        if (message.Length > AgentTools.MessageLimit) return new($"Write a message of at most {AgentTools.MessageLimit} characters.", true);
-        if (notes.Length > AgentTools.NotesLimit) return new($"Write notes of at most {AgentTools.NotesLimit} characters.", true);
-        if (message.Length == 0 && summary.Length == 0 && notes.Length == 0 && dispatch.Length == 0 && app.Length == 0 && overrides.IsDefault)
-            return new("Provide updated message, summary, notes, or dispatch for this draft.", true);
-
-        bool launch = false;
-        bool buffered = false;
-        lock (_gate)
-        {
-            if (_closing) return new("Skyreach is closing.", true);
-            if (task.Ended != null || !task.IsDraft) return null;
-            if (app.Length > 0 && ChangeAgent(task, app) is { } error) return error;
-            task.Overrides = Merge(task.Overrides, overrides);
-            if (message.Length > 0)
-            {
-                if (task.Chat.Length == 0 && (task.Title.Length == 0 || task.Title == ClaudeSessions.Preview(task.Message)))
-                    task.Title = ClaudeSessions.Preview(message);
-                task.Message = message;
-            }
-            if (summary.Length > 0) task.Summary = ClaudeSessions.Preview(summary);
-            if (notes.Length > 0) task.DraftNotes = notes;
-            if (task.Development is { Requests: { Length: > 0 } requests } entry)
-                task.Development = entry with { Requests = [requests[0] with { Summary = task.Label }, .. requests.Skip(1)] };
-
-            if (dispatch == AgentTools.DispatchImmediate)
-            {
-                if (_denied) return new(NotAllowed, true);
-                task.IsDraft = false;
-                EndCountdown(task);
-                task.Delivery = Delivery.Sending;
-                task.StartedAt = UtcNow;
-                task.Answering = true;
-                launch = true;
-            }
-            else if (dispatch == AgentTools.DispatchConfirm)
-            {
-                EndCountdown(task);
-            }
-            else if (dispatch == AgentTools.DispatchBuffered)
-            {
-                if (_confirmationMode == TaskConfirmation.Always) EndCountdown(task);
-                else SetCountdown(task);
-            }
-            else if (task.Countdown != null)
-            {
-                // Amending a buffered draft resets the countdown without spawning a sub-agent.
-                SetCountdown(task);
-            }
-            buffered = task.Countdown != null;
-        }
-
-        Save();
-        Changed?.Invoke();
-
-        if (launch)
-        {
-            Log.Info($"Draft task {task.Id} dispatched via steer_task app={task.App}");
-            var other = _others.FirstOrDefault(o => o.App == task.App);
-            return await LaunchAndSettleAsync(task, side: IsOwn(task.Folder), other, token);
-        }
-
-        Log.Info($"Draft task {task.Id} updated in place buffered={buffered}");
-        if (buffered)
-        {
-            return new($"Updated pending draft {task.Id}. Countdown reset to {CountdownSeconds}s. {CountdownRule}Skyreach will launch it automatically unless cancelled or updated again.\n" + Details(task));
-        }
-        return new($"Updated draft {task.Id}. It is awaiting the user's confirmation. They can click Send on the task card or confirm in chat.\n" + Details(task));
     }
 
     private async Task<ToolResult> LaunchAndSettleAsync(AgentTask task, bool side, IOtherAgent? other, CancellationToken token)

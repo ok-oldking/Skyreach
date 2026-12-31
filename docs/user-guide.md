@@ -590,6 +590,19 @@ The agent is asked to check and locally commit each finished change separately u
   Your order takes priority. Moving a task leaves running work alone and cannot put it before its prerequisite.
 - **Related requests.** The agent can add a compatible request to a pending card to share context or tests. The card
   explains the addition. Open the request to see the individual acceptance criteria, tested revisions and reported checks.
+- **Review with each new task.** Whenever you add a task, the agent looks at all tasks of that project that have not
+  started, checks whether to combine or reorder them, and tells you its conclusion in a sentence. Running work and the
+  positions you chose stay as they are.
+- **Combine waiting tasks.** Say “do the login fix together with number 7” or click **Combine** on a waiting card and
+  choose the other one. That card keeps its position and takes over the full request with its own acceptance criteria.
+  A draft can join a queued task too. Your click or your word confirms it, and nothing starts because of it. Tasks for
+  different agents, models, branches or prerequisites stay separate, and the agent tells you why. If one of them starts
+  at that moment, both stay as they were.
+- **Change a waiting task.** Until a task starts, you can change its request, checks, agent or model by voice or text.
+  It keeps its position. Work that has to queue enters the queue at once, without a countdown. Medium work that can start
+  right away still counts down, and large work still waits for your confirmation.
+- **Read a waiting row.** It shows the position, the account, a model or thinking level that was chosen, and a branch only
+  when it is not the usual one of the project. The details name the branch, or say that it is selected at the start.
 - **Recover.** When a failure pauses a project, ask the agent to continue the failed task. Use **Retry** when the message
   never arrived. **Resume queue** lets independent work continue without resending or accepting the failed task. Work
   that depends on it still needs its prerequisite. If delivery is uncertain, check the original chat before telling
@@ -646,7 +659,7 @@ unless you name another folder.
 - Codex reads the titles and recent messages of your other chats for this, also those of Claude Code. A result from another chat can never send a
   further task by itself.
 - **Confirming tasks.** **Settings → Other chats → Confirm tasks before sending** decides whether a task waits for you. With **Smart**, simple tasks join the queue immediately, larger ones wait for
-  your confirmation, and medium ones count down for 20 seconds, which you can change there or by voice. The countdown starts when the reply has been read
+  your confirmation, and medium ones that can start right away count down for 20 seconds, which you can change there or by voice. The countdown starts when the reply has been read
   aloud. It pauses while you speak and until your message has been handled, so you can still change or cancel the task. **Send now** and **Cancel** always work.
 - **Merging completed tasks.** If you request parallel edits or a separate preview, Skyreach can give a task its own worktree and branch. **Settings → Other chats → Automatically merge completed tasks** is one switch for
   all projects, and it is on unless you turn it off. Skyreach then combines a clearly completed task with the latest local main branch, builds and tests the result in a separate folder, and only merges it when that passes.

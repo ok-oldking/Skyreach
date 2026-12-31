@@ -2,6 +2,21 @@ namespace Skyreach.Core.Chat;
 
 internal sealed partial class RepoWorktrees
 {
+    private static async Task<string[]> BranchesAsync(string top, CancellationToken token) =>
+        (await MustAsync(top, token, "for-each-ref", "--format=%(refname:strip=2)", "refs/heads/")).Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+
+    /// <summary>The branch for work without a branch of its own, or "" when nothing tells.</summary>
+    internal static async Task<string> UsualBranchAsync(string top, CancellationToken token) => await UsualBranchAsync(top, await BranchesAsync(top, token), "", token);
+
+    private static async Task<string> UsualBranchAsync(string top, string[] branches, string current, CancellationToken token)
+    {
+        if (branches.Contains("master")) return "master";
+        if (await GitAsync(top, token, "symbolic-ref", "-q", "refs/remotes/origin/HEAD") is (0, var remote, _)
+            && remote.StartsWith("refs/remotes/origin/", StringComparison.Ordinal))
+            return remote.Trim()["refs/remotes/origin/".Length..];
+        return branches.Contains("main") ? "main" : branches.Length == 1 ? branches[0] : branches.Length == 0 ? current : "";
+    }
+
     // The repository gate is held. A linked checkout is still the actual named branch.
     // Never switch a user's working tree, reset it, or fall back to editing another branch.
     internal static async Task<(WorkPlace Place, string Target)> CheckoutAsync(Repository repo, string folder,
@@ -10,19 +25,8 @@ internal sealed partial class RepoWorktrees
         var top = repo.Top;
         var head = await GitAsync(top, token, "symbolic-ref", "-q", "HEAD");
         var current = head.Code == 0 ? head.Output.Trim()["refs/heads/".Length..] : "";
-        var branches = (await MustAsync(top, token, "for-each-ref", "--format=%(refname:strip=2)", "refs/heads/"))
-            .Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
-        var target = requested;
-        if (target.Length == 0)
-        {
-            if (branches.Contains("master")) target = "master";
-            else if (await GitAsync(top, token, "symbolic-ref", "-q", "refs/remotes/origin/HEAD") is (0, var remote, _)
-                && remote.StartsWith("refs/remotes/origin/", StringComparison.Ordinal))
-                target = remote.Trim()["refs/remotes/origin/".Length..];
-            else if (branches.Contains("main")) target = "main";
-            else if (branches.Length == 1) target = branches[0];
-            else if (branches.Length == 0) target = current;
-        }
+        var branches = await BranchesAsync(top, token);
+        var target = requested.Length > 0 ? requested : await UsualBranchAsync(top, branches, current, token);
         if (target.Length == 0 || target != current && !branches.Contains(target))
             throw new AgentError($"Cannot determine or find the local branch '{target}'. Check the repository default or specify a local branch.");
         if (target == current) return (new(repo.Common, top, folder), target);

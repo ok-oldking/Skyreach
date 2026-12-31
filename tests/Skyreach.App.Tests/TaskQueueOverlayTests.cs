@@ -77,6 +77,81 @@ public partial class CompanionOverlayTests
     });
 
     [Fact]
+    public Task AWaitingRowOnlyTellsWhatWasChosenForIt() => Run(async (_, vm, _) =>
+    {
+        var chosen = new ModelChoice("claude-opus-5-6", "xhigh");
+        var waiting = Task_("plain", AgentTaskStage.Queued) with { Position = 2, Movable = true, Since = Now.AddMinutes(-43), ChoosesBranch = true };
+        foreach (var expanded in new[] { true, false })
+        {
+            vm.IsExpanded = expanded;
+            vm.ShowTaskList([
+                waiting,
+                waiting with { Id = "both", Effective = chosen, Branch = "topic", ChoosesBranch = false },
+                waiting with { Id = "effort", Stage = AgentTaskStage.WaitsForTask, WaitsFor = "Other", Effective = new("", "low"), Branch = "master", IsUsualBranch = true, ChoosesBranch = false },
+                waiting with { Id = "tier", Effective = new(AgentModels.OfTier(AgentModels.Flagship), "") },
+                waiting with { Id = "reset", Stage = AgentTaskStage.WaitsForReset, ResumeAt = Now.AddMinutes(28) },
+                Task_("running", AgentTaskStage.Working) with { Since = Now.AddMinutes(-43), Effective = chosen, Branch = "master", IsUsualBranch = true },
+                Task_("done", AgentTaskStage.Completed, ended: true) with { Ran = TimeSpan.FromMinutes(12), Branch = "master", IsUsualBranch = true }], Now);
+            TaskItem Row(string id) => vm.ActiveTasks.Concat(vm.EndedTasks).Single(t => t.Id == id);
+            var name = Row("plain").AppName;
+            var project = Row("plain").Place.Split(" · ")[^1];
+            Assert.Equal(("#2 · Queued, not in effect yet", $" · {name} · {project}", $" · {name}"), (Row("plain").Stage, Row("plain").Line, Row("plain").ShortPlace));
+            Assert.Equal($" · {name} · claude-opus-5-6 · Extra high · {project} · topic", Row("both").Line);
+            Assert.Equal($" · {name} · Low · {project}", Row("effort").Line);
+            Assert.Equal($" · {name} · Flagship · {project}", Row("tier").Line);
+            Assert.Contains("resumes in 28m", Row("reset").Stage);
+            Assert.StartsWith($" · {OverlayViewModel.When(new DateTimeOffset(Now.AddMinutes(28), TimeSpan.Zero), Now)} · {name}", Row("reset").Line);
+            // What runs or is over keeps its time and its model.
+            Assert.Equal($" · 43 min · {name} · claude-opus-5-6 · Extra high · {project}", Row("running").Line);
+            Assert.StartsWith($" · 12 min · {name} · ", Row("done").Line);
+            Assert.All(vm.ActiveTasks, t => Assert.DoesNotContain("master", t.Tip));
+            // The details tell the branch in each case.
+            Assert.EndsWith($"{project} · Auto-select at start", Row("plain").FullState);
+            Assert.EndsWith($"{project} · topic", Row("both").FullState);
+            Assert.EndsWith($"{project} · master", Row("effort").FullState);
+            Assert.EndsWith($"{project} · master", Row("running").FullState);
+        }
+        await InChinese(() =>
+        {
+            vm.ShowTaskList([waiting], Now);
+            Assert.EndsWith(" · 开始时自动选择", vm.ActiveTasks.Single().FullState);
+            return Task.CompletedTask;
+        });
+    });
+
+    [Fact]
+    public Task TheCombineButtonAddsAWaitingCardToAnotherOne() => Run(async (host, vm, _) =>
+    {
+        using var state = new TempState();
+        var project = state.Directory.CreateSubdirectory("project").FullName;
+        var other = new UiFakeOther(project);
+        await using var agents = new AgentTasks(_ => Task.FromResult<ICodexAppServer>(new UiDummyCodex()), state.Directory.FullName, other);
+        host.Agents = agents;
+        foreach (var name in new[] { "First", "Second" })
+            Assert.False((await agents.CallAsync(AgentTools.Send, JsonSerializer.SerializeToElement(new { project, app = "claude", message = name, summary = name, acceptance = "Check " + name, dispatch = "confirm" }), true, default)).Error);
+        var window = new OverlayWindow(host, vm) { KeepPosition = true };
+        try
+        {
+            window.Show();
+            vm.ComposerText = "Keep expanded";
+            (vm.IsContentVisible, vm.IsExpanded) = (true, true);
+            vm.RefreshTasks();
+            await Drawn();
+            var button = window.FindControl<ItemsControl>("ActiveTaskItems")!.GetVisualDescendants().OfType<Button>().Last(b => b.Classes.Contains("combineTask") && b.IsEffectivelyVisible);
+            var second = Assert.IsType<TaskItem>(button.DataContext);
+            Assert.Equal("#1 · First", Assert.Single(second.JoinChoices).Label);
+            button.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            await Drawn();
+            second.JoinCommand.Execute(second.JoinChoices[0].Value);
+            var card = Assert.Single(agents.Snapshot());
+            Assert.Equal(["Check First", "Check Second"], card.Requirements.Select(r => r.Acceptance));
+            Assert.False(Assert.Single(vm.ActiveTasks).CanJoin);
+            Assert.Equal(0, other.Starts);
+        }
+        finally { window.Close(); }
+    });
+
+    [Fact]
     public Task QueueStatusExplainsWhatIsBlockedAndShowsVerification() => Run((_, vm, _) => InChinese(async () =>
     {
         var blocked = Task_("failed", AgentTaskStage.Failed, ended: true) with { PausedProject = true, CanResumeProject = true };

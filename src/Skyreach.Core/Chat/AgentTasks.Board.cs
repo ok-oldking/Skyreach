@@ -49,7 +49,14 @@ public sealed record AgentTaskView(string Id, string App, string AppName, string
     public bool Movable { get; init; }
     public bool PausedProject { get; init; }
     public bool CanResumeProject { get; init; }
+    /// <summary>Where it works, or "" while nobody knows yet.</summary>
     public string Branch { get; init; } = "";
+    /// <summary>That is the branch which Skyreach takes for this project by itself, so it tells nothing new.</summary>
+    public bool IsUsualBranch { get; init; }
+    /// <summary>Skyreach chooses the branch when the task starts.</summary>
+    public bool ChoosesBranch { get; init; }
+    /// <summary>Waiting tasks that can take this one in, with their positions.</summary>
+    public IReadOnlyList<(string Id, int Position, string Summary)> Joins { get; init; } = [];
     public string Blocked { get; init; } = "";
     public string Selection { get; init; } = "";
     /// <summary>The interrupted tasks that this one continues. They have no line of their own any more.</summary>
@@ -200,7 +207,8 @@ public sealed partial class AgentTasks
         Requirements = task.Development?.Requests ?? [],
         Position = task.Development is { } d ? Line(d).ToList().IndexOf(task) + 1 : 0,
         Movable = Pending(task), PausedProject = Paused(task), CanResumeProject = Paused(task) && task.Delivery != Delivery.Unconfirmed,
-        Branch = task.Development is { } dev ? FirstText(dev.Target, dev.Branch, task.Place?.Branch ?? "") : "",
+        Branch = BranchOf(task), IsUsualBranch = IsUsual(task), ChoosesBranch = task is { Ended: null, Development.Git: true } && BranchOf(task).Length == 0,
+        Joins = JoinsOf(task),
         Blocked = Blocker(task) is { } first
             ? Paused(first) ? Localization.Localizer.T("Queue paused by {0} · {1}", first.Label, first.Attention ?? first.Problem ?? "")
                 : Localization.Localizer.T("Waiting for {0}", first.Label)

@@ -6,28 +6,32 @@ public sealed record TaskRequirement(string Id, string Summary, string Acceptanc
 
 public sealed partial class AgentTasks
 {
-    private sealed record Grouping(string Into, string Reason, string Acceptance);
+    private sealed record Grouping(string Into, string Reason, string Acceptance)
+    {
+        /// <summary>Why the request got a card of its own although it was meant for another one.</summary>
+        public string? Refused;
+        /// <summary>The card that has the request now.</summary>
+        public AgentTask? Sent;
+    }
 
     private static TaskRequirement Requirement(AgentTask task, string acceptance, string reason = "") =>
         new(task.Id, task.Label, FirstText(acceptance, task.Label), reason, reason.Length == 0 ? "" : task.Message);
 
     // Under _gate, racing the same claim as the dispatcher. A stale or incompatible proposal
-    // simply follows the normal send path, with its original confirmation and dependencies.
+    // simply follows the normal send path, with its original confirmation and dependencies, and the answer says why.
     private AgentTask? GroupTarget(AgentTask task, string key, string branch, Grouping group)
     {
-        if (_tasks.FirstOrDefault(t => t.Id == group.Into) is not { Development: { Manual: false } entry } target
-            || !Pending(target) || !IsEvidence(group.Reason) || group.Acceptance.Length == 0
-            || !entry.Key.Equals(key, StringComparison.OrdinalIgnoreCase) || entry.Branch != branch
-            || !task.Folder.Equals(target.Folder, StringComparison.OrdinalIgnoreCase)
-            || target.App != task.App || target.Overrides != task.Overrides || target.Chat.Length > 0 || task.Chat.Length > 0
-            || target.Pc || task.Pc || target.HoldMerge || task.HoldMerge || target.Scheduled != null || task.Scheduled != null
-            || target.Earlier != null || target.ResumesAction != null || task.Earlier != null || task.ResumesAction != null
-            || target.After != task.After || target.Shares != task.Shares || target.Awaited != task.Awaited
-            || target.IsDraft != task.IsDraft || target.Countdown.HasValue != task.Countdown.HasValue
-            || Line(entry).SkipWhile(t => t != target).Any(t => t.Development!.Manual)
-            || target.Message.Length + (entry.Requests?.Sum(r => r.Message.Length) ?? 0) + task.Message.Length > AgentTools.MessageLimit)
+        if (_tasks.FirstOrDefault(t => t.Id == group.Into) is not { } target)
+        {
+            group.Refused = "Skyreach does not know that task.";
             return null;
-        return target;
+        }
+        group.Refused = !IsEvidence(group.Reason) || group.Acceptance.Length == 0 ? "It needs a reason and acceptance criteria."
+            : Mismatch(task, key, branch, target)
+            ?? (NeedsConfirmation(task) && !NeedsConfirmation(target) ? "It still needs the user's confirmation."
+            : !NeedsConfirmation(task) && NeedsConfirmation(target) || !task.IsDraft && target.IsDraft ? "That one still has to be confirmed or sent, and this one does not."
+            : Line(target.Development!).SkipWhile(t => t != target).Any(t => t.Development!.Manual) ? "It would go before work whose position the user chose." : null);
+        return group.Refused == null ? target : null;
     }
 
     private ToolResult AppendRequirement(AgentTask target, AgentTask task, Grouping group)

@@ -135,6 +135,8 @@
                     Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).RunLateTaskCommand}" CommandParameter="{Binding}" />
             <Button Classes="chip" Content="{l:Tr 'Skip'}" IsVisible="{Binding CanRun}"
                     Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).SkipLateTaskCommand}" CommandParameter="{Binding}" />
+            <Button Classes="chip combineTask" Content="{l:Tr 'Combine'}" IsVisible="{Binding CanJoin}" ToolTip.Tip="{l:Tr 'Do this in the same turn as another waiting task. That one keeps its place, and all requirements are kept.'}"
+                    Click="OnCombineTask" />
             <Button Classes="chip" Content="{l:Tr 'Resume queue'}" IsVisible="{Binding CanResumeProject}"
                     ToolTip.Tip="{l:Tr 'Continue independent work without retrying or accepting this task'}"
                     Command="{Binding $parent[Window].((vm:OverlayViewModel)DataContext).ResumeProjectCommand}" CommandParameter="{Binding}" />
