@@ -1172,6 +1172,9 @@ public sealed partial class OverlayViewModel : ObservableObject
         text.StartsWith('/') ? null : new(submitted ?? DateTimeOffset.Now,
             freeMic ? MessageInput.Mic : voice ? MessageInput.Voice : MessageInput.Typed);
 
+    /// <summary>How many messages of the user the chat has got, never reports or what Skyreach sends itself.</summary>
+    internal int UserMessages { get; set; }
+
     private void StartReply(ChatRequest request)
     {
         if (_moving)
@@ -1184,6 +1187,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         _host.PrepareMessage();
         _steeredFrom = null;
         NextReply();
+        if (request.Stamp != null) UserMessages++;
         _host.Agents.BeginReport(request.Report ? _sendingReport?.Id : null, away: IdleTime() >= InUse);
         request = WithNews(WithHandover(request));
         ShowQuestion(request);
@@ -1294,6 +1298,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     /// <summary>Speaking adds to the running task, or waits for its end. Only Stop and a typed message end it.</summary>
     private async Task SteerAsync(ChatRequest request)
     {
+        if (request.Stamp != null) UserMessages++;
         if (_checkingQuota != null) { SendAfterReply(request); return; }
         request = ForDelivery(request, joining: _handingOver?.Stamp);
         _awaitingSend = true;

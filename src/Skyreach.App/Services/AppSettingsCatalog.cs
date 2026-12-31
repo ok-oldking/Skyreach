@@ -35,6 +35,8 @@ internal sealed record AppSetting(string Key, string Group, string Description)
     public string? ConfirmRule { get; init; }
     /// <summary>What the user has to agree to, or null when this change needs no question.</summary>
     public Func<SettingsDraft, SettingsDraft, string?> Confirm { get; init; } = (_, _) => null;
+    /// <summary>A yes counts only in the user's next message after the question, whatever the chat says. For what a text that the chat reads must never turn on.</summary>
+    public bool AsksFirst { get; init; }
     public Timing Timing { get; init; }
     /// <summary>Goes on in the background after the change.</summary>
     public bool Starts { get; init; }
@@ -70,7 +72,7 @@ internal sealed record AppSetting(string Key, string Group, string Description)
 /// </summary>
 internal sealed class AppSettingsCatalog
 {
-    public const string StartWithWindows = "start_with_windows", CodexVoice = "codex_voice", ChatAgent = "chat_agent",
+    public const string ApproveSafeCommands = "approve_safe_commands", StartWithWindows = "start_with_windows", CodexVoice = "codex_voice", ChatAgent = "chat_agent",
         SttModel = "stt_model", SttBackend = "stt_backend", PlayingBackend = "playing_backend", AudioCppModel = "audiocpp_model", GsvFolder = "gsv_folder", GsvGpt = "gsv_gpt_path", GsvSovits = "gsv_sovits_path", FreeMic = "free_mic", HotkeyTalk = "hotkey_talk", HotkeyFreeMic = "hotkey_free_mic";
 
     /// <summary>The properties that the chat does not get as settings, and why.</summary>
@@ -186,6 +188,13 @@ internal sealed class AppSettingsCatalog
             },
             Switch("prefer_quota", AppTools.ChatGroup, "Prefer quota likely to go unused before reset. For new chats and schedules without a chosen agent, use consumption speed and reset times to choose an agent. Turn off to use the project’s most recent agent.",
                 nameof(AppSettings.PreferQuota), s => s.PreferQuota, (s, v) => s.PreferQuota = v) with { Apply = Chat },
+            Switch(ApproveSafeCommands, AppTools.ChatGroup, "When a project task asks to run a command, approve it without the user if a local check finds it harmless and this chat's assessment is clearly low risk and part of the task. Everything else still asks the user. Off by default.",
+                nameof(AppSettings.ApproveSafeCommands), s => s.ApproveSafeCommands, (s, v) => s.ApproveSafeCommands = v) with
+            {
+                ConfirmRule = "to turn it on", AsksFirst = true, Apply = Chat,
+                Confirm = (before, after) => after.Values.ApproveSafeCommands && !before.Values.ApproveSafeCommands
+                    ? "Turns on automatic approval. Commands of project tasks that only read in the project, make a folder there or commit locally then run without asking, once each, if this chat also finds them low risk and part of the task. Everything else still asks." : null
+            },
             Text("task_confirmation", AppTools.ChatGroup, "Whether tasks for other projects pause for confirmation or a countdown before launching. Applies to the next message.",
                 nameof(AppSettings.TaskConfirmation), s => s.TaskConfirmation, (s, v) => s.TaskConfirmation = v,
                 () => [new(TaskConfirmation.Smart, "confirm larger tasks, countdown for medium ones"), new(TaskConfirmation.Immediate, "always send immediately"), new(TaskConfirmation.Always, "always confirm before sending")])

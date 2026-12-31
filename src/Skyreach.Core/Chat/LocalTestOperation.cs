@@ -50,12 +50,7 @@ internal sealed record LocalTestOperation(string Folder, string Script, string? 
             data.Prop("proposedNetworkPolicyAmendments").ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null) ||
             !data.Items("availableDecisions").Any(d => d.ValueKind == JsonValueKind.String && d.GetString() == "accept"))
             return false;
-        var seen = new HashSet<string>();
-        foreach (var field in data.EnumerateObject())
-            if (!seen.Add(field.Name) || field.Name is not ("command" or "cwd" or "itemId" or "threadId" or "turnId"
-                or "kind" or "reason" or "environmentId" or "startedAtMs" or "availableDecisions" or "commandActions"
-                or "approvalId" or "additionalPermissions" or "networkApprovalContext" or "proposedExecpolicyAmendment"
-                or "proposedNetworkPolicyAmendments")) return false;
+        if (!HasOnlyKnownFields(data)) return false;
         var command = data.Str("command");
         // Parsed actions are advisory. They can rule out a match but never establish one.
         var actions = data.Prop("commandActions");
@@ -72,7 +67,19 @@ internal sealed record LocalTestOperation(string Folder, string Script, string? 
         return Convert.ToHexString(SHA256.HashData(file)).Equals(Digest, StringComparison.OrdinalIgnoreCase);
     }
 
-    private static bool LocalPath(string path)
+    /// <summary>False when a field is there twice or is new, because it could mean something that nobody checks.</summary>
+    internal static bool HasOnlyKnownFields(JsonElement data)
+    {
+        var seen = new HashSet<string>();
+        foreach (var field in data.EnumerateObject())
+            if (!seen.Add(field.Name) || field.Name is not ("command" or "cwd" or "itemId" or "threadId" or "turnId"
+                or "kind" or "reason" or "environmentId" or "startedAtMs" or "availableDecisions" or "commandActions"
+                or "approvalId" or "additionalPermissions" or "networkApprovalContext" or "proposedExecpolicyAmendment"
+                or "proposedNetworkPolicyAmendments")) return false;
+        return true;
+    }
+
+    internal static bool LocalPath(string path)
     {
         if (new DriveInfo(Path.GetPathRoot(path)!).DriveType != DriveType.Fixed) return false;
         for (string? part = path; part != null; part = Path.GetDirectoryName(part))

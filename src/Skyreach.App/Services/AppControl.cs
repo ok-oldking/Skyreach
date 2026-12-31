@@ -39,6 +39,8 @@ internal sealed class AppControl : IAppTools
     private bool _wasSettled;
     private sealed record Undoable(IReadOnlyList<AppSetting> Settings, SettingsDraft Before);
     private Undoable? _undo;
+    /// <summary>The message of the user in whose answer the chat was told to ask. See <see cref="AppSetting.AsksFirst"/>.</summary>
+    private readonly Dictionary<string, int> _asked = [];
 
     /// <summary>The overlay or the settings window while there is one, for <see cref="AppTools.View"/>. Set by the app.</summary>
     internal Func<string, Avalonia.Controls.Window?> OwnWindow = _ => null;
@@ -284,7 +286,13 @@ internal sealed class AppControl : IAppTools
     private ToolResult Commit(IReadOnlyList<AppSetting> settings, SettingsDraft before, SettingsDraft after, bool confirmed)
     {
         var effects = settings.Select(s => s.Confirm(before, after)).OfType<string>().ToList();
-        if (effects.Count > 0 && !confirmed) return NeedsConfirmation(effects);
+        var asks = settings.Where(s => s.AsksFirst && s.Confirm(before, after) != null).Select(s => s.Key).ToList();
+        if (effects.Count > 0 && (!confirmed || asks.Any(key => !_asked.TryGetValue(key, out var at) || _vm.UserMessages != at + 1)))
+        {
+            foreach (var key in asks) _asked[key] = _vm.UserMessages;
+            return NeedsConfirmation(effects);
+        }
+        foreach (var key in asks) _asked.Remove(key);
         var changes = settings.Select(setting =>
         {
             // It may have been decided differently while it waited.

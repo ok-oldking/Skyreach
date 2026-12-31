@@ -192,3 +192,38 @@ public partial class CompanionOverlayTests
         Assert.Equal("decline", await next.WaitAsync(TimeSpan.FromSeconds(2)));
     });
 }
+
+public partial class CompanionOverlayTests
+{
+    [Fact]
+    public Task OnlyAYesInTheNextMessageOfTheUserTurnsOnAutomaticApproval()
+    {
+        const string setting = AppSettingsCatalog.ApproveSafeCommands;
+        return Run(async (host, vm, _) =>
+        {
+            async Task<string?> Status(bool confirmed, object? value = null) => (await Set(vm, setting, value ?? true, confirmed)).GetProperty("status").GetString();
+            Assert.False(host.Settings.ApproveSafeCommands || host.Agents.ApproveSafeCommands);
+            // A text that the chat reads can make it claim a yes. A report cannot even ask.
+            Assert.Equal("needs_confirmation", await Status(confirmed: true));
+            Assert.Equal("needs_confirmation", await Status(confirmed: true));
+            await Ask(vm, AppTools.Change, new { changes = new[] { new { setting, value = "true" } }, confirmed = true }, mayChange: false);
+            Assert.False(host.Settings.ApproveSafeCommands);
+            // Two messages later, the question is an old one.
+            vm.UserMessages += 2;
+            Assert.Equal("needs_confirmation", await Status(confirmed: true));
+            vm.UserMessages++;
+            Assert.Equal("applied", await Status(confirmed: true));
+            Assert.True(host.Settings.ApproveSafeCommands && host.Agents.ApproveSafeCommands);
+
+            Assert.Equal("applied", await Status(confirmed: false, value: false));
+            Assert.False(host.Settings.ApproveSafeCommands || host.Agents.ApproveSafeCommands);
+            // Undoing that turns it on, so it takes a yes too.
+            Assert.Equal("needs_confirmation", (await Act(vm, AppTools.UndoSettings, confirmed: true)).GetProperty("status").GetString());
+            Assert.False(host.Settings.ApproveSafeCommands);
+
+            var settings = new SettingsViewModel(host);
+            settings.ApproveSafeCommands = true;
+            Assert.True(host.Settings.ApproveSafeCommands && host.Agents.ApproveSafeCommands);
+        });
+    }
+}

@@ -8,7 +8,7 @@ internal static class TestSetup
     /// <summary>What turns on the checks that need the installed agents.</summary>
     private static readonly string[] ChecksWithAgents =
         ["SKYREACH_CLAUDE", "SKYREACH_AGY", "SKYREACH_CHECK_DSH", "SKYREACH_CHECK_DSH_RELAY", "SKYREACH_GUIDE_CHAT", "SKYREACH_PROBE",
-         "SKYREACH_CODEX_APP_THREAD", "SKYREACH_CODEX_LOCAL_PROJECT", "SKYREACH_LIVE_CODEX_ACCOUNTS"];
+         "SKYREACH_CODEX_APP_THREAD", "SKYREACH_CODEX_LOCAL_PROJECT", "SKYREACH_LIVE_CODEX_ACCOUNTS", "SKYREACH_TEST_ASSESSMENT"];
 
     /// <summary>Keep tests out of the user's real settings and log folder.</summary>
     [ModuleInitializer]

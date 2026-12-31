@@ -129,7 +129,7 @@ public sealed record AgentTaskContent(string Request, string Text, bool Ended, b
     /// <summary>The text for the overlay, with the same formatting as a reply.</summary>
     public ChatMessage Formatted() => CodexReply.Format(new ChatMessage("assistant", Text), Folder);
     public string Folder { get; init; } = "";
-    /// <summary>What its agent did last and does now, oldest first, and never a part of the text. Only while the task runs, but a merge keeps them.</summary>
+    /// <summary>What was decided about its commands, then what its agent did last and does now, each oldest first. Never a part of the text. A task that ended keeps only the decisions, and a merge all.</summary>
     public IReadOnlyList<AgentTaskStep> Steps { get; init; } = [];
     /// <summary>When the check of a merge last printed something. Null while none runs.</summary>
     public AgentTaskOutput? Output { get; init; }
@@ -186,21 +186,23 @@ public sealed partial class AgentTasks
         string request, result;
         string? ended;
         List<AgentTask> before;
+        List<AgentTaskStep> decided;
         lock (_gate)
         {
             task = _tasks.FirstOrDefault(t => t.Id == id);
             if (task == null) return ReadWaiting(id) ?? ReadMerge(id);
             (request, result, ended) = (task.Message, task.Result, task.Ended);
             before = Before(task).Where(t => t.Delivery != Delivery.NotSent).Reverse().ToList();
+            decided = DecisionsOf(task);
         }
         IReadOnlyList<AgentTaskAttempt> earlier = [];
         if (before.Count > 0) earlier = before.Select(t => new AgentTaskAttempt(t.Message, Written(t.Written ?? "", t.Result), t.Problem ?? "") { Folder = FolderOf(t) }).ToList();
         // What still fails behind this card belongs to it.
         if (OwnedDetails(task) is { Length: > 0 } behind) result = result.Length == 0 ? behind : result + "\n\n" + behind;
-        if (ended == "completed" && result.Length > 0) return new(request, result, true, true) { Earlier = earlier, Folder = FolderOf(task), Steps = OwnedProgress(task)?.Steps ?? [], Output = OwnedProgress(task)?.Output };
+        if (ended == "completed" && result.Length > 0) return new(request, result, true, true) { Earlier = earlier, Folder = FolderOf(task), Steps = Behind(decided, OwnedProgress(task)?.Steps ?? []), Output = OwnedProgress(task)?.Output };
         // Outside the lock, because a relay reports to this class while it holds its own.
         var written = task.Written ?? task.Here?.Written() ?? task.WrittenSoFar;
-        return new(request, ended == null ? Latest(written) : Written(written, result), ended != null, false) { Earlier = earlier, Folder = FolderOf(task), Steps = ended == null ? StepsOf(task) : [] };
+        return new(request, ended == null ? Latest(written) : Written(written, result), ended != null, false) { Earlier = earlier, Folder = FolderOf(task), Steps = Behind(decided, ended == null ? StepsOf(task) : []) };
     }
 
     /// <summary>What a failed task answered can hold more than its messages, such as what was refused.</summary>
@@ -263,6 +265,8 @@ public sealed partial class AgentTasks
         { Works: true, Note: "" } => task.Relay?.Step,
         _ => null
     };
+
+    private static IReadOnlyList<AgentTaskStep> Behind(List<AgentTaskStep> decided, IReadOnlyList<AgentTaskStep> steps) => decided.Count == 0 ? steps : [.. decided, .. steps];
 
     private static IReadOnlyList<AgentTaskStep> StepsOf(AgentTask task)
     {

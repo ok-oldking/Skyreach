@@ -692,6 +692,15 @@ unless you name another folder.
   with `--dangerously-skip-permissions`. This applies to the process of that task only, and a continued Codex chat keeps the setting. The
   programs run with your normal rights, never as administrator. What the settings of an app or your organization still refuse stays
   refused. The result names it, and Skyreach does not look for a way around it.
+- **Commands that need your approval.** If your settings or organization make a Codex task ask before a command, the request appears in the conversation, and you have five minutes to decide with the buttons, by voice or with
+  `/approve` and `/deny`. **Settings → Other chats → Approve safe task commands automatically** lets Skyreach approve harmless ones without you. It is off by default. You can also ask the chat to turn it on, and it then asks you first.
+  - **What it approves:** reading, listing and searching files of the project, looking at the Git state, creating a folder, and `git add` and `git commit`. A check on your PC has to recognize every part of the command, and the main chat has to
+    find it clearly low risk and part of what you asked for. Each approval is for one command, once.
+  - **What always stays with you:** everything else, such as pushing, publishing, sending, deleting, overwriting, secrets, administrator rights, system settings, installing, payments, and commands that cannot be read completely. That includes builds,
+    tests and scripts, because the command does not show what their code does. So does a commit in a repository with hooks, and any case where the assessment fails or takes longer than 15 seconds.
+  - **What you refused** is not approved automatically later: nothing more in that task, and no similar command in the same project, also after a restart.
+  - The request says why it was not approved automatically. The details of the task list the decisions, and the log has them without the command.
+  - The main chat has to run on Codex for this. With another agent you are always asked. What an app or your organization refuses stays refused.
 - **Chats that are open elsewhere.** If another app has a Codex chat open, the task waits in the chat's queue, and that app runs it with
   its own permissions. A chat that is open in Claude Code gets the message there, and Skyreach reads the answer. If that chat skips
   permission checks, Claude Code takes no such messages. Close it first.

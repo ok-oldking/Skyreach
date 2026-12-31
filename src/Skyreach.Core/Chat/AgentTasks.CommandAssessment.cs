@@ -67,7 +67,7 @@ public sealed partial class AgentTasks
             if (assessment is not { Permits: true } || assessment.CallId != callId || grant == null ||
                 request.Answer.IsCompleted || limit.IsCancellationRequested) return;
 
-            // The guardian can veto an action, never authorize one. Recheck the whole command locally,
+            // Here the guardian can veto an action, never authorize one. Only ApproveSafeAsync goes further, when the user turned that on. Recheck the whole command locally,
             // including the file on disk, and consume the grant and callback together under the task lock.
             if (!await Task.Run(() => grant.Operation.Matches(request), limit.Token).WaitAsync(limit.Token)) return;
             if (!main.Current() || MainReviewer?.Invoke() is not { } latest || latest.Session != main.Session ||
@@ -78,6 +78,7 @@ public sealed partial class AgentTasks
                     !grant.Covers(task, main, request) || !task.Commands.Contains(prompt) || !request.Decide(true)) return;
                 task.Grant = null;
                 automatic = true;
+                Decided(task, T("Approved once automatically, as you allowed with /authorize-test."));
                 Log.Info($"Task {task.Id} Codex command review: automatic accept once after local and main chat checks.");
             }
         }

@@ -39,6 +39,7 @@ public sealed class AppHost : IAsyncDisposable
         Agents.UsageLimits = Limits;
         Chat = CreateChat();
         Agents.MainReviewer = () => (Chat as CodexAppServerBackend)?.MainReviewer();
+        Agents.MainCanReview = () => Chat is CodexAppServerBackend;
         RefreshChatSettings();
         Voice = new LocalVoice(null, platform.Audio);
         ApplyVoiceSettings();
@@ -312,6 +313,7 @@ public sealed class AppHost : IAsyncDisposable
         Agents.Desktop = Settings.PcControl && Settings.AgentTasks ? Platform.Control : null;
         Agents.ChatApp = _provider.App;
         Agents.PreferQuota = Settings.PreferQuota;
+        Agents.ApproveSafeCommands = Settings.ApproveSafeCommands;
         Agents.ConfirmationMode = Settings.TaskConfirmation;
         Agents.CountdownSeconds = Settings.TaskCountdownSeconds;
         if (Chat is IToolChat tools)

@@ -28,6 +28,22 @@ public sealed partial class AgentTasks
         if (request.CancelsTurn) text += "\n\n" + T("For this request, refusing or timing out stops the entire turn.");
         text += "\n\n" + T("Use the buttons or, for a single request, say “Approve once” or “Deny approval”.") +
             "\n\n" + T("Allow once with `/approve {0}` or refuse with `/deny {0}`.", key);
+        using var stop = task.Stop.Token.Register(() => request.Decide(false));
+        CommandAssessment? assessment = null;
+        var assessed = false;
+        bool automatic;
+        lock (_gate) automatic = _approveSafe && task.Grant is not { Reserved: null };
+        if (automatic)
+        {
+            // The user hears of a command only when it needs them.
+            (var concern, assessment) = await ApproveSafeAsync(task, request);
+            Changed?.Invoke();
+            if (request.Answer.IsCompleted) return;
+            assessed = assessment != null;
+            text += "\n\n" + T("Not approved automatically: {0}", SafeCommand.Explain(concern));
+            Log.Info($"Task {task.Id} Codex command review: left to the user ({concern}).");
+            lock (_gate) if (task.Ended == null) Decided(task, T("Left to you: a command. {0}", SafeCommand.Explain(concern)));
+        }
         CommandPrompt prompt;
         TestGrant? grant;
         lock (_gate)
@@ -46,11 +62,11 @@ public sealed partial class AgentTasks
             if (grant != null) grant.Reserved = request;
             else task.Grant = null;
         }
-        using var stop = task.Stop.Token.Register(() => request.Decide(false));
         NeedsUser?.Invoke(task.Label, say);
         Changed?.Invoke();
         ReportReady?.Invoke();
-        _ = AssessCommandAsync(task, prompt, grant);
+        if (assessed && grant == null) prompt.Report.Check!.TrySetResult((assessment, false));
+        else _ = AssessCommandAsync(task, prompt, grant);
         await request.Answer;
         lock (_gate)
         {
@@ -118,6 +134,7 @@ public sealed partial class AgentTasks
             {
                 if (!matches(prompt) || !prompt.Request.Decide(allow)) continue;
                 task.Grant = null;
+                if (!allow) RememberRefusal(task, prompt.Request, SafeCommand.Mentioned(prompt.Request.Data.Str("command")), byUser: true);
                 Log.Info($"Task {task.Id} Codex command review: manual {(allow ? "accept" : prompt.Request.CancelsTurn ? "cancel" : "decline")}.");
                 if (!allow && prompt.Request.CancelsTurn) return T("You declined the command and requested cancellation of the turn for task {0}.", task.Id);
                 return allow ? T("Approved one command for task {0}. Codex still enforces its policies.", task.Id)

@@ -59,6 +59,7 @@ public sealed partial class SettingsViewModel
                 ShowSchedules();
             }
             PreferQuota = S.PreferQuota;
+            ApproveSafeCommands = S.ApproveSafeCommands;
             TaskConfirmation = Same(TaskConfirmation, S.TaskConfirmation, TaskConfirmations);
             TaskCountdownSeconds = S.TaskCountdownSeconds;
             if (!_shownModels.SequenceEqual(SavedModels))

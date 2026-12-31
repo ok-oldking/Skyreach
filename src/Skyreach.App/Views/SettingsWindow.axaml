@@ -483,6 +483,16 @@
                 </Grid>
               </StackPanel>
             </Border>
+            <Border x:Name="SafeCommandsCard" Classes="card">
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                <StackPanel Spacing="4">
+                  <TextBlock Classes="cardTitle" Text="{l:Tr 'Approve safe task commands automatically'}" />
+                  <TextBlock Classes="caption" TextWrapping="Wrap"
+                             Text="{l:Tr 'When a task asks to run a command, Skyreach approves it once without you if it only reads in the project, creates a folder there or commits locally, and the main chat finds it low risk and part of the task. This needs Codex as the main chat. Everything else still asks you.'}" />
+                </StackPanel>
+                <ToggleSwitch x:Name="SafeCommandsSwitch" Grid.Column="1" VerticalAlignment="Center" OnContent="" OffContent="" IsChecked="{Binding ApproveSafeCommands}" AutomationProperties.Name="{l:Tr 'Approve safe task commands automatically'}" />
+              </Grid>
+            </Border>
             <Border x:Name="MergesCard" Classes="card">
               <StackPanel Spacing="12">
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">

@@ -115,6 +115,14 @@ public sealed partial class SettingsViewModel : ObservableObject
         _host.RefreshChatSettings();
     }
 
+    [ObservableProperty] private bool _approveSafeCommands;
+    partial void OnApproveSafeCommandsChanged(bool value)
+    {
+        if (_loading) return;
+        Save(s => s.ApproveSafeCommands = value);
+        _host.RefreshChatSettings();
+    }
+
     [ObservableProperty] private IReadOnlyList<Choice> _taskConfirmations = [];
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(TaskConfirmationHelp), nameof(HasTaskCountdown))] private Choice? _taskConfirmation;
     /// <summary>Only the smart choice sends anything after a countdown.</summary>
@@ -469,6 +477,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     private void LoadTaskConfirmations()
     {
         PreferQuota = S.PreferQuota;
+        ApproveSafeCommands = S.ApproveSafeCommands;
         TaskConfirmations =
         [
             new(Core.Chat.TaskConfirmation.Smart, T("Smart · Confirm larger tasks (default)")),

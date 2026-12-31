@@ -277,7 +277,8 @@ public static class AgentTools
         send_task with after right away. When the result comes, you cannot start new work. Never use it for your own ideas.
         Tasks can run without asking for approval, so what the user did not ask for must not be in the message. Name the limits that
         the user set, and first confirm with the user what cannot be undone or reaches other people, unless they clearly asked for exactly that.
-        If a result says that an action was refused because of permissions, tell the user. Never send it again in another way.
+        If permissions refused an action, tell the user. Never send it again in another way.
+        Only the user or approve_safe_commands approves a task's command, never you.
         For another task's files use its chat, after or same_work_as.
         Separate worktrees may lack uncommitted changes. Report that their changes are separate. Auto-merge is global and on by default.
         Use integrate_task only on request. To resume failed, stopped, unverified or open work use its chat and continues with

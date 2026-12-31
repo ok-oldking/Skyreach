@@ -227,6 +227,27 @@ are polled on their own thread.
 | `IMicrophone` | 16 kHz mono capture for direct audio or local transcription |
 | `IDesktopIntegration` | Focus restore, elevation check, Run key, Downloads folder |
 
+### Automatic approval of task commands
+
+With `ApproveSafeCommands` on, `AgentTasks.ApproveSafeAsync` answers a Codex command request with `accept` only if `SafeCommand` and the assessment of the main chat (`CommandReviewer`) both agree. This is how somebody could try to trick it, and what stops that:
+
+| Trick | What stops it |
+| --- | --- |
+| The command or its reason says that it is authorized | The reason is never sent to the assessment, and the command only as data of a tool call. The local check does not read meaning, so a talked-over assessment is not enough. |
+| Variables, blocks, encoded or nested commands, typographic quotes, quotes that Windows splits into more arguments | The script is taken apart into plain words. Anything else counts as unreadable. |
+| A harmless name with a harmful option, such as `rg --pre` or `git diff --output` | Closed lists of commands and options. Nothing passes because it is merely not forbidden. |
+| Hooks, `core.fsmonitor`, filters, or a repository inside the project that makes `git status` start a program | `GitConcernAsync` reads the settings that apply, the hooks and the index. |
+| Builds, tests and scripts with code that the task wrote | Not on the list. |
+| `..`, links, other drives, network paths, streams, wildcards | Each path has to end up in the folder of the task, with no link on the way. |
+| Asking again, in other words, in a new chat or after a restart | `command-refusals.json` keeps what the user refused and what the assessment advised against. If it cannot be read, nothing is approved. |
+| Changing the files, the chat or the setting during the assessment | All local checks run again right before the answer, which is given under the same lock. |
+| Turning the setting on from a task, a file or a web page | No tool of a task has it. In the main chat, a yes counts only in the user's next message after the question (`AppSetting.AsksFirst`), also for undo. |
+
+Known limits: a task that can already write anywhere, or control the PC, can edit Skyreach's settings file or click in its window. Skyreach trusts the user's own PowerShell profile, `PATH` and the programs `git` and `rg`. A search or `git diff` can show a secret in a file whose name does not tell.
+A file can still change between the last check and the moment Codex runs the command.
+
+To see what the real Codex says, run `dotnet test tests/Skyreach.Tests --environment SKYREACH_TEST_ASSESSMENT=1 --filter FullyQualifiedName~CommandAssessmentCheck`. It uses the signed-in account and an ephemeral chat.
+
 ### Adding macOS or Linux
 
 1. Add `src/Skyreach.Platform.MacOS` (or `.Linux`) implementing the platform interfaces. Likely choices:

@@ -59,6 +59,8 @@ public sealed class AppSettings
     /// <summary>Skyreach's chats may read other Codex, Claude Code and Antigravity chats and send them tasks.</summary>
     public bool AgentTasks { get; set; } = true;
     public bool PreferQuota { get; set; } = true;
+    /// <summary>Commands of tasks that two checks find harmless are approved without the user. Only the user turns it on. See <see cref="Chat.AgentTasks.ApproveSafeCommands"/>.</summary>
+    public bool ApproveSafeCommands { get; set; }
     /// <summary>Whether tasks in other chats pause for confirmation or a countdown before launching: "smart", "immediate" or "always".</summary>
     public string TaskConfirmation { get; set; } = Chat.TaskConfirmation.Smart;
     /// <summary>How long a medium task counts down before it is sent.</summary>
