@@ -14,6 +14,8 @@ public sealed partial class OverlayViewModel
         AudioOwner?.State ?? (FreeMicWaiting ? "waiting" : FreeMicHearing ? "hearing" :
         _freeMicStarting ? "starting" : "listening");
     public string RecordingLabel => Instance.Language == "zh" ? T("Recording now") : T("Recording");
+    /// <summary>The microphone of a phone takes up to a second and a half to open. Words before that are lost.</summary>
+    public string TalkLabel => AudioOwner?.State == "starting" ? T("Starting…") + " ■" : "■";
     public string StopLabel => ListeningState switch
     {
         "hearing" => T("Recording now"),
@@ -32,6 +34,7 @@ public sealed partial class OverlayViewModel
         OnPropertyChanged(nameof(StopLabel));
         OnPropertyChanged(nameof(RecordingLabel));
         OnPropertyChanged(nameof(TalkActive));
+        OnPropertyChanged(nameof(TalkLabel));
         foreach (var phone in _connectedPhones) phone.NotifyAudio();
     }
 

@@ -60,12 +60,20 @@ internal sealed partial class PhoneSpeech : IPhoneSpeech
     public void ReportProcessing(bool active)
     {
         Log.Info($"Phone native voice processing reported={active} platform={Kind}");
+        // The phone reports this when its microphone is open. A late report about the end of an earlier turn says false.
+        if (active) _inputLive = true;
     }
     private CodexReadAloud? _codex;
     private bool _readsCodex;
     private Action<DecodedAudio>? _feed;
     private readonly Lock _audioGate = new();
     private volatile bool _receivedSamples;
+    // A phone can send silence all the time while its microphone is closed. Only for a turn that starts at the PC, because
+    // otherwise the phone opens the microphone first.
+    private volatile bool _inputLive, _waitsForInput;
+    private long _lastSamples;
+    private const float Silence = 1e-4f;
+    private static readonly TimeSpan InputOpensWithin = TimeSpan.FromSeconds(2);
     public bool SupportsRelease { get; set; } = true;
     public bool IsAndroid { get; private set; }
     public string DeviceName { get; private set; } = "";
@@ -135,6 +143,8 @@ internal sealed partial class PhoneSpeech : IPhoneSpeech
                     {
                         if (_feed != receive || epoch != AudioEpoch || block.Samples.Length == 0) return;
                         _microphone.Feed(block);
+                        if (!_inputLive && block.Samples.AsSpan().ContainsAnyExceptInRange(-Silence, Silence)) _inputLive = true;
+                        Volatile.Write(ref _lastSamples, Environment.TickCount64);
                         _receivedSamples = true;
                     }
                 };
@@ -292,7 +302,9 @@ internal sealed partial class PhoneSpeech : IPhoneSpeech
         ClearPreparation(recording: true);
         _approval = _vm.BeginApprovalSpeech(_voice.IsPlaying);
         _output.Paused = true;
-        _receivedSamples = false;
+        // Sound that only begins after the request shows that the microphone has just opened.
+        _waitsForInput = turn == _desktopTurn && Environment.TickCount64 - Volatile.Read(ref _lastSamples) < 300;
+        _receivedSamples = _inputLive = false;
         _draft = _mobileDraft = false;
         (_turn, _commit, _since, _lastSound) = (turn, false, DateTime.UtcNow, default);
         Show("starting");
@@ -325,6 +337,9 @@ internal sealed partial class PhoneSpeech : IPhoneSpeech
                 End("no_audio");
                 return;
             }
+            var waited = DateTime.UtcNow - _since;
+            if (!FreeMicOn && _waitsForInput && !_inputLive && waited < InputOpensWithin) return;
+            if (!FreeMicOn) Log.Info($"Phone audio: microphone live after_ms={waited.TotalMilliseconds:F0} from_pc={_turn == _desktopTurn} silent_stream={_waitsForInput} proven={!_waitsForInput || _inputLive}");
             Show("listening");
         }
         if (FreeMicOn || _state is not ("listening" or "hearing")) { _timer.Stop(); return; }
@@ -340,7 +355,8 @@ internal sealed partial class PhoneSpeech : IPhoneSpeech
         if (turn != _turn) return "conflict";
         if (_state is not ("starting" or "listening" or "hearing")) return "conflict";
         _timer.Stop();
-        if (!commit || _state == "starting")
+        // What a short press recorded still counts, although nothing has shown yet that the microphone is open.
+        if (!commit || _state == "starting" && !(turn == _desktopTurn && _receivedSamples))
         {
             Cancel();
             return commit ? "busy" : null;

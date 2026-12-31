@@ -1207,7 +1207,7 @@
                 <Panel>
                   <c:AudioIcon IsVisible="{Binding !TalkActive}" Kind="Microphone" Width="19" Height="19" />
                   <Panel IsVisible="{Binding TalkActive}">
-                    <TextBlock Text="■" IsVisible="{Binding !IsTakingSpeech}" />
+                    <TextBlock Text="{Binding TalkLabel}" IsVisible="{Binding !IsTakingSpeech}" />
                     <ContentControl Content="{Binding}" ContentTemplate="{StaticResource RecordingButtonContent}" IsVisible="{Binding IsTakingSpeech}" />
                   </Panel>
                 </Panel>

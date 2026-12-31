@@ -163,6 +163,68 @@ public partial class CompanionOverlayTests
     }
 
     [Theory]
+    [InlineData("report")]
+    [InlineData("sound")]
+    [InlineData("release")]
+    public Task HoldToTalkAtThePcShowsWhenThePhoneMicrophoneIsReallyOpen(string proof) => Run(async (host, vm, _) =>
+    {
+        host.Settings.SttBackend = "codex";
+        var (phone, peer) = ConnectIPhone(vm, "a", "iPhone");
+        using var lifetime = phone;
+        // Some connections send silence all the time, long before the microphone opens.
+        peer.Feed(new float[320]);
+        vm.BeginTalk();
+        Assert.True(phone.Scenes["capture"]!.GetValue<bool>());
+        await Until(() => phone.RecordingLevel > double.NegativeInfinity);
+        for (var i = 0; i < 25; i++)
+        {
+            peer.Feed(new float[320]);
+            await Task.Delay(20);
+        }
+        Assert.Equal("starting", phone.State);
+        Assert.True(vm.TalkActive && !vm.IsTakingSpeech);
+        Assert.Equal("Starting… ■", vm.TalkLabel);
+        // The report about the end of the turn before can come late.
+        phone.ReportProcessing(false);
+        await Task.Delay(250);
+        Assert.Equal("starting", phone.State);
+        if (proof == "release")
+        {
+            // A short press does not lose what was said, although the display had not changed yet.
+            peer.Feed(Enumerable.Repeat(0.4f, 3200).ToArray());
+            vm.EndTalk("send");
+            Assert.Equal("transcribing", phone.State);
+            return;
+        }
+        if (proof == "report") phone.ReportProcessing(true);
+        else peer.Feed(Enumerable.Repeat(0.01f, 320).ToArray());
+        await Until(() => vm.IsTakingSpeech);
+        Assert.Equal("■", vm.TalkLabel);
+        vm.EndTalk("cancel");
+        await Until(() => phone.State == "idle");
+    }, services => services with { PhoneVoice = null }, Fake(new SkilledChat()));
+
+    [Fact]
+    public Task ASilentPhoneMicrophoneIsShownAfterItsOpeningTime() => Run(async (_, vm, _) =>
+    {
+        var (phone, peer) = ConnectIPhone(vm, "a", "iPhone");
+        using var lifetime = phone;
+        // At the phone, the microphone is open before the turn starts.
+        peer.Feed(new float[320]);
+        Assert.Null(phone.Start("phone"));
+        peer.Feed(new float[320]);
+        await Until(() => phone.State == "listening");
+        Assert.Null(phone.Stop("phone", false));
+        // At the PC, a quiet room must not keep the user waiting.
+        peer.Feed(new float[320]);
+        vm.BeginTalk();
+        await Until(() => phone.RecordingLevel > double.NegativeInfinity);
+        peer.Feed(new float[320]);
+        await Until(() => phone.State == "listening");
+        vm.EndTalk("cancel");
+    }, services => services with { PhoneVoice = null }, Fake(new SkilledChat()));
+
+    [Theory]
     [InlineData(520)]
     [InlineData(700)]
     [InlineData(920)]
