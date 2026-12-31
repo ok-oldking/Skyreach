@@ -226,6 +226,7 @@ public static class ChineseCatalog
         ["Temporary API error ({0}), retrying"] = "API 暂时出错（{0}），正在重试",
         ["Temporary API error ({0}). Goes on in the same chat in {1} s (try {2} of {3})"] = "API 暂时出错（{0}）。{1} 秒后在同一对话中继续（第 {2}/{3} 次）",
         ["The provider's API failed temporarily ({0})."] = "服务商的 API 暂时出错（{0}）。",
+        ["Skyreach could not resume the task. Check the latest turn in the chat before continuing."] = "Skyreach 未能恢复任务。请先查看对话的最后一轮，再继续任务。",
         ["Skyreach went on in this chat three times, and the provider's API failed again. Continue the task once the provider works again."] = "Skyreach 已在此对话中继续三次，但服务商的 API 仍然出错。请在服务恢复后继续此任务。",
         ["Skyreach did not go on by itself, because it is not certain how far a command, background work or an added message got. Check that before you continue the task."] = "Skyreach 没有自动继续，因为无法确定某个命令、后台工作或补充消息执行到了哪一步。请先检查，再继续此任务。",
         ["No eligible agent. Nothing was sent."] = "暂无符合条件的智能体，未发送。",

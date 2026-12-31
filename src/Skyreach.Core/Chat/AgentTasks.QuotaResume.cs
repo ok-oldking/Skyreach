@@ -104,9 +104,10 @@ public sealed partial class AgentTasks
             retry = task.IsPostResetRetry ? task.ImmediateLimitRetries : 0;
             relay = task.Relay;
             task.Relay = null;
+            // A snapshot can lead straight to shutdown. Persist the wait before either can see it.
+            Save();
         }
         Log.Info($"Task {task.Id} hit usage limit; auto-resume scheduled at {plan.ResumeAtUtc:O} retry={plan.IsPostResetRetry} attempt={task.ResumeCount + 1}");
-        Save();
         Changed?.Invoke();
         if (relay != null) await relay.DisposeAsync();
         if (!answering)

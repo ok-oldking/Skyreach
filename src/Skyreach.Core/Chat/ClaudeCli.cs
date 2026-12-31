@@ -628,16 +628,29 @@ internal sealed partial class ClaudeStream(string id, Action sent, Action<string
                 break;
             case "system" when row.Str("subtype") == "background_tasks_changed":
                 _background = row.Items("tasks").Any();
+                _begun |= _background;
+                break;
+            case "system" when row.Str("subtype") == "task_started":
+                _begun = _background = true;
                 break;
             case "stream_event":
             case "assistant" when row.Str("error").Length == 0:
                 (_begun, _retry) = (true, null);
                 foreach (var part in row.Prop("message").Items("content"))
-                    if (part.Str("type") == "tool_use") _running.Add(part.Str("id"));
+                    if (part.Str("type") == "tool_use")
+                    {
+                        _running.Add(part.Str("id"));
+                        // The result can be a launch acknowledgement. Only a later empty task list clears this.
+                        _background |= part.Prop("input").Bool("run_in_background");
+                    }
                 break;
             case "user":
                 foreach (var part in row.Prop("message").Items("content"))
-                    if (part.Str("type") == "tool_result") _running.Remove(part.Str("tool_use_id"));
+                    if (part.Str("type") == "tool_result")
+                    {
+                        _begun = true;
+                        _running.Remove(part.Str("tool_use_id"));
+                    }
                 break;
         }
     }
@@ -651,10 +664,10 @@ internal sealed partial class ClaudeStream(string id, Action sent, Action<string
         if (kind == "authentication_failed") return new(ClaudeCli.SignedOut);
         var limit = ClaudeCli.LimitIn(row);
         var status = Status(row, "api_error_status") ?? (ApiError().Match(ClaudeCli.ErrorText(row)) is { Success: true } named ? int.Parse(named.Groups[1].Value) : _retry?.Status);
-        // Without a kind of its own, only a retry that Claude Code had begun for this request tells that it was a temporary one.
+        // A retry count alone says nothing about the cause. Only use a known classification for this request.
         static bool Temporary(string? of) => of is "server_error" or "overloaded";
         var temporary = limit == null && (status is { } code ? TurnFailure.IsTemporary(code) && (kind is "" or "unknown" || Temporary(kind))
-            : Temporary(kind) || kind is "" or "unknown" && (Temporary(_retry?.Kind) || _retry?.Kind == "unknown"));
+            : Temporary(kind) || kind is "" or "unknown" && Temporary(_retry?.Kind));
         var cause = TurnFailure.Describe(kind is "" or "unknown" && _retry is { } retry ? retry.Kind : kind, status);
         return new(limit ?? ClaudeCli.Failed) { Failure = new(temporary, cause, _running.Count == 0 && !_background, !_begun && _running.Count == 0) };
     }
@@ -672,6 +685,7 @@ internal sealed partial class ClaudeStream(string id, Action sent, Action<string
         }
         Tokens.Accept(row);
         Observe(row);
+        if (row.Str("type") == "system" && row.Str("subtype") == "api_retry") return;
         // What the system tells names errors too that did not end the turn, such as one that Claude Code retries by itself.
         if (row.Bool("is_error") || row.Str("error").Length > 0 && row.Str("type") != "system") throw Failure(row);
         if (!_sent && row.Str("session_id") == id)

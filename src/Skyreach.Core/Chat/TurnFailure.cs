@@ -15,15 +15,16 @@ internal sealed partial record TurnFailure(bool Temporary, string Cause, bool Se
     /// <summary>The cause in a <see cref="Message"/>, or null for another text.</summary>
     internal static string? CauseIn(string message) => Written().Match(message) is { Success: true } match ? match.Groups[1].Value : null;
 
-    internal static bool IsTemporary(int status) => status is 408 or >= 500 and <= 599;
+    internal static bool IsTemporary(int status) => status is 408 or 500 or 502 or 503 or 504 or 529;
 
     internal static string Describe(string kind, int? status)
     {
-        // A gateway can name anything there.
-        if (!Kind().IsMatch(kind)) kind = "unknown";
-        return status is { } code ? $"HTTP {code}, {kind}" : kind;
+        // A gateway can put arbitrary text in the type field, even a single word.
+        if (kind is not ("overloaded" or "server_error" or "rate_limit" or "authentication_failed" or "billing_error" or "invalid_request"
+            or "serverOverloaded" or "internalServerError" or "httpConnectionFailed" or "responseStreamConnectionFailed"
+            or "responseStreamDisconnected" or "responseTooManyFailedAttempts" or "usageLimitExceeded" or "unauthorized")) kind = "unknown";
+        return status is >= 100 and < 600 ? $"HTTP {status}, {kind}" : kind;
     }
 
-    [GeneratedRegex("^[A-Za-z_]{1,40}$")] private static partial Regex Kind();
     [GeneratedRegex(@"^The provider's API failed temporarily \(([^()]+)\)\.$")] private static partial Regex Written();
 }

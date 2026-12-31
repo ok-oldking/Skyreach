@@ -32,7 +32,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
 
     internal sealed record Saved(string Id, string Chat, string ClientId, DateTime Created, bool RanHere, string App = Codex, bool Followed = false,
         string Summary = "", string Title = "", string Folder = "", string? After = null, string? Message = null, List<SavedAddition>? Added = null, ModelRun? Run = null, string? Continues = null, RunOf? Scheduled = null,
-        DateTime? ResumeAt = null, int ResumeCount = 0, int ImmediateLimitRetries = 0, bool ResumeDelivered = false, bool IsPostResetRetry = false, string? Problem = null, string? Written = null, TokenUse? Tokens = null,
+        DateTime? ResumeAt = null, int ResumeCount = 0, int ImmediateLimitRetries = 0, bool ResumeDelivered = false, bool IsPostResetRetry = false, string? Problem = null, string? Written = null, TokenUse? Tokens = null, int Recoveries = 0,
         bool IsDraft = false, string? DraftNotes = null, string? OldChat = null, string? MovedFrom = null, string? Hash = null, string? Selection = null, ModelChoice? Overrides = null, ModelUse? Actual = null, bool Pc = false,
         bool Read = false, string? Shares = null, WorkPlace? Place = null, bool Waits = false, string? Integrates = null, string? Awaited = null, string? ModelNote = null, bool HoldMerge = false, Development? Development = null, DevelopmentResult? Outcome = null);
     /// <summary>
@@ -377,7 +377,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                 Selection = s.Selection ?? "", IsDraft = s.IsDraft, DraftNotes = s.DraftNotes ?? "",
                 Delivery = s.IsDraft ? Delivery.NotSent : s.ResumeAt != null ? (s.ResumeDelivered ? Delivery.Active : Delivery.NotSent) : s.After == null && !s.Waits ? Delivery.Sending : Delivery.Queued,
                 Scheduled = s.Scheduled, ForSummary = s.Scheduled != null,
-                ResumeAt = s.ResumeAt, ResumeCount = s.ResumeCount, ImmediateLimitRetries = s.ImmediateLimitRetries, ResumeDelivered = s.ResumeDelivered, IsPostResetRetry = s.IsPostResetRetry,
+                ResumeAt = s.ResumeAt, ResumeCount = s.ResumeCount, ImmediateLimitRetries = s.ImmediateLimitRetries, ResumeDelivered = s.ResumeDelivered, IsPostResetRetry = s.IsPostResetRetry, Recoveries = s.Recoveries,
                 Problem = s.Problem, Written = s.Written, Tokens = s.Tokens, OldChat = s.OldChat, MovedFrom = s.MovedFrom, Hash = s.Hash ?? ""
             }.With((s.Added ?? []).Select(a => new Addition("", a.Summary) { State = a.State }))).ToList();
         foreach (var task in tasks) task.SentBefore = task is { Rejoined: true, After: null };
@@ -472,9 +472,9 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         if (CleanBuildOutputs != null) _cleanup = Task.Run(() => CleanupLoopAsync(_shutdown.Token));
     }
 
-    private async Task<RelayResult> DeliverAsync(AgentTask task, string message, CancellationToken token)
+    private async Task<RelayResult> DeliverAsync(AgentTask task, string message, CancellationToken token, bool recovering = false)
     {
-        await ChooseModelAsync(task, token);
+        if (!recovering) await ChooseModelAsync(task, token);
         // A private Codex gateway requires the writer. Leave queued or externally owned chats alone.
         var lookup = !IsOwn(task.Folder) && task.Integrates.Length == 0 && AllowSideChats
             && (!IsCodex(task.App) || ConnectPc != null && (task.Chat.Length == 0 || task.Now && IsOpen?.Invoke(task.Chat) == false));
@@ -1813,7 +1813,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             var written = SavedFile.Write(_path, _tasks.Where(t => !t.Reported && t.Here == null && (t.Development != null || t.Chat.Length > 0 || !IsCodex(t.App) || t.After != null || t.ResumeAt != null || t.IsDraft || t.Ticket != null || t.Integrates.Length > 0)).Select(t =>
                 new Saved(t.Id, t.Chat, t.ClientId, t.Created, t.RanHere, t.App, t.Followed, t.Summary, t.Title == ClaudeSessions.Preview(t.Message) ? "" : t.Title, t.Folder, t.After, t.After == null && t.ResumeAt == null && !t.IsDraft && (t.Followed || t.Delivery is Delivery.Active or Delivery.NewTurn) ? null : Optional(t.Message),
                     t.Added.Count == 0 ? null : t.Added.Where(a => a.Summary.Length > 0).Select(a => new SavedAddition(a.Summary, a.State)).ToList(), t.Run, t.ResumesAction?.Id ?? Arrived(t)?.Id, t.Scheduled,
-                    t.ResumeAt, t.ResumeCount, t.ImmediateLimitRetries, t.ResumeDelivered, t.IsPostResetRetry, t.ResumeAt != null ? t.Problem : null, t.ResumeAt != null ? t.Written : null, t.ResumeAt != null ? t.Tokens : null,
+                    t.ResumeAt, t.ResumeCount, t.ImmediateLimitRetries, t.ResumeDelivered, t.IsPostResetRetry, t.ResumeAt != null ? t.Problem : null, t.ResumeAt != null ? t.Written : null, t.ResumeAt != null ? t.Tokens : null, t.Recoveries,
                     t.IsDraft, Optional(t.DraftNotes), t.OldChat, t.MovedFrom, Optional(t.Message.Length > 0 ? HashOf(t.Message) : t.Hash), Optional(t.Selection), t.Overrides.IsDefault ? null : t.Overrides, t.Actual, t.Pc,
                     t.Read, Optional(t.Shares), t.Place, t.Ticket != null || t is { Development.Sending: false, Ended: null, IsDraft: false, After: null, ResumeAt: null },
                     Optional(t.Integrates), Optional(t.Awaited), Optional(t.ModelNote), t.HoldMerge, t.Development, OutcomeOf(t))).ToList());

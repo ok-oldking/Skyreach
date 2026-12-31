@@ -432,7 +432,8 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IVoiceCorrections
     {
         var turn = await RunTurnAsync(threadId, message, [], token, clientId: clientId, now: now);
         if (token.IsCancellationRequested || turn.Error == TimedOut) _server?.EndAll();
-        return await WithTokensAsync(threadId, new(turn.Sent, turn.Error ?? CodexThreads.Unanswered(turn.Answer), turn.Answer, Unsure: turn.Unsure, Failure: turn.Failure), token);
+        var error = turn.Failure is { Temporary: true } failure ? failure.Message : turn.Error ?? CodexThreads.Unanswered(turn.Answer);
+        return await WithTokensAsync(threadId, new(turn.Sent, error, turn.Answer, Unsure: turn.Unsure, Failure: turn.Failure), token);
     }
 
     /// <summary>Tells whether an app has the chat open. Null if that is unknown. Without it, every unfinished turn counts as running.</summary>
@@ -1873,6 +1874,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IVoiceCorrections
         var previews = new Dictionary<string, string>();
         var order = new List<string>();
         var working = new HashSet<string>();
+        var delegated = false;
         var begun = false;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(ReplyLimit);
@@ -1894,7 +1896,9 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IVoiceCorrections
                 if (method is "item/started" or "item/completed" && data.Prop("item") is var any && any.Str("type") is not ("" or "userMessage"))
                 {
                     begun = true;
-                    if (method == "item/completed") working.Remove(any.Str("id"));
+                    // A completed delegation call does not establish that the agent it started has stopped.
+                    delegated |= any.Str("type") is "collabAgentToolCall" or "subAgentActivity";
+                    if (method == "item/completed" && any.Str("status") != "inProgress") working.Remove(any.Str("id"));
                     else if (CodexThreads.IsWork(any)) working.Add(any.Str("id"));
                 }
                 if (data.Str("itemId", data.Prop("item").Str("id")) is { Length: > 0 } itemId)
@@ -1989,7 +1993,7 @@ public sealed class CodexAppServerBackend : ILocalChatBackend, IVoiceCorrections
                     case "turn/completed":
                         _ownTurn = null;
                         _steps.Finish();
-                        var failure = CodexThreads.Failure(data.Prop("turn"), working.Count == 0, !begun && replies.Count == 0);
+                        var failure = CodexThreads.Failure(data.Prop("turn"), working.Count == 0 && !delegated, !begun && replies.Count == 0);
                         // An answer that was ready before a message was added is a response of its own.
                         if (_taskSteered && order.Where(finals.Contains).ToList() is { Count: > 1 } several)
                             return new TurnResult(true, CodexThreads.TurnError(data.Prop("turn")), string.Join("\n\n", several.Select(id => replies[id])), Failure: failure);
@@ -2450,9 +2454,15 @@ internal static class CodexThreads
     public static TurnFailure? Failure(JsonElement turn, bool settled, bool untouched)
     {
         if (turn.Str("status") != "failed") return null;
-        var (kind, status) = ErrorKind(turn.Prop("error"));
-        var temporary = kind is "serverOverloaded" or "internalServerError"
-            || kind is "httpConnectionFailed" or "responseStreamConnectionFailed" or "responseStreamDisconnected" or "responseTooManyFailedAttempts" && (status is not { } code || TurnFailure.IsTemporary(code));
+        if (turn.Items("items").Any(item => item.Str("status") == "inProgress" || item.Str("type") is "collabAgentToolCall" or "subAgentActivity"))
+            settled = false;
+        var error = turn.Prop("error");
+        var (kind, status) = ErrorKind(error);
+        var message = error.Str("message");
+        var temporary = !Localization.UserErrors.IsLimit(message) && !message.Contains("blocked by policy", StringComparison.OrdinalIgnoreCase)
+            && (status == null || TurnFailure.IsTemporary(status.Value))
+            && (kind is "serverOverloaded" or "internalServerError" or "httpConnectionFailed" or "responseStreamConnectionFailed" or "responseStreamDisconnected"
+                || kind == "responseTooManyFailedAttempts" && status != null);
         return new(temporary, TurnFailure.Describe(kind, status), settled, untouched);
     }
 }

@@ -37,6 +37,7 @@ public static partial class UserErrors
         "Codex could not do this:",
         "Antigravity refused the message.",
         Chat.AgentTasks.RecoverGaveUp,
+        Chat.AgentTasks.RecoverInterrupted,
         Chat.AgentTasks.RecoverUnsafe
     ];
     /// <summary>What <see cref="Voice.RemoteSpeech"/> puts before its errors.</summary>

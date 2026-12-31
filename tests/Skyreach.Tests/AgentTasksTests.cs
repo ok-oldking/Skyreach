@@ -620,11 +620,13 @@ public sealed partial class AgentTasksTests : IDisposable
         codex.Notify("error", new { threadId = ChatId, turnId = "own", willRetry = true, error = new { message = "Reconnecting", codexErrorInfo = "serverOverloaded" } });
         await UntilAsync(() => tasks.Snapshot().Single().Step?.Text.Contains("serverOverloaded") == true);
         Assert.Equal(1, Turns());
-        codex.Notify("turn/completed", new { threadId = ChatId, turn = new { id = "own", status = "failed", error = new { message = "Overloaded", codexErrorInfo = "serverOverloaded" } } });
+        codex.Notify("turn/completed", new { threadId = ChatId, turn = new { id = "own", status = "failed", error = new { message = "Overloaded private gateway detail", codexErrorInfo = "serverOverloaded" } } });
         if (!finished)
         {
             await UntilAsync(() => tasks.Snapshot().Single().Ended != null);
             Assert.Equal((AgentTaskStage.Failed, 1), (tasks.Snapshot().Single().Stage, Turns()));
+            Assert.Contains("serverOverloaded", tasks.Snapshot().Single().Problem);
+            Assert.DoesNotContain("private", tasks.Snapshot().Single().Problem);
             return;
         }
         await UntilAsync(() => clock.WaitsFor(AgentTasks.RecoverAfter[0]));

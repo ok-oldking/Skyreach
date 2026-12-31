@@ -16,6 +16,7 @@ public sealed partial class AgentTasks
 
     internal const string RecoverGaveUp = "Skyreach went on in this chat three times, and the provider's API failed again. Continue the task once the provider works again.";
     internal const string RecoverUnsafe = "Skyreach did not go on by itself, because it is not certain how far a command, background work or an added message got. Check that before you continue the task.";
+    internal const string RecoverInterrupted = "Skyreach could not resume the task. Check the latest turn in the chat before continuing.";
 
     /// <summary>The waits before each time. They are longer than the ones between the agent's own retries, which have failed by then.</summary>
     internal static readonly TimeSpan[] RecoverAfter = [TimeSpan.FromSeconds(30), TimeSpan.FromMinutes(2), TimeSpan.FromMinutes(4)];
@@ -28,7 +29,7 @@ public sealed partial class AgentTasks
     {
         while (IsTemporary(result) && task is { Followed: false, Chat.Length: > 0 })
         {
-            RelayResult Stop(string why) => result with { Error = why + " " + result.Error };
+            RelayResult Stop(string why) => result with { Error = why + " " + result.Failure!.Message };
             IAgentRelay? old;
             TimeSpan wait;
             lock (_gate)
@@ -50,24 +51,32 @@ public sealed partial class AgentTasks
                 await Task.Delay(wait, _clock, token);
                 lock (_gate)
                 {
+                    token.ThrowIfCancellationRequested();
                     if (_closing || _denied) return result;
+                    task.Recovery = null;
                     // The chat may be open somewhere by now. Then the message waits there for its turn.
                     task.Now = false;
                     if (IsCodex(task.App)) task.ClientId = Guid.NewGuid().ToString();
                 }
-                // What the first message started has arrived, whatever becomes of this one, so nothing may send that again.
-                result = await DeliverAsync(task, message, token) with { Sent = true };
+                Changed?.Invoke();
+                result = await DeliverAsync(task, message, token, recovering: true);
+                // The original task arrived. A rejected continuation must neither make the original
+                // eligible for resubmission nor count as another confirmed, retryable turn.
+                if (!result.Sent) return result with { Sent = true, Failure = null };
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { return result with { Error = "Stopped", Failure = null }; }
             catch (Exception error) when (error is AgentError or ClaudeError or CodexAppServerException or IOException or System.ComponentModel.Win32Exception)
             {
                 Log.Warning($"Task {task.Id} could not go on after a temporary error ({error.GetType().Name}).");
-                return result with { Error = error is IOException or System.ComponentModel.Win32Exception ? result.Error : error.Message, Failure = null };
+                return Stop(RecoverInterrupted) with { Failure = null, Unsure = true };
             }
             finally
             {
-                task.Recovery = null;
-                Changed?.Invoke();
+                if (task.Recovery != null)
+                {
+                    task.Recovery = null;
+                    Changed?.Invoke();
+                }
             }
         }
         return result;
