@@ -24,7 +24,7 @@ public partial class CompanionOverlayTests
         {
             object answer = method switch
             {
-                "project/list" => new { data = new[] { new { id = "p", name = "Test", roots = new[] { new { path = folder } } } } },
+                "project/list" => new { data = new[] { new { id = "p", name = Path.GetFileName(folder), roots = new[] { new { path = folder } } } } },
                 "thread/start" or "thread/resume" => new { thread = new { id = _thread, cwd = folder }, approvalPolicy = "on-request", approvalsReviewer = "user", sandbox = new { type = "dangerFullAccess" } },
                 "thread/loaded/list" => new { data = new[] { _thread } },
                 "thread/queue/add" => new { queuedSubmission = new { id = "q" } },
@@ -44,7 +44,7 @@ public partial class CompanionOverlayTests
                 requestedSchema = new { type = "object", properties = new { }, required = Array.Empty<string>() },
                 _meta = new
                 {
-                    codex_request_type = "approval_request", codex_approval_kind = "mcp_tool_call",
+                    codex_approval_kind = "mcp_tool_call", persist = new[] { "session", "always" },
                     tool_name = "create_draft", tool_params = new { title = "Synthetic title" }
                 }
             }
@@ -70,7 +70,7 @@ public partial class CompanionOverlayTests
         }
     }
 
-    private Task Reviewing(Func<AppHost, OverlayViewModel, SkilledChat, ReviewServer, Task> test)
+    private Task Reviewing(Func<AppHost, OverlayViewModel, SkilledChat, ReviewServer, Task> test, bool side = false)
     {
         var chat = new SkilledChat { IsConnecting = false };
         return Run(async (host, vm, _) =>
@@ -79,12 +79,12 @@ public partial class CompanionOverlayTests
             using var state = new TempState();
             var folder = state.Directory.CreateSubdirectory("project").FullName;
             using var accounts = CodexAccounts.UseForTest(state.Directory.FullName);
-            var server = new ReviewServer(folder);
+            var server = new ReviewServer(side ? LocalProjects.CodexFolder : folder);
             await using var tasks = new AgentTasks(_ => Task.FromResult<ICodexAppServer>(server), state.Directory.FullName);
             host.Agents = tasks;
             var sent = await tasks.CallAsync("send_task", JsonSerializer.SerializeToElement(new
             {
-                project = folder, app = "codex", message = "Synthetic task", dispatch = "immediate"
+                project = side ? "side" : folder, app = "codex", message = "Synthetic task", dispatch = "immediate"
             }), true, default);
             Assert.False(sent.Error, sent.Text);
             await Until(() => tasks.Snapshot().Single().Stage == AgentTaskStage.Working);
@@ -111,8 +111,10 @@ public partial class CompanionOverlayTests
         return Task.CompletedTask;
     });
 
-    [Fact]
-    public Task McpToolCardApprovesOnlyTheDisplayedCall() => Reviewing(async (host, vm, chat, server) =>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task McpToolCardApprovesOnlyTheDisplayedCall(bool side) => Reviewing(async (host, vm, chat, server) =>
     {
         AddTheme();
         var window = new OverlayWindow(host, vm) { KeepPosition = true };
@@ -122,7 +124,7 @@ public partial class CompanionOverlayTests
             vm.IsExpanded = true;
             var pending = server.AskTool();
             await Until(() => host.Agents.NextReport() != null);
-            vm.Deliver(host.Agents.NextReport()!);
+            vm.DeliverReport();
             await Drawn();
             Assert.Contains("codex_apps", vm.ReplyText);
             Assert.Contains("create_draft", vm.ReplyText);
@@ -146,7 +148,7 @@ public partial class CompanionOverlayTests
             Assert.Null(await next);
         }
         finally { window.Close(); }
-    });
+    }, side);
 
     [Fact]
     public Task ApprovalButtonsTargetTheirOwnCardsEvenInHistory() => Reviewing(async (host, vm, chat, server) =>

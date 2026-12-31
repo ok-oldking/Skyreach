@@ -40,12 +40,24 @@ internal sealed class CodexCommandReview(JsonElement id, JsonElement data, bool 
             && schema.Prop("properties").ValueKind == JsonValueKind.Object && !schema.Prop("properties").EnumerateObject().Any()
             && (schema.Prop("required").ValueKind is JsonValueKind.Null or JsonValueKind.Undefined
                 || schema.Prop("required").ValueKind == JsonValueKind.Array && schema.Prop("required").GetArrayLength() == 0)
-            && meta.Str("codex_request_type") == "approval_request" && meta.Str("codex_approval_kind") == "mcp_tool_call"
+            && meta.Str("codex_approval_kind") == "mcp_tool_call"
+            && (meta.Prop("codex_request_type").ValueKind == JsonValueKind.Undefined || meta.Str("codex_request_type") == "approval_request")
             && Text(meta, "tool_name") && meta.Prop("tool_params").ValueKind == JsonValueKind.Object
-            && meta.Prop("persist").ValueKind is JsonValueKind.Undefined or JsonValueKind.Null
+            && KnownPersistenceOptions(meta.Prop("persist"))
             && meta.Prop("codex_requires_user_input").ValueKind is JsonValueKind.Undefined or JsonValueKind.False
             && meta.Prop("codex_strict_auto_review").ValueKind is JsonValueKind.Undefined or JsonValueKind.False;
     }
+
+    // Codex 0.180 offers these choices in the request. Only response _meta would select one.
+    private static bool KnownPersistenceOptions(JsonElement persist) => persist.ValueKind switch
+    {
+        JsonValueKind.Undefined or JsonValueKind.Null => true,
+        JsonValueKind.String => persist.GetString() is "session" or "always",
+        JsonValueKind.Array => persist.GetArrayLength() == 2
+            && persist[0].ValueKind == JsonValueKind.String && persist[0].ValueEquals("session")
+            && persist[1].ValueKind == JsonValueKind.String && persist[1].ValueEquals("always"),
+        _ => false
+    };
 
     // Never offer session grants, rule edits, extra permission profiles or a decision the server did not offer.
     public bool CanAsk

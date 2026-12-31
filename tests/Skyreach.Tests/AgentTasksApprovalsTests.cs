@@ -7,7 +7,7 @@ namespace Skyreach.Tests;
 public sealed partial class AgentTasksTests
 {
     private static JsonElement Elicitation(string mode = "form", object? fields = null, string? turn = "own",
-        string kind = "mcp_tool_call", string? persist = null, bool strict = false, bool input = false) =>
+        string kind = "mcp_tool_call", object? persist = null, bool strict = false, bool input = false, object? meta = null) =>
         Json(new
         {
             id = "rpc", method = "mcpServer/elicitation/request",
@@ -15,7 +15,7 @@ public sealed partial class AgentTasksTests
             {
                 threadId = ChatId, turnId = turn, serverName = "example", mode, message = "Publish? ```",
                 requestedSchema = new { type = "object", properties = fields ?? new { } },
-                _meta = new
+                _meta = meta ?? new
                 {
                     codex_request_type = "approval_request", codex_approval_kind = kind, persist,
                     codex_strict_auto_review = strict, codex_requires_user_input = input,
@@ -53,6 +53,27 @@ public sealed partial class AgentTasksTests
     }
 
     [Fact]
+    public async Task McpReviewTreatsNativePersistenceChoicesAsOffersOnly()
+    {
+        CodexCommandReview? shown = null;
+        var reviews = new CodexCommandReviews { Requested = request => shown = request };
+        var native = new { codex_approval_kind = "mcp_tool_call", tool_name = "publish", tool_params = new { } };
+        foreach (var request in new[] { Elicitation(meta: native), Elicitation(persist: "session"),
+            Elicitation(persist: "always"), Elicitation(persist: new[] { "session", "always" }) })
+        {
+            shown = null;
+            var pending = reviews.ReplyAsync(request);
+            Assert.NotNull(shown);
+            Assert.False(pending.IsCompleted);
+            Assert.True(shown.Decide(true));
+            var result = Json((await pending.WaitAsync(Timeout))!).Prop("result");
+            Assert.Equal("accept", result.Str("action"));
+            Assert.Equal("{}", result.Prop("content").GetRawText());
+            Assert.False(result.TryGetProperty("_meta", out _));
+        }
+    }
+
+    [Fact]
     public async Task McpReviewRefusesUnsupportedFormsAndCannotBeReplayed()
     {
         var reviews = new CodexCommandReviews();
@@ -63,7 +84,11 @@ public sealed partial class AgentTasksTests
         Assert.False(reviews.Handles("item/permissions/requestApproval"));
         foreach (var request in new[] { Elicitation("url"), Elicitation("openai/form"), Elicitation(turn: null),
             Elicitation(fields: new { name = new { type = "string" } }), Elicitation(kind: "browser_auth"),
-            Elicitation(persist: "session"), Elicitation(strict: true), Elicitation(input: true) })
+            Elicitation(persist: "unknown"), Elicitation(persist: new[] { "session", "unknown" }), Elicitation(persist: true),
+            Elicitation(persist: new object[] { "session", true }),
+            Elicitation(meta: new { codex_request_type = "other", codex_approval_kind = "mcp_tool_call", tool_name = "publish", tool_params = new { } }),
+            Elicitation(meta: new { codex_approval_kind = "mcp_tool_call", tool_name = "publish" }),
+            Elicitation(strict: true), Elicitation(input: true) })
         {
             var reply = await reviews.ReplyAsync(request).WaitAsync(Timeout);
             Assert.Equal(-32601, Json(reply!).Prop("error").Prop("code").GetInt32());
