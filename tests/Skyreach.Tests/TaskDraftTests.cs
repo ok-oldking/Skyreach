@@ -397,12 +397,15 @@ public sealed class TaskDraftTests : IDisposable
         Assert.Equal((TimeSpan.FromSeconds(20), false), (View(tasks, ids[0]).CountdownLeft, View(tasks, ids[0]).CountdownPaused));
         Assert.Equal((TimeSpan.FromSeconds(8), true), (View(tasks, ids[4]).CountdownLeft, View(tasks, ids[4]).CountdownPaused));
         tasks.HoldCountdowns(CountdownHold.None);
-        Pass(tasks, clock, 8);
-        await UntilAsync(() => other.Starts == 3);
-        Pass(tasks, clock, 11);
-        Assert.Equal(3, other.Starts);
+        Pass(tasks, clock, 7);
+        Assert.Equal(2, other.Starts);
+        Assert.Equal(clock.GetUtcNow().UtcDateTime.AddSeconds(1), View(tasks, ids[4]).DispatchAt);
+        // Once it runs, the changed one would not count down any more, but go into the queue behind it.
+        Assert.False((await Call(tasks, AgentTools.Stop, new { id = ids[4] })).Error);
+        Pass(tasks, clock, 12);
+        Assert.Equal(2, other.Starts);
         Pass(tasks, clock, 1);
-        await UntilAsync(() => other.Starts == 4);
+        await UntilAsync(() => other.Starts == 3);
         Assert.False(tasks.HasPendingDispatch);
     }
 

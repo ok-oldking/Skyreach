@@ -55,6 +55,8 @@ public sealed record AgentTaskView(string Id, string App, string AppName, string
     public bool IsUsualBranch { get; init; }
     /// <summary>Skyreach chooses the branch when the task starts.</summary>
     public bool ChoosesBranch { get; init; }
+    /// <summary>Whether a waiting task should run beside the others. Null when nothing is in its way.</summary>
+    public ParallelAdvice? Parallel { get; init; }
     /// <summary>Waiting tasks that can take this one in, with their positions.</summary>
     public IReadOnlyList<(string Id, int Position, string Summary)> Joins { get; init; } = [];
     public string Blocked { get; init; } = "";
@@ -208,7 +210,7 @@ public sealed partial class AgentTasks
         Position = task.Development is { } d ? Line(d).ToList().IndexOf(task) + 1 : 0,
         Movable = Pending(task), PausedProject = Paused(task), CanResumeProject = Paused(task) && task.Delivery != Delivery.Unconfirmed,
         Branch = BranchOf(task), IsUsualBranch = IsUsual(task), ChoosesBranch = task is { Ended: null, Development.Git: true } && BranchOf(task).Length == 0,
-        Joins = JoinsOf(task),
+        Joins = JoinsOf(task), Parallel = AdviceOf(task),
         Blocked = Blocker(task) is { } first
             ? Paused(first) ? Localization.Localizer.T("Queue paused by {0} · {1}", first.Label, first.Attention ?? first.Problem ?? "")
                 : Localization.Localizer.T("Waiting for {0}", first.Label)

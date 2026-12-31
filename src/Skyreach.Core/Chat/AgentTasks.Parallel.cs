@@ -51,6 +51,8 @@ public sealed partial class AgentTasks
             place ??= with?.Place;
         }
         if (task.Development is { Git: true, Isolated: false }) place = null; // Resolve again after every wait or restart.
+        // Skyreach ended right after it made the worktree.
+        if (task.Development is { Isolated: true }) place ??= _worktrees.MadeFor(task.Id);
         if (task.Read && place == null) return claims.Count == 0 ? null : await WaitAsync(task, _queue.Enter(task, claims), token);
 
         var repo = place != null ? null : await RepoWorktrees.FindAsync(task.Folder, token);
@@ -88,6 +90,7 @@ public sealed partial class AgentTasks
             task.Place = place ??= new(repo!.Common, repo.Top, task.Folder);
             if (_worktrees.Of(place.Top) is { } reused) _worktrees.Reusing(reused);
             WorksAgain(task);
+            if (task.Development is { Isolated: true } && !place.IsOwn) throw new AgentError("This task needs a separate worktree and did not get one. Nothing was changed.");
             // Inside the gate, so that the next task sees it.
             ticket = _queue.Enter(task, ClaimsOf(task, place));
         }
@@ -193,7 +196,8 @@ public sealed partial class AgentTasks
     private string PlaceNote(AgentTask task) => task switch
     {
         { Read: true } => "This task only reads. Do not change, create or delete files of the project, and do not change its Git state. Other tasks may be changing files at the same time.\n\n",
-        { Development: { Git: true, Isolated: false } development } => $"Work in the actual local checkout {FolderOf(task)} on branch {development.Target}. Check the branch before editing. Do not switch branches or edit other checkouts.\n\n",
+        { Development: { Git: true, Isolated: false } development } => $"Work in the actual local checkout {FolderOf(task)} on branch {development.Target}. Check the branch before editing. Do not switch branches or edit other checkouts. " +
+            "Skyreach may move this branch forward meanwhile with checked work of parallel tasks. It never touches files that you have changed, so go on from the new commit and do not undo it.\n\n",
         _ when MergeOf(task) is { } merge && IsAuto(merge) => MergeNote(merge),
         { Place: { IsOwn: true } place } => $"""
             Skyreach gave this task a Git worktree of its own, because other tasks work in the same repository now. Work only in {place.Top}, on its branch {place.Branch}. Never change

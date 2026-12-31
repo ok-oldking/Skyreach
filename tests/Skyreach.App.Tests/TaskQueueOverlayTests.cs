@@ -120,6 +120,34 @@ public partial class CompanionOverlayTests
     });
 
     [Fact]
+    public Task AQueuedCardTellsWhetherItShouldRunInParallelAndTheButtonStartsIt() => Run(async (host, vm, _) =>
+    {
+        var queued = Task_("a", AgentTaskStage.Queued) with { Movable = true, Position = 2, Blocked = "Waiting for X", Parallel = new(true, true, "Other files") };
+        vm.ShowTaskList([queued, queued with { Id = "b", Parallel = new(true, false, "Same files") }, queued with { Id = "c", Parallel = new(false, false, "Existing chat") }, queued with { Id = "d", Parallel = null }], Now);
+        Assert.Equal(["Waiting for X · Parallel: recommended. Other files", "Waiting for X · Parallel: better wait. Same files", "Waiting for X · Parallel: not possible. Existing chat", "Waiting for X"], vm.ActiveTasks.Select(t => t.Remark));
+        Assert.Equal([true, true, false, false], vm.ActiveTasks.Select(t => t.CanRunParallel));
+
+        using var state = new TempState();
+        await using var agents = new AgentTasks(_ => Task.FromResult<ICodexAppServer>(new UiDummyCodex()), state.Directory.FullName, new UiFakeOther(state.Directory.FullName));
+        host.Agents = agents;
+        var window = new OverlayWindow(host, vm) { KeepPosition = true };
+        try
+        {
+            window.Show();
+            vm.ComposerText = "Keep expanded";
+            (vm.IsContentVisible, vm.IsExpanded) = (true, true);
+            vm.ShowTaskList([queued], Now);
+            await Drawn();
+            var button = Assert.Single(window.FindControl<ItemsControl>("ActiveTaskItems")!.GetVisualDescendants().OfType<Button>(), b => b.Classes.Contains("runParallel") && b.IsEffectivelyVisible);
+            // This one is only in the list, so the click tells that nobody knows it.
+            button.Command!.Execute(button.CommandParameter);
+            await Drawn();
+            Assert.Contains("does not know that task", vm.Status);
+        }
+        finally { window.Close(); }
+    });
+
+    [Fact]
     public Task TheCombineButtonAddsAWaitingCardToAnotherOne() => Run(async (host, vm, _) =>
     {
         using var state = new TempState();

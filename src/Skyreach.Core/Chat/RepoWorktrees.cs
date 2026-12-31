@@ -106,6 +106,12 @@ internal sealed partial class RepoWorktrees
         lock (_gate) return folder.Length == 0 ? null : _known.LastOrDefault(w => IsUnder(folder, w.Top));
     }
 
+    /// <summary>The worktree that was made for this task, if it is still there.</summary>
+    public WorkPlace? MadeFor(string id)
+    {
+        lock (_gate) return _known.FirstOrDefault(w => w.Id == id && Directory.Exists(w.Top))?.Place;
+    }
+
     /// <summary>The project of a folder. For the user, a chat in a worktree belongs to the project it was made for.</summary>
     public string ProjectOf(string folder) => Of(folder)?.Project ?? folder;
 

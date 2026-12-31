@@ -44,6 +44,12 @@ internal sealed class WorkQueue<T>(Func<T, T, bool> together) where T : class
         lock (_gate) return _tickets.Any(t => t.Claims.Any(c => c.Key.Equals(key, StringComparison.OrdinalIgnoreCase)));
     }
 
+    /// <summary>Who uses now what this ticket waits for. Others that only wait as well are left out.</summary>
+    public IReadOnlyList<T> HeldBy(Ticket ticket)
+    {
+        lock (_gate) return ticket.Granted ? [] : _tickets.TakeWhile(t => t != ticket).Where(t => t.Granted && Conflict(t, ticket)).Select(t => t.Owner).ToList();
+    }
+
     private void Leave(Ticket ticket)
     {
         lock (_gate)

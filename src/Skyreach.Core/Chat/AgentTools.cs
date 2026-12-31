@@ -107,6 +107,7 @@ public static class AgentTools
                 reason = new { type = "string", maxLength = 300, description = "For group_into: time or tokens saved, in user language." },
                 branch = new { type = "string", description = "User-named local branch. Default master or repo default." },
                 parallel = new { type = "boolean", description = "Only on explicit request for parallel edits." },
+                files = new { type = "string", description = "Known files or folders that it will change, comma-separated." },
                 before = new { type = "string", description = "Insert before pending id, else append." },
                 manual = new { type = "boolean", description = "Only for user-chosen position." },
                 same_work_as = new { type = "string", description = "Project only: wait for this task’s files. Implied by after/continues." },
@@ -123,7 +124,7 @@ public static class AgentTools
                 dispatch = new { type = "string", @enum = new[] { DispatchImmediate, DispatchConfirm, DispatchBuffered }, description = "Follow confirmation policy. Confirm awaits Send, buffered counts down. Side, after and continues bypass drafts." },
                 notes = new { type = "string", maxLength = NotesLimit, description = "Concise bullets in the user's language (scope, boundaries, key changes) for the draft or countdown card." }
             }, ["message", "when", "summary"]),
-            [Steer] = ("When can_steer, send only the change to running work. Work that has not started (draft, countdown or queued) is edited in place and keeps its id and position. dispatch=\"immediate\" launches a draft. group_into makes it a part of another waiting task.", new
+            [Steer] = ("When can_steer, send only the change to running work. Edit what has not started in place. It keeps its id and position. dispatch=\"immediate\" launches a draft.", new
             {
                 id = new { type = "string", description = "The task's id, from send_task or task_status." },
                 app = new { type = "string", description = "Only for a new project draft when the user explicitly changes agent. Values as in send_task." },
@@ -131,10 +132,11 @@ public static class AgentTools
                 summary = new { type = "string", minLength = 1, maxLength = TaskSummaryLimit, description = "As in send_task." },
                 notes = new { type = "string", maxLength = NotesLimit, description = "For a draft: updated bullets for its card, in the user's language." },
                 acceptance = new { type = "string", maxLength = NotesLimit, description = "Before the start: updated testable criteria." },
-                requirement = new { type = "string", description = "Before the start: which requirement id of a combined task to edit. Omit for the first." },
-                group_into = new { type = "string", description = "Waiting task that takes this waiting task in. It keeps its id and position. Needs reason, with nothing else to edit. If this one still awaits confirmation, add dispatch \"immediate\" once the user agreed. That starts nothing." },
+                files = new { type = "string", description = "Before the start. As in send_task." },
+                requirement = new { type = "string", description = "Before the start: requirement id to edit in a combined task." },
+                group_into = new { type = "string", description = "Waiting task that takes this one in, in a call without edits. If this one still awaits confirmation, add dispatch \"immediate\" once the user agreed." },
                 reason = new { type = "string", maxLength = 300, description = "As in send_task." },
-                manual = new { type = "boolean", description = "Only when the user asked to combine a task whose position they chose." },
+                manual = new { type = "boolean", description = "Only when the user asked to combine one that they placed." },
                 model = new { type = "string", description = "Before the start only. As in send_task." },
                 effort = new { type = "string", description = "Before the start only. As in send_task." },
                 dispatch = new { type = "string", @enum = new[] { DispatchImmediate, DispatchConfirm, DispatchBuffered }, description = "For a draft only: \"immediate\" launches now, \"confirm\" pauses in confirmation draft, \"buffered\" starts/resets the countdown. Omit to keep the current mode (resets the countdown if buffered)." }
@@ -142,7 +144,7 @@ public static class AgentTools
             [Order] = ("Move pending work within a project as the user requested or to optimize it, or resume a paused project without resending or accepting failed work.", new
             {
                 id = new { type = "string", description = "Task id to move or the failed task id for resume." },
-                action = new { type = "string", @enum = new[] { "before", "after", "resume" } },
+                action = new { type = "string", @enum = new[] { "before", "after", "parallel", "resume" }, description = "parallel: only when the user wants a waiting task to run now beside the others. It gets its own worktree, and its checked commits are merged automatically." },
                 verified_idle = new { type = "boolean", description = "If delivery was uncertain, resume only after the user explicitly verified that no work is running. Never resend an uncertain request." },
                 relative = new { type = "string", description = "Pending reference task id for before or after." },
                 optimize = new { type = "boolean", description = "For your own move after a review, to save work. It never changes positions that the user chose." }
@@ -253,10 +255,9 @@ public static class AgentTools
         Use send_task per feature or fix, with acceptance. Edits queue per project across branches and agents. Other projects and reads can run concurrently.
         Check task_status. Place new work by urgency, impact and dependencies without interrupting running work or overriding manual order.
         When compatible, use group_into and explain shared savings. Use projects/order_task for user-requested moves or resume after failure.
-        Each send returns the unstarted tasks of the project. Review them all, also against each other: combine two with steer_task and group_into,
-        or move one with order_task and optimize, only when that saves work and stays within what the user asked for. Then tell the user the conclusion in one short sentence.
-        Work that has to queue enters the queue without a countdown. Until a task starts, edit it in place with steer_task. It keeps its position.
-        If something was not combined, say why. Never cancel and send again for that.
+        Each send returns the project's unstarted tasks for a review. Follow it and tell the user the conclusion.
+        Until a task starts, edit it or combine it (group_into) in place with steer_task. Never cancel and send again for that. If it was not combined, say why.
+        Queued tasks have parallel advice. Only when the user agrees, use order_task with action parallel.
         Never auto-start old drafts or reminders. If the user names the app, the chat or the time, such as "after
         that" or "in a new chat", do exactly that.
         For corrections to running work check can_steer and use steer_task immediately if possible. If nothing was added:

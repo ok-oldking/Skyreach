@@ -603,6 +603,12 @@ The agent is asked to check and locally commit each finished change separately u
   right away still counts down, and large work still waits for your confirmation.
 - **Read a waiting row.** It shows the position, the account, a model or thinking level that was chosen, and a branch only
   when it is not the usual one of the project. The details name the branch, or say that it is selected at the start.
+- **Run in parallel.** Work in a project is serial by default. Each queued card says whether it could run beside the
+  others, with a reason such as different or shared files. Skyreach looks at this again when work starts or ends. Click
+  **Run in parallel**, or ask the agent, to start that task at once in a worktree of its own. There is no limit on how many
+  run. A task for an existing chat or a named branch, and one that belongs to another waiting task, stays in the queue.
+  When such a task is done, its commits are merged as described under **Merging completed tasks**. A failure there does not
+  pause the queue.
 - **Recover.** When a failure pauses a project, ask the agent to continue the failed task. Use **Retry** when the message
   never arrived. **Resume queue** lets independent work continue without resending or accepting the failed task. Work
   that depends on it still needs its prerequisite. If delivery is uncertain, check the original chat before telling
@@ -664,6 +670,10 @@ unless you name another folder.
 - **Merging completed tasks.** If you request parallel edits or a separate preview, Skyreach can give a task its own worktree and branch. **Settings → Other chats → Automatically merge completed tasks** is one switch for
   all projects, and it is on unless you turn it off. Skyreach then combines a clearly completed task with the latest local main branch, builds and tests the result in a separate folder, and only merges it when that passes.
   Nothing is pushed, and no branch is deleted. A conflict, a failed check, uncommitted files, an unclear result or a wish not to merge yet stops it, and the task list says why.
+  - A checked result goes in at once, even while a serial task works in the project's folder, as long as they change different files. Skyreach looks at the folder again right before that and never touches
+    uncommitted changes. If the files overlap, or the main branch keeps moving, the result goes in after the running task and before the next one.
+  - Several finished tasks are checked together. If that fails, Skyreach tries again once and then checks each by itself, so only the one with the problem stays out.
+  - A failed check runs a second time before it counts. A conflict goes back to the task's own chat, up to two times. After that Skyreach stops and the task list tells you.
   - Skyreach chooses the check from the build files on the main branch (.NET, npm, pnpm, Yarn, Bun, Cargo, Go, Maven and Gradle), never from what a task says. You can enter another command under **Checks before merging (optional)**.
   - If it knows no check for a project, only documents and pictures are merged by themselves. For anything else, look at the changes and click **Merge**. The same goes for a task that changes what the check runs.
   - When it is off, commits stay on their branches until you ask the chat to bring them into the project. Skyreach never takes in worktrees from before automatic merging.

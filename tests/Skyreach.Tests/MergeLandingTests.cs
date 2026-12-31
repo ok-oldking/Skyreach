@@ -59,7 +59,7 @@ public sealed class MergeLandingTests : ParallelWork
     }
 
     [Fact]
-    public async Task ManyTasksThatEndAtOnceAreMergedOneByOneAndEachIsChecked()
+    public async Task ManyTasksThatEndAtOnceAreAllMergedAndNoneIsUnchecked()
     {
         var count = Path.Combine(_root.FullName, "checks.txt");
         await using var tasks = Merging(check: $"echo x>>\"{count}\"");
@@ -84,7 +84,8 @@ public sealed class MergeLandingTests : ParallelWork
         Assert.All(commits, c => Assert.True(InMain(c)));
         Assert.Equal("4", Git(_project, "rev-list", "--count", "--merges", "main"));
         Assert.Equal("", Git(_project, "status", "--porcelain"));
-        Assert.True(File.ReadAllLines(count).Length >= 4);
+        // Those that wait together share a check.
+        Assert.InRange(File.ReadAllLines(count).Length, 1, 8);
     }
 
     [Fact]

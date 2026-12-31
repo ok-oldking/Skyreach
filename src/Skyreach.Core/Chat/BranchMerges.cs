@@ -83,6 +83,8 @@ internal sealed record BranchMerge
     public string Candidate { get; init; } = "";
     public string On { get; init; } = "";
     public string Passed { get; init; } = "";
+    /// <summary>How often Skyreach has sent a conflict back to the task's chat.</summary>
+    public int Returns { get; init; }
     public DateTime Created { get; init; }
     public DateTime Changed { get; init; }
     public DateTime? Merged { get; init; }
@@ -357,18 +359,40 @@ internal sealed class BranchMerges
         if (await CommitOf(top, Head(merge.Target), token) is not { } target) return Block(merge, MergeNeed.Manual, "The branch {0} no longer exists.", merge.Target);
         if (await HasAsync(top, merge.Commit, target, token)) return merge.At(MergeState.Merged) with { Candidate = "", Merged = DateTime.UtcNow };
         if (merge.On == target && merge.Candidate.Length > 0 && (await MustAsync(top, token, "rev-parse", merge.Candidate + "^2")) == merge.Commit) return merge;
-        var made = await TryAsync(top, token, "merge-tree", "--write-tree", "-z", "--name-only", "--no-messages", target, merge.Commit);
-        if (made.Code is not (0 or 1)) throw new AgentError("Git could not combine the changes. It needs Git 2.40 or newer.");
-        var parts = made.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries);
-        if (made.Code == 1)
+        var (commit, conflicts) = await JoinAsync(merge, target, token);
+        if (commit == null)
             return Block(merge with { On = target, Candidate = "", Passed = "" }, MergeNeed.Conflict,
-                "It conflicts with {0} in: {1}. Ask the task's chat to merge {0} into its branch {2}, resolve that, check and commit it.", merge.Target, List(parts.Skip(1).Distinct().ToList()), merge.Branch);
-        var title = merge.Label.ReplaceLineEndings(" ").Trim();
-        List<string> arguments = ["commit-tree", parts[0].Trim(), "-p", target, "-p", merge.Commit, "-m", "Merge task: " + (title.Length > 0 ? title : merge.Id), "-m", $"Merged by Skyreach from {merge.Branch}."];
-        if ((await TryAsync(top, token, "var", "GIT_COMMITTER_IDENT")).Code != 0) arguments.InsertRange(0, ["-c", "user.name=Skyreach", "-c", "user.email=skyreach@localhost"]);
-        var commit = await MustAsync(top, token, [.. arguments]);
+                "It conflicts with {0} in: {1}. Ask the task's chat to merge {0} into its branch {2}, resolve that, check and commit it.", merge.Target, List(conflicts), merge.Branch);
         await MustAsync(top, token, "update-ref", "refs/skyreach/candidate/" + merge.Id, commit);
         return merge with { Candidate = commit, On = target, Passed = "" };
+    }
+
+    /// <summary>The merge commit of a task's commits on top of another commit, or null with the files that conflict. No checkout and no ref changes.</summary>
+    internal static async Task<(string? Commit, List<string> Conflicts)> JoinAsync(BranchMerge merge, string onto, CancellationToken token)
+    {
+        var top = merge.ProjectTop;
+        var made = await TryAsync(top, token, "merge-tree", "--write-tree", "-z", "--name-only", "--no-messages", onto, merge.Commit);
+        if (made.Code is not (0 or 1)) throw new AgentError("Git could not combine the changes. It needs Git 2.40 or newer.");
+        var parts = made.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries);
+        if (made.Code == 1) return (null, parts.Skip(1).Distinct().ToList());
+        var title = merge.Label.ReplaceLineEndings(" ").Trim();
+        List<string> arguments = ["commit-tree", parts[0].Trim(), "-p", onto, "-p", merge.Commit, "-m", "Merge task: " + (title.Length > 0 ? title : merge.Id), "-m", $"Merged by Skyreach from {merge.Branch}."];
+        if ((await TryAsync(top, token, "var", "GIT_COMMITTER_IDENT")).Code != 0) arguments.InsertRange(0, ["-c", "user.name=Skyreach", "-c", "user.email=skyreach@localhost"]);
+        return (await MustAsync(top, token, [.. arguments]), []);
+    }
+
+    /// <summary>One commit with the work of several tasks, so that one check covers all of them. What conflicts with the others stays out. The first one is combined with the main branch already.</summary>
+    public static async Task<(string Commit, List<BranchMerge> Members)> CombineAllAsync(IReadOnlyList<BranchMerge> merges, CancellationToken token)
+    {
+        var (tip, members) = (merges[0].Candidate, new List<BranchMerge> { merges[0] });
+        foreach (var merge in merges.Skip(1))
+        {
+            if ((await JoinAsync(merge, tip, token)).Commit is not { } next) continue;
+            tip = next;
+            members.Add(merge);
+        }
+        await MustAsync(merges[0].ProjectTop, token, "update-ref", "refs/skyreach/candidate/together", tip);
+        return (tip, members);
     }
 
     internal sealed record FileChange(string File, string Before, string After)

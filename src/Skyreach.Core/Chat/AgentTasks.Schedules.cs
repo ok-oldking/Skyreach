@@ -37,7 +37,7 @@ public sealed partial class AgentTasks
         lock (_gate)
         {
             if (_closing) return null;
-            room = _tasks.Count(t => t is { Ended: null, Followed: false, IsDraft: false }) < MostRunning;
+            room = _tasks.Count(t => t is { Ended: null, Followed: false, IsDraft: false } && !RunsApart(t)) < MostRunning;
         }
         var due = Schedules.Check(new(userIsActive, !_denied, room, chatIsFree));
         if (due == null || due.Schedule.IsMain) return due;

@@ -212,6 +212,8 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         public string DraftNotes = "";
         /// <summary>Its message is being written or was sent, so nothing about the request can change any more.</summary>
         public bool Composed;
+        /// <summary>The files that it probably changes, with what that was worked out from.</summary>
+        public (string Message, TaskRequirement[]? Requests, string[]? Files, object? Project, IReadOnlyCollection<string> Found)? Expected;
         /// <summary>The waiting task that has this request now, or "".</summary>
         public volatile string JoinedTo = "";
         public IAgentRelay? Relay;
@@ -401,7 +403,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             if (RestoreReviews(past, links, SavedFile.Read<List<TaskReview>>(Path.Combine(directory, "task-reviews.local.json")) ?? []))
                 SaveHistory();
         }
-        foreach (var named in tasks.Where(t => t is { Ended: null, Development: { Git: true, Branch.Length: > 0 } }).DistinctBy(t => t.Development!.Key)) _ = LearnBranchAsync(named.Development!.Key, named.Folder);
+        foreach (var named in tasks.Where(t => t is { Ended: null, Development: { Git: true, Branch.Length: > 0 } }).DistinctBy(t => t.Development!.Key)) Track(LearnBranchAsync(named.Development!.Key, named.Folder));
         _summaryUntil = DateTime.UtcNow + SummaryWait;
         StartQuotaResumes();
         _ = CheckOutsideWaitsAsync();
@@ -593,17 +595,18 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                 AgentTools.Create => await CreateAsync(Field("name"), Field("parent"), token),
                 AgentTools.Send when new Grouping(Current(Field("group_into")), Field("reason"), Field("acceptance")) is var group => Reviewed(await SendAsync(Field("app"), Field("chat"), Field("project"), Field("message"), Field("when"), Field("summary"), Current(Field("after")), Current(Field("continues")), token, dispatch: Field("dispatch"), notes: Field("notes"), workload: Field("workload"), pc: args.Prop("pc").ValueKind == JsonValueKind.True, overrides: new(Field("model"), Field("effort")), work: Field("work"), sameWork: Current(Field("same_work_as")), holdMerge: Field("merge") == AgentTools.MergeHold,
                     branch: Field("branch"), parallel: args.Bool("parallel"), before: Current(Field("before")), manual: args.Bool("manual"),
-                    group: group), group),
+                    group: group, files: Field("files")), group),
                 AgentTools.Order => Field("action") switch
                 {
                     "resume" when ResumeProject(Field("id"), args.Bool("verified_idle")) => new("Project resumed. No failed task was resent or accepted."),
                     "before" or "after" when MoveTask(Current(Field("id")), Current(Field("relative")), Field("action") == "after", args.Bool("optimize")) => Status(Current(Field("id"))),
+                    "parallel" => await RunApartAsync(Current(Field("id")), token),
                     "before" or "after" when args.Bool("optimize") => new("Not moved. Only pending tasks of one project can move, prerequisites stay first, and optimizing never changes a position that the user chose.", true),
                     _ => new("Cannot change that queue. Check task_status for pending tasks in one project, prerequisites or an unresolved failure.", true)
                 },
                 AgentTools.Integrate => await MergeByHandAsync(Field("id"), Field("merge"), token) ?? Integrate(Field("id"), Field("verify"), Field("conflicts")),
                 AgentTools.Steer when !maySend => new("This message is a report, not a request from the user. Suggest the change and let the user decide.", true),
-                AgentTools.Steer => await SteerAsync(Field("id"), Field("message"), Field("summary"), Field("notes"), Field("dispatch"), Field("app"), new(Field("model"), Field("effort")), token, Field("acceptance"), Field("requirement"), Field("group_into"), Field("reason"), args.Bool("manual")),
+                AgentTools.Steer => await SteerAsync(Field("id"), Field("message"), Field("summary"), Field("notes"), Field("dispatch"), Field("app"), new(Field("model"), Field("effort")), token, Field("acceptance"), Field("requirement"), Field("group_into"), Field("reason"), args.Bool("manual"), Field("files")),
                 AgentTools.Settle => SettleReminder(Field("id"), Field("reminder"), Field("evidence"), Field("verified_by"), maySend, Field("criteria"), Field("revision"), Field("combine_into"), Field("target_revision"), Field("owner")),
                 AgentTools.Status => Status(Current(Field("id"))),
                 AgentTools.Stop => await StopAsync(Field("id"), token),
@@ -1258,7 +1261,8 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         if (running.FirstOrDefault(t => IsFrom(t, request)) is { } same) return AlreadySent(same);
         if (chat.Length > 0 && _tasks.FirstOrDefault(t => t.Ended == null && t.Chat == chat && t.Added.Any(a => a.Text == message && a.State != Delivery.NotSent)) is { } has)
             return new($"This message was already added to task {has.Id}. It was not sent again. task_status shows how far it got.");
-        return running.Count >= MostRunning ? new($"{MostRunning} tasks are running. Wait for one to finish or stop one.", true) : null;
+        // Parallel work that the user started has no limit and takes no place of the others.
+        return running.Count(t => !RunsApart(t)) >= MostRunning ? new($"{MostRunning} tasks are running. Wait for one to finish or stop one.", true) : null;
     }
 
     /// <summary>
@@ -1299,7 +1303,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         for (var earlier = task.Earlier; earlier != null; earlier = earlier.Earlier) yield return earlier;
     }
 
-    private async Task<ToolResult> SendAsync(string app, string chat, string project, string message, string when, string summary, string after, string continues, CancellationToken token, RunOf? scheduled = null, string dispatch = "", string notes = "", bool bypassDraft = false, string workload = "", ModelChoice? overrides = null, bool pc = false, string work = "", string sameWork = "", string? asked = null, bool holdMerge = false, string branch = "", bool parallel = false, string before = "", bool manual = false, Grouping? group = null)
+    private async Task<ToolResult> SendAsync(string app, string chat, string project, string message, string when, string summary, string after, string continues, CancellationToken token, RunOf? scheduled = null, string dispatch = "", string notes = "", bool bypassDraft = false, string workload = "", ModelChoice? overrides = null, bool pc = false, string work = "", string sameWork = "", string? asked = null, bool holdMerge = false, string branch = "", bool parallel = false, string before = "", bool manual = false, Grouping? group = null, string files = "")
     {
         // What the caller named, before Skyreach chooses.
         asked ??= app;
@@ -1457,6 +1461,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                 }
                 if (grouped == null)
                 {
+                    if (task.Development is { } queued && Expected(files) is { } expected) task.Development = queued with { Files = expected };
                     Add(task);
                     if (group != null) group.Sent = task;
                     // A place in the queue leaves enough time for changes, so nothing counts down to it.
@@ -1492,7 +1497,11 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
             return Busy(At(task.App, chat, other), task.Title, task.Folder);
         }
         if (task.Development == null) Save();
-        else if (branch.Length > 0) _ = LearnBranchAsync(key, task.Folder);
+        else
+        {
+            if (branch.Length > 0) Track(LearnBranchAsync(key, task.Folder));
+            LookAtFiles(task);
+        }
         Log.Info($"Task {id} for another chat app={task.App} characters={message.Length} new={chat.Length == 0} busy={busy} when={(now ? AgentTools.Now : AgentTools.Queue)} dispatch={effectiveDispatch}");
         Changed?.Invoke();
         if (after.Length > 0)
@@ -1589,7 +1598,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
 
     /// <summary>Add a message to a task while it runs, or amend/dispatch a pre-dispatch draft. Nothing else happens to a running task when steering does not work: the agent decides what comes next.</summary>
     private async Task<ToolResult> SteerAsync(string id, string message, string summary, string notes, string dispatch, string app, ModelChoice overrides, CancellationToken token,
-        string acceptance = "", string requirement = "", string into = "", string reason = "", bool byUser = false)
+        string acceptance = "", string requirement = "", string into = "", string reason = "", bool byUser = false, string files = "")
     {
         AgentTask? task;
         bool unstarted;
@@ -1607,7 +1616,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                 return new("Nothing was changed. Edit the task first, then attach it in a call of its own.", true);
             return Attach(id, Current(into), reason, acceptance, dispatch == AgentTools.DispatchImmediate, byUser);
         }
-        if (unstarted && await TryAmendAsync(task, message, summary, notes, dispatch, app, overrides, acceptance, requirement, token) is { } amended)
+        if (unstarted && await TryAmendAsync(task, message, summary, notes, dispatch, app, overrides, acceptance, requirement, files, token) is { } amended)
             return amended;
         if (!overrides.IsDefault) return new("Only tasks that have not started can change model or effort.", true);
         if (app.Length > 0) return new("Only a new project draft can change agent.", true);
@@ -1776,6 +1785,7 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         // Follow-ups in the same worktree are listed already, so this waits for them.
         await SettleMergeAsync(task);
         if (Save()) StartFollowUps(next);
+        LookAtFiles(task);
         Changed?.Invoke();
         if (task.Relay is { } relay) await relay.DisposeAsync();
         if (report) ReportReady?.Invoke();
@@ -2018,6 +2028,9 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
         }
         await _cleanup;
         await StopMergesAsync();
+        Task lookups;
+        lock (_gate) lookups = _lookups;
+        await lookups;
         await Task.WhenAll(relays.Select(r => r.DisposeAsync().AsTask()));
         foreach (var pool in _codex.Values)
         {

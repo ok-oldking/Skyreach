@@ -4,7 +4,8 @@ public sealed partial class AgentTasks
 {
     // Null on old records. Only an admitted edit can hold a project or resume from this queue.
     internal sealed record Development(string Key, int Order, string Branch, bool Git, bool Manual = false,
-        bool Claimed = false, bool Sending = false, bool Released = false, string Target = "", bool Now = true, TaskRequirement[]? Requests = null, bool Isolated = false);
+        bool Claimed = false, bool Sending = false, bool Released = false, string Target = "", bool Now = true, TaskRequirement[]? Requests = null, bool Isolated = false,
+        bool Parallel = false, string[]? Files = null);
     internal sealed record DevelopmentResult(string Ended, DateTime At, Delivery Delivery, string? Problem, string Result,
         string? Attention, bool Waiting, bool? Done, WorkLog? Work, string? PublicRun);
 
@@ -19,7 +20,7 @@ public sealed partial class AgentTasks
 
     private static bool SameProject(Development a, Development b) => a.Key.Equals(b.Key, StringComparison.OrdinalIgnoreCase);
 
-    private static bool Paused(AgentTask task) => task is { Development: { Released: false, Claimed: true } entry, Problem: not BecameBusy }
+    private static bool Paused(AgentTask task) => task is { Development: { Released: false, Claimed: true, Parallel: false } entry, Problem: not BecameBusy }
         && (entry.Git || entry.Requests != null)
         && (task.Ended is "failed" or Unverified || task.Delivery == Delivery.Unconfirmed && task.Ended != null
             || task.IsOpen && Criteria(task).Any(c => c.Owner != "optional"));
@@ -29,10 +30,10 @@ public sealed partial class AgentTasks
     private bool NeededByQueue(AgentTask task) => Paused(task) ||
         task is { Ended: not null, Development: not null } && _tasks.Any(t => t.Ended == null && t.After == task.Id);
 
-    private static bool Pending(AgentTask task) => task is { Ended: null, Development.Claimed: false };
+    private static bool Pending(AgentTask task) => task is { Ended: null, Development: { Claimed: false, Parallel: false } };
 
     private IEnumerable<AgentTask> Line(Development entry) => _tasks
-        .Where(t => t.Development is { } d && SameProject(d, entry) && (t.Ended == null || Paused(t)))
+        .Where(t => t.Development is { Parallel: false } d && SameProject(d, entry) && (t.Ended == null || Paused(t)))
         .OrderBy(t => !t.Development!.Claimed).ThenBy(t => t.Development!.Order);
 
     private AgentTask? Blocker(AgentTask task)
@@ -75,6 +76,7 @@ public sealed partial class AgentTasks
             }
             await changed.WaitAsync(lifetime.Token);
         }
+        LookAtFiles(task);
         Changed?.Invoke();
     }
 
@@ -89,8 +91,10 @@ public sealed partial class AgentTasks
                 return new("This branch conflicts with the task whose files you requested.", true);
             branch = original.Branch;
         }
+        // What goes on with work in a worktree of its own needs those files and leaves the queue alone as well.
+        var apart = source?.Development?.Parallel == true;
         var isolated = source?.Development?.Isolated == true || task.HoldMerge && source == null && task.Chat.Length == 0 && git && branch.Length == 0;
-        var entry = new Development(key, 0, branch, git, Manual: manual, Now: task.Now, Target: source?.Development?.Target ?? "", Isolated: isolated,
+        var entry = new Development(key, 0, branch, git, Manual: manual, Now: task.Now, Target: source?.Development?.Target ?? "", Isolated: isolated, Parallel: apart,
             Requests: prior?.Development?.Requests?.Select(r => r with { Outcome = "", Revision = "", Configuration = "", Evidence = "" }).ToArray()
                 ?? (acceptance.Length > 0 ? [Requirement(task, acceptance)] : null));
         var pending = Line(entry).Where(Pending).ToList();
@@ -189,6 +193,7 @@ public sealed partial class AgentTasks
     {
         position = Line(d).ToList().IndexOf(task) + 1, movable = Pending(task), manual = d.Manual,
         branch = d.Isolated ? task.Place?.Branch : FirstText(d.Target, d.Branch, d.Git ? "master or repository default" : ""),
+        parallel = AdviceOf(task) is { } advice ? new { running = d.Parallel ? true : (bool?)null, possible = advice.Possible, recommended = advice.Recommended, reason = advice.Reason } : null,
         prerequisite = task.After, paused = Paused(task), blocked = DevelopmentWait(task),
         requirements = d.Requests?.Select(r => new { id = r.Id, summary = r.Summary, acceptance = r.Acceptance, reason = r.Reason,
             outcome = r.Outcome, revision = r.Revision, configuration = r.Configuration, evidence = r.Evidence })

@@ -132,6 +132,8 @@ public sealed partial class AgentTasks
         {
             if (_closing) return;
             var nowUtc = UtcNow;
+            // What the running work changes shows more and more.
+            foreach (var waits in _tasks.Where(Pending).DistinctBy(t => t.Development!.Key, StringComparer.OrdinalIgnoreCase).ToList()) LookAtFiles(waits, again: false);
             var pending = _tasks.Where(t => t is { Ended: null, IsDraft: true, Countdown: not null }).ToList();
             if (pending.Count == 0) return;
 
@@ -149,9 +151,9 @@ public sealed partial class AgentTasks
             }
             else
             {
-                var running = _tasks.Count(t => t is { Ended: null, Followed: false, ResumeAt: null, IsDraft: false });
+                var running = _tasks.Count(t => t is { Ended: null, Followed: false, ResumeAt: null, IsDraft: false } && !RunsApart(t));
                 // What has to queue behind work that began meanwhile needs no countdown for that. It can still be changed there.
-                foreach (var task in pending.Where(t => t.DispatchAt <= nowUtc || Blocker(t) != null).OrderBy(t => t.DispatchAt ?? DateTime.MaxValue))
+                foreach (var task in pending.Where(t => t.DispatchAt <= nowUtc || _countdownHold == CountdownHold.None && Blocker(t) != null).OrderBy(t => t.DispatchAt ?? DateTime.MaxValue))
                 {
                     if (running >= MostRunning) break;
                     running++;

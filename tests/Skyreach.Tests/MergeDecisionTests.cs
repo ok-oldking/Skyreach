@@ -40,17 +40,17 @@ public sealed class MergeDecisionTests : ParallelWork
         Change(_project, "two", "two by the user");
         var mine = Commit(_project, "User", "shared.txt");
         End(run);
-        Assert.Contains("shared.txt", (await MergeAsync(tasks, id, MergeState.Blocked, MergeNeed.Conflict)).Text);
+        // Its chat gets the conflict by itself.
+        await UntilAsync(() => _runs.Count(r => r.Chat == run.Chat) == 2, "the conflict is back in its chat");
+        var again = _runs.Last();
+        Assert.Contains("shared.txt", again.Message);
         Assert.Equal((mine, ""), (Main, Git(_project, "status", "--porcelain")));
 
-        var more = await SendAsync(tasks, new { chat = run.Chat, message = "Solve it", when = "now", summary = "Solve it" });
-        var again = await StartedAsync("Solve it");
         Assert.Equal(MergeState.Working, tasks.Merges.Find(id)!.State);
         Assert.Throws<Xunit.Sdk.TrueException>(() => Git(run.Folder, "merge", "-q", "main"));
         Write(run.Folder, "shared.txt", ReadFile(_project, "shared.txt").Replace("two by the user", "two by both"));
         var solved = Commit(run.Folder, "Merge main", "shared.txt");
         End(again);
-        await ReportAsync(tasks, more);
         await MergeAsync(tasks, id, MergeState.Merged);
         Assert.True(InMain(solved));
         Assert.Contains("two by both", ReadFile(_project, "shared.txt"));

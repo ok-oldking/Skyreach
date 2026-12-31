@@ -79,7 +79,7 @@ public sealed partial class AgentTasks
             var before = (source.IsDraft, source.Countdown, source.DispatchAt, source.CountdownBegun, source.Problem, source.Delivery, source.EndedAt, source.Reported, source.Dismissed);
             var follow = _tasks.Where(t => t.Ended == null && (t.After == source.Id || t.Shares == source.Id)).Select(t => (Task: t, t.After, t.Shares)).ToList();
 
-            target.Development = entry with { Requests = [.. entry.Requests ?? [Requirement(target, "")], own[0] with { Reason = reason, Message = source.Message }, .. own.Skip(1)] };
+            target.Development = entry with { Requests = [.. entry.Requests ?? [Requirement(target, "")], own[0] with { Reason = reason, Message = source.Message }, .. own.Skip(1)], Files = entry.Files == null && from.Files == null ? null : [.. (entry.Files ?? []).Union(from.Files ?? [])] };
             if (target.Countdown != null) SetCountdown(target);
             if (target.IsDraft && source.DraftNotes.Length > 0 && notes.Length + source.DraftNotes.Length < AgentTools.NotesLimit) target.DraftNotes = (notes + "\n" + source.DraftNotes).Trim();
             foreach (var next in follow)
@@ -155,14 +155,14 @@ public sealed partial class AgentTasks
 
     /// <summary>Changes a task that has not started. It keeps its ID and place. Null when it has started, so that its running turn gets the message instead.</summary>
     /// <param name="requirement">One request of a combined card, or "" for the first one.</param>
-    private async Task<ToolResult?> TryAmendAsync(AgentTask task, string message, string summary, string notes, string dispatch, string app, ModelChoice overrides, string acceptance, string requirement, CancellationToken token)
+    private async Task<ToolResult?> TryAmendAsync(AgentTask task, string message, string summary, string notes, string dispatch, string app, ModelChoice overrides, string acceptance, string requirement, string files, CancellationToken token)
     {
         if (dispatch is not ("" or AgentTools.DispatchImmediate or AgentTools.DispatchConfirm or AgentTools.DispatchBuffered))
             return new($"dispatch has to be \"{AgentTools.DispatchImmediate}\", \"{AgentTools.DispatchConfirm}\" or \"{AgentTools.DispatchBuffered}\".", true);
         if (message.Length > AgentTools.MessageLimit) return new($"Write a message of at most {AgentTools.MessageLimit} characters.", true);
         if (notes.Length > AgentTools.NotesLimit) return new($"Write notes of at most {AgentTools.NotesLimit} characters.", true);
         if (acceptance.Length > AgentTools.NotesLimit) return new("Shorten the acceptance criteria.", true);
-        var edits = message.Length > 0 || summary.Length > 0 || notes.Length > 0 || app.Length > 0 || !overrides.IsDefault || acceptance.Length > 0;
+        var edits = message.Length > 0 || summary.Length > 0 || notes.Length > 0 || app.Length > 0 || !overrides.IsDefault || acceptance.Length > 0 || files.Length > 0;
         if (!edits && dispatch.Length == 0) return new("Provide updated message, summary, notes, acceptance, or dispatch for this task.", true);
 
         bool launch = false, buffered, queued;
@@ -202,6 +202,7 @@ public sealed partial class AgentTasks
                 };
                 task.Development = entry with { Requests = requests };
             }
+            if (task.Development is { } expected && Expected(files) is { } list) task.Development = expected with { Files = list };
             if (!queued)
             {
                 launch = dispatch == AgentTools.DispatchImmediate;

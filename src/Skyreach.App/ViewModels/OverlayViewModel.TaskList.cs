@@ -63,6 +63,9 @@ public sealed partial class TaskItem(string id) : ObservableObject
     /// <summary>The waiting tasks that can take this one in.</summary>
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(CanJoin))] private IReadOnlyList<Choice> _joinChoices = [];
     public bool CanJoin => JoinChoices.Count > 0;
+    /// <summary>It can start now in a worktree of its own.</summary>
+    [ObservableProperty] private bool _canRunParallel;
+    [ObservableProperty] private string _parallelTip = "";
     internal Action<string>? JoinInto;
     [RelayCommand] private void Join(string id) => JoinInto?.Invoke(id);
     /// <summary>The account of its agent, for the ring. Null when it has no limits that Skyreach can read.</summary>
@@ -418,6 +421,9 @@ public sealed partial class OverlayViewModel
         item.Usage = UsageOf(task.App);
         List<string> details = [];
         if (task.Blocked.Length > 0) details.Add(task.Blocked);
+        if (task.Parallel is { } advice) details.Add(T(advice.Recommended ? "Parallel: recommended. {0}" : advice.Possible ? "Parallel: better wait. {0}" : "Parallel: not possible. {0}", advice.Reason));
+        item.CanRunParallel = task.Parallel is { Possible: true };
+        item.ParallelTip = T("Start it now in a worktree of its own. Its checked commits are merged by themselves.") + (task.Parallel is { } why ? "\n" + why.Reason : "");
         if (task.CanResumeProject) details.Add(T("Resolve this task or resume the queue to continue independent work."));
         if (task.Requirements.Count > 0 && task.Ended != null)
             details.Add(T("{0} of {1} requirements verified", task.Requirements.Count(r => r.Outcome == "pass"), task.Requirements.Count));
@@ -519,6 +525,14 @@ public sealed partial class OverlayViewModel
     {
         task.CanSend = false;
         if (!await _host.Agents.SendDraftAsync(task.Id)) ShowError("This draft could not be sent.");
+        RefreshTasks();
+    }
+
+    [RelayCommand(AllowConcurrentExecutions = true)]
+    private async Task RunParallelAsync(TaskItem task)
+    {
+        task.CanRunParallel = false;
+        if (await _host.Agents.StartParallelAsync(task.Id) is { } problem) ShowError(problem);
         RefreshTasks();
     }
 
