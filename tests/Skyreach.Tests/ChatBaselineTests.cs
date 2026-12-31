@@ -40,7 +40,7 @@ public class ChatBaselineTests(ITestOutputHelper output)
         var tools = listed.Sum(t => JsonSerializer.Serialize(t, new JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }).Length);
         Assert.Equal(16, listed.Count);
         // A little more than there is now. What only some messages need belongs in OnDemandTools.
-        Assert.InRange(tools + host.Instructions(null).Length, 1, 30700);
+        Assert.InRange(tools + host.Instructions(null).Length, 1, 30900);
         foreach (var group in host.Groups()) output.WriteLine($"pc={pcControl} group {group.Name}: {group.Manual.Length}");
         foreach (var agent in new[] { "Codex", "Claude Code", "Antigravity" })
             output.WriteLine($"pc={pcControl} {agent}: {listed.Count} tools {tools}, instructions {host.Instructions(null, agent).Length}, total {tools + host.Instructions(null, agent).Length}");

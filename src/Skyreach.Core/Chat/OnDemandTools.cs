@@ -49,7 +49,7 @@ internal static class OnDemandTools
 
     private static readonly Group Settings = new("settings",
         "app_status, list_settings, change_settings, app_action: read and control Skyreach itself, the app the user talks to you in: its settings, shortcuts, voice, models, language, pet, chats, updates, restart, quit. " +
-        "view_skyreach: see its own overlay or settings window, to help the user with what they see there. " +
+        "view_skyreach: see its overlay or settings window to explain it. " +
         "The Mirror酱 CDK is a secret: never ask for it, look for it or repeat it.",
         AppTools.Instructions, Pick(AppTools.All, AppTools.Status, AppTools.List, AppTools.View, AppTools.Change, AppTools.Act));
     private static readonly Group Notes = new("notes",

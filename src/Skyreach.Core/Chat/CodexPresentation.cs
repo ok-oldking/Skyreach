@@ -12,8 +12,8 @@ public sealed class CodexPresentation(Action<ChatMessage> display, Action<string
     private readonly ReplyScope _scope = scope ?? new(freeMic: false);
 
     internal const string CorrectionRule = "Correct only clear speech recognition errors in voice/mic #ID. " +
-        "Then also fix grammar, such as tense, agreement and articles, with the smallest change. Grammar alone is no reason to correct. " +
-        "Otherwise keep what the user said: meaning, language, wording, fillers, repetitions and stutters. " +
+        "Then also fix grammar (tense, agreement, articles) with the smallest change, but never correct for grammar alone. " +
+        "Otherwise keep meaning, language, wording, fillers, repetitions and stutters. " +
         "Never polish, translate or include typed text. Skip corrections if unsure, unchanged or ignored.";
 
     internal const string Instructions = $"""
