@@ -596,6 +596,11 @@ The announcements come from [codex-resets.com](https://codex-resets.com), a webs
 Skyreach asks the website when it reads the limits of Codex, keeps an answer for five minutes, and sends nothing about you or your account. When it does not answer, you see the usual times. Claude Code and Antigravity always show their own times:
 claude-resets.com, which collects their announcements, does not tell when a coming reset happens. A task that waits for a limit goes by the time of the provider.
 
+**Manual resets.** Codex accounts can earn resets that you use yourself. When an account has some, a line below its limits says how many, such as “2 manual resets available”. The **Use reset** button beside it appears only when a reset helps:
+the 5-hour or the weekly limit is used up, or a reset expires within 24 hours, which the line then says too. The button first asks you to confirm, because this spends one reset of that account and cannot be undone. When one is about to expire,
+Skyreach uses the one that expires first. Afterwards the popup says what happened, and Skyreach reads the limits again. When the connection fails and nobody knows whether the reset was used, Skyreach says so. **Try again** then repeats the same attempt and cannot
+use a second reset. Skyreach never uses a reset by itself, and the chat cannot do it either.
+
 Click an entry to read the task in full, in place of the conversation. While it runs, you see what the other chat has written so far, and new text
 appears within about a second. When it completes, the same view changes to the whole result, from its first line. You can scroll, select and copy it.
 The message that was sent is folded under the title. Click the title or the arrow beside it to show or hide it. A long message scrolls in its own box.

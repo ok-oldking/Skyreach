@@ -14,7 +14,7 @@ namespace Skyreach.App.Controls;
 
 /// <summary>
 /// What is used of an agent's account, as a ring. Its tip has a bar for each limit. It only shows, and a click does nothing. With <see cref="TakeOver"/>, or with the
-/// link of a global reset, a popup takes the place of the tip. It stays open while the mouse moves into it, and opens with Enter as well.
+/// link of a global reset or the button for a manual one, a popup takes the place of the tip. It stays open while the mouse moves into it, and opens with Enter as well.
 /// </summary>
 public partial class UsageRing : UserControl
 {
@@ -41,6 +41,7 @@ public partial class UsageRing : UserControl
     public string Problem { get => GetValue(ProblemProperty); set => SetValue(ProblemProperty, value); }
 
     private static readonly StyledProperty<GlobalReset?> GlobalResetProperty = AvaloniaProperty.Register<UsageRing, GlobalReset?>("GlobalReset");
+    private static readonly StyledProperty<bool> OffersResetProperty = AvaloniaProperty.Register<UsageRing, bool>("OffersReset");
     /// <summary>Where the mouse is on the screen, also while it is over neither the ring nor the popup. Set on the window for all its rings.</summary>
     internal static readonly AttachedProperty<Func<(int X, int Y)?>?> MouseProperty =
         AvaloniaProperty.RegisterAttached<UsageRing, Control, Func<(int X, int Y)?>?>("Mouse", inherits: true);
@@ -66,11 +67,12 @@ public partial class UsageRing : UserControl
     {
         InitializeComponent();
         Bind(GlobalResetProperty, CompiledBinding.Create((UsageRing r) => r.Agent!.GlobalReset, this));
+        Bind(OffersResetProperty, CompiledBinding.Create((UsageRing r) => r.Agent!.OffersReset, this));
         ToolTip.AddToolTipOpeningHandler(Ring, (_, _) => Looking?.Execute(Shown));
         // It also closes by itself, when the ring goes away.
         Sheet.Closed += (_, _) =>
         {
-            _byKeyboard = false;
+            _byKeyboard = SheetBody.Focusable = false;
             if (Current == this) Current = null;
         };
         _opens.Tick += (_, _) => { Open(); Watch(); };
@@ -105,7 +107,16 @@ public partial class UsageRing : UserControl
                 // It would stay in front of the browser.
                 Close();
             }
-            if (e.Source is Button { DataContext: UsageAgent agent }) TakeOver?.Execute(agent);
+            if (e.Source is not Button { DataContext: UsageAgent agent } button) return;
+            if (button.Classes.Contains("takeOver")) TakeOver?.Execute(agent);
+            else if (!_byKeyboard) return;
+            // The pressed button makes room for the next step. After the last one, a second Enter must not press another button.
+            else if (button.Classes.Contains("confirmReset"))
+            {
+                SheetBody.Focusable = true;
+                SheetBody.Focus();
+            }
+            else FocusButton();
         });
     }
 
@@ -167,14 +178,14 @@ public partial class UsageRing : UserControl
 
     private static PixelRect OnScreen(Visual visual) => new(visual.PointToScreen(default), visual.PointToScreen(new Point(visual.Bounds.Width, visual.Bounds.Height)));
 
-    // An agent to change to comes before a link.
+    // An agent to change to comes before what uses a reset and before a link. While there is a question about a reset, its harmless answer comes first.
     private void FocusButton() => Dispatcher.UIThread.Post(() =>
-        Accounts.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible).OrderBy(b => b.Classes.Contains("link")).FirstOrDefault()?.Focus(NavigationMethod.Tab), DispatcherPriority.Loaded);
+        Accounts.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible).OrderBy(b => b.Classes.Contains("cancelReset") ? 0 : b.Classes.Contains("takeOver") ? 1 : b.Classes.Contains("link") ? 3 : 2).FirstOrDefault()?.Focus(NavigationMethod.Tab), DispatcherPriority.Loaded);
 
     /// <summary>Only a popup lets the mouse in, so it takes the place of the tip while there is something to click, also of one that is open.</summary>
     private void ChooseTip()
     {
-        var popup = TakeOver != null || GetValue(GlobalResetProperty) != null;
+        var popup = TakeOver != null || GetValue(GlobalResetProperty) != null || GetValue(OffersResetProperty);
         if (popup == HasPopup) return;
         ToolTip.SetIsOpen(Ring, false);
         Close();
@@ -207,7 +218,7 @@ public partial class UsageRing : UserControl
         if (change.Property == ProblemProperty) (ProblemText.Text, ProblemText.IsVisible) = (Problem, Problem.Length > 0);
         // The time of a global reset has more words.
         if (change.Property == AllProperty || change.Property == GlobalResetProperty) Tip.Width = All != null ? 440 : GetValue(GlobalResetProperty) != null ? 350 : 320;
-        if (change.Property == TakeOverProperty || change.Property == GlobalResetProperty) ChooseTip();
+        if (change.Property == TakeOverProperty || change.Property == GlobalResetProperty || change.Property == OffersResetProperty) ChooseTip();
         if (change.Property != AgentProperty && change.Property != AllProperty) return;
         Ring.DataContext = Agent;
         Ring.IsVisible = Agent != null;

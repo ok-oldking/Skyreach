@@ -83,16 +83,37 @@ public sealed class MergeSettingsAndCheckTests : ParallelWork
     }
 
     [Fact]
-    public async Task WorkThatWaitedForAConfirmedCommandGoesOnWithTheProjectsOwnCheck()
+    public async Task TheDotnetCheckRunsTheProjectsTestsOnTheChosenCommit()
     {
         Write(_project, "App.csproj", Solution);
         Commit(_project, "Project", "App.csproj");
+        var bad = OldMerge("bad00000", "broken.cs", MergeState.Waiting, MergeNeed.Command);
+        var check = Assert.IsType<ProjectCheck>(await ProjectCheck.FindAsync(bad.Repo, _project, bad.Start, default));
+        var progress = new MergeProgress(TimeProvider.System);
+        var (passed, output) = await BranchMerges.CheckAsync(bad, bad.Commit, check, progress, ["Running the project's check"], default);
+        Assert.False(passed);
+        Assert.Contains("It is broken", output);
+        var baseline = await BranchMerges.CheckAsync(bad, bad.Start, check, progress, ["Checking {0} without these changes", bad.Target], default);
+        Assert.True(baseline.Passed, baseline.Output);
+        var changed = OldMerge("5c419700", "App.csproj", MergeState.Blocked, MergeNeed.Script);
+        Assert.Equal(["App.csproj"], await BranchMerges.ScriptsAsync(changed with { On = changed.Start, Candidate = changed.Commit }, check.Command, default));
+    }
+
+    [Fact]
+    public async Task WorkThatWaitedForAConfirmedCommandGoesOnWithTheProjectsOwnCheck()
+    {
+        // The queue checks the pair, then each branch and the baseline. Keep repeated SDK starts out of its wait.
+        var wrapper = OperatingSystem.IsWindows() ? "gradlew.bat" : "gradlew";
+        Write(_project, wrapper, OperatingSystem.IsWindows()
+            ? "@if exist broken.cs (echo It is broken & exit /b 1)\r\n@exit /b 0\r\n"
+            : "if test -f broken.cs; then echo 'It is broken'; exit 1; fi\n");
+        Commit(_project, "Project", wrapper);
         // The state of a real one: it waited for a command, and the user had never chosen one.
         var good = OldMerge("3649df8e", "good.cs", MergeState.Waiting, MergeNeed.Command, "Confirm the command that checks this project once, in Settings under Other chats. Until then nothing is merged.");
         var bad = OldMerge("bad00000", "broken.cs", MergeState.Waiting, MergeNeed.Command);
         var held = OldMerge("held0000", "held.cs", MergeState.Blocked, MergeNeed.Hold) with { Hold = "Choose one" };
         // It changes what the check is made of, so it needs the user now as before.
-        var script = OldMerge("5c419700", "App.csproj", MergeState.Blocked, MergeNeed.Script, "The task changes what the confirmed check runs: {0}. Look at that on {1}, then confirm the command again.") with { Parts = ["a", "b"] };
+        var script = OldMerge("5c419700", wrapper, MergeState.Blocked, MergeNeed.Script, "The task changes what the confirmed check runs: {0}. Look at that on {1}, then confirm the command again.") with { Parts = ["a", "b"] };
         SaveOld(null, good, bad, held, script);
         await using var tasks = Merging(confirmed: false);
         tasks.Start();

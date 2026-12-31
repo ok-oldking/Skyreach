@@ -35,7 +35,7 @@ public sealed class AppHost : IAsyncDisposable
         };
         Localizer.Instance.SetLanguage(Settings.Language);
         Agents = new AgentTasks { PendingProjectRules = () => Guide.ProjectRules, CleanBuildOutputs = platform.CleanBuildOutputs };
-        Limits = new UsageLimits((app, token) => Agents.CodexLimitsAsync(app, token));
+        Limits = new UsageLimits((app, token) => Agents.CodexLimitsAsync(app, token), (app, token) => Agents.CodexResetsAsync(app, token));
         Agents.UsageLimits = Limits;
         Chat = CreateChat();
         Agents.MainReviewer = () => (Chat as CodexAppServerBackend)?.MainReviewer();

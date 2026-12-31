@@ -69,6 +69,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     public OverlayViewModel(AppHost host)
     {
         _host = host;
+        foreach (var agent in UsageAgents) agent.UseReset = UseResetAsync;
         host.Platform.Audio.SelectedDevice = host.Settings.AudioChoices.PcOutput;
         MainQuota = new(host);
         host.Guide.Notice += message =>
