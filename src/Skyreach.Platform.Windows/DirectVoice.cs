@@ -1,5 +1,6 @@
 using NAudio.CoreAudioApi;
 using Skyreach.Core.Diagnostics;
+using Skyreach.Core.Platform;
 using static Skyreach.Platform.Windows.LocalAudioDevices;
 
 namespace Skyreach.Platform.Windows;
@@ -26,7 +27,7 @@ internal sealed class DirectVoice : IDisposable
     public bool CancelsEcho => _aligned;
     internal bool ReferenceStarted { get; private set; }
     public string Diagnostics => _processor?.Diagnostics ?? "aec=unavailable";
-    public Func<float[]>? Recheck(double seconds) => _processor?.Recheck(seconds);
+    public Func<SpeakerCheck>? Recheck(double seconds) => _processor?.Recheck(seconds);
     internal bool Processing => _processor != null;
 
     internal DirectVoice(int rate, bool systemEcho, bool systemNoise, Action<float[]> deliver,

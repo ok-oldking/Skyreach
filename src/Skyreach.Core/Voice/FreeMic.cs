@@ -313,7 +313,7 @@ public sealed class FreeMic : IDisposable
         var cancel = run.Token;
         // An event must not follow Stop.
         void Raise(Action action) { lock (_gate) if (!cancel.IsCancellationRequested) action(); }
-        var finished = Channel.CreateUnbounded<(int Id, float[] Audio, bool CutOff, Func<float[]>? Recheck)>();
+        var finished = Channel.CreateUnbounded<(int Id, float[] Audio, bool CutOff, Func<SpeakerCheck>? Recheck)>();
         Task? finishing = null;
         try
         {
@@ -414,7 +414,7 @@ public sealed class FreeMic : IDisposable
         }
     }
 
-    private async Task ListenAsync(ChannelReader<float[]> blocks, ChannelWriter<(int, float[], bool, Func<float[]>?)> finished, ISpeechDetector detector,
+    private async Task ListenAsync(ChannelReader<float[]> blocks, ChannelWriter<(int, float[], bool, Func<SpeakerCheck>?)> finished, ISpeechDetector detector,
         SpeakerEcho? echo, IMicrophoneStream stream, Action<Action> raise, CancellationToken cancel)
     {
         var turns = new SpeechTurns();
@@ -518,7 +518,7 @@ public sealed class FreeMic : IDisposable
     private static void LogDrop(int id, int samples, string reason) =>
         Log.Info($"Free mic utterance {id} seconds={samples / 16_000.0:F1} ignored: {reason}");
 
-    private async Task FinishAsync(ChannelReader<(int Id, float[] Audio, bool CutOff, Func<float[]>? Recheck)> finished, FreeMicOptions options, Action<Action> raise, CancellationToken cancel)
+    private async Task FinishAsync(ChannelReader<(int Id, float[] Audio, bool CutOff, Func<SpeakerCheck>? Recheck)> finished, FreeMicOptions options, Action<Action> raise, CancellationToken cancel)
     {
         await foreach (var (id, audio, cutOff, recheck) in finished.ReadAllAsync(CancellationToken.None))
         {
@@ -529,7 +529,8 @@ public sealed class FreeMic : IDisposable
             }
             try
             {
-                if (recheck != null && !StillSpeech(id, recheck))
+                SpeakerCheck? check = null;
+                if (recheck != null && !StillSpeech(id, recheck, out check))
                 {
                     LogDrop(id, audio.Length, "speaker audio (second pass)");
                     raise(() => Rejected?.Invoke(id, "speaker audio"));
@@ -547,6 +548,16 @@ public sealed class FreeMic : IDisposable
                 }
                 var own = failed && !string.IsNullOrWhiteSpace(OwnSpeech?.Invoke());
                 var reason = text == null ? null : Reject(text, OwnSpeech?.Invoke() ?? "", required: options.Model != null);
+                // The PC played something during these words.
+                var echo = reason != null || text == null || recheck == null ? null :
+                    Normalize(text).Length == 0 ? "speaker audio (no words)" :
+                    check != null && RepeatsSpeakers(id, (options.Model ?? options.CheckModel)!, text, check) ? "speaker audio (same words)" : null;
+                if (echo != null)
+                {
+                    LogDrop(id, audio.Length, echo);
+                    raise(() => Rejected?.Invoke(id, "speaker audio"));
+                    continue;
+                }
                 var opus = reason == null && options.Model == null ? VoiceMessage.Encode(audio) : null;
                 if (reason != null || options.Model == null && opus == null)
                 {
@@ -581,12 +592,14 @@ public sealed class FreeMic : IDisposable
     /// The echo filter needs some seconds to learn a room and lets speech from the speakers through until then. A person is
     /// still there when the same audio passes a filter that has learned it. The same measure of speech as for a turn applies.
     /// </summary>
-    private bool StillSpeech(int id, Func<float[]> recheck)
+    private bool StillSpeech(int id, Func<SpeakerCheck> recheck, out SpeakerCheck? check)
     {
+        check = null;
         try
         {
             var started = Stopwatch.GetTimestamp();
-            var audio = recheck();
+            check = recheck();
+            var audio = check.Voice;
             using var detector = _createDetector();
             var speech = HasSpeech(audio, detector, MinLevel?.Invoke() ?? LevelGate.Off);
             Log.Info($"Free mic second pass id={id} speech={speech} latency_ms={Stopwatch.GetElapsedTime(started).TotalMilliseconds:F0}");
@@ -597,6 +610,29 @@ public sealed class FreeMic : IDisposable
         {
             Log.Warning($"Free mic could not check utterance {id} for echo ({error.GetType().Name}: {error.Message})");
             return true;
+        }
+    }
+
+    /// <summary>
+    /// Some echo stays after the second pass, for example when the phone changes its level all the time. It can be told by its
+    /// words: they are the ones that the PC played. What a person says over it is in the cleaned audio and has other words.
+    /// </summary>
+    private bool RepeatsSpeakers(int id, string model, string text, SpeakerCheck check)
+    {
+        try
+        {
+            var started = Stopwatch.GetTimestamp();
+            var words = Normalize(_transcribe(model, check.Voice));
+            if (words.Length == 0) words = Normalize(text);
+            var played = Normalize(_transcribe(model, check.Played));
+            var same = IsOwnSpeech(words, played);
+            Log.Info($"Free mic speaker words id={id} heard={words.Length} played={played.Length} same={same} latency_ms={Stopwatch.GetElapsedTime(started).TotalMilliseconds:F0}");
+            return same;
+        }
+        catch (Exception error)
+        {
+            Log.Warning($"Free mic could not compare utterance {id} with the speakers ({error.GetType().Name})");
+            return false;
         }
     }
 
@@ -631,10 +667,10 @@ public sealed class FreeMic : IDisposable
         return IsOwnSpeech(words, Normalize(ownSpeech)) ? "Skyreach's own voice" : null;
     }
 
-    private static string Normalize(string text) => string.Concat(text.Where(char.IsLetterOrDigit)).ToLowerInvariant();
+    internal static string Normalize(string text) => string.Concat(text.Where(char.IsLetterOrDigit)).ToLowerInvariant();
 
-    /// <summary>Most of the words were just spoken by Skyreach, in the same order. Short answers often repeat its words.</summary>
-    private static bool IsOwnSpeech(string words, string own)
+    /// <summary>Most of the words were just spoken by Skyreach or another app, in the same order. Short answers often repeat its words.</summary>
+    internal static bool IsOwnSpeech(string words, string own)
     {
         var shortest = words.Any(c => c >= 0x2E80) ? 6 : 16;
         if (words.Length < shortest || own.Length < shortest) return false;

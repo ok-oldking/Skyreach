@@ -1,3 +1,4 @@
+using Skyreach.Core.Platform;
 using SoundFlow.Extensions.WebRtc.Apm;
 
 namespace Skyreach.Platform.Windows;
@@ -190,8 +191,8 @@ internal sealed class LocalVoiceProcessor : IDisposable
         return _voice[0];
     }
 
-    /// <summary>See <see cref="Core.Platform.IMicrophoneStream.Recheck"/>. Any thread may call this.</summary>
-    public Func<float[]>? Recheck(double seconds)
+    /// <summary>See <see cref="IMicrophoneStream.Recheck"/>. Any thread may call this.</summary>
+    public Func<SpeakerCheck>? Recheck(double seconds)
     {
         if (_replay.Last(seconds) is not { } frames) return null;
         return () =>
@@ -199,19 +200,22 @@ internal sealed class LocalVoiceProcessor : IDisposable
             var size = frames[0].Mic.Length;
             using var again = new LocalVoiceProcessor(size * 100);
             var voice = new float[frames.Length * size];
+            var played = new float[frames.Length * Frame];
             var gain = ReferenceGain.For(frames.Max(frame => frame.Reference.Max(Math.Abs)));
             // The first pass only learns the room. The time between the two signals is already settled.
             for (int pass = 0; pass < 2; pass++)
                 for (int i = 0; i < frames.Length; i++)
                 {
                     for (int j = 0; j < Frame; j++) again._reference[0][j] = frames[i].Reference[j] * gain;
+                    again._reference[0].CopyTo(played, i * Frame);
                     again.Reverse();
                     frames[i].Mic.CopyTo(again._input[0], 0);
                     Check(again._apm.ProcessStream(again._input, again._capture, again._capture, again._voice));
                     again._voice[0].CopyTo(voice, i * size);
                 }
-            var wanted = Math.Min(voice.Length, (int)Math.Ceiling(seconds * 100) * size);
-            return WindowsMicrophone.Resample(voice[^wanted..], size * 100, 16_000);
+            var wanted = Math.Min(frames.Length, (int)Math.Ceiling(seconds * 100));
+            return new(WindowsMicrophone.Resample(voice[^(wanted * size)..], size * 100, 16_000),
+                WindowsMicrophone.Resample(played[^(wanted * Frame)..], Rate, 16_000));
         };
     }
 

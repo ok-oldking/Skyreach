@@ -58,6 +58,11 @@ public sealed record VoiceClarityInfo(VoiceClarityStatus Status, MicrophoneDevic
 /// <param name="Id">The system's ID of the device. It can change when a device is plugged in elsewhere; the name then finds it.</param>
 public sealed record MicrophoneDevice(string Id, string Name);
 
+/// <summary>The same seconds, both as 16 kHz mono.</summary>
+/// <param name="Voice">The microphone without the sound of the speakers.</param>
+/// <param name="Played">What the speakers played.</param>
+public sealed record SpeakerCheck(float[] Voice, float[] Played);
+
 public interface IMicrophoneStream : IDisposable
 {
     /// <summary>The device actually listening.</summary>
@@ -71,9 +76,9 @@ public interface IMicrophoneStream : IDisposable
 
     /// <summary>
     /// The last seconds once more, with the sound of the speakers removed by a filter that has heard all of them before. It
-    /// gives 16 kHz mono audio and takes a moment, so it runs later. Null when the speakers were silent, or it is too long ago.
+    /// takes a moment, so it runs later. Null when the speakers were silent, or it is too long ago.
     /// </summary>
-    Func<float[]>? Recheck(double seconds) => null;
+    Func<SpeakerCheck>? Recheck(double seconds) => null;
 }
 
 public interface IMicrophoneRecording : IDisposable

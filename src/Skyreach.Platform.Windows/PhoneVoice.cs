@@ -18,7 +18,7 @@ internal sealed class PhoneVoice(PhoneAudioOutput output, Action<float[]> delive
     public bool CancelsEcho => _voice?.CancelsEcho == true;
     public string EchoDiagnostics => $"route=phone-{(_local == null ? "phone" : "pc")} rtp_late_ms={_arrivalOffset / Ms} {_voice?.Diagnostics}";
 
-    public Func<float[]>? Recheck(double seconds) => _voice?.Recheck(seconds);
+    public Func<SpeakerCheck>? Recheck(double seconds) => _voice?.Recheck(seconds);
 
     public void Add(DecodedAudio block)
     {

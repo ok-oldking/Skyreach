@@ -31,7 +31,7 @@ public sealed class VirtualMicrophone : IVirtualMicrophone
     internal bool CancelsEcho(string id) => Processes(id) && _echo;
     internal string? EchoDiagnostics(string id) => Processes(id) ? $"route=virtual {_processor?.Diagnostics}" : null;
 
-    internal Func<float[]>? Recheck(string id, double seconds) => Processes(id) ? _processor?.Recheck(seconds) : null;
+    internal Func<SpeakerCheck>? Recheck(string id, double seconds) => Processes(id) ? _processor?.Recheck(seconds) : null;
 
     public Action<uint, uint, byte[]> StartPhone()
     {

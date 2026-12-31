@@ -44,8 +44,8 @@ public class FreeMicTests
         public volatile bool Absent;
         public volatile bool Disposed;
         public bool NoMonitor;
-        public Func<double, Func<float[]>?> Again = _ => null;
-        public Func<float[]>? Recheck(double seconds) => Again(seconds);
+        public Func<double, Func<SpeakerCheck>?> Again = _ => null;
+        public Func<SpeakerCheck>? Recheck(double seconds) => Again(seconds);
         private const string DeviceName = "Synthetic";
         MicrophoneDevice IMicrophoneStream.Device => new("id", DeviceName);
         public bool CancelsEcho { get; set; } = true;
@@ -109,6 +109,7 @@ public class FreeMicTests
         public readonly FreeMic Mic;
         public string Transcript = "Where is the exit?";
         public float[]? Recognized;
+        public Func<float[], string?>? Other;
         public Exception? Failure;
         private readonly Channel<string> _events = Channel.CreateUnbounded<string>();
         public Utterance? Last;
@@ -119,6 +120,7 @@ public class FreeMicTests
             Device = device;
             Mic = new FreeMic(device, device, (_, audio) =>
             {
+                if (Other?.Invoke(audio) is { } other) return other;
                 Recognized = audio;
                 return Failure == null ? Transcript : throw Failure;
             }, () => device);
@@ -422,6 +424,32 @@ public class FreeMicTests
     }
 
     [Theory]
+    // The levels say that somebody speaks each time. Only the words tell the video from the user.
+    [InlineData("two thousand so what", "so what should we do", "so what should we do", true, "rejected 1 speaker audio")]
+    [InlineData("", "", "so what should we do", true, "rejected 1 speaker audio")]
+    [InlineData("so what should we do", "", "last year so what should we do", true, "rejected 1 speaker audio")]
+    [InlineData("so what open this file", "please open this file", "so what should we do", true, "accepted 1")]
+    [InlineData("please open this file", "please open this file", "", true, "accepted 1")]
+    [InlineData("yes", "yes", "so what should we do yes", true, "accepted 1")]
+    // Another language while the PC is silent.
+    [InlineData("", "", "", false, "accepted 1")]
+    [InlineData("so what should we do", null, "so what should we do", true, "accepted 1")]
+    public async Task WordsThatThePcPlaysAreNotTheUsers(string first, string? cleaned, string video, bool plays, string expected)
+    {
+        float[] voice = [.. new float[16_000], .. Voice(2, 0.4), .. new float[16_000]], played = [0.5f];
+        using var test = new Session(new Device { Again = _ => plays ? () => new(voice, played) : null })
+        {
+            Transcript = first,
+            Other = audio => audio == played ? video : audio != voice ? null : cleaned ?? throw new InvalidOperationException("test"),
+        };
+        await test.StartAsync(check: "m");
+        test.Play(1, true);
+        test.Play(2.2, false);
+        await test.ExpectAsync("possible 1", "confirmed 1", "ended 1", expected);
+        test.ExpectNothing();
+    }
+
+    [Theory]
     [InlineData("echo", "rejected 1 speaker audio")]
     [InlineData("person", "accepted 1")]
     [InlineData("error", "accepted 1")]
@@ -436,8 +464,8 @@ public class FreeMicTests
                 asked = seconds;
                 return left switch
                 {
-                    "echo" => () => new float[(int)(seconds * 16_000)],
-                    "person" => () => [.. new float[16_000], .. Voice(2, 0.4), .. new float[16_000]],
+                    "echo" => () => new(new float[(int)(seconds * 16_000)], []),
+                    "person" => () => new([.. new float[16_000], .. Voice(2, 0.4), .. new float[16_000]], []),
                     "error" => () => throw new InvalidOperationException("test"),
                     _ => null,
                 };
