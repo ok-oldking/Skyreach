@@ -65,6 +65,8 @@
     <Setter Property="BorderThickness" Value="1" />
     <Setter Property="CornerRadius" Value="12" />
     <Setter Property="Padding" Value="10" />
+    <!-- Its content knows the height of the screen. -->
+    <Setter Property="MaxHeight" Value="Infinity" />
   </Style>
   <Style Selector="Button.audioRow">
     <Setter Property="Background" Value="Transparent" />

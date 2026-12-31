@@ -5,6 +5,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Primitives.PopupPositioning;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Threading;
 using Skyreach.App.Controls;
 using Skyreach.App.Services;
 using Skyreach.App.ViewModels;
@@ -12,28 +13,49 @@ using static Skyreach.Core.Localization.Localizer;
 
 namespace Skyreach.App.Views;
 
-internal sealed class SceneMenu(OverlayViewModel vm, Action setup)
+internal sealed class SceneMenu(OverlayViewModel vm, Control button, Action setup)
 {
     private readonly StackPanel _rows = new() { Width = 308 };
-    private readonly Flyout _flyout = new() { Placement = PlacementMode.TopEdgeAlignedRight };
+    private readonly ScrollViewer _scroller = new();
+    // Without the room above the button it covers the button instead of getting smaller.
+    private readonly Flyout _flyout = new()
+    {
+        Placement = PlacementMode.TopEdgeAlignedRight,
+        PlacementConstraintAdjustment = PopupPositionerConstraintAdjustment.FlipY | PopupPositionerConstraintAdjustment.SlideX | PopupPositionerConstraintAdjustment.SlideY
+    };
     private object? _state;
     private PhoneSpeech? _probed;
     private Control? _message;
     private string _epoch = "";
 
-    public static Flyout Create(OverlayViewModel vm, Action setup) => new SceneMenu(vm, setup).Build();
+    public static Flyout Create(OverlayViewModel vm, Control button, Action setup) => new SceneMenu(vm, button, setup).Build();
+
+    /// <summary>The padding and border of the menu, and a gap to both edges of the screen.</summary>
+    private const double Around = 2 * (10 + 1 + 4);
+    /// <summary>Only a menu that is higher than the whole screen scrolls.</summary>
+    internal static double MaxHeight(PixelRect workingArea, double scaling) => Math.Max(120, Math.Floor(workingArea.Height / scaling - Around));
+
+    private void FitScreen()
+    {
+        var screens = TopLevel.GetTopLevel(button)?.Screens;
+        if ((screens?.ScreenFromVisual(button) ?? screens?.Primary) is { } screen) _scroller.MaxHeight = MaxHeight(screen.WorkingArea, screen.Scaling);
+    }
 
     private Flyout Build()
     {
         _flyout.FlyoutPresenterClasses.Add("audio");
-        _flyout.Content = new ScrollViewer { Content = _rows, MaxHeight = 490 };
+        _scroller.Content = _rows;
+        _flyout.Content = _scroller;
         _flyout.Opening += (_, _) =>
         {
-            vm.ReadDevices();
+            // Opens at once with what is known. To wait for the devices or VB-CABLE here would hold back the menu for up to a second, and a
+            // second click meanwhile would close it as soon as it opens.
             _state = null;
             _probed = null;
+            FitScreen();
             Refresh();
             vm.DevicesChanged += Refresh;
+            _ = vm.ReadDevicesAsync();
         };
         _flyout.Closed += (_, _) => vm.DevicesChanged -= Refresh;
         return _flyout;
@@ -124,9 +146,11 @@ internal sealed class SceneMenu(OverlayViewModel vm, Action setup)
     {
         var panel = vm.MicPanel;
         var on = panel.Requested;
-        var reason = phone == null ? null : panel.SetupReason(phone, phone != _probed);
+        var reason = phone == null ? null : panel.SetupReason(phone);
+        var checking = phone != null && reason == null && !on && !panel.CableKnown;
+        if (phone != null && phone != _probed) Dispatcher.UIThread.Post(CheckCable);
         _probed = phone;
-        var note = reason ?? (phone == null ? T("Waiting for iPhone to connect…") :
+        var note = reason ?? (phone == null ? T("Waiting for iPhone to connect…") : checking ? T("Checking VB-CABLE…") :
             panel.Ready ? T("iPhone mic available to other apps") : on ? panel.Status : T("Let other apps use the iPhone mic"));
         var sub = Text(note, 11, reason != null || phone == null ? "WarningBrush" : "MutedTextBrush");
         sub.TextWrapping = TextWrapping.Wrap;
@@ -143,12 +167,18 @@ internal sealed class SceneMenu(OverlayViewModel vm, Action setup)
         }
         else
         {
-            var toggle = Switch(title, on, on || phone != null && !vm.SwitchingAudio,
+            var toggle = Switch(title, on, on || phone != null && !checking && !vm.SwitchingAudio,
                 () => Pick(box, confirmed => vm.ToggleSharing(phone, confirmed)));
             box.Padding = new Thickness(8, 7, 5, 7);
             box.Child = Line(Icon(AudioIconKind.Cable, on), labels, toggle);
         }
         _rows.Children.Add(box);
+    }
+
+    private async void CheckCable()
+    {
+        await vm.MicPanel.ProbeCableAsync();
+        if (_flyout.IsOpen) Refresh();
     }
 
     private void Refresh()
@@ -159,7 +189,7 @@ internal sealed class SceneMenu(OverlayViewModel vm, Action setup)
         // and a pending confirmation alone until a visible choice actually changes.
         object state = (vm.AudioEpoch, vm.Inputs, vm.Outputs, vm.ConnectedPhones.Count, recording,
             vm.OfflinePhone, vm.PcInput, vm.PcOutput, vm.ReadingOnPhone, vm.Narrating,
-            vm.RecordingNow, panel.Busy, panel.Requested, panel.Status, panel.Installing, panel.CableStatus,
+            vm.RecordingNow, panel.Busy, panel.Requested, panel.Status, panel.Installing, panel.CableStatus, panel.CableKnown,
             recording?.Outputs, recording?.SelectedOutput, Instance.Language);
         if (state.Equals(_state)) return;
         _state = state;
@@ -176,7 +206,7 @@ internal sealed class SceneMenu(OverlayViewModel vm, Action setup)
         }
         foreach (var phone in vm.ConnectedPhones)
         {
-            Device(AudioDevice.Phone(phone, true), phone == recording, confirmed => vm.PickInput(phone, "", confirmed),
+            Device(vm.PhoneDevice(phone, true), phone == recording, confirmed => vm.PickInput(phone, "", confirmed),
                 phone.SupportsRelease ? null : T("Update Skyreach Client on the phone."));
             if (phone == recording && phone.IsIos) Sharing(phone);
         }
@@ -195,12 +225,12 @@ internal sealed class SceneMenu(OverlayViewModel vm, Action setup)
         {
             var reason = phone != recording ? T("Record with {0} first", phone.Kind) :
                 panel.Requested ? T("Turn off virtual microphone first") : null;
-            var device = AudioDevice.Phone(phone, false);
+            var device = vm.PhoneDevice(phone, false);
             if (reason != null || phone.Outputs.Count == 0)
                 Device(device, phone == recording && vm.ReadingOnPhone, confirmed => vm.PickReading(phone, null, confirmed), reason);
             else
                 foreach (var (id, label) in phone.Outputs)
-                    Device(device with { Name = device.Name + " · " + label }, vm.ReadingOnPhone && phone.SelectedOutput == id,
+                    Device(vm.PhoneOutput(phone, label), vm.ReadingOnPhone && phone.SelectedOutput == id,
                         confirmed => vm.PickReading(phone, id, confirmed));
         }
         void PcOutput(string id, string name) => Device(AudioDevice.Output(name), !vm.ReadingOnPhone && id == vm.PcOutput,

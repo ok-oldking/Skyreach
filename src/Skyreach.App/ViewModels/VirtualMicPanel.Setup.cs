@@ -13,9 +13,12 @@ public sealed partial class VirtualMicPanel
     [ObservableProperty] private bool _canInstall;
     [ObservableProperty] private bool _installing;
 
-    private bool _cableReady;
+    private bool _cableReady, _probing;
+    /// <summary>False until VB-CABLE was looked for.</summary>
+    internal bool CableKnown { get; private set; }
     private void ShowCable(CableState state)
     {
+        CableKnown = true;
         _cableReady = state == CableState.Ready;
         CanInstall = state == CableState.Missing;
         CableStatus = state switch
@@ -31,6 +34,7 @@ public sealed partial class VirtualMicPanel
 
     private void SetupError(Exception ex)
     {
+        CableKnown = true;
         _cableReady = false;
         CanInstall = false;
         CableStatus = ex switch
@@ -52,17 +56,26 @@ public sealed partial class VirtualMicPanel
         return false;
     }
 
-    internal string? SetupReason(Services.PhoneSpeech phone, bool check)
+    /// <summary>Look for VB-CABLE again. It opens both ends of the cable, which takes half a second.</summary>
+    internal async Task ProbeCableAsync()
+    {
+        if (_probing || Installing || Active) return;
+        _probing = true;
+        try
+        {
+            var state = await Task.Run(Probe);
+            if (!Installing && !_host.IsClosing) ShowCable(state);
+        }
+        catch (Exception ex) { if (!Installing) SetupError(ex); }
+        finally { _probing = false; }
+    }
+
+    /// <summary>Why the phone cannot be shared, from what is known of VB-CABLE.</summary>
+    internal string? SetupReason(Services.PhoneSpeech phone)
     {
         if (!phone.SupportsVirtualMic) return T("Update Skyreach Client on the phone.");
         if (Installing) return T("Setting up VB-CABLE…");
-        if (Active) return null;
-        if (check)
-        {
-            try { ShowCable(Probe()); }
-            catch (Exception ex) { SetupError(ex); }
-        }
-        if (_cableReady) return null;
+        if (Active || _cableReady || !CableKnown) return null;
         return CanInstall ? T("Driver not installed") : T("VB-CABLE is unavailable");
     }
 

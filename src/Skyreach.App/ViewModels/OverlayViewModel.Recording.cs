@@ -22,15 +22,20 @@ public sealed partial class OverlayViewModel
     /// <summary>The user's words are being recorded. Not while free mic only listens, and not while the recording is prepared or sent.</summary>
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowsSpeechInBox))] private bool _isTakingSpeech;
     /// <summary>Words that the input method has not put into the text yet. They are in the message box all the same.</summary>
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(BoxIsEmpty), nameof(ShowsSpeechInBox), nameof(DictatesBesideDraft), nameof(ShowFreeMicRow))] private bool _isComposing;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(BoxIsEmpty), nameof(ShowsSpeechInBox), nameof(DictatesBesideDraft), nameof(ShowRecordingRow))] private bool _isComposing;
     /// <summary>Only the hint is in the message box, so the recording can take its place.</summary>
     public bool BoxIsEmpty => ComposerText.Length == 0 && !IsComposing;
     /// <summary>Hide the idle hint during speech. Keep any draft visible.</summary>
     public bool ShowsSpeechInBox => BoxIsEmpty && (IsDictating || IsTakingSpeech);
-    /// <summary>Keep the recording instructions above a draft.</summary>
+    /// <summary>The recording instructions, which have no room in the box then, are shown above it.</summary>
     public bool DictatesBesideDraft => IsDictating && !BoxIsEmpty;
+    /// <summary>That a recording was cancelled. It takes the place of the instructions, so that the view does not move for it either.</summary>
+    private bool NotesRecording => IsExpanded && Status.Length > 0 && Status == _recordingNote;
+    private string? _recordingNote;
+    public bool ShowRecordingNote => NotesRecording && !IsDictating;
+    public bool ShowRecordingRow => DictatesBesideDraft || ShowRecordingNote;
     /// <summary>Free mic has its own status row in the full view.</summary>
-    public bool ShowFreeMicRow => FreeMicOn && !IsSmallView && !DictatesBesideDraft;
+    public bool ShowFreeMicRow => FreeMicOn && !IsSmallView;
     /// <summary>The length of this recording, as minutes and seconds.</summary>
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(ElapsedTime))] private string _recordingTime = "00:00";
     public string ElapsedTime => RecordingTime.StartsWith('0') ? RecordingTime[1..] : RecordingTime;

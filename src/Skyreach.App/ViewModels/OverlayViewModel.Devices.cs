@@ -31,8 +31,9 @@ public sealed record AudioDevice(string Name, AudioIconKind Icon, bool Disconnec
         return new(name, headphones ? AudioIconKind.Headphones : AudioIconKind.Speaker, missing);
     }
 
-    internal static AudioDevice Phone(PhoneSpeech phone, bool input) =>
-        new(phone.Kind == phone.DeviceName ? phone.Kind : $"{phone.Kind} · {phone.DeviceName}",
+    /// <param name="named">With the name that the phone gives itself. It is in the language of the phone.</param>
+    internal static AudioDevice Phone(PhoneSpeech phone, bool input, bool named) =>
+        new(!named || phone.Kind == phone.DeviceName ? phone.Kind : $"{phone.Kind} · {phone.DeviceName}",
             input ? AudioIconKind.PhoneMic : AudioIconKind.PhoneSpeaker);
 }
 
@@ -44,7 +45,17 @@ public sealed partial class OverlayViewModel
     internal bool OfflinePhone => RecordingPhone == null && WaitingForInput && !SwitchingAudio;
     internal bool OfflineIPhone => OfflinePhone && Settings.AudioChoices.IPhone;
     internal bool ReadingOnPhone => !MicPanel.Requested && !PhoneOnPc && (RecordingPhone != null || OfflinePhone);
-    public AudioDevice RecordingDevice => RecordingPhone is { } phone ? AudioDevice.Phone(phone, true) :
+    /// <summary>In English an iPhone is only "iPhone", unless there is another one to tell it from.</summary>
+    internal AudioDevice PhoneDevice(PhoneSpeech phone, bool input) =>
+        AudioDevice.Phone(phone, input, !phone.IsIos || Instance.Language == "zh" || ConnectedPhones.Count(p => p.IsIos) > 1);
+    /// <summary>An output of the phone, or the phone alone when the output has only its name.</summary>
+    internal AudioDevice PhoneOutput(PhoneSpeech phone, string output)
+    {
+        var device = PhoneDevice(phone, false);
+        var itself = phone.IsIos && Instance.Language != "zh" && (output == phone.DeviceName || output is "iPhone" or "手机");
+        return itself ? device : device with { Name = device.Name + " · " + output };
+    }
+    public AudioDevice RecordingDevice => RecordingPhone is { } phone ? PhoneDevice(phone, true) :
         OfflinePhone ? new(OfflineIPhone ? "iPhone" : T("Phone"), AudioIconKind.PhoneMic, true) :
         AudioDevice.Input(PcInput, MicPanel.InputMissing);
     internal AudioDevice PcSpeaker => PcOutput.Length == 0 ? AudioDevice.Output(T("System default")) :
@@ -56,9 +67,8 @@ public sealed partial class OverlayViewModel
         {
             if (Muted) return new(T("Off"), AudioIconKind.Muted);
             if (!ReadingOnPhone) return PcSpeaker;
-            var device = RecordingDevice with { Icon = AudioIconKind.PhoneSpeaker };
             return RecordingPhone is { SelectedOutput: { } id } phone && phone.Outputs.TryGetValue(id, out var name)
-                ? device with { Name = device.Name + " · " + name } : device;
+                ? PhoneOutput(phone, name) : RecordingDevice with { Icon = AudioIconKind.PhoneSpeaker };
         }
     }
     public string DeviceTip => T("Recording: {0}\nReading aloud: {1}", RecordingDevice.Description +

@@ -428,13 +428,13 @@ public partial class CompanionOverlayTests
             Assert.True(phone.LocalPlayback && peer.AcceptsAudio);
             var speakers = (MenuSpeakers)host.Platform.Audio;
             speakers.Connected = false;
-            vm.ReadDevices();
+            await vm.ReadDevicesAsync();
             await Drawn();
             Assert.Equal(new AudioDevice("耳机 (Bluetooth)", AudioIconKind.Headphones, true), vm.ReadingDevice);
             Assert.False(Item("耳机 (Bluetooth)").IsEnabled);
             Assert.Contains("耳机 (Bluetooth)", vm.DeviceTip);
             speakers.Connected = true;
-            vm.ReadDevices();
+            await vm.ReadDevicesAsync();
             await Drawn();
             Assert.False(vm.ReadingDevice.Disconnected);
             await Click("iPhone", true);

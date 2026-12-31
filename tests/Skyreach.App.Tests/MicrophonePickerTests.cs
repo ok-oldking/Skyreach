@@ -42,7 +42,8 @@ public partial class CompanionOverlayTests
             await Drawn();
             var flyout = Assert.IsType<Flyout>(window.MicrophonePicker.Flyout);
             flyout.ShowAt(window.MicrophonePicker);
-            await Drawn();
+            // It opens before Windows has listed the devices.
+            await Until(() => SceneButtons(flyout).Any(i => Avalonia.Automation.AutomationProperties.GetName(i) == "Synthetic"));
             var scenes = SceneButtons(flyout);
             Assert.DoesNotContain(scenes, i => Avalonia.Automation.AutomationProperties.GetName(i) == "虚拟麦克风");
             Assert.Contains(scenes, i => i.Classes.Contains("selected") && Avalonia.Automation.AutomationProperties.GetName(i) == "系统默认");

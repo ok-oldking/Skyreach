@@ -161,7 +161,7 @@ public partial class OverlayWindow : Window
         WireDrag(Pet);
         Pet.ContextMenu = _audioMenu;
         _audioMenu.Opening += (_, _) => BuildAudioMenu();
-        MicrophonePicker.Flyout = SceneMenu.Create(vm, () => VirtualMicSettingsRequested?.Invoke());
+        MicrophonePicker.Flyout = SceneMenu.Create(vm, MicrophonePicker, () => VirtualMicSettingsRequested?.Invoke());
         SetPetHeight(host.Settings.PetHeight);
         MinWidth = MinimumViewWidth;
         Pet.PointerWheelChanged += ZoomPet;

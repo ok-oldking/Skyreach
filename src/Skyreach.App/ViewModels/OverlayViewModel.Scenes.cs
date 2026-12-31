@@ -78,31 +78,29 @@ public sealed partial class OverlayViewModel
     internal string PcOutput => Settings.AudioChoices.PcOutput;
     internal string PcInput => Settings.SttInputDevice;
     private DateTime _nextDevices;
-    private bool _checkingDevices;
-    internal void ReadDevices()
+    private bool _checkingDevices, _devicesRead;
+
+    private void PollDevices()
     {
-        Inputs = _host.Dictation.InputDevices();
-        MicPanel.UpdateInputStatus(Inputs);
-        try { Outputs = _host.Platform.Audio.Devices(); }
-        catch (Exception e)
-        {
-            Outputs = new Dictionary<string, string>();
-            Skyreach.Core.Diagnostics.Log.Warning(e.Message);
-        }
-        RefreshDevices();
+        if (DateTime.UtcNow < _nextDevices) return;
+        // Once in any case, so that the device menu has them when it opens for the first time.
+        if (_devicesRead && !HasPhoneAudioControl && DevicesChanged == null && (!IsExpanded || PcOutput.Length == 0)) return;
+        _ = ReadDevicesAsync();
     }
 
-    private async void PollDevices()
+    /// <summary>Windows takes a quarter of a second to list them, so never on the thread of the view.</summary>
+    internal async Task ReadDevicesAsync()
     {
-        if (_checkingDevices || DateTime.UtcNow < _nextDevices) return;
-        if (!HasPhoneAudioControl && DevicesChanged == null && (!IsExpanded || PcOutput.Length == 0)) return;
+        if (_checkingDevices) return;
         _checkingDevices = true;
         try
         {
             var devices = await Task.Run(() => (_host.Dictation.InputDevices(), _host.Platform.Audio.Devices()));
-            if (_host.IsClosing || Inputs.SequenceEqual(devices.Item1) && Outputs.SequenceEqual(devices.Item2)) return;
+            if (_host.IsClosing) return;
+            _devicesRead = true;
+            MicPanel.UpdateInputStatus(devices.Item1);
+            if (Inputs.SequenceEqual(devices.Item1) && Outputs.SequenceEqual(devices.Item2)) return;
             (Inputs, Outputs) = devices;
-            MicPanel.UpdateInputStatus(Inputs);
             RefreshScene();
         }
         catch (Exception e) { Skyreach.Core.Diagnostics.Log.Warning(e.Message); }

@@ -182,14 +182,14 @@ public sealed partial class OverlayViewModel : ObservableObject
 
     [ObservableProperty] [NotifyCanExecuteChangedFor(nameof(SendCommand))] private ChatSession? _session;
     [ObservableProperty] [NotifyCanExecuteChangedFor(nameof(SendCommand))]
-    [NotifyPropertyChangedFor(nameof(BoxIsEmpty), nameof(ShowsSpeechInBox), nameof(DictatesBesideDraft), nameof(ShowFreeMicRow))]
+    [NotifyPropertyChangedFor(nameof(BoxIsEmpty), nameof(ShowsSpeechInBox), nameof(DictatesBesideDraft), nameof(ShowRecordingRow))]
     private string _composerText = "";
     private bool _uneditedDictation;
     partial void OnComposerTextChanged(string value) => _uneditedDictation = false;
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowStatus))] private string _status = "";
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowStatus), nameof(ShowRecordingNote), nameof(ShowRecordingRow))] private string _status = "";
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(ShowStatus))] private bool _statusIsError;
     /// <summary>That the agent is connected is no news beside the label of free mic, which listens because of it.</summary>
-    public bool ShowStatus => Status.Length > 0 && !(IsSmallView && ShowFreeMicStatus && IsConnected && !StatusIsError && Status == ConnectionStatus);
+    public bool ShowStatus => Status.Length > 0 && !NotesRecording && !(IsSmallView && ShowFreeMicStatus && IsConnected && !StatusIsError && Status == ConnectionStatus);
     /// <summary>The error in the words of the app that sent it.</summary>
     [ObservableProperty] private string? _statusDetails;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(ConnectionLabel), nameof(ShowStatus))] private bool _isConnected;
@@ -283,7 +283,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsBusy), nameof(Caption), nameof(HasReplyText), nameof(Activity))] private bool _isReading;
     [ObservableProperty] private double _readingProgress;
     [ObservableProperty] [NotifyCanExecuteChangedFor(nameof(SendCommand))]
-    [NotifyPropertyChangedFor(nameof(IsListening), nameof(IsDictating), nameof(ComposerHint), nameof(ShowComposer), nameof(FitsText), nameof(Activity), nameof(ShowsBackground), nameof(ShowFreeMicStatus), nameof(ShowStatus), nameof(ShowsSpeechInBox), nameof(DictatesBesideDraft), nameof(ShowFreeMicRow))]
+    [NotifyPropertyChangedFor(nameof(IsListening), nameof(IsDictating), nameof(ComposerHint), nameof(ShowComposer), nameof(FitsText), nameof(Activity), nameof(ShowsBackground), nameof(ShowFreeMicStatus), nameof(ShowStatus), nameof(ShowsSpeechInBox), nameof(DictatesBesideDraft), nameof(ShowRecordingNote), nameof(ShowRecordingRow))]
     private DictationPhase _dictation;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(AgentModelLabel))] private string _modelLabel = "";
     /// <summary>Who answers, for the button that changes it.</summary>
@@ -298,7 +298,7 @@ public sealed partial class OverlayViewModel : ObservableObject
     // The overlay has three views, chosen by where the mouse is (see OverlayWindow):
     // only the pet; the small view (a few subtitle rows of the reply); the full view
     // (header, whole conversation and composer).
-    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsSmallView), nameof(ShowComposer), nameof(FitsText), nameof(ShowStatus), nameof(ShowFreeMicRow))] private bool _isExpanded;
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsSmallView), nameof(ShowComposer), nameof(FitsText), nameof(ShowStatus), nameof(ShowFreeMicRow), nameof(ShowRecordingNote), nameof(ShowRecordingRow))] private bool _isExpanded;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(IsSmallView), nameof(FitsText), nameof(ShowStatus), nameof(ShowFreeMicRow))] private bool _isContentVisible = true;
     [ObservableProperty] [NotifyPropertyChangedFor(nameof(TaskRequestMaxHeight))] private double _replyMaxHeight = 520;
     /// <summary>The chosen conversation height or the space inherited by a task. NaN fits the content.</summary>
@@ -970,6 +970,7 @@ public sealed partial class OverlayViewModel : ObservableObject
         Dictation = DictationPhase.Cancelling;
         if (_dictationUtterance is { } utterance) Snapshots.Discard(utterance);
         _dictationUtterance = null;
+        _recordingNote = message;
         SetStatus(message);
         _host.Dictation.Stop(cancel: true);
     }
