@@ -187,7 +187,6 @@
       <Setter Property="BorderBrush" Value="#405A78B4" />
       <Setter Property="BorderThickness" Value="1" />
       <Setter Property="CornerRadius" Value="18" />
-      <Setter Property="BoxShadow" Value="0 10 30 0 #99000000" />
     </Style>
     <Style Selector="Border.message, Border.pasted">
       <Setter Property="Background" Value="#3D5F8FD9" />
