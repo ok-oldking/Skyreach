@@ -945,7 +945,8 @@ public partial class CompanionOverlayTests
     [InlineData(true)]
     public Task TheTasksAreAboveTheChatWhichStaysAtItsEnd(bool light) => Run(async (host, vm, _) =>
     {
-        var window = new OverlayWindow(host, vm) { RequestedThemeVariant = light ? ThemeVariant.Light : ThemeVariant.Dark };
+        // A switch to another app closes the full view even with a draft.
+        var window = new OverlayWindow(host, vm) { RequestedThemeVariant = light ? ThemeVariant.Light : ThemeVariant.Dark, CursorSource = () => (5, 5), ForegroundSource = () => 0 };
         try
         {
             window.Show();
@@ -966,6 +967,7 @@ public partial class CompanionOverlayTests
             async Task Look(string name)
             {
                 await Drawn();
+                Assert.True(vm.IsExpanded, name);
                 Picture(window, $"main-{name}-{(light ? "light" : "dark")}");
                 AtEnd();
                 Assert.True(chat.Viewport.Height >= 115, $"{chat.Viewport}");
