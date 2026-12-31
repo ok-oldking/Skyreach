@@ -1475,7 +1475,9 @@ public sealed partial class AgentTasks : IAgentTools, IAsyncDisposable
                     Add(task);
                     if (group != null) group.Sent = task;
                     // A place in the queue leaves enough time for changes, so nothing counts down to it.
-                    if (task.Countdown != null && Blocker(task) != null)
+                    var blocked = Blocker(task) != null;
+                    if (blocked && task.Development is { } waiting) task.Development = waiting with { Queued = true };
+                    if (task.Countdown != null && blocked)
                     {
                         Launch(task, answering);
                         (isDraft, effectiveDispatch) = (false, AgentTools.DispatchImmediate);

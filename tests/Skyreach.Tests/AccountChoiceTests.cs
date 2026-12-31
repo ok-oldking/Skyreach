@@ -58,6 +58,43 @@ public sealed class AccountChoiceTests : QueuedAgents
     }
 
     [Fact]
+    public async Task EvenARecentReadingCanPredateThePreviousTaskUsingUpItsQuota()
+    {
+        Left("claude", 90); Left(Work, 50);
+        await using var tasks = Tasks(Account("claude"), Account(Work));
+        tasks.Choose(Work, new("model-a", "low"));
+        var first = await OccupyAsync(tasks);
+        var id = await SendAsync(tasks, new { project = _project, app = "claude", message = "Second", summary = "Second", dispatch = "immediate",
+            acceptance = "Preserve the selection", model = "model-a", workload = "medium" });
+        var requirements = View(tasks, id).Requirements;
+        Assert.Single(requirements);
+        await tasks.UsageLimits!.ReadAsync("claude");
+        Left("claude", 6);
+        first.Finish();
+        var run = await RunAsync(2);
+        Assert.Equal((Work, "model-a/"), (run.App, run.Model));
+        Assert.Equal(new ModelChoice("model-a", "low"), tasks.Choice(Work));
+        var started = View(tasks, id);
+        Assert.Equal(requirements, started.Requirements);
+        Assert.Contains("6% below estimated 8%", started.Selection);
+        Assert.Equal(2, _asked.Count(a => a == "claude"));
+    }
+
+    [Fact]
+    public async Task ASingleQueuedAccountWaitsWithoutSendingWhenItCannotCoverTheTask()
+    {
+        Left("claude", 90);
+        await using var tasks = Tasks(Account("claude"));
+        var first = await OccupyAsync(tasks);
+        var id = await Edit(tasks, "Second");
+        Left("claude", 0, 60);
+        first.Finish();
+        await UntilAsync(() => View(tasks, id).Stage == AgentTaskStage.WaitsForReset);
+        Assert.Equal(_clock.Utc.AddMinutes(62), View(tasks, id).ResumeAt);
+        Assert.Single(_runs);
+    }
+
+    [Fact]
     public async Task ANamedAccountStaysWhenItHasEnoughOrWhenItsTaskDoesNotWait()
     {
         Left("claude", 95); Left(Work, 40);
@@ -96,22 +133,52 @@ public sealed class AccountChoiceTests : QueuedAgents
         Assert.Contains("Claude Code (work) hit its limit before any work was done", moved.Selection);
         Assert.Equal(AgentTaskStage.Queued, View(tasks, last).Stage);
         // Both accounts have refused it now, so it waits instead of going back.
-        run.Fail(Limit, AtStart);
+        run.Fail("You've hit your session limit. Resets in 3h.", AtStart);
         await UntilAsync(() => View(tasks, id).Stage == AgentTaskStage.WaitsForReset);
+        var waiting = View(tasks, id);
+        Assert.Equal((Work, _clock.Utc.AddMinutes(122), 1), (waiting.App, waiting.ResumeAt, waiting.Position));
+        Assert.Contains("resets first", waiting.Selection);
         Assert.Equal(3, _runs.Count);
     }
 
+    [Fact]
+    public async Task ARefusalWithoutAResetCanWaitForAnotherAccountsKnownReset()
+    {
+        Left("claude", 0, 40); Left(Work, 90);
+        await using var tasks = Tasks(Account("claude"), Account(Work));
+        var first = await OccupyAsync(tasks);
+        var id = await Edit(tasks, "Second", Work);
+        first.Finish();
+        (await RunAsync(2)).Fail("Claude Code usage limit.", AtStart);
+        await UntilAsync(() => View(tasks, id).Stage == AgentTaskStage.WaitsForReset);
+        Assert.Equal(_clock.Utc.AddMinutes(42), View(tasks, id).ResumeAt);
+        Assert.Equal(2, _runs.Count);
+        Left("claude", 80); Left(Work, 0);
+        _clock.Advance(TimeSpan.FromMinutes(43));
+        tasks.CheckResumes();
+        _clock.Advance(TimeSpan.FromSeconds(20));
+        tasks.CheckResumes();
+        var resumed = await RunAsync(3);
+        Assert.Equal(("claude", true, "Second"), (resumed.App, resumed.New, resumed.Message));
+    }
+
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task ALimitAfterWorkOrWithoutEvidenceNeverMovesTheTask(bool worked)
+    [InlineData("work")]
+    [InlineData("unknown")]
+    [InlineData("background")]
+    public async Task ALimitAfterWorkOrWithoutEvidenceNeverMovesTheTask(string state)
     {
         Left("claude", 50); Left(Work, 90);
         await using var tasks = Tasks(Account("claude"), Account(Work));
         var first = await OccupyAsync(tasks);
         var id = await Edit(tasks, "Second", Work);
         first.Finish();
-        (await RunAsync(2)).Fail(Limit, worked ? AtStart with { Untouched = false } : null);
+        (await RunAsync(2)).Fail(Limit, state switch
+        {
+            "work" => AtStart with { Untouched = false },
+            "background" => AtStart with { Settled = false },
+            _ => null
+        });
         await UntilAsync(() => View(tasks, id).Stage == AgentTaskStage.WaitsForReset);
         Assert.Equal((Work, 2), (View(tasks, id).App, _runs.Count));
     }
@@ -182,7 +249,8 @@ public sealed class AccountChoiceTests : QueuedAgents
         var draft = await ProposeAsync(tasks);
         Assert.Equal(Work, draft.App);
         Assert.Equal(["claude", Work, "codex"], _asked.Order());
-        Assert.Contains("90%", await SelectionOf(tasks, draft.Id));
+        Assert.Equal("Claude Code (work)", draft.AppName);
+        Assert.Contains("90%", draft.Selection);
         // A choice of the user is not looked at again.
         Assert.Equal("claude", (await ProposeAsync(tasks, "claude")).App);
         // Another reset window decides as well: what would expire soon goes first.
@@ -196,14 +264,6 @@ public sealed class AccountChoiceTests : QueuedAgents
         Assert.Equal("claude", (await ProposeAsync(tasks)).App);
         agents[1].Problem = "Not signed in";
         Assert.Equal("claude", (await ProposeAsync(tasks)).App);
-    }
-
-    // The card says that the account is open. What was found so far shows once the choice is turned off.
-    private static Task<string> SelectionOf(AgentTasks tasks, string id)
-    {
-        tasks.PreferQuota = false;
-        try { return Task.FromResult(View(tasks, id).Selection); }
-        finally { tasks.PreferQuota = true; }
     }
 
     [Fact]
@@ -229,7 +289,8 @@ public sealed class AccountChoiceTests : QueuedAgents
         Assert.Contains("antigravity: Quota 4.4% below estimated 8%", draft.Selection);
         Assert.Contains("5h quota 2% below estimated 8%", draft.Selection);
         Assert.Contains("5h quota 0% below estimated 8%", draft.Selection);
-        Assert.Contains("zhongzhuan", draft.Selection);
+        Assert.Contains("Codex (zhongzhuan): Quota unknown", draft.Selection);
+        Assert.DoesNotContain("Quota likely to go unused", draft.Selection);
         Assert.DoesNotContain("4.4% left", draft.Selection);
         // Also where the task needs less than that, it gives no reason to prefer the account.
         var read = await tasks.UsageLimits.ReadAsync("antigravity");

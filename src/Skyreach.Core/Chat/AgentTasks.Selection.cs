@@ -110,10 +110,11 @@ public sealed partial class AgentTasks
         return budget.Estimated ? reason + " · " + Localizer.T("Conservative estimate across model groups") : reason;
     }
 
+    private enum QuotaRead { Proposal, Start, AfterWaitOrLimit }
+
     /// <summary>What the account itself has left for this task. Each one is read and remembered under its own name.</summary>
     /// <param name="choice">The model that the task would use there.</param>
-    /// <param name="current">The task starts now, so a reading of some minutes ago is too old.</param>
-    private async Task<Quota> QuotaAsync(UsageLimits reader, string app, string folder, int demand, ModelChoice choice, bool current, CancellationToken timeout, CancellationToken token)
+    private async Task<Quota> QuotaAsync(UsageLimits reader, string app, string folder, int demand, ModelChoice choice, QuotaRead when, CancellationToken timeout, CancellationToken token)
     {
         var rejected = new Budget(0, false);
         if (CodexAccounts.Of(app) is { } codexAccount && !CodexAccounts.CanConfigure(codexAccount))
@@ -128,7 +129,13 @@ public sealed partial class AgentTasks
                 var models = await ModelsAsync(app, false, timeout);
                 id = models.Resolve(choice, AppName(app)).Model;
             }
-            var read = await (current ? reader.RefreshAsync(app) : reader.ReadAsync(app)).WaitAsync(timeout);
+            // Share a just-made proposal on immediate dispatch. A queue wait or refusal can invalidate even a very recent reading.
+            var read = await (when switch
+            {
+                QuotaRead.Proposal => reader.ReadAsync(app),
+                QuotaRead.Start => reader.RefreshAsync(app),
+                _ => reader.ReadAsync(app, again: true)
+            }).WaitAsync(timeout);
             if (read.Problem is UsageLimits.NotInstalled or UsageLimits.SignedOut) return new(app, rejected, Localizer.T("Unavailable"));
             var now = reader.Now();
             var budget = Remaining(read, id, now, demand);
@@ -163,7 +170,7 @@ public sealed partial class AgentTasks
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(LimitsLookupTimeout);
 
-        var results = await Task.WhenAll(candidates.Select(app => QuotaAsync(reader, app, folder, demand, Choice(app), false, timeout.Token, token)));
+        var results = await Task.WhenAll(candidates.Select(app => QuotaAsync(reader, app, folder, demand, Choice(app), QuotaRead.Proposal, timeout.Token, token)));
         token.ThrowIfCancellationRequested();
         var details = Describe(results, AppName);
         if (Best(results) is { } best) return (best.App, Reason(best.Budget) + details);

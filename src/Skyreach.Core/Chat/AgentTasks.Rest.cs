@@ -36,8 +36,7 @@ public sealed partial class AgentTasks
                 : "";
             var rules = PlaceNote(task) + RequirementNote(task) + (task.Read || IsOwn(task.Folder) ? "" : CommitNote.Text) + ReviewNote(task) + review + TaskOutcome.Request(task.Label);
             var message = HandoverNote.Add(task.Message, (note.Length > 0 ? note + "\n\n" : "") + rules);
-            var result = await DeliverAsync(task, message, token);
-            while (choice.Chosen && await MoveAccountAsync(task, result, choice.Tried, token)) result = await DeliverAsync(task, message, token);
+            var result = choice.Chosen ? await StartOnAccountAsync(task, message, token) : await DeliverAsync(task, message, token);
             result = await RecoverAsync(task, result, HandoverNote.Add(RecoverPrompt, rules), token);
             sent = result.Sent || result.Unsure;
             if (moved && result.Sent) Schedules.ChatMoved(from, task.Chat);
